@@ -12,6 +12,7 @@ NAMESPACE XSharpModel
 PRIVATE _projects             AS List<XProject>
 PRIVATE _wasRead              AS LOGIC
 PRIVATE INITONLY _readLock    := OBJECT{} AS OBJECT
+PRIVATE _diskState            AS XAssemblyDiskState
 
 PROPERTY Id                   AS INT64 AUTO GET INTERNAL SET
 PROPERTY Types                AS XDictionary<STRING, XPETypeSymbol> AUTO
@@ -32,6 +33,9 @@ PROPERTY Size                 AS INT64 AUTO GET INTERNAL SET
 PROPERTY DuplicateTypes       AS List<XPETypeSymbol> AUTO
 PROPERTY HasDuplicateTypes    AS LOGIC GET DuplicateTypes != NULL .AND. DuplicateTypes:Count > 0
 PROPERTY Version              AS STRING AUTO
+    // How long the result of a disk check (exists, last write time) is reused. Lookups ask for it for every
+    // referenced assembly, so asking the file system each time made them slow on large solutions.
+STATIC PROPERTY DiskCheckInterval AS TimeSpan AUTO := TimeSpan.FromSeconds(5)
 
 STATIC CONSTRUCTOR
     RETURN
@@ -71,11 +75,13 @@ METHOD Read() AS LOGIC
     // threads (design-time builds, the ModelWalker). Read() rebuilds the type dictionaries, so two reads
     // of the same assembly at the same time corrupted them (NullReferenceException in AssemblyReader.AddType).
     BEGIN LOCK _readLock
-        IF !SELF:Exists
+        // Ask the disk itself, not the cached check: a cached answer could skip a needed read or repeat one
+        VAR disk := SELF:ProbeDisk()
+        IF !disk:Exists
             RETURN FALSE
         ENDIF
         // Another thread may have read the assembly while this one waited for the lock
-        IF SELF:_wasRead .AND. ! SELF:IsModifiedOnDisk
+        IF SELF:_wasRead .AND. disk:LastWrite == SELF:LastChanged
             RETURN SELF:Loaded
         ENDIF
         VAR reader := AssemblyReader{FileName}
@@ -239,10 +245,46 @@ INTERNAL STATIC METHOD _SafeExists(cFileName AS STRING) AS LOGIC
     END TRY
     RETURN lExists
 
-PROPERTY Exists               AS LOGIC GET _SafeExists(SELF:FileName)
+PRIVATE METHOD ProbeDisk() AS XAssemblyDiskState
+    LOCAL lExists := FALSE AS LOGIC
+    LOCAL dLastWrite := DateTime.MinValue AS DateTime
+    TRY
+        IF !String.IsNullOrEmpty(SELF:FileName)
+            VAR fi := FileInfo{SELF:FileName}
+            IF fi:Exists
+                lExists    := TRUE
+                dLastWrite := fi:LastWriteTime
+            ENDIF
+        ENDIF
+    CATCH
+        lExists    := FALSE
+        dLastWrite := DateTime.MinValue
+    END TRY
+    VAR state := XAssemblyDiskState{lExists, dLastWrite, DateTime.UtcNow}
+    SELF:_diskState := state
+    RETURN state
+
+    // The last disk check, repeated when it is older than DiskCheckInterval. The snapshot is replaced as a whole,
+    // so other threads always see a matching pair of exists and last write time without a lock.
+PRIVATE PROPERTY DiskState AS XAssemblyDiskState
+    GET
+        VAR state := SELF:_diskState
+        IF state == NULL
+            RETURN SELF:ProbeDisk()
+        ENDIF
+        VAR age := DateTime.UtcNow - state:CheckedAt
+        // a negative age means the clock was set back
+        IF age >= DiskCheckInterval .OR. age < TimeSpan.Zero
+            RETURN SELF:ProbeDisk()
+        ENDIF
+        RETURN state
+    END GET
+END PROPERTY
+
+PROPERTY Exists               AS LOGIC GET SELF:DiskState:Exists
 PROPERTY HasProjects          AS LOGIC GET SELF:_projects:Count > 0
 PROPERTY IsModifiedOnDisk     AS LOGIC GET SELF:LastWriteTimeOnDisk != SELF:LastChanged
-PROPERTY LastWriteTimeOnDisk  AS DateTime GET IIF(SELF:Exists, File.GetLastWriteTime(SELF:FileName), DateTime.MinValue)
+PROPERTY LastWriteTimeOnDisk  AS DateTime GET SELF:DiskState:LastWrite
 PROPERTY RuntimeVersion       AS STRING   AUTO GET INTERNAL SET
 PROPERTY HasExtensions        AS LOGIC GET SELF:ExtensionMethods:Count > 0
 
@@ -278,5 +320,17 @@ METHOD BuildExtensionDict() AS VOID
     RETURN
 
 
+END CLASS
+
+    // Result of one disk check of an assembly file
+INTERNAL CLASS XAssemblyDiskState
+    PROPERTY Exists    AS LOGIC    AUTO GET
+    PROPERTY LastWrite AS DateTime AUTO GET
+    PROPERTY CheckedAt AS DateTime AUTO GET
+
+    CONSTRUCTOR(lExists AS LOGIC, dLastWrite AS DateTime, dCheckedAt AS DateTime)
+        SELF:Exists    := lExists
+        SELF:LastWrite := dLastWrite
+        SELF:CheckedAt := dCheckedAt
 END CLASS
 

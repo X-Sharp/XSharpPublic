@@ -13,6 +13,32 @@ using XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
 PARTIAL CLASS SQLParser
+    STATIC specialFunctions AS Dictionary<STRING, XTokenType>
+    STATIC aggregateFunctions AS Dictionary<STRING, XTokenType>
+    STATIC CONSTRUCTOR
+        specialFunctions := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
+        FOR VAR i := XTokenType.FIRST_FUNCTION+1 TO XTokenType.LAST_FUNCTION-1
+            VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
+            specialFunctions:Add(name, i)
+        NEXT
+        aggregateFunctions := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
+        FOR VAR i := XTokenType.FIRST_AGGREGATE+1 TO XTokenType.LAST_AGGREGATE-1
+            VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
+            aggregateFunctions:Add(name, i)
+        NEXT
+        RETURN
+
+    METHOD LookupSpecialFunction(strValue AS STRING) AS XTokenType
+        IF specialFunctions:TryGetValue(strValue, OUT VAR number )
+            RETURN number
+        ENDIF
+        RETURN XTokenType.UNRECOGNIZED
+
+    METHOD LookupAggregateFunction(strValue AS STRING) AS XTokenType
+        IF aggregateFunctions:TryGetValue(strValue, OUT VAR number )
+            RETURN number
+        ENDIF
+        RETURN XTokenType.UNRECOGNIZED
 
     PRIVATE METHOD MatchingParen() AS XTokenType
         SWITCH SELF:La1
@@ -91,6 +117,32 @@ PARTIAL CLASS SQLParser
         OTHERWISE
             RETURN FALSE
         END SWITCH
+
+    PRIVATE METHOD TryConsumeAggregateFunction(t OUT XToken) AS LOGIC
+        VAR tt := SELF:La1
+        IF tt := XTokenType.ID
+            VAR nt := LookupAggregateFunction(tt)
+            IF nt != XTokenType.UNRECOGNIZED
+                SELF:Promote(nt)
+                t := SELF:ConsumeAndGet()
+                RETURN TRUE
+            END
+        END
+        t = NULL
+        RETURN FALSE
+
+    PRIVATE METHOD TryConsumSpecialFunction(t OUT XToken) AS LOGIC
+        VAR tt := SELF:La1
+        IF tt := XTokenType.ID
+            VAR nt := LookupSpecialFunction(tt)
+            IF nt != XTokenType.UNRECOGNIZED
+                SELF:Promote(nt)
+                t := SELF:ConsumeAndGet()
+                RETURN TRUE
+            END
+        END
+        t = NULL
+        RETURN FALSE
 
     METHOD ParseExpressionContext() AS SqlExpressionContext
         RETURN SELF:ParseCombineExpression()

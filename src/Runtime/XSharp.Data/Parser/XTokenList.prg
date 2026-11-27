@@ -63,6 +63,12 @@ BEGIN NAMESPACE XSharp.Parsers
       PUBLIC METHOD Eos() AS LOGIC
          RETURN SELF:La1 == XTokenType.EOS .OR. SELF:Eoi()
 
+      METHOD Promote(nToken AS LONG, t AS XTokenType) AS VOID
+         nToken += _index-1
+         IF (nToken < _list:Count)
+            _list[nToken].Type := t
+         ENDIF
+
       PUBLIC METHOD PushBack() AS VOID
          _index-= 1
          RETURN
@@ -71,7 +77,6 @@ BEGIN NAMESPACE XSharp.Parsers
          SELF:SaveLastToken()
          _index+= 1
          RETURN
-
 
       METHOD SaveLastToken() AS VOID
          IF ! SELF:Eoi() .AND. SELF:La1 != XTokenType.EOS

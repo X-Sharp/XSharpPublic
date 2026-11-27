@@ -147,6 +147,16 @@ FUNCTION TestSelectParsing() AS VOID
         THROW Exception{"Aggregate expression should preserve COUNT and SUM calls"}
     ENDIF
 
+    VAR functionParser := SQLParser{XTokenList{XSqlLexer{"SELECT ISNULL(INLIST(Id, 1, 2)) AS IsMatch FROM Sales"}:AllTokens()}}
+    LOCAL functionCtx AS FoxSelectContext
+    IF !functionParser:ParseSelectStatement(OUT functionCtx) .OR. ;
+       !(functionCtx:SelectList[0] IS SqlFunctionCallExpressionContext VAR outerFunction) .OR. ;
+       outerFunction:FunctionName != "ISNULL" .OR. outerFunction:Exprs:Count != 1 .OR. ;
+       !(outerFunction:Exprs[0] IS SqlFunctionCallExpressionContext VAR innerFunction) .OR. ;
+       innerFunction:FunctionName != "INLIST" .OR. innerFunction:Exprs:Count != 3
+        THROW Exception{"Nested function arguments should be stored in inherited Exprs lists: " + functionParser:Error}
+    ENDIF
+
     VAR outerJoinLexer := XSqlLexer{"SELECT a.Id FROM TableA a LEFT OUTER JOIN TableB b ON a.Id = b.Id"}
     VAR outerJoinParser := SqlParser{XTokenList{outerJoinLexer:AllTokens()}}
     LOCAL outerJoinCtx AS FoxSelectContext

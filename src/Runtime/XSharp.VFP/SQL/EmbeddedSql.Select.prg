@@ -605,7 +605,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         IF expression IS SqlFunctionCallExpressionContext VAR functionCall
             VAR functionArguments := List<STRING>{}
-            FOREACH VAR argument IN functionCall:Arguments
+            FOREACH VAR argument IN functionCall:Exprs
                 functionArguments:Add(GroupExpressionValue(argument, selectCtx, group, aggregates, groupExpressions))
             NEXT
             RETURN functionCall:FunctionName + "(" + String.Join(", ", functionArguments) + ")"
@@ -2180,7 +2180,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF functionName == "ISNULL"
                 RETURN FALSE
             ELSEIF functionName == "INLIST"
-                FOREACH VAR argument IN functionCall:Arguments
+                FOREACH VAR argument IN functionCall:Exprs
                     IF IsSelectProjectionNullable(argument, selectCtx)
                         RETURN TRUE
                     ENDIF

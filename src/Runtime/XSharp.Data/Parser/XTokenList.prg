@@ -66,7 +66,7 @@ BEGIN NAMESPACE XSharp.Parsers
       METHOD Promote(nToken AS LONG, t AS XTokenType) AS VOID
          nToken += _index-1
          IF (nToken < _list:Count)
-            _list[nToken].Type := t
+            _list[nToken]:Type := t
          ENDIF
 
       PUBLIC METHOD PushBack() AS VOID

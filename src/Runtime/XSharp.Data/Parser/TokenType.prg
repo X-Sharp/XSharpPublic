@@ -179,6 +179,12 @@ ENUM XTokenType
     MEMBER LAST_KEYWORD
 #endregion
 
+#region Special keywords
+    MEMBER ANY
+    MEMBER ALL
+    MEMBER SOME
+#endregion
+
 #region Aggregate functions
     MEMBER FIRST_AGGREGATE
     MEMBER COUNT

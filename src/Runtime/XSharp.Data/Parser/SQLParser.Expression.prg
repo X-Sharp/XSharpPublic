@@ -28,14 +28,14 @@ PARTIAL CLASS SQLParser
         NEXT
         RETURN
 
-    METHOD LookupSpecialFunction(strValue AS STRING) AS XTokenType
-        IF specialFunctions:TryGetValue(strValue, OUT VAR number )
+    STATIC METHOD LookupSpecialFunction(strValue AS STRING) AS XTokenType
+        IF specialFunctions:TryGetValue(strValue, OUT VAR number)
             RETURN number
         ENDIF
         RETURN XTokenType.UNRECOGNIZED
 
-    METHOD LookupAggregateFunction(strValue AS STRING) AS XTokenType
-        IF aggregateFunctions:TryGetValue(strValue, OUT VAR number )
+    STATIC METHOD LookupAggregateFunction(strValue AS STRING) AS XTokenType
+        IF aggregateFunctions:TryGetValue(strValue, OUT VAR number)
             RETURN number
         ENDIF
         RETURN XTokenType.UNRECOGNIZED
@@ -118,30 +118,42 @@ PARTIAL CLASS SQLParser
             RETURN FALSE
         END SWITCH
 
-    PRIVATE METHOD TryConsumeAggregateFunction(t OUT XToken) AS LOGIC
-        VAR tt := SELF:La1
-        IF tt := XTokenType.ID
-            VAR nt := LookupAggregateFunction(tt)
-            IF nt != XTokenType.UNRECOGNIZED
+    PRIVATE METHOD TryPromote(ot OUT XToken, types PARAMS XTokenType[]) AS LOGIC
+        VAR t := SELF:Lt1
+        FOREACH VAR nt in types
+            IF t:Type == XTokenType.ID .AND. t:Text:Equals(nt:ToString(), StringComparison.OrdinalIgnoreCase)
                 SELF:Promote(nt)
-                t := SELF:ConsumeAndGet()
+                ot := SELF:ConsumeAndGet()
                 RETURN TRUE
             END
-        END
-        t = NULL
+        NEXT
+        ot := NULL
         RETURN FALSE
 
-    PRIVATE METHOD TryConsumSpecialFunction(t OUT XToken) AS LOGIC
-        VAR tt := SELF:La1
-        IF tt := XTokenType.ID
-            VAR nt := LookupSpecialFunction(tt)
+    PRIVATE METHOD TryConsumeAggregateFunction(ot OUT XToken) AS LOGIC
+        VAR t := SELF:Lt1
+        IF t:Type == XTokenType.ID
+            VAR nt := LookupAggregateFunction(t:Text)
             IF nt != XTokenType.UNRECOGNIZED
                 SELF:Promote(nt)
-                t := SELF:ConsumeAndGet()
+                ot := SELF:ConsumeAndGet()
                 RETURN TRUE
             END
         END
-        t = NULL
+        ot := NULL
+        RETURN FALSE
+
+    PRIVATE METHOD TryConsumSpecialFunction(ot OUT XToken) AS LOGIC
+        VAR t := SELF:Lt1
+        IF t:Type == XTokenType.ID
+            VAR nt := LookupSpecialFunction(t:Text)
+            IF nt != XTokenType.UNRECOGNIZED
+                SELF:Promote(nt)
+                ot := SELF:ConsumeAndGet()
+                RETURN TRUE
+            END
+        END
+        ot := NULL
         RETURN FALSE
 
     METHOD ParseExpressionContext() AS SqlExpressionContext
@@ -154,7 +166,7 @@ PARTIAL CLASS SQLParser
             VAR r := SELF:ParseAndExpression()
             e := SqlLogicExpressionContext{} { Left := e, Op := o, Right := r }
         ENDDO
-        IF ! SELF:Eos() .AND. ( SELF:CompareOp() .OR. SELF:PrefixOp() .OR. SELF:CombineOp() )
+        IF ! SELF:Eos() .AND. ( SELF:CompareOp() .OR. SELF:PrefixOp() )
             THROW ArgumentException{i"Unexpected operator: {SELF:La1}","SQLParser"}
         ENDIF
         RETURN e
@@ -176,15 +188,7 @@ PARTIAL CLASS SQLParser
         IF SELF:PrefixOp()
             VAR o := SELF:ConsumeAndGet()
             VAR c := SELF:ParseCompareExpression()
-            IF o:Type == XTokenType.NOT .AND. c IS SqlInSubqueryExpressionContext VAR inSubquery
-                inSubquery:IsNegated := !inSubquery:IsNegated
-                e := inSubquery
-            ELSEIF o:Type == XTokenType.NOT .AND. c IS SqlInListExpressionContext VAR inList
-                inList:IsNegated := !inList:IsNegated
-                e := inList
-            ELSE
-                e := SqlPrefixExpressionContext{} { Op := o, Expr := c }
-            ENDIF
+            e := SqlPrefixExpressionContext{} { Op := o, Expr := c }
         ELSE
             e := SELF:ParseCompareExpression()
         ENDIF
@@ -225,7 +229,9 @@ PARTIAL CLASS SQLParser
             ENDIF
             RETURN SqlExistsSubqueryExpressionContext{} { Subquery := SELF:ParseSubquery("EXISTS") }
         ENDIF
+
         VAR e := SELF:ParseExpressionTerm()
+
         LOCAL isNegated := FALSE AS LOGIC
         IF SELF:Matches(XTokenType.NOT) .AND. SELF:La2 == XTokenType.IN
             SELF:Consume()
@@ -256,19 +262,16 @@ PARTIAL CLASS SQLParser
         ELSEIF isNegated
             THROW ArgumentException{"Expected IN after NOT", "SQLParser"}
         ENDIF
+
         IF SELF:CompareOp()
             VAR o := SELF:ConsumeAndGet()
             LOCAL r AS SqlExpressionContext
-            IF SELF:Matches(XTokenType.ID) .AND. ;
-               (SELF:Lt1:Text:Equals("ANY", StringComparison.OrdinalIgnoreCase) .OR. ;
-                SELF:Lt1:Text:Equals("SOME", StringComparison.OrdinalIgnoreCase) .OR. ;
-                SELF:Lt1:Text:Equals("ALL", StringComparison.OrdinalIgnoreCase))
-                VAR quantifier := SELF:ConsumeAndGetText():ToUpperInvariant()
+            IF SELF:TryPromote(OUT VAR quantifier, XTokenType.ANY, XTokenType.ALL, XTokenType.SOME)
                 IF !SELF:Expect(XTokenType.LPAREN) .OR. !SELF:Matches(XTokenType.SELECT)
-                    THROW ArgumentException{"Expected SELECT subquery after " + quantifier, "SQLParser"}
+                    THROW ArgumentException{i"Expected SELECT subquery after {quantifier} SQLParser"}
                 ENDIF
                 RETURN SqlQuantifiedSubqueryExpressionContext{} { ;
-                    ValueExpression := e, Op := o, Quantifier := quantifier, Subquery := SELF:ParseSubquery(quantifier) }
+                    ValueExpression := e, Op := o, Quantifier := quantifier:Text:ToUpper(), Subquery := SELF:ParseSubquery(quantifier:Text) }
             ENDIF
             IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 == XTokenType.SELECT
                 SELF:Consume()

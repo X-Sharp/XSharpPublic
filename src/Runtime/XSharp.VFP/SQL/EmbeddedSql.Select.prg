@@ -937,6 +937,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN predicate
 
+    PRIVATE STATIC METHOD IsCountOnlyProjection(expression AS SqlExpressionContext) AS LOGIC
+        IF expression IS SqlAggregateExpressionContext VAR aggregateExpression
+            RETURN aggregateExpression:FunctionName == "COUNT" .OR. aggregateExpression:FunctionName == "CNT"
+        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
+            RETURN IsCountOnlyProjection(parenExpression:Expr)
+        ENDIF
+        RETURN FALSE
+
     PRIVATE STATIC METHOD PrepareSubqueryExpression(expression AS SqlExpressionContext, ;
         outerTableAliases := NULL AS Dictionary<STRING,STRING>, deferCorrelated := FALSE AS LOGIC, ;
         refreshCorrelated := FALSE AS LOGIC, ;
@@ -990,7 +998,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     ENDIF
                 NEXT
                 IF hasNullScalarKey
-                    scalarExpression:Value := NULL
+                    // A NULL equality key cannot match an inner row. An
+                    // ungrouped COUNT therefore returns zero; other scalar
+                    // queries with no matching row return NULL.
+                    IF IsCountOnlyProjection(scalarQuery:SelectList[0])
+                        scalarExpression:Value := 0
+                    ELSE
+                        scalarExpression:Value := NULL
+                    ENDIF
                     scalarExpression:IsPrepared := TRUE
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarNullKeys)
                     RETURN
@@ -2133,6 +2148,104 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN FALSE
 
+    /// Determine whether a SELECT projection may produce NULL. LEFT JOIN's
+    /// temporary source copies already mark NULL-extended fields nullable, so
+    /// this uses the same metadata path for preserved and optional sides.
+    PRIVATE STATIC METHOD IsSelectProjectionNullable(expression AS SqlExpressionContext, ;
+        selectCtx AS FoxSelectContext) AS LOGIC
+        IF expression == NULL
+            RETURN TRUE
+        ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
+            RETURN IsSelectFieldNullable(nameExpression, selectCtx)
+        ELSEIF expression IS SqlScalarSubqueryExpressionContext
+            RETURN TRUE
+        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
+            RETURN aggregateExpression:FunctionName != "COUNT" .AND. aggregateExpression:FunctionName != "CNT"
+        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
+            RETURN IsSelectProjectionNullable(parenExpression:Expr, selectCtx)
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
+            RETURN IsSelectProjectionNullable(prefixExpression:Expr, selectCtx)
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
+            RETURN IsSelectProjectionNullable(binaryExpression:Left, selectCtx) .OR. ;
+                   IsSelectProjectionNullable(binaryExpression:Right, selectCtx)
+        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
+            FOREACH VAR child IN compositeExpression:Exprs
+                IF IsSelectProjectionNullable(child, selectCtx)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+            RETURN FALSE
+        ELSEIF expression IS SqlSimpleExpressionContext VAR simpleExpression
+            IF simpleExpression:Tokens == NULL .OR. simpleExpression:Tokens:Count == 0
+                RETURN TRUE
+            ENDIF
+            LOCAL hasValue := FALSE AS LOGIC
+            FOREACH VAR token IN simpleExpression:Tokens
+                SWITCH token:Type
+                CASE XTokenType.NUMERIC_CONST
+                CASE XTokenType.STRING_CONST
+                CASE XTokenType.TRUE_CONST
+                CASE XTokenType.FALSE_CONST
+                CASE XTokenType.DATE_CONST
+                CASE XTokenType.DATETIME_CONST
+                    hasValue := TRUE
+                CASE XTokenType.NULL
+                    RETURN TRUE
+                CASE XTokenType.PLUS
+                CASE XTokenType.MINUS
+                CASE XTokenType.MULT
+                CASE XTokenType.DIV
+                CASE XTokenType.EXP
+                    LOOP
+                OTHERWISE
+                    // Unknown expression forms are nullable until their
+                    // semantics are modeled explicitly.
+                    RETURN TRUE
+                END SWITCH
+            NEXT
+            RETURN !hasValue
+        ENDIF
+        // Subquery predicates and expression forms without established NULL
+        // rules retain conservative nullable metadata.
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD IsSelectFieldNullable(expression AS SqlNameExpressionContext, ;
+        selectCtx AS FoxSelectContext) AS LOGIC
+        LOCAL sourceTable := expression:Table AS STRING
+        IF !String.IsNullOrEmpty(sourceTable)
+            IF !selectCtx:TableAliases:TryGetValue(sourceTable, OUT VAR resolvedTable)
+                resolvedTable := sourceTable
+            ENDIF
+            IF Used(resolvedTable)
+                VAR fieldPos := (resolvedTable)->FieldPos(expression:Name)
+                IF fieldPos > 0
+                    VAR sourceStruct := (resolvedTable)->DbStruct()
+                    RETURN (((LONG)sourceStruct[fieldPos][6] & (LONG)DBFFieldFlags.Nullable) != 0)
+                ENDIF
+            ENDIF
+            RETURN TRUE
+        ENDIF
+
+        LOCAL foundField := FALSE AS LOGIC
+        LOCAL nullable := TRUE AS LOGIC
+        FOREACH VAR tableName IN selectCtx:TableList
+            LOCAL currentTable := (STRING)tableName AS STRING
+            IF Used(currentTable)
+                VAR fieldPos := (currentTable)->FieldPos(expression:Name)
+                IF fieldPos > 0
+                    IF foundField
+                        // Ambiguous names are rejected by normal resolution;
+                        // stay conservative if metadata is requested first.
+                        RETURN TRUE
+                    ENDIF
+                    VAR sourceStruct := (currentTable)->DbStruct()
+                    nullable := ((LONG)sourceStruct[fieldPos][6] & (LONG)DBFFieldFlags.Nullable) != 0
+                    foundField := TRUE
+                ENDIF
+            ENDIF
+        NEXT
+        RETURN IIF(foundField, nullable, TRUE)
+
     PRIVATE STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, ;
         derivedTables := NULL AS Dictionary<STRING,FoxSelectContext>) AS ARRAY
@@ -2706,35 +2819,27 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             AAdd(selectFieldNames, exprStr)
             AAdd(selectExpressions, resolvedExprStr)
 
+            LOCAL projectionNullable := IsSelectProjectionNullable(expr, selectCtx) AS LOGIC
             IF fieldFound .AND. fieldInfo != NULL
-                LOCAL expressionAggregates := List<SqlAggregateExpressionContext>{} AS List<SqlAggregateExpressionContext>
-                CollectAggregates(expr, expressionAggregates)
-                IF expressionAggregates:Count > 0
-                    AAdd(fieldList, {exprStr, fieldInfo[2], fieldInfo[3], fieldInfo[4], exprStr, ;
-                        ((LONG)fieldInfo[6]) | (LONG)DBFFieldFlags.Nullable})
-                ELSE
-                    LOCAL outputFlags := (LONG)fieldInfo[6] AS LONG
-                    IF ContainsScalarSubquery(expr)
-                        outputFlags := outputFlags | (LONG)DBFFieldFlags.Nullable
-                    ENDIF
-                    IF hasLeftOuterJoin
-                        outputFlags := outputFlags | (LONG)DBFFieldFlags.Nullable
-                    ENDIF
-                    AAdd(fieldList, {exprStr, fieldInfo[2], fieldInfo[3], fieldInfo[4], exprStr, outputFlags})
+                LOCAL outputFlags := ((LONG)fieldInfo[6]) & _NOT((LONG)DBFFieldFlags.Nullable) AS LONG
+                IF projectionNullable
+                    outputFlags := outputFlags | (LONG)DBFFieldFlags.Nullable
                 ENDIF
+                AAdd(fieldList, {exprStr, fieldInfo[2], fieldInfo[3], fieldInfo[4], exprStr, outputFlags})
             ELSE
                 LOCAL expressionAggregates := List<SqlAggregateExpressionContext>{} AS List<SqlAggregateExpressionContext>
                 CollectAggregates(expr, expressionAggregates)
                 IF expressionAggregates:Count > 0
                     LOCAL aggregateFunction := expressionAggregates[0]:FunctionName AS STRING
+                    LOCAL outputFlags := IIF(projectionNullable, (LONG)DBFFieldFlags.Nullable, 0) AS LONG
                     IF aggregateFunction == "COUNT" .OR. aggregateFunction == "CNT"
-                        AAdd(fieldList, {exprStr, "N", 10, 0, exprStr, (LONG)DBFFieldFlags.Nullable})
+                        AAdd(fieldList, {exprStr, "N", 10, 0, exprStr, outputFlags})
                     ELSE
-                        AAdd(fieldList, {exprStr, "N", 20, 4, exprStr, (LONG)DBFFieldFlags.Nullable})
+                        AAdd(fieldList, {exprStr, "N", 20, 4, exprStr, outputFlags})
                     ENDIF
                 ELSE
                     AAdd(fieldList, {exprStr, "C", 50, 0, exprStr, ;
-                        IIF(hasLeftOuterJoin, (LONG)DBFFieldFlags.Nullable, 0)})
+                        IIF(projectionNullable, (LONG)DBFFieldFlags.Nullable, 0)})
                 ENDIF
             ENDIF
         NEXT

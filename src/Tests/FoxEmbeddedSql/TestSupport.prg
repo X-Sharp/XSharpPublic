@@ -100,6 +100,23 @@ FUNCTION VerifyTable(expectedRecords AS DWORD, message AS STRING, closeTable := 
     ENDIF
     RETURN
 
+FUNCTION VerifyFieldNullability(cursorName AS STRING, fieldName AS STRING, ;
+    expectedNullable AS LOGIC, message AS STRING) AS VOID
+    IF !Used(cursorName)
+        THROW Exception{message + " (result cursor is not open: " + cursorName + ")"}
+    ENDIF
+    VAR fieldPosition := (cursorName)->FieldPos(fieldName)
+    IF fieldPosition == 0
+        THROW Exception{message + " (field does not exist: " + fieldName + ")"}
+    ENDIF
+    VAR fieldInfo := (cursorName)->DbStruct()[fieldPosition]
+    LOCAL actualNullable := (((LONG)fieldInfo[6] & (LONG)DBFFieldFlags.Nullable) != 0) AS LOGIC
+    IF actualNullable != expectedNullable
+        THROW Exception{message + " (expected nullable=" + expectedNullable:ToString() + ;
+            ", got nullable=" + actualNullable:ToString() + ")"}
+    ENDIF
+    RETURN
+
 FUNCTION VerifyTable(expectedRecords AS DWORD, message AS STRING, closeTable := TRUE AS LOGIC) AS VOID STRICT
     LOCAL actualCount AS DWORD
     actualCount := RecCount()

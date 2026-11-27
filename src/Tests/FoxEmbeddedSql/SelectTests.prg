@@ -216,8 +216,8 @@ FUNCTION TestSelectFunctionality() AS VOID
         THROW Exception{"Failed: empty global aggregate should return one result row"}
     ENDIF
     GO TOP
-    IF !IsNull(FieldGet(1)) .OR. !IsNull(FieldGet(2))
-        THROW Exception{"Failed: empty global aggregate fields should be NULL"}
+    IF IsNull(FieldGet(1)) .OR. FieldGet(1) != 0 .OR. !IsNull(FieldGet(2))
+        THROW Exception{"Failed: empty global COUNT should be zero and SUM should be NULL"}
     ENDIF
     DbCloseArea()
     USE IN empty_aggregate_source
@@ -2236,7 +2236,7 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
         WHERE c.Id = p.Id AND c.Code = p.Code AND c.Amount = p.Amount) AS Matches ;
         FROM nested_key_parent p
     VerifyTable(6, "Composite character and currency scalar keys should memoize as one tuple", TRUE, ;
-        {{1, 2}, {1, 2}, {1, 1}, {1, 1}, {2, NULL}, {3, NULL}})
+        {{1, 2}, {1, 2}, {1, 1}, {1, 1}, {2, 0}, {3, 0}})
     IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 6, 4) .OR. ;
        SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
        SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore != IIF(optimizationsDisabled, 0, 1)
@@ -2250,7 +2250,7 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
         WHERE c.Id = p.Id AND c.Dte = p.Dte AND c.Stamp = p.Stamp AND c.Active = p.Active) AS Matches ;
         FROM nested_temporal_parent p
     VerifyTable(6, "Date, datetime, and logical scalar keys should memoize as a composite tuple", TRUE, ;
-        {{1, 2}, {1, 2}, {1, 1}, {2, 1}, {3, NULL}, {4, NULL}})
+        {{1, 2}, {1, 2}, {1, 1}, {2, 1}, {3, 0}, {4, 0}})
     IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 6, 4) .OR. ;
        SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
        SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore != IIF(optimizationsDisabled, 0, 1)
@@ -2886,6 +2886,88 @@ FUNCTION TestHashJoin() AS VOID
         ENDIF
         IF Used("hash_floatdelta_right")
             USE IN hash_floatdelta_right
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION TestSelectNullability() AS VOID
+    CREATE CURSOR select_null_left (Id I NOT NULL, OptionalId I NULL)
+    CREATE CURSOR select_null_right (Id I NOT NULL, Value I NOT NULL)
+    CREATE CURSOR select_null_third (Id I NOT NULL)
+    INSERT INTO select_null_left VALUES (1, NULL)
+    INSERT INTO select_null_left VALUES (2, 20)
+    INSERT INTO select_null_right VALUES (1, 100)
+    INSERT INTO select_null_third VALUES (1)
+
+    TRY
+        SELECT l.Id AS LeftId, l.OptionalId AS OptionalId, r.Id AS RightId, ;
+               l.Id + 10 AS LeftExpr, r.Id + 10 AS RightExpr ;
+            FROM select_null_left l LEFT JOIN select_null_right r ON l.Id = r.Id ;
+            ORDER BY l.Id INTO CURSOR SelectNullJoinResult
+        VerifyTable(2, "LEFT JOIN nullability projection should preserve rows and values", FALSE, ;
+            { {1, NULL, 1, 11, 11}, {2, 20, NULL, 12, NULL} })
+        VerifyFieldNullability("SelectNullJoinResult", "LeftId", FALSE, ;
+            "A preserved-side NOT NULL field should stay nonnullable")
+        VerifyFieldNullability("SelectNullJoinResult", "OptionalId", TRUE, ;
+            "A preserved-side nullable field should stay nullable")
+        VerifyFieldNullability("SelectNullJoinResult", "RightId", TRUE, ;
+            "A NULL-extended right-side field should be nullable")
+        VerifyFieldNullability("SelectNullJoinResult", "LeftExpr", FALSE, ;
+            "A computed expression over preserved nonnullable fields should stay nonnullable")
+        VerifyFieldNullability("SelectNullJoinResult", "RightExpr", TRUE, ;
+            "A computed expression over NULL-extended fields should be nullable")
+        USE IN SelectNullJoinResult
+
+        SELECT a.Id AS AId, b.Id AS BId, c.Id AS CId ;
+            FROM select_null_left a LEFT JOIN select_null_right b ON a.Id = b.Id ;
+            LEFT JOIN select_null_third c ON b.Id = c.Id ;
+            ORDER BY a.Id INTO CURSOR SelectNullChainResult
+        VerifyTable(2, "Chained LEFT JOIN nullability should retain NULL extension", FALSE, ;
+            { {1, 1, 1}, {2, NULL, NULL} })
+        VerifyFieldNullability("SelectNullChainResult", "AId", FALSE, ;
+            "The preserved source should remain nonnullable in a chained LEFT JOIN")
+        VerifyFieldNullability("SelectNullChainResult", "BId", TRUE, ;
+            "The first optional source should be nullable in a chained LEFT JOIN")
+        VerifyFieldNullability("SelectNullChainResult", "CId", TRUE, ;
+            "The second optional source should be nullable in a chained LEFT JOIN")
+        USE IN SelectNullChainResult
+
+        SELECT COUNT(*) AS RowCount, COUNT(r.Id) AS MatchCount, SUM(r.Id) AS TotalId, ;
+               AVG(r.Id) AS AverageId, MIN(r.Id) AS MinimumId, MAX(r.Id) AS MaximumId ;
+            FROM select_null_left l LEFT JOIN select_null_right r ON l.Id = r.Id ;
+            INTO CURSOR SelectNullAggregateResult
+        VerifyTable(1, "Aggregate nullability query should return one row", FALSE, ;
+            { {2, 1, 1, 1, 1, 1} })
+        VerifyFieldNullability("SelectNullAggregateResult", "RowCount", FALSE, ;
+            "COUNT(*) should be nonnullable")
+        VerifyFieldNullability("SelectNullAggregateResult", "MatchCount", FALSE, ;
+            "COUNT(field) should be nonnullable")
+        VerifyFieldNullability("SelectNullAggregateResult", "TotalId", TRUE, ;
+            "SUM should be nullable")
+        VerifyFieldNullability("SelectNullAggregateResult", "AverageId", TRUE, ;
+            "AVG should be nullable")
+        VerifyFieldNullability("SelectNullAggregateResult", "MinimumId", TRUE, ;
+            "MIN should be nullable")
+        VerifyFieldNullability("SelectNullAggregateResult", "MaximumId", TRUE, ;
+            "MAX should be nullable")
+    FINALLY
+        IF Used("SelectNullJoinResult")
+            USE IN SelectNullJoinResult
+        ENDIF
+        IF Used("SelectNullChainResult")
+            USE IN SelectNullChainResult
+        ENDIF
+        IF Used("SelectNullAggregateResult")
+            USE IN SelectNullAggregateResult
+        ENDIF
+        IF Used("select_null_left")
+            USE IN select_null_left
+        ENDIF
+        IF Used("select_null_right")
+            USE IN select_null_right
+        ENDIF
+        IF Used("select_null_third")
+            USE IN select_null_third
         ENDIF
     END TRY
     RETURN

@@ -215,15 +215,12 @@ CLASS SqlCompositeExpressionContext INHERIT SqlExpressionContext
         RETURN result
 END CLASS
 
-/// Scalar function call retained as an argument list so expression visitors
-/// can share composite traversal while inference can use function semantics.
+/// Scalar function call whose inherited expression list contains its arguments.
 CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
     PROPERTY FunctionName AS STRING AUTO
     PROPERTY FunctionToken AS XToken AUTO
-    PROPERTY Arguments AS IList<SqlExpressionContext> AUTO
     CONSTRUCTOR()
-        SELF:Arguments := List<SqlExpressionContext>{}
-        SELF:Exprs := SELF:Arguments
+        SELF:Exprs := List<SqlExpressionContext>{}
         SELF:Names := List<SqlNameExpressionContext>{}
         RETURN
     OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
@@ -234,7 +231,7 @@ CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
 
     PRIVATE METHOD BuildFunctionCall(sb AS StringBuilder, ;
         tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        IF FunctionName:Equals("INLIST", StringComparison.OrdinalIgnoreCase) .AND. Arguments:Count >= 2
+        IF FunctionName:Equals("INLIST", StringComparison.OrdinalIgnoreCase) .AND. Exprs:Count >= 2
             IF FunctionToken != NULL
                 sb:Append(FunctionToken:Leadingws)
             ENDIF
@@ -245,7 +242,7 @@ CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
             ENDIF
             sb:Append(FunctionName)
             sb:Append("(")
-            FOR LOCAL argumentIndex := 0 AS INT TO Arguments:Count - 1
+            FOR LOCAL argumentIndex := 0 AS INT TO Exprs:Count - 1
                 IF argumentIndex > 0
                     sb:Append(", ")
                 ENDIF
@@ -257,9 +254,9 @@ CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
     PRIVATE METHOD AppendArgument(sb AS StringBuilder, argumentIndex AS INT, ;
         tableAliases AS IDictionary<STRING,STRING>) AS VOID
         IF tableAliases == NULL
-            Arguments[argumentIndex]:BuildString(sb)
+            Exprs[argumentIndex]:BuildString(sb)
         ELSE
-            Arguments[argumentIndex]:BuildStringWithFieldResolution(sb, tableAliases)
+            Exprs[argumentIndex]:BuildStringWithFieldResolution(sb, tableAliases)
         ENDIF
 
     PRIVATE METHOD BuildNullPropagatingInList(sb AS StringBuilder, ;
@@ -271,14 +268,14 @@ CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
         sb:Append("), .NULL., IIF(")
         sb:Append(FunctionName)
         sb:Append("(")
-        FOR LOCAL argumentIndex := 0 AS INT TO Arguments:Count - 1
+        FOR LOCAL argumentIndex := 0 AS INT TO Exprs:Count - 1
             IF argumentIndex > 0
                 sb:Append(", ")
             ENDIF
             SELF:AppendArgument(sb, argumentIndex, tableAliases)
         NEXT
         sb:Append("), .T., IIF(")
-        FOR LOCAL argumentIndex := 1 AS INT TO Arguments:Count - 1
+        FOR LOCAL argumentIndex := 1 AS INT TO Exprs:Count - 1
             IF argumentIndex > 1
                 sb:Append(" .OR. ")
             ENDIF

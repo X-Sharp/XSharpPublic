@@ -420,7 +420,7 @@ PARTIAL CLASS SQLParser
                                 IF argument == NULL
                                     THROW ArgumentException{"Expected function argument", "SQLParser"}
                                 ENDIF
-                                functionCall:Arguments:Add(argument)
+                                functionCall:Exprs:Add(argument)
                                 SELF:AddExpressionNames(argument, functionCall:Names)
                                 IF SELF:Expect(XTokenType.COMMA)
                                     IF SELF:Matches(XTokenType.RPAREN) .OR. SELF:Eos()
@@ -436,9 +436,9 @@ PARTIAL CLASS SQLParser
                                 functionToken:Text, "SQLParser"}
                         ENDIF
                         VAR normalizedFunction := functionCall:FunctionName:ToUpperInvariant()
-                        IF normalizedFunction == "ISNULL" .AND. functionCall:Arguments:Count != 1
+                        IF normalizedFunction == "ISNULL" .AND. functionCall:Exprs:Count != 1
                             THROW ArgumentException{"ISNULL requires exactly one argument", "SQLParser"}
-                        ELSEIF normalizedFunction == "INLIST" .AND. functionCall:Arguments:Count < 2
+                        ELSEIF normalizedFunction == "INLIST" .AND. functionCall:Exprs:Count < 2
                             THROW ArgumentException{"INLIST requires a value and at least one list item", "SQLParser"}
                         ENDIF
                         terms:Add(functionCall)

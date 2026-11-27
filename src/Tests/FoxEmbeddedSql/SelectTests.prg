@@ -2890,6 +2890,73 @@ FUNCTION TestHashJoin() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestSelectFunctionProjections() AS VOID
+    CREATE CURSOR select_function_source (Id I NOT NULL, OptionalId I NULL)
+    INSERT INTO select_function_source VALUES (1, NULL)
+    INSERT INTO select_function_source VALUES (2, 2)
+    INSERT INTO select_function_source VALUES (3, 3)
+
+    TRY
+        SELECT (.T.) AS TrueValue, (Id = 1) AS IdEqOne, ;
+               (OptionalId = 2) AS OptEqTwo, ISNULL(OptionalId) AS IsNullVal, ;
+               INLIST(Id, 1, 2) AS InListVal ;
+            FROM select_function_source ORDER BY Id INTO CURSOR SelectFunctionResult
+        VerifyTable(3, "VFP logical and function projections should preserve values", FALSE, ;
+            { {.T., .T., NULL, .T., .T.}, {.T., .F., .T., .F., .T.}, {.T., .F., .F., .F., .F.} })
+        VerifyFieldType("SelectFunctionResult", "TrueValue", "L", "Logical literals should retain logical type")
+        VerifyFieldType("SelectFunctionResult", "IdEqOne", "L", "Comparisons should retain logical type")
+        VerifyFieldType("SelectFunctionResult", "IsNullVal", "L", "ISNULL should return logical")
+        VerifyFieldType("SelectFunctionResult", "InListVal", "L", "INLIST should return logical")
+        VerifyFieldNullability("SelectFunctionResult", "TrueValue", FALSE, ;
+            "Logical literals should be nonnullable")
+        VerifyFieldNullability("SelectFunctionResult", "IdEqOne", FALSE, ;
+            "Comparison of nonnullable operands should be nonnullable")
+        VerifyFieldNullability("SelectFunctionResult", "OptEqTwo", TRUE, ;
+            "Comparison with a nullable operand should be nullable")
+        VerifyFieldNullability("SelectFunctionResult", "IsNullVal", FALSE, ;
+            "ISNULL should always return a nonnullable logical value")
+        VerifyFieldNullability("SelectFunctionResult", "InListVal", FALSE, ;
+            "INLIST with nonnullable arguments should be nonnullable")
+        USE IN SelectFunctionResult
+
+        SELECT INLIST(OptionalId, 1, 2) AS NullVal, ;
+               INLIST(Id, NULL, 2) AS NullList ;
+            FROM select_function_source ORDER BY Id INTO CURSOR SelectFunctionNullResult
+        VerifyTable(3, "INLIST should propagate NULL from its arguments", FALSE, ;
+            { {NULL, NULL}, {.T., .T.}, {.F., NULL} })
+        VerifyFieldNullability("SelectFunctionNullResult", "NullVal", TRUE, ;
+            "INLIST should be nullable when its first argument is nullable")
+        VerifyFieldNullability("SelectFunctionNullResult", "NullList", TRUE, ;
+            "INLIST should be nullable when a list argument is NULL")
+        USE IN SelectFunctionNullResult
+
+        SELECT INLIST(ISNULL(OptionalId), .T., .F.) AS NestedVal, ;
+               ISNULL(INLIST(OptionalId, 1, 2)) AS WrappedVal ;
+            FROM select_function_source ORDER BY Id INTO CURSOR SelectFunctionNestedResult
+        VerifyTable(3, "Nested function calls should preserve VFP function semantics", FALSE, ;
+            { {.T., .T.}, {.T., .F.}, {.T., .F.} })
+        VerifyFieldType("SelectFunctionNestedResult", "NestedVal", "L", ;
+            "Nested INLIST should retain logical type")
+        VerifyFieldNullability("SelectFunctionNestedResult", "NestedVal", FALSE, ;
+            "Nested calls with nonnullable arguments should be nonnullable")
+        VerifyFieldNullability("SelectFunctionNestedResult", "WrappedVal", FALSE, ;
+            "ISNULL should clear nullable metadata from its argument")
+    FINALLY
+        IF Used("SelectFunctionResult")
+            USE IN SelectFunctionResult
+        ENDIF
+        IF Used("SelectFunctionNullResult")
+            USE IN SelectFunctionNullResult
+        ENDIF
+        IF Used("SelectFunctionNestedResult")
+            USE IN SelectFunctionNestedResult
+        ENDIF
+        IF Used("select_function_source")
+            USE IN select_function_source
+        ENDIF
+    END TRY
+    RETURN
+
 FUNCTION TestSelectNullability() AS VOID
     CREATE CURSOR select_null_left (Id I NOT NULL, OptionalId I NULL)
     CREATE CURSOR select_null_right (Id I NOT NULL, Value I NOT NULL)

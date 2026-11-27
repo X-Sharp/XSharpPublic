@@ -274,6 +274,26 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN FALSE
 
+    PRIVATE METHOD AddExpressionNames(expression AS SqlExpressionContext, ;
+        names AS IList<SqlNameExpressionContext>) AS VOID
+        IF expression IS SqlNameExpressionContext VAR nameExpression
+            names:Add(nameExpression)
+        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
+            SELF:AddExpressionNames(parenExpression:Expr, names)
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
+            SELF:AddExpressionNames(prefixExpression:Expr, names)
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
+            SELF:AddExpressionNames(binaryExpression:Left, names)
+            SELF:AddExpressionNames(binaryExpression:Right, names)
+        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
+            FOREACH VAR child IN compositeExpression:Exprs
+                SELF:AddExpressionNames(child, names)
+            NEXT
+        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
+            SELF:AddExpressionNames(aggregateExpression:Argument, names)
+        ENDIF
+        RETURN
+
     PRIVATE METHOD ParseExpressionTerm() AS SqlExpressionContext
         VAR done := FALSE
         VAR hasComplexTerms := FALSE
@@ -369,9 +389,11 @@ PARTIAL CLASS SQLParser
                         SELF:Lt1:Text:Equals("AVG", StringComparison.OrdinalIgnoreCase) .OR. ;
                         SELF:Lt1:Text:Equals("MIN", StringComparison.OrdinalIgnoreCase) .OR. ;
                         SELF:Lt1:Text:Equals("MAX", StringComparison.OrdinalIgnoreCase))
-                        VAR functionName := SELF:ConsumeAndGetText()
+                        VAR aggregateToken := SELF:ConsumeAndGet()
+                        VAR functionName := aggregateToken:Text
                         SELF:Consume() // opening parenthesis
-                        VAR aggregate := SqlAggregateExpressionContext{} { FunctionName := functionName:ToUpperInvariant() }
+                        VAR aggregate := SqlAggregateExpressionContext{} { ;
+                            FunctionName := functionName:ToUpperInvariant(), FunctionToken := aggregateToken }
                         AddPartialTerm()
                         IF SELF:Matches(XTokenType.MULT)
                             aggregate:IsStar := TRUE
@@ -385,6 +407,45 @@ PARTIAL CLASS SQLParser
                         terms:Add(aggregate)
                         hasComplexTerms := TRUE
                         hasAggregateTerm := TRUE
+                        LOOP
+                    ENDIF
+                    IF SELF:La2 == XTokenType.LPAREN
+                        VAR functionToken := SELF:ConsumeAndGet()
+                        SELF:Consume() // opening parenthesis
+                        VAR functionCall := SqlFunctionCallExpressionContext{} { ;
+                            FunctionName := functionToken:Text, FunctionToken := functionToken }
+                        IF !SELF:Matches(XTokenType.RPAREN)
+                            DO WHILE TRUE
+                                VAR argument := SELF:ParseExpressionContext()
+                                IF argument == NULL
+                                    THROW ArgumentException{"Expected function argument", "SQLParser"}
+                                ENDIF
+                                functionCall:Arguments:Add(argument)
+                                SELF:AddExpressionNames(argument, functionCall:Names)
+                                IF SELF:Expect(XTokenType.COMMA)
+                                    IF SELF:Matches(XTokenType.RPAREN) .OR. SELF:Eos()
+                                        THROW ArgumentException{"Expected function argument after comma", "SQLParser"}
+                                    ENDIF
+                                    LOOP
+                                ENDIF
+                                EXIT
+                            ENDDO
+                        ENDIF
+                        IF !SELF:Expect(XTokenType.RPAREN)
+                            THROW ArgumentException{"Expected closing parenthesis for function " + ;
+                                functionToken:Text, "SQLParser"}
+                        ENDIF
+                        VAR normalizedFunction := functionCall:FunctionName:ToUpperInvariant()
+                        IF normalizedFunction == "ISNULL" .AND. functionCall:Arguments:Count != 1
+                            THROW ArgumentException{"ISNULL requires exactly one argument", "SQLParser"}
+                        ELSEIF normalizedFunction == "INLIST" .AND. functionCall:Arguments:Count < 2
+                            THROW ArgumentException{"INLIST requires a value and at least one list item", "SQLParser"}
+                        ENDIF
+                        terms:Add(functionCall)
+                        hasComplexTerms := TRUE
+                        IF SELF:ContainsScalarSubqueryExpression(functionCall)
+                            hasScalarSubqueryTerm := TRUE
+                        ENDIF
                         LOOP
                     ENDIF
                     VAR idTokens := List<XToken>{}

@@ -117,6 +117,22 @@ FUNCTION VerifyFieldNullability(cursorName AS STRING, fieldName AS STRING, ;
     ENDIF
     RETURN
 
+FUNCTION VerifyFieldType(cursorName AS STRING, fieldName AS STRING, ;
+    expectedType AS STRING, message AS STRING) AS VOID
+    IF !Used(cursorName)
+        THROW Exception{message + " (result cursor is not open: " + cursorName + ")"}
+    ENDIF
+    VAR fieldPosition := (cursorName)->FieldPos(fieldName)
+    IF fieldPosition == 0
+        THROW Exception{message + " (field does not exist: " + fieldName + ")"}
+    ENDIF
+    VAR fieldInfo := (cursorName)->DbStruct()[fieldPosition]
+    LOCAL actualType := ((STRING)fieldInfo[2]):ToUpperInvariant() AS STRING
+    IF actualType != expectedType:ToUpperInvariant()
+        THROW Exception{message + " (expected type=" + expectedType + ", got type=" + actualType + ")"}
+    ENDIF
+    RETURN
+
 FUNCTION VerifyTable(expectedRecords AS DWORD, message AS STRING, closeTable := TRUE AS LOGIC) AS VOID STRICT
     LOCAL actualCount AS DWORD
     actualCount := RecCount()

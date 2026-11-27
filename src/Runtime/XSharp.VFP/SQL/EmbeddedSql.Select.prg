@@ -603,6 +603,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF expression IS SqlAggregateExpressionContext VAR aggregate
             RETURN AggregateLiteral(AggregateValue(aggregate, group))
         ENDIF
+        IF expression IS SqlFunctionCallExpressionContext VAR functionCall
+            VAR functionArguments := List<STRING>{}
+            FOREACH VAR argument IN functionCall:Arguments
+                functionArguments:Add(GroupExpressionValue(argument, selectCtx, group, aggregates, groupExpressions))
+            NEXT
+            RETURN functionCall:FunctionName + "(" + String.Join(", ", functionArguments) + ")"
+        ENDIF
         IF expression IS SqlNameExpressionContext VAR name
             FOR LOCAL selectIndex := 0 AS INT TO selectCtx:FieldSelectionList:Count - 1
                 IF !String.IsNullOrEmpty(selectCtx:FieldSelectionList[selectIndex]:Alias) .AND. ;
@@ -2168,6 +2175,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
             RETURN IsSelectProjectionNullable(binaryExpression:Left, selectCtx) .OR. ;
                    IsSelectProjectionNullable(binaryExpression:Right, selectCtx)
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
+            VAR functionName := functionCall:FunctionName:ToUpperInvariant()
+            IF functionName == "ISNULL"
+                RETURN FALSE
+            ELSEIF functionName == "INLIST"
+                FOREACH VAR argument IN functionCall:Arguments
+                    IF IsSelectProjectionNullable(argument, selectCtx)
+                        RETURN TRUE
+                    ENDIF
+                NEXT
+                RETURN FALSE
+            ENDIF
+            RETURN TRUE
         ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
             FOREACH VAR child IN compositeExpression:Exprs
                 IF IsSelectProjectionNullable(child, selectCtx)
@@ -2398,6 +2418,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             RETURN InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables)
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
+            VAR functionName := functionCall:FunctionName:ToUpperInvariant()
+            IF functionName == "ISNULL" .OR. functionName == "INLIST"
+                // ExecuteSelectCore refines the nullable flag using the same
+                // function rules and the active source schemas.
+                RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            ENDIF
+            RETURN NULL
         ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
             LOCAL numericOnly := TRUE AS LOGIC
             LOCAL characterOnly := TRUE AS LOGIC
@@ -4149,6 +4177,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 argumentName := aggregateName:Name
             ENDIF
             result := functionName + "_" + argumentName
+        ELSEIF expr IS SqlFunctionCallExpressionContext VAR functionCall
+            result := functionCall:FunctionName
         ELSEIF expr IS SqlCompositeExpressionContext VAR compCtx
             VAR expressionAggregates := List<SqlAggregateExpressionContext>{}
             CollectAggregates(expr, expressionAggregates)

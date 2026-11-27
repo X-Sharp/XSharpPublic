@@ -151,11 +151,15 @@ END CLASS
 /// ORDER BY consumers can distinguish it from an ordinary scalar function.
 CLASS SqlAggregateExpressionContext INHERIT SqlExpressionContext
     PROPERTY FunctionName AS STRING AUTO
+    PROPERTY FunctionToken AS XToken AUTO
     PROPERTY Argument AS SqlExpressionContext AUTO
     PROPERTY IsStar AS LOGIC AUTO
     CONSTRUCTOR()
         RETURN
     OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
+        IF FunctionToken != NULL
+            sb:Append(FunctionToken:Leadingws)
+        ENDIF
         sb:Append(FunctionName)
         sb:Append("(")
         IF IsStar
@@ -165,6 +169,9 @@ CLASS SqlAggregateExpressionContext INHERIT SqlExpressionContext
         ENDIF
         sb:Append(")")
     OVERRIDE METHOD BuildStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
+        IF FunctionToken != NULL
+            sb:Append(FunctionToken:Leadingws)
+        ENDIF
         sb:Append(FunctionName)
         sb:Append("(")
         IF IsStar
@@ -206,6 +213,81 @@ CLASS SqlCompositeExpressionContext INHERIT SqlExpressionContext
             NEXT
         NEXT
         RETURN result
+END CLASS
+
+/// Scalar function call retained as an argument list so expression visitors
+/// can share composite traversal while inference can use function semantics.
+CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
+    PROPERTY FunctionName AS STRING AUTO
+    PROPERTY FunctionToken AS XToken AUTO
+    PROPERTY Arguments AS IList<SqlExpressionContext> AUTO
+    CONSTRUCTOR()
+        SELF:Arguments := List<SqlExpressionContext>{}
+        SELF:Exprs := SELF:Arguments
+        SELF:Names := List<SqlNameExpressionContext>{}
+        RETURN
+    OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
+        SELF:BuildFunctionCall(sb, NULL)
+    OVERRIDE METHOD BuildStringWithFieldResolution(sb AS StringBuilder, ;
+        tableAliases AS IDictionary<STRING,STRING>) AS VOID
+        SELF:BuildFunctionCall(sb, tableAliases)
+
+    PRIVATE METHOD BuildFunctionCall(sb AS StringBuilder, ;
+        tableAliases AS IDictionary<STRING,STRING>) AS VOID
+        IF FunctionName:Equals("INLIST", StringComparison.OrdinalIgnoreCase) .AND. Arguments:Count >= 2
+            IF FunctionToken != NULL
+                sb:Append(FunctionToken:Leadingws)
+            ENDIF
+            SELF:BuildNullPropagatingInList(sb, tableAliases)
+        ELSE
+            IF FunctionToken != NULL
+                sb:Append(FunctionToken:Leadingws)
+            ENDIF
+            sb:Append(FunctionName)
+            sb:Append("(")
+            FOR LOCAL argumentIndex := 0 AS INT TO Arguments:Count - 1
+                IF argumentIndex > 0
+                    sb:Append(", ")
+                ENDIF
+                SELF:AppendArgument(sb, argumentIndex, tableAliases)
+            NEXT
+            sb:Append(")")
+        ENDIF
+
+    PRIVATE METHOD AppendArgument(sb AS StringBuilder, argumentIndex AS INT, ;
+        tableAliases AS IDictionary<STRING,STRING>) AS VOID
+        IF tableAliases == NULL
+            Arguments[argumentIndex]:BuildString(sb)
+        ELSE
+            Arguments[argumentIndex]:BuildStringWithFieldResolution(sb, tableAliases)
+        ENDIF
+
+    PRIVATE METHOD BuildNullPropagatingInList(sb AS StringBuilder, ;
+        tableAliases AS IDictionary<STRING,STRING>) AS VOID
+        // X#'s runtime INLIST returns LOGIC and cannot represent VFP's NULL
+        // result. Preserve VFP's three-valued result around that call.
+        sb:Append("IIF(ISNULL(")
+        SELF:AppendArgument(sb, 0, tableAliases)
+        sb:Append("), .NULL., IIF(")
+        sb:Append(FunctionName)
+        sb:Append("(")
+        FOR LOCAL argumentIndex := 0 AS INT TO Arguments:Count - 1
+            IF argumentIndex > 0
+                sb:Append(", ")
+            ENDIF
+            SELF:AppendArgument(sb, argumentIndex, tableAliases)
+        NEXT
+        sb:Append("), .T., IIF(")
+        FOR LOCAL argumentIndex := 1 AS INT TO Arguments:Count - 1
+            IF argumentIndex > 1
+                sb:Append(" .OR. ")
+            ENDIF
+            sb:Append("ISNULL(")
+            SELF:AppendArgument(sb, argumentIndex, tableAliases)
+            sb:Append(")")
+        NEXT
+        sb:Append(", .NULL., .F.)))")
+
 END CLASS
 
 CLASS SqlParenExpressionContext INHERIT SqlExpressionContext
@@ -329,6 +411,64 @@ END CLASS
 CLASS SqlCompareExpressionContext INHERIT SqlBinaryExpressionContext
     CONSTRUCTOR()
         RETURN
+
+    OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
+        SELF:BuildNullPropagatingString(sb, NULL)
+
+    OVERRIDE METHOD BuildStringWithFieldResolution(sb AS StringBuilder, ;
+        tableAliases AS IDictionary<STRING,STRING>) AS VOID
+        SELF:BuildNullPropagatingString(sb, tableAliases)
+
+    PRIVATE METHOD BuildNullPropagatingString(sb AS StringBuilder, ;
+        tableAliases AS IDictionary<STRING,STRING>) AS VOID
+        // Evaluate operands in an IIF expression so a NULL comparison remains
+        // NULL in SELECT output instead of becoming a false logical value.
+        sb:Append(SELF:GetLeadingWhitespace(Left))
+        sb:Append("IIF(ISNULL(")
+        IF tableAliases == NULL
+            Left:BuildString(sb)
+        ELSE
+            Left:BuildStringWithFieldResolution(sb, tableAliases)
+        ENDIF
+        sb:Append(") .OR. ISNULL(")
+        IF tableAliases == NULL
+            Right:BuildString(sb)
+        ELSE
+            Right:BuildStringWithFieldResolution(sb, tableAliases)
+        ENDIF
+        sb:Append("), .NULL., (")
+        IF tableAliases == NULL
+            Left:BuildString(sb)
+        ELSE
+            Left:BuildStringWithFieldResolution(sb, tableAliases)
+        ENDIF
+        sb:Append(Op:Leadingws)
+        sb:Append(Op:Text)
+        IF tableAliases == NULL
+            Right:BuildString(sb)
+        ELSE
+            Right:BuildStringWithFieldResolution(sb, tableAliases)
+        ENDIF
+        sb:Append("))")
+
+    PRIVATE METHOD GetLeadingWhitespace(expression AS SqlExpressionContext) AS STRING
+        IF expression IS SqlSimpleExpressionContext VAR simpleExpression .AND. ;
+           simpleExpression:Tokens != NULL .AND. simpleExpression:Tokens:Count > 0
+            RETURN simpleExpression:Tokens[0]:Leadingws
+        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
+            RETURN parenExpression:Open:Leadingws
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
+            RETURN prefixExpression:Op:Leadingws
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
+            RETURN SELF:GetLeadingWhitespace(binaryExpression:Left)
+        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression .AND. ;
+               aggregateExpression:FunctionToken != NULL
+            RETURN aggregateExpression:FunctionToken:Leadingws
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionExpression .AND. ;
+               functionExpression:FunctionToken != NULL
+            RETURN functionExpression:FunctionToken:Leadingws
+        ENDIF
+        RETURN ""
 END CLASS
 
 CLASS SqlExistsSubqueryExpressionContext INHERIT SqlExpressionContext

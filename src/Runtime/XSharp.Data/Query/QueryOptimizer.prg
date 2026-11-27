@@ -116,6 +116,11 @@ PUBLIC CLASS QueryOptimizer
 
     PRIVATE STATIC METHOD IsOptimizable(expression AS SqlExpressionContext, tableAliases AS Dictionary<STRING, STRING>) AS LOGIC
         // An expression is optimizable if it depends on at most one table and contains comparisons
+        // Scalar function calls remain residual predicates until a function-specific
+        // rewrite can prove candidate generation preserves their NULL semantics.
+        IF expression IS SqlFunctionCallExpressionContext
+            RETURN FALSE
+        ENDIF
         IF expression IS SqlSimpleExpressionContext .OR. expression IS SqlCompositeExpressionContext
             LOCAL dependencies := expression:GetTableDependencies(tableAliases) as IList<STRING>
             RETURN dependencies:Count <= 1

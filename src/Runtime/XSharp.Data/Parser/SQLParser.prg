@@ -41,6 +41,7 @@ PARTIAL CLASS SQLParser
     PRIVATE METHOD Lt(nToken AS LONG) AS XToken => _list:Lt(nToken)
     PRIVATE METHOD Eoi() AS LOGIC => _list:Eoi()
     PRIVATE METHOD Eos() AS LOGIC => _list:Eos()
+    PRIVATE METHOD Promote(t AS XTokenType) AS VOID => _list:Promote(1, t)
     PRIVATE METHOD Consume() AS VOID =>_list:Consume()
     PRIVATE METHOD ConsumeAndGet() AS XToken => _list:ConsumeAndGet()
     PRIVATE METHOD ConsumeAndGetAny(nTypes PARAMS XTokenType[]) AS XToken => _list:ConsumeAndGetAny(nTypes)

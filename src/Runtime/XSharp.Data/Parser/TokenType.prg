@@ -179,6 +179,24 @@ ENUM XTokenType
     MEMBER LAST_KEYWORD
 #endregion
 
+#region Aggregate functions
+    MEMBER FIRST_AGGREGATE
+    MEMBER COUNT
+    MEMBER CNT
+    MEMBER SUM
+    MEMBER AVG
+    MEMBER MIN
+    MEMBER MAX
+    MEMBER LAST_AGGREGATE
+#endregion
+
+#region Special functions
+    MEMBER FIRST_FUNCTION
+    MEMBER ISNULL
+    MEMBER INLIST
+    MEMBER LAST_FUNCTION
+#endregion
+
 END ENUM
 
 

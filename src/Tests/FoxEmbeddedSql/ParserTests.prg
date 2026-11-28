@@ -834,6 +834,12 @@ FUNCTION TestSqlParser () AS VOID
         THROW Exception{"Chained comparison metadata should include names after literal operands"}
     ENDIF
 
+    VAR spacedComparisonSql := " a  =  b = c"
+    VAR spacedComparison := ParseSqlExpressionForTest(spacedComparisonSql)
+    IF spacedComparison:ToString() != spacedComparisonSql
+        THROW Exception{"Comparison token rendering should preserve leading whitespace"}
+    ENDIF
+
     VAR functionExpressionSql := "amount + customfunc(tax) + SUM(price)"
     VAR functionExpression := ParseSqlExpressionForTest(functionExpressionSql)
     IF !(functionExpression IS SqlBinaryExpressionContext VAR functionArithmetic) .OR. ;
@@ -857,6 +863,18 @@ FUNCTION TestSqlParser () AS VOID
        !(multiplyRoot:Left IS SqlParenExpressionContext) .OR. ;
        parenthesizedArithmetic:ToString() != "(a + b) * c"
         THROW Exception{"Parentheses should preserve explicit arithmetic grouping"}
+    ENDIF
+
+    VAR spacedArithmeticSql := "  ( amount   +  tax ) *  2"
+    VAR spacedArithmetic := ParseSqlExpressionForTest(spacedArithmeticSql)
+    IF spacedArithmetic:ToString() != spacedArithmeticSql
+        THROW Exception{"Expression token rendering should preserve whitespace across terms and operators"}
+    ENDIF
+
+    VAR spacedCallSql := "  SUM( price) +  customfunc( tax)"
+    VAR spacedCall := ParseSqlExpressionForTest(spacedCallSql)
+    IF spacedCall:ToString() != spacedCallSql
+        THROW Exception{"Function and aggregate token rendering should preserve leading whitespace"}
     ENDIF
     VAR powerAssociativity := ParseSqlExpressionForTest("2 ^ 3 ^ 2")
     IF !(powerAssociativity IS SqlBinaryExpressionContext VAR powerRoot) .OR. ;

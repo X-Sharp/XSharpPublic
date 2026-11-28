@@ -27,7 +27,6 @@ CLASS XToken
         SELF:StrValue:= strvalue
         SELF:_lexer  := lexer
 
-
 	PUBLIC OVERRIDE METHOD ToString() AS STRING
 		RETURN IIF((!String.IsNullOrEmpty(SELF:StrValue)) , SELF:StrValue , SELF:Type:ToString() )
 
@@ -39,8 +38,6 @@ CLASS XToken
             Return _lexer:GetText(SELF)
         END GET
     END PROPERTY
-
-
 END CLASS
 
 ENUM XChannel

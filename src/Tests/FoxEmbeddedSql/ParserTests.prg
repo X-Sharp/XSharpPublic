@@ -811,6 +811,41 @@ FUNCTION TestSqlParser () AS VOID
         PrintContext(ctx)
     ENDIF
 
+    VAR chainedComparison := ParseSqlExpressionForTest("a = b = c")
+    IF !(chainedComparison IS SqlCompositeExpressionContext)
+        THROW Exception{"Parser did not preserve a chained comparison as a composite expression"}
+    ENDIF
+    VAR chainedComparisonContext := (SqlCompositeExpressionContext)chainedComparison
+    IF chainedComparisonContext:Names:Count != 3 .OR. ;
+       chainedComparisonContext:Names[0]:Name != "a" .OR. ;
+       chainedComparisonContext:Names[1]:Name != "b" .OR. ;
+       chainedComparisonContext:Names[2]:Name != "c" .OR. ;
+       chainedComparison:ToString() != "a = b = c"
+        THROW Exception{"Chained comparisons should retain each identifier once and in source order"}
+    ENDIF
+
+    VAR chainedComparisonAfterLiteral := ParseSqlExpressionForTest("a = 1 = b")
+    IF !(chainedComparisonAfterLiteral IS SqlCompositeExpressionContext)
+        THROW Exception{"Parser did not preserve a comparison chain with a literal operand"}
+    ENDIF
+    VAR literalComparisonContext := (SqlCompositeExpressionContext)chainedComparisonAfterLiteral
+    IF literalComparisonContext:Names:Count != 2 .OR. ;
+       literalComparisonContext:Names[0]:Name != "a" .OR. ;
+       literalComparisonContext:Names[1]:Name != "b" .OR. ;
+       chainedComparisonAfterLiteral:ToString() != "a = 1 = b"
+        THROW Exception{"Chained comparison metadata should include names after literal operands"}
+    ENDIF
+
+    FOREACH VAR functionExpressionSql IN <STRING>{ ;
+        "amount + ISNULL(tax) + SUM(price)", ;
+        "amount + customfunc(tax) + SUM(price)" }
+        VAR functionExpression := ParseSqlExpressionForTest(functionExpressionSql)
+        IF !(functionExpression IS SqlCompositeExpressionContext) .OR. ;
+           functionExpression:ToString() != functionExpressionSql
+            THROW Exception{"Function calls should remain in source order with surrounding operators: " + functionExpressionSql}
+        ENDIF
+    NEXT
+
     VAR chainedAnd := ParseSqlExpressionForTest("a = 1 AND b = 2 AND c = 3")
     IF ! (chainedAnd IS SqlLogicExpressionContext)
         THROW Exception{"Parser did not return a logical expression for chained AND"}

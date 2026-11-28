@@ -308,7 +308,7 @@ PARTIAL CLASS SQLParser
                     VAR a := SELF:ParseExpressionTerm()
                     IF a IS SqlCompositeExpressionContext VAR ca
                         names:AddRange(ca:Names)
-                    ELSEIF r IS SqlNameExpressionContext VAR na
+                    ELSEIF a IS SqlNameExpressionContext VAR na
                         names:Add(na)
                     ENDIF
                     terms:Add(a)
@@ -467,6 +467,7 @@ PARTIAL CLASS SQLParser
                         functionToken := SELF:ConsumeAndGet()
                     ENDIF
                     SELF:Consume() // opening parenthesis
+                    AddPartialTerm()
                     VAR functionCall := SqlFunctionCallExpressionContext{} { ;
                         FunctionName := functionToken:Text, FunctionToken := functionToken }
                     IF !SELF:Matches(XTokenType.RPAREN)

@@ -223,11 +223,13 @@ PARTIAL CLASS SQLParser
         RETURN subquery
 
     PRIVATE METHOD ParseCompareExpression() AS SqlExpressionContext
-        IF SELF:Expect(XTokenType.EXISTS)
+        IF SELF:Matches(XTokenType.EXISTS)
+            VAR existsToken := SELF:ConsumeAndGet()
             IF !SELF:Expect(XTokenType.LPAREN)
                 THROW ArgumentException{"Expected opening parenthesis after EXISTS", "SQLParser"}
             ENDIF
-            RETURN SqlExistsSubqueryExpressionContext{} { Subquery := SELF:ParseSubquery("EXISTS") }
+            RETURN SqlSubqueryExpressionContext{} { ;
+                LeadingToken := existsToken, Subquery := SELF:ParseSubquery("EXISTS") }
         ENDIF
 
         VAR e := SELF:ParseExpressionTerm()
@@ -237,7 +239,8 @@ PARTIAL CLASS SQLParser
             SELF:Consume()
             isNegated := TRUE
         ENDIF
-        IF SELF:Expect(XTokenType.IN)
+        IF SELF:Matches(XTokenType.IN)
+            VAR inToken := SELF:ConsumeAndGet()
             IF !SELF:Expect(XTokenType.LPAREN)
                 THROW ArgumentException{"Expected opening parenthesis after IN", "SQLParser"}
             ENDIF
@@ -258,7 +261,8 @@ PARTIAL CLASS SQLParser
                 ENDDO
                 RETURN listExpression
             ENDIF
-            RETURN SqlInSubqueryExpressionContext{} { ValueExpression := e, Subquery := SELF:ParseSubquery("IN"), IsNegated := isNegated }
+            RETURN SqlSubqueryExpressionContext{} { ;
+                LeadingToken := inToken, ValueExpression := e, Subquery := SELF:ParseSubquery("IN"), IsNegated := isNegated }
         ELSEIF isNegated
             THROW ArgumentException{"Expected IN after NOT", "SQLParser"}
         ENDIF
@@ -270,12 +274,12 @@ PARTIAL CLASS SQLParser
                 IF !SELF:Expect(XTokenType.LPAREN) .OR. !SELF:Matches(XTokenType.SELECT)
                     THROW ArgumentException{i"Expected SELECT subquery after {quantifier} SQLParser"}
                 ENDIF
-                RETURN SqlQuantifiedSubqueryExpressionContext{} { ;
-                    ValueExpression := e, Op := o, Quantifier := quantifier:Text:ToUpper(), Subquery := SELF:ParseSubquery(quantifier:Text) }
+                RETURN SqlSubqueryExpressionContext{} { ;
+                    LeadingToken := quantifier, ValueExpression := e, Op := o, Subquery := SELF:ParseSubquery(quantifier:Text) }
             ENDIF
             IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 == XTokenType.SELECT
-                SELF:Consume()
-                r := SqlScalarSubqueryExpressionContext{} { Subquery := SELF:ParseSubquery("scalar") }
+                VAR openParen := SELF:ConsumeAndGet()
+                r := SqlSubqueryExpressionContext{} { LeadingToken := openParen, Subquery := SELF:ParseSubquery("scalar") }
             ELSE
                 r := SELF:ParseExpressionTerm()
             ENDIF
@@ -311,7 +315,7 @@ PARTIAL CLASS SQLParser
         RETURN e
 
     PRIVATE METHOD ContainsScalarSubqueryExpression(expression AS SqlExpressionContext) AS LOGIC
-        IF expression IS SqlScalarSubqueryExpressionContext
+        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. subqueryExpression:IsScalar()
             RETURN TRUE
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
             RETURN SELF:ContainsScalarSubqueryExpression(parenExpression:Expr)
@@ -391,9 +395,9 @@ PARTIAL CLASS SQLParser
             CASE XTokenType.LPAREN
                 AddPartialTerm()
                 IF SELF:La2 == XTokenType.SELECT
-                    SELF:Consume() // opening parenthesis
+                    VAR openParen := SELF:ConsumeAndGet()
                     VAR scalarQuery := SELF:ParseSubquery("scalar")
-                    terms:Add(SqlScalarSubqueryExpressionContext{} { Subquery := scalarQuery })
+                    terms:Add(SqlSubqueryExpressionContext{} { LeadingToken := openParen, Subquery := scalarQuery })
                     hasComplexTerms := TRUE
                     hasScalarSubqueryTerm := TRUE
                     LOOP

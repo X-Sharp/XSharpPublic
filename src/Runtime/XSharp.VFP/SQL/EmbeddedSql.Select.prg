@@ -187,16 +187,13 @@ INTERNAL CLASS SqlThreeValuePredicate
     INTERNAL Left AS SqlThreeValuePredicate
     INTERNAL Right AS SqlThreeValuePredicate
     INTERNAL ValueBlock AS CODEBLOCK
-    INTERNAL Scalar AS SqlScalarSubqueryExpressionContext
-    INTERNAL InQuery AS SqlInSubqueryExpressionContext
-    INTERNAL QuantifiedQuery AS SqlQuantifiedSubqueryExpressionContext
-    INTERNAL ExistsQuery AS SqlExistsSubqueryExpressionContext
+    INTERNAL Subquery AS SqlSubqueryExpressionContext
     INTERNAL Items AS List<SqlThreeValuePredicate>
     INTERNAL Negated AS LOGIC
 
     INTERNAL METHOD Value() AS USUAL
-        IF SELF:Scalar != NULL
-            RETURN SELF:Scalar:Value
+        IF SELF:Subquery != NULL .AND. SELF:Subquery:IsScalar()
+            RETURN SELF:Subquery:Value
         ENDIF
         RETURN SELF:ValueBlock:Eval()
 
@@ -229,7 +226,7 @@ INTERNAL CLASS SqlThreeValuePredicate
             ENDIF
             RETURN IIF(leftOrState < 0 .OR. rightOrState < 0, -1, 0)
         CASE "EXISTS"
-            RETURN IIF(SELF:ExistsQuery:HasRows, 1, 0)
+            RETURN IIF(SELF:Subquery:HasRows, 1, 0)
         CASE "COMPARE"
             VAR leftValue := SELF:Left:Value()
             VAR rightValue := SELF:Right:Value()
@@ -259,8 +256,8 @@ INTERNAL CLASS SqlThreeValuePredicate
             LOCAL hasNull := FALSE AS LOGIC
             LOCAL found := FALSE AS LOGIC
             LOCAL itemCount AS INT
-            IF SELF:InQuery != NULL
-                itemCount := SELF:InQuery:Values:Count
+            IF SELF:Subquery != NULL
+                itemCount := SELF:Subquery:Values:Count
             ELSE
                 itemCount := SELF:Items:Count
             ENDIF
@@ -272,8 +269,8 @@ INTERNAL CLASS SqlThreeValuePredicate
             ENDIF
             FOR LOCAL i := 0 AS INT TO itemCount - 1
                 LOCAL value AS USUAL
-                IF SELF:InQuery != NULL
-                    value := SELF:InQuery:Values[i]
+                IF SELF:Subquery != NULL
+                    value := SELF:Subquery:Values[i]
                 ELSE
                     value := SELF:Items[i]:Value()
                 ENDIF
@@ -294,13 +291,13 @@ INTERNAL CLASS SqlThreeValuePredicate
         CASE "QUANTIFIED"
             VAR leftValue := SELF:Left:Value()
             LOCAL hasUnknown := FALSE AS LOGIC
-            FOREACH VAR rightValue IN SELF:QuantifiedQuery:Values
+            FOREACH VAR rightValue IN SELF:Subquery:Values
                 IF IsUnknown(leftValue) .OR. IsUnknown(rightValue)
                     hasUnknown := TRUE
                     LOOP
                 ENDIF
                 LOCAL matches := FALSE AS LOGIC
-                SWITCH SELF:QuantifiedQuery:Op:Type
+                SWITCH SELF:Op
                 CASE XTokenType.EQ
                     matches := leftValue = rightValue
                 CASE XTokenType.EEQ
@@ -316,16 +313,16 @@ INTERNAL CLASS SqlThreeValuePredicate
                 CASE XTokenType.GTE
                     matches := leftValue >= rightValue
                 END SWITCH
-                IF SELF:QuantifiedQuery:Quantifier == "ALL" .AND. !matches
+                IF SELF:Subquery:LeadingToken:Type == XTokenType.ALL .AND. !matches
                     RETURN 0
-                ELSEIF SELF:QuantifiedQuery:Quantifier != "ALL" .AND. matches
+                ELSEIF SELF:Subquery:LeadingToken:Type != XTokenType.ALL .AND. matches
                     RETURN 1
                 ENDIF
             NEXT
             IF hasUnknown
                 RETURN -1
             ENDIF
-            RETURN IIF(SELF:QuantifiedQuery:Quantifier == "ALL", 1, 0)
+            RETURN IIF(SELF:Subquery:LeadingToken:Type == XTokenType.ALL, 1, 0)
         CASE "BOOL"
             VAR boolValue := SELF:Value()
             IF IsUnknown(boolValue)
@@ -927,7 +924,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     INTERNAL STATIC METHOD PrepareDeleteInPredicate(expression AS SqlExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, tableName AS STRING, candidateRows OUT List<LONG>) AS SqlThreeValuePredicate
         candidateRows := NULL
-        IF ! (expression IS SqlInSubqueryExpressionContext VAR inExpression) .OR. inExpression:IsNegated
+        IF ! (expression IS SqlSubqueryExpressionContext VAR inExpression) .OR. ;
+           !inExpression:IsIn() .OR. inExpression:IsNegated
             THROW Error{"DELETE currently supports only a positive IN (SELECT ...) predicate"}
         ENDIF
         IF HasExternalSubqueryReference(inExpression:Subquery)
@@ -955,11 +953,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD PrepareSubqueryExpression(expression AS SqlExpressionContext, ;
         outerTableAliases := NULL AS Dictionary<STRING,STRING>, deferCorrelated := FALSE AS LOGIC, ;
         refreshCorrelated := FALSE AS LOGIC, ;
-        scalarMemos := NULL AS Dictionary<SqlScalarSubqueryExpressionContext,SqlCorrelatedScalarMemo>) AS VOID
+        scalarMemos := NULL AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>) AS VOID
         IF expression == NULL
             RETURN
         ENDIF
-        IF expression IS SqlScalarSubqueryExpressionContext VAR scalarExpression
+        IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             VAR scalarQuery := scalarExpression:Subquery
             LOCAL scalarCorrelated := HasExternalSubqueryReference(scalarQuery) AS LOGIC
             IF refreshCorrelated .AND. !scalarCorrelated .AND. scalarExpression:IsPrepared
@@ -1073,7 +1071,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             END TRY
             RETURN
         ENDIF
-        IF expression IS SqlExistsSubqueryExpressionContext VAR existsExpression
+        IF expression IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
             VAR existsQuery := existsExpression:Subquery
             VAR existsAggregates := List<SqlAggregateExpressionContext>{}
             FOREACH VAR selectedExpression IN existsQuery:SelectList
@@ -1132,10 +1130,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             END TRY
             RETURN
         ENDIF
-        IF expression IS SqlInSubqueryExpressionContext VAR inExpression
+        IF expression IS SqlSubqueryExpressionContext VAR inExpression .AND. inExpression:IsIn()
             VAR subquery := inExpression:Subquery
             LOCAL isCorrelated := HasExternalSubqueryReference(subquery) AS LOGIC
-            IF refreshCorrelated .AND. !isCorrelated .AND. inExpression:Values != NULL
+            IF refreshCorrelated .AND. !isCorrelated .AND. inExpression:IsPrepared
                 RETURN
             ENDIF
             IF isCorrelated
@@ -1144,6 +1142,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 IF deferCorrelated
                     inExpression:Values := List<USUAL>{}
+                    inExpression:IsPrepared := TRUE
                     RETURN
                 ENDIF
             ENDIF
@@ -1155,6 +1154,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             subquery:TargetCursor := alias
             VAR savedArea := VoDbGetSelect()
             LOCAL addedOuterAliases := List<STRING>{} AS List<STRING>
+            inExpression:IsPrepared := FALSE
             TRY
                 // Correlated names are lexical references, not additional FROM
                 // sources. Add their parent alias mappings only while resolving
@@ -1181,6 +1181,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     (alias)->DbSkip(1)
                 ENDDO
                 inExpression:Values := values
+                inExpression:IsPrepared := TRUE
             FINALLY
                 subquery:TargetCursor := previousInTarget
                 FOREACH VAR outerAlias IN addedOuterAliases
@@ -1195,10 +1196,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             END TRY
             RETURN
         ENDIF
-        IF expression IS SqlQuantifiedSubqueryExpressionContext VAR quantifiedExpression
+        IF expression IS SqlSubqueryExpressionContext VAR quantifiedExpression .AND. quantifiedExpression:IsQuantified()
             VAR quantifiedQuery := quantifiedExpression:Subquery
             LOCAL isQuantifiedCorrelated := HasExternalSubqueryReference(quantifiedQuery) AS LOGIC
-            IF refreshCorrelated .AND. !isQuantifiedCorrelated .AND. quantifiedExpression:Values != NULL
+            IF refreshCorrelated .AND. !isQuantifiedCorrelated .AND. quantifiedExpression:IsPrepared
                 RETURN
             ENDIF
             IF isQuantifiedCorrelated
@@ -1207,6 +1208,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 IF deferCorrelated
                     quantifiedExpression:Values := List<USUAL>{}
+                    quantifiedExpression:IsPrepared := TRUE
                     RETURN
                 ENDIF
             ENDIF
@@ -1218,6 +1220,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             quantifiedQuery:TargetCursor := quantifiedAlias
             VAR savedQuantifiedArea := VoDbGetSelect()
             LOCAL addedQuantifiedAliases := List<STRING>{} AS List<STRING>
+            quantifiedExpression:IsPrepared := FALSE
             TRY
                 IF isQuantifiedCorrelated
                     FOREACH VAR outerAlias IN outerTableAliases
@@ -1238,6 +1241,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     (quantifiedAlias)->DbSkip(1)
                 ENDDO
                 quantifiedExpression:Values := quantifiedValues
+                quantifiedExpression:IsPrepared := TRUE
             FINALLY
                 quantifiedQuery:TargetCursor := previousQuantifiedTarget
                 FOREACH VAR outerAlias IN addedQuantifiedAliases
@@ -1309,40 +1313,24 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF expression == NULL
             RETURN FALSE
         ENDIF
-        IF expression IS SqlScalarSubqueryExpressionContext VAR scalarExpression
-            IF HasExternalSubqueryReference(scalarExpression:Subquery)
-                IF HasUnsupportedSubqueryCorrelation(scalarExpression:Subquery, tableAliases)
-                    THROW Error{"Only references to the immediate outer query in a scalar subquery WHERE clause are supported"}
+        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
+            IF HasExternalSubqueryReference(subqueryExpression:Subquery)
+                IF HasUnsupportedSubqueryCorrelation(subqueryExpression:Subquery, tableAliases)
+                    LOCAL subqueryKind := "subquery" AS STRING
+                    IF subqueryExpression:IsScalar()
+                        subqueryKind := "scalar subquery"
+                    ELSEIF subqueryExpression:IsExists()
+                        subqueryKind := "EXISTS subquery"
+                    ELSEIF subqueryExpression:IsIn()
+                        subqueryKind := "IN subquery"
+                    ELSEIF subqueryExpression:IsQuantified()
+                        subqueryKind := "quantified subquery"
+                    ENDIF
+                    THROW Error{"Only references to the immediate outer query in a " + subqueryKind + " WHERE clause are supported"}
                 ENDIF
                 RETURN TRUE
             ENDIF
             RETURN FALSE
-        ENDIF
-        IF expression IS SqlQuantifiedSubqueryExpressionContext VAR quantifiedExpression
-            IF HasExternalSubqueryReference(quantifiedExpression:Subquery)
-                IF HasUnsupportedSubqueryCorrelation(quantifiedExpression:Subquery, tableAliases)
-                    THROW Error{"Only references to the immediate outer query in a quantified subquery WHERE clause are supported"}
-                ENDIF
-                RETURN TRUE
-            ENDIF
-            RETURN FALSE
-        ENDIF
-        IF expression IS SqlExistsSubqueryExpressionContext VAR existsExpression
-            IF HasExternalSubqueryReference(existsExpression:Subquery)
-                IF HasUnsupportedSubqueryCorrelation(existsExpression:Subquery, tableAliases)
-                    THROW Error{"Only references to the immediate outer query in an EXISTS subquery WHERE clause are supported"}
-                ENDIF
-                RETURN TRUE
-            ENDIF
-            RETURN FALSE
-        ENDIF
-        IF expression IS SqlInSubqueryExpressionContext VAR inExpression
-            IF HasExternalSubqueryReference(inExpression:Subquery)
-                IF HasUnsupportedSubqueryCorrelation(inExpression:Subquery, tableAliases)
-                    THROW Error{"Only references to the immediate outer query in an IN subquery WHERE clause are supported"}
-                ENDIF
-                RETURN TRUE
-            ENDIF
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
             RETURN HasCorrelatedInSubquery(parenExpression:Expr, tableAliases)
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
@@ -1421,7 +1409,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     // Validate lexical scopes before correlation aliases are temporarily added
     // to a subquery. Otherwise a grandparent can appear to be its parent.
     PRIVATE STATIC METHOD ContainsScalarSubquery(expression AS SqlExpressionContext) AS LOGIC
-        IF expression IS SqlScalarSubqueryExpressionContext .OR. expression IS SqlQuantifiedSubqueryExpressionContext
+        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. ;
+           (subqueryExpression:IsScalar() .OR. subqueryExpression:IsQuantified())
             RETURN TRUE
         ELSEIF expression IS SqlParenExpressionContext VAR paren
             RETURN ContainsScalarSubquery(paren:Expr)
@@ -1440,7 +1429,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     // Only a positive conjunct can safely discard rows before the full WHERE.
     PRIVATE STATIC METHOD FindMembershipCandidate(expression AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>, tableName AS STRING) AS SqlInSubqueryExpressionContext
+        aliases AS Dictionary<STRING,STRING>, tableName AS STRING) AS SqlSubqueryExpressionContext
         IF expression IS SqlParenExpressionContext VAR paren
             RETURN FindMembershipCandidate(paren:Expr, aliases, tableName)
         ELSEIF expression IS SqlLogicExpressionContext VAR logicExpression .AND. ;
@@ -1450,7 +1439,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN candidate
             ENDIF
             RETURN FindMembershipCandidate(logicExpression:Right, aliases, tableName)
-        ELSEIF expression IS SqlInSubqueryExpressionContext VAR inExpression
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR inExpression .AND. inExpression:IsIn()
             IF inExpression:Values == NULL .OR. HasExternalSubqueryReference(inExpression:Subquery) .OR. ;
                !(inExpression:ValueExpression IS SqlNameExpressionContext VAR field) .OR. ;
                String.IsNullOrEmpty(field:Table)
@@ -1522,16 +1511,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD HasUnsafeCorrelatedCandidate(expression AS SqlExpressionContext, ;
         outerAliases AS Dictionary<STRING,STRING>) AS LOGIC
-        IF expression IS SqlQuantifiedSubqueryExpressionContext
-            RETURN TRUE
-        ELSEIF expression IS SqlScalarSubqueryExpressionContext VAR scalarExpression
-            RETURN HasExternalSubqueryReference(scalarExpression:Subquery) .AND. ;
-                   !IsSafeCorrelatedCandidate(scalarExpression:Subquery, outerAliases, TRUE)
-        ELSEIF expression IS SqlExistsSubqueryExpressionContext VAR existsExpression
-            RETURN HasExternalSubqueryReference(existsExpression:Subquery) .AND. ;
-                   !IsSafeCorrelatedCandidate(existsExpression:Subquery, outerAliases, FALSE)
-        ELSEIF expression IS SqlInSubqueryExpressionContext VAR inExpression
-            RETURN HasExternalSubqueryReference(inExpression:Subquery)
+        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
+            IF subqueryExpression:IsQuantified()
+                RETURN TRUE
+            ELSEIF subqueryExpression:IsScalar()
+                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery) .AND. ;
+                       !IsSafeCorrelatedCandidate(subqueryExpression:Subquery, outerAliases, TRUE)
+            ELSEIF subqueryExpression:IsExists()
+                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery) .AND. ;
+                       !IsSafeCorrelatedCandidate(subqueryExpression:Subquery, outerAliases, FALSE)
+            ELSEIF subqueryExpression:IsIn()
+                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery)
+            ENDIF
         ELSEIF expression IS SqlParenExpressionContext VAR paren
             RETURN HasUnsafeCorrelatedCandidate(paren:Expr, outerAliases)
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
@@ -1550,7 +1541,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD IsSafeMembershipOperand(expression AS SqlExpressionContext, ;
         outerAliases AS Dictionary<STRING,STRING>) AS LOGIC
-        IF expression IS SqlScalarSubqueryExpressionContext VAR scalarExpression
+        IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             RETURN !HasExternalSubqueryReference(scalarExpression:Subquery) .OR. ;
                    IsSafeCorrelatedCandidate(scalarExpression:Subquery, outerAliases, TRUE)
         ELSEIF expression IS SqlNameExpressionContext VAR field
@@ -1572,7 +1563,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD IsNumericMembershipOperand(expression AS SqlExpressionContext, ;
         outerAliases AS Dictionary<STRING,STRING>) AS LOGIC
-        IF expression IS SqlScalarSubqueryExpressionContext VAR scalarExpression
+        IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             // Deferred correlated values have not been read yet. Eligibility
             // already restricts them to COUNT(*), which is numeric.
             RETURN IsNil(scalarExpression:Value) .OR. scalarExpression:Value:IsNull .OR. scalarExpression:Value:IsNumeric
@@ -1602,16 +1593,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                    IsSafeMembershipOperand(comparison:Right, outerAliases) .AND. ;
                    (!hasScalar .OR. (IsNumericMembershipOperand(comparison:Left, outerAliases) .AND. ;
                                      IsNumericMembershipOperand(comparison:Right, outerAliases)))
-        ELSEIF expression IS SqlInSubqueryExpressionContext VAR inExpression
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR inExpression .AND. inExpression:IsIn()
             RETURN inExpression:Values != NULL .AND. !HasExternalSubqueryReference(inExpression:Subquery) .AND. ;
                    IsSafeMembershipOperand(inExpression:ValueExpression, outerAliases)
-        ELSEIF expression IS SqlExistsSubqueryExpressionContext VAR existsExpression
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
             RETURN !HasExternalSubqueryReference(existsExpression:Subquery) .OR. ;
                    IsSafeCorrelatedCandidate(existsExpression:Subquery, outerAliases, FALSE)
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD BuildMembershipCandidates(expression AS SqlInSubqueryExpressionContext, ;
+    PRIVATE STATIC METHOD BuildMembershipCandidates(expression AS SqlSubqueryExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, tableName AS STRING) AS List<LONG>
         LOCAL selectedArea := VoDbGetSelect() AS DWORD
         LOCAL savedRecNo := (LONG)(tableName)->RecNo() AS LONG
@@ -1666,8 +1657,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD BuildThreeValueOperand(expression AS SqlExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>) AS SqlThreeValuePredicate
         VAR operand := SqlThreeValuePredicate{}
-        IF expression IS SqlScalarSubqueryExpressionContext VAR scalar
-            operand:Scalar := scalar
+        IF expression IS SqlSubqueryExpressionContext VAR scalar .AND. scalar:IsScalar()
+            operand:Subquery := scalar
         ELSE
             IF ContainsScalarSubquery(expression) .OR. ContainsInSubqueryExpression(expression)
                 THROW Error{"Unsupported subquery inside a SQL value expression"}
@@ -1702,17 +1693,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             node:Op := comparison:Op:Type
             node:Left := BuildThreeValueOperand(comparison:Left, aliases)
             node:Right := BuildThreeValueOperand(comparison:Right, aliases)
-        ELSEIF expression IS SqlExistsSubqueryExpressionContext VAR existsExpression
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
             node:Kind := "EXISTS"
-            node:ExistsQuery := existsExpression
-        ELSEIF expression IS SqlInSubqueryExpressionContext VAR inExpression
+            node:Subquery := existsExpression
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR inExpression .AND. inExpression:IsIn()
             node:Kind := "IN"
-            node:InQuery := inExpression
+            node:Subquery := inExpression
             node:Negated := inExpression:IsNegated
             node:Left := BuildThreeValueOperand(inExpression:ValueExpression, aliases)
-        ELSEIF expression IS SqlQuantifiedSubqueryExpressionContext VAR quantifiedExpression
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR quantifiedExpression .AND. quantifiedExpression:IsQuantified()
             node:Kind := "QUANTIFIED"
-            node:QuantifiedQuery := quantifiedExpression
+            node:Subquery := quantifiedExpression
             node:Op := quantifiedExpression:Op:Type
             node:Left := BuildThreeValueOperand(quantifiedExpression:ValueExpression, aliases)
         ELSEIF expression IS SqlInListExpressionContext VAR inList
@@ -1737,16 +1728,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN
         ENDIF
         LOCAL child := NULL AS FoxSelectContext
-        IF expression IS SqlScalarSubqueryExpressionContext VAR scalarExpression
-            child := scalarExpression:Subquery
-        ELSEIF expression IS SqlExistsSubqueryExpressionContext VAR existsExpression
-            child := existsExpression:Subquery
-        ELSEIF expression IS SqlInSubqueryExpressionContext VAR inExpression
-            ValidateNestedSubqueries(inExpression:ValueExpression, parentAliases)
-            child := inExpression:Subquery
-        ELSEIF expression IS SqlQuantifiedSubqueryExpressionContext VAR quantifiedExpression
-            ValidateNestedSubqueries(quantifiedExpression:ValueExpression, parentAliases)
-            child := quantifiedExpression:Subquery
+        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
+            IF subqueryExpression:IsIn() .OR. subqueryExpression:IsQuantified()
+                ValidateNestedSubqueries(subqueryExpression:ValueExpression, parentAliases)
+            ENDIF
+            child := subqueryExpression:Subquery
         ELSEIF expression IS SqlParenExpressionContext VAR paren
             ValidateNestedSubqueries(paren:Expr, parentAliases)
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
@@ -1792,7 +1778,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD HasCorrelatedProjectionSubquery(expression AS SqlExpressionContext) AS LOGIC
-        IF expression IS SqlScalarSubqueryExpressionContext VAR scalarExpression
+        IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             RETURN HasExternalSubqueryReference(scalarExpression:Subquery)
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
             RETURN HasCorrelatedProjectionSubquery(parenExpression:Expr)
@@ -1826,7 +1812,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD ValidateCorrelatedProjectionGrouping(expression AS SqlExpressionContext, ;
             parentQuery AS FoxSelectContext) AS VOID
-        IF expression IS SqlScalarSubqueryExpressionContext VAR scalarExpression
+        IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             VAR subquery := scalarExpression:Subquery
             IF HasExternalSubqueryReference(subquery) .AND. ;
                HasUngroupedOuterReference(subquery:WhereClause, subquery:TableAliases, parentQuery)
@@ -1893,7 +1879,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD TryCreateCorrelatedInPlan(inExpression AS SqlInSubqueryExpressionContext, ;
+    PRIVATE STATIC METHOD TryCreateCorrelatedInPlan(inExpression AS SqlSubqueryExpressionContext, ;
         outerTableAliases AS Dictionary<STRING,STRING>, outerTableName AS STRING) AS SqlCorrelatedInPlan
         VAR subquery := inExpression:Subquery
         IF !HasExternalSubqueryReference(subquery) .OR. ;
@@ -2060,8 +2046,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF expression == NULL
             RETURN FALSE
         ENDIF
-        IF expression IS SqlInSubqueryExpressionContext .OR. expression IS SqlQuantifiedSubqueryExpressionContext .OR. ;
-           expression IS SqlExistsSubqueryExpressionContext .OR. expression IS SqlScalarSubqueryExpressionContext
+        IF expression IS SqlSubqueryExpressionContext
             RETURN TRUE
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
             RETURN ContainsInSubqueryExpression(parenExpression:Expr)
@@ -2164,7 +2149,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN TRUE
         ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
             RETURN IsSelectFieldNullable(nameExpression, selectCtx)
-        ELSEIF expression IS SqlScalarSubqueryExpressionContext
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             RETURN TRUE
         ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
             RETURN aggregateExpression:FunctionName != "COUNT" .AND. aggregateExpression:FunctionName != "CNT"
@@ -2269,7 +2254,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, ;
         derivedTables := NULL AS Dictionary<STRING,FoxSelectContext>) AS ARRAY
-        IF expression IS SqlScalarSubqueryExpressionContext VAR scalarExpression
+        IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             RETURN scalarExpression:ResultFieldDefinition
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
             RETURN InferScalarProjectionFieldDefinition(parenExpression:Expr, aliases, derivedTables)
@@ -2715,8 +2700,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         // Prepare uncorrelated projection subqueries once. Correlated values are
         // deferred until their current outer row or group is positioned.
-        LOCAL scalarMemos := Dictionary<SqlScalarSubqueryExpressionContext,SqlCorrelatedScalarMemo>{} ;
-            AS Dictionary<SqlScalarSubqueryExpressionContext,SqlCorrelatedScalarMemo>
+        LOCAL scalarMemos := Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>{} ;
+            AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
         FOREACH VAR projectionExpression IN selectCtx:SelectList
             PrepareSubqueryExpression(projectionExpression, selectCtx:TableAliases, TRUE, FALSE, scalarMemos)
         NEXT
@@ -2908,7 +2893,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         hasWhereClause := FALSE
         IF selectCtx:WhereClause != NULL
             IF SqlOptimizationsEnabled() .AND. tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
-               selectCtx:WhereClause IS SqlInSubqueryExpressionContext VAR correlatedInExpression
+               selectCtx:WhereClause IS SqlSubqueryExpressionContext VAR correlatedInExpression .AND. ;
+               correlatedInExpression:IsIn()
                 correlatedInPlan := TryCreateCorrelatedInPlan( ;
                     correlatedInExpression, selectCtx:TableAliases, (STRING)tableNames[1])
             ENDIF

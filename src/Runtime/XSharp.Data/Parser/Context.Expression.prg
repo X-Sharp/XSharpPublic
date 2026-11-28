@@ -357,14 +357,14 @@ CLASS SqlPrefixExpressionContext INHERIT SqlExpressionContext
     CONSTRUCTOR()
         RETURN
     OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
-        IF Op:Type == XTokenType.NOT .AND. Expr IS SqlInSubqueryExpressionContext VAR inSubquery
+        IF Op:Type == XTokenType.NOT .AND. Expr IS SqlSubqueryExpressionContext VAR inSubquery .AND. inSubquery:IsIn()
             inSubquery:BuildWithNegation(sb, NULL, TRUE)
             RETURN
         ELSEIF Op:Type == XTokenType.NOT .AND. Expr IS SqlInListExpressionContext VAR inList
             inList:BuildWithNegation(sb, NULL, TRUE)
             RETURN
         ELSEIF Op:Type == XTokenType.NOT .AND. Expr IS SqlParenExpressionContext VAR paren .AND. ;
-               paren:Expr IS SqlInSubqueryExpressionContext VAR parenthesizedSubquery
+               paren:Expr IS SqlSubqueryExpressionContext VAR parenthesizedSubquery .AND. parenthesizedSubquery:IsIn()
             parenthesizedSubquery:BuildWithNegation(sb, NULL, TRUE)
             RETURN
         ELSEIF Op:Type == XTokenType.NOT .AND. Expr IS SqlParenExpressionContext VAR listParen .AND. ;
@@ -377,14 +377,14 @@ CLASS SqlPrefixExpressionContext INHERIT SqlExpressionContext
         Expr:BuildString(sb)
 
     OVERRIDE METHOD BuildStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        IF Op:Type == XTokenType.NOT .AND. Expr IS SqlInSubqueryExpressionContext VAR inSubquery
+        IF Op:Type == XTokenType.NOT .AND. Expr IS SqlSubqueryExpressionContext VAR inSubquery .AND. inSubquery:IsIn()
             inSubquery:BuildWithNegation(sb, tableAliases, TRUE)
             RETURN
         ELSEIF Op:Type == XTokenType.NOT .AND. Expr IS SqlInListExpressionContext VAR inList
             inList:BuildWithNegation(sb, tableAliases, TRUE)
             RETURN
         ELSEIF Op:Type == XTokenType.NOT .AND. Expr IS SqlParenExpressionContext VAR paren .AND. ;
-               paren:Expr IS SqlInSubqueryExpressionContext VAR parenthesizedSubquery
+               paren:Expr IS SqlSubqueryExpressionContext VAR parenthesizedSubquery .AND. parenthesizedSubquery:IsIn()
             parenthesizedSubquery:BuildWithNegation(sb, tableAliases, TRUE)
             RETURN
         ELSEIF Op:Type == XTokenType.NOT .AND. Expr IS SqlParenExpressionContext VAR listParen .AND. ;
@@ -464,87 +464,95 @@ CLASS SqlCompareExpressionContext INHERIT SqlBinaryExpressionContext
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionExpression .AND. ;
                functionExpression:FunctionToken != NULL
             RETURN functionExpression:FunctionToken:Leadingws
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. ;
+               subqueryExpression:LeadingToken != NULL
+            RETURN subqueryExpression:LeadingToken:Leadingws
         ENDIF
         RETURN ""
 END CLASS
 
-CLASS SqlExistsSubqueryExpressionContext INHERIT SqlExpressionContext
-    PROPERTY Subquery AS FoxSelectContext AUTO
-    PROPERTY HasRows AS LOGIC AUTO
-    PROPERTY IsPrepared AS LOGIC AUTO
-
-    OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
-        IF !IsPrepared
-            THROW System.InvalidOperationException{"EXISTS subquery has not been prepared for execution"}
-        ENDIF
-        sb:Append(IIF(HasRows, ".T.", ".F."))
-END CLASS
-
-CLASS SqlScalarSubqueryExpressionContext INHERIT SqlExpressionContext
-    PROPERTY Subquery AS FoxSelectContext AUTO
-    PROPERTY Value AS USUAL AUTO
-    PROPERTY ResultFieldDefinition AS ARRAY AUTO
-    PROPERTY IsPrepared AS LOGIC AUTO
-
-    OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
-        IF !IsPrepared
-            THROW System.InvalidOperationException{"Scalar subquery has not been prepared for execution"}
-        ENDIF
-        IF IsNil(Value) .OR. Value:IsNull
-            sb:Append(".NULL.")
-        ELSE
-            SqlInSubqueryExpressionContext.AppendValue(sb, Value)
-        ENDIF
-END CLASS
-
-/// A quantified comparison against the single-column result of a SELECT.
-CLASS SqlQuantifiedSubqueryExpressionContext INHERIT SqlExpressionContext
+/// Shared expression node for scalar, EXISTS, IN, and quantified subqueries.
+/// LeadingToken identifies the form: LPAREN for scalar expressions and the
+/// introducing keyword for predicates.
+CLASS SqlSubqueryExpressionContext INHERIT SqlExpressionContext
+    PROPERTY LeadingToken AS XToken AUTO
     PROPERTY ValueExpression AS SqlExpressionContext AUTO
     PROPERTY Op AS XToken AUTO
-    PROPERTY Quantifier AS STRING AUTO
-    PROPERTY Subquery AS FoxSelectContext AUTO
-    PROPERTY Values AS IList<USUAL> AUTO
-
-    CONSTRUCTOR()
-        Values := NULL
-        RETURN
-
-    OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
-        THROW System.InvalidOperationException{"Quantified subquery predicate must be evaluated as a WHERE predicate"}
-END CLASS
-
-/// An uncorrelated SELECT used as the value set of an IN predicate.
-CLASS SqlInSubqueryExpressionContext INHERIT SqlExpressionContext
-    PROPERTY ValueExpression AS SqlExpressionContext AUTO
     PROPERTY Subquery AS FoxSelectContext AUTO
     PROPERTY IsNegated AS LOGIC AUTO
+    PROPERTY HasRows AS LOGIC AUTO
+    PROPERTY Value AS USUAL AUTO
+    PROPERTY ResultFieldDefinition AS ARRAY AUTO
     PROPERTY Values AS IList<USUAL> AUTO
+    PROPERTY IsPrepared AS LOGIC AUTO
 
     CONSTRUCTOR()
         Values := NULL
         RETURN
 
+    METHOD IsScalar() AS LOGIC
+        RETURN LeadingToken != NULL .AND. LeadingToken:Type == XTokenType.LPAREN
+
+    METHOD IsExists() AS LOGIC
+        RETURN LeadingToken != NULL .AND. LeadingToken:Type == XTokenType.EXISTS
+
+    METHOD IsIn() AS LOGIC
+        RETURN LeadingToken != NULL .AND. LeadingToken:Type == XTokenType.IN
+
+    METHOD IsQuantified() AS LOGIC
+        RETURN LeadingToken != NULL .AND. ;
+            (LeadingToken:Type == XTokenType.ANY .OR. LeadingToken:Type == XTokenType.SOME .OR. ;
+             LeadingToken:Type == XTokenType.ALL)
+
+    OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
+        IF ValueExpression != NULL
+            RETURN ValueExpression:GetTableDependencies(tableAliases)
+        ENDIF
+        RETURN List<STRING>{}
+
     METHOD BuildWithNegation(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>, negated AS LOGIC) AS VOID
+        IF !SELF:IsIn()
+            THROW InvalidOperationException{"Only IN subqueries support predicate negation"}
+        ENDIF
         LOCAL previous := IsNegated AS LOGIC
         IsNegated := negated
         TRY
-            IF tableAliases == NULL
-                SELF:BuildString(sb)
-            ELSE
-                SELF:BuildStringWithFieldResolution(sb, tableAliases)
-            ENDIF
+            SELF:BuildResolved(sb, tableAliases)
         FINALLY
             IsNegated := previous
         END TRY
 
     OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
-        SELF:BuildMembershipPredicate(sb, NULL)
+        SELF:BuildResolved(sb, NULL)
 
     OVERRIDE METHOD BuildStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        SELF:BuildMembershipPredicate(sb, tableAliases)
+        SELF:BuildResolved(sb, tableAliases)
+
+    PRIVATE METHOD BuildResolved(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
+        IF SELF:IsIn()
+            SELF:BuildMembershipPredicate(sb, tableAliases)
+        ELSEIF SELF:IsExists()
+            IF !IsPrepared
+                THROW System.InvalidOperationException{"EXISTS subquery has not been prepared for execution"}
+            ENDIF
+            sb:Append(IIF(HasRows, ".T.", ".F."))
+        ELSEIF SELF:IsScalar()
+            IF !IsPrepared
+                THROW System.InvalidOperationException{"Scalar subquery has not been prepared for execution"}
+            ENDIF
+            IF IsNil(Value) .OR. Value:IsNull
+                sb:Append(".NULL.")
+            ELSE
+                SqlSubqueryExpressionContext.AppendValue(sb, Value)
+            ENDIF
+        ELSEIF SELF:IsQuantified()
+            THROW System.InvalidOperationException{"Quantified subquery predicate must be evaluated as a WHERE predicate"}
+        ELSE
+            THROW System.InvalidOperationException{"Unknown subquery expression form"}
+        ENDIF
 
     PRIVATE METHOD BuildMembershipPredicate(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        IF Values == NULL
+        IF !IsPrepared .OR. Values == NULL
             THROW InvalidOperationException{"IN subquery has not been prepared for execution"}
         ENDIF
         IF Values:Count == 0
@@ -603,7 +611,7 @@ CLASS SqlInSubqueryExpressionContext INHERIT SqlExpressionContext
             IF !first
                 sb:Append(", ")
             ENDIF
-            SqlInSubqueryExpressionContext.AppendValue(sb, value)
+            SqlSubqueryExpressionContext.AppendValue(sb, value)
             first := FALSE
         NEXT
         RETURN
@@ -640,7 +648,7 @@ CLASS SqlInSubqueryExpressionContext INHERIT SqlExpressionContext
                UsualType(boxed) == __UsualType.Currency
                 sb:Append(Convert.ToString(boxed, System.Globalization.CultureInfo.InvariantCulture))
             ELSE
-                THROW Error{"Unsupported value type in IN subquery result"}
+                THROW Error{"Unsupported value type in subquery result"}
             ENDIF
         END SWITCH
 END CLASS

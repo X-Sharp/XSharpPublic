@@ -276,8 +276,9 @@ FUNCTION TestSelectParsing() AS VOID
     IF aggregateCtx:SelectList:Count != 2 .OR. aggregateCtx:GroupByItems:Count != 1
         THROW Exception{"Aggregate SELECT should preserve select and grouping items"}
     ENDIF
-    IF !aggregateCtx:SelectList[1]:ToString():Contains("SUM(Amount)") .OR. ;
-       !aggregateCtx:SelectList[1]:ToString():Contains("COUNT(*)")
+    VAR aggregateProjectionText := aggregateCtx:SelectList[1]:ToString():ToUpperInvariant()
+    IF !aggregateProjectionText:Contains("SUM(AMOUNT)") .OR. ;
+       !aggregateProjectionText:Contains("COUNT(*)")
         THROW Exception{"Aggregate expression should preserve COUNT and SUM calls"}
     ENDIF
 
@@ -285,9 +286,9 @@ FUNCTION TestSelectParsing() AS VOID
     LOCAL functionCtx AS FoxSelectContext
     IF !functionParser:ParseSelectStatement(OUT functionCtx) .OR. ;
        !(functionCtx:SelectList[0] IS SqlFunctionCallExpressionContext VAR outerFunction) .OR. ;
-       !outerFunction:FunctionName:Equals("isnull", StringComparison.OrdinalIgnoreCase) .OR. outerFunction:Exprs:Count != 1 .OR. ;
+       !outerFunction:FunctionToken:Text:Equals("isnull", StringComparison.OrdinalIgnoreCase) .OR. outerFunction:Exprs:Count != 1 .OR. ;
        !(outerFunction:Exprs[0] IS SqlFunctionCallExpressionContext VAR innerFunction) .OR. ;
-       !innerFunction:FunctionName:Equals("inlist", StringComparison.OrdinalIgnoreCase) .OR. innerFunction:Exprs:Count != 3
+       !innerFunction:FunctionToken:Text:Equals("inlist", StringComparison.OrdinalIgnoreCase) .OR. innerFunction:Exprs:Count != 3
         THROW Exception{"Nested function arguments should be stored in inherited Exprs lists: " + functionParser:Error}
     ENDIF
 
@@ -481,19 +482,10 @@ FUNCTION TestSelectParsing() AS VOID
     LOCAL scalarExpressionCtx AS FoxSelectContext
     IF !scalarExpressionParser:ParseSelectStatement(OUT scalarExpressionCtx) .OR. ;
        scalarExpressionCtx:SelectList:Count != 1 .OR. ;
-       scalarExpressionCtx:SelectList[0] IS NOT SqlCompositeExpressionContext
+       !(scalarExpressionCtx:SelectList[0] IS SqlBinaryExpressionContext VAR scalarProjectionExpression) .OR. ;
+       !(scalarProjectionExpression:Right IS SqlSubqueryExpressionContext VAR projectionSubquery) .OR. ;
+       !projectionSubquery:IsScalar()
         THROW Exception{"Scalar subqueries should parse inside projection expressions"}
-    ENDIF
-    VAR scalarProjectionExpression := (SqlCompositeExpressionContext)scalarExpressionCtx:SelectList[0]
-    LOCAL projectionHasScalar := FALSE AS LOGIC
-    FOREACH VAR projectionTerm IN scalarProjectionExpression:Exprs
-        IF projectionTerm IS SqlSubqueryExpressionContext VAR projectionSubquery .AND. projectionSubquery:IsScalar()
-            projectionHasScalar := TRUE
-            EXIT
-        ENDIF
-    NEXT
-    IF !projectionHasScalar
-        THROW Exception{"Projection expression should retain its scalar subquery node"}
     ENDIF
     FOREACH VAR quantifier IN <STRING>{"ANY", "SOME", "ALL"}
         VAR quantifiedParser := SQLParser{XTokenList{XSqlLexer{"SELECT a.Id FROM Parent a WHERE a.Id >= " + quantifier + " (SELECT b.Id FROM Child b)"}:AllTokens()}}
@@ -772,8 +764,14 @@ FUNCTION PrintContext(ctx AS XSharp.Parsers.SqlExpressionContext, depth := 0 AS 
     IF Verbose
         IF ctx IS SqlNameExpressionContext VAR s
             ? STRING{c" ", depth*2} + "NAME: " + s:ToString()
+        ELSEIF ctx IS SqlLiteralExpressionContext VAR literal
+            ? STRING{c" ", depth*2} + "LITERAL: " + literal:ToString()
         ELSEIF ctx IS SqlSimpleExpressionContext VAR s
             ? STRING{c" ", depth*2} + "SIMPLE: " + s:ToString()
+        ELSEIF ctx IS SqlBinaryExpressionContext VAR binary
+            ? STRING{c" ", depth*2} + "BINARY: " + binary:Op:Text
+            PrintContext(binary:Left, depth + 1)
+            PrintContext(binary:Right, depth + 1)
         ELSEIF ctx IS SqlCompositeExpressionContext VAR c
             ? STRING{c" ", depth*2} + "COMPOSITE: " + c:ToString() + " NAMES: " + c:Names:Count:ToString()
         ELSEIF ctx IS SqlParenExpressionContext VAR p
@@ -836,19 +834,94 @@ FUNCTION TestSqlParser () AS VOID
         THROW Exception{"Chained comparison metadata should include names after literal operands"}
     ENDIF
 
-    FOREACH VAR functionExpressionSql IN <STRING>{ ;
-        "amount + ISNULL(tax) + SUM(price)", ;
-        "amount + customfunc(tax) + SUM(price)" }
-        VAR functionExpression := ParseSqlExpressionForTest(functionExpressionSql)
-        IF !(functionExpression IS SqlCompositeExpressionContext) .OR. ;
-           functionExpression:ToString() != functionExpressionSql
-            THROW Exception{"Function calls should remain in source order with surrounding operators: " + functionExpressionSql}
+    VAR functionExpressionSql := "amount + customfunc(tax) + SUM(price)"
+    VAR functionExpression := ParseSqlExpressionForTest(functionExpressionSql)
+    IF !(functionExpression IS SqlBinaryExpressionContext VAR functionArithmetic) .OR. ;
+       functionArithmetic:Op:Type != XTokenType.PLUS .OR. ;
+       !(functionArithmetic:Left IS SqlBinaryExpressionContext) .OR. ;
+       !(functionArithmetic:Right IS SqlAggregateExpressionContext) .OR. ;
+       functionExpression:ToString() != functionExpressionSql
+        THROW Exception{"Function and aggregate calls should be structured operands in arithmetic expressions"}
+    ENDIF
+
+    VAR arithmeticPrecedence := ParseSqlExpressionForTest("a + b * c")
+    IF !(arithmeticPrecedence IS SqlBinaryExpressionContext VAR additiveRoot) .OR. ;
+       additiveRoot:Op:Type != XTokenType.PLUS .OR. ;
+       !(additiveRoot:Right IS SqlBinaryExpressionContext VAR multiplicativeRight) .OR. ;
+       multiplicativeRight:Op:Type != XTokenType.MULT
+        THROW Exception{"Multiplication should bind more tightly than addition"}
+    ENDIF
+    VAR parenthesizedArithmetic := ParseSqlExpressionForTest("(a + b) * c")
+    IF !(parenthesizedArithmetic IS SqlBinaryExpressionContext VAR multiplyRoot) .OR. ;
+       multiplyRoot:Op:Type != XTokenType.MULT .OR. ;
+       !(multiplyRoot:Left IS SqlParenExpressionContext) .OR. ;
+       parenthesizedArithmetic:ToString() != "(a + b) * c"
+        THROW Exception{"Parentheses should preserve explicit arithmetic grouping"}
+    ENDIF
+    VAR powerAssociativity := ParseSqlExpressionForTest("2 ^ 3 ^ 2")
+    IF !(powerAssociativity IS SqlBinaryExpressionContext VAR powerRoot) .OR. ;
+       powerRoot:Op:Type != XTokenType.EXP .OR. ;
+       !(powerRoot:Left IS SqlBinaryExpressionContext VAR leftPower) .OR. ;
+       leftPower:Op:Type != XTokenType.EXP
+        THROW Exception{"VFP exponentiation should be left associative"}
+    ENDIF
+    VAR unaryPower := ParseSqlExpressionForTest("-2 ^ 2")
+    IF !(unaryPower IS SqlBinaryExpressionContext VAR unaryPowerRoot) .OR. ;
+       unaryPowerRoot:Op:Type != XTokenType.EXP .OR. ;
+       !(unaryPowerRoot:Left IS SqlPrefixExpressionContext VAR unaryPowerLeft) .OR. ;
+       unaryPowerLeft:Op:Type != XTokenType.MINUS
+        THROW Exception{"Unary signs should bind more tightly than exponentiation in VFP"}
+    ENDIF
+    VAR moduloPrecedence := ParseSqlExpressionForTest("20 % 6 * 2")
+    IF !(moduloPrecedence IS SqlBinaryExpressionContext VAR moduloRoot) .OR. ;
+       moduloRoot:Op:Type != XTokenType.MULT .OR. ;
+       !(moduloRoot:Left IS SqlBinaryExpressionContext VAR moduloLeft) .OR. ;
+       moduloLeft:Op:Type != XTokenType.MOD
+        THROW Exception{"Modulo should share multiplication precedence"}
+    ENDIF
+    VAR aggregateArithmetic := ParseSqlExpressionForTest("COUNT(*) + 1")
+    IF !(aggregateArithmetic IS SqlBinaryExpressionContext VAR aggregateArithmeticRoot) .OR. ;
+       !(aggregateArithmeticRoot:Left IS SqlAggregateExpressionContext VAR countStarAggregate) .OR. ;
+       countStarAggregate:FunctionToken:Type != XTokenType.COUNT .OR. !countStarAggregate:IsStar .OR. ;
+       !(aggregateArithmeticRoot:Right IS SqlLiteralExpressionContext) .OR. ;
+       aggregateArithmetic:ToString() != "COUNT(*) + 1"
+        THROW Exception{"Aggregate calls should compose with arithmetic as structured expression nodes"}
+    ENDIF
+
+    FOREACH VAR specialFunctionSql IN <STRING>{ ;
+        "ISNULL(tax)", ;
+        "INLIST(kind, 'A', 'B')", ;
+        "ISNULL(INLIST(kind, 'A', 'B'))" }
+        VAR specialFunction := ParseSqlExpressionForTest(specialFunctionSql)
+        IF !(specialFunction IS SqlFunctionCallExpressionContext VAR specialFunctionCall) .OR. ;
+           specialFunctionCall:FunctionToken == NULL
+            THROW Exception{"Special scalar calls should remain whole expression terms: " + specialFunctionSql}
         ENDIF
     NEXT
 
+    VAR parenthesizedSpecialCall := ParseSqlExpressionForTest("((ISNULL(tax)))")
+    IF !(parenthesizedSpecialCall IS SqlParenExpressionContext VAR specialCallParen) .OR. ;
+       !(specialCallParen:Expr IS SqlParenExpressionContext)
+        THROW Exception{"Parentheses around a complete special scalar call should remain valid"}
+    ENDIF
+
+    VAR nestedSpecialCall := (SqlFunctionCallExpressionContext)ParseSqlExpressionForTest("ISNULL(INLIST(kind, 'A'))")
+    IF nestedSpecialCall:FunctionToken:Type != XTokenType.ISNULL .OR. ;
+       !(nestedSpecialCall:Exprs[0] IS SqlFunctionCallExpressionContext VAR nestedInList) .OR. ;
+       nestedInList:FunctionToken:Type != XTokenType.INLIST
+        THROW Exception{"Nested special scalar calls should retain their function tokens"}
+    ENDIF
+
+    VAR specialFunctionPredicate := ParseSqlExpressionForTest("ISNULL(tax) = 0 AND INLIST(kind, 'A') = .T.")
+    IF !(specialFunctionPredicate IS SqlLogicExpressionContext VAR specialFunctionLogic) .OR. ;
+       !(specialFunctionLogic:Left IS SqlCompareExpressionContext) .OR. ;
+       !(specialFunctionLogic:Right IS SqlCompareExpressionContext)
+        THROW Exception{"Special scalar calls should remain valid comparison and logical operands"}
+    ENDIF
+
     VAR genericFunction := ParseSqlExpressionForTest("customfunc(tax, 2)")
     IF !(genericFunction IS SqlFunctionCallExpressionContext VAR genericFunctionCall) .OR. ;
-       genericFunctionCall:FunctionName != "customfunc" .OR. genericFunctionCall:Exprs:Count != 2 .OR. ;
+       genericFunctionCall:FunctionToken:Text != "customfunc" .OR. genericFunctionCall:Exprs:Count != 2 .OR. ;
        genericFunctionCall:Exprs[0]:ToString() != "tax" .OR. ;
        genericFunctionCall:Exprs[1]:ToString():Trim() != "2"
         THROW Exception{"Generic scalar calls should retain their name and argument order"}
@@ -859,8 +932,8 @@ FUNCTION TestSqlParser () AS VOID
     ENDIF
 
     VAR countStar := ParseSqlExpressionForTest("COUNT(*)")
-    IF !(countStar IS SqlAggregateExpressionContext VAR countStarAggregate) .OR. ;
-       countStarAggregate:FunctionName != "COUNT" .OR. !countStarAggregate:IsStar .OR. ;
+    IF !(countStar IS SqlAggregateExpressionContext VAR countStarOnlyAggregate) .OR. ;
+       countStarOnlyAggregate:FunctionToken:Type != XTokenType.COUNT .OR. !countStarOnlyAggregate:IsStar .OR. ;
        countStar:ToString() != "COUNT(*)"
         THROW Exception{"COUNT(*) should retain its aggregate-call structure"}
     ENDIF
@@ -877,15 +950,20 @@ FUNCTION TestSqlParser () AS VOID
         ENDIF
     NEXT
 
-    LOCAL rejectedUnsupportedFunctionComposition := FALSE AS LOGIC
-    TRY
-        ParseSqlExpressionForTest("amount + ISNULL(tax) * fee")
-    CATCH AS ArgumentException
-        rejectedUnsupportedFunctionComposition := TRUE
-    END TRY
-    IF !rejectedUnsupportedFunctionComposition
-        THROW Exception{"Structural refactoring should preserve rejection of unsupported scalar-function arithmetic"}
-    ENDIF
+    FOREACH VAR mixedSpecialFunctionSql IN <STRING>{ ;
+        "amount + ISNULL(tax)", ;
+        "ISNULL(tax) + amount", ;
+        "amount + (ISNULL(tax))", ;
+        "amount + ISNULL(tax) * fee", ;
+        "ISNULL(tax) + SUM(price)", ;
+        "SUM(price) + INLIST(kind, 'A')", ;
+        "ISNULL(tax) + (SELECT c.price FROM Child c)", ;
+        "(SELECT c.price FROM Child c) + INLIST(kind, 'A')" }
+        VAR mixedSpecialFunction := ParseSqlExpressionForTest(mixedSpecialFunctionSql)
+        IF !(mixedSpecialFunction IS SqlBinaryExpressionContext)
+            THROW Exception{"Special scalar calls should parse as ordinary arithmetic operands: " + mixedSpecialFunctionSql}
+        ENDIF
+    NEXT
 
     VAR chainedAnd := ParseSqlExpressionForTest("a = 1 AND b = 2 AND c = 3")
     IF ! (chainedAnd IS SqlLogicExpressionContext)

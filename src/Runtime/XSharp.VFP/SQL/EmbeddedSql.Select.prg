@@ -49,13 +49,13 @@ INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRo
 END CLASS
 
 INTERNAL CLASS SqlAggregateState
-    PUBLIC PROPERTY FunctionName AS STRING AUTO
+    PUBLIC PROPERTY FunctionType AS XTokenType AUTO
     PUBLIC PROPERTY Count AS LONG AUTO
     PUBLIC PROPERTY NumericTotal AS FLOAT AUTO
     PUBLIC PROPERTY Value AS USUAL AUTO
     PUBLIC PROPERTY HasValue AS LOGIC AUTO
-    INTERNAL CONSTRUCTOR(functionName AS STRING)
-        SELF:FunctionName := functionName
+    INTERNAL CONSTRUCTOR(functionType AS XTokenType)
+        SELF:FunctionType := functionType
         SELF:Count := 0
         SELF:NumericTotal := 0
         SELF:HasValue := FALSE
@@ -74,7 +74,7 @@ INTERNAL CLASS SqlAggregateGroup
         SELF:InputCount := 0
         SELF:States := Dictionary<SqlAggregateExpressionContext,SqlAggregateState>{}
         FOREACH VAR aggregate IN aggregates
-            SELF:States[aggregate] := SqlAggregateState{aggregate:FunctionName}
+            SELF:States[aggregate] := SqlAggregateState{aggregate:FunctionToken:Type}
         NEXT
         RETURN
 END CLASS
@@ -515,7 +515,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END SWITCH
 
     PRIVATE STATIC METHOD UpdateAggregate(state AS SqlAggregateState, value AS USUAL, isStar AS LOGIC) AS VOID
-        IF state:FunctionName == "COUNT" .OR. state:FunctionName == "CNT"
+        IF state:FunctionType == XTokenType.COUNT .OR. state:FunctionType == XTokenType.CNT
             IF isStar .OR. !value:IsNull
                 state:Count++
             ENDIF
@@ -525,7 +525,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN
         ENDIF
         VAR valueType := UsualType(value)
-        IF state:FunctionName == "SUM" .OR. state:FunctionName == "AVG"
+        IF state:FunctionType == XTokenType.SUM .OR. state:FunctionType == XTokenType.AVG
             SWITCH valueType
             CASE __UsualType.Long
             CASE __UsualType.Float
@@ -543,7 +543,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 state:NumericTotal += (FLOAT)value
                 state:Count++
             OTHERWISE
-                THROW Error{i"{state:FunctionName} requires a numeric expression"}
+                THROW Error{i"{state:FunctionType} requires a numeric expression"}
             END SWITCH
             RETURN
         ENDIF
@@ -553,8 +553,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN
         ENDIF
         VAR comparison := value:CompareTo(state:Value)
-        IF (state:FunctionName == "MIN" .AND. comparison < 0) .OR. ;
-           (state:FunctionName == "MAX" .AND. comparison > 0)
+        IF (state:FunctionType == XTokenType.MIN .AND. comparison < 0) .OR. ;
+           (state:FunctionType == XTokenType.MAX .AND. comparison > 0)
             state:Value := value
         ENDIF
         state:Count++
@@ -565,28 +565,28 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF group:InputCount == 0
             RETURN NIL
         ENDIF
-        SWITCH state:FunctionName
-        CASE "COUNT"
-        CASE "CNT"
+        SWITCH state:FunctionType
+        CASE XTokenType.COUNT
+        CASE XTokenType.CNT
             RETURN state:Count
-        CASE "SUM"
+        CASE XTokenType.SUM
             IF state:Count == 0
                 RETURN NIL
             ENDIF
             RETURN state:NumericTotal
-        CASE "AVG"
+        CASE XTokenType.AVG
             IF state:Count == 0
                 RETURN NIL
             ENDIF
             RETURN state:NumericTotal / state:Count
-        CASE "MIN"
-        CASE "MAX"
+        CASE XTokenType.MIN
+        CASE XTokenType.MAX
             IF !state:HasValue
                 RETURN NIL
             ENDIF
             RETURN state:Value
         OTHERWISE
-            THROW Error{"Unsupported aggregate function: " + state:FunctionName}
+            THROW Error{"Unsupported aggregate function: " + state:FunctionType:ToString()}
         END SWITCH
 
     PRIVATE STATIC METHOD GroupExpressionValue(expression AS SqlExpressionContext, selectCtx AS FoxSelectContext, ;
@@ -605,7 +605,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             FOREACH VAR argument IN functionCall:Exprs
                 functionArguments:Add(GroupExpressionValue(argument, selectCtx, group, aggregates, groupExpressions))
             NEXT
-            RETURN functionCall:FunctionName + "(" + String.Join(", ", functionArguments) + ")"
+            RETURN functionCall:FunctionToken:Text + "(" + String.Join(", ", functionArguments) + ")"
         ENDIF
         IF expression IS SqlNameExpressionContext VAR name
             FOR LOCAL selectIndex := 0 AS INT TO selectCtx:FieldSelectionList:Count - 1
@@ -662,8 +662,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN expression:ToResolvedString(selectCtx:TableAliases)
 
     PRIVATE STATIC METHOD ResolveGroupItem(groupItem AS SqlExpressionContext, selectCtx AS FoxSelectContext) AS SqlExpressionContext
-        IF groupItem IS SqlSimpleExpressionContext VAR simple .AND. simple:Tokens:Count == 1
-            IF Int32.TryParse(simple:Tokens[0]:Text, OUT VAR ordinal)
+        IF groupItem IS SqlLiteralExpressionContext VAR literal .AND. ;
+           literal:Token:Type == XTokenType.NUMERIC_CONST
+            IF Int32.TryParse(literal:Token:Text, OUT VAR ordinal)
                 IF ordinal < 1 .OR. ordinal > selectCtx:SelectList:Count
                     THROW Error{"GROUP BY ordinal is outside the SELECT list"}
                 ENDIF
@@ -944,7 +945,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD IsCountOnlyProjection(expression AS SqlExpressionContext) AS LOGIC
         IF expression IS SqlAggregateExpressionContext VAR aggregateExpression
-            RETURN aggregateExpression:FunctionName == "COUNT" .OR. aggregateExpression:FunctionName == "CNT"
+            RETURN aggregateExpression:FunctionToken:Type == XTokenType.COUNT .OR. ;
+                   aggregateExpression:FunctionToken:Type == XTokenType.CNT
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
             RETURN IsCountOnlyProjection(parenExpression:Expr)
         ENDIF
@@ -1501,8 +1503,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF scalar
             IF !(query:SelectList[0] IS SqlAggregateExpressionContext VAR aggregate) .OR. ;
                !aggregate:IsStar .OR. ;
-               !(String.Equals(aggregate:FunctionName, "COUNT", StringComparison.OrdinalIgnoreCase) .OR. ;
-                 String.Equals(aggregate:FunctionName, "CNT", StringComparison.OrdinalIgnoreCase))
+               aggregate:FunctionToken:Type != XTokenType.COUNT .AND. ;
+               aggregate:FunctionToken:Type != XTokenType.CNT
                 RETURN FALSE
             ENDIF
         ELSE
@@ -1577,11 +1579,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             VAR tableName := outerAliases[field:Table]
             RETURN Used(tableName) .AND. (tableName)->FieldPos(field:Name) > 0
-        ELSEIF expression IS SqlSimpleExpressionContext VAR simple
-            IF simple:Tokens == NULL .OR. simple:Tokens:Count != 1
-                RETURN FALSE
-            ENDIF
-            VAR tokenType := simple:Tokens[0]:Type
+        ELSEIF expression IS SqlLiteralExpressionContext VAR literal
+            VAR tokenType := literal:Token:Type
             RETURN tokenType == XTokenType.NUMERIC_CONST .OR. tokenType == XTokenType.STRING_CONST .OR. ;
                    tokenType == XTokenType.DATE_CONST .OR. tokenType == XTokenType.DATETIME_CONST .OR. ;
                    tokenType == XTokenType.TRUE_CONST .OR. tokenType == XTokenType.FALSE_CONST
@@ -1599,9 +1598,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN FALSE
             ENDIF
             RETURN IsNumericSqlFieldType(HashJoinFieldType(outerAliases[field:Table], field:Name))
-        ELSEIF expression IS SqlSimpleExpressionContext VAR simple
-            RETURN simple:Tokens != NULL .AND. simple:Tokens:Count == 1 .AND. ;
-                   simple:Tokens[0]:Type == XTokenType.NUMERIC_CONST
+        ELSEIF expression IS SqlLiteralExpressionContext VAR literal
+            RETURN literal:Token:Type == XTokenType.NUMERIC_CONST
         ENDIF
         RETURN FALSE
 
@@ -1741,7 +1739,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             FOREACH VAR item IN inList:Items
                 node:Items:Add(BuildThreeValueOperand(item, aliases))
             NEXT
-        ELSEIF expression IS SqlNameExpressionContext .OR. expression IS SqlSimpleExpressionContext
+        ELSEIF expression IS SqlNameExpressionContext .OR. expression IS SqlLiteralExpressionContext .OR. ;
+               expression IS SqlSimpleExpressionContext
             node := BuildThreeValueOperand(expression, aliases)
             node:Kind := "BOOL"
         ELSE
@@ -1771,6 +1770,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             FOREACH VAR item IN composite:Exprs
                 ValidateNestedSubqueries(item, parentAliases)
             NEXT
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
+            FOREACH VAR argument IN functionCall:Exprs
+                ValidateNestedSubqueries(argument, parentAliases)
+            NEXT
+        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregate
+            ValidateNestedSubqueries(aggregate:Argument, parentAliases)
         ELSEIF expression IS SqlInListExpressionContext VAR inList
             ValidateNestedSubqueries(inList:ValueExpression, parentAliases)
             FOREACH VAR item IN inList:Items
@@ -1785,7 +1790,94 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN
 
+    // Keep the parser syntax-focused. VFP rejects logical special-function
+    // results when used with arithmetic operators; validate that semantic
+    // mismatch here before row execution so empty sources behave consistently.
+    PRIVATE STATIC METHOD ValidateSpecialFunctionArithmetic(query AS FoxSelectContext) AS VOID
+        IF query == NULL
+            RETURN
+        ENDIF
+        FOREACH VAR expression IN query:SelectList
+            ValidateSpecialFunctionArithmeticExpression(expression)
+        NEXT
+        ValidateSpecialFunctionArithmeticExpression(query:WhereClause)
+        ValidateSpecialFunctionArithmeticExpression(query:HavingClause)
+        FOREACH VAR groupItem IN query:GroupByItems
+            ValidateSpecialFunctionArithmeticExpression(groupItem)
+        NEXT
+        FOREACH VAR orderItem IN query:OrderByClause
+            ValidateSpecialFunctionArithmeticExpression(orderItem:Expression)
+        NEXT
+        FOREACH VAR join IN query:Joins
+            ValidateSpecialFunctionArithmeticExpression(join:OnClause)
+        NEXT
+        FOREACH VAR derivedTable IN query:DerivedTables
+            ValidateSpecialFunctionArithmetic(derivedTable:Value)
+        NEXT
+        FOREACH VAR unionBranch IN query:UnionBranches
+            ValidateSpecialFunctionArithmetic(unionBranch)
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD ValidateSpecialFunctionArithmeticExpression(expression AS SqlExpressionContext) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
+        IF expression IS SqlBinaryExpressionContext VAR binaryExpression
+            IF IsArithmeticOperator(binaryExpression:Op:Type) .AND. ;
+               (IsSpecialFunctionValue(binaryExpression:Left) .OR. ;
+                IsSpecialFunctionValue(binaryExpression:Right))
+                THROW Error{Gencode.EG_DATATYPE, "SQL", "Operator/operand type mismatch"}
+            ENDIF
+            ValidateSpecialFunctionArithmeticExpression(binaryExpression:Left)
+            ValidateSpecialFunctionArithmeticExpression(binaryExpression:Right)
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
+            IF (prefixExpression:Op:Type == XTokenType.PLUS .OR. ;
+                prefixExpression:Op:Type == XTokenType.MINUS) .AND. ;
+               IsSpecialFunctionValue(prefixExpression:Expr)
+                THROW Error{Gencode.EG_DATATYPE, "SQL", "Operator/operand type mismatch"}
+            ENDIF
+            ValidateSpecialFunctionArithmeticExpression(prefixExpression:Expr)
+        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
+            ValidateSpecialFunctionArithmeticExpression(parenExpression:Expr)
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
+            FOREACH VAR argument IN functionCall:Exprs
+                ValidateSpecialFunctionArithmeticExpression(argument)
+            NEXT
+        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
+            ValidateSpecialFunctionArithmeticExpression(aggregateExpression:Argument)
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
+            ValidateSpecialFunctionArithmeticExpression(subqueryExpression:ValueExpression)
+            ValidateSpecialFunctionArithmetic(subqueryExpression:Subquery)
+        ELSEIF expression IS SqlInListExpressionContext VAR inListExpression
+            ValidateSpecialFunctionArithmeticExpression(inListExpression:ValueExpression)
+            FOREACH VAR item IN inListExpression:Items
+                ValidateSpecialFunctionArithmeticExpression(item)
+            NEXT
+        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
+            FOREACH VAR child IN compositeExpression:Exprs
+                ValidateSpecialFunctionArithmeticExpression(child)
+            NEXT
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD IsSpecialFunctionValue(expression AS SqlExpressionContext) AS LOGIC
+        IF expression IS SqlParenExpressionContext VAR parenExpression
+            RETURN IsSpecialFunctionValue(parenExpression:Expr)
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall .AND. ;
+               functionCall:FunctionToken != NULL
+            RETURN functionCall:FunctionToken:Type == XTokenType.ISNULL .OR. ;
+                   functionCall:FunctionToken:Type == XTokenType.INLIST
+        ENDIF
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD IsArithmeticOperator(operatorType AS XTokenType) AS LOGIC
+        RETURN operatorType == XTokenType.PLUS .OR. operatorType == XTokenType.MINUS .OR. ;
+               operatorType == XTokenType.MULT .OR. operatorType == XTokenType.DIV .OR. ;
+               operatorType == XTokenType.MOD .OR. operatorType == XTokenType.EXP
+
     PRIVATE STATIC METHOD ValidateSelectSubqueries(query AS FoxSelectContext) AS VOID
+        ValidateSpecialFunctionArithmetic(query)
         FOREACH VAR derivedEntry IN query:DerivedTables
             IF HasExternalSubqueryReference(derivedEntry:Value)
                 THROW Error{"Derived table subqueries cannot be correlated"}
@@ -2179,7 +2271,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ELSEIF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             RETURN TRUE
         ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
-            RETURN aggregateExpression:FunctionName != "COUNT" .AND. aggregateExpression:FunctionName != "CNT"
+            RETURN aggregateExpression:FunctionToken:Type != XTokenType.COUNT .AND. ;
+                   aggregateExpression:FunctionToken:Type != XTokenType.CNT
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
             RETURN IsSelectProjectionNullable(parenExpression:Expr, selectCtx)
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
@@ -2188,10 +2281,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN IsSelectProjectionNullable(binaryExpression:Left, selectCtx) .OR. ;
                    IsSelectProjectionNullable(binaryExpression:Right, selectCtx)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            VAR functionName := functionCall:FunctionName:ToUpperInvariant()
-            IF functionName == "ISNULL"
+            IF functionCall:FunctionToken:Type == XTokenType.ISNULL
                 RETURN FALSE
-            ELSEIF functionName == "INLIST"
+            ELSEIF functionCall:FunctionToken:Type == XTokenType.INLIST
                 FOREACH VAR argument IN functionCall:Exprs
                     IF IsSelectProjectionNullable(argument, selectCtx)
                         RETURN TRUE
@@ -2207,35 +2299,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             NEXT
             RETURN FALSE
-        ELSEIF expression IS SqlSimpleExpressionContext VAR simpleExpression
-            IF simpleExpression:Tokens == NULL .OR. simpleExpression:Tokens:Count == 0
-                RETURN TRUE
-            ENDIF
-            LOCAL hasValue := FALSE AS LOGIC
-            FOREACH VAR token IN simpleExpression:Tokens
-                SWITCH token:Type
-                CASE XTokenType.NUMERIC_CONST
-                CASE XTokenType.STRING_CONST
-                CASE XTokenType.TRUE_CONST
-                CASE XTokenType.FALSE_CONST
-                CASE XTokenType.DATE_CONST
-                CASE XTokenType.DATETIME_CONST
-                    hasValue := TRUE
-                CASE XTokenType.NULL
-                    RETURN TRUE
-                CASE XTokenType.PLUS
-                CASE XTokenType.MINUS
-                CASE XTokenType.MULT
-                CASE XTokenType.DIV
-                CASE XTokenType.EXP
-                    LOOP
-                OTHERWISE
-                    // Unknown expression forms are nullable until their
-                    // semantics are modeled explicitly.
-                    RETURN TRUE
-                END SWITCH
-            NEXT
-            RETURN !hasValue
+        ELSEIF expression IS SqlLiteralExpressionContext VAR literalExpression
+            RETURN literalExpression:Token:Type == XTokenType.NULL
+        ELSEIF expression IS SqlSimpleExpressionContext
+            // Opaque macro expressions have no parser-level nullability model.
+            RETURN TRUE
         ENDIF
         // Subquery predicates and expression forms without established NULL
         // rules retain conservative nullable metadata.
@@ -2323,99 +2391,46 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
             RETURN NULL
-        ELSEIF expression IS SqlSimpleExpressionContext VAR simpleExpression
-            IF simpleExpression:Tokens == NULL .OR. simpleExpression:Tokens:Count == 0
-                RETURN NULL
-            ENDIF
-            LOCAL literalType := NULL AS STRING
-            LOCAL literalCount := 0 AS INT
-            LOCAL nonPlusOperator := FALSE AS LOGIC
-            LOCAL numericWidth := 0 AS INT
-            LOCAL numericDecimals := 0 AS INT
-            LOCAL characterLength := 0 AS INT
-            FOREACH VAR token IN simpleExpression:Tokens
-                SWITCH token:Type
-                CASE XTokenType.PLUS
-                CASE XTokenType.MINUS
-                CASE XTokenType.MULT
-                CASE XTokenType.DIV
-                CASE XTokenType.EXP
-                    IF token:Type != XTokenType.PLUS
-                        nonPlusOperator := TRUE
-                    ENDIF
-                    LOOP
-                CASE XTokenType.NUMERIC_CONST
-                    IF literalType != NULL .AND. literalType != "N"
-                        RETURN NULL
-                    ENDIF
-                    literalType := "N"
-                    literalCount++
-                    VAR numberText := token:Text:Trim()
-                    VAR decimalPoint := numberText:IndexOf(".")
-                    IF decimalPoint >= 0
-                        numericDecimals := Math.Max(numericDecimals, numberText:Length - decimalPoint - 1)
-                        numericWidth := Math.Max(numericWidth, numberText:Length - 1)
-                    ELSE
-                        numericWidth := Math.Max(numericWidth, numberText:Length)
-                    ENDIF
-                CASE XTokenType.STRING_CONST
-                    IF literalType != NULL .AND. literalType != "C"
-                        RETURN NULL
-                    ENDIF
-                    literalType := "C"
-                    literalCount++
-                    VAR stringText := token:Text
-                    IF stringText:Length >= 2 .AND. ;
-                       ((stringText:StartsWith("'") .AND. stringText:EndsWith("'")) .OR. ;
-                        (stringText:StartsWith(Chr(34)) .AND. stringText:EndsWith(Chr(34))))
-                        stringText := stringText:Substring(1, stringText:Length - 2)
-                    ENDIF
-                    characterLength += stringText:Replace("''", "'"):Length
-                CASE XTokenType.TRUE_CONST
-                CASE XTokenType.FALSE_CONST
-                    IF literalType != NULL .AND. literalType != "L"
-                        RETURN NULL
-                    ENDIF
-                    literalType := "L"
-                    literalCount++
-                CASE XTokenType.DATE_CONST
-                    IF literalCount > 0
-                        RETURN NULL
-                    ENDIF
-                    literalType := "D"
-                    literalCount++
-                CASE XTokenType.DATETIME_CONST
-                    IF literalCount > 0
-                        RETURN NULL
-                    ENDIF
-                    literalType := "T"
-                    literalCount++
-                OTHERWISE
-                    RETURN NULL
-                END SWITCH
-            NEXT
-            IF literalCount == 0 .OR. (literalType == "C" .AND. nonPlusOperator) .OR. ;
-               ((literalType == "D" .OR. literalType == "T" .OR. literalType == "L") .AND. literalCount > 1)
-                RETURN NULL
-            ENDIF
-            SWITCH literalType
-            CASE "N"
-                RETURN {NULL, "N", Math.Max(1, numericWidth), numericDecimals, NULL, (LONG)DBFFieldFlags.Nullable}
-            CASE "C"
-                RETURN {NULL, "C", Math.Min(254, Math.Max(1, characterLength)), 0, NULL, ;
+        ELSEIF expression IS SqlLiteralExpressionContext VAR literalExpression
+            VAR token := literalExpression:Token
+            SWITCH token:Type
+            CASE XTokenType.NUMERIC_CONST
+                VAR numberText := token:Text:Trim()
+                VAR decimalPoint := numberText:IndexOf(".")
+                LOCAL numericWidth := numberText:Length AS INT
+                LOCAL numericDecimals := 0 AS INT
+                IF decimalPoint >= 0
+                    numericDecimals := numberText:Length - decimalPoint - 1
+                    numericWidth--
+                ENDIF
+                RETURN {NULL, "N", Math.Max(1, numericWidth), numericDecimals, NULL, ;
                     (LONG)DBFFieldFlags.Nullable}
-            CASE "L"
+            CASE XTokenType.STRING_CONST
+                VAR stringText := token:Text
+                IF stringText:Length >= 2 .AND. ;
+                   ((stringText:StartsWith("'") .AND. stringText:EndsWith("'")) .OR. ;
+                    (stringText:StartsWith(Chr(34)) .AND. stringText:EndsWith(Chr(34))))
+                    stringText := stringText:Substring(1, stringText:Length - 2)
+                ENDIF
+                stringText := stringText:Replace("''", "'"):Replace(Chr(34) + Chr(34), Chr(34))
+                RETURN {NULL, "C", Math.Min(254, Math.Max(1, stringText:Length)), 0, NULL, ;
+                    (LONG)DBFFieldFlags.Nullable}
+            CASE XTokenType.TRUE_CONST
+            CASE XTokenType.FALSE_CONST
                 RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
-            CASE "D"
+            CASE XTokenType.DATE_CONST
                 RETURN {NULL, "D", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
-            CASE "T"
+            CASE XTokenType.DATETIME_CONST
                 RETURN {NULL, "T", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            OTHERWISE
+                RETURN NULL
             END SWITCH
-            RETURN NULL
         ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
-            IF aggregateExpression:FunctionName == "COUNT" .OR. aggregateExpression:FunctionName == "CNT"
+            IF aggregateExpression:FunctionToken:Type == XTokenType.COUNT .OR. ;
+               aggregateExpression:FunctionToken:Type == XTokenType.CNT
                 RETURN {NULL, "N", 10, 0, NULL, (LONG)DBFFieldFlags.Nullable}
-            ELSEIF aggregateExpression:FunctionName == "MIN" .OR. aggregateExpression:FunctionName == "MAX"
+            ELSEIF aggregateExpression:FunctionToken:Type == XTokenType.MIN .OR. ;
+                   aggregateExpression:FunctionToken:Type == XTokenType.MAX
                 IF aggregateExpression:Argument IS SqlNameExpressionContext
                     RETURN InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, derivedTables)
                 ENDIF
@@ -2431,81 +2446,59 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             RETURN InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            VAR functionName := functionCall:FunctionName:ToUpperInvariant()
-            IF functionName == "ISNULL" .OR. functionName == "INLIST"
+            IF functionCall:FunctionToken:Type == XTokenType.ISNULL .OR. ;
+               functionCall:FunctionToken:Type == XTokenType.INLIST
                 // ExecuteSelectCore refines the nullable flag using the same
                 // function rules and the active source schemas.
                 RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             RETURN NULL
-        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
-            LOCAL numericOnly := TRUE AS LOGIC
-            LOCAL characterOnly := TRUE AS LOGIC
-            LOCAL sawOperand := FALSE AS LOGIC
-            LOCAL operandCount := 0 AS INT
-            LOCAL characterLength := 0 AS INT
-            LOCAL numericWidth := 0 AS INT
-            LOCAL numericDecimals := 0 AS INT
-            LOCAL additiveNumericExpression := TRUE AS LOGIC
-            LOCAL supportedNumericWidth := TRUE AS LOGIC
-            FOREACH VAR item IN compositeExpression:Exprs
-                IF item IS SqlSimpleExpressionContext VAR operatorExpression .AND. ;
-                   operatorExpression:Tokens != NULL .AND. operatorExpression:Tokens:Count == 1
-                    VAR operatorTokenType := operatorExpression:Tokens[0]:Type
-                    IF operatorTokenType == XTokenType.MULT .OR. operatorTokenType == XTokenType.DIV .OR. ;
-                       operatorTokenType == XTokenType.EXP
-                        additiveNumericExpression := FALSE
-                        LOOP
-                    ELSEIF operatorTokenType == XTokenType.PLUS .OR. operatorTokenType == XTokenType.MINUS
-                        LOOP
-                    ENDIF
-                ENDIF
-                VAR operandDefinition := InferScalarProjectionFieldDefinition(item, aliases, derivedTables)
-                IF operandDefinition == NULL
-                    RETURN NULL
-                ENDIF
-                sawOperand := TRUE
-                operandCount++
-                VAR operandType := ((STRING)operandDefinition[2]):ToUpperInvariant()
-                VAR baseType := operandType:Substring(0, 1)
-                IF baseType == "N" .OR. baseType == "I" .OR. baseType == "Y" .OR. ;
-                   baseType == "F" .OR. baseType == "B"
-                    characterOnly := FALSE
-                    LOCAL operandWidth := (INT)operandDefinition[3] AS INT
-                    IF baseType == "I"
-                        // VFP materializes integer arithmetic as a numeric
-                        // field with room for the integer value and carry.
-                        operandWidth := 11
-                    ELSEIF baseType != "N"
-                        // Currency and floating types need dedicated VFP
-                        // precision rules; keep their established fallback.
-                        supportedNumericWidth := FALSE
-                    ENDIF
-                    numericWidth := Math.Max(numericWidth, operandWidth)
-                    numericDecimals := Math.Max(numericDecimals, (INT)operandDefinition[4])
-                ELSEIF baseType == "C" .OR. baseType == "V" .OR. baseType == "M"
-                    numericOnly := FALSE
-                    characterLength += (INT)operandDefinition[3]
-                ELSE
-                    numericOnly := FALSE
-                    characterOnly := FALSE
-                ENDIF
-            NEXT
-            IF !sawOperand
-                RETURN NULL
-            ELSEIF numericOnly
-                IF !supportedNumericWidth
-                    RETURN {NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
-                ENDIF
-                IF additiveNumericExpression .AND. operandCount > 1
-                    numericWidth++
-                ENDIF
-                numericWidth := Math.Min(20, Math.Max(numericDecimals + 1, numericWidth))
-                RETURN {NULL, "N", numericWidth, numericDecimals, NULL, (LONG)DBFFieldFlags.Nullable}
-            ELSEIF characterOnly
-                RETURN {NULL, "C", Math.Min(254, Math.Max(1, characterLength)), 0, NULL, (LONG)DBFFieldFlags.Nullable}
-            ENDIF
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
+            RETURN InferArithmeticFieldDefinition(binaryExpression, aliases, derivedTables)
+        ELSEIF expression IS SqlCompositeExpressionContext
+            // Chained comparison syntax is retained as a composite node.
+            RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+        ENDIF
+        RETURN NULL
+
+    PRIVATE STATIC METHOD InferArithmeticFieldDefinition(expression AS SqlBinaryExpressionContext, ;
+        aliases AS Dictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>) AS ARRAY
+        VAR leftDefinition := InferScalarProjectionFieldDefinition(expression:Left, aliases, derivedTables)
+        VAR rightDefinition := InferScalarProjectionFieldDefinition(expression:Right, aliases, derivedTables)
+        IF leftDefinition == NULL .OR. rightDefinition == NULL
             RETURN NULL
+        ENDIF
+        VAR leftType := ((STRING)leftDefinition[2]):ToUpperInvariant():Substring(0, 1)
+        VAR rightType := ((STRING)rightDefinition[2]):ToUpperInvariant():Substring(0, 1)
+        LOCAL leftNumeric := IsNumericSqlFieldType(leftType) AS LOGIC
+        LOCAL rightNumeric := IsNumericSqlFieldType(rightType) AS LOGIC
+        IF leftNumeric .AND. rightNumeric
+            LOCAL leftWidth := (INT)leftDefinition[3] AS INT
+            LOCAL rightWidth := (INT)rightDefinition[3] AS INT
+            LOCAL leftDecimals := (INT)leftDefinition[4] AS INT
+            LOCAL rightDecimals := (INT)rightDefinition[4] AS INT
+            IF leftType == "I"
+                leftWidth := 11
+            ENDIF
+            IF rightType == "I"
+                rightWidth := 11
+            ENDIF
+            LOCAL numericWidth := Math.Max(leftWidth, rightWidth) AS INT
+            LOCAL numericDecimals := Math.Max(leftDecimals, rightDecimals) AS INT
+            IF (leftType != "N" .AND. leftType != "I") .OR. ;
+               (rightType != "N" .AND. rightType != "I")
+                RETURN {NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
+            ENDIF
+            IF expression:Op:Type == XTokenType.PLUS .OR. expression:Op:Type == XTokenType.MINUS
+                numericWidth++
+            ENDIF
+            numericWidth := Math.Min(20, Math.Max(numericDecimals + 1, numericWidth))
+            RETURN {NULL, "N", numericWidth, numericDecimals, NULL, (LONG)DBFFieldFlags.Nullable}
+        ENDIF
+        IF leftType == "C" .AND. rightType == "C" .AND. expression:Op:Type == XTokenType.PLUS
+            VAR characterLength := (INT)leftDefinition[3] + (INT)rightDefinition[3]
+            RETURN {NULL, "C", Math.Min(254, Math.Max(1, characterLength)), 0, NULL, ;
+                (LONG)DBFFieldFlags.Nullable}
         ENDIF
         RETURN NULL
 
@@ -2813,7 +2806,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 exprTable := nameCtx:Table
                 exprField := nameCtx:Name
             ELSEIF expr IS SqlAggregateExpressionContext VAR schemaAggregate .AND. ;
-                   (schemaAggregate:FunctionName == "MIN" .OR. schemaAggregate:FunctionName == "MAX") .AND. ;
+                   (schemaAggregate:FunctionToken:Type == XTokenType.MIN .OR. ;
+                    schemaAggregate:FunctionToken:Type == XTokenType.MAX) .AND. ;
                    schemaAggregate:Argument IS SqlNameExpressionContext VAR schemaName
                 exprTable := schemaName:Table
                 exprField := schemaName:Name
@@ -2870,9 +2864,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOCAL expressionAggregates := List<SqlAggregateExpressionContext>{} AS List<SqlAggregateExpressionContext>
                 CollectAggregates(expr, expressionAggregates)
                 IF expressionAggregates:Count > 0
-                    LOCAL aggregateFunction := expressionAggregates[0]:FunctionName AS STRING
+                    LOCAL aggregateFunction := expressionAggregates[0]:FunctionToken:Type AS XTokenType
                     LOCAL outputFlags := IIF(projectionNullable, (LONG)DBFFieldFlags.Nullable, 0) AS LONG
-                    IF aggregateFunction == "COUNT" .OR. aggregateFunction == "CNT"
+                    IF aggregateFunction == XTokenType.COUNT .OR. aggregateFunction == XTokenType.CNT
                         AAdd(fieldList, {exprStr, "N", 10, 0, exprStr, outputFlags})
                     ELSE
                         AAdd(fieldList, {exprStr, "N", 20, 4, exprStr, outputFlags})
@@ -3184,10 +3178,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 groupCodeBlocks:Add(groupCodeBlock)
             NEXT
             FOREACH VAR aggregate IN aggregates
-                IF aggregate:FunctionName != "COUNT" .AND. aggregate:FunctionName != "CNT" .AND. ;
-                   aggregate:FunctionName != "SUM" .AND. aggregate:FunctionName != "AVG" .AND. ;
-                   aggregate:FunctionName != "MIN" .AND. aggregate:FunctionName != "MAX"
-                    THROW Error{"Unsupported aggregate function: " + aggregate:FunctionName}
+                IF aggregate:FunctionToken:Type != XTokenType.COUNT .AND. aggregate:FunctionToken:Type != XTokenType.CNT .AND. ;
+                   aggregate:FunctionToken:Type != XTokenType.SUM .AND. aggregate:FunctionToken:Type != XTokenType.AVG .AND. ;
+                   aggregate:FunctionToken:Type != XTokenType.MIN .AND. aggregate:FunctionToken:Type != XTokenType.MAX
+                    THROW Error{"Unsupported aggregate function: " + aggregate:FunctionToken:Text}
                 ENDIF
                 IF !aggregate:IsStar
                     VAR argument := aggregate:Argument:ToResolvedString(selectCtx:TableAliases)
@@ -3196,7 +3190,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         THROW Error{"Could not compile aggregate argument: " + argument}
                     ENDIF
                     aggregateCodeBlocks[aggregate] := argumentCodeBlock
-                ELSEIF aggregate:FunctionName != "COUNT" .AND. aggregate:FunctionName != "CNT"
+                ELSEIF aggregate:FunctionToken:Type != XTokenType.COUNT .AND. ;
+                       aggregate:FunctionToken:Type != XTokenType.CNT
                     THROW Error{"Only COUNT(*) is supported with '*'"}
                 ENDIF
             NEXT
@@ -4182,17 +4177,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             // For name expressions, use the name part
             result := nameCtx:Name
         ELSEIF expr IS SqlAggregateExpressionContext VAR aggregate
-            VAR functionName := aggregate:FunctionName
-            IF functionName == "COUNT"
-                functionName := "CNT"
-            ENDIF
+            VAR functionName := IIF(aggregate:FunctionToken:Type == XTokenType.COUNT, ;
+                "CNT", aggregate:FunctionToken:Text)
             VAR argumentName := "ROWS"
             IF aggregate:Argument IS SqlNameExpressionContext VAR aggregateName
                 argumentName := aggregateName:Name
             ENDIF
             result := functionName + "_" + argumentName
         ELSEIF expr IS SqlFunctionCallExpressionContext VAR functionCall
-            result := functionCall:FunctionName
+            result := functionCall:FunctionToken:Text
         ELSEIF expr IS SqlCompositeExpressionContext VAR compCtx
             VAR expressionAggregates := List<SqlAggregateExpressionContext>{}
             CollectAggregates(expr, expressionAggregates)

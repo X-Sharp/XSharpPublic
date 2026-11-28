@@ -121,9 +121,12 @@ PUBLIC CLASS QueryOptimizer
         IF expression IS SqlFunctionCallExpressionContext
             RETURN FALSE
         ENDIF
-        IF expression IS SqlSimpleExpressionContext .OR. expression IS SqlCompositeExpressionContext
+        IF expression IS SqlLiteralExpressionContext
+            RETURN TRUE
+        ENDIF
+        IF expression IS SqlNameExpressionContext
             LOCAL dependencies := expression:GetTableDependencies(tableAliases) as IList<STRING>
-            RETURN dependencies:Count <= 1
+            RETURN dependencies:Count == 1
         ENDIF
 
         // For parenthesized expressions, check the inner expression
@@ -229,7 +232,7 @@ PUBLIC CLASS QueryOptimizer
 
         IF leftDeps:Count == 0 .AND. rightDeps:Count > 0
             // Right side is the field, left side is invariant value
-            IF compareExpr:Left IS SqlSimpleExpressionContext VAR simpleLeft
+            IF IsInvariantExpression(compareExpr:Left)
                 fieldName := compareExpr:Right:ToString()
                 tableName := rightDeps[0]
                 invariantExpr := compareExpr:Left
@@ -237,7 +240,7 @@ PUBLIC CLASS QueryOptimizer
             ENDIF
         ELSEIF rightDeps:Count == 0 .AND. leftDeps:Count > 0
             // Left side is the field, right side is invariant value
-            IF compareExpr:Right IS SqlSimpleExpressionContext VAR simpleRight
+            IF IsInvariantExpression(compareExpr:Right)
                 fieldName := compareExpr:Left:ToString()
                 tableName := leftDeps[0]
                 invariantExpr := compareExpr:Right
@@ -452,7 +455,7 @@ PRIVATE STATIC METHOD EvaluatePrefixExpression(prefixExpr AS SqlPrefixExpression
 
         IF leftDeps:Count == 0 .AND. rightDeps:Count > 0
             // Right side is the field, left side is the value
-            IF compareExpr:Left IS SqlSimpleExpressionContext VAR simpleLeft
+            IF IsInvariantExpression(compareExpr:Left)
                 IF compareExpr:Right IS SqlNameExpressionContext VAR rightName
                     fieldName := rightName:Name
                 ELSE
@@ -472,7 +475,7 @@ PRIVATE STATIC METHOD EvaluatePrefixExpression(prefixExpr AS SqlPrefixExpression
             ENDIF
         ELSEIF rightDeps:Count == 0 .AND. leftDeps:Count > 0
             // Left side is the field, right side is the value
-            IF compareExpr:Right IS SqlSimpleExpressionContext VAR simpleRight
+            IF IsInvariantExpression(compareExpr:Right)
                 IF compareExpr:Left IS SqlNameExpressionContext VAR leftName
                     fieldName := leftName:Name
                 ELSE
@@ -596,7 +599,7 @@ PRIVATE STATIC METHOD EvaluatePrefixExpression(prefixExpr AS SqlPrefixExpression
         RETURN result
 
     PRIVATE STATIC METHOD TryEvaluateIndexInvariant(expression AS SqlExpressionContext) AS OBJECT
-        IF expression IS NOT SqlSimpleExpressionContext
+        IF !IsInvariantExpression(expression)
             RETURN NULL
         ENDIF
         TRY
@@ -608,6 +611,9 @@ PRIVATE STATIC METHOD EvaluatePrefixExpression(prefixExpr AS SqlPrefixExpression
         CATCH AS Exception
             RETURN NULL
         END TRY
+
+    PRIVATE STATIC METHOD IsInvariantExpression(expression AS SqlExpressionContext) AS LOGIC
+        RETURN expression IS SqlLiteralExpressionContext
 
     PRIVATE STATIC METHOD IsActiveSimpleFieldOrder(tableName AS STRING, fieldName AS STRING) AS LOGIC
         TRY

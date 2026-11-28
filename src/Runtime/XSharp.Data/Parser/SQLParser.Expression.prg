@@ -40,28 +40,6 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN XTokenType.UNRECOGNIZED
 
-    PRIVATE METHOD MatchingParen() AS XTokenType
-        SWITCH SELF:La1
-        CASE XTokenType.LT
-            RETURN XTokenType.GT
-        CASE XTokenType.LPAREN
-            RETURN XTokenType.RPAREN
-        CASE XTokenType.LBRKT
-            RETURN XTokenType.RBRKT
-        CASE XTokenType.LCURLY
-            RETURN XTokenType.RCURLY
-        CASE XTokenType.GT
-            RETURN XTokenType.LT
-        CASE XTokenType.RPAREN
-            RETURN XTokenType.LPAREN
-        CASE XTokenType.RBRKT
-            RETURN XTokenType.LBRKT
-        CASE XTokenType.RCURLY
-            RETURN XTokenType.LCURLY
-        OTHERWISE
-            THROW ArgumentException{i"Invalid parenthesis: {SELF:La1}","SQLParser"}
-        END SWITCH
-
     PRIVATE METHOD Eoe() AS LOGIC
         SWITCH SELF:La1
         CASE XTokenType.AS
@@ -163,7 +141,15 @@ PARTIAL CLASS SQLParser
         RETURN TRUE
 
     METHOD ParseExpressionContext() AS SqlExpressionContext
-        RETURN SELF:ParseCombineExpression()
+        VAR expression := SELF:ParseCombineExpression()
+        IF SELF:_parsingOrderBy
+            VAR orderDirection := SELF:IdentifierTokenType(1, XTokenType.ASC, XTokenType.DESC)
+            IF orderDirection != XTokenType.UNRECOGNIZED
+                SELF:Promote(1, orderDirection)
+            ENDIF
+        ENDIF
+        SELF:PromoteSelectJoinModifierAhead()
+        RETURN expression
 
     PRIVATE METHOD ParseCombineExpression() AS SqlExpressionContext
         VAR e := SELF:ParseAndExpression()
@@ -238,7 +224,7 @@ PARTIAL CLASS SQLParser
                 LeadingToken := existsToken, Subquery := SELF:ParseSubquery("EXISTS") }
         ENDIF
 
-        VAR e := SELF:ParseExpressionTerm()
+        VAR e := SELF:ParseArithmeticExpression()
 
         LOCAL isNegated := FALSE AS LOGIC
         IF SELF:Matches(XTokenType.NOT) .AND. SELF:La2 == XTokenType.IN
@@ -287,30 +273,18 @@ PARTIAL CLASS SQLParser
                 VAR openParen := SELF:ConsumeAndGet()
                 r := SqlSubqueryExpressionContext{} { LeadingToken := openParen, Subquery := SELF:ParseSubquery("scalar") }
             ELSE
-                r := SELF:ParseExpressionTerm()
+                r := SELF:ParseArithmeticExpression()
             ENDIF
             IF SELF:CompareOp()
                 // At this point we are lost, keep parsing the whole thing as a composite expression
-                VAR terms := List<SqlExpressionContext>{} { e, SqlSimpleExpressionContext{} { Tokens := List<XToken>{}{o} }, r}
+                VAR terms := List<SqlExpressionContext>{} { e, SqlOperatorExpressionContext{} { Token := o }, r}
                 VAR names := List<SqlNameExpressionContext>{}
-                IF e IS SqlCompositeExpressionContext VAR ce
-                    names:AddRange(ce:Names)
-                ELSEIF e IS SqlNameExpressionContext VAR ne
-                    names:Add(ne)
-                ENDIF
-                IF r IS SqlCompositeExpressionContext VAR cr
-                    names:AddRange(cr:Names)
-                ELSEIF r IS SqlNameExpressionContext VAR nr
-                    names:Add(nr)
-                ENDIF
+                SELF:AddExpressionNames(e, names)
+                SELF:AddExpressionNames(r, names)
                 WHILE SELF:CompareOp()
-                    terms:Add(SqlSimpleExpressionContext{} { Tokens := List<XToken>{}{SELF:ConsumeAndGet()} })
-                    VAR a := SELF:ParseExpressionTerm()
-                    IF a IS SqlCompositeExpressionContext VAR ca
-                        names:AddRange(ca:Names)
-                    ELSEIF a IS SqlNameExpressionContext VAR na
-                        names:Add(na)
-                    ENDIF
+                    terms:Add(SqlOperatorExpressionContext{} { Token := SELF:ConsumeAndGet() })
+                    VAR a := SELF:ParseArithmeticExpression()
+                    SELF:AddExpressionNames(a, names)
                     terms:Add(a)
                     e := SqlCompositeExpressionContext{} { Exprs := terms, Names := names }
                 END WHILE
@@ -319,25 +293,6 @@ PARTIAL CLASS SQLParser
             ENDIF
         ENDIF
         RETURN e
-
-    PRIVATE METHOD ContainsScalarSubqueryExpression(expression AS SqlExpressionContext) AS LOGIC
-        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. subqueryExpression:IsScalar()
-            RETURN TRUE
-        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN SELF:ContainsScalarSubqueryExpression(parenExpression:Expr)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
-            RETURN SELF:ContainsScalarSubqueryExpression(prefixExpression:Expr)
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            RETURN SELF:ContainsScalarSubqueryExpression(binaryExpression:Left) .OR. ;
-                   SELF:ContainsScalarSubqueryExpression(binaryExpression:Right)
-        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
-            FOREACH VAR child IN compositeExpression:Exprs
-                IF SELF:ContainsScalarSubqueryExpression(child)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN FALSE
 
     PRIVATE METHOD AddExpressionNames(expression AS SqlExpressionContext, ;
         names AS IList<SqlNameExpressionContext>) AS VOID
@@ -366,10 +321,9 @@ PARTIAL CLASS SQLParser
             RETURN FALSE
         ENDIF
 
-        VAR functionName := functionToken:Text
         SELF:Consume() // opening parenthesis
         aggregate := SqlAggregateExpressionContext{} { ;
-            FunctionName := functionName:ToUpperInvariant(), FunctionToken := functionToken }
+            FunctionToken := functionToken }
         IF SELF:Matches(XTokenType.MULT)
             aggregate:IsStar := TRUE
             SELF:Consume()
@@ -377,18 +331,27 @@ PARTIAL CLASS SQLParser
             aggregate:Argument := SELF:ParseExpressionContext()
         ENDIF
         IF !SELF:Expect(XTokenType.RPAREN)
-            THROW ArgumentException{i"Expected closing parenthesis for aggregate {functionName}","SQLParser"}
+            THROW ArgumentException{"Expected closing parenthesis for aggregate " + functionToken:Text,"SQLParser"}
         ENDIF
         RETURN TRUE
 
-    PRIVATE METHOD ParseFunctionCall() AS SqlFunctionCallExpressionContext
+    PRIVATE METHOD TryParseSpecialFunctionCall(functionCall OUT SqlFunctionCallExpressionContext) AS LOGIC
         LOCAL functionToken AS XToken
         IF !SELF:TryConsumeFunction(OUT functionToken, specialFunctions)
-            functionToken := SELF:ConsumeAndGet()
+            functionCall := NULL
+            RETURN FALSE
         ENDIF
+        functionCall := SELF:ParseFunctionArguments(functionToken)
+        RETURN TRUE
+
+    PRIVATE METHOD ParseGenericFunctionCall() AS SqlFunctionCallExpressionContext
+        VAR functionToken := SELF:ConsumeAndGet()
+        RETURN SELF:ParseFunctionArguments(functionToken)
+
+    PRIVATE METHOD ParseFunctionArguments(functionToken AS XToken) AS SqlFunctionCallExpressionContext
         SELF:Consume() // opening parenthesis
         VAR functionCall := SqlFunctionCallExpressionContext{} { ;
-            FunctionName := functionToken:Text, FunctionToken := functionToken }
+            FunctionToken := functionToken }
         IF !SELF:Matches(XTokenType.RPAREN)
             DO WHILE TRUE
                 VAR argument := SELF:ParseExpressionContext()
@@ -417,145 +380,163 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN functionCall
 
-    PRIVATE METHOD ParseExpressionTerm() AS SqlExpressionContext
-        VAR done := FALSE
-        VAR hasComplexTerms := FALSE
-        VAR hasAggregateTerm := FALSE
-        VAR hasScalarSubqueryTerm := FALSE
-        VAR terms := List<SqlExpressionContext>{}
-        VAR names := List<SqlNameExpressionContext>{}
-        VAR parens := Stack<XTokenType>{}
-        VAR tokens := List<XToken>{}
+    PRIVATE METHOD ParseArithmeticExpression() AS SqlExpressionContext
+        VAR expression := SELF:ParseMultiplicativeExpression()
+        WHILE SELF:Matches(XTokenType.PLUS) .OR. SELF:Matches(XTokenType.MINUS)
+            VAR op := SELF:ConsumeAndGet()
+            VAR right := SELF:ParseMultiplicativeExpression()
+            expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }
+        ENDDO
+        RETURN expression
 
-        LOCAL FUNCTION AddPartialTerm() AS VOID
-            IF tokens:Count > 0
-                terms:Add( SqlSimpleExpressionContext{} { Tokens := tokens } )
-                tokens := List<XToken>{}
-            ENDIF
-        END FUNCTION
+    PRIVATE METHOD ParseMultiplicativeExpression() AS SqlExpressionContext
+        VAR expression := SELF:ParsePowerExpression()
+        WHILE SELF:Matches(XTokenType.MULT) .OR. SELF:Matches(XTokenType.DIV) .OR. ;
+              SELF:Matches(XTokenType.MOD)
+            VAR op := SELF:ConsumeAndGet()
+            VAR right := SELF:ParsePowerExpression()
+            expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }
+        ENDDO
+        RETURN expression
 
-        LOCAL FUNCTION AddNameTerm( idTokens AS List<XToken> ) AS VOID
-            IF idTokens:Count == 3
-                AddPartialTerm()
-                VAR name := SqlNameExpressionContext{} { Tokens := idTokens, Table := idTokens[0]:Text, Name := idTokens[2]:Text }
-                terms:Add(name)
-                names:Add(name)
-            ELSEIF idTokens:Count == 1
-                AddPartialTerm()
-                VAR name := SqlNameExpressionContext{} { Tokens := idTokens, Table := NULL, Name := idTokens[0]:Text }
-                terms:Add(name)
-                names:Add(name)
-            ELSE
-                tokens:AddRange( idTokens )
-            ENDIF
-        END FUNCTION
+    // VFP applies unary signs before exponentiation and evaluates repeated
+    // exponent operators from left to right.
+    PRIVATE METHOD ParsePowerExpression() AS SqlExpressionContext
+        VAR expression := SELF:ParseUnaryArithmeticExpression()
+        WHILE SELF:Matches(XTokenType.EXP)
+            VAR op := SELF:ConsumeAndGet()
+            VAR right := SELF:ParseUnaryArithmeticExpression()
+            expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }
+        ENDDO
+        RETURN expression
 
-        DO WHILE ! SELF:Eos() .AND. ! done
-            IF SELF:La1 == XTokenType.CROSS .AND. SELF:La2 == XTokenType.JOIN
-                done := TRUE
-                LOOP
+    PRIVATE METHOD ParseUnaryArithmeticExpression() AS SqlExpressionContext
+        IF SELF:Matches(XTokenType.PLUS) .OR. SELF:Matches(XTokenType.MINUS)
+            VAR op := SELF:ConsumeAndGet()
+            RETURN SqlPrefixExpressionContext{} { Op := op, Expr := SELF:ParseUnaryArithmeticExpression() }
+        ENDIF
+        RETURN SELF:ParsePrimaryExpression()
+
+    PRIVATE METHOD ParsePrimaryExpression() AS SqlExpressionContext
+        IF SELF:Eos() .OR. SELF:La1 == XTokenType.RPAREN .OR. SELF:La1 == XTokenType.COMMA .OR. ;
+           SELF:CompareOp() .OR. SELF:CombineOp()
+            THROW ArgumentException{"Expected expression", "SQLParser"}
+        ENDIF
+
+        IF SELF:Matches(XTokenType.LPAREN)
+            IF SELF:La2 == XTokenType.SELECT
+                VAR openParen := SELF:ConsumeAndGet()
+                RETURN SqlSubqueryExpressionContext{} { ;
+                    LeadingToken := openParen, Subquery := SELF:ParseSubquery("scalar") }
             ENDIF
-            SWITCH SELF:La1
-            CASE XTokenType.LPAREN
-                AddPartialTerm()
-                IF SELF:La2 == XTokenType.SELECT
-                    VAR openParen := SELF:ConsumeAndGet()
-                    VAR scalarQuery := SELF:ParseSubquery("scalar")
-                    terms:Add(SqlSubqueryExpressionContext{} { LeadingToken := openParen, Subquery := scalarQuery })
-                    hasComplexTerms := TRUE
-                    hasScalarSubqueryTerm := TRUE
-                    LOOP
+            VAR expressionOpenParen := SELF:ConsumeAndGet()
+            VAR expression := SELF:ParseExpressionContext()
+            IF !SELF:Matches(XTokenType.RPAREN)
+                THROW ArgumentException{"Expected closing parenthesis in expression", "SQLParser"}
+            ENDIF
+            VAR closeParen := SELF:ConsumeAndGet()
+            RETURN SqlParenExpressionContext{} { Open := expressionOpenParen, Expr := expression, Close := closeParen }
+        ENDIF
+
+        // XSqlLexer classifies quoted text with double quotes as ID so it can
+        // also be used for quoted names in other SQL dialects. In embedded
+        // VFP SQL, double quotes delimit character literals.
+        IF SELF:Matches(XTokenType.ID) .AND. SELF:IsDoubleQuotedString(SELF:Lt1:Text)
+            SELF:Promote(XTokenType.STRING_CONST)
+            RETURN SqlLiteralExpressionContext{} { Token := SELF:ConsumeAndGet() }
+        ENDIF
+
+        IF SELF:Matches(XTokenType.ID)
+            IF SELF:TryParseAggregateCall(OUT VAR aggregate)
+                RETURN aggregate
+            ENDIF
+            IF SELF:La2 == XTokenType.LPAREN
+                IF SELF:TryParseSpecialFunctionCall(OUT VAR specialFunction)
+                    RETURN specialFunction
                 ENDIF
-                parens:Push(SELF:MatchingParen())
-                VAR o := SELF:ConsumeAndGet()
-                VAR e := SELF:ParseExpressionContext()
-                IF parens:Pop() != SELF:La1
-                    THROW ArgumentException{i"Unmatched closing parenthesis: {SELF:La1}","SQLParser"}
-                ENDIF
-                VAR c := SELF:ConsumeAndGet()
-                IF e IS NOT SqlSimpleExpressionContext .AND. e IS NOT SqlCompositeExpressionContext
-                    hasComplexTerms := TRUE
-                ENDIF
-                IF SELF:ContainsScalarSubqueryExpression(e)
-                    hasScalarSubqueryTerm := TRUE
-                ENDIF
-                IF e IS SqlCompositeExpressionContext VAR ce
-                    names:AddRange(ce:Names)
-                ENDIF
-                terms:Add( SqlParenExpressionContext{} { Open := o, Expr := e, Close := c } )
-                LOOP
-            CASE XTokenType.RPAREN
-                done := TRUE
-            CASE XTokenType.ID
-                IF SELF:PromoteSelectJoinModifierAhead()
-                    done := TRUE
-                    LOOP
-                ENDIF
-                IF SELF:_parsingOrderBy .AND. (tokens:Count > 0 .OR. terms:Count > 0)
-                    VAR orderDirection := SELF:IdentifierTokenType(1, XTokenType.ASC, XTokenType.DESC)
-                    IF orderDirection != XTokenType.UNRECOGNIZED
-                        SELF:Promote(1, orderDirection)
-                        done := TRUE
-                        LOOP
-                    ENDIF
-                ENDIF
-                IF SELF:TryParseAggregateCall(OUT VAR aggregate)
-                    AddPartialTerm()
-                    terms:Add(aggregate)
-                    hasComplexTerms := TRUE
-                    hasAggregateTerm := TRUE
-                    LOOP
-                ENDIF
-                IF SELF:La2 == XTokenType.LPAREN
-                    AddPartialTerm()
-                    VAR functionCall := SELF:ParseFunctionCall()
-                    terms:Add(functionCall)
-                    hasComplexTerms := TRUE
-                    IF SELF:ContainsScalarSubqueryExpression(functionCall)
-                        hasScalarSubqueryTerm := TRUE
-                    ENDIF
-                    LOOP
-                ENDIF
-                VAR idTokens := List<XToken>{}
-                DO WHILE SELF:La2 == XTokenType.DOT .AND. SELF:La3 == XTokenType.ID
-                    idTokens:Add(SELF:ConsumeAndGet())
-                    idTokens:Add(SELF:ConsumeAndGet())
-                ENDDO
+                RETURN SELF:ParseGenericFunctionCall()
+            ENDIF
+            IF SELF:PromoteSelectJoinModifierAhead()
+                THROW ArgumentException{"Expected expression before SELECT join modifier", "SQLParser"}
+            ENDIF
+            VAR idTokens := List<XToken>{}
+            DO WHILE SELF:La2 == XTokenType.DOT .AND. SELF:La3 == XTokenType.ID
                 idTokens:Add(SELF:ConsumeAndGet())
-                AddNameTerm(idTokens)
-                LOOP
+                idTokens:Add(SELF:ConsumeAndGet())
+            ENDDO
+            idTokens:Add(SELF:ConsumeAndGet())
+            IF idTokens:Count == 1
+                RETURN SqlNameExpressionContext{} { Tokens := idTokens, Table := NULL, Name := idTokens[0]:Text }
+            ELSEIF idTokens:Count == 3
+                RETURN SqlNameExpressionContext{} { Tokens := idTokens, Table := idTokens[0]:Text, Name := idTokens[2]:Text }
+            ENDIF
+            RETURN SqlSimpleExpressionContext{} { Tokens := idTokens }
+        ENDIF
+
+        IF SELF:IsLiteralToken(SELF:La1)
+            RETURN SqlLiteralExpressionContext{} { Token := SELF:ConsumeAndGet() }
+        ENDIF
+
+        RETURN SELF:ParseOpaqueMacroExpression()
+
+    PRIVATE METHOD IsLiteralToken(tokenType AS XTokenType) AS LOGIC
+        SWITCH tokenType
+        CASE XTokenType.NUMERIC_CONST
+        CASE XTokenType.STRING_CONST
+        CASE XTokenType.DATE_CONST
+        CASE XTokenType.DATETIME_CONST
+        CASE XTokenType.TRUE_CONST
+        CASE XTokenType.FALSE_CONST
+        CASE XTokenType.NULL
+            RETURN TRUE
+        OTHERWISE
+            RETURN FALSE
+        END SWITCH
+
+    PRIVATE METHOD IsDoubleQuotedString(text AS STRING) AS LOGIC
+        RETURN text != NULL .AND. text:Length >= 2 .AND. ;
+               text[0] == c'"' .AND. text[text:Length - 1] == c'"'
+
+    PRIVATE METHOD IsArithmeticOperator(tokenType AS XTokenType) AS LOGIC
+        RETURN tokenType == XTokenType.PLUS .OR. tokenType == XTokenType.MINUS .OR. ;
+               tokenType == XTokenType.MULT .OR. tokenType == XTokenType.DIV .OR. ;
+               tokenType == XTokenType.MOD .OR. tokenType == XTokenType.EXP
+
+    PRIVATE METHOD ParseOpaqueMacroExpression() AS SqlSimpleExpressionContext
+        VAR tokens := List<XToken>{}
+        VAR closingTokens := Stack<XTokenType>{}
+        DO WHILE !SELF:Eos()
+            VAR tokenType := SELF:La1
+            IF closingTokens:Count == 0 .AND. ;
+               (SELF:IsArithmeticOperator(tokenType) .OR. SELF:CompareOp() .OR. ;
+                SELF:CombineOp() .OR. SELF:PrefixOp() .OR. SELF:Eoe() .OR. ;
+                tokenType == XTokenType.RPAREN .OR. tokenType == XTokenType.COMMA)
+                EXIT
+            ENDIF
+            LOCAL stopBeforeToken := FALSE AS LOGIC
+            SWITCH tokenType
+            CASE XTokenType.LPAREN
+                closingTokens:Push(XTokenType.RPAREN)
             CASE XTokenType.LBRKT
+                closingTokens:Push(XTokenType.RBRKT)
             CASE XTokenType.LCURLY
-                parens:Push(SELF:MatchingParen())
+                closingTokens:Push(XTokenType.RCURLY)
+            CASE XTokenType.RPAREN
             CASE XTokenType.RBRKT
             CASE XTokenType.RCURLY
-                IF parens:Count == 0
-                    done := TRUE
-                ELSEIF parens:Pop() != SELF:La1
-                    THROW ArgumentException{i"Unmatched closing parenthesis: {SELF:La1}","SQLParser"}
-                ENDIF
-            OTHERWISE
-                IF SELF:CompareOp() .OR. SELF:CombineOp() .OR. SELF:PrefixOp() .OR. SELF:Eoe()
-                    IF parens:Count() == 0
-                        done := TRUE
-                    ENDIF
+                IF closingTokens:Count == 0 .OR. closingTokens:Pop() != tokenType
+                    stopBeforeToken := TRUE
                 ENDIF
             END SWITCH
-            IF !done
-                tokens:Add(SELF:ConsumeAndGet())
+            IF stopBeforeToken
+                EXIT
             ENDIF
+            tokens:Add(SELF:ConsumeAndGet())
         ENDDO
-        AddPartialTerm()
-        IF terms:Count > 1
-            IF hasComplexTerms .AND. !hasAggregateTerm .AND. !hasScalarSubqueryTerm
-                THROW ArgumentException{i"Unsupported combine or compare operator within expression term","SQLParser"}
-            ENDIF
-            RETURN SqlCompositeExpressionContext{} { Exprs := terms, Names := names }
-        ELSEIF terms:Count == 1
-            RETURN terms[0]
-        ELSE // Empty term
-            RETURN SqlSimpleExpressionContext{} { Tokens := tokens }
+        IF tokens:Count == 0
+            THROW ArgumentException{"Expected expression", "SQLParser"}
         ENDIF
+        RETURN SqlSimpleExpressionContext{} { Tokens := tokens }
 
 END CLASS
 END NAMESPACE

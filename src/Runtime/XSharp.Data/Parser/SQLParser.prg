@@ -54,10 +54,6 @@ PARTIAL CLASS SQLParser
     PRIVATE METHOD Matches(nTypes PARAMS XTokenType[]) AS LOGIC => _list:Matches(nTypes)
     PRIVATE METHOD PushBack() AS VOID => _list:PushBack()
     PRIVATE METHOD ReadLine() AS VOID => _list:ReadLine()
-    PRIVATE METHOD ReadUntilEos() AS VOID
-        DO WHILE _list:La1 != XTokenType.EOS .and. !_list:Eoi()
-            _list:Consume()
-        ENDDO
     PRIVATE METHOD ExpectOnThisLine(nType as XTokenType) AS LOGIC
         return _list:ExpectOnThisLine(nType)
 

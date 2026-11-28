@@ -1,0 +1,613 @@
+﻿//
+// Copyright (c) XSharp B.V. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+using XSharp.Data
+using XSharp.Data.Query
+using XSharp.Parsers
+using XSharp.Internal
+using XSharp.RDD
+using XSharp.RDD.Support
+using XSharp.RDD.Enums
+using System.Collections.Generic
+using System.IO
+using System.Linq
+using System.Text
+using System.Text.RegularExpressions
+
+BEGIN NAMESPACE XSharp.VFP
+
+INTERNAL CLASS SqlSelectProjection
+    INTERNAL Expression AS SqlExpressionContext
+    INTERNAL Alias AS STRING
+    INTERNAL OutputName AS STRING
+    INTERNAL FieldDefinition AS ARRAY
+    INTERNAL ResolvedExpression AS STRING
+    INTERNAL Evaluator AS SqlExpressionPlan
+
+    INTERNAL CONSTRUCTOR(expression AS SqlExpressionContext, alias AS STRING, fieldDefinition AS ARRAY)
+        SELF:Expression := expression
+        SELF:Alias := alias
+        SELF:FieldDefinition := fieldDefinition
+        RETURN
+END CLASS
+
+PARTIAL STATIC CLASS FoxEmbeddedSQL
+
+    PRIVATE STATIC METHOD PrepareSelectProjections(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
+        fieldList OUT ARRAY) AS List<SqlSelectProjection>
+        VAR projections := List<SqlSelectProjection>{}
+        IF selectCtx:SelectList:Count == 0
+            THROW Error{"No columns specified in SELECT list"}
+        ENDIF
+
+        // Expand wildcards in place so output ordering matches the SELECT list.
+        FOR LOCAL itemIndex := 0 AS INT TO selectCtx:SelectList:Count - 1
+            VAR selection := selectCtx:SelectList[itemIndex]
+            IF selection IS SqlWildcardExpressionContext VAR wildcard
+                LOCAL firstSource := 1 AS DWORD
+                LOCAL lastSource := ALen(tableNames) AS DWORD
+                IF !String.IsNullOrWhiteSpace(wildcard:Table)
+                    LOCAL wildcardSource := NULL AS STRING
+                    IF !selectCtx:TableAliases:TryGetValue(wildcard:Table, OUT wildcardSource)
+                        THROW Error{"Invalid alias specification: " + wildcard:Table}
+                    ENDIF
+                    LOCAL foundSource := FALSE AS LOGIC
+                    FOR LOCAL sourceIndex := 1 AS DWORD TO ALen(tableNames)
+                        IF ((STRING)tableNames[sourceIndex]):Equals(wildcardSource, StringComparison.OrdinalIgnoreCase)
+                            firstSource := sourceIndex
+                            lastSource := sourceIndex
+                            foundSource := TRUE
+                            EXIT
+                        ENDIF
+                    NEXT
+                    IF !foundSource
+                        THROW Error{"Invalid alias specification: " + wildcard:Table}
+                    ENDIF
+                ENDIF
+                FOR LOCAL sourceIndex := firstSource AS DWORD TO lastSource
+                    LOCAL currentTable := (STRING)tableNames[sourceIndex] AS STRING
+                    VAR sourceStruct := (currentTable)->DbStruct()
+                    FOR LOCAL fieldIndex := 1 AS DWORD TO ALen(sourceStruct)
+                        LOCAL fieldInfo := sourceStruct[fieldIndex] AS ARRAY
+                        LOCAL fieldName := (STRING)fieldInfo[1] AS STRING
+                        LOCAL fieldExpression := SqlNameExpressionContext{} AS SqlNameExpressionContext
+                        fieldExpression:Table := currentTable
+                        fieldExpression:Name := fieldName
+                        fieldExpression:Tokens := List<XToken>{}
+                        projections:Add(SqlSelectProjection{fieldExpression, NULL, fieldInfo})
+                    NEXT
+                NEXT
+            ELSE
+                LOCAL projectionAlias := NULL AS STRING
+                IF selectCtx:FieldSelectionList != NULL .AND. itemIndex < selectCtx:FieldSelectionList:Count
+                    projectionAlias := selectCtx:FieldSelectionList[itemIndex]:Alias
+                ENDIF
+                projections:Add(SqlSelectProjection{selection, projectionAlias, NULL})
+            ENDIF
+        NEXT
+
+        LOCAL expressions := List<SqlExpressionContext>{} AS List<SqlExpressionContext>
+        LOCAL aliases := List<STRING>{} AS List<STRING>
+        FOREACH VAR projection IN projections
+            expressions:Add(projection:Expression)
+            aliases:Add(projection:Alias)
+        NEXT
+        VAR outputNames := ResolveSelectProjectionNames(expressions, aliases)
+        fieldList := {}
+
+        FOR LOCAL projectionIndex := 0 AS INT TO projections:Count - 1
+            VAR projection := projections[projectionIndex]
+            VAR expression := projection:Expression
+            projection:OutputName := outputNames[projectionIndex]
+            projection:ResolvedExpression := expression:ToResolvedString(selectCtx:TableAliases)
+            LOCAL fieldInfo := projection:FieldDefinition AS ARRAY
+            LOCAL fieldFound := fieldInfo != NULL AS LOGIC
+
+            // Prefer physical source metadata for direct fields and MIN/MAX fields.
+            LOCAL expressionTable := NULL AS STRING
+            LOCAL expressionField := NULL AS STRING
+            IF expression IS SqlNameExpressionContext VAR nameExpression
+                expressionTable := nameExpression:Table
+                expressionField := nameExpression:Name
+            ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression .AND. ;
+                   (aggregateExpression:FunctionToken:Type == XTokenType.MIN .OR. ;
+                    aggregateExpression:FunctionToken:Type == XTokenType.MAX) .AND. ;
+                   aggregateExpression:Argument IS SqlNameExpressionContext VAR aggregateField
+                expressionTable := aggregateField:Table
+                expressionField := aggregateField:Name
+            ENDIF
+            IF !fieldFound .AND. !String.IsNullOrEmpty(expressionTable)
+                LOCAL sourceTable := expressionTable AS STRING
+                IF !selectCtx:TableAliases:TryGetValue(expressionTable, OUT sourceTable)
+                    sourceTable := expressionTable
+                ENDIF
+                IF Used(sourceTable)
+                    VAR fieldPosition := (sourceTable)->FieldPos(expressionField)
+                    IF fieldPosition > 0
+                        fieldFound := TRUE
+                        fieldInfo := (sourceTable)->DbStruct()[fieldPosition]
+                    ENDIF
+                ENDIF
+            ELSEIF !fieldFound .AND. !String.IsNullOrEmpty(expressionField)
+                FOR LOCAL tableIndex := 1 AS DWORD TO ALen(tableNames)
+                    LOCAL currentTable := (STRING)tableNames[tableIndex] AS STRING
+                    VAR fieldPosition := (currentTable)->FieldPos(expressionField)
+                    IF fieldPosition > 0
+                        fieldFound := TRUE
+                        fieldInfo := (currentTable)->DbStruct()[fieldPosition]
+                        EXIT
+                    ENDIF
+                NEXT
+            ENDIF
+
+            IF !fieldFound .AND. ContainsScalarSubquery(expression)
+                fieldInfo := InferScalarProjectionFieldDefinition(expression, selectCtx:TableAliases, ;
+                    selectCtx:DerivedTables)
+                IF fieldInfo == NULL
+                    THROW Error{"Could not infer the result type of SELECT expression containing a scalar subquery: " + projection:ResolvedExpression}
+                ENDIF
+                fieldFound := TRUE
+            ELSEIF !fieldFound
+                fieldInfo := InferScalarProjectionFieldDefinition(expression, selectCtx:TableAliases, ;
+                    selectCtx:DerivedTables)
+                fieldFound := fieldInfo != NULL
+            ENDIF
+            projection:FieldDefinition := fieldInfo
+
+            LOCAL projectionNullable := IsSelectProjectionNullable(expression, selectCtx) AS LOGIC
+            IF fieldFound .AND. fieldInfo != NULL
+                LOCAL outputFlags := ((LONG)fieldInfo[6]) & _NOT((LONG)DBFFieldFlags.Nullable) AS LONG
+                IF projectionNullable
+                    outputFlags := outputFlags | (LONG)DBFFieldFlags.Nullable
+                ENDIF
+                AAdd(fieldList, {projection:OutputName, fieldInfo[2], fieldInfo[3], fieldInfo[4], ;
+                    projection:OutputName, outputFlags})
+            ELSE
+                VAR expressionAggregates := List<SqlAggregateExpressionContext>{}
+                CollectAggregates(expression, expressionAggregates)
+                LOCAL outputFlags := IIF(projectionNullable, (LONG)DBFFieldFlags.Nullable, 0) AS LONG
+                IF expressionAggregates:Count > 0
+                    VAR aggregateType := expressionAggregates[0]:FunctionToken:Type
+                    IF aggregateType == XTokenType.COUNT .OR. aggregateType == XTokenType.CNT
+                        AAdd(fieldList, {projection:OutputName, "N", 10, 0, projection:OutputName, outputFlags})
+                    ELSE
+                        AAdd(fieldList, {projection:OutputName, "N", 20, 4, projection:OutputName, outputFlags})
+                    ENDIF
+                ELSE
+                    AAdd(fieldList, {projection:OutputName, "C", 50, 0, projection:OutputName, outputFlags})
+                ENDIF
+            ENDIF
+        NEXT
+        RETURN projections
+
+    PRIVATE STATIC METHOD CompileProjectionEvaluators(projections AS IList<SqlSelectProjection>, ;
+        aggregateMode AS LOGIC, context AS SqlExpressionEvaluationContext) AS VOID
+        IF aggregateMode
+            RETURN
+        ENDIF
+        FOREACH VAR projection IN projections
+            IF SqlExpressionExecutor.ContainsNullSensitiveExpression(projection:Expression)
+                projection:Evaluator := SqlExpressionExecutor.CompilePredicate(projection:Expression, context)
+            ENDIF
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD IsSelectProjectionNullable(expression AS SqlExpressionContext, ;
+        selectCtx AS FoxSelectContext) AS LOGIC
+        IF expression == NULL
+            RETURN TRUE
+        ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
+            RETURN IsSelectFieldNullable(nameExpression, selectCtx)
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
+            RETURN TRUE
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR membershipNullableExpression .AND. membershipNullableExpression:IsIn()
+            // IN can be unknown when the candidate or a subquery result is NULL.
+            RETURN TRUE
+        ELSEIF expression IS SqlInListExpressionContext VAR inListExpression
+            IF IsSelectProjectionNullable(inListExpression:ValueExpression, selectCtx)
+                RETURN TRUE
+            ENDIF
+            FOREACH VAR item IN inListExpression:Items
+                IF IsSelectProjectionNullable(item, selectCtx)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+            RETURN FALSE
+        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
+            RETURN aggregateExpression:FunctionToken:Type != XTokenType.COUNT .AND. ;
+                   aggregateExpression:FunctionToken:Type != XTokenType.CNT
+        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
+            RETURN IsSelectProjectionNullable(parenExpression:Expr, selectCtx)
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
+            RETURN IsSelectProjectionNullable(prefixExpression:Expr, selectCtx)
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
+            RETURN IsSelectProjectionNullable(binaryExpression:Left, selectCtx) .OR. ;
+                   IsSelectProjectionNullable(binaryExpression:Right, selectCtx)
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
+            IF functionCall:FunctionToken:Type == XTokenType.ISNULL
+                RETURN FALSE
+            ELSEIF functionCall:FunctionToken:Type == XTokenType.INLIST
+                FOREACH VAR argument IN functionCall:Exprs
+                    IF IsSelectProjectionNullable(argument, selectCtx)
+                        RETURN TRUE
+                    ENDIF
+                NEXT
+                RETURN FALSE
+            ENDIF
+            RETURN TRUE
+        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
+            FOREACH VAR child IN compositeExpression:Exprs
+                IF IsSelectProjectionNullable(child, selectCtx)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+            RETURN FALSE
+        ELSEIF expression IS SqlLiteralExpressionContext VAR literalExpression
+            RETURN literalExpression:Token:Type == XTokenType.NULL
+        ELSEIF expression IS SqlSimpleExpressionContext
+            // Opaque macro expressions have no parser-level nullability model.
+            RETURN TRUE
+        ENDIF
+        // Subquery predicates and expression forms without established NULL
+        // rules retain conservative nullable metadata.
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD IsSelectFieldNullable(expression AS SqlNameExpressionContext, ;
+        selectCtx AS FoxSelectContext) AS LOGIC
+        LOCAL sourceTable := expression:Table AS STRING
+        IF !String.IsNullOrEmpty(sourceTable)
+            IF !selectCtx:TableAliases:TryGetValue(sourceTable, OUT VAR resolvedTable)
+                resolvedTable := sourceTable
+            ENDIF
+            IF Used(resolvedTable)
+                VAR fieldPos := (resolvedTable)->FieldPos(expression:Name)
+                IF fieldPos > 0
+                    VAR sourceStruct := (resolvedTable)->DbStruct()
+                    RETURN (((LONG)sourceStruct[fieldPos][6] & (LONG)DBFFieldFlags.Nullable) != 0)
+                ENDIF
+            ENDIF
+            RETURN TRUE
+        ENDIF
+
+        LOCAL foundField := FALSE AS LOGIC
+        LOCAL nullable := TRUE AS LOGIC
+        FOREACH VAR tableName IN selectCtx:TableList
+            LOCAL currentTable := (STRING)tableName AS STRING
+            IF Used(currentTable)
+                VAR fieldPos := (currentTable)->FieldPos(expression:Name)
+                IF fieldPos > 0
+                    IF foundField
+                        // Ambiguous names are rejected by normal resolution;
+                        // stay conservative if metadata is requested first.
+                        RETURN TRUE
+                    ENDIF
+                    VAR sourceStruct := (currentTable)->DbStruct()
+                    nullable := ((LONG)sourceStruct[fieldPos][6] & (LONG)DBFFieldFlags.Nullable) != 0
+                    foundField := TRUE
+                ENDIF
+            ENDIF
+        NEXT
+        RETURN IIF(foundField, nullable, TRUE)
+
+    PRIVATE STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
+        aliases AS Dictionary<STRING,STRING>, ;
+        derivedTables := NULL AS Dictionary<STRING,FoxSelectContext>) AS ARRAY
+        IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
+            RETURN scalarExpression:ResultFieldDefinition
+        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
+            RETURN InferScalarProjectionFieldDefinition(parenExpression:Expr, aliases, derivedTables)
+        ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
+            LOCAL derivedQuery AS FoxSelectContext
+            IF derivedTables != NULL .AND. !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
+               derivedTables:TryGetValue(nameExpression:Table, OUT derivedQuery)
+                // During parent SELECT execution the materialized derived
+                // source is open and carries the authoritative expanded schema.
+                LOCAL derivedSource := nameExpression:Table AS STRING
+                IF !aliases:TryGetValue(nameExpression:Table, OUT derivedSource)
+                    derivedSource := nameExpression:Table
+                ENDIF
+                IF Used(derivedSource)
+                    VAR derivedFieldPosition := (derivedSource)->FieldPos(nameExpression:Name)
+                    IF derivedFieldPosition > 0
+                        RETURN (derivedSource)->DbStruct()[derivedFieldPosition]
+                    ENDIF
+                ENDIF
+                RETURN InferDerivedTableFieldDefinition(derivedQuery, nameExpression:Name)
+            ENDIF
+            LOCAL sourceTable := nameExpression:Table AS STRING
+            IF String.IsNullOrEmpty(sourceTable)
+                FOREACH VAR tableAlias IN aliases
+                    VAR candidateTable := tableAlias:Value
+                    VAR fieldPosition := (candidateTable)->FieldPos(nameExpression:Name)
+                    IF fieldPosition > 0
+                        sourceTable := candidateTable
+                        EXIT
+                    ENDIF
+                NEXT
+            ELSE
+                aliases:TryGetValue(sourceTable, OUT sourceTable)
+            ENDIF
+            IF !String.IsNullOrEmpty(sourceTable) .AND. Used(sourceTable)
+                VAR fieldPosition := (sourceTable)->FieldPos(nameExpression:Name)
+                IF fieldPosition > 0
+                    RETURN (sourceTable)->DbStruct()[fieldPosition]
+                ENDIF
+            ENDIF
+            RETURN NULL
+        ELSEIF expression IS SqlLiteralExpressionContext VAR literalExpression
+            VAR token := literalExpression:Token
+            SWITCH token:Type
+            CASE XTokenType.NUMERIC_CONST
+                VAR numberText := token:Text:Trim()
+                VAR decimalPoint := numberText:IndexOf(".")
+                LOCAL numericWidth := numberText:Length AS INT
+                LOCAL numericDecimals := 0 AS INT
+                IF decimalPoint >= 0
+                    numericDecimals := numberText:Length - decimalPoint - 1
+                    numericWidth--
+                ENDIF
+                RETURN {NULL, "N", Math.Max(1, numericWidth), numericDecimals, NULL, ;
+                    (LONG)DBFFieldFlags.Nullable}
+            CASE XTokenType.STRING_CONST
+                VAR stringText := token:Text
+                IF stringText:Length >= 2 .AND. ;
+                   ((stringText:StartsWith("'") .AND. stringText:EndsWith("'")) .OR. ;
+                    (stringText:StartsWith(Chr(34)) .AND. stringText:EndsWith(Chr(34))))
+                    stringText := stringText:Substring(1, stringText:Length - 2)
+                ENDIF
+                stringText := stringText:Replace("''", "'"):Replace(Chr(34) + Chr(34), Chr(34))
+                RETURN {NULL, "C", Math.Min(254, Math.Max(1, stringText:Length)), 0, NULL, ;
+                    (LONG)DBFFieldFlags.Nullable}
+            CASE XTokenType.TRUE_CONST
+            CASE XTokenType.FALSE_CONST
+                RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            CASE XTokenType.DATE_CONST
+                RETURN {NULL, "D", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            CASE XTokenType.DATETIME_CONST
+                RETURN {NULL, "T", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            OTHERWISE
+                RETURN NULL
+            END SWITCH
+        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
+            IF aggregateExpression:FunctionToken:Type == XTokenType.COUNT .OR. ;
+               aggregateExpression:FunctionToken:Type == XTokenType.CNT
+                RETURN {NULL, "N", 10, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            ELSEIF aggregateExpression:FunctionToken:Type == XTokenType.MIN .OR. ;
+                   aggregateExpression:FunctionToken:Type == XTokenType.MAX
+                IF aggregateExpression:Argument IS SqlNameExpressionContext
+                    RETURN InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, derivedTables)
+                ENDIF
+            ELSE
+                RETURN {NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
+            ENDIF
+            RETURN NULL
+        ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext
+            RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+        ELSEIF expression IS SqlInListExpressionContext .OR. ;
+               (expression IS SqlSubqueryExpressionContext VAR membershipSchemaExpression .AND. ;
+                (membershipSchemaExpression:IsIn() .OR. membershipSchemaExpression:IsQuantified()))
+            RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
+            IF prefixExpression:Op:Type == XTokenType.NOT
+                RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            ENDIF
+            RETURN InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables)
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
+            IF functionCall:FunctionToken:Type == XTokenType.ISNULL .OR. ;
+               functionCall:FunctionToken:Type == XTokenType.INLIST
+                // ExecuteSelectCore refines the nullable flag using the same
+                // function rules and the active source schemas.
+                RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            ENDIF
+            RETURN NULL
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
+            RETURN InferArithmeticFieldDefinition(binaryExpression, aliases, derivedTables)
+        ELSEIF expression IS SqlCompositeExpressionContext
+            // Chained comparison syntax is retained as a composite node.
+            RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+        ENDIF
+        RETURN NULL
+
+    PRIVATE STATIC METHOD InferArithmeticFieldDefinition(expression AS SqlBinaryExpressionContext, ;
+        aliases AS Dictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>) AS ARRAY
+        VAR leftDefinition := InferScalarProjectionFieldDefinition(expression:Left, aliases, derivedTables)
+        VAR rightDefinition := InferScalarProjectionFieldDefinition(expression:Right, aliases, derivedTables)
+        IF leftDefinition == NULL .OR. rightDefinition == NULL
+            RETURN NULL
+        ENDIF
+        VAR leftType := ((STRING)leftDefinition[2]):ToUpperInvariant():Substring(0, 1)
+        VAR rightType := ((STRING)rightDefinition[2]):ToUpperInvariant():Substring(0, 1)
+        LOCAL leftNumeric := IsNumericSqlFieldType(leftType) AS LOGIC
+        LOCAL rightNumeric := IsNumericSqlFieldType(rightType) AS LOGIC
+        IF leftNumeric .AND. rightNumeric
+            LOCAL leftWidth := (INT)leftDefinition[3] AS INT
+            LOCAL rightWidth := (INT)rightDefinition[3] AS INT
+            LOCAL leftDecimals := (INT)leftDefinition[4] AS INT
+            LOCAL rightDecimals := (INT)rightDefinition[4] AS INT
+            IF leftType == "I"
+                leftWidth := 11
+            ENDIF
+            IF rightType == "I"
+                rightWidth := 11
+            ENDIF
+            LOCAL numericWidth := Math.Max(leftWidth, rightWidth) AS INT
+            LOCAL numericDecimals := Math.Max(leftDecimals, rightDecimals) AS INT
+            IF (leftType != "N" .AND. leftType != "I") .OR. ;
+               (rightType != "N" .AND. rightType != "I")
+                RETURN {NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
+            ENDIF
+            IF expression:Op:Type == XTokenType.PLUS .OR. expression:Op:Type == XTokenType.MINUS
+                numericWidth++
+            ENDIF
+            numericWidth := Math.Min(20, Math.Max(numericDecimals + 1, numericWidth))
+            RETURN {NULL, "N", numericWidth, numericDecimals, NULL, (LONG)DBFFieldFlags.Nullable}
+        ENDIF
+        IF leftType == "C" .AND. rightType == "C" .AND. expression:Op:Type == XTokenType.PLUS
+            VAR characterLength := (INT)leftDefinition[3] + (INT)rightDefinition[3]
+            RETURN {NULL, "C", Math.Min(254, Math.Max(1, characterLength)), 0, NULL, ;
+                (LONG)DBFFieldFlags.Nullable}
+        ENDIF
+        RETURN NULL
+
+    PRIVATE STATIC METHOD InferDerivedTableFieldDefinition(query AS FoxSelectContext, fieldName AS STRING) AS ARRAY
+        IF query == NULL .OR. query:SelectList == NULL .OR. query:SelectList:Count == 0
+            RETURN NULL
+        ENDIF
+        FOREACH VAR projection IN query:SelectList
+            IF projection IS SqlWildcardExpressionContext
+                // The actual derived cursor has the expanded schema. Without
+                // that source context, a wildcard cannot be inferred here.
+                RETURN NULL
+            ENDIF
+        NEXT
+        LOCAL projectionAliases := List<STRING>{} AS List<STRING>
+        FOR LOCAL i := 0 AS INT TO query:SelectList:Count - 1
+            IF query:FieldSelectionList != NULL .AND. i < query:FieldSelectionList:Count .AND. ;
+               !String.IsNullOrWhiteSpace(query:FieldSelectionList[i]:Alias)
+                projectionAliases:Add(query:FieldSelectionList[i]:Alias)
+            ELSE
+                projectionAliases:Add(NULL)
+            ENDIF
+        NEXT
+        VAR outputNames := ResolveSelectProjectionNames(query:SelectList, projectionAliases)
+        FOR LOCAL i := 0 AS INT TO query:SelectList:Count - 1
+            VAR outputName := outputNames[i]
+            IF outputName:Equals(fieldName, StringComparison.OrdinalIgnoreCase)
+                RETURN InferScalarProjectionFieldDefinition(query:SelectList[i], ;
+                    query:TableAliases, query:DerivedTables)
+            ENDIF
+        NEXT
+        RETURN NULL
+
+
+    STATIC METHOD SqlExpressionToFieldName(expr AS SqlExpressionContext) AS STRING
+        // Convert an SQL expression context to a VFP-compatible field name
+        // This method handles different types of expressions and generates appropriate field names
+
+        LOCAL result AS STRING
+        result := ""
+
+        IF expr IS SqlNameExpressionContext VAR nameCtx
+            // For name expressions, use the name part
+            result := nameCtx:Name
+        ELSEIF expr IS SqlAggregateExpressionContext VAR aggregate
+            VAR functionName := IIF(aggregate:FunctionToken:Type == XTokenType.COUNT, ;
+                "CNT", aggregate:FunctionToken:Text)
+            VAR argumentName := "ROWS"
+            IF aggregate:Argument IS SqlNameExpressionContext VAR aggregateName
+                argumentName := aggregateName:Name
+            ENDIF
+            result := functionName + "_" + argumentName
+        ELSEIF expr IS SqlFunctionCallExpressionContext VAR functionCall
+            result := functionCall:FunctionToken:Text
+        ELSEIF expr IS SqlCompositeExpressionContext VAR compCtx
+            VAR expressionAggregates := List<SqlAggregateExpressionContext>{}
+            CollectAggregates(expr, expressionAggregates)
+            IF expressionAggregates:Count > 0
+                result := "EXP"
+            // For ordinary composite expressions, preserve the existing name rule.
+            ELSEIF compCtx:Names:Count > 0
+                result := compCtx:Names[0]:Name
+            ELSE
+                result := compCtx:ToString()
+            ENDIF
+        ELSEIF expr IS SqlParenExpressionContext
+            // For parenthesized expressions, return a generic name
+            result := "EXPR"
+        ELSEIF expr IS SqlBinaryExpressionContext
+            // For binary expressions, return a generic name
+            result := "EXPR"
+        ELSEIF expr IS SqlPrefixExpressionContext
+            // For prefix expressions, return a generic name
+            result := "EXPR"
+        ELSE
+            // For any other expression type, just get the expression
+            result := expr:ToString()
+        ENDIF
+
+        // Clean up the field name to make it VFP-compatible
+        // Remove any special characters that aren't allowed in VFP field names
+        result := Regex.Replace(result, "[^a-zA-Z0-9_]", "_")
+
+        // Ensure the field name starts with a letter or underscore
+        IF result:Length > 0 .AND. !Char.IsLetter(result[0]) .AND. result[0] != c'_'
+            result := "_" + result
+        ENDIF
+
+        // Limit the length to 10 characters
+        IF result:Length > 10
+            result := result:Substring(0, 10)
+        ENDIF
+
+        RETURN result
+
+    PRIVATE STATIC METHOD ResolveSelectProjectionNames(expressions AS IList<SqlExpressionContext>, ;
+        aliases AS IList<STRING>) AS List<STRING>
+        LOCAL baseNames := List<STRING>{} AS List<STRING>
+        LOCAL occurrenceCounts := Dictionary<STRING,INT>{StringComparer.OrdinalIgnoreCase} ;
+            AS Dictionary<STRING,INT>
+        FOR LOCAL i := 0 AS INT TO expressions:Count - 1
+            LOCAL baseName AS STRING
+            IF i < aliases:Count .AND. !String.IsNullOrWhiteSpace(aliases[i])
+                baseName := aliases[i]:Trim()
+            ELSE
+                baseName := SqlExpressionToFieldName(expressions[i])
+            ENDIF
+            IF baseName:Length > 10
+                baseName := baseName:Substring(0, 10)
+            ENDIF
+            baseNames:Add(baseName)
+            LOCAL occurrenceCount := 0 AS INT
+            IF occurrenceCounts:TryGetValue(baseName, OUT occurrenceCount)
+                occurrenceCounts[baseName] := occurrenceCount + 1
+            ELSE
+                occurrenceCounts[baseName] := 1
+            ENDIF
+        NEXT
+
+        // Reserve unique names first so a generated duplicate suffix cannot
+        // collide with a separate projection that already has that name.
+        LOCAL usedNames := HashSet<STRING>{StringComparer.OrdinalIgnoreCase} AS HashSet<STRING>
+        FOREACH VAR baseName IN baseNames
+            IF occurrenceCounts[baseName] == 1
+                usedNames:Add(baseName)
+            ENDIF
+        NEXT
+        LOCAL duplicateOrdinals := Dictionary<STRING,INT>{StringComparer.OrdinalIgnoreCase} ;
+            AS Dictionary<STRING,INT>
+        LOCAL result := List<STRING>{} AS List<STRING>
+        FOREACH VAR baseName IN baseNames
+            IF occurrenceCounts[baseName] == 1
+                result:Add(baseName)
+                LOOP
+            ENDIF
+            LOCAL ordinal := 0 AS INT
+            duplicateOrdinals:TryGetValue(baseName, OUT ordinal)
+            LOCAL candidate := SelectDuplicateProjectionName(baseName, ordinal) AS STRING
+            DO WHILE usedNames:Contains(candidate)
+                ordinal++
+                candidate := SelectDuplicateProjectionName(baseName, ordinal)
+            ENDDO
+            duplicateOrdinals[baseName] := ordinal + 1
+            usedNames:Add(candidate)
+            result:Add(candidate)
+        NEXT
+        RETURN result
+
+    PRIVATE STATIC METHOD SelectDuplicateProjectionName(baseName AS STRING, ordinal AS INT) AS STRING
+        LOCAL suffixLetters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ" AS STRING
+        LOCAL value := ordinal AS INT
+        LOCAL alphaSuffix := "" AS STRING
+        DO WHILE value >= 0
+            VAR remainder := value % 26
+            alphaSuffix := suffixLetters:Substring(remainder, 1) + alphaSuffix
+            value := (INT)(value / 26) - 1
+        ENDDO
+        VAR suffix := "_" + alphaSuffix
+        VAR prefixLength := Math.Max(0, 10 - suffix:Length)
+        RETURN baseName:Substring(0, Math.Min(baseName:Length, prefixLength)) + suffix
+END CLASS
+
+END NAMESPACE

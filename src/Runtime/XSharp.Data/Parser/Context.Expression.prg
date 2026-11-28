@@ -357,41 +357,11 @@ CLASS SqlPrefixExpressionContext INHERIT SqlExpressionContext
     CONSTRUCTOR()
         RETURN
     OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
-        IF Op:Type == XTokenType.NOT .AND. Expr IS SqlSubqueryExpressionContext VAR inSubquery .AND. inSubquery:IsIn()
-            inSubquery:BuildWithNegation(sb, NULL, TRUE)
-            RETURN
-        ELSEIF Op:Type == XTokenType.NOT .AND. Expr IS SqlInListExpressionContext VAR inList
-            inList:BuildWithNegation(sb, NULL, TRUE)
-            RETURN
-        ELSEIF Op:Type == XTokenType.NOT .AND. Expr IS SqlParenExpressionContext VAR paren .AND. ;
-               paren:Expr IS SqlSubqueryExpressionContext VAR parenthesizedSubquery .AND. parenthesizedSubquery:IsIn()
-            parenthesizedSubquery:BuildWithNegation(sb, NULL, TRUE)
-            RETURN
-        ELSEIF Op:Type == XTokenType.NOT .AND. Expr IS SqlParenExpressionContext VAR listParen .AND. ;
-               listParen:Expr IS SqlInListExpressionContext VAR parenthesizedList
-            parenthesizedList:BuildWithNegation(sb, NULL, TRUE)
-            RETURN
-        ENDIF
         sb:Append(Op:Leadingws)
         sb:Append(Op:Text)
         Expr:BuildString(sb)
 
     OVERRIDE METHOD BuildStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        IF Op:Type == XTokenType.NOT .AND. Expr IS SqlSubqueryExpressionContext VAR inSubquery .AND. inSubquery:IsIn()
-            inSubquery:BuildWithNegation(sb, tableAliases, TRUE)
-            RETURN
-        ELSEIF Op:Type == XTokenType.NOT .AND. Expr IS SqlInListExpressionContext VAR inList
-            inList:BuildWithNegation(sb, tableAliases, TRUE)
-            RETURN
-        ELSEIF Op:Type == XTokenType.NOT .AND. Expr IS SqlParenExpressionContext VAR paren .AND. ;
-               paren:Expr IS SqlSubqueryExpressionContext VAR parenthesizedSubquery .AND. parenthesizedSubquery:IsIn()
-            parenthesizedSubquery:BuildWithNegation(sb, tableAliases, TRUE)
-            RETURN
-        ELSEIF Op:Type == XTokenType.NOT .AND. Expr IS SqlParenExpressionContext VAR listParen .AND. ;
-               listParen:Expr IS SqlInListExpressionContext VAR parenthesizedList
-            parenthesizedList:BuildWithNegation(sb, tableAliases, TRUE)
-            RETURN
-        ENDIF
         sb:Append(Op:Leadingws)
         sb:Append(Op:Text)
         Expr:BuildStringWithFieldResolution(sb, tableAliases)
@@ -509,18 +479,6 @@ CLASS SqlSubqueryExpressionContext INHERIT SqlExpressionContext
             RETURN ValueExpression:GetTableDependencies(tableAliases)
         ENDIF
         RETURN List<STRING>{}
-
-    METHOD BuildWithNegation(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>, negated AS LOGIC) AS VOID
-        IF !SELF:IsIn()
-            THROW InvalidOperationException{"Only IN subqueries support predicate negation"}
-        ENDIF
-        LOCAL previous := IsNegated AS LOGIC
-        IsNegated := negated
-        TRY
-            SELF:BuildResolved(sb, tableAliases)
-        FINALLY
-            IsNegated := previous
-        END TRY
 
     OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
         SELF:BuildResolved(sb, NULL)
@@ -660,14 +618,6 @@ CLASS SqlInListExpressionContext INHERIT SqlExpressionContext
     CONSTRUCTOR()
         Items := List<SqlExpressionContext>{}
         RETURN
-    METHOD BuildWithNegation(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>, negated AS LOGIC) AS VOID
-        LOCAL previous := IsNegated AS LOGIC
-        IsNegated := negated
-        TRY
-            SELF:BuildResolved(sb, tableAliases)
-        FINALLY
-            IsNegated := previous
-        END TRY
     OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
         SELF:BuildResolved(sb, NULL)
     OVERRIDE METHOD BuildStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID

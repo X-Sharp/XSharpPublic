@@ -2449,20 +2449,38 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     SELECT Id FROM nested_parent WHERE Id IN (2, 4)
     VerifyTable(2, "Literal IN lists should remain executable", TRUE, {{2}, {4}})
 
+    SELECT Id FROM nested_parent WHERE NOT (Id IN (2, 4))
+    VerifyTable(2, "NOT around a literal IN list should preserve unknown for NULL outer values", TRUE, {{1}, {3}})
+
+    SELECT Id FROM nested_parent WHERE NOT (NOT (Id IN (2, 4)))
+    VerifyTable(2, "Nested NOT around a literal IN list should preserve membership semantics", TRUE, {{2}, {4}})
+
+    SELECT Id FROM nested_parent WHERE NOT (Id IN (2, NULL))
+    VerifyTable(0, "NOT around a literal IN list containing NULL should preserve UNKNOWN", TRUE)
+
     SELECT Id FROM nested_parent WHERE Id IN (SELECT Id FROM nested_child WHERE Id = 2 UNION SELECT Id FROM nested_child WHERE Id = 4)
     VerifyTable(2, "IN subquery should support a UNION result", TRUE, {{2}, {4}})
 
     SELECT Id FROM nested_parent WHERE Id NOT IN (SELECT Id FROM nested_child WHERE Id > 0)
     VerifyTable(2, "NOT IN should exclude matching values and NULL outer values", TRUE, {{1}, {3}})
 
+    SELECT Id FROM nested_parent WHERE NOT (Id IN (SELECT Id FROM nested_child WHERE Id > 0))
+    VerifyTable(2, "NOT around an IN subquery should match direct NOT IN semantics", TRUE, {{1}, {3}})
+
     SELECT Id FROM nested_parent WHERE Id NOT IN (SELECT Id FROM nested_child)
     VerifyTable(0, "NOT IN should match no rows when the subquery contains NULL", TRUE)
+
+    SELECT Id FROM nested_parent WHERE NOT (Id IN (SELECT Id FROM nested_child))
+    VerifyTable(0, "NOT around an IN subquery containing NULL should preserve UNKNOWN", TRUE)
 
     SELECT Id FROM nested_parent WHERE Id IN (SELECT Id FROM nested_empty)
     VerifyTable(0, "IN an empty subquery should match no rows", TRUE)
 
     SELECT Id FROM nested_parent WHERE Id NOT IN (SELECT Id FROM nested_empty)
     VerifyTable(5, "NOT IN an empty subquery should match every outer row", TRUE)
+
+    SELECT Id FROM nested_parent WHERE NOT (Id IN (SELECT Id FROM nested_empty))
+    VerifyTable(5, "NOT around an IN empty subquery should match every row", TRUE)
 
     LOCAL invalidArityRejected := FALSE AS LOGIC
     TRY
@@ -2482,7 +2500,9 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     SELECT p.Id FROM nested_parent p WHERE p.Id IN (SELECT c.Id FROM nested_child c WHERE c.Id = p.Id AND c.Label = "four")
     VerifyTable(1, "Correlated IN should retain inner-only filters", TRUE, {{4}})
 
+    correlatedPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
     SELECT p.Id FROM nested_parent p WHERE p.Id NOT IN (SELECT c.Id FROM nested_child c WHERE c.Id = p.Id)
+    VerifySqlOptimization("CorrelatedInPlans", correlatedPlansBefore)
     VerifyTable(3, "Correlated NOT IN should complement per-row matches, including NULL outer values", TRUE, {{1}, {3}, {NULL}})
 
     SELECT p.Id FROM nested_parent_duplicates p WHERE p.Id IN (SELECT c.Id FROM nested_child c WHERE c.Id = p.Id)

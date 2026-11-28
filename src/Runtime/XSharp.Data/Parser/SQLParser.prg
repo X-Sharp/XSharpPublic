@@ -766,54 +766,164 @@ PARTIAL CLASS SQLParser
             stmt:TopCount := topToken:Text
         ENDIF
 
-        // Parse select list (columns)
-        DO WHILE SELF:Matches(XTokenType.ID) .OR. SELF:Matches(XTokenType.MULT) .OR. SELF:Matches(XTokenType.LPAREN)
-            LOCAL expr AS SqlExpressionContext
-            LOCAL aliasName := NULL AS STRING
-
-            IF SELF:Matches(XTokenType.MULT)
-                SELF:Consume()
-                expr := SqlWildcardExpressionContext{}
-            ELSEIF SELF:Matches(XTokenType.ID) .AND. SELF:La2 == XTokenType.DOT .AND. ;
-                   SELF:La3 == XTokenType.MULT
-                LOCAL wildcardTable := SELF:ConsumeAndGetText() AS STRING
-                SELF:Consume() // dot
-                SELF:Consume() // wildcard
-                expr := SqlWildcardExpressionContext{} { Table := wildcardTable }
-            ELSE
-                expr := SELF:ParseExpressionContext()
-            ENDIF
-
-            // Check for optional AS alias
-            IF SELF:Expect(XTokenType.AS) .AND. SELF:Matches(XTokenType.ID)
-                aliasName := SELF:ConsumeAndGetText()
-            ELSEIF SELF:Matches(XTokenType.ID) .AND. !SELF:Matches(XTokenType.COMMA) .AND. !SELF:Matches(XTokenType.FROM)
-                // Check if the next token is not FROM or COMMA, then it might be an alias without AS
-                aliasName := SELF:ConsumeAndGetText()
-            ENDIF
-
-            // Add to both lists for backward compatibility and new functionality
-            stmt:SelectList:Add(expr)
-            stmt:FieldSelectionList:Add(SqlFieldSelectionContext{} { Expression := expr, Alias := aliasName })
-
-            IF ! SELF:Expect(XTokenType.COMMA)
-                EXIT  // End of select list
-            ENDIF
-        ENDDO
+        SELF:ParseSelectList(stmt)
 
         IF ! SELF:Expect(XTokenType.FROM)
             SELF:SetError("Expected FROM clause")
             RETURN FALSE
         ENDIF
 
-        // Parse table list - support both comma-separated tables and explicit JOIN syntax
-        LOCAL firstTableName AS STRING
-        LOCAL firstAliasName := NULL AS STRING
+        IF !SELF:ParseSelectFromClause(stmt)
+            RETURN FALSE
+        ENDIF
+        IF !SELF:ParseSelectPostFromClauses(stmt)
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
 
-        // VFP 9 derived tables are parsed here as a SELECT branch.
+    PRIVATE METHOD ParseSelectList(stmt AS FoxSelectContext) AS VOID
+        DO WHILE SELF:Matches(XTokenType.ID) .OR. SELF:Matches(XTokenType.MULT) .OR. SELF:Matches(XTokenType.LPAREN)
+            LOCAL expression AS SqlExpressionContext
+            LOCAL aliasName := NULL AS STRING
+            IF SELF:Matches(XTokenType.MULT)
+                SELF:Consume()
+                expression := SqlWildcardExpressionContext{}
+            ELSEIF SELF:Matches(XTokenType.ID) .AND. SELF:La2 == XTokenType.DOT .AND. ;
+                   SELF:La3 == XTokenType.MULT
+                LOCAL wildcardTable := SELF:ConsumeAndGetText() AS STRING
+                SELF:Consume()
+                SELF:Consume()
+                expression := SqlWildcardExpressionContext{} { Table := wildcardTable }
+            ELSE
+                expression := SELF:ParseExpressionContext()
+            ENDIF
+
+            IF SELF:Expect(XTokenType.AS) .AND. SELF:Matches(XTokenType.ID)
+                aliasName := SELF:ConsumeAndGetText()
+            ELSEIF SELF:Matches(XTokenType.ID) .AND. !SELF:Matches(XTokenType.COMMA) .AND. !SELF:Matches(XTokenType.FROM)
+                aliasName := SELF:ConsumeAndGetText()
+            ENDIF
+
+            stmt:SelectList:Add(expression)
+            stmt:FieldSelectionList:Add(SqlFieldSelectionContext{} { Expression := expression, Alias := aliasName })
+            IF !SELF:Expect(XTokenType.COMMA)
+                EXIT
+            ENDIF
+        ENDDO
+        RETURN
+
+    PRIVATE METHOD ParseSelectFromClause(stmt AS FoxSelectContext) AS LOGIC
+        LOCAL tableName AS STRING
+        LOCAL tableAlias AS STRING
+        LOCAL derivedQuery AS FoxSelectContext
+        IF !SELF:ParseSelectTableSource("FROM", FALSE, OUT tableName, OUT tableAlias, OUT derivedQuery)
+            RETURN FALSE
+        ENDIF
+        SELF:AddSelectTableSource(stmt, tableName, tableAlias, derivedQuery)
+
+        // Comma and explicit joins are stored in source order.
+        DO WHILE SELF:IsSelectJoinStart()
+            LOCAL joinKind AS FoxSelectJoinKind
+            LOCAL commaSource AS LOGIC
+            IF !SELF:ParseSelectJoinType(OUT joinKind, OUT commaSource)
+                RETURN FALSE
+            ENDIF
+
+            LOCAL joinedTableName AS STRING
+            LOCAL joinedAliasName AS STRING
+            LOCAL joinedDerivedQuery AS FoxSelectContext
+            IF !SELF:ParseSelectTableSource("JOIN", TRUE, OUT joinedTableName, OUT joinedAliasName, OUT joinedDerivedQuery)
+                RETURN FALSE
+            ENDIF
+            IF joinedAliasName != NULL .AND. stmt:TableAliases:ContainsKey(joinedAliasName)
+                SELF:SetError("Duplicate table alias: " + joinedAliasName)
+                RETURN FALSE
+            ENDIF
+            SELF:AddSelectTableSource(stmt, joinedTableName, joinedAliasName, joinedDerivedQuery)
+
+            VAR joinContext := FoxSelectJoinContext{}
+            joinContext:TableName := joinedTableName
+            joinContext:Alias := joinedAliasName ?? joinedTableName
+            joinContext:Kind := joinKind
+            joinContext:IsCommaSource := commaSource
+            IF !commaSource .AND. (joinKind == FoxSelectJoinKind.Inner .OR. joinKind == FoxSelectJoinKind.Left)
+                IF !SELF:Expect(XTokenType.ON)
+                    SELF:SetError("Expected ON clause for JOIN")
+                    RETURN FALSE
+                ENDIF
+                joinContext:OnClause := SELF:ParseExpressionContext()
+                IF joinContext:OnClause == NULL
+                    SELF:SetError("Expected join condition after ON")
+                    RETURN FALSE
+                ENDIF
+            ELSEIF SELF:Matches(XTokenType.ON)
+                SELF:SetError("CROSS JOIN cannot have an ON clause")
+                RETURN FALSE
+            ENDIF
+            stmt:Joins:Add(joinContext)
+        ENDDO
+        RETURN TRUE
+
+    PRIVATE METHOD IsSelectJoinStart() AS LOGIC
+        IF SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.JOIN) .OR. SELF:Matches(XTokenType.CROSS)
+            RETURN TRUE
+        ENDIF
+        IF !SELF:Matches(XTokenType.ID)
+            RETURN FALSE
+        ENDIF
+        RETURN SELF:IsSelectJoinModifier(SELF:Lt1:Text)
+
+    PRIVATE METHOD ParseSelectJoinType(joinKind OUT FoxSelectJoinKind, commaSource OUT LOGIC) AS LOGIC
+        joinKind := FoxSelectJoinKind.Inner
+        commaSource := SELF:Expect(XTokenType.COMMA)
+        IF commaSource
+            joinKind := FoxSelectJoinKind.Cross
+            RETURN TRUE
+        ELSEIF SELF:Matches(XTokenType.CROSS)
+            SELF:ConsumeAndGet()
+            IF !SELF:Expect(XTokenType.JOIN)
+                SELF:SetError("Expected JOIN after CROSS")
+                RETURN FALSE
+            ENDIF
+            joinKind := FoxSelectJoinKind.Cross
+            RETURN TRUE
+        ELSEIF SELF:Matches(XTokenType.ID) .AND. SELF:Lt1:Text:Equals("LEFT", StringComparison.OrdinalIgnoreCase)
+            SELF:ConsumeAndGet()
+            IF SELF:Matches(XTokenType.ID) .AND. SELF:Lt1:Text:Equals("OUTER", StringComparison.OrdinalIgnoreCase)
+                SELF:ConsumeAndGet()
+            ENDIF
+            IF !SELF:Expect(XTokenType.JOIN)
+                SELF:SetError("Expected JOIN after LEFT [OUTER]")
+                RETURN FALSE
+            ENDIF
+            joinKind := FoxSelectJoinKind.Left
+            RETURN TRUE
+        ENDIF
+
+        IF SELF:Matches(XTokenType.ID) .AND. ;
+           (SELF:Lt1:Text:Equals("RIGHT", StringComparison.OrdinalIgnoreCase) .OR. ;
+            SELF:Lt1:Text:Equals("FULL", StringComparison.OrdinalIgnoreCase) .OR. ;
+            SELF:Lt1:Text:Equals("OUTER", StringComparison.OrdinalIgnoreCase))
+            SELF:SetError("Only LEFT OUTER JOIN is currently supported")
+            RETURN FALSE
+        ENDIF
+        IF SELF:Matches(XTokenType.ID) .AND. SELF:Lt1:Text:Equals("INNER", StringComparison.OrdinalIgnoreCase)
+            SELF:ConsumeAndGet()
+        ENDIF
+        IF !SELF:Expect(XTokenType.JOIN)
+            SELF:SetError("Expected JOIN")
+            RETURN FALSE
+        ENDIF
+        joinKind := FoxSelectJoinKind.Inner
+        RETURN TRUE
+
+    PRIVATE METHOD ParseSelectTableSource(sourcePosition AS STRING, requireAliasAfterAs AS LOGIC, ;
+        tableName OUT STRING, tableAlias OUT STRING, derivedQuery OUT FoxSelectContext) AS LOGIC
+        tableName := NULL
+        tableAlias := NULL
+        derivedQuery := NULL
         IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 == XTokenType.SELECT
             SELF:Consume()
-            LOCAL derivedQuery AS FoxSelectContext
             IF !SELF:ParseSelectBranch(OUT derivedQuery)
                 RETURN FALSE
             ENDIF
@@ -826,162 +936,55 @@ PARTIAL CLASS SQLParser
                     SELF:SetError("Expected alias after derived table")
                     RETURN FALSE
                 ENDIF
-                firstAliasName := SELF:ConsumeAndGetText()
+                tableAlias := SELF:ConsumeAndGetText()
             ELSEIF SELF:Matches(XTokenType.ID)
-                firstAliasName := SELF:ConsumeAndGetText()
+                tableAlias := SELF:ConsumeAndGetText()
             ELSE
                 SELF:SetError("A derived table requires an alias")
                 RETURN FALSE
             ENDIF
-            firstTableName := firstAliasName
-            stmt:DerivedTables[firstAliasName] := derivedQuery
-        ELSE
-            IF !SELF:ParseTableName(OUT firstTableName)
-                SELF:SetError("Expected table name after FROM")
-                RETURN FALSE
-            ENDIF
-            // Check for optional alias (AS alias or just alias)
-            IF SELF:Expect(XTokenType.AS) .AND. SELF:Matches(XTokenType.ID)
-                firstAliasName := SELF:ConsumeAndGetText()
-            ELSEIF SELF:Matches(XTokenType.ID) .AND. ;
-                    !(SELF:La2 == XTokenType.JOIN .AND. (SELF:Lt1:Text:Equals("INNER", StringComparison.OrdinalIgnoreCase) .OR. ;
-                      SELF:Lt1:Text:Equals("LEFT", StringComparison.OrdinalIgnoreCase) .OR. ;
-                      SELF:Lt1:Text:Equals("RIGHT", StringComparison.OrdinalIgnoreCase) .OR. ;
-                      SELF:Lt1:Text:Equals("FULL", StringComparison.OrdinalIgnoreCase) .OR. ;
-                      SELF:Lt1:Text:Equals("OUTER", StringComparison.OrdinalIgnoreCase)))
-                firstAliasName := SELF:ConsumeAndGetText()
-            ENDIF
+            tableName := tableAlias
+            RETURN TRUE
         ENDIF
 
-        stmt:TableList:Add(firstTableName)
-        stmt:TableAliases[firstAliasName ?? firstTableName] := firstTableName
-        // Each comma is represented as a CROSS join step so mixed comma and
-        // explicit JOIN sources keep their original order in the executor.
-        DO WHILE SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.JOIN) .OR. SELF:Matches(XTokenType.CROSS) .OR. ;
-                    (SELF:Matches(XTokenType.ID) .AND. (SELF:Lt1:Text:Equals("INNER", StringComparison.OrdinalIgnoreCase) .OR. ;
-                     SELF:Lt1:Text:Equals("LEFT", StringComparison.OrdinalIgnoreCase) .OR. ;
-                     SELF:Lt1:Text:Equals("RIGHT", StringComparison.OrdinalIgnoreCase) .OR. ;
-                     SELF:Lt1:Text:Equals("FULL", StringComparison.OrdinalIgnoreCase) .OR. ;
-                     SELF:Lt1:Text:Equals("OUTER", StringComparison.OrdinalIgnoreCase)))
-                LOCAL joinKind AS FoxSelectJoinKind
-                LOCAL commaSource := SELF:Expect(XTokenType.COMMA) AS LOGIC
-                IF commaSource
-                    joinKind := FoxSelectJoinKind.Cross
-                ELSEIF SELF:Matches(XTokenType.CROSS)
-                    SELF:ConsumeAndGet()
-                    IF ! SELF:Expect(XTokenType.JOIN)
-                        SELF:SetError("Expected JOIN after CROSS")
-                        RETURN FALSE
-                    ENDIF
-                    joinKind := FoxSelectJoinKind.Cross
-                ELSE
-                    IF SELF:Matches(XTokenType.ID) .AND. SELF:Lt1:Text:Equals("LEFT", StringComparison.OrdinalIgnoreCase)
-                        SELF:ConsumeAndGet()
-                        IF SELF:Matches(XTokenType.ID) .AND. SELF:Lt1:Text:Equals("OUTER", StringComparison.OrdinalIgnoreCase)
-                            SELF:ConsumeAndGet()
-                        ENDIF
-                        IF !SELF:Expect(XTokenType.JOIN)
-                            SELF:SetError("Expected JOIN after LEFT [OUTER]")
-                            RETURN FALSE
-                        ENDIF
-                        joinKind := FoxSelectJoinKind.Left
-                    ELSE
-                        IF SELF:Matches(XTokenType.ID) .AND. ;
-                                (SELF:Lt1:Text:Equals("RIGHT", StringComparison.OrdinalIgnoreCase) .OR. ;
-                                 SELF:Lt1:Text:Equals("FULL", StringComparison.OrdinalIgnoreCase) .OR. ;
-                                 SELF:Lt1:Text:Equals("OUTER", StringComparison.OrdinalIgnoreCase))
-                            SELF:SetError("Only LEFT OUTER JOIN is currently supported")
-                            RETURN FALSE
-                        ENDIF
-                        IF SELF:Matches(XTokenType.ID) .AND. SELF:Lt1:Text:Equals("INNER", StringComparison.OrdinalIgnoreCase)
-                            SELF:ConsumeAndGet()
-                        ENDIF
-                        IF ! SELF:Expect(XTokenType.JOIN)
-                            SELF:SetError("Expected JOIN")
-                            RETURN FALSE
-                        ENDIF
-                        joinKind := FoxSelectJoinKind.Inner
-                    ENDIF
-                ENDIF
+        IF !SELF:ParseTableName(OUT tableName)
+            SELF:SetError("Expected table name after " + sourcePosition)
+            RETURN FALSE
+        ENDIF
+        LOCAL hasAs AS LOGIC
+        hasAs := SELF:Expect(XTokenType.AS)
+        IF hasAs
+            IF SELF:Matches(XTokenType.ID)
+                tableAlias := SELF:ConsumeAndGetText()
+            ELSEIF requireAliasAfterAs
+                SELF:SetError("Expected table alias after AS")
+                RETURN FALSE
+            ENDIF
+        ELSEIF SELF:Matches(XTokenType.ID) .AND. !SELF:IsSelectJoinModifierAhead()
+            tableAlias := SELF:ConsumeAndGetText()
+        ENDIF
+        RETURN TRUE
 
-                LOCAL joinedTableName AS STRING
-                LOCAL joinedAliasName := NULL AS STRING
-                IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 == XTokenType.SELECT
-                    SELF:Consume()
-                    LOCAL joinedDerivedQuery AS FoxSelectContext
-                    IF !SELF:ParseSelectBranch(OUT joinedDerivedQuery)
-                        RETURN FALSE
-                    ENDIF
-                    IF !SELF:Expect(XTokenType.RPAREN)
-                        SELF:SetError("Expected ')' after derived table SELECT")
-                        RETURN FALSE
-                    ENDIF
-                    IF SELF:Expect(XTokenType.AS)
-                        IF !SELF:Matches(XTokenType.ID)
-                            SELF:SetError("Expected alias after derived table")
-                            RETURN FALSE
-                        ENDIF
-                        joinedAliasName := SELF:ConsumeAndGetText()
-                    ELSEIF SELF:Matches(XTokenType.ID)
-                        joinedAliasName := SELF:ConsumeAndGetText()
-                    ELSE
-                        SELF:SetError("A derived table requires an alias")
-                        RETURN FALSE
-                    ENDIF
-                    joinedTableName := joinedAliasName
-                    stmt:DerivedTables[joinedAliasName] := joinedDerivedQuery
-                ELSE
-                    IF ! SELF:ParseTableName(OUT joinedTableName)
-                        SELF:SetError("Expected table name after JOIN")
-                        RETURN FALSE
-                    ENDIF
+    PRIVATE METHOD IsSelectJoinModifierAhead() AS LOGIC
+        RETURN SELF:La2 == XTokenType.JOIN .AND. SELF:IsSelectJoinModifier(SELF:Lt1:Text)
 
-                    IF SELF:Expect(XTokenType.AS)
-                        IF ! SELF:Matches(XTokenType.ID)
-                            SELF:SetError("Expected table alias after AS")
-                            RETURN FALSE
-                        ENDIF
-                        joinedAliasName := SELF:ConsumeAndGetText()
-                    ELSEIF SELF:Matches(XTokenType.ID) .AND. ;
-                            !(SELF:La2 == XTokenType.JOIN .AND. (SELF:Lt1:Text:Equals("INNER", StringComparison.OrdinalIgnoreCase) .OR. ;
-                              SELF:Lt1:Text:Equals("LEFT", StringComparison.OrdinalIgnoreCase) .OR. ;
-                              SELF:Lt1:Text:Equals("RIGHT", StringComparison.OrdinalIgnoreCase) .OR. ;
-                              SELF:Lt1:Text:Equals("FULL", StringComparison.OrdinalIgnoreCase) .OR. ;
-                              SELF:Lt1:Text:Equals("OUTER", StringComparison.OrdinalIgnoreCase)))
-                        joinedAliasName := SELF:ConsumeAndGetText()
-                    ENDIF
-                ENDIF
+    PRIVATE METHOD IsSelectJoinModifier(text AS STRING) AS LOGIC
+        RETURN text:Equals("INNER", StringComparison.OrdinalIgnoreCase) .OR. ;
+               text:Equals("LEFT", StringComparison.OrdinalIgnoreCase) .OR. ;
+               text:Equals("RIGHT", StringComparison.OrdinalIgnoreCase) .OR. ;
+               text:Equals("FULL", StringComparison.OrdinalIgnoreCase) .OR. ;
+               text:Equals("OUTER", StringComparison.OrdinalIgnoreCase)
 
-                IF joinedAliasName != NULL .AND. stmt:TableAliases:ContainsKey(joinedAliasName)
-                    SELF:SetError("Duplicate table alias: " + joinedAliasName)
-                    RETURN FALSE
-                ENDIF
+    PRIVATE METHOD AddSelectTableSource(stmt AS FoxSelectContext, tableName AS STRING, tableAlias AS STRING, ;
+        derivedQuery AS FoxSelectContext) AS VOID
+        stmt:TableList:Add(tableName)
+        stmt:TableAliases[tableAlias ?? tableName] := tableName
+        IF derivedQuery != NULL
+            stmt:DerivedTables[tableAlias] := derivedQuery
+        ENDIF
+        RETURN
 
-                stmt:TableList:Add(joinedTableName)
-                stmt:TableAliases[joinedAliasName ?? joinedTableName] := joinedTableName
-                VAR joinContext := FoxSelectJoinContext{}
-                joinContext:TableName := joinedTableName
-                joinContext:Alias := joinedAliasName ?? joinedTableName
-                joinContext:Kind := joinKind
-                joinContext:IsCommaSource := commaSource
-                IF !commaSource .AND. (joinKind == FoxSelectJoinKind.Inner .OR. joinKind == FoxSelectJoinKind.Left)
-                    IF ! SELF:Expect(XTokenType.ON)
-                        SELF:SetError("Expected ON clause for JOIN")
-                        RETURN FALSE
-                    ENDIF
-                    joinContext:OnClause := SELF:ParseExpressionContext()
-                    IF joinContext:OnClause == NULL
-                        SELF:SetError("Expected join condition after ON")
-                        RETURN FALSE
-                    ENDIF
-                ELSEIF SELF:Matches(XTokenType.ON)
-                    SELF:SetError("CROSS JOIN cannot have an ON clause")
-                    RETURN FALSE
-                ENDIF
-                stmt:Joins:Add(joinContext)
-        ENDDO
-
-        // Check for optional WITH clause (for locking hints)
+    PRIVATE METHOD ParseSelectPostFromClauses(stmt AS FoxSelectContext) AS LOGIC
         IF SELF:Expect(XTokenType.WITH)
             IF SELF:Expect(XTokenType.LPAREN)
                 SELF:ParseExpressionContext()
@@ -991,13 +994,9 @@ PARTIAL CLASS SQLParser
                 ENDIF
             ENDIF
         ENDIF
-
-        // Parse optional WHERE clause
         IF SELF:Expect(XTokenType.WHERE)
             stmt:WhereClause := SELF:ParseExpressionContext()
         ENDIF
-
-        // Parse optional GROUP BY clause
         IF SELF:Expect(XTokenType.GROUP) .AND. SELF:Expect(XTokenType.BY)
             DO WHILE TRUE
                 VAR groupItem := SELF:ParseExpressionContext()
@@ -1010,13 +1009,10 @@ PARTIAL CLASS SQLParser
                 stmt:GroupByClause := stmt:GroupByItems[0]
             ENDIF
         ENDIF
-
-        // Parse optional HAVING clause
         IF SELF:Expect(XTokenType.HAVING)
             stmt:HavingClause := SELF:ParseExpressionContext()
         ENDIF
-
-        return TRUE
+        RETURN TRUE
 
     METHOD ParseInsertStatement(stmt out FoxInsertContext) AS LOGIC
         /*

@@ -21,10 +21,139 @@ FUNCTION TestNewSqlFeatures() AS VOID
     // Test INSERT parsing
     TestInsertParsing()
 
+    // Test parser-only promotion for DDL and DML grammar words
+    TestParserPromotedSqlWords()
+
     // Test SELECT UDC functionality
     TestSelectUDC()
 
     RETURN
+
+FUNCTION TestParserPromotedSqlWords() AS VOID
+    ? "Testing parser-promoted DDL and DML words..."
+
+    VAR addTokens := XSqlLexer{"ALTER TABLE sample aDd cOlUmN extra C(10)"}:AllTokens()
+    IF !ParserHasTokenType(addTokens, "aDd", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(addTokens, "cOlUmN", XTokenType.ID)
+        THROW Exception{"DDL-only words should start as identifiers in the lexer"}
+    ENDIF
+    VAR addParser := SQLParser{XTokenList{addTokens}}
+    VAR addContext := addParser:ParseAlterTable()
+    IF addContext == NULL .OR. addContext:Mode != FoxAlterMode.AddColumn .OR. ;
+       addContext:ColumnInfo:Name != "extra" .OR. ;
+       !ParserHasTokenType(addTokens, "aDd", XTokenType.ADD) .OR. ;
+       !ParserHasTokenType(addTokens, "cOlUmN", XTokenType.COLUMN)
+        THROW Exception{"ALTER TABLE ADD COLUMN should promote words at their grammar positions: " + addParser:Error}
+    ENDIF
+
+    VAR alterTokens := XSqlLexer{"ALTER TABLE sample ALTER cOlUmN extra C(10)"}:AllTokens()
+    VAR alterParser := SQLParser{XTokenList{alterTokens}}
+    VAR alterContext := alterParser:ParseAlterTable()
+    IF alterContext == NULL .OR. alterContext:Mode != FoxAlterMode.AlterColumn .OR. ;
+       alterContext:ColumnInfo:Name != "extra" .OR. ;
+       !ParserHasTokenType(alterTokens, "cOlUmN", XTokenType.COLUMN)
+        THROW Exception{"ALTER TABLE ALTER COLUMN should promote COLUMN: " + alterParser:Error}
+    ENDIF
+
+    VAR dropTokens := XSqlLexer{"ALTER TABLE sample DROP cOlUmN extra"}:AllTokens()
+    VAR dropParser := SQLParser{XTokenList{dropTokens}}
+    VAR dropContext := dropParser:ParseAlterTable()
+    IF dropContext == NULL .OR. dropContext:Mode != FoxAlterMode.DropColumn .OR. ;
+       dropContext:ColumnInfo:Name != "extra" .OR. ;
+       !ParserHasTokenType(dropTokens, "cOlUmN", XTokenType.COLUMN)
+        THROW Exception{"ALTER TABLE DROP COLUMN should promote COLUMN: " + dropParser:Error}
+    ENDIF
+
+    VAR createTokens := XSqlLexer{"CREATE TABLE sample nAmE LongName fReE"}:AllTokens()
+    IF !ParserHasTokenType(createTokens, "nAmE", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(createTokens, "fReE", XTokenType.ID)
+        THROW Exception{"CREATE TABLE options should start as identifiers in the lexer"}
+    ENDIF
+    VAR createParser := SQLParser{XTokenList{createTokens}}
+    LOCAL createContext AS FoxCreateTableContext
+    IF !createParser:ParseCreateTable(OUT createContext) .OR. ;
+       createContext:LongName != "LongName" .OR. !createContext:Free .OR. ;
+       !ParserHasTokenType(createTokens, "nAmE", XTokenType.NAME) .OR. ;
+       !ParserHasTokenType(createTokens, "fReE", XTokenType.FREE)
+        THROW Exception{"CREATE TABLE NAME and FREE should promote at their grammar positions: " + createParser:Error}
+    ENDIF
+
+    VAR arrayTokens := XSqlLexer{"CREATE TABLE sample FROM aRrAy FieldNames"}:AllTokens()
+    VAR arrayParser := SQLParser{XTokenList{arrayTokens}}
+    LOCAL arrayContext AS FoxCreateTableContext
+    IF !arrayParser:ParseCreateTable(OUT arrayContext) .OR. ;
+       arrayContext:ArrayName != "FieldNames" .OR. ;
+       !ParserHasTokenType(arrayTokens, "aRrAy", XTokenType.ARRAY)
+        THROW Exception{"CREATE TABLE FROM ARRAY should promote ARRAY in its grammar position: " + arrayParser:Error}
+    ENDIF
+
+    VAR autoIncTokens := XSqlLexer{"CREATE TABLE sample (item I AUTOINC nExTvAlUe 10 sTeP 3)"}:AllTokens()
+    IF !ParserHasTokenType(autoIncTokens, "nExTvAlUe", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(autoIncTokens, "sTeP", XTokenType.ID)
+        THROW Exception{"AUTOINC options should start as identifiers in the lexer"}
+    ENDIF
+    VAR autoIncParser := SQLParser{XTokenList{autoIncTokens}}
+    LOCAL autoIncContext AS FoxCreateTableContext
+    IF !autoIncParser:ParseCreateTable(OUT autoIncContext) .OR. autoIncContext:Columns:Count != 1 .OR. ;
+       autoIncContext:Columns[0]:NextValue != 10 .OR. autoIncContext:Columns[0]:StepValue != 3 .OR. ;
+       !ParserHasTokenType(autoIncTokens, "nExTvAlUe", XTokenType.NEXTVALUE) .OR. ;
+       !ParserHasTokenType(autoIncTokens, "sTeP", XTokenType.STEP)
+        THROW Exception{"AUTOINC NEXTVALUE and STEP should parse and promote: " + autoIncParser:Error}
+    ENDIF
+
+    VAR tagTokens := XSqlLexer{"CREATE TABLE child (parent I REFERENCES parent TAG parent_idx)"}:AllTokens()
+    VAR tagParser := SQLParser{XTokenList{tagTokens}}
+    LOCAL tagContext AS FoxCreateTableContext
+    IF !tagParser:ParseCreateTable(OUT tagContext) .OR. tagContext:Columns:Count != 1 .OR. ;
+       tagContext:Columns[0]:ForeignTag != "parent_idx" .OR. ;
+       !ParserHasTokenType(tagTokens, "TAG", XTokenType.TAG)
+        THROW Exception{"REFERENCES TAG should parse and promote TAG: " + tagParser:Error}
+    ENDIF
+
+    VAR deleteTokens := XSqlLexer{"DELETE FROM fOrCe source WHERE id = 1"}:AllTokens()
+    IF !ParserHasTokenType(deleteTokens, "fOrCe", XTokenType.ID)
+        THROW Exception{"DELETE FORCE should start as an identifier in the lexer"}
+    ENDIF
+    VAR deleteParser := SQLParser{XTokenList{deleteTokens}}
+    LOCAL deleteContext AS FoxDeleteContext
+    IF !deleteParser:ParseDeleteStatement(OUT deleteContext) .OR. !deleteContext:IsForce .OR. ;
+       deleteContext:TableList:Count != 1 .OR. deleteContext:TableList[0] != "source" .OR. ;
+       !ParserHasTokenType(deleteTokens, "fOrCe", XTokenType.FORCE)
+        THROW Exception{"DELETE FROM FORCE should parse and promote FORCE: " + deleteParser:Error}
+    ENDIF
+
+    VAR updateTokens := XSqlLexer{"UPDATE target SET value = 1 FROM FORCE source WHERE target.value = source.value"}:AllTokens()
+    VAR updateParser := SQLParser{XTokenList{updateTokens}}
+    LOCAL updateContext AS FoxUpdateContext
+    IF !updateParser:ParseUpdateStatement(OUT updateContext) .OR. !updateContext:IsForce .OR. ;
+       updateContext:TableList:Count != 1 .OR. updateContext:TableList[0] != "source" .OR. ;
+       !ParserHasTokenType(updateTokens, "FORCE", XTokenType.FORCE)
+        THROW Exception{"UPDATE FROM FORCE should parse and promote FORCE: " + updateParser:Error}
+    ENDIF
+
+    VAR identifierTokens := XSqlLexer{"SELECT add, column, name, free, nextvalue, step, tag, force FROM source"}:AllTokens()
+    VAR identifierParser := SQLParser{XTokenList{identifierTokens}}
+    IF !identifierParser:ParseSelectStatement(OUT VAR _) .OR. ;
+       !ParserHasTokenType(identifierTokens, "add", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(identifierTokens, "column", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(identifierTokens, "name", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(identifierTokens, "free", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(identifierTokens, "nextvalue", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(identifierTokens, "step", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(identifierTokens, "tag", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(identifierTokens, "force", XTokenType.ID)
+        THROW Exception{"Parser-only DDL and DML words should remain usable as ordinary identifiers: " + identifierParser:Error}
+    ENDIF
+
+    RETURN
+
+FUNCTION ParserHasTokenType(tokens AS IList<XToken>, text AS STRING, tokenType AS XTokenType) AS LOGIC
+    FOREACH VAR token IN tokens
+        IF token:Text:Equals(text, StringComparison.OrdinalIgnoreCase)
+            RETURN token:Type == tokenType
+        ENDIF
+    NEXT
+    RETURN FALSE
 
 FUNCTION TestSelectUDC() AS VOID
     ? "Testing SELECT UDC functionality..."
@@ -98,11 +227,16 @@ FUNCTION TestSelectParsing() AS VOID
         THROW Exception{"SELECT should parse a bare wildcard after named projection items: " + trailingWildcardParser:Error}
     ENDIF
 
-    VAR arrayOutputParser := SQLParser{XTokenList{XSqlLexer{"SELECT Id FROM Customers INTO ARRAY CustomerRows"}:AllTokens()}}
+    VAR arrayOutputTokens := XSqlLexer{"SELECT Id FROM Customers INTO ARRAY CustomerRows"}:AllTokens()
+    LOCAL arrayWordStartedAsId := ParserHasTokenType(arrayOutputTokens, "ARRAY", XTokenType.ID) AS LOGIC
+    VAR arrayOutputParser := SQLParser{XTokenList{arrayOutputTokens}}
     LOCAL arrayOutputCtx AS FoxSelectContext
-    IF !arrayOutputParser:ParseSelectStatement(OUT arrayOutputCtx) .OR. ;
-       arrayOutputCtx:TargetArray != "CustomerRows" .OR. !String.IsNullOrEmpty(arrayOutputCtx:TargetCursor)
+    IF !arrayOutputParser:ParseSelectStatement(OUT arrayOutputCtx)
         THROW Exception{"SELECT INTO ARRAY should retain its target and not set a cursor target: " + arrayOutputParser:Error}
+    ENDIF
+    IF arrayOutputCtx:TargetArray != "CustomerRows" .OR. !String.IsNullOrEmpty(arrayOutputCtx:TargetCursor) .OR. ;
+       !arrayWordStartedAsId .OR. !ParserHasTokenType(arrayOutputTokens, "ARRAY", XTokenType.ARRAY)
+        THROW Exception{"SELECT INTO ARRAY should retain its target and promote ARRAY only in its grammar position"}
     ENDIF
 
     VAR invalidArrayOutputParser := SQLParser{XTokenList{XSqlLexer{"SELECT Id FROM Customers INTO ARRAY"}:AllTokens()}}
@@ -133,7 +267,7 @@ FUNCTION TestSelectParsing() AS VOID
         THROW Exception{"Failed to parse chained INNER JOIN metadata: " + joinParser:Error}
     ENDIF
 
-    VAR aggregateLexer := XSqlLexer{"SELECT Region, SUM(Amount) / COUNT(*) + Tax AS Adjusted FROM Sales GROUP BY Region HAVING SUM(Amount) > 0"}
+    VAR aggregateLexer := XSqlLexer{"SELECT Region, sum(Amount) / count(*) + Tax AS Adjusted FROM Sales GROUP BY Region HAVING sum(Amount) > 0"}
     VAR aggregateParser := SQLParser{XTokenList{aggregateLexer:AllTokens()}}
     LOCAL aggregateCtx AS FoxSelectContext
     IF !aggregateParser:ParseSelectStatement(OUT aggregateCtx)
@@ -147,13 +281,13 @@ FUNCTION TestSelectParsing() AS VOID
         THROW Exception{"Aggregate expression should preserve COUNT and SUM calls"}
     ENDIF
 
-    VAR functionParser := SQLParser{XTokenList{XSqlLexer{"SELECT ISNULL(INLIST(Id, 1, 2)) AS IsMatch FROM Sales"}:AllTokens()}}
+    VAR functionParser := SQLParser{XTokenList{XSqlLexer{"SELECT isnull(inlist(Id, 1, 2)) AS IsMatch FROM Sales"}:AllTokens()}}
     LOCAL functionCtx AS FoxSelectContext
     IF !functionParser:ParseSelectStatement(OUT functionCtx) .OR. ;
        !(functionCtx:SelectList[0] IS SqlFunctionCallExpressionContext VAR outerFunction) .OR. ;
-       outerFunction:FunctionName != "ISNULL" .OR. outerFunction:Exprs:Count != 1 .OR. ;
+       !outerFunction:FunctionName:Equals("isnull", StringComparison.OrdinalIgnoreCase) .OR. outerFunction:Exprs:Count != 1 .OR. ;
        !(outerFunction:Exprs[0] IS SqlFunctionCallExpressionContext VAR innerFunction) .OR. ;
-       innerFunction:FunctionName != "INLIST" .OR. innerFunction:Exprs:Count != 3
+       !innerFunction:FunctionName:Equals("inlist", StringComparison.OrdinalIgnoreCase) .OR. innerFunction:Exprs:Count != 3
         THROW Exception{"Nested function arguments should be stored in inherited Exprs lists: " + functionParser:Error}
     ENDIF
 
@@ -165,6 +299,24 @@ FUNCTION TestSelectParsing() AS VOID
         THROW Exception{"LEFT OUTER JOIN should parse as a left join: " + outerJoinParser:Error}
     ENDIF
 
+    VAR unaliasedOuterParser := SQLParser{XTokenList{XSqlLexer{"SELECT TableA.Id FROM TableA LEFT OUTER JOIN TableB ON TableA.Id = TableB.Id"}:AllTokens()}}
+    LOCAL unaliasedOuterCtx AS FoxSelectContext
+    IF !unaliasedOuterParser:ParseSelectStatement(OUT unaliasedOuterCtx) .OR. ;
+       unaliasedOuterCtx:Joins:Count != 1 .OR. unaliasedOuterCtx:Joins[0]:Kind != FoxSelectJoinKind.Left
+        THROW Exception{"LEFT OUTER JOIN modifiers should not be consumed as an implicit table alias: " + unaliasedOuterParser:Error}
+    ENDIF
+
+    FOREACH VAR unsupportedJoinSql IN <STRING>{ ;
+        "SELECT a.Id FROM TableA a RIGHT JOIN TableB b ON a.Id = b.Id", ;
+        "SELECT a.Id FROM TableA a FULL JOIN TableB b ON a.Id = b.Id", ;
+        "SELECT a.Id FROM TableA a OUTER JOIN TableB b ON a.Id = b.Id" }
+        VAR unsupportedJoinParser := SQLParser{XTokenList{XSqlLexer{unsupportedJoinSql}:AllTokens()}}
+        IF unsupportedJoinParser:ParseSelectStatement(OUT VAR _) .OR. ;
+           !unsupportedJoinParser:Error:Contains("Only LEFT OUTER JOIN is currently supported")
+            THROW Exception{"Unsupported join modifiers should retain their parser diagnostic: " + unsupportedJoinSql}
+        ENDIF
+    NEXT
+
     VAR chainedOuterLexer := XSqlLexer{"SELECT a.Id FROM TableA a LEFT JOIN TableB b ON a.Id = b.Id LEFT OUTER JOIN TableC c ON b.Id = c.Id"}
     VAR chainedOuterParser := SqlParser{XTokenList{chainedOuterLexer:AllTokens()}}
     LOCAL chainedOuterCtx AS FoxSelectContext
@@ -173,6 +325,54 @@ FUNCTION TestSelectParsing() AS VOID
        chainedOuterCtx:Joins[0]:Kind != FoxSelectJoinKind.Left .OR. ;
        chainedOuterCtx:Joins[1]:Kind != FoxSelectJoinKind.Left
         THROW Exception{"Chained LEFT JOIN forms should parse with left-join metadata: " + chainedOuterParser:Error}
+    ENDIF
+
+    VAR promotionSql := "select a.Id from TableA a left outer join TableB b on a.Id = b.Id " + ;
+        "inner join TableC c on b.Id = c.Id union all select d.Id from TableD d " + ;
+        "order by a.Id asc, c.Id desc into cursor result nofilter readwrite"
+    VAR promotionTokens := XSqlLexer{promotionSql}:AllTokens()
+    IF !ParserHasTokenType(promotionTokens, "left", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(promotionTokens, "outer", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(promotionTokens, "inner", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(promotionTokens, "asc", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(promotionTokens, "desc", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(promotionTokens, "all", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(promotionTokens, "nofilter", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(promotionTokens, "readwrite", XTokenType.ID)
+        THROW Exception{"SQL lexer should leave parser-only SELECT words as IDs"}
+    ENDIF
+    VAR promotionParser := SQLParser{XTokenList{promotionTokens}}
+    LOCAL promotionCtx AS FoxSelectContext
+    IF !promotionParser:ParseSelectStatement(OUT promotionCtx) .OR. ;
+       promotionCtx:Joins:Count != 2 .OR. promotionCtx:Joins[0]:Kind != FoxSelectJoinKind.Left .OR. ;
+       promotionCtx:Joins[1]:Kind != FoxSelectJoinKind.Inner .OR. ;
+       promotionCtx:OrderByClause:Count != 2 .OR. promotionCtx:OrderByClause[0]:Descending .OR. ;
+       !promotionCtx:OrderByClause[1]:Descending .OR. promotionCtx:UnionAll:Count != 1 .OR. ;
+       !promotionCtx:UnionAll[0] .OR. !promotionCtx:TargetCursorNoFilter .OR. ;
+       !promotionCtx:TargetCursorReadWrite .OR. ;
+       !ParserHasTokenType(promotionTokens, "left", XTokenType.LEFT) .OR. ;
+       !ParserHasTokenType(promotionTokens, "outer", XTokenType.OUTER) .OR. ;
+       !ParserHasTokenType(promotionTokens, "inner", XTokenType.INNER) .OR. ;
+       !ParserHasTokenType(promotionTokens, "asc", XTokenType.ASC) .OR. ;
+       !ParserHasTokenType(promotionTokens, "desc", XTokenType.DESC) .OR. ;
+       !ParserHasTokenType(promotionTokens, "all", XTokenType.ALL) .OR. ;
+       !ParserHasTokenType(promotionTokens, "nofilter", XTokenType.NOFILTER) .OR. ;
+       !ParserHasTokenType(promotionTokens, "readwrite", XTokenType.READWRITE)
+        THROW Exception{"SELECT words should promote in their grammar positions: " + promotionParser:Error}
+    ENDIF
+
+    VAR keywordIdentifierTokens := XSqlLexer{"SELECT left, inner, asc FROM TableA left"}:AllTokens()
+    VAR keywordIdentifierParser := SQLParser{XTokenList{keywordIdentifierTokens}}
+    LOCAL keywordIdentifierCtx AS FoxSelectContext
+    IF !keywordIdentifierParser:ParseSelectStatement(OUT keywordIdentifierCtx) .OR. ;
+       keywordIdentifierCtx:SelectList:Count != 3 .OR. ;
+       !keywordIdentifierCtx:TableAliases:ContainsKey("left")
+        THROW Exception{"Join modifiers and order directions should remain usable as identifiers: " + keywordIdentifierParser:Error}
+    ENDIF
+    IF !ParserHasTokenType(keywordIdentifierTokens, "left", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(keywordIdentifierTokens, "inner", XTokenType.ID) .OR. ;
+       !ParserHasTokenType(keywordIdentifierTokens, "asc", XTokenType.ID)
+        THROW Exception{"A parser-only SQL word should remain an ID outside its grammar position"}
     ENDIF
 
     VAR missingOnLexer := XSqlLexer{"SELECT a.Id FROM TableA a JOIN TableB b"}

@@ -42,16 +42,15 @@ PARTIAL CLASS SQLParser
     PRIVATE METHOD Eoi() AS LOGIC => _list:Eoi()
     PRIVATE METHOD Eos() AS LOGIC => _list:Eos()
     PRIVATE METHOD Promote(t AS XTokenType) AS VOID => _list:Promote(1, t)
+    PRIVATE METHOD Promote(nToken AS LONG, t AS XTokenType) AS VOID => _list:Promote(nToken, t)
     PRIVATE METHOD Consume() AS VOID =>_list:Consume()
     PRIVATE METHOD ConsumeAndGet() AS XToken => _list:ConsumeAndGet()
     PRIVATE METHOD ConsumeAndGetAny(nTypes PARAMS XTokenType[]) AS XToken => _list:ConsumeAndGetAny(nTypes)
     PRIVATE METHOD ConsumeAndGetText() AS STRING => _list:ConsumeAndGetText()
     PRIVATE METHOD Expect(nType AS XTokenType) AS LOGIC => _list:Expect(nType)
-    PRIVATE METHOD Expect(cText AS STRING) AS LOGIC => _list:Expect(cText)
     PRIVATE METHOD ExpectAny(nTypes PARAMS XTokenType[]) AS LOGIC => _list:ExpectAny(nTypes)
     PRIVATE METHOD ExpectAndGet(nType AS XTokenType, t OUT XToken) AS LOGIC => _list:ExpectAndGet(nType, OUT t)
     PRIVATE METHOD Matches(nType AS XTokenType) AS LOGIC => _list:La1 == nType
-    PRIVATE METHOD Matches(cText AS STRING) AS LOGIC => _list:Matches(cText)
     PRIVATE METHOD Matches(nTypes PARAMS XTokenType[]) AS LOGIC => _list:Matches(nTypes)
     PRIVATE METHOD PushBack() AS VOID => _list:PushBack()
     PRIVATE METHOD ReadLine() AS VOID => _list:ReadLine()
@@ -88,6 +87,33 @@ PARTIAL CLASS SQLParser
     METHOD ParseConstraints(token as XToken, table as FoxCreateTableContext) as logic
 
         return true
+
+    PRIVATE METHOD PromoteAutoIncrementStepAhead() AS VOID
+        LOCAL nLevel := 0 AS LONG
+        LOCAL nToken := 1 AS LONG
+        DO WHILE SELF:Lt(nToken) != NULL
+            SWITCH SELF:La(nToken)
+            CASE XTokenType.LPAREN
+                nLevel += 1
+            CASE XTokenType.RPAREN
+                IF nLevel == 0
+                    RETURN
+                ENDIF
+                nLevel -= 1
+            CASE XTokenType.COMMA
+                IF nLevel == 0
+                    RETURN
+                ENDIF
+            OTHERWISE
+                IF nLevel == 0 .AND. ;
+                   SELF:IdentifierTokenType(nToken, XTokenType.STEP) == XTokenType.STEP
+                    SELF:Promote(nToken, XTokenType.STEP)
+                    RETURN
+                ENDIF
+            END SWITCH
+            nToken += 1
+        ENDDO
+        RETURN
 
     #region Worker Methods
     METHOD ParseAlterTable() AS FoxAlterTableContext
@@ -132,27 +158,27 @@ PARTIAL CLASS SQLParser
             RETURN null
         ENDIF
         table:Name := id:Text
-        IF SELF:Expect("ADD")
+        IF SELF:TryPromote(OUT VAR _, XTokenType.ADD)
             table:Mode := FoxAlterMode.AddColumn
-            SELF:Expect("COLUMN")
+            SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
             var cols := List<FoxColumnContext>{}
             IF SELF:ParseColumn(cols, TRUE)
                 table:ColumnInfo := cols:First()
             else
                 table := NULL
             ENDIF
-        elseif SELF:Expect("ALTER")
+        elseif SELF:Expect(XTokenType.ALTER)
             table:Mode := FoxAlterMode.AlterColumn
-            SELF:Expect("COLUMN")
+            SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
             var cols := List<FoxColumnContext>{}
             IF SELF:ParseColumn(cols, TRUE)
                 table:ColumnInfo := cols:First()
             else
                 table := NULL
             ENDIF
-        elseif SELF:Expect("DROP")
+        elseif SELF:Expect(XTokenType.DROP)
             table:Mode := FoxAlterMode.DropColumn
-            SELF:Expect("COLUMN")
+            SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
             table:ColumnInfo := FoxColumnContext{}
             IF SELF:ExpectAndGet(XTokenType.ID, out id)
                 table:ColumnInfo:Name := id:Text
@@ -222,7 +248,7 @@ PARTIAL CLASS SQLParser
             RETURN FALSE
         ENDIF
         table:Name := tableName
-        if lTable .and. SELF:Expect("NAME")
+        if lTable .and. SELF:TryPromote(OUT VAR _, XTokenType.NAME)
             LOCAL cLongName := SELF:ConsumeAndGet():Text AS STRING
             IF (cLongName:StartsWith(e"\"") .AND. cLongName:EndsWith(e"\"")) .OR. ;
                (cLongName:StartsWith("'") .AND. cLongName:EndsWith("'"))
@@ -230,7 +256,7 @@ PARTIAL CLASS SQLParser
             ENDIF
             table:LongName := cLongName
         ENDIF
-        IF lTable .and. SELF:Expect("FREE")
+        IF lTable .and. SELF:TryPromote(OUT VAR _, XTokenType.FREE)
             table:Free := TRUE
         ENDIF
         IF SELF:Expect(XTokenType.CODEPAGE)
@@ -287,7 +313,7 @@ PARTIAL CLASS SQLParser
             SELF:Expect(XTokenType.RPAREN)
         ENDIF
         IF SELF:Expect(XTokenType.FROM)
-            IF SELF:Expect("ARRAY")
+            IF SELF:TryPromote(OUT VAR _, XTokenType.ARRAY)
                 table:ArrayName := SELF:ConsumeAndGet():Text
             ENDIF
         ENDIF
@@ -433,7 +459,8 @@ PARTIAL CLASS SQLParser
                 sqlField:Flags |= DBFFieldFlags.AutoIncrement
                 sqlField:NextValue := 1
                 sqlField:StepValue := 1
-                IF SELF:Expect("NEXTVALUE")
+                IF SELF:TryPromote(OUT VAR _, XTokenType.NEXTVALUE)
+                    SELF:PromoteAutoIncrementStepAhead()
                     var exprStr := SELF:ParseExpressionContext():ToString()
                     IF Int32.TryParse(exprStr, out var nextval)
                         sqlField:NextValue := nextval
@@ -441,7 +468,7 @@ PARTIAL CLASS SQLParser
                         SELF:SetError("Expected NextValue")
                         RETURN FALSE
                     endif
-                    IF SELF:Expect("STEP")
+                    IF SELF:Expect(XTokenType.STEP)
                         var stepStr:= SELF:ParseExpressionContext():ToString()
                         IF Int32.TryParse(stepStr, out var stepval)
                             sqlField:StepValue := stepval
@@ -462,7 +489,7 @@ PARTIAL CLASS SQLParser
                 SELF:Consume()
                 if SELF:ExpectAndGet(XTokenType.ID, out var foreignTable)
                     sqlField:Foreign := foreignTable:Text
-                    IF SELF:Expect("TAG")
+                    IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
                         if SELF:ExpectAndGet(XTokenType.ID, out var foreignTag)
                             sqlField:ForeignTag := foreignTag:Text
                         else
@@ -509,7 +536,7 @@ PARTIAL CLASS SQLParser
             stmt:TableName := sName
         ENDIF
         IF SELF:Expect(XTokenType.FROM)
-            IF SELF:Expect("FORCE")
+            IF SELF:TryPromote(OUT VAR _, XTokenType.FORCE)
                 stmt:IsForce := TRUE
             ENDIF
             DO WHILE SELF:Matches(XTokenType.ID)
@@ -617,7 +644,7 @@ PARTIAL CLASS SQLParser
                 ENDIF
             enddo
             IF SELF:Expect(XTokenType.FROM)
-                IF SELF:Expect("FORCE")
+                IF SELF:TryPromote(OUT VAR _, XTokenType.FORCE)
                     stmt:IsForce := TRUE
                 ENDIF
                 DO WHILE SELF:Matches(XTokenType.ID)
@@ -665,8 +692,7 @@ PARTIAL CLASS SQLParser
 
         DO WHILE SELF:Expect(XTokenType.UNION)
             LOCAL unionAll := FALSE AS LOGIC
-            IF SELF:Lt1 != NULL .AND. SELF:Lt1:Text:Equals("ALL", StringComparison.OrdinalIgnoreCase)
-                SELF:Consume()
+            IF SELF:TryPromote(OUT VAR _, XTokenType.ALL)
                 unionAll := TRUE
             ENDIF
             IF !SELF:Matches(XTokenType.SELECT)
@@ -688,12 +714,9 @@ PARTIAL CLASS SQLParser
                 SELF:_parsingOrderBy := TRUE
                 VAR orderExpression := SELF:ParseExpressionContext()
                 SELF:_parsingOrderBy := FALSE
-                LOCAL descending := FALSE AS LOGIC
-                IF SELF:Lt1 != NULL .AND. SELF:Lt1:Text:Equals("DESC", StringComparison.OrdinalIgnoreCase)
-                    SELF:Consume()
-                    descending := TRUE
-                ELSEIF SELF:Lt1 != NULL .AND. SELF:Lt1:Text:Equals("ASC", StringComparison.OrdinalIgnoreCase)
-                    SELF:Consume()
+                LOCAL descending := SELF:Expect(XTokenType.DESC) AS LOGIC
+                IF !descending
+                    SELF:Expect(XTokenType.ASC)
                 ENDIF
                 stmt:OrderByClause:Add(FoxOrderByItem{orderExpression, descending})
                 IF !SELF:Expect(XTokenType.COMMA)
@@ -709,15 +732,13 @@ PARTIAL CLASS SQLParser
                     RETURN FALSE
                 ENDIF
                 stmt:TargetCursor := SELF:ConsumeAndGetText()
-                IF SELF:Lt1 != NULL .AND. SELF:Lt1:Text:Equals("NOFILTER", StringComparison.OrdinalIgnoreCase)
-                    SELF:Consume()
+                IF SELF:TryPromote(OUT VAR _, XTokenType.NOFILTER)
                     stmt:TargetCursorNoFilter := TRUE
                 ENDIF
-                IF SELF:Lt1 != NULL .AND. SELF:Lt1:Text:Equals("READWRITE", StringComparison.OrdinalIgnoreCase)
-                    SELF:Consume()
+                IF SELF:TryPromote(OUT VAR _, XTokenType.READWRITE)
                     stmt:TargetCursorReadWrite := TRUE
                 ENDIF
-            ELSEIF SELF:Expect("ARRAY")
+            ELSEIF SELF:TryPromote(OUT VAR _, XTokenType.ARRAY)
                 IF !SELF:Matches(XTokenType.ID)
                     SELF:SetError("Expected array name after INTO ARRAY")
                     RETURN FALSE
@@ -865,13 +886,8 @@ PARTIAL CLASS SQLParser
         RETURN TRUE
 
     PRIVATE METHOD IsSelectJoinStart() AS LOGIC
-        IF SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.JOIN) .OR. SELF:Matches(XTokenType.CROSS)
-            RETURN TRUE
-        ENDIF
-        IF !SELF:Matches(XTokenType.ID)
-            RETURN FALSE
-        ENDIF
-        RETURN SELF:IsSelectJoinModifier(SELF:Lt1:Text)
+        RETURN SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.JOIN) .OR. ;
+               SELF:Matches(XTokenType.CROSS) .OR. SELF:IsSelectJoinModifier(SELF:La1)
 
     PRIVATE METHOD ParseSelectJoinType(joinKind OUT FoxSelectJoinKind, commaSource OUT LOGIC) AS LOGIC
         joinKind := FoxSelectJoinKind.Inner
@@ -887,10 +903,10 @@ PARTIAL CLASS SQLParser
             ENDIF
             joinKind := FoxSelectJoinKind.Cross
             RETURN TRUE
-        ELSEIF SELF:Matches(XTokenType.ID) .AND. SELF:Lt1:Text:Equals("LEFT", StringComparison.OrdinalIgnoreCase)
+        ELSEIF SELF:Matches(XTokenType.LEFT)
             SELF:ConsumeAndGet()
-            IF SELF:Matches(XTokenType.ID) .AND. SELF:Lt1:Text:Equals("OUTER", StringComparison.OrdinalIgnoreCase)
-                SELF:ConsumeAndGet()
+            IF !SELF:Expect(XTokenType.OUTER)
+                SELF:TryPromote(OUT VAR _, XTokenType.OUTER)
             ENDIF
             IF !SELF:Expect(XTokenType.JOIN)
                 SELF:SetError("Expected JOIN after LEFT [OUTER]")
@@ -900,14 +916,11 @@ PARTIAL CLASS SQLParser
             RETURN TRUE
         ENDIF
 
-        IF SELF:Matches(XTokenType.ID) .AND. ;
-           (SELF:Lt1:Text:Equals("RIGHT", StringComparison.OrdinalIgnoreCase) .OR. ;
-            SELF:Lt1:Text:Equals("FULL", StringComparison.OrdinalIgnoreCase) .OR. ;
-            SELF:Lt1:Text:Equals("OUTER", StringComparison.OrdinalIgnoreCase))
+        IF SELF:Matches(XTokenType.RIGHT) .OR. SELF:Matches(XTokenType.FULL) .OR. SELF:Matches(XTokenType.OUTER)
             SELF:SetError("Only LEFT OUTER JOIN is currently supported")
             RETURN FALSE
         ENDIF
-        IF SELF:Matches(XTokenType.ID) .AND. SELF:Lt1:Text:Equals("INNER", StringComparison.OrdinalIgnoreCase)
+        IF SELF:Matches(XTokenType.INNER)
             SELF:ConsumeAndGet()
         ENDIF
         IF !SELF:Expect(XTokenType.JOIN)
@@ -944,6 +957,7 @@ PARTIAL CLASS SQLParser
                 RETURN FALSE
             ENDIF
             tableName := tableAlias
+            SELF:PromoteSelectJoinModifierAhead()
             RETURN TRUE
         ENDIF
 
@@ -960,20 +974,37 @@ PARTIAL CLASS SQLParser
                 SELF:SetError("Expected table alias after AS")
                 RETURN FALSE
             ENDIF
-        ELSEIF SELF:Matches(XTokenType.ID) .AND. !SELF:IsSelectJoinModifierAhead()
+        ELSEIF SELF:Matches(XTokenType.ID) .AND. !SELF:PromoteSelectJoinModifierAhead()
             tableAlias := SELF:ConsumeAndGetText()
         ENDIF
+        SELF:PromoteSelectJoinModifierAhead()
         RETURN TRUE
 
-    PRIVATE METHOD IsSelectJoinModifierAhead() AS LOGIC
-        RETURN SELF:La2 == XTokenType.JOIN .AND. SELF:IsSelectJoinModifier(SELF:Lt1:Text)
+    PRIVATE METHOD PromoteSelectJoinModifierAhead() AS LOGIC
+        LOCAL modifier AS XTokenType
+        modifier := SELF:IdentifierTokenType(1, XTokenType.INNER, XTokenType.LEFT, ;
+            XTokenType.RIGHT, XTokenType.FULL, XTokenType.OUTER)
+        IF !SELF:IsSelectJoinModifier(modifier)
+            RETURN FALSE
+        ENDIF
 
-    PRIVATE METHOD IsSelectJoinModifier(text AS STRING) AS LOGIC
-        RETURN text:Equals("INNER", StringComparison.OrdinalIgnoreCase) .OR. ;
-               text:Equals("LEFT", StringComparison.OrdinalIgnoreCase) .OR. ;
-               text:Equals("RIGHT", StringComparison.OrdinalIgnoreCase) .OR. ;
-               text:Equals("FULL", StringComparison.OrdinalIgnoreCase) .OR. ;
-               text:Equals("OUTER", StringComparison.OrdinalIgnoreCase)
+        IF modifier == XTokenType.LEFT .AND. SELF:La2 != XTokenType.JOIN
+            IF SELF:La2 != XTokenType.ID .OR. SELF:La3 != XTokenType.JOIN .OR. ;
+               SELF:IdentifierTokenType(2, XTokenType.OUTER) != XTokenType.OUTER
+                RETURN FALSE
+            ENDIF
+            SELF:Promote(2, XTokenType.OUTER)
+        ELSEIF modifier != XTokenType.LEFT .AND. SELF:La2 != XTokenType.JOIN
+            RETURN FALSE
+        ENDIF
+
+        SELF:Promote(1, modifier)
+        RETURN TRUE
+
+    PRIVATE METHOD IsSelectJoinModifier(tokenType AS XTokenType) AS LOGIC
+        RETURN tokenType == XTokenType.INNER .OR. tokenType == XTokenType.LEFT .OR. ;
+               tokenType == XTokenType.RIGHT .OR. tokenType == XTokenType.FULL .OR. ;
+               tokenType == XTokenType.OUTER
 
     PRIVATE METHOD AddSelectTableSource(stmt AS FoxSelectContext, tableName AS STRING, tableAlias AS STRING, ;
         derivedQuery AS FoxSelectContext) AS VOID

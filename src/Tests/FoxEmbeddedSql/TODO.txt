@@ -36,7 +36,7 @@
 [TESTS] Add VFP-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects.
 [TESTS] Add randomized or property-based optimized-versus-baseline comparisons for predicates, joins, and subqueries.
 [TESTS] Add failure-path coverage for temporary cursor and file cleanup, DBC consistency, and restoration of selected work area and record positions.
-[REFACTOR] Continue splitting SELECT execution into source preparation, inner/hash join planning, and result materialization units; projection preparation, UNION execution, LEFT OUTER JOIN row preparation, and aggregate coordination are now isolated.
+[REFACTOR] Continue splitting SELECT execution into source preparation and result materialization units; projection preparation, UNION execution, LEFT OUTER JOIN row preparation, aggregate coordination, and inner/hash join planning are now isolated.
 [REFACTOR] Consolidate duplicated expression traversal, dependency analysis, subquery preparation, and SQL equality-key handling.
 [REFACTOR] Separate optimizer plan construction from execution and make supported query shapes and fallback reasons explicit.
 [REFACTOR] Replace regex-only command parsing where nested expressions or quoting make it fragile, and share parser contexts across DDL entry points.

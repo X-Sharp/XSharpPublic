@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 USING System.Collections.Generic
+USING XSharp.Internal
 
 BEGIN NAMESPACE XSharp.VFP
 
@@ -115,6 +116,65 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         ENDDO
         SELF:_finished := TRUE
         RETURN FALSE
+END CLASS
+
+INTERNAL CLASS SqlHashJoinCursor
+    PRIVATE _outerTable AS STRING
+    PRIVATE _outerKeyCodeBlocks AS IList<CODEBLOCK>
+    PRIVATE _keyBuckets AS Dictionary<USUAL[],List<LONG>>
+    PRIVATE _currentBucket AS List<LONG>
+    PRIVATE _bucketIndex AS INT
+    PRIVATE _currentOuterRecNo AS LONG
+    PRIVATE _started AS LOGIC
+
+    INTERNAL CONSTRUCTOR(outerTable AS STRING, outerKeyCodeBlocks AS IList<CODEBLOCK>, ;
+        keyBuckets AS Dictionary<USUAL[],List<LONG>>)
+        SELF:_outerTable := outerTable
+        SELF:_outerKeyCodeBlocks := outerKeyCodeBlocks
+        SELF:_keyBuckets := keyBuckets
+        SELF:_currentBucket := NULL
+        SELF:_bucketIndex := 0
+        SELF:_currentOuterRecNo := 0
+        SELF:_started := FALSE
+        RETURN
+
+    INTERNAL METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
+        outerRecNo := 0
+        innerRecNo := 0
+        DO WHILE TRUE
+            IF SELF:_currentBucket != NULL .AND. SELF:_bucketIndex < SELF:_currentBucket:Count
+                outerRecNo := SELF:_currentOuterRecNo
+                innerRecNo := SELF:_currentBucket[SELF:_bucketIndex]
+                SELF:_bucketIndex++
+                RETURN TRUE
+            ENDIF
+
+            IF SELF:_started
+                (SELF:_outerTable)->DbSkip(1)
+            ELSE
+                (SELF:_outerTable)->DbGoTop()
+                SELF:_started := TRUE
+            ENDIF
+            IF (SELF:_outerTable)->Eof()
+                RETURN FALSE
+            ENDIF
+
+            SELF:_currentOuterRecNo := (LONG)(SELF:_outerTable)->RecNo()
+            VAR keyValue := USUAL[]{SELF:_outerKeyCodeBlocks:Count}
+            SELF:_currentBucket := NULL
+            SELF:_bucketIndex := 0
+            LOCAL hasNullKey := FALSE AS LOGIC
+            FOR LOCAL keyIndex := 1 AS INT TO SELF:_outerKeyCodeBlocks:Count
+                keyValue[keyIndex] := (USUAL)SELF:_outerKeyCodeBlocks[keyIndex-1]:Eval()
+                IF keyValue[keyIndex]:IsNull
+                    hasNullKey := TRUE
+                    EXIT
+                ENDIF
+            NEXT
+            IF !hasNullKey
+                SELF:_keyBuckets:TryGetValue(keyValue, OUT SELF:_currentBucket)
+            ENDIF
+        ENDDO
 END CLASS
 
 INTERNAL CLASS SqlSelectHashRows IMPLEMENTS ISqlSelectRowSource

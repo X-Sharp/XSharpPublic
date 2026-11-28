@@ -110,16 +110,6 @@ INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
         RETURN (INT)hash
 END CLASS
 
-INTERNAL CLASS SqlEqualityKeyFieldPair
-    INTERNAL OuterField AS SqlNameExpressionContext
-    INTERNAL InnerField AS SqlNameExpressionContext
-
-    INTERNAL CONSTRUCTOR(outerField AS SqlNameExpressionContext, innerField AS SqlNameExpressionContext)
-        SELF:OuterField := outerField
-        SELF:InnerField := innerField
-        RETURN
-END CLASS
-
 /// Runtime switches used by the embedded SQL implementation.
 PUBLIC STATIC CLASS EmbeddedSqlRuntimeOptions
     PUBLIC CONST DisableOptimizationsSwitch := "XSharp.VFP.EmbeddedSql.DisableOptimizations" AS STRING
@@ -147,194 +137,7 @@ INTERNAL CLASS SqlDerivedTableExecution
 END CLASS
 
 
-INTERNAL CLASS SqlHashJoinCursor
-    PRIVATE _outerTable AS STRING
-    PRIVATE _outerKeyCodeBlocks AS IList<CODEBLOCK>
-    PRIVATE _keyBuckets AS Dictionary<USUAL[],List<LONG>>
-    PRIVATE _currentBucket AS List<LONG>
-    PRIVATE _bucketIndex AS INT
-    PRIVATE _currentOuterRecNo AS LONG
-    PRIVATE _started AS LOGIC
-
-    INTERNAL CONSTRUCTOR(outerTable AS STRING, outerKeyCodeBlocks AS IList<CODEBLOCK>, ;
-        keyBuckets AS Dictionary<USUAL[],List<LONG>>)
-        SELF:_outerTable := outerTable
-        SELF:_outerKeyCodeBlocks := outerKeyCodeBlocks
-        SELF:_keyBuckets := keyBuckets
-        SELF:_currentBucket := NULL
-        SELF:_bucketIndex := 0
-        SELF:_currentOuterRecNo := 0
-        SELF:_started := FALSE
-        RETURN
-
-    INTERNAL METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
-        outerRecNo := 0
-        innerRecNo := 0
-        DO WHILE TRUE
-            IF SELF:_currentBucket != NULL .AND. SELF:_bucketIndex < SELF:_currentBucket:Count
-                outerRecNo := SELF:_currentOuterRecNo
-                innerRecNo := SELF:_currentBucket[SELF:_bucketIndex]
-                SELF:_bucketIndex++
-                RETURN TRUE
-            ENDIF
-
-            IF SELF:_started
-                (SELF:_outerTable)->DbSkip(1)
-            ELSE
-                (SELF:_outerTable)->DbGoTop()
-                SELF:_started := TRUE
-            ENDIF
-            IF (SELF:_outerTable)->Eof()
-                RETURN FALSE
-            ENDIF
-
-            SELF:_currentOuterRecNo := (LONG)(SELF:_outerTable)->RecNo()
-            VAR keyValue := USUAL[]{SELF:_outerKeyCodeBlocks:Count}
-            SELF:_currentBucket := NULL
-            SELF:_bucketIndex := 0
-            LOCAL hasNullKey := FALSE AS LOGIC
-            FOR LOCAL keyIndex := 1 AS INT TO SELF:_outerKeyCodeBlocks:Count
-                keyValue[keyIndex] := (USUAL)SELF:_outerKeyCodeBlocks[keyIndex-1]:Eval()
-                IF keyValue[keyIndex]:IsNull
-                    hasNullKey := TRUE
-                    EXIT
-                ENDIF
-            NEXT
-            IF !hasNullKey
-                SELF:_keyBuckets:TryGetValue(keyValue, OUT SELF:_currentBucket)
-            ENDIF
-        ENDDO
-END CLASS
-
 PARTIAL STATIC CLASS FoxEmbeddedSQL
-
-    PRIVATE STATIC METHOD FindHashJoinKeys(expression AS SqlExpressionContext, ;
-        tableAliases AS IDictionary<STRING,STRING>, outerTable AS STRING, innerTable AS STRING, ;
-        keys AS IList<SqlEqualityKeyFieldPair>) AS VOID
-
-        IF expression IS SqlParenExpressionContext VAR parenExpr
-            FindHashJoinKeys(parenExpr:Expr, tableAliases, outerTable, innerTable, keys)
-            RETURN
-        ENDIF
-
-        IF expression IS SqlLogicExpressionContext VAR logicExpr
-            IF logicExpr:Op:Type == XTokenType.AND
-                FindHashJoinKeys(logicExpr:Left, tableAliases, outerTable, innerTable, keys)
-                FindHashJoinKeys(logicExpr:Right, tableAliases, outerTable, innerTable, keys)
-            ENDIF
-            RETURN
-        ENDIF
-
-        IF expression IS SqlCompareExpressionContext VAR compareExpr
-            IF compareExpr:Op:Type != XTokenType.EQ .OR. ;
-               compareExpr:Left IS NOT SqlNameExpressionContext .OR. ;
-               compareExpr:Right IS NOT SqlNameExpressionContext
-                RETURN
-            ENDIF
-
-            VAR leftName := (SqlNameExpressionContext) compareExpr:Left
-            VAR rightName := (SqlNameExpressionContext) compareExpr:Right
-            IF String.IsNullOrEmpty(leftName:Table) .OR. String.IsNullOrEmpty(rightName:Table)
-                RETURN
-            ENDIF
-
-            VAR leftDependencies := leftName:GetTableDependencies(tableAliases)
-            VAR rightDependencies := rightName:GetTableDependencies(tableAliases)
-            IF leftDependencies:Count != 1 .OR. rightDependencies:Count != 1
-                RETURN
-            ENDIF
-
-            IF leftDependencies[0]:Equals(outerTable, StringComparison.OrdinalIgnoreCase) .AND. ;
-               rightDependencies[0]:Equals(innerTable, StringComparison.OrdinalIgnoreCase)
-                keys:Add(SqlEqualityKeyFieldPair{leftName, rightName})
-            ELSEIF rightDependencies[0]:Equals(outerTable, StringComparison.OrdinalIgnoreCase) .AND. ;
-                   leftDependencies[0]:Equals(innerTable, StringComparison.OrdinalIgnoreCase)
-                keys:Add(SqlEqualityKeyFieldPair{rightName, leftName})
-            ENDIF
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD HashJoinFieldType(tableName AS STRING, fieldName AS STRING) AS STRING
-        VAR fieldPosition := (tableName)->FieldPos(fieldName)
-        IF fieldPosition <= 0
-            RETURN NULL
-        ENDIF
-        VAR structure := (tableName)->DbStruct()
-        LOCAL descriptor := (STRING) structure[fieldPosition][2] AS STRING
-        IF String.IsNullOrEmpty(descriptor)
-            RETURN NULL
-        ENDIF
-        descriptor := descriptor:ToUpperInvariant()
-        IF descriptor:Length == 1
-            RETURN descriptor
-        ENDIF
-        // RddFieldInfo.FieldTypeFlags appends a colon and field flags.
-        // Only nullability is needed here; other flags retain the fallback.
-        IF descriptor:Length == 3 .AND. descriptor[1] == c':' .AND. descriptor[2] == c'0'
-            RETURN descriptor:Substring(0, 1)
-        ENDIF
-        RETURN NULL
-
-    PRIVATE STATIC METHOD IsHashJoinFieldType(fieldType AS STRING) AS LOGIC
-        IF String.IsNullOrEmpty(fieldType)
-            RETURN FALSE
-        ENDIF
-
-        RETURN fieldType:Equals("N", StringComparison.OrdinalIgnoreCase) .OR. ;
-               fieldType:Equals("I", StringComparison.OrdinalIgnoreCase) .OR. ;
-               fieldType:Equals("B", StringComparison.OrdinalIgnoreCase) .OR. ;
-               fieldType:Equals("F", StringComparison.OrdinalIgnoreCase)
-
-    PRIVATE STATIC METHOD IsFloatBackedSqlFieldType(fieldType AS STRING) AS LOGIC
-        RETURN String.Equals(fieldType, "N", StringComparison.OrdinalIgnoreCase) .OR. ;
-               String.Equals(fieldType, "B", StringComparison.OrdinalIgnoreCase) .OR. ;
-               String.Equals(fieldType, "F", StringComparison.OrdinalIgnoreCase)
-
-    PRIVATE STATIC METHOD IsSqlEqualityKeyFieldType(fieldType AS STRING) AS LOGIC
-        IF String.IsNullOrEmpty(fieldType)
-            RETURN FALSE
-        ENDIF
-        // FLOAT equality can use SET FLOATDELTA, which is approximate and
-        // cannot be represented by a stable hash key. Keep those predicates
-        // on the baseline path whenever the setting is nonzero.
-        IF IsFloatBackedSqlFieldType(fieldType) .AND. RuntimeState.FloatDelta != 0
-            RETURN FALSE
-        ENDIF
-        IF IsHashJoinFieldType(fieldType)
-            RETURN TRUE
-        ENDIF
-        RETURN fieldType:Equals("Y", StringComparison.OrdinalIgnoreCase) .OR. ;
-               fieldType:Equals("C", StringComparison.OrdinalIgnoreCase) .OR. ;
-               fieldType:Equals("D", StringComparison.OrdinalIgnoreCase) .OR. ;
-               fieldType:Equals("T", StringComparison.OrdinalIgnoreCase) .OR. ;
-               fieldType:Equals("L", StringComparison.OrdinalIgnoreCase)
-
-    PRIVATE STATIC METHOD IsNumericSqlFieldType(fieldType AS STRING) AS LOGIC
-        RETURN IsSqlEqualityKeyFieldType(fieldType) .AND. ;
-               (IsHashJoinFieldType(fieldType) .OR. ;
-                String.Equals(fieldType, "Y", StringComparison.OrdinalIgnoreCase))
-
-    PRIVATE STATIC METHOD SqlEqualityKeyFieldsCompatible(leftTable AS STRING, leftField AS STRING, ;
-        rightTable AS STRING, rightField AS STRING) AS LOGIC
-        VAR leftType := HashJoinFieldType(leftTable, leftField)
-        VAR rightType := HashJoinFieldType(rightTable, rightField)
-        IF !IsSqlEqualityKeyFieldType(leftType) .OR. !IsSqlEqualityKeyFieldType(rightType)
-            RETURN FALSE
-        ENDIF
-        IF IsNumericSqlFieldType(leftType) .AND. IsNumericSqlFieldType(rightType)
-            RETURN TRUE
-        ENDIF
-        IF !String.Equals(leftType, rightType, StringComparison.OrdinalIgnoreCase)
-            RETURN FALSE
-        ENDIF
-        IF leftType == "C"
-            VAR leftPosition := (leftTable)->FieldPos(leftField)
-            VAR rightPosition := (rightTable)->FieldPos(rightField)
-            VAR leftStructure := (leftTable)->DbStruct()
-            VAR rightStructure := (rightTable)->DbStruct()
-            RETURN leftStructure[leftPosition][3] == rightStructure[rightPosition][3]
-        ENDIF
-        RETURN TRUE
 
     PRIVATE STATIC METHOD SqlOptimizationsEnabled() AS LOGIC
         RETURN EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
@@ -621,84 +424,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             hasWhereClause := TRUE
         ENDIF
 
-        LOCAL joinCodeBlocks := List<SqlExpressionPlan>{} AS List<SqlExpressionPlan>
-        FOREACH VAR joinContext IN selectCtx:Joins
-            IF joinContext:Kind == FoxSelectJoinKind.Inner .OR. joinContext:Kind == FoxSelectJoinKind.Left
-                PrepareSubqueryExpression(joinContext:OnClause, selectCtx:TableAliases)
-                VAR joinCodeBlock := SqlExpressionExecutor.CompileValue( ;
-                    joinContext:OnClause, expressionEvaluationContext)
-                joinCodeBlocks:Add(joinCodeBlock)
-            ENDIF
-        NEXT
-
-        // Build candidate pairs for the narrow two-table equijoin shape. The full ON
-        // expression remains in joinCodeBlocks and is evaluated for every candidate.
-        LOCAL useHashJoin := FALSE AS LOGIC
-        LOCAL hashJoinCursor := NULL AS SqlHashJoinCursor
-        IF SqlOptimizationsEnabled() .AND. tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
-           selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Inner .AND. ;
-           !ContainsPotentiallyVolatileExpression(selectCtx:Joins[0]:OnClause) .AND. ;
-           !((STRING)tableNames[1]):Equals((STRING)tableNames[2], StringComparison.OrdinalIgnoreCase)
-            VAR outerTable := (STRING)tableNames[1]
-            VAR innerTable := (STRING)tableNames[2]
-            VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
-            FindHashJoinKeys(selectCtx:Joins[0]:OnClause, selectCtx:TableAliases, outerTable, innerTable, keyPairs)
-            IF keyPairs:Count > 0
-                LOCAL outerKeyCodeBlocks := List<CODEBLOCK>{} AS List<CODEBLOCK>
-                LOCAL innerKeyCodeBlocks := List<CODEBLOCK>{} AS List<CODEBLOCK>
-                LOCAL compatible := TRUE AS LOGIC
-                FOREACH VAR keyPair IN keyPairs
-                    IF !SqlEqualityKeyFieldsCompatible(outerTable, keyPair:OuterField:Name, innerTable, keyPair:InnerField:Name)
-                        compatible := FALSE
-                        EXIT
-                    ENDIF
-                    VAR outerKeyCodeBlock := MCompile(keyPair:OuterField:ToResolvedString(selectCtx:TableAliases))
-                    VAR innerKeyCodeBlock := MCompile(keyPair:InnerField:ToResolvedString(selectCtx:TableAliases))
-                    IF outerKeyCodeBlock == NULL .OR. innerKeyCodeBlock == NULL
-                        compatible := FALSE
-                        EXIT
-                    ENDIF
-                    outerKeyCodeBlocks:Add(outerKeyCodeBlock)
-                    innerKeyCodeBlocks:Add(innerKeyCodeBlock)
-                NEXT
-                IF compatible
-                    VAR comparer := SqlEqualityKeyComparer{}
-                    VAR keyBuckets := Dictionary<USUAL[],List<LONG>>{comparer}
-                        TRY
-                            (innerTable)->DbGoTop()
-                            DO WHILE !(innerTable)->Eof()
-                                VAR keyValue := USUAL[]{innerKeyCodeBlocks:Count}
-                                LOCAL hasNullKey := FALSE AS LOGIC
-                                FOR LOCAL keyIndex := 1 AS INT TO innerKeyCodeBlocks:Count
-                                    keyValue[keyIndex] := (USUAL)innerKeyCodeBlocks[keyIndex-1]:Eval()
-                                    IF keyValue[keyIndex]:IsNull
-                                        hasNullKey := TRUE
-                                        EXIT
-                                    ENDIF
-                                NEXT
-                                IF !hasNullKey
-                                    VAR innerRecNo := (LONG)(innerTable)->RecNo()
-                                    IF keyBuckets:ContainsKey(keyValue)
-                                        keyBuckets[keyValue]:Add(innerRecNo)
-                                    ELSE
-                                        VAR bucket := List<LONG>{}
-                                        bucket:Add(innerRecNo)
-                                        keyBuckets[keyValue] := bucket
-                                    ENDIF
-                                ENDIF
-                                (innerTable)->DbSkip(1)
-                            ENDDO
-
-                            hashJoinCursor := SqlHashJoinCursor{outerTable, outerKeyCodeBlocks, keyBuckets}
-                            useHashJoin := TRUE
-                            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
-                        CATCH AS Exception
-                            hashJoinCursor := NULL
-                            useHashJoin := FALSE
-                        END TRY
-                ENDIF
-            ENDIF
-        ENDIF
+        VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext)
 
         // Try to optimize the WHERE clause using QueryOptimizer
         LOCAL optimizedBitmap := NULL AS RecordBitmap
@@ -747,7 +473,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ELSEIF SqlOptimizationsEnabled() .AND. hasWhereClause .AND. !hasCorrelatedWhere .AND. ;
                !ContainsPotentiallyVolatileExpression(selectCtx:WhereClause) .AND. tableNames:Count > 1 .AND. ;
-               !useHashJoin .AND. !hasLeftOuterJoin
+               joinPlan:HashCursor == NULL .AND. !hasLeftOuterJoin
             // Build conservative per-table candidates for the nested-loop path.
             // The full WHERE and JOIN ON predicates are still evaluated below.
             LOCAL tableRecordCounts := Dictionary<STRING,LONG>{StringComparer.OrdinalIgnoreCase} AS Dictionary<STRING,LONG>
@@ -830,8 +556,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL rowSource AS ISqlSelectRowSource
         IF selectCtx:OuterJoinRows != NULL
             rowSource := SqlSelectOuterRows{tableNames, selectCtx:OuterJoinRows}
-        ELSEIF useHashJoin
-            rowSource := SqlSelectHashRows{tableNames, multiTableCandidateRows, useMembershipCandidates, hashJoinCursor}
+        ELSEIF joinPlan:HashCursor != NULL
+            rowSource := SqlSelectHashRows{tableNames, multiTableCandidateRows, useMembershipCandidates, joinPlan:HashCursor}
         ELSE
             rowSource := SqlSelectScanRows{tableNames, multiTableCandidateRows, useMembershipCandidates, useOptimization}
         ENDIF
@@ -844,12 +570,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             // Evaluate join predicates before WHERE, matching SQL's row-combination semantics.
             IF includeRecord .AND. selectCtx:OuterJoinRows == NULL
-                FOR LOCAL joinIndex := 0 AS INT TO joinCodeBlocks:Count - 1
+                FOR LOCAL joinIndex := 0 AS INT TO joinPlan:OnPredicates:Count - 1
                     IF !includeRecord
                         EXIT
                     ENDIF
                     TRY
-                        includeRecord := joinCodeBlocks[joinIndex]:Evaluate() == 1
+                        includeRecord := joinPlan:OnPredicates[joinIndex]:Evaluate() == 1
                     CATCH AS Exception
                         includeRecord := FALSE
                     END TRY

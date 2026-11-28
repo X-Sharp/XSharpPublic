@@ -885,156 +885,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
 
         LOCAL fieldList AS ARRAY
-        LOCAL selectFieldNames AS ARRAY
-        LOCAL selectExpressions AS ARRAY
-        LOCAL projectionExpressions := List<SqlExpressionContext>{} AS List<SqlExpressionContext>
-        LOCAL projectionAliases := List<STRING>{} AS List<STRING>
-        LOCAL projectionFieldDefinitions := List<ARRAY>{} AS List<ARRAY>
-
-        // Normalize wildcards into ordinary field projections, retaining their
-        // position relative to named and computed items.
-        IF selectCtx:SelectList:Count == 0
-            THROW Error{"No columns specified in SELECT list"}
-        ENDIF
-        FOR LOCAL itemIndex := 0 AS INT TO selectCtx:SelectList:Count - 1
-            VAR selection := selectCtx:SelectList[itemIndex]
-            IF selection IS SqlWildcardExpressionContext VAR wildcard
-                LOCAL firstSource := 1 AS DWORD
-                LOCAL lastSource := ALen(tableNames) AS DWORD
-                IF !String.IsNullOrWhiteSpace(wildcard:Table)
-                    LOCAL wildcardSource := NULL AS STRING
-                    IF !selectCtx:TableAliases:TryGetValue(wildcard:Table, OUT wildcardSource)
-                        THROW Error{"Invalid alias specification: " + wildcard:Table}
-                    ENDIF
-                    LOCAL foundSource := FALSE AS LOGIC
-                    FOR LOCAL sourceIndex := 1 AS DWORD TO ALen(tableNames)
-                        IF ((STRING)tableNames[sourceIndex]):Equals(wildcardSource, StringComparison.OrdinalIgnoreCase)
-                            firstSource := sourceIndex
-                            lastSource := sourceIndex
-                            foundSource := TRUE
-                            EXIT
-                        ENDIF
-                    NEXT
-                    IF !foundSource
-                        THROW Error{"Invalid alias specification: " + wildcard:Table}
-                    ENDIF
-                ENDIF
-
-                FOR LOCAL sourceIndex := firstSource AS DWORD TO lastSource
-                    LOCAL currentTable := (STRING)tableNames[sourceIndex] AS STRING
-                    VAR sourceStruct := (currentTable)->DbStruct()
-                    FOR LOCAL fieldIndex := 1 AS DWORD TO ALen(sourceStruct)
-                        LOCAL fieldInfo := sourceStruct[fieldIndex] AS ARRAY
-                        LOCAL fieldName := (STRING)fieldInfo[1] AS STRING
-                        LOCAL fieldExpression := SqlNameExpressionContext{} { ;
-                            Table := currentTable, Name := fieldName, Tokens := List<XToken>{} } AS SqlNameExpressionContext
-                        projectionExpressions:Add(fieldExpression)
-                        projectionAliases:Add(NULL)
-                        projectionFieldDefinitions:Add(fieldInfo)
-                    NEXT
-                NEXT
-            ELSE
-                projectionExpressions:Add(selection)
-                LOCAL projectionAlias := NULL AS STRING
-                IF selectCtx:FieldSelectionList != NULL .AND. itemIndex < selectCtx:FieldSelectionList:Count
-                    projectionAlias := selectCtx:FieldSelectionList[itemIndex]:Alias
-                ENDIF
-                projectionAliases:Add(projectionAlias)
-                projectionFieldDefinitions:Add(NULL)
-            ENDIF
-        NEXT
-
-        LOCAL outputNames := ResolveSelectProjectionNames(projectionExpressions, projectionAliases) AS List<STRING>
-        fieldList := {}
-        selectFieldNames := {}
-        selectExpressions := {}
-
-        FOR LOCAL projectionIndex := 0 AS INT TO projectionExpressions:Count - 1
-            VAR expr := projectionExpressions[projectionIndex]
-            VAR exprStr := outputNames[projectionIndex]
-            VAR resolvedExprStr := expr:ToResolvedString(selectCtx:TableAliases)
-            LOCAL fieldInfo := projectionFieldDefinitions[projectionIndex] AS ARRAY
-            LOCAL fieldFound := fieldInfo != NULL AS LOGIC
-
-            // Resolve the source schema for named fields and infer metadata for
-            // computed projections through the shared expression inference path.
-            LOCAL exprTable := NULL AS STRING
-            LOCAL exprField := NULL AS STRING
-            IF expr IS SqlNameExpressionContext VAR nameCtx
-                exprTable := nameCtx:Table
-                exprField := nameCtx:Name
-            ELSEIF expr IS SqlAggregateExpressionContext VAR schemaAggregate .AND. ;
-                   (schemaAggregate:FunctionToken:Type == XTokenType.MIN .OR. ;
-                    schemaAggregate:FunctionToken:Type == XTokenType.MAX) .AND. ;
-                   schemaAggregate:Argument IS SqlNameExpressionContext VAR schemaName
-                exprTable := schemaName:Table
-                exprField := schemaName:Name
-            ENDIF
-
-            IF !fieldFound .AND. !String.IsNullOrEmpty(exprTable)
-                LOCAL sourceTable := exprTable AS STRING
-                IF !selectCtx:TableAliases:TryGetValue(exprTable, OUT sourceTable)
-                    sourceTable := exprTable
-                ENDIF
-                IF Used(sourceTable)
-                    VAR fieldPos := (sourceTable)->FieldPos(exprField)
-                    IF fieldPos > 0
-                        fieldFound := TRUE
-                        fieldInfo := (sourceTable)->DbStruct()[fieldPos]
-                    ENDIF
-                ENDIF
-            ELSEIF !fieldFound .AND. !String.IsNullOrEmpty(exprField)
-                FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
-                    LOCAL currentTable := (STRING)tableNames[tableIdx] AS STRING
-                    VAR fieldPos := (currentTable)->FieldPos(exprField)
-                    IF fieldPos > 0
-                        fieldFound := TRUE
-                        fieldInfo := (currentTable)->DbStruct()[fieldPos]
-                        EXIT
-                    ENDIF
-                NEXT
-            ENDIF
-
-            IF !fieldFound .AND. ContainsScalarSubquery(expr)
-                fieldInfo := InferScalarProjectionFieldDefinition(expr, selectCtx:TableAliases, ;
-                    selectCtx:DerivedTables)
-                IF fieldInfo == NULL
-                    THROW Error{"Could not infer the result type of SELECT expression containing a scalar subquery: " + resolvedExprStr}
-                ENDIF
-                fieldFound := TRUE
-            ELSEIF !fieldFound
-                fieldInfo := InferScalarProjectionFieldDefinition(expr, selectCtx:TableAliases, ;
-                    selectCtx:DerivedTables)
-                fieldFound := fieldInfo != NULL
-            ENDIF
-
-            AAdd(selectFieldNames, exprStr)
-            AAdd(selectExpressions, resolvedExprStr)
-
-            LOCAL projectionNullable := IsSelectProjectionNullable(expr, selectCtx) AS LOGIC
-            IF fieldFound .AND. fieldInfo != NULL
-                LOCAL outputFlags := ((LONG)fieldInfo[6]) & _NOT((LONG)DBFFieldFlags.Nullable) AS LONG
-                IF projectionNullable
-                    outputFlags := outputFlags | (LONG)DBFFieldFlags.Nullable
-                ENDIF
-                AAdd(fieldList, {exprStr, fieldInfo[2], fieldInfo[3], fieldInfo[4], exprStr, outputFlags})
-            ELSE
-                LOCAL expressionAggregates := List<SqlAggregateExpressionContext>{} AS List<SqlAggregateExpressionContext>
-                CollectAggregates(expr, expressionAggregates)
-                IF expressionAggregates:Count > 0
-                    LOCAL aggregateFunction := expressionAggregates[0]:FunctionToken:Type AS XTokenType
-                    LOCAL outputFlags := IIF(projectionNullable, (LONG)DBFFieldFlags.Nullable, 0) AS LONG
-                    IF aggregateFunction == XTokenType.COUNT .OR. aggregateFunction == XTokenType.CNT
-                        AAdd(fieldList, {exprStr, "N", 10, 0, exprStr, outputFlags})
-                    ELSE
-                        AAdd(fieldList, {exprStr, "N", 20, 4, exprStr, outputFlags})
-                    ENDIF
-                ELSE
-                    AAdd(fieldList, {exprStr, "C", 50, 0, exprStr, ;
-                        IIF(projectionNullable, (LONG)DBFFieldFlags.Nullable, 0)})
-                ENDIF
-            ENDIF
-        NEXT
+        LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT fieldList) ;
+            AS List<SqlSelectProjection>
 
         // Determine the result table name - use target cursor if specified
         VAR resultTable := "QUERYRESULT" // Default table name for SELECT results
@@ -1290,15 +1142,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             CollectAggregates(orderItem:Expression, aggregates)
         NEXT
         LOCAL aggregateMode := aggregates:Count > 0 .OR. selectCtx:GroupByItems:Count > 0 AS LOGIC
-        LOCAL projectionEvaluators := List<SqlExpressionPlan>{} AS List<SqlExpressionPlan>
-        FOR LOCAL projectionIndex := 0 AS INT TO projectionExpressions:Count - 1
-            IF !aggregateMode .AND. SqlExpressionExecutor.ContainsNullSensitiveExpression(projectionExpressions[projectionIndex])
-                projectionEvaluators:Add(SqlExpressionExecutor.CompilePredicate( ;
-                    projectionExpressions[projectionIndex], expressionEvaluationContext))
-            ELSE
-                projectionEvaluators:Add(NULL)
-            ENDIF
-        NEXT
+        CompileProjectionEvaluators(projections, aggregateMode, expressionEvaluationContext)
         LOCAL groupExpressions := List<SqlExpressionContext>{} AS List<SqlExpressionContext>
         LOCAL groupCodeBlocks := List<SqlExpressionPlan>{} AS List<SqlExpressionPlan>
         LOCAL aggregateCodeBlocks := Dictionary<SqlAggregateExpressionContext,SqlExpressionPlan>{} AS Dictionary<SqlAggregateExpressionContext,SqlExpressionPlan>
@@ -1488,18 +1332,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ELSE
                 // Get values from current record combination
                 LOCAL sourceValues AS USUAL[]
-                sourceValues := USUAL[]{ALen(selectFieldNames)}
-                FOR LOCAL i := 1 AS DWORD TO ALen(selectFieldNames)
-                    IF HasCorrelatedProjectionSubquery(projectionExpressions[(INT)i - 1])
-                        PrepareSubqueryExpression(projectionExpressions[(INT)i - 1], ;
+                sourceValues := USUAL[]{projections:Count}
+                FOR LOCAL i := 1 AS DWORD TO projections:Count
+                    VAR projection := projections[(INT)i - 1]
+                    IF HasCorrelatedProjectionSubquery(projection:Expression)
+                        PrepareSubqueryExpression(projection:Expression, ;
                             selectCtx:TableAliases, FALSE, TRUE, scalarMemos)
-                        selectExpressions[i] := projectionExpressions[(INT)i - 1]:ToResolvedString(selectCtx:TableAliases)
+                        projection:ResolvedExpression := projection:Expression:ToResolvedString(selectCtx:TableAliases)
                     ENDIF
-                    LOCAL projectionEvaluator := projectionEvaluators[(INT)i - 1] AS SqlExpressionPlan
-                    IF projectionEvaluator != NULL
-                        sourceValues[i] := projectionEvaluator:Value()
+                    IF projection:Evaluator != NULL
+                        sourceValues[i] := projection:Evaluator:Value()
                     ELSE
-                        sourceValues[i] := &(selectExpressions[i])
+                        sourceValues[i] := &(projection:ResolvedExpression)
                     ENDIF
                 NEXT
 
@@ -1509,7 +1353,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF isDistinct
                     // For DISTINCT, check if we've already seen this combination of values
                     VAR recordKey := ""
-                    FOR LOCAL i := 1 AS DWORD TO ALen(selectFieldNames)
+                    FOR LOCAL i := 1 AS DWORD TO projections:Count
                         recordKey += sourceValues[i]:ToString() + "|"
                     NEXT
 
@@ -2193,132 +2037,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         DbSelectArea(tableAlias)
         RETURN
 
-    STATIC METHOD SqlExpressionToFieldName(expr AS SqlExpressionContext) AS STRING
-        // Convert an SQL expression context to a VFP-compatible field name
-        // This method handles different types of expressions and generates appropriate field names
-
-        LOCAL result AS STRING
-        result := ""
-
-        IF expr IS SqlNameExpressionContext VAR nameCtx
-            // For name expressions, use the name part
-            result := nameCtx:Name
-        ELSEIF expr IS SqlAggregateExpressionContext VAR aggregate
-            VAR functionName := IIF(aggregate:FunctionToken:Type == XTokenType.COUNT, ;
-                "CNT", aggregate:FunctionToken:Text)
-            VAR argumentName := "ROWS"
-            IF aggregate:Argument IS SqlNameExpressionContext VAR aggregateName
-                argumentName := aggregateName:Name
-            ENDIF
-            result := functionName + "_" + argumentName
-        ELSEIF expr IS SqlFunctionCallExpressionContext VAR functionCall
-            result := functionCall:FunctionToken:Text
-        ELSEIF expr IS SqlCompositeExpressionContext VAR compCtx
-            VAR expressionAggregates := List<SqlAggregateExpressionContext>{}
-            CollectAggregates(expr, expressionAggregates)
-            IF expressionAggregates:Count > 0
-                result := "EXP"
-            // For ordinary composite expressions, preserve the existing name rule.
-            ELSEIF compCtx:Names:Count > 0
-                result := compCtx:Names[0]:Name
-            ELSE
-                result := compCtx:ToString()
-            ENDIF
-        ELSEIF expr IS SqlParenExpressionContext
-            // For parenthesized expressions, return a generic name
-            result := "EXPR"
-        ELSEIF expr IS SqlBinaryExpressionContext
-            // For binary expressions, return a generic name
-            result := "EXPR"
-        ELSEIF expr IS SqlPrefixExpressionContext
-            // For prefix expressions, return a generic name
-            result := "EXPR"
-        ELSE
-            // For any other expression type, just get the expression
-            result := expr:ToString()
-        ENDIF
-
-        // Clean up the field name to make it VFP-compatible
-        // Remove any special characters that aren't allowed in VFP field names
-        result := Regex.Replace(result, "[^a-zA-Z0-9_]", "_")
-
-        // Ensure the field name starts with a letter or underscore
-        IF result:Length > 0 .AND. !Char.IsLetter(result[0]) .AND. result[0] != c'_'
-            result := "_" + result
-        ENDIF
-
-        // Limit the length to 10 characters
-        IF result:Length > 10
-            result := result:Substring(0, 10)
-        ENDIF
-
-        RETURN result
-
-    PRIVATE STATIC METHOD ResolveSelectProjectionNames(expressions AS IList<SqlExpressionContext>, ;
-        aliases AS IList<STRING>) AS List<STRING>
-        LOCAL baseNames := List<STRING>{} AS List<STRING>
-        LOCAL occurrenceCounts := Dictionary<STRING,INT>{StringComparer.OrdinalIgnoreCase} ;
-            AS Dictionary<STRING,INT>
-        FOR LOCAL i := 0 AS INT TO expressions:Count - 1
-            LOCAL baseName AS STRING
-            IF i < aliases:Count .AND. !String.IsNullOrWhiteSpace(aliases[i])
-                baseName := aliases[i]:Trim()
-            ELSE
-                baseName := SqlExpressionToFieldName(expressions[i])
-            ENDIF
-            IF baseName:Length > 10
-                baseName := baseName:Substring(0, 10)
-            ENDIF
-            baseNames:Add(baseName)
-            LOCAL occurrenceCount := 0 AS INT
-            IF occurrenceCounts:TryGetValue(baseName, OUT occurrenceCount)
-                occurrenceCounts[baseName] := occurrenceCount + 1
-            ELSE
-                occurrenceCounts[baseName] := 1
-            ENDIF
-        NEXT
-
-        // Reserve unique names first so a generated duplicate suffix cannot
-        // collide with a separate projection that already has that name.
-        LOCAL usedNames := HashSet<STRING>{StringComparer.OrdinalIgnoreCase} AS HashSet<STRING>
-        FOREACH VAR baseName IN baseNames
-            IF occurrenceCounts[baseName] == 1
-                usedNames:Add(baseName)
-            ENDIF
-        NEXT
-        LOCAL duplicateOrdinals := Dictionary<STRING,INT>{StringComparer.OrdinalIgnoreCase} ;
-            AS Dictionary<STRING,INT>
-        LOCAL result := List<STRING>{} AS List<STRING>
-        FOREACH VAR baseName IN baseNames
-            IF occurrenceCounts[baseName] == 1
-                result:Add(baseName)
-                LOOP
-            ENDIF
-            LOCAL ordinal := 0 AS INT
-            duplicateOrdinals:TryGetValue(baseName, OUT ordinal)
-            LOCAL candidate := SelectDuplicateProjectionName(baseName, ordinal) AS STRING
-            DO WHILE usedNames:Contains(candidate)
-                ordinal++
-                candidate := SelectDuplicateProjectionName(baseName, ordinal)
-            ENDDO
-            duplicateOrdinals[baseName] := ordinal + 1
-            usedNames:Add(candidate)
-            result:Add(candidate)
-        NEXT
-        RETURN result
-
-    PRIVATE STATIC METHOD SelectDuplicateProjectionName(baseName AS STRING, ordinal AS INT) AS STRING
-        LOCAL suffixLetters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ" AS STRING
-        LOCAL value := ordinal AS INT
-        LOCAL alphaSuffix := "" AS STRING
-        DO WHILE value >= 0
-            VAR remainder := value % 26
-            alphaSuffix := suffixLetters:Substring(remainder, 1) + alphaSuffix
-            value := (INT)(value / 26) - 1
-        ENDDO
-        VAR suffix := "_" + alphaSuffix
-        VAR prefixLength := Math.Max(0, 10 - suffix:Length)
-        RETURN baseName:Substring(0, Math.Min(baseName:Length, prefixLength)) + suffix
 
 END CLASS
 

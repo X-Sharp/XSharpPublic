@@ -174,7 +174,7 @@ FUNCTION __SqlDelete(sCommand AS STRING) AS LOGIC
     LOCAL targetAlias := "" AS STRING
     LOCAL sourceAlias := "" AS STRING
     LOCAL isSubqueryDelete := FALSE AS LOGIC
-    LOCAL deletePredicate := NULL AS SqlThreeValuePredicate
+    LOCAL deletePredicate := NULL AS SqlExpressionPlan
     LOCAL candidateRows AS List<LONG>
     LOCAL whereBlock := NULL AS CODEBLOCK
 

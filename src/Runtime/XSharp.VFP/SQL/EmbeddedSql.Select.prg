@@ -1427,6 +1427,33 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN FALSE
 
+    // The direct IN renderer produces a WHERE-safe Boolean, where UNKNOWN is
+    // false. Applying NOT to that value would incorrectly turn UNKNOWN into
+    // true, so wrapped membership predicates must use the three-value evaluator.
+    PRIVATE STATIC METHOD ContainsNegatedMembership(expression AS SqlExpressionContext, ;
+        negated := FALSE AS LOGIC) AS LOGIC
+        IF expression == NULL
+            RETURN FALSE
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. subqueryExpression:IsIn()
+            RETURN negated
+        ELSEIF expression IS SqlInListExpressionContext
+            RETURN negated
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
+            RETURN ContainsNegatedMembership(prefix:Expr, negated .OR. prefix:Op:Type == XTokenType.NOT)
+        ELSEIF expression IS SqlParenExpressionContext VAR paren
+            RETURN ContainsNegatedMembership(paren:Expr, negated)
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binary
+            RETURN ContainsNegatedMembership(binary:Left, negated) .OR. ;
+                   ContainsNegatedMembership(binary:Right, negated)
+        ELSEIF expression IS SqlCompositeExpressionContext VAR composite
+            FOREACH VAR child IN composite:Exprs
+                IF ContainsNegatedMembership(child, negated)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN FALSE
+
     // Only a positive conjunct can safely discard rows before the full WHERE.
     PRIVATE STATIC METHOD FindMembershipCandidate(expression AS SqlExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, tableName AS STRING) AS SqlSubqueryExpressionContext
@@ -2901,7 +2928,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF correlatedInPlan == NULL
                 hasCorrelatedWhere := HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases)
                 PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, hasCorrelatedWhere)
-                IF ContainsScalarSubquery(selectCtx:WhereClause)
+                IF ContainsScalarSubquery(selectCtx:WhereClause) .OR. ;
+                   ContainsNegatedMembership(selectCtx:WhereClause)
                     threeValueWhere := BuildThreeValuePredicate(selectCtx:WhereClause, selectCtx:TableAliases)
                 ELSE
                     whereClause := selectCtx:WhereClause:ToResolvedString(selectCtx:TableAliases)

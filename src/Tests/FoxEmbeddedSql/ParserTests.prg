@@ -846,6 +846,47 @@ FUNCTION TestSqlParser () AS VOID
         ENDIF
     NEXT
 
+    VAR genericFunction := ParseSqlExpressionForTest("customfunc(tax, 2)")
+    IF !(genericFunction IS SqlFunctionCallExpressionContext VAR genericFunctionCall) .OR. ;
+       genericFunctionCall:FunctionName != "customfunc" .OR. genericFunctionCall:Exprs:Count != 2 .OR. ;
+       genericFunctionCall:Exprs[0]:ToString() != "tax" .OR. ;
+       genericFunctionCall:Exprs[1]:ToString():Trim() != "2"
+        THROW Exception{"Generic scalar calls should retain their name and argument order"}
+    ENDIF
+    VAR genericFunctionText := ParseSqlExpressionForTest("customfunc(tax)")
+    IF genericFunctionText:ToString() != "customfunc(tax)"
+        THROW Exception{"Generic scalar calls should preserve their source text"}
+    ENDIF
+
+    VAR countStar := ParseSqlExpressionForTest("COUNT(*)")
+    IF !(countStar IS SqlAggregateExpressionContext VAR countStarAggregate) .OR. ;
+       countStarAggregate:FunctionName != "COUNT" .OR. !countStarAggregate:IsStar .OR. ;
+       countStar:ToString() != "COUNT(*)"
+        THROW Exception{"COUNT(*) should retain its aggregate-call structure"}
+    ENDIF
+
+    FOREACH VAR invalidFunctionSql IN <STRING>{"ISNULL()", "INLIST(value)"}
+        LOCAL rejectedFunctionArity := FALSE AS LOGIC
+        TRY
+            ParseSqlExpressionForTest(invalidFunctionSql)
+        CATCH AS ArgumentException
+            rejectedFunctionArity := TRUE
+        END TRY
+        IF !rejectedFunctionArity
+            THROW Exception{"Scalar function with invalid arity should be rejected: " + invalidFunctionSql}
+        ENDIF
+    NEXT
+
+    LOCAL rejectedUnsupportedFunctionComposition := FALSE AS LOGIC
+    TRY
+        ParseSqlExpressionForTest("amount + ISNULL(tax) * fee")
+    CATCH AS ArgumentException
+        rejectedUnsupportedFunctionComposition := TRUE
+    END TRY
+    IF !rejectedUnsupportedFunctionComposition
+        THROW Exception{"Structural refactoring should preserve rejection of unsupported scalar-function arithmetic"}
+    ENDIF
+
     VAR chainedAnd := ParseSqlExpressionForTest("a = 1 AND b = 2 AND c = 3")
     IF ! (chainedAnd IS SqlLogicExpressionContext)
         THROW Exception{"Parser did not return a logical expression for chained AND"}

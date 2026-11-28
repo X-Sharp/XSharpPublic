@@ -48,6 +48,31 @@ CLASS SqlSimpleExpressionContext INHERIT SqlExpressionContext
         NEXT
 END CLASS
 
+/// A literal has a single token with known SQL value semantics. Simple
+/// expressions are reserved for opaque macro-compiler input.
+CLASS SqlLiteralExpressionContext INHERIT SqlExpressionContext
+    PROPERTY Token AS XToken AUTO
+    CONSTRUCTOR()
+        RETURN
+    OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
+        IF Token != NULL
+            sb:Append(Token:Leadingws)
+            sb:Append(Token:Text)
+        ENDIF
+END CLASS
+
+/// A comparison-chain operator is syntax, not an opaque macro expression.
+CLASS SqlOperatorExpressionContext INHERIT SqlExpressionContext
+    PROPERTY Token AS XToken AUTO
+    CONSTRUCTOR()
+        RETURN
+    OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
+        IF Token != NULL
+            sb:Append(Token:Leadingws)
+            sb:Append(Token:Text)
+        ENDIF
+END CLASS
+
 CLASS SqlWildcardExpressionContext INHERIT SqlExpressionContext
     // An optional table alias restricts expansion to that FROM source.
     PROPERTY Table AS STRING AUTO
@@ -63,11 +88,20 @@ CLASS SqlWildcardExpressionContext INHERIT SqlExpressionContext
         SELF:BuildString(sb)
 END CLASS
 
-CLASS SqlNameExpressionContext INHERIT SqlSimpleExpressionContext
+CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
+    PROPERTY Tokens AS IList<XToken> AUTO
     PROPERTY Table AS STRING AUTO
     PROPERTY Name AS STRING AUTO
     CONSTRUCTOR()
         RETURN
+
+    OVERRIDE METHOD BuildString(sb AS StringBuilder) AS VOID
+        IF Tokens != NULL
+            FOREACH VAR token IN Tokens
+                sb:Append(token:Leadingws)
+                sb:Append(token:Text)
+            NEXT
+        ENDIF
 
     OVERRIDE METHOD BuildStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
         IF !String.IsNullOrEmpty(Table)
@@ -150,7 +184,6 @@ END CLASS
 /// Aggregate call represented in the expression tree so SELECT, HAVING, and
 /// ORDER BY consumers can distinguish it from an ordinary scalar function.
 CLASS SqlAggregateExpressionContext INHERIT SqlExpressionContext
-    PROPERTY FunctionName AS STRING AUTO
     PROPERTY FunctionToken AS XToken AUTO
     PROPERTY Argument AS SqlExpressionContext AUTO
     PROPERTY IsStar AS LOGIC AUTO
@@ -160,7 +193,7 @@ CLASS SqlAggregateExpressionContext INHERIT SqlExpressionContext
         IF FunctionToken != NULL
             sb:Append(FunctionToken:Leadingws)
         ENDIF
-        sb:Append(FunctionName)
+        sb:Append(FunctionToken:Text)
         sb:Append("(")
         IF IsStar
             sb:Append("*")
@@ -172,7 +205,7 @@ CLASS SqlAggregateExpressionContext INHERIT SqlExpressionContext
         IF FunctionToken != NULL
             sb:Append(FunctionToken:Leadingws)
         ENDIF
-        sb:Append(FunctionName)
+        sb:Append(FunctionToken:Text)
         sb:Append("(")
         IF IsStar
             sb:Append("*")
@@ -217,7 +250,6 @@ END CLASS
 
 /// Scalar function call whose inherited expression list contains its arguments.
 CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
-    PROPERTY FunctionName AS STRING AUTO
     PROPERTY FunctionToken AS XToken AUTO
     CONSTRUCTOR()
         SELF:Exprs := List<SqlExpressionContext>{}
@@ -231,7 +263,7 @@ CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
 
     PRIVATE METHOD BuildFunctionCall(sb AS StringBuilder, ;
         tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        IF FunctionName:Equals("INLIST", StringComparison.OrdinalIgnoreCase) .AND. Exprs:Count >= 2
+        IF FunctionToken != NULL .AND. FunctionToken:Type == XTokenType.INLIST .AND. Exprs:Count >= 2
             IF FunctionToken != NULL
                 sb:Append(FunctionToken:Leadingws)
             ENDIF
@@ -240,7 +272,7 @@ CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
             IF FunctionToken != NULL
                 sb:Append(FunctionToken:Leadingws)
             ENDIF
-            sb:Append(FunctionName)
+            sb:Append(FunctionToken:Text)
             sb:Append("(")
             FOR LOCAL argumentIndex := 0 AS INT TO Exprs:Count - 1
                 IF argumentIndex > 0
@@ -266,7 +298,7 @@ CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
         sb:Append("IIF(ISNULL(")
         SELF:AppendArgument(sb, 0, tableAliases)
         sb:Append("), .NULL., IIF(")
-        sb:Append(FunctionName)
+        sb:Append(FunctionToken:Text)
         sb:Append("(")
         FOR LOCAL argumentIndex := 0 AS INT TO Exprs:Count - 1
             IF argumentIndex > 0
@@ -422,6 +454,12 @@ CLASS SqlCompareExpressionContext INHERIT SqlBinaryExpressionContext
         IF expression IS SqlSimpleExpressionContext VAR simpleExpression .AND. ;
            simpleExpression:Tokens != NULL .AND. simpleExpression:Tokens:Count > 0
             RETURN simpleExpression:Tokens[0]:Leadingws
+        ELSEIF expression IS SqlNameExpressionContext VAR nameExpression .AND. ;
+               nameExpression:Tokens != NULL .AND. nameExpression:Tokens:Count > 0
+            RETURN nameExpression:Tokens[0]:Leadingws
+        ELSEIF expression IS SqlLiteralExpressionContext VAR literalExpression .AND. ;
+               literalExpression:Token != NULL
+            RETURN literalExpression:Token:Leadingws
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
             RETURN parenExpression:Open:Leadingws
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression

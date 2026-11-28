@@ -2912,6 +2912,7 @@ FUNCTION TestHashJoin() AS VOID
 
 FUNCTION TestSelectFunctionProjections() AS VOID
     CREATE CURSOR select_function_source (Id I NOT NULL, OptionalId I NULL)
+    CREATE CURSOR select_function_empty (Id I NOT NULL)
     INSERT INTO select_function_source VALUES (1, NULL)
     INSERT INTO select_function_source VALUES (2, 2)
     INSERT INTO select_function_source VALUES (3, 3)
@@ -2961,6 +2962,44 @@ FUNCTION TestSelectFunctionProjections() AS VOID
             "Nested calls with nonnullable arguments should be nonnullable")
         VerifyFieldNullability("SelectFunctionNestedResult", "WrappedVal", FALSE, ;
             "ISNULL should clear nullable metadata from its argument")
+
+        SELECT Id FROM select_function_source ;
+            WHERE ISNULL(OptionalId) = .T. AND INLIST(Id, 1, 2) = .T. ;
+            ORDER BY Id INTO CURSOR SelectFunctionPredicateResult
+        VerifyTable(1, "ISNULL and INLIST should remain valid comparison operands", TRUE, {{1}})
+
+        LOCAL rejectedIsNullArithmetic := FALSE AS LOGIC
+        TRY
+            SELECT ISNULL(OptionalId) + 1 AS InvalidValue ;
+                FROM select_function_source INTO CURSOR InvalidIsNullArithmetic
+        CATCH AS Exception
+            rejectedIsNullArithmetic := TRUE
+        END TRY
+        IF !rejectedIsNullArithmetic
+            THROW Exception{"ISNULL arithmetic should raise a datatype error"}
+        ENDIF
+
+        LOCAL rejectedInListArithmetic := FALSE AS LOGIC
+        TRY
+            SELECT INLIST(Id, 1, 2) + 1 AS InvalidValue ;
+                FROM select_function_source INTO CURSOR InvalidInListArithmetic
+        CATCH AS Exception
+            rejectedInListArithmetic := TRUE
+        END TRY
+        IF !rejectedInListArithmetic
+            THROW Exception{"INLIST arithmetic should raise a datatype error"}
+        ENDIF
+
+        LOCAL rejectedEmptySourceArithmetic := FALSE AS LOGIC
+        TRY
+            SELECT ISNULL(Id) + 1 AS InvalidValue ;
+                FROM select_function_empty INTO CURSOR InvalidEmptySourceArithmetic
+        CATCH AS Exception
+            rejectedEmptySourceArithmetic := TRUE
+        END TRY
+        IF !rejectedEmptySourceArithmetic
+            THROW Exception{"Special-function arithmetic should fail even when the source is empty"}
+        ENDIF
     FINALLY
         IF Used("SelectFunctionResult")
             USE IN SelectFunctionResult
@@ -2970,6 +3009,21 @@ FUNCTION TestSelectFunctionProjections() AS VOID
         ENDIF
         IF Used("SelectFunctionNestedResult")
             USE IN SelectFunctionNestedResult
+        ENDIF
+        IF Used("SelectFunctionPredicateResult")
+            USE IN SelectFunctionPredicateResult
+        ENDIF
+        IF Used("InvalidIsNullArithmetic")
+            USE IN InvalidIsNullArithmetic
+        ENDIF
+        IF Used("InvalidInListArithmetic")
+            USE IN InvalidInListArithmetic
+        ENDIF
+        IF Used("InvalidEmptySourceArithmetic")
+            USE IN InvalidEmptySourceArithmetic
+        ENDIF
+        IF Used("select_function_empty")
+            USE IN select_function_empty
         ENDIF
         IF Used("select_function_source")
             USE IN select_function_source

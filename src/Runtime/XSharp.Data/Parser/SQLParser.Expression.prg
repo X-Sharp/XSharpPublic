@@ -359,6 +359,64 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN
 
+    PRIVATE METHOD TryParseAggregateCall(aggregate OUT SqlAggregateExpressionContext) AS LOGIC
+        LOCAL functionToken AS XToken
+        IF !SELF:TryConsumeFunction(OUT functionToken, aggregateFunctions)
+            aggregate := NULL
+            RETURN FALSE
+        ENDIF
+
+        VAR functionName := functionToken:Text
+        SELF:Consume() // opening parenthesis
+        aggregate := SqlAggregateExpressionContext{} { ;
+            FunctionName := functionName:ToUpperInvariant(), FunctionToken := functionToken }
+        IF SELF:Matches(XTokenType.MULT)
+            aggregate:IsStar := TRUE
+            SELF:Consume()
+        ELSE
+            aggregate:Argument := SELF:ParseExpressionContext()
+        ENDIF
+        IF !SELF:Expect(XTokenType.RPAREN)
+            THROW ArgumentException{i"Expected closing parenthesis for aggregate {functionName}","SQLParser"}
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE METHOD ParseFunctionCall() AS SqlFunctionCallExpressionContext
+        LOCAL functionToken AS XToken
+        IF !SELF:TryConsumeFunction(OUT functionToken, specialFunctions)
+            functionToken := SELF:ConsumeAndGet()
+        ENDIF
+        SELF:Consume() // opening parenthesis
+        VAR functionCall := SqlFunctionCallExpressionContext{} { ;
+            FunctionName := functionToken:Text, FunctionToken := functionToken }
+        IF !SELF:Matches(XTokenType.RPAREN)
+            DO WHILE TRUE
+                VAR argument := SELF:ParseExpressionContext()
+                IF argument == NULL
+                    THROW ArgumentException{"Expected function argument", "SQLParser"}
+                ENDIF
+                functionCall:Exprs:Add(argument)
+                SELF:AddExpressionNames(argument, functionCall:Names)
+                IF SELF:Expect(XTokenType.COMMA)
+                    IF SELF:Matches(XTokenType.RPAREN) .OR. SELF:Eos()
+                        THROW ArgumentException{"Expected function argument after comma", "SQLParser"}
+                    ENDIF
+                    LOOP
+                ENDIF
+                EXIT
+            ENDDO
+        ENDIF
+        IF !SELF:Expect(XTokenType.RPAREN)
+            THROW ArgumentException{"Expected closing parenthesis for function " + ;
+                functionToken:Text, "SQLParser"}
+        ENDIF
+        IF functionToken:Type == XTokenType.ISNULL .AND. functionCall:Exprs:Count != 1
+            THROW ArgumentException{"ISNULL requires exactly one argument", "SQLParser"}
+        ELSEIF functionToken:Type == XTokenType.INLIST .AND. functionCall:Exprs:Count < 2
+            THROW ArgumentException{"INLIST requires a value and at least one list item", "SQLParser"}
+        ENDIF
+        RETURN functionCall
+
     PRIVATE METHOD ParseExpressionTerm() AS SqlExpressionContext
         VAR done := FALSE
         VAR hasComplexTerms := FALSE
@@ -441,61 +499,16 @@ PARTIAL CLASS SQLParser
                         LOOP
                     ENDIF
                 ENDIF
-                IF SELF:TryConsumeFunction(OUT VAR aggregateToken, aggregateFunctions)
-                    VAR functionName := aggregateToken:Text
-                    SELF:Consume() // opening parenthesis
-                    VAR aggregate := SqlAggregateExpressionContext{} { ;
-                        FunctionName := functionName:ToUpperInvariant(), FunctionToken := aggregateToken }
+                IF SELF:TryParseAggregateCall(OUT VAR aggregate)
                     AddPartialTerm()
-                    IF SELF:Matches(XTokenType.MULT)
-                        aggregate:IsStar := TRUE
-                        SELF:Consume()
-                    ELSE
-                        aggregate:Argument := SELF:ParseExpressionContext()
-                    ENDIF
-                    IF !SELF:Expect(XTokenType.RPAREN)
-                        THROW ArgumentException{i"Expected closing parenthesis for aggregate {functionName}","SQLParser"}
-                    ENDIF
                     terms:Add(aggregate)
                     hasComplexTerms := TRUE
                     hasAggregateTerm := TRUE
                     LOOP
                 ENDIF
                 IF SELF:La2 == XTokenType.LPAREN
-                    LOCAL functionToken AS XToken
-                    IF !SELF:TryConsumeFunction(OUT functionToken, specialFunctions)
-                        functionToken := SELF:ConsumeAndGet()
-                    ENDIF
-                    SELF:Consume() // opening parenthesis
                     AddPartialTerm()
-                    VAR functionCall := SqlFunctionCallExpressionContext{} { ;
-                        FunctionName := functionToken:Text, FunctionToken := functionToken }
-                    IF !SELF:Matches(XTokenType.RPAREN)
-                        DO WHILE TRUE
-                            VAR argument := SELF:ParseExpressionContext()
-                            IF argument == NULL
-                                THROW ArgumentException{"Expected function argument", "SQLParser"}
-                            ENDIF
-                            functionCall:Exprs:Add(argument)
-                            SELF:AddExpressionNames(argument, functionCall:Names)
-                            IF SELF:Expect(XTokenType.COMMA)
-                                IF SELF:Matches(XTokenType.RPAREN) .OR. SELF:Eos()
-                                    THROW ArgumentException{"Expected function argument after comma", "SQLParser"}
-                                ENDIF
-                                LOOP
-                            ENDIF
-                            EXIT
-                        ENDDO
-                    ENDIF
-                    IF !SELF:Expect(XTokenType.RPAREN)
-                        THROW ArgumentException{"Expected closing parenthesis for function " + ;
-                            functionToken:Text, "SQLParser"}
-                    ENDIF
-                    IF functionToken:Type == XTokenType.ISNULL .AND. functionCall:Exprs:Count != 1
-                        THROW ArgumentException{"ISNULL requires exactly one argument", "SQLParser"}
-                    ELSEIF functionToken:Type == XTokenType.INLIST .AND. functionCall:Exprs:Count < 2
-                        THROW ArgumentException{"INLIST requires a value and at least one list item", "SQLParser"}
-                    ENDIF
+                    VAR functionCall := SELF:ParseFunctionCall()
                     terms:Add(functionCall)
                     hasComplexTerms := TRUE
                     IF SELF:ContainsScalarSubqueryExpression(functionCall)

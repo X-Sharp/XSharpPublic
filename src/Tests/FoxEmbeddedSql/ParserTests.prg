@@ -264,14 +264,16 @@ FUNCTION TestSelectParsing() AS VOID
     LOCAL scalarCtx AS FoxSelectContext
     IF !scalarParser:ParseSelectStatement(OUT scalarCtx) .OR. ;
        !(scalarCtx:WhereClause IS SqlCompareExpressionContext VAR scalarComparison) .OR. ;
-       !(scalarComparison:Right IS SqlScalarSubqueryExpressionContext)
-        THROW Exception{"Scalar comparison should parse into a dedicated subquery expression"}
+       !(scalarComparison:Right IS SqlSubqueryExpressionContext VAR scalarExpression) .OR. ;
+       !scalarExpression:IsScalar() .OR. scalarExpression:LeadingToken:Type != XTokenType.LPAREN
+        THROW Exception{"Scalar comparison should use the shared subquery node with its opening parenthesis token"}
     ENDIF
     VAR scalarProjectionParser := SQLParser{XTokenList{XSqlLexer{"SELECT (SELECT b.Id FROM Child b) AS ChildId FROM Parent"}:AllTokens()}}
     LOCAL scalarProjectionCtx AS FoxSelectContext
     IF !scalarProjectionParser:ParseSelectStatement(OUT scalarProjectionCtx) .OR. ;
        scalarProjectionCtx:SelectList:Count != 1 .OR. ;
-       !(scalarProjectionCtx:SelectList[0] IS SqlScalarSubqueryExpressionContext) .OR. ;
+       !(scalarProjectionCtx:SelectList[0] IS SqlSubqueryExpressionContext VAR scalarProjectionSubquery) .OR. ;
+       !scalarProjectionSubquery:IsScalar() .OR. ;
        scalarProjectionCtx:FieldSelectionList[0]:Alias != "ChildId"
         THROW Exception{"Scalar SELECT-list subquery should parse as a named projection"}
     ENDIF
@@ -285,7 +287,7 @@ FUNCTION TestSelectParsing() AS VOID
     VAR scalarProjectionExpression := (SqlCompositeExpressionContext)scalarExpressionCtx:SelectList[0]
     LOCAL projectionHasScalar := FALSE AS LOGIC
     FOREACH VAR projectionTerm IN scalarProjectionExpression:Exprs
-        IF projectionTerm IS SqlScalarSubqueryExpressionContext
+        IF projectionTerm IS SqlSubqueryExpressionContext VAR projectionSubquery .AND. projectionSubquery:IsScalar()
             projectionHasScalar := TRUE
             EXIT
         ENDIF
@@ -296,11 +298,21 @@ FUNCTION TestSelectParsing() AS VOID
     FOREACH VAR quantifier IN <STRING>{"ANY", "SOME", "ALL"}
         VAR quantifiedParser := SQLParser{XTokenList{XSqlLexer{"SELECT a.Id FROM Parent a WHERE a.Id >= " + quantifier + " (SELECT b.Id FROM Child b)"}:AllTokens()}}
         LOCAL quantifiedCtx AS FoxSelectContext
+        LOCAL expectedQuantifier AS XTokenType
+        SWITCH quantifier
+        CASE "ANY"
+            expectedQuantifier := XTokenType.ANY
+        CASE "SOME"
+            expectedQuantifier := XTokenType.SOME
+        CASE "ALL"
+            expectedQuantifier := XTokenType.ALL
+        END SWITCH
         IF !quantifiedParser:ParseSelectStatement(OUT quantifiedCtx) .OR. ;
-           !(quantifiedCtx:WhereClause IS SqlQuantifiedSubqueryExpressionContext VAR quantifiedExpression) .OR. ;
-           quantifiedExpression:Quantifier != quantifier .OR. quantifiedExpression:Op:Type != XTokenType.GTE .OR. ;
+           !(quantifiedCtx:WhereClause IS SqlSubqueryExpressionContext VAR quantifiedExpression) .OR. ;
+           !quantifiedExpression:IsQuantified() .OR. quantifiedExpression:LeadingToken:Type != expectedQuantifier .OR. ;
+           quantifiedExpression:Op:Type != XTokenType.GTE .OR. ;
            quantifiedExpression:Subquery:SelectList:Count != 1
-            THROW Exception{"Quantified comparison should preserve its operator and subquery: " + quantifier}
+            THROW Exception{"Quantified comparison should preserve the leading token, operator, and subquery: " + quantifier}
         ENDIF
     NEXT
     VAR existsLexer := XSqlLexer{"SELECT a.Id FROM Parent a WHERE NOT EXISTS (SELECT b.Id FROM Child b WHERE b.Id = a.Id)"}
@@ -308,7 +320,8 @@ FUNCTION TestSelectParsing() AS VOID
     LOCAL existsCtx AS FoxSelectContext
     IF !existsParser:ParseSelectStatement(OUT existsCtx) .OR. ;
        !(existsCtx:WhereClause IS SqlPrefixExpressionContext VAR existsPrefix) .OR. ;
-       !(existsPrefix:Expr IS SqlExistsSubqueryExpressionContext)
+       !(existsPrefix:Expr IS SqlSubqueryExpressionContext VAR existsExpression) .OR. ;
+       !existsExpression:IsExists() .OR. existsExpression:LeadingToken:Type != XTokenType.EXISTS
         THROW Exception{"NOT EXISTS should parse as a negated subquery predicate"}
     ENDIF
     VAR badExistsLexer := XSqlLexer{"SELECT Id FROM Parent WHERE EXISTS (SELECT Id FROM Child"}
@@ -345,10 +358,10 @@ FUNCTION TestSelectParsing() AS VOID
     VAR inParser := SQLParser{XTokenList{inLexer:AllTokens()}}
     LOCAL inCtx AS FoxSelectContext
     IF !inParser:ParseSelectStatement(OUT inCtx) .OR. ;
-       !(inCtx:WhereClause IS SqlInSubqueryExpressionContext)
-        THROW Exception{"IN subquery predicate should parse into a dedicated expression"}
+       !(inCtx:WhereClause IS SqlSubqueryExpressionContext VAR inExpression) .OR. ;
+       !inExpression:IsIn() .OR. inExpression:LeadingToken:Type != XTokenType.IN
+        THROW Exception{"IN subquery predicate should use the shared subquery node and preserve its leading token"}
     ENDIF
-    VAR inExpression := (SqlInSubqueryExpressionContext)inCtx:WhereClause
     IF inExpression:Subquery:TableList:Count != 1 .OR. inExpression:Subquery:WhereClause == NULL
         THROW Exception{"IN subquery should retain its SELECT source and WHERE clause"}
     ENDIF
@@ -357,7 +370,8 @@ FUNCTION TestSelectParsing() AS VOID
     VAR notInParser := SQLParser{XTokenList{notInLexer:AllTokens()}}
     LOCAL notInCtx AS FoxSelectContext
     IF !notInParser:ParseSelectStatement(OUT notInCtx) .OR. ;
-       !(notInCtx:WhereClause IS SqlInSubqueryExpressionContext VAR notInExpression) .OR. ;
+       !(notInCtx:WhereClause IS SqlSubqueryExpressionContext VAR notInExpression) .OR. ;
+       !notInExpression:IsIn() .OR. ;
        !notInExpression:IsNegated
         THROW Exception{"NOT IN subquery should preserve negation"}
     ENDIF

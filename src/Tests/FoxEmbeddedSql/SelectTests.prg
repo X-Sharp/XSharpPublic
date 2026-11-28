@@ -12,6 +12,12 @@ USING XSharp.VFP
 
 #include "foxcmd.xh"
 
+GLOBAL SqlExpressionEvaluationCount := 0 AS INT
+
+FUNCTION CountSqlExpression(value AS USUAL) AS USUAL
+    SqlExpressionEvaluationCount++
+    RETURN value
+
 FUNCTION SqlOptimizationCount(name AS STRING) AS INT
     VAR diagnosticType := System.Reflection.Assembly.Load("XSharp.VFP"):GetType("XSharp.VFP.SqlOptimizationDiagnostics", TRUE)
     VAR field := diagnosticType:GetField(name, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
@@ -2950,6 +2956,19 @@ FUNCTION TestSelectFunctionProjections() AS VOID
         VerifyFieldNullability("SelectFunctionNullResult", "NullList", TRUE, ;
             "INLIST should be nullable when a list argument is NULL")
         USE IN SelectFunctionNullResult
+
+        SqlExpressionEvaluationCount := 0
+        SELECT (CountSqlExpression(OptionalId) = CountSqlExpression(2)) AS Compared, ;
+               INLIST(CountSqlExpression(OptionalId), CountSqlExpression(1), CountSqlExpression(2)) AS Listed, ;
+               CountSqlExpression(OptionalId) IN (1, 2) AS InList, ;
+               CountSqlExpression(OptionalId) IN (SELECT Id FROM select_function_source WHERE Id < 3) AS InSubquery ;
+            FROM select_function_source ORDER BY Id INTO CURSOR SelectSingleEvaluationResult
+        VerifyTable(3, "NULL-sensitive expressions should preserve results", FALSE, ;
+            { {NULL, NULL, NULL, NULL}, {.T., .T., .T., .T.}, {.F., .F., .F., .F.} })
+        IF SqlExpressionEvaluationCount != 21
+            THROW Exception{"Comparison, INLIST, SQL IN, and subquery IN operands should be evaluated once per row"}
+        ENDIF
+        USE IN SelectSingleEvaluationResult
 
         SELECT INLIST(ISNULL(OptionalId), .T., .F.) AS NestedVal, ;
                ISNULL(INLIST(OptionalId, 1, 2)) AS WrappedVal ;

@@ -184,21 +184,140 @@ END CLASS
 INTERNAL CLASS SqlThreeValuePredicate
     INTERNAL Kind AS STRING
     INTERNAL Op AS XTokenType
+    INTERNAL OperatorToken AS XToken
     INTERNAL Left AS SqlThreeValuePredicate
     INTERNAL Right AS SqlThreeValuePredicate
     INTERNAL ValueBlock AS CODEBLOCK
     INTERNAL Subquery AS SqlSubqueryExpressionContext
     INTERNAL Items AS List<SqlThreeValuePredicate>
+    INTERNAL FunctionToken AS XToken
     INTERNAL Negated AS LOGIC
 
     INTERNAL METHOD Value() AS USUAL
         IF SELF:Subquery != NULL .AND. SELF:Subquery:IsScalar()
             RETURN SELF:Subquery:Value
         ENDIF
-        RETURN SELF:ValueBlock:Eval()
+        IF SELF:ValueBlock != NULL
+            RETURN SELF:ValueBlock:Eval()
+        ENDIF
+        SWITCH SELF:Kind
+        CASE "COMPARE"
+        CASE "IN"
+        CASE "NOT"
+        CASE "AND"
+        CASE "OR"
+        CASE "EXISTS"
+        CASE "QUANTIFIED"
+            RETURN StateValue(SELF:Evaluate())
+        CASE "ISNULL"
+            RETURN IsUnknown(SELF:Left:Value())
+        CASE "FUNCTION"
+            RETURN SELF:EvaluateFunction()
+        CASE "ARITHMETIC"
+        CASE "PREFIX"
+            RETURN SELF:EvaluateMacroOperation()
+        END SWITCH
+        RETURN NIL
 
     INTERNAL STATIC METHOD IsUnknown(value AS USUAL) AS LOGIC
         RETURN IsNil(value) .OR. value:IsNull
+
+    INTERNAL STATIC METHOD StateValue(state AS INT) AS USUAL
+        IF state < 0
+            RETURN USUAL{DBNull.Value}
+        ENDIF
+        RETURN state == 1
+
+    INTERNAL STATIC METHOD CompareValues(leftValue AS USUAL, rightValue AS USUAL, op AS XTokenType) AS INT
+        IF IsUnknown(leftValue) .OR. IsUnknown(rightValue)
+            RETURN -1
+        ENDIF
+        LOCAL matches := FALSE AS LOGIC
+        SWITCH op
+        CASE XTokenType.EQ
+            matches := leftValue = rightValue
+        CASE XTokenType.EEQ
+            matches := leftValue == rightValue
+        CASE XTokenType.NEQ
+            matches := leftValue != rightValue
+        CASE XTokenType.LT
+            matches := leftValue < rightValue
+        CASE XTokenType.LTE
+            matches := leftValue <= rightValue
+        CASE XTokenType.GT
+            matches := leftValue > rightValue
+        CASE XTokenType.GTE
+            matches := leftValue >= rightValue
+        END SWITCH
+        RETURN IIF(matches, 1, 0)
+
+    INTERNAL STATIC METHOD MembershipState(candidate AS USUAL, values AS IList<USUAL>, negated AS LOGIC) AS INT
+        IF values:Count == 0
+            RETURN IIF(negated, 1, 0)
+        ENDIF
+        LOCAL hasNull := FALSE AS LOGIC
+        LOCAL found := FALSE AS LOGIC
+        FOREACH VAR value IN values
+            IF IsUnknown(value)
+                hasNull := TRUE
+            ELSEIF !IsUnknown(candidate) .AND. candidate = value
+                found := TRUE
+            ENDIF
+        NEXT
+        IF IsUnknown(candidate)
+            RETURN -1
+        ENDIF
+        IF found
+            RETURN IIF(negated, 0, 1)
+        ENDIF
+        IF hasNull
+            RETURN -1
+        ENDIF
+        RETURN IIF(negated, 1, 0)
+
+    PRIVATE METHOD EvaluateFunction() AS USUAL
+        IF SELF:FunctionToken == NULL
+            THROW Error{"SQL function expression has no function token"}
+        ENDIF
+        VAR source := StringBuilder{}
+        source:Append(SELF:FunctionToken:Text)
+        source:Append("(")
+        FOR LOCAL argumentIndex := 0 AS INT TO SELF:Items:Count - 1
+            IF argumentIndex > 0
+                source:Append(", ")
+            ENDIF
+            SqlSubqueryExpressionContext.AppendValue(source, SELF:Items[argumentIndex]:Value())
+        NEXT
+        source:Append(")")
+        LOCAL functionSource := source:ToString() AS STRING
+        LOCAL functionEvalBlock := MCompile(functionSource) AS CODEBLOCK
+        IF functionEvalBlock == NULL
+            THROW Error{"Could not compile SQL function call: " + functionSource}
+        ENDIF
+        RETURN functionEvalBlock:Eval()
+
+    PRIVATE METHOD EvaluateMacroOperation() AS USUAL
+        VAR source := StringBuilder{}
+        IF SELF:Kind == "PREFIX"
+            IF SELF:OperatorToken == NULL
+                THROW Error{"SQL prefix expression has no operator token"}
+            ENDIF
+            source:Append(SELF:OperatorToken:Text)
+            SqlSubqueryExpressionContext.AppendValue(source, SELF:Left:Value())
+        ELSE
+            IF SELF:OperatorToken == NULL
+                THROW Error{"SQL arithmetic expression has no operator token"}
+            ENDIF
+            SqlSubqueryExpressionContext.AppendValue(source, SELF:Left:Value())
+            source:Append(SELF:OperatorToken:Text)
+            SqlSubqueryExpressionContext.AppendValue(source, SELF:Right:Value())
+        ENDIF
+        LOCAL expressionSource := source:ToString() AS STRING
+        LOCAL operationEvalBlock := MCompile(expressionSource) AS CODEBLOCK
+        IF operationEvalBlock == NULL
+            THROW Error{"Could not compile SQL expression: " + expressionSource}
+        ENDIF
+        RETURN operationEvalBlock:Eval()
 
     INTERNAL METHOD Evaluate() AS INT
         SWITCH SELF:Kind
@@ -230,64 +349,26 @@ INTERNAL CLASS SqlThreeValuePredicate
         CASE "COMPARE"
             VAR leftValue := SELF:Left:Value()
             VAR rightValue := SELF:Right:Value()
-            IF IsUnknown(leftValue) .OR. IsUnknown(rightValue)
-                RETURN -1
-            ENDIF
-            LOCAL matches := FALSE AS LOGIC
-            SWITCH SELF:Op
-            CASE XTokenType.EQ
-                matches := leftValue = rightValue
-            CASE XTokenType.EEQ
-                matches := leftValue == rightValue
-            CASE XTokenType.NEQ
-                matches := leftValue != rightValue
-            CASE XTokenType.LT
-                matches := leftValue < rightValue
-            CASE XTokenType.LTE
-                matches := leftValue <= rightValue
-            CASE XTokenType.GT
-                matches := leftValue > rightValue
-            CASE XTokenType.GTE
-                matches := leftValue >= rightValue
-            END SWITCH
-            RETURN IIF(matches, 1, 0)
+            RETURN CompareValues(leftValue, rightValue, SELF:Op)
         CASE "IN"
             VAR candidate := SELF:Left:Value()
-            LOCAL hasNull := FALSE AS LOGIC
-            LOCAL found := FALSE AS LOGIC
             LOCAL itemCount AS INT
             IF SELF:Subquery != NULL
                 itemCount := SELF:Subquery:Values:Count
             ELSE
                 itemCount := SELF:Items:Count
             ENDIF
-            IF itemCount == 0
-                RETURN IIF(SELF:Negated, 1, 0)
-            ENDIF
-            IF IsUnknown(candidate)
-                RETURN -1
-            ENDIF
+            VAR values := List<USUAL>{}
             FOR LOCAL i := 0 AS INT TO itemCount - 1
-                LOCAL value AS USUAL
                 IF SELF:Subquery != NULL
-                    value := SELF:Subquery:Values[i]
+                    values:Add(SELF:Subquery:Values[i])
                 ELSE
-                    value := SELF:Items[i]:Value()
-                ENDIF
-                IF IsUnknown(value)
-                    hasNull := TRUE
-                ELSEIF candidate = value
-                    found := TRUE
-                    EXIT
+                    // Function arguments are evaluated once, in source order.
+                    // Do not skip list expressions after a NULL or a match.
+                    values:Add(SELF:Items[i]:Value())
                 ENDIF
             NEXT
-            IF found
-                RETURN IIF(SELF:Negated, 0, 1)
-            ENDIF
-            IF hasNull
-                RETURN -1
-            ENDIF
-            RETURN IIF(SELF:Negated, 1, 0)
+            RETURN MembershipState(candidate, values, SELF:Negated)
         CASE "QUANTIFIED"
             VAR leftValue := SELF:Left:Value()
             LOCAL hasUnknown := FALSE AS LOGIC
@@ -324,11 +405,17 @@ INTERNAL CLASS SqlThreeValuePredicate
             ENDIF
             RETURN IIF(SELF:Subquery:LeadingToken:Type == XTokenType.ALL, 1, 0)
         CASE "BOOL"
+        CASE "VALUE"
+        CASE "FUNCTION"
+        CASE "ARITHMETIC"
+        CASE "PREFIX"
             VAR boolValue := SELF:Value()
             IF IsUnknown(boolValue)
                 RETURN -1
             ENDIF
             RETURN IIF((LOGIC)boolValue, 1, 0)
+        CASE "ISNULL"
+            RETURN IIF(IsUnknown(SELF:Left:Value()), 1, 0)
         END SWITCH
         THROW Error{"Unsupported SQL predicate"}
 END CLASS
@@ -590,7 +677,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END SWITCH
 
     PRIVATE STATIC METHOD GroupExpressionValue(expression AS SqlExpressionContext, selectCtx AS FoxSelectContext, ;
-        group AS SqlAggregateGroup, aggregates AS List<SqlAggregateExpressionContext>, groupExpressions AS IList<SqlExpressionContext>) AS STRING
+        group AS SqlAggregateGroup, aggregates AS IList<SqlAggregateExpressionContext>, ;
+        groupExpressions AS IList<SqlExpressionContext>) AS STRING
         FOR LOCAL groupIndex := 0 AS INT TO groupExpressions:Count - 1
             IF expression:ToResolvedString(selectCtx:TableAliases):Equals( ;
                groupExpressions[groupIndex]:ToResolvedString(selectCtx:TableAliases), StringComparison.OrdinalIgnoreCase)
@@ -696,6 +784,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN group:KeyValues[i+1]
             ENDIF
         NEXT
+        IF ContainsSqlNullSensitiveExpression(expression)
+            VAR evaluator := BuildThreeValuePredicate(expression, selectCtx:TableAliases, ;
+                selectCtx, group, aggregates, groupExpressions)
+            RETURN evaluator:Value()
+        ENDIF
         VAR source := GroupExpressionValue(expression, selectCtx, group, aggregates, groupExpressions)
         VAR groupEvalBlock := MCompile(source)
         IF groupEvalBlock == NULL
@@ -704,14 +797,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN groupEvalBlock:Eval()
 
     PRIVATE STATIC METHOD UpdateGroup(group AS SqlAggregateGroup, aggregates AS List<SqlAggregateExpressionContext>, ;
-        aggregateCodeBlocks AS Dictionary<SqlAggregateExpressionContext,CODEBLOCK>) AS VOID
+        aggregateCodeBlocks AS Dictionary<SqlAggregateExpressionContext,SqlThreeValuePredicate>) AS VOID
         group:InputCount++
         FOREACH VAR aggregate IN aggregates
             LOCAL value AS USUAL
             IF aggregate:IsStar
                 value := NIL
             ELSE
-                value := aggregateCodeBlocks[aggregate]:Eval()
+                value := aggregateCodeBlocks[aggregate]:Value()
             ENDIF
             UpdateAggregate(group:States[aggregate], value, aggregate:IsStar)
         NEXT
@@ -1680,29 +1773,110 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN candidates
 
     PRIVATE STATIC METHOD BuildThreeValueOperand(expression AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>) AS SqlThreeValuePredicate
+        aliases AS Dictionary<STRING,STRING>, groupContext := NULL AS FoxSelectContext, ;
+        group := NULL AS SqlAggregateGroup, aggregates := NULL AS IList<SqlAggregateExpressionContext>, ;
+        groupExpressions := NULL AS IList<SqlExpressionContext>) AS SqlThreeValuePredicate
         VAR operand := SqlThreeValuePredicate{}
         IF expression IS SqlSubqueryExpressionContext VAR scalar .AND. scalar:IsScalar()
+            operand:Kind := "VALUE"
             operand:Subquery := scalar
+        ELSEIF ContainsSqlNullSensitiveExpression(expression)
+            RETURN BuildThreeValuePredicate(expression, aliases, groupContext, group, aggregates, groupExpressions)
         ELSE
-            IF ContainsScalarSubquery(expression) .OR. ContainsInSubqueryExpression(expression)
-                THROW Error{"Unsupported subquery inside a SQL value expression"}
+            LOCAL source := expression:ToResolvedString(aliases) AS STRING
+            IF groupContext != NULL .AND. group != NULL
+                source := GroupExpressionValue(expression, groupContext, group, aggregates, groupExpressions)
             ENDIF
-            operand:ValueBlock := MCompile(expression:ToResolvedString(aliases))
+            operand:Kind := "VALUE"
+            operand:ValueBlock := MCompile(source)
             IF operand:ValueBlock == NULL
-                THROW Error{"Could not compile SQL predicate operand"}
+                THROW Error{"Could not compile SQL expression operand: " + source}
             ENDIF
         ENDIF
         RETURN operand
 
+    PRIVATE STATIC METHOD ContainsSqlNullSensitiveExpression(expression AS SqlExpressionContext) AS LOGIC
+        IF expression == NULL
+            RETURN FALSE
+        ENDIF
+        IF expression IS SqlCompareExpressionContext .OR. expression IS SqlInListExpressionContext .OR. ;
+           expression IS SqlLogicExpressionContext
+            RETURN TRUE
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
+            RETURN subqueryExpression:IsIn()
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
+            IF functionCall:FunctionToken != NULL .AND. functionCall:FunctionToken:Type == XTokenType.INLIST
+                RETURN TRUE
+            ENDIF
+            FOREACH VAR argument IN functionCall:Exprs
+                IF ContainsSqlNullSensitiveExpression(argument)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ELSEIF expression IS SqlParenExpressionContext VAR parenthesized
+            RETURN ContainsSqlNullSensitiveExpression(parenthesized:Expr)
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
+            RETURN prefix:Op:Type == XTokenType.NOT .OR. ;
+                   ContainsSqlNullSensitiveExpression(prefix:Expr)
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binary
+            RETURN ContainsSqlNullSensitiveExpression(binary:Left) .OR. ;
+                   ContainsSqlNullSensitiveExpression(binary:Right)
+        ELSEIF expression IS SqlCompositeExpressionContext VAR composite
+            FOREACH VAR child IN composite:Exprs
+                IF ContainsSqlNullSensitiveExpression(child)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN FALSE
+
+    // Candidate pruning must not skip or duplicate calls whose behavior may be
+    // observable. Opaque macro expressions and function calls therefore keep
+    // the full scan/recheck path, even when another conjunct is indexable.
+    PRIVATE STATIC METHOD ContainsPotentiallyVolatileExpression(expression AS SqlExpressionContext) AS LOGIC
+        IF expression == NULL
+            RETURN FALSE
+        ELSEIF expression IS SqlSimpleExpressionContext .OR. expression IS SqlFunctionCallExpressionContext .OR. ;
+               expression IS SqlSubqueryExpressionContext
+            RETURN TRUE
+        ELSEIF expression IS SqlParenExpressionContext VAR parenthesized
+            RETURN ContainsPotentiallyVolatileExpression(parenthesized:Expr)
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
+            RETURN ContainsPotentiallyVolatileExpression(prefix:Expr)
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binary
+            RETURN ContainsPotentiallyVolatileExpression(binary:Left) .OR. ;
+                   ContainsPotentiallyVolatileExpression(binary:Right)
+        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregate
+            RETURN ContainsPotentiallyVolatileExpression(aggregate:Argument)
+        ELSEIF expression IS SqlInListExpressionContext VAR inList
+            IF ContainsPotentiallyVolatileExpression(inList:ValueExpression)
+                RETURN TRUE
+            ENDIF
+            FOREACH VAR item IN inList:Items
+                IF ContainsPotentiallyVolatileExpression(item)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ELSEIF expression IS SqlCompositeExpressionContext VAR composite
+            FOREACH VAR child IN composite:Exprs
+                IF ContainsPotentiallyVolatileExpression(child)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN FALSE
+    END METHOD
+
     PRIVATE STATIC METHOD BuildThreeValuePredicate(expression AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>) AS SqlThreeValuePredicate
+        aliases AS Dictionary<STRING,STRING>, groupContext := NULL AS FoxSelectContext, ;
+        group := NULL AS SqlAggregateGroup, aggregates := NULL AS IList<SqlAggregateExpressionContext>, ;
+        groupExpressions := NULL AS IList<SqlExpressionContext>) AS SqlThreeValuePredicate
         VAR node := SqlThreeValuePredicate{}
         IF expression IS SqlParenExpressionContext VAR paren
-            RETURN BuildThreeValuePredicate(paren:Expr, aliases)
+            RETURN BuildThreeValuePredicate(paren:Expr, aliases, groupContext, group, aggregates, groupExpressions)
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op:Type == XTokenType.NOT
             node:Kind := "NOT"
-            node:Left := BuildThreeValuePredicate(prefix:Expr, aliases)
+            node:Left := BuildThreeValuePredicate(prefix:Expr, aliases, groupContext, group, aggregates, groupExpressions)
         ELSEIF expression IS SqlLogicExpressionContext VAR logicExpression
             IF logicExpression:Op:Type == XTokenType.AND
                 node:Kind := "AND"
@@ -1711,13 +1885,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ELSE
                 THROW Error{"Unsupported logical operator in scalar subquery predicate"}
             ENDIF
-            node:Left := BuildThreeValuePredicate(logicExpression:Left, aliases)
-            node:Right := BuildThreeValuePredicate(logicExpression:Right, aliases)
+            node:Left := BuildThreeValuePredicate(logicExpression:Left, aliases, groupContext, group, aggregates, groupExpressions)
+            node:Right := BuildThreeValuePredicate(logicExpression:Right, aliases, groupContext, group, aggregates, groupExpressions)
         ELSEIF expression IS SqlCompareExpressionContext VAR comparison
             node:Kind := "COMPARE"
             node:Op := comparison:Op:Type
-            node:Left := BuildThreeValueOperand(comparison:Left, aliases)
-            node:Right := BuildThreeValueOperand(comparison:Right, aliases)
+            node:Left := BuildThreeValueOperand(comparison:Left, aliases, groupContext, group, aggregates, groupExpressions)
+            node:Right := BuildThreeValueOperand(comparison:Right, aliases, groupContext, group, aggregates, groupExpressions)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
             node:Kind := "EXISTS"
             node:Subquery := existsExpression
@@ -1725,23 +1899,54 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             node:Kind := "IN"
             node:Subquery := inExpression
             node:Negated := inExpression:IsNegated
-            node:Left := BuildThreeValueOperand(inExpression:ValueExpression, aliases)
+            node:Left := BuildThreeValueOperand(inExpression:ValueExpression, aliases, groupContext, group, aggregates, groupExpressions)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR quantifiedExpression .AND. quantifiedExpression:IsQuantified()
             node:Kind := "QUANTIFIED"
             node:Subquery := quantifiedExpression
             node:Op := quantifiedExpression:Op:Type
-            node:Left := BuildThreeValueOperand(quantifiedExpression:ValueExpression, aliases)
+            node:Left := BuildThreeValueOperand(quantifiedExpression:ValueExpression, aliases, groupContext, group, aggregates, groupExpressions)
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
+            node:Kind := "BOOL"
+            node:Subquery := scalarExpression
         ELSEIF expression IS SqlInListExpressionContext VAR inList
             node:Kind := "IN"
             node:Negated := inList:IsNegated
-            node:Left := BuildThreeValueOperand(inList:ValueExpression, aliases)
+            node:Left := BuildThreeValueOperand(inList:ValueExpression, aliases, groupContext, group, aggregates, groupExpressions)
             node:Items := List<SqlThreeValuePredicate>{}
             FOREACH VAR item IN inList:Items
-                node:Items:Add(BuildThreeValueOperand(item, aliases))
+                node:Items:Add(BuildThreeValueOperand(item, aliases, groupContext, group, aggregates, groupExpressions))
             NEXT
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
+            IF functionCall:FunctionToken:Type == XTokenType.ISNULL
+                node:Kind := "ISNULL"
+                node:Left := BuildThreeValueOperand(functionCall:Exprs[0], aliases, groupContext, group, aggregates, groupExpressions)
+            ELSEIF functionCall:FunctionToken:Type == XTokenType.INLIST
+                node:Kind := "IN"
+                node:Left := BuildThreeValueOperand(functionCall:Exprs[0], aliases, groupContext, group, aggregates, groupExpressions)
+                node:Items := List<SqlThreeValuePredicate>{}
+                FOR LOCAL itemIndex := 1 AS INT TO functionCall:Exprs:Count - 1
+                    node:Items:Add(BuildThreeValueOperand(functionCall:Exprs[itemIndex], aliases, groupContext, group, aggregates, groupExpressions))
+                NEXT
+            ELSE
+                node:Kind := "FUNCTION"
+                node:FunctionToken := functionCall:FunctionToken
+                node:Items := List<SqlThreeValuePredicate>{}
+                FOREACH VAR argument IN functionCall:Exprs
+                    node:Items:Add(BuildThreeValueOperand(argument, aliases, groupContext, group, aggregates, groupExpressions))
+                NEXT
+            ENDIF
+        ELSEIF expression IS SqlBinaryExpressionContext VAR arithmeticExpression
+            node:Kind := "ARITHMETIC"
+            node:OperatorToken := arithmeticExpression:Op
+            node:Left := BuildThreeValueOperand(arithmeticExpression:Left, aliases, groupContext, group, aggregates, groupExpressions)
+            node:Right := BuildThreeValueOperand(arithmeticExpression:Right, aliases, groupContext, group, aggregates, groupExpressions)
+        ELSEIF expression IS SqlPrefixExpressionContext VAR valuePrefix
+            node:Kind := "PREFIX"
+            node:OperatorToken := valuePrefix:Op
+            node:Left := BuildThreeValueOperand(valuePrefix:Expr, aliases, groupContext, group, aggregates, groupExpressions)
         ELSEIF expression IS SqlNameExpressionContext .OR. expression IS SqlLiteralExpressionContext .OR. ;
                expression IS SqlSimpleExpressionContext
-            node := BuildThreeValueOperand(expression, aliases)
+            node := BuildThreeValueOperand(expression, aliases, groupContext, group, aggregates, groupExpressions)
             node:Kind := "BOOL"
         ELSE
             THROW Error{"Unsupported predicate in WHERE containing a scalar subquery"}
@@ -2270,6 +2475,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN IsSelectFieldNullable(nameExpression, selectCtx)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             RETURN TRUE
+        ELSEIF expression IS SqlSubqueryExpressionContext VAR membershipNullableExpression .AND. membershipNullableExpression:IsIn()
+            // IN can be unknown when the candidate or a subquery result is NULL.
+            RETURN TRUE
+        ELSEIF expression IS SqlInListExpressionContext VAR inListExpression
+            IF IsSelectProjectionNullable(inListExpression:ValueExpression, selectCtx)
+                RETURN TRUE
+            ENDIF
+            FOREACH VAR item IN inListExpression:Items
+                IF IsSelectProjectionNullable(item, selectCtx)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+            RETURN FALSE
         ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
             RETURN aggregateExpression:FunctionToken:Type != XTokenType.COUNT .AND. ;
                    aggregateExpression:FunctionToken:Type != XTokenType.CNT
@@ -2439,6 +2657,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             RETURN NULL
         ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext
+            RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+        ELSEIF expression IS SqlInListExpressionContext .OR. ;
+               (expression IS SqlSubqueryExpressionContext VAR membershipSchemaExpression .AND. ;
+                (membershipSchemaExpression:IsIn() .OR. membershipSchemaExpression:IsQuantified()))
             RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
             IF prefixExpression:Op:Type == XTokenType.NOT
@@ -2922,7 +3144,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF correlatedInPlan == NULL
                 hasCorrelatedWhere := HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases)
                 PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, hasCorrelatedWhere)
-                IF ContainsScalarSubquery(selectCtx:WhereClause) .OR. ;
+                IF ContainsSqlNullSensitiveExpression(selectCtx:WhereClause) .OR. ;
+                   ContainsScalarSubquery(selectCtx:WhereClause) .OR. ;
                    ContainsNegatedMembership(selectCtx:WhereClause)
                     threeValueWhere := BuildThreeValuePredicate(selectCtx:WhereClause, selectCtx:TableAliases)
                 ELSE
@@ -2937,14 +3160,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             hasWhereClause := TRUE
         ENDIF
 
-        LOCAL joinCodeBlocks := List<CODEBLOCK>{} AS List<CODEBLOCK>
+        LOCAL joinCodeBlocks := List<SqlThreeValuePredicate>{} AS List<SqlThreeValuePredicate>
         FOREACH VAR joinContext IN selectCtx:Joins
             IF joinContext:Kind == FoxSelectJoinKind.Inner .OR. joinContext:Kind == FoxSelectJoinKind.Left
-                VAR joinExpression := joinContext:OnClause:ToResolvedString(selectCtx:TableAliases)
-                VAR joinCodeBlock := MCompile(joinExpression)
-                IF joinCodeBlock == NULL
-                    THROW Error{"Could not compile JOIN ON expression: " + joinExpression}
-                ENDIF
+                PrepareSubqueryExpression(joinContext:OnClause, selectCtx:TableAliases)
+                VAR joinCodeBlock := BuildThreeValueOperand(joinContext:OnClause, selectCtx:TableAliases)
                 joinCodeBlocks:Add(joinCodeBlock)
             ENDIF
         NEXT
@@ -2955,6 +3175,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL hashJoinCursor := NULL AS SqlHashJoinCursor
         IF SqlOptimizationsEnabled() .AND. tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
            selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Inner .AND. ;
+           !ContainsPotentiallyVolatileExpression(selectCtx:Joins[0]:OnClause) .AND. ;
            !((STRING)tableNames[1]):Equals((STRING)tableNames[2], StringComparison.OrdinalIgnoreCase)
             VAR outerTable := (STRING)tableNames[1]
             VAR innerTable := (STRING)tableNames[2]
@@ -3042,7 +3263,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDIF
 
-        IF SqlOptimizationsEnabled() .AND. hasWhereClause .AND. !hasCorrelatedWhere .AND. threeValueWhere == NULL .AND. correlatedInPlan == NULL .AND. ;
+        IF SqlOptimizationsEnabled() .AND. hasWhereClause .AND. !hasCorrelatedWhere .AND. correlatedInPlan == NULL .AND. ;
            multiTableCandidateRows == NULL .AND. ;
            tableNames:Count == 1
             // Get the record count for optimization (only single table queries supported)
@@ -3062,7 +3283,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF optimizedBitmap != NULL .AND. !optimizedBitmap:IsAllMatch()
                 useOptimization := TRUE
             ENDIF
-        ELSEIF SqlOptimizationsEnabled() .AND. hasWhereClause .AND. !hasCorrelatedWhere .AND. threeValueWhere == NULL .AND. tableNames:Count > 1 .AND. ;
+        ELSEIF SqlOptimizationsEnabled() .AND. hasWhereClause .AND. !hasCorrelatedWhere .AND. ;
+               !ContainsPotentiallyVolatileExpression(selectCtx:WhereClause) .AND. tableNames:Count > 1 .AND. ;
                !useHashJoin .AND. !hasLeftOuterJoin
             // Build conservative per-table candidates for the nested-loop path.
             // The full WHERE and JOIN ON predicates are still evaluated below.
@@ -3129,10 +3351,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             CollectAggregates(orderItem:Expression, aggregates)
         NEXT
         LOCAL aggregateMode := aggregates:Count > 0 .OR. selectCtx:GroupByItems:Count > 0 AS LOGIC
+        LOCAL projectionEvaluators := List<SqlThreeValuePredicate>{} AS List<SqlThreeValuePredicate>
+        FOR LOCAL projectionIndex := 0 AS INT TO projectionExpressions:Count - 1
+            IF !aggregateMode .AND. ContainsSqlNullSensitiveExpression(projectionExpressions[projectionIndex])
+                projectionEvaluators:Add(BuildThreeValuePredicate( ;
+                    projectionExpressions[projectionIndex], selectCtx:TableAliases))
+            ELSE
+                projectionEvaluators:Add(NULL)
+            ENDIF
+        NEXT
         LOCAL groupExpressions := List<SqlExpressionContext>{} AS List<SqlExpressionContext>
-        LOCAL groupCodeBlocks := List<CODEBLOCK>{} AS List<CODEBLOCK>
-        LOCAL aggregateCodeBlocks := Dictionary<SqlAggregateExpressionContext,CODEBLOCK>{} AS Dictionary<SqlAggregateExpressionContext,CODEBLOCK>
-        LOCAL havingCodeBlock := NULL AS CODEBLOCK
+        LOCAL groupCodeBlocks := List<SqlThreeValuePredicate>{} AS List<SqlThreeValuePredicate>
+        LOCAL aggregateCodeBlocks := Dictionary<SqlAggregateExpressionContext,SqlThreeValuePredicate>{} AS Dictionary<SqlAggregateExpressionContext,SqlThreeValuePredicate>
+        LOCAL havingCodeBlock := NULL AS SqlThreeValuePredicate
         LOCAL hasRowHaving := selectCtx:HavingClause != NULL .AND. !aggregateMode AS LOGIC
         IF aggregateMode
             IF hasStarSelection
@@ -3170,11 +3401,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     ENDIF
                 ENDIF
                 groupExpressions:Add(resolvedGroupItem)
-                VAR groupExpression := resolvedGroupItem:ToResolvedString(selectCtx:TableAliases)
-                VAR groupCodeBlock := MCompile(groupExpression)
-                IF groupCodeBlock == NULL
-                    THROW Error{"Could not compile GROUP BY expression: " + groupExpression}
-                ENDIF
+                VAR groupCodeBlock := BuildThreeValueOperand(resolvedGroupItem, selectCtx:TableAliases)
                 groupCodeBlocks:Add(groupCodeBlock)
             NEXT
             FOREACH VAR aggregate IN aggregates
@@ -3184,11 +3411,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     THROW Error{"Unsupported aggregate function: " + aggregate:FunctionToken:Text}
                 ENDIF
                 IF !aggregate:IsStar
-                    VAR argument := aggregate:Argument:ToResolvedString(selectCtx:TableAliases)
-                    VAR argumentCodeBlock := MCompile(argument)
-                    IF argumentCodeBlock == NULL
-                        THROW Error{"Could not compile aggregate argument: " + argument}
-                    ENDIF
+                    VAR argumentCodeBlock := BuildThreeValueOperand(aggregate:Argument, selectCtx:TableAliases)
                     aggregateCodeBlocks[aggregate] := argumentCodeBlock
                 ELSEIF aggregate:FunctionToken:Type != XTokenType.COUNT .AND. ;
                        aggregate:FunctionToken:Type != XTokenType.CNT
@@ -3197,21 +3420,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             NEXT
         ENDIF
         IF hasRowHaving
-            VAR havingExpression := selectCtx:HavingClause:ToResolvedString(selectCtx:TableAliases)
-            havingCodeBlock := MCompile(havingExpression)
-            IF havingCodeBlock == NULL
-                THROW Error{"Could not compile HAVING expression: " + havingExpression}
-            ENDIF
+            havingCodeBlock := BuildThreeValueOperand(selectCtx:HavingClause, selectCtx:TableAliases)
         ENDIF
-        LOCAL orderCodeBlocks := List<CODEBLOCK>{} AS List<CODEBLOCK>
+        LOCAL orderCodeBlocks := List<SqlThreeValuePredicate>{} AS List<SqlThreeValuePredicate>
         LOCAL orderedRows := List<SqlSelectResultRow>{} AS List<SqlSelectResultRow>
         IF hasOrderBy .AND. !aggregateMode
             FOREACH VAR orderItem IN selectCtx:OrderByClause
-                VAR orderExpression := orderItem:Expression:ToResolvedString(selectCtx:TableAliases)
-                VAR orderCodeBlock := MCompile(orderExpression)
-                IF orderCodeBlock == NULL
-                    THROW Error{"Could not compile ORDER BY expression: " + orderExpression}
-                ENDIF
+                VAR orderCodeBlock := BuildThreeValueOperand(orderItem:Expression, selectCtx:TableAliases)
                 orderCodeBlocks:Add(orderCodeBlock)
             NEXT
         ENDIF
@@ -3302,12 +3517,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             // Evaluate join predicates before WHERE, matching SQL's row-combination semantics.
             IF includeRecord .AND. selectCtx:OuterJoinRows == NULL
-                FOREACH VAR joinCodeBlock IN joinCodeBlocks
+                FOR LOCAL joinIndex := 0 AS INT TO joinCodeBlocks:Count - 1
                     IF !includeRecord
                         EXIT
                     ENDIF
                     TRY
-                        includeRecord := joinCodeBlock:Eval()
+                        includeRecord := joinCodeBlocks[joinIndex]:Evaluate() == 1
                     CATCH AS Exception
                         includeRecord := FALSE
                     END TRY
@@ -3332,7 +3547,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF correlatedInPlan != NULL
                     includeRecord := correlatedInPlan:Matches()
                 ELSEIF threeValueWhere != NULL
-                    includeRecord := threeValueWhere:Evaluate() == 1
+                    IF useOptimization .AND. ALen(tableNames) == 1 .AND. recNo > 0
+                        LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() AS LONG
+                        includeRecord := optimizedBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match .AND. ;
+                            threeValueWhere:Evaluate() == 1
+                    ELSE
+                        includeRecord := threeValueWhere:Evaluate() == 1
+                    ENDIF
                 ELSEIF useOptimization .AND. ALen(tableNames) == 1 .AND. recNo > 0
                     // The bitmap is indexed by raw record numbers, but we're traversing in index order
                     // We need to seek to the physical record number from the bitmap
@@ -3353,7 +3574,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             IF includeRecord .AND. hasRowHaving
                 TRY
-                    includeRecord := havingCodeBlock:Eval()
+                    includeRecord := havingCodeBlock:Evaluate() == 1
                 CATCH AS Exception
                     includeRecord := FALSE
                 END TRY
@@ -3364,7 +3585,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF aggregateMode
                     LOCAL keyValues := USUAL[]{groupCodeBlocks:Count} AS USUAL[]
                     FOR LOCAL keyIndex := 1 AS INT TO groupCodeBlocks:Count
-                        keyValues[keyIndex] := groupCodeBlocks[keyIndex-1]:Eval()
+                        keyValues[keyIndex] := groupCodeBlocks[keyIndex-1]:Value()
                     NEXT
                     VAR key := GroupKey(keyValues)
                     LOCAL group AS SqlAggregateGroup
@@ -3390,7 +3611,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                             selectCtx:TableAliases, FALSE, TRUE, scalarMemos)
                         selectExpressions[i] := projectionExpressions[(INT)i - 1]:ToResolvedString(selectCtx:TableAliases)
                     ENDIF
-                    sourceValues[i] := &(selectExpressions[i])
+                    LOCAL projectionEvaluator := projectionEvaluators[(INT)i - 1] AS SqlThreeValuePredicate
+                    IF projectionEvaluator != NULL
+                        sourceValues[i] := projectionEvaluator:Value()
+                    ELSE
+                        sourceValues[i] := &(selectExpressions[i])
+                    ENDIF
                 NEXT
 
                 LOCAL recordAdded AS LOGIC
@@ -3415,7 +3641,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     IF hasOrderBy
                         LOCAL sortValues := USUAL[]{orderCodeBlocks:Count} AS USUAL[]
                         FOR LOCAL i := 1 AS DWORD TO orderCodeBlocks:Count
-                            sortValues[i] := orderCodeBlocks[(INT)i-1]:Eval()
+                            sortValues[i] := orderCodeBlocks[(INT)i-1]:Value()
                         NEXT
                         orderedRows:Add(SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount})
                     ELSE
@@ -3739,15 +3965,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FOREACH VAR sourceTable IN selectCtx:TableList
             AAdd(tableNames, sourceTable)
         NEXT
-        LOCAL joinCodeBlocks := List<CODEBLOCK>{} AS List<CODEBLOCK>
+        LOCAL joinCodeBlocks := List<SqlThreeValuePredicate>{} AS List<SqlThreeValuePredicate>
         FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
             VAR joinContext := selectCtx:Joins[joinIndex]
             IF joinContext:Kind != FoxSelectJoinKind.Cross
-                VAR joinExpression := joinContext:OnClause:ToResolvedString(selectCtx:TableAliases)
-                VAR joinCodeBlock := MCompile(joinExpression)
-                IF joinCodeBlock == NULL
-                    THROW Error{"Could not compile JOIN ON expression: " + joinExpression}
-                ENDIF
+                PrepareSubqueryExpression(joinContext:OnClause, selectCtx:TableAliases)
+                VAR joinCodeBlock := BuildThreeValueOperand(joinContext:OnClause, selectCtx:TableAliases)
                 joinCodeBlocks:Add(joinCodeBlock)
             ELSE
                 joinCodeBlocks:Add(NULL)
@@ -3766,7 +3989,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN rows
 
     PRIVATE STATIC METHOD AppendLeftJoinRows(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
-                                               joinCodeBlocks AS List<CODEBLOCK>, tableIndex AS INT, ;
+                                               joinCodeBlocks AS List<SqlThreeValuePredicate>, tableIndex AS INT, ;
                                                row AS LONG[], rows AS List<LONG[]>) AS VOID
         IF tableIndex > ALen(tableNames)
             LOCAL completedRow AS LONG[]
@@ -3798,7 +4021,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF !matches
                 TRY
                     RestoreOutOfScopeJoinSources(selectCtx, tableIndex - 2)
-                    matches := (LOGIC)joinCodeBlocks[tableIndex - 2]:Eval()
+                    matches := joinCodeBlocks[tableIndex - 2]:Evaluate() == 1
                 CATCH AS Exception
                     matches := FALSE
                 END TRY

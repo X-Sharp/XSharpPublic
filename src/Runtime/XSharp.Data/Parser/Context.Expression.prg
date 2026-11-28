@@ -255,22 +255,15 @@ CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
 
     PRIVATE METHOD RenderFunctionCall(sb AS StringBuilder, ;
         tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        IF FunctionToken != NULL .AND. FunctionToken:Type == XTokenType.INLIST .AND. Exprs:Count >= 2
-            IF FunctionToken != NULL
-                sb:Append(FunctionToken:Leadingws)
+        SqlExpressionContext.RenderToken(sb, FunctionToken)
+        sb:Append("(")
+        FOR LOCAL argumentIndex := 0 AS INT TO Exprs:Count - 1
+            IF argumentIndex > 0
+                sb:Append(", ")
             ENDIF
-            SELF:RenderNullPropagatingInList(sb, tableAliases)
-        ELSE
-            SqlExpressionContext.RenderToken(sb, FunctionToken)
-            sb:Append("(")
-            FOR LOCAL argumentIndex := 0 AS INT TO Exprs:Count - 1
-                IF argumentIndex > 0
-                    sb:Append(", ")
-                ENDIF
-                SELF:AppendArgument(sb, argumentIndex, tableAliases)
-            NEXT
-            sb:Append(")")
-        ENDIF
+            SELF:AppendArgument(sb, argumentIndex, tableAliases)
+        NEXT
+        sb:Append(")")
 
     PRIVATE METHOD AppendArgument(sb AS StringBuilder, argumentIndex AS INT, ;
         tableAliases AS IDictionary<STRING,STRING>) AS VOID
@@ -279,32 +272,6 @@ CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
         ELSE
             Exprs[argumentIndex]:RenderStringWithFieldResolution(sb, tableAliases)
         ENDIF
-
-    PRIVATE METHOD RenderNullPropagatingInList(sb AS StringBuilder, ;
-        tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        // X#'s runtime INLIST returns LOGIC and cannot represent VFP's NULL
-        // result. Preserve VFP's three-valued result around that call.
-        sb:Append("IIF(ISNULL(")
-        SELF:AppendArgument(sb, 0, tableAliases)
-        sb:Append("), .NULL., IIF(")
-        sb:Append(FunctionToken:Text)
-        sb:Append("(")
-        FOR LOCAL argumentIndex := 0 AS INT TO Exprs:Count - 1
-            IF argumentIndex > 0
-                sb:Append(", ")
-            ENDIF
-            SELF:AppendArgument(sb, argumentIndex, tableAliases)
-        NEXT
-        sb:Append("), .T., IIF(")
-        FOR LOCAL argumentIndex := 1 AS INT TO Exprs:Count - 1
-            IF argumentIndex > 1
-                sb:Append(" .OR. ")
-            ENDIF
-            sb:Append("ISNULL(")
-            SELF:AppendArgument(sb, argumentIndex, tableAliases)
-            sb:Append(")")
-        NEXT
-        sb:Append(", .NULL., .F.)))")
 
 END CLASS
 
@@ -391,72 +358,6 @@ END CLASS
 CLASS SqlCompareExpressionContext INHERIT SqlBinaryExpressionContext
     CONSTRUCTOR()
         RETURN
-
-    OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
-        SELF:RenderNullPropagatingString(sb, NULL)
-
-    OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, ;
-        tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        SELF:RenderNullPropagatingString(sb, tableAliases)
-
-    PRIVATE METHOD RenderNullPropagatingString(sb AS StringBuilder, ;
-        tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        // Evaluate operands in an IIF expression so a NULL comparison remains
-        // NULL in SELECT output instead of becoming a false logical value.
-        sb:Append(SELF:GetLeadingWhitespace(Left))
-        sb:Append("IIF(ISNULL(")
-        IF tableAliases == NULL
-            Left:RenderString(sb)
-        ELSE
-            Left:RenderStringWithFieldResolution(sb, tableAliases)
-        ENDIF
-        sb:Append(") .OR. ISNULL(")
-        IF tableAliases == NULL
-            Right:RenderString(sb)
-        ELSE
-            Right:RenderStringWithFieldResolution(sb, tableAliases)
-        ENDIF
-        sb:Append("), .NULL., (")
-        IF tableAliases == NULL
-            Left:RenderString(sb)
-        ELSE
-            Left:RenderStringWithFieldResolution(sb, tableAliases)
-        ENDIF
-        SqlExpressionContext.RenderToken(sb, Op)
-        IF tableAliases == NULL
-            Right:RenderString(sb)
-        ELSE
-            Right:RenderStringWithFieldResolution(sb, tableAliases)
-        ENDIF
-        sb:Append("))")
-
-    PRIVATE METHOD GetLeadingWhitespace(expression AS SqlExpressionContext) AS STRING
-        IF expression IS SqlSimpleExpressionContext VAR simpleExpression .AND. ;
-           simpleExpression:Tokens != NULL .AND. simpleExpression:Tokens:Count > 0
-            RETURN simpleExpression:Tokens[0]:Leadingws
-        ELSEIF expression IS SqlNameExpressionContext VAR nameExpression .AND. ;
-               nameExpression:Tokens != NULL .AND. nameExpression:Tokens:Count > 0
-            RETURN nameExpression:Tokens[0]:Leadingws
-        ELSEIF expression IS SqlLiteralExpressionContext VAR literalExpression .AND. ;
-               literalExpression:Token != NULL
-            RETURN literalExpression:Token:Leadingws
-        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN parenExpression:Open:Leadingws
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
-            RETURN prefixExpression:Op:Leadingws
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            RETURN SELF:GetLeadingWhitespace(binaryExpression:Left)
-        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression .AND. ;
-               aggregateExpression:FunctionToken != NULL
-            RETURN aggregateExpression:FunctionToken:Leadingws
-        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionExpression .AND. ;
-               functionExpression:FunctionToken != NULL
-            RETURN functionExpression:FunctionToken:Leadingws
-        ELSEIF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. ;
-               subqueryExpression:LeadingToken != NULL
-            RETURN subqueryExpression:LeadingToken:Leadingws
-        ENDIF
-        RETURN ""
 END CLASS
 
 /// Shared expression node for scalar, EXISTS, IN, and quantified subqueries.
@@ -535,24 +436,17 @@ CLASS SqlSubqueryExpressionContext INHERIT SqlExpressionContext
             sb:Append(IIF(IsNegated, ".T.", ".F."))
             RETURN
         ENDIF
-        IF IsNegated .AND. SELF:HasNullValue()
-            sb:Append(".F.")
-            RETURN
+        IF IsNegated
+            sb:Append("(!")
         ENDIF
-        IF !SELF:HasNonNullValue()
-            sb:Append(".F.")
-            RETURN
-        ENDIF
-        // WHERE treats UNKNOWN as nonmatching. Emit an explicit Boolean result so
-        // MacroCompiler's NOT/.NULL. coercion cannot admit NULL outer values.
-        sb:Append("IIF(ISNULL(")
-        SELF:AppendValueExpression(sb, tableAliases)
-        sb:Append("), .F., IIF(INLIST(")
+        sb:Append("INLIST(")
         SELF:AppendValueExpression(sb, tableAliases)
         sb:Append(", ")
-        SELF:AppendNonNullValues(sb)
-        sb:Append("), ")
-        sb:Append(IIF(IsNegated, ".F., .T.))", ".T., .F.))"))
+        SELF:AppendValues(sb)
+        sb:Append(")")
+        IF IsNegated
+            sb:Append(")")
+        ENDIF
 
     PRIVATE METHOD AppendValueExpression(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
         IF tableAliases == NULL
@@ -562,28 +456,9 @@ CLASS SqlSubqueryExpressionContext INHERIT SqlExpressionContext
         ENDIF
         RETURN
 
-    PRIVATE METHOD HasNullValue() AS LOGIC
-        FOREACH VAR value IN Values
-            IF value:IsNull
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
-    PRIVATE METHOD HasNonNullValue() AS LOGIC
-        FOREACH VAR value IN Values
-            IF !value:IsNull
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
-    PRIVATE METHOD AppendNonNullValues(sb AS StringBuilder) AS VOID
+    PRIVATE METHOD AppendValues(sb AS StringBuilder) AS VOID
         LOCAL first := TRUE AS LOGIC
         FOREACH VAR value IN Values
-            IF value:IsNull
-                LOOP
-            ENDIF
             IF !first
                 sb:Append(", ")
             ENDIF
@@ -641,15 +516,8 @@ CLASS SqlInListExpressionContext INHERIT SqlExpressionContext
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
         SELF:RenderResolved(sb, tableAliases)
     PRIVATE METHOD RenderResolved(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        sb:Append("(!ISNULL(")
-        IF tableAliases == NULL
-            ValueExpression:RenderString(sb)
-        ELSE
-            ValueExpression:RenderStringWithFieldResolution(sb, tableAliases)
-        ENDIF
-        sb:Append(") .AND. ")
         IF IsNegated
-            sb:Append("!")
+            sb:Append("(!")
         ENDIF
         sb:Append("INLIST(")
         IF tableAliases == NULL
@@ -659,7 +527,6 @@ CLASS SqlInListExpressionContext INHERIT SqlExpressionContext
         ENDIF
         sb:Append(", ")
         LOCAL first := TRUE AS LOGIC
-        LOCAL containsNull := FALSE AS LOGIC
         FOREACH VAR item IN Items
             IF !first
                 sb:Append(", ")
@@ -669,16 +536,12 @@ CLASS SqlInListExpressionContext INHERIT SqlExpressionContext
             ELSE
                 item:RenderStringWithFieldResolution(sb, tableAliases)
             ENDIF
-            IF item:ToString():Trim():Equals(".NULL.", StringComparison.OrdinalIgnoreCase)
-                containsNull := TRUE
-            ENDIF
             first := FALSE
         NEXT
         sb:Append(")")
-        IF IsNegated .AND. containsNull
-            sb:Append(" .AND. .F.")
+        IF IsNegated
+            sb:Append(")")
         ENDIF
-        sb:Append(")")
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
         VAR result := List<STRING>{}
         FOREACH VAR dep IN ValueExpression:GetTableDependencies(tableAliases)

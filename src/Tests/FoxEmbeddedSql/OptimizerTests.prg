@@ -248,7 +248,14 @@ FUNCTION TestIndexedEqualityOptimizer() AS VOID
         SELECT Id FROM indexed_equality_table WHERE Age = 30 INTO CURSOR DescendingEqualityResult
         VerifyTable(3, "Descending equality must include duplicate keys", TRUE, {{6}, {4}, {1}})
         VerifyIndexEqualitySeek(before, optimizationsEnabled)
+        before := QueryOptimizerIndexSeekCount()
+        SELECT TOP 1 Id FROM indexed_equality_table WHERE Age = 30 INTO CURSOR DescendingTopResult
+        VerifyTable(1, "TOP must retain the first duplicate in descending index order", TRUE, {{6}})
+        VerifyIndexEqualitySeek(before, optimizationsEnabled)
         DbSelectArea("indexed_equality_table")
+        IF RecNo() != 6
+            THROW Exception{"TOP must leave the source on the returned physical record"}
+        ENDIF
         OrdDescend("AgeOrder",, FALSE)
 
         before := QueryOptimizerIndexSeekCount()

@@ -2748,6 +2748,16 @@ FUNCTION TestHashJoin() AS VOID
         { {"Left C", "Right C"}, {"Left B", "Right B"} } )
     USE IN HashJoinCursor
 
+    // Stopping early must not advance either source past the returned pair.
+    hashJoinsBefore := SqlOptimizationCount("HashJoins")
+    SELECT TOP 1 lhs.LeftName, rhs.RightName ;
+        FROM hash_join_left lhs JOIN hash_join_right rhs ON lhs.JoinId = rhs.JoinId
+    VerifySqlOptimization("HashJoins", hashJoinsBefore)
+    VerifyTable(1, "TOP should retain the first join pair", TRUE, {{"Left A", "Right A"}})
+    IF ("hash_join_left")->RecNo() != 1 .OR. ("hash_join_right")->RecNo() != 1
+        THROW Exception{"TOP must leave join sources on the returned pair"}
+    ENDIF
+
     // A non-equality ON predicate must retain the nested-loop fallback.
     SELECT lhs.LeftName, rhs.RightName ;
         FROM hash_join_left lhs ;

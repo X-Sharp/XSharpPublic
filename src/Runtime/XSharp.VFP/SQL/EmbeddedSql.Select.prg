@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -1384,76 +1384,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             aggregateGroupList:Add(emptyGroup)
         ENDIF
 
-        // Position the precomputed LEFT JOIN tuples or initialize the regular traversal.
-        LOCAL tablePositions AS ARRAY
-        tablePositions := ArrayNew(ALen(tableNames))
-
+        LOCAL rowSource AS ISqlSelectRowSource
         IF selectCtx:OuterJoinRows != NULL
-            FOR LOCAL i := 1 AS DWORD TO ALen(tableNames)
-                tablePositions[i] := 1
-                IF selectCtx:OuterJoinRows:Count > 0
-                    DbGoto(selectCtx:OuterJoinRows[0][i], tableNames[i])
-                ENDIF
-            NEXT
+            rowSource := SqlSelectOuterRows{tableNames, selectCtx:OuterJoinRows}
+        ELSEIF useHashJoin
+            rowSource := SqlSelectHashRows{tableNames, multiTableCandidateRows, useMembershipCandidates, hashJoinCursor}
         ELSE
-            FOR LOCAL i := 1 AS DWORD TO ALen(tableNames)
-                tablePositions[i] := 1
-                LOCAL candidateRecNos AS List<LONG>
-                IF multiTableCandidateRows != NULL .AND. ;
-                   multiTableCandidateRows:TryGetValue((STRING)tableNames[i], OUT candidateRecNos)
-                    IF candidateRecNos:Count > 0
-                        DbGoto(candidateRecNos[0], tableNames[i])
-                    ELSEIF useMembershipCandidates
-                        (tableNames[i])->DbGoTop()
-                    ENDIF
-                ELSE
-                    (tableNames[i])->DbGoTop()
-                ENDIF
-            NEXT
+            rowSource := SqlSelectScanRows{tableNames, multiTableCandidateRows, useMembershipCandidates, useOptimization}
         ENDIF
+        LOCAL continueProcessing := TRUE AS LOGIC
 
-        // Main loop to iterate through all combinations
-        LOCAL continueProcessing AS LOGIC
-        LOCAL currentOuterRecNo AS LONG
-        LOCAL currentInnerRecNo AS LONG
-        IF selectCtx:OuterJoinRows != NULL
-            continueProcessing := selectCtx:OuterJoinRows:Count > 0
-        ELSE
-            continueProcessing := TRUE
-            FOR LOCAL tableIndex := 1 AS DWORD TO ALen(tableNames)
-                LOCAL candidateRecNos AS List<LONG>
-                IF multiTableCandidateRows != NULL .AND. ;
-                   multiTableCandidateRows:TryGetValue((STRING)tableNames[tableIndex], OUT candidateRecNos)
-                    IF candidateRecNos:Count == 0
-                        continueProcessing := FALSE
-                        EXIT
-                    ENDIF
-                ELSEIF (tableNames[tableIndex])->Eof()
-                    continueProcessing := FALSE
-                    EXIT
-                ENDIF
-            NEXT
-        ENDIF
-        IF continueProcessing .AND. useHashJoin
-            continueProcessing := hashJoinCursor:MoveNext(OUT currentOuterRecNo, OUT currentInnerRecNo)
-            IF continueProcessing
-                DbGoto(currentOuterRecNo, tableNames[1])
-                DbGoto(currentInnerRecNo, tableNames[2])
-            ENDIF
-        ENDIF
-
-        // For optimization: track current record number for bitmap lookup
-        // Only works for single-table queries; multi-table needs different approach
-        LOCAL recNo AS LONG
-        recNo := 0
-
-        // Initialize first table to top if using optimization with single table
-        IF useOptimization .AND. ALen(tableNames) == 1
-            (tableNames[1])->DbGoTop()
-            recNo := 1
-        ENDIF
-
-        DO WHILE continueProcessing
+        DO WHILE continueProcessing .AND. rowSource:MoveNext()
             // Check WHERE clause if present
             LOCAL includeRecord AS LOGIC
             includeRecord := TRUE
@@ -1490,14 +1431,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF correlatedInPlan != NULL
                     includeRecord := correlatedInPlan:Matches()
                 ELSEIF threeValueWhere != NULL
-                    IF useOptimization .AND. ALen(tableNames) == 1 .AND. recNo > 0
+                    IF useOptimization .AND. ALen(tableNames) == 1
                         LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() AS LONG
                         includeRecord := optimizedBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match .AND. ;
                             threeValueWhere:Evaluate() == 1
                     ELSE
                         includeRecord := threeValueWhere:Evaluate() == 1
                     ENDIF
-                ELSEIF useOptimization .AND. ALen(tableNames) == 1 .AND. recNo > 0
+                ELSEIF useOptimization .AND. ALen(tableNames) == 1
                     // The bitmap is indexed by raw record numbers, but we're traversing in index order
                     // We need to seek to the physical record number from the bitmap
                     LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() as LONG
@@ -1601,88 +1542,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF // aggregateMode
             ENDIF
 
-            // Only continue if we haven't reached the TOP limit
-            IF continueProcessing
-                // For single-table optimization, advance the table and check for EOF
-                IF selectCtx:OuterJoinRows != NULL
-                    LOCAL nextOuterRow := tablePositions[1] AS LONG
-                    IF nextOuterRow < selectCtx:OuterJoinRows:Count
-                        FOR LOCAL i := 1 AS DWORD TO ALen(tableNames)
-                            DbGoto(selectCtx:OuterJoinRows[(INT)nextOuterRow][i], tableNames[i])
-                            tablePositions[i] := nextOuterRow + 1
-                        NEXT
-                    ELSE
-                        continueProcessing := FALSE
-                    ENDIF
-                ELSEIF useHashJoin
-                    continueProcessing := hashJoinCursor:MoveNext(OUT currentOuterRecNo, OUT currentInnerRecNo)
-                    IF continueProcessing
-                        DbGoto(currentOuterRecNo, tableNames[1])
-                        DbGoto(currentInnerRecNo, tableNames[2])
-                    ELSE
-                        (tableNames[1])->DbGoTop()
-                        (tableNames[2])->DbGoTop()
-                    ENDIF
-                ELSEIF useOptimization .AND. ALen(tableNames) == 1
-                    (tableNames[1])->DbSkip(1)
-                    recNo++
-
-                    // Check if we've reached the end of this table
-                    IF (tableNames[1])->Eof()
-                        continueProcessing := FALSE
-                        (tableNames[1])->DbGoTop()  // Reset for cleanup
-                    ENDIF
-                ELSE
-                    // Move to the next combination of records - implement proper nested loop logic
-                    LOCAL positionIdx AS DWORD
-                    positionIdx := ALen(tableNames)
-
-                    // Handle carry-over when a table reaches EOF (like incrementing a multi-digit number)
-                    DO WHILE positionIdx >= 1
-                        LOCAL candidateRecNos AS List<LONG>
-                        IF multiTableCandidateRows != NULL .AND. ;
-                           multiTableCandidateRows:TryGetValue((STRING)tableNames[positionIdx], OUT candidateRecNos)
-                            tablePositions[positionIdx]++
-                            IF tablePositions[positionIdx] <= candidateRecNos:Count
-                                DbGoto(candidateRecNos[(INT)tablePositions[positionIdx]-1], tableNames[positionIdx])
-                            ELSE
-                                (tableNames[positionIdx])->DbGoBottom()
-                                (tableNames[positionIdx])->DbSkip(1)
-                            ENDIF
-                        ELSE
-                            // Advance an unconstrained table with its normal RDD traversal.
-                            (tableNames[positionIdx])->DbSkip(1)
-                            tablePositions[positionIdx]++
-                        ENDIF
-
-                        // If this table hasn't reached EOF, we're done with carry-over
-                        IF !(tableNames[positionIdx])->Eof()
-                            EXIT  // Exit the carry-over loop
-                        ENDIF
-
-                        // If this table reached EOF, reset it and continue carry-over to next table
-                        tablePositions[positionIdx] := 1
-                        IF multiTableCandidateRows != NULL .AND. ;
-                           multiTableCandidateRows:TryGetValue((STRING)tableNames[positionIdx], OUT candidateRecNos)
-                            IF useMembershipCandidates .AND. ALen(tableNames) == 1
-                                (tableNames[positionIdx])->DbGoTop()
-                            ELSE
-                                DbGoto(candidateRecNos[0], tableNames[positionIdx])
-                            ENDIF
-                        ELSE
-                            (tableNames[positionIdx])->DbGoTop()
-                        ENDIF
-
-                        positionIdx--
-                    ENDDO
-
-                    // If we've gone past all tables (positionIdx > ALen(tableNames)),
-                    // it means we've processed all combinations
-                    IF positionIdx == 0
-                        continueProcessing := FALSE
-                    ENDIF
-                ENDIF
-            ENDIF
         ENDDO
 
         IF aggregateMode

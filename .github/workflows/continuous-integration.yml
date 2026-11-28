@@ -60,6 +60,13 @@ jobs:
           name: TestLogs
           path: ./Artifacts/Tests/*.Log
 
+      - name: Upload Compiler Binaries
+        uses: actions/upload-artifact@v6
+        with:
+          name: CompilerBin
+          path: ./Artifacts/bin/xsc/Release/net472/
+          if-no-files-found: error
+
       - name: Upload Shared Files
         uses: actions/upload-artifact@v6
         with:

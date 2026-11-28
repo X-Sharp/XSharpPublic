@@ -435,6 +435,69 @@ FUNCTION TestSelectFunctionality() AS VOID
 
     RETURN
 
+FUNCTION TestDistinctGroupKeys() AS VOID
+    LOCAL previousCollation := SetFoxCollation("MACHINE") AS STRING
+    TRY
+        CREATE CURSOR select_key_source ;
+            (TextValue V(10) NULL, NumVal I NULL, LeftPart V(10), RightPart V(10))
+        INSERT INTO select_key_source VALUES ("A", 1, "A|B", "C")
+        INSERT INTO select_key_source VALUES ("a", 1, "A", "B|C")
+        INSERT INTO select_key_source VALUES ("A ", NULL, "A|B", "C")
+        INSERT INTO select_key_source VALUES (NULL, NULL, "A", "B|C")
+        INSERT INTO select_key_source VALUES (NULL, 1, "A", "B|C")
+
+        SELECT DISTINCT TextValue FROM select_key_source INTO CURSOR DistinctKeyValues
+        IF RecCount() != 3
+            THROW Exception{"DISTINCT under MACHINE should retain case and NULL distinctions while ignoring trailing spaces"}
+        ENDIF
+        USE IN DistinctKeyValues
+
+        SELECT TextValue, COUNT(*) AS RowCount FROM select_key_source GROUP BY TextValue INTO CURSOR GroupedTextKeys
+        IF RecCount() != 3
+            THROW Exception{"GROUP BY under MACHINE should retain case and NULL distinctions while ignoring trailing spaces"}
+        ENDIF
+        USE IN GroupedTextKeys
+
+        SELECT DISTINCT s.NumVal FROM select_key_source s INTO CURSOR DistinctNumberKeys
+        IF RecCount() != 2
+            THROW Exception{"DISTINCT should collapse duplicate numeric and NULL values"}
+        ENDIF
+        USE IN DistinctNumberKeys
+
+        SELECT s.NumVal, COUNT(*) AS RowCount FROM select_key_source s GROUP BY s.NumVal INTO CURSOR GroupedNumberKeys
+        IF RecCount() != 2
+            THROW Exception{"GROUP BY should collapse duplicate numeric and NULL values"}
+        ENDIF
+        USE IN GroupedNumberKeys
+
+        SELECT DISTINCT ALLTRIM(LeftPart) AS LeftValue, ALLTRIM(RightPart) AS RightValue ;
+            FROM select_key_source INTO CURSOR CompositeKeyValues
+        IF RecCount() != 2
+            THROW Exception{"Composite DISTINCT keys should not collide when values contain the old delimiter"}
+        ENDIF
+    FINALLY
+        IF Used("DistinctKeyValues")
+            USE IN DistinctKeyValues
+        ENDIF
+        IF Used("GroupedTextKeys")
+            USE IN GroupedTextKeys
+        ENDIF
+        IF Used("DistinctNumberKeys")
+            USE IN DistinctNumberKeys
+        ENDIF
+        IF Used("GroupedNumberKeys")
+            USE IN GroupedNumberKeys
+        ENDIF
+        IF Used("CompositeKeyValues")
+            USE IN CompositeKeyValues
+        ENDIF
+        IF Used("select_key_source")
+            USE IN select_key_source
+        ENDIF
+        SetFoxCollation(previousCollation)
+    END TRY
+    RETURN
+
 FUNCTION TestMixedWildcardProjection() AS VOID
     CREATE CURSOR wildcard_projection_source (Id I, Label C(10))
     CREATE CURSOR wildcard_projection_details (Id I, Detail C(8))

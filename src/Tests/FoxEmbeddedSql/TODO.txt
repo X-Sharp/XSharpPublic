@@ -1,0 +1,44 @@
+[VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
+[SELECT] Implement or explicitly reject unsupported SELECT clauses, including TOP PERCENT or expression forms, FORCE, buffering options, and output/display options.
+[SELECT] Verify TOP, ORDER BY, and DISTINCT behavior together, including ordering before limiting; add coverage that replacing an ordered target clears stale index state (work-area reuse and filter reset are covered).
+[SELECT] Verify that failures after INTO CURSOR replacement starts close the partial alias and remove DBF/FPT/CDX sidecars; preflight failure preservation is covered.
+[SELECT] Verify VFP output names for long names and generated-suffix collisions, and result types for expressions beyond numeric addition and character concatenation.
+[SELECT] Cache or otherwise avoid recompiling value-level function and arithmetic macros per result row in NULL-aware evaluation while preserving single evaluation of original terms.
+[SELECT] Verify X#-only SELECT projection forms such as IS NULL, SQL IN, and parenthesized EXISTS separately from VFP compatibility; preserve accepted extensions.
+[SELECT] Verify remaining GROUP BY/HAVING NULL behavior, non-MACHINE collation semantics, and numeric/currency precision against VFP.
+[SELECT] Define and test supported aggregate functions, aggregate expression rules, and error behavior for nested or unsupported aggregates.
+[SELECT] Verify UNION and UNION ALL branch compatibility, type coercion, duplicate elimination, ordering, and nested or derived UNION forms.
+[JOIN] Implement VFP-supported RIGHT and FULL outer join forms, or document the intentional compatibility boundary after checking VFP behavior.
+[JOIN] Expand join tests for multiway joins, mixed comma and explicit joins, ON predicates with multiple conditions, and outer-join NULL extension.
+[JOIN] Add hash join support for left outer joins, multiway joins, and eligible mixed predicates while preserving full ON-clause evaluation.
+[JOIN] Add index nested-loop join support and cost-based selection among nested loops, hash joins, and index access.
+[DERIVED] Verify nested and multiple derived tables with grouping, ordering, UNION, aliases, and joins; implement supported combinations that are missing.
+[DERIVED] Define and test correlation rules for derived tables, including references to outer query scopes.
+[SUBQUERY] Complete VFP-compatible scalar, EXISTS, IN, NOT IN, and quantified-subquery semantics, especially NULL and empty-result behavior.
+[SUBQUERY] Extend correlation beyond the constrained immediate-parent WHERE patterns to supported SELECT, HAVING, and JOIN contexts.
+[SUBQUERY] Add support for correlated DELETE subqueries and broader DELETE source lists where VFP permits them.
+[SUBQUERY] Expand decorrelation and memoization to grouped, DISTINCT, ordered, TOP, UNION, and multi-table subqueries where semantics allow.
+[DDL/DML] Implement CREATE TABLE constraints and metadata currently parsed but ignored, including keys, checks, defaults, references, and indexes.
+[DDL/DML] Extend ALTER TABLE beyond column add, alter, and drop to supported table rules, constraints, indexes, relations, and rename operations.
+[DDL/DML] Make linked DBF and DBC metadata changes atomic, including rollback when DBC updates or reopening fails.
+[DDL/DML] Expand UPDATE FROM to supported multi-source and joined forms, and refine UDC rejection rules as implementation becomes available.
+[DDL/DML] Expand INSERT FROM SELECT coverage for field mapping, defaults, autoincrement, type conversion, and failure cleanup.
+[DDL/DML] Verify _TALLY, deleted-row handling, locking, work-area restoration, and error behavior for every DML command.
+[OPTIMIZER] Add usable composite-key-prefix and expression-index eligibility; current range and equality seeks require a matching bare-field active order.
+[OPTIMIZER] Verify typed currency, date/datetime, nullable, and variable invariant values against RDD seek and duplicate-key semantics.
+[OPTIMIZER] Add composite and expression-index optimization, including supported function expressions and filtered-index predicates.
+[OPTIMIZER] Extend bitmap predicates to safe expressions, functions, NULL tests, IN lists, and cross-table OR cases while retaining full-predicate rechecks.
+[OPTIMIZER] Verify bitmap correctness with active filters, deleted records, non-default orders, sparse record numbers, and work-area position restoration.
+[OPTIMIZER] Expand hash-key compatibility and equality semantics for character collation, currency, dates, logicals, numeric coercion, and floating-point settings.
+[OPTIMIZER] Add diagnostics for index joins, bitmap candidate reduction, fallback reasons, and rejected plans.
+[TESTS] Run every semantic SELECT, subquery, derived-table, join, and DML case with optimization both enabled and disabled.
+[TESTS] Assert that each intended optimization activates and that ineligible queries use the safe fallback path.
+[TESTS] Add VFP-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects.
+[TESTS] Add randomized or property-based optimized-versus-baseline comparisons for predicates, joins, and subqueries.
+[TESTS] Add failure-path coverage for temporary cursor and file cleanup, DBC consistency, and restoration of selected work area and record positions.
+[REFACTOR] Continue splitting SELECT execution into source preparation, inner/hash join planning, and result materialization units; projection preparation, UNION execution, LEFT OUTER JOIN row preparation, and aggregate coordination are now isolated.
+[REFACTOR] Consolidate duplicated expression traversal, dependency analysis, subquery preparation, and SQL equality-key handling.
+[REFACTOR] Separate optimizer plan construction from execution and make supported query shapes and fallback reasons explicit.
+[REFACTOR] Replace regex-only command parsing where nested expressions or quoting make it fragile, and share parser contexts across DDL entry points.
+[DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
+[SELECT] Verify and implement VFP work-area behavior for automatically opened source tables on success and failure, including aliases, joins, and subqueries; VFP 9 leaves a simple source open and selects it after a projection error.

@@ -2217,6 +2217,10 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
         ENDIF
     ENDIF
     VerifyTable(3, "Correlated ANY should evaluate its set for each outer row", TRUE, {{1}, {2}, {3}})
+    SELECT p.Id FROM nested_parent p WHERE EXISTS ( ;
+        SELECT c.Id FROM nested_child c WHERE c.Id = (p.Id + 0))
+    VerifyTable(2, "Correlation through nested arithmetic should be detected", ;
+        TRUE, {{2}, {4}})
     SELECT p.Id FROM nested_parent p WHERE NOT (p.Id = ANY (SELECT c.Id FROM nested_child c WHERE c.Label = "null"))
     VerifyTable(0, "NOT should preserve UNKNOWN from a quantified comparison", TRUE)
     SELECT p.Id FROM nested_parent p WHERE p.Id = 1 OR p.Id = ANY (SELECT c.Id FROM nested_child c WHERE c.Id = 4)

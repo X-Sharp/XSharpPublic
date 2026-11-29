@@ -445,6 +445,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF expression == NULL
             RETURN FALSE
         ENDIF
+        // GetTableDependencies already walks the structured expression tree.
+        // Recursing here as well repeats that work for every subtree.
         FOREACH VAR dependency IN expression:GetTableDependencies(aliases)
             LOCAL found := FALSE AS LOGIC
             FOREACH VAR tableName IN aliases:Values
@@ -457,31 +459,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN TRUE
             ENDIF
         NEXT
-        IF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN HasExternalSubqueryDependency(parenExpression:Expr, aliases)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
-            RETURN HasExternalSubqueryDependency(prefixExpression:Expr, aliases)
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            RETURN HasExternalSubqueryDependency(binaryExpression:Left, aliases) .OR. ;
-                   HasExternalSubqueryDependency(binaryExpression:Right, aliases)
-        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
-            FOREACH VAR child IN compositeExpression:Exprs
-                IF HasExternalSubqueryDependency(child, aliases)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
-            RETURN HasExternalSubqueryDependency(aggregateExpression:Argument, aliases)
-        ELSEIF expression IS SqlInListExpressionContext VAR inListExpression
-            IF HasExternalSubqueryDependency(inListExpression:ValueExpression, aliases)
-                RETURN TRUE
-            ENDIF
-            FOREACH VAR item IN inListExpression:Items
-                IF HasExternalSubqueryDependency(item, aliases)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ENDIF
         RETURN FALSE
 
 END CLASS

@@ -1891,6 +1891,9 @@ FUNCTION TestUnionFunctionality() AS VOID
     RETURN
 
 FUNCTION TestNestedSubqueryFunctionality() AS VOID
+    LOCAL optimizationsDisabled := FALSE AS LOGIC
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT optimizationsDisabled)
+
     CREATE CURSOR nested_parent (Id N(5) NULL)
     CREATE CURSOR nested_parent_duplicates (Id N(5) NULL)
     CREATE CURSOR nested_group_parent (Bucket I, Id N(5) NULL)
@@ -2199,7 +2202,20 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     VerifyTable(3, "ANY should propagate NULL only when no comparison is true", TRUE, {{1}, {2}, {3}})
     SELECT p.Id FROM nested_parent p WHERE p.Id < ALL (SELECT c.Id FROM nested_child c WHERE c.Id = 4 OR c.Label = "null")
     VerifyTable(0, "ALL should propagate NULL when no comparison is false", TRUE)
+    LOCAL correlatedFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackCorrelatedPredicate") AS INT
+    LOCAL disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") AS INT
     SELECT p.Id FROM nested_parent p WHERE p.Id < ANY (SELECT c.Id FROM nested_child c WHERE c.Id >= p.Id)
+    IF optimizationsDisabled
+        IF SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") <= disabledFallbacksBefore .OR. ;
+           SqlOptimizationCount("AccessPlanFallbackCorrelatedPredicate") != correlatedFallbacksBefore
+            THROW Exception{"Correlated predicate should use the disabled-optimization fallback"}
+        ENDIF
+    ELSE
+        IF SqlOptimizationCount("AccessPlanFallbackCorrelatedPredicate") <= correlatedFallbacksBefore .OR. ;
+           SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") != disabledFallbacksBefore
+            THROW Exception{"Correlated predicate should be classified as a safe fallback"}
+        ENDIF
+    ENDIF
     VerifyTable(3, "Correlated ANY should evaluate its set for each outer row", TRUE, {{1}, {2}, {3}})
     SELECT p.Id FROM nested_parent p WHERE NOT (p.Id = ANY (SELECT c.Id FROM nested_child c WHERE c.Label = "null"))
     VerifyTable(0, "NOT should preserve UNKNOWN from a quantified comparison", TRUE)
@@ -2208,8 +2224,6 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     SELECT p.Id FROM nested_parent p WHERE p.Id = ANY (SELECT c.Id FROM nested_child c WHERE c.Id > 0) AND EXISTS (SELECT c.Id FROM nested_child c WHERE c.Id = p.Id)
     VerifyTable(2, "Quantified predicates should compose with correlated EXISTS", TRUE, {{2}, {4}})
 
-    LOCAL optimizationsDisabled := FALSE AS LOGIC
-    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT optimizationsDisabled)
     LOCAL scalarBefore := SqlOptimizationCount("ScalarExecutions") AS INT
     SELECT p.Id FROM nested_parent p WHERE p.Id = (SELECT c.Id FROM nested_child c WHERE c.Label = "four")
     VerifyTable(1, "Scalar comparison should match the single value", TRUE, {{4}})

@@ -5,7 +5,9 @@
 //
 
 USING System.Collections.Generic
+USING XSharp.Data.Query
 USING XSharp.Internal
+USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.VFP
 
@@ -13,6 +15,39 @@ BEGIN NAMESPACE XSharp.VFP
 INTERNAL INTERFACE ISqlSelectRowSource
     METHOD MoveNext() AS LOGIC
 END INTERFACE
+
+INTERNAL ENUM SqlSelectCandidateStrategy
+    MEMBER Unfiltered := 0
+    MEMBER MembershipCandidates := 1
+    MEMBER SingleTableBitmap := 2
+    MEMBER MultiTableCandidates := 3
+END ENUM
+
+INTERNAL ENUM SqlSelectAccessFallbackReason
+    MEMBER NoFallback := 0
+    MEMBER OptimizationsDisabled := 1
+    MEMBER NoPredicate := 2
+    MEMBER CorrelatedPredicate := 3
+    MEMBER VolatilePredicate := 4
+    MEMBER AlternativePlan := 5
+    MEMBER NoSelectiveCandidates := 6
+END ENUM
+
+INTERNAL CLASS SqlSelectAccessPlan
+    INTERNAL RowSource AS ISqlSelectRowSource
+    INTERNAL PredicateBitmap AS RecordBitmap
+    INTERNAL CandidateStrategy AS SqlSelectCandidateStrategy
+    INTERNAL FallbackReason AS SqlSelectAccessFallbackReason
+
+    INTERNAL CONSTRUCTOR(rowSource AS ISqlSelectRowSource, predicateBitmap AS RecordBitmap, ;
+        candidateStrategy AS SqlSelectCandidateStrategy, ;
+        fallbackReason AS SqlSelectAccessFallbackReason)
+        SELF:RowSource := rowSource
+        SELF:PredicateBitmap := predicateBitmap
+        SELF:CandidateStrategy := candidateStrategy
+        SELF:FallbackReason := fallbackReason
+        RETURN
+END CLASS
 
 INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _tables AS ARRAY
@@ -261,6 +296,131 @@ INTERNAL CLASS SqlSelectSourceSet
 END CLASS
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
+
+    PRIVATE STATIC METHOD PrepareSelectAccessPlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
+        hasCorrelatedWhere AS LOGIC, hasCorrelatedInPlan AS LOGIC, joinPlan AS SqlSelectJoinPlan, ;
+        hasLeftOuterJoin AS LOGIC) AS SqlSelectAccessPlan
+        LOCAL hasWhereClause := selectCtx:WhereClause != NULL AS LOGIC
+        LOCAL optimizationsEnabled := SqlOptimizationsEnabled() AS LOGIC
+        LOCAL predicateBitmap AS RecordBitmap
+        LOCAL candidateRows AS Dictionary<STRING,List<LONG>>
+        LOCAL usesMembershipCandidates := FALSE AS LOGIC
+        LOCAL candidateStrategy := SqlSelectCandidateStrategy.Unfiltered AS SqlSelectCandidateStrategy
+        predicateBitmap := NULL
+        candidateRows := NULL
+
+        // Prefer a pre-materialized membership set when it can safely reduce
+        // the outer scan. The full predicate remains authoritative in execution.
+        IF optimizationsEnabled .AND. hasWhereClause .AND. !hasCorrelatedInPlan .AND. ;
+           !HasUnsafeCorrelatedCandidate(selectCtx:WhereClause, selectCtx:TableAliases) .AND. ;
+           IsSafeMembershipRemainder(selectCtx:WhereClause, selectCtx:TableAliases, ContainsScalarSubquery(selectCtx:WhereClause)) .AND. ;
+           tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0
+            VAR membershipCandidate := FindMembershipCandidate(selectCtx:WhereClause, selectCtx:TableAliases, (STRING)tableNames[1])
+            IF membershipCandidate != NULL
+                VAR membershipRows := BuildMembershipCandidates(membershipCandidate, selectCtx:TableAliases, (STRING)tableNames[1])
+                IF membershipRows != NULL
+                    candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
+                    candidateRows[(STRING)tableNames[1]] := membershipRows
+                    usesMembershipCandidates := TRUE
+                    candidateStrategy := SqlSelectCandidateStrategy.MembershipCandidates
+                ENDIF
+            ENDIF
+        ENDIF
+
+        LOCAL multiTableCandidateShape := optimizationsEnabled .AND. hasWhereClause .AND. ;
+            !hasCorrelatedWhere .AND. tableNames:Count > 1 .AND. ;
+            joinPlan:HashCursor == NULL .AND. !hasLeftOuterJoin AS LOGIC
+        LOCAL hasVolatilePredicate := FALSE AS LOGIC
+        IF multiTableCandidateShape
+            hasVolatilePredicate := ContainsPotentiallyVolatileExpression(selectCtx:WhereClause)
+        ENDIF
+
+        LOCAL singleTableBitmapShape := optimizationsEnabled .AND. hasWhereClause .AND. ;
+            !hasCorrelatedWhere .AND. !hasCorrelatedInPlan .AND. candidateRows == NULL .AND. ;
+            tableNames:Count == 1 AS LOGIC
+        IF singleTableBitmapShape
+            // QueryOptimizer returns physical-recno bitmaps. The row source
+            // still follows the active RDD order when applying the bitmap.
+            LOCAL tableName := (STRING)tableNames[1] AS STRING
+            LOCAL workarea := DbSelect() AS DWORD
+            (tableName)->DbSelectArea()
+            LOCAL recordCount := (LONG)(tableName)->RecCount() AS LONG
+            (workarea)->DbSelectArea()
+
+            VAR queryBitmap := QueryOptimizer.OptimizeQuery( ;
+                selectCtx:WhereClause, recordCount, selectCtx:TableAliases)
+            IF queryBitmap != NULL .AND. !queryBitmap:IsAllMatch()
+                predicateBitmap := queryBitmap
+                candidateStrategy := SqlSelectCandidateStrategy.SingleTableBitmap
+            ENDIF
+        ELSEIF multiTableCandidateShape .AND. !hasVolatilePredicate
+            // Build conservative per-table candidates for the nested-loop path.
+            // Recheck complete WHERE and JOIN ON predicates for each row result.
+            LOCAL tableRecordCounts := Dictionary<STRING,LONG>{StringComparer.OrdinalIgnoreCase} AS Dictionary<STRING,LONG>
+            LOCAL workarea := DbSelect() AS DWORD
+            FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
+                VAR tableName := (STRING)tableNames[tableIdx]
+                (tableName)->DbSelectArea()
+                tableRecordCounts[tableName] := (LONG)(tableName)->RecCount()
+            NEXT
+            (workarea)->DbSelectArea()
+
+            VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
+                selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts)
+            candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
+            FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
+                VAR candidateTable := (STRING)tableNames[tableIdx]
+                LOCAL candidateBitmap AS RecordBitmap
+                IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT candidateBitmap) .AND. ;
+                   !candidateBitmap:IsAllMatch()
+                    VAR candidateRecNos := List<LONG>{}
+                    (tableNames[tableIdx])->DbGoTop()
+                    DO WHILE !(tableNames[tableIdx])->Eof()
+                        VAR candidateRecNo := (LONG)(tableNames[tableIdx])->RecNo()
+                        IF candidateBitmap:GetMatchState(candidateRecNo) == RecordBitmap.RecordMatchState.Match
+                            candidateRecNos:Add(candidateRecNo)
+                        ENDIF
+                        (tableNames[tableIdx])->DbSkip(1)
+                    ENDDO
+                    candidateRows[candidateTable] := candidateRecNos
+                ENDIF
+            NEXT
+            IF candidateRows:Count > 0
+                candidateStrategy := SqlSelectCandidateStrategy.MultiTableCandidates
+            ENDIF
+        ENDIF
+
+        LOCAL rowSource AS ISqlSelectRowSource
+        IF selectCtx:OuterJoinRows != NULL
+            rowSource := SqlSelectOuterRows{tableNames, selectCtx:OuterJoinRows}
+        ELSEIF joinPlan:HashCursor != NULL
+            rowSource := SqlSelectHashRows{tableNames, candidateRows, usesMembershipCandidates, joinPlan:HashCursor}
+        ELSE
+            rowSource := SqlSelectScanRows{tableNames, candidateRows, usesMembershipCandidates, predicateBitmap != NULL}
+        ENDIF
+
+        LOCAL fallbackReason := SqlSelectAccessFallbackReason.NoFallback AS SqlSelectAccessFallbackReason
+        IF candidateStrategy == SqlSelectCandidateStrategy.Unfiltered
+            IF !optimizationsEnabled
+                fallbackReason := SqlSelectAccessFallbackReason.OptimizationsDisabled
+            ELSEIF !hasWhereClause
+                fallbackReason := SqlSelectAccessFallbackReason.NoPredicate
+            ELSEIF hasCorrelatedInPlan
+                fallbackReason := SqlSelectAccessFallbackReason.AlternativePlan
+            ELSEIF hasCorrelatedWhere
+                fallbackReason := SqlSelectAccessFallbackReason.CorrelatedPredicate
+            ELSEIF selectCtx:OuterJoinRows != NULL .OR. joinPlan:HashCursor != NULL
+                fallbackReason := SqlSelectAccessFallbackReason.AlternativePlan
+            ELSEIF hasVolatilePredicate
+                fallbackReason := SqlSelectAccessFallbackReason.VolatilePredicate
+            ELSE
+                fallbackReason := SqlSelectAccessFallbackReason.NoSelectiveCandidates
+            ENDIF
+        ENDIF
+
+        VAR accessPlan := SqlSelectAccessPlan{rowSource, predicateBitmap, candidateStrategy, fallbackReason}
+        SqlOptimizationDiagnostics.RecordSelectAccessPlan(accessPlan)
+        RETURN accessPlan
 
     PRIVATE STATIC METHOD PrepareSelectSources(tableList AS IList<STRING>) AS SqlSelectSourceSet
         LOCAL tableNames AS ARRAY

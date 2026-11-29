@@ -113,23 +113,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     // Validate lexical scopes before correlation aliases are temporarily added
     // to a subquery. Otherwise a grandparent can appear to be its parent.
     PRIVATE STATIC METHOD ContainsScalarSubquery(expression AS SqlExpressionContext) AS LOGIC
-        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. ;
-           (subqueryExpression:IsScalar() .OR. subqueryExpression:IsQuantified())
-            RETURN TRUE
-        ELSEIF expression IS SqlParenExpressionContext VAR paren
-            RETURN ContainsScalarSubquery(paren:Expr)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
-            RETURN ContainsScalarSubquery(prefix:Expr)
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binary
-            RETURN ContainsScalarSubquery(binary:Left) .OR. ContainsScalarSubquery(binary:Right)
-        ELSEIF expression IS SqlCompositeExpressionContext VAR composite
-            FOREACH VAR item IN composite:Exprs
-                IF ContainsScalarSubquery(item)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN FALSE
+        RETURN SqlExpressionAnalysis.Analyze(expression):ContainsScalarOrQuantifiedSubquery
 
     // The direct IN renderer produces a WHERE-safe Boolean, where UNKNOWN is
     // false. Applying NOT to that value would incorrectly turn UNKNOWN into

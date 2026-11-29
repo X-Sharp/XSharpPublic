@@ -10,7 +10,7 @@
 [JOIN] Expand join tests for multiway joins, mixed comma and explicit joins, ON predicates with multiple conditions, and outer-join NULL extension.
 [JOIN] Expand grouped-join coverage to empty operands, duplicate keys, and deeper trees; the current VFP-verified case covers one parenthesized LEFT/RIGHT combination.
 [JOIN] Extend flat multiway hash joins beyond base-table INNER chains with explicit ON equality keys to comma/CROSS predicates, derived sources, and parenthesized join trees; flat SELECT outer joins and UPDATE FROM use hash candidates for safe ON equalities with full ON-clause checks.
-[JOIN] Add index nested-loop join support and cost-based selection among nested loops, hash joins, and index access.
+[JOIN] Add cost-based selection across nested-loop, hash, and active-order index joins; hash and index plans exist, but strategy selection has no cost model.
 [DERIVED] Verify nested and multiple derived tables with grouping, ordering, UNION, aliases, and joins; implement supported combinations that are missing.
 [DERIVED] Define and test correlation rules for derived tables, including references to outer query scopes.
 [SUBQUERY] Complete VFP-compatible scalar, EXISTS, IN, NOT IN, and quantified-subquery semantics, especially NULL and empty-result behavior.
@@ -36,8 +36,8 @@
 [TESTS] Add VFP-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects.
 [TESTS] Add randomized or property-based optimized-versus-baseline comparisons for predicates, joins, and subqueries.
 [TESTS] Add failure-path coverage for temporary cursor and file cleanup, DBC consistency, and restoration of selected work area and record positions.
-[REFACTOR] Continue splitting SELECT execution into result materialization units; source preparation, projection preparation, UNION execution, LEFT OUTER JOIN row preparation, aggregate coordination, and inner/hash join planning are now isolated.
-[REFACTOR] Consolidate remaining expression-fact traversals, subquery preparation, and SQL equality-key handling; external-reference checks now use one dependency traversal per expression.
+[REFACTOR] Keep SELECT execution coordination readable; source and projection preparation, UNION execution, LEFT OUTER JOIN row preparation, aggregate coordination, join planning, and WHERE-plan preparation are isolated, while row filtering and result materialization remain coordinated in one loop.
+[REFACTOR] WHERE preparation now uses one expression-analysis pass for NULL sensitivity, scalar/quantified subqueries, and negated membership; subquery preparation and SQL equality-key handling still have separate traversals to review.
 [REFACTOR] Revisit separating subquery execution results from parsed expression contexts; deferred while UPDATE subquery support is implemented over the current infrastructure.
 [REFACTOR] Replace regex-only command parsing where nested expressions or quoting make it fragile, and share parser contexts across DDL entry points.
 [DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.

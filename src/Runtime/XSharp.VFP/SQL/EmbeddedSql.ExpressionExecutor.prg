@@ -18,16 +18,18 @@ INTERNAL CLASS SqlExpressionFacts
     INTERNAL ContainsSubquery AS LOGIC
     INTERNAL ContainsScalarOrQuantifiedSubquery AS LOGIC
     INTERNAL ContainsNullSensitiveOperation AS LOGIC
+    INTERNAL ContainsNegatedMembership AS LOGIC
     INTERNAL ContainsPotentiallyVolatileOperation AS LOGIC
 END CLASS
 
 INTERNAL STATIC CLASS SqlExpressionAnalysis
     INTERNAL STATIC METHOD Analyze(expression AS SqlExpressionContext) AS SqlExpressionFacts
         VAR facts := SqlExpressionFacts{}
-        Visit(expression, facts)
+        Visit(expression, facts, FALSE)
         RETURN facts
 
-    PRIVATE STATIC METHOD Visit(expression AS SqlExpressionContext, facts AS SqlExpressionFacts) AS VOID
+    PRIVATE STATIC METHOD Visit(expression AS SqlExpressionContext, facts AS SqlExpressionFacts, ;
+        negated := FALSE AS LOGIC) AS VOID
         IF expression == NULL
             RETURN
         ENDIF
@@ -41,32 +43,40 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
             IF subquery:IsIn()
                 facts:ContainsNullSensitiveOperation := TRUE
             ENDIF
-            Visit(subquery:ValueExpression, facts)
+            IF subquery:IsIn() .AND. negated
+                facts:ContainsNegatedMembership := TRUE
+            ENDIF
+            Visit(subquery:ValueExpression, facts, FALSE)
         ELSEIF expression IS SqlCompareExpressionContext VAR compare
             facts:ContainsNullSensitiveOperation := TRUE
-            Visit(compare:Left, facts)
-            Visit(compare:Right, facts)
+            Visit(compare:Left, facts, FALSE)
+            Visit(compare:Right, facts, FALSE)
         ELSEIF expression IS SqlLogicExpressionContext VAR logicalExpression
             facts:ContainsNullSensitiveOperation := TRUE
-            Visit(logicalExpression:Left, facts)
-            Visit(logicalExpression:Right, facts)
+            Visit(logicalExpression:Left, facts, FALSE)
+            Visit(logicalExpression:Right, facts, FALSE)
         ELSEIF expression IS SqlBinaryExpressionContext VAR binary
-            Visit(binary:Left, facts)
-            Visit(binary:Right, facts)
+            Visit(binary:Left, facts, negated)
+            Visit(binary:Right, facts, negated)
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
+            LOCAL negatedChild := negated AS LOGIC
             IF prefix:Op != NULL .AND. prefix:Op:Type == XTokenType.NOT
                 facts:ContainsNullSensitiveOperation := TRUE
+                negatedChild := TRUE
             ENDIF
-            Visit(prefix:Expr, facts)
+            Visit(prefix:Expr, facts, negatedChild)
         ELSEIF expression IS SqlParenExpressionContext VAR paren
-            Visit(paren:Expr, facts)
+            Visit(paren:Expr, facts, negated)
         ELSEIF expression IS SqlAggregateExpressionContext VAR aggregate
-            Visit(aggregate:Argument, facts)
+            Visit(aggregate:Argument, facts, FALSE)
         ELSEIF expression IS SqlInListExpressionContext VAR inList
             facts:ContainsNullSensitiveOperation := TRUE
-            Visit(inList:ValueExpression, facts)
+            IF negated
+                facts:ContainsNegatedMembership := TRUE
+            ENDIF
+            Visit(inList:ValueExpression, facts, FALSE)
             FOREACH VAR item IN inList:Items
-                Visit(item, facts)
+                Visit(item, facts, FALSE)
             NEXT
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
             facts:ContainsPotentiallyVolatileOperation := TRUE
@@ -74,13 +84,13 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
                 facts:ContainsNullSensitiveOperation := TRUE
             ENDIF
             FOREACH VAR argument IN functionCall:Exprs
-                Visit(argument, facts)
+                Visit(argument, facts, FALSE)
             NEXT
         ELSEIF expression IS SqlSimpleExpressionContext
             facts:ContainsPotentiallyVolatileOperation := TRUE
         ELSEIF expression IS SqlCompositeExpressionContext VAR composite
             FOREACH VAR child IN composite:Exprs
-                Visit(child, facts)
+                Visit(child, facts, negated)
             NEXT
         ENDIF
 END CLASS

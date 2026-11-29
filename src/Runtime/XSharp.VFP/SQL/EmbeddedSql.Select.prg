@@ -48,6 +48,17 @@ INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRo
         RETURN left:Sequence:CompareTo(right:Sequence)
 END CLASS
 
+/// Prepared WHERE execution state for a single SELECT. Correlated predicate
+/// source and code are copied into execution locals so they can be rebuilt per row.
+INTERNAL CLASS SqlSelectWherePlan
+    INTERNAL HasWhereClause AS LOGIC
+    INTERNAL HasCorrelatedWhere AS LOGIC
+    INTERNAL WhereClause AS STRING
+    INTERNAL WhereCodeBlock AS CODEBLOCK
+    INTERNAL ThreeValueWhere AS SqlExpressionPlan
+    INTERNAL CorrelatedInPlan AS SqlCorrelatedInPlan
+END CLASS
+
 INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelatedInPlans AS INT
     INTERNAL STATIC HashJoins AS INT
@@ -403,42 +414,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             THROW Error{"Could not create result table: " + resultTable}
         ENDIF
 
-        // Resolve WHERE clause
-        LOCAL whereClause AS STRING
-        LOCAL whereCodeBlock := NULL AS CODEBLOCK
-        LOCAL hasWhereClause AS LOGIC
-        LOCAL hasCorrelatedWhere := FALSE AS LOGIC
-        LOCAL threeValueWhere := NULL AS SqlExpressionPlan
-        LOCAL correlatedInPlan AS SqlCorrelatedInPlan
         LOCAL expressionEvaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases} AS SqlExpressionEvaluationContext
-        correlatedInPlan := NULL
-        hasWhereClause := FALSE
-        IF selectCtx:WhereClause != NULL
-            IF SqlOptimizationsEnabled() .AND. tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
-               selectCtx:WhereClause IS SqlSubqueryExpressionContext VAR correlatedInExpression .AND. ;
-               correlatedInExpression:IsIn()
-                correlatedInPlan := TryCreateCorrelatedInPlan( ;
-                    correlatedInExpression, selectCtx:TableAliases, (STRING)tableNames[1])
-            ENDIF
-            IF correlatedInPlan == NULL
-                hasCorrelatedWhere := HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases)
-                PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, hasCorrelatedWhere)
-                IF SqlExpressionExecutor.ContainsNullSensitiveExpression(selectCtx:WhereClause) .OR. ;
-                   ContainsScalarSubquery(selectCtx:WhereClause) .OR. ;
-                   ContainsNegatedMembership(selectCtx:WhereClause)
-                    threeValueWhere := SqlExpressionExecutor.CompilePredicate( ;
-                        selectCtx:WhereClause, expressionEvaluationContext)
-                ELSE
-                    whereClause := selectCtx:WhereClause:ToResolvedString(selectCtx:TableAliases)
-                    whereCodeBlock := MCompile(whereClause)
-                ENDIF
-            ELSE
-                // The semi-join plan evaluates the root predicate directly and
-                // does not need a generated INLIST expression.
-                whereClause := ""
-            ENDIF
-            hasWhereClause := TRUE
-        ENDIF
+        VAR wherePlan := PrepareSelectWherePlan(selectCtx, tableNames, expressionEvaluationContext)
+        LOCAL whereClause := wherePlan:WhereClause AS STRING
+        LOCAL whereCodeBlock := wherePlan:WhereCodeBlock AS CODEBLOCK
+        LOCAL hasWhereClause := wherePlan:HasWhereClause AS LOGIC
+        LOCAL hasCorrelatedWhere := wherePlan:HasCorrelatedWhere AS LOGIC
+        LOCAL threeValueWhere := wherePlan:ThreeValueWhere AS SqlExpressionPlan
+        LOCAL correlatedInPlan := wherePlan:CorrelatedInPlan AS SqlCorrelatedInPlan
 
         VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext)
         VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, hasCorrelatedWhere, ;
@@ -662,6 +645,41 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
 
         RETURN
+
+    PRIVATE STATIC METHOD PrepareSelectWherePlan(selectCtx AS FoxSelectContext, ;
+        tableNames AS ARRAY, expressionContext AS SqlExpressionEvaluationContext) AS SqlSelectWherePlan
+        VAR plan := SqlSelectWherePlan{}
+        IF selectCtx:WhereClause == NULL
+            RETURN plan
+        ENDIF
+
+        plan:HasWhereClause := TRUE
+        IF SqlOptimizationsEnabled() .AND. tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
+           selectCtx:WhereClause IS SqlSubqueryExpressionContext VAR correlatedInExpression .AND. ;
+           correlatedInExpression:IsIn()
+            plan:CorrelatedInPlan := TryCreateCorrelatedInPlan( ;
+                correlatedInExpression, selectCtx:TableAliases, (STRING)tableNames[1])
+        ENDIF
+
+        IF plan:CorrelatedInPlan == NULL
+            plan:HasCorrelatedWhere := HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases)
+            PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, plan:HasCorrelatedWhere)
+            VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
+            IF whereFacts:ContainsNullSensitiveOperation .OR. ;
+               whereFacts:ContainsScalarOrQuantifiedSubquery .OR. ;
+               whereFacts:ContainsNegatedMembership
+                plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate( ;
+                    selectCtx:WhereClause, expressionContext)
+            ELSE
+                plan:WhereClause := selectCtx:WhereClause:ToResolvedString(selectCtx:TableAliases)
+                plan:WhereCodeBlock := MCompile(plan:WhereClause)
+            ENDIF
+        ELSE
+            // The semi-join plan evaluates the root predicate directly and
+            // does not need a generated INLIST expression.
+            plan:WhereClause := ""
+        ENDIF
+        RETURN plan
 
     PRIVATE STATIC METHOD CopySelectBranch(source AS FoxSelectContext, targetCursor AS STRING) AS FoxSelectContext
         LOCAL branch := FoxSelectContext{} AS FoxSelectContext

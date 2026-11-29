@@ -1430,12 +1430,71 @@ FUNCTION TestUpdateFrom() AS VOID
         THROW Exception{"UPDATE FROM must not modify source rows"}
     ENDIF
 
+    CREATE CURSOR update_derived_target (Id I, Value I NULL)
+    CREATE CURSOR update_derived_source (Id I, Delta I)
+    INSERT INTO update_derived_target VALUES (1, 0)
+    INSERT INTO update_derived_target VALUES (2, 0)
+    INSERT INTO update_derived_target VALUES (3, 0)
+    INSERT INTO update_derived_source VALUES (1, 11)
+    INSERT INTO update_derived_source VALUES (2, 22)
+    UPDATE update_derived_target SET Value = d.Delta ;
+        FROM (SELECT Id, Delta FROM update_derived_source) AS d ;
+        WHERE update_derived_target.Id = d.Id
+    IF _TALLY != 2
+        THROW Exception{"UPDATE FROM derived SELECT should tally matched target rows"}
+    ENDIF
+    DbSelectArea("update_derived_target")
+    DbGoto(1)
+    IF update_derived_target->Value != 11
+        THROW Exception{"UPDATE FROM derived SELECT should assign its projected source value"}
+    ENDIF
+    DbSkip(1)
+    IF update_derived_target->Value != 22
+        THROW Exception{"UPDATE FROM derived SELECT should update each matched row"}
+    ENDIF
+    DbSkip(1)
+    IF update_derived_target->Value != 0
+        THROW Exception{"UPDATE FROM derived SELECT should preserve unmatched rows"}
+    ENDIF
+
+    CREATE CURSOR update_scalar_target (Id I, Value I NULL)
+    CREATE CURSOR update_scalar_source (Id I, Value I)
+    INSERT INTO update_scalar_target VALUES (1, 0)
+    INSERT INTO update_scalar_target VALUES (2, 0)
+    INSERT INTO update_scalar_target VALUES (3, 0)
+    INSERT INTO update_scalar_source VALUES (1, 101)
+    INSERT INTO update_scalar_source VALUES (2, 202)
+    UPDATE update_scalar_target SET Value = ;
+        (SELECT s.Value FROM update_scalar_source s WHERE s.Id = update_scalar_target.Id)
+    IF _TALLY != 3
+        THROW Exception{"UPDATE scalar SET subquery should tally each target row"}
+    ENDIF
+    DbSelectArea("update_scalar_target")
+    DbGoto(1)
+    IF update_scalar_target->Value != 101
+        THROW Exception{"Correlated UPDATE SET subquery should use the current target row"}
+    ENDIF
+    DbSkip(1)
+    IF update_scalar_target->Value != 202
+        THROW Exception{"Correlated UPDATE SET subquery should refresh for each target row"}
+    ENDIF
+    DbSkip(1)
+    IF !IsNull(update_scalar_target->Value)
+        THROW Exception{"Empty UPDATE SET subquery should assign NULL"}
+    ENDIF
+
     IF Used("update_from_target")
         DbCloseArea("update_from_target")
     ENDIF
     IF Used("update_from_source")
         DbCloseArea("update_from_source")
     ENDIF
+    FOREACH VAR updateAlias IN <STRING>{"update_derived_target", "update_derived_source", ;
+                                        "update_scalar_target", "update_scalar_source"}
+        IF Used(updateAlias)
+            (updateAlias)->DbCloseArea()
+        ENDIF
+    NEXT
     RETURN
 
 FUNCTION TestDeleteJoin() AS VOID

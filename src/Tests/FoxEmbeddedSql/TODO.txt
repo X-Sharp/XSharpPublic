@@ -38,6 +38,7 @@
 [TESTS] Add failure-path coverage for temporary cursor and file cleanup, DBC consistency, and restoration of selected work area and record positions.
 [REFACTOR] Continue splitting SELECT execution into result materialization units; source preparation, projection preparation, UNION execution, LEFT OUTER JOIN row preparation, aggregate coordination, and inner/hash join planning are now isolated.
 [REFACTOR] Consolidate remaining expression-fact traversals, subquery preparation, and SQL equality-key handling; external-reference checks now use one dependency traversal per expression.
+[REFACTOR] Revisit separating subquery execution results from parsed expression contexts; deferred while UPDATE subquery support is implemented over the current infrastructure.
 [REFACTOR] Replace regex-only command parsing where nested expressions or quoting make it fragile, and share parser contexts across DDL entry points.
 [DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [SELECT] Fix automatic source opening: DbSelectArea throws for an unopened table alias before OpenArea can try to open it; then verify VFP work-area behavior on success and failure across aliases, joins, and subqueries (after a projection error X# leaves the source open with no active alias, while VFP 9 leaves it open and selected).

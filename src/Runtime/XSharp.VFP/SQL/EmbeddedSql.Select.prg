@@ -324,31 +324,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         NEXT
 
-        // Open all tables (for cross join implementation)
-        LOCAL tableNames AS ARRAY
-        LOCAL originalAreas AS ARRAY
-
-        tableNames := {}
-        originalAreas := {}
-
-        FOR LOCAL i := 0 AS INT TO selectCtx:TableList:Count - 1
-            LOCAL tableName AS STRING
-            tableName := selectCtx:TableList[i]
-
-            // Check if the table was already open before we opened it
-            LOCAL wasAlreadyOpen AS LOGIC
-            wasAlreadyOpen := DbSelectArea(tableName)  // This selects the area if it's open
-            AAdd(originalAreas, wasAlreadyOpen)
-
-            IF !wasAlreadyOpen
-                // If not already open, open it
-                IF ! FoxEmbeddedSQL.OpenArea(tableName)
-                    THROW Error{"Could not open table: " + tableName}
-                ENDIF
-            ENDIF
-
-            AAdd(tableNames, tableName)
-        NEXT
+        LOCAL sourceSet := PrepareSelectSources(selectCtx:TableList) AS SqlSelectSourceSet
+        LOCAL tableNames := sourceSet:TableNames AS ARRAY
 
         // Prepare uncorrelated projection subqueries once. Correlated values are
         // deferred until their current outer row or group is positioned.
@@ -716,12 +693,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             NEXT
         ENDIF
 
-        // Close tables that weren't originally open
-        FOR LOCAL i := 1 AS DWORD TO ALen(tableNames)
-            IF !originalAreas[i]
-                (tableNames[i])->DbCloseArea()
-            ENDIF
-        NEXT
+        sourceSet:CloseNewlyOpenedSources()
 
         // Set the result table as the current work area
         DbSelectArea(resultTable)

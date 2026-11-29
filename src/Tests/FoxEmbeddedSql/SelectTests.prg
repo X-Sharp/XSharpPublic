@@ -879,6 +879,72 @@ FUNCTION TestSelectCursorReuse() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestSelectSourceWorkAreaOwnership() AS VOID
+    LOCAL projectionErrorCaught := FALSE AS LOGIC
+
+    CREATE CURSOR SrcScopeA (Id I)
+    CREATE CURSOR SrcScopeB (Id I)
+    TRY
+        INSERT INTO SrcScopeA VALUES (1)
+        INSERT INTO SrcScopeA VALUES (2)
+        INSERT INTO SrcScopeB VALUES (1)
+        INSERT INTO SrcScopeB VALUES (2)
+
+        // Sources already owned by the caller remain open after SELECT.
+        SELECT a.Id FROM SrcScopeA a INTO CURSOR SrcAutoResult
+        VerifyTable(2, "SELECT should return rows from an open source", FALSE)
+        IF !Used("SrcScopeA") .OR. Alias() != "SRCAUTORESULT"
+            THROW Exception{"A successful SELECT should preserve its open source and select its result"}
+        ENDIF
+        USE IN SrcAutoResult
+
+        // The ownership behavior applies to each source in a join.
+        SELECT a.Id FROM SrcScopeA a INNER JOIN SrcScopeB b ON a.Id = b.Id ;
+            INTO CURSOR SrcJoinResult
+        VerifyTable(2, "SELECT should return rows from open join sources", FALSE)
+        IF !Used("SrcScopeA") .OR. !Used("SrcScopeB") .OR. Alias() != "SRCJOINRESULT"
+            THROW Exception{"A successful joined SELECT should preserve its open sources and select its result"}
+        ENDIF
+        USE IN SrcJoinResult
+
+        // Projection validation fails after selecting the source. Preserve the
+        // current error-path work-area behavior.
+        TRY
+            SELECT ISNULL(Id) + 1 AS InvalidValue FROM SrcScopeA INTO CURSOR SrcErrorResult
+        CATCH AS Exception
+            projectionErrorCaught := TRUE
+        END TRY
+        IF !projectionErrorCaught
+            THROW Exception{"The invalid projection should fail"}
+        ENDIF
+        IF !Used("SrcScopeA")
+            THROW Exception{"A projection error should leave its source open"}
+        ENDIF
+        IF Alias() != ""
+            THROW Exception{"A projection error should preserve the current empty active-alias state"}
+        ENDIF
+        IF Used("SrcErrorResult")
+            THROW Exception{"A failed projection should not leave a result cursor open"}
+        ENDIF
+    FINALLY
+        IF Used("SrcAutoResult")
+            USE IN SrcAutoResult
+        ENDIF
+        IF Used("SrcJoinResult")
+            USE IN SrcJoinResult
+        ENDIF
+        IF Used("SrcErrorResult")
+            USE IN SrcErrorResult
+        ENDIF
+        IF Used("SrcScopeA")
+            USE IN SrcScopeA
+        ENDIF
+        IF Used("SrcScopeB")
+            USE IN SrcScopeB
+        ENDIF
+    END TRY
+    RETURN
+
 FUNCTION TestInsertFromSelect() AS VOID
     LOCAL previousErrorBlock := ErrorBlock() AS USUAL
     LOCAL mismatchErrorCaught := FALSE AS LOGIC

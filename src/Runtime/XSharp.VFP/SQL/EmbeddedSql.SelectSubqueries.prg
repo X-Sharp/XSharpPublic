@@ -15,6 +15,46 @@ using System.Collections.Generic
 
 BEGIN NAMESPACE XSharp.VFP
 
+/// Owns the temporary cursor and work-area changes for one subquery execution.
+INTERNAL CLASS SqlSubqueryCursorExecution
+    INTERNAL Query AS FoxSelectContext
+    INTERNAL Alias AS STRING
+    PRIVATE _previousTarget AS STRING
+    PRIVATE _savedArea AS DWORD
+    PRIVATE _addedAliases AS List<STRING>
+
+    INTERNAL CONSTRUCTOR(query AS FoxSelectContext, outerAliases AS Dictionary<STRING,STRING>, correlated AS LOGIC)
+        SELF:Query := query
+        SELF:Alias := "SQ" + Guid.NewGuid():ToString("N"):Substring(0, 8)
+        SELF:_previousTarget := query:TargetCursor
+        SELF:_savedArea := VoDbGetSelect()
+        SELF:_addedAliases := List<STRING>{}
+        query:TargetCursor := SELF:Alias
+        IF correlated
+            FOREACH VAR outerAlias IN outerAliases
+                IF !query:TableAliases:ContainsKey(outerAlias:Key)
+                    query:TableAliases[outerAlias:Key] := outerAlias:Value
+                    SELF:_addedAliases:Add(outerAlias:Key)
+                ENDIF
+            NEXT
+        ENDIF
+
+    INTERNAL METHOD Execute() AS VOID
+        FoxEmbeddedSQL.ExecuteSelect(SELF:Query)
+
+    INTERNAL METHOD Dispose() AS VOID
+        SELF:Query:TargetCursor := SELF:_previousTarget
+        FOREACH VAR aliasName IN SELF:_addedAliases
+            SELF:Query:TableAliases:Remove(aliasName)
+        NEXT
+        IF Used(SELF:Alias)
+            (SELF:Alias)->DbCloseArea()
+        ENDIF
+        IF SELF:_savedArea > 0
+            DbSelectArea(SELF:_savedArea)
+        ENDIF
+END CLASS
+
 PARTIAL STATIC CLASS FoxEmbeddedSQL
     INTERNAL STATIC METHOD PrepareDeleteInPredicate(expression AS SqlExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, tableName AS STRING, candidateRows OUT List<LONG>) AS SqlExpressionPlan
@@ -120,23 +160,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     RETURN
                 ENDIF
             ENDIF
-            LOCAL scalarAlias := "SQ" + Guid.NewGuid():ToString("N"):Substring(0, 8) AS STRING
-            LOCAL savedScalarArea := VoDbGetSelect() AS DWORD
-            LOCAL previousScalarTarget := scalarQuery:TargetCursor AS STRING
-            LOCAL addedScalarAliases := List<STRING>{} AS List<STRING>
+            VAR scalarExecution := SqlSubqueryCursorExecution{scalarQuery, outerTableAliases, scalarCorrelated}
             scalarExpression:IsPrepared := FALSE
             TRY
-                scalarQuery:TargetCursor := scalarAlias
-                IF scalarCorrelated
-                    FOREACH VAR outerAlias IN outerTableAliases
-                        IF !scalarQuery:TableAliases:ContainsKey(outerAlias:Key)
-                            scalarQuery:TableAliases[outerAlias:Key] := outerAlias:Value
-                            addedScalarAliases:Add(outerAlias:Key)
-                        ENDIF
-                    NEXT
-                ENDIF
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ScalarExecutions)
-                ExecuteSelect(scalarQuery)
+                scalarExecution:Execute()
+                VAR scalarAlias := scalarExecution:Alias
                 IF !Used(scalarAlias) .OR. (scalarAlias)->FCount() != 1
                     THROW Error{"Scalar subquery must return exactly one column"}
                 ENDIF
@@ -155,16 +184,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     scalarMemo:Values[scalarMemoKey] := scalarExpression:Value
                 ENDIF
             FINALLY
-                scalarQuery:TargetCursor := previousScalarTarget
-                FOREACH VAR outerAlias IN addedScalarAliases
-                    scalarQuery:TableAliases:Remove(outerAlias)
-                NEXT
-                IF Used(scalarAlias)
-                    (scalarAlias)->DbCloseArea()
-                ENDIF
-                IF savedScalarArea > 0
-                    DbSelectArea(savedScalarArea)
-                ENDIF
+                scalarExecution:Dispose()
             END TRY
             RETURN
         ENDIF
@@ -190,23 +210,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 existsExpression:IsPrepared := TRUE
                 RETURN
             ENDIF
-            LOCAL existsAlias := "SQ" + Guid.NewGuid():ToString("N"):Substring(0, 8) AS STRING
-            LOCAL savedExistsArea := VoDbGetSelect() AS DWORD
-            LOCAL addedExistsAliases := List<STRING>{} AS List<STRING>
-            LOCAL previousTarget := existsQuery:TargetCursor AS STRING
+            VAR existsExecution := SqlSubqueryCursorExecution{existsQuery, outerTableAliases, existsCorrelated}
             existsExpression:IsPrepared := FALSE
             TRY
-                existsQuery:TargetCursor := existsAlias
-                IF existsCorrelated
-                    FOREACH VAR outerAlias IN outerTableAliases
-                        IF !existsQuery:TableAliases:ContainsKey(outerAlias:Key)
-                            existsQuery:TableAliases[outerAlias:Key] := outerAlias:Value
-                            addedExistsAliases:Add(outerAlias:Key)
-                        ENDIF
-                    NEXT
-                ENDIF
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExistsExecutions)
-                ExecuteSelect(existsQuery)
+                existsExecution:Execute()
+                VAR existsAlias := existsExecution:Alias
                 IF !Used(existsAlias)
                     THROW Error{"EXISTS subquery did not produce a result cursor"}
                 ENDIF
@@ -214,16 +223,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 existsExpression:HasRows := !(existsAlias)->Eof()
                 existsExpression:IsPrepared := TRUE
             FINALLY
-                existsQuery:TargetCursor := previousTarget
-                FOREACH VAR outerAlias IN addedExistsAliases
-                    existsQuery:TableAliases:Remove(outerAlias)
-                NEXT
-                IF Used(existsAlias)
-                    (existsAlias)->DbCloseArea()
-                ENDIF
-                IF savedExistsArea > 0
-                    DbSelectArea(savedExistsArea)
-                ENDIF
+                existsExecution:Dispose()
             END TRY
             RETURN
         ENDIF
@@ -246,25 +246,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF subquery:SelectList:Count != 1
                 THROW Error{"IN subquery must return exactly one column"}
             ENDIF
-            LOCAL alias := "SQ" + Guid.NewGuid():ToString("N"):Substring(0, 8) AS STRING
-            LOCAL previousInTarget := subquery:TargetCursor AS STRING
-            subquery:TargetCursor := alias
-            VAR savedArea := VoDbGetSelect()
-            LOCAL addedOuterAliases := List<STRING>{} AS List<STRING>
+            VAR inExecution := SqlSubqueryCursorExecution{subquery, outerTableAliases, isCorrelated}
             inExpression:IsPrepared := FALSE
             TRY
                 // Correlated names are lexical references, not additional FROM
                 // sources. Add their parent alias mappings only while resolving
                 // and executing this inner SELECT.
-                IF isCorrelated
-                    FOREACH VAR outerAlias IN outerTableAliases
-                        IF !subquery:TableAliases:ContainsKey(outerAlias:Key)
-                            subquery:TableAliases[outerAlias:Key] := outerAlias:Value
-                            addedOuterAliases:Add(outerAlias:Key)
-                        ENDIF
-                    NEXT
-                ENDIF
-                ExecuteSelect(subquery)
+                inExecution:Execute()
+                VAR alias := inExecution:Alias
                 IF !Used(alias)
                     THROW Error{"IN subquery did not produce a result cursor"}
                 ENDIF
@@ -280,16 +269,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 inExpression:Values := values
                 inExpression:IsPrepared := TRUE
             FINALLY
-                subquery:TargetCursor := previousInTarget
-                FOREACH VAR outerAlias IN addedOuterAliases
-                    subquery:TableAliases:Remove(outerAlias)
-                NEXT
-                IF Used(alias)
-                    (alias)->DbCloseArea()
-                ENDIF
-                IF savedArea > 0
-                    DbSelectArea(savedArea)
-                ENDIF
+                inExecution:Dispose()
             END TRY
             RETURN
         ENDIF
@@ -312,22 +292,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF quantifiedQuery:SelectList:Count != 1
                 THROW Error{"Quantified subquery must return exactly one column"}
             ENDIF
-            LOCAL quantifiedAlias := "SQ" + Guid.NewGuid():ToString("N"):Substring(0, 8) AS STRING
-            LOCAL previousQuantifiedTarget := quantifiedQuery:TargetCursor AS STRING
-            quantifiedQuery:TargetCursor := quantifiedAlias
-            VAR savedQuantifiedArea := VoDbGetSelect()
-            LOCAL addedQuantifiedAliases := List<STRING>{} AS List<STRING>
+            VAR quantifiedExecution := SqlSubqueryCursorExecution{quantifiedQuery, outerTableAliases, isQuantifiedCorrelated}
             quantifiedExpression:IsPrepared := FALSE
             TRY
-                IF isQuantifiedCorrelated
-                    FOREACH VAR outerAlias IN outerTableAliases
-                        IF !quantifiedQuery:TableAliases:ContainsKey(outerAlias:Key)
-                            quantifiedQuery:TableAliases[outerAlias:Key] := outerAlias:Value
-                            addedQuantifiedAliases:Add(outerAlias:Key)
-                        ENDIF
-                    NEXT
-                ENDIF
-                ExecuteSelect(quantifiedQuery)
+                quantifiedExecution:Execute()
+                VAR quantifiedAlias := quantifiedExecution:Alias
                 IF !Used(quantifiedAlias) .OR. (quantifiedAlias)->FCount() != 1
                     THROW Error{"Quantified subquery must return exactly one column"}
                 ENDIF
@@ -340,16 +309,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 quantifiedExpression:Values := quantifiedValues
                 quantifiedExpression:IsPrepared := TRUE
             FINALLY
-                quantifiedQuery:TargetCursor := previousQuantifiedTarget
-                FOREACH VAR outerAlias IN addedQuantifiedAliases
-                    quantifiedQuery:TableAliases:Remove(outerAlias)
-                NEXT
-                IF Used(quantifiedAlias)
-                    (quantifiedAlias)->DbCloseArea()
-                ENDIF
-                IF savedQuantifiedArea > 0
-                    DbSelectArea(savedQuantifiedArea)
-                ENDIF
+                quantifiedExecution:Dispose()
             END TRY
             RETURN
         ENDIF

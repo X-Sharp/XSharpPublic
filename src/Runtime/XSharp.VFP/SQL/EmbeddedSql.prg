@@ -286,7 +286,7 @@ FUNCTION __SqlInsertValues(sTable as STRING, aFields as ARRAY, aValues as ARRAY)
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, sSelect AS STRING) AS LOGIC
     LOCAL savedArea := VoDbGetSelect() AS DWORD
-    LOCAL resultAlias := "SQLINSERT" + Guid.NewGuid():ToString("N"):Substring(0, 8) AS STRING
+    LOCAL resultAlias := SqlTemporaryNames.NewAlias("SQLINSERT") AS STRING
     LOCAL resultPath := "" AS STRING
     LOCAL insertedCount := 0 AS LONG
 
@@ -403,7 +403,7 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
         if (oContext != NULL)
             IF !String.IsNullOrEmpty(oContext:TargetArray)
                 LOCAL originalTargetCursor := oContext:TargetCursor AS STRING
-                LOCAL arrayCursor := "SQLARRAY" + System.Guid.NewGuid():ToString("N"):Substring(0, 8) AS STRING
+                LOCAL arrayCursor := SqlTemporaryNames.NewAlias("SQLARRAY") AS STRING
                 LOCAL cursorPath := "" AS STRING
                 TRY
                     oContext:TargetCursor := arrayCursor
@@ -433,7 +433,7 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
                 END TRY
             ELSEIF !String.IsNullOrEmpty(oContext:TargetTable)
                 LOCAL originalTargetCursor := oContext:TargetCursor AS STRING
-                LOCAL tableCursor := "SQLTABLE" + System.Guid.NewGuid():ToString("N"):Substring(0, 8) AS STRING
+                LOCAL tableCursor := SqlTemporaryNames.NewAlias("SQLTABLE") AS STRING
                 LOCAL cursorPath := "" AS STRING
                 TRY
                     oContext:TargetCursor := tableCursor
@@ -499,7 +499,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR cTable := oTable:Name
             VAR cAlias := Path.GetFileNameWithoutExtension(oTable:Name)
             if oTable:IsCursor
-                cTable := Path.Combine(Path.GetTempPath(), System.Guid.NewGuid():ToString("N") + ".dbf")
+                cTable := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
                 cAlias := oTable:Name
             ENDIF
             if RuntimeState.Workareas:FindAlias(cAlias) != 0
@@ -661,7 +661,7 @@ STATIC METHOD SqlAlterTable(table as FoxAlterTableContext) AS LOGIC
     LOCAL oldMemo := Path.ChangeExtension(oldFile, memoExt) AS STRING
     LOCAL oldCdx := Path.ChangeExtension(oldFile, ".CDX") AS STRING
     LOCAL directory := Path.GetDirectoryName(oldFile) AS STRING
-    LOCAL uniquePart := Guid.NewGuid():ToString("N") AS STRING
+    LOCAL uniquePart := SqlTemporaryNames.NewToken() AS STRING
     LOCAL tempBase := Path.Combine(directory, "_SQLALT" + uniquePart) AS STRING
     LOCAL newFile := Path.ChangeExtension(tempBase, Path.GetExtension(oldFile)) AS STRING
     LOCAL newMemo := Path.ChangeExtension(tempBase, memoExt) AS STRING
@@ -678,7 +678,7 @@ STATIC METHOD SqlAlterTable(table as FoxAlterTableContext) AS LOGIC
     LOCAL cdxMoved := FALSE AS LOGIC
     LOCAL replacementInstalled := FALSE AS LOGIC
     LOCAL committed := FALSE AS LOGIC
-    LOCAL tempAlias := "SQLALT" + uniquePart:Substring(0, 8) AS STRING
+    LOCAL tempAlias := SqlTemporaryNames.NewAliasWithToken("SQLALT", uniquePart) AS STRING
 
     IF oRdd IS XSharp.RDD.IVfpLinked VAR linkedTable
         linkedVfp := linkedTable

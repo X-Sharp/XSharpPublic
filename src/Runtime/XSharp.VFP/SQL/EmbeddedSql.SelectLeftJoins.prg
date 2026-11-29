@@ -158,9 +158,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             THROW Error{"Could not open LEFT JOIN source table: " + sourceAlias}
         ENDIF
 
-        VAR temporaryAlias := "FOXOUTER" + Guid.NewGuid():ToString("N"):Substring(0, 8):ToUpper()
-        temporaryPath := System.IO.Path.Combine(System.IO.Path.GetTempPath(), ;
-            "foxouter_" + Guid.NewGuid():ToString("N") + ".dbf")
+        VAR temporaryAlias := SqlTemporaryNames.NewAlias("FOXOUTER")
+        temporaryPath := SqlTemporaryNames.NewTemporaryPath("foxouter_", ".dbf")
         LOCAL temporaryCreated := FALSE AS LOGIC
         nullRecordNumber := 0
         TRY

@@ -143,6 +143,7 @@ FUNCTION Start(args AS STRING[]) AS VOID STRICT
     RegisterTest("TestUnionFunctionality [baseline]", { => TestUnionFunctionality() }, TRUE)
     RegisterTest("TestDeletedCandidateRows [optimized]", { => TestDeletedCandidateRows() })
     RegisterTest("TestDeletedCandidateRows [baseline]", { => TestDeletedCandidateRows() }, TRUE)
+    RegisterTest("TestTemporarySqlNames", { => TestTemporarySqlNames() })
     RegisterTest("TestHashJoin [optimized]", { => TestHashJoin() })
     RegisterTest("TestHashJoin [baseline]", { => TestHashJoin() }, TRUE)
     RegisterTest("TestIndexJoin [optimized]", { => TestIndexJoin() })

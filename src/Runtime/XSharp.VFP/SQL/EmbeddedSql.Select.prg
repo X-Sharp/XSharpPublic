@@ -259,7 +259,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         VAR execution := SqlDerivedTableExecution{}
                         execution:SourceIndex := tableIndex
                         execution:Alias := sourceAlias
-                        execution:CursorName := "DT" + Guid.NewGuid():ToString("N"):Substring(0, 8)
+                        execution:CursorName := SqlTemporaryNames.NewAlias("DT")
                         execution:OriginalTableName := sourceAlias
                         execution:OriginalAliasTarget := selectCtx:TableAliases[sourceAlias]
                         IF tableIndex > 0 .AND. !selectCtx:HasNestedJoinGroups
@@ -396,8 +396,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         // Create the result table
         LOCAL tempPath AS STRING
-        tempPath := System.IO.Path.Combine(System.IO.Path.GetTempPath(), ;
-            System.Guid.NewGuid():ToString("N") + ".dbf")
+        tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
 
         TRY
         IF ! DbCreate(tempPath, fieldList, "DBFVFP", existingResultArea == 0, resultTable)

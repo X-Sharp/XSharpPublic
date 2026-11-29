@@ -404,7 +404,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
 
-        LOCAL innerAlias := "SQ" + Guid.NewGuid():ToString("N"):Substring(0, 8) AS STRING
+        LOCAL innerAlias := SqlTemporaryNames.NewAlias("SQ") AS STRING
         VAR innerSelect := CopySelectBranch(subquery, innerAlias)
         innerSelect:WhereClause := innerOnlyWhere
         VAR expandedSelectList := List<SqlExpressionContext>{}

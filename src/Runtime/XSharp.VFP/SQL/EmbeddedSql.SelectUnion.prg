@@ -75,8 +75,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 (resultAlias)->DbCloseArea()
             ENDIF
 
-            LOCAL tempPath := System.IO.Path.Combine(System.IO.Path.GetTempPath(), ;
-                System.Guid.NewGuid():ToString("N") + ".dbf") AS STRING
+            LOCAL tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf") AS STRING
             IF !DbCreate(tempPath, firstStruct, "DBFVFP", TRUE, resultAlias)
                 THROW Error{"Could not create UNION result table: " + resultAlias}
             ENDIF

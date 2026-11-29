@@ -276,7 +276,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             execution:Query := query
             execution:SourceIndex := sourceIndex
             execution:Alias := sourceAlias
-            execution:CursorName := "UPD" + Guid.NewGuid():ToString("N"):Substring(0, 8):ToUpper()
+            execution:CursorName := SqlTemporaryNames.NewAlias("UPD")
             execution:OriginalTableName := source:TableList[sourceIndex]
             execution:OriginalAliasTarget := source:TableAliases[sourceAlias]
             execution:OriginalTargetCursor := query:TargetCursor

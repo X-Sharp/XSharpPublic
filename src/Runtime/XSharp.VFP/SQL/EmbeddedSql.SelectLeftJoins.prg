@@ -21,14 +21,20 @@ BEGIN NAMESPACE XSharp.VFP
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
-    PRIVATE STATIC METHOD ExecuteLeftOuterJoinSelect(source AS FoxSelectContext) AS VOID
+    PRIVATE STATIC METHOD ExecuteOuterJoinSelect(source AS FoxSelectContext) AS VOID
         LOCAL temporaryAliases := List<STRING>{} AS List<STRING>
         LOCAL temporaryPaths := List<STRING>{} AS List<STRING>
+        LOCAL sourceSet := PrepareSelectSources(source:TableList) AS SqlSelectSourceSet
+        LOCAL resultAlias := IIF(String.IsNullOrEmpty(source:TargetCursor), ;
+            "QUERYRESULT", AllTrim(source:TargetCursor)) AS STRING
         LOCAL execution AS FoxSelectContext
         TRY
-            execution := CreateLeftJoinExecutionContext(source, OUT temporaryAliases, OUT temporaryPaths)
-            execution:OuterJoinRows := BuildLeftJoinRows(execution)
+            execution := CreateOuterJoinExecutionContext(source, -1, FALSE, ;
+                OUT temporaryAliases, OUT temporaryPaths)
+            execution:OuterJoinRows := BuildLeftJoinRows(execution, FALSE)
             ExecuteSelect(execution)
+            sourceSet:CloseNewlyOpenedSources()
+            DbSelectArea(resultAlias)
         FINALLY
             FOREACH VAR temporaryAlias IN temporaryAliases
                 IF Used(temporaryAlias)
@@ -47,17 +53,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD CreateLeftJoinExecutionContext(source AS FoxSelectContext, ;
-                                                          temporaryAliases OUT List<STRING>, ;
-                                                          temporaryPaths OUT List<STRING>) AS FoxSelectContext
+    PRIVATE STATIC METHOD CreateOuterJoinExecutionContext(source AS FoxSelectContext, ;
+        preservedSourceIndex AS INT, physicalRecordOrder AS LOGIC, ;
+        temporaryAliases OUT List<STRING>, temporaryPaths OUT List<STRING>) AS FoxSelectContext
         temporaryAliases := List<STRING>{}
         temporaryPaths := List<STRING>{}
         IF source:Joins:Count != source:TableList:Count - 1
-            THROW Error{"LEFT JOIN requires an ordered FROM source list"}
+            THROW Error{"Outer joins require an ordered FROM source list"}
         ENDIF
 
         VAR execution := CopySelectBranch(source, source:TargetCursor)
         execution:OuterJoinRows := NULL
+        execution:OuterNullRecordNumbers := LONG[]{source:TableList:Count}
         execution:WorkAreaRecordSnapshot := source:WorkAreaRecordSnapshot
         execution:TableList := List<STRING>{}
         execution:TableAliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
@@ -69,6 +76,26 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
 
         execution:Joins := List<FoxSelectJoinContext>{}
+        LOCAL nullableSources := LOGIC[]{source:TableList:Count} AS LOGIC[]
+        IF source:HasNestedJoinGroups
+            MarkNullableJoinSources(source:FromRoot, FALSE, nullableSources)
+        ELSE
+            FOR LOCAL joinIndex := 0 AS INT TO source:Joins:Count - 1
+                VAR joinKind := source:Joins[joinIndex]:Kind
+                IF joinKind == FoxSelectJoinKind.Left
+                    nullableSources[joinIndex + 2] := TRUE
+                ELSEIF joinKind == FoxSelectJoinKind.Right
+                    FOR LOCAL sourceIndex := 0 AS INT TO joinIndex
+                        nullableSources[sourceIndex + 1] := TRUE
+                    NEXT
+                ELSEIF joinKind == FoxSelectJoinKind.Full
+                    FOR LOCAL sourceIndex := 0 AS INT TO joinIndex + 1
+                        nullableSources[sourceIndex + 1] := TRUE
+                    NEXT
+                ENDIF
+            NEXT
+        ENDIF
+
         FOR LOCAL joinIndex := 0 AS INT TO source:Joins:Count - 1
             VAR sourceJoin := source:Joins[joinIndex]
             VAR executionJoin := FoxSelectJoinContext{}
@@ -79,22 +106,51 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             executionJoin:NullRecordNumber := 0
             executionJoin:IsCommaSource := sourceJoin:IsCommaSource
 
-            IF sourceJoin:Kind == FoxSelectJoinKind.Left
-                LOCAL nullRecordNumber AS LONG
-                LOCAL temporaryPath AS STRING
-                VAR temporaryAlias := CreateNullableOuterJoinCopy(sourceJoin:TableName, OUT nullRecordNumber, OUT temporaryPath)
-                temporaryAliases:Add(temporaryAlias)
-                temporaryPaths:Add(temporaryPath)
-                execution:TableList[joinIndex + 1] := temporaryAlias
-                execution:TableAliases[sourceJoin:Alias] := temporaryAlias
-                executionJoin:TableName := temporaryAlias
-                executionJoin:NullRecordNumber := nullRecordNumber
-            ENDIF
             execution:Joins:Add(executionJoin)
+        NEXT
+
+        FOR LOCAL sourceIndex := 0 AS INT TO source:TableList:Count - 1
+            IF !nullableSources[sourceIndex + 1] .OR. sourceIndex == preservedSourceIndex
+                LOOP
+            ENDIF
+
+            VAR sourceAlias := FindSelectSourceAlias(source, sourceIndex)
+            IF String.IsNullOrEmpty(sourceAlias)
+                THROW Error{"Could not resolve an alias for an outer-join source"}
+            ENDIF
+            LOCAL nullRecordNumber AS LONG
+            LOCAL temporaryPath AS STRING
+            VAR temporaryAlias := CreateNullableOuterJoinCopy( ;
+                (STRING)source:TableList[sourceIndex], physicalRecordOrder, ;
+                OUT nullRecordNumber, OUT temporaryPath)
+            temporaryAliases:Add(temporaryAlias)
+            temporaryPaths:Add(temporaryPath)
+            execution:TableList[sourceIndex] := temporaryAlias
+            execution:TableAliases[sourceAlias] := temporaryAlias
+            execution:OuterNullRecordNumbers[sourceIndex + 1] := nullRecordNumber
+            IF sourceIndex > 0 .AND. !source:HasNestedJoinGroups
+                execution:Joins[sourceIndex - 1]:TableName := temporaryAlias
+            ENDIF
         NEXT
         RETURN execution
 
-    PRIVATE STATIC METHOD CreateNullableOuterJoinCopy(sourceAlias AS STRING, nullRecordNumber OUT LONG, ;
+    PRIVATE STATIC METHOD FindSelectSourceAlias(source AS FoxSelectContext, sourceIndex AS INT) AS STRING
+        IF source:SourceAliases != NULL .AND. sourceIndex >= 0 .AND. sourceIndex < source:SourceAliases:Count
+            RETURN source:SourceAliases[sourceIndex]
+        ENDIF
+        IF sourceIndex > 0 .AND. sourceIndex - 1 < source:Joins:Count
+            RETURN source:Joins[sourceIndex - 1]:Alias
+        ENDIF
+        VAR sourceName := (STRING)source:TableList[sourceIndex]
+        FOREACH VAR aliasEntry IN source:TableAliases
+            IF String.Equals(aliasEntry:Value, sourceName, StringComparison.OrdinalIgnoreCase)
+                RETURN aliasEntry:Key
+            ENDIF
+        NEXT
+        RETURN NULL
+
+    PRIVATE STATIC METHOD CreateNullableOuterJoinCopy(sourceAlias AS STRING, physicalRecordOrder AS LOGIC, ;
+                                                        nullRecordNumber OUT LONG, ;
                                                         temporaryPath OUT STRING) AS STRING
         LOCAL previousArea := DbSelect() AS DWORD
         LOCAL sourceWasOpen := DbSelectArea(sourceAlias) AS LOGIC
@@ -119,8 +175,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             temporaryCreated := TRUE
 
+            VAR sourceRecords := List<LONG>{}
             (sourceAlias)->DbGoTop()
             DO WHILE !(sourceAlias)->Eof()
+                sourceRecords:Add((LONG)(sourceAlias)->RecNo())
+                (sourceAlias)->DbSkip(1)
+            ENDDO
+            IF physicalRecordOrder
+                sourceRecords:Sort()
+            ENDIF
+            FOREACH VAR sourceRecord IN sourceRecords
+                (sourceAlias)->DbGoto(sourceRecord)
                 (temporaryAlias)->DbAppend()
                 FOR LOCAL fieldIndex := 1 AS INT TO ALen(sourceSchema)
                     VAR sourceValue := (USUAL)(sourceAlias)->FieldGet(fieldIndex)
@@ -130,8 +195,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         (temporaryAlias)->FieldPut(fieldIndex, sourceValue)
                     ENDIF
                 NEXT
-                (sourceAlias)->DbSkip(1)
-            ENDDO
+            NEXT
 
             // An all-NULL record is the explicit row used for an unmatched LEFT JOIN.
             (temporaryAlias)->DbAppend()
@@ -154,10 +218,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         END TRY
 
-    PRIVATE STATIC METHOD BuildLeftJoinRows(selectCtx AS FoxSelectContext) AS List<LONG[]>
+    PRIVATE STATIC METHOD BuildLeftJoinRows(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC) AS List<LONG[]>
         LOCAL rows := List<LONG[]>{} AS List<LONG[]>
         IF selectCtx:TableList:Count == 0
             RETURN rows
+        ENDIF
+        IF selectCtx:Joins:Count != selectCtx:TableList:Count - 1
+            THROW Error{"JOIN execution requires an ordered FROM source list"}
+        ENDIF
+        IF selectCtx:HasNestedJoinGroups
+            RETURN BuildGroupedJoinRows(selectCtx, physicalRecordOrder)
         ENDIF
 
         LOCAL tableNames AS ARRAY
@@ -165,81 +235,251 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FOREACH VAR sourceTable IN selectCtx:TableList
             AAdd(tableNames, sourceTable)
         NEXT
-        LOCAL joinCodeBlocks := List<SqlExpressionPlan>{} AS List<SqlExpressionPlan>
-        LOCAL expressionEvaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases} AS SqlExpressionEvaluationContext
+        VAR sourceRecords := CollectJoinSourceRecords(selectCtx, physicalRecordOrder)
+        VAR joinCodeBlocks := CompileJoinPredicatePlans(selectCtx)
+
+        FOREACH VAR firstRecord IN sourceRecords[0]
+            VAR row := LONG[]{ALen(tableNames)}
+            row[1] := firstRecord
+            rows:Add(row)
+        NEXT
+
         FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
             VAR joinContext := selectCtx:Joins[joinIndex]
-            IF joinContext:Kind != FoxSelectJoinKind.Cross
-                PrepareSubqueryExpression(joinContext:OnClause, selectCtx:TableAliases)
-                VAR joinCodeBlock := SqlExpressionExecutor.CompileValue( ;
-                    joinContext:OnClause, expressionEvaluationContext)
-                joinCodeBlocks:Add(joinCodeBlock)
+            VAR rightRecords := sourceRecords[joinIndex + 1]
+            VAR joinedRows := List<LONG[]>{}
+            VAR matchedRightRecords := HashSet<LONG>{}
+
+            FOREACH VAR leftRow IN rows
+                LOCAL foundMatch := FALSE AS LOGIC
+                FOREACH VAR rightRecord IN rightRecords
+                    VAR joinedRow := LONG[]{ALen(tableNames)}
+                    FOR LOCAL sourceIndex := 1 AS INT TO joinIndex + 1
+                        joinedRow[sourceIndex] := leftRow[sourceIndex]
+                    NEXT
+                    joinedRow[joinIndex + 2] := rightRecord
+
+                    FOR LOCAL sourceIndex := 1 AS INT TO joinIndex + 2
+                        DbGoto(joinedRow[sourceIndex], tableNames[sourceIndex])
+                    NEXT
+
+                    LOCAL matches := joinContext:Kind == FoxSelectJoinKind.Cross AS LOGIC
+                    IF !matches
+                        TRY
+                            RestoreOutOfScopeJoinSources(selectCtx, joinIndex)
+                            matches := joinCodeBlocks[joinIndex]:Evaluate() == 1
+                        CATCH AS Exception
+                            matches := FALSE
+                        END TRY
+                    ENDIF
+                    IF matches
+                        foundMatch := TRUE
+                        matchedRightRecords:Add(rightRecord)
+                        joinedRows:Add(joinedRow)
+                    ENDIF
+                NEXT
+
+                IF !foundMatch .AND. ;
+                   (joinContext:Kind == FoxSelectJoinKind.Left .OR. joinContext:Kind == FoxSelectJoinKind.Full)
+                    LOCAL nullRecord AS LONG
+                    IF selectCtx:OuterNullRecordNumbers == NULL .OR. ;
+                       (nullRecord := selectCtx:OuterNullRecordNumbers[joinIndex + 2]) <= 0
+                        THROW Error{"Outer join is missing a NULL-extended source record"}
+                    ENDIF
+                    VAR unmatchedLeftRow := LONG[]{ALen(tableNames)}
+                    FOR LOCAL sourceIndex := 1 AS INT TO joinIndex + 1
+                        unmatchedLeftRow[sourceIndex] := leftRow[sourceIndex]
+                    NEXT
+                    unmatchedLeftRow[joinIndex + 2] := nullRecord
+                    joinedRows:Add(unmatchedLeftRow)
+                ENDIF
+            NEXT
+
+            IF joinContext:Kind == FoxSelectJoinKind.Right .OR. joinContext:Kind == FoxSelectJoinKind.Full
+                FOREACH VAR rightRecord IN rightRecords
+                    IF matchedRightRecords:Contains(rightRecord)
+                        LOOP
+                    ENDIF
+                    VAR unmatchedRightRow := LONG[]{ALen(tableNames)}
+                    FOR LOCAL sourceIndex := 1 AS INT TO joinIndex + 1
+                        LOCAL nullRecord AS LONG
+                        IF selectCtx:OuterNullRecordNumbers == NULL .OR. ;
+                           (nullRecord := selectCtx:OuterNullRecordNumbers[sourceIndex]) <= 0
+                            THROW Error{"RIGHT/FULL JOIN is missing a NULL-extended source record"}
+                        ENDIF
+                        unmatchedRightRow[sourceIndex] := nullRecord
+                    NEXT
+                    unmatchedRightRow[joinIndex + 2] := rightRecord
+                    joinedRows:Add(unmatchedRightRow)
+                NEXT
+            ENDIF
+            rows := joinedRows
+        NEXT
+        RETURN rows
+
+    PRIVATE STATIC METHOD MarkNullableJoinSources(node AS FoxSelectFromNode, inheritedNullable AS LOGIC, ;
+        nullableSources AS LOGIC[]) AS VOID
+        IF node == NULL
+            RETURN
+        ENDIF
+        IF node:Kind == FoxSelectFromNodeKind.Source
+            IF inheritedNullable
+                nullableSources[node:LeafIndex + 1] := TRUE
+            ENDIF
+            RETURN
+        ENDIF
+        LOCAL leftNullable := inheritedNullable AS LOGIC
+        LOCAL rightNullable := inheritedNullable AS LOGIC
+        IF node:JoinKind == FoxSelectJoinKind.Left
+            rightNullable := TRUE
+        ELSEIF node:JoinKind == FoxSelectJoinKind.Right
+            leftNullable := TRUE
+        ELSEIF node:JoinKind == FoxSelectJoinKind.Full
+            leftNullable := TRUE
+            rightNullable := TRUE
+        ENDIF
+        MarkNullableJoinSources(node:LeftNode, leftNullable, nullableSources)
+        MarkNullableJoinSources(node:RightNode, rightNullable, nullableSources)
+        RETURN
+
+    PRIVATE STATIC METHOD BuildGroupedJoinRows(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC) AS List<LONG[]>
+        VAR sourceRecords := CollectJoinSourceRecords(selectCtx, physicalRecordOrder)
+        VAR plans := CompileJoinPredicatePlans(selectCtx)
+        RETURN BuildGroupedJoinNodeRows(selectCtx:FromRoot, selectCtx, sourceRecords, plans)
+
+    PRIVATE STATIC METHOD CollectJoinSourceRecords(selectCtx AS FoxSelectContext, ;
+        physicalRecordOrder AS LOGIC) AS List<List<LONG>>
+        VAR sourceRecords := List<List<LONG>>{}
+        FOR LOCAL sourceIndex := 0 AS INT TO selectCtx:TableList:Count - 1
+            VAR tableName := (STRING)selectCtx:TableList[sourceIndex]
+            VAR tableRecords := List<LONG>{}
+            (tableName)->DbGoTop()
+            DO WHILE !(tableName)->Eof()
+                VAR sourceRecord := (LONG)(tableName)->RecNo()
+                IF selectCtx:OuterNullRecordNumbers == NULL .OR. ;
+                   selectCtx:OuterNullRecordNumbers[sourceIndex + 1] != sourceRecord
+                    tableRecords:Add(sourceRecord)
+                ENDIF
+                (tableName)->DbSkip(1)
+            ENDDO
+            IF physicalRecordOrder
+                tableRecords:Sort()
+            ENDIF
+            sourceRecords:Add(tableRecords)
+        NEXT
+        RETURN sourceRecords
+
+    PRIVATE STATIC METHOD CompileJoinPredicatePlans(selectCtx AS FoxSelectContext) AS List<SqlExpressionPlan>
+        VAR plans := List<SqlExpressionPlan>{}
+        VAR evaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases}
+        FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
+            VAR onClause := selectCtx:Joins[joinIndex]:OnClause
+            IF onClause == NULL
+                plans:Add(NULL)
             ELSE
-                joinCodeBlocks:Add(NULL)
+                PrepareSubqueryExpression(onClause, selectCtx:TableAliases)
+                plans:Add(SqlExpressionExecutor.CompileValue(onClause, evaluationContext))
+            ENDIF
+        NEXT
+        RETURN plans
+
+    PRIVATE STATIC METHOD BuildGroupedJoinNodeRows(node AS FoxSelectFromNode, selectCtx AS FoxSelectContext, ;
+        sourceRecords AS List<List<LONG>>, plans AS List<SqlExpressionPlan>) AS List<LONG[]>
+        VAR rows := List<LONG[]>{}
+        IF node == NULL
+            RETURN rows
+        ENDIF
+        IF node:Kind == FoxSelectFromNodeKind.Source
+            FOREACH VAR recordNumber IN sourceRecords[node:LeafIndex]
+                VAR row := LONG[]{selectCtx:TableList:Count}
+                row[node:LeafIndex + 1] := recordNumber
+                rows:Add(row)
+            NEXT
+            RETURN rows
+        ENDIF
+
+        VAR leftRows := BuildGroupedJoinNodeRows(node:LeftNode, selectCtx, sourceRecords, plans)
+        VAR rightRows := BuildGroupedJoinNodeRows(node:RightNode, selectCtx, sourceRecords, plans)
+        VAR matchedRightRows := LOGIC[]{rightRows:Count}
+        FOR LOCAL leftIndex := 0 AS INT TO leftRows:Count - 1
+            VAR leftRow := leftRows[leftIndex]
+            LOCAL foundMatch := FALSE AS LOGIC
+            FOR LOCAL rightIndex := 0 AS INT TO rightRows:Count - 1
+                VAR joinedRow := CombineJoinRows(leftRow, rightRows[rightIndex])
+                PositionJoinRow(selectCtx, joinedRow)
+                LOCAL matches := node:JoinKind == FoxSelectJoinKind.Cross AS LOGIC
+                IF !matches
+                    TRY
+                        matches := plans[node:JoinIndex]:Evaluate() == 1
+                    CATCH AS Exception
+                        matches := FALSE
+                    END TRY
+                ENDIF
+                IF matches
+                    foundMatch := TRUE
+                    matchedRightRows[rightIndex + 1] := TRUE
+                    rows:Add(joinedRow)
+                ENDIF
+            NEXT
+            IF !foundMatch .AND. (node:JoinKind == FoxSelectJoinKind.Left .OR. ;
+                                   node:JoinKind == FoxSelectJoinKind.Full)
+                LOCAL unmatchedLeft := CloneJoinRow(leftRow) AS LONG[]
+                FillNullJoinSources(node:RightNode, unmatchedLeft, selectCtx:OuterNullRecordNumbers)
+                rows:Add(unmatchedLeft)
             ENDIF
         NEXT
 
-        LOCAL firstTable := (STRING)tableNames[1] AS STRING
-        (firstTable)->DbGoTop()
-        DO WHILE !(firstTable)->Eof()
-            LOCAL row := LONG[]{ALen(tableNames)} AS LONG[]
-            row[1] := (LONG)(firstTable)->RecNo()
-            AppendLeftJoinRows(selectCtx, tableNames, joinCodeBlocks, 2, row, rows)
-            (firstTable)->DbGoto(row[1])
-            (firstTable)->DbSkip(1)
-        ENDDO
+        IF node:JoinKind == FoxSelectJoinKind.Right .OR. node:JoinKind == FoxSelectJoinKind.Full
+            FOR LOCAL rightIndex := 0 AS INT TO rightRows:Count - 1
+                IF matchedRightRows[rightIndex + 1]
+                    LOOP
+                ENDIF
+                LOCAL unmatchedRight := CloneJoinRow(rightRows[rightIndex]) AS LONG[]
+                FillNullJoinSources(node:LeftNode, unmatchedRight, selectCtx:OuterNullRecordNumbers)
+                rows:Add(unmatchedRight)
+            NEXT
+        ENDIF
         RETURN rows
 
-    PRIVATE STATIC METHOD AppendLeftJoinRows(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
-                                               joinCodeBlocks AS List<SqlExpressionPlan>, tableIndex AS INT, ;
-                                               row AS LONG[], rows AS List<LONG[]>) AS VOID
-        IF tableIndex > ALen(tableNames)
-            LOCAL completedRow AS LONG[]
-            completedRow := LONG[]{row:Length}
-            FOR LOCAL i := 1 AS INT TO row:Length
-                completedRow[i] := row[i]
-            NEXT
-            rows:Add(completedRow)
+    PRIVATE STATIC METHOD CombineJoinRows(leftRow AS LONG[], rightRow AS LONG[]) AS LONG[]
+        VAR result := LONG[]{leftRow:Length}
+        FOR LOCAL sourceIndex := 1 AS INT TO leftRow:Length
+            IF leftRow[sourceIndex] != 0
+                result[sourceIndex] := leftRow[sourceIndex]
+            ENDIF
+            IF rightRow[sourceIndex] != 0
+                result[sourceIndex] := rightRow[sourceIndex]
+            ENDIF
+        NEXT
+        RETURN result
+
+    PRIVATE STATIC METHOD CloneJoinRow(sourceRow AS LONG[]) AS LONG[]
+        VAR result := LONG[]{sourceRow:Length}
+        FOR LOCAL sourceIndex := 1 AS INT TO sourceRow:Length
+            result[sourceIndex] := sourceRow[sourceIndex]
+        NEXT
+        RETURN result
+
+    PRIVATE STATIC METHOD PositionJoinRow(selectCtx AS FoxSelectContext, row AS LONG[]) AS VOID
+        FOR LOCAL sourceIndex := 0 AS INT TO selectCtx:TableList:Count - 1
+            IF row[sourceIndex + 1] > 0
+                DbGoto(row[sourceIndex + 1], selectCtx:TableList[sourceIndex])
+            ENDIF
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD FillNullJoinSources(node AS FoxSelectFromNode, row AS LONG[], ;
+        nullRecordNumbers AS LONG[]) AS VOID
+        IF node:Kind == FoxSelectFromNodeKind.Source
+            LOCAL nullRecord AS LONG
+            IF nullRecordNumbers == NULL .OR. (nullRecord := nullRecordNumbers[node:LeafIndex + 1]) <= 0
+                THROW Error{"Grouped outer join is missing a NULL-extended source record"}
+            ENDIF
+            row[node:LeafIndex + 1] := nullRecord
             RETURN
         ENDIF
-
-        VAR joinContext := selectCtx:Joins[tableIndex - 2]
-        VAR tableName := (STRING)tableNames[tableIndex]
-        LOCAL foundMatch := FALSE AS LOGIC
-        (tableName)->DbGoTop()
-        DO WHILE !(tableName)->Eof()
-            VAR candidateRecordNumber := (LONG)(tableName)->RecNo()
-            IF joinContext:Kind == FoxSelectJoinKind.Left .AND. ;
-               candidateRecordNumber == joinContext:NullRecordNumber
-                (tableName)->DbSkip(1)
-                LOOP
-            ENDIF
-            row[tableIndex] := candidateRecordNumber
-            FOR LOCAL previousTable := 1 AS INT TO tableIndex - 1
-                DbGoto(row[previousTable], tableNames[previousTable])
-            NEXT
-
-            LOCAL matches := joinContext:Kind == FoxSelectJoinKind.Cross AS LOGIC
-            IF !matches
-                TRY
-                    RestoreOutOfScopeJoinSources(selectCtx, tableIndex - 2)
-                    matches := joinCodeBlocks[tableIndex - 2]:Evaluate() == 1
-                CATCH AS Exception
-                    matches := FALSE
-                END TRY
-            ENDIF
-            IF matches
-                foundMatch := TRUE
-                AppendLeftJoinRows(selectCtx, tableNames, joinCodeBlocks, tableIndex + 1, row, rows)
-            ENDIF
-            (tableName)->DbGoto(candidateRecordNumber)
-            (tableName)->DbSkip(1)
-        ENDDO
-
-        IF !foundMatch .AND. joinContext:Kind == FoxSelectJoinKind.Left
-            row[tableIndex] := joinContext:NullRecordNumber
-            AppendLeftJoinRows(selectCtx, tableNames, joinCodeBlocks, tableIndex + 1, row, rows)
-        ENDIF
+        FillNullJoinSources(node:LeftNode, row, nullRecordNumbers)
+        FillNullJoinSources(node:RightNode, row, nullRecordNumbers)
         RETURN
 
     PRIVATE STATIC METHOD CaptureWorkAreaRecordNumbers(selectCtx AS FoxSelectContext) AS Dictionary<STRING,LONG>

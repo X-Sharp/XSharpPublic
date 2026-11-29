@@ -221,7 +221,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             selectCtx:TableList[tableIndex] := viewAlias
             selectCtx:TableAliases[viewAlias] := viewAlias
             selectCtx:DerivedTables[viewAlias] := viewContext
-            IF tableIndex > 0 .AND. tableIndex - 1 < selectCtx:Joins:Count
+            IF tableIndex > 0 .AND. tableIndex - 1 < selectCtx:Joins:Count .AND. ;
+               !selectCtx:HasNestedJoinGroups
                 selectCtx:Joins[tableIndex - 1]:TableName := viewAlias
             ENDIF
         NEXT
@@ -260,7 +261,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         execution:CursorName := "DT" + Guid.NewGuid():ToString("N"):Substring(0, 8)
                         execution:OriginalTableName := sourceAlias
                         execution:OriginalAliasTarget := selectCtx:TableAliases[sourceAlias]
-                        IF tableIndex > 0
+                        IF tableIndex > 0 .AND. !selectCtx:HasNestedJoinGroups
                             execution:OriginalJoinTableName := selectCtx:Joins[tableIndex - 1]:TableName
                         ENDIF
                         derivedExecutions:Add(execution)
@@ -278,7 +279,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         ENDIF
                         selectCtx:TableList[tableIndex] := execution:CursorName
                         selectCtx:TableAliases[sourceAlias] := execution:CursorName
-                        IF tableIndex > 0
+                        IF tableIndex > 0 .AND. !selectCtx:HasNestedJoinGroups
                             selectCtx:Joins[tableIndex - 1]:TableName := execution:CursorName
                         ENDIF
                     ENDIF
@@ -302,7 +303,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 VAR execution := derivedExecutions[executionIndex]
                 selectCtx:TableList[execution:SourceIndex] := execution:OriginalTableName
                 selectCtx:TableAliases[execution:Alias] := execution:OriginalAliasTarget
-                IF execution:SourceIndex > 0
+                IF execution:SourceIndex > 0 .AND. !selectCtx:HasNestedJoinGroups
                     selectCtx:Joins[execution:SourceIndex - 1]:TableName := execution:OriginalJoinTableName
                 ENDIF
                 IF Used(execution:CursorName)
@@ -325,19 +326,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         LOCAL hasLeftOuterJoin := FALSE AS LOGIC
         FOREACH VAR joinContext IN selectCtx:Joins
-            IF joinContext:Kind == FoxSelectJoinKind.Left
+            IF joinContext:Kind == FoxSelectJoinKind.Left .OR. ;
+               joinContext:Kind == FoxSelectJoinKind.Right .OR. ;
+               joinContext:Kind == FoxSelectJoinKind.Full
                 hasLeftOuterJoin := TRUE
                 EXIT
             ENDIF
         NEXT
 
-        IF hasLeftOuterJoin .AND. selectCtx:OuterJoinRows == NULL
+        IF (hasLeftOuterJoin .OR. selectCtx:HasNestedJoinGroups) .AND. selectCtx:OuterJoinRows == NULL
             IF EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
                 selectCtx:WorkAreaRecordSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
             ELSE
                 selectCtx:WorkAreaRecordSnapshot := NULL
             ENDIF
-            ExecuteLeftOuterJoinSelect(selectCtx)
+            ExecuteOuterJoinSelect(selectCtx)
             RETURN
         ENDIF
 
@@ -664,9 +667,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         branch:SelectList := source:SelectList
         branch:FieldSelectionList := source:FieldSelectionList
         branch:TableList := source:TableList
+        branch:SourceAliases := source:SourceAliases
         branch:TableAliases := source:TableAliases
         branch:JoinList := source:JoinList
         branch:Joins := source:Joins
+        branch:FromRoot := source:FromRoot
+        branch:HasNestedJoinGroups := source:HasNestedJoinGroups
         branch:TargetCursor := targetCursor
         branch:WhereClause := source:WhereClause
         branch:GroupByClause := source:GroupByClause

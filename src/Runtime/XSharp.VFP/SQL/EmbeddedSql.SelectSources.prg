@@ -431,7 +431,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FOREACH VAR tableName IN tableList
             // Selecting an already open source is observable. Keep the same
             // source order and selection side effects as the original loop.
-            LOCAL wasAlreadyOpen := DbSelectArea(tableName) AS LOGIC
+            LOCAL wasAlreadyOpen := Used(tableName) AS LOGIC
+            IF wasAlreadyOpen
+                DbSelectArea(tableName)
+            ENDIF
             AAdd(originalAreas, wasAlreadyOpen)
 
             IF !wasAlreadyOpen .AND. !OpenArea(tableName)

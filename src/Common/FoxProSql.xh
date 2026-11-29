@@ -87,10 +87,6 @@
 #command UPDATE <*tableName*> SET <*setclauses*> WHERE <*whereclause*> => __SqlUpdate(<"udc">)
 #command UPDATE <*tableName*> SET <*setclauses*> => __SqlUpdate(<"udc">)
 
-// Update with Join or Subselect is not supported
-#command UPDATE [<*clauses*>] <x:SELECT,JOIN> <*moreclauses*> => __NOFOXPROSQL__ <(udc)>
-
-
 // SQL Select command
 #command SELECT <*selectbeforefrom*> FROM <*selectafterfrom*> => __SqlSelect(<"udc">)
 

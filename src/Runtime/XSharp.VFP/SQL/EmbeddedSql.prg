@@ -86,157 +86,11 @@ FUNCTION __SqlDropView(sView AS STRING) AS LOGIC
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlUpdate(sCommand AS STRING) AS LOGIC
-    LOCAL savedArea := VoDbGetSelect() AS DWORD
-    LOCAL updatedCount := 0 AS LONG
-    LOCAL targetAlias := "" AS STRING
-    LOCAL sourceAlias := "" AS STRING
-    LOCAL temporarySource := FALSE AS LOGIC
-    LOCAL temporarySourcePath := "" AS STRING
-    LOCAL previousDerivedTarget := "" AS STRING
-    LOCAL setSubqueryCount := 0 AS INT
-    LOCAL updateContext := NULL AS FoxUpdateContext
-    LOCAL whereBlock := NULL AS CODEBLOCK
-
-    TRY
-        VAR parser := SQLParser{XTokenList{XSqlLexer{sCommand}:AllTokens()}}
-        IF !parser:ParseUpdateStatement(OUT updateContext)
-            THROW Error{"Could not parse UPDATE command: " + parser:Error}
-        ENDIF
-        IF updateContext:TableList:Count > 1 .OR. updateContext:JoinList:Count != 0
-            THROW Error{"UPDATE FROM currently supports exactly one source table"}
-        ENDIF
-        targetAlias := AllTrim(updateContext:TableName)
-        IF updateContext:TableList:Count == 1
-            sourceAlias := AllTrim(updateContext:TableList[0])
-            IF updateContext:DerivedTables:TryGetValue(sourceAlias, OUT VAR derivedSource)
-                sourceAlias := "UPD" + Guid.NewGuid():ToString("N"):Substring(0, 8):ToUpper()
-                previousDerivedTarget := derivedSource:TargetCursor
-                derivedSource:TargetCursor := sourceAlias
-                FoxEmbeddedSQL.ExecuteSelect(derivedSource)
-                DbSelectArea(sourceAlias)
-                temporarySourcePath := DBF(sourceAlias)
-                temporarySource := TRUE
-            ELSEIF String.Equals(targetAlias, sourceAlias, StringComparison.OrdinalIgnoreCase)
-                THROW Error{"UPDATE target and source must be different work areas"}
-            ELSEIF !FoxEmbeddedSQL.OpenArea(sourceAlias)
-                THROW Error{"Could not open UPDATE source table"}
-            ENDIF
-        ENDIF
-        IF !FoxEmbeddedSQL.OpenArea(targetAlias)
-            THROW Error{"Could not open UPDATE target table"}
-        ENDIF
-
-        IF updateContext:WhereClause != NULL
-            VAR whereAliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
-            whereAliases[targetAlias] := targetAlias
-            IF sourceAlias != ""
-                whereAliases[updateContext:TableList[0]] := sourceAlias
-            ENDIF
-            VAR whereExpression := updateContext:WhereClause:ToResolvedString(whereAliases)
-            whereBlock := MCompile(whereExpression)
-            IF whereBlock == NULL
-                THROW Error{"Could not compile UPDATE WHERE expression: " + whereExpression}
-            ENDIF
-        ENDIF
-
-        VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
-        aliases[targetAlias] := targetAlias
-        IF sourceAlias != ""
-            aliases[updateContext:TableList[0]] := sourceAlias
-        ENDIF
-        VAR assignments := Dictionary<STRING,CODEBLOCK>{StringComparer.OrdinalIgnoreCase}
-        VAR subqueryAssignments := List<INT>{}
-        FOR LOCAL assignmentIndex := 0 AS INT TO updateContext:ColumnList:Count - 1
-            VAR columnName := updateContext:ColumnList[assignmentIndex]
-            IF (targetAlias)->FieldPos(columnName) == 0
-                THROW Error{"UPDATE target column not found: " + columnName}
-            ENDIF
-            VAR valueExpression := updateContext:ValueList[assignmentIndex]
-            IF SqlExpressionAnalysis.Analyze(valueExpression):ContainsSubquery
-                setSubqueryCount += SqlExpressionAnalysis.Analyze(valueExpression):SubqueryCount
-                subqueryAssignments:Add(assignmentIndex)
-                FoxEmbeddedSQL.PrepareSubqueryExpression(valueExpression, aliases, TRUE)
-            ELSE
-                VAR assignmentExpression := valueExpression:ToResolvedString(aliases)
-                VAR assignmentBlock := MCompile(assignmentExpression)
-                IF assignmentBlock == NULL
-                    THROW Error{"Could not compile UPDATE assignment: " + assignmentExpression}
-                ENDIF
-                assignments[columnName] := assignmentBlock
-            ENDIF
-        NEXT
-        IF setSubqueryCount > 1
-            THROW Error{"VFP UPDATE supports at most one subquery in the SET list"}
-        ENDIF
-        IF setSubqueryCount > 0 .AND. updateContext:WhereClause != NULL .AND. ;
-           SqlExpressionAnalysis.Analyze(updateContext:WhereClause):ContainsSubquery
-            THROW Error{"VFP UPDATE cannot combine a SET subquery with a WHERE subquery"}
-        ENDIF
-
-        DbSelectArea(targetAlias)
-        LOCAL targetRowCount := (LONG)RecCount() AS LONG
-        IF targetRowCount > 0
-            DbGoTop()
-            FOR LOCAL rowIndex := 1 AS LONG TO targetRowCount
-                LOCAL matched := TRUE AS LOGIC
-                IF sourceAlias != ""
-                    DbSelectArea(sourceAlias)
-                    DbGoTop()
-                    IF whereBlock != NULL
-                        matched := DbLocate(whereBlock)
-                    ENDIF
-                ENDIF
-                IF matched
-                    DbSelectArea(targetAlias)
-                    FOREACH VAR assignmentIndex IN subqueryAssignments
-                        VAR expression := updateContext:ValueList[assignmentIndex]
-                        FoxEmbeddedSQL.PrepareSubqueryExpression(expression, aliases, FALSE, TRUE)
-                        VAR assignmentExpression := expression:ToResolvedString(aliases)
-                        VAR assignmentBlock := MCompile(assignmentExpression)
-                        IF assignmentBlock == NULL
-                            THROW Error{"Could not compile UPDATE subquery assignment: " + assignmentExpression}
-                        ENDIF
-                        assignments[updateContext:ColumnList[assignmentIndex]] := assignmentBlock
-                    NEXT
-                    DbAutoLock()
-                    FOREACH VAR assignment IN assignments
-                        __FieldSet(assignment:Key, assignment:Value:Eval())
-                    NEXT
-                    DbAutoUnLock()
-                    updatedCount++
-                ELSE
-                    DbSelectArea(targetAlias)
-                ENDIF
-                IF rowIndex < targetRowCount
-                    DbSkip(1)
-                ENDIF
-            NEXT
-        ENDIF
-
-        RuntimeState.Tally := updatedCount
-        _TALLY := updatedCount
-        RETURN TRUE
-    FINALLY
-        IF temporarySource .AND. Used(sourceAlias)
-            (sourceAlias)->DbCloseArea()
-        ENDIF
-        IF temporarySourcePath != ""
-            FOREACH VAR extension IN <STRING>{".DBF", ".FPT", ".CDX"}
-                VAR sourcePath := System.IO.Path.ChangeExtension(temporarySourcePath, extension)
-                IF System.IO.File.Exists(sourcePath)
-                    System.IO.File.Delete(sourcePath)
-                ENDIF
-            NEXT
-        ENDIF
-        IF updateContext != NULL .AND. updateContext:DerivedTables:Count > 0
-            FOREACH VAR derivedQuery IN updateContext:DerivedTables:Values
-                derivedQuery:TargetCursor := previousDerivedTarget
-            NEXT
-        ENDIF
-        IF savedArea > 0
-            DbSelectArea(savedArea)
-        ENDIF
-    END TRY
+    VAR parser := SQLParser{XTokenList{XSqlLexer{sCommand}:AllTokens()}}
+    IF !parser:ParseUpdateStatement(OUT VAR updateContext)
+        THROW Error{"Could not parse UPDATE command: " + parser:Error}
+    ENDIF
+    RETURN FoxEmbeddedSQL.ExecuteUpdate(updateContext)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlDelete(sCommand AS STRING) AS LOGIC
@@ -717,10 +571,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         return table
 
     STATIC METHOD OpenArea(sTable as STRING) AS LOGIC
-        IF ! DbSelectArea(sTable)
-            DbUseArea(TRUE, "DBFVFP", sTable, sTable, TRUE, FALSE)
+        IF Used(sTable)
+            RETURN DbSelectArea(sTable)
         ENDIF
-        RETURN Used()
+        DbUseArea(TRUE, "DBFVFP", sTable, sTable, TRUE, FALSE)
+        RETURN Used(sTable)
 
     STATIC METHOD Convert(currentVal as USUAL, newVal as USUAL) AS USUAL
         if UsualType(currentVal) == UsualType(newVal)

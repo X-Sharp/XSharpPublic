@@ -133,6 +133,8 @@ FUNCTION Start(args AS STRING[]) AS VOID STRICT
     RegisterTest("TestSelectCursorOptions [baseline]", { => TestSelectCursorOptions() }, TRUE)
     RegisterTest("TestSelectCursorReuse [optimized]", { => TestSelectCursorReuse() })
     RegisterTest("TestSelectCursorReuse [baseline]", { => TestSelectCursorReuse() }, TRUE)
+    RegisterTest("TestSelectSourceWorkAreaOwnership [optimized]", { => TestSelectSourceWorkAreaOwnership() })
+    RegisterTest("TestSelectSourceWorkAreaOwnership [baseline]", { => TestSelectSourceWorkAreaOwnership() }, TRUE)
     RegisterTest("TestNestedSubquery [optimized]", { => TestNestedSubqueryFunctionality() })
     RegisterTest("TestNestedSubquery [baseline]", { => TestNestedSubqueryFunctionality() }, TRUE)
     RegisterTest("TestCrossJoinFunctionality [optimized]", { => TestCrossJoinFunctionality() })

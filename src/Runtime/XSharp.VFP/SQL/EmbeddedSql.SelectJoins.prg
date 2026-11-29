@@ -34,6 +34,34 @@ INTERNAL CLASS SqlSelectJoinPlan
         RETURN
 END CLASS
 
+// Hashes the incoming source once, then probes it for each already-positioned
+// left row. Values stored in the buckets are physical record numbers so the
+// normal join executor can preserve the RDD's row identity and ordering.
+INTERNAL CLASS SqlJoinHashLookup
+    PRIVATE _outerKeyCodeBlocks AS IList<CODEBLOCK>
+    PRIVATE _buckets AS Dictionary<USUAL[],List<LONG>>
+
+    INTERNAL CONSTRUCTOR(outerKeyCodeBlocks AS IList<CODEBLOCK>, ;
+        buckets AS Dictionary<USUAL[],List<LONG>>)
+        SELF:_outerKeyCodeBlocks := outerKeyCodeBlocks
+        SELF:_buckets := buckets
+        RETURN
+
+    INTERNAL METHOD FindMatches() AS List<LONG>
+        VAR key := USUAL[]{SELF:_outerKeyCodeBlocks:Count}
+        FOR LOCAL i := 1 AS INT TO SELF:_outerKeyCodeBlocks:Count
+            key[i] := (USUAL)SELF:_outerKeyCodeBlocks[i-1]:Eval()
+            IF key[i]:IsNull
+                RETURN List<LONG>{}
+            ENDIF
+        NEXT
+        LOCAL matches AS List<LONG>
+        IF SELF:_buckets:TryGetValue(key, OUT matches)
+            RETURN matches
+        ENDIF
+        RETURN List<LONG>{}
+END CLASS
+
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD HashJoinFieldType(tableName AS STRING, fieldName AS STRING) AS STRING
@@ -163,6 +191,78 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDIF
         RETURN
+
+    // Build a lookup for an incoming source against one or more sources on
+    // the left side of the current join step. Any failure leaves execution on
+    // the ordinary nested-loop path.
+    PRIVATE STATIC METHOD TryCreateJoinHashLookup(onClause AS SqlExpressionContext, ;
+        tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
+        innerTable AS STRING, innerRecords AS IList<LONG>) AS SqlJoinHashLookup
+        IF !SqlOptimizationsEnabled() .OR. onClause == NULL .OR. ;
+           ContainsPotentiallyVolatileExpression(onClause)
+            RETURN NULL
+        ENDIF
+
+        VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
+        FOREACH VAR outerTable IN outerTables
+            FindHashJoinKeys(onClause, tableAliases, outerTable, innerTable, keyPairs)
+        NEXT
+        IF keyPairs:Count == 0
+            RETURN NULL
+        ENDIF
+
+        VAR outerKeyCodeBlocks := List<CODEBLOCK>{}
+        VAR innerKeyCodeBlocks := List<CODEBLOCK>{}
+        FOREACH VAR pair IN keyPairs
+            IF !SqlEqualityKeyFieldsCompatible(outerTableFor(pair, tableAliases), pair:OuterField:Name, ;
+                                               innerTable, pair:InnerField:Name)
+                RETURN NULL
+            ENDIF
+            VAR outerCode := MCompile(pair:OuterField:ToResolvedString(tableAliases))
+            VAR innerCode := MCompile(pair:InnerField:ToResolvedString(tableAliases))
+            IF outerCode == NULL .OR. innerCode == NULL
+                RETURN NULL
+            ENDIF
+            outerKeyCodeBlocks:Add(outerCode)
+            innerKeyCodeBlocks:Add(innerCode)
+        NEXT
+
+        VAR buckets := Dictionary<USUAL[],List<LONG>>{SqlEqualityKeyComparer{}}
+        TRY
+            FOREACH VAR recordNumber IN innerRecords
+                DbGoto(recordNumber, innerTable)
+                VAR key := USUAL[]{innerKeyCodeBlocks:Count}
+                LOCAL hasNull := FALSE AS LOGIC
+                FOR LOCAL i := 1 AS INT TO innerKeyCodeBlocks:Count
+                    key[i] := (USUAL)innerKeyCodeBlocks[i-1]:Eval()
+                    IF key[i]:IsNull
+                        hasNull := TRUE
+                        EXIT
+                    ENDIF
+                NEXT
+                IF hasNull
+                    LOOP
+                ENDIF
+                IF buckets:TryGetValue(key, OUT VAR bucket)
+                    bucket:Add(recordNumber)
+                ELSE
+                    VAR newBucket := List<LONG>{}
+                    newBucket:Add(recordNumber)
+                    buckets[key] := newBucket
+                ENDIF
+            NEXT
+            RETURN SqlJoinHashLookup{outerKeyCodeBlocks, buckets}
+        CATCH AS Exception
+            RETURN NULL
+        END TRY
+
+    PRIVATE STATIC METHOD outerTableFor(pair AS SqlEqualityKeyFieldPair, ;
+        tableAliases AS IDictionary<STRING,STRING>) AS STRING
+        VAR dependencies := pair:OuterField:GetTableDependencies(tableAliases)
+        IF dependencies:Count == 1
+            RETURN dependencies[0]
+        ENDIF
+        RETURN NULL
 
     PRIVATE STATIC METHOD PrepareSelectJoinPlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
         evaluationContext AS SqlExpressionEvaluationContext) AS SqlSelectJoinPlan

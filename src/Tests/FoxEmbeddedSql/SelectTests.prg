@@ -3719,10 +3719,12 @@ FUNCTION TestLeftOuterJoin() AS VOID
     INSERT INTO outer_group_right VALUES (3)
 
     // ON filtering must not discard preserved left rows. Matching right duplicates remain distinct.
+    LOCAL hashJoinCount := SqlOptimizationCount("HashJoins") AS INT
     SELECT l.Id, r.RightName ;
         FROM outer_left l ;
         LEFT OUTER JOIN outer_right r ON l.Id = r.Id AND r.Active = .T. ;
         ORDER BY l.Id, r.RightName
+    VerifySqlOptimization("HashJoins", hashJoinCount)
     VerifyTable(4, "LEFT JOIN should preserve unmatched rows and matching duplicates", TRUE, ;
         { {1, "right one a"}, {1, "right one b"}, {2, NULL}, {3, NULL} } )
 
@@ -3780,11 +3782,13 @@ FUNCTION TestLeftOuterJoin() AS VOID
     VerifyTable(0, "LEFT JOIN with an empty preserved side should return no rows", TRUE)
 
     // Chained outer joins retain the accumulated left side at each stage.
+    hashJoinCount := SqlOptimizationCount("HashJoins")
     SELECT l.Id, r.RightName, d.DetailName ;
         FROM outer_left l ;
         LEFT JOIN outer_right r ON l.Id = r.Id AND r.Active = .T. ;
         LEFT OUTER JOIN outer_detail d ON l.Id = d.Id ;
         ORDER BY l.Id, r.RightName
+    VerifySqlOptimization("HashJoins", hashJoinCount)
     VerifyTable(4, "Chained LEFT JOIN should preserve NULL-extended combinations", TRUE, ;
         { {1, "right one a", "detail one"}, ;
           {1, "right one b", "detail one"}, ;

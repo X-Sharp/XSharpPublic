@@ -60,6 +60,39 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC MembershipCandidates AS INT
     INTERNAL STATIC MembershipScanned AS INT
     INTERNAL STATIC DerivedTableExecutions AS INT
+    INTERNAL STATIC MultiTableCandidatePlans AS INT
+    INTERNAL STATIC AccessPlanFallbacks AS INT
+    INTERNAL STATIC AccessPlanFallbackOptimizationsDisabled AS INT
+    INTERNAL STATIC AccessPlanFallbackNoPredicate AS INT
+    INTERNAL STATIC AccessPlanFallbackCorrelatedPredicate AS INT
+    INTERNAL STATIC AccessPlanFallbackVolatilePredicate AS INT
+    INTERNAL STATIC AccessPlanFallbackAlternativePlan AS INT
+    INTERNAL STATIC AccessPlanFallbackNoSelectiveCandidates AS INT
+
+    INTERNAL STATIC METHOD RecordSelectAccessPlan(plan AS SqlSelectAccessPlan) AS VOID
+        IF plan:CandidateStrategy == SqlSelectCandidateStrategy.MultiTableCandidates
+            System.Threading.Interlocked.Increment(REF MultiTableCandidatePlans)
+        ENDIF
+
+        IF plan:FallbackReason == SqlSelectAccessFallbackReason.NoFallback
+            RETURN
+        ENDIF
+
+        System.Threading.Interlocked.Increment(REF AccessPlanFallbacks)
+        IF plan:FallbackReason == SqlSelectAccessFallbackReason.OptimizationsDisabled
+            System.Threading.Interlocked.Increment(REF AccessPlanFallbackOptimizationsDisabled)
+        ELSEIF plan:FallbackReason == SqlSelectAccessFallbackReason.NoPredicate
+            System.Threading.Interlocked.Increment(REF AccessPlanFallbackNoPredicate)
+        ELSEIF plan:FallbackReason == SqlSelectAccessFallbackReason.CorrelatedPredicate
+            System.Threading.Interlocked.Increment(REF AccessPlanFallbackCorrelatedPredicate)
+        ELSEIF plan:FallbackReason == SqlSelectAccessFallbackReason.VolatilePredicate
+            System.Threading.Interlocked.Increment(REF AccessPlanFallbackVolatilePredicate)
+        ELSEIF plan:FallbackReason == SqlSelectAccessFallbackReason.AlternativePlan
+            System.Threading.Interlocked.Increment(REF AccessPlanFallbackAlternativePlan)
+        ELSEIF plan:FallbackReason == SqlSelectAccessFallbackReason.NoSelectiveCandidates
+            System.Threading.Interlocked.Increment(REF AccessPlanFallbackNoSelectiveCandidates)
+        ENDIF
+        RETURN
 END CLASS
 
 
@@ -402,91 +435,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext)
-
-        // Try to optimize the WHERE clause using QueryOptimizer
-        LOCAL optimizedBitmap := NULL AS RecordBitmap
-        LOCAL useOptimization AS LOGIC
-        LOCAL multiTableCandidates AS Dictionary<STRING,RecordBitmap>
-        LOCAL multiTableCandidateRows AS Dictionary<STRING,List<LONG>>
-        LOCAL useMembershipCandidates := FALSE AS LOGIC
-        useOptimization := FALSE
-        multiTableCandidates := NULL
-        multiTableCandidateRows := NULL
-
-        IF SqlOptimizationsEnabled() .AND. hasWhereClause .AND. correlatedInPlan == NULL .AND. ;
-           !HasUnsafeCorrelatedCandidate(selectCtx:WhereClause, selectCtx:TableAliases) .AND. ;
-           IsSafeMembershipRemainder(selectCtx:WhereClause, selectCtx:TableAliases, ContainsScalarSubquery(selectCtx:WhereClause)) .AND. ;
-           tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0
-            VAR membershipCandidate := FindMembershipCandidate(selectCtx:WhereClause, selectCtx:TableAliases, (STRING)tableNames[1])
-            IF membershipCandidate != NULL
-                VAR candidateRows := BuildMembershipCandidates(membershipCandidate, selectCtx:TableAliases, (STRING)tableNames[1])
-                IF candidateRows != NULL
-                    multiTableCandidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
-                    multiTableCandidateRows[(STRING)tableNames[1]] := candidateRows
-                    useMembershipCandidates := TRUE
-                ENDIF
-            ENDIF
-        ENDIF
-
-        IF SqlOptimizationsEnabled() .AND. hasWhereClause .AND. !hasCorrelatedWhere .AND. correlatedInPlan == NULL .AND. ;
-           multiTableCandidateRows == NULL .AND. ;
-           tableNames:Count == 1
-            // Get the record count for optimization (only single table queries supported)
-            LOCAL tableName AS STRING
-            tableName := tableNames[1]
-            VAR workarea := DbSelect()
-            (tableName)->DbSelectArea()
-            LOCAL recCount AS LONG
-            recCount := (LONG)((tableName)->RecCount())
-            (workarea)->DbSelectArea()
-
-            // Try to optimize the WHERE clause
-            optimizedBitmap := QueryOptimizer.OptimizeQuery(selectCtx:WhereClause, recCount, selectCtx:TableAliases)
-
-            // Only use optimization if we got a valid bitmap and it's not all matches
-            // (if all records match, we can skip optimization overhead)
-            IF optimizedBitmap != NULL .AND. !optimizedBitmap:IsAllMatch()
-                useOptimization := TRUE
-            ENDIF
-        ELSEIF SqlOptimizationsEnabled() .AND. hasWhereClause .AND. !hasCorrelatedWhere .AND. ;
-               !ContainsPotentiallyVolatileExpression(selectCtx:WhereClause) .AND. tableNames:Count > 1 .AND. ;
-               joinPlan:HashCursor == NULL .AND. !hasLeftOuterJoin
-            // Build conservative per-table candidates for the nested-loop path.
-            // The full WHERE and JOIN ON predicates are still evaluated below.
-            LOCAL tableRecordCounts := Dictionary<STRING,LONG>{StringComparer.OrdinalIgnoreCase} AS Dictionary<STRING,LONG>
-            VAR workarea := DbSelect()
-            FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
-                VAR tableName := (STRING)tableNames[tableIdx]
-                (tableName)->DbSelectArea()
-                tableRecordCounts[tableName] := (LONG)(tableName)->RecCount()
-            NEXT
-            (workarea)->DbSelectArea()
-
-            VAR candidatePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
-                selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts)
-            multiTableCandidates := candidatePlan:CandidateBitmaps
-
-            // Materialize only selective candidates. Traversing with DbGoTop/DbSkip
-            // preserves the table's current RDD order while capturing physical recnos.
-            multiTableCandidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
-            FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
-                VAR candidateTable := (STRING)tableNames[tableIdx]
-                LOCAL candidateBitmap AS RecordBitmap
-                IF multiTableCandidates:TryGetValue(candidateTable, OUT candidateBitmap) .AND. ;
-                   !candidateBitmap:IsAllMatch()
-                    VAR candidateRecNos := List<LONG>{}
-                    (tableNames[tableIdx])->DbGoTop()
-                    DO WHILE !(tableNames[tableIdx])->Eof()
-                        VAR candidateRecNo := (LONG)(tableNames[tableIdx])->RecNo()
-                        IF candidateBitmap:GetMatchState(candidateRecNo) == RecordBitmap.RecordMatchState.Match
-                            candidateRecNos:Add(candidateRecNo)
-                        ENDIF
-                        (tableNames[tableIdx])->DbSkip(1)
-                    ENDDO
-                    multiTableCandidateRows[candidateTable] := candidateRecNos
-                ENDIF
-            NEXT
-        ENDIF
+        VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, hasCorrelatedWhere, ;
+            correlatedInPlan != NULL, joinPlan, hasLeftOuterJoin)
 
         // Check if DISTINCT is specified
         LOCAL isDistinct AS LOGIC
@@ -530,14 +480,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL recordCount AS DWORD
         recordCount := 0
 
-        LOCAL rowSource AS ISqlSelectRowSource
-        IF selectCtx:OuterJoinRows != NULL
-            rowSource := SqlSelectOuterRows{tableNames, selectCtx:OuterJoinRows}
-        ELSEIF joinPlan:HashCursor != NULL
-            rowSource := SqlSelectHashRows{tableNames, multiTableCandidateRows, useMembershipCandidates, joinPlan:HashCursor}
-        ELSE
-            rowSource := SqlSelectScanRows{tableNames, multiTableCandidateRows, useMembershipCandidates, useOptimization}
-        ENDIF
+        LOCAL rowSource := accessPlan:RowSource AS ISqlSelectRowSource
         LOCAL continueProcessing := TRUE AS LOGIC
 
         DO WHILE continueProcessing .AND. rowSource:MoveNext()
@@ -577,18 +520,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF correlatedInPlan != NULL
                     includeRecord := correlatedInPlan:Matches()
                 ELSEIF threeValueWhere != NULL
-                    IF useOptimization .AND. ALen(tableNames) == 1
+                    IF accessPlan:PredicateBitmap != NULL .AND. ALen(tableNames) == 1
                         LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() AS LONG
-                        includeRecord := optimizedBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match .AND. ;
+                        includeRecord := accessPlan:PredicateBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match .AND. ;
                             threeValueWhere:Evaluate() == 1
                     ELSE
                         includeRecord := threeValueWhere:Evaluate() == 1
                     ENDIF
-                ELSEIF useOptimization .AND. ALen(tableNames) == 1
+                ELSEIF accessPlan:PredicateBitmap != NULL .AND. ALen(tableNames) == 1
                     // The bitmap is indexed by raw record numbers, but we're traversing in index order
                     // We need to seek to the physical record number from the bitmap
                     LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() as LONG
-                    IF optimizedBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match
+                    IF accessPlan:PredicateBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match
                         includeRecord := TRUE
                     ELSE
                         includeRecord := FALSE

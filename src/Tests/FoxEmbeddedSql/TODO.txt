@@ -30,7 +30,7 @@
 [OPTIMIZER] Extend bitmap predicates to safe expressions, functions, NULL tests, IN lists, and cross-table OR cases while retaining full-predicate rechecks.
 [OPTIMIZER] Verify bitmap correctness with active filters, deleted records, non-default orders, sparse record numbers, and work-area position restoration.
 [OPTIMIZER] Expand hash-key compatibility and equality semantics for character collation, currency, dates, logicals, numeric coercion, and floating-point settings.
-[OPTIMIZER] Add diagnostics for index joins, bitmap candidate reduction, fallback reasons, and rejected plans.
+[OPTIMIZER] Add diagnostics for index joins, bitmap candidate reduction, and rule-level explanations for rejected plans; access-path fallback reasons are now recorded.
 [TESTS] Run every semantic SELECT, subquery, derived-table, join, and DML case with optimization both enabled and disabled.
 [TESTS] Assert that each intended optimization activates and that ineligible queries use the safe fallback path.
 [TESTS] Add VFP-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects.
@@ -38,7 +38,6 @@
 [TESTS] Add failure-path coverage for temporary cursor and file cleanup, DBC consistency, and restoration of selected work area and record positions.
 [REFACTOR] Continue splitting SELECT execution into result materialization units; source preparation, projection preparation, UNION execution, LEFT OUTER JOIN row preparation, aggregate coordination, and inner/hash join planning are now isolated.
 [REFACTOR] Consolidate duplicated expression traversal, dependency analysis, subquery preparation, and SQL equality-key handling.
-[REFACTOR] Separate optimizer plan construction from execution and make supported query shapes and fallback reasons explicit.
 [REFACTOR] Replace regex-only command parsing where nested expressions or quoting make it fragile, and share parser contexts across DDL entry points.
 [DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [SELECT] Fix automatic source opening: DbSelectArea throws for an unopened table alias before OpenArea can try to open it; then verify VFP work-area behavior on success and failure across aliases, joins, and subqueries (after a projection error X# leaves the source open with no active alias, while VFP 9 leaves it open and selected).

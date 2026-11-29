@@ -433,7 +433,15 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
 
     // Test 2: AND of independent single-table conditions (KEY TEST FOR PHASE 1)
     Title("Test 2: AND of independent single-table conditions")
+    LOCAL multiTablePlansBefore := SqlOptimizationCount("MultiTableCandidatePlans") AS INT
+    LOCAL disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") AS INT
     SELECT * FROM TableA, TableB WHERE TableA.ID = 2 .AND. TableB.SKU = 103
+    VerifySqlOptimization("MultiTableCandidatePlans", multiTablePlansBefore)
+    LOCAL optimizationsDisabled := FALSE AS LOGIC
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT optimizationsDisabled)
+    IF (SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") > disabledFallbacksBefore) != optimizationsDisabled
+        THROW Exception{"Unexpected optimization-disabled fallback classification"}
+    ENDIF
     VerifyTable(1, "Test 2 failed", FALSE)
 
     // Test 3: OR of independent single-table conditions
@@ -450,8 +458,39 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
 
     // Test 5: Cross-table comparison (not optimizable)
     Title("Test 5: Cross-table comparison")
+    LOCAL volatileFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") AS INT
+    disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled")
     SELECT * FROM TableA, TableB WHERE TableA.ID = INT(TableB.SKU / 100)
+    IF optimizationsDisabled
+        IF SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") <= disabledFallbacksBefore .OR. ;
+           SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") != volatileFallbacksBefore
+            THROW Exception{"Unexpected fallback classification with optimizations disabled"}
+        ENDIF
+    ELSE
+        IF SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") <= volatileFallbacksBefore .OR. ;
+           SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") != disabledFallbacksBefore
+            THROW Exception{"Function-based multi-table predicate should use the safe volatile fallback"}
+        ENDIF
+    ENDIF
     VerifyTable(2, "Test 5 failed", FALSE)
+
+    // Test 5b: A bare cross-table comparison has no single-table candidates.
+    Title("Test 5b: Cross-table predicate fallback")
+    LOCAL noCandidateFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackNoSelectiveCandidates") AS INT
+    disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled")
+    SELECT * FROM TableA, TableB WHERE TableA.ID = TableB.SKU
+    IF optimizationsDisabled
+        IF SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") <= disabledFallbacksBefore .OR. ;
+           SqlOptimizationCount("AccessPlanFallbackNoSelectiveCandidates") != noCandidateFallbacksBefore
+            THROW Exception{"Unexpected fallback classification with optimizations disabled"}
+        ENDIF
+    ELSE
+        IF SqlOptimizationCount("AccessPlanFallbackNoSelectiveCandidates") <= noCandidateFallbacksBefore .OR. ;
+           SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") != disabledFallbacksBefore
+            THROW Exception{"Unselective cross-table comparison should report a safe fallback"}
+        ENDIF
+    ENDIF
+    VerifyTable(2, "Test 5b failed", FALSE)
 
     // Test 6: Complex nested conditions
     Title("Test 6: Complex nested conditions")

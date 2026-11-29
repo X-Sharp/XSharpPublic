@@ -413,7 +413,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL scalarMemos := Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>{} ;
             AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
         FOREACH VAR projectionExpression IN selectCtx:SelectList
-            PrepareSubqueryExpression(projectionExpression, selectCtx:TableAliases, TRUE, FALSE, scalarMemos)
+            PrepareSubqueryExpression(projectionExpression, selectCtx:TableAliases, ;
+                SqlSubqueryPreparationMode.DeferCorrelated, scalarMemos)
         NEXT
 
         LOCAL fieldList AS ARRAY
@@ -559,7 +560,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         IF plan:CorrelatedInPlan == NULL
             plan:HasCorrelatedWhere := HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases)
-            PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, plan:HasCorrelatedWhere)
+            LOCAL preparationMode := SqlSubqueryPreparationMode.ExecuteImmediately AS SqlSubqueryPreparationMode
+            IF plan:HasCorrelatedWhere
+                preparationMode := SqlSubqueryPreparationMode.DeferCorrelated
+            ENDIF
+            PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, preparationMode)
             VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
             IF whereFacts:ContainsNullSensitiveOperation .OR. ;
                whereFacts:ContainsScalarOrQuantifiedSubquery .OR. ;
@@ -627,7 +632,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             IF includeRecord .AND. hasWhereClause .AND. hasCorrelatedWhere .AND. correlatedInPlan == NULL
                 // Correlated values depend on the current outer row combination.
-                PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, FALSE, TRUE)
+                PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, ;
+                    SqlSubqueryPreparationMode.RefreshCorrelated)
                 IF threeValueWhere == NULL
                     whereClause := selectCtx:WhereClause:ToResolvedString(selectCtx:TableAliases)
                     whereCodeBlock := MCompile(whereClause)
@@ -677,7 +683,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         VAR projection := projections[(INT)i - 1]
                         IF HasCorrelatedProjectionSubquery(projection:Expression)
                             PrepareSubqueryExpression(projection:Expression, ;
-                                selectCtx:TableAliases, FALSE, TRUE, scalarMemos)
+                                selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, scalarMemos)
                             projection:ResolvedExpression := projection:Expression:ToResolvedString(selectCtx:TableAliases)
                         ENDIF
                         IF projection:Evaluator != NULL

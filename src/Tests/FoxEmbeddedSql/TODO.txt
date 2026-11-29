@@ -37,8 +37,9 @@
 [TESTS] Add randomized or property-based optimized-versus-baseline comparisons for predicates, joins, and subqueries.
 [TESTS] Add failure-path coverage for temporary cursor and file cleanup, DBC consistency, and restoration of selected work area and record positions.
 [REFACTOR] Keep SELECT execution coordination readable; ExecuteSelectCore now delegates candidate-row materialization and result finalization while row-level filtering and projection remain in one tight loop.
-[REFACTOR] WHERE preparation now uses one expression-analysis pass for NULL sensitivity, scalar/quantified subqueries, and negated membership; subquery preparation and SQL equality-key handling still have separate traversals to review.
-[REFACTOR] Revisit separating subquery execution results from parsed expression contexts; deferred while UPDATE subquery support is implemented over the current infrastructure.
+[REFACTOR] WHERE preparation uses one expression-analysis pass for NULL sensitivity, scalar/quantified subqueries, and negated membership; remaining dependency/correlation traversals and SQL equality-key handling still need review.
+[REFACTOR] Keep subquery result values on parsed expression nodes for now; revisit per-execution result storage after UPDATE subquery behavior is fully covered.
+[REFACTOR] Subquery preparation now dispatches to scalar, EXISTS, IN, and quantified helpers with named modes; supported correlation and cursor lifecycle remain unchanged.
 [REFACTOR] Replace regex-only command parsing where nested expressions or quoting make it fragile, and share parser contexts across DDL entry points.
 [DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [SELECT] Verify VFP work-area behavior for automatically opened closed DBF sources on success and failure across aliases, joins, and subqueries; X# now avoids selecting unopened aliases and closes auto-opened sources after successful grouped joins, while failure-path parity remains unverified.

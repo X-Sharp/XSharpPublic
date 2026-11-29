@@ -14,6 +14,7 @@ BEGIN NAMESPACE XSharp.VFP
 /// Facts gathered from one structured expression tree. Subquery SELECT bodies
 /// are separate scopes; only the subquery's value expression is visited here.
 INTERNAL CLASS SqlExpressionFacts
+    INTERNAL SubqueryCount AS INT
     INTERNAL ContainsSubquery AS LOGIC
     INTERNAL ContainsScalarOrQuantifiedSubquery AS LOGIC
     INTERNAL ContainsNullSensitiveOperation AS LOGIC
@@ -31,6 +32,7 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
             RETURN
         ENDIF
         IF expression IS SqlSubqueryExpressionContext VAR subquery
+            facts:SubqueryCount++
             facts:ContainsSubquery := TRUE
             facts:ContainsPotentiallyVolatileOperation := TRUE
             IF subquery:IsScalar() .OR. subquery:IsQuantified()

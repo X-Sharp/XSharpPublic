@@ -113,6 +113,7 @@ CLASS FoxUpdateContext
     PROPERTY ValueList   AS List<SqlExpressionContext> AUTO
     PROPERTY IsForce    AS LOGIC AUTO
     PROPERTY TableList  AS List<STRING> AUTO
+    PROPERTY DerivedTables AS Dictionary<STRING,FoxSelectContext> AUTO
     PROPERTY JoinList   AS List<STRING> AUTO
     PROPERTY WhereClause AS SqlExpressionContext AUTO
     CONSTRUCTOR()
@@ -120,6 +121,7 @@ CLASS FoxUpdateContext
         ColumnList := List<String>{}
         ValueList := List<SqlExpressionContext>{}
         TableList := List<String>{}
+        DerivedTables := Dictionary<STRING,FoxSelectContext>{StringComparer.OrdinalIgnoreCase}
         JoinList  := List<String>{}
         RETURN
 

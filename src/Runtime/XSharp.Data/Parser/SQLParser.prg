@@ -643,16 +643,31 @@ PARTIAL CLASS SQLParser
                 IF SELF:TryPromote(OUT VAR _, XTokenType.FORCE)
                     stmt:IsForce := TRUE
                 ENDIF
-                DO WHILE SELF:Matches(XTokenType.ID)
-                    IF !SELF:ParseTableName( OUT VAR ftableName)
-                        SELF:SetError("Unexpected token ", SELF:Lt1)
+                IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 == XTokenType.SELECT
+                    SELF:Consume()
+                    IF !SELF:ParseSelectBranch(OUT VAR derivedQuery) .OR. !SELF:Expect(XTokenType.RPAREN)
+                        SELF:SetError("Invalid UPDATE derived table SELECT")
                         RETURN FALSE
                     ENDIF
-                    stmt:TableList:Add(ftableName)
-                    IF ! SELF:Expect(XTokenType.COMMA)
-                        EXIT
+                    IF !SELF:Expect(XTokenType.AS) .OR. !SELF:Matches(XTokenType.ID)
+                        SELF:SetError("UPDATE derived table requires an alias")
+                        RETURN FALSE
                     ENDIF
-                ENDDO
+                    VAR derivedAlias := SELF:ConsumeAndGetText()
+                    stmt:TableList:Add(derivedAlias)
+                    stmt:DerivedTables[derivedAlias] := derivedQuery
+                ELSE
+                    DO WHILE SELF:Matches(XTokenType.ID)
+                        IF !SELF:ParseTableName( OUT VAR ftableName)
+                            SELF:SetError("Unexpected token ", SELF:Lt1)
+                            RETURN FALSE
+                        ENDIF
+                        stmt:TableList:Add(ftableName)
+                        IF ! SELF:Expect(XTokenType.COMMA)
+                            EXIT
+                        ENDIF
+                    ENDDO
+                ENDIF
             ELSEIF SELF:Expect(XTokenType.JOIN)
                 IF SELF:Matches(XTokenType.ID)
                     DO WHILE SELF:Matches(XTokenType.ID)
@@ -673,12 +688,13 @@ PARTIAL CLASS SQLParser
                     RETURN FALSE
                 ENDIF
             ENDIF
-            IF !SELF:Expect(XTokenType.WHERE) .and. ! SELF:Eoi() .and. ! Self:Eos()
-                SELF:SetError("Expected WHERE")
+            IF SELF:Expect(XTokenType.WHERE)
+                stmt:WhereClause := SELF:ParseExpressionContext()
+            ELSEIF !SELF:Eoi() .AND. !SELF:Eos()
+                SELF:SetError("Expected WHERE or EOS")
                 RETURN FALSE
             ENDIF
-            stmt:WhereClause := SELF:ParseExpressionContext()
-            return true
+            RETURN TRUE
 
     METHOD ParseSelectStatement(stmt out FoxSelectContext) AS LOGIC
         stmt := FoxSelectContext{}

@@ -253,9 +253,20 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             FOR LOCAL sourceIndex := 0 AS INT TO joinIndex
                 outerTables:Add((STRING)tableNames[sourceIndex + 1])
             NEXT
-            VAR hashLookup := TryCreateJoinHashLookup( ;
-                joinContext:OnClause, selectCtx:TableAliases, outerTables, ;
-                (STRING)tableNames[joinIndex + 2], rightRecords)
+            LOCAL hashLookup := NULL AS SqlJoinHashLookup
+            LOCAL indexLookup := NULL AS SqlJoinIndexLookup
+            IF !physicalRecordOrder .AND. rows:Count > 0 .AND. rightRecords:Count > 0
+                indexLookup := TryCreateJoinIndexLookup( ;
+                    joinContext:OnClause, selectCtx:TableAliases, outerTables, ;
+                    (STRING)tableNames[joinIndex + 2], rightRecords)
+                IF indexLookup != NULL
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
+                ELSE
+                    hashLookup := TryCreateJoinHashLookup( ;
+                        joinContext:OnClause, selectCtx:TableAliases, outerTables, ;
+                        (STRING)tableNames[joinIndex + 2], rightRecords)
+                ENDIF
+            ENDIF
             IF hashLookup != NULL
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
             ENDIF
@@ -263,7 +274,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             FOREACH VAR leftRow IN rows
                 LOCAL foundMatch := FALSE AS LOGIC
                 LOCAL candidateRecords := rightRecords AS IList<LONG>
-                IF hashLookup != NULL
+                IF indexLookup != NULL .OR. hashLookup != NULL
                     FOR LOCAL sourceIndex := 1 AS INT TO joinIndex + 1
                         DbGoto(leftRow[sourceIndex], tableNames[sourceIndex])
                     NEXT
@@ -271,7 +282,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     // group against the work area's entry record. Apply the
                     // same positioning rule before computing hash probe keys.
                     RestoreOutOfScopeJoinSources(selectCtx, joinIndex)
-                    candidateRecords := hashLookup:FindMatches()
+                    IF indexLookup != NULL
+                        candidateRecords := indexLookup:FindMatches()
+                    ELSE
+                        candidateRecords := hashLookup:FindMatches()
+                    ENDIF
                 ENDIF
                 FOREACH VAR rightRecord IN candidateRecords
                     VAR joinedRow := LONG[]{ALen(tableNames)}

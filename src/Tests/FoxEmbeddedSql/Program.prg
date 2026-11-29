@@ -145,6 +145,8 @@ FUNCTION Start(args AS STRING[]) AS VOID STRICT
     RegisterTest("TestDeletedCandidateRows [baseline]", { => TestDeletedCandidateRows() }, TRUE)
     RegisterTest("TestHashJoin [optimized]", { => TestHashJoin() })
     RegisterTest("TestHashJoin [baseline]", { => TestHashJoin() }, TRUE)
+    RegisterTest("TestIndexJoin [optimized]", { => TestIndexJoin() })
+    RegisterTest("TestIndexJoin [baseline]", { => TestIndexJoin() }, TRUE)
     RegisterTest("TestSelectFunctionProjections [optimized]", { => TestSelectFunctionProjections() })
     RegisterTest("TestSelectFunctionProjections [baseline]", { => TestSelectFunctionProjections() }, TRUE)
     RegisterTest("TestSelectNullability [optimized]", { => TestSelectNullability() })

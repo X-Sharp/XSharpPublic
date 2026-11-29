@@ -51,6 +51,7 @@ END CLASS
 INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelatedInPlans AS INT
     INTERNAL STATIC HashJoins AS INT
+    INTERNAL STATIC IndexJoins AS INT
     INTERNAL STATIC ExistsExecutions AS INT
     INTERNAL STATIC ScalarExecutions AS INT
     INTERNAL STATIC CorrelatedScalarCachePlans AS INT
@@ -334,7 +335,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         NEXT
 
-        IF (hasLeftOuterJoin .OR. selectCtx:HasNestedJoinGroups) .AND. selectCtx:OuterJoinRows == NULL
+        LOCAL hasFlatHashJoin AS LOGIC
+        hasFlatHashJoin := HasPotentialFlatHashJoin(selectCtx)
+        IF (hasLeftOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. hasFlatHashJoin) .AND. ;
+           selectCtx:OuterJoinRows == NULL
             IF EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
                 selectCtx:WorkAreaRecordSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
             ELSE

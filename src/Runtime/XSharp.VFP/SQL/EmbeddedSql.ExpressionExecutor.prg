@@ -136,6 +136,58 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ENDIF
         RETURN operand
 
+    PRIVATE STATIC METHOD CompileFunctionEvaluator(functionToken AS XToken, argumentCount AS INT) AS CODEBLOCK
+        IF functionToken == NULL
+            RETURN NULL
+        ENDIF
+        VAR parameters := StringBuilder{}
+        VAR invocation := StringBuilder{}
+        FOR LOCAL argumentIndex := 1 AS INT TO argumentCount
+            IF argumentIndex > 1
+                parameters:Append(", ")
+                invocation:Append(", ")
+            ENDIF
+            VAR argumentName := "__sqlArg" + argumentIndex:ToString()
+            parameters:Append(argumentName)
+            invocation:Append(argumentName)
+        NEXT
+        VAR source := "{|" + parameters:ToString() + "| " + functionToken:Text + ;
+            "(" + invocation:ToString() + ")}"
+        TRY
+            RETURN MCompile(source)
+        CATCH AS Exception
+            // Keep the row-time compiler as a fallback if this macro cannot be
+            // prepared in the current runtime context.
+            RETURN NULL
+        END TRY
+
+    PRIVATE STATIC METHOD CompileOperationEvaluator(operatorToken AS XToken, unary AS LOGIC) AS CODEBLOCK
+        IF operatorToken == NULL
+            RETURN NULL
+        ENDIF
+        VAR source := StringBuilder{}
+        source:Append("{|__sqlLeft")
+        IF !unary
+            source:Append(", __sqlRight")
+        ENDIF
+        source:Append("| ")
+        IF unary
+            source:Append(operatorToken:Text)
+            source:Append("__sqlLeft")
+        ELSE
+            source:Append("__sqlLeft ")
+            source:Append(operatorToken:Text)
+            source:Append(" __sqlRight")
+        ENDIF
+        source:Append("}")
+        TRY
+            RETURN MCompile(source:ToString())
+        CATCH AS Exception
+            // Keep the row-time compiler as a fallback if this macro cannot be
+            // prepared in the current runtime context.
+            RETURN NULL
+        END TRY
+
     PRIVATE STATIC METHOD CompilePredicateNode(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
         VAR node := SqlExpressionPlan{}
@@ -201,16 +253,19 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 FOREACH VAR argument IN functionCall:Exprs
                     node:Items:Add(CompileOperand(argument, context))
                 NEXT
+                node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
             ENDIF
         ELSEIF expression IS SqlBinaryExpressionContext VAR arithmeticExpression
             node:Kind := "ARITHMETIC"
             node:OperatorToken := arithmeticExpression:Op
             node:Left := CompileOperand(arithmeticExpression:Left, context)
             node:Right := CompileOperand(arithmeticExpression:Right, context)
+            node:ValueEvaluator := CompileOperationEvaluator(arithmeticExpression:Op, FALSE)
         ELSEIF expression IS SqlPrefixExpressionContext VAR valuePrefix
             node:Kind := "PREFIX"
             node:OperatorToken := valuePrefix:Op
             node:Left := CompileOperand(valuePrefix:Expr, context)
+            node:ValueEvaluator := CompileOperationEvaluator(valuePrefix:Op, TRUE)
         ELSEIF expression IS SqlNameExpressionContext .OR. expression IS SqlLiteralExpressionContext .OR. ;
                expression IS SqlSimpleExpressionContext
             node := CompileOperand(expression, context)
@@ -229,6 +284,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL Left AS SqlExpressionPlan
     INTERNAL Right AS SqlExpressionPlan
     INTERNAL ValueBlock AS CODEBLOCK
+    INTERNAL ValueEvaluator AS CODEBLOCK
     INTERNAL Subquery AS SqlSubqueryExpressionContext
     INTERNAL Items AS List<SqlExpressionPlan>
     INTERNAL FunctionToken AS XToken
@@ -320,6 +376,13 @@ INTERNAL CLASS SqlExpressionPlan
         IF SELF:FunctionToken == NULL
             THROW Error{"SQL function expression has no function token"}
         ENDIF
+        IF SELF:ValueEvaluator != NULL
+            VAR arguments := USUAL[]{SELF:Items:Count}
+            FOR LOCAL argumentIndex := 0 AS INT TO SELF:Items:Count - 1
+                arguments[argumentIndex + 1] := SELF:Items[argumentIndex]:Value()
+            NEXT
+            RETURN SELF:ValueEvaluator:Eval(arguments)
+        ENDIF
         VAR source := StringBuilder{}
         source:Append(SELF:FunctionToken:Text)
         source:Append("(")
@@ -338,6 +401,15 @@ INTERNAL CLASS SqlExpressionPlan
         RETURN functionEvalBlock:Eval()
 
     PRIVATE METHOD EvaluateMacroOperation() AS USUAL
+        IF SELF:ValueEvaluator != NULL
+            LOCAL argumentCount := IIF(SELF:Kind == "PREFIX", 1, 2) AS INT
+            VAR arguments := USUAL[]{argumentCount}
+            arguments[1] := SELF:Left:Value()
+            IF argumentCount == 2
+                arguments[2] := SELF:Right:Value()
+            ENDIF
+            RETURN SELF:ValueEvaluator:Eval(arguments)
+        ENDIF
         VAR source := StringBuilder{}
         IF SELF:Kind == "PREFIX"
             IF SELF:OperatorToken == NULL

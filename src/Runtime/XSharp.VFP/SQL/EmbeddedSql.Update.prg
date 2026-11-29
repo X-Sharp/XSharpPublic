@@ -148,7 +148,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 IF assignment:HasSubquery
                     setSubqueryCount += analysis:SubqueryCount
-                    PrepareSubqueryExpression(expression, aliases, TRUE)
+                    PrepareSubqueryExpression(expression, aliases, SqlSubqueryPreparationMode.DeferCorrelated)
                 ELSE
                     VAR assignmentText := expression:ToResolvedString(aliases)
                     assignment:Evaluator := MCompile(assignmentText)
@@ -209,7 +209,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                             matched := TRUE
                         ELSE
                             IF whereHasSubquery
-                                PrepareSubqueryExpression(updateContext:WhereClause, aliases, FALSE, TRUE)
+                                PrepareSubqueryExpression(updateContext:WhereClause, aliases, ;
+                                    SqlSubqueryPreparationMode.RefreshCorrelated)
                                 VAR whereText := updateContext:WhereClause:ToResolvedString(aliases)
                                 whereBlock := MCompile(whereText)
                                 IF whereBlock == NULL
@@ -226,7 +227,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                                 FOREACH VAR assignment IN assignments
                                     LOCAL assignmentBlock := assignment:Evaluator AS CODEBLOCK
                                     IF assignment:HasSubquery
-                                        PrepareSubqueryExpression(assignment:Expression, aliases, FALSE, TRUE)
+                                        PrepareSubqueryExpression(assignment:Expression, aliases, ;
+                                            SqlSubqueryPreparationMode.RefreshCorrelated)
                                         VAR assignmentText := assignment:Expression:ToResolvedString(aliases)
                                         assignmentBlock := MCompile(assignmentText)
                                         IF assignmentBlock == NULL

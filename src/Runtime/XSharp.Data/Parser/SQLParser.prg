@@ -643,48 +643,9 @@ PARTIAL CLASS SQLParser
                 IF SELF:TryPromote(OUT VAR _, XTokenType.FORCE)
                     stmt:IsForce := TRUE
                 ENDIF
-                IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 == XTokenType.SELECT
-                    SELF:Consume()
-                    IF !SELF:ParseSelectBranch(OUT VAR derivedQuery) .OR. !SELF:Expect(XTokenType.RPAREN)
-                        SELF:SetError("Invalid UPDATE derived table SELECT")
-                        RETURN FALSE
-                    ENDIF
-                    IF !SELF:Expect(XTokenType.AS) .OR. !SELF:Matches(XTokenType.ID)
-                        SELF:SetError("UPDATE derived table requires an alias")
-                        RETURN FALSE
-                    ENDIF
-                    VAR derivedAlias := SELF:ConsumeAndGetText()
-                    stmt:TableList:Add(derivedAlias)
-                    stmt:DerivedTables[derivedAlias] := derivedQuery
-                ELSE
-                    DO WHILE SELF:Matches(XTokenType.ID)
-                        IF !SELF:ParseTableName( OUT VAR ftableName)
-                            SELF:SetError("Unexpected token ", SELF:Lt1)
-                            RETURN FALSE
-                        ENDIF
-                        stmt:TableList:Add(ftableName)
-                        IF ! SELF:Expect(XTokenType.COMMA)
-                            EXIT
-                        ENDIF
-                    ENDDO
-                ENDIF
-            ELSEIF SELF:Expect(XTokenType.JOIN)
-                IF SELF:Matches(XTokenType.ID)
-                    DO WHILE SELF:Matches(XTokenType.ID)
-                        IF !SELF:ParseTableName( OUT VAR jtableName)
-                            SELF:SetError("Unexpected token ", SELF:Lt1)
-                            RETURN FALSE
-                        ENDIF
-                        IF SELF:Expect(XTokenType.AS) .and. SELF:Matches(XTokenType.ID)
-                            jtableName += "->"+SELF:ConsumeAndGetText()
-                        ENDIF
-                        stmt:JoinList:Add(jtableName)
-                        IF ! SELF:Expect(XTokenType.COMMA)
-                            EXIT
-                        ENDIF
-                    ENDDO
-                ELSEIF SELF:Matches(XTokenType.SELECT)
-                    SELF:SetError("SUBSELECT NOT supported yet")
+                stmt:FromContext := FoxSelectContext{}
+                stmt:FromContext:IsForce := stmt:IsForce
+                IF !SELF:ParseSelectFromClause(stmt:FromContext)
                     RETURN FALSE
                 ENDIF
             ENDIF
@@ -846,15 +807,14 @@ PARTIAL CLASS SQLParser
         RETURN
 
     PRIVATE METHOD ParseSelectFromClause(stmt AS FoxSelectContext) AS LOGIC
-        LOCAL tableName AS STRING
-        LOCAL tableAlias AS STRING
-        LOCAL derivedQuery AS FoxSelectContext
-        IF !SELF:ParseSelectTableSource("FROM", FALSE, OUT tableName, OUT tableAlias, OUT derivedQuery)
+        LOCAL root AS FoxSelectFromNode
+        IF !SELF:ParseSelectFromSource(stmt, "FROM", FALSE, OUT root)
             RETURN FALSE
         ENDIF
-        SELF:AddSelectTableSource(stmt, tableName, tableAlias, derivedQuery)
 
-        // Comma and explicit joins are stored in source order.
+        // Keep the legacy source and join lists for execution paths that can
+        // use the flat representation. FromRoot also retains parenthesized
+        // join grouping, whose semantics cannot be recovered from those lists.
         DO WHILE SELF:IsSelectJoinStart()
             LOCAL joinKind AS FoxSelectJoinKind
             LOCAL commaSource AS LOGIC
@@ -862,24 +822,21 @@ PARTIAL CLASS SQLParser
                 RETURN FALSE
             ENDIF
 
-            LOCAL joinedTableName AS STRING
-            LOCAL joinedAliasName AS STRING
-            LOCAL joinedDerivedQuery AS FoxSelectContext
-            IF !SELF:ParseSelectTableSource("JOIN", TRUE, OUT joinedTableName, OUT joinedAliasName, OUT joinedDerivedQuery)
+            LOCAL right AS FoxSelectFromNode
+            IF !SELF:ParseSelectFromSource(stmt, "JOIN", TRUE, OUT right)
                 RETURN FALSE
             ENDIF
-            IF joinedAliasName != NULL .AND. stmt:TableAliases:ContainsKey(joinedAliasName)
-                SELF:SetError("Duplicate table alias: " + joinedAliasName)
-                RETURN FALSE
-            ENDIF
-            SELF:AddSelectTableSource(stmt, joinedTableName, joinedAliasName, joinedDerivedQuery)
 
             VAR joinContext := FoxSelectJoinContext{}
-            joinContext:TableName := joinedTableName
-            joinContext:Alias := joinedAliasName ?? joinedTableName
+            IF right:Kind == FoxSelectFromNodeKind.Source
+                joinContext:TableName := stmt:TableList[right:LeafIndex]
+                joinContext:Alias := stmt:SourceAliases[right:LeafIndex]
+            ENDIF
             joinContext:Kind := joinKind
             joinContext:IsCommaSource := commaSource
-            IF !commaSource .AND. (joinKind == FoxSelectJoinKind.Inner .OR. joinKind == FoxSelectJoinKind.Left)
+            IF !commaSource .AND. (joinKind == FoxSelectJoinKind.Inner .OR. ;
+               joinKind == FoxSelectJoinKind.Left .OR. joinKind == FoxSelectJoinKind.Right .OR. ;
+               joinKind == FoxSelectJoinKind.Full)
                 IF !SELF:Expect(XTokenType.ON)
                     SELF:SetError("Expected ON clause for JOIN")
                     RETURN FALSE
@@ -894,8 +851,112 @@ PARTIAL CLASS SQLParser
                 RETURN FALSE
             ENDIF
             stmt:Joins:Add(joinContext)
+
+            VAR joinNode := FoxSelectFromNode{}
+            joinNode:Kind := FoxSelectFromNodeKind.Join
+            joinNode:LeftNode := root
+            joinNode:RightNode := right
+            joinNode:JoinKind := joinKind
+            joinNode:OnClause := joinContext:OnClause
+            joinNode:JoinIndex := stmt:Joins:Count - 1
+            joinNode:IsCommaSource := commaSource
+            root := joinNode
         ENDDO
+        stmt:FromRoot := root
         RETURN TRUE
+
+    PRIVATE METHOD ParseSelectFromSource(stmt AS FoxSelectContext, sourcePosition AS STRING, ;
+        requireAliasAfterAs AS LOGIC, sourceNode OUT FoxSelectFromNode) AS LOGIC
+        sourceNode := NULL
+        IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 != XTokenType.SELECT
+            SELF:Consume()
+            LOCAL group AS FoxSelectContext
+            group := FoxSelectContext{}
+            IF !SELF:ParseSelectFromClause(group)
+                RETURN FALSE
+            ENDIF
+            IF !SELF:Expect(XTokenType.RPAREN)
+                SELF:SetError("Expected ')' after joined table group")
+                RETURN FALSE
+            ENDIF
+            IF !SELF:MergeSelectFromGroup(stmt, group, OUT sourceNode)
+                RETURN FALSE
+            ENDIF
+            stmt:HasNestedJoinGroups := TRUE
+            SELF:PromoteSelectJoinModifierAhead()
+            RETURN TRUE
+        ENDIF
+
+        LOCAL tableName AS STRING
+        LOCAL tableAlias AS STRING
+        LOCAL derivedQuery AS FoxSelectContext
+        IF !SELF:ParseSelectTableSource(sourcePosition, requireAliasAfterAs, ;
+                                       OUT tableName, OUT tableAlias, OUT derivedQuery)
+            RETURN FALSE
+        ENDIF
+        IF tableAlias != NULL .AND. stmt:TableAliases:ContainsKey(tableAlias)
+            SELF:SetError("Duplicate table alias: " + tableAlias)
+            RETURN FALSE
+        ENDIF
+        SELF:AddSelectTableSource(stmt, tableName, tableAlias, derivedQuery)
+        sourceNode := FoxSelectFromNode{}
+        sourceNode:Kind := FoxSelectFromNodeKind.Source
+        sourceNode:LeafIndex := stmt:TableList:Count - 1
+        RETURN TRUE
+
+    PRIVATE METHOD MergeSelectFromGroup(target AS FoxSelectContext, group AS FoxSelectContext, ;
+        sourceNode OUT FoxSelectFromNode) AS LOGIC
+        sourceNode := NULL
+        LOCAL leafOffset := target:TableList:Count AS INT
+        LOCAL joinOffset := target:Joins:Count AS INT
+
+        FOREACH VAR aliasEntry IN group:TableAliases
+            IF target:TableAliases:ContainsKey(aliasEntry:Key)
+                SELF:SetError("Duplicate table alias: " + aliasEntry:Key)
+                RETURN FALSE
+            ENDIF
+        NEXT
+
+        FOREACH VAR tableName IN group:TableList
+            target:TableList:Add(tableName)
+        NEXT
+        FOREACH VAR aliasName IN group:SourceAliases
+            target:SourceAliases:Add(aliasName)
+        NEXT
+        FOREACH VAR aliasEntry IN group:TableAliases
+            target:TableAliases[aliasEntry:Key] := aliasEntry:Value
+        NEXT
+        FOREACH VAR derivedEntry IN group:DerivedTables
+            target:DerivedTables[derivedEntry:Key] := derivedEntry:Value
+        NEXT
+        FOREACH VAR joinContext IN group:Joins
+            VAR copy := FoxSelectJoinContext{}
+            copy:TableName := joinContext:TableName
+            copy:Alias := joinContext:Alias
+            copy:Kind := joinContext:Kind
+            copy:OnClause := joinContext:OnClause
+            copy:IsCommaSource := joinContext:IsCommaSource
+            target:Joins:Add(copy)
+        NEXT
+
+        sourceNode := SELF:CloneSelectFromNode(group:FromRoot, leafOffset, joinOffset)
+        RETURN sourceNode != NULL
+
+    PRIVATE METHOD CloneSelectFromNode(source AS FoxSelectFromNode, leafOffset AS INT, ;
+        joinOffset AS INT) AS FoxSelectFromNode
+        IF source == NULL
+            RETURN NULL
+        ENDIF
+        VAR copy := FoxSelectFromNode{}
+        copy:Kind := source:Kind
+        copy:LeafIndex := source:LeafIndex + leafOffset
+        copy:JoinKind := source:JoinKind
+        copy:OnClause := source:OnClause
+        copy:JoinIndex := source:JoinIndex + joinOffset
+        copy:IsCommaSource := source:IsCommaSource
+        copy:LeftNode := SELF:CloneSelectFromNode(source:LeftNode, leafOffset, joinOffset)
+        copy:RightNode := SELF:CloneSelectFromNode(source:RightNode, leafOffset, joinOffset)
+        RETURN copy
 
     PRIVATE METHOD IsSelectJoinStart() AS LOGIC
         RETURN SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.JOIN) .OR. ;
@@ -926,10 +987,22 @@ PARTIAL CLASS SQLParser
             ENDIF
             joinKind := FoxSelectJoinKind.Left
             RETURN TRUE
+        ELSEIF SELF:Matches(XTokenType.RIGHT) .OR. SELF:Matches(XTokenType.FULL)
+            VAR joinToken := SELF:ConsumeAndGet()
+            IF !SELF:Expect(XTokenType.OUTER)
+                SELF:TryPromote(OUT VAR _, XTokenType.OUTER)
+            ENDIF
+            IF !SELF:Expect(XTokenType.JOIN)
+                SELF:SetError("Expected JOIN after " + joinToken:Text + " [OUTER]")
+                RETURN FALSE
+            ENDIF
+            joinKind := IIF(joinToken:Type == XTokenType.RIGHT, ;
+                FoxSelectJoinKind.Right, FoxSelectJoinKind.Full)
+            RETURN TRUE
         ENDIF
 
-        IF SELF:Matches(XTokenType.RIGHT) .OR. SELF:Matches(XTokenType.FULL) .OR. SELF:Matches(XTokenType.OUTER)
-            SELF:SetError("Only LEFT OUTER JOIN is currently supported")
+        IF SELF:Matches(XTokenType.OUTER)
+            SELF:SetError("OUTER must follow LEFT, RIGHT, or FULL")
             RETURN FALSE
         ENDIF
         IF SELF:Matches(XTokenType.INNER)
@@ -1000,7 +1073,8 @@ PARTIAL CLASS SQLParser
             RETURN FALSE
         ENDIF
 
-        IF modifier == XTokenType.LEFT .AND. SELF:La2 != XTokenType.JOIN
+        IF (modifier == XTokenType.LEFT .OR. modifier == XTokenType.RIGHT .OR. ;
+            modifier == XTokenType.FULL) .AND. SELF:La2 != XTokenType.JOIN
             IF SELF:La2 != XTokenType.ID .OR. SELF:La3 != XTokenType.JOIN .OR. ;
                SELF:IdentifierTokenType(2, XTokenType.OUTER) != XTokenType.OUTER
                 RETURN FALSE
@@ -1021,7 +1095,9 @@ PARTIAL CLASS SQLParser
     PRIVATE METHOD AddSelectTableSource(stmt AS FoxSelectContext, tableName AS STRING, tableAlias AS STRING, ;
         derivedQuery AS FoxSelectContext) AS VOID
         stmt:TableList:Add(tableName)
-        stmt:TableAliases[tableAlias ?? tableName] := tableName
+        VAR sourceAlias := tableAlias ?? tableName
+        stmt:SourceAliases:Add(sourceAlias)
+        stmt:TableAliases[sourceAlias] := tableName
         IF derivedQuery != NULL
             stmt:DerivedTables[tableAlias] := derivedQuery
         ENDIF

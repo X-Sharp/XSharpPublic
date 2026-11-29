@@ -943,6 +943,64 @@ FUNCTION TestSelectSourceWorkAreaOwnership() AS VOID
             USE IN SrcScopeB
         ENDIF
     END TRY
+
+    LOCAL closedSourceDirectory := System.IO.Path.Combine(System.IO.Path.GetTempPath(), ;
+        "FoxSqlClosedJoin" + Guid.NewGuid():ToString("N")) AS STRING
+    LOCAL previousDefault := SetDefault() AS STRING
+    LOCAL closedSourcePaths := List<STRING>{} AS List<STRING>
+    TRY
+        System.IO.Directory.CreateDirectory(closedSourceDirectory)
+        SetDefault(closedSourceDirectory)
+        CREATE TABLE ClosedJoinLeft (Id I)
+        CREATE TABLE ClosedJoinMiddle (Id I)
+        CREATE TABLE ClosedJoinRight (Id I)
+        closedSourcePaths:Add(("ClosedJoinLeft")->DbInfo(DBI_FULLPATH))
+        closedSourcePaths:Add(("ClosedJoinMiddle")->DbInfo(DBI_FULLPATH))
+        closedSourcePaths:Add(("ClosedJoinRight")->DbInfo(DBI_FULLPATH))
+        INSERT INTO ClosedJoinLeft VALUES (1)
+        INSERT INTO ClosedJoinLeft VALUES (2)
+        INSERT INTO ClosedJoinMiddle VALUES (2)
+        INSERT INTO ClosedJoinRight VALUES (2)
+        INSERT INTO ClosedJoinRight VALUES (3)
+        DbCloseArea("ClosedJoinLeft")
+        DbCloseArea("ClosedJoinMiddle")
+        DbCloseArea("ClosedJoinRight")
+
+        SELECT l.Id, m.Id, r.Id ;
+            FROM ClosedJoinLeft l ;
+            LEFT JOIN (ClosedJoinMiddle m RIGHT JOIN ClosedJoinRight r ON m.Id = r.Id) ;
+                ON l.Id = r.Id ;
+            ORDER BY l.Id INTO CURSOR ClosedJoinResult
+        VerifyTable(2, "Grouped joins should open closed DBF sources and preserve joined rows", FALSE, ;
+            { {1, NULL, NULL}, {2, 2, 2} } )
+        IF Used("ClosedJoinLeft") .OR. Used("ClosedJoinMiddle") .OR. Used("ClosedJoinRight")
+            THROW Exception{"A successful grouped SELECT should close only its automatically opened DBF sources"}
+        ENDIF
+        IF Used("ClosedJoinResult")
+            DbCloseArea("ClosedJoinResult")
+        ENDIF
+    FINALLY
+        IF Used("ClosedJoinResult")
+            DbCloseArea("ClosedJoinResult")
+        ENDIF
+        FOREACH VAR sourceAlias IN <STRING>{"ClosedJoinLeft", "ClosedJoinMiddle", "ClosedJoinRight"}
+            IF Used(sourceAlias)
+                DbCloseArea(sourceAlias)
+            ENDIF
+        NEXT
+        SetDefault(previousDefault)
+        FOREACH VAR sourcePath IN closedSourcePaths
+            FOREACH VAR extension IN <STRING>{".DBF", ".FPT", ".CDX"}
+                VAR filePath := System.IO.Path.ChangeExtension(sourcePath, extension)
+                IF System.IO.File.Exists(filePath)
+                    System.IO.File.Delete(filePath)
+                ENDIF
+            NEXT
+        NEXT
+        IF System.IO.Directory.Exists(closedSourceDirectory)
+            System.IO.Directory.Delete(closedSourceDirectory)
+        ENDIF
+    END TRY
     RETURN
 
 FUNCTION TestInsertFromSelect() AS VOID
@@ -1483,6 +1541,278 @@ FUNCTION TestUpdateFrom() AS VOID
         THROW Exception{"Empty UPDATE SET subquery should assign NULL"}
     ENDIF
 
+    CREATE CURSOR update_multi_target (Id I, Value I)
+    CREATE CURSOR update_multi_source (Id I, Delta I)
+    CREATE CURSOR update_multi_extra (Id I, Bonus I)
+    INSERT INTO update_multi_target VALUES (1, 10)
+    INSERT INTO update_multi_target VALUES (2, 20)
+    INSERT INTO update_multi_target VALUES (3, 30)
+    INSERT INTO update_multi_source VALUES (1, 1)
+    INSERT INTO update_multi_source VALUES (1, 4)
+    INSERT INTO update_multi_source VALUES (2, 3)
+    INSERT INTO update_multi_extra VALUES (1, 100)
+    INSERT INTO update_multi_extra VALUES (2, 200)
+    UPDATE update_multi_target SET Value = update_multi_target.Value + s.Delta + e.Bonus ;
+        FROM update_multi_source AS s, update_multi_extra e ;
+        WHERE update_multi_target.Id = s.Id .AND. s.Id = e.Id
+    IF _TALLY != 2
+        THROW Exception{"UPDATE FROM comma sources should update each matching target once"}
+    ENDIF
+    DbSelectArea("update_multi_target")
+    DbGoto(1)
+    IF update_multi_target->Value != 111
+        THROW Exception{"UPDATE FROM comma sources should use the first matching source row"}
+    ENDIF
+    DbGoto(2)
+    IF update_multi_target->Value != 223
+        THROW Exception{"UPDATE FROM comma sources should combine all source predicates"}
+    ENDIF
+    DbGoto(3)
+    IF update_multi_target->Value != 30
+        THROW Exception{"UPDATE FROM comma sources should preserve unmatched targets"}
+    ENDIF
+
+    CREATE CURSOR update_join_target (Id I, Value I)
+    CREATE CURSOR update_join_source (Id I, Delta I)
+    CREATE CURSOR update_join_extra (Id I, Bonus I)
+    INSERT INTO update_join_target VALUES (1, 10)
+    INSERT INTO update_join_target VALUES (2, 20)
+    INSERT INTO update_join_target VALUES (3, 30)
+    INSERT INTO update_join_source VALUES (1, 5)
+    INSERT INTO update_join_source VALUES (2, 7)
+    INSERT INTO update_join_extra VALUES (1, 100)
+    INSERT INTO update_join_extra VALUES (2, 200)
+    UPDATE update_join_target SET Value = update_join_target.Value + s.Delta + e.Bonus ;
+        FROM update_join_source s INNER JOIN update_join_extra e ON s.Id = e.Id ;
+        WHERE update_join_target.Id = s.Id
+    IF _TALLY != 2
+        THROW Exception{"UPDATE FROM INNER JOIN should update matching targets once"}
+    ENDIF
+    DbSelectArea("update_join_target")
+    DbGoto(1)
+    IF update_join_target->Value != 115
+        THROW Exception{"UPDATE FROM INNER JOIN should evaluate aliases from both sources"}
+    ENDIF
+    DbGoto(2)
+    IF update_join_target->Value != 227
+        THROW Exception{"UPDATE FROM INNER JOIN should preserve source join values"}
+    ENDIF
+    DbGoto(3)
+    IF update_join_target->Value != 30
+        THROW Exception{"UPDATE FROM INNER JOIN should not update unmatched targets"}
+    ENDIF
+
+    CREATE CURSOR update_left_target (Id I, Value I NULL)
+    CREATE CURSOR update_left_source (Id I, Value I)
+    CREATE CURSOR update_left_optional (Id I, Bonus I)
+    INSERT INTO update_left_target VALUES (1, 0)
+    INSERT INTO update_left_target VALUES (2, 0)
+    INSERT INTO update_left_source VALUES (1, 10)
+    INSERT INTO update_left_source VALUES (2, 20)
+    INSERT INTO update_left_optional VALUES (1, 99)
+    UPDATE update_left_target SET Value = o.Bonus ;
+        FROM update_left_source s LEFT OUTER JOIN update_left_optional o ON s.Id = o.Id ;
+        WHERE update_left_target.Id = s.Id
+    IF _TALLY != 2
+        THROW Exception{"UPDATE FROM LEFT JOIN should update targets with a source-side NULL extension"}
+    ENDIF
+    DbSelectArea("update_left_target")
+    DbGoto(1)
+    IF update_left_target->Value != 99
+        THROW Exception{"UPDATE FROM LEFT JOIN should use the matching optional source value"}
+    ENDIF
+    DbGoto(2)
+    IF !IsNull(update_left_target->Value)
+        THROW Exception{"UPDATE FROM LEFT JOIN should expose NULL for an unmatched optional source"}
+    ENDIF
+
+    CREATE CURSOR update_right_target (Id I, Value I NULL)
+    CREATE CURSOR update_right_source (Id I, Delta I)
+    CREATE CURSOR update_right_extra (Id I, Bonus I)
+    INSERT INTO update_right_target VALUES (1, 0)
+    INSERT INTO update_right_target VALUES (2, 0)
+    INSERT INTO update_right_target VALUES (3, 0)
+    INSERT INTO update_right_source VALUES (1, 10)
+    INSERT INTO update_right_source VALUES (2, 20)
+    INSERT INTO update_right_extra VALUES (1, 100)
+    INSERT INTO update_right_extra VALUES (3, 300)
+    UPDATE update_right_target SET Value = NVL(s.Delta, e.Bonus) ;
+        FROM update_right_source s RIGHT OUTER JOIN update_right_extra e ON s.Id = e.Id ;
+        WHERE update_right_target.Id = e.Id
+    IF _TALLY != 2
+        THROW Exception{"UPDATE FROM RIGHT JOIN should update preserved right-source matches once"}
+    ENDIF
+    DbSelectArea("update_right_target")
+    DbGoto(1)
+    IF update_right_target->Value != 10
+        THROW Exception{"UPDATE FROM RIGHT JOIN should use the matched left-side value"}
+    ENDIF
+    DbGoto(2)
+    IF update_right_target->Value != 0
+        THROW Exception{"UPDATE FROM RIGHT JOIN should not update targets without a right-side match"}
+    ENDIF
+    DbGoto(3)
+    IF update_right_target->Value != 300
+        THROW Exception{"UPDATE FROM RIGHT JOIN should evaluate the right-only row with NULL extension"}
+    ENDIF
+
+    CREATE CURSOR update_full_target (Id I, Value I NULL)
+    CREATE CURSOR update_full_left (Id I, Delta I)
+    CREATE CURSOR update_full_right (Id I, Bonus I)
+    INSERT INTO update_full_target VALUES (1, 0)
+    INSERT INTO update_full_target VALUES (2, 0)
+    INSERT INTO update_full_target VALUES (3, 0)
+    INSERT INTO update_full_target VALUES (4, 0)
+    INSERT INTO update_full_left VALUES (1, 11)
+    INSERT INTO update_full_left VALUES (2, 22)
+    INSERT INTO update_full_right VALUES (2, 200)
+    INSERT INTO update_full_right VALUES (3, 300)
+    UPDATE update_full_target SET Value = NVL(l.Delta, r.Bonus) ;
+        FROM update_full_left l FULL OUTER JOIN update_full_right r ON l.Id = r.Id ;
+        WHERE update_full_target.Id = l.Id .OR. update_full_target.Id = r.Id
+    IF _TALLY != 3
+        THROW Exception{"UPDATE FROM FULL JOIN should update each target matched on either side once"}
+    ENDIF
+    DbSelectArea("update_full_target")
+    DbGoto(1)
+    IF update_full_target->Value != 11
+        THROW Exception{"UPDATE FROM FULL JOIN should preserve unmatched left-source rows"}
+    ENDIF
+    DbGoto(2)
+    IF update_full_target->Value != 22
+        THROW Exception{"UPDATE FROM FULL JOIN should use matched source rows"}
+    ENDIF
+    DbGoto(3)
+    IF update_full_target->Value != 300
+        THROW Exception{"UPDATE FROM FULL JOIN should preserve unmatched right-source rows"}
+    ENDIF
+    DbGoto(4)
+    IF update_full_target->Value != 0
+        THROW Exception{"UPDATE FROM FULL JOIN should leave unmatched targets unchanged"}
+    ENDIF
+
+    CREATE CURSOR update_right_target_source (Id I, Value I)
+    CREATE CURSOR update_right_target_left (Id I, Delta I)
+    INSERT INTO update_right_target_source VALUES (1, 0)
+    INSERT INTO update_right_target_source VALUES (2, 8)
+    INSERT INTO update_right_target_left VALUES (1, 5)
+    UPDATE update_right_target_source SET Value = NVL(s.Delta, 99) ;
+        FROM update_right_target_left s RIGHT JOIN update_right_target_source ;
+            ON s.Id = update_right_target_source.Id
+    IF _TALLY != 1
+        THROW Exception{"UPDATE target on the preserved right side should update only matched source rows"}
+    ENDIF
+    DbSelectArea("update_right_target_source")
+    DbGoto(1)
+    IF update_right_target_source->Value != 5
+        THROW Exception{"Preserved RIGHT JOIN target should use its matching source row"}
+    ENDIF
+    DbGoto(2)
+    IF update_right_target_source->Value != 8
+        THROW Exception{"Preserved RIGHT JOIN target without a matching source should remain unchanged"}
+    ENDIF
+
+    LOCAL rejectedTargetOuterJoin := FALSE AS LOGIC
+    TRY
+        UPDATE update_left_target SET Value = 1 ;
+            FROM update_left_source s LEFT JOIN update_left_target ;
+                ON s.Id = update_left_target.Id
+    CATCH AS Exception
+        rejectedTargetOuterJoin := TRUE
+    END TRY
+    IF !rejectedTargetOuterJoin
+        THROW Exception{"UPDATE target on the secondary side of LEFT JOIN should be rejected"}
+    ENDIF
+
+    CREATE CURSOR update_target_source (Id I, Value I)
+    CREATE CURSOR update_target_source_delta (Id I, Delta I)
+    INSERT INTO update_target_source VALUES (1, 5)
+    INSERT INTO update_target_source VALUES (2, 8)
+    INSERT INTO update_target_source_delta VALUES (1, 10)
+    UPDATE update_target_source SET Value = update_target_source.Value + s.Delta ;
+        FROM update_target_source INNER JOIN update_target_source_delta s ;
+            ON update_target_source.Id = s.Id
+    IF _TALLY != 1
+        THROW Exception{"UPDATE target included in FROM should update only joined target rows"}
+    ENDIF
+    DbSelectArea("update_target_source")
+    DbGoto(1)
+    IF update_target_source->Value != 15
+        THROW Exception{"UPDATE target included in FROM should use the target source row"}
+    ENDIF
+    DbGoto(2)
+    IF update_target_source->Value != 8
+        THROW Exception{"UPDATE target included in FROM should preserve unmatched target rows"}
+    ENDIF
+
+    CREATE CURSOR update_join_derived_target (Id I, Value I)
+    CREATE CURSOR update_join_derived_source (Id I, Delta I)
+    CREATE CURSOR update_join_derived_extra (Id I, Bonus I)
+    INSERT INTO update_join_derived_target VALUES (1, 0)
+    INSERT INTO update_join_derived_source VALUES (1, 11)
+    INSERT INTO update_join_derived_extra VALUES (1, 20)
+    UPDATE update_join_derived_target SET Value = d.Delta + e.Bonus ;
+        FROM (SELECT Id, Delta FROM update_join_derived_source) AS d ;
+        INNER JOIN update_join_derived_extra e ON d.Id = e.Id ;
+        WHERE update_join_derived_target.Id = d.Id
+    IF _TALLY != 1
+        THROW Exception{"UPDATE FROM should allow a derived SELECT joined to another source"}
+    ENDIF
+    DbSelectArea("update_join_derived_target")
+    DbGoto(1)
+    IF update_join_derived_target->Value != 31
+        THROW Exception{"UPDATE FROM derived JOIN should evaluate both source values"}
+    ENDIF
+
+    CREATE CURSOR update_order_target (Id I, Value I)
+    CREATE CURSOR update_order_source (Id I, Delta I)
+    INSERT INTO update_order_target VALUES (1, 0)
+    INSERT INTO update_order_source VALUES (1, 5)
+    INSERT INTO update_order_source VALUES (1, 9)
+    UPDATE update_order_target SET Value = s.Delta FROM update_order_source s ;
+        WHERE update_order_target.Id = s.Id
+    IF _TALLY != 1 .OR. update_order_target->Value != 5
+        THROW Exception{"UPDATE FROM should apply only the first physical matching source row"}
+    ENDIF
+
+    // VFP SELECT supports parenthesized JOIN groups, while VFP UPDATE FROM
+    // rejects this grouping. Keep this as an X# executor extension regression.
+    CREATE CURSOR update_group_target (Id I, Value I NULL)
+    CREATE CURSOR update_group_middle (Id I)
+    CREATE CURSOR update_group_right (Id I, Bonus I)
+    INSERT INTO update_group_target VALUES (1, 0)
+    INSERT INTO update_group_target VALUES (2, 0)
+    INSERT INTO update_group_target VALUES (3, 0)
+    INSERT INTO update_group_target VALUES (4, 0)
+    INSERT INTO update_group_middle VALUES (1)
+    INSERT INTO update_group_middle VALUES (2)
+    INSERT INTO update_group_right VALUES (2, 200)
+    INSERT INTO update_group_right VALUES (3, 300)
+    UPDATE update_group_target SET Value = r.Bonus ;
+        FROM update_group_target LEFT JOIN ;
+            (update_group_middle m RIGHT JOIN update_group_right r ON m.Id = r.Id) ;
+            ON update_group_target.Id = r.Id
+    IF _TALLY != 4
+        THROW Exception{"UPDATE FROM grouped outer joins should update each preserved target row once"}
+    ENDIF
+    DbSelectArea("update_group_target")
+    DbGoto(1)
+    IF !IsNull(update_group_target->Value)
+        THROW Exception{"Grouped UPDATE should NULL-extend an unmatched joined source group"}
+    ENDIF
+    DbGoto(2)
+    IF update_group_target->Value != 200
+        THROW Exception{"Grouped UPDATE should preserve matches within a nested RIGHT JOIN"}
+    ENDIF
+    DbGoto(3)
+    IF update_group_target->Value != 300
+        THROW Exception{"Grouped UPDATE should retain right-only rows inside its nested join group"}
+    ENDIF
+    DbGoto(4)
+    IF !IsNull(update_group_target->Value)
+        THROW Exception{"Grouped UPDATE should preserve unmatched target rows after outer extension"}
+    ENDIF
+
     IF Used("update_from_target")
         DbCloseArea("update_from_target")
     ENDIF
@@ -1490,7 +1820,17 @@ FUNCTION TestUpdateFrom() AS VOID
         DbCloseArea("update_from_source")
     ENDIF
     FOREACH VAR updateAlias IN <STRING>{"update_derived_target", "update_derived_source", ;
-                                        "update_scalar_target", "update_scalar_source"}
+                                        "update_scalar_target", "update_scalar_source", ;
+                                        "update_multi_target", "update_multi_source", "update_multi_extra", ;
+                                        "update_join_target", "update_join_source", "update_join_extra", ;
+                                        "update_left_target", "update_left_source", "update_left_optional", ;
+                                        "update_right_target", "update_right_source", "update_right_extra", ;
+                                        "update_full_target", "update_full_left", "update_full_right", ;
+                                        "update_right_target_source", "update_right_target_left", ;
+                                        "update_target_source", "update_target_source_delta", ;
+                                        "update_join_derived_target", "update_join_derived_source", ;
+                                        "update_join_derived_extra", "update_order_target", "update_order_source", ;
+                                        "update_group_target", "update_group_middle", "update_group_right"}
         IF Used(updateAlias)
             (updateAlias)->DbCloseArea()
         ENDIF
@@ -3355,6 +3695,9 @@ FUNCTION TestLeftOuterJoin() AS VOID
     CREATE CURSOR outer_no_left (Id I, LeftName C(20))
     CREATE CURSOR outer_detail (Id I, DetailName C(20))
     CREATE CURSOR outer_inner (Id I, InnerName C(20))
+    CREATE CURSOR outer_group_left (Id I)
+    CREATE CURSOR outer_group_middle (Id I)
+    CREATE CURSOR outer_group_right (Id I)
 
     INSERT INTO outer_left VALUES (1, "left one")
     INSERT INTO outer_left VALUES (2, "left two")
@@ -3362,10 +3705,18 @@ FUNCTION TestLeftOuterJoin() AS VOID
     INSERT INTO outer_right VALUES (1, "right one a", .T.)
     INSERT INTO outer_right VALUES (1, "right one b", .T.)
     INSERT INTO outer_right VALUES (2, "right two inactive", .F.)
+    INSERT INTO outer_right VALUES (4, "right four", .F.)
     INSERT INTO outer_detail VALUES (1, "detail one")
     INSERT INTO outer_detail VALUES (2, "detail two")
     INSERT INTO outer_inner VALUES (1, "inner one")
     INSERT INTO outer_inner VALUES (3, "inner three")
+    INSERT INTO outer_group_left VALUES (1)
+    INSERT INTO outer_group_left VALUES (2)
+    INSERT INTO outer_group_left VALUES (3)
+    INSERT INTO outer_group_middle VALUES (1)
+    INSERT INTO outer_group_middle VALUES (2)
+    INSERT INTO outer_group_right VALUES (2)
+    INSERT INTO outer_group_right VALUES (3)
 
     // ON filtering must not discard preserved left rows. Matching right duplicates remain distinct.
     SELECT l.Id, r.RightName ;
@@ -3374,6 +3725,31 @@ FUNCTION TestLeftOuterJoin() AS VOID
         ORDER BY l.Id, r.RightName
     VerifyTable(4, "LEFT JOIN should preserve unmatched rows and matching duplicates", TRUE, ;
         { {1, "right one a"}, {1, "right one b"}, {2, NULL}, {3, NULL} } )
+
+    SELECT l.Id, r.Id, r.RightName ;
+        FROM outer_left l RIGHT JOIN outer_right r ON l.Id = r.Id ;
+        ORDER BY r.Id, r.RightName
+    VerifyTable(4, "RIGHT JOIN SELECT should preserve right rows, duplicates, and unmatched rows", TRUE, ;
+        { {1, 1, "right one a"}, {1, 1, "right one b"}, ;
+          {2, 2, "right two inactive"}, {NULL, 4, "right four"} } )
+
+    SELECT l.Id, r.Id, r.RightName ;
+        FROM outer_left l FULL OUTER JOIN outer_right r ON l.Id = r.Id
+    VerifyTable(5, "FULL JOIN SELECT should preserve unmatched rows on both sides and duplicate matches", TRUE, ;
+        { {1, 1, "right one a"}, {1, 1, "right one b"}, ;
+          {2, 2, "right two inactive"}, {3, NULL, NULL}, {NULL, 4, "right four"} } )
+
+    SELECT l.Id, e.Id, e.RightName ;
+        FROM outer_left l FULL OUTER JOIN outer_empty e ON l.Id = e.Id
+    VerifyTable(3, "FULL JOIN SELECT should preserve the left side when the right input is empty", TRUE, ;
+        { {1, NULL, NULL}, {2, NULL, NULL}, {3, NULL, NULL} } )
+
+    SELECT l.Id, r.Id, r.RightName ;
+        FROM outer_no_left l FULL OUTER JOIN outer_right r ON l.Id = r.Id ;
+        ORDER BY r.Id, r.RightName
+    VerifyTable(4, "FULL JOIN SELECT should preserve the right side when the left input is empty", TRUE, ;
+        { {NULL, 1, "right one a"}, {NULL, 1, "right one b"}, ;
+          {NULL, 2, "right two inactive"}, {NULL, 4, "right four"} } )
 
     // A WHERE predicate on the nullable side applies after NULL extension.
     SELECT l.Id, r.RightName ;
@@ -3388,7 +3764,7 @@ FUNCTION TestLeftOuterJoin() AS VOID
     SELECT l.Id, r.RightName ;
         FROM outer_left l ;
         LEFT JOIN outer_right r ON l.Id > 0
-    VerifyTable(9, "LEFT JOIN should not expose its synthetic row when real matches exist", TRUE)
+    VerifyTable(12, "LEFT JOIN should not expose its synthetic row when real matches exist", TRUE)
 
     // An empty right input still yields one NULL-extended row per left row.
     SELECT l.Id, e.RightName ;
@@ -3415,6 +3791,16 @@ FUNCTION TestLeftOuterJoin() AS VOID
           {2, NULL, "detail two"}, ;
           {3, NULL, NULL} } )
 
+    // Parentheses preserve the RIGHT JOIN result as the right operand of the
+    // outer LEFT JOIN. Flattening these joins changes which rows survive.
+    SELECT l.Id, m.Id, r.Id ;
+        FROM outer_group_left l ;
+        LEFT JOIN (outer_group_middle m RIGHT JOIN outer_group_right r ON m.Id = r.Id) ;
+            ON l.Id = r.Id ;
+        ORDER BY l.Id
+    VerifyTable(3, "Grouped LEFT/RIGHT joins should preserve the parenthesized join tree", TRUE, ;
+        { {1, NULL, NULL}, {2, 2, 2}, {3, NULL, 3} } )
+
     SELECT l.Id, r.RightName, d.DetailName ;
         FROM outer_left l ;
         LEFT JOIN outer_right r ON l.Id = r.Id AND r.Active = .T. ;
@@ -3439,16 +3825,18 @@ FUNCTION TestLeftOuterJoin() AS VOID
         FROM outer_left a, outer_right b ;
         LEFT JOIN outer_inner c ON a.Id = c.Id ;
         ORDER BY a.Id, b.Id
-    VerifyTable(9, "Out-of-group LEFT JOIN references should use the source work-area entry record", TRUE, ;
-        { {1, 3}, {1, 3}, {1, 3}, {2, 3}, {2, 3}, {2, 3}, {3, 3}, {3, 3}, {3, 3} } )
+    VerifyTable(12, "Out-of-group LEFT JOIN references should use the source work-area entry record", TRUE, ;
+        { {1, 3}, {1, 3}, {1, 3}, {1, 3}, {2, 3}, {2, 3}, {2, 3}, {2, 3}, ;
+          {3, 3}, {3, 3}, {3, 3}, {3, 3} } )
 
     outer_left->DbGoto(1)
     SELECT a.Id, c.Id ;
         FROM outer_left a, outer_right b ;
         LEFT JOIN outer_inner c ON a.Id = c.Id ;
         ORDER BY a.Id, b.Id
-    VerifyTable(9, "Out-of-group LEFT JOIN references should follow a changed source work-area record", TRUE, ;
-        { {1, 1}, {1, 1}, {1, 1}, {2, 1}, {2, 1}, {2, 1}, {3, 1}, {3, 1}, {3, 1} } )
+    VerifyTable(12, "Out-of-group LEFT JOIN references should follow a changed source work-area record", TRUE, ;
+        { {1, 1}, {1, 1}, {1, 1}, {1, 1}, {2, 1}, {2, 1}, {2, 1}, {2, 1}, ;
+          {3, 1}, {3, 1}, {3, 1}, {3, 1} } )
 
     // Disabling the compatibility switch restores row-wise X# evaluation.
     LOCAL compatibilitySwitch := EmbeddedSqlRuntimeOptions.DisableOutOfScopeJoinWorkAreaCompatibilitySwitch AS STRING
@@ -3461,8 +3849,9 @@ FUNCTION TestLeftOuterJoin() AS VOID
             FROM outer_left a, outer_right b ;
             LEFT JOIN outer_inner c ON a.Id = c.Id ;
             ORDER BY a.Id, b.Id
-        VerifyTable(9, "Disabling work-area compatibility should restore row-wise ON evaluation", TRUE, ;
-            { {1, 1}, {1, 1}, {1, 1}, {2, NULL}, {2, NULL}, {2, NULL}, {3, 3}, {3, 3}, {3, 3} } )
+        VerifyTable(12, "Disabling work-area compatibility should restore row-wise ON evaluation", TRUE, ;
+            { {1, 1}, {1, 1}, {1, 1}, {1, 1}, {2, NULL}, {2, NULL}, {2, NULL}, {2, NULL}, ;
+              {3, 3}, {3, 3}, {3, 3}, {3, 3} } )
     FINALLY
         AppContext.SetSwitch(compatibilitySwitch, IIF(compatibilitySwitchWasSet, previousCompatibilitySwitch, FALSE))
     END TRY
@@ -3473,5 +3862,8 @@ FUNCTION TestLeftOuterJoin() AS VOID
     USE IN outer_no_left
     USE IN outer_detail
     USE IN outer_inner
+    USE IN outer_group_left
+    USE IN outer_group_middle
+    USE IN outer_group_right
     RETURN
 

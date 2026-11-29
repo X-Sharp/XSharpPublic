@@ -126,9 +126,42 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
     VAR updateParser := SQLParser{XTokenList{updateTokens}}
     LOCAL updateContext AS FoxUpdateContext
     IF !updateParser:ParseUpdateStatement(OUT updateContext) .OR. !updateContext:IsForce .OR. ;
-       updateContext:TableList:Count != 1 .OR. updateContext:TableList[0] != "source" .OR. ;
+       updateContext:FromContext == NULL .OR. !updateContext:FromContext:IsForce .OR. ;
+       updateContext:FromContext:TableList:Count != 1 .OR. updateContext:FromContext:TableList[0] != "source" .OR. ;
        !ParserHasTokenType(updateTokens, "FORCE", XTokenType.FORCE)
         THROW Exception{"UPDATE FROM FORCE should parse and promote FORCE: " + updateParser:Error}
+    ENDIF
+
+    VAR joinedUpdateParser := SQLParser{XTokenList{XSqlLexer{ ;
+        "UPDATE target SET value = 1 FROM source AS s INNER JOIN extra e ON s.id = e.id WHERE target.id = s.id"}:AllTokens()}}
+    IF !joinedUpdateParser:ParseUpdateStatement(OUT VAR joinedUpdate) .OR. ;
+       joinedUpdate:FromContext == NULL .OR. joinedUpdate:FromContext:TableList:Count != 2 .OR. ;
+       joinedUpdate:FromContext:Joins:Count != 1 .OR. ;
+       joinedUpdate:FromContext:TableAliases["s"] != "source" .OR. ;
+       joinedUpdate:FromContext:Joins[0]:Kind != FoxSelectJoinKind.Inner .OR. ;
+       joinedUpdate:FromContext:Joins[0]:OnClause == NULL
+        THROW Exception{"UPDATE FROM should reuse SELECT's structured JOIN source parsing: " + joinedUpdateParser:Error}
+    ENDIF
+
+    VAR derivedUpdateParser := SQLParser{XTokenList{XSqlLexer{ ;
+        "UPDATE target SET value = d.value FROM (SELECT id, value FROM source) AS d WHERE target.id = d.id"}:AllTokens()}}
+    IF !derivedUpdateParser:ParseUpdateStatement(OUT VAR derivedUpdate) .OR. ;
+       derivedUpdate:FromContext == NULL .OR. ;
+       derivedUpdate:FromContext:DerivedTables:Count != 1 .OR. ;
+       !derivedUpdate:FromContext:DerivedTables:ContainsKey("d")
+        THROW Exception{"UPDATE FROM should parse a derived SELECT source: " + derivedUpdateParser:Error}
+    ENDIF
+
+    VAR groupedUpdateParser := SQLParser{XTokenList{XSqlLexer{ ;
+        "UPDATE target SET value = 1 FROM target LEFT JOIN (middle m RIGHT JOIN extra e ON m.id = e.id) ON target.id = e.id"}:AllTokens()}}
+    IF !groupedUpdateParser:ParseUpdateStatement(OUT VAR groupedUpdate) .OR. ;
+       groupedUpdate:FromContext == NULL .OR. !groupedUpdate:FromContext:HasNestedJoinGroups .OR. ;
+       groupedUpdate:FromContext:TableList:Count != 3 .OR. ;
+       groupedUpdate:FromContext:SourceAliases:Count != 3 .OR. ;
+       groupedUpdate:FromContext:Joins:Count != 2 .OR. ;
+       groupedUpdate:FromContext:Joins[0]:Kind != FoxSelectJoinKind.Right .OR. ;
+       groupedUpdate:FromContext:Joins[1]:Kind != FoxSelectJoinKind.Left
+        THROW Exception{"UPDATE FROM should retain parenthesized JOIN grouping in its source tree: " + groupedUpdateParser:Error}
     ENDIF
 
     VAR identifierTokens := XSqlLexer{"SELECT add, column, name, free, nextvalue, step, tag, force FROM source"}:AllTokens()
@@ -307,16 +340,26 @@ FUNCTION TestSelectParsing() AS VOID
         THROW Exception{"LEFT OUTER JOIN modifiers should not be consumed as an implicit table alias: " + unaliasedOuterParser:Error}
     ENDIF
 
-    FOREACH VAR unsupportedJoinSql IN <STRING>{ ;
-        "SELECT a.Id FROM TableA a RIGHT JOIN TableB b ON a.Id = b.Id", ;
-        "SELECT a.Id FROM TableA a FULL JOIN TableB b ON a.Id = b.Id", ;
-        "SELECT a.Id FROM TableA a OUTER JOIN TableB b ON a.Id = b.Id" }
-        VAR unsupportedJoinParser := SQLParser{XTokenList{XSqlLexer{unsupportedJoinSql}:AllTokens()}}
-        IF unsupportedJoinParser:ParseSelectStatement(OUT VAR _) .OR. ;
-           !unsupportedJoinParser:Error:Contains("Only LEFT OUTER JOIN is currently supported")
-            THROW Exception{"Unsupported join modifiers should retain their parser diagnostic: " + unsupportedJoinSql}
-        ENDIF
-    NEXT
+    VAR rightJoinParser := SQLParser{XTokenList{XSqlLexer{ ;
+        "SELECT a.Id FROM TableA a RIGHT OUTER JOIN TableB b ON a.Id = b.Id"}:AllTokens()}}
+    IF !rightJoinParser:ParseSelectStatement(OUT VAR rightJoinContext) .OR. ;
+       rightJoinContext:Joins:Count != 1 .OR. rightJoinContext:Joins[0]:Kind != FoxSelectJoinKind.Right
+        THROW Exception{"RIGHT OUTER JOIN should parse with join-kind metadata: " + rightJoinParser:Error}
+    ENDIF
+
+    VAR fullJoinParser := SQLParser{XTokenList{XSqlLexer{ ;
+        "SELECT a.Id FROM TableA a FULL OUTER JOIN TableB b ON a.Id = b.Id"}:AllTokens()}}
+    IF !fullJoinParser:ParseSelectStatement(OUT VAR fullJoinContext) .OR. ;
+       fullJoinContext:Joins:Count != 1 .OR. fullJoinContext:Joins[0]:Kind != FoxSelectJoinKind.Full
+        THROW Exception{"FULL OUTER JOIN should parse with join-kind metadata: " + fullJoinParser:Error}
+    ENDIF
+
+    VAR invalidOuterJoinParser := SQLParser{XTokenList{XSqlLexer{ ;
+        "SELECT a.Id FROM TableA a OUTER JOIN TableB b ON a.Id = b.Id"}:AllTokens()}}
+    IF invalidOuterJoinParser:ParseSelectStatement(OUT VAR _) .OR. ;
+       !invalidOuterJoinParser:Error:Contains("OUTER must follow")
+        THROW Exception{"OUTER JOIN without a join direction should be rejected"}
+    ENDIF
 
     VAR chainedOuterLexer := XSqlLexer{"SELECT a.Id FROM TableA a LEFT JOIN TableB b ON a.Id = b.Id LEFT OUTER JOIN TableC c ON b.Id = c.Id"}
     VAR chainedOuterParser := SqlParser{XTokenList{chainedOuterLexer:AllTokens()}}

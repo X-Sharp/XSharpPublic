@@ -112,17 +112,13 @@ CLASS FoxUpdateContext
     PROPERTY ColumnList  AS List<STRING> AUTO
     PROPERTY ValueList   AS List<SqlExpressionContext> AUTO
     PROPERTY IsForce    AS LOGIC AUTO
-    PROPERTY TableList  AS List<STRING> AUTO
-    PROPERTY DerivedTables AS Dictionary<STRING,FoxSelectContext> AUTO
-    PROPERTY JoinList   AS List<STRING> AUTO
+    PROPERTY FromContext AS FoxSelectContext AUTO
     PROPERTY WhereClause AS SqlExpressionContext AUTO
     CONSTRUCTOR()
         IsForce   := FALSE
         ColumnList := List<String>{}
         ValueList := List<SqlExpressionContext>{}
-        TableList := List<String>{}
-        DerivedTables := Dictionary<STRING,FoxSelectContext>{StringComparer.OrdinalIgnoreCase}
-        JoinList  := List<String>{}
+        FromContext := NULL
         RETURN
 
 END CLASS
@@ -137,13 +133,19 @@ END CLASS
 CLASS FoxSelectContext
     PROPERTY TopCount    AS STRING AUTO
     PROPERTY IsDistinct  AS LOGIC AUTO
+    PROPERTY IsForce     AS LOGIC AUTO
     PROPERTY SelectList  AS List<SqlExpressionContext> AUTO
     PROPERTY FieldSelectionList AS List<SqlFieldSelectionContext> AUTO  // New property for field selections with aliases
     PROPERTY TableList   AS List<STRING> AUTO
+    // Alias for each table-list entry, retained separately because joined
+    // groups do not have a one-to-one relationship with Joins entries.
+    PROPERTY SourceAliases AS List<STRING> AUTO
     PROPERTY TableAliases AS Dictionary<STRING,STRING> AUTO
     PROPERTY DerivedTables AS Dictionary<STRING,FoxSelectContext> AUTO
     PROPERTY JoinList    AS List<STRING> AUTO
     PROPERTY Joins       AS List<FoxSelectJoinContext> AUTO
+    INTERNAL PROPERTY FromRoot AS FoxSelectFromNode AUTO
+    PROPERTY HasNestedJoinGroups AS LOGIC AUTO
     PROPERTY TargetCursor AS STRING AUTO  // Property to store the target cursor name for INTO CURSOR
     PROPERTY TargetCursorReadWrite AS LOGIC AUTO
     PROPERTY TargetCursorNoFilter AS LOGIC AUTO
@@ -158,22 +160,27 @@ CLASS FoxSelectContext
     PROPERTY OrderByClause AS List<FoxOrderByItem> AUTO
     PROPERTY UnionBranches AS List<FoxSelectContext> AUTO
     PROPERTY UnionAll AS List<LOGIC> AUTO
-    // Runtime materialization used when LEFT JOIN requires NULL-extended rows.
+    // Runtime materialization used when an outer join requires NULL-extended rows.
     PROPERTY OuterJoinRows AS List<LONG[]> AUTO
+    PROPERTY OuterNullRecordNumbers AS LONG[] AUTO
     // Source record positions captured before LEFT JOIN execution changes work areas.
     PROPERTY WorkAreaRecordSnapshot AS Dictionary<STRING,LONG> AUTO
     CONSTRUCTOR()
         SelectList := List<SqlExpressionContext>{}
         FieldSelectionList := List<SqlFieldSelectionContext>{}  // Initialize the new property
         TableList := List<String>{}
+        SourceAliases := List<String>{}
         TableAliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
         DerivedTables := Dictionary<STRING,FoxSelectContext>{StringComparer.OrdinalIgnoreCase}
         JoinList := List<String>{}
         Joins := List<FoxSelectJoinContext>{}
+        FromRoot := NULL
+        HasNestedJoinGroups := FALSE
         OrderByClause := List<FoxOrderByItem>{}
         UnionBranches := List<FoxSelectContext>{}
         UnionAll := List<LOGIC>{}
         OuterJoinRows := NULL
+        OuterNullRecordNumbers := NULL
         WorkAreaRecordSnapshot := NULL
         GroupByItems := List<SqlExpressionContext>{}
         RETURN
@@ -184,7 +191,25 @@ ENUM FoxSelectJoinKind
     MEMBER Inner
     MEMBER Cross
     MEMBER Left
+    MEMBER Right
+    MEMBER Full
 END ENUM
+
+INTERNAL ENUM FoxSelectFromNodeKind
+    MEMBER Source
+    MEMBER Join
+END ENUM
+
+INTERNAL CLASS FoxSelectFromNode
+    INTERNAL Kind AS FoxSelectFromNodeKind
+    INTERNAL LeafIndex AS INT
+    INTERNAL LeftNode AS FoxSelectFromNode
+    INTERNAL RightNode AS FoxSelectFromNode
+    INTERNAL JoinKind AS FoxSelectJoinKind
+    INTERNAL OnClause AS SqlExpressionContext
+    INTERNAL JoinIndex AS INT
+    INTERNAL IsCommaSource AS LOGIC
+END CLASS
 
 CLASS FoxSelectJoinContext
     PROPERTY TableName AS STRING AUTO

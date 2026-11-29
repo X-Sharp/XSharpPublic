@@ -10,7 +10,7 @@
 [SELECT] Verify UNION and UNION ALL branch compatibility, type coercion, duplicate elimination, ordering, and nested or derived UNION forms.
 [JOIN] Expand join tests for multiway joins, mixed comma and explicit joins, ON predicates with multiple conditions, and outer-join NULL extension.
 [JOIN] Expand grouped-join coverage to empty operands, duplicate keys, and deeper trees; the current VFP-verified case covers one parenthesized LEFT/RIGHT combination.
-[JOIN] Add hash join support for left outer joins, multiway joins, and eligible mixed predicates while preserving full ON-clause evaluation.
+[JOIN] Extend hash joins to flat multiway SELECT inner/cross/comma joins and parenthesized join trees; flat SELECT outer joins and UPDATE FROM now use hash candidates for safe ON equalities while retaining full ON-clause checks.
 [JOIN] Add index nested-loop join support and cost-based selection among nested loops, hash joins, and index access.
 [DERIVED] Verify nested and multiple derived tables with grouping, ordering, UNION, aliases, and joins; implement supported combinations that are missing.
 [DERIVED] Define and test correlation rules for derived tables, including references to outer query scopes.

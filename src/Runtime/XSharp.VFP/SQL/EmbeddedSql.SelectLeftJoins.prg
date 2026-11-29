@@ -249,10 +249,31 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR rightRecords := sourceRecords[joinIndex + 1]
             VAR joinedRows := List<LONG[]>{}
             VAR matchedRightRecords := HashSet<LONG>{}
+            VAR outerTables := List<STRING>{}
+            FOR LOCAL sourceIndex := 0 AS INT TO joinIndex
+                outerTables:Add((STRING)tableNames[sourceIndex + 1])
+            NEXT
+            VAR hashLookup := TryCreateJoinHashLookup( ;
+                joinContext:OnClause, selectCtx:TableAliases, outerTables, ;
+                (STRING)tableNames[joinIndex + 2], rightRecords)
+            IF hashLookup != NULL
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
+            ENDIF
 
             FOREACH VAR leftRow IN rows
                 LOCAL foundMatch := FALSE AS LOGIC
-                FOREACH VAR rightRecord IN rightRecords
+                LOCAL candidateRecords := rightRecords AS IList<LONG>
+                IF hashLookup != NULL
+                    FOR LOCAL sourceIndex := 1 AS INT TO joinIndex + 1
+                        DbGoto(leftRow[sourceIndex], tableNames[sourceIndex])
+                    NEXT
+                    // VFP can evaluate references outside the current comma
+                    // group against the work area's entry record. Apply the
+                    // same positioning rule before computing hash probe keys.
+                    RestoreOutOfScopeJoinSources(selectCtx, joinIndex)
+                    candidateRecords := hashLookup:FindMatches()
+                ENDIF
+                FOREACH VAR rightRecord IN candidateRecords
                     VAR joinedRow := LONG[]{ALen(tableNames)}
                     FOR LOCAL sourceIndex := 1 AS INT TO joinIndex + 1
                         joinedRow[sourceIndex] := leftRow[sourceIndex]

@@ -3249,6 +3249,7 @@ FUNCTION TestHashJoin() AS VOID
 
     CREATE CURSOR hash_join_left (JoinId N(8,2) NULL, LeftName C(20))
     CREATE CURSOR hash_join_right (JoinId N(8,2) NULL, RightName C(20), Active L)
+    CREATE CURSOR hash_join_third (JoinId N(8,2), ThirdName C(20))
 
     INSERT INTO hash_join_left VALUES (1, "Left A")
     INSERT INTO hash_join_left VALUES (1, "Left B")
@@ -3262,6 +3263,8 @@ FUNCTION TestHashJoin() AS VOID
     INSERT INTO hash_join_right VALUES (2, "Right C", .T.)
     INSERT INTO hash_join_right VALUES (3, "Right D", .T.)
     INSERT INTO hash_join_right VALUES (NULL, "Right Null", .T.)
+    INSERT INTO hash_join_third VALUES (1, "Third A")
+    INSERT INTO hash_join_third VALUES (2, "Third B")
 
     // Duplicate keys must produce every matching pair, while residual ON and WHERE
     // predicates still run after the hash lookup.
@@ -3278,6 +3281,21 @@ FUNCTION TestHashJoin() AS VOID
           {"Left B", "Right A"}, ;
           {"Left B", "Right B"}, ;
           {"Left C", "Right C"} } )
+
+    // Every join step in a multiway inner chain should be able to use its own
+    // lookup while preserving duplicate combinations and the complete ON checks.
+    hashJoinsBefore := SqlOptimizationCount("HashJoins")
+    SELECT lhs.LeftName, rhs.RightName, third.ThirdName ;
+        FROM hash_join_left lhs ;
+        JOIN hash_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. ;
+        JOIN hash_join_third third ON lhs.JoinId = third.JoinId ;
+        WHERE lhs.JoinId <= 2 ;
+        ORDER BY lhs.LeftName, rhs.RightName
+    VerifySqlOptimization("HashJoins", hashJoinsBefore)
+    VerifyTable(5, "Multiway hash joins should retain duplicate matches at each join step", TRUE, ;
+        { {"Left A", "Right A", "Third A"}, {"Left A", "Right B", "Third A"}, ;
+          {"Left B", "Right A", "Third A"}, {"Left B", "Right B", "Third A"}, ;
+          {"Left C", "Right C", "Third B"} } )
 
     SELECT DISTINCT lhs.JoinId ;
         FROM hash_join_left lhs ;
@@ -3313,6 +3331,7 @@ FUNCTION TestHashJoin() AS VOID
 
     USE IN hash_join_left
     USE IN hash_join_right
+    USE IN hash_join_third
 
     CREATE CURSOR hash_fraction_left (Id N(8,2), TextKey C(4))
     CREATE CURSOR hash_fraction_right (Id N(10,3), TextKey C(4))
@@ -3684,6 +3703,74 @@ FUNCTION TestSelectNullability() AS VOID
         ENDIF
         IF Used("select_null_third")
             USE IN select_null_third
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION TestIndexJoin() AS VOID
+    TRY
+        CREATE CURSOR index_join_left (JoinId I NULL, LeftName C(20))
+        CREATE CURSOR index_join_right (JoinId I NULL, RightName C(20), Active L)
+        INDEX ON JoinId TAG JoinIdTag
+        SET ORDER TO TAG JoinIdTag
+
+        INSERT INTO index_join_left VALUES (1, "Left A")
+        INSERT INTO index_join_left VALUES (1, "Left B")
+        INSERT INTO index_join_left VALUES (2, "Left C")
+        INSERT INTO index_join_left VALUES (3, "Left D")
+        INSERT INTO index_join_left VALUES (NULL, "Left Null")
+
+        INSERT INTO index_join_right VALUES (1, "Right A", .T.)
+        INSERT INTO index_join_right VALUES (1, "Right inactive", .F.)
+        INSERT INTO index_join_right VALUES (1, "Right B", .T.)
+        INSERT INTO index_join_right VALUES (2, "Right C", .T.)
+        INSERT INTO index_join_right VALUES (4, "Right D", .T.)
+        INSERT INTO index_join_right VALUES (NULL, "Right Null", .T.)
+
+        LOCAL scopeTop := ("index_join_right")->DbOrderInfo(DBOI_SCOPETOP, "", 1, NIL) AS USUAL
+        LOCAL scopeBottom := ("index_join_right")->DbOrderInfo(DBOI_SCOPEBOTTOM, "", 1, NIL) AS USUAL
+        LOCAL indexJoinsBefore := SqlOptimizationCount("IndexJoins") AS INT
+        SELECT lhs.LeftName, rhs.RightName ;
+            FROM index_join_left lhs ;
+            INNER JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. ;
+            ORDER BY lhs.LeftName, rhs.RightName
+        VerifySqlOptimization("IndexJoins", indexJoinsBefore)
+        VerifyTable(5, "Indexed join should preserve duplicate keys and residual ON predicates", TRUE, ;
+            { {"Left A", "Right A"}, {"Left A", "Right B"}, ;
+              {"Left B", "Right A"}, {"Left B", "Right B"}, ;
+              {"Left C", "Right C"} })
+        scopeTop := ("index_join_right")->DbOrderInfo(DBOI_SCOPETOP, "", 1, NIL)
+        scopeBottom := ("index_join_right")->DbOrderInfo(DBOI_SCOPEBOTTOM, "", 1, NIL)
+        IF !IsNull(scopeTop) .OR. !IsNull(scopeBottom)
+            THROW Exception{"Index join planning should not change the caller's order scopes"}
+        ENDIF
+
+        ("index_join_right")->DbSetFilter("Active")
+        indexJoinsBefore := SqlOptimizationCount("IndexJoins")
+        SELECT lhs.LeftName, rhs.RightName ;
+            FROM index_join_left lhs ;
+            INNER JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. ;
+            ORDER BY lhs.LeftName, rhs.RightName
+        IF SqlOptimizationCount("IndexJoins") != indexJoinsBefore
+            THROW Exception{"An active work-area filter should keep the indexed join path disabled"}
+        ENDIF
+        VerifyTable(5, "Filtered indexed join should preserve duplicate matches and residual predicates", TRUE, ;
+            { {"Left A", "Right A"}, {"Left A", "Right B"}, ;
+              {"Left B", "Right A"}, {"Left B", "Right B"}, ;
+              {"Left C", "Right C"} })
+        ("index_join_right")->DbSetFilter(NULL)
+
+        SELECT lhs.LeftName, rhs.RightName ;
+            FROM index_join_left lhs ;
+            LEFT JOIN index_join_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. ;
+            ORDER BY lhs.LeftName, rhs.RightName
+        VerifyTable(7, "Indexed LEFT JOIN should retain unmatched rows and duplicate matches", TRUE)
+    FINALLY
+        IF Used("index_join_left")
+            USE IN index_join_left
+        ENDIF
+        IF Used("index_join_right")
+            USE IN index_join_right
         ENDIF
     END TRY
     RETURN

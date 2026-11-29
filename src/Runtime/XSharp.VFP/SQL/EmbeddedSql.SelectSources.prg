@@ -254,6 +254,117 @@ INTERNAL CLASS SqlSelectHashRows IMPLEMENTS ISqlSelectRowSource
         RETURN FALSE
 END CLASS
 
+INTERNAL CLASS SqlIndexJoinCursor
+    PRIVATE _outerTable AS STRING
+    PRIVATE _indexLookup AS SqlJoinIndexLookup
+    PRIVATE _outerCandidates AS IList<LONG>
+    PRIVATE _outerCandidateIndex AS INT
+    PRIVATE _currentMatches AS IList<LONG>
+    PRIVATE _matchIndex AS INT
+    PRIVATE _currentOuterRecNo AS LONG
+    PRIVATE _started AS LOGIC
+    PRIVATE _finished AS LOGIC
+
+    INTERNAL CONSTRUCTOR(outerTable AS STRING, outerCandidates AS IList<LONG>, ;
+        indexLookup AS SqlJoinIndexLookup)
+        SELF:_outerTable := outerTable
+        SELF:_indexLookup := indexLookup
+        SELF:_outerCandidates := outerCandidates
+        SELF:_outerCandidateIndex := 0
+        SELF:_currentMatches := NULL
+        SELF:_matchIndex := 0
+        SELF:_currentOuterRecNo := 0
+        SELF:_started := FALSE
+        SELF:_finished := FALSE
+        RETURN
+
+    INTERNAL METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
+        outerRecNo := 0
+        innerRecNo := 0
+        IF SELF:_finished .OR. !SELF:_indexLookup:HasInnerRecords
+            SELF:_finished := TRUE
+            RETURN FALSE
+        ENDIF
+        DO WHILE TRUE
+            IF SELF:_currentMatches != NULL .AND. SELF:_matchIndex < SELF:_currentMatches:Count
+                outerRecNo := SELF:_currentOuterRecNo
+                innerRecNo := SELF:_currentMatches[SELF:_matchIndex]
+                SELF:_matchIndex++
+                RETURN TRUE
+            ENDIF
+
+            IF SELF:_outerCandidates != NULL
+                IF SELF:_outerCandidateIndex >= SELF:_outerCandidates:Count
+                    SELF:_finished := TRUE
+                    RETURN FALSE
+                ENDIF
+                SELF:_currentOuterRecNo := SELF:_outerCandidates[SELF:_outerCandidateIndex]
+                SELF:_outerCandidateIndex++
+                DbGoto(SELF:_currentOuterRecNo, SELF:_outerTable)
+            ELSE
+                IF SELF:_started
+                    (SELF:_outerTable)->DbSkip(1)
+                ELSE
+                    (SELF:_outerTable)->DbGoTop()
+                    SELF:_started := TRUE
+                ENDIF
+                IF (SELF:_outerTable)->Eof()
+                    SELF:_finished := TRUE
+                    RETURN FALSE
+                ENDIF
+                SELF:_currentOuterRecNo := (LONG)(SELF:_outerTable)->RecNo()
+            ENDIF
+
+            SELF:_currentMatches := SELF:_indexLookup:FindMatches()
+            SELF:_matchIndex := 0
+        ENDDO
+END CLASS
+
+INTERNAL CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
+    PRIVATE _tables AS ARRAY
+    PRIVATE _initialScan AS SqlSelectScanRows
+    PRIVATE _cursor AS SqlIndexJoinCursor
+    PRIVATE _started AS LOGIC
+    PRIVATE _finished AS LOGIC
+
+    INTERNAL CONSTRUCTOR(tables AS ARRAY, candidates AS Dictionary<STRING,List<LONG>>, ;
+        indexLookup AS SqlJoinIndexLookup)
+        SELF:_tables := tables
+        SELF:_initialScan := SqlSelectScanRows{tables, candidates, FALSE, FALSE}
+        LOCAL outerCandidates := NULL AS List<LONG>
+        IF candidates != NULL
+            candidates:TryGetValue((STRING)tables[1], OUT outerCandidates)
+        ENDIF
+        SELF:_cursor := SqlIndexJoinCursor{(STRING)tables[1], outerCandidates, indexLookup}
+        SELF:_started := FALSE
+        SELF:_finished := FALSE
+        RETURN
+
+    PUBLIC METHOD MoveNext() AS LOGIC
+        IF SELF:_finished
+            RETURN FALSE
+        ENDIF
+        LOCAL first := !SELF:_started AS LOGIC
+        SELF:_started := TRUE
+        IF first .AND. !SELF:_initialScan:MoveNext()
+            SELF:_finished := TRUE
+            RETURN FALSE
+        ENDIF
+        LOCAL outerRecNo AS LONG
+        LOCAL innerRecNo AS LONG
+        IF SELF:_cursor:MoveNext(OUT outerRecNo, OUT innerRecNo)
+            DbGoto(outerRecNo, SELF:_tables[1])
+            DbGoto(innerRecNo, SELF:_tables[2])
+            RETURN TRUE
+        ENDIF
+        IF !first
+            (SELF:_tables[1])->DbGoTop()
+            (SELF:_tables[2])->DbGoTop()
+        ENDIF
+        SELF:_finished := TRUE
+        RETURN FALSE
+END CLASS
+
 INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _tables AS ARRAY
     PRIVATE _rows AS List<LONG[]>
@@ -329,7 +440,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         LOCAL multiTableCandidateShape := optimizationsEnabled .AND. hasWhereClause .AND. ;
             !hasCorrelatedWhere .AND. tableNames:Count > 1 .AND. ;
-            joinPlan:HashCursor == NULL .AND. !hasLeftOuterJoin AS LOGIC
+            joinPlan:HashCursor == NULL .AND. joinPlan:IndexLookup == NULL .AND. ;
+            !hasLeftOuterJoin AS LOGIC
         LOCAL hasVolatilePredicate := FALSE AS LOGIC
         IF multiTableCandidateShape
             hasVolatilePredicate := ContainsPotentiallyVolatileExpression(selectCtx:WhereClause)
@@ -395,6 +507,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             rowSource := SqlSelectOuterRows{tableNames, selectCtx:OuterJoinRows}
         ELSEIF joinPlan:HashCursor != NULL
             rowSource := SqlSelectHashRows{tableNames, candidateRows, usesMembershipCandidates, joinPlan:HashCursor}
+        ELSEIF joinPlan:IndexLookup != NULL
+            rowSource := SqlSelectIndexRows{tableNames, candidateRows, joinPlan:IndexLookup}
         ELSE
             rowSource := SqlSelectScanRows{tableNames, candidateRows, usesMembershipCandidates, predicateBitmap != NULL}
         ENDIF
@@ -409,7 +523,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 fallbackReason := SqlSelectAccessFallbackReason.AlternativePlan
             ELSEIF hasCorrelatedWhere
                 fallbackReason := SqlSelectAccessFallbackReason.CorrelatedPredicate
-            ELSEIF selectCtx:OuterJoinRows != NULL .OR. joinPlan:HashCursor != NULL
+            ELSEIF selectCtx:OuterJoinRows != NULL .OR. joinPlan:HashCursor != NULL .OR. ;
+                   joinPlan:IndexLookup != NULL
                 fallbackReason := SqlSelectAccessFallbackReason.AlternativePlan
             ELSEIF hasVolatilePredicate
                 fallbackReason := SqlSelectAccessFallbackReason.VolatilePredicate

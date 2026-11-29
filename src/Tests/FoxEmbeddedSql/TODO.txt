@@ -3,14 +3,13 @@
 [SELECT] Verify TOP, ORDER BY, and DISTINCT behavior together, including ordering before limiting; add coverage that replacing an ordered target clears stale index state (work-area reuse and filter reset are covered).
 [SELECT] Verify that failures after INTO CURSOR replacement starts close the partial alias and remove DBF/FPT/CDX sidecars; preflight failure preservation is covered.
 [SELECT] Verify VFP output names for long names and generated-suffix collisions, and result types for expressions beyond numeric addition and character concatenation.
-[SELECT] Cache or otherwise avoid recompiling value-level function and arithmetic macros per result row in NULL-aware evaluation while preserving single evaluation of original terms.
 [SELECT] Verify X#-only SELECT projection forms such as IS NULL, SQL IN, and parenthesized EXISTS separately from VFP compatibility; preserve accepted extensions.
 [SELECT] Verify remaining GROUP BY/HAVING NULL behavior, non-MACHINE collation semantics, and numeric/currency precision against VFP.
 [SELECT] Define and test supported aggregate functions, aggregate expression rules, and error behavior for nested or unsupported aggregates.
 [SELECT] Verify UNION and UNION ALL branch compatibility, type coercion, duplicate elimination, ordering, and nested or derived UNION forms.
 [JOIN] Expand join tests for multiway joins, mixed comma and explicit joins, ON predicates with multiple conditions, and outer-join NULL extension.
 [JOIN] Expand grouped-join coverage to empty operands, duplicate keys, and deeper trees; the current VFP-verified case covers one parenthesized LEFT/RIGHT combination.
-[JOIN] Extend hash joins to flat multiway SELECT inner/cross/comma joins and parenthesized join trees; flat SELECT outer joins and UPDATE FROM now use hash candidates for safe ON equalities while retaining full ON-clause checks.
+[JOIN] Extend flat multiway hash joins beyond base-table INNER chains with explicit ON equality keys to comma/CROSS predicates, derived sources, and parenthesized join trees; flat SELECT outer joins and UPDATE FROM use hash candidates for safe ON equalities with full ON-clause checks.
 [JOIN] Add index nested-loop join support and cost-based selection among nested loops, hash joins, and index access.
 [DERIVED] Verify nested and multiple derived tables with grouping, ordering, UNION, aliases, and joins; implement supported combinations that are missing.
 [DERIVED] Define and test correlation rules for derived tables, including references to outer query scopes.

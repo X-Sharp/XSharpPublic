@@ -189,6 +189,11 @@ FUNCTION TestIndexedEqualityOptimizer() AS VOID
         VerifyTable(3, "Indexed equality must return all duplicate key rows", TRUE, {{1}, {4}, {6}})
         VerifyIndexEqualitySeek(before, optimizationsEnabled)
 
+        LOCAL invariantBefore := QueryOptimizerIndexSeekCount() AS INT
+        SELECT Id FROM indexed_equality_table WHERE Age = 10 + 20 INTO CURSOR InvariantEqualityResult
+        VerifyTable(3, "Literal arithmetic should retain indexed equality candidates", TRUE, {{1}, {4}, {6}})
+        VerifyIndexEqualitySeek(invariantBefore, optimizationsEnabled)
+
         DbSelectArea("indexed_equality_table")
         OrdSetFocus("LabelOrder")
         before := QueryOptimizerIndexSeekCount()

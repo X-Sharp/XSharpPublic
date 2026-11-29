@@ -121,7 +121,8 @@ PUBLIC CLASS QueryOptimizer
         IF expression IS SqlFunctionCallExpressionContext
             RETURN FALSE
         ENDIF
-        IF expression IS SqlLiteralExpressionContext
+        // Literal-only arithmetic is evaluated once as an invariant seek value.
+        IF IsInvariantExpression(expression)
             RETURN TRUE
         ENDIF
         IF expression IS SqlNameExpressionContext
@@ -613,7 +614,32 @@ PRIVATE STATIC METHOD EvaluatePrefixExpression(prefixExpr AS SqlPrefixExpression
         END TRY
 
     PRIVATE STATIC METHOD IsInvariantExpression(expression AS SqlExpressionContext) AS LOGIC
-        RETURN expression IS SqlLiteralExpressionContext
+        IF expression == NULL
+            RETURN FALSE
+        ENDIF
+        IF expression IS SqlLiteralExpressionContext
+            RETURN TRUE
+        ELSEIF expression IS SqlParenExpressionContext VAR parenExpr
+            RETURN IsInvariantExpression(parenExpr:Expr)
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpr
+            IF binaryExpr:Op == NULL .OR. ;
+               (binaryExpr:Op:Type != XTokenType.PLUS .AND. ;
+                binaryExpr:Op:Type != XTokenType.MINUS .AND. ;
+                binaryExpr:Op:Type != XTokenType.MULT .AND. ;
+                binaryExpr:Op:Type != XTokenType.DIV .AND. ;
+                binaryExpr:Op:Type != XTokenType.MOD .AND. ;
+                binaryExpr:Op:Type != XTokenType.EXP)
+                RETURN FALSE
+            ENDIF
+            RETURN IsInvariantExpression(binaryExpr:Left) .AND. ;
+                   IsInvariantExpression(binaryExpr:Right)
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpr
+            RETURN prefixExpr:Op != NULL .AND. ;
+                   (prefixExpr:Op:Type == XTokenType.PLUS .OR. ;
+                    prefixExpr:Op:Type == XTokenType.MINUS) .AND. ;
+                   IsInvariantExpression(prefixExpr:Expr)
+        ENDIF
+        RETURN FALSE
 
     PRIVATE STATIC METHOD IsActiveSimpleFieldOrder(tableName AS STRING, fieldName AS STRING) AS LOGIC
         TRY

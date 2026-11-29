@@ -11,6 +11,78 @@ USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.VFP
 
+/// Facts gathered from one structured expression tree. Subquery SELECT bodies
+/// are separate scopes; only the subquery's value expression is visited here.
+INTERNAL CLASS SqlExpressionFacts
+    INTERNAL ContainsSubquery AS LOGIC
+    INTERNAL ContainsScalarOrQuantifiedSubquery AS LOGIC
+    INTERNAL ContainsNullSensitiveOperation AS LOGIC
+    INTERNAL ContainsPotentiallyVolatileOperation AS LOGIC
+END CLASS
+
+INTERNAL STATIC CLASS SqlExpressionAnalysis
+    INTERNAL STATIC METHOD Analyze(expression AS SqlExpressionContext) AS SqlExpressionFacts
+        VAR facts := SqlExpressionFacts{}
+        Visit(expression, facts)
+        RETURN facts
+
+    PRIVATE STATIC METHOD Visit(expression AS SqlExpressionContext, facts AS SqlExpressionFacts) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
+        IF expression IS SqlSubqueryExpressionContext VAR subquery
+            facts:ContainsSubquery := TRUE
+            facts:ContainsPotentiallyVolatileOperation := TRUE
+            IF subquery:IsScalar() .OR. subquery:IsQuantified()
+                facts:ContainsScalarOrQuantifiedSubquery := TRUE
+            ENDIF
+            IF subquery:IsIn()
+                facts:ContainsNullSensitiveOperation := TRUE
+            ENDIF
+            Visit(subquery:ValueExpression, facts)
+        ELSEIF expression IS SqlCompareExpressionContext VAR compare
+            facts:ContainsNullSensitiveOperation := TRUE
+            Visit(compare:Left, facts)
+            Visit(compare:Right, facts)
+        ELSEIF expression IS SqlLogicExpressionContext VAR logicalExpression
+            facts:ContainsNullSensitiveOperation := TRUE
+            Visit(logicalExpression:Left, facts)
+            Visit(logicalExpression:Right, facts)
+        ELSEIF expression IS SqlBinaryExpressionContext VAR binary
+            Visit(binary:Left, facts)
+            Visit(binary:Right, facts)
+        ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
+            IF prefix:Op != NULL .AND. prefix:Op:Type == XTokenType.NOT
+                facts:ContainsNullSensitiveOperation := TRUE
+            ENDIF
+            Visit(prefix:Expr, facts)
+        ELSEIF expression IS SqlParenExpressionContext VAR paren
+            Visit(paren:Expr, facts)
+        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregate
+            Visit(aggregate:Argument, facts)
+        ELSEIF expression IS SqlInListExpressionContext VAR inList
+            facts:ContainsNullSensitiveOperation := TRUE
+            Visit(inList:ValueExpression, facts)
+            FOREACH VAR item IN inList:Items
+                Visit(item, facts)
+            NEXT
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
+            facts:ContainsPotentiallyVolatileOperation := TRUE
+            IF functionCall:FunctionToken != NULL .AND. functionCall:FunctionToken:Type == XTokenType.INLIST
+                facts:ContainsNullSensitiveOperation := TRUE
+            ENDIF
+            FOREACH VAR argument IN functionCall:Exprs
+                Visit(argument, facts)
+            NEXT
+        ELSEIF expression IS SqlSimpleExpressionContext
+            facts:ContainsPotentiallyVolatileOperation := TRUE
+        ELSEIF expression IS SqlCompositeExpressionContext VAR composite
+            FOREACH VAR child IN composite:Exprs
+                Visit(child, facts)
+            NEXT
+        ENDIF
+END CLASS
+
 /// Supplies expression rendering details to the SQL expression executor.
 /// Subqueries must already be prepared by the owning query executor.
 INTERNAL CLASS SqlExpressionEvaluationContext
@@ -42,39 +114,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         RETURN CompilePredicateNode(expression, context)
 
     INTERNAL STATIC METHOD ContainsNullSensitiveExpression(expression AS SqlExpressionContext) AS LOGIC
-        IF expression == NULL
-            RETURN FALSE
-        ENDIF
-        IF expression IS SqlCompareExpressionContext .OR. expression IS SqlInListExpressionContext .OR. ;
-           expression IS SqlLogicExpressionContext
-            RETURN TRUE
-        ELSEIF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
-            RETURN subqueryExpression:IsIn()
-        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            IF functionCall:FunctionToken != NULL .AND. functionCall:FunctionToken:Type == XTokenType.INLIST
-                RETURN TRUE
-            ENDIF
-            FOREACH VAR argument IN functionCall:Exprs
-                IF ContainsNullSensitiveExpression(argument)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ELSEIF expression IS SqlParenExpressionContext VAR parenthesized
-            RETURN ContainsNullSensitiveExpression(parenthesized:Expr)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
-            RETURN prefix:Op:Type == XTokenType.NOT .OR. ;
-                   ContainsNullSensitiveExpression(prefix:Expr)
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binary
-            RETURN ContainsNullSensitiveExpression(binary:Left) .OR. ;
-                   ContainsNullSensitiveExpression(binary:Right)
-        ELSEIF expression IS SqlCompositeExpressionContext VAR composite
-            FOREACH VAR child IN composite:Exprs
-                IF ContainsNullSensitiveExpression(child)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN FALSE
+        RETURN SqlExpressionAnalysis.Analyze(expression):ContainsNullSensitiveOperation
 
     PRIVATE STATIC METHOD CompileOperand(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan

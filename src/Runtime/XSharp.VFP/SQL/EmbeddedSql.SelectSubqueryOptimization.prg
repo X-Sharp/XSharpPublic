@@ -329,37 +329,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     // observable. Opaque macro expressions and function calls therefore keep
     // the full scan/recheck path, even when another conjunct is indexable.
     PRIVATE STATIC METHOD ContainsPotentiallyVolatileExpression(expression AS SqlExpressionContext) AS LOGIC
-        IF expression == NULL
-            RETURN FALSE
-        ELSEIF expression IS SqlSimpleExpressionContext .OR. expression IS SqlFunctionCallExpressionContext .OR. ;
-               expression IS SqlSubqueryExpressionContext
-            RETURN TRUE
-        ELSEIF expression IS SqlParenExpressionContext VAR parenthesized
-            RETURN ContainsPotentiallyVolatileExpression(parenthesized:Expr)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
-            RETURN ContainsPotentiallyVolatileExpression(prefix:Expr)
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binary
-            RETURN ContainsPotentiallyVolatileExpression(binary:Left) .OR. ;
-                   ContainsPotentiallyVolatileExpression(binary:Right)
-        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregate
-            RETURN ContainsPotentiallyVolatileExpression(aggregate:Argument)
-        ELSEIF expression IS SqlInListExpressionContext VAR inList
-            IF ContainsPotentiallyVolatileExpression(inList:ValueExpression)
-                RETURN TRUE
-            ENDIF
-            FOREACH VAR item IN inList:Items
-                IF ContainsPotentiallyVolatileExpression(item)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ELSEIF expression IS SqlCompositeExpressionContext VAR composite
-            FOREACH VAR child IN composite:Exprs
-                IF ContainsPotentiallyVolatileExpression(child)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN FALSE
+        RETURN SqlExpressionAnalysis.Analyze(expression):ContainsPotentiallyVolatileOperation
     END METHOD
 
     PRIVATE STATIC METHOD TryCreateCorrelatedInPlan(inExpression AS SqlSubqueryExpressionContext, ;
@@ -526,26 +496,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN expression
 
     PRIVATE STATIC METHOD ContainsInSubqueryExpression(expression AS SqlExpressionContext) AS LOGIC
-        IF expression == NULL
-            RETURN FALSE
-        ENDIF
-        IF expression IS SqlSubqueryExpressionContext
-            RETURN TRUE
-        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN ContainsInSubqueryExpression(parenExpression:Expr)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
-            RETURN ContainsInSubqueryExpression(prefixExpression:Expr)
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            RETURN ContainsInSubqueryExpression(binaryExpression:Left) .OR. ;
-                   ContainsInSubqueryExpression(binaryExpression:Right)
-        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
-            FOREACH VAR child IN compositeExpression:Exprs
-                IF ContainsInSubqueryExpression(child)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN FALSE
+        RETURN SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
 
 END CLASS
 END NAMESPACE

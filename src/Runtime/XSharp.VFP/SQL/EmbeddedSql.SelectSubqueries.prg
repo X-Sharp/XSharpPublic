@@ -25,7 +25,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
 
     INTERNAL CONSTRUCTOR(query AS FoxSelectContext, outerAliases AS Dictionary<STRING,STRING>, correlated AS LOGIC)
         SELF:Query := query
-        SELF:Alias := "SQ" + Guid.NewGuid():ToString("N"):Substring(0, 8)
+        SELF:Alias := SqlTemporaryNames.NewAlias("SQ")
         SELF:_previousTarget := query:TargetCursor
         SELF:_savedArea := VoDbGetSelect()
         SELF:_addedAliases := List<STRING>{}

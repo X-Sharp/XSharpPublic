@@ -3244,6 +3244,43 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     ENDIF
     RETURN
 
+FUNCTION TestTemporarySqlNames() AS VOID
+    LOCAL occupiedAlias := "SQLTMPAABBCCDD" AS STRING
+    TRY
+        CREATE CURSOR SQLTMPAABBCCDD (Id I)
+
+        VAR assembly := System.Reflection.Assembly.Load("XSharp.VFP")
+        VAR temporaryNamesType := assembly:GetType("XSharp.VFP.SqlTemporaryNames", TRUE)
+        VAR bindingFlags := System.Reflection.BindingFlags.Static | ;
+            System.Reflection.BindingFlags.NonPublic
+        VAR aliasFactory := temporaryNamesType:GetMethod("NewAliasWithToken", bindingFlags)
+        VAR pathFactory := temporaryNamesType:GetMethod("CreatePath", bindingFlags)
+        IF aliasFactory == NULL .OR. pathFactory == NULL
+            THROW Exception{"Temporary SQL name helpers are not available"}
+        ENDIF
+
+        VAR generatedAlias := (STRING)aliasFactory:Invoke(NULL, ;
+            <OBJECT>{"SQLTMP", "AABBCCDD11223344556677889900AABB"})
+        IF String.Equals(generatedAlias, occupiedAlias, StringComparison.OrdinalIgnoreCase) .OR. ;
+           !generatedAlias:StartsWith("SQLTMP", StringComparison.OrdinalIgnoreCase) .OR. ;
+           Used(generatedAlias)
+            THROW Exception{"Temporary SQL aliases should retain their prefix and avoid active aliases"}
+        ENDIF
+
+        LOCAL token := "11223344556677889900AABBCCDDEEFF" AS STRING
+        VAR generatedPath := (STRING)pathFactory:Invoke(NULL, ;
+            <OBJECT>{"temporary", "foxouter_", ".dbf", token})
+        VAR expectedPath := System.IO.Path.Combine("temporary", "foxouter_" + token + ".dbf")
+        IF !String.Equals(generatedPath, expectedPath, StringComparison.Ordinal)
+            THROW Exception{"Temporary SQL paths should preserve the requested directory, prefix, and extension"}
+        ENDIF
+    FINALLY
+        IF Used(occupiedAlias)
+            USE IN SQLTMPAABBCCDD
+        ENDIF
+    END TRY
+    RETURN
+
 FUNCTION TestHashJoin() AS VOID
     ? "Testing hash join functionality..."
 

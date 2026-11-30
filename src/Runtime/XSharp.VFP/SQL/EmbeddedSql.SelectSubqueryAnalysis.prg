@@ -4,9 +4,10 @@
 // See License.txt in the project root for license information.
 //
 
-using XSharp.Data.Query
-using XSharp.Parsers
-using System.Collections.Generic
+USING System
+USING System.Collections.Generic
+USING XSharp.Data.Query
+USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.VFP
 
@@ -20,35 +21,37 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
             IF HasExternalSubqueryReference(subqueryExpression:Subquery)
                 IF HasUnsupportedSubqueryCorrelation(subqueryExpression:Subquery, tableAliases)
-                    LOCAL subqueryKind := "subquery" AS STRING
-                    IF subqueryExpression:IsScalar()
-                        subqueryKind := "scalar subquery"
-                    ELSEIF subqueryExpression:IsExists()
-                        subqueryKind := "EXISTS subquery"
-                    ELSEIF subqueryExpression:IsIn()
-                        subqueryKind := "IN subquery"
-                    ELSEIF subqueryExpression:IsQuantified()
-                        subqueryKind := "quantified subquery"
-                    ENDIF
+                    LOCAL subqueryKind := DescribeSubqueryKind(subqueryExpression) AS STRING
                     THROW Error{"Only references to the immediate outer query in a " + subqueryKind + " WHERE clause are supported"}
                 ENDIF
                 RETURN TRUE
             ENDIF
-            RETURN FALSE
-        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN HasCorrelatedInSubquery(parenExpression:Expr, tableAliases)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
-            RETURN HasCorrelatedInSubquery(prefixExpression:Expr, tableAliases)
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            RETURN HasCorrelatedInSubquery(binaryExpression:Left, tableAliases) .OR. ;
-                   HasCorrelatedInSubquery(binaryExpression:Right, tableAliases)
-        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
-            FOREACH VAR child IN compositeExpression:Exprs
-                IF HasCorrelatedInSubquery(child, tableAliases)
-                    RETURN TRUE
-                ENDIF
-            NEXT
         ENDIF
+        LOCAL found := FALSE AS LOGIC
+        expression:ForEachChild({ child => found := found .OR. HasCorrelatedInSubquery(child, tableAliases) })
+        RETURN found
+
+    PRIVATE STATIC METHOD DescribeSubqueryKind(subqueryExpression AS SqlSubqueryExpressionContext) AS STRING
+        IF subqueryExpression:IsScalar()
+            RETURN "scalar subquery"
+        ELSEIF subqueryExpression:IsExists()
+            RETURN "EXISTS subquery"
+        ELSEIF subqueryExpression:IsIn()
+            RETURN "IN subquery"
+        ELSEIF subqueryExpression:IsQuantified()
+            RETURN "quantified subquery"
+        ENDIF
+        RETURN "subquery"
+
+    PRIVATE STATIC METHOD ContainsTableValue(aliases AS Dictionary<STRING,STRING>, tableName AS STRING) AS LOGIC
+        IF aliases == NULL .OR. String.IsNullOrEmpty(tableName)
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR candidate IN aliases:Values
+            IF candidate:Equals(tableName, StringComparison.OrdinalIgnoreCase)
+                RETURN TRUE
+            ENDIF
+        NEXT
         RETURN FALSE
 
     PRIVATE STATIC METHOD HasUnsupportedSubqueryCorrelation(subquery AS FoxSelectContext, ;
@@ -78,34 +81,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN TRUE
             ENDIF
         NEXT
-        IF subquery:UnionBranches:Count > 0
-            RETURN TRUE
-        ENDIF
-        IF subquery:WhereClause == NULL
+        IF subquery:UnionBranches:Count > 0 .OR. subquery:WhereClause == NULL
             RETURN TRUE
         ENDIF
         FOREACH VAR dependency IN subquery:WhereClause:GetTableDependencies(subquery:TableAliases)
-            LOCAL isInnerTable := FALSE AS LOGIC
-            FOREACH VAR innerTable IN subquery:TableAliases:Values
-                IF innerTable:Equals(dependency, StringComparison.OrdinalIgnoreCase)
-                    isInnerTable := TRUE
-                    EXIT
-                ENDIF
-            NEXT
-            IF isInnerTable
+            IF ContainsTableValue(subquery:TableAliases, dependency)
                 LOOP
             ENDIF
-            IF !outerTableAliases:ContainsKey(dependency)
-                LOCAL isOuterTable := FALSE AS LOGIC
-                FOREACH VAR outerTable IN outerTableAliases:Values
-                    IF outerTable:Equals(dependency, StringComparison.OrdinalIgnoreCase)
-                        isOuterTable := TRUE
-                        EXIT
-                    ENDIF
-                NEXT
-                IF !isOuterTable
-                    RETURN TRUE
-                ENDIF
+            IF !outerTableAliases:ContainsKey(dependency) .AND. ;
+               !ContainsTableValue(outerTableAliases, dependency)
+                RETURN TRUE
             ENDIF
         NEXT
         RETURN FALSE
@@ -120,36 +105,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF expression == NULL
             RETURN
         ENDIF
-        LOCAL child := NULL AS FoxSelectContext
-        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
-            IF subqueryExpression:IsIn() .OR. subqueryExpression:IsQuantified()
-                ValidateNestedSubqueries(subqueryExpression:ValueExpression, parentAliases)
-            ENDIF
-            child := subqueryExpression:Subquery
-        ELSEIF expression IS SqlParenExpressionContext VAR paren
-            ValidateNestedSubqueries(paren:Expr, parentAliases)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
-            ValidateNestedSubqueries(prefix:Expr, parentAliases)
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binary
-            ValidateNestedSubqueries(binary:Left, parentAliases)
-            ValidateNestedSubqueries(binary:Right, parentAliases)
-        ELSEIF expression IS SqlCompositeExpressionContext VAR composite
-            FOREACH VAR item IN composite:Exprs
-                ValidateNestedSubqueries(item, parentAliases)
-            NEXT
-        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            FOREACH VAR argument IN functionCall:Exprs
-                ValidateNestedSubqueries(argument, parentAliases)
-            NEXT
-        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregate
-            ValidateNestedSubqueries(aggregate:Argument, parentAliases)
-        ELSEIF expression IS SqlInListExpressionContext VAR inList
-            ValidateNestedSubqueries(inList:ValueExpression, parentAliases)
-            FOREACH VAR item IN inList:Items
-                ValidateNestedSubqueries(item, parentAliases)
-            NEXT
-        ENDIF
-        IF child != NULL
+        expression:ForEachChild({ child => ValidateNestedSubqueries(child, parentAliases) })
+        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. ;
+           subqueryExpression:Subquery != NULL
+            VAR child := subqueryExpression:Subquery
             IF HasExternalSubqueryReference(child) .AND. HasUnsupportedSubqueryCorrelation(child, parentAliases)
                 THROW Error{"Only references to the immediate outer query in a subquery WHERE clause are supported"}
             ENDIF
@@ -196,36 +155,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IsSpecialFunctionValue(binaryExpression:Right))
                 THROW Error{Gencode.EG_DATATYPE, "SQL", "Operator/operand type mismatch"}
             ENDIF
-            ValidateSpecialFunctionArithmeticExpression(binaryExpression:Left)
-            ValidateSpecialFunctionArithmeticExpression(binaryExpression:Right)
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
             IF (prefixExpression:Op:Type == XTokenType.PLUS .OR. ;
                 prefixExpression:Op:Type == XTokenType.MINUS) .AND. ;
                IsSpecialFunctionValue(prefixExpression:Expr)
                 THROW Error{Gencode.EG_DATATYPE, "SQL", "Operator/operand type mismatch"}
             ENDIF
-            ValidateSpecialFunctionArithmeticExpression(prefixExpression:Expr)
-        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            ValidateSpecialFunctionArithmeticExpression(parenExpression:Expr)
-        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            FOREACH VAR argument IN functionCall:Exprs
-                ValidateSpecialFunctionArithmeticExpression(argument)
-            NEXT
-        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
-            ValidateSpecialFunctionArithmeticExpression(aggregateExpression:Argument)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
-            ValidateSpecialFunctionArithmeticExpression(subqueryExpression:ValueExpression)
             ValidateSpecialFunctionArithmetic(subqueryExpression:Subquery)
-        ELSEIF expression IS SqlInListExpressionContext VAR inListExpression
-            ValidateSpecialFunctionArithmeticExpression(inListExpression:ValueExpression)
-            FOREACH VAR item IN inListExpression:Items
-                ValidateSpecialFunctionArithmeticExpression(item)
-            NEXT
-        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
-            FOREACH VAR child IN compositeExpression:Exprs
-                ValidateSpecialFunctionArithmeticExpression(child)
-            NEXT
         ENDIF
+        expression:ForEachChild({ child => ValidateSpecialFunctionArithmeticExpression(child) })
         RETURN
 
     PRIVATE STATIC METHOD IsSpecialFunctionValue(expression AS SqlExpressionContext) AS LOGIC
@@ -259,23 +198,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD HasCorrelatedProjectionSubquery(expression AS SqlExpressionContext) AS LOGIC
-        IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
-            RETURN HasExternalSubqueryReference(scalarExpression:Subquery)
-        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN HasCorrelatedProjectionSubquery(parenExpression:Expr)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
-            RETURN HasCorrelatedProjectionSubquery(prefixExpression:Expr)
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            RETURN HasCorrelatedProjectionSubquery(binaryExpression:Left) .OR. ;
-                   HasCorrelatedProjectionSubquery(binaryExpression:Right)
-        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
-            FOREACH VAR child IN compositeExpression:Exprs
-                IF HasCorrelatedProjectionSubquery(child)
-                    RETURN TRUE
-                ENDIF
-            NEXT
+        IF expression == NULL
+            RETURN FALSE
         ENDIF
-        RETURN FALSE
+        IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
+            IF HasExternalSubqueryReference(scalarExpression:Subquery)
+                RETURN TRUE
+            ENDIF
+        ENDIF
+        LOCAL found := FALSE AS LOGIC
+        expression:ForEachChild({ child => found := found .OR. HasCorrelatedProjectionSubquery(child) })
+        RETURN found
 
     PRIVATE STATIC METHOD IsAggregateSelect(query AS FoxSelectContext) AS LOGIC
         IF query:GroupByItems:Count > 0
@@ -293,24 +226,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD ValidateCorrelatedProjectionGrouping(expression AS SqlExpressionContext, ;
             parentQuery AS FoxSelectContext) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
         IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             VAR subquery := scalarExpression:Subquery
             IF HasExternalSubqueryReference(subquery) .AND. ;
                HasUngroupedOuterReference(subquery:WhereClause, subquery:TableAliases, parentQuery)
                 THROW Error{"Correlated scalar projection references must appear in GROUP BY"}
             ENDIF
-        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            ValidateCorrelatedProjectionGrouping(parenExpression:Expr, parentQuery)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
-            ValidateCorrelatedProjectionGrouping(prefixExpression:Expr, parentQuery)
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            ValidateCorrelatedProjectionGrouping(binaryExpression:Left, parentQuery)
-            ValidateCorrelatedProjectionGrouping(binaryExpression:Right, parentQuery)
-        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
-            FOREACH VAR child IN compositeExpression:Exprs
-                ValidateCorrelatedProjectionGrouping(child, parentQuery)
-            NEXT
         ENDIF
+        expression:ForEachChild({ child => ValidateCorrelatedProjectionGrouping(child, parentQuery) })
         RETURN
 
     PRIVATE STATIC METHOD HasUngroupedOuterReference(expression AS SqlExpressionContext, ;
@@ -333,32 +259,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN TRUE
             ENDIF
             RETURN FALSE
-        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN HasUngroupedOuterReference(parenExpression:Expr, innerAliases, parentQuery)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
-            RETURN HasUngroupedOuterReference(prefixExpression:Expr, innerAliases, parentQuery)
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            RETURN HasUngroupedOuterReference(binaryExpression:Left, innerAliases, parentQuery) .OR. ;
-                   HasUngroupedOuterReference(binaryExpression:Right, innerAliases, parentQuery)
-        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
-            RETURN HasUngroupedOuterReference(aggregateExpression:Argument, innerAliases, parentQuery)
-        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
-            FOREACH VAR child IN compositeExpression:Exprs
-                IF HasUngroupedOuterReference(child, innerAliases, parentQuery)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        ELSEIF expression IS SqlInListExpressionContext VAR inListExpression
-            IF HasUngroupedOuterReference(inListExpression:ValueExpression, innerAliases, parentQuery)
-                RETURN TRUE
-            ENDIF
-            FOREACH VAR item IN inListExpression:Items
-                IF HasUngroupedOuterReference(item, innerAliases, parentQuery)
-                    RETURN TRUE
-                ENDIF
-            NEXT
         ENDIF
-        RETURN FALSE
+        LOCAL found := FALSE AS LOGIC
+        expression:ForEachChild({ child => found := found .OR. HasUngroupedOuterReference(child, innerAliases, parentQuery) })
+        RETURN found
 
     PRIVATE STATIC METHOD HasExternalSubqueryReference(selectCtx AS FoxSelectContext) AS LOGIC
         FOREACH VAR expression IN selectCtx:SelectList
@@ -400,14 +304,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         // GetTableDependencies already walks the structured expression tree.
         // Recursing here as well repeats that work for every subtree.
         FOREACH VAR dependency IN expression:GetTableDependencies(aliases)
-            LOCAL found := FALSE AS LOGIC
-            FOREACH VAR tableName IN aliases:Values
-                IF tableName:Equals(dependency, StringComparison.OrdinalIgnoreCase)
-                    found := TRUE
-                    EXIT
-                ENDIF
-            NEXT
-            IF !found
+            IF !ContainsTableValue(aliases, dependency)
                 RETURN TRUE
             ENDIF
         NEXT

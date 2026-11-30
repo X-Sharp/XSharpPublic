@@ -199,4 +199,33 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
 END CLASS
 
+/// <summary>
+/// Single-value equality comparer matching SqlEqualityKeyComparer semantics
+/// (NULL == NULL, ordinal string comparison, cross-type numeric hashing).
+/// </summary>
+INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
+    INTERNAL STATIC INITONLY Instance := SqlEqualityValueComparer{} AS SqlEqualityValueComparer
+
+    PUBLIC METHOD Equals(left AS USUAL, right AS USUAL) AS LOGIC
+        IF left:IsNull .OR. right:IsNull
+            RETURN left:IsNull == right:IsNull
+        ENDIF
+        IF UsualType(left) == __UsualType.String .AND. UsualType(right) == __UsualType.String
+            RETURN String.Equals(left:ToString(), right:ToString(), StringComparison.Ordinal)
+        ENDIF
+        RETURN EqualityComparer<USUAL>.Default:Equals(left, right)
+
+    PUBLIC METHOD GetHashCode(value AS USUAL) AS INT
+        IF value:IsNull
+            RETURN 0
+        ENDIF
+        IF UsualType(value) == __UsualType.String
+            RETURN StringComparer.Ordinal:GetHashCode(value:ToString())
+        ENDIF
+        IF value:IsNumeric
+            RETURN Convert.ToDouble(value:Value):GetHashCode()
+        ENDIF
+        RETURN EqualityComparer<USUAL>.Default:GetHashCode(value)
+END CLASS
+
 END NAMESPACE

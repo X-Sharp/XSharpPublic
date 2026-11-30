@@ -477,7 +477,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FOR LOCAL targetIndex := 0 AS LONG TO iterationCount - 1
             LOCAL targetRecord := IIF(candidateRows != NULL, candidateRows[targetIndex], targetIndex + 1) AS LONG
             DbGoto(targetRecord, targetAlias)
-            IF deletePredicate:Evaluate() == 1
+            IF deletePredicate:Evaluate() == SqlTriState.True
                 DbSelectArea(targetAlias)
                 DbGoto(targetRecord, targetAlias)
                 __DbDelete()

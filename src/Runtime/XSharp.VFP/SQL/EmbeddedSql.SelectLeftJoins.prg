@@ -302,7 +302,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     IF !matches
                         TRY
                             RestoreOutOfScopeJoinSources(selectCtx, joinIndex)
-                            matches := joinCodeBlocks[joinIndex]:Evaluate() == 1
+                            matches := joinCodeBlocks[joinIndex]:Evaluate() == SqlTriState.True
                         CATCH AS Exception
                             matches := FALSE
                         END TRY
@@ -406,13 +406,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD CompileJoinPredicatePlans(selectCtx AS FoxSelectContext) AS List<SqlExpressionPlan>
         VAR plans := List<SqlExpressionPlan>{}
-        VAR evaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases}
+        VAR subqueryResults := SqlSubqueryResultStore{}
+        VAR evaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults}
         FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
             VAR onClause := selectCtx:Joins[joinIndex]:OnClause
             IF onClause == NULL
                 plans:Add(NULL)
             ELSE
-                PrepareSubqueryExpression(onClause, selectCtx:TableAliases)
+                PrepareSubqueryExpression(onClause, selectCtx:TableAliases, ;
+                    SqlSubqueryPreparationMode.ExecuteImmediately, NULL, subqueryResults)
                 plans:Add(SqlExpressionExecutor.CompileValue(onClause, evaluationContext))
             ENDIF
         NEXT
@@ -445,7 +447,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOCAL matches := node:JoinKind == FoxSelectJoinKind.Cross AS LOGIC
                 IF !matches
                     TRY
-                        matches := plans[node:JoinIndex]:Evaluate() == 1
+                        matches := plans[node:JoinIndex]:Evaluate() == SqlTriState.True
                     CATCH AS Exception
                         matches := FALSE
                     END TRY

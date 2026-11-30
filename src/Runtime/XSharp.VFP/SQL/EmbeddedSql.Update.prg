@@ -15,8 +15,8 @@ INTERNAL CLASS SqlUpdateAssignment
     INTERNAL ColumnName AS STRING
     INTERNAL Expression AS SqlExpressionContext
     INTERNAL Evaluator AS CODEBLOCK
+    INTERNAL ValuePlan AS SqlExpressionPlan
     INTERNAL HasSubquery AS LOGIC
-    INTERNAL BareScalarSubquery AS SqlSubqueryExpressionContext
 END CLASS
 
 INTERNAL CLASS SqlUpdateTargetInfo
@@ -28,10 +28,13 @@ END CLASS
 INTERNAL CLASS SqlUpdatePlan
     INTERNAL Assignments AS List<SqlUpdateAssignment>
     INTERNAL WhereBlock AS CODEBLOCK
+    INTERNAL WherePlan AS SqlExpressionPlan
     INTERNAL WhereHasSubquery AS LOGIC
+    INTERNAL SubqueryResults AS SqlSubqueryResultStore
 
-    INTERNAL CONSTRUCTOR()
+    INTERNAL CONSTRUCTOR(subqueryResults AS SqlSubqueryResultStore)
         SELF:Assignments := List<SqlUpdateAssignment>{}
+        SELF:SubqueryResults := subqueryResults
         RETURN
 END CLASS
 
@@ -185,7 +188,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareUpdatePlan(updateContext AS FoxUpdateContext, ;
         targetArea AS STRING, aliases AS Dictionary<STRING,STRING>) AS SqlUpdatePlan
-        VAR plan := SqlUpdatePlan{}
+        VAR subqueryResults := SqlSubqueryResultStore{}
+        VAR evaluationContext := SqlExpressionEvaluationContext{aliases, NULL, subqueryResults}
+        VAR plan := SqlUpdatePlan{subqueryResults}
         LOCAL setSubqueryCount := 0 AS INT
 
         DbSelectArea(targetArea)
@@ -201,10 +206,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             IF assignment:HasSubquery
                 setSubqueryCount += analysis:SubqueryCount
-                PrepareSubqueryExpression(expression, aliases, SqlSubqueryPreparationMode.DeferCorrelated)
-                IF expression IS SqlSubqueryExpressionContext VAR bareScalar .AND. bareScalar:IsScalar()
-                    assignment:BareScalarSubquery := bareScalar
-                ENDIF
+                PrepareSubqueryExpression(expression, aliases, SqlSubqueryPreparationMode.DeferCorrelated, ;
+                    NULL, subqueryResults)
+                assignment:ValuePlan := SqlExpressionExecutor.CompileValue(expression, evaluationContext)
             ELSE
                 VAR assignmentText := expression:ToResolvedString(aliases)
                 assignment:Evaluator := MCompile(assignmentText)
@@ -226,7 +230,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF updateContext:WhereClause != NULL
             VAR whereAnalysis := SqlExpressionAnalysis.Analyze(updateContext:WhereClause)
             plan:WhereHasSubquery := whereAnalysis:ContainsSubquery
-            IF !plan:WhereHasSubquery
+            IF plan:WhereHasSubquery
+                PrepareSubqueryExpression(updateContext:WhereClause, aliases, ;
+                    SqlSubqueryPreparationMode.DeferCorrelated, NULL, subqueryResults)
+                plan:WherePlan := SqlExpressionExecutor.CompilePredicate(updateContext:WhereClause, evaluationContext)
+            ELSE
                 VAR whereText := updateContext:WhereClause:ToResolvedString(aliases)
                 plan:WhereBlock := MCompile(whereText)
                 IF plan:WhereBlock == NULL
@@ -297,7 +305,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     DbSelectArea(targetArea)
 
                     IF EvaluateUpdateWhere(updateContext:WhereClause, aliases, plan)
-                        ApplyUpdateAssignments(plan:Assignments, aliases)
+                        ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults)
                         updatedCount++
                         EXIT
                     ENDIF
@@ -316,37 +324,24 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF whereClause == NULL
             RETURN TRUE
         ENDIF
-        LOCAL whereBlock := plan:WhereBlock AS CODEBLOCK
         IF plan:WhereHasSubquery
-            PrepareSubqueryExpression(whereClause, aliases, SqlSubqueryPreparationMode.RefreshCorrelated)
-            VAR whereText := whereClause:ToResolvedString(aliases)
-            whereBlock := MCompile(whereText)
-            IF whereBlock == NULL
-                THROW Error{"Could not compile UPDATE WHERE expression: " + whereText}
-            ENDIF
+            PrepareSubqueryExpression(whereClause, aliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
+                NULL, plan:SubqueryResults)
+            RETURN plan:WherePlan:Evaluate() == SqlTriState.True
         ENDIF
-        VAR matchValue := (USUAL)whereBlock:Eval()
+        VAR matchValue := (USUAL)plan:WhereBlock:Eval()
         RETURN !IsNil(matchValue) .AND. !matchValue:IsNull .AND. (LOGIC)matchValue
 
     PRIVATE STATIC METHOD ApplyUpdateAssignments(assignments AS IList<SqlUpdateAssignment>, ;
-        aliases AS Dictionary<STRING,STRING>) AS VOID
+        aliases AS Dictionary<STRING,STRING>, subqueryResults AS SqlSubqueryResultStore) AS VOID
         DbAutoLock()
         TRY
             FOREACH VAR assignment IN assignments
                 LOCAL value AS USUAL
-                IF assignment:BareScalarSubquery != NULL
+                IF assignment:HasSubquery
                     PrepareSubqueryExpression(assignment:Expression, aliases, ;
-                        SqlSubqueryPreparationMode.RefreshCorrelated)
-                    value := assignment:BareScalarSubquery:Value
-                ELSEIF assignment:HasSubquery
-                    PrepareSubqueryExpression(assignment:Expression, aliases, ;
-                        SqlSubqueryPreparationMode.RefreshCorrelated)
-                    VAR assignmentText := assignment:Expression:ToResolvedString(aliases)
-                    VAR assignmentBlock := MCompile(assignmentText)
-                    IF assignmentBlock == NULL
-                        THROW Error{"Could not compile UPDATE subquery assignment: " + assignmentText}
-                    ENDIF
-                    value := assignmentBlock:Eval()
+                        SqlSubqueryPreparationMode.RefreshCorrelated, NULL, subqueryResults)
+                    value := assignment:ValuePlan:Value()
                 ELSE
                     value := assignment:Evaluator:Eval()
                 ENDIF

@@ -525,7 +525,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR onPredicates := List<SqlExpressionPlan>{}
         FOREACH VAR joinContext IN selectCtx:Joins
             IF joinContext:Kind == FoxSelectJoinKind.Inner .OR. joinContext:Kind == FoxSelectJoinKind.Left
-                PrepareSubqueryExpression(joinContext:OnClause, selectCtx:TableAliases)
+                PrepareSubqueryExpression(joinContext:OnClause, selectCtx:TableAliases, ;
+                    SqlSubqueryPreparationMode.ExecuteImmediately, NULL, evaluationContext:SubqueryResults)
                 VAR predicate := SqlExpressionExecutor.CompileValue( ;
                     joinContext:OnClause, evaluationContext)
                 onPredicates:Add(predicate)

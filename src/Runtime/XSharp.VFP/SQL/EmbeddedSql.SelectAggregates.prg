@@ -212,20 +212,29 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD GroupExpressionValue(expression AS SqlExpressionContext, selectCtx AS FoxSelectContext, ;
         group AS SqlAggregateGroup, aggregates AS IList<SqlAggregateExpressionContext>, ;
-        groupExpressions AS IList<SqlExpressionContext>) AS STRING
-        FOR LOCAL groupIndex := 0 AS INT TO groupExpressions:Count - 1
-            IF expression:ToResolvedString(selectCtx:TableAliases):Equals( ;
-               groupExpressions[groupIndex]:ToResolvedString(selectCtx:TableAliases), StringComparison.OrdinalIgnoreCase)
-                RETURN AggregateLiteral(group:KeyValues[groupIndex+1])
+        groupExpressions AS IList<SqlExpressionContext>, ;
+        subqueryResults := NULL AS SqlSubqueryResultStore) AS STRING
+        IF expression IS SqlSubqueryExpressionContext VAR scalarSubquery .AND. scalarSubquery:IsScalar()
+            IF subqueryResults != NULL
+                RETURN AggregateLiteral(subqueryResults:GetRequired(scalarSubquery, "Scalar"):Value)
             ENDIF
-        NEXT
+            RETURN AggregateLiteral(scalarSubquery:Value)
+        ENDIF
+        IF !SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
+            FOR LOCAL groupIndex := 0 AS INT TO groupExpressions:Count - 1
+                IF expression:ToResolvedString(selectCtx:TableAliases):Equals( ;
+                   groupExpressions[groupIndex]:ToResolvedString(selectCtx:TableAliases), StringComparison.OrdinalIgnoreCase)
+                    RETURN AggregateLiteral(group:KeyValues[groupIndex+1])
+                ENDIF
+            NEXT
+        ENDIF
         IF expression IS SqlAggregateExpressionContext VAR aggregate
             RETURN AggregateLiteral(AggregateValue(aggregate, group))
         ENDIF
         IF expression IS SqlFunctionCallExpressionContext VAR functionCall
             VAR functionArguments := List<STRING>{}
             FOREACH VAR argument IN functionCall:Exprs
-                functionArguments:Add(GroupExpressionValue(argument, selectCtx, group, aggregates, groupExpressions))
+                functionArguments:Add(GroupExpressionValue(argument, selectCtx, group, aggregates, groupExpressions, subqueryResults))
             NEXT
             RETURN functionCall:FunctionToken:Text + "(" + String.Join(", ", functionArguments) + ")"
         ENDIF
@@ -233,14 +242,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             FOR LOCAL selectIndex := 0 AS INT TO selectCtx:FieldSelectionList:Count - 1
                 IF !String.IsNullOrEmpty(selectCtx:FieldSelectionList[selectIndex]:Alias) .AND. ;
                    name:Name:Equals(selectCtx:FieldSelectionList[selectIndex]:Alias, StringComparison.OrdinalIgnoreCase)
-                    FOR LOCAL groupIndex := 0 AS INT TO groupExpressions:Count - 1
-                        IF selectCtx:FieldSelectionList[selectIndex]:Expression:ToResolvedString(selectCtx:TableAliases):Equals( ;
-                           groupExpressions[groupIndex]:ToResolvedString(selectCtx:TableAliases), StringComparison.OrdinalIgnoreCase)
-                            RETURN AggregateLiteral(group:KeyValues[groupIndex+1])
-                        ENDIF
-                    NEXT
-                    RETURN GroupExpressionValue(selectCtx:FieldSelectionList[selectIndex]:Expression, ;
-                        selectCtx, group, aggregates, groupExpressions)
+                    VAR aliasedExpr := selectCtx:FieldSelectionList[selectIndex]:Expression
+                    IF !SqlExpressionAnalysis.Analyze(aliasedExpr):ContainsSubquery
+                        FOR LOCAL groupIndex := 0 AS INT TO groupExpressions:Count - 1
+                            IF aliasedExpr:ToResolvedString(selectCtx:TableAliases):Equals( ;
+                               groupExpressions[groupIndex]:ToResolvedString(selectCtx:TableAliases), StringComparison.OrdinalIgnoreCase)
+                                RETURN AggregateLiteral(group:KeyValues[groupIndex+1])
+                            ENDIF
+                        NEXT
+                    ENDIF
+                    RETURN GroupExpressionValue(aliasedExpr, ;
+                        selectCtx, group, aggregates, groupExpressions, subqueryResults)
                 ENDIF
             NEXT
             FOR LOCAL i := 0 AS INT TO groupExpressions:Count - 1
@@ -266,20 +278,20 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF expression IS SqlCompositeExpressionContext VAR composite
             VAR sb := StringBuilder{}
             FOREACH VAR child IN composite:Exprs
-                sb:Append(GroupExpressionValue(child, selectCtx, group, aggregates, groupExpressions))
+                sb:Append(GroupExpressionValue(child, selectCtx, group, aggregates, groupExpressions, subqueryResults))
             NEXT
             RETURN sb:ToString()
         ENDIF
         IF expression IS SqlParenExpressionContext VAR paren
-            RETURN "(" + GroupExpressionValue(paren:Expr, selectCtx, group, aggregates, groupExpressions) + ")"
+            RETURN "(" + GroupExpressionValue(paren:Expr, selectCtx, group, aggregates, groupExpressions, subqueryResults) + ")"
         ENDIF
         IF expression IS SqlBinaryExpressionContext VAR binary
-            RETURN GroupExpressionValue(binary:Left, selectCtx, group, aggregates, groupExpressions) + ;
+            RETURN GroupExpressionValue(binary:Left, selectCtx, group, aggregates, groupExpressions, subqueryResults) + ;
                 binary:Op:Leadingws + binary:Op:Text + ;
-                GroupExpressionValue(binary:Right, selectCtx, group, aggregates, groupExpressions)
+                GroupExpressionValue(binary:Right, selectCtx, group, aggregates, groupExpressions, subqueryResults)
         ENDIF
         IF expression IS SqlPrefixExpressionContext VAR prefix
-            RETURN prefix:Op:Text + GroupExpressionValue(prefix:Expr, selectCtx, group, aggregates, groupExpressions)
+            RETURN prefix:Op:Text + GroupExpressionValue(prefix:Expr, selectCtx, group, aggregates, groupExpressions, subqueryResults)
         ENDIF
         RETURN expression:ToResolvedString(selectCtx:TableAliases)
 
@@ -305,28 +317,38 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD EvaluateGroupedExpression(expression AS SqlExpressionContext, selectCtx AS FoxSelectContext, ;
         group AS SqlAggregateGroup, aggregates AS List<SqlAggregateExpressionContext>, ;
-        groupExpressions AS IList<SqlExpressionContext>) AS USUAL
+        groupExpressions AS IList<SqlExpressionContext>, ;
+        subqueryResults := NULL AS SqlSubqueryResultStore) AS USUAL
         IF group:InputCount == 0
             RETURN NIL
         ENDIF
         IF expression IS SqlAggregateExpressionContext VAR aggregate
             RETURN AggregateValue(aggregate, group)
         ENDIF
-        FOR LOCAL i := 0 AS INT TO groupExpressions:Count - 1
-            IF expression:ToResolvedString(selectCtx:TableAliases):Equals( ;
-               groupExpressions[i]:ToResolvedString(selectCtx:TableAliases), StringComparison.OrdinalIgnoreCase)
-                RETURN group:KeyValues[i+1]
+        IF expression IS SqlSubqueryExpressionContext VAR scalarSubquery .AND. scalarSubquery:IsScalar()
+            IF subqueryResults != NULL
+                RETURN subqueryResults:GetRequired(scalarSubquery, "Scalar"):Value
             ENDIF
-        NEXT
-        IF SqlExpressionExecutor.ContainsNullSensitiveExpression(expression)
+            RETURN scalarSubquery:Value
+        ENDIF
+        VAR expressionFacts := SqlExpressionAnalysis.Analyze(expression)
+        IF !expressionFacts:ContainsSubquery
+            FOR LOCAL i := 0 AS INT TO groupExpressions:Count - 1
+                IF expression:ToResolvedString(selectCtx:TableAliases):Equals( ;
+                   groupExpressions[i]:ToResolvedString(selectCtx:TableAliases), StringComparison.OrdinalIgnoreCase)
+                    RETURN group:KeyValues[i+1]
+                ENDIF
+            NEXT
+        ENDIF
+        IF expressionFacts:ContainsNullSensitiveOperation .OR. expressionFacts:ContainsSubquery
             LOCAL groupedExpressionResolver AS Func<SqlExpressionContext,STRING>
             groupedExpressionResolver := { groupedExpression => ;
-                GroupExpressionValue(groupedExpression, selectCtx, group, aggregates, groupExpressions) }
-            VAR evaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, groupedExpressionResolver}
-            VAR evaluator := SqlExpressionExecutor.CompilePredicate(expression, evaluationContext)
+                GroupExpressionValue(groupedExpression, selectCtx, group, aggregates, groupExpressions, subqueryResults) }
+            VAR evaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, groupedExpressionResolver, subqueryResults}
+            VAR evaluator := SqlExpressionExecutor.CompileValue(expression, evaluationContext)
             RETURN evaluator:Value()
         ENDIF
-        VAR source := GroupExpressionValue(expression, selectCtx, group, aggregates, groupExpressions)
+        VAR source := GroupExpressionValue(expression, selectCtx, group, aggregates, groupExpressions, subqueryResults)
         VAR groupEvalBlock := MCompile(source)
         IF groupEvalBlock == NULL
             THROW Error{"Could not compile grouped expression: " + source}
@@ -457,13 +479,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD ProjectSelectAggregationRows(context AS SqlSelectAggregationContext, ;
-        selectCtx AS FoxSelectContext, scalarMemos AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>) ;
+        selectCtx AS FoxSelectContext, scalarMemos AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>, ;
+        subqueryResults := NULL AS SqlSubqueryResultStore) ;
         AS List<SqlSelectResultRow>
         VAR resultRows := List<SqlSelectResultRow>{}
         FOREACH VAR group IN context:Groups
             IF selectCtx:HavingClause != NULL
                 VAR havingValue := EvaluateGroupedExpression(selectCtx:HavingClause, selectCtx, group, ;
-                    context:Aggregates, context:GroupExpressions)
+                    context:Aggregates, context:GroupExpressions, subqueryResults)
                 IF havingValue:IsNull .OR. !(LOGIC)havingValue
                     LOOP
                 ENDIF
@@ -474,18 +497,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF HasCorrelatedProjectionSubquery(selectCtx:SelectList[selectIndex])
                     PositionAggregateGroupSources(selectCtx, group)
                     PrepareSubqueryExpression(selectCtx:SelectList[selectIndex], ;
-                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, scalarMemos)
+                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, scalarMemos, subqueryResults)
                 ENDIF
                 resultValues[selectIndex+1] := EvaluateGroupedExpression( ;
                     selectCtx:SelectList[selectIndex], selectCtx, group, ;
-                    context:Aggregates, context:GroupExpressions)
+                    context:Aggregates, context:GroupExpressions, subqueryResults)
             NEXT
 
             LOCAL sortValues := USUAL[]{selectCtx:OrderByClause:Count} AS USUAL[]
             FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
                 sortValues[orderIndex+1] := EvaluateGroupedExpression( ;
                     selectCtx:OrderByClause[orderIndex]:Expression, selectCtx, group, ;
-                    context:Aggregates, context:GroupExpressions)
+                    context:Aggregates, context:GroupExpressions, subqueryResults)
             NEXT
             resultRows:Add(SqlSelectResultRow{resultValues, sortValues, group:Sequence})
         NEXT

@@ -66,6 +66,7 @@ INTERNAL CLASS SqlSelectExecutionState
     INTERNAL SourceSet AS SqlSelectSourceSet
     INTERNAL TableNames AS ARRAY
     INTERNAL ScalarMemos AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
+    INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL FieldList AS ARRAY
     INTERNAL Projections AS List<SqlSelectProjection>
     INTERNAL ResultTable AS STRING
@@ -412,13 +413,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         // deferred until their current outer row or group is positioned.
         LOCAL scalarMemos := Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>{} ;
             AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
+        LOCAL subqueryResults := SqlSubqueryResultStore{} AS SqlSubqueryResultStore
         FOREACH VAR projectionExpression IN selectCtx:SelectList
             PrepareSubqueryExpression(projectionExpression, selectCtx:TableAliases, ;
-                SqlSubqueryPreparationMode.DeferCorrelated, scalarMemos)
+                SqlSubqueryPreparationMode.DeferCorrelated, scalarMemos, subqueryResults)
         NEXT
 
         LOCAL fieldList AS ARRAY
-        LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT fieldList) ;
+        LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT fieldList, subqueryResults) ;
             AS List<SqlSelectProjection>
 
         // Determine the result table name - use target cursor if specified
@@ -445,7 +447,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             THROW Error{"Could not create result table: " + resultTable}
         ENDIF
 
-        LOCAL expressionEvaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases} AS SqlExpressionEvaluationContext
+        LOCAL expressionEvaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults} AS SqlExpressionEvaluationContext
         VAR wherePlan := PrepareSelectWherePlan(selectCtx, tableNames, expressionEvaluationContext)
         LOCAL whereClause := wherePlan:WhereClause AS STRING
         LOCAL whereCodeBlock := wherePlan:WhereCodeBlock AS CODEBLOCK
@@ -456,7 +458,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext)
         VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, hasCorrelatedWhere, ;
-            correlatedInPlan != NULL, joinPlan, hasLeftOuterJoin)
+            correlatedInPlan != NULL, joinPlan, hasLeftOuterJoin, subqueryResults)
 
         // Check if DISTINCT is specified
         LOCAL isDistinct AS LOGIC
@@ -502,6 +504,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         executionState:SourceSet := sourceSet
         executionState:TableNames := tableNames
         executionState:ScalarMemos := scalarMemos
+        executionState:SubqueryResults := subqueryResults
         executionState:FieldList := fieldList
         executionState:Projections := projections
         executionState:ResultTable := resultTable
@@ -564,10 +567,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF plan:HasCorrelatedWhere
                 preparationMode := SqlSubqueryPreparationMode.DeferCorrelated
             ENDIF
-            PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, preparationMode)
+            PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, preparationMode, ;
+                NULL, expressionContext:SubqueryResults)
             VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
             IF whereFacts:ContainsNullSensitiveOperation .OR. ;
-               whereFacts:ContainsScalarOrQuantifiedSubquery .OR. ;
+               whereFacts:ContainsSubquery .OR. ;
                whereFacts:ContainsNegatedMembership
                 plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate( ;
                     selectCtx:WhereClause, expressionContext)
@@ -588,6 +592,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL selectCtx := state:SelectContext AS FoxSelectContext
         LOCAL tableNames := state:TableNames AS ARRAY
         LOCAL scalarMemos := state:ScalarMemos AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
+        LOCAL subqueryResults := state:SubqueryResults AS SqlSubqueryResultStore
         LOCAL fieldList := state:FieldList AS ARRAY
         LOCAL projections := state:Projections AS List<SqlSelectProjection>
         LOCAL resultTable := state:ResultTable AS STRING
@@ -623,7 +628,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         EXIT
                     ENDIF
                     TRY
-                        includeRecord := joinPlan:OnPredicates[joinIndex]:Evaluate() == 1
+                        includeRecord := joinPlan:OnPredicates[joinIndex]:Evaluate() == SqlTriState.True
                     CATCH AS Exception
                         includeRecord := FALSE
                     END TRY
@@ -633,7 +638,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF includeRecord .AND. hasWhereClause .AND. hasCorrelatedWhere .AND. correlatedInPlan == NULL
                 // Correlated values depend on the current outer row combination.
                 PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, ;
-                    SqlSubqueryPreparationMode.RefreshCorrelated)
+                    SqlSubqueryPreparationMode.RefreshCorrelated, NULL, subqueryResults)
                 IF threeValueWhere == NULL
                     whereClause := selectCtx:WhereClause:ToResolvedString(selectCtx:TableAliases)
                     whereCodeBlock := MCompile(whereClause)
@@ -650,9 +655,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     IF accessPlan:PredicateBitmap != NULL .AND. ALen(tableNames) == 1
                         LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() AS LONG
                         includeRecord := accessPlan:PredicateBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match .AND. ;
-                            threeValueWhere:Evaluate() == 1
+                            threeValueWhere:Evaluate() == SqlTriState.True
                     ELSE
-                        includeRecord := threeValueWhere:Evaluate() == 1
+                        includeRecord := threeValueWhere:Evaluate() == SqlTriState.True
                     ENDIF
                 ELSEIF accessPlan:PredicateBitmap != NULL .AND. ALen(tableNames) == 1
                     LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() AS LONG
@@ -668,7 +673,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             IF includeRecord .AND. hasRowHaving
                 TRY
-                    includeRecord := havingCodeBlock:Evaluate() == 1
+                    includeRecord := havingCodeBlock:Evaluate() == SqlTriState.True
                 CATCH AS Exception
                     includeRecord := FALSE
                 END TRY
@@ -683,8 +688,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         VAR projection := projections[(INT)i - 1]
                         IF HasCorrelatedProjectionSubquery(projection:Expression)
                             PrepareSubqueryExpression(projection:Expression, ;
-                                selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, scalarMemos)
-                            projection:ResolvedExpression := projection:Expression:ToResolvedString(selectCtx:TableAliases)
+                                selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
+                                scalarMemos, subqueryResults)
                         ENDIF
                         IF projection:Evaluator != NULL
                             sourceValues[i] := projection:Evaluator:Value()
@@ -719,7 +724,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDDO
 
         IF aggregateMode
-            VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, scalarMemos)
+            VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, scalarMemos, subqueryResults)
             FOREACH VAR aggregateRow IN aggregateRows
                 LOCAL recordAdded := TRUE AS LOGIC
                 IF isDistinct

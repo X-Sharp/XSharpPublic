@@ -36,7 +36,7 @@ END CLASS
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareSelectProjections(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
-        fieldList OUT ARRAY) AS List<SqlSelectProjection>
+        fieldList OUT ARRAY, subqueryResults := NULL AS SqlSubqueryResultStore) AS List<SqlSelectProjection>
         VAR projections := List<SqlSelectProjection>{}
         IF selectCtx:SelectList:Count == 0
             THROW Error{"No columns specified in SELECT list"}
@@ -101,7 +101,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR projection := projections[projectionIndex]
             VAR expression := projection:Expression
             projection:OutputName := outputNames[projectionIndex]
-            projection:ResolvedExpression := expression:ToResolvedString(selectCtx:TableAliases)
+            VAR expressionFacts := SqlExpressionAnalysis.Analyze(expression)
+            IF !expressionFacts:ContainsSubquery
+                projection:ResolvedExpression := expression:ToResolvedString(selectCtx:TableAliases)
+            ENDIF
             LOCAL fieldInfo := projection:FieldDefinition AS ARRAY
             LOCAL fieldFound := fieldInfo != NULL AS LOGIC
 
@@ -144,14 +147,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             IF !fieldFound .AND. ContainsScalarSubquery(expression)
                 fieldInfo := InferScalarProjectionFieldDefinition(expression, selectCtx:TableAliases, ;
-                    selectCtx:DerivedTables)
+                    selectCtx:DerivedTables, subqueryResults)
                 IF fieldInfo == NULL
-                    THROW Error{"Could not infer the result type of SELECT expression containing a scalar subquery: " + projection:ResolvedExpression}
+                    THROW Error{"Could not infer the result type of SELECT expression containing a scalar subquery: " + ;
+                                (projection:ResolvedExpression ?? projection:OutputName)}
                 ENDIF
                 fieldFound := TRUE
             ELSEIF !fieldFound
                 fieldInfo := InferScalarProjectionFieldDefinition(expression, selectCtx:TableAliases, ;
-                    selectCtx:DerivedTables)
+                    selectCtx:DerivedTables, subqueryResults)
                 fieldFound := fieldInfo != NULL
             ENDIF
             projection:FieldDefinition := fieldInfo
@@ -188,8 +192,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN
         ENDIF
         FOREACH VAR projection IN projections
-            IF SqlExpressionExecutor.ContainsNullSensitiveExpression(projection:Expression)
-                projection:Evaluator := SqlExpressionExecutor.CompilePredicate(projection:Expression, context)
+            VAR facts := SqlExpressionAnalysis.Analyze(projection:Expression)
+            IF facts:ContainsNullSensitiveOperation .OR. facts:ContainsSubquery
+                projection:Evaluator := SqlExpressionExecutor.CompileValue(projection:Expression, context)
             ENDIF
         NEXT
         RETURN
@@ -293,28 +298,29 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, ;
-        derivedTables := NULL AS Dictionary<STRING,FoxSelectContext>) AS ARRAY
+        derivedTables := NULL AS Dictionary<STRING,FoxSelectContext>, ;
+        subqueryResults := NULL AS SqlSubqueryResultStore) AS ARRAY
         IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
+            IF subqueryResults != NULL .AND. subqueryResults:TryGet(scalarExpression, OUT VAR scalarResult)
+                RETURN scalarResult:ResultFieldDefinition
+            ENDIF
             RETURN scalarExpression:ResultFieldDefinition
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN InferScalarProjectionFieldDefinition(parenExpression:Expr, aliases, derivedTables)
+            RETURN InferScalarProjectionFieldDefinition(parenExpression:Expr, aliases, derivedTables, subqueryResults)
         ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
             LOCAL derivedQuery AS FoxSelectContext
             IF derivedTables != NULL .AND. !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
                derivedTables:TryGetValue(nameExpression:Table, OUT derivedQuery)
                 // During parent SELECT execution the materialized derived
                 // source is open and carries the authoritative expanded schema.
-                LOCAL derivedSource := nameExpression:Table AS STRING
-                IF !aliases:TryGetValue(nameExpression:Table, OUT derivedSource)
-                    derivedSource := nameExpression:Table
-                ENDIF
+                LOCAL derivedSource := ResolveSourceTable(nameExpression:Table, aliases) AS STRING
                 IF Used(derivedSource)
                     VAR derivedFieldPosition := (derivedSource)->FieldPos(nameExpression:Name)
                     IF derivedFieldPosition > 0
                         RETURN (derivedSource)->DbStruct()[derivedFieldPosition]
                     ENDIF
                 ENDIF
-                RETURN InferDerivedTableFieldDefinition(derivedQuery, nameExpression:Name)
+                RETURN InferDerivedTableFieldDefinition(derivedQuery, nameExpression:Name, subqueryResults)
             ENDIF
             LOCAL sourceTable := nameExpression:Table AS STRING
             IF String.IsNullOrEmpty(sourceTable)
@@ -327,7 +333,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     ENDIF
                 NEXT
             ELSE
-                aliases:TryGetValue(sourceTable, OUT sourceTable)
+                sourceTable := ResolveSourceTable(sourceTable, aliases)
             ENDIF
             IF !String.IsNullOrEmpty(sourceTable) .AND. Used(sourceTable)
                 VAR fieldPosition := (sourceTable)->FieldPos(nameExpression:Name)
@@ -377,7 +383,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ELSEIF aggregateExpression:FunctionToken:Type == XTokenType.MIN .OR. ;
                    aggregateExpression:FunctionToken:Type == XTokenType.MAX
                 IF aggregateExpression:Argument IS SqlNameExpressionContext
-                    RETURN InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, derivedTables)
+                    RETURN InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, derivedTables, subqueryResults)
                 ENDIF
             ELSE
                 RETURN {NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
@@ -393,7 +399,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF prefixExpression:Op:Type == XTokenType.NOT
                 RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
-            RETURN InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables)
+            RETURN InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables, subqueryResults)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
             IF functionCall:FunctionToken:Type == XTokenType.ISNULL .OR. ;
                functionCall:FunctionToken:Type == XTokenType.INLIST
@@ -403,7 +409,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             RETURN NULL
         ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            RETURN InferArithmeticFieldDefinition(binaryExpression, aliases, derivedTables)
+            RETURN InferArithmeticFieldDefinition(binaryExpression, aliases, derivedTables, subqueryResults)
         ELSEIF expression IS SqlCompositeExpressionContext
             // Chained comparison syntax is retained as a composite node.
             RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
@@ -411,9 +417,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN NULL
 
     PRIVATE STATIC METHOD InferArithmeticFieldDefinition(expression AS SqlBinaryExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>) AS ARRAY
-        VAR leftDefinition := InferScalarProjectionFieldDefinition(expression:Left, aliases, derivedTables)
-        VAR rightDefinition := InferScalarProjectionFieldDefinition(expression:Right, aliases, derivedTables)
+        aliases AS Dictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
+        subqueryResults := NULL AS SqlSubqueryResultStore) AS ARRAY
+        VAR leftDefinition := InferScalarProjectionFieldDefinition(expression:Left, aliases, derivedTables, subqueryResults)
+        VAR rightDefinition := InferScalarProjectionFieldDefinition(expression:Right, aliases, derivedTables, subqueryResults)
         IF leftDefinition == NULL .OR. rightDefinition == NULL
             RETURN NULL
         ENDIF
@@ -451,7 +458,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN NULL
 
-    PRIVATE STATIC METHOD InferDerivedTableFieldDefinition(query AS FoxSelectContext, fieldName AS STRING) AS ARRAY
+    PRIVATE STATIC METHOD InferDerivedTableFieldDefinition(query AS FoxSelectContext, fieldName AS STRING, ;
+        subqueryResults := NULL AS SqlSubqueryResultStore) AS ARRAY
         IF query == NULL .OR. query:SelectList == NULL .OR. query:SelectList:Count == 0
             RETURN NULL
         ENDIF
@@ -476,7 +484,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR outputName := outputNames[i]
             IF outputName:Equals(fieldName, StringComparison.OrdinalIgnoreCase)
                 RETURN InferScalarProjectionFieldDefinition(query:SelectList[i], ;
-                    query:TableAliases, query:DerivedTables)
+                    query:TableAliases, query:DerivedTables, subqueryResults)
             ENDIF
         NEXT
         RETURN NULL
@@ -521,6 +529,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             result := "EXPR"
         ELSEIF expr IS SqlPrefixExpressionContext
             // For prefix expressions, return a generic name
+            result := "EXPR"
+        ELSEIF expr IS SqlSubqueryExpressionContext
             result := "EXPR"
         ELSE
             // For any other expression type, just get the expression

@@ -410,7 +410,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareSelectAccessPlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
         hasCorrelatedWhere AS LOGIC, hasCorrelatedInPlan AS LOGIC, joinPlan AS SqlSelectJoinPlan, ;
-        hasLeftOuterJoin AS LOGIC) AS SqlSelectAccessPlan
+        hasLeftOuterJoin AS LOGIC, subqueryResults := NULL AS SqlSubqueryResultStore) AS SqlSelectAccessPlan
         LOCAL hasWhereClause := selectCtx:WhereClause != NULL AS LOGIC
         LOCAL optimizationsEnabled := SqlOptimizationsEnabled() AS LOGIC
         LOCAL predicateBitmap AS RecordBitmap
@@ -424,11 +424,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         // the outer scan. The full predicate remains authoritative in execution.
         IF optimizationsEnabled .AND. hasWhereClause .AND. !hasCorrelatedInPlan .AND. ;
            !HasUnsafeCorrelatedCandidate(selectCtx:WhereClause, selectCtx:TableAliases) .AND. ;
-           IsSafeMembershipRemainder(selectCtx:WhereClause, selectCtx:TableAliases, ContainsScalarSubquery(selectCtx:WhereClause)) .AND. ;
+           IsSafeMembershipRemainder(selectCtx:WhereClause, selectCtx:TableAliases, ContainsScalarSubquery(selectCtx:WhereClause), subqueryResults) .AND. ;
            tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0
-            VAR membershipCandidate := FindMembershipCandidate(selectCtx:WhereClause, selectCtx:TableAliases, (STRING)tableNames[1])
+            VAR membershipCandidate := FindMembershipCandidate(selectCtx:WhereClause, selectCtx:TableAliases, (STRING)tableNames[1], subqueryResults)
             IF membershipCandidate != NULL
-                VAR membershipRows := BuildMembershipCandidates(membershipCandidate, selectCtx:TableAliases, (STRING)tableNames[1])
+                VAR membershipRows := BuildMembershipCandidates(membershipCandidate, selectCtx:TableAliases, (STRING)tableNames[1], subqueryResults)
                 IF membershipRows != NULL
                     candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
                     candidateRows[(STRING)tableNames[1]] := membershipRows

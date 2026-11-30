@@ -9,20 +9,20 @@ BEGIN NAMESPACE XSharp.RDD
     ENUM DbfHeaderCodepage INHERIT BYTE
 
         MEMBER CP_DBF_DOS_OLD           := 0x00  // MS-DOS previous versions
-        MEMBER CP_DBF_DOS_US            := 0x01  // U.S. MS-DOS
-        MEMBER CP_DBF_DOS_INTL          := 0x02  // International MS-DOS
-        MEMBER CP_DBF_WIN_ANSI          := 0x03  // Windows ANSI
-        MEMBER CP_DBF_MAC_STANDARD      := 0x04  // Standard Macintosh
+        MEMBER CP_DBF_DOS_US            := 0x01  // U.S. MS-DOS CP 437
+        MEMBER CP_DBF_DOS_INTL          := 0x02  // International MS-DOS CP 850
+        MEMBER CP_DBF_WIN_ANSI          := 0x03  // Windows ANSI CP 1252
+        MEMBER CP_DBF_MAC_STANDARD      := 0x04  // Standard Macintosh CP 10000
 
         MEMBER CP_DBF_DOS_EEUROPEAN     := 0x64  // Eastern European MS-DOS
-        MEMBER CP_DBF_DOS_RUSSIAN       := 0x65  // Russian MS-DOS
-        MEMBER CP_DBF_DOS_NORDIC        := 0x66  // Nordic MS-DOS
-        MEMBER CP_DBF_DOS_ICELANDIC     := 0x67  // Icelandic MS-DOS
-        MEMBER CP_DBF_DOS_KAMENICKY     := 0x68  // Kamenicky (Czech) MS-DOS (1)
-        MEMBER CP_DBF_DOS_MAZOVIA       := 0x69  // Mazovia (Polish) MS-DOS  (1)
-        MEMBER CP_DBF_DOS_GREEK         := 0x6A  // Greek MS-DOS (437G)      (1)
-        MEMBER CP_DBF_DOS_TURKISH       := 0x6B  // Turkish MS-DOS
-        MEMBER CP_DBF_DOS_CANADIAN      := 0x6C  // Canadian MS-DOS
+        MEMBER CP_DBF_DOS_RUSSIAN       := 0x65  // Russian MS-DOS CP 866
+        MEMBER CP_DBF_DOS_NORDIC        := 0x66  // Nordic MS-DOS  CP 865
+        MEMBER CP_DBF_DOS_ICELANDIC     := 0x67  // Icelandic MS-DOS    CP 861
+        MEMBER CP_DBF_DOS_KAMENICKY     := 0x68  // Kamenicky (Czech) MS-DOS CP 895
+        MEMBER CP_DBF_DOS_MAZOVIA       := 0x69  // Mazovia (Polish) MS-DOS  CP 620
+        MEMBER CP_DBF_DOS_GREEK         := 0x6A  // Greek MS-DOS  CP 737
+        MEMBER CP_DBF_DOS_TURKISH       := 0x6B  // Turkish MS-DOS CP 857
+        MEMBER CP_DBF_DOS_CANADIAN      := 0x6C  // Canadian MS-DOS CP 863
 
         MEMBER CP_DBF_WIN_CHINESE_1	 := 0x78	// Chinese (Hong Kong SAR, Taiwan) Windows CP 950
         MEMBER CP_DBF_WIN_KOREAN        := 0x79	// Korean Windows				CP 949
@@ -33,14 +33,16 @@ BEGIN NAMESPACE XSharp.RDD
         MEMBER CP_DBF_WIN_HEBREW		 := 0x7D	 // Hebrew Windows				CP 1255
         MEMBER CP_DBF_WIN_ARABIC		 := 0x7E	 // Arabic Windows				CP 1256
 
-        MEMBER CP_DBF_WIN_EEUROPEAN     := 0xC8   // Eastern European Windows
-        MEMBER CP_DBF_WIN_RUSSIAN       := 0xC9   // Russian Windows
-        MEMBER CP_DBF_WIN_GREEK         := 0xCB   // Greek Windows
-        MEMBER CP_DBF_WIN_TURKISH       := 0xCA   // Turkish Windows
+        MEMBER CP_DBF_MAC_RUSSIAN       := 0x96   // Russian Macintosh  CP 10007
+        MEMBER CP_DBF_MAC_EEUROPEAN     := 0x97   // Macintosh EE       CP 10029
+        MEMBER CP_DBF_MAC_GREEK         := 0x98   // Greek Macintosh    CP 10006
 
-        MEMBER CP_DBF_MAC_RUSSIAN       := 0x96   // Russian Macintosh (1)
-        MEMBER CP_DBF_MAC_EEUROPEAN     := 0x97   // Macintosh EE
-        MEMBER CP_DBF_MAC_GREEK         := 0x98   // Greek Macintosh
+        MEMBER CP_DBF_WIN_EEUROPEAN     := 0xC8   // Eastern European Windows CP 1250
+        MEMBER CP_DBF_WIN_RUSSIAN       := 0xC9   // Russian Windows CP 1251
+        MEMBER CP_DBF_WIN_TURKISH       := 0xCA   // Turkish Windows CP 1254
+        MEMBER CP_DBF_WIN_GREEK         := 0xCB   // Greek Windows CP 1253
+        MEMBER CP_DBF_WIN_BALTIC        := 0xCC   // Baltic Windows CP 1257
+
     END ENUM
     //
     /// <include file="XSharp.RDD.Docs.xml" path="doc/OsCodepage/*" />
@@ -71,6 +73,7 @@ BEGIN NAMESPACE XSharp.RDD
         MEMBER CP_INI_WIN_TURKISH       := 1254  // Turkish Windows
         MEMBER CP_INI_WIN_HEBREW        := 1255  // Hebrew Windows
         MEMBER CP_INI_WIN_ARABIC        := 1256  // Arabic Windows
+        MEMBER CP_INI_WIN_BALTIC        := 1257  // Baltic Windows
 
         MEMBER CP_INI_MAC_STANDARD      := 10000 // Standard Macintosh
         MEMBER CP_INI_MAC_GREEK         := 10006 // Greek Macintosh
@@ -172,6 +175,7 @@ BEGIN NAMESPACE XSharp.RDD
             CASE DbfHeaderCodepage.CP_DBF_WIN_TURKISH   ; RETURN OsCodepage.CP_INI_WIN_TURKISH
             CASE DbfHeaderCodepage.CP_DBF_WIN_HEBREW    ; RETURN OsCodepage.CP_INI_WIN_HEBREW
             CASE DbfHeaderCodepage.CP_DBF_WIN_ARABIC    ; RETURN OsCodepage.CP_INI_WIN_ARABIC
+            CASE DbfHeaderCodepage.CP_DBF_WIN_BALTIC    ; RETURN OsCodepage.CP_INI_WIN_BALTIC
 
             CASE DbfHeaderCodepage.CP_DBF_MAC_STANDARD  ; RETURN OsCodepage.CP_INI_MAC_STANDARD
             CASE DbfHeaderCodepage.CP_DBF_MAC_GREEK     ; RETURN OsCodepage.CP_INI_MAC_GREEK
@@ -203,6 +207,7 @@ BEGIN NAMESPACE XSharp.RDD
             CASE OsCodepage.CP_INI_WIN_ANSI     ; RETURN DbfHeaderCodepage.CP_DBF_WIN_ANSI
             CASE OsCodepage.CP_INI_WIN_GREEK    ; RETURN DbfHeaderCodepage.CP_DBF_WIN_GREEK
             CASE OsCodepage.CP_INI_WIN_TURKISH  ; RETURN DbfHeaderCodepage.CP_DBF_WIN_TURKISH
+            CASE OsCodepage.CP_INI_WIN_BALTIC   ; RETURN DbfHeaderCodepage.CP_DBF_WIN_BALTIC
 
             CASE OsCodepage.CP_INI_MAC_STANDARD ; RETURN DbfHeaderCodepage.CP_DBF_MAC_STANDARD
             CASE OsCodepage.CP_INI_MAC_GREEK    ; RETURN DbfHeaderCodepage.CP_DBF_MAC_GREEK

@@ -63,6 +63,9 @@ PARTIAL CLASS SQLParser
         _list := tokens
         RETURN
 
+    PUBLIC STATIC METHOD FromCommand(command AS STRING) AS SQLParser
+        RETURN SQLParser{XTokenList{XSqlLexer{command}:AllTokens()}}
+
 
     PRIVATE METHOD TokensAsString(tokens AS IList<XToken>, lAddTrivia := TRUE AS LOGIC) AS STRING
         LOCAL sb AS StringBuilder
@@ -155,33 +158,23 @@ PARTIAL CLASS SQLParser
         ENDIF
         table:Name := id:Text
         IF SELF:TryPromote(OUT VAR _, XTokenType.ADD)
-            table:Mode := FoxAlterMode.AddColumn
-            SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
-            var cols := List<FoxColumnContext>{}
-            IF SELF:ParseColumn(cols, TRUE)
-                table:ColumnInfo := cols:First()
-            else
+            IF !SELF:ParseAlterColumn(table, FoxAlterMode.AddColumn)
                 table := NULL
             ENDIF
-        elseif SELF:Expect(XTokenType.ALTER)
-            table:Mode := FoxAlterMode.AlterColumn
-            SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
-            var cols := List<FoxColumnContext>{}
-            IF SELF:ParseColumn(cols, TRUE)
-                table:ColumnInfo := cols:First()
-            else
+        ELSEIF SELF:Expect(XTokenType.ALTER)
+            IF !SELF:ParseAlterColumn(table, FoxAlterMode.AlterColumn)
                 table := NULL
             ENDIF
-        elseif SELF:Expect(XTokenType.DROP)
+        ELSEIF SELF:Expect(XTokenType.DROP)
             table:Mode := FoxAlterMode.DropColumn
             SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
             table:ColumnInfo := FoxColumnContext{}
-            IF SELF:ExpectAndGet(XTokenType.ID, out id)
+            IF SELF:ExpectAndGet(XTokenType.ID, OUT id)
                 table:ColumnInfo:Name := id:Text
-            else
+            ELSE
                 table := NULL
             ENDIF
-        else
+        ELSE
             // This may be a modification of the table properties
             table:Mode := FoxAlterMode.AlterTable
             VAR tokens := List<XToken>{}
@@ -192,6 +185,16 @@ PARTIAL CLASS SQLParser
         ENDIF
 
         RETURN table
+
+    PRIVATE METHOD ParseAlterColumn(table AS FoxAlterTableContext, mode AS FoxAlterMode) AS LOGIC
+        table:Mode := mode
+        SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
+        VAR cols := List<FoxColumnContext>{}
+        IF SELF:ParseColumn(cols, TRUE)
+            table:ColumnInfo := cols:First()
+            RETURN TRUE
+        ENDIF
+        RETURN FALSE
 
     METHOD ParseCreateTable(table out FoxCreateTableContext) AS LOGIC
         return SELF:ParseCreateCursorTable(out table, TRUE)
@@ -294,7 +297,8 @@ PARTIAL CLASS SQLParser
                     case XTokenType.COMMA
                         SELF:Consume()
                     otherwise
-                        NOP
+                        SELF:SetError("Unexpected token in CREATE TABLE column list", SELF:Lt1)
+                        RETURN FALSE
                     end switch
                 else
                     IF ! SELF:ParseColumn( table:Columns, lTable)
@@ -498,7 +502,7 @@ PARTIAL CLASS SQLParser
                     return false
                 endif
             CASE XTokenType.NOCPTRANS
-                SELF:Expect(XTokenType.NOCPTRANS)
+                SELF:Consume()
                 sqlField:Flags |= DBFFieldFlags.Binary
             OTHERWISE
                 SELF:SetError("Unexpected token ", SELF:Lt1)
@@ -569,14 +573,61 @@ PARTIAL CLASS SQLParser
             return false
         ENDIF
 
-    // METHOD ParseTableName() AS STRING
-        // local sTable as STRING
-        // sTable := SELF:ConsumeAndGetAny(XTokenType.ID):Text
-        // IF SELF:La1 == XTokenType.EXCLAMATIONMARK .and. SELF:La2 == XTokenType.ID
-            // SELF:Consume()
-            // sTable += "!"+self:ConsumeAndGetText()
-        // ENDIF
-        // RETURN sTable
+    METHOD ParseCreateViewStatement(stmt OUT FoxCreateViewContext) AS LOGIC
+        stmt := FoxCreateViewContext{}
+        IF !SELF:Expect(XTokenType.CREATE)
+            SELF:SetError("Expected CREATE", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
+        IF SELF:Matches(XTokenType.ID) .AND. ;
+           SELF:Lt1:Text:Equals("SQL", StringComparison.OrdinalIgnoreCase)
+            SELF:Consume()
+        ENDIF
+        IF !SELF:Expect(XTokenType.VIEW)
+            SELF:SetError("Expected VIEW", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
+        IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR viewNameToken)
+            SELF:SetError("Expected view name", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
+        stmt:Name := viewNameToken:Text
+
+        DO WHILE !SELF:Eoi() .AND. !SELF:Eos() .AND. !SELF:Matches(XTokenType.AS)
+            VAR optionToken := SELF:ConsumeAndGet()
+            IF optionToken:Type == XTokenType.ID .AND. ;
+               (optionToken:Text:Equals("REMOTE", StringComparison.OrdinalIgnoreCase) .OR. ;
+                optionToken:Text:Equals("CONNECTION", StringComparison.OrdinalIgnoreCase) .OR. ;
+                optionToken:Text:Equals("SHARE", StringComparison.OrdinalIgnoreCase))
+                stmt:HasUnsupportedRemoteOptions := TRUE
+            ENDIF
+        ENDDO
+
+        IF !SELF:Expect(XTokenType.AS)
+            SELF:SetError("Expected AS before view SELECT definition", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
+        IF !SELF:Matches(XTokenType.SELECT)
+            SELF:SetError("Expected SELECT after AS in CREATE VIEW", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
+
+        VAR selectTokens := List<XToken>{}
+        DO WHILE !SELF:Eoi() .AND. !SELF:Eos()
+            selectTokens:Add(SELF:ConsumeAndGet())
+        ENDDO
+        stmt:SelectSql := SELF:TokensAsString(selectTokens, TRUE)
+
+        IF !stmt:HasUnsupportedRemoteOptions
+            VAR selectParser := SQLParser{XTokenList{selectTokens}}
+            LOCAL selectContext AS FoxSelectContext
+            IF !selectParser:ParseSelectStatement(OUT selectContext)
+                SELF:SetError("Invalid SELECT in CREATE VIEW: " + selectParser:Error)
+                RETURN FALSE
+            ENDIF
+            stmt:SelectContext := selectContext
+        ENDIF
+        RETURN TRUE
 
     METHOD ParseUpdateStatement(stmt out FoxUpdateContext) AS LOGIC
         /*
@@ -976,18 +1027,8 @@ PARTIAL CLASS SQLParser
             ENDIF
             joinKind := FoxSelectJoinKind.Cross
             RETURN TRUE
-        ELSEIF SELF:Matches(XTokenType.LEFT)
-            SELF:ConsumeAndGet()
-            IF !SELF:Expect(XTokenType.OUTER)
-                SELF:TryPromote(OUT VAR _, XTokenType.OUTER)
-            ENDIF
-            IF !SELF:Expect(XTokenType.JOIN)
-                SELF:SetError("Expected JOIN after LEFT [OUTER]")
-                RETURN FALSE
-            ENDIF
-            joinKind := FoxSelectJoinKind.Left
-            RETURN TRUE
-        ELSEIF SELF:Matches(XTokenType.RIGHT) .OR. SELF:Matches(XTokenType.FULL)
+        ELSEIF SELF:Matches(XTokenType.LEFT) .OR. SELF:Matches(XTokenType.RIGHT) .OR. ;
+               SELF:Matches(XTokenType.FULL)
             VAR joinToken := SELF:ConsumeAndGet()
             IF !SELF:Expect(XTokenType.OUTER)
                 SELF:TryPromote(OUT VAR _, XTokenType.OUTER)
@@ -996,8 +1037,13 @@ PARTIAL CLASS SQLParser
                 SELF:SetError("Expected JOIN after " + joinToken:Text + " [OUTER]")
                 RETURN FALSE
             ENDIF
-            joinKind := IIF(joinToken:Type == XTokenType.RIGHT, ;
-                FoxSelectJoinKind.Right, FoxSelectJoinKind.Full)
+            IF joinToken:Type == XTokenType.LEFT
+                joinKind := FoxSelectJoinKind.Left
+            ELSEIF joinToken:Type == XTokenType.RIGHT
+                joinKind := FoxSelectJoinKind.Right
+            ELSE
+                joinKind := FoxSelectJoinKind.Full
+            ENDIF
             RETURN TRUE
         ENDIF
 

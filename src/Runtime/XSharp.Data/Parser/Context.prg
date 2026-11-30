@@ -243,5 +243,15 @@ CLASS FoxInsertContext
         RETURN
 
 END CLASS
+
+[DebuggerDisplay("VIEW {Name,nq}")];
+CLASS FoxCreateViewContext
+    PROPERTY Name AS STRING AUTO
+    PROPERTY SelectSql AS STRING AUTO
+    PROPERTY SelectContext AS FoxSelectContext AUTO
+    PROPERTY HasUnsupportedRemoteOptions AS LOGIC AUTO
+    CONSTRUCTOR()
+        RETURN
+END CLASS
 END NAMESPACE
 

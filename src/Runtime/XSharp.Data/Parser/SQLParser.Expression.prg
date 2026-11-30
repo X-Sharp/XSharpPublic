@@ -296,22 +296,14 @@ PARTIAL CLASS SQLParser
 
     PRIVATE METHOD AddExpressionNames(expression AS SqlExpressionContext, ;
         names AS IList<SqlNameExpressionContext>) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
         IF expression IS SqlNameExpressionContext VAR nameExpression
             names:Add(nameExpression)
-        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            SELF:AddExpressionNames(parenExpression:Expr, names)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
-            SELF:AddExpressionNames(prefixExpression:Expr, names)
-        ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            SELF:AddExpressionNames(binaryExpression:Left, names)
-            SELF:AddExpressionNames(binaryExpression:Right, names)
-        ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
-            FOREACH VAR child IN compositeExpression:Exprs
-                SELF:AddExpressionNames(child, names)
-            NEXT
-        ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
-            SELF:AddExpressionNames(aggregateExpression:Argument, names)
+            RETURN
         ENDIF
+        expression:ForEachChild({ child => SELF:AddExpressionNames(child, names) })
         RETURN
 
     PRIVATE METHOD TryParseAggregateCall(aggregate OUT SqlAggregateExpressionContext) AS LOGIC

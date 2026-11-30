@@ -154,6 +154,8 @@ FUNCTION Start(args AS STRING[]) AS VOID STRICT
     RegisterTest("TestSelectNullability [baseline]", { => TestSelectNullability() }, TRUE)
     RegisterTest("TestLeftOuterJoin [optimized]", { => TestLeftOuterJoin() })
     RegisterTest("TestLeftOuterJoin [baseline]", { => TestLeftOuterJoin() }, TRUE)
+    RegisterTest("TestRefactoringRegressions [optimized]", { => TestRefactoringRegressions() })
+    RegisterTest("TestRefactoringRegressions [baseline]", { => TestRefactoringRegressions() }, TRUE)
     RegisterTest("TestQueryOptimizer", { => TestQueryOptimizer() })
     RegisterTest("TestIndexedEqualityOptimizer [optimized]", { => TestIndexedEqualityOptimizer() })
     RegisterTest("TestIndexedEqualityOptimizer [baseline]", { => TestIndexedEqualityOptimizer() }, TRUE)

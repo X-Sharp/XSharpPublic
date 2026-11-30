@@ -497,18 +497,13 @@ PARTIAL CLASS SQLParser
         RETURN text != NULL .AND. text:Length >= 2 .AND. ;
                text[0] == c'"' .AND. text[text:Length - 1] == c'"'
 
-    PRIVATE METHOD IsArithmeticOperator(tokenType AS XTokenType) AS LOGIC
-        RETURN tokenType == XTokenType.PLUS .OR. tokenType == XTokenType.MINUS .OR. ;
-               tokenType == XTokenType.MULT .OR. tokenType == XTokenType.DIV .OR. ;
-               tokenType == XTokenType.MOD .OR. tokenType == XTokenType.EXP
-
     PRIVATE METHOD ParseOpaqueMacroExpression() AS SqlSimpleExpressionContext
         VAR tokens := List<XToken>{}
         VAR closingTokens := Stack<XTokenType>{}
         DO WHILE !SELF:Eos()
             VAR tokenType := SELF:La1
             IF closingTokens:Count == 0 .AND. ;
-               (SELF:IsArithmeticOperator(tokenType) .OR. SELF:CompareOp() .OR. ;
+               (tokenType:IsArithmeticOperator() .OR. SELF:CompareOp() .OR. ;
                 SELF:CombineOp() .OR. SELF:PrefixOp() .OR. SELF:Eoe() .OR. ;
                 tokenType == XTokenType.RPAREN .OR. tokenType == XTokenType.COMMA)
                 EXIT

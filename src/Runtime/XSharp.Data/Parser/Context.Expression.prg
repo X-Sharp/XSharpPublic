@@ -4,11 +4,12 @@
 // Created for   :
 // WorkStation   : DESKTOP-TJFSDLK
 
+USING System
 USING System.Collections.Generic
 USING System.Text
-using System.Diagnostics
-using XSharp.RDD.Support
-using XSharp.RDD.Enums
+USING System.Diagnostics
+USING XSharp.RDD.Support
+USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
 
@@ -27,6 +28,49 @@ ABSTRACT CLASS SqlExpressionContext
             sb:Append(token:Leadingws)
             sb:Append(token:Text)
         ENDIF
+
+    STATIC METHOD AppendLiteralValue(sb AS StringBuilder, value AS USUAL) AS VOID
+        IF IsNil(value) .OR. value:IsNull
+            sb:Append(".NULL.")
+            RETURN
+        ENDIF
+        VAR boxed := (OBJECT)value
+        VAR valueType := UsualType(boxed)
+        SWITCH valueType
+        CASE __UsualType.String
+        CASE __UsualType.Memo
+            sb:Append("'")
+            sb:Append(((STRING)boxed):Replace("'", "''"))
+            sb:Append("'")
+        CASE __UsualType.Logic
+            sb:Append(IIF((LOGIC)boxed, ".T.", ".F."))
+        CASE __UsualType.Date
+            sb:Append("{^")
+            sb:Append(((DATE)boxed):ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture))
+            sb:Append("}")
+        CASE __UsualType.DateTime
+            sb:Append("{^")
+            sb:Append(((System.DateTime)boxed):ToString("yyyy-MM-dd HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture))
+            sb:Append("}")
+        OTHERWISE
+            IF valueType == __UsualType.Byte .OR. valueType == __UsualType.ShortInt .OR. ;
+               valueType == __UsualType.Word .OR. valueType == __UsualType.Long .OR. ;
+               valueType == __UsualType.DWord .OR. valueType == __UsualType.Int64 .OR. ;
+               valueType == __UsualType.UInt64 .OR. valueType == __UsualType.Real4 .OR. ;
+               valueType == __UsualType.Real8 .OR. valueType == __UsualType.Float .OR. ;
+               valueType == __UsualType.Decimal .OR. ;
+               valueType == __UsualType.Currency
+                sb:Append(Convert.ToString(boxed, System.Globalization.CultureInfo.InvariantCulture))
+            ELSE
+                THROW Error{"Unsupported value type in SQL literal formatting"}
+            ENDIF
+        END SWITCH
+        RETURN
+
+    /// Visits immediate child expression nodes within the same query scope.
+    /// Subquery SELECT bodies are separate scopes and are not visited here.
+    VIRTUAL METHOD ForEachChild(visitor AS Action<SqlExpressionContext>) AS VOID
+        RETURN
 
     VIRTUAL METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
         // Default implementation calls RenderString; override in derived classes as needed
@@ -49,7 +93,7 @@ CLASS SqlSimpleExpressionContext INHERIT SqlExpressionContext
         RETURN
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
         FOREACH VAR t IN Tokens
-            SqlExpressionContext.RenderToken(sb, t)
+            RenderToken(sb, t)
         NEXT
 END CLASS
 
@@ -60,7 +104,7 @@ CLASS SqlLiteralExpressionContext INHERIT SqlExpressionContext
     CONSTRUCTOR()
         RETURN
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
-        SqlExpressionContext.RenderToken(sb, Token)
+        RenderToken(sb, Token)
 END CLASS
 
 /// A comparison-chain operator is syntax, not an opaque macro expression.
@@ -69,7 +113,7 @@ CLASS SqlOperatorExpressionContext INHERIT SqlExpressionContext
     CONSTRUCTOR()
         RETURN
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
-        SqlExpressionContext.RenderToken(sb, Token)
+        RenderToken(sb, Token)
 END CLASS
 
 CLASS SqlWildcardExpressionContext INHERIT SqlExpressionContext
@@ -97,7 +141,7 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
         IF Tokens != NULL
             FOREACH VAR token IN Tokens
-                SqlExpressionContext.RenderToken(sb, token)
+                RenderToken(sb, token)
             NEXT
         ENDIF
 
@@ -118,7 +162,7 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
             // For unqualified fields, we need to resolve them based on available tables
             VAR matchingTables := List<STRING>{}
             FOREACH VAR table IN tableAliases:Values
-                IF FieldInTable(table, Name) != NIL
+                IF FieldInTable(table, Name)
                     matchingTables:Add(table)
                 ENDIF
             NEXT
@@ -150,7 +194,7 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
             // For unqualified fields, find which tables contain this field
             VAR matchingTables := List<STRING>{}
             FOREACH VAR table IN tableAliases:Values
-                IF FieldInTable(table, Name) != NIL
+                IF FieldInTable(table, Name)
                     matchingTables:Add(table)
                 ENDIF
             NEXT
@@ -161,22 +205,17 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         RETURN result
 
     /// Helper method to check if a field exists in a table
-    PRIVATE STATIC METHOD FieldInTable(tableName AS STRING, fieldName AS STRING) AS USUAL
-        // If the table name matches the current workarea, check if the field exists
-        IF Alias() == tableName
+    PRIVATE STATIC METHOD FieldInTable(tableName AS STRING, fieldName AS STRING) AS LOGIC
+        IF String.Equals(Alias(), tableName, StringComparison.OrdinalIgnoreCase)
             RETURN FieldPos(fieldName) > 0
         ENDIF
 
         VAR area := RuntimeState.Workareas:FindAlias(tableName)
         IF area > 0
-            // Return if the field exists
-            VAR pos := (tableName)->FieldPos(fieldName)
-            IF pos > 0
-                RETURN (tableName)->DbStruct()[pos]
-            ENDIF
+            RETURN (tableName)->FieldPos(fieldName) > 0
         ENDIF
 
-        RETURN NIL
+        RETURN FALSE
 END CLASS
 
 /// Aggregate call represented in the expression tree so SELECT, HAVING, and
@@ -187,8 +226,13 @@ CLASS SqlAggregateExpressionContext INHERIT SqlExpressionContext
     PROPERTY IsStar AS LOGIC AUTO
     CONSTRUCTOR()
         RETURN
+    OVERRIDE METHOD ForEachChild(visitor AS Action<SqlExpressionContext>) AS VOID
+        IF SELF:Argument != NULL
+            visitor(SELF:Argument)
+        ENDIF
+        RETURN
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
-        SqlExpressionContext.RenderToken(sb, FunctionToken)
+        RenderToken(sb, FunctionToken)
         sb:Append("(")
         IF IsStar
             sb:Append("*")
@@ -197,7 +241,7 @@ CLASS SqlAggregateExpressionContext INHERIT SqlExpressionContext
         ENDIF
         sb:Append(")")
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        SqlExpressionContext.RenderToken(sb, FunctionToken)
+        RenderToken(sb, FunctionToken)
         sb:Append("(")
         IF IsStar
             sb:Append("*")
@@ -216,6 +260,15 @@ CLASS SqlCompositeExpressionContext INHERIT SqlExpressionContext
     PROPERTY Exprs AS IList<SqlExpressionContext> AUTO
     PROPERTY Names AS IList<SqlNameExpressionContext> AUTO
     CONSTRUCTOR()
+        RETURN
+    OVERRIDE METHOD ForEachChild(visitor AS Action<SqlExpressionContext>) AS VOID
+        IF SELF:Exprs != NULL
+            FOREACH VAR child IN SELF:Exprs
+                IF child != NULL
+                    visitor(child)
+                ENDIF
+            NEXT
+        ENDIF
         RETURN
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
         FOREACH VAR e IN Exprs
@@ -255,7 +308,7 @@ CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
 
     PRIVATE METHOD RenderFunctionCall(sb AS StringBuilder, ;
         tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        SqlExpressionContext.RenderToken(sb, FunctionToken)
+        RenderToken(sb, FunctionToken)
         sb:Append("(")
         FOR LOCAL argumentIndex := 0 AS INT TO Exprs:Count - 1
             IF argumentIndex > 0
@@ -281,15 +334,20 @@ CLASS SqlParenExpressionContext INHERIT SqlExpressionContext
     PROPERTY Close AS XToken AUTO
     CONSTRUCTOR()
         RETURN
+    OVERRIDE METHOD ForEachChild(visitor AS Action<SqlExpressionContext>) AS VOID
+        IF SELF:Expr != NULL
+            visitor(SELF:Expr)
+        ENDIF
+        RETURN
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
-        SqlExpressionContext.RenderToken(sb, Open)
+        RenderToken(sb, Open)
         Expr:RenderString(sb)
-        SqlExpressionContext.RenderToken(sb, Close)
+        RenderToken(sb, Close)
 
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        SqlExpressionContext.RenderToken(sb, Open)
+        RenderToken(sb, Open)
         Expr:RenderStringWithFieldResolution(sb, tableAliases)
-        SqlExpressionContext.RenderToken(sb, Close)
+        RenderToken(sb, Close)
 
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
         RETURN Expr:GetTableDependencies(tableAliases)
@@ -301,14 +359,22 @@ CLASS SqlBinaryExpressionContext INHERIT SqlExpressionContext
     PROPERTY Right AS SqlExpressionContext AUTO
     CONSTRUCTOR()
         RETURN
+    OVERRIDE METHOD ForEachChild(visitor AS Action<SqlExpressionContext>) AS VOID
+        IF SELF:Left != NULL
+            visitor(SELF:Left)
+        ENDIF
+        IF SELF:Right != NULL
+            visitor(SELF:Right)
+        ENDIF
+        RETURN
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
         Left:RenderString(sb)
-        SqlExpressionContext.RenderToken(sb, Op)
+        RenderToken(sb, Op)
         Right:RenderString(sb)
 
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
         Left:RenderStringWithFieldResolution(sb, tableAliases)
-        SqlExpressionContext.RenderToken(sb, Op)
+        RenderToken(sb, Op)
         Right:RenderStringWithFieldResolution(sb, tableAliases)
 
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
@@ -338,12 +404,17 @@ CLASS SqlPrefixExpressionContext INHERIT SqlExpressionContext
     PROPERTY Expr AS SqlExpressionContext AUTO
     CONSTRUCTOR()
         RETURN
+    OVERRIDE METHOD ForEachChild(visitor AS Action<SqlExpressionContext>) AS VOID
+        IF SELF:Expr != NULL
+            visitor(SELF:Expr)
+        ENDIF
+        RETURN
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
-        SqlExpressionContext.RenderToken(sb, Op)
+        RenderToken(sb, Op)
         Expr:RenderString(sb)
 
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        SqlExpressionContext.RenderToken(sb, Op)
+        RenderToken(sb, Op)
         Expr:RenderStringWithFieldResolution(sb, tableAliases)
 
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
@@ -392,6 +463,12 @@ CLASS SqlSubqueryExpressionContext INHERIT SqlExpressionContext
         RETURN LeadingToken != NULL .AND. ;
             (LeadingToken:Type == XTokenType.ANY .OR. LeadingToken:Type == XTokenType.SOME .OR. ;
              LeadingToken:Type == XTokenType.ALL)
+
+    OVERRIDE METHOD ForEachChild(visitor AS Action<SqlExpressionContext>) AS VOID
+        IF SELF:ValueExpression != NULL
+            visitor(SELF:ValueExpression)
+        ENDIF
+        RETURN
 
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
         IF ValueExpression != NULL
@@ -468,40 +545,8 @@ CLASS SqlSubqueryExpressionContext INHERIT SqlExpressionContext
         RETURN
 
     STATIC METHOD AppendValue(sb AS StringBuilder, value AS USUAL) AS VOID
-        IF value:IsNull
-            sb:Append(".NULL.")
-            RETURN
-        ENDIF
-        VAR boxed := (OBJECT)value
-        SWITCH UsualType(boxed)
-        CASE __UsualType.String
-        CASE __UsualType.Memo
-            sb:Append("'")
-            sb:Append(((STRING)boxed):Replace("'", "''"))
-            sb:Append("'")
-        CASE __UsualType.Logic
-            sb:Append(IIF((LOGIC)boxed, ".T.", ".F."))
-        CASE __UsualType.Date
-            sb:Append("{^")
-            sb:Append(((DATE)boxed):ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture))
-            sb:Append("}")
-        CASE __UsualType.DateTime
-            sb:Append("{^")
-            sb:Append(((System.DateTime)boxed):ToString("yyyy-MM-dd HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture))
-            sb:Append("}")
-        OTHERWISE
-            IF UsualType(boxed) == __UsualType.Byte .OR. UsualType(boxed) == __UsualType.ShortInt .OR. ;
-               UsualType(boxed) == __UsualType.Word .OR. UsualType(boxed) == __UsualType.Long .OR. ;
-               UsualType(boxed) == __UsualType.DWord .OR. UsualType(boxed) == __UsualType.Int64 .OR. ;
-               UsualType(boxed) == __UsualType.UInt64 .OR. UsualType(boxed) == __UsualType.Real4 .OR. ;
-               UsualType(boxed) == __UsualType.Real8 .OR. UsualType(boxed) == __UsualType.Float .OR. ;
-               UsualType(boxed) == __UsualType.Decimal .OR. ;
-               UsualType(boxed) == __UsualType.Currency
-                sb:Append(Convert.ToString(boxed, System.Globalization.CultureInfo.InvariantCulture))
-            ELSE
-                THROW Error{"Unsupported value type in subquery result"}
-            ENDIF
-        END SWITCH
+        AppendLiteralValue(sb, value)
+        RETURN
 END CLASS
 
 CLASS SqlInListExpressionContext INHERIT SqlExpressionContext
@@ -510,6 +555,18 @@ CLASS SqlInListExpressionContext INHERIT SqlExpressionContext
     PROPERTY IsNegated AS LOGIC AUTO
     CONSTRUCTOR()
         Items := List<SqlExpressionContext>{}
+        RETURN
+    OVERRIDE METHOD ForEachChild(visitor AS Action<SqlExpressionContext>) AS VOID
+        IF SELF:ValueExpression != NULL
+            visitor(SELF:ValueExpression)
+        ENDIF
+        IF SELF:Items != NULL
+            FOREACH VAR item IN SELF:Items
+                IF item != NULL
+                    visitor(item)
+                ENDIF
+            NEXT
+        ENDIF
         RETURN
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
         SELF:RenderResolved(sb, NULL)

@@ -45,4 +45,14 @@ ENUM XChannel
 	MEMBER Hidden  := 2
 
 END ENUM
+
+STATIC CLASS XTokenExtensions
+    STATIC METHOD IsArithmeticOperator(SELF tokenType AS XTokenType) AS LOGIC
+        RETURN tokenType == XTokenType.PLUS .OR. tokenType == XTokenType.MINUS .OR. ;
+               tokenType == XTokenType.MULT .OR. tokenType == XTokenType.DIV .OR. ;
+               tokenType == XTokenType.MOD .OR. tokenType == XTokenType.EXP
+
+END CLASS
+
+
 END NAMESPACE

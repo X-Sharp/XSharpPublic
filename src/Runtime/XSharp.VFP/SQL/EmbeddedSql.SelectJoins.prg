@@ -4,13 +4,14 @@
 // See License.txt in the project root for license information.
 //
 
-using XSharp.Data
-using XSharp.Data.Query
-using XSharp.Parsers
-using XSharp.Internal
-using XSharp.RDD
-using XSharp.RDD.Support
-using System.Collections.Generic
+USING System
+USING System.Collections.Generic
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.VFP
 
@@ -44,6 +45,7 @@ INTERNAL CLASS SqlJoinHashLookup
     PRIVATE STATIC EmptyMatches AS List<LONG>
     PRIVATE _outerKeyCodeBlocks AS IList<CODEBLOCK>
     PRIVATE _buckets AS Dictionary<USUAL[],List<LONG>>
+    PRIVATE _probeKey AS USUAL[]
 
     STATIC CONSTRUCTOR
         EmptyMatches := List<LONG>{}
@@ -53,18 +55,19 @@ INTERNAL CLASS SqlJoinHashLookup
         buckets AS Dictionary<USUAL[],List<LONG>>)
         SELF:_outerKeyCodeBlocks := outerKeyCodeBlocks
         SELF:_buckets := buckets
+        SELF:_probeKey := USUAL[]{outerKeyCodeBlocks:Count}
         RETURN
 
     INTERNAL METHOD FindMatches() AS List<LONG>
-        VAR key := USUAL[]{SELF:_outerKeyCodeBlocks:Count}
         FOR LOCAL i := 1 AS INT TO SELF:_outerKeyCodeBlocks:Count
-            key[i] := (USUAL)SELF:_outerKeyCodeBlocks[i-1]:Eval()
-            IF key[i]:IsNull
+            VAR value := (USUAL)SELF:_outerKeyCodeBlocks[i - 1]:Eval()
+            SELF:_probeKey[i] := value
+            IF value:IsNull
                 RETURN EmptyMatches
             ENDIF
         NEXT
         LOCAL matches AS List<LONG>
-        IF SELF:_buckets:TryGetValue(key, OUT matches)
+        IF SELF:_buckets:TryGetValue(SELF:_probeKey, OUT matches)
             RETURN matches
         ENDIF
         RETURN EmptyMatches
@@ -101,7 +104,7 @@ INTERNAL CLASS SqlJoinIndexLookup
         IF outerKey:IsNull
             RETURN EmptyMatches
         ENDIF
-        LOCAL previousArea := VoDbGetSelect() AS DWORD
+        VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
             DbSelectArea(SELF:_innerTable)
             VAR indexedMatches := SELF:SeekMatches(outerKey)
@@ -110,46 +113,26 @@ INTERNAL CLASS SqlJoinIndexLookup
             ENDIF
             RETURN SELF:ScanMatches(outerKey)
         FINALLY
-            IF previousArea > 0
-                DbSelectArea(previousArea)
-            ENDIF
+            areaScope:Restore()
         END TRY
 
     PRIVATE METHOD SeekMatches(outerKey AS USUAL) AS List<LONG>
         TRY
-            CoreDb.Seek((OBJECT)outerKey, FALSE, FALSE)
-            IF !CoreDb.Found()
-                RETURN EmptyMatches
-            ENDIF
-            VAR firstRecord := (LONG)CoreDb.Recno()
-            CoreDb.Seek((OBJECT)outerKey, FALSE, TRUE)
-            IF !CoreDb.Found()
-                RETURN NULL
-            ENDIF
-            VAR lastRecord := (LONG)CoreDb.Recno()
-            CoreDb.Seek((OBJECT)outerKey, FALSE, FALSE)
-            IF !CoreDb.Found() .OR. (LONG)CoreDb.Recno() != firstRecord
-                RETURN NULL
-            ENDIF
-
             VAR matches := List<LONG>{}
-            LOCAL traversed := 0 AS LONG
-            DO WHILE traversed <= SELF:_innerRecordNumbers:Count .AND. ;
-                     !CoreDb.Eof() .AND. !CoreDb.Bof()
-                VAR recordNumber := (LONG)CoreDb.Recno()
-                IF SELF:_innerRecordNumbers:Contains(recordNumber)
-                    matches:Add(recordNumber)
-                ENDIF
-                IF recordNumber == lastRecord
-                    RETURN matches
-                ENDIF
-                CoreDb.Skip(1)
-                traversed++
-            ENDDO
+            IF SqlIndexHelper.TryCollectEqualitySeekRecNos((OBJECT)outerKey, SELF:_innerRecordNumbers:Count, ;
+                { recordNumber => SELF:AddIfInInnerSet(recordNumber, matches) })
+                RETURN IIF(matches:Count == 0, EmptyMatches, matches)
+            ENDIF
         CATCH AS Exception
             NOP
         END TRY
         RETURN NULL
+
+    PRIVATE METHOD AddIfInInnerSet(recordNumber AS LONG, matches AS List<LONG>) AS VOID
+        IF SELF:_innerRecordNumbers:Contains(recordNumber)
+            matches:Add(recordNumber)
+        ENDIF
+        RETURN
 
     PRIVATE METHOD ScanMatches(outerKey AS USUAL) AS List<LONG>
         VAR matches := List<LONG>{}
@@ -172,24 +155,36 @@ END CLASS
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
-    PRIVATE STATIC METHOD HashJoinFieldType(tableName AS STRING, fieldName AS STRING) AS STRING
+    PRIVATE STATIC METHOD TryGetSqlFieldMetadata(tableName AS STRING, fieldName AS STRING, ;
+        fieldType OUT STRING, fieldLength OUT INT) AS LOGIC
+        fieldType := NULL
+        fieldLength := 0
         VAR fieldPosition := (tableName)->FieldPos(fieldName)
         IF fieldPosition <= 0
-            RETURN NULL
+            RETURN FALSE
         ENDIF
-        VAR structure := (tableName)->DbStruct()
-        LOCAL descriptor := (STRING) structure[fieldPosition][2] AS STRING
+        VAR fieldInfo := (tableName)->DbStruct()[fieldPosition]
+        LOCAL descriptor := (STRING)fieldInfo[2] AS STRING
         IF String.IsNullOrEmpty(descriptor)
-            RETURN NULL
+            RETURN FALSE
         ENDIF
         descriptor := descriptor:ToUpperInvariant()
         IF descriptor:Length == 1
-            RETURN descriptor
-        ENDIF
+            fieldType := descriptor
         // RddFieldInfo.FieldTypeFlags appends a colon and field flags.
         // Only nullability is needed here; other flags retain the fallback.
-        IF descriptor:Length == 3 .AND. descriptor[1] == c':' .AND. descriptor[2] == c'0'
-            RETURN descriptor:Substring(0, 1)
+        ELSEIF descriptor:Length == 3 .AND. descriptor[1] == c':' .AND. descriptor[2] == c'0'
+            fieldType := descriptor:Substring(0, 1)
+        ELSE
+            RETURN FALSE
+        ENDIF
+        fieldLength := (INT)fieldInfo[3]
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD HashJoinFieldType(tableName AS STRING, fieldName AS STRING) AS STRING
+        LOCAL fieldType AS STRING
+        IF TryGetSqlFieldMetadata(tableName, fieldName, OUT fieldType, OUT VAR _)
+            RETURN fieldType
         ENDIF
         RETURN NULL
 
@@ -197,7 +192,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF String.IsNullOrEmpty(fieldType)
             RETURN FALSE
         ENDIF
-
         RETURN fieldType:Equals("N", StringComparison.OrdinalIgnoreCase) .OR. ;
                fieldType:Equals("I", StringComparison.OrdinalIgnoreCase) .OR. ;
                fieldType:Equals("B", StringComparison.OrdinalIgnoreCase) .OR. ;
@@ -234,8 +228,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD SqlEqualityKeyFieldsCompatible(leftTable AS STRING, leftField AS STRING, ;
         rightTable AS STRING, rightField AS STRING) AS LOGIC
-        VAR leftType := HashJoinFieldType(leftTable, leftField)
-        VAR rightType := HashJoinFieldType(rightTable, rightField)
+        LOCAL leftType AS STRING
+        LOCAL leftLength AS INT
+        LOCAL rightType AS STRING
+        LOCAL rightLength AS INT
+        IF !TryGetSqlFieldMetadata(leftTable, leftField, OUT leftType, OUT leftLength) .OR. ;
+           !TryGetSqlFieldMetadata(rightTable, rightField, OUT rightType, OUT rightLength)
+            RETURN FALSE
+        ENDIF
         IF !IsSqlEqualityKeyFieldType(leftType) .OR. !IsSqlEqualityKeyFieldType(rightType)
             RETURN FALSE
         ENDIF
@@ -246,11 +246,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN FALSE
         ENDIF
         IF leftType == "C"
-            VAR leftPosition := (leftTable)->FieldPos(leftField)
-            VAR rightPosition := (rightTable)->FieldPos(rightField)
-            VAR leftStructure := (leftTable)->DbStruct()
-            VAR rightStructure := (rightTable)->DbStruct()
-            RETURN leftStructure[leftPosition][3] == rightStructure[rightPosition][3]
+            RETURN leftLength == rightLength
         ENDIF
         RETURN TRUE
 
@@ -278,8 +274,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN
             ENDIF
 
-            VAR leftName := (SqlNameExpressionContext) compareExpr:Left
-            VAR rightName := (SqlNameExpressionContext) compareExpr:Right
+            VAR leftName := (SqlNameExpressionContext)compareExpr:Left
+            VAR rightName := (SqlNameExpressionContext)compareExpr:Right
             IF String.IsNullOrEmpty(leftName:Table) .OR. String.IsNullOrEmpty(rightName:Table)
                 RETURN
             ENDIF
@@ -324,10 +320,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
 
-        VAR outerKeyCodeBlocks := List<CODEBLOCK>{}
-        VAR innerKeyCodeBlocks := List<CODEBLOCK>{}
+        VAR outerKeyCodeBlocks := List<CODEBLOCK>{keyPairs:Count}
+        VAR innerKeyCodeBlocks := List<CODEBLOCK>{keyPairs:Count}
         FOREACH VAR pair IN keyPairs
-            IF !SqlEqualityKeyFieldsCompatible(outerTableFor(pair, tableAliases), pair:OuterField:Name, ;
+            IF !SqlEqualityKeyFieldsCompatible(ResolveOuterTableFor(pair, tableAliases), pair:OuterField:Name, ;
                                                innerTable, pair:InnerField:Name)
                 RETURN NULL
             ENDIF
@@ -366,17 +362,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             DbGoto(recordNumber, innerTable)
         ENDIF
         VAR key := USUAL[]{innerKeyCodeBlocks:Count}
-        LOCAL hasNull := FALSE AS LOGIC
         FOR LOCAL i := 1 AS INT TO innerKeyCodeBlocks:Count
-            key[i] := (USUAL)innerKeyCodeBlocks[i-1]:Eval()
+            key[i] := (USUAL)innerKeyCodeBlocks[i - 1]:Eval()
             IF key[i]:IsNull
-                hasNull := TRUE
-                EXIT
+                RETURN
             ENDIF
         NEXT
-        IF hasNull
-            RETURN
-        ENDIF
         IF buckets:TryGetValue(key, OUT VAR bucket)
             bucket:Add(recordNumber)
         ELSE
@@ -403,7 +394,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         FOREACH VAR pair IN keyPairs
-            VAR resolvedOuterTable := outerTableFor(pair, tableAliases)
+            VAR resolvedOuterTable := ResolveOuterTableFor(pair, tableAliases)
             VAR outerFieldType := HashJoinFieldType(resolvedOuterTable, pair:OuterField:Name)
             VAR innerFieldType := HashJoinFieldType(innerTable, pair:InnerField:Name)
             VAR compatibleFields := SqlEqualityKeyFieldsCompatible(resolvedOuterTable, pair:OuterField:Name, ;
@@ -450,40 +441,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN NULL
 
     PRIVATE STATIC METHOD IsActiveJoinFieldOrder(tableName AS STRING, fieldName AS STRING) AS LOGIC
-        LOCAL previousArea := VoDbGetSelect() AS DWORD
-        TRY
-            DbSelectArea(tableName)
-            VAR orderNumber := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
-            IF orderNumber <= 0
-                RETURN FALSE
-            ENDIF
-            VAR keyExpression := (USUAL)DbOrderInfo(DBOI_EXPRESSION, "", orderNumber)
-            VAR condition := (USUAL)DbOrderInfo(DBOI_CONDITION, "", orderNumber)
-            VAR scopeTop := (USUAL)DbOrderInfo(DBOI_SCOPETOP, "", orderNumber, NIL)
-            VAR scopeBottom := (USUAL)DbOrderInfo(DBOI_SCOPEBOTTOM, "", orderNumber, NIL)
-            IF keyExpression:IsNull .OR. ;
-               !String.Equals(keyExpression:ToString():Trim(), fieldName:Trim(), StringComparison.OrdinalIgnoreCase) .OR. ;
-               (!condition:IsNull .AND. !String.IsNullOrWhiteSpace(condition:ToString())) .OR. ;
-               !IsNull(scopeTop) .OR. !IsNull(scopeBottom)
-                RETURN FALSE
-            ENDIF
-            VAR rddObject := DbInfo(DBI_RDD_OBJECT)
-            LOCAL filterActive := FALSE AS LOGIC
-            IF rddObject IS Workarea VAR workarea .AND. ;
-               workarea:FilterInfo != NULL
-                filterActive := workarea:FilterInfo:Active
-            ENDIF
-            IF filterActive
-                RETURN FALSE
-            ENDIF
-            RETURN TRUE
-        CATCH AS Exception
-            RETURN FALSE
-        FINALLY
-            IF previousArea > 0
-                DbSelectArea(previousArea)
-            ENDIF
-        END TRY
+        RETURN SqlIndexHelper.IsActiveSimpleFieldOrder(tableName, fieldName, TRUE)
 
     INTERNAL STATIC METHOD HasPotentialFlatHashJoin(selectCtx AS FoxSelectContext) AS LOGIC
         IF !SqlOptimizationsEnabled() .OR. selectCtx == NULL .OR. ;
@@ -512,7 +470,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN FALSE
 
-    PRIVATE STATIC METHOD outerTableFor(pair AS SqlEqualityKeyFieldPair, ;
+    PRIVATE STATIC METHOD ResolveOuterTableFor(pair AS SqlEqualityKeyFieldPair, ;
         tableAliases AS IDictionary<STRING,STRING>) AS STRING
         VAR dependencies := pair:OuterField:GetTableDependencies(tableAliases)
         IF dependencies:Count == 1
@@ -542,7 +500,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
            !((STRING)tableNames[1]):Equals((STRING)tableNames[2], StringComparison.OrdinalIgnoreCase)
             VAR outerTable := (STRING)tableNames[1]
             VAR innerTable := (STRING)tableNames[2]
-            VAR outerTables := List<STRING>{}
+            VAR outerTables := List<STRING>{1}
             outerTables:Add(outerTable)
             indexLookup := TryCreateJoinIndexLookup(selectCtx:Joins[0]:OnClause, ;
                 selectCtx:TableAliases, outerTables, innerTable, NULL)

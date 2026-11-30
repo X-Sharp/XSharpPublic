@@ -4,18 +4,18 @@
 // See License.txt in the project root for license information.
 //
 
-using XSharp.Data
-using XSharp.Data.Query
-using XSharp.Parsers
-using XSharp.Internal
-using XSharp.RDD
-using XSharp.RDD.Support
-using XSharp.RDD.Enums
-using System.Collections.Generic
-using System.IO
-using System.Linq
-using System.Text
-using System.Text.RegularExpressions
+USING System
+USING System.Collections.Generic
+USING System.IO
+USING System.Linq
+USING System.Text
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.VFP
 
@@ -40,7 +40,7 @@ INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRo
 
     PUBLIC METHOD Compare(left AS SqlSelectResultRow, right AS SqlSelectResultRow) AS INT
         FOR LOCAL i := 0 AS INT UPTO _orderBy:Count - 1
-            VAR difference := left:SortValues[i+1]:CompareTo(right:SortValues[i+1])
+            VAR difference := left:SortValues[i + 1]:CompareTo(right:SortValues[i + 1])
             IF difference != 0
                 RETURN IIF(_orderBy[i]:Descending, -difference, difference)
             ENDIF
@@ -48,8 +48,7 @@ INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRo
         RETURN left:Sequence:CompareTo(right:Sequence)
 END CLASS
 
-/// Prepared WHERE execution state for a single SELECT. Correlated predicate
-/// source and code are copied into execution locals so they can be rebuilt per row.
+/// Prepared WHERE execution state for a single SELECT.
 INTERNAL CLASS SqlSelectWherePlan
     INTERNAL HasWhereClause AS LOGIC
     INTERNAL HasCorrelatedWhere AS LOGIC
@@ -59,35 +58,34 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL CorrelatedInPlan AS SqlCorrelatedInPlan
 END CLASS
 
-/// State shared by SELECT row materialization and result finalization. The
-/// materialization method copies hot-path values to locals before scanning.
+/// Output configuration and accumulation buffers for SELECT finalization.
+INTERNAL CLASS SqlSelectOutputPlan
+    INTERNAL ResultTable AS STRING
+    INTERNAL FieldList AS ARRAY
+    INTERNAL Projections AS List<SqlSelectProjection>
+    INTERNAL IsDistinct AS LOGIC
+    INTERNAL DistinctValues AS HashSet<USUAL[]>
+    INTERNAL MaxRecords AS LONG
+    INTERNAL HasOrderBy AS LOGIC
+    INTERNAL OrderCodeBlocks AS List<SqlExpressionPlan>
+    INTERNAL OrderedRows AS List<SqlSelectResultRow>
+END CLASS
+
+/// State shared by SELECT row materialization and result finalization.
 INTERNAL CLASS SqlSelectExecutionState
     INTERNAL SelectContext AS FoxSelectContext
     INTERNAL SourceSet AS SqlSelectSourceSet
     INTERNAL TableNames AS ARRAY
     INTERNAL ScalarMemos AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
-    INTERNAL FieldList AS ARRAY
-    INTERNAL Projections AS List<SqlSelectProjection>
-    INTERNAL ResultTable AS STRING
-    INTERNAL WhereClause AS STRING
-    INTERNAL WhereCodeBlock AS CODEBLOCK
-    INTERNAL HasWhereClause AS LOGIC
-    INTERNAL HasCorrelatedWhere AS LOGIC
-    INTERNAL ThreeValueWhere AS SqlExpressionPlan
-    INTERNAL CorrelatedInPlan AS SqlCorrelatedInPlan
+    INTERNAL WherePlan AS SqlSelectWherePlan
     INTERNAL JoinPlan AS SqlSelectJoinPlan
     INTERNAL AccessPlan AS SqlSelectAccessPlan
-    INTERNAL IsDistinct AS LOGIC
-    INTERNAL DistinctValues AS HashSet<USUAL[]>
-    INTERNAL MaxRecords AS LONG
-    INTERNAL HasOrderBy AS LOGIC
+    INTERNAL OutputPlan AS SqlSelectOutputPlan
     INTERNAL AggregationContext AS SqlSelectAggregationContext
     INTERNAL AggregateMode AS LOGIC
     INTERNAL HasRowHaving AS LOGIC
     INTERNAL HavingCodeBlock AS SqlExpressionPlan
-    INTERNAL OrderCodeBlocks AS List<SqlExpressionPlan>
-    INTERNAL OrderedRows AS List<SqlSelectResultRow>
 END CLASS
 
 INTERNAL STATIC CLASS SqlOptimizationDiagnostics
@@ -122,22 +120,22 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
         ENDIF
 
         System.Threading.Interlocked.Increment(REF AccessPlanFallbacks)
-        IF plan:FallbackReason == SqlSelectAccessFallbackReason.OptimizationsDisabled
+        SWITCH plan:FallbackReason
+        CASE SqlSelectAccessFallbackReason.OptimizationsDisabled
             System.Threading.Interlocked.Increment(REF AccessPlanFallbackOptimizationsDisabled)
-        ELSEIF plan:FallbackReason == SqlSelectAccessFallbackReason.NoPredicate
+        CASE SqlSelectAccessFallbackReason.NoPredicate
             System.Threading.Interlocked.Increment(REF AccessPlanFallbackNoPredicate)
-        ELSEIF plan:FallbackReason == SqlSelectAccessFallbackReason.CorrelatedPredicate
+        CASE SqlSelectAccessFallbackReason.CorrelatedPredicate
             System.Threading.Interlocked.Increment(REF AccessPlanFallbackCorrelatedPredicate)
-        ELSEIF plan:FallbackReason == SqlSelectAccessFallbackReason.VolatilePredicate
+        CASE SqlSelectAccessFallbackReason.VolatilePredicate
             System.Threading.Interlocked.Increment(REF AccessPlanFallbackVolatilePredicate)
-        ELSEIF plan:FallbackReason == SqlSelectAccessFallbackReason.AlternativePlan
+        CASE SqlSelectAccessFallbackReason.AlternativePlan
             System.Threading.Interlocked.Increment(REF AccessPlanFallbackAlternativePlan)
-        ELSEIF plan:FallbackReason == SqlSelectAccessFallbackReason.NoSelectiveCandidates
+        CASE SqlSelectAccessFallbackReason.NoSelectiveCandidates
             System.Threading.Interlocked.Increment(REF AccessPlanFallbackNoSelectiveCandidates)
-        ENDIF
+        END SWITCH
         RETURN
 END CLASS
-
 
 INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
     PUBLIC METHOD Equals(left AS USUAL[], right AS USUAL[]) AS LOGIC
@@ -147,16 +145,9 @@ INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
         IF left == NULL .OR. right == NULL .OR. left:Length != right:Length
             RETURN FALSE
         ENDIF
+        VAR elementComparer := SqlEqualityValueComparer.Instance
         FOR LOCAL i := 1 AS INT TO left:Length
-            IF left[i]:IsNull .OR. right[i]:IsNull
-                IF left[i]:IsNull != right[i]:IsNull
-                    RETURN FALSE
-                ENDIF
-            ELSEIF UsualType(left[i]) == __UsualType.String .AND. UsualType(right[i]) == __UsualType.String
-                IF !String.Equals(left[i]:ToString(), right[i]:ToString(), StringComparison.Ordinal)
-                    RETURN FALSE
-                ENDIF
-            ELSEIF !EqualityComparer<USUAL>.Default:Equals(left[i], right[i])
+            IF !elementComparer:Equals(left[i], right[i])
                 RETURN FALSE
             ENDIF
         NEXT
@@ -166,21 +157,10 @@ INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
         IF values == NULL
             RETURN 0
         ENDIF
+        VAR elementComparer := SqlEqualityValueComparer.Instance
         LOCAL hash := 17 AS LONG
         FOR LOCAL i := 1 AS INT TO values:Length
-            LOCAL componentHash AS INT
-            IF values[i]:IsNull
-                componentHash := 0
-            ELSEIF UsualType(values[i]) == __UsualType.String
-                componentHash := StringComparer.Ordinal:GetHashCode(values[i]:ToString())
-            ELSEIF values[i]:IsNumeric
-                // Numeric USUAL values can compare equal across CLR numeric
-                // types (for example LONG and FLOAT), so hash their common
-                // numeric value rather than the backing type's hash code.
-                componentHash := Convert.ToDouble(values[i]:Value):GetHashCode()
-            ELSE
-                componentHash := EqualityComparer<USUAL>.Default:GetHashCode(values[i])
-            ENDIF
+            LOCAL componentHash := elementComparer:GetHashCode(values[i]) AS INT
             hash := (hash * 31 + componentHash) % 2147483647
         NEXT
         RETURN (INT)hash
@@ -203,33 +183,21 @@ PUBLIC STATIC CLASS EmbeddedSqlRuntimeOptions
         RETURN !disabled
 END CLASS
 
-INTERNAL CLASS SqlDerivedTableExecution
-    INTERNAL SourceIndex AS INT
-    INTERNAL Alias AS STRING
-    INTERNAL CursorName AS STRING
-    INTERNAL OriginalTableName AS STRING
-    INTERNAL OriginalAliasTarget AS STRING
-    INTERNAL OriginalJoinTableName AS STRING
-END CLASS
-
-
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD SqlOptimizationsEnabled() AS LOGIC
         RETURN EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
 
-    STATIC METHOD ParseSqlSelect(sCommand as STRING) AS FoxSelectContext
+    STATIC METHOD ParseSqlSelect(sCommand AS STRING) AS FoxSelectContext
         LOCAL selectCtx := ParseSqlSelectDefinition(sCommand) AS FoxSelectContext
         ExpandDatabaseViews(selectCtx, HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
         RETURN selectCtx
 
     PRIVATE STATIC METHOD ParseSqlSelectDefinition(sCommand AS STRING) AS FoxSelectContext
-        VAR lexer := XSqlLexer{sCommand}
-        VAR tokens := lexer:AllTokens()
-        var parser := SQLParser{XTokenList{tokens}}
-        var selectCtx := FoxSelectContext{}
-        IF ! parser:ParseSelectStatement(out selectCtx)
-            THROW Error{"Syntax error in SELECT command: "+parser:Error+CRLF+sCommand}
+        VAR parser := SQLParser.FromCommand(sCommand)
+        LOCAL selectCtx AS FoxSelectContext
+        IF !parser:ParseSelectStatement(OUT selectCtx)
+            THROW Error{"Syntax error in SELECT command: " + parser:Error + CRLF + sCommand}
         ENDIF
         RETURN selectCtx
 
@@ -281,105 +249,35 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN
 
-    // Prepare the subset of SQL predicates currently supported by DELETE.
-    // Keeping subquery execution and membership pruning here reuses SELECT's
-    // semantics and optimizer rather than adding a second IN implementation.
     STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext) AS VOID
-        LOCAL savedArea := VoDbGetSelect() AS DWORD
+        VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL target := IIF(String.IsNullOrEmpty(selectCtx:TargetCursor), "QUERYRESULT", AllTrim(selectCtx:TargetCursor)) AS STRING
         LOCAL targetAlreadyOpen := Used(target) AS LOGIC
-        LOCAL derivedExecutions := List<SqlDerivedTableExecution>{} AS List<SqlDerivedTableExecution>
+        VAR derivedScope := SqlDerivedTableScope{selectCtx}
         TRY
             ValidateSelectSubqueries(selectCtx)
-            IF selectCtx:DerivedTables:Count > 0
-                IF selectCtx:TableList:Count != selectCtx:Joins:Count + 1
-                    THROW Error{"Derived tables require a valid ordered FROM source list"}
-                ENDIF
-                FOR LOCAL tableIndex := 0 AS INT TO selectCtx:TableList:Count - 1
-                    VAR sourceAlias := (STRING)selectCtx:TableList[tableIndex]
-                    IF selectCtx:DerivedTables:TryGetValue(sourceAlias, OUT VAR derivedQuery)
-                        VAR execution := SqlDerivedTableExecution{}
-                        execution:SourceIndex := tableIndex
-                        execution:Alias := sourceAlias
-                        execution:CursorName := SqlTemporaryNames.NewAlias("DT")
-                        execution:OriginalTableName := sourceAlias
-                        execution:OriginalAliasTarget := selectCtx:TableAliases[sourceAlias]
-                        IF tableIndex > 0 .AND. !selectCtx:HasNestedJoinGroups
-                            execution:OriginalJoinTableName := selectCtx:Joins[tableIndex - 1]:TableName
-                        ENDIF
-                        derivedExecutions:Add(execution)
-
-                        VAR previousDerivedTarget := derivedQuery:TargetCursor
-                        TRY
-                            derivedQuery:TargetCursor := execution:CursorName
-                            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.DerivedTableExecutions)
-                            ExecuteSelect(derivedQuery)
-                        FINALLY
-                            derivedQuery:TargetCursor := previousDerivedTarget
-                        END TRY
-                        IF !Used(execution:CursorName)
-                            THROW Error{"Derived table subquery did not produce a result cursor"}
-                        ENDIF
-                        selectCtx:TableList[tableIndex] := execution:CursorName
-                        selectCtx:TableAliases[sourceAlias] := execution:CursorName
-                        IF tableIndex > 0 .AND. !selectCtx:HasNestedJoinGroups
-                            selectCtx:Joins[tableIndex - 1]:TableName := execution:CursorName
-                        ENDIF
-                    ENDIF
-                NEXT
-                IF derivedExecutions:Count != selectCtx:DerivedTables:Count
-                    THROW Error{"A derived table alias was not found in the FROM source list"}
-                ENDIF
-            ENDIF
-            ValidateSelectSubqueries(selectCtx)
+            derivedScope:Materialize("DT", TRUE)
             ExecuteSelectCore(selectCtx)
         CATCH
             IF !targetAlreadyOpen .AND. Used(target)
                 (target)->DbCloseArea()
             ENDIF
-            IF savedArea > 0
-                DbSelectArea(savedArea)
-            ENDIF
+            areaScope:Restore()
             THROW
         FINALLY
-            FOR LOCAL executionIndex := derivedExecutions:Count - 1 AS INT DOWNTO 0
-                VAR execution := derivedExecutions[executionIndex]
-                selectCtx:TableList[execution:SourceIndex] := execution:OriginalTableName
-                selectCtx:TableAliases[execution:Alias] := execution:OriginalAliasTarget
-                IF execution:SourceIndex > 0 .AND. !selectCtx:HasNestedJoinGroups
-                    selectCtx:Joins[execution:SourceIndex - 1]:TableName := execution:OriginalJoinTableName
-                ENDIF
-                IF Used(execution:CursorName)
-                    (execution:CursorName)->DbCloseArea()
-                ENDIF
-            NEXT
+            derivedScope:Dispose()
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx as FoxSelectContext) AS VOID
-        // Implementation of SELECT execution
-        // This will handle opening tables, selecting records, and returning results
-
-        ValidateSelectSubqueries(selectCtx)
-
+    PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext) AS VOID
         IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
             ExecuteUnionSelect(selectCtx)
             RETURN
         ENDIF
 
-        LOCAL hasLeftOuterJoin := FALSE AS LOGIC
-        FOREACH VAR joinContext IN selectCtx:Joins
-            IF joinContext:Kind == FoxSelectJoinKind.Left .OR. ;
-               joinContext:Kind == FoxSelectJoinKind.Right .OR. ;
-               joinContext:Kind == FoxSelectJoinKind.Full
-                hasLeftOuterJoin := TRUE
-                EXIT
-            ENDIF
-        NEXT
-
-        LOCAL hasFlatHashJoin AS LOGIC
-        hasFlatHashJoin := HasPotentialFlatHashJoin(selectCtx)
-        IF (hasLeftOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. hasFlatHashJoin) .AND. ;
+        LOCAL hasOuterJoin := HasOuterJoin(selectCtx) AS LOGIC
+        LOCAL hasFlatHashJoin := HasPotentialFlatHashJoin(selectCtx) AS LOGIC
+        IF (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. hasFlatHashJoin) .AND. ;
            selectCtx:OuterJoinRows == NULL
             IF EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
                 selectCtx:WorkAreaRecordSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
@@ -390,22 +288,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN
         ENDIF
 
-        // Validate that we have tables to query
         IF selectCtx:TableList:Count == 0
             THROW Error{"No tables specified in SELECT statement"}
         ENDIF
 
-        // Remember whether the list contains a wildcard. Aggregate SELECTs
-        // continue to reject wildcard projections below.
-        LOCAL hasStarSelection AS LOGIC
-        hasStarSelection := FALSE
-        FOR LOCAL idx := 0 AS INT TO selectCtx:SelectList:Count - 1
-            IF selectCtx:SelectList[idx] IS SqlWildcardExpressionContext
-                hasStarSelection := TRUE
-                EXIT
-            ENDIF
-        NEXT
-
+        LOCAL hasStarSelection := ContainsWildcardSelection(selectCtx:SelectList) AS LOGIC
         LOCAL sourceSet := PrepareSelectSources(selectCtx:TableList) AS SqlSelectSourceSet
         LOCAL tableNames := sourceSet:TableNames AS ARRAY
 
@@ -423,9 +310,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT fieldList, subqueryResults) ;
             AS List<SqlSelectProjection>
 
-        // Determine the result table name - use target cursor if specified
-        VAR resultTable := "QUERYRESULT" // Default table name for SELECT results
-        IF ! String.IsNullOrEmpty(AllTrim(selectCtx:TargetCursor))
+        LOCAL resultTable := "QUERYRESULT" AS STRING
+        IF !String.IsNullOrEmpty(AllTrim(selectCtx:TargetCursor))
             resultTable := AllTrim(selectCtx:TargetCursor)
         ENDIF
 
@@ -438,113 +324,105 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             DbSelectArea(existingResultArea)
         ENDIF
 
-        // Create the result table
-        LOCAL tempPath AS STRING
-        tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
-
+        LOCAL tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf") AS STRING
         TRY
-        IF ! DbCreate(tempPath, fieldList, "DBFVFP", existingResultArea == 0, resultTable)
-            THROW Error{"Could not create result table: " + resultTable}
-        ENDIF
-
-        LOCAL expressionEvaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults} AS SqlExpressionEvaluationContext
-        VAR wherePlan := PrepareSelectWherePlan(selectCtx, tableNames, expressionEvaluationContext)
-        LOCAL whereClause := wherePlan:WhereClause AS STRING
-        LOCAL whereCodeBlock := wherePlan:WhereCodeBlock AS CODEBLOCK
-        LOCAL hasWhereClause := wherePlan:HasWhereClause AS LOGIC
-        LOCAL hasCorrelatedWhere := wherePlan:HasCorrelatedWhere AS LOGIC
-        LOCAL threeValueWhere := wherePlan:ThreeValueWhere AS SqlExpressionPlan
-        LOCAL correlatedInPlan := wherePlan:CorrelatedInPlan AS SqlCorrelatedInPlan
-
-        VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext)
-        VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, hasCorrelatedWhere, ;
-            correlatedInPlan != NULL, joinPlan, hasLeftOuterJoin, subqueryResults)
-
-        // Check if DISTINCT is specified
-        LOCAL isDistinct AS LOGIC
-        isDistinct := selectCtx:IsDistinct
-
-        // If TOP is specified, limit the number of records
-        LOCAL maxRecords AS LONG
-        maxRecords := -1 // -1 means no limit
-        IF ! String.IsNullOrEmpty(selectCtx:TopCount)
-            IF Int32.TryParse(selectCtx:TopCount, OUT maxRecords) .AND. maxRecords <= 0
-                maxRecords := 1 // At least one record if TOP is specified
+            IF !DbCreate(tempPath, fieldList, "DBFVFP", existingResultArea == 0, resultTable)
+                THROW Error{"Could not create result table: " + resultTable}
             ENDIF
-        ENDIF
 
-        LOCAL distinctValues := NULL AS HashSet<USUAL[]>
-        IF isDistinct
-            distinctValues := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
-        ENDIF
+            VAR expressionEvaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults}
+            VAR wherePlan := PrepareSelectWherePlan(selectCtx, tableNames, expressionEvaluationContext)
+            VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext)
+            VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan:HasCorrelatedWhere, ;
+                wherePlan:CorrelatedInPlan != NULL, joinPlan, hasOuterJoin, subqueryResults)
 
-        LOCAL hasOrderBy := selectCtx:OrderByClause:Count > 0 AS LOGIC
-        LOCAL aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, ;
-            hasStarSelection) AS SqlSelectAggregationContext
-        LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
-        CompileProjectionEvaluators(projections, aggregateMode, expressionEvaluationContext)
-        LOCAL havingCodeBlock := NULL AS SqlExpressionPlan
-        LOCAL hasRowHaving := selectCtx:HavingClause != NULL .AND. !aggregateMode AS LOGIC
-        IF hasRowHaving
-            havingCodeBlock := SqlExpressionExecutor.CompileValue( ;
-                selectCtx:HavingClause, expressionEvaluationContext)
-        ENDIF
-        LOCAL orderCodeBlocks := List<SqlExpressionPlan>{} AS List<SqlExpressionPlan>
-        LOCAL orderedRows := List<SqlSelectResultRow>{} AS List<SqlSelectResultRow>
-        IF hasOrderBy .AND. !aggregateMode
-            FOREACH VAR orderItem IN selectCtx:OrderByClause
-                VAR orderCodeBlock := SqlExpressionExecutor.CompileValue( ;
-                    orderItem:Expression, expressionEvaluationContext)
-                orderCodeBlocks:Add(orderCodeBlock)
-            NEXT
-        ENDIF
+            VAR aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, hasStarSelection)
+            LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
+            CompileProjectionEvaluators(projections, aggregateMode, expressionEvaluationContext)
 
-        VAR executionState := SqlSelectExecutionState{}
-        executionState:SelectContext := selectCtx
-        executionState:SourceSet := sourceSet
-        executionState:TableNames := tableNames
-        executionState:ScalarMemos := scalarMemos
-        executionState:SubqueryResults := subqueryResults
-        executionState:FieldList := fieldList
-        executionState:Projections := projections
-        executionState:ResultTable := resultTable
-        executionState:WhereClause := whereClause
-        executionState:WhereCodeBlock := whereCodeBlock
-        executionState:HasWhereClause := hasWhereClause
-        executionState:HasCorrelatedWhere := hasCorrelatedWhere
-        executionState:ThreeValueWhere := threeValueWhere
-        executionState:CorrelatedInPlan := correlatedInPlan
-        executionState:JoinPlan := joinPlan
-        executionState:AccessPlan := accessPlan
-        executionState:IsDistinct := isDistinct
-        executionState:DistinctValues := distinctValues
-        executionState:MaxRecords := maxRecords
-        executionState:HasOrderBy := hasOrderBy
-        executionState:AggregationContext := aggregationContext
-        executionState:AggregateMode := aggregateMode
-        executionState:HasRowHaving := hasRowHaving
-        executionState:HavingCodeBlock := havingCodeBlock
-        executionState:OrderCodeBlocks := orderCodeBlocks
-        executionState:OrderedRows := orderedRows
+            VAR outputPlan := PrepareSelectOutputPlan(selectCtx, resultTable, fieldList, projections, ;
+                aggregateMode, expressionEvaluationContext)
 
-        MaterializeSelectRows(executionState)
-        FinalizeSelectExecution(executionState)
+            LOCAL havingCodeBlock := NULL AS SqlExpressionPlan
+            LOCAL hasRowHaving := selectCtx:HavingClause != NULL .AND. !aggregateMode AS LOGIC
+            IF hasRowHaving
+                havingCodeBlock := SqlExpressionExecutor.CompileValue( ;
+                    selectCtx:HavingClause, expressionEvaluationContext)
+            ENDIF
+
+            VAR executionState := SqlSelectExecutionState{}
+            executionState:SelectContext := selectCtx
+            executionState:SourceSet := sourceSet
+            executionState:TableNames := tableNames
+            executionState:ScalarMemos := scalarMemos
+            executionState:SubqueryResults := subqueryResults
+            executionState:WherePlan := wherePlan
+            executionState:JoinPlan := joinPlan
+            executionState:AccessPlan := accessPlan
+            executionState:OutputPlan := outputPlan
+            executionState:AggregationContext := aggregationContext
+            executionState:AggregateMode := aggregateMode
+            executionState:HasRowHaving := hasRowHaving
+            executionState:HavingCodeBlock := havingCodeBlock
+
+            MaterializeSelectRows(executionState)
+            FinalizeSelectExecution(executionState)
         CATCH AS Exception
             // VFP closes an INTO CURSOR target when execution fails after
             // replacement has started. Also remove the partial result files.
-            IF Used(resultTable)
-                (resultTable)->DbCloseArea()
-            ENDIF
-            FOREACH VAR extension IN <STRING>{".DBF", ".FPT", ".CDX"}
-                VAR resultFile := System.IO.Path.ChangeExtension(tempPath, extension)
-                IF System.IO.File.Exists(resultFile)
-                    System.IO.File.Delete(resultFile)
-                ENDIF
-            NEXT
+            SqlTableFiles.CloseAndDeleteCursor(resultTable, tempPath)
             THROW
         END TRY
-
         RETURN
+
+    PRIVATE STATIC METHOD HasOuterJoin(selectCtx AS FoxSelectContext) AS LOGIC
+        FOREACH VAR joinContext IN selectCtx:Joins
+            IF joinContext:Kind == FoxSelectJoinKind.Left .OR. ;
+               joinContext:Kind == FoxSelectJoinKind.Right .OR. ;
+               joinContext:Kind == FoxSelectJoinKind.Full
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD ContainsWildcardSelection(selectList AS IList<SqlExpressionContext>) AS LOGIC
+        FOR LOCAL idx := 0 AS INT TO selectList:Count - 1
+            IF selectList[idx] IS SqlWildcardExpressionContext
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD PrepareSelectOutputPlan(selectCtx AS FoxSelectContext, resultTable AS STRING, ;
+        fieldList AS ARRAY, projections AS List<SqlSelectProjection>, aggregateMode AS LOGIC, ;
+        expressionContext AS SqlExpressionEvaluationContext) AS SqlSelectOutputPlan
+        VAR plan := SqlSelectOutputPlan{}
+        plan:ResultTable := resultTable
+        plan:FieldList := fieldList
+        plan:Projections := projections
+        plan:IsDistinct := selectCtx:IsDistinct
+        IF plan:IsDistinct
+            plan:DistinctValues := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
+        ENDIF
+
+        LOCAL maxRecords := -1 AS LONG
+        IF !String.IsNullOrEmpty(selectCtx:TopCount)
+            IF Int32.TryParse(selectCtx:TopCount, OUT maxRecords) .AND. maxRecords <= 0
+                maxRecords := 1
+            ENDIF
+        ENDIF
+        plan:MaxRecords := maxRecords
+
+        plan:HasOrderBy := selectCtx:OrderByClause:Count > 0
+        plan:OrderCodeBlocks := List<SqlExpressionPlan>{}
+        plan:OrderedRows := List<SqlSelectResultRow>{}
+        IF plan:HasOrderBy .AND. !aggregateMode
+            FOREACH VAR orderItem IN selectCtx:OrderByClause
+                plan:OrderCodeBlocks:Add(SqlExpressionExecutor.CompileValue( ;
+                    orderItem:Expression, expressionContext))
+            NEXT
+        ENDIF
+        RETURN plan
 
     PRIVATE STATIC METHOD PrepareSelectWherePlan(selectCtx AS FoxSelectContext, ;
         tableNames AS ARRAY, expressionContext AS SqlExpressionEvaluationContext) AS SqlSelectWherePlan
@@ -563,10 +441,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         IF plan:CorrelatedInPlan == NULL
             plan:HasCorrelatedWhere := HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases)
-            LOCAL preparationMode := SqlSubqueryPreparationMode.ExecuteImmediately AS SqlSubqueryPreparationMode
-            IF plan:HasCorrelatedWhere
-                preparationMode := SqlSubqueryPreparationMode.DeferCorrelated
-            ENDIF
+            LOCAL preparationMode := IIF(plan:HasCorrelatedWhere, ;
+                SqlSubqueryPreparationMode.DeferCorrelated, ;
+                SqlSubqueryPreparationMode.ExecuteImmediately) AS SqlSubqueryPreparationMode
             PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, preparationMode, ;
                 NULL, expressionContext:SubqueryResults)
             VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
@@ -580,88 +457,79 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 plan:WhereCodeBlock := MCompile(plan:WhereClause)
             ENDIF
         ELSE
-            // The semi-join plan evaluates the root predicate directly and
-            // does not need a generated INLIST expression.
             plan:WhereClause := ""
         ENDIF
         RETURN plan
 
     PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState) AS VOID
-        // Copy state to locals once; the candidate loop stays free of execution
-        // state property lookups and per-row helper dispatch.
+        // Hoist hot-path references to locals once outside the candidate scan loop.
         LOCAL selectCtx := state:SelectContext AS FoxSelectContext
         LOCAL tableNames := state:TableNames AS ARRAY
         LOCAL scalarMemos := state:ScalarMemos AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
         LOCAL subqueryResults := state:SubqueryResults AS SqlSubqueryResultStore
-        LOCAL fieldList := state:FieldList AS ARRAY
-        LOCAL projections := state:Projections AS List<SqlSelectProjection>
-        LOCAL resultTable := state:ResultTable AS STRING
-        LOCAL whereClause := state:WhereClause AS STRING
-        LOCAL whereCodeBlock := state:WhereCodeBlock AS CODEBLOCK
-        LOCAL hasWhereClause := state:HasWhereClause AS LOGIC
-        LOCAL hasCorrelatedWhere := state:HasCorrelatedWhere AS LOGIC
-        LOCAL threeValueWhere := state:ThreeValueWhere AS SqlExpressionPlan
-        LOCAL correlatedInPlan := state:CorrelatedInPlan AS SqlCorrelatedInPlan
-        LOCAL joinPlan := state:JoinPlan AS SqlSelectJoinPlan
-        LOCAL accessPlan := state:AccessPlan AS SqlSelectAccessPlan
-        LOCAL isDistinct := state:IsDistinct AS LOGIC
-        LOCAL distinctValues := state:DistinctValues AS HashSet<USUAL[]>
-        LOCAL maxRecords := state:MaxRecords AS LONG
-        LOCAL hasOrderBy := state:HasOrderBy AS LOGIC
+        LOCAL wherePlan := state:WherePlan AS SqlSelectWherePlan
+        LOCAL outputPlan := state:OutputPlan AS SqlSelectOutputPlan
+        LOCAL fieldList := outputPlan:FieldList AS ARRAY
+        LOCAL projections := outputPlan:Projections AS List<SqlSelectProjection>
+        LOCAL resultTable := outputPlan:ResultTable AS STRING
+        LOCAL whereCodeBlock := wherePlan:WhereCodeBlock AS CODEBLOCK
+        LOCAL hasWhereClause := wherePlan:HasWhereClause AS LOGIC
+        LOCAL hasCorrelatedWhere := wherePlan:HasCorrelatedWhere AS LOGIC
+        LOCAL threeValueWhere := wherePlan:ThreeValueWhere AS SqlExpressionPlan
+        LOCAL correlatedInPlan := wherePlan:CorrelatedInPlan AS SqlCorrelatedInPlan
+        LOCAL onPredicates := state:JoinPlan:OnPredicates AS List<SqlExpressionPlan>
+        LOCAL checkJoinOn := selectCtx:OuterJoinRows == NULL .AND. onPredicates:Count > 0 AS LOGIC
+        LOCAL predicateBitmap := state:AccessPlan:PredicateBitmap AS RecordBitmap
+        LOCAL useSingleTableBitmap := predicateBitmap != NULL .AND. ALen(tableNames) == 1 AS LOGIC
+        LOCAL isDistinct := outputPlan:IsDistinct AS LOGIC
+        LOCAL distinctValues := outputPlan:DistinctValues AS HashSet<USUAL[]>
+        LOCAL maxRecords := outputPlan:MaxRecords AS LONG
+        LOCAL hasOrderBy := outputPlan:HasOrderBy AS LOGIC
+        LOCAL orderCodeBlocks := outputPlan:OrderCodeBlocks AS List<SqlExpressionPlan>
+        LOCAL orderedRows := outputPlan:OrderedRows AS List<SqlSelectResultRow>
         LOCAL aggregationContext := state:AggregationContext AS SqlSelectAggregationContext
         LOCAL aggregateMode := state:AggregateMode AS LOGIC
         LOCAL hasRowHaving := state:HasRowHaving AS LOGIC
         LOCAL havingCodeBlock := state:HavingCodeBlock AS SqlExpressionPlan
-        LOCAL orderCodeBlocks := state:OrderCodeBlocks AS List<SqlExpressionPlan>
-        LOCAL orderedRows := state:OrderedRows AS List<SqlSelectResultRow>
         LOCAL recordCount := 0 AS DWORD
-        LOCAL rowSource := accessPlan:RowSource AS ISqlSelectRowSource
+        LOCAL rowSource := state:AccessPlan:RowSource AS ISqlSelectRowSource
         LOCAL continueProcessing := TRUE AS LOGIC
 
         DO WHILE continueProcessing .AND. rowSource:MoveNext()
             LOCAL includeRecord := TRUE AS LOGIC
 
             // Join predicates run before WHERE, matching row-combination semantics.
-            IF includeRecord .AND. selectCtx:OuterJoinRows == NULL
-                FOR LOCAL joinIndex := 0 AS INT TO joinPlan:OnPredicates:Count - 1
-                    IF !includeRecord
-                        EXIT
-                    ENDIF
+            IF checkJoinOn
+                FOR LOCAL joinIndex := 0 AS INT TO onPredicates:Count - 1
                     TRY
-                        includeRecord := joinPlan:OnPredicates[joinIndex]:Evaluate() == SqlTriState.True
+                        includeRecord := onPredicates[joinIndex]:Evaluate() == SqlTriState.True
                     CATCH AS Exception
                         includeRecord := FALSE
                     END TRY
+                    IF !includeRecord
+                        EXIT
+                    ENDIF
                 NEXT
             ENDIF
 
-            IF includeRecord .AND. hasWhereClause .AND. hasCorrelatedWhere .AND. correlatedInPlan == NULL
-                // Correlated values depend on the current outer row combination.
-                PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, ;
-                    SqlSubqueryPreparationMode.RefreshCorrelated, NULL, subqueryResults)
-                IF threeValueWhere == NULL
-                    whereClause := selectCtx:WhereClause:ToResolvedString(selectCtx:TableAliases)
-                    whereCodeBlock := MCompile(whereClause)
-                    IF whereCodeBlock == NULL
-                        THROW Error{"Could not compile correlated WHERE expression: " + whereClause}
-                    ENDIF
-                ENDIF
-            ENDIF
-
             IF includeRecord .AND. hasWhereClause
+                IF hasCorrelatedWhere .AND. correlatedInPlan == NULL
+                    PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, ;
+                        SqlSubqueryPreparationMode.RefreshCorrelated, NULL, subqueryResults)
+                ENDIF
                 IF correlatedInPlan != NULL
                     includeRecord := correlatedInPlan:Matches()
                 ELSEIF threeValueWhere != NULL
-                    IF accessPlan:PredicateBitmap != NULL .AND. ALen(tableNames) == 1
+                    IF useSingleTableBitmap
                         LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() AS LONG
-                        includeRecord := accessPlan:PredicateBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match .AND. ;
+                        includeRecord := predicateBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match .AND. ;
                             threeValueWhere:Evaluate() == SqlTriState.True
                     ELSE
                         includeRecord := threeValueWhere:Evaluate() == SqlTriState.True
                     ENDIF
-                ELSEIF accessPlan:PredicateBitmap != NULL .AND. ALen(tableNames) == 1
+                ELSEIF useSingleTableBitmap
                     LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() AS LONG
-                    includeRecord := accessPlan:PredicateBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match
+                    includeRecord := predicateBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match
                 ELSE
                     TRY
                         includeRecord := whereCodeBlock:Eval()
@@ -679,84 +547,82 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 END TRY
             ENDIF
 
-            IF includeRecord
-                IF aggregateMode
-                    AccumulateSelectAggregationRow(aggregationContext, tableNames)
-                ELSE
-                    LOCAL sourceValues := USUAL[]{projections:Count} AS USUAL[]
-                    FOR LOCAL i := 1 AS DWORD TO projections:Count
-                        VAR projection := projections[(INT)i - 1]
-                        IF HasCorrelatedProjectionSubquery(projection:Expression)
-                            PrepareSubqueryExpression(projection:Expression, ;
-                                selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
-                                scalarMemos, subqueryResults)
-                        ENDIF
-                        IF projection:Evaluator != NULL
-                            sourceValues[i] := projection:Evaluator:Value()
-                        ELSE
-                            sourceValues[i] := &(projection:ResolvedExpression)
-                        ENDIF
-                    NEXT
+            IF !includeRecord
+                LOOP
+            ENDIF
 
-                    LOCAL recordAdded := TRUE AS LOGIC
-                    IF isDistinct
-                        recordAdded := distinctValues:Add(sourceValues)
-                    ENDIF
+            IF aggregateMode
+                AccumulateSelectAggregationRow(aggregationContext, tableNames)
+                LOOP
+            ENDIF
 
-                    IF recordAdded
-                        IF hasOrderBy
-                            LOCAL sortValues := USUAL[]{orderCodeBlocks:Count} AS USUAL[]
-                            FOR LOCAL i := 1 AS DWORD TO orderCodeBlocks:Count
-                                sortValues[i] := orderCodeBlocks[(INT)i-1]:Value()
-                            NEXT
-                            orderedRows:Add(SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount})
-                        ELSE
-                            AppendSelectResult(resultTable, fieldList, sourceValues)
-                        ENDIF
-
-                        recordCount++
-                        IF !hasOrderBy .AND. maxRecords > 0 .AND. recordCount >= maxRecords
-                            continueProcessing := FALSE
-                        ENDIF
-                    ENDIF
+            LOCAL sourceValues := USUAL[]{projections:Count} AS USUAL[]
+            FOR LOCAL i := 1 AS DWORD TO projections:Count
+                VAR projection := projections[(INT)i - 1]
+                IF projection:HasCorrelatedSubquery
+                    PrepareSubqueryExpression(projection:Expression, ;
+                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
+                        scalarMemos, subqueryResults)
                 ENDIF
+                IF projection:Evaluator != NULL
+                    sourceValues[i] := projection:Evaluator:Value()
+                ELSE
+                    sourceValues[i] := &(projection:ResolvedExpression)
+                ENDIF
+            NEXT
+
+            IF isDistinct .AND. !distinctValues:Add(sourceValues)
+                LOOP
+            ENDIF
+
+            IF hasOrderBy
+                LOCAL sortValues := USUAL[]{orderCodeBlocks:Count} AS USUAL[]
+                FOR LOCAL i := 1 AS DWORD TO orderCodeBlocks:Count
+                    sortValues[i] := orderCodeBlocks[(INT)i - 1]:Value()
+                NEXT
+                orderedRows:Add(SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount})
+            ELSE
+                AppendSelectResult(resultTable, fieldList, sourceValues)
+            ENDIF
+
+            recordCount++
+            IF !hasOrderBy .AND. maxRecords > 0 .AND. recordCount >= maxRecords
+                continueProcessing := FALSE
             ENDIF
         ENDDO
 
         IF aggregateMode
             VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, scalarMemos, subqueryResults)
             FOREACH VAR aggregateRow IN aggregateRows
-                LOCAL recordAdded := TRUE AS LOGIC
-                IF isDistinct
-                    recordAdded := distinctValues:Add(aggregateRow:Values)
+                IF isDistinct .AND. !distinctValues:Add(aggregateRow:Values)
+                    LOOP
                 ENDIF
-                IF recordAdded
-                    IF hasOrderBy
-                        orderedRows:Add(aggregateRow)
-                    ELSEIF maxRecords <= 0 .OR. recordCount < maxRecords
-                        AppendSelectResult(resultTable, fieldList, aggregateRow:Values)
-                    ENDIF
-                    recordCount++
+                IF hasOrderBy
+                    orderedRows:Add(aggregateRow)
+                ELSEIF maxRecords <= 0 .OR. recordCount < maxRecords
+                    AppendSelectResult(resultTable, fieldList, aggregateRow:Values)
                 ENDIF
+                recordCount++
             NEXT
         ENDIF
         RETURN
 
     PRIVATE STATIC METHOD FinalizeSelectExecution(state AS SqlSelectExecutionState) AS VOID
-        IF state:HasOrderBy
-            state:OrderedRows:Sort(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
-            LOCAL rowsToWrite := state:OrderedRows:Count AS LONG
-            IF state:MaxRecords > 0
-                rowsToWrite := Math.Min(rowsToWrite, state:MaxRecords)
+        VAR outputPlan := state:OutputPlan
+        IF outputPlan:HasOrderBy
+            outputPlan:OrderedRows:Sort(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
+            LOCAL rowsToWrite := outputPlan:OrderedRows:Count AS LONG
+            IF outputPlan:MaxRecords > 0
+                rowsToWrite := Math.Min(rowsToWrite, outputPlan:MaxRecords)
             ENDIF
             FOR LOCAL rowIndex := 0 AS LONG UPTO rowsToWrite - 1
-                AppendSelectResult(state:ResultTable, state:FieldList, state:OrderedRows[(INT)rowIndex]:Values)
+                AppendSelectResult(outputPlan:ResultTable, outputPlan:FieldList, outputPlan:OrderedRows[(INT)rowIndex]:Values)
             NEXT
         ENDIF
 
         state:SourceSet:CloseNewlyOpenedSources()
         // Set the result table as the current work area.
-        DbSelectArea(state:ResultTable)
+        DbSelectArea(outputPlan:ResultTable)
         RETURN
 
     PRIVATE STATIC METHOD CopySelectBranch(source AS FoxSelectContext, targetCursor AS STRING) AS FoxSelectContext
@@ -835,18 +701,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     STATIC METHOD CopySelectCursorToTable(cursorName AS STRING, targetTable AS STRING) AS VOID
-        LOCAL tablePath := AllTrim(targetTable) AS STRING
-        IF String.IsNullOrEmpty(Path.GetExtension(tablePath))
-            tablePath += ".DBF"
-        ENDIF
-        IF !Path.IsPathRooted(tablePath)
-            LOCAL defaultPath := SetDefault() AS STRING
-            IF String.IsNullOrEmpty(defaultPath)
-                defaultPath := Directory.GetCurrentDirectory()
-            ENDIF
-            tablePath := Path.Combine(defaultPath, tablePath)
-        ENDIF
-
+        LOCAL tablePath := SqlTableFiles.ResolveTablePath(targetTable) AS STRING
         LOCAL tableAlias := Path.GetFileNameWithoutExtension(tablePath) AS STRING
         IF Used(tableAlias)
             (tableAlias)->DbCloseArea()
@@ -855,15 +710,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF SetSafety()
                 THROW Error{"File exists: " + tablePath}
             ENDIF
-            File.Delete(tablePath)
-            VAR memoPath := Path.ChangeExtension(tablePath, ".FPT")
-            IF File.Exists(memoPath)
-                File.Delete(memoPath)
-            ENDIF
-            VAR indexPath := Path.ChangeExtension(tablePath, ".CDX")
-            IF File.Exists(indexPath)
-                File.Delete(indexPath)
-            ENDIF
+            SqlTableFiles.DeleteTableFiles(tablePath)
         ENDIF
 
         DbSelectArea(cursorName)
@@ -888,7 +735,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         DbSelectArea(tableAlias)
         RETURN
-
 
 END CLASS
 

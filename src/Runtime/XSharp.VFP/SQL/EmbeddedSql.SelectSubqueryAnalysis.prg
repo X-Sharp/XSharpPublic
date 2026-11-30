@@ -191,7 +191,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN
         ENDIF
         IF expression IS SqlBinaryExpressionContext VAR binaryExpression
-            IF IsArithmeticOperator(binaryExpression:Op:Type) .AND. ;
+            IF binaryExpression:Op:Type:IsArithmeticOperator() .AND. ;
                (IsSpecialFunctionValue(binaryExpression:Left) .OR. ;
                 IsSpecialFunctionValue(binaryExpression:Right))
                 THROW Error{Gencode.EG_DATATYPE, "SQL", "Operator/operand type mismatch"}
@@ -237,11 +237,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                    functionCall:FunctionToken:Type == XTokenType.INLIST
         ENDIF
         RETURN FALSE
-
-    PRIVATE STATIC METHOD IsArithmeticOperator(operatorType AS XTokenType) AS LOGIC
-        RETURN operatorType == XTokenType.PLUS .OR. operatorType == XTokenType.MINUS .OR. ;
-               operatorType == XTokenType.MULT .OR. operatorType == XTokenType.DIV .OR. ;
-               operatorType == XTokenType.MOD .OR. operatorType == XTokenType.EXP
 
     PRIVATE STATIC METHOD ValidateSelectSubqueries(query AS FoxSelectContext) AS VOID
         ValidateSpecialFunctionArithmetic(query)

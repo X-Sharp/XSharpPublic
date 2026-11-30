@@ -60,49 +60,38 @@ PUBLIC CLASS RecordBitmap
         RETURN
 
     PUBLIC METHOD And(o AS RecordBitmap) AS VOID
-        IF o == NULL
-            RETURN
-        ENDIF
-
-        // Ensure both arrays have the same length for operation
-        LOCAL otherBits AS BitArray
-        otherBits := BitArray{o:_bits}  // Clone the other to avoid modifying it
-
-        // Extend both arrays to the same length if needed
-        LOCAL maxLength AS LONG
-        maxLength := Math.Max(_bits:Length, o:_bits:Length)
-        IF _bits:Length < maxLength
-            _bits:Length := maxLength
-        ENDIF
-        IF otherBits:Length < maxLength
-            otherBits:Length := maxLength
-        ENDIF
-
-        // Perform the AND operation (modifies this instance's bits in place)
-        _bits:And(otherBits)
+        SELF:AlignAndApply(o, TRUE)
     END METHOD
 
     PUBLIC METHOD Or(o AS RecordBitmap) AS VOID
+        SELF:AlignAndApply(o, FALSE)
+    END METHOD
+
+    PRIVATE METHOD AlignAndApply(o AS RecordBitmap, isAnd AS LOGIC) AS VOID
         IF o == NULL
             RETURN
         ENDIF
 
-        // Ensure both arrays have the same length for operation
-        LOCAL otherBits AS BitArray
-        otherBits := BitArray{o:_bits}  // Clone the other to avoid modifying it
-
-        // Extend both arrays to the same length if needed
-        LOCAL maxLength AS LONG
-        maxLength := Math.Max(_bits:Length, o:_bits:Length)
-        IF _bits:Length < maxLength
-            _bits:Length := maxLength
+        // BitArray.And/Or mutate only SELF:_bits, so avoid cloning o:_bits in
+        // the common case where both bitmaps already share the same length.
+        LOCAL otherBits := o:_bits AS BitArray
+        IF _bits:Length != otherBits:Length
+            LOCAL maxLength := Math.Max(_bits:Length, otherBits:Length) AS LONG
+            IF _bits:Length < maxLength
+                _bits:Length := maxLength
+            ENDIF
+            IF otherBits:Length < maxLength
+                otherBits := BitArray{otherBits}
+                otherBits:Length := maxLength
+            ENDIF
         ENDIF
-        IF otherBits:Length < maxLength
-            otherBits:Length := maxLength
-        ENDIF
 
-        // Perform the OR operation (modifies this instance's bits in place)
-        _bits:Or(otherBits)
+        IF isAnd
+            _bits:And(otherBits)
+        ELSE
+            _bits:Or(otherBits)
+        ENDIF
+        RETURN
     END METHOD
 
     PUBLIC METHOD Not() AS VOID

@@ -19,6 +19,14 @@ INTERNAL STATIC CLASS QueryOptimizerDiagnostics
     INTERNAL STATIC IndexEqualitySeeks AS INT
 END CLASS
 
+INTERNAL CLASS SimpleComparisonInfo
+    INTERNAL TableName AS STRING
+    INTERNAL FieldExpression AS SqlExpressionContext
+    INTERNAL FieldName AS STRING
+    INTERNAL InvariantExpression AS SqlExpressionContext
+    INTERNAL NormalizedOperator AS XTokenType
+END CLASS
+
 PUBLIC CLASS QueryOptimizer
 
     PUBLIC STATIC METHOD OptimizeQuery(query AS SqlExpressionContext, recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
@@ -199,79 +207,86 @@ PUBLIC CLASS QueryOptimizer
 
         RETURN result
 
-    PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
-        LOCAL result := RecordBitmap{} as RecordBitmap
-        result:Length := recordCount
+    PRIVATE STATIC METHOD TryExtractSimpleComparison(compareExpr AS SqlCompareExpressionContext, ;
+        tableAliases AS Dictionary<STRING, STRING>, info OUT SimpleComparisonInfo) AS LOGIC
+        info := NULL
+        LOCAL leftDeps := compareExpr:Left:GetTableDependencies(tableAliases) AS IList<STRING>
+        LOCAL rightDeps := compareExpr:Right:GetTableDependencies(tableAliases) AS IList<STRING>
 
-        // Check dependencies - expression should depend on at most one table
-        LOCAL leftDeps := compareExpr:Left:GetTableDependencies(tableAliases) as IList<STRING>
-        LOCAL rightDeps := compareExpr:Right:GetTableDependencies(tableAliases) as IList<STRING>
-
-        LOCAL totalDeps := List<STRING>{} as List<STRING>
-        FOREACH VAR dep IN leftDeps
-            IF !totalDeps:Contains(dep)
-                totalDeps:Add(dep)
-            ENDIF
-        NEXT
-        FOREACH VAR dep IN rightDeps
-            IF !totalDeps:Contains(dep)
-                totalDeps:Add(dep)
-            ENDIF
-        NEXT
-
-        // Can only optimize if expression depends on single table
-        IF totalDeps:Count > 1
-            result:Fill()
-            RETURN result
-        ENDIF
-
-        // Determine which side is the field (table-dependent) and which is invariant
-        LOCAL fieldName := "" AS STRING
-        LOCAL tableName := "" AS STRING
+        LOCAL fieldExpr := NULL AS SqlExpressionContext
         LOCAL invariantExpr := NULL AS SqlExpressionContext
+        LOCAL fieldDeps := NULL AS IList<STRING>
         LOCAL fieldOnRight := FALSE AS LOGIC
 
-        IF leftDeps:Count == 0 .AND. rightDeps:Count > 0
-            // Right side is the field, left side is invariant value
-            IF IsInvariantExpression(compareExpr:Left)
-                fieldName := compareExpr:Right:ToString()
-                tableName := rightDeps[0]
-                invariantExpr := compareExpr:Left
-                fieldOnRight := TRUE
-            ENDIF
-        ELSEIF rightDeps:Count == 0 .AND. leftDeps:Count > 0
-            // Left side is the field, right side is invariant value
-            IF IsInvariantExpression(compareExpr:Right)
-                fieldName := compareExpr:Left:ToString()
-                tableName := leftDeps[0]
-                invariantExpr := compareExpr:Right
-            ENDIF
+        IF leftDeps:Count == 0 .AND. rightDeps:Count > 0 .AND. IsInvariantExpression(compareExpr:Left)
+            fieldExpr := compareExpr:Right
+            invariantExpr := compareExpr:Left
+            fieldDeps := rightDeps
+            fieldOnRight := TRUE
+        ELSEIF rightDeps:Count == 0 .AND. leftDeps:Count > 0 .AND. IsInvariantExpression(compareExpr:Right)
+            fieldExpr := compareExpr:Left
+            invariantExpr := compareExpr:Right
+            fieldDeps := leftDeps
+        ELSE
+            RETURN FALSE
         ENDIF
 
-        // If we couldn't identify field and invariant, fall back to full evaluation
-        IF invariantExpr == NULL
+        // Only single-table comparisons are eligible for bitmap optimization.
+        LOCAL tableName := fieldDeps[0] AS STRING
+        FOR LOCAL depIndex := 1 AS INT TO fieldDeps:Count - 1
+            IF !String.Equals(fieldDeps[depIndex], tableName, StringComparison.OrdinalIgnoreCase)
+                RETURN FALSE
+            ENDIF
+        NEXT
+        IF String.IsNullOrEmpty(tableName)
+            RETURN FALSE
+        ENDIF
+
+        LOCAL normalizedOp := compareExpr:Op:Type AS XTokenType
+        IF fieldOnRight
+            SWITCH normalizedOp
+            CASE XTokenType.LT;  normalizedOp := XTokenType.GT
+            CASE XTokenType.GT;  normalizedOp := XTokenType.LT
+            CASE XTokenType.LTE; normalizedOp := XTokenType.GTE
+            CASE XTokenType.GTE; normalizedOp := XTokenType.LTE
+            END SWITCH
+        ENDIF
+
+        LOCAL fieldName AS STRING
+        IF fieldExpr IS SqlNameExpressionContext VAR nameExpression
+            fieldName := nameExpression:Name
+        ELSE
+            fieldName := fieldExpr:ToString()
+        ENDIF
+
+        info := SimpleComparisonInfo{}
+        info:TableName := tableName
+        info:FieldExpression := fieldExpr
+        info:FieldName := fieldName
+        info:InvariantExpression := invariantExpr
+        info:NormalizedOperator := normalizedOp
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
+        LOCAL result := RecordBitmap{} AS RecordBitmap
+        result:Length := recordCount
+
+        LOCAL comparison AS SimpleComparisonInfo
+        IF !TryExtractSimpleComparison(compareExpr, tableAliases, OUT comparison)
             result:Fill()
             RETURN result
         ENDIF
 
-        // Get table name if not already resolved
-        IF String.IsNullOrEmpty(tableName)
-            IF totalDeps:Count > 0
-                tableName := totalDeps[0]
-            ELSE
-                result:Fill()
-                RETURN result
-            ENDIF
-        ENDIF
-
-        // Save current workarea and open target table
-        LOCAL savedArea := DbSelect() as DWORD
+        LOCAL tableName := comparison:TableName AS STRING
+        LOCAL savedArea := DbSelect() AS DWORD
+        LOCAL openedByOptimizer := FALSE AS LOGIC
 
         IF !DbSelectArea(tableName)
             IF !DbUseArea(TRUE, "DBFVFP", tableName, tableName, TRUE, FALSE)
                 result:Fill()
                 RETURN result
             ENDIF
+            openedByOptimizer := TRUE
         ENDIF
 
         LOCAL savedFilterActive := FALSE AS LOGIC
@@ -295,12 +310,11 @@ PUBLIC CLASS QueryOptimizer
             (tableName)->DbSetFilter(NULL)
 
             // Check if there are any orders/indexes available for optimization
-            LOCAL orderCount := DbOrderInfo(DBOI_ORDERCOUNT, 0, 0) as LONG
+            LOCAL orderCount := DbOrderInfo(DBOI_ORDERCOUNT, 0, 0) AS LONG
 
             IF orderCount > 0
-                // Try to use index-based seek instead of full table scan with filter
                 TRY
-                    VAR bitmap := EvaluateWithIndex(compareExpr, recordCount, tableName, leftDeps, rightDeps)
+                    VAR bitmap := EvaluateWithIndex(comparison, recordCount)
                     IF bitmap != NULL
                         RETURN bitmap
                     ENDIF
@@ -310,36 +324,12 @@ PUBLIC CLASS QueryOptimizer
                 END TRY
             ENDIF
 
-            // Build filter expression by replacing field reference with actual table->field syntax
-            LOCAL filterExpr := invariantExpr:ToResolvedString(tableAliases) as STRING
-            LOCAL opText := compareExpr:Op:Type as XTokenType
-            // The filter is evaluated in one table's work area, so use the bare
-            // field name instead of a source alias/table qualifier.
-            LOCAL fieldExpression AS SqlExpressionContext
-            IF fieldOnRight
-                fieldExpression := compareExpr:Right
-            ELSE
-                fieldExpression := compareExpr:Left
-            ENDIF
-            IF fieldExpression IS SqlNameExpressionContext VAR fieldNameExpression
-                fieldName := fieldNameExpression:Name
-            ENDIF
-
-            // If the field is on the right, reverse directional comparisons so
-            // the generated filter remains equivalent to the original predicate.
-            IF fieldOnRight
-                SWITCH opText
-                CASE XTokenType.LT; opText := XTokenType.GT
-                CASE XTokenType.GT; opText := XTokenType.LT
-                CASE XTokenType.LTE; opText := XTokenType.GTE
-                CASE XTokenType.GTE; opText := XTokenType.LTE
-                END SWITCH
-            ENDIF
             LOCAL opSymbol := "" AS STRING
-
-            SWITCH opText
+            SWITCH comparison:NormalizedOperator
             CASE XTokenType.EQ
                 opSymbol := "="
+            CASE XTokenType.EEQ
+                opSymbol := "=="
             CASE XTokenType.NEQ
                 opSymbol := "<>"
             CASE XTokenType.LT
@@ -352,30 +342,25 @@ PUBLIC CLASS QueryOptimizer
                 opSymbol := ">="
             END SWITCH
 
-            // Build the filter: unqualified field op invariant value.
-            LOCAL resolvedField := fieldName AS STRING
-
             // Use MCompile to evaluate the invariant expression and build filter
             LOCAL macroValue := "" AS STRING
             TRY
-                VAR cb := MCompile(invariantExpr:ToString())
+                VAR cb := MCompile(comparison:InvariantExpression:ToString())
                 IF cb != NULL
-                    LOCAL val := (OBJECT)cb:Eval(NULL) as OBJECT
+                    LOCAL val := (OBJECT)cb:Eval(NULL) AS OBJECT
                     IF val != NULL
                         macroValue := IIF(UsualType(val) == __UsualType.String, ;
-                            "\"" + AllTrim((STRING)val) + \""", val:ToString())
+                            Chr(34) + AllTrim((STRING)val) + Chr(34), val:ToString())
                     ENDIF
                 ENDIF
             CATCH AS Exception
-                // If macro evaluation fails, use the resolved string
-                macroValue := invariantExpr:ToResolvedString(tableAliases)
+                macroValue := comparison:InvariantExpression:ToResolvedString(tableAliases)
             END TRY
 
-            filterExpr := resolvedField + " " + opSymbol + " " + macroValue
+            LOCAL filterExpr := comparison:FieldName + " " + opSymbol + " " + macroValue AS STRING
 
             // Apply filter and scan records
             DbSetFilter(NULL)
-
             (tableName)->DbSetFilter(filterExpr)
             (tableName)->DbGoTop()
 
@@ -383,36 +368,36 @@ PUBLIC CLASS QueryOptimizer
                 VAR recNo := (LONG)(tableName)->RecNo()
                 result:SetMatchState(recNo, RecordBitmap.RecordMatchState.Match)
                 (tableName)->DbSkip(1)
-                IF (tableName)->Eof()
-                    EXIT
-                ENDIF
             ENDDO
 
         FINALLY
-            // Restore the caller's table filter after the temporary SQL predicate.
-            IF savedFilterActive
-                (tableName)->DbSetFilter(savedFilterBlock, savedFilterText)
+            IF openedByOptimizer
+                IF DbSelectArea(tableName)
+                    DbCloseArea()
+                ENDIF
             ELSE
-                (tableName)->DbSetFilter(NULL)
+                // Restore the caller's table filter and record position.
+                IF savedFilterActive
+                    (tableName)->DbSetFilter(savedFilterBlock, savedFilterText)
+                ELSE
+                    (tableName)->DbSetFilter(NULL)
+                ENDIF
+
+                IF savedRecordNumber > 0
+                    (tableName)->DbGoto(savedRecordNumber)
+                ENDIF
             ENDIF
 
-            IF savedRecordNumber > 0
-                (tableName)->DbGoto(savedRecordNumber)
-            ENDIF
-
-            // Restore workarea
             IF savedArea > 0
                 DbSelectArea(savedArea)
-            ELSE
-                DbCloseArea()
             ENDIF
         END TRY
 
         RETURN result
 
     PRIVATE STATIC METHOD EvaluateLogicExpression(logicExpr AS SqlLogicExpressionContext, recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
-        LOCAL leftBitmap := EvaluateOptimizableExpression(logicExpr:Left, recordCount, tableAliases) as RecordBitmap
-        LOCAL rightBitmap := EvaluateOptimizableExpression(logicExpr:Right, recordCount, tableAliases) as RecordBitmap
+        LOCAL leftBitmap := EvaluateOptimizableExpression(logicExpr:Left, recordCount, tableAliases) AS RecordBitmap
+        LOCAL rightBitmap := EvaluateOptimizableExpression(logicExpr:Right, recordCount, tableAliases) AS RecordBitmap
 
         // Apply the logical operator to combine the bitmaps
         SWITCH logicExpr:Op:Type
@@ -426,8 +411,8 @@ PUBLIC CLASS QueryOptimizer
 
         RETURN leftBitmap
 
-PRIVATE STATIC METHOD EvaluatePrefixExpression(prefixExpr AS SqlPrefixExpressionContext, recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
-        LOCAL innerBitmap := EvaluateOptimizableExpression(prefixExpr:Expr, recordCount, tableAliases) as RecordBitmap
+    PRIVATE STATIC METHOD EvaluatePrefixExpression(prefixExpr AS SqlPrefixExpressionContext, recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
+        LOCAL innerBitmap := EvaluateOptimizableExpression(prefixExpr:Expr, recordCount, tableAliases) AS RecordBitmap
 
         // Apply the prefix operator (currently only NOT is supported)
         SWITCH prefixExpr:Op:Type
@@ -439,134 +424,43 @@ PRIVATE STATIC METHOD EvaluatePrefixExpression(prefixExpr AS SqlPrefixExpression
 
         RETURN innerBitmap
 
-    PRIVATE STATIC METHOD EvaluateWithIndex(compareExpr AS SqlCompareExpressionContext, recordCount AS LONG, tableName AS STRING, leftDeps AS IList<STRING>, rightDeps AS IList<STRING>) AS RecordBitmap
-        LOCAL result := RecordBitmap{} as RecordBitmap
-        result:Length := recordCount
-
-        // Determine which side is the field (table-dependent) and which is invariant value
-        LOCAL opText := compareExpr:Op:Type as XTokenType
-
+    PRIVATE STATIC METHOD EvaluateWithIndex(comparison AS SimpleComparisonInfo, recordCount AS LONG) AS RecordBitmap
+        LOCAL opText := comparison:NormalizedOperator AS XTokenType
         IF opText != XTokenType.EQ .AND. opText != XTokenType.LT .AND. ;
            opText != XTokenType.LTE .AND. opText != XTokenType.GT .AND. opText != XTokenType.GTE
             RETURN NULL
         ENDIF
-        LOCAL invariantValue := NULL AS OBJECT
-        LOCAL fieldName := "" AS STRING
-        LOCAL fieldOnRight := FALSE AS LOGIC
-
-        IF leftDeps:Count == 0 .AND. rightDeps:Count > 0
-            // Right side is the field, left side is the value
-            IF IsInvariantExpression(compareExpr:Left)
-                IF compareExpr:Right IS SqlNameExpressionContext VAR rightName
-                    fieldName := rightName:Name
-                ELSE
-                    RETURN NULL
-                ENDIF
-                fieldOnRight := TRUE
-                TRY
-                    invariantValue := TryEvaluateIndexInvariant(compareExpr:Left)
-                    IF invariantValue == NULL
-                        RETURN NULL
-                    ENDIF
-                CATCH AS Exception
-                    RETURN NULL  // Fall back to filter approach
-                END TRY
-            ELSE
-                RETURN NULL
-            ENDIF
-        ELSEIF rightDeps:Count == 0 .AND. leftDeps:Count > 0
-            // Left side is the field, right side is the value
-            IF IsInvariantExpression(compareExpr:Right)
-                IF compareExpr:Left IS SqlNameExpressionContext VAR leftName
-                    fieldName := leftName:Name
-                ELSE
-                    RETURN NULL
-                ENDIF
-                TRY
-                    invariantValue := TryEvaluateIndexInvariant(compareExpr:Right)
-                    IF invariantValue == NULL
-                        RETURN NULL
-                    ENDIF
-                CATCH AS Exception
-                    RETURN NULL  // Fall back to filter approach
-                END TRY
-            ELSE
-                RETURN NULL
-            ENDIF
-        ELSE
-            RETURN NULL  // Both sides depend on table or neither does - can't optimize
+        IF !(comparison:FieldExpression IS SqlNameExpressionContext) .OR. String.IsNullOrEmpty(comparison:FieldName)
+            RETURN NULL
         ENDIF
 
+        LOCAL invariantValue := TryEvaluateIndexInvariant(comparison:InvariantExpression) AS OBJECT
         IF invariantValue == NULL
             RETURN NULL
         ENDIF
-        IF String.IsNullOrEmpty(fieldName)
-            RETURN NULL
-        ENDIF
-
-        IF fieldOnRight
-            SWITCH opText
-            CASE XTokenType.LT; opText := XTokenType.GT
-            CASE XTokenType.GT; opText := XTokenType.LT
-            CASE XTokenType.LTE; opText := XTokenType.GTE
-            CASE XTokenType.GTE; opText := XTokenType.LTE
-            END SWITCH
-        ENDIF
 
         // A seek uses the currently selected order. Do not use it unless that
-        // order is a plain, unfiltered key on this exact field; a different,
-        // composite, expression, or conditional order could produce false
-        // negatives in the candidate bitmap.
-        IF !IsActiveSimpleFieldOrder(tableName, fieldName)
+        // order is a plain, unfiltered, unscoped key on this exact field.
+        LOCAL tableName := comparison:TableName AS STRING
+        IF !SqlIndexHelper.IsActiveSimpleFieldOrder(tableName, comparison:FieldName, FALSE)
             RETURN NULL
         ENDIF
         System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
 
-        LOCAL descending := (LOGIC)(tableName)->DbOrderInfo(DBOI_ISDESC, "", NIL) AS LOGIC
+        LOCAL result := RecordBitmap{} AS RecordBitmap
+        result:Length := recordCount
 
         IF opText == XTokenType.EQ
             // Seek both ends of the duplicate run. The bitmap remains keyed by
             // physical RecNo so results from different index orders compose.
-            CoreDb.Seek(invariantValue, FALSE, FALSE)
-            IF !CoreDb.Found()
-                RETURN result
-            ENDIF
-            LOCAL firstRecNo := (LONG)CoreDb.Recno() AS LONG
-            CoreDb.Seek(invariantValue, FALSE, TRUE)
-            IF !CoreDb.Found()
-                RETURN NULL
-            ENDIF
-            LOCAL lastRecNo := (LONG)CoreDb.Recno() AS LONG
-            CoreDb.Seek(invariantValue, FALSE, FALSE)
-            IF (LONG)CoreDb.Recno() != firstRecNo
-                RETURN NULL
-            ENDIF
-            // DbSkip(1) always advances to the next entry in the active order,
-            // including when that order is descending. The key direction only
-            // changes how ranges are traversed; it must not reverse a duplicate
-            // run walk between the first and last seek results.
-            LOCAL traversed AS LONG
-            traversed := 0
-            LOCAL reachedLast AS LOGIC
-            reachedLast := FALSE
-            DO WHILE traversed < recordCount .AND. !CoreDb.Eof() .AND. !CoreDb.Bof()
-                VAR physicalRecNo := (LONG)CoreDb.Recno()
-                result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match)
-                IF physicalRecNo == lastRecNo
-                    reachedLast := TRUE
-                    EXIT
-                ENDIF
-                CoreDb.Skip(1)
-                traversed++
-            ENDDO
-            // Do not return a partial bitmap if the index navigation did not
-            // reach the endpoint. The caller will use the safe scan fallback.
-            IF !reachedLast
+            IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(invariantValue, recordCount, ;
+                { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) })
                 RETURN NULL
             ENDIF
             RETURN result
         ENDIF
 
+        LOCAL descending := (LOGIC)(tableName)->DbOrderInfo(DBOI_ISDESC, "", NIL) AS LOGIC
         LOCAL skipDirection := 1 AS LONG
         LOCAL seekLast := FALSE AS LOGIC
         SWITCH opText
@@ -585,7 +479,6 @@ PRIVATE STATIC METHOD EvaluatePrefixExpression(prefixExpr AS SqlPrefixExpression
         END SWITCH
         CoreDb.Seek(invariantValue, TRUE, seekLast)
         IF descending
-            seekLast := !seekLast
             skipDirection := -skipDirection
         ENDIF
         IF opText == XTokenType.LT .OR. opText == XTokenType.GT
@@ -622,13 +515,7 @@ PRIVATE STATIC METHOD EvaluatePrefixExpression(prefixExpr AS SqlPrefixExpression
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpr
             RETURN IsInvariantExpression(parenExpr:Expr)
         ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpr
-            IF binaryExpr:Op == NULL .OR. ;
-               (binaryExpr:Op:Type != XTokenType.PLUS .AND. ;
-                binaryExpr:Op:Type != XTokenType.MINUS .AND. ;
-                binaryExpr:Op:Type != XTokenType.MULT .AND. ;
-                binaryExpr:Op:Type != XTokenType.DIV .AND. ;
-                binaryExpr:Op:Type != XTokenType.MOD .AND. ;
-                binaryExpr:Op:Type != XTokenType.EXP)
+            IF binaryExpr:Op == NULL .OR. !binaryExpr:Op:Type:IsArithmeticOperator()
                 RETURN FALSE
             ENDIF
             RETURN IsInvariantExpression(binaryExpr:Left) .AND. ;
@@ -640,29 +527,6 @@ PRIVATE STATIC METHOD EvaluatePrefixExpression(prefixExpr AS SqlPrefixExpression
                    IsInvariantExpression(prefixExpr:Expr)
         ENDIF
         RETURN FALSE
-
-    PRIVATE STATIC METHOD IsActiveSimpleFieldOrder(tableName AS STRING, fieldName AS STRING) AS LOGIC
-        TRY
-            VAR orderNumber := (LONG)(tableName)->DbOrderInfo(DBOI_NUMBER, "", NIL)
-            IF orderNumber <= 0
-                RETURN FALSE
-            ENDIF
-            VAR keyExpression := (USUAL)(tableName)->DbOrderInfo(DBOI_EXPRESSION, "", orderNumber)
-            VAR condition := (USUAL)(tableName)->DbOrderInfo(DBOI_CONDITION, "", orderNumber)
-            IF keyExpression:IsNull
-                RETURN FALSE
-            ENDIF
-            IF !condition:IsNull .AND. !String.IsNullOrWhiteSpace(condition:ToString())
-                RETURN FALSE
-            ENDIF
-            LOCAL matchesField := String.Equals(keyExpression:ToString():Trim(), fieldName:Trim(), StringComparison.OrdinalIgnoreCase) AS LOGIC
-            IF !matchesField
-                RETURN FALSE
-            ENDIF
-            RETURN TRUE
-        CATCH AS Exception
-            RETURN FALSE
-        END TRY
 
 END CLASS
 

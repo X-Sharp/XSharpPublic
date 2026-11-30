@@ -30,10 +30,10 @@ FUNCTION CpConvert(nCurrentCodePage AS USUAL, nNewCodePage AS USUAL, cExpression
         RETURN cExpression
     ENDIF
     IF ! CodePageHelpers.IsSupported(nFrom)
-        THROW Error.ArgumentError(__FUNCTION__, nameof(nCurrentCodePage), "Code page number is invalid", 1)
+        THROW Error.ArgumentError(__FUNCTION__, nameof(nCurrentCodePage), i"Code page number {nFrom} is invalid", 1)
     ENDIF
     IF ! CodePageHelpers.IsSupported(nTo)
-        THROW Error.ArgumentError(__FUNCTION__, nameof(nNewCodePage), "Code page number is invalid", 2)
+        THROW Error.ArgumentError(__FUNCTION__, nameof(nNewCodePage), i"Code page number {nTo} is invalid", 2)
     ENDIF
 
     // A binary value comes back as binary, like in VFP
@@ -48,7 +48,7 @@ END FUNCTION
 INTERNAL STATIC CLASS CodePageHelpers
     // The code pages that CPCONVERT() accepts in VFP.
     // 620 (Mazovia) and 895 (Kamenicky) are not here because .NET has no encoding for them.
-    PRIVATE STATIC INITONLY _codePages := <LONG>{437, 737, 850, 852, 857, 861, 863, 865, 866, 874, ;
+    PRIVATE STATIC INITONLY _codePages := <LONG>{437, 620, 737, 850, 852, 857, 861, 863, 865, 866, 874, 895,;
         932, 936, 949, 950, 1250, 1251, 1252, 1253, 1254, 1257, 10000, 10006, 10007, 10029} AS LONG[]
 
     INTERNAL STATIC METHOD IsSupported(nCodePage AS LONG) AS LOGIC

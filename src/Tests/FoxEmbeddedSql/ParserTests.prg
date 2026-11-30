@@ -1093,10 +1093,63 @@ FUNCTION TestSqlParser () AS VOID
     IF !rejectedDanglingOperator
         THROW Exception{"Parser accepted a dangling OR operator"}
     ENDIF
+
+    TestCreateViewAndAstChildTraversal()
 RETURN
 
+FUNCTION TestCreateViewAndAstChildTraversal() AS VOID
+    LOCAL viewCtx AS FoxCreateViewContext
+    VAR parser := SQLParser.FromCommand("CREATE SQL VIEW LocalView AS SELECT Id, Label AS DispLabel FROM ViewSource WHERE Label = 'AS REMOTE'")
+    IF !parser:ParseCreateViewStatement(OUT viewCtx)
+        THROW Exception{"Failed to parse CREATE SQL VIEW with quoted keywords: " + parser:Error}
+    ENDIF
+    IF viewCtx:Name != "LocalView" .OR. viewCtx:HasUnsupportedRemoteOptions
+        THROW Exception{"CREATE SQL VIEW misclassified quoted REMOTE/AS literal as view option"}
+    ENDIF
+    IF viewCtx:SelectSql != "SELECT Id, Label AS DispLabel FROM ViewSource WHERE Label = 'AS REMOTE'"
+        THROW Exception{"CREATE SQL VIEW did not preserve SELECT text: " + viewCtx:SelectSql}
+    ENDIF
+    IF viewCtx:SelectContext == NULL .OR. viewCtx:SelectContext:SelectList:Count != 2
+        THROW Exception{"CREATE SQL VIEW did not parse embedded SELECT AST"}
+    ENDIF
+
+    parser := SQLParser.FromCommand("CREATE VIEW SimpleView AS SELECT Id FROM ViewSource")
+    IF !parser:ParseCreateViewStatement(OUT viewCtx) .OR. viewCtx:Name != "SimpleView" .OR. viewCtx:HasUnsupportedRemoteOptions
+        THROW Exception{"CREATE VIEW without optional SQL keyword should parse cleanly"}
+    ENDIF
+
+    parser := SQLParser.FromCommand("CREATE SQL VIEW RemoteView REMOTE AS SELECT Id FROM ViewSource")
+    IF !parser:ParseCreateViewStatement(OUT viewCtx) .OR. !viewCtx:HasUnsupportedRemoteOptions
+        THROW Exception{"CREATE VIEW REMOTE should flag unsupported remote options"}
+    ENDIF
+
+    parser := SQLParser.FromCommand("CREATE SQL VIEW ShareView CONNECTION MyConn SHARE AS SELECT Id FROM ViewSource")
+    IF !parser:ParseCreateViewStatement(OUT viewCtx) .OR. !viewCtx:HasUnsupportedRemoteOptions
+        THROW Exception{"CREATE VIEW CONNECTION/SHARE should flag unsupported remote options"}
+    ENDIF
+
+    parser := SQLParser.FromCommand("CREATE VIEW BrokenView AS")
+    IF parser:ParseCreateViewStatement(OUT viewCtx)
+        THROW Exception{"CREATE VIEW without SELECT should fail parsing"}
+    ENDIF
+
+    // Verify ForEachChild visits IN-list value/items and aggregate arguments.
+    VAR inListExpr := ParseSqlExpressionForTest("a IN (1, 2, 3)")
+    LOCAL inListChildCount := 0 AS INT
+    inListExpr:ForEachChild({ child => inListChildCount++ })
+    IF inListChildCount != 4
+        THROW Exception{"ForEachChild on SqlInListExpressionContext should visit value + 3 items, got: " + inListChildCount:ToString()}
+    ENDIF
+
+    VAR aggregateExpr := ParseSqlExpressionForTest("SUM(amount + 1)")
+    LOCAL aggChildCount := 0 AS INT
+    aggregateExpr:ForEachChild({ child => aggChildCount++ })
+    IF aggChildCount != 1
+        THROW Exception{"ForEachChild on SqlAggregateExpressionContext should visit argument, got: " + aggChildCount:ToString()}
+    ENDIF
+    RETURN
+
 FUNCTION ParseSqlExpressionForTest(expression AS STRING) AS SqlExpressionContext
-    VAR lexer := XSqlLexer{expression}
-    RETURN SqlParser{XTokenList{lexer:AllTokens()}}:ParseExpressionContext()
+    RETURN SQLParser.FromCommand(expression):ParseExpressionContext()
 
 

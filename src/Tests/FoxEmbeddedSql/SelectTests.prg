@@ -3995,3 +3995,132 @@ FUNCTION TestLeftOuterJoin() AS VOID
     USE IN outer_group_right
     RETURN
 
+FUNCTION TestRefactoringRegressions() AS VOID
+    // 1. FieldInTable must not falsely claim missing unqualified identifiers
+    //    belong to the currently selected work area.
+    CREATE CURSOR reg_active (Id I, Name C(10))
+    INSERT INTO reg_active VALUES (1, "alpha")
+    DbSelectArea("reg_active")
+    VAR activeAliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
+    activeAliases["REG_ACTIVE"] := "REG_ACTIVE"
+    VAR missingExpr := ParseSqlExpressionForTest("MissingField")
+    VAR missingDeps := missingExpr:GetTableDependencies(activeAliases)
+    IF missingDeps:Count != 0
+        USE IN reg_active
+        THROW Exception{"FieldInTable falsely matched missing identifier against the active work area"}
+    ENDIF
+    VAR resolvedMissing := missingExpr:ToResolvedString(activeAliases)
+    IF resolvedMissing != "MissingField"
+        USE IN reg_active
+        THROW Exception{"Missing unqualified identifier should stay unqualified, got: " + resolvedMissing}
+    ENDIF
+    USE IN reg_active
+
+    // 2. ALTER TABLE DROP COLUMN should use token matching so a string literal
+    //    in an index expression does not block dropping an unrelated column.
+    LOCAL alterDir := System.IO.Path.Combine(System.IO.Path.GetTempPath(), ;
+        "xs_sql_reg_" + System.Guid.NewGuid():ToString("N")) AS STRING
+    System.IO.Directory.CreateDirectory(alterDir)
+    LOCAL alterTablePath := System.IO.Path.Combine(alterDir, "reg_alter.dbf") AS STRING
+    TRY
+        CREATE TABLE (alterTablePath) (Id I, Note C(10), Extra C(10))
+        INSERT INTO reg_alter VALUES (1, "first", "x")
+        DbSelectArea("reg_alter")
+        IF !DbCreateOrder("TagLit", System.IO.Path.ChangeExtension(alterTablePath, ".cdx"), ;
+                          "IIF(Id > 0, 'EXTRA', 'NONE')")
+            THROW Exception{"Could not create literal-expression index for ALTER TABLE regression test"}
+        ENDIF
+        ALTER TABLE reg_alter DROP COLUMN Extra
+        IF FieldPos("Extra") != 0
+            THROW Exception{"ALTER TABLE DROP COLUMN Extra should succeed when EXTRA appears only inside a string literal"}
+        ENDIF
+
+        IF !DbCreateOrder("TagNote", System.IO.Path.ChangeExtension(alterTablePath, ".cdx"), "Note")
+            THROW Exception{"Could not create Note index for ALTER TABLE regression test"}
+        ENDIF
+        LOCAL droppedIndexedColumn := FALSE AS LOGIC
+        TRY
+            ALTER TABLE reg_alter DROP COLUMN Note
+            droppedIndexedColumn := TRUE
+        CATCH AS Exception
+            droppedIndexedColumn := FALSE
+        END TRY
+        IF droppedIndexedColumn
+            THROW Exception{"ALTER TABLE DROP COLUMN Note should still reject columns referenced by an index key"}
+        ENDIF
+    FINALLY
+        IF Used("reg_alter")
+            USE IN reg_alter
+        ENDIF
+        IF System.IO.Directory.Exists(alterDir)
+            System.IO.Directory.Delete(alterDir, TRUE)
+        ENDIF
+    END TRY
+
+    // 3. UNION deduplication with HashSet + SqlUnionRowComparer across mixed
+    //    numeric types, NULLs, and ORDER BY.
+    CREATE CURSOR reg_u1 (Id N(5) NULL, Label C(15) NULL)
+    CREATE CURSOR reg_u2 (Id I NULL, Label C(15) NULL)
+    FOR LOCAL n := 1 AS INT TO 40
+        INSERT INTO reg_u1 VALUES (n, "Item" + AllTrim(Str(n)))
+        INSERT INTO reg_u2 VALUES (n + 20, "Item" + AllTrim(Str(n + 20)))
+    NEXT
+    INSERT INTO reg_u1 VALUES (NULL, NULL)
+    INSERT INTO reg_u2 VALUES (NULL, NULL)
+
+    SELECT Id, Label FROM reg_u1 UNION SELECT Id, Label FROM reg_u2 ORDER BY Id INTO CURSOR reg_union_out
+    // 1..40 U 21..60 = 60 distinct numeric rows + 1 deduplicated NULL row = 61 rows
+    VerifyTable(61, "UNION should deduplicate overlapping cross-type numeric, padded string, and NULL rows", TRUE)
+    USE IN reg_u1
+    USE IN reg_u2
+
+    // 4. UPDATE with FROM indexing and arithmetic wrapping a correlated scalar subquery.
+    CREATE CURSOR reg_upd_tgt (Id I, Score N(10, 2))
+    CREATE CURSOR reg_upd_src (Id I, Bonus N(10, 2))
+    FOR LOCAL n := 1 AS INT TO 25
+        INSERT INTO reg_upd_tgt VALUES (n, n * 10)
+        IF n % 2 == 0
+            INSERT INTO reg_upd_src VALUES (n, n * 1.5)
+        ENDIF
+    NEXT
+
+    UPDATE reg_upd_tgt ;
+        SET Score = (SELECT s.Bonus FROM reg_upd_src s WHERE s.Id = reg_upd_tgt.Id) + 100 ;
+        WHERE Id = 4
+    SELECT Score FROM reg_upd_tgt WHERE Id = 4 INTO CURSOR reg_upd_check1
+    VerifyTable(1, "UPDATE SET arithmetic wrapping correlated scalar subquery should evaluate without per-row MCompile", TRUE, { {106.00} })
+
+    UPDATE reg_upd_tgt ;
+        SET Score = reg_upd_tgt.Score + reg_upd_src.Bonus ;
+        FROM reg_upd_tgt INNER JOIN reg_upd_src ON reg_upd_tgt.Id = reg_upd_src.Id ;
+        WHERE reg_upd_tgt.Id = 6
+    SELECT Score FROM reg_upd_tgt WHERE Id = 6 INTO CURSOR reg_upd_check2
+    VerifyTable(1, "UPDATE FROM indexed sourceRows should apply exact target-row updates", TRUE, { {69.00} })
+
+    USE IN reg_upd_tgt
+    USE IN reg_upd_src
+
+    // 5. Subquery + derived-table AST reuse: running the same parsed FoxSelectContext
+    //    twice must succeed without stale AST mutation.
+    CREATE CURSOR reg_reuse_a (Id I, GroupId I)
+    CREATE CURSOR reg_reuse_b (GroupId I, Val I)
+    INSERT INTO reg_reuse_a VALUES (1, 10)
+    INSERT INTO reg_reuse_a VALUES (2, 20)
+    INSERT INTO reg_reuse_b VALUES (10, 100)
+    INSERT INTO reg_reuse_b VALUES (20, 200)
+
+    VAR reusableQuery := XSharp.VFP.FoxEmbeddedSQL.ParseSqlSelect( ;
+        "SELECT a.Id, (SELECT b.Val FROM reg_reuse_b b WHERE b.GroupId = a.GroupId) + 5 AS Total " + ;
+        "FROM reg_reuse_a a WHERE a.GroupId IN (SELECT b.GroupId FROM reg_reuse_b b) ORDER BY a.Id INTO CURSOR reg_reuse_out")
+    XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(reusableQuery)
+    VerifyTable(2, "First execution of parsed subquery AST should return expected rows", TRUE, { {1, 105}, {2, 205} })
+
+    INSERT INTO reg_reuse_b VALUES (30, 300)
+    INSERT INTO reg_reuse_a VALUES (3, 30)
+    XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(reusableQuery)
+    VerifyTable(3, "Second execution of the same parsed AST should reflect updated data without stale subquery state", TRUE, { {1, 105}, {2, 205}, {3, 305} })
+
+    USE IN reg_reuse_a
+    USE IN reg_reuse_b
+    RETURN
+

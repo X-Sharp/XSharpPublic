@@ -429,7 +429,7 @@ namespace Microsoft.VisualStudio.Project
 
                 // we should be using the buildProject parameter here, but this isn't implemented in MPF
                 MSBuild.ProjectProperty buildProperty = config.GetMsBuildProperty(this.propertyName, resetCache);
-                if (buildProperty.IsImported && buildProperty.Predecessor != null && !buildProperty.Predecessor.IsImported)
+                if (buildProperty != null && buildProperty.IsImported && buildProperty.Predecessor != null && !buildProperty.Predecessor.IsImported)
                 {
                     buildProperty = buildProperty.Predecessor;
                 }

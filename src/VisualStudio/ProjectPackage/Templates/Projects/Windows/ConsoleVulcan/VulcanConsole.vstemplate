@@ -7,7 +7,7 @@
     <PreviewImage>VulcanConsole.png</PreviewImage>
     <TemplateID>XSharp.VulcanConsole</TemplateID>
     <ProjectType>XSharp</ProjectType>
-    <RequiredFrameworkVersion>2.0</RequiredFrameworkVersion>
+    <RequiredFrameworkVersion>4.7</RequiredFrameworkVersion>
     <SortOrder>1</SortOrder>
     <NumberOfParentCategoriesToRollUp>1</NumberOfParentCategoriesToRollUp>
     <CreateNewFolder>true</CreateNewFolder>
@@ -20,7 +20,7 @@
   </TemplateData>
   <TemplateContent>
     <Project File="VulcanConsole.xsproj" ReplaceParameters="true">
-      <!-- 
+      <!--
       These are the items which will show up when a new project is created using the custom project system.
       Items referenced in here must also be referenced in the project file.
       -->

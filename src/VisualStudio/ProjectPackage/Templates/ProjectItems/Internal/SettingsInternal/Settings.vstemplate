@@ -5,7 +5,7 @@
     <Description>A hidden settings file</Description>
     <TemplateID>XSharp.Settings.Internal</TemplateID>
     <ProjectType>XSharp</ProjectType>
-    <RequiredFrameworkVersion>2.0</RequiredFrameworkVersion>
+    <RequiredFrameworkVersion>4.0</RequiredFrameworkVersion>
     <DefaultName>Settings.settings</DefaultName>
     <Hidden>true</Hidden>
   </TemplateData>

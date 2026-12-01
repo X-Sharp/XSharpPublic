@@ -11,7 +11,7 @@
     <CreateNewFolder>true</CreateNewFolder>
     <DefaultName>NUnitTestClassLibrary</DefaultName>
     <ProvideDefaultName>true</ProvideDefaultName>
-    <RequiredFrameworkVersion>2.0</RequiredFrameworkVersion>
+    <RequiredFrameworkVersion>4.0</RequiredFrameworkVersion>
     <PreviewImage>NUnitTestClassLibrary.png</PreviewImage>
     <LanguageTag Value="X#" />
     <PlatformTag Value="Windows" />

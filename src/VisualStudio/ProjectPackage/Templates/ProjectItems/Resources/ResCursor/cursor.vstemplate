@@ -6,7 +6,7 @@
     <TemplateID>XSharp.Cursor</TemplateID>
     <Icon>Cursor.PNG</Icon>
     <ProjectType>XSharp</ProjectType>
-    <RequiredFrameworkVersion>2.0</RequiredFrameworkVersion>
+    <RequiredFrameworkVersion>4.0</RequiredFrameworkVersion>
     <NumberOfParentCategoriesToRollUp>1</NumberOfParentCategoriesToRollUp>
     <DefaultName>Cursor.cur</DefaultName>
   </TemplateData>

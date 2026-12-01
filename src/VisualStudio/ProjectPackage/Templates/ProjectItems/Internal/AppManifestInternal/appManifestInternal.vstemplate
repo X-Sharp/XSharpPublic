@@ -5,7 +5,7 @@
     <Description>A hidden app.manifest</Description>
     <TemplateID>XSharp.AppManifestInternal</TemplateID>
     <ProjectType>XSharp</ProjectType>
-    <RequiredFrameworkVersion>2.0</RequiredFrameworkVersion>
+    <RequiredFrameworkVersion>4.0</RequiredFrameworkVersion>
     <DefaultName>app.manifest</DefaultName>
     <Hidden>true</Hidden>
   </TemplateData>

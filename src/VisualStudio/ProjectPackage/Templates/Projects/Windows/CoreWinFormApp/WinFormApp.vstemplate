@@ -7,7 +7,7 @@
     <PreviewImage>WinFormApp.png</PreviewImage>
     <TemplateID>XSharp.WindowsFormsApplication</TemplateID>
     <ProjectType>XSharp</ProjectType>
-    <RequiredFrameworkVersion>2.0</RequiredFrameworkVersion>
+    <RequiredFrameworkVersion>4.7</RequiredFrameworkVersion>
     <SortOrder>100</SortOrder>
     <NumberOfParentCategoriesToRollUp>1</NumberOfParentCategoriesToRollUp>
     <CreateNewFolder>true</CreateNewFolder>

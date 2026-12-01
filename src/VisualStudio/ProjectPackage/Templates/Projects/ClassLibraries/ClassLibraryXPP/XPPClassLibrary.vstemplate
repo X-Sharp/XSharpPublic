@@ -12,7 +12,7 @@
     <CreateNewFolder>true</CreateNewFolder>
     <DefaultName>ClassLibrary</DefaultName>
     <ProvideDefaultName>true</ProvideDefaultName>
-    <RequiredFrameworkVersion>2.0</RequiredFrameworkVersion>
+    <RequiredFrameworkVersion>4.7</RequiredFrameworkVersion>
     <LanguageTag Value="X#" />
     <PlatformTag Value="Windows" />
     <ProjectTypeTag Value="Library" />
@@ -20,7 +20,7 @@
   </TemplateData>
   <TemplateContent>
     <Project File="XPPClassLibrary.xsproj" ReplaceParameters="true">
-      <!-- 
+      <!--
       These are the items which will show up when a new project is created using the custom project system.
       Items referenced in here must also be referenced in the project file.
       -->

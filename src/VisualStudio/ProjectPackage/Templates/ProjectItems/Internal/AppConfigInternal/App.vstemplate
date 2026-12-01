@@ -5,7 +5,7 @@
     <Description>A hidden app.config</Description>
     <TemplateID>XSharp.AppConfig.Internal</TemplateID>
     <ProjectType>XSharp</ProjectType>
-    <RequiredFrameworkVersion>2.0</RequiredFrameworkVersion>
+    <RequiredFrameworkVersion>4.0</RequiredFrameworkVersion>
     <DefaultName>App.config</DefaultName>
     <Hidden>true</Hidden>
   </TemplateData>

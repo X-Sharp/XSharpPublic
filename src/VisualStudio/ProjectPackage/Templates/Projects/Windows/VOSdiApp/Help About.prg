@@ -46,7 +46,7 @@ method PostInit(oParent,uExtra)
 	sVer := SubStr(sVer, RAt2(" ", sVer)+1)
 	oDCAboutText:CurrentText := _CHR(13)+" $safeprojectname$"+_CHR(13)+_CHR(13);
 		+" X# Version "+sVer+_CHR(13)+_CHR(13);
-		+" Copyright (c) XSharp BV 2015-2022"
+		+" Copyright (c) XSharp BV 2015 - $year$"
 
 	var point := oCCPushButton1:Origin
     point:x := self:oDCFixedBitmap1:Origin:x

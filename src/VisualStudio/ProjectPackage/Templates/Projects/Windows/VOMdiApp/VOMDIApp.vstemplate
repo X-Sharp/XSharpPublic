@@ -7,7 +7,7 @@
     <PreviewImage>VOMDIApp.png</PreviewImage>
     <TemplateID>XSharp.VOMDIApplication</TemplateID>
     <ProjectType>XSharp</ProjectType>
-    <RequiredFrameworkVersion>4.6</RequiredFrameworkVersion>
+    <RequiredFrameworkVersion>4.7</RequiredFrameworkVersion>
     <SortOrder>1000</SortOrder>
     <CreateNewFolder>true</CreateNewFolder>
     <DefaultName>VOMDIApp</DefaultName>

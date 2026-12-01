@@ -1559,10 +1559,8 @@
         <remarks>
             Note that CPConvert( ) isn't required for normal cross-platform functioning of the product.
             It is used strictly to access the underlying translation facilities of X#.
-            For example, if the variable <c>gcCharExpr</c> contains a character that looks like on the Macintosh (in code page 10000)
-            then CPConvert( ) will return a character that looks like  in Microsoft Windows (code page 1252):
+            Example: This will convert a string from the Macintosh Codepage 1000 to the Microsoft Windows page 1252:
              <code language="X#">CPConvert(10000, 1252, gcCharExpr)</code>
-            For additional information on code pages and X#'s international support, see Code Pages Supported by X# and Developing International Applications.
         </remarks>
     </cpconvert>
     <cpcurrent>

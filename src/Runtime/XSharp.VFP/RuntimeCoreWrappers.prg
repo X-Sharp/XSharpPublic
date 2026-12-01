@@ -379,6 +379,12 @@ FUNCTION OS(nType := 0 AS INT) AS STRING
 FUNCTION OemToAnsi(cOemString AS STRING) AS STRING
     RETURN XSharp.Core.Functions.Oem2Ansi(cOemString)
 
+/// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/ansitooem/*" />
+[FoxProFunction("ANSITOOEM", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.Low)];
+FUNCTION AnsiToOem(cAnsiString AS STRING) AS STRING
+    RETURN XSharp.Core.Functions.Ansi2Oem(cAnsiString)
+
+
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/set/*" />
 [FoxProFunction("SET", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Set(cSETCommand, newValue) AS USUAL CLIPPER

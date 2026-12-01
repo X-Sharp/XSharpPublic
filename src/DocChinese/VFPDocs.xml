@@ -1582,13 +1582,11 @@
             指定要转换的字符表达式。
         </param>
         <remarks>
-            请注意，CPConvert()对于产品的正常跨平台功能并不是必需的。
-            它仅用于访问X#的底层翻译功能。
-            例如，如果变量<c>gcCharExpr</c>在Macintosh上（代码页10000）包含一个看起来像的字符，
-            那么CPConvert()将返回一个在Microsoft Windows（代码页1252）中看起来像的字符：
-             <code language="X#">CPConvert(10000, 1252, gcCharExpr)</code>
-            有关代码页和X#国际化支持的更多信息，请参阅X#支持的代码页和开发国际化应用程序。
-        </remarks>
+            请注意，产品在正常的跨平台运行过程中并不需要使用 CPConvert( )。
+            该函数仅用于访问 X# 底层的转换功能。
+            示例：以下代码将字符串从 Macintosh 代码页 1000 转换为 Microsoft Windows 代码页 1252：
+            <code language="X#">CPConvert(10000, 1252, gcCharExpr)</code>
+          </remarks>
     </cpconvert>
 
     <cpcurrent>

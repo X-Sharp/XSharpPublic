@@ -1,6 +1,6 @@
 ﻿<?xml version="1.0" encoding="UTF-8"?>
 <?xml-stylesheet type="text/xsl" href="../helpproject.xsl" ?>
-<topic template="Default" modified="2026-11-23T16:47:50.021Z" lasteditedby="robert" version="2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../helpproject.xsd">
+<topic template="Default" modified="2026-12-01T09:22:48.742Z" lasteditedby="robert" version="2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../helpproject.xsd">
   <title>Version History</title>
   <keywords>
     <keyword>#2127</keyword>
@@ -61,6 +61,7 @@
       <li styleclass="List1">Implemented the VFP functions CNTBAR() and CNTPAD() (<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2172" target="_blank">#2172</link>)</li>
       <li styleclass="List1">Implemented the VFP functions SKPBAR(), SKPPAD(), BARCOUNT() and BARPROMPT() (<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2190" target="_blank">#2190</link>)</li>
       <li styleclass="List1">Improved the speed of MemCopy() and MemSet(), especially for large blocks of memory.</li>
+      <li styleclass="List1">Implemented the VFP function CPCONVERT &#160;(<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2198" target="_blank">#2198</link>)</li>
     </list>
     <para styleclass="Heading3">Bug Fixes</para>
     <list id="4" type="ul" listtype="bullet" formatstring="&#183;" format-charset="SYMBOL_CHARSET" levelreset="true" legalstyle="false" startfrom="1" styleclass="List1" style="font-family:Symbol; font-size:11pt; color:#000000;">
@@ -103,7 +104,7 @@
     <list id="6" type="ul" listtype="bullet" formatstring="&#183;" format-charset="SYMBOL_CHARSET" levelreset="true" legalstyle="false" startfrom="1" styleclass="List1" style="font-family:Symbol; font-size:11pt; color:#000000;">
       <li styleclass="List1">The IDE no longer uses EnvDTE to find the startup project</li>
       <li styleclass="List1">Added support for several new Intellisense features, contributed by one of our customers (Thanks HansJoerg)</li>
-      <list id="5" level="1" type="ul" listtype="bullet" formatstring="&#111;" levelreset="true" legalstyle="false" startfrom="1" styleclass="List1" style="font-family:&apos;Courier New&apos;; font-size:11pt; color:#000000;">
+      <list id="6" level="1" type="ul" listtype="bullet" formatstring="&#111;" levelreset="true" legalstyle="false" startfrom="1" styleclass="List1" style="font-family:&apos;Courier New&apos;; font-size:11pt; color:#000000;">
         <li styleclass="List1">Added support for <text style="font-weight:bold;">Find All References </text>in the source code editor (<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/issues/2148" target="_blank">#2148</link>)</li>
         <li styleclass="List1">Added support for <text style="font-weight:bold;">Renaming </text> types and members (<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/issues/2154" target="_blank">#2154</link>)</li>
         <li styleclass="List1">Added support for <text style="font-weight:bold;">Navigate To &#160;(Ctrl-T) </text>for types and members (<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/issues/2155" target="_blank">#2155</link>) (only in VS2022 and later)</li>
@@ -113,7 +114,9 @@
         <li styleclass="List1"><text style="font-weight:bold;">Goto Definition </text>now also works for types and members in the C# and VB projects of the solution. F12 picks the correct overload (<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2170" target="_blank">#2170</link>)</li>
         <li styleclass="List1">The Code Search window (Ctrl-T) now shows a preview for X# results and the preview no longer takes the focus (<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2171" target="_blank">#2171</link>)</li>
       </list>
-     <li styleclass="List1">Improved the speed of loading the intellisense database when a solution is opened &#160;(<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2191" target="_blank">#2191</link>)</li>
+    </list>
+    <list id="6" type="ul" listtype="bullet" formatstring="&#183;" format-charset="SYMBOL_CHARSET" levelreset="true" legalstyle="false" startfrom="1" styleclass="List1" style="font-family:Symbol; font-size:11pt; color:#000000;">
+      <li styleclass="List1">Improved the speed of loading the intellisense database when a solution is opened &#160;(<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2191" target="_blank">#2191</link>)</li>
     </list>
     <para styleclass="Heading3">Bug Fixes</para>
     <list id="6" type="ul" listtype="bullet" formatstring="&#183;" format-charset="SYMBOL_CHARSET" levelreset="true" legalstyle="false" startfrom="1" styleclass="List1" style="font-family:Symbol; font-size:11pt; color:#000000;">
@@ -137,7 +140,7 @@
       <li styleclass="List1">Fixed an exception for an incomplete VAR statement</li>
       <li styleclass="List1">Cross targeting projects were sometimes not including all files in the intellisense database for each target &#160;(<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2192" target="_blank">#2192</link>)</li>
     </list>
-     <para styleclass="Heading2">VFPExporter</para>
+    <para styleclass="Heading2">VFPExporter</para>
     <para styleclass="Heading3">New Features</para>
     <list id="7" type="ul" listtype="bullet" formatstring="&#183;" format-charset="SYMBOL_CHARSET" levelreset="true" legalstyle="false" startfrom="1" styleclass="List1" style="font-family:Symbol; font-size:11pt; color:#000000;">
       <li styleclass="List1">Added a KeepFolderStructure option so exported projects can preserve the original VFP folder tree</li>

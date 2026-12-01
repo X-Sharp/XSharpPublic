@@ -247,7 +247,11 @@ namespace XSharp.Project
                 var dict = new ResourceDictionary
                 {
                     Source = new Uri(
-                        "pack://application:,,,VsThemeDictionary.xaml",
+#if DEV17
+                        "pack://application:,,,/XSharp.AppDesigner2022;component/PropertyPages/XAML/VsThemeDictionary.xaml",
+#else
+                        "pack://application:,,,/XSharp.AppDesigner;component/PropertyPages/XAML/VsThemeDictionary.xaml",
+#endif
                         UriKind.Absolute)
                 };
                 content.Resources.MergedDictionaries.Add(dict);

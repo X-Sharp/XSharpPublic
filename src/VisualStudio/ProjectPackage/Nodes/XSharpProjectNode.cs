@@ -10,14 +10,11 @@ using EnvDTE;
 
 using Microsoft.Build.Execution;
 using Microsoft.VisualStudio;
-using Microsoft.VisualStudio.Imaging;
-using Microsoft.VisualStudio.Imaging.Interop;
 using Microsoft.VisualStudio.Project;
 using Microsoft.VisualStudio.Project.Automation;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
 
-using stdole;
 
 using System;
 using System.Collections.Generic;
@@ -169,21 +166,17 @@ namespace XSharp.Project
 
         public override string GetProjectProperty(string propertyName)
         {
-            if (_cachedProjectProperties.ContainsKey(propertyName))
-                return _cachedProjectProperties[propertyName];
+            if (_cachedProjectProperties.TryGetValue(propertyName, out var value))
+                return value;
             var result = base.GetProjectProperty(propertyName);
-            if (result != null)
-                _cachedProjectProperties[propertyName] = result;
+            AddCachedProperty(propertyName, result);
             return result;
         }
 
         public override void SetProjectProperty(string propertyName, string propertyValue)
         {
             base.SetProjectProperty(propertyName, propertyValue);
-            if (propertyValue == null && _cachedProjectProperties.ContainsKey(propertyName))
-                _cachedProjectProperties.Remove(propertyName);
-            else if (propertyValue != null)
-                _cachedProjectProperties[propertyName] = propertyValue;
+            AddCachedProperty(propertyName, propertyValue);
         }
 
         private void XSharpProjectNode_OnProjectPropertyChanged(object sender, ProjectPropertyChangedArgs e)
@@ -198,11 +191,26 @@ namespace XSharp.Project
                 _dialectIsCached = true;
                 SetDialectOptions();
             }
-            _cachedProjectProperties[e.PropertyName] = e.NewValue;
+            AddCachedProperty(e.PropertyName, e.NewValue);
             this.ClearOptions();
         }
 
-
+        void RemoveCachedProperty(string propertyName)
+        {
+            if (_cachedProjectProperties.ContainsKey(propertyName))
+                _cachedProjectProperties.Remove(propertyName);
+        }
+        void AddCachedProperty(string propertyName, string propertyValue)
+        {
+            if (propertyValue == null || propertyValue.Contains("$"))
+            {
+                RemoveCachedProperty(propertyName);
+            }
+            else
+            {
+                _cachedProjectProperties[propertyName] = propertyValue;
+            }
+        }
         protected override void OnFileChanged(string url)
         {
             //Logger.LogMessage("FileChangedOnDisk " + e.FileName);
@@ -424,7 +432,7 @@ namespace XSharp.Project
             if (this.options != null)
             {
                 var xoptions = this.options as XSharpProjectOptions;
-                if (xoptions.ConfigCanonicalName != configCanonicalName)
+                if (xoptions.ConfigCanonicalName != configCanonicalName || options.OutputAssembly.Contains("$"))
                 {
                     InvalidateOptions();
                 }
@@ -474,6 +482,7 @@ namespace XSharp.Project
             var prop = this.BuildProject.GetProperty(name);
             if (prop != null && !prop.IsImported)
             {
+                RemoveCachedProperty(name);
                 this.BuildProject.RemoveProperty(prop);
             }
         }

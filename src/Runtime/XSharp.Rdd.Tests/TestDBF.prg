@@ -389,7 +389,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 				myDBF:Append( FALSE )
 				myDBF:PutValue( 1, Convert.ToInt32(elt[__ARRAYBASE__] ))
 				myDBF:PutValue( 2, elt[__ARRAYBASE__+1])
-				myDBF:PutValue( 3, String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0 )
+				myDBF:PutValue( 3, System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0 )
 				myDBF:PutValue( 4, DateTime.Now )
 			NEXT
 			myDBF:Close()
@@ -402,7 +402,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 				Assert.Equal( Convert.ToInt32(elt[__ARRAYBASE__] ),  Convert.ToInt32( myDBF:GetValue(1) ))
 				tmp := (STRING)myDBF:GetValue(2)
 				Assert.Equal( elt[__ARRAYBASE__+1], tmp:Trim() )
-				Assert.Equal( String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0, myDBF:GetValue(3) )
+				Assert.Equal( System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0, myDBF:GetValue(3) )
 				LOCAL o AS OBJECT
 				LOCAL dt := DateTime.MinValue AS DateTime
 				o := myDBF:GetValue(4)
@@ -606,7 +606,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 				myDBF:Append( FALSE )
 				myDBF:PutValue( 1, Convert.ToInt32(elt[__ARRAYBASE__] ))
 				myDBF:PutValue( 2, elt[__ARRAYBASE__+1])
-				myDBF:PutValue( 3, String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0 )
+				myDBF:PutValue( 3, System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0 )
 				myDBF:PutValue( 4, DateTime.Now )
 				Memos:Add( LoremIpsum( 600 ) )
 				myDBF:PutValue( 5, Memos[ Memos:Count -1 ] )
@@ -629,7 +629,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 				LOCAL tmp AS STRING
 				tmp := (STRING)myDBF:GetValue(2)
 				Assert.Equal( elt[__ARRAYBASE__+1], tmp:Trim() )
-				Assert.Equal( String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0, myDBF:GetValue(3) )
+				Assert.Equal( System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0, myDBF:GetValue(3) )
 				LOCAL o AS OBJECT
 				LOCAL dt := DateTime.MinValue AS DateTime
 				o := myDBF:GetValue(4)

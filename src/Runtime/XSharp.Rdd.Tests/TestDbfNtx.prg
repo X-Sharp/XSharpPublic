@@ -191,7 +191,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 				myDBF:Append( FALSE )
 				myDBF:PutValue( 1, Convert.ToInt32(elt[__ARRAYBASE__] ))
 				myDBF:PutValue( 2, elt[__ARRAYBASE__+1])
-				myDBF:PutValue( 3, String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0 )
+				myDBF:PutValue( 3, System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0 )
 				myDBF:PutValue( 4, DateTime.Now )
 			NEXT
 			//myDBF:Close()

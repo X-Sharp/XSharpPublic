@@ -118,3 +118,32 @@ FUNCTION InputBox(cInputPrompt := "" AS STRING, cDialogCaption := "" AS STRING, 
                   nTimeout := 0 AS LONG, cTimeoutValue := "" AS STRING, cCancelValue := "" AS STRING) AS STRING
     RETURN VfpUIService.Provider:InputBox(cInputPrompt, cDialogCaption, cDefaultValue, nTimeout, cTimeoutValue, cCancelValue)
 END FUNCTION
+
+/// <include file="VFPDocs.xml" path="Runtimefunctions/getcp/*" />
+[FoxProFunction("GETCP", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.UI, FoxFunctionStatus.Full, FoxCriticality.Low)];
+FUNCTION GetCp(nCodePage, cText, cDialogTitle) AS LONG CLIPPER
+    // The three arguments are optional, but VFP checks the type of the ones that are passed
+    LOCAL nSelected := 0 AS LONG
+    LOCAL cPrompt := "" AS STRING
+    LOCAL cTitle := "" AS STRING
+    IF PCount() >= 1
+        IF ! IsNumeric(nCodePage)
+            THROW Error.ArgumentError(__FUNCTION__, nameof(nCodePage), "Expects Numeric", 1)
+        ENDIF
+        // VFP drops the decimals of the code page number
+        nSelected := (LONG) Integer(nCodePage)
+    ENDIF
+    IF PCount() >= 2
+        IF ! IsString(cText)
+            THROW Error.ArgumentError(__FUNCTION__, nameof(cText), "Expects String", 2)
+        ENDIF
+        cPrompt := (STRING) cText
+    ENDIF
+    IF PCount() >= 3
+        IF ! IsString(cDialogTitle)
+            THROW Error.ArgumentError(__FUNCTION__, nameof(cDialogTitle), "Expects String", 3)
+        ENDIF
+        cTitle := (STRING) cDialogTitle
+    ENDIF
+    RETURN VfpUIService.Provider:GetCp(nSelected, cPrompt, cTitle)
+END FUNCTION

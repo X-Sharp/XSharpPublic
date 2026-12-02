@@ -571,6 +571,13 @@ BEGIN NAMESPACE XSharp.VFP.UI
                 RETURN oForm:GetResult()
             END USING
         END METHOD
+
+        PUBLIC METHOD GetCp(nCodePage AS LONG, cText AS STRING, cDialogTitle AS STRING) AS LONG
+            BEGIN USING VAR oForm := CodePageForm{nCodePage, cText, cDialogTitle}
+                oForm:ShowDialog()
+                RETURN oForm:GetResult()
+            END USING
+        END METHOD
     END CLASS
 
 END NAMESPACE

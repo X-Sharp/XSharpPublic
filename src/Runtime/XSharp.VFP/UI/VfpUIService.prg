@@ -26,6 +26,7 @@ BEGIN NAMESPACE XSharp.VFP
         METHOD LoadPicture(cFileName AS STRING) AS OBJECT
         METHOD FontMetric(nAttribute AS LONG, cFontName AS USUAL, nFontSize AS USUAL, cFontStyle AS USUAL) AS LONG
         METHOD InputBox(cInputPrompt AS STRING, cDialogCaption AS STRING, cDefaultValue AS STRING, nTimeout AS LONG, cTimeoutValue AS STRING, cCancelValue AS STRING) AS STRING
+        METHOD GetCp(nCodePage AS LONG, cText AS STRING, cDialogTitle AS STRING) AS LONG
     END INTERFACE
 
     PUBLIC STATIC CLASS VfpUIService
@@ -173,6 +174,10 @@ BEGIN NAMESPACE XSharp.VFP
 
         METHOD InputBox(cInputPrompt AS STRING, cDialogCaption AS STRING, cDefaultValue AS STRING, nTimeout AS LONG, cTimeoutValue AS STRING, cCancelValue AS STRING) AS STRING
             RETURN cCancelValue
+        END METHOD
+
+        VIRTUAL METHOD GetCp(nCodePage AS LONG, cText AS STRING, cDialogTitle AS STRING) AS LONG
+            RETURN 0
         END METHOD
     END CLASS
 

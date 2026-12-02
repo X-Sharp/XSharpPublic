@@ -12,13 +12,6 @@ FUNCTION GetAutoIncValue( nDataSessionNumber )
     // RETURN 0
 
 /// <summary>-- todo --</summary>
-/// <include file="VFPDocs.xml" path="Runtimefunctions/getcp/*" />
-[FoxProFunction("GETCP", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.UI, FoxFunctionStatus.Stub, FoxCriticality.Low)];
-FUNCTION GetCp( nCodePage , cText , cDialogTitle )
-    THROW NotImplementedException{}
-    // RETURN 0
-
-/// <summary>-- todo --</summary>
 /// <include file="VFPDocs.xml" path="Runtimefunctions/getcursoradapter/*" />
 [FoxProFunction("GETCURSORADAPTER", FoxFunctionCategory.CursorAndTable, FoxEngine.LanguageCore, FoxFunctionStatus.Stub, FoxCriticality.High)];
 FUNCTION GetCursorAdapter( cAlias )

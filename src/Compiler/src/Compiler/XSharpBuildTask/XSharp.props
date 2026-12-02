@@ -25,7 +25,6 @@ Copyright (C) XSharp BV. All rights reserved.
     <ProjectPath>$(MSBuildProjectDirectory)\$(MSBuildProjectFile)</ProjectPath>
     <UseOSWinMdReferences>true</UseOSWinMdReferences>
     <OutputType Condition=" '$(OutputType)' == '' ">exe</OutputType>
-    <OutputPath Condition=" '$(OutputPath)' == '' ">bin\$(Configuration)\</OutputPath>
     <Name>$(MSBuildProjectName)</Name>
     <RootNamespace>$(Name)</RootNamespace>
     <AssemblyName>$(Name)</AssemblyName>
@@ -39,12 +38,15 @@ Copyright (C) XSharp BV. All rights reserved.
     <UseSharedCompilation>true</UseSharedCompilation>
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
+
   <!-- For Non SDK-style projects set version and default platform. -->
   <PropertyGroup Condition="'$(UsingMicrosoftNETSdk)' != 'true'">
+    <OutputPath Condition=" '$(OutputPath)' == '' ">bin\$(Configuration)\</OutputPath>
     <TargetPlatformIdentifier Condition="'$(TargetPlatformIdentifier)' == ''">Windows</TargetPlatformIdentifier>
     <TargetPlatformVersion>7.0</TargetPlatformVersion>
     <_EnableDefaultWindowsPlatform Condition="'$(_EnableDefaultWindowsPlatform)' == '' ">true</_EnableDefaultWindowsPlatform>
   </PropertyGroup>
+
   <!-- For SDK-style projects, avoid forcing Windows platform inference. -->
   <PropertyGroup Condition="'$(UsingMicrosoftNETSdk)' == 'true'">
     <!-- Clear any platform properties so SDK does not infer a Windows-specific TFM -->
@@ -62,12 +64,14 @@ Copyright (C) XSharp BV. All rights reserved.
     <Configuration Condition="'$(Configuration)' == ''" >Debug</Configuration>
     <Platform      Condition="'$(Platform)' == ''" >AnyCPU</Platform>
   </PropertyGroup>
+
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'" >
     <Optimize>false</Optimize>
     <EmitDebugInformation>true</EmitDebugInformation>
     <DebugType>full</DebugType>
     <DefineConstants>DEBUG;TRACE</DefineConstants>
   </PropertyGroup>
+
   <PropertyGroup Condition="'$(Configuration)' == 'Release'" >
     <Optimize>true</Optimize>
     <EmitDebugInformation>true</EmitDebugInformation>

@@ -108,7 +108,9 @@ namespace XSharp.Build
 
         private string FindRc(string toolName)
         {
-            return Path.Combine(Utilities.XSharpBinDir(), ToolName);
+            var path = typeof(NativeResourceCompiler).Assembly.Location;
+            path = Path.GetDirectoryName(path);
+            return Path.Combine(path, toolName);
         }
 
         /// <summary>

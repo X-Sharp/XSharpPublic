@@ -40,6 +40,13 @@ jobs:
           path: ${{ github.workspace }}/CompilerBin
           run-id: ${{ github.event.workflow_run.id || inputs.compiler_run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download MsBuild Files
+        uses: actions/download-artifact@v8
+        with:
+          name: XSharpMsBuild
+          path: ${{ github.workspace }}/XSharpMsBuild
+          run-id: ${{ github.event.workflow_run.id || inputs.compiler_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download shared files
         uses: actions/download-artifact@v8
@@ -53,6 +60,7 @@ jobs:
         shell: cmd
         run: |
           set XSHARPDEV=${{ github.workspace }}\CompilerBin
+          set XSharpMsBuildDir=${{ github.workspace }}\XSharpMsBuild
           set PATH=${{ github.workspace }}\CompilerBin;%PATH%
           set VSVERSION=2022
           set VSEDITION=Enterprise

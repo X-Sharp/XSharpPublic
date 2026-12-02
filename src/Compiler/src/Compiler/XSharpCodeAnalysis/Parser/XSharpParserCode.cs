@@ -597,8 +597,15 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
 
             #endregion
             internal MemVarFieldInfoList Fields = null;
+            string ClearName(string name)
+            {
+                if (name.StartsWith("@@"))
+                    name = name.Substring(2);
+                return name;
+            }
             internal MemVarFieldInfo AddField(string name, string Alias, XSharpParserRuleContext context)
             {
+                name = ClearName(name);
                 if (Fields == null)
                 {
                     Fields = new MemVarFieldInfoList();
@@ -617,6 +624,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             }
             internal MemVarFieldInfo GetField(string name)
             {
+                name = ClearName(name);
                 if (Fields != null && Fields.TryGetValue(name, out var field))
                 {
                     return field;

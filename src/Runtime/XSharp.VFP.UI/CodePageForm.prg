@@ -45,7 +45,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
         // Same names, same order (VFP sorts the lines as text) and same platforms as in VFP.
         // 1257 has no platform there, it is only listed with All.
-        // 620 and 895 are left out because CPCONVERT() does not support them.
+        // 620 and 895 are commented out because .NET has no encoding for them.
         PRIVATE STATIC INITONLY _codePages := <CodePageItem>{ ;
             CodePageItem{10000, "Standard Macintosh", PlatformMac}, ;
             CodePageItem{10006, "Greek Macintosh", PlatformMac}, ;
@@ -58,6 +58,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
             CodePageItem{1254, "Turkish Windows", PlatformWindows}, ;
             CodePageItem{1257, "Baltic Windows", PlatformNone}, ;
             CodePageItem{437, "U.S. MS-DOS", PlatformDos}, ;
+            /* CodePageItem{620, "Mazovia (Polish) MS-DOS", PlatformDos}, */ ;
             CodePageItem{737, "Greek MS-DOS (437G)", PlatformDos}, ;
             CodePageItem{850, "International MS-DOS", PlatformDos}, ;
             CodePageItem{852, "EE MS-DOS (Latin II)", PlatformDos}, ;
@@ -67,6 +68,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
             CodePageItem{865, "Nordic MS-DOS", PlatformDos}, ;
             CodePageItem{866, "Russian MS-DOS", PlatformDos}, ;
             CodePageItem{874, "Thai Windows/MS-DOS", PlatformWindows}, ;
+            /* CodePageItem{895, "Kamenicky (Czech) MS-DOS", PlatformWindows}, */ ;
             CodePageItem{932, "Japan Shift-JIS", PlatformWindows}, ;
             CodePageItem{936, "PRC GBK", PlatformWindows}, ;
             CodePageItem{949, "Hangul(Wansung)", PlatformWindows}, ;

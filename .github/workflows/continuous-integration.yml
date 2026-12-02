@@ -48,7 +48,28 @@ jobs:
         with:
           name: BuildLogs
           path: ./src/build*.Log
+          
+      - name: Upload Compiler Binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: CompilerBin
+          path: ./Artifacts/bin/xsi/Release/net472/
+          if-no-files-found: error
 
+      - name: Upload MsBuild Binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: XSharpMsBuild
+          path: ./Artifacts/bin/XSharp.Build/Release/net472/
+          if-no-files-found: error
+      
+      - name: Upload Shared Files
+        uses: actions/upload-artifact@v7
+        with:
+          name: Shared
+          path: |
+            ./Artifacts/Shared/Release/*.dll
+          
       - name: RunTests
         shell: cmd
         run: |
@@ -60,21 +81,4 @@ jobs:
           name: TestLogs
           path: ./Artifacts/Tests/*.Log
 
-      - name: Upload Compiler Binaries
-        uses: actions/upload-artifact@v7
-        with:
-          name: CompilerBin
-          path: ./Artifacts/bin/xsi/Release/net472/
-          if-no-files-found: error
-      - name: Upload MsBuild Binaries
-        uses: actions/upload-artifact@v7
-        with:
-          name: XSharpMsBuild
-          path: ./Artifacts/bin/XSharp.Build/Release/net472/
-          if-no-files-found: error
-      - name: Upload Shared Files
-        uses: actions/upload-artifact@v7
-        with:
-          name: Shared
-          path: |
-            ./Artifacts/Shared/Release/*.dll
+     

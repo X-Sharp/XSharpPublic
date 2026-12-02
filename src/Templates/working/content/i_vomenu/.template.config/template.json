@@ -33,7 +33,7 @@
       "args": {
         "packages": [
           {
-            "id": "xsharp.vo"
+            "id": "xsharp.vosdk"
           }
         ]
       },

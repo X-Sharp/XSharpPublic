@@ -14,5 +14,21 @@
     "is-icon-path": "true"
   },
   "preferNameDirectory": true,
-  "defaultName": "Fieldspecs.prg"
+  "defaultName": "Fieldspecs.prg",
+  "postActions": [
+    {
+      "description": "Adding mandatory NuGet package (only from Visual Studio)",
+      "actionId": "B1755282-45A0-4C2E-A430-D6E9419131AF",
+      "condition": "(HostIdentifier == \"vs\")",
+      "args": {
+        "packages": [
+          {
+            "id": "xsharp.vosdk"
+          }
+        ]
+      },
+      "continueOnError": true,
+      "manualInstructions": []
+    }
+  ]
 }

@@ -62,7 +62,7 @@ jobs:
           set XSHARPDEV=${{ github.workspace }}\CompilerBin
           set XSharpMsBuildDir=${{ github.workspace }}\XSharpMsBuild
           set PATH=${{ github.workspace }}\CompilerBin;%PATH%
-          xcopy %XSharpMsBuildDir%\XSharp.BeforeCommon.Props %localappdata%\Microsoft\MSBuild\Current\Imports\Microsoft.Common.Props\ImportBefore\XSharp.BeforeCommon.Props
+          xcopy /i /y %XSharpMsBuildDir%\XSharp.BeforeCommon.Props %localappdata%\Microsoft\MSBuild\Current\Imports\Microsoft.Common.Props\ImportBefore\
           set VSVERSION=2022
           set VSEDITION=Enterprise
           cd src

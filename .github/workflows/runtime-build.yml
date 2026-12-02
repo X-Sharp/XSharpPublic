@@ -25,11 +25,11 @@ jobs:
     runs-on: windows-2022
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - uses: actions/setup-dotnet@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '9.0.x'
 

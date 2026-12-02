@@ -6,7 +6,7 @@ if "%VSVERSION%" == "" SET VSVERSION=2022
 if "%VSEDITION%" == "" SET VSEDITION=Enterprise
 if "%VsBatch%" == "" set VsBatch=C:\Program Files\Microsoft Visual Studio\%VSVERSION%\%VSEDITION%\Common7\Tools\VsDevCmd.bat
 if not exist "%VsBatch%" goto VsError
-call %VsBatch%
+call "%VsBatch%"
 :Build
 if "%libpath%" == "" goto NotFound
 if /i "%1" == "Debug" goto Ok

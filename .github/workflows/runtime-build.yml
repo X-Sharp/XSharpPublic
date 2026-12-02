@@ -57,6 +57,7 @@ jobs:
           set INCLUDE=${{ github.workspace }}\src\Common
           xcopy /i /y %XSHARPDEV%\*.exe src\Runtime\Nuget
           xcopy /i /y %XSHARPDEV%\*.dll src\Runtime\Nuget
+          xcopy /i /y %XSHARPDEV%\*.config src\Runtime\Nuget
           xcopy /i /y %XSharpMsBuildDir%\XSharp.BeforeCommon.Props %localappdata%\Microsoft\MSBuild\Current\Imports\Microsoft.Common.Props\ImportBefore\
           set VSVERSION=2022
           set VSEDITION=Enterprise

@@ -29,12 +29,12 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@v7
         with:
           dotnet-version: '9.0.x'
 
       - name: Download compiler build
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: CompilerBin
           path: ${{ github.workspace }}/CompilerBin
@@ -42,7 +42,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download shared files
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: Shared
           path: ${{ github.workspace }}/Artifacts/Shared/Release
@@ -60,7 +60,7 @@ jobs:
           call BuildRt.cmd Release
 
       - name: Upload NuGet packages
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: NuGetPackages
           path: ./Artifacts/Packages/Release/*.nupkg
@@ -68,7 +68,7 @@ jobs:
 
       - name: Upload Runtime BuildLogs
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: RuntimeBuildLogs
           path: ./src/buildRt*.log

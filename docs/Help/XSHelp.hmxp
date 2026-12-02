@@ -45,6 +45,13 @@
               <task-config-value name="make2status">*</task-config-value>
             </task-config-group>
           </export-task>
+          <export-task name="Publish as RTF" format="RTF">
+            <task-config-group name="settings">
+              <task-config-value name="outputfile">XSHelp_manual.docx</task-config-value>
+              <task-config-value name="make5include">DOCX</task-config-value>
+              <task-config-value name="make5status">*</task-config-value>
+            </task-config-group>
+          </export-task>
         </export-tasks>
       </export-task-group>
     </export-task-groups>
@@ -649,7 +656,7 @@
     <config-group name="user">
       <config-group name="robert">
         <config-group name="project">
-          <config-value name="lastexport">0</config-value>
+          <config-value name="lastexport">5</config-value>
         </config-group>
         <config-group name="report">
           <config-value name="type">6</config-value>

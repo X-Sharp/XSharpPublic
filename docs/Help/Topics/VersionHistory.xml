@@ -1,6 +1,6 @@
 ﻿<?xml version="1.0" encoding="UTF-8"?>
 <?xml-stylesheet type="text/xsl" href="../helpproject.xsl" ?>
-<topic template="Default" modified="2026-12-01T09:22:48.742Z" lasteditedby="robert" version="2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../helpproject.xsd">
+<topic template="Default" modified="2026-12-02T12:15:33.381Z" lasteditedby="robert" version="2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../helpproject.xsd">
   <title>Version History</title>
   <keywords>
     <keyword>#2127</keyword>
@@ -61,7 +61,7 @@
       <li styleclass="List1">Implemented the VFP functions CNTBAR() and CNTPAD() (<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2172" target="_blank">#2172</link>)</li>
       <li styleclass="List1">Implemented the VFP functions SKPBAR(), SKPPAD(), BARCOUNT() and BARPROMPT() (<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2190" target="_blank">#2190</link>)</li>
       <li styleclass="List1">Improved the speed of MemCopy() and MemSet(), especially for large blocks of memory.</li>
-      <li styleclass="List1">Implemented the VFP function CPCONVERT &#160;(<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2198" target="_blank">#2198</link>)</li>
+      <li styleclass="List1">Implemented the VFP function CPCONVERT &#160;(<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2198" target="_blank">#2198</link>) and GETCP (<link displaytype="text" defaultstyle="true" type="weblink" href="https://github.com/X-Sharp/XSharpPublic/pull/2199" target="_blank">#2199</link>)</li>
     </list>
     <para styleclass="Heading3">Bug Fixes</para>
     <list id="4" type="ul" listtype="bullet" formatstring="&#183;" format-charset="SYMBOL_CHARSET" levelreset="true" legalstyle="false" startfrom="1" styleclass="List1" style="font-family:Symbol; font-size:11pt; color:#000000;">

@@ -1,4 +1,10 @@
-﻿using System.Collections.Generic;
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+using System.Collections.Generic;
 using System.Linq;
 using LanguageService.CodeAnalysis.Text;
 using LanguageService.CodeAnalysis.XSharp;
@@ -177,6 +183,19 @@ namespace XSharp.LanguageService.Tests
         {
             Assert.True(ReferenceCandidateScanner.MayContain("x := FOO", "foo"));
             Assert.False(ReferenceCandidateScanner.MayContain("x := Bar", "foo"));
+        }
+
+        [Fact]
+        public void MayContainNeedsAWholeWord()
+        {
+            Assert.False(ReferenceCandidateScanner.MayContain("o:GetDataSet() + MyGetData() + GetData_2", "GetData"));
+            Assert.True(ReferenceCandidateScanner.MayContain("o:GetDataSet() + o:GetData()", "GetData"));
+            Assert.True(ReferenceCandidateScanner.MayContain("GetData", "getdata"));
+            Assert.True(ReferenceCandidateScanner.MayContain("Send(o, #GetData)", "GetData"));
+            Assert.True(ReferenceCandidateScanner.MayContain("i\"{o:GetData()}\"", "GetData"));
+            Assert.True(ReferenceCandidateScanner.MayContain("// calls @@GetData", "GetData"));
+            Assert.True(ReferenceCandidateScanner.MayContain("Foo{1}", "Foo"));
+            Assert.False(ReferenceCandidateScanner.MayContain("", "Foo"));
         }
     }
 

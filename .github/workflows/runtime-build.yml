@@ -48,14 +48,6 @@ jobs:
           run-id: ${{ github.event.workflow_run.id || inputs.compiler_run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download shared files
-        uses: actions/download-artifact@v8
-        with:
-          name: Shared
-          path: ${{ github.workspace }}/Artifacts/Shared/Release
-          run-id: ${{ github.event.workflow_run.id || inputs.compiler_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Build Runtime and create NuGet packages
         shell: cmd
         run: |

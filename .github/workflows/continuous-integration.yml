@@ -64,7 +64,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: CompilerBin
-          path: ./Artifacts/bin/xsc/Release/net472/
+          path: ./Artifacts/bin/xsi/Release/net472/
           if-no-files-found: error
 
       - name: Upload Shared Files

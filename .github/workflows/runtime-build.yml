@@ -67,9 +67,13 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: RuntimeBinaries
-          path: ./Artifacts/Release/*.*
+          path: |
+            ./Artifacts/Release/net47/*.*
+            ./Artifacts/Release/net8.0/*.*
+            ./Artifacts/Release/net8.0-windows/*.*
           retention-days: 30
           if-no-files-found: warn
+          compression-level: 9
 
       - name: Upload Nuget Packages
         uses: actions/upload-artifact@v7
@@ -78,6 +82,7 @@ jobs:
           path: ./Artifacts/Packages/Release/*.*
           retention-days: 30
           if-no-files-found: warn
+          compression-level: 9
 
       - name: Upload Runtime BuildLogs
         if: always()

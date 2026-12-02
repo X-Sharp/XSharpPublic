@@ -23,7 +23,7 @@ Echo Building Runtime %1 Configuration
 if not "%XSHARPDEV%" == "" Echo Using X# development compiler in "%XSHARPDEV%"
 if /i "%1" == "Documentation" goto Docs
 if /i "%1" == "DocChinese"    goto Docs
-dotnet build Runtime.slnx 		/fl1 /flp1:Append /p:Configuration=%1	/p:Platform="Any CPU"     /t:Build  /m /v:m
+dotnet build RuntimeNet8.slnx 		/fl1 /flp1:Append /p:Configuration=%1	/p:Platform="Any CPU"     /t:Build  /m /v:m
 cd Runtime\NuGet
 if /i "%1" == "Debug"  call CreateAllNuget.bat Debug
 if /i "%1" == "Release"  call CreateAllNuget.bat Release

@@ -20,11 +20,11 @@ jobs:
     runs-on: windows-2022 # Specify the OS to execute on
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.ref }}
 
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '9.0.x'
 
@@ -44,7 +44,7 @@ jobs:
           path: ./Artifacts/Zips/*.zip
 
       - name: Upload BuildLogs
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: BuildLogs
           path: ./src/build*.Log
@@ -55,20 +55,20 @@ jobs:
           call RunCompilertests.cmd
 
       - name: Upload TestLogs
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: TestLogs
           path: ./Artifacts/Tests/*.Log
 
       - name: Upload Compiler Binaries
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: CompilerBin
           path: ./Artifacts/bin/xsc/Release/net472/
           if-no-files-found: error
 
       - name: Upload Shared Files
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: Shared
           path: |

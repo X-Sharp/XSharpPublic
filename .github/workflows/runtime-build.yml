@@ -55,18 +55,29 @@ jobs:
           set XSharpMsBuildDir=${{ github.workspace }}\XSharpMsBuild
           set PATH=${{ github.workspace }}\CompilerBin;%PATH%
           set INCLUDE=${{ github.workspace }}\src\Common
+          xcopy /i /y %XSHARPDEV%\*.exe src\Runtime\Nuget
+          xcopy /i /y %XSHARPDEV%\*.dll src\Runtime\Nuget
           xcopy /i /y %XSharpMsBuildDir%\XSharp.BeforeCommon.Props %localappdata%\Microsoft\MSBuild\Current\Imports\Microsoft.Common.Props\ImportBefore\
           set VSVERSION=2022
           set VSEDITION=Enterprise
           cd src
           call BuildRt.cmd Release
 
-      - name: Upload NuGet packages
+      - name: Upload DLLs 
         uses: actions/upload-artifact@v7
         with:
-          name: NuGetPackages
-          path: ./Artifacts/Packages/Release/*.nupkg
-          if-no-files-found: error
+          name: RuntimeBinaries
+          path: ./Artifacts/Release/*.*
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload Nuget Packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: NugetPackages
+          path: ./Artifacts/Packages/Release/*.*
+          retention-days: 30
+          if-no-files-found: warn
 
       - name: Upload Runtime BuildLogs
         if: always()

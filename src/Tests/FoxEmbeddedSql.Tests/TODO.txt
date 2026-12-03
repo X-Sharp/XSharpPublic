@@ -23,8 +23,8 @@
 [DDL/DML] Complete INSERT parity: _TALLY on all 5 INSERT forms, 2D arrays in INSERT FROM ARRAY, non-Empty objects in INSERT FROM NAME, column/value count validation in INSERT VALUES, and row-lock TRY/FINALLY guards.
 [DDL/DML] Fix CREATE VIEW wildcard (*) DBC field expansion and DROP TABLE free-table / RECYCLE / alternate-alias support.
 [OPTIMIZER] Add composite-key-prefix, expression-index (UPPER(col), DELETED()), and filtered-index Rushmore eligibility beyond single-field multi-tag discovery.
-[OPTIMIZER] Extend bitmap predicates to LIKE prefix seeks, BETWEEN ranges, IN lists, NULL tests, and cross-table OR cases while retaining full-predicate rechecks.
-[OPTIMIZER] Verify typed currency, date/datetime, nullable, and variable invariant values against RDD seek and duplicate-key semantics.
+[OPTIMIZER] Extend bitmap predicates to NULL tests and cross-table OR cases while retaining full-predicate rechecks.
+[OPTIMIZER] Verify typed Currency, DateTime, variable invariant values, and remaining nullable cases against RDD seek and duplicate-key semantics.
 [OPTIMIZER] Replace overly broad function-call volatility classification with an explicit pure-vs-volatile function list so pure functions (UPPER, ALLTRIM, ISNULL, etc.) do not block multi-table bitmaps or hash/index joins.
 [OPTIMIZER] Add SYS(3054)-style optimization-level reporting and rule-level explanations for rejected plans.
 [TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects, plus randomized optimized-versus-baseline tests.

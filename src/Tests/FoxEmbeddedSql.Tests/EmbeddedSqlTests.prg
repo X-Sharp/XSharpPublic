@@ -261,5 +261,25 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD MultiTableOptimizer(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestMultiTableOptimizer() }, disableOptimizations)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BetweenAndBoundedRangeOptimization(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestBetweenAndBoundedRangeOptimization() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InListAndExactEqualityOptimization(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestInListAndExactEqualityOptimization() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD LikePrefixOptimization(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestLikePrefixOptimization() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD IndexSafetyAndCoverageGuards(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestIndexSafetyAndCoverageGuards() }, disableOptimizations)
+            RETURN
     END CLASS
 END NAMESPACE

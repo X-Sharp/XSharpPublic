@@ -86,12 +86,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN predicate
 
-    PRIVATE STATIC METHOD IsCountOnlyProjection(expression AS SqlExpressionContext) AS LOGIC
-        IF expression IS SqlAggregateExpressionContext VAR aggregateExpression
-            RETURN aggregateExpression:FunctionToken:Type == XTokenType.COUNT .OR. ;
-                   aggregateExpression:FunctionToken:Type == XTokenType.CNT
-        ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
-            RETURN IsCountOnlyProjection(parenExpression:Expr)
+    PRIVATE STATIC METHOD IsSimpleEmptyNullProjection(expression AS SqlExpressionContext) AS LOGIC
+        VAR unwrapped := UnwrapParens(expression)
+        VAR aggregates := List<SqlAggregateExpressionContext>{}
+        CollectAggregates(unwrapped, aggregates)
+        // A non-aggregate scalar subquery matching 0 rows always evaluates to NULL.
+        IF aggregates:Count == 0
+            RETURN TRUE
+        ENDIF
+        IF unwrapped IS SqlAggregateExpressionContext VAR agg
+            VAR fn := agg:FunctionToken:Type
+            RETURN fn == XTokenType.SUM .OR. fn == XTokenType.AVG .OR. ;
+                   fn == XTokenType.MIN .OR. fn == XTokenType.MAX
         ENDIF
         RETURN FALSE
 
@@ -204,13 +210,24 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL hasNullScalarKey AS LOGIC
             memoKeyBuffer := scalarMemo:EvaluateProbeKey(OUT hasNullScalarKey)
             IF hasNullScalarKey
-                // A NULL equality key cannot match an inner row. An ungrouped
-                // COUNT returns zero; other scalar queries with no match return NULL.
-                result:Value := IIF(IsCountOnlyProjection(scalarQuery:SelectList[0]), 0, NULL)
-                result:IsPrepared := TRUE
-                SyncLegacySubqueryNode(expression, result, subqueryResults)
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarNullKeys)
-                RETURN
+                // A NULL equality key cannot match an inner row. Only shortcut
+                // bare COUNT (returns 0) or bare column/SUM/AVG/MIN/MAX (returns NULL);
+                // compound expressions like COUNT(*) + 1 or NVL(SUM(x), 0) must execute.
+                VAR unwrappedProj := UnwrapParens(scalarQuery:SelectList[0])
+                IF unwrappedProj IS SqlAggregateExpressionContext VAR aggProj .AND. ;
+                   (aggProj:FunctionToken:Type == XTokenType.COUNT .OR. aggProj:FunctionToken:Type == XTokenType.CNT)
+                    result:Value := 0
+                    result:IsPrepared := TRUE
+                    SyncLegacySubqueryNode(expression, result, subqueryResults)
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarNullKeys)
+                    RETURN
+                ELSEIF IsSimpleEmptyNullProjection(unwrappedProj)
+                    result:Value := NULL
+                    result:IsPrepared := TRUE
+                    SyncLegacySubqueryNode(expression, result, subqueryResults)
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarNullKeys)
+                    RETURN
+                ENDIF
             ENDIF
             LOCAL memoValue AS USUAL
             IF scalarMemo:Values:TryGetValue(memoKeyBuffer, OUT memoValue)

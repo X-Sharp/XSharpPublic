@@ -1,41 +1,32 @@
 [VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
-[SELECT] Implement or explicitly reject unsupported SELECT clauses, including TOP PERCENT or expression forms, FORCE, buffering options, and output/display options.
-[SELECT] Verify TOP, ORDER BY, and DISTINCT behavior together, including ordering before limiting; add coverage that replacing an ordered target clears stale index state (work-area reuse and filter reset are covered).
-[SELECT] Verify that failures after INTO CURSOR replacement starts close the partial alias and remove DBF/FPT/CDX sidecars; preflight failure preservation is covered.
-[SELECT] Verify VFP output names for long names and generated-suffix collisions, and result types for expressions beyond numeric addition and character concatenation.
-[SELECT] Verify X#-only SELECT projection forms such as IS NULL, SQL IN, and parenthesized EXISTS separately from VFP compatibility; preserve accepted extensions.
-[SELECT] Verify remaining GROUP BY/HAVING NULL behavior, non-MACHINE collation semantics, and numeric/currency precision against VFP.
-[SELECT] Define and test supported aggregate functions, aggregate expression rules, and error behavior for nested or unsupported aggregates.
-[SELECT] Verify UNION and UNION ALL branch compatibility, type coercion, duplicate elimination, ordering, and nested or derived UNION forms.
-[JOIN] Expand join tests for multiway joins, mixed comma and explicit joins, ON predicates with multiple conditions, and outer-join NULL extension.
-[JOIN] Expand grouped-join coverage to empty operands, duplicate keys, and deeper trees; the current VFP-verified case covers one parenthesized LEFT/RIGHT combination.
-[JOIN] Extend flat multiway hash joins beyond base-table INNER chains with explicit ON equality keys to comma/CROSS predicates, derived sources, and parenthesized join trees; flat SELECT outer joins and UPDATE FROM use hash candidates for safe ON equalities with full ON-clause checks.
-[JOIN] Add cost-based selection across nested-loop, hash, and active-order index joins; hash and index plans exist, but strategy selection has no cost model.
-[DERIVED] Verify nested and multiple derived tables with grouping, ordering, UNION, aliases, and joins; implement supported combinations that are missing.
-[DERIVED] Define and test correlation rules for derived tables, including references to outer query scopes.
-[SUBQUERY] Complete VFP-compatible scalar, EXISTS, IN, NOT IN, and quantified-subquery semantics, especially NULL and empty-result behavior.
-[SUBQUERY] Extend correlation beyond the constrained immediate-parent WHERE patterns to supported SELECT, HAVING, and JOIN contexts.
-[SUBQUERY] Add support for correlated DELETE subqueries and broader DELETE source lists where VFP permits them.
-[SUBQUERY] Expand decorrelation and memoization to grouped, DISTINCT, ordered, TOP, UNION, and multi-table subqueries where semantics allow.
-[DDL/DML] Implement CREATE TABLE constraints and metadata currently parsed but ignored, including keys, checks, defaults, references, and indexes.
-[DDL/DML] Extend ALTER TABLE beyond column add, alter, and drop to supported table rules, constraints, indexes, relations, and rename operations.
-[DDL/DML] Make linked DBF and DBC metadata changes atomic, including rollback when DBC updates or reopening fails.
-[DDL/DML] Verify UPDATE FROM compatibility boundaries for target aliases and grouped joins; VFP9 rejects parenthesized JOIN groups in UPDATE FROM with error 10, while X# currently accepts them as an extension.
-[DDL/DML] Expand INSERT FROM SELECT coverage for field mapping, defaults, autoincrement, type conversion, and failure cleanup.
-[DDL/DML] Verify _TALLY, deleted-row handling, locking, work-area restoration, and error behavior for every DML command.
-[OPTIMIZER] Add usable composite-key-prefix and expression-index eligibility; current range and equality seeks require a matching bare-field active order.
+[SELECT] Implement or explicitly reject remaining unsupported SELECT options, including per-table WITH (BUFFERING = lExpr), INTO TABLE ... DATABASE ... NAME ..., TO FILE/PRINTER/SCREEN, PREFERENCE, NOCONSOLE, PLAIN, NOWAIT, and flexible INTO clause positioning.
+[SELECT] Verify VFP output names (EXP_1/EXP_2) for unnamed expressions, long-name collisions, and dynamic/first-row type inference for functions beyond CAST/arithmetic/concatenation (currently falling back to C(50)).
+[SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics, implicit GROUP BY ascending ordering vs insertion order, and numeric/currency precision (Decimal/Currency accumulation in SUM/AVG).
+[SELECT] Decide whether default cursor alias without INTO should remain QUERYRESULT (X# compatibility) or switch to VFP 9 Query (read-only), and whether TOP without ORDER BY / per-branch UNION TOP remain X# extensions.
+[SELECT] Support LOCAL arrays in SELECT INTO ARRAY (currently MemVar-only despite [NeedsAccessToLocals(TRUE)]).
+[SELECT] Verify VFP work-area behavior for automatically opened closed DBF sources on failure across aliases, joins, and subqueries (auto-opened sources now close in FINALLY on SELECT failure).
+[JOIN] Support self-joins with separate workareas (USE ... AGAIN) so self-joins and self-correlated subqueries do not collide on a single workarea pointer.
+[JOIN] Fix comma + RIGHT/FULL JOIN precedence so earlier comma-group sources are not NULL-extended.
+[JOIN] Expand grouped-join coverage to empty operands, duplicate keys, deeper trees, and hash/index execution within parenthesized join trees.
+[JOIN] Extend flat multiway hash joins beyond base-table INNER chains to comma/CROSS predicates with WHERE equi-join keys and materialized derived sources, and avoid full-table disk copies in CreateNullableOuterJoinCopy.
+[JOIN] Add cost-based selection across nested-loop, hash, and index joins (including build-side cardinality selection and combining WHERE bitmaps with joins).
+[DERIVED] Verify nested and multiple derived tables with grouping, ordering, UNION, aliases, and joins; expand coverage beyond basic derived UNION + ORDER BY.
+[SUBQUERY] Extend correlation beyond immediate-parent WHERE patterns to supported SELECT, HAVING, JOIN ON, and multi-level outer scopes, plus unqualified outer column references.
+[SUBQUERY] Add support for correlated DELETE subqueries, NOT IN/EXISTS/scalar/compound WHERE in DELETE, and broader DELETE source lists (including DELETE target FROM source without comma and table aliases).
+[SUBQUERY] Expand decorrelation and memoization to EXISTS/NOT EXISTS, general correlated IN, scalar subqueries in WHERE, and grouped/DISTINCT/ordered/TOP/UNION subqueries; avoid per-row on-disk temp DBFs.
+[DDL/DML] Fix FoxEmbeddedSQL.Convert bugs (NULL NRE, nullable/DateTime/Logic/Decimal returning NIL, float-to-int returning 0, locale-dependent Double.TryParse/CToD).
+[DDL/DML] Enable [NeedsAccessToLocals(TRUE)] for __SqlUpdate, __SqlDelete, __SqlInsertFromSQL, and __SqlInsertMemVar (fixing LOCAL variable access in DML).
+[DDL/DML] Fix UPDATE ApplyUpdateRows EOF bug under SET DELETED ON / SET FILTER, active-index mutation hazard, SQL predicates (IS NULL/LIKE/BETWEEN/IN) in UPDATE WHERE without subqueries, target-alias self-joins, and VFP 9 multi-match last-wins semantics.
+[DDL/DML] Fix DELETE SET DELETED ON / SET FILTER optimized-vs-baseline _TALLY parity, row locking, and FoxProSql.xh UDC routing for DELETE target FROM source and SQL predicates.
+[DDL/DML] Implement CREATE TABLE/CURSOR parsed-but-ignored features: CREATE DBF, CODEPAGE = n, FROM ARRAY, AUTOINC NEXTVALUE/STEP, PRIMARY KEY/UNIQUE/FOREIGN KEY/REFERENCES/CHECK/DEFAULT persistence, exclusive open, and failure cleanup.
+[DDL/DML] Extend ALTER TABLE beyond single-column ADD/ALTER/DROP to VFP Mode 2 (SET/DROP DEFAULT/CHECK/NULL), table rules/indexes/relations, RENAME COLUMN, SET DELETED record preservation, cursor DBI_ISTEMPORARY, pre-TRY work-area restore, and atomic DBC+DBF rollback.
+[DDL/DML] Complete INSERT parity: _TALLY on all 5 INSERT forms, 2D arrays in INSERT FROM ARRAY, non-Empty objects in INSERT FROM NAME, column/value count validation in INSERT VALUES, and row-lock TRY/FINALLY guards.
+[DDL/DML] Fix CREATE VIEW wildcard (*) DBC field expansion and DROP TABLE free-table / RECYCLE / alternate-alias support.
+[OPTIMIZER] Add composite-key-prefix, expression-index (UPPER(col), DELETED()), and filtered-index Rushmore eligibility beyond single-field multi-tag discovery.
+[OPTIMIZER] Extend bitmap predicates to LIKE prefix seeks, BETWEEN ranges, IN lists, NULL tests, and cross-table OR cases while retaining full-predicate rechecks.
 [OPTIMIZER] Verify typed currency, date/datetime, nullable, and variable invariant values against RDD seek and duplicate-key semantics.
-[OPTIMIZER] Add composite and expression-index optimization, including supported function expressions and filtered-index predicates.
-[OPTIMIZER] Add safe hash or index execution within parenthesized join trees; grouped joins currently use nested-loop row combination with complete ON checks.
-[OPTIMIZER] Extend bitmap predicates to safe expressions, functions, NULL tests, IN lists, and cross-table OR cases while retaining full-predicate rechecks.
-[OPTIMIZER] Verify bitmap correctness with active filters, deleted records, non-default orders, sparse record numbers, and work-area position restoration.
-[OPTIMIZER] Expand hash-key compatibility and equality semantics for character collation, currency, dates, logicals, numeric coercion, and floating-point settings.
-[OPTIMIZER] Add rule-level explanations for rejected plans; index joins, membership candidate/scanned counts, and access-path fallback reasons are instrumented, while broader bitmap correctness coverage remains open.
-[TESTS] Run every semantic SELECT, subquery, derived-table, join, and DML case with optimization both enabled and disabled.
-[TESTS] Assert that each intended optimization activates and that ineligible queries use the safe fallback path.
-[TESTS] Add VFP-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects.
-[TESTS] Add randomized or property-based optimized-versus-baseline comparisons for predicates, joins, and subqueries.
-[TESTS] Add failure-path coverage for temporary cursor and file cleanup, DBC consistency, and restoration of selected work area and record positions.
-[REFACTOR] Move remaining runtime join fields (OuterJoinRows, OuterNullRecordNumbers, WorkAreaRecordSnapshot) off FoxSelectContext into a dedicated execution context if AST reuse across concurrent runs is needed.
+[OPTIMIZER] Replace overly broad function-call volatility classification with an explicit pure-vs-volatile function list so pure functions (UPPER, ALLTRIM, ISNULL, etc.) do not block multi-table bitmaps or hash/index joins.
+[OPTIMIZER] Add SYS(3054)-style optimization-level reporting and rule-level explanations for rejected plans.
+[TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects, plus randomized optimized-versus-baseline tests.
+[TESTS] Add comprehensive DDL/DML negative, cleanup, and dual-mode tests once the DDL/DML parity milestone lands.
 [DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
-[SELECT] Verify VFP work-area behavior for automatically opened closed DBF sources on success and failure across aliases, joins, and subqueries; X# now avoids selecting unopened aliases and closes auto-opened sources after successful grouped joins, while failure-path parity remains unverified.

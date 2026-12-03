@@ -89,6 +89,23 @@ END CLASS
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
+    PRIVATE STATIC METHOD ResolveScalarKeyFieldType(tableName AS STRING, fieldName AS STRING, ;
+        derivedTables AS Dictionary<STRING,FoxSelectContext>) AS STRING
+        IF Used(tableName)
+            RETURN HashJoinFieldType(tableName, fieldName)
+        ENDIF
+        LOCAL derivedQuery AS FoxSelectContext
+        IF derivedTables != NULL .AND. derivedTables:TryGetValue(tableName, OUT derivedQuery)
+            VAR derivedField := InferDerivedTableFieldDefinition(derivedQuery, fieldName)
+            IF derivedField != NULL .AND. derivedField:Length >= 2 .AND. derivedField[2] != NULL
+                LOCAL descriptor := ((STRING)derivedField[2]):ToUpperInvariant() AS STRING
+                IF descriptor:Length >= 1
+                    RETURN descriptor:Substring(0, 1)
+                ENDIF
+            ENDIF
+        ENDIF
+        RETURN NULL
+
     PRIVATE STATIC METHOD TryCreateCorrelatedScalarMemo(subquery AS FoxSelectContext, ;
         outerTableAliases AS Dictionary<STRING,STRING>) AS SqlCorrelatedScalarMemo
         IF subquery:SelectList:Count != 1 .OR. subquery:TableList:Count == 0 .OR. ;
@@ -103,9 +120,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR residualWhere := ExtractCorrelatedKeyEqualities(subquery:WhereClause, ;
             subquery:TableAliases, outerTableAliases, correlationKeys)
         IF correlationKeys:Count < 1 .OR. ;
+           ContainsPotentiallyVolatileExpression(subquery:SelectList[0]) .OR. ;
            (residualWhere != NULL .AND. ;
             (HasExternalSubqueryDependency(residualWhere, subquery:TableAliases) .OR. ;
-             ContainsInSubqueryExpression(residualWhere)))
+             ContainsInSubqueryExpression(residualWhere) .OR. ;
+             ContainsPotentiallyVolatileExpression(residualWhere)))
             RETURN NULL
         ENDIF
         LOCAL outerValueCodeBlocks := List<CODEBLOCK>{} AS List<CODEBLOCK>
@@ -113,8 +132,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR outerField := keyPair:OuterField
             LOCAL resolvedOuterTable := ResolveSourceTable(outerField:Table, outerTableAliases) AS STRING
             LOCAL resolvedInnerTable := ResolveSourceTable(keyPair:InnerField:Table, subquery:TableAliases) AS STRING
-            IF !IsSqlEqualityKeyFieldType(HashJoinFieldType(resolvedOuterTable, outerField:Name)) .OR. ;
-               !IsSqlEqualityKeyFieldType(HashJoinFieldType(resolvedInnerTable, keyPair:InnerField:Name))
+            IF !Used(resolvedOuterTable)
+                RETURN NULL
+            ENDIF
+            VAR outerFieldType := HashJoinFieldType(resolvedOuterTable, outerField:Name)
+            VAR innerFieldType := ResolveScalarKeyFieldType(resolvedInnerTable, keyPair:InnerField:Name, subquery:DerivedTables)
+            IF !IsSqlEqualityKeyFieldType(outerFieldType) .OR. !IsSqlEqualityKeyFieldType(innerFieldType)
                 RETURN NULL
             ENDIF
             VAR outerValueCodeBlock := MCompile(outerField:ToResolvedString(outerTableAliases))
@@ -396,6 +419,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
 
+        IF !Used(resolvedOuterTable) .OR. !Used(resolvedInnerTable)
+            RETURN NULL
+        ENDIF
         IF !SqlEqualityKeyFieldsCompatible(resolvedOuterTable, outerValue:Name, resolvedInnerTable, innerValue:Name)
             RETURN NULL
         ENDIF
@@ -408,7 +434,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FOREACH VAR keyPair IN correlationKeys
             LOCAL pairOuterTable := ResolveSourceTable(keyPair:OuterField:Table, outerTableAliases) AS STRING
             LOCAL pairInnerTable := ResolveSourceTable(keyPair:InnerField:Table, subquery:TableAliases) AS STRING
-            IF !SqlEqualityKeyFieldsCompatible(pairOuterTable, keyPair:OuterField:Name, ;
+            IF !Used(pairOuterTable) .OR. !Used(pairInnerTable) .OR. ;
+               !SqlEqualityKeyFieldsCompatible(pairOuterTable, keyPair:OuterField:Name, ;
                                                pairInnerTable, keyPair:InnerField:Name)
                 RETURN NULL
             ENDIF
@@ -489,7 +516,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF expression == NULL
             RETURN NULL
         ENDIF
-        IF expression IS SqlParenExpressionContext VAR paren .AND. paren:Expr IS SqlCompareExpressionContext
+        IF expression IS SqlParenExpressionContext VAR paren
             VAR residual := ExtractCorrelatedKeyEqualities(paren:Expr, innerAliases, outerAliases, keys)
             IF residual == NULL
                 RETURN NULL
@@ -510,10 +537,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
            compare:Left IS SqlNameExpressionContext VAR leftField .AND. ;
            compare:Right IS SqlNameExpressionContext VAR rightField .AND. ;
            !String.IsNullOrEmpty(leftField:Table) .AND. !String.IsNullOrEmpty(rightField:Table)
-            IF innerAliases:ContainsKey(leftField:Table) .AND. outerAliases:ContainsKey(rightField:Table)
+            IF innerAliases:ContainsKey(leftField:Table) .AND. !innerAliases:ContainsKey(rightField:Table) .AND. ;
+               outerAliases:ContainsKey(rightField:Table)
                 keys:Add(SqlEqualityKeyFieldPair{rightField, leftField})
                 RETURN NULL
-            ELSEIF innerAliases:ContainsKey(rightField:Table) .AND. outerAliases:ContainsKey(leftField:Table)
+            ELSEIF innerAliases:ContainsKey(rightField:Table) .AND. !innerAliases:ContainsKey(leftField:Table) .AND. ;
+                   outerAliases:ContainsKey(leftField:Table)
                 keys:Add(SqlEqualityKeyFieldPair{leftField, rightField})
                 RETURN NULL
             ENDIF

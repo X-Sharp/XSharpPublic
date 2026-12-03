@@ -132,6 +132,8 @@ END CLASS
 
 CLASS FoxSelectContext
     PROPERTY TopCount    AS STRING AUTO
+    PROPERTY TopExpression AS SqlExpressionContext AUTO
+    PROPERTY TopPercent  AS LOGIC AUTO
     PROPERTY IsDistinct  AS LOGIC AUTO
     PROPERTY IsForce     AS LOGIC AUTO
     PROPERTY SelectList  AS List<SqlExpressionContext> AUTO
@@ -160,11 +162,6 @@ CLASS FoxSelectContext
     PROPERTY OrderByClause AS List<FoxOrderByItem> AUTO
     PROPERTY UnionBranches AS List<FoxSelectContext> AUTO
     PROPERTY UnionAll AS List<LOGIC> AUTO
-    // Runtime materialization used when an outer join requires NULL-extended rows.
-    PROPERTY OuterJoinRows AS List<LONG[]> AUTO
-    PROPERTY OuterNullRecordNumbers AS LONG[] AUTO
-    // Source record positions captured before LEFT JOIN execution changes work areas.
-    PROPERTY WorkAreaRecordSnapshot AS Dictionary<STRING,LONG> AUTO
     CONSTRUCTOR()
         SelectList := List<SqlExpressionContext>{}
         FieldSelectionList := List<SqlFieldSelectionContext>{}  // Initialize the new property
@@ -179,9 +176,6 @@ CLASS FoxSelectContext
         OrderByClause := List<FoxOrderByItem>{}
         UnionBranches := List<FoxSelectContext>{}
         UnionAll := List<LOGIC>{}
-        OuterJoinRows := NULL
-        OuterNullRecordNumbers := NULL
-        WorkAreaRecordSnapshot := NULL
         GroupByItems := List<SqlExpressionContext>{}
         RETURN
 

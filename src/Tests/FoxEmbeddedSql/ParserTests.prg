@@ -1095,7 +1095,75 @@ FUNCTION TestSqlParser () AS VOID
     ENDIF
 
     TestCreateViewAndAstChildTraversal()
+    TestVfp9SqlSyntaxParsing()
 RETURN
+
+FUNCTION TestVfp9SqlSyntaxParsing() AS VOID
+    LOCAL selectCtx AS FoxSelectContext
+
+    // IS [NOT] NULL, [NOT] LIKE, [NOT] BETWEEN, CAST, DISTINCT aggregates,
+    // SELECT ALL, TOP expr PERCENT, FROM FORCE, READWRITE NOFILTER, INTO DBF.
+    VAR parser := SQLParser.FromCommand( ;
+        "SELECT ALL TOP (5 + 5) PERCENT CAST(a.Id AS C(10) NOT NULL) AS IdText, " + ;
+        "COUNT(DISTINCT a.Code) AS DistinctCodes, 1.5 AS FixedNum, -5 AS NegNum, 'O''Brien' AS EscStr, .NULL. AS EmptyVal " + ;
+        "FROM FORCE Orders a " + ;
+        "WHERE a.Code IS NOT NULL AND a.Name NOT LIKE 'Z%' AND a.Amt BETWEEN 10 AND 100 AND !a.Flag AND a.Id # 0 " + ;
+        "GROUP BY a.Id ORDER BY 1 DESC INTO CURSOR ParsedVfp9 READWRITE NOFILTER")
+    IF !parser:ParseSelectStatement(OUT selectCtx)
+        THROW Exception{"Failed to parse VFP 9 SELECT syntax: " + parser:Error}
+    ENDIF
+    IF !selectCtx:TopPercent .OR. selectCtx:TopExpression == NULL .OR. !selectCtx:IsForce .OR. ;
+       !selectCtx:TargetCursorReadWrite .OR. !selectCtx:TargetCursorNoFilter .OR. ;
+       selectCtx:SelectList:Count != 6
+        THROW Exception{"VFP 9 SELECT parser properties did not match expected values"}
+    ENDIF
+    IF !(selectCtx:SelectList[0] IS SqlCastExpressionContext VAR castNode) .OR. ;
+       castNode:TargetType != "C" .OR. castNode:Width != 10 .OR. ;
+       !castNode:Nullable:HasValue .OR. castNode:Nullable:Value
+        THROW Exception{"CAST(...) AST node was not parsed accurately"}
+    ENDIF
+    IF !(selectCtx:SelectList[1] IS SqlAggregateExpressionContext VAR distAgg) .OR. !distAgg:IsDistinct
+        THROW Exception{"COUNT(DISTINCT ...) did not set IsDistinct on aggregate node"}
+    ENDIF
+
+    // INTO DBF synonym and derived table with UNION + ORDER BY.
+    parser := SQLParser.FromCommand( ;
+        "SELECT u.Id FROM (SELECT Id FROM t1 UNION ALL SELECT Id FROM t2 ORDER BY Id DESC) AS u INTO DBF out_tbl")
+    IF !parser:ParseSelectStatement(OUT selectCtx) .OR. selectCtx:TargetTable != "out_tbl" .OR. ;
+       !selectCtx:DerivedTables:ContainsKey("u") .OR. selectCtx:DerivedTables["u"]:UnionBranches:Count != 1 .OR. ;
+       selectCtx:DerivedTables["u"]:OrderByClause:Count != 1
+        THROW Exception{"Derived table with UNION + ORDER BY and INTO DBF should parse cleanly"}
+    ENDIF
+
+    // Double NOT and VFP date literal {^2025-06-15}.
+    parser := SQLParser.FromCommand("SELECT Id FROM t WHERE NOT NOT (d = {^2025-06-15}) AND 'ab' $ Label")
+    IF !parser:ParseSelectStatement(OUT selectCtx)
+        THROW Exception{"Double NOT, VFP date literal, and $ operator should parse cleanly: " + parser:Error}
+    ENDIF
+
+    // Dangling AS without alias must fail.
+    parser := SQLParser.FromCommand("SELECT a AS FROM t")
+    IF parser:ParseSelectStatement(OUT selectCtx)
+        THROW Exception{"SELECT with dangling AS and no alias should fail parsing"}
+    ENDIF
+
+    // CREATE TABLE table-level constraints must terminate cleanly (no infinite loop).
+    LOCAL createCtx AS FoxCreateTableContext
+    parser := SQLParser.FromCommand( ;
+        "CREATE TABLE OrdCheck (OrdId I, CustId I, Code C(10), " + ;
+        "PRIMARY KEY OrdId TAG OrdId, UNIQUE Code TAG CodeTag, " + ;
+        "FOREIGN KEY CustId TAG CustId REFERENCES Customers TAG CustId)")
+    IF !parser:ParseCreateTable(OUT createCtx) .OR. createCtx:Columns:Count != 3
+        THROW Exception{"CREATE TABLE with table-level constraints should parse cleanly without hanging: " + parser:Error}
+    ENDIF
+
+    // Duplicate short column names must not throw ArgumentOutOfRangeException.
+    parser := SQLParser.FromCommand("CREATE TABLE DupShort (Id I, Id I)")
+    IF !parser:ParseCreateTable(OUT createCtx) .OR. createCtx:Columns:Count != 2 .OR. ;
+       createCtx:Columns[0]:Name == createCtx:Columns[1]:Name
+        THROW Exception{"CREATE TABLE with duplicate short names should deduplicate safely: " + parser:Error}
+    ENDIF
+    RETURN
 
 FUNCTION TestCreateViewAndAstChildTraversal() AS VOID
     LOCAL viewCtx AS FoxCreateViewContext

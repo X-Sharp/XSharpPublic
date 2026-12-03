@@ -32,7 +32,25 @@ INTERNAL ENUM SqlExpressionPlanKind
     MEMBER FunctionCall := 10
     MEMBER Arithmetic := 11
     MEMBER Prefix := 12
+    MEMBER LikeOp := 13
+    MEMBER BetweenOp := 14
+    MEMBER CastOp := 15
+    MEMBER ContainsOp := 16
+    MEMBER GroupKey := 17
+    MEMBER AggregateRef := 18
 END ENUM
+
+/// Holds the active aggregate group during single-compile grouped expression evaluation.
+INTERNAL CLASS SqlGroupEvaluationScope
+    INTERNAL SelectContext AS FoxSelectContext
+    INTERNAL AggregationContext AS SqlSelectAggregationContext
+    INTERNAL CurrentGroup AS SqlAggregateGroup
+
+    INTERNAL CONSTRUCTOR(selectContext AS FoxSelectContext, aggregationContext AS SqlSelectAggregationContext)
+        SELF:SelectContext := selectContext
+        SELF:AggregationContext := aggregationContext
+        RETURN
+END CLASS
 
 /// Runtime result values for one subquery expression node during a single query execution.
 INTERNAL CLASS SqlSubqueryResult
@@ -112,11 +130,13 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
                 ENDIF
             ENDIF
             childNegated := FALSE
-        ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext
+        ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext .OR. ;
+               expression IS SqlIsNullExpressionContext .OR. expression IS SqlLikeExpressionContext .OR. ;
+               expression IS SqlBetweenExpressionContext .OR. expression IS SqlCastExpressionContext
             facts:ContainsNullSensitiveOperation := TRUE
             childNegated := FALSE
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
-            IF prefix:Op != NULL .AND. prefix:Op:Type == XTokenType.NOT
+            IF prefix:Op != NULL .AND. (prefix:Op:Type == XTokenType.NOT .OR. prefix:Op:Type == XTokenType.EXCLAMATIONMARK)
                 facts:ContainsNullSensitiveOperation := TRUE
                 childNegated := TRUE
             ENDIF
@@ -147,13 +167,16 @@ INTERNAL CLASS SqlExpressionEvaluationContext
     INTERNAL TableAliases AS IDictionary<STRING,STRING>
     INTERNAL GroupExpressionSourceResolver AS Func<SqlExpressionContext,STRING>
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
+    INTERNAL GroupScope AS SqlGroupEvaluationScope
 
     INTERNAL CONSTRUCTOR(tableAliases AS IDictionary<STRING,STRING>, ;
         groupExpressionSourceResolver := NULL AS Func<SqlExpressionContext,STRING>, ;
-        subqueryResults := NULL AS SqlSubqueryResultStore)
+        subqueryResults := NULL AS SqlSubqueryResultStore, ;
+        groupScope := NULL AS SqlGroupEvaluationScope)
         SELF:TableAliases := tableAliases
         SELF:GroupExpressionSourceResolver := groupExpressionSourceResolver
         SELF:SubqueryResults := subqueryResults
+        SELF:GroupScope := groupScope
         RETURN
 
     INTERNAL METHOD ResolveExpressionSource(expression AS SqlExpressionContext) AS STRING
@@ -177,6 +200,112 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
     INTERNAL STATIC METHOD ContainsNullSensitiveExpression(expression AS SqlExpressionContext) AS LOGIC
         RETURN SqlExpressionAnalysis.Analyze(expression):ContainsNullSensitiveOperation
 
+    PRIVATE STATIC METHOD IsSourceTableColumn(nameExpr AS SqlNameExpressionContext, ;
+        selectCtx AS FoxSelectContext) AS LOGIC
+        IF !String.IsNullOrEmpty(nameExpr:Table)
+            RETURN TRUE
+        ENDIF
+        IF selectCtx == NULL .OR. selectCtx:TableList == NULL
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR tableName IN selectCtx:TableList
+            VAR resolved := (STRING)tableName
+            IF Used(resolved) .AND. (resolved)->FieldPos(nameExpr:Name) > 0
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD TryCompileGroupedOperand(expression AS SqlExpressionContext, ;
+        context AS SqlExpressionEvaluationContext, plan OUT SqlExpressionPlan, ;
+        resolvingAliases := NULL AS HashSet<STRING>) AS LOGIC
+        plan := NULL
+        VAR groupScope := context:GroupScope
+        IF groupScope == NULL .OR. expression == NULL
+            RETURN FALSE
+        ENDIF
+        VAR aggCtx := groupScope:AggregationContext
+        VAR selectCtx := groupScope:SelectContext
+
+        IF expression IS SqlAggregateExpressionContext VAR aggExpr
+            LOCAL aggSlot AS INT
+            IF aggCtx:AggregateIndexMap:TryGetValue(aggExpr, OUT aggSlot)
+                plan := SqlExpressionPlan{}
+                plan:Kind := SqlExpressionPlanKind.AggregateRef
+                plan:GroupScope := groupScope
+                plan:SlotIndex := aggSlot
+                RETURN TRUE
+            ENDIF
+            THROW Error{"Aggregate expression was not registered in aggregation context"}
+        ENDIF
+
+        IF !SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
+            LOCAL matchedGroupIndex AS INT
+            IF FoxEmbeddedSQL.TryMatchGroupExpressionIndex(expression, context:TableAliases, aggCtx, OUT matchedGroupIndex)
+                plan := SqlExpressionPlan{}
+                plan:Kind := SqlExpressionPlanKind.GroupKey
+                plan:GroupScope := groupScope
+                plan:SlotIndex := matchedGroupIndex + 1
+                RETURN TRUE
+            ENDIF
+        ENDIF
+
+        IF expression IS SqlNameExpressionContext VAR nameExpr
+            IF String.IsNullOrEmpty(nameExpr:Table) .AND. selectCtx:FieldSelectionList != NULL
+                FOR LOCAL selectIndex := 0 AS INT TO selectCtx:FieldSelectionList:Count - 1
+                    VAR selAlias := selectCtx:FieldSelectionList[selectIndex]:Alias
+                    IF !String.IsNullOrEmpty(selAlias) .AND. ;
+                       nameExpr:Name:Equals(selAlias, StringComparison.OrdinalIgnoreCase)
+                        IF resolvingAliases == NULL .OR. !resolvingAliases:Contains(selAlias)
+                            VAR nextSeen := IIF(resolvingAliases != NULL, ;
+                                HashSet<STRING>{resolvingAliases, StringComparer.OrdinalIgnoreCase}, ;
+                                HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
+                            nextSeen:Add(selAlias)
+                            VAR aliasedExpr := selectCtx:FieldSelectionList[selectIndex]:Expression
+                            IF TryCompileGroupedOperand(aliasedExpr, context, OUT plan, nextSeen)
+                                RETURN TRUE
+                            ENDIF
+                            plan := CompileOperand(aliasedExpr, context)
+                            RETURN TRUE
+                        ENDIF
+                    ENDIF
+                NEXT
+            ENDIF
+
+            VAR groupExpressions := aggCtx:GroupExpressions
+            FOR LOCAL i := 0 AS INT TO groupExpressions:Count - 1
+                IF groupExpressions[i] IS SqlNameExpressionContext VAR groupName
+                    IF nameExpr:Name:Equals(groupName:Name, StringComparison.OrdinalIgnoreCase) .AND. ;
+                       (String.IsNullOrEmpty(nameExpr:Table) .OR. String.IsNullOrEmpty(groupName:Table) .OR. ;
+                        nameExpr:Table:Equals(groupName:Table, StringComparison.OrdinalIgnoreCase))
+                        plan := SqlExpressionPlan{}
+                        plan:Kind := SqlExpressionPlanKind.GroupKey
+                        plan:GroupScope := groupScope
+                        plan:SlotIndex := i + 1
+                        RETURN TRUE
+                    ENDIF
+                ENDIF
+            NEXT
+
+            IF IsSourceTableColumn(nameExpr, selectCtx)
+                THROW Error{"Column '" + nameExpr:Name + "' must appear in GROUP BY or be used in an aggregate"}
+            ENDIF
+        ENDIF
+
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD ContainsGroupSlotReference(expression AS SqlExpressionContext, ;
+        groupScope AS SqlGroupEvaluationScope) AS LOGIC
+        IF expression == NULL .OR. groupScope == NULL
+            RETURN FALSE
+        ENDIF
+        IF expression IS SqlAggregateExpressionContext .OR. expression IS SqlNameExpressionContext
+            RETURN TRUE
+        ENDIF
+        LOCAL found := FALSE AS LOGIC
+        expression:ForEachChild({ child => found := found .OR. ContainsGroupSlotReference(child, groupScope) })
+        RETURN found
+
     PRIVATE STATIC METHOD CompileOperand(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
         IF expression IS SqlSubqueryExpressionContext VAR scalar .AND. scalar:IsScalar()
@@ -185,6 +314,15 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             scalarOperand:Subquery := scalar
             scalarOperand:SubqueryResults := context:SubqueryResults
             RETURN scalarOperand
+        ENDIF
+        IF context:GroupScope != NULL
+            LOCAL groupedPlan AS SqlExpressionPlan
+            IF TryCompileGroupedOperand(expression, context, OUT groupedPlan)
+                RETURN groupedPlan
+            ENDIF
+            IF ContainsGroupSlotReference(expression, context:GroupScope)
+                RETURN CompilePredicateNode(expression, context)
+            ENDIF
         ENDIF
         VAR facts := SqlExpressionAnalysis.Analyze(expression)
         IF facts:ContainsNullSensitiveOperation .OR. facts:ContainsSubquery
@@ -257,7 +395,15 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         node:SubqueryResults := context:SubqueryResults
         IF expression IS SqlParenExpressionContext VAR paren
             RETURN CompilePredicateNode(paren:Expr, context)
-        ELSEIF expression IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op:Type == XTokenType.NOT
+        ENDIF
+        IF context:GroupScope != NULL
+            LOCAL groupedNode AS SqlExpressionPlan
+            IF TryCompileGroupedOperand(expression, context, OUT groupedNode)
+                RETURN groupedNode
+            ENDIF
+        ENDIF
+        IF expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
+               (prefix:Op:Type == XTokenType.NOT .OR. prefix:Op:Type == XTokenType.EXCLAMATIONMARK)
             node:Kind := SqlExpressionPlanKind.NotOp
             node:Left := CompilePredicateNode(prefix:Expr, context)
         ELSEIF expression IS SqlLogicExpressionContext VAR logicExpression
@@ -266,15 +412,39 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             ELSEIF logicExpression:Op:Type == XTokenType.OR
                 node:Kind := SqlExpressionPlanKind.OrOp
             ELSE
-                THROW Error{"Unsupported logical operator in scalar subquery predicate"}
+                THROW Error{"Unsupported logical operator in SQL expression"}
             ENDIF
             node:Left := CompilePredicateNode(logicExpression:Left, context)
             node:Right := CompilePredicateNode(logicExpression:Right, context)
         ELSEIF expression IS SqlCompareExpressionContext VAR comparison
-            node:Kind := SqlExpressionPlanKind.Compare
-            node:Op := comparison:Op:Type
+            IF comparison:Op:Type == XTokenType.DOLLAR
+                node:Kind := SqlExpressionPlanKind.ContainsOp
+            ELSE
+                node:Kind := SqlExpressionPlanKind.Compare
+                node:Op := IIF(comparison:Op:Type == XTokenType.POUND, XTokenType.NEQ, comparison:Op:Type)
+            ENDIF
             node:Left := CompileOperand(comparison:Left, context)
             node:Right := CompileOperand(comparison:Right, context)
+        ELSEIF expression IS SqlIsNullExpressionContext VAR isNullExpr
+            node:Kind := SqlExpressionPlanKind.IsNull
+            node:Negated := isNullExpr:IsNegated
+            node:Left := CompileOperand(isNullExpr:Expr, context)
+        ELSEIF expression IS SqlLikeExpressionContext VAR likeExpr
+            node:Kind := SqlExpressionPlanKind.LikeOp
+            node:Negated := likeExpr:IsNegated
+            node:Left := CompileOperand(likeExpr:ValueExpression, context)
+            node:Right := CompileOperand(likeExpr:PatternExpression, context)
+        ELSEIF expression IS SqlBetweenExpressionContext VAR betweenExpr
+            node:Kind := SqlExpressionPlanKind.BetweenOp
+            node:Negated := betweenExpr:IsNegated
+            node:Left := CompileOperand(betweenExpr:ValueExpression, context)
+            node:Items := List<SqlExpressionPlan>{2}
+            node:Items:Add(CompileOperand(betweenExpr:LowerExpression, context))
+            node:Items:Add(CompileOperand(betweenExpr:UpperExpression, context))
+        ELSEIF expression IS SqlCastExpressionContext VAR castExpr
+            node:Kind := SqlExpressionPlanKind.CastOp
+            node:CastSpec := castExpr
+            node:Left := CompileOperand(castExpr:Expr, context)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
             node:Kind := SqlExpressionPlanKind.Exists
             node:Subquery := existsExpression
@@ -286,7 +456,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSEIF expression IS SqlSubqueryExpressionContext VAR quantifiedExpression .AND. quantifiedExpression:IsQuantified()
             node:Kind := SqlExpressionPlanKind.Quantified
             node:Subquery := quantifiedExpression
-            node:Op := quantifiedExpression:Op:Type
+            node:Op := IIF(quantifiedExpression:Op:Type == XTokenType.POUND, XTokenType.NEQ, quantifiedExpression:Op:Type)
             node:Left := CompileOperand(quantifiedExpression:ValueExpression, context)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             node:Kind := SqlExpressionPlanKind.Bool
@@ -306,6 +476,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 node:Left := CompileOperand(functionCall:Exprs[0], context)
             ELSEIF functionCall:FunctionToken:Type == XTokenType.INLIST
                 node:Kind := SqlExpressionPlanKind.InOp
+                node:UseExactMembership := TRUE
                 node:Left := CompileOperand(functionCall:Exprs[0], context)
                 node:Items := List<SqlExpressionPlan>{functionCall:Exprs:Count - 1}
                 FOR LOCAL itemIndex := 1 AS INT TO functionCall:Exprs:Count - 1
@@ -358,6 +529,10 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL Items AS List<SqlExpressionPlan>
     INTERNAL FunctionToken AS XToken
     INTERNAL Negated AS LOGIC
+    INTERNAL UseExactMembership AS LOGIC
+    INTERNAL CastSpec AS SqlCastExpressionContext
+    INTERNAL GroupScope AS SqlGroupEvaluationScope
+    INTERNAL SlotIndex AS INT
     PRIVATE _argBuffer AS USUAL[]
 
     INTERNAL METHOD InitializeArgumentBuffer(size AS INT) AS VOID
@@ -365,6 +540,11 @@ INTERNAL CLASS SqlExpressionPlan
         RETURN
 
     INTERNAL METHOD Value() AS USUAL
+        IF SELF:Kind == SqlExpressionPlanKind.GroupKey
+            RETURN SELF:GroupScope:CurrentGroup:KeyValues[SELF:SlotIndex]
+        ELSEIF SELF:Kind == SqlExpressionPlanKind.AggregateRef
+            RETURN FoxEmbeddedSQL.GetAggregateValueBySlot(SELF:SlotIndex, SELF:GroupScope:CurrentGroup)
+        ENDIF
         IF SELF:Subquery != NULL .AND. SELF:Subquery:IsScalar()
             VAR scalarValue := SELF:GetScalarValue()
             IF IsNil(scalarValue)
@@ -383,9 +563,15 @@ INTERNAL CLASS SqlExpressionPlan
         CASE SqlExpressionPlanKind.OrOp
         CASE SqlExpressionPlanKind.Exists
         CASE SqlExpressionPlanKind.Quantified
+        CASE SqlExpressionPlanKind.LikeOp
+        CASE SqlExpressionPlanKind.BetweenOp
+        CASE SqlExpressionPlanKind.ContainsOp
             RETURN StateValue(SELF:Evaluate())
         CASE SqlExpressionPlanKind.IsNull
-            RETURN IsUnknown(SELF:Left:Value())
+            LOCAL isNullVal := IsUnknown(SELF:Left:Value()) AS LOGIC
+            RETURN IIF(SELF:Negated, !isNullVal, isNullVal)
+        CASE SqlExpressionPlanKind.CastOp
+            RETURN SELF:EvaluateCast()
         CASE SqlExpressionPlanKind.FunctionCall
             RETURN SELF:EvaluateFunction()
         CASE SqlExpressionPlanKind.Arithmetic
@@ -421,9 +607,46 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         RETURN state == SqlTriState.True
 
+    PRIVATE STATIC METHOD CompareStringsSql(leftStr AS STRING, rightStr AS STRING, op AS XTokenType) AS LOGIC
+        IF op == XTokenType.EEQ
+            RETURN String.Equals(leftStr, rightStr, StringComparison.Ordinal)
+        ENDIF
+        LOCAL ansiOn := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+        IF ansiOn
+            LOCAL maxLen := Math.Max(leftStr:Length, rightStr:Length) AS INT
+            IF leftStr:Length < maxLen
+                leftStr := leftStr:PadRight(maxLen)
+            ENDIF
+            IF rightStr:Length < maxLen
+                rightStr := rightStr:PadRight(maxLen)
+            ENDIF
+        ELSEIF op == XTokenType.EQ .OR. op == XTokenType.NEQ
+            // VFP 9 SET ANSI OFF: compare up to the shorter string's length.
+            LOCAL minLen := Math.Min(leftStr:Length, rightStr:Length) AS INT
+            LOCAL eq := String.Compare(leftStr, 0, rightStr, 0, minLen, StringComparison.Ordinal) == 0 AS LOGIC
+            RETURN IIF(op == XTokenType.EQ, eq, !eq)
+        ENDIF
+        LOCAL cmp := String.Compare(leftStr, rightStr, StringComparison.Ordinal) AS INT
+        SWITCH op
+        CASE XTokenType.EQ;  RETURN cmp == 0
+        CASE XTokenType.NEQ; RETURN cmp != 0
+        CASE XTokenType.LT;  RETURN cmp < 0
+        CASE XTokenType.LTE; RETURN cmp <= 0
+        CASE XTokenType.GT;  RETURN cmp > 0
+        CASE XTokenType.GTE; RETURN cmp >= 0
+        END SWITCH
+        RETURN FALSE
+
     INTERNAL STATIC METHOD CompareValues(leftValue AS USUAL, rightValue AS USUAL, op AS XTokenType) AS SqlTriState
         IF IsUnknown(leftValue) .OR. IsUnknown(rightValue)
             RETURN SqlTriState.Unknown
+        ENDIF
+        VAR leftType := UsualType(leftValue)
+        VAR rightType := UsualType(rightValue)
+        IF (leftType == __UsualType.String .OR. leftType == __UsualType.Memo) .AND. ;
+           (rightType == __UsualType.String .OR. rightType == __UsualType.Memo)
+            RETURN IIF(CompareStringsSql(leftValue:ToString(), rightValue:ToString(), op), ;
+                SqlTriState.True, SqlTriState.False)
         ENDIF
         LOCAL matches := FALSE AS LOGIC
         SWITCH op
@@ -432,6 +655,7 @@ INTERNAL CLASS SqlExpressionPlan
         CASE XTokenType.EEQ
             matches := leftValue == rightValue
         CASE XTokenType.NEQ
+        CASE XTokenType.POUND
             matches := leftValue != rightValue
         CASE XTokenType.LT
             matches := leftValue < rightValue
@@ -444,7 +668,8 @@ INTERNAL CLASS SqlExpressionPlan
         END SWITCH
         RETURN IIF(matches, SqlTriState.True, SqlTriState.False)
 
-    INTERNAL STATIC METHOD MembershipState(candidate AS USUAL, values AS IList<USUAL>, negated AS LOGIC) AS SqlTriState
+    INTERNAL STATIC METHOD MembershipState(candidate AS USUAL, values AS IList<USUAL>, ;
+        negated AS LOGIC, useSqlAnsi := TRUE AS LOGIC) AS SqlTriState
         IF values:Count == 0
             RETURN IIF(negated, SqlTriState.True, SqlTriState.False)
         ENDIF
@@ -453,8 +678,16 @@ INTERNAL CLASS SqlExpressionPlan
         FOREACH VAR value IN values
             IF IsUnknown(value)
                 hasNull := TRUE
-            ELSEIF !IsUnknown(candidate) .AND. candidate = value
-                found := TRUE
+            ELSEIF !IsUnknown(candidate)
+                LOCAL matched AS LOGIC
+                IF useSqlAnsi
+                    matched := CompareValues(candidate, value, XTokenType.EQ) == SqlTriState.True
+                ELSE
+                    matched := candidate = value
+                ENDIF
+                IF matched
+                    found := TRUE
+                ENDIF
             ENDIF
         NEXT
         IF IsUnknown(candidate)
@@ -467,6 +700,100 @@ INTERNAL CLASS SqlExpressionPlan
             RETURN SqlTriState.Unknown
         ENDIF
         RETURN IIF(negated, SqlTriState.True, SqlTriState.False)
+
+    /// Iterative two-pointer SQL LIKE matcher (% = any 0..N chars, _ = any 1 char).
+    INTERNAL STATIC METHOD SqlLikeMatch(text AS STRING, pattern AS STRING) AS LOGIC
+        LOCAL tIdx := 0 AS INT
+        LOCAL pIdx := 0 AS INT
+        LOCAL starIdx := -1 AS INT
+        LOCAL matchIdx := 0 AS INT
+        LOCAL tLen := text:Length AS INT
+        LOCAL pLen := pattern:Length AS INT
+        DO WHILE tIdx < tLen
+            IF pIdx < pLen .AND. (pattern[pIdx] == c'_' .OR. pattern[pIdx] == text[tIdx])
+                tIdx++
+                pIdx++
+            ELSEIF pIdx < pLen .AND. pattern[pIdx] == c'%'
+                starIdx := pIdx
+                matchIdx := tIdx
+                pIdx++
+            ELSEIF starIdx >= 0
+                pIdx := starIdx + 1
+                matchIdx++
+                tIdx := matchIdx
+            ELSE
+                RETURN FALSE
+            ENDIF
+        ENDDO
+        DO WHILE pIdx < pLen .AND. pattern[pIdx] == c'%'
+            pIdx++
+        ENDDO
+        RETURN pIdx == pLen
+
+    PRIVATE METHOD EvaluateCast() AS USUAL
+        VAR rawValue := SELF:Left:Value()
+        VAR spec := SELF:CastSpec
+        IF IsUnknown(rawValue)
+            IF spec:Nullable:HasValue .AND. !spec:Nullable:Value
+                THROW Error{"CAST expression does not accept NULL values"}
+            ENDIF
+            RETURN USUAL{DBNull.Value}
+        ENDIF
+        SWITCH spec:TargetType
+        CASE "C"
+            VAR strC := rawValue:ToString()
+            LOCAL targetWidth := IIF(spec:HasWidth, Math.Max(0, spec:Width), strC:Length) AS INT
+            IF strC:Length > targetWidth
+                RETURN strC:Substring(0, targetWidth)
+            ELSEIF strC:Length < targetWidth
+                RETURN strC:PadRight(targetWidth)
+            ENDIF
+            RETURN strC
+        CASE "V"
+            VAR strV := rawValue:ToString()
+            IF spec:HasWidth .AND. strV:Length > spec:Width
+                RETURN strV:Substring(0, Math.Max(0, spec:Width))
+            ENDIF
+            RETURN strV
+        CASE "M"
+            RETURN rawValue:ToString()
+        CASE "I"
+            RETURN (INT)Math.Round(Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture))
+        CASE "N"
+        CASE "F"
+        CASE "B"
+            LOCAL numVal := Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture) AS REAL8
+            IF spec:HasPrecision
+                numVal := Math.Round(numVal, spec:Precision, MidpointRounding.AwayFromZero)
+            ENDIF
+            RETURN numVal
+        CASE "Y"
+            RETURN (CURRENCY)Convert.ToDecimal(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
+        CASE "L"
+            IF UsualType(rawValue) == __UsualType.Logic
+                RETURN (LOGIC)rawValue
+            ELSEIF rawValue:IsNumeric
+                RETURN Convert.ToDouble(rawValue:Value) != 0.0
+            ENDIF
+            RETURN !String.IsNullOrEmpty(rawValue:ToString():Trim())
+        CASE "D"
+            IF UsualType(rawValue) == __UsualType.Date
+                RETURN (DATE)rawValue
+            ELSEIF UsualType(rawValue) == __UsualType.DateTime
+                RETURN DATE{(System.DateTime)rawValue}
+            ENDIF
+            RETURN CToD(rawValue:ToString())
+        CASE "T"
+            IF UsualType(rawValue) == __UsualType.DateTime
+                RETURN (System.DateTime)rawValue
+            ELSEIF UsualType(rawValue) == __UsualType.Date
+                VAR d := (DATE)rawValue
+                RETURN IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d)
+            ENDIF
+            RETURN CToT(rawValue:ToString())
+        OTHERWISE
+            RETURN rawValue
+        END SWITCH
 
     PRIVATE METHOD EvaluateFunction() AS USUAL
         IF SELF:FunctionToken == NULL
@@ -564,14 +891,56 @@ INTERNAL CLASS SqlExpressionPlan
         CASE SqlExpressionPlanKind.InOp
             VAR candidate := SELF:Left:Value()
             IF SELF:Subquery != NULL
-                RETURN MembershipState(candidate, SELF:GetSubqueryValues("IN"), SELF:Negated)
+                RETURN MembershipState(candidate, SELF:GetSubqueryValues("IN"), SELF:Negated, TRUE)
             ENDIF
             // Evaluate every list argument exactly once, in source order.
             VAR values := SELF:_argBuffer
             FOR LOCAL i := 0 AS INT TO SELF:Items:Count - 1
                 values[i + 1] := SELF:Items[i]:Value()
             NEXT
-            RETURN MembershipState(candidate, values, SELF:Negated)
+            RETURN MembershipState(candidate, values, SELF:Negated, !SELF:UseExactMembership)
+        CASE SqlExpressionPlanKind.LikeOp
+            VAR likeValue := SELF:Left:Value()
+            VAR likePattern := SELF:Right:Value()
+            IF IsUnknown(likeValue) .OR. IsUnknown(likePattern)
+                RETURN SqlTriState.Unknown
+            ENDIF
+            VAR likeMatched := SqlLikeMatch(likeValue:ToString(), likePattern:ToString())
+            IF SELF:Negated
+                likeMatched := !likeMatched
+            ENDIF
+            RETURN IIF(likeMatched, SqlTriState.True, SqlTriState.False)
+        CASE SqlExpressionPlanKind.BetweenOp
+            VAR betweenVal := SELF:Left:Value()
+            VAR lowerVal := SELF:Items[0]:Value()
+            VAR upperVal := SELF:Items[1]:Value()
+            VAR geState := CompareValues(betweenVal, lowerVal, XTokenType.GTE)
+            VAR leState := CompareValues(betweenVal, upperVal, XTokenType.LTE)
+            LOCAL inRange AS SqlTriState
+            IF geState == SqlTriState.False .OR. leState == SqlTriState.False
+                inRange := SqlTriState.False
+            ELSEIF geState == SqlTriState.Unknown .OR. leState == SqlTriState.Unknown
+                inRange := SqlTriState.Unknown
+            ELSE
+                inRange := SqlTriState.True
+            ENDIF
+            IF !SELF:Negated .OR. inRange == SqlTriState.Unknown
+                RETURN inRange
+            ENDIF
+            RETURN IIF(inRange == SqlTriState.True, SqlTriState.False, SqlTriState.True)
+        CASE SqlExpressionPlanKind.ContainsOp
+            VAR needle := SELF:Left:Value()
+            VAR haystack := SELF:Right:Value()
+            IF IsUnknown(needle) .OR. IsUnknown(haystack)
+                RETURN SqlTriState.Unknown
+            ENDIF
+            RETURN IIF(haystack:ToString():Contains(needle:ToString()), SqlTriState.True, SqlTriState.False)
+        CASE SqlExpressionPlanKind.CastOp
+            VAR castBool := SELF:EvaluateCast()
+            IF IsUnknown(castBool)
+                RETURN SqlTriState.Unknown
+            ENDIF
+            RETURN IIF((LOGIC)castBool, SqlTriState.True, SqlTriState.False)
         CASE SqlExpressionPlanKind.Quantified
             VAR leftValue := SELF:Left:Value()
             LOCAL hasUnknown := FALSE AS LOGIC
@@ -597,13 +966,19 @@ INTERNAL CLASS SqlExpressionPlan
         CASE SqlExpressionPlanKind.FunctionCall
         CASE SqlExpressionPlanKind.Arithmetic
         CASE SqlExpressionPlanKind.Prefix
+        CASE SqlExpressionPlanKind.GroupKey
+        CASE SqlExpressionPlanKind.AggregateRef
             VAR boolValue := SELF:Value()
             IF IsUnknown(boolValue)
                 RETURN SqlTriState.Unknown
             ENDIF
             RETURN IIF((LOGIC)boolValue, SqlTriState.True, SqlTriState.False)
         CASE SqlExpressionPlanKind.IsNull
-            RETURN IIF(IsUnknown(SELF:Left:Value()), SqlTriState.True, SqlTriState.False)
+            LOCAL isNullResult := IsUnknown(SELF:Left:Value()) AS LOGIC
+            IF SELF:Negated
+                isNullResult := !isNullResult
+            ENDIF
+            RETURN IIF(isNullResult, SqlTriState.True, SqlTriState.False)
         END SWITCH
         THROW Error{"Unsupported SQL predicate"}
 END CLASS

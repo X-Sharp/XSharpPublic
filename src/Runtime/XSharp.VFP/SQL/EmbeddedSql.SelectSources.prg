@@ -272,10 +272,66 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         RETURN FALSE
 END CLASS
 
+INTERNAL CLASS SqlMultiTableWhereCandidates
+    INTERNAL CandidateBitmaps AS Dictionary<STRING, RecordBitmap>
+    INTERNAL HasVolatilePredicate AS LOGIC
+    PRIVATE _materializedRows AS Dictionary<STRING, List<LONG>>
+
+    INTERNAL CONSTRUCTOR()
+        SELF:CandidateBitmaps := Dictionary<STRING, RecordBitmap>{StringComparer.OrdinalIgnoreCase}
+        SELF:_materializedRows := Dictionary<STRING, List<LONG>>{StringComparer.OrdinalIgnoreCase}
+        RETURN
+
+    INTERNAL METHOD HasSelectiveBitmap(tableName AS STRING) AS LOGIC
+        RETURN SELF:CandidateBitmaps:ContainsKey(tableName)
+
+    INTERNAL METHOD TryGetBitmap(tableName AS STRING, bitmap OUT RecordBitmap) AS LOGIC
+        RETURN SELF:CandidateBitmaps:TryGetValue(tableName, OUT bitmap)
+
+    INTERNAL METHOD GetEstimatedRowCount(tableName AS STRING) AS LONG
+        LOCAL bitmap AS RecordBitmap
+        IF SELF:CandidateBitmaps:TryGetValue(tableName, OUT bitmap)
+            RETURN bitmap:CountMatches()
+        ENDIF
+        VAR areaScope := SqlWorkAreaScope.Capture()
+        TRY
+            (tableName)->DbSelectArea()
+            RETURN (LONG)(tableName)->RecCount()
+        FINALLY
+            areaScope:Restore()
+        END TRY
+
+    INTERNAL METHOD GetOrMaterializeRows(tableName AS STRING) AS List<LONG>
+        LOCAL cached AS List<LONG>
+        IF SELF:_materializedRows:TryGetValue(tableName, OUT cached)
+            RETURN cached
+        ENDIF
+        LOCAL bitmap AS RecordBitmap
+        IF !SELF:CandidateBitmaps:TryGetValue(tableName, OUT bitmap)
+            RETURN NULL
+        ENDIF
+        VAR rows := FoxEmbeddedSQL.MaterializeCandidateRecordList(tableName, bitmap, 0)
+        SELF:_materializedRows[tableName] := rows
+        RETURN rows
+
+    INTERNAL METHOD MaterializeAllRows(tableNames AS ARRAY) AS Dictionary<STRING, List<LONG>>
+        VAR result := Dictionary<STRING, List<LONG>>{StringComparer.OrdinalIgnoreCase}
+        FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
+            VAR tableName := (STRING)tableNames[tableIdx]
+            VAR rows := SELF:GetOrMaterializeRows(tableName)
+            IF rows != NULL
+                result[tableName] := rows
+            ENDIF
+        NEXT
+        RETURN result
+END CLASS
+
 INTERNAL CLASS SqlHashJoinCursor
     PRIVATE _outerTable AS STRING
     PRIVATE _outerKeyCodeBlocks AS IList<CODEBLOCK>
     PRIVATE _keyBuckets AS Dictionary<USUAL[],List<LONG>>
+    PRIVATE _outerCandidates AS IList<LONG>
+    PRIVATE _outerCandidateIndex AS INT
     PRIVATE _probeKey AS USUAL[]
     PRIVATE _currentBucket AS List<LONG>
     PRIVATE _bucketIndex AS INT
@@ -283,10 +339,12 @@ INTERNAL CLASS SqlHashJoinCursor
     PRIVATE _started AS LOGIC
 
     INTERNAL CONSTRUCTOR(outerTable AS STRING, outerKeyCodeBlocks AS IList<CODEBLOCK>, ;
-        keyBuckets AS Dictionary<USUAL[],List<LONG>>)
+        keyBuckets AS Dictionary<USUAL[],List<LONG>>, outerCandidates := NULL AS IList<LONG>)
         SELF:_outerTable := outerTable
         SELF:_outerKeyCodeBlocks := outerKeyCodeBlocks
         SELF:_keyBuckets := keyBuckets
+        SELF:_outerCandidates := outerCandidates
+        SELF:_outerCandidateIndex := 0
         SELF:_probeKey := USUAL[]{outerKeyCodeBlocks:Count}
         SELF:_currentBucket := NULL
         SELF:_bucketIndex := 0
@@ -305,17 +363,26 @@ INTERNAL CLASS SqlHashJoinCursor
                 RETURN TRUE
             ENDIF
 
-            IF SELF:_started
-                (SELF:_outerTable)->DbSkip(1)
+            IF SELF:_outerCandidates != NULL
+                IF SELF:_outerCandidateIndex >= SELF:_outerCandidates:Count
+                    RETURN FALSE
+                ENDIF
+                SELF:_currentOuterRecNo := SELF:_outerCandidates[SELF:_outerCandidateIndex]
+                SELF:_outerCandidateIndex++
+                DbGoto(SELF:_currentOuterRecNo, SELF:_outerTable)
             ELSE
-                (SELF:_outerTable)->DbGoTop()
-                SELF:_started := TRUE
-            ENDIF
-            IF (SELF:_outerTable)->Eof()
-                RETURN FALSE
+                IF SELF:_started
+                    (SELF:_outerTable)->DbSkip(1)
+                ELSE
+                    (SELF:_outerTable)->DbGoTop()
+                    SELF:_started := TRUE
+                ENDIF
+                IF (SELF:_outerTable)->Eof()
+                    RETURN FALSE
+                ENDIF
+                SELF:_currentOuterRecNo := (LONG)(SELF:_outerTable)->RecNo()
             ENDIF
 
-            SELF:_currentOuterRecNo := (LONG)(SELF:_outerTable)->RecNo()
             SELF:_currentBucket := NULL
             SELF:_bucketIndex := 0
             LOCAL hasNullKey := FALSE AS LOGIC
@@ -538,7 +605,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD PrepareSelectAccessPlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
         wherePlan AS SqlSelectWherePlan, joinPlan AS SqlSelectJoinPlan, ;
         hasLeftOuterJoin AS LOGIC, subqueryResults := NULL AS SqlSubqueryResultStore, ;
-        outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS SqlSelectAccessPlan
+        outerJoinState := NULL AS SqlOuterJoinRuntimeState, ;
+        multiTableWhereCandidates := NULL AS SqlMultiTableWhereCandidates) AS SqlSelectAccessPlan
         LOCAL hasWhereClause := wherePlan:HasWhereClause AS LOGIC
         LOCAL hasCorrelatedWhere := wherePlan:HasCorrelatedWhere AS LOGIC
         LOCAL hasCorrelatedInPlan := wherePlan:CorrelatedInPlan != NULL AS LOGIC
@@ -570,7 +638,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ELSE
                 candidateStrategy := TryBuildBitmapOrMultiTablePlan(selectCtx, tableNames, optimizationsEnabled, ;
                     hasWhereClause, hasCorrelatedWhere, hasCorrelatedInPlan, joinPlan, hasLeftOuterJoin, ;
-                    OUT predicateBitmap, OUT candidateRows, OUT hasVolatilePredicate)
+                    multiTableWhereCandidates, OUT predicateBitmap, OUT candidateRows, OUT hasVolatilePredicate)
+            ENDIF
+        ENDIF
+
+        IF !hasOuterJoinRows .AND. (joinPlan:HashCursor != NULL .OR. joinPlan:IndexLookup != NULL) .AND. ;
+           multiTableWhereCandidates != NULL .AND. tableNames:Count >= 1
+            LOCAL outerTable := (STRING)tableNames[1] AS STRING
+            VAR outerCandidates := multiTableWhereCandidates:GetOrMaterializeRows(outerTable)
+            IF outerCandidates != NULL
+                candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
+                candidateRows[outerTable] := outerCandidates
             ENDIF
         ENDIF
 
@@ -872,9 +950,77 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDDO
         RETURN expression
 
+    INTERNAL STATIC METHOD MaterializeCandidateRecordList(candidateTable AS STRING, ;
+        candidateBitmap AS RecordBitmap, excludedRecNo := 0 AS LONG) AS List<LONG>
+        VAR candidateRecNos := List<LONG>{}
+        LOCAL respectDeleted := SetDeleted() AS LOGIC
+        LOCAL activeOrder := (LONG)(candidateTable)->DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
+        LOCAL filterText := (STRING)(candidateTable)->DbInfo(DBI_DBFILTER) AS STRING
+        IF activeOrder == 0 .AND. String.IsNullOrWhiteSpace(filterText)
+            LOCAL nextRec := candidateBitmap:NextMatch(1) AS LONG
+            DO WHILE nextRec > 0
+                IF nextRec != excludedRecNo
+                    DbGoto(nextRec, candidateTable)
+                    IF !(candidateTable)->Eof() .AND. (!respectDeleted .OR. !(candidateTable)->Deleted())
+                        candidateRecNos:Add(nextRec)
+                    ENDIF
+                ENDIF
+                nextRec := candidateBitmap:NextMatch(nextRec + 1)
+            ENDDO
+        ELSE
+            (candidateTable)->DbGoTop()
+            DO WHILE !(candidateTable)->Eof()
+                VAR candidateRecNo := (LONG)(candidateTable)->RecNo()
+                IF candidateRecNo != excludedRecNo .AND. ;
+                   candidateBitmap:GetMatchState(candidateRecNo) == RecordBitmap.RecordMatchState.Match
+                    candidateRecNos:Add(candidateRecNo)
+                ENDIF
+                (candidateTable)->DbSkip(1)
+            ENDDO
+        ENDIF
+        RETURN candidateRecNos
+
+    PRIVATE STATIC METHOD PrepareMultiTableWhereCandidates(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
+        wherePlan AS SqlSelectWherePlan, hasOuterJoin AS LOGIC, ;
+        outerJoinState AS SqlOuterJoinRuntimeState) AS SqlMultiTableWhereCandidates
+        IF !SqlOptimizationsEnabled() .OR. tableNames == NULL .OR. tableNames:Count <= 1 .OR. ;
+           !wherePlan:HasWhereClause .OR. wherePlan:HasCorrelatedWhere .OR. ;
+           wherePlan:CorrelatedInPlan != NULL .OR. hasOuterJoin .OR. ;
+           (outerJoinState != NULL .AND. outerJoinState:OuterJoinRows != NULL)
+            RETURN NULL
+        ENDIF
+
+        VAR result := SqlMultiTableWhereCandidates{}
+        IF ContainsPotentiallyVolatileExpression(selectCtx:WhereClause)
+            result:HasVolatilePredicate := TRUE
+            RETURN result
+        ENDIF
+
+        VAR tableRecordCounts := Dictionary<STRING,LONG>{StringComparer.OrdinalIgnoreCase}
+        VAR areaScope := SqlWorkAreaScope.Capture()
+        FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
+            VAR tableName := (STRING)tableNames[tableIdx]
+            (tableName)->DbSelectArea()
+            tableRecordCounts[tableName] := (LONG)(tableName)->RecCount()
+        NEXT
+        areaScope:Restore()
+
+        VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
+            selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts)
+        FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
+            VAR candidateTable := (STRING)tableNames[tableIdx]
+            LOCAL candidateBitmap AS RecordBitmap
+            IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT candidateBitmap) .AND. ;
+               !candidateBitmap:IsAllMatch()
+                result:CandidateBitmaps[candidateTable] := candidateBitmap
+            ENDIF
+        NEXT
+        RETURN result
+
     PRIVATE STATIC METHOD TryBuildBitmapOrMultiTablePlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
         optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, hasCorrelatedWhere AS LOGIC, ;
         hasCorrelatedInPlan AS LOGIC, joinPlan AS SqlSelectJoinPlan, hasLeftOuterJoin AS LOGIC, ;
+        multiTableWhereCandidates AS SqlMultiTableWhereCandidates, ;
         predicateBitmap OUT RecordBitmap, candidateRows OUT Dictionary<STRING,List<LONG>>, ;
         hasVolatilePredicate OUT LOGIC) AS SqlSelectCandidateStrategy
         predicateBitmap := NULL
@@ -905,6 +1051,20 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         IF tableNames:Count > 1 .AND. joinPlan:HashCursor == NULL .AND. ;
            joinPlan:IndexLookup == NULL .AND. !hasLeftOuterJoin
+            IF multiTableWhereCandidates != NULL
+                hasVolatilePredicate := multiTableWhereCandidates:HasVolatilePredicate
+                IF hasVolatilePredicate
+                    RETURN SqlSelectCandidateStrategy.Unfiltered
+                ENDIF
+                IF multiTableWhereCandidates:CandidateBitmaps:Count > 0
+                    candidateRows := multiTableWhereCandidates:MaterializeAllRows(tableNames)
+                    IF candidateRows:Count > 0
+                        RETURN SqlSelectCandidateStrategy.MultiTableCandidates
+                    ENDIF
+                ENDIF
+                RETURN SqlSelectCandidateStrategy.Unfiltered
+            ENDIF
+
             hasVolatilePredicate := ContainsPotentiallyVolatileExpression(selectCtx:WhereClause)
             IF hasVolatilePredicate
                 RETURN SqlSelectCandidateStrategy.Unfiltered
@@ -922,35 +1082,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
                 selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts)
             candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
-            LOCAL respectDeleted := SetDeleted() AS LOGIC
             FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
                 VAR candidateTable := (STRING)tableNames[tableIdx]
                 LOCAL candidateBitmap AS RecordBitmap
                 IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT candidateBitmap) .AND. ;
                    !candidateBitmap:IsAllMatch()
-                    VAR candidateRecNos := List<LONG>{}
-                    LOCAL activeOrder := (LONG)(candidateTable)->DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
-                    LOCAL filterText := (STRING)(candidateTable)->DbInfo(DBI_DBFILTER) AS STRING
-                    IF activeOrder == 0 .AND. String.IsNullOrWhiteSpace(filterText)
-                        LOCAL nextRec := candidateBitmap:NextMatch(1) AS LONG
-                        DO WHILE nextRec > 0
-                            DbGoto(nextRec, candidateTable)
-                            IF !(candidateTable)->Eof() .AND. (!respectDeleted .OR. !(candidateTable)->Deleted())
-                                candidateRecNos:Add(nextRec)
-                            ENDIF
-                            nextRec := candidateBitmap:NextMatch(nextRec + 1)
-                        ENDDO
-                    ELSE
-                        (candidateTable)->DbGoTop()
-                        DO WHILE !(candidateTable)->Eof()
-                            VAR candidateRecNo := (LONG)(candidateTable)->RecNo()
-                            IF candidateBitmap:GetMatchState(candidateRecNo) == RecordBitmap.RecordMatchState.Match
-                                candidateRecNos:Add(candidateRecNo)
-                            ENDIF
-                            (candidateTable)->DbSkip(1)
-                        ENDDO
-                    ENDIF
-                    candidateRows[candidateTable] := candidateRecNos
+                    candidateRows[candidateTable] := MaterializeCandidateRecordList(candidateTable, candidateBitmap, 0)
                 ENDIF
             NEXT
             IF candidateRows:Count > 0

@@ -270,6 +270,104 @@ FUNCTION IndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
         { => VerifyResultCount(100) }, TRUE, { disabled => CheckOptimizerCounter("IndexJoins") })
     RETURN
 
+FUNCTION JoinWhereBitmapIndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR jw_bench_orders (Id I, CustId I, Score I)
+    CREATE CURSOR jw_bench_customers (Id I, Tier I)
+    TRY
+        FOR LOCAL i := 1 AS INT TO 400
+            INSERT INTO jw_bench_orders VALUES (i, i, i)
+        NEXT
+        FOR LOCAL i := 1 AS INT TO 800
+            INSERT INTO jw_bench_customers VALUES (i, i % 5)
+        NEXT
+        DbSelectArea("jw_bench_orders")
+        IF !DbCreateOrder("ScoreTag",, "Score")
+            THROW Exception{"Failed to create jw_bench_orders index"}
+        ENDIF
+        OrdSetFocus(0)
+        DbSelectArea("jw_bench_customers")
+        IF !DbCreateOrder("IdTag",, "Id")
+            THROW Exception{"Failed to create jw_bench_customers index"}
+        ENDIF
+        // No active order: exercises Rushmore BETWEEN + multi-tag zero-prescan IndexJoin.
+        OrdSetFocus(0)
+
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM jw_bench_orders o " + ;
+            "INNER JOIN jw_bench_customers c ON o.CustId = c.Id " + ;
+            "WHERE o.Score BETWEEN 200 AND 210 INTO CURSOR JwBenchResult" AS STRING
+        ReportBenchmark(query, "JwBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(11) }, TRUE, { disabled => CheckJoinWhereCounters(disabled) })
+    FINALLY
+        IF Used("jw_bench_orders")
+            USE IN jw_bench_orders
+        ENDIF
+        IF Used("jw_bench_customers")
+            USE IN jw_bench_customers
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION CheckJoinWhereCounters(disabled AS LOGIC) AS Action
+    LOCAL idxPrev := SqlOptimizationCount("IndexJoins") AS INT
+    LOCAL prePrev := SqlOptimizationCount("WherePrefilteredJoins") AS INT
+    RETURN { =>
+        VerifySqlOptimization("IndexJoins", idxPrev)
+        VerifySqlOptimization("WherePrefilteredJoins", prePrev)
+    }
+
+FUNCTION CommaEquiJoinHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR comma_bench_l (Id I, KeyId I)
+    CREATE CURSOR comma_bench_r (KeyId I, Val I)
+    TRY
+        FOR LOCAL i := 1 AS INT TO 300
+            INSERT INTO comma_bench_l VALUES (i, i)
+            INSERT INTO comma_bench_r VALUES (i, i * 3)
+        NEXT
+
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM comma_bench_l l, comma_bench_r r " + ;
+            "WHERE l.KeyId = r.KeyId INTO CURSOR CommaBenchResult" AS STRING
+        ReportBenchmark(query, "CommaBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(300) }, TRUE, { disabled => CheckOptimizerCounter("HashJoins") })
+    FINALLY
+        IF Used("comma_bench_l")
+            USE IN comma_bench_l
+        ENDIF
+        IF Used("comma_bench_r")
+            USE IN comma_bench_r
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION CardinalityHashOverIndexBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR card_bench_outer (Id I, LookupId I)
+    CREATE CURSOR card_bench_inner (LookupId I, Label C(8))
+    TRY
+        FOR LOCAL i := 1 AS INT TO 2000
+            INSERT INTO card_bench_outer VALUES (i, (i % 40) + 1)
+        NEXT
+        FOR LOCAL i := 1 AS INT TO 40
+            INSERT INTO card_bench_inner VALUES (i, "L" + AllTrim(Str(i)))
+        NEXT
+        DbSelectArea("card_bench_inner")
+        IF !DbCreateOrder("LookupTag",, "LookupId")
+            THROW Exception{"Failed to create card_bench_inner index"}
+        ENDIF
+        OrdSetFocus("LookupTag")
+
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM card_bench_outer o " + ;
+            "INNER JOIN card_bench_inner i ON o.LookupId = i.LookupId INTO CURSOR CardBenchResult" AS STRING
+        ReportBenchmark(query, "CardBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(2000) }, TRUE, { disabled => CheckOptimizerCounter("HashJoins") })
+    FINALLY
+        IF Used("card_bench_outer")
+            USE IN card_bench_outer
+        ENDIF
+        IF Used("card_bench_inner")
+            USE IN card_bench_inner
+        ENDIF
+    END TRY
+    RETURN
+
 FUNCTION AutoIncHashJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR autoinc_bench_parent (Id I AUTOINC, Name C(10), Tag C(4))
     CREATE CURSOR autoinc_bench_child (ParentId I, Val I)

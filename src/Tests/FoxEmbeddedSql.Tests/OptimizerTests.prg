@@ -432,10 +432,10 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
     ENDIF
     VerifyTable(2, "Test 5 failed", FALSE)
 
-    // Test 5b: A bare cross-table comparison has no single-table candidates.
+    // Test 5b: A bare non-equality cross-table comparison has no single-table or join-key candidates.
     LOCAL noCandidateFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackNoSelectiveCandidates") AS INT
     disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled")
-    SELECT * FROM TableA, TableB WHERE TableA.ID = TableB.SKU
+    SELECT * FROM TableA, TableB WHERE TableA.ID < TableB.SKU
     IF optimizationsDisabled
         IF SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") <= disabledFallbacksBefore .OR. ;
            SqlOptimizationCount("AccessPlanFallbackNoSelectiveCandidates") != noCandidateFallbacksBefore
@@ -444,10 +444,16 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
     ELSE
         IF SqlOptimizationCount("AccessPlanFallbackNoSelectiveCandidates") <= noCandidateFallbacksBefore .OR. ;
            SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") != disabledFallbacksBefore
-            THROW Exception{"Unselective cross-table comparison should report a safe fallback"}
+            THROW Exception{"Unselective non-equi cross-table comparison should report a safe fallback"}
         ENDIF
     ENDIF
-    VerifyTable(2, "Test 5b failed", FALSE)
+    VerifyTable(10, "Test 5b failed", FALSE)
+
+    // Test 5c: A comma-join equi-join activates HashJoin.
+    LOCAL commaHashBefore := SqlOptimizationCount("HashJoins") AS INT
+    SELECT * FROM TableA, TableB WHERE TableA.ID = TableB.SKU
+    VerifySqlOptimization("HashJoins", commaHashBefore)
+    VerifyTable(2, "Test 5c failed", FALSE)
 
     // Test 6: Complex nested conditions
     SELECT * FROM TableA, TableB WHERE (TableA.ID = 1 .OR. TableA.ID = 2) .AND. TableB.SKU >= 103
@@ -1576,5 +1582,292 @@ FUNCTION TestIndexSafetyAndCoverageGuards() AS VOID
         NEXT
     END TRY
     RETURN
+
+FUNCTION TestJoinWhereBitmapIntegration() AS VOID
+    LOCAL enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
+    LOCAL oldDeleted := SetDeleted() AS LOGIC
+    CREATE CURSOR jw_orders (Id I, CustId I, Score I, Tag C(6))
+    CREATE CURSOR jw_customers (Id I, Tier I, Name C(10))
+    TRY
+        FOR LOCAL i := 1 AS INT TO 200
+            INSERT INTO jw_orders VALUES (i, (i % 100) + 1, i, IIF(i <= 20, "VIP001", "REG001"))
+        NEXT
+        FOR LOCAL c := 1 AS INT TO 100
+            INSERT INTO jw_customers VALUES (c, IIF(c <= 10, 1, 2), "Cust" + AllTrim(Str(c)))
+        NEXT
+        DbSelectArea("jw_orders")
+        IF !DbCreateOrder("ScoreTag",, "Score") .OR. !DbCreateOrder("TagIdx",, "Tag")
+            THROW Exception{"Failed to create jw_orders indexes"}
+        ENDIF
+        OrdSetFocus(0)
+        DbSelectArea("jw_customers")
+        IF !DbCreateOrder("IdTag",, "Id") .OR. !DbCreateOrder("TierTag",, "Tier")
+            THROW Exception{"Failed to create jw_customers indexes"}
+        ENDIF
+        OrdSetFocus(0)
+
+        // 1. Selective outer BETWEEN narrows 200 -> 5 rows (<= 100 inner), selecting multi-tag IndexJoin + WherePrefilteredJoins.
+        LOCAL preBefore := SqlOptimizationCount("WherePrefilteredJoins") AS INT
+        LOCAL idxBefore := SqlOptimizationCount("IndexJoins") AS INT
+        SELECT o.Id, c.Name FROM jw_orders o INNER JOIN jw_customers c ON o.CustId = c.Id ;
+            WHERE o.Score BETWEEN 10 AND 14 ORDER BY o.Id INTO CURSOR jw_res
+        VerifyTable(5, "Outer BETWEEN + INNER JOIN with multi-tag IndexJoin", TRUE, ;
+            {{10, "Cust11"}, {11, "Cust12"}, {12, "Cust13"}, {13, "Cust14"}, {14, "Cust15"}})
+        VerifySqlOptimization("WherePrefilteredJoins", preBefore)
+        VerifySqlOptimization("IndexJoins", idxBefore)
+
+        // 2. Selective inner WHERE (10 rows < 200 outer) selects HashJoin + WherePrefilteredJoins.
+        preBefore := SqlOptimizationCount("WherePrefilteredJoins")
+        LOCAL hashBefore := SqlOptimizationCount("HashJoins") AS INT
+        SELECT o.Id, c.Id FROM jw_orders o INNER JOIN jw_customers c ON o.CustId = c.Id ;
+            WHERE c.Tier = 1 ORDER BY o.Id INTO CURSOR jw_res
+        VerifyTable(20, "Inner WHERE narrows build side for HashJoin", TRUE)
+        VerifySqlOptimization("WherePrefilteredJoins", preBefore)
+        VerifySqlOptimization("HashJoins", hashBefore)
+
+        // 3. Both outer (LIKE prefix) and inner (IN list) WHERE bitmaps combined with join.
+        preBefore := SqlOptimizationCount("WherePrefilteredJoins")
+        SELECT o.Id, c.Id FROM jw_orders o INNER JOIN jw_customers c ON o.CustId = c.Id ;
+            WHERE o.Tag LIKE 'VIP%' AND c.Id IN (2, 5, 9) ORDER BY o.Id INTO CURSOR jw_res
+        VerifyTable(3, "Combined outer LIKE + inner IN with INNER JOIN", TRUE, {{1, 2}, {4, 5}, {8, 9}})
+        VerifySqlOptimization("WherePrefilteredJoins", preBefore)
+
+        // 4. Empty WHERE short-circuit on outer and inner sides returns 0 rows without building join lookups.
+        idxBefore := SqlOptimizationCount("IndexJoins")
+        hashBefore := SqlOptimizationCount("HashJoins")
+        SELECT o.Id FROM jw_orders o INNER JOIN jw_customers c ON o.CustId = c.Id ;
+            WHERE o.Score BETWEEN 900 AND 950 INTO CURSOR jw_res
+        VerifyTable(0, "Empty outer WHERE short-circuits INNER JOIN", TRUE)
+        SELECT o.Id FROM jw_orders o INNER JOIN jw_customers c ON o.CustId = c.Id ;
+            WHERE c.Tier = 99 INTO CURSOR jw_res
+        VerifyTable(0, "Empty inner WHERE short-circuits INNER JOIN", TRUE)
+        IF enabled .AND. (SqlOptimizationCount("IndexJoins") != idxBefore .OR. SqlOptimizationCount("HashJoins") != hashBefore)
+            THROW Exception{"Empty WHERE candidate set should short-circuit before building hash/index join"}
+        ENDIF
+
+        // 5. SET DELETED ON parity with zero-prescan IndexJoin and prefiltered HashJoin.
+        DbSelectArea("jw_customers")
+        GO 11
+        __DbDelete()
+        DbSelectArea("jw_orders")
+        GO 12
+        __DbDelete()
+        SetDeleted(TRUE)
+        SELECT o.Id, c.Id FROM jw_orders o INNER JOIN jw_customers c ON o.CustId = c.Id ;
+            WHERE o.Score BETWEEN 10 AND 14 ORDER BY o.Id INTO CURSOR jw_res
+        VerifyTable(3, "Prefiltered IndexJoin honors SET DELETED ON", TRUE, {{11, 12}, {13, 14}, {14, 15}})
+        SetDeleted(oldDeleted)
+
+        // 6. LEFT JOIN: preserved left-side WHERE prefiltering works, while right-side IS NULL preserves unmatched rows.
+        CREATE CURSOR jw_left (Id I, Grp I)
+        CREATE CURSOR jw_right (Id I, Flag I)
+        INSERT INTO jw_left VALUES (1, 10)
+        INSERT INTO jw_left VALUES (2, 10)
+        INSERT INTO jw_left VALUES (3, 20)
+        INSERT INTO jw_right VALUES (1, 1)
+        DbSelectArea("jw_left")
+        IF !DbCreateOrder("GrpTag",, "Grp")
+            THROW Exception{"Failed to create jw_left index"}
+        ENDIF
+        OrdSetFocus(0)
+
+        preBefore := SqlOptimizationCount("WherePrefilteredJoins")
+        SELECT l.Id, r.Flag FROM jw_left l LEFT JOIN jw_right r ON l.Id = r.Id ;
+            WHERE l.Grp = 10 ORDER BY l.Id INTO CURSOR jw_res
+        VerifyTable(2, "LEFT JOIN preserves unmatched rows with left-side WHERE prefilter", TRUE, ;
+            {{1, 1}, {2, NULL}})
+        VerifySqlOptimization("WherePrefilteredJoins", preBefore)
+
+        SELECT l.Id FROM jw_left l LEFT JOIN jw_right r ON l.Id = r.Id ;
+            WHERE r.Flag IS NULL ORDER BY l.Id INTO CURSOR jw_res
+        VerifyTable(2, "LEFT JOIN with right-side IS NULL must not drop unmatched rows", TRUE, {{2}, {3}})
+    FINALLY
+        SetDeleted(oldDeleted)
+        FOREACH VAR a IN <STRING>{"jw_res", "jw_orders", "jw_customers", "jw_left", "jw_right"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+FUNCTION TestCommaAndMultiwayJoinOptimization() AS VOID
+    LOCAL enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
+    CREATE CURSOR cm_a (Id I, Score I, Label C(6))
+    CREATE CURSOR cm_b (AId I, BId I, Val I)
+    CREATE CURSOR cm_c (BId I, Info C(8))
+    TRY
+        FOR LOCAL i := 1 AS INT TO 50
+            INSERT INTO cm_a VALUES (i, i * 10, "A" + AllTrim(Str(i)))
+            INSERT INTO cm_b VALUES (i, i + 100, i * 2)
+            INSERT INTO cm_c VALUES (i + 100, "C" + AllTrim(Str(i)))
+        NEXT
+        DbSelectArea("cm_a")
+        IF !DbCreateOrder("ScoreTag",, "Score")
+            THROW Exception{"Failed to create cm_a index"}
+        ENDIF
+        OrdSetFocus(0)
+
+        // 1. 2-table SQL-89 comma join with WHERE equi-join key + Rushmore range.
+        LOCAL hashBefore := SqlOptimizationCount("HashJoins") AS INT
+        LOCAL preBefore := SqlOptimizationCount("WherePrefilteredJoins") AS INT
+        SELECT a.Id, b.Val FROM cm_a a, cm_b b ;
+            WHERE a.Id = b.AId AND a.Score BETWEEN 100 AND 120 ORDER BY a.Id INTO CURSOR cm_res
+        VerifyTable(3, "2-table comma join with WHERE equi-join + BETWEEN", TRUE, {{10, 20}, {11, 22}, {12, 24}})
+        VerifySqlOptimization("HashJoins", hashBefore)
+        VerifySqlOptimization("WherePrefilteredJoins", preBefore)
+
+        // 2. 2-table CROSS JOIN with WHERE equi-join key.
+        hashBefore := SqlOptimizationCount("HashJoins")
+        SELECT a.Id, b.Val FROM cm_a a CROSS JOIN cm_b b ;
+            WHERE a.Id = b.AId AND a.Id = 5 INTO CURSOR cm_res
+        VerifyTable(1, "CROSS JOIN with WHERE equi-join", TRUE, {{5, 10}})
+        VerifySqlOptimization("HashJoins", hashBefore)
+
+        // 3. 3-table comma join with WHERE equi-join keys and Rushmore prefiltering.
+        hashBefore := SqlOptimizationCount("HashJoins")
+        preBefore := SqlOptimizationCount("WherePrefilteredJoins")
+        SELECT a.Id, b.Val, c.Info FROM cm_a a, cm_b b, cm_c c ;
+            WHERE a.Id = b.AId AND b.BId = c.BId AND a.Score BETWEEN 200 AND 220 ;
+            ORDER BY a.Id INTO CURSOR cm_res
+        VerifyTable(3, "3-table comma join with WHERE equi-join + Rushmore BETWEEN", TRUE, ;
+            {{20, 40, "C20"}, {21, 42, "C21"}, {22, 44, "C22"}})
+        VerifySqlOptimization("HashJoins", hashBefore)
+        VerifySqlOptimization("WherePrefilteredJoins", preBefore)
+
+        // 4. 3-table flat INNER join with a materialized derived table.
+        hashBefore := SqlOptimizationCount("HashJoins")
+        SELECT d.Id, b.Val, c.Info ;
+            FROM (SELECT Id FROM cm_a WHERE Score BETWEEN 300 AND 310) d ;
+            INNER JOIN cm_b b ON d.Id = b.AId ;
+            INNER JOIN cm_c c ON b.BId = c.BId ;
+            ORDER BY d.Id INTO CURSOR cm_res
+        VerifyTable(2, "3-table flat hash join with derived table", TRUE, {{30, 60, "C30"}, {31, 62, "C31"}})
+        VerifySqlOptimization("HashJoins", hashBefore)
+
+        // 5. Disjunctive OR in WHERE must NOT use equi-join hash lookup.
+        CREATE CURSOR cm_or_l (Id I, Flag I)
+        CREATE CURSOR cm_or_r (Id I)
+        INSERT INTO cm_or_l VALUES (1, 1)
+        INSERT INTO cm_or_l VALUES (2, 0)
+        INSERT INTO cm_or_r VALUES (2)
+        INSERT INTO cm_or_r VALUES (3)
+        hashBefore := SqlOptimizationCount("HashJoins")
+        SELECT l.Id, r.Id FROM cm_or_l l, cm_or_r r WHERE l.Id = r.Id OR l.Flag = 1 ORDER BY l.Id, r.Id INTO CURSOR cm_res
+        VerifyTable(3, "Comma join with OR in WHERE preserves all matching pairs", TRUE, {{1, 2}, {1, 3}, {2, 2}})
+        IF enabled .AND. SqlOptimizationCount("HashJoins") != hashBefore
+            THROW Exception{"Disjunctive OR in WHERE must not extract mandatory equi-join keys"}
+        ENDIF
+    FINALLY
+        FOREACH VAR a IN <STRING>{"cm_res", "cm_a", "cm_b", "cm_c", "cm_or_l", "cm_or_r"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+FUNCTION TestMultiTagAndCostBasedIndexJoin() AS VOID
+    LOCAL enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
+    CREATE CURSOR mc_small (Id I, JoinKey I)
+    CREATE CURSOR mc_large (Id I, JoinKey I, OtherKey I)
+    TRY
+        FOR LOCAL i := 1 AS INT TO 20
+            INSERT INTO mc_small VALUES (i, i * 10)
+        NEXT
+        FOR LOCAL i := 1 AS INT TO 400
+            INSERT INTO mc_large VALUES (i, i, 500 - i)
+        NEXT
+        DbSelectArea("mc_small")
+        IF !DbCreateOrder("KeyTag",, "JoinKey")
+            THROW Exception{"Failed to create mc_small index"}
+        ENDIF
+        OrdSetFocus(0)
+        DbSelectArea("mc_large")
+        IF !DbCreateOrder("KeyTag",, "JoinKey") .OR. !DbCreateOrder("OtherTag",, "OtherKey")
+            THROW Exception{"Failed to create mc_large indexes"}
+        ENDIF
+
+        // 1. Multi-tag discovery with SET ORDER TO 0 and with a different active tag (OtherTag),
+        //    verifying caller's active order is restored even after TOP 1 early exit.
+        DbSelectArea("mc_large")
+        OrdSetFocus(0)
+        LOCAL idxBefore := SqlOptimizationCount("IndexJoins") AS INT
+        SELECT s.Id, l.Id FROM mc_small s INNER JOIN mc_large l ON s.JoinKey = l.JoinKey ;
+            ORDER BY s.Id INTO CURSOR mc_res
+        VerifyTable(20, "Multi-tag IndexJoin with OrdSetFocus(0)", TRUE)
+        VerifySqlOptimization("IndexJoins", idxBefore)
+        DbSelectArea("mc_large")
+        IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != 0
+            THROW Exception{"Multi-tag IndexJoin must restore OrdSetFocus(0)"}
+        ENDIF
+
+        OrdSetFocus("OtherTag")
+        LOCAL activeBefore := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
+        idxBefore := SqlOptimizationCount("IndexJoins")
+        SELECT TOP 1 s.Id, l.Id FROM mc_small s INNER JOIN mc_large l ON s.JoinKey = l.JoinKey INTO CURSOR mc_res
+        VerifyTable(1, "Multi-tag IndexJoin with non-matching active tag + TOP 1", TRUE, {{1, 10}})
+        VerifySqlOptimization("IndexJoins", idxBefore)
+        DbSelectArea("mc_large")
+        IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != activeBefore
+            THROW Exception{"Multi-tag IndexJoin must restore caller's active order after TOP 1"}
+        ENDIF
+        OrdSetFocus(0)
+
+        // 2. Cardinality-aware choice: large outer (400) x small indexed inner (20) prefers HashJoin over IndexJoin.
+        idxBefore := SqlOptimizationCount("IndexJoins")
+        LOCAL hashBefore := SqlOptimizationCount("HashJoins") AS INT
+        SELECT l.Id, s.Id FROM mc_large l INNER JOIN mc_small s ON l.JoinKey = s.JoinKey ;
+            ORDER BY s.Id INTO CURSOR mc_res
+        VerifyTable(20, "Large outer x small indexed inner must return exact matches", TRUE)
+        VerifySqlOptimization("HashJoins", hashBefore)
+        IF enabled .AND. SqlOptimizationCount("IndexJoins") != idxBefore
+            THROW Exception{"Large outer x small inner should prefer HashJoin over IndexJoin"}
+        ENDIF
+
+        // 3. Cross-type numeric join (N outer x I indexed inner) falls back from IndexJoin to HashJoin safely.
+        CREATE CURSOR mc_num_outer (Id I, KeyN N(8,2))
+        INSERT INTO mc_num_outer VALUES (1, 10.00)
+        INSERT INTO mc_num_outer VALUES (2, 10.40)
+        INSERT INTO mc_num_outer VALUES (3, 0.00)
+        idxBefore := SqlOptimizationCount("IndexJoins")
+        hashBefore := SqlOptimizationCount("HashJoins")
+        SELECT o.Id, l.Id FROM mc_num_outer o INNER JOIN mc_large l ON o.KeyN = l.JoinKey ORDER BY o.Id INTO CURSOR mc_res
+        VerifyTable(1, "N outer x I indexed inner must match 10.00 without rounding 10.40", TRUE, {{1, 10}})
+        VerifySqlOptimization("HashJoins", hashBefore)
+        IF enabled .AND. SqlOptimizationCount("IndexJoins") != idxBefore
+            THROW Exception{"Cross-type N x I join should use HashJoin rather than integer CDX seek"}
+        ENDIF
+
+        // 4. Custom index tag (DBOI_CUSTOM) on inner table falls back from IndexJoin to HashJoin safely.
+        CREATE CURSOR mc_custom_inner (Id I, JoinKey I)
+        INSERT INTO mc_custom_inner VALUES (1, 10)
+        INSERT INTO mc_custom_inner VALUES (2, 20)
+        DbSelectArea("mc_custom_inner")
+        IF !DbCreateOrder("CustTag",, "JoinKey")
+            THROW Exception{"Failed to create mc_custom_inner index"}
+        ENDIF
+        DbOrderInfo(DBOI_CUSTOM, "", 1, TRUE)
+        INSERT INTO mc_custom_inner VALUES (3, 30)
+        OrdSetFocus(0)
+        idxBefore := SqlOptimizationCount("IndexJoins")
+        hashBefore := SqlOptimizationCount("HashJoins")
+        SELECT s.Id, c.Id FROM mc_small s INNER JOIN mc_custom_inner c ON s.JoinKey = c.JoinKey ;
+            WHERE s.JoinKey <= 30 ORDER BY s.Id INTO CURSOR mc_res
+        VerifyTable(3, "DBOI_CUSTOM inner tag must fall back to HashJoin and include row 3", TRUE, ;
+            {{1, 1}, {2, 2}, {3, 3}})
+        VerifySqlOptimization("HashJoins", hashBefore)
+        IF enabled .AND. SqlOptimizationCount("IndexJoins") != idxBefore
+            THROW Exception{"DBOI_CUSTOM tag must not be selected for IndexJoin"}
+        ENDIF
+    FINALLY
+        FOREACH VAR a IN <STRING>{"mc_res", "mc_small", "mc_large", "mc_num_outer", "mc_custom_inner"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
 
 

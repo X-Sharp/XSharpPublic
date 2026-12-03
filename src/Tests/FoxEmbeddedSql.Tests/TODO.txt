@@ -8,8 +8,8 @@
 [JOIN] Support self-joins with separate workareas (USE ... AGAIN) so self-joins and self-correlated subqueries do not collide on a single workarea pointer.
 [JOIN] Fix comma + RIGHT/FULL JOIN precedence so earlier comma-group sources are not NULL-extended.
 [JOIN] Expand grouped-join coverage to empty operands, duplicate keys, deeper trees, and hash/index execution within parenthesized join trees.
-[JOIN] Extend flat multiway hash joins beyond base-table INNER chains to comma/CROSS predicates with WHERE equi-join keys and materialized derived sources, and avoid full-table disk copies in CreateNullableOuterJoinCopy.
-[JOIN] Add cost-based selection across nested-loop, hash, and index joins (including build-side cardinality selection and combining WHERE bitmaps with joins).
+[JOIN] Avoid full-table disk copies in CreateNullableOuterJoinCopy.
+[JOIN] Add build-side hash-join cardinality swapping and nested-loop crossover cost selection beyond IndexJoin-vs-HashJoin selection.
 [DERIVED] Verify nested and multiple derived tables with grouping, ordering, UNION, aliases, and joins; expand coverage beyond basic derived UNION + ORDER BY.
 [SUBQUERY] Extend correlation beyond immediate-parent WHERE patterns to supported SELECT, HAVING, JOIN ON, and multi-level outer scopes, plus unqualified outer column references.
 [SUBQUERY] Add support for correlated DELETE subqueries, NOT IN/EXISTS/scalar/compound WHERE in DELETE, and broader DELETE source lists (including DELETE target FROM source without comma and table aliases).

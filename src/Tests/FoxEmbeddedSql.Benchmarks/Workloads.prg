@@ -102,6 +102,30 @@ FUNCTION RushmoreStandaloneNotBenchmark(warmups AS INT, iterations AS INT) AS VO
         TRUE, { disabled => CheckOptimizerCounter("NegatedBitmapPlans") })
     RETURN
 
+FUNCTION RushmoreIndexedOrBenchmark(indexedMatches AS INT, warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_or_bench (Bucket I, Units I)
+    FOR LOCAL rowIndex := 1 AS INT TO 20000
+        INSERT INTO rm_or_bench VALUES (IIF(rowIndex <= indexedMatches, 42, 43), IIF(rowIndex == 20000, 1, 0))
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_or_bench " + ;
+        "WHERE Bucket = 42 OR Units = 1 INTO CURSOR RmOrBenchResult" AS STRING
+    LOCAL verify := { => VerifyResultCount(indexedMatches + 1) } AS Action
+    LOCAL scanTime := MeasureBenchmark(query, "RmOrBenchResult", warmups, iterations, FALSE, verify, NULL) AS REAL8
+    Console.WriteLine(i"  No-index median {scanTime:F3} ms")
+    DbSelectArea("rm_or_bench")
+    IF !DbCreateOrder("BucketTag",, "Bucket")
+        THROW Exception{"Failed to create the OR benchmark order"}
+    ENDIF
+    OrdSetFocus(0)
+    DbGoTop()
+    IF indexedMatches >= 5000
+        ReportBenchmark(query, "RmOrBenchResult", warmups, iterations, verify, ;
+            TRUE, { disabled => CheckOptimizerCounter("IndexedOrPlans") })
+    ELSE
+        ReportBenchmark(query, "RmOrBenchResult", warmups, iterations, verify, TRUE, NULL)
+    ENDIF
+    RETURN
+
 FUNCTION IndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR idx_join_bench_left (Id I, JoinId I)
     CREATE CURSOR idx_join_bench_right (JoinId I, Val I, Active L)

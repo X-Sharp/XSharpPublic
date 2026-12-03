@@ -744,6 +744,73 @@ FUNCTION TestMembershipBitmap() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestIndexedOrPredicate() AS VOID
+    LOCAL enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
+    LOCAL oldDeleted := SetDeleted() AS LOGIC
+    CREATE CURSOR indexed_or_rows (Id I, Grp I NULL, Units I NULL)
+    TRY
+        SELECT Id FROM indexed_or_rows WHERE Grp = 42 OR Units = 1 INTO CURSOR indexed_or_empty
+        VerifyTable(0, "An empty source has no OR matches", TRUE)
+        INSERT INTO indexed_or_rows VALUES (1, 42, .NULL.)
+        INSERT INTO indexed_or_rows VALUES (2, 42, 1)
+        INSERT INTO indexed_or_rows VALUES (3, .NULL., 1)
+        INSERT INTO indexed_or_rows VALUES (4, .NULL., .NULL.)
+        INSERT INTO indexed_or_rows VALUES (5, 43, 0)
+        INSERT INTO indexed_or_rows VALUES (6, 42, 0)
+        DbSelectArea("indexed_or_rows")
+        IF !DbCreateOrder("GrpTag",, "Grp")
+            THROW Exception{"Could not create the OR test order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+        LOCAL plans := SqlOptimizationCount("IndexedOrPlans") AS INT
+        LOCAL evaluations := SqlOptimizationCount("IndexedOrResidualEvaluations") AS INT
+        SELECT Id FROM indexed_or_rows WHERE Grp = 42 OR Units = 1 INTO CURSOR indexed_or_result
+        VerifyTable(4, "Indexed OR includes exact and residual matches once", TRUE, {{1}, {2}, {3}, {6}})
+        VerifySqlOptimization("IndexedOrPlans", plans)
+        IF SqlOptimizationCount("IndexedOrResidualEvaluations") - evaluations != IIF(enabled, 3, 0)
+            THROW Exception{"Indexed OR evaluated its residual outside the expected rows"}
+        ENDIF
+
+        DbSelectArea("indexed_or_rows")
+        DbGoto(2)
+        __DbDelete()
+        SetDeleted(TRUE)
+        DbGoTop()
+        SELECT TOP 2 Id FROM indexed_or_rows WHERE Grp = 42 OR Units = 1 INTO CURSOR indexed_or_top
+        VerifyTable(2, "Indexed OR preserves visible row order for TOP", TRUE, {{1}, {3}})
+        SELECT Id FROM indexed_or_rows WHERE Grp = 42 OR Units = 1 INTO CURSOR indexed_or_visible
+        VerifyTable(3, "Indexed OR honors SET DELETED", TRUE, {{1}, {3}, {6}})
+
+        plans := SqlOptimizationCount("IndexedOrPlans")
+        SELECT Id FROM indexed_or_rows WHERE Grp = 99 OR Units = 1 INTO CURSOR indexed_or_miss
+        VerifyTable(1, "An indexed miss cannot rule out the other OR branch", TRUE, {{3}})
+        IF SqlOptimizationCount("IndexedOrPlans") != plans
+            THROW Exception{"Indexed OR should fall back on an empty seed"}
+        ENDIF
+        SELECT Id FROM indexed_or_rows WHERE Grp = 42 OR ABS(Id) = 3 INTO CURSOR indexed_or_function
+        VerifyTable(3, "Indexed OR preserves results for a function in the residual", TRUE, {{1}, {3}, {6}})
+        IF SqlOptimizationCount("IndexedOrPlans") != plans
+            THROW Exception{"Indexed OR should leave function calls to ordinary WHERE evaluation"}
+        ENDIF
+        DbSelectArea("indexed_or_rows")
+        OrdSetFocus("GrpTag")
+        SELECT Id FROM indexed_or_rows WHERE Grp = 42 OR Units = 1 INTO CURSOR indexed_or_ordered
+        VerifyTable(3, "The active order determines the OR result order", TRUE, {{3}, {1}, {6}})
+        IF SqlOptimizationCount("IndexedOrPlans") != plans
+            THROW Exception{"Indexed OR should preserve the active order through the ordinary scan"}
+        ENDIF
+    FINALLY
+        SetDeleted(oldDeleted)
+        FOREACH VAR areaName IN <STRING>{"indexed_or_result", "indexed_or_top", "indexed_or_visible", ;
+            "indexed_or_miss", "indexed_or_function", "indexed_or_empty", "indexed_or_ordered", "indexed_or_rows"}
+            IF Used(areaName)
+                (areaName)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
 FUNCTION TestNegatedBitmapPredicate() AS VOID
     LOCAL optimizationsEnabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
     LOCAL expectedSeeks := IIF(optimizationsEnabled, 1, 0) AS INT

@@ -26,6 +26,7 @@ INTERNAL ENUM SqlSelectCandidateStrategy
     MEMBER SingleTableBitmap := 2
     MEMBER MultiTableCandidates := 3
     MEMBER NegatedBitmap := 4
+    MEMBER IndexedOr := 5
 END ENUM
 
 INTERNAL ENUM SqlSelectAccessFallbackReason
@@ -54,6 +55,31 @@ INTERNAL CLASS SqlSelectAccessPlan
         SELF:CandidateStrategy := candidateStrategy
         SELF:FallbackReason := fallbackReason
         RETURN
+END CLASS
+
+INTERNAL CLASS SqlSelectOrRows IMPLEMENTS ISqlSelectRowSource
+    PRIVATE _source AS ISqlSelectRowSource
+    PRIVATE _tableName AS STRING
+    PRIVATE _trueRows AS RecordBitmap
+    PRIVATE _residual AS SqlExpressionPlan
+
+    INTERNAL CONSTRUCTOR(source AS ISqlSelectRowSource, tableName AS STRING, trueRows AS RecordBitmap, residual AS SqlExpressionPlan)
+        SELF:_source := source
+        SELF:_tableName := tableName
+        SELF:_trueRows := trueRows
+        SELF:_residual := residual
+
+    PUBLIC METHOD MoveNext() AS LOGIC
+        DO WHILE SELF:_source:MoveNext()
+            IF SELF:_trueRows:GetMatchState((LONG)(SELF:_tableName)->RecNo()) == RecordBitmap.RecordMatchState.Match
+                RETURN TRUE
+            ENDIF
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexedOrResidualEvaluations)
+            IF SELF:_residual:Evaluate() == SqlTriState.True
+                RETURN TRUE
+            ENDIF
+        ENDDO
+        RETURN FALSE
 END CLASS
 
 INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
@@ -494,6 +520,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL optimizationsEnabled := SqlOptimizationsEnabled() AS LOGIC
         LOCAL predicateBitmap := NULL AS RecordBitmap
         LOCAL predicateBitmapIsExact := FALSE AS LOGIC
+        LOCAL indexedOrSeed := NULL AS RecordBitmap
         LOCAL candidateRows := NULL AS Dictionary<STRING,List<LONG>>
         LOCAL usesMembershipCandidates := FALSE AS LOGIC
         LOCAL candidateStrategy := SqlSelectCandidateStrategy.Unfiltered AS SqlSelectCandidateStrategy
@@ -509,9 +536,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                TryBuildNegatedBitmap(selectCtx, (STRING)tableNames[1], OUT predicateBitmap, OUT predicateBitmapIsExact)
             candidateStrategy := SqlSelectCandidateStrategy.NegatedBitmap
         ELSE
-            candidateStrategy := TryBuildBitmapOrMultiTablePlan(selectCtx, tableNames, optimizationsEnabled, ;
-                hasWhereClause, hasCorrelatedWhere, hasCorrelatedInPlan, joinPlan, hasLeftOuterJoin, ;
-                OUT predicateBitmap, OUT candidateRows, OUT hasVolatilePredicate)
+            IF optimizationsEnabled .AND. tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
+               wherePlan:ThreeValueWhere != NULL .AND. wherePlan:ThreeValueWhere:Kind == SqlExpressionPlanKind.OrOp
+                indexedOrSeed := TryBuildIndexedOrSeed(selectCtx, (STRING)tableNames[1])
+            ENDIF
+            IF indexedOrSeed != NULL
+                candidateStrategy := SqlSelectCandidateStrategy.IndexedOr
+            ELSE
+                candidateStrategy := TryBuildBitmapOrMultiTablePlan(selectCtx, tableNames, optimizationsEnabled, ;
+                    hasWhereClause, hasCorrelatedWhere, hasCorrelatedInPlan, joinPlan, hasLeftOuterJoin, ;
+                    OUT predicateBitmap, OUT candidateRows, OUT hasVolatilePredicate)
+            ENDIF
         ENDIF
 
         LOCAL rowSource AS ISqlSelectRowSource
@@ -523,6 +558,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             rowSource := SqlSelectIndexRows{tableNames, candidateRows, joinPlan:IndexLookup}
         ELSE
             rowSource := SqlSelectScanRows{tableNames, candidateRows, usesMembershipCandidates, predicateBitmap}
+        ENDIF
+
+        IF indexedOrSeed != NULL
+            rowSource := SqlSelectOrRows{rowSource, (STRING)tableNames[1], indexedOrSeed, wherePlan:ThreeValueWhere:Right}
         ENDIF
 
         LOCAL fallbackReason := DetermineAccessFallbackReason(candidateStrategy, optimizationsEnabled, ;
@@ -561,6 +600,78 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
         candidateRows[tableName] := membershipRows
         RETURN TRUE
+
+    PRIVATE STATIC METHOD TryBuildIndexedOrSeed(selectCtx AS FoxSelectContext, tableName AS STRING) AS RecordBitmap
+        LOCAL expression := UnwrapSqlParentheses(selectCtx:WhereClause) AS SqlExpressionContext
+        IF !(expression IS SqlLogicExpressionContext VAR disjunction) .OR. disjunction:Op:Type != XTokenType.OR .OR. ;
+           !(UnwrapSqlParentheses(disjunction:Left) IS SqlCompareExpressionContext) .OR. ;
+           ContainsPotentiallyVolatileExpression(disjunction:Right)
+            RETURN NULL
+        ENDIF
+        // Expressions executed between rows must not invalidate future bitmap entries.
+        IF ContainsPotentiallyVolatileExpression(selectCtx:HavingClause)
+            RETURN NULL
+        ENDIF
+        FOREACH VAR projection IN selectCtx:SelectList
+            IF ContainsPotentiallyVolatileExpression(projection)
+                RETURN NULL
+            ENDIF
+        NEXT
+        FOREACH VAR orderItem IN selectCtx:OrderByClause
+            IF ContainsPotentiallyVolatileExpression(orderItem:Expression)
+                RETURN NULL
+            ENDIF
+        NEXT
+        FOREACH VAR groupItem IN selectCtx:GroupByItems
+            IF ContainsPotentiallyVolatileExpression(groupItem)
+                RETURN NULL
+            ENDIF
+        NEXT
+
+        VAR scope := SqlWorkAreaScope.Capture()
+        DbSelectArea(tableName)
+        TRY
+            IF !String.Equals(RddName(), "DBFVFP", StringComparison.OrdinalIgnoreCase) .OR. ;
+               ((LOGIC)DbInfo(DBI_SHARED) .AND. !(LOGIC)DbInfo(DBI_ISTEMPORARY)) .OR. ;
+               (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != 0 .OR. ;
+               !(DbInfo(DBI_RDD_OBJECT) IS Workarea VAR area) .OR. area:BoF .OR. ;
+               (area:FilterInfo != NULL .AND. area:FilterInfo:Active)
+                RETURN NULL
+            ENDIF
+            VAR equalities := List<KeyValuePair<INT,USUAL>>{}
+            LOCAL nullableField := FALSE AS LOGIC
+            IF !CollectIntegerEqualities(disjunction:Left, selectCtx:TableAliases, tableName, equalities, REF nullableField)
+                RETURN NULL
+            ENDIF
+            VAR equality := equalities[0]
+            VAR fieldName := FieldName((DWORD)equality:Key)
+            VAR orderNumber := SqlIndexHelper.FindSimpleFieldOrder(tableName, fieldName, TRUE)
+            IF orderNumber <= 0 .OR. (LOGIC)DbOrderInfo(DBOI_CUSTOM, "", orderNumber)
+                RETURN NULL
+            ENDIF
+            LOCAL savedRecord := area:RecNo AS DWORD
+            LOCAL savedDeleted := SetDeleted() AS LOGIC
+            TRY
+                SetDeleted(FALSE)
+                DbSetOrder(orderNumber)
+                IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != orderNumber
+                    RETURN NULL
+                ENDIF
+                // A tag built with a record scope can lack rows without a FOR expression.
+                IF (LONG)DbOrderInfo(DBOI_KEYCOUNT, "", orderNumber) != (LONG)area:RecCount
+                    RETURN NULL
+                ENDIF
+                RETURN SqlIndexHelper.TryBuildExactIntegerEqualityBitmap(equality:Value, (LONG)area:RecCount)
+            FINALLY
+                SetDeleted(savedDeleted)
+                DbSetOrder(0)
+                area:GoTo(savedRecord)
+            END TRY
+        CATCH AS Exception
+            RETURN NULL
+        FINALLY
+            scope:Restore()
+        END TRY
 
     PRIVATE STATIC METHOD TryBuildNegatedBitmap(selectCtx AS FoxSelectContext, tableName AS STRING, ;
         bitmap OUT RecordBitmap, isExact OUT LOGIC) AS LOGIC

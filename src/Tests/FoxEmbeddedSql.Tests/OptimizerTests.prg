@@ -744,6 +744,116 @@ FUNCTION TestMembershipBitmap() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestNegatedBitmapPredicate() AS VOID
+    LOCAL optimizationsEnabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
+    LOCAL expectedSeeks := IIF(optimizationsEnabled, 1, 0) AS INT
+    CREATE CURSOR negated_rows (Id I, Grp I NULL, Units I)
+    VerifyNegatedBitmapQuery({}, FALSE, 0)
+
+    // VFP9 returns IDs 1, 3 and 5 with SET OPTIMIZE ON and OFF.
+    INSERT INTO negated_rows VALUES (1, 42, 0)
+    INSERT INTO negated_rows VALUES (2, 42, 1)
+    INSERT INTO negated_rows VALUES (3, 43, 1)
+    INSERT INTO negated_rows VALUES (4, .NULL., 1)
+    INSERT INTO negated_rows VALUES (5, .NULL., 0)
+    INSERT INTO negated_rows VALUES (6, 42, 1)
+    VerifyNegatedBitmapQuery({{1}, {3}, {5}}, FALSE, 0)
+
+    DbSelectArea("negated_rows")
+    IF !DbCreateOrder("GrpTag",, "Grp")
+        THROW Exception{"Failed to create the negated predicate test index"}
+    ENDIF
+    OrdSetFocus("GrpTag")
+    VerifyNegatedBitmapQuery({{1}, {3}, {5}}, FALSE, 0)
+    DbSelectArea("negated_rows")
+    OrdSetFocus(0)
+    DbGoTop()
+    VerifyNegatedBitmapQuery({{1}, {3}, {5}}, optimizationsEnabled, expectedSeeks)
+
+    LOCAL completedBefore := SqlOptimizationCount("NegatedBitmapPlans") AS INT
+    LOCAL seeksBefore := QueryOptimizerIndexSeekCount() AS INT
+    SELECT n.Id FROM negated_rows n WHERE (NOT (42 = n.Grp AND n.Units = 1)) ;
+        ORDER BY n.Id INTO CURSOR negated_result
+    VerifyTable(3, "Qualified negated conjunction should preserve the same rows", TRUE, {{1}, {3}, {5}})
+    VerifySqlOptimization("NegatedBitmapPlans", completedBefore)
+    VerifyIndexEqualitySeek(seeksBefore, optimizationsEnabled)
+
+    completedBefore := SqlOptimizationCount("NegatedBitmapPlans")
+    seeksBefore := QueryOptimizerIndexSeekCount()
+    SELECT Id FROM negated_rows WHERE NOT (Grp = 99 AND Units = 1) ORDER BY Id INTO CURSOR negated_result
+    VerifyTable(5, "A seek miss must still allow SQL NULL evaluation", TRUE, {{1}, {2}, {3}, {5}, {6}})
+    VerifyIndexEqualitySeek(seeksBefore, optimizationsEnabled)
+    IF SqlOptimizationCount("NegatedBitmapPlans") != completedBefore
+        THROW Exception{"A seek miss should leave the negated predicate to the SQL evaluator"}
+    ENDIF
+
+    seeksBefore := QueryOptimizerIndexSeekCount()
+    SELECT Id FROM negated_rows WHERE Grp > 42.6 ORDER BY Id INTO CURSOR negated_result
+    VerifyTable(1, "A nullable integer tag must preserve a fractional range boundary", TRUE, {{3}})
+    VerifyIndexEqualitySeek(seeksBefore, FALSE)
+
+    SELECT TOP 1 Id FROM negated_rows WHERE NOT (Grp = 42 AND Units = 1) ORDER BY Id INTO CURSOR negated_result
+    VerifyTable(1, "TOP on a negated predicate", TRUE, {{1}})
+    SELECT Id FROM negated_rows WHERE Grp = 43 OR NOT (Grp = 42 AND Units = 1) ;
+        ORDER BY Id INTO CURSOR negated_result
+    VerifyTable(3, "OR must preserve rows from the negated branch", TRUE, {{1}, {3}, {5}})
+
+    seeksBefore := QueryOptimizerIndexSeekCount()
+    SELECT Id FROM negated_rows WHERE Grp = 42 AND NOT (Grp = 42 AND Units = 1) ;
+        ORDER BY Id INTO CURSOR negated_result
+    VerifyTable(1, "Indexed AND must preserve matches from the negated residual", TRUE, {{1}})
+    IF QueryOptimizerIndexSeekCount() - seeksBefore != expectedSeeks
+        THROW Exception{"Only the positive indexed conjunct is eligible for a seek"}
+    ENDIF
+
+    CREATE CURSOR negated_marker (Id I)
+    INSERT INTO negated_marker VALUES (1)
+    seeksBefore := QueryOptimizerIndexSeekCount()
+    SELECT r.Id FROM negated_rows r, negated_marker m WHERE m.Id = 1 AND NOT (r.Grp = 42 AND r.Units = 1) ;
+        ORDER BY r.Id INTO CURSOR negated_result
+    VerifyTable(3, "Multi-table candidates must leave the negated conjunction to the evaluator", TRUE, {{1}, {3}, {5}})
+    VerifyIndexEqualitySeek(seeksBefore, FALSE)
+    IF SqlOptimizationCount("NegatedBitmapPlans") != completedBefore
+        THROW Exception{"Only the standalone NOT predicate should build a negated bitmap"}
+    ENDIF
+
+    DbSelectArea("negated_rows")
+    DbSetFilter({ => (INT)FieldGet(1) != 1 }, "Id != 1")
+    TRY
+        VerifyNegatedBitmapQuery({{3}, {5}}, FALSE, 0)
+    FINALLY
+        DbSelectArea("negated_rows")
+        DbSetFilter(NULL)
+    END TRY
+
+    LOCAL oldDeleted := SetDeleted() AS LOGIC
+    TRY
+        DbSelectArea("negated_rows")
+        GO 1
+        __DbDelete()
+        GO 2
+        __DbDelete()
+        SetDeleted(TRUE)
+        VerifyNegatedBitmapQuery({{3}, {5}}, optimizationsEnabled, expectedSeeks)
+    FINALLY
+        SetDeleted(oldDeleted)
+    END TRY
+    RETURN
+
+FUNCTION VerifyNegatedBitmapQuery(expectedRows AS ARRAY, expectPlan AS LOGIC, expectedSeeks AS INT) AS VOID
+    LOCAL seeksBefore := QueryOptimizerIndexSeekCount() AS INT
+    LOCAL plansBefore := SqlOptimizationCount("NegatedBitmapPlans") AS INT
+    SELECT Id FROM negated_rows WHERE NOT (Grp = 42 AND Units = 1) ;
+        ORDER BY Id INTO CURSOR negated_result
+    VerifyTable(ALen(expectedRows), "Negated conjunction must preserve matching rows", TRUE, expectedRows)
+    IF QueryOptimizerIndexSeekCount() - seeksBefore != expectedSeeks
+        THROW Exception{"Unexpected seek count for the negated conjunction"}
+    ENDIF
+    IF (SqlOptimizationCount("NegatedBitmapPlans") > plansBefore) != expectPlan
+        THROW Exception{"Unexpected negated bitmap plan"}
+    ENDIF
+    RETURN
+
 FUNCTION TestRushmoreAndPerfUpgrades() AS VOID
     LOCAL optimizationsEnabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
     LOCAL oldDeleted := SetDeleted() AS LOGIC

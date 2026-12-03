@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -29,28 +29,21 @@ END CLASS
 
 PUBLIC CLASS QueryOptimizer
 
+    /// <summary>
+    /// Builds a candidate bitmap that includes every record that can satisfy the query.
+    /// The caller must evaluate the complete predicate on the candidates.
+    /// </summary>
     PUBLIC STATIC METHOD OptimizeQuery(query AS SqlExpressionContext, recordCount AS LONG, ;
         tableAliases AS Dictionary<STRING, STRING>, indexOnly := FALSE AS LOGIC) AS RecordBitmap
-        LOCAL result AS RecordBitmap
-        result := RecordBitmap{}
-        result:Length := recordCount
-
-        // If there's no query filter, all records match
-        IF query == NULL
-            result:Fill()
-            RETURN result
+        VAR candidates := TryEvaluateExpression(query, recordCount, tableAliases, indexOnly)
+        IF candidates != NULL
+            RETURN candidates
         ENDIF
 
-        // Partial AND optimization: even when part of a single-table WHERE is
-        // non-optimizable (e.g. a function call), indexed AND conjuncts can still
-        // narrow candidates while the caller re-evaluates the complete predicate.
-        VAR partialBitmap := TryEvaluateExpression(query, recordCount, tableAliases, indexOnly)
-        IF partialBitmap != NULL
-            RETURN partialBitmap
-        ENDIF
-
-        result:Fill()
-        RETURN result
+        VAR allRecords := RecordBitmap{}
+        allRecords:Length := recordCount
+        allRecords:Fill()
+        RETURN allRecords
 
     PUBLIC STATIC METHOD OptimizeQuery(query AS SqlExpressionContext, recordCount AS LONG) AS RecordBitmap
         LOCAL emptyTableAliases AS Dictionary<STRING, STRING>
@@ -83,8 +76,8 @@ PUBLIC CLASS QueryOptimizer
         ENDIF
 
         IF expression IS SqlLogicExpressionContext VAR logicExpr
-            // A same-table logical subtree has an exact bitmap representation. If an AND
-            // spans tables, visit each side independently to extract safe conjuncts.
+            // A bitmap can represent a subtree over one table. If the whole AND is
+            // ineligible, visit each side independently to extract safe conjuncts.
             IF IsOptimizable(expression, tableAliases)
                 AddTableCandidate(expression, tableAliases, tableRecordCounts, plan)
             ELSEIF logicExpr:Op:Type == XTokenType.AND
@@ -172,9 +165,9 @@ PUBLIC CLASS QueryOptimizer
             RETURN FALSE
         ENDIF
 
-        // For prefix expressions, check the inner expression
         IF expression IS SqlPrefixExpressionContext VAR prefixExpr
-            RETURN IsOptimizable(prefixExpr:Expr, tableAliases)
+            RETURN prefixExpr:Op != NULL .AND. prefixExpr:Op:Type != XTokenType.NOT .AND. ;
+                IsOptimizable(prefixExpr:Expr, tableAliases)
         ENDIF
 
         // Default to not optimizable
@@ -232,18 +225,8 @@ PUBLIC CLASS QueryOptimizer
                 RETURN NULL
             ENDIF
 
-            IF expression IS SqlPrefixExpressionContext VAR prefixExpr .AND. prefixExpr:Op:Type == XTokenType.NOT
-                IF !IsOptimizable(prefixExpr, tableAliases)
-                    RETURN NULL
-                ENDIF
-                VAR innerBitmap := TryEvaluateExpression(prefixExpr:Expr, recordCount, tableAliases, indexOnly)
-                IF innerBitmap == NULL
-                    RETURN NULL
-                ENDIF
-                innerBitmap:Not()
-                RETURN innerBitmap
-            ENDIF
-
+            // Leave NOT to the SQL evaluator. Complementing a candidate bitmap
+            // can exclude valid rows when the inner predicate was only partially evaluated.
             RETURN NULL
         CATCH AS Exception
             RETURN NULL
@@ -465,6 +448,15 @@ PUBLIC CLASS QueryOptimizer
         LOCAL invariantValue := TryEvaluateIndexInvariant(comparison:InvariantExpression) AS OBJECT
         IF invariantValue == NULL
             RETURN NULL
+        ENDIF
+
+        // Nullable CDX integer tags encode a four-byte integer after the NULL marker.
+        // Leave other value types to the predicate evaluator to preserve range boundaries.
+        IF !(invariantValue IS LONG)
+            LOCAL fieldType := (STRING)DbFieldInfo(DBS_TYPE, FieldPos(comparison:FieldName)) AS STRING
+            IF fieldType != NULL .AND. fieldType:StartsWith("I:0", StringComparison.Ordinal)
+                RETURN NULL
+            ENDIF
         ENDIF
 
         // For character index seeks, only optimize under default MACHINE collation.

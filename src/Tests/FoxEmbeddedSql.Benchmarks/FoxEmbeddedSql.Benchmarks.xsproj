@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>FoxEmbeddedSql.Benchmarks</RootNamespace>
+    <TargetFramework>net47</TargetFramework>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+    <Name>FoxEmbeddedSql.Benchmarks</Name>
+    <IncludePaths>$(MSBuildThisFileDirectory)..\..\Common;$(IncludePaths)</IncludePaths>
+    <Dialect>FoxPro</Dialect>
+    <Allowdot>True</Allowdot>
+    <NamedArgs>False</NamedArgs>
+    <MemVar>True</MemVar>
+    <Vo15>True</Vo15>
+    <AllowOldStyleAssignments>True</AllowOldStyleAssignments>
+    <Vo9>True</Vo9>
+    <Fox1>true</Fox1>
+    <InitLocals>true</InitLocals>
+    <AssemblyName>FoxEmbeddedSql.Benchmarks</AssemblyName>
+    <Undeclared>True</Undeclared>
+    <LB>True</LB>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Runtime\MacroCompiler\XSharp.MacroCompiler.csproj" />
+    <ProjectReference Include="..\..\Runtime\XSharp.Core\XSharp.Core.xsproj" />
+    <ProjectReference Include="..\..\Runtime\XSharp.Data\XSharp.Data.xsproj" />
+    <ProjectReference Include="..\..\Runtime\XSharp.Rdd\XSharp.RDD.xsproj" />
+    <ProjectReference Include="..\..\Runtime\XSharp.RT\XSharp.RT.xsproj" />
+    <ProjectReference Include="..\..\Runtime\XSharp.VFP\XSharp.VFP.xsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\FoxEmbeddedSql.Tests\SqlDiagnostics.prg" Link="SqlDiagnostics.prg" />
+    <Compile Include="..\FoxEmbeddedSql.Tests\EmbeddedSqlScope.prg" Link="EmbeddedSqlScope.prg" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'">
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <TreatWarningsAsErrors>False</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|AnyCPU'">
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <TreatWarningsAsErrors>False</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

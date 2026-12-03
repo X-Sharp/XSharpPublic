@@ -1,4 +1,4 @@
-// SelectTests.prg
+﻿// SelectTests.prg
 USING System
 USING System.Diagnostics
 USING System.Collections.Generic
@@ -10,7 +10,7 @@ USING XSharp.Data
 USING XSharp.Data.Query
 USING XSharp.VFP
 
-#include "foxcmd.xh"
+#include "FoxProSql.xh"
 
 GLOBAL SqlExpressionEvaluationCount := 0 AS INT
 
@@ -18,21 +18,7 @@ FUNCTION CountSqlExpression(value AS USUAL) AS USUAL
     SqlExpressionEvaluationCount++
     RETURN value
 
-FUNCTION SqlOptimizationCount(name AS STRING) AS INT
-    VAR diagnosticType := System.Reflection.Assembly.Load("XSharp.VFP"):GetType("XSharp.VFP.SqlOptimizationDiagnostics", TRUE)
-    VAR field := diagnosticType:GetField(name, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
-    RETURN (INT)field:GetValue(NULL)
-
-FUNCTION VerifySqlOptimization(name AS STRING, previous AS INT) AS VOID
-    LOCAL disabled := FALSE AS LOGIC
-    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
-    IF (SqlOptimizationCount(name) > previous) == disabled
-        THROW Exception{"Unexpected optimizer selection: " + name}
-    ENDIF
-    RETURN
-
 FUNCTION TestSelectFunctionality() AS VOID
-    ? "Testing SELECT functionality..."
 
     // Create a test table
     CREATE CURSOR test_select_table ;
@@ -42,9 +28,6 @@ FUNCTION TestSelectFunctionality() AS VOID
         THROW Exception{"Failed: Failed to create test table for SELECT testing"}
     ENDIF
 
-    IF Verbose
-        ? "Created test table for SELECT testing"
-    ENDIF
 
     // Insert some test data
     INSERT INTO test_select_table VALUES (1, "John Doe", 30)
@@ -52,14 +35,8 @@ FUNCTION TestSelectFunctionality() AS VOID
     INSERT INTO test_select_table VALUES (3, "Bob Johnson", 35)
     INSERT INTO test_select_table VALUES (4, "Alice Brown", 30)  // Duplicate age for DISTINCT test
 
-    IF Verbose
-        ? "Inserted test data"
-    ENDIF
 
 // Test basic SELECT
-    IF Verbose
-        ? "Attempting basic SELECT..."
-    ENDIF
 
     SELECT * FROM test_select_table
     VerifyTable(4, "Failed: Expected 4 records from SELECT *", TRUE, ;
@@ -69,9 +46,6 @@ FUNCTION TestSelectFunctionality() AS VOID
           {4, "Alice Brown", 30} } )
 
 // Test SELECT with WHERE
-    IF Verbose
-        ? "Attempting SELECT with WHERE..."
-    ENDIF
 
     SELECT * FROM test_select_table WHERE Age > 25
     VerifyTable(3, "Failed: Expected 3 records from SELECT with WHERE", TRUE, ;
@@ -80,9 +54,6 @@ FUNCTION TestSelectFunctionality() AS VOID
               {4, "Alice Brown", 30} } )
 
 // Test SELECT with specific columns
-    IF Verbose
-        ? "Attempting SELECT with specific columns..."
-    ENDIF
 
     SELECT Name, Age FROM test_select_table WHERE Age > 25
     VerifyTable(3, "Failed: Expected 3 records from SELECT specific columns", TRUE, ;
@@ -91,9 +62,6 @@ FUNCTION TestSelectFunctionality() AS VOID
               {"Alice Brown", 30} } )
 
 // Test SELECT with DISTINCT
-    IF Verbose
-        ? "Attempting SELECT with DISTINCT..."
-    ENDIF
 
     SELECT DISTINCT Age FROM test_select_table
     VerifyTable(3, "Failed: Expected 3 distinct ages", TRUE, ;
@@ -102,9 +70,6 @@ FUNCTION TestSelectFunctionality() AS VOID
               {35} } )
 
 // Test SELECT with TOP
-    IF Verbose
-        ? "Attempting SELECT with TOP..."
-    ENDIF
 
     SELECT TOP 2 * FROM test_select_table
     VerifyTable(2, "Failed: Expected 2 records from SELECT TOP 2", TRUE, ;
@@ -229,9 +194,6 @@ FUNCTION TestSelectFunctionality() AS VOID
     USE IN empty_aggregate_source
 
     // Test cross join with multiple tables
-    IF Verbose
-        ? "Creating additional tables for cross join test..."
-    ENDIF
 
     CREATE CURSOR test_table_a (Id N(5), Name C(20))
     CREATE CURSOR test_table_b (Id N(5), Desc C(30))
@@ -240,9 +202,6 @@ FUNCTION TestSelectFunctionality() AS VOID
         THROW Exception{"Failed: Failed to create additional test tables"}
     ENDIF
 
-    IF Verbose
-        ? "Created additional test tables"
-    ENDIF
 
     // Insert test data for cross join
     INSERT INTO test_table_a VALUES (1, "Item A1")
@@ -252,9 +211,6 @@ FUNCTION TestSelectFunctionality() AS VOID
     INSERT INTO test_table_b VALUES (2, "Description B2")
     INSERT INTO test_table_b VALUES (3, "Description B3")
 
-    IF Verbose
-        ? "Inserted test data for cross join"
-    ENDIF
 
     SELECT a.Id, COUNT(*) AS MatchCount FROM test_table_a a ;
         INNER JOIN test_table_b b ON a.Id = b.Id GROUP BY 1 ORDER BY a.Id
@@ -262,9 +218,6 @@ FUNCTION TestSelectFunctionality() AS VOID
         { {1, 1}, {2, 1} } )
 
 // Test cross join (Cartesian product)
-    IF Verbose
-        ? "Attempting cross join (SELECT from multiple tables)..."
-    ENDIF
 
     SELECT test_table_a.Name, test_table_b.Desc FROM test_table_a, test_table_b
     VerifyTable(6, "Failed: Expected 6 records from cross join", TRUE, ;
@@ -280,9 +233,6 @@ FUNCTION TestSelectFunctionality() AS VOID
     USE IN test_table_b
 
     // Test field name resolution and aliasing
-    IF Verbose
-        ? "Creating table for field name resolution test..."
-    ENDIF
 
     CREATE CURSOR test_field_resolution (Id N(5), Name C(20), Value N(10,2))
 
@@ -290,22 +240,13 @@ FUNCTION TestSelectFunctionality() AS VOID
         THROW Exception{"Failed: Failed to create test table for field name resolution"}
     ENDIF
 
-    IF Verbose
-        ? "Created test table for field name resolution"
-    ENDIF
 
     // Insert test data
     INSERT INTO test_field_resolution VALUES (1, "Test Item", 100.50)
     INSERT INTO test_field_resolution VALUES (2, "Another Item", 200.75)
 
-    IF Verbose
-        ? "Inserted test data for field name resolution"
-    ENDIF
 
 // Test field aliasing with AS
-    IF Verbose
-        ? "Testing field aliasing with AS..."
-    ENDIF
 
     SELECT Id AS Identifier, Name AS ItemName, Value AS Amount FROM test_field_resolution
     VerifyTable(2, "Failed: Expected 2 records from field aliasing", TRUE, ;
@@ -313,17 +254,11 @@ FUNCTION TestSelectFunctionality() AS VOID
               {2, "Another Item", 200.75} } )
 
     // Test expression aliasing with AS
-    IF Verbose
-        ? "Testing expression aliasing with AS..."
-    ENDIF
 
     SELECT Id, Name, Value, Value * 1.1 AS TaxedValue FROM test_field_resolution
     VerifyTable(2, "Failed: Expected 2 records from expression aliasing", TRUE)
 
 // Test field name conflict resolution
-    IF Verbose
-        ? "Creating additional table for conflict resolution test..."
-    ENDIF
 
     CREATE CURSOR test_conflict (Id N(5), Name C(20), Desc C(30))
 
@@ -334,9 +269,6 @@ FUNCTION TestSelectFunctionality() AS VOID
     INSERT INTO test_conflict VALUES (1, "Conflict Name", "Description 1")
     INSERT INTO test_conflict VALUES (2, "Another Name", "Description 2")
 
-    IF Verbose
-        ? "Testing field name conflict resolution..."
-    ENDIF
 
     SELECT test_field_resolution.Name, test_conflict.Name ;
         FROM test_field_resolution, test_conflict ;
@@ -349,9 +281,6 @@ FUNCTION TestSelectFunctionality() AS VOID
     USE IN test_field_resolution
 
     // Test INTO CURSOR functionality
-    IF Verbose
-        ? "Testing INTO CURSOR functionality..."
-    ENDIF
 
     CREATE CURSOR test_cursor_target (Id N(5), Name C(20), Value N(10,2))
 
@@ -359,23 +288,14 @@ FUNCTION TestSelectFunctionality() AS VOID
         THROW Exception{"Failed: Failed to create test table for INTO CURSOR test"}
     ENDIF
 
-    IF Verbose
-        ? "Created test table for INTO CURSOR test"
-    ENDIF
 
     // Insert test data
     INSERT INTO test_cursor_target VALUES (1, "Test Item 1", 100.50)
     INSERT INTO test_cursor_target VALUES (2, "Test Item 2", 200.75)
     INSERT INTO test_cursor_target VALUES (3, "Test Item 3", 300.25)
 
-    IF Verbose
-        ? "Inserted test data for INTO CURSOR test"
-    ENDIF
 
 // Test SELECT INTO CURSOR
-    IF Verbose
-        ? "Testing SELECT INTO CURSOR..."
-    ENDIF
 
     SELECT * FROM test_cursor_target INTO CURSOR MyTestCursor
     VerifyTable(3, "Failed: Expected 3 records in MyTestCursor", FALSE, ;
@@ -400,9 +320,6 @@ FUNCTION TestSelectFunctionality() AS VOID
     VerifyTable(verifiedCount, "Failed: Verified record count mismatch in MyTestCursor", TRUE)
 
 // Test SELECT with field aliasing INTO CURSOR
-    IF Verbose
-        ? "Testing SELECT with field aliasing INTO CURSOR..."
-    ENDIF
 
     SELECT Id AS ItemId, Name AS ItemName, Value AS ItemValue FROM test_cursor_target INTO CURSOR AliasedCursor
     VerifyTable(3, "Failed: Expected 3 records in AliasedCursor", FALSE, ;
@@ -663,8 +580,8 @@ FUNCTION TestSelectIntoArray() AS VOID
 
 FUNCTION TestSelectIntoTable() AS VOID
     LOCAL previousSafety := SetSafety() AS LOGIC
-    LOCAL tablePath := System.IO.Path.Combine(System.IO.Path.GetTempPath(), "FoxSqlIntoTableTest.DBF") AS STRING
-    LOCAL emptyTablePath := System.IO.Path.Combine(System.IO.Path.GetTempPath(), "FoxSqlIntoTableEmptyTest.DBF") AS STRING
+    LOCAL tablePath := System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "FoxSqlIntoTableTest.DBF") AS STRING
+    LOCAL emptyTablePath := System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "FoxSqlIntoTableEmptyTest.DBF") AS STRING
     TRY
         SetSafety(FALSE)
         IF Used("FoxSqlIntoTableTest")
@@ -944,7 +861,7 @@ FUNCTION TestSelectSourceWorkAreaOwnership() AS VOID
         ENDIF
     END TRY
 
-    LOCAL closedSourceDirectory := System.IO.Path.Combine(System.IO.Path.GetTempPath(), ;
+    LOCAL closedSourceDirectory := System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), ;
         "FoxSqlClosedJoin" + Guid.NewGuid():ToString("N")) AS STRING
     LOCAL previousDefault := SetDefault() AS STRING
     LOCAL closedSourcePaths := List<STRING>{} AS List<STRING>
@@ -1056,7 +973,7 @@ FUNCTION TestInsertFromSelect() AS VOID
     RETURN
 
 FUNCTION TestDropTable() AS VOID
-    LOCAL databaseDirectory := System.IO.Path.Combine(System.IO.Path.GetTempPath(), "FoxSqlDrop" + Guid.NewGuid():ToString("N")) AS STRING
+    LOCAL databaseDirectory := System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "FoxSqlDrop" + Guid.NewGuid():ToString("N")) AS STRING
     LOCAL databasePath := System.IO.Path.Combine(databaseDirectory, "DropTest") AS STRING
     LOCAL databaseName := System.IO.Path.GetFileName(databasePath):ToUpper() AS STRING
     LOCAL previousDatabase := XSharp.RDD.Dbc.GetCurrent() AS XSharp.RDD.DbcDatabase
@@ -1140,7 +1057,7 @@ FUNCTION TestDropTable() AS VOID
     RETURN
 
 FUNCTION TestAlterTableColumns() AS VOID
-    LOCAL databaseDirectory := System.IO.Path.Combine(System.IO.Path.GetTempPath(), "FoxSqlAlter" + Guid.NewGuid():ToString("N")) AS STRING
+    LOCAL databaseDirectory := System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "FoxSqlAlter" + Guid.NewGuid():ToString("N")) AS STRING
     LOCAL databasePath := System.IO.Path.Combine(databaseDirectory, "AlterTest") AS STRING
     LOCAL databaseName := System.IO.Path.GetFileName(databasePath):ToUpper() AS STRING
     LOCAL previousDatabase := XSharp.RDD.Dbc.GetCurrent() AS XSharp.RDD.DbcDatabase
@@ -1311,7 +1228,7 @@ FUNCTION TestAlterTableColumns() AS VOID
     RETURN
 
 FUNCTION TestViewLifecycle() AS VOID
-    LOCAL databaseDirectory := System.IO.Path.Combine(System.IO.Path.GetTempPath(), "FoxSqlView" + Guid.NewGuid():ToString("N")) AS STRING
+    LOCAL databaseDirectory := System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "FoxSqlView" + Guid.NewGuid():ToString("N")) AS STRING
     LOCAL databasePath := System.IO.Path.Combine(databaseDirectory, "ViewTest") AS STRING
     LOCAL databaseName := System.IO.Path.GetFileName(databasePath):ToUpper() AS STRING
     LOCAL previousDatabase := XSharp.RDD.Dbc.GetCurrent() AS XSharp.RDD.DbcDatabase
@@ -1973,17 +1890,10 @@ FUNCTION TestDeleteInSubquery() AS VOID
     ENDIF
     RETURN
 
-FUNCTION ThrowEmbeddedSqlTestError(oError AS OBJECT) AS USUAL
-    IF oError IS Exception VAR ex
-        THROW ex
-    ENDIF
-    THROW Exception{"Unexpected error object from the read-only cursor"}
-
 FUNCTION IgnoreEmbeddedSqlTestError(oError AS OBJECT) AS USUAL
     RETURN NIL
 
 FUNCTION TestCrossJoinFunctionality() AS VOID
-    ? "Testing CROSS JOIN functionality..."
 
     // Create test tables for CROSS JOIN
     CREATE CURSOR cross_join_table_a (Id N(5), Name C(20))
@@ -1994,9 +1904,6 @@ FUNCTION TestCrossJoinFunctionality() AS VOID
         THROW Exception{"Failed: Failed to create test tables for CROSS JOIN"}
     ENDIF
 
-    IF Verbose
-        ? "Created test tables for CROSS JOIN"
-    ENDIF
 
     // Insert test data
     INSERT INTO cross_join_table_a VALUES (1, "Item A1")
@@ -2008,14 +1915,8 @@ FUNCTION TestCrossJoinFunctionality() AS VOID
     INSERT INTO cross_join_table_c VALUES (2, "Label C2")
     INSERT INTO cross_join_table_c VALUES (3, "Label C3")
 
-    IF Verbose
-        ? "Inserted test data for CROSS JOIN"
-    ENDIF
 
 // Test explicit CROSS JOIN syntax
-    IF Verbose
-        ? "Testing explicit CROSS JOIN syntax..."
-    ENDIF
 
     SELECT cross_join_table_a.Name, cross_join_table_b.Desc ;
         FROM cross_join_table_a ;
@@ -2029,9 +1930,6 @@ FUNCTION TestCrossJoinFunctionality() AS VOID
               {"Item A2", "Description B3"} } )
 
 // Test CROSS JOIN with aliases
-    IF Verbose
-        ? "Testing CROSS JOIN with aliases..."
-    ENDIF
 
     SELECT a.Name, b.Desc ;
         FROM cross_join_table_a a ;
@@ -2045,9 +1943,6 @@ FUNCTION TestCrossJoinFunctionality() AS VOID
               {"Item A2", "Description B3"} } )
 
 // Test CROSS JOIN with WHERE clause
-    IF Verbose
-        ? "Testing CROSS JOIN with WHERE clause..."
-    ENDIF
 
     SELECT a.Name, b.Desc ;
         FROM cross_join_table_a a ;
@@ -3282,7 +3177,6 @@ FUNCTION TestTemporarySqlNames() AS VOID
     RETURN
 
 FUNCTION TestHashJoin() AS VOID
-    ? "Testing hash join functionality..."
 
     CREATE CURSOR hash_join_left (JoinId N(8,2) NULL, LeftName C(20))
     CREATE CURSOR hash_join_right (JoinId N(8,2) NULL, RightName C(20), Active L)
@@ -4018,7 +3912,7 @@ FUNCTION TestRefactoringRegressions() AS VOID
 
     // 2. ALTER TABLE DROP COLUMN should use token matching so a string literal
     //    in an index expression does not block dropping an unrelated column.
-    LOCAL alterDir := System.IO.Path.Combine(System.IO.Path.GetTempPath(), ;
+    LOCAL alterDir := System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), ;
         "xs_sql_reg_" + System.Guid.NewGuid():ToString("N")) AS STRING
     System.IO.Directory.CreateDirectory(alterDir)
     LOCAL alterTablePath := System.IO.Path.Combine(alterDir, "reg_alter.dbf") AS STRING
@@ -4325,3 +4219,19 @@ FUNCTION TestVfp9SelectCoreAndClauses() AS VOID
     END TRY
     RETURN
 
+
+FUNCTION TestSelectUDC() AS VOID
+    CREATE CURSOR udc_source (Id I, Label C(10))
+    INSERT INTO udc_source VALUES (1, "Alpha")
+    INSERT INTO udc_source VALUES (2, "Beta")
+    INSERT INTO udc_source VALUES (3, "Alpha")
+
+    SELECT Id, Label FROM udc_source WHERE Id >= 2 ORDER BY Id INTO CURSOR udc_result
+    VerifyTable(2, "SELECT command should project and filter rows", TRUE, {{2, "Beta"}, {3, "Alpha"}})
+
+    SELECT DISTINCT Label FROM udc_source ORDER BY Label INTO CURSOR udc_result
+    VerifyTable(2, "SELECT DISTINCT command should eliminate duplicates", TRUE, {{"Alpha"}, {"Beta"}})
+
+    SELECT TOP 1 Id FROM udc_source ORDER BY Id DESC INTO CURSOR udc_result
+    VerifyTable(1, "SELECT TOP command should respect sort order", TRUE, {{3}})
+    RETURN

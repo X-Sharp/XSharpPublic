@@ -192,6 +192,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ValidateNestedSubqueries(expression, query:TableAliases)
         NEXT
         ValidateNestedSubqueries(query:WhereClause, query:TableAliases)
+        ValidateNestedSubqueries(query:HavingClause, query:TableAliases)
+        FOREACH VAR orderItem IN query:OrderByClause
+            ValidateNestedSubqueries(orderItem:Expression, query:TableAliases)
+        NEXT
+        FOREACH VAR joinContext IN query:Joins
+            ValidateNestedSubqueries(joinContext:OnClause, query:TableAliases)
+        NEXT
         FOREACH VAR branch IN query:UnionBranches
             ValidateSelectSubqueries(branch)
         NEXT
@@ -201,8 +208,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF expression == NULL
             RETURN FALSE
         ENDIF
-        IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
-            IF HasExternalSubqueryReference(scalarExpression:Subquery)
+        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. subqueryExpression:Subquery != NULL
+            IF HasExternalSubqueryReference(subqueryExpression:Subquery)
                 RETURN TRUE
             ENDIF
         ENDIF

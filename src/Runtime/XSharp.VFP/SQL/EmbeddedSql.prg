@@ -290,13 +290,23 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
                     { cursorAlias => FoxEmbeddedSQL.CopySelectCursorToTable(cursorAlias, oContext:TargetTable) })
             ELSE
                 FoxEmbeddedSQL.ExecuteSelect(oContext)
+                LOCAL finalAlias := IIF(String.IsNullOrEmpty(oContext:TargetCursor), ;
+                    "QUERYRESULT", AllTrim(oContext:TargetCursor)) AS STRING
                 IF !String.IsNullOrEmpty(oContext:TargetCursor) .AND. !oContext:TargetCursorReadWrite
-                    LOCAL cursorPath := (oContext:TargetCursor)->DbInfo(DBI_FULLPATH) AS STRING
-                    DbCloseArea(oContext:TargetCursor)
-                    IF !DbUseArea(TRUE, "DBFVFP", cursorPath, oContext:TargetCursor, TRUE, TRUE)
-                        THROW Error{"Could not reopen SELECT cursor as read-only: " + oContext:TargetCursor}
+                    LOCAL cursorArea := (DWORD)Select(finalAlias) AS DWORD
+                    LOCAL cursorPath := (finalAlias)->DbInfo(DBI_FULLPATH) AS STRING
+                    DbCloseArea(finalAlias)
+                    IF cursorArea > 0
+                        DbSelectArea(cursorArea)
                     ENDIF
-                    DbSelectArea(oContext:TargetCursor)
+                    IF !DbUseArea(cursorArea == 0, "DBFVFP", cursorPath, finalAlias, TRUE, TRUE)
+                        THROW Error{"Could not reopen SELECT cursor as read-only: " + finalAlias}
+                    ENDIF
+                ENDIF
+                IF Used(finalAlias)
+                    DbSelectArea(finalAlias)
+                    DbInfo(DBI_ISTEMPORARY, TRUE)
+                    DbGoTop()
                 ENDIF
             ENDIF
         ENDIF

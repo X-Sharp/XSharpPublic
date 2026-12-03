@@ -52,12 +52,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR targetInfo := ResolveUpdateTarget(updateContext, sourceContext)
             LOCAL aliases AS Dictionary<STRING,STRING>
             LOCAL sourceRows AS List<LONG[]>
+            LOCAL outerRuntimeState AS SqlOuterJoinRuntimeState
             PrepareUpdateSources(sourceContext, targetInfo, derivedScope, ;
-                OUT executionContext, OUT outerAliases, OUT outerPaths, OUT aliases, OUT sourceRows)
+                OUT executionContext, OUT outerRuntimeState, OUT outerAliases, OUT outerPaths, OUT aliases, OUT sourceRows)
 
             VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases)
             LOCAL updatedCount := ApplyUpdateRows(updateContext, targetInfo, sourceRows, ;
-                executionContext, aliases, updatePlan) AS LONG
+                executionContext, outerRuntimeState, aliases, updatePlan) AS LONG
 
             RuntimeState.Tally := updatedCount
             _TALLY := updatedCount
@@ -129,10 +130,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareUpdateSources(sourceContext AS FoxSelectContext, ;
         targetInfo AS SqlUpdateTargetInfo, derivedScope AS SqlDerivedTableScope, ;
-        executionContext OUT FoxSelectContext, outerAliases OUT List<STRING>, ;
-        outerPaths OUT List<STRING>, aliases OUT Dictionary<STRING,STRING>, ;
-        sourceRows OUT List<LONG[]>) AS VOID
+        executionContext OUT FoxSelectContext, outerRuntimeState OUT SqlOuterJoinRuntimeState, ;
+        outerAliases OUT List<STRING>, outerPaths OUT List<STRING>, ;
+        aliases OUT Dictionary<STRING,STRING>, sourceRows OUT List<LONG[]>) AS VOID
         executionContext := NULL
+        outerRuntimeState := NULL
         outerAliases := List<STRING>{}
         outerPaths := List<STRING>{}
         aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
@@ -171,7 +173,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         IF hasOuterJoin
             executionContext := CreateOuterJoinExecutionContext(sourceContext, targetInfo:TargetSourceIndex, TRUE, ;
-                OUT outerAliases, OUT outerPaths)
+                NULL, OUT outerRuntimeState, OUT outerAliases, OUT outerPaths)
         ELSE
             executionContext := sourceContext
         ENDIF
@@ -183,7 +185,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             targetInfo:TargetArea := executionContext:TableAliases[targetInfo:TargetAlias]
             aliases[targetInfo:TargetAlias] := targetInfo:TargetArea
         ENDIF
-        sourceRows := BuildLeftJoinRows(executionContext, TRUE)
+        sourceRows := BuildLeftJoinRows(executionContext, TRUE, outerRuntimeState)
         RETURN
 
     PRIVATE STATIC METHOD PrepareUpdatePlan(updateContext AS FoxUpdateContext, ;
@@ -259,8 +261,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD ApplyUpdateRows(updateContext AS FoxUpdateContext, ;
         targetInfo AS SqlUpdateTargetInfo, sourceRows AS List<LONG[]>, ;
-        executionContext AS FoxSelectContext, aliases AS Dictionary<STRING,STRING>, ;
-        plan AS SqlUpdatePlan) AS LONG
+        executionContext AS FoxSelectContext, outerRuntimeState AS SqlOuterJoinRuntimeState, ;
+        aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LONG
         LOCAL targetArea := targetInfo:TargetArea AS STRING
         LOCAL targetSourceIndex := targetInfo:TargetSourceIndex AS INT
         LOCAL updatedCount := 0 AS LONG
@@ -292,7 +294,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 FOR LOCAL sourceRowIndex := 0 AS INT TO candidateRows:Count - 1
                     VAR sourceRow := candidateRows[sourceRowIndex]
                     IF targetSourceIndex >= 0 .AND. executionContext != NULL .AND. ;
-                       IsUnmatchedRightJoinTarget(executionContext, targetSourceIndex, sourceRow)
+                       IsUnmatchedRightJoinTarget(executionContext, targetSourceIndex, sourceRow, outerRuntimeState)
                         LOOP
                     ENDIF
 
@@ -353,10 +355,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD IsUnmatchedRightJoinTarget(source AS FoxSelectContext, targetSourceIndex AS INT, ;
-        sourceRow AS LONG[]) AS LOGIC
+        sourceRow AS LONG[], outerRuntimeState AS SqlOuterJoinRuntimeState) AS LOGIC
+        LOCAL nullRecordNumbers := IIF(outerRuntimeState != NULL, outerRuntimeState:OuterNullRecordNumbers, NULL) AS LONG[]
         IF source:HasNestedJoinGroups
             RETURN IsUnmatchedRightJoinTargetInNode(source:FromRoot, targetSourceIndex, sourceRow, ;
-                                                    source:OuterNullRecordNumbers)
+                                                    nullRecordNumbers)
         ENDIF
         FOR LOCAL joinIndex := 0 AS INT TO source:Joins:Count - 1
             IF source:Joins[joinIndex]:Kind != FoxSelectJoinKind.Right .OR. ;
@@ -364,9 +367,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOOP
             ENDIF
             FOR LOCAL leftSourceIndex := 0 AS INT TO joinIndex
-                IF source:OuterNullRecordNumbers == NULL .OR. ;
-                   source:OuterNullRecordNumbers[leftSourceIndex + 1] == 0 .OR. ;
-                   sourceRow[leftSourceIndex + 1] != source:OuterNullRecordNumbers[leftSourceIndex + 1]
+                IF nullRecordNumbers == NULL .OR. ;
+                   nullRecordNumbers[leftSourceIndex + 1] == 0 .OR. ;
+                   sourceRow[leftSourceIndex + 1] != nullRecordNumbers[leftSourceIndex + 1]
                     RETURN FALSE
                 ENDIF
             NEXT

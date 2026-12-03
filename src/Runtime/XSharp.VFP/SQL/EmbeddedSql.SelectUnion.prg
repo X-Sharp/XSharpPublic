@@ -8,55 +8,9 @@ USING System
 USING System.Collections.Generic
 USING XSharp.Data
 USING XSharp.Parsers
+USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.VFP
-
-/// <summary>
-/// Row equality comparer for UNION deduplication matching USUAL CompareTo semantics
-/// (NULL == NULL, cross-type numeric equality, trailing-space-tolerant string hashing).
-/// </summary>
-INTERNAL CLASS SqlUnionRowComparer IMPLEMENTS IEqualityComparer<USUAL[]>
-    INTERNAL STATIC INITONLY Instance := SqlUnionRowComparer{} AS SqlUnionRowComparer
-
-    PUBLIC METHOD Equals(left AS USUAL[], right AS USUAL[]) AS LOGIC
-        IF left == right
-            RETURN TRUE
-        ENDIF
-        IF left == NULL .OR. right == NULL .OR. left:Length != right:Length
-            RETURN FALSE
-        ENDIF
-        FOR LOCAL fieldIndex := 1 AS INT TO left:Length
-            IF left[fieldIndex]:IsNull .OR. right[fieldIndex]:IsNull
-                IF left[fieldIndex]:IsNull != right[fieldIndex]:IsNull
-                    RETURN FALSE
-                ENDIF
-            ELSEIF left[fieldIndex]:CompareTo(right[fieldIndex]) != 0
-                RETURN FALSE
-            ENDIF
-        NEXT
-        RETURN TRUE
-
-    PUBLIC METHOD GetHashCode(values AS USUAL[]) AS INT
-        IF values == NULL
-            RETURN 0
-        ENDIF
-        LOCAL hash := 17 AS LONG
-        FOR LOCAL fieldIndex := 1 AS INT TO values:Length
-            LOCAL componentHash AS INT
-            VAR value := values[fieldIndex]
-            IF value:IsNull
-                componentHash := 0
-            ELSEIF UsualType(value) == __UsualType.String .OR. UsualType(value) == __UsualType.Memo
-                componentHash := StringComparer.Ordinal:GetHashCode(value:ToString():TrimEnd())
-            ELSEIF value:IsNumeric
-                componentHash := Convert.ToDouble(value:Value):GetHashCode()
-            ELSE
-                componentHash := EqualityComparer<USUAL>.Default:GetHashCode(value)
-            ENDIF
-            hash := (hash * 31 + componentHash) % 2147483647
-        NEXT
-        RETURN (INT)hash
-END CLASS
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
@@ -68,7 +22,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL branchAliases := List<STRING>{branchContexts:Count} AS List<STRING>
         LOCAL branchPaths := List<STRING>{branchContexts:Count} AS List<STRING>
         LOCAL unionRows := NULL AS List<USUAL[]>
-        LOCAL firstStruct := NULL AS ARRAY
+        LOCAL mergedStruct := NULL AS ARRAY
         LOCAL resultAlias := "QUERYRESULT" AS STRING
         IF !String.IsNullOrEmpty(AllTrim(selectCtx:TargetCursor))
             resultAlias := AllTrim(selectCtx:TargetCursor)
@@ -80,18 +34,20 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 branchAliases:Add(branchAlias)
                 branchPaths:Add("")
 
-                VAR branch := CopySelectBranch(branchContexts[branchIndex], branchAlias)
+                // Branch 0's derived tables were already materialized by the
+                // outer ExecuteSelect scope; branches 1..N materialize here.
+                VAR branch := CopySelectBranch(branchContexts[branchIndex], branchAlias, FALSE, branchIndex > 0)
                 ExecuteSelect(branch)
                 IF Used(branchAlias)
                     branchPaths[branchIndex] := (STRING)(branchAlias)->DbInfo(DBI_FULLPATH)
                 ENDIF
 
                 IF branchIndex == 0
-                    firstStruct := (branchAlias)->DbStruct()
-                    unionRows := ReadUnionRows(branchAlias, firstStruct)
+                    mergedStruct := CloneUnionSchema((branchAlias)->DbStruct())
+                    unionRows := ReadUnionRows(branchAlias, mergedStruct)
                 ELSE
                     VAR branchStruct := (branchAlias)->DbStruct()
-                    ValidateUnionSchema(firstStruct, branchStruct)
+                    MergeUnionSchemas(mergedStruct, branchStruct)
                     VAR branchRows := ReadUnionRows(branchAlias, branchStruct)
                     IF selectCtx:UnionAll[branchIndex - 1]
                         unionRows:AddRange(branchRows)
@@ -101,7 +57,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             NEXT
 
-            IF firstStruct == NULL .OR. unionRows == NULL
+            IF mergedStruct == NULL .OR. unionRows == NULL
                 THROW Error{"UNION query did not produce a result schema"}
             ENDIF
 
@@ -115,19 +71,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             LOCAL tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf") AS STRING
             TRY
-                IF !DbCreate(tempPath, firstStruct, "DBFVFP", existingResultArea == 0, resultAlias)
+                IF !DbCreate(tempPath, mergedStruct, "DBFVFP", existingResultArea == 0, resultAlias)
                     THROW Error{"Could not create UNION result table: " + resultAlias}
                 ENDIF
 
                 IF selectCtx:OrderByClause:Count > 0
-                    WriteOrderedUnionRows(resultAlias, firstStruct, unionRows, selectCtx:OrderByClause)
+                    WriteOrderedUnionRows(resultAlias, mergedStruct, unionRows, selectCtx:OrderByClause)
                 ELSE
                     FOREACH VAR row IN unionRows
-                        AppendSelectResult(resultAlias, firstStruct, row)
+                        AppendSelectResult(resultAlias, mergedStruct, row)
                     NEXT
                 ENDIF
 
                 DbSelectArea(resultAlias)
+                DbGoTop()
+                RuntimeState.Tally := unionRows:Count
+                _TALLY := unionRows:Count
             CATCH
                 SqlTableFiles.CloseAndDeleteCursor(resultAlias, tempPath)
                 THROW
@@ -141,7 +100,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD DeduplicateUnionRows(existingRows AS List<USUAL[]>, ;
         branchRows AS List<USUAL[]>) AS List<USUAL[]>
-        VAR seen := HashSet<USUAL[]>{SqlUnionRowComparer.Instance}
+        VAR seen := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
         VAR uniqueRows := List<USUAL[]>{existingRows:Count + branchRows:Count}
         FOREACH VAR row IN existingRows
             IF seen:Add(row)
@@ -198,23 +157,81 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDDO
         RETURN rows
 
-    PRIVATE STATIC METHOD ValidateUnionSchema(firstSchema AS ARRAY, nextSchema AS ARRAY) AS VOID
-        IF ALen(firstSchema) != ALen(nextSchema)
+    PRIVATE STATIC METHOD CloneUnionSchema(sourceSchema AS ARRAY) AS ARRAY
+        LOCAL cloned := {} AS ARRAY
+        FOR LOCAL i := 1 AS DWORD TO sourceSchema:Length
+            LOCAL field := (ARRAY)sourceSchema[i] AS ARRAY
+            LOCAL flags := IIF(field:Length >= 6, (LONG)field[6], 0) AS LONG
+            LOCAL caption := IIF(field:Length >= 5, field[5], field[1]) AS USUAL
+            AAdd(cloned, {field[1], field[2], field[3], field[4], caption, flags})
+        NEXT
+        RETURN cloned
+
+    PRIVATE STATIC METHOD MergeUnionSchemas(mergedSchema AS ARRAY, nextSchema AS ARRAY) AS VOID
+        IF mergedSchema:Length != nextSchema:Length
             THROW Error{"UNION branches must return the same number of columns"}
         ENDIF
-        FOR LOCAL fieldIndex := 1 AS INT TO ALen(firstSchema)
-            LOCAL firstType := ((STRING)firstSchema[fieldIndex][2]):ToUpper() AS STRING
-            LOCAL nextType := ((STRING)nextSchema[fieldIndex][2]):ToUpper() AS STRING
-            IF firstType == nextType
-                LOOP
-            ENDIF
+        FOR LOCAL fieldIndex := 1 AS DWORD TO mergedSchema:Length
+            LOCAL firstField := (ARRAY)mergedSchema[fieldIndex] AS ARRAY
+            LOCAL nextField := (ARRAY)nextSchema[fieldIndex] AS ARRAY
+            LOCAL firstType := ((STRING)firstField[2]):ToUpperInvariant() AS STRING
+            LOCAL nextType := ((STRING)nextField[2]):ToUpperInvariant() AS STRING
             LOCAL firstCode := firstType:Substring(0, 1) AS STRING
             LOCAL nextCode := nextType:Substring(0, 1) AS STRING
+
+            LOCAL firstFlags := IIF(firstField:Length >= 6, (LONG)firstField[6], 0) AS LONG
+            LOCAL nextFlags := IIF(nextField:Length >= 6, (LONG)nextField[6], 0) AS LONG
+            LOCAL mergedFlags := firstFlags | (nextFlags & (LONG)DBFFieldFlags.Nullable) AS LONG
+            firstField[6] := mergedFlags
+
             LOCAL firstNumeric := "NIYFB":Contains(firstCode) AS LOGIC
             LOCAL nextNumeric := "NIYFB":Contains(nextCode) AS LOGIC
-            LOCAL firstCharacter := firstCode == "C" .OR. firstCode == "V" AS LOGIC
-            LOCAL nextCharacter := nextCode == "C" .OR. nextCode == "V" AS LOGIC
-            IF !(firstNumeric .AND. nextNumeric) .AND. !(firstCharacter .AND. nextCharacter)
+            LOCAL firstText := firstCode == "C" .OR. firstCode == "V" .OR. firstCode == "M" AS LOGIC
+            LOCAL nextText := nextCode == "C" .OR. nextCode == "V" .OR. nextCode == "M" AS LOGIC
+
+            IF firstText .AND. nextText
+                IF firstCode == "M" .OR. nextCode == "M"
+                    firstField[2] := "M"
+                    firstField[3] := 4
+                    firstField[4] := 0
+                ELSE
+                    LOCAL maxWidth := Math.Max((INT)firstField[3], (INT)nextField[3]) AS INT
+                    IF maxWidth > 254
+                        firstField[2] := "M"
+                        firstField[3] := 4
+                        firstField[4] := 0
+                    ELSE
+                        firstField[2] := IIF(firstCode == "V" .OR. nextCode == "V", "V", "C")
+                        firstField[3] := maxWidth
+                        firstField[4] := 0
+                    ENDIF
+                ENDIF
+                LOOP
+            ENDIF
+
+            IF firstNumeric .AND. nextNumeric
+                IF firstCode == nextCode .AND. firstCode == "I"
+                    LOOP
+                ENDIF
+                IF firstCode == "Y" .AND. nextCode == "Y"
+                    LOOP
+                ENDIF
+                LOCAL w1 := IIF(firstCode == "I", 11, IIF(firstCode == "Y", 16, (INT)firstField[3])) AS INT
+                LOCAL d1 := IIF(firstCode == "I", 0, IIF(firstCode == "Y", 4, (INT)firstField[4])) AS INT
+                LOCAL w2 := IIF(nextCode == "I", 11, IIF(nextCode == "Y", 16, (INT)nextField[3])) AS INT
+                LOCAL d2 := IIF(nextCode == "I", 0, IIF(nextCode == "Y", 4, (INT)nextField[4])) AS INT
+                LOCAL int1 := w1 - IIF(d1 > 0, d1 + 1, 0) AS INT
+                LOCAL int2 := w2 - IIF(d2 > 0, d2 + 1, 0) AS INT
+                LOCAL mergedDec := Math.Max(d1, d2) AS INT
+                LOCAL mergedInt := Math.Max(int1, int2) AS INT
+                LOCAL mergedWidth := Math.Min(20, mergedInt + IIF(mergedDec > 0, mergedDec + 1, 0)) AS INT
+                firstField[2] := "N"
+                firstField[3] := Math.Max(mergedWidth, mergedDec + IIF(mergedDec > 0, 2, 1))
+                firstField[4] := mergedDec
+                LOOP
+            ENDIF
+
+            IF firstCode != nextCode
                 THROW Error{"UNION column " + fieldIndex:ToString() + " has incompatible types " + firstType + " and " + nextType}
             ENDIF
         NEXT

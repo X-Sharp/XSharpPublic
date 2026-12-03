@@ -55,12 +55,15 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _tableCandidates AS List<LONG>[]
     PRIVATE _positions AS INT[]
     PRIVATE _membership AS LOGIC
-    PRIVATE _bitmap AS LOGIC
+    PRIVATE _predicateBitmap AS RecordBitmap
+    PRIVATE _useDirectBitmapSkip AS LOGIC
+    PRIVATE _nextBitmapRecNo AS LONG
+    PRIVATE _respectDeleted AS LOGIC
     PRIVATE _started AS LOGIC
     PRIVATE _finished AS LOGIC
 
     INTERNAL CONSTRUCTOR(tables AS ARRAY, candidates AS Dictionary<STRING,List<LONG>>, ;
-        membership AS LOGIC, bitmap AS LOGIC)
+        membership AS LOGIC, predicateBitmap AS RecordBitmap)
         LOCAL tableCount := (INT)ALen(tables) AS INT
         SELF:_tableNames := STRING[]{tableCount}
         SELF:_tableCandidates := List<LONG>[]{tableCount}
@@ -75,8 +78,29 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
             SELF:_tableCandidates[i] := tableCandidateList
         NEXT
         SELF:_membership := membership
-        SELF:_bitmap := bitmap
+        SELF:_predicateBitmap := predicateBitmap
+        SELF:_nextBitmapRecNo := 1
+        SELF:_respectDeleted := SetDeleted()
         RETURN
+
+    PRIVATE METHOD AdvanceDirectBitmap(tableName AS STRING) AS LOGIC
+        DO WHILE TRUE
+            LOCAL recNo := SELF:_predicateBitmap:NextMatch(SELF:_nextBitmapRecNo) AS LONG
+            IF recNo <= 0
+                (tableName)->DbGoTop()
+                SELF:_finished := TRUE
+                RETURN FALSE
+            ENDIF
+            SELF:_nextBitmapRecNo := recNo + 1
+            DbGoto(recNo, tableName)
+            IF (tableName)->Eof()
+                LOOP
+            ENDIF
+            IF SELF:_respectDeleted .AND. (tableName)->Deleted()
+                LOOP
+            ENDIF
+            RETURN TRUE
+        ENDDO
 
     PUBLIC METHOD MoveNext() AS LOGIC
         IF SELF:_finished
@@ -85,6 +109,32 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         LOCAL tableCount := SELF:_tableNames:Length AS INT
         IF !SELF:_started
             SELF:_started := TRUE
+            IF SELF:_predicateBitmap != NULL .AND. tableCount == 1
+                VAR firstTable := SELF:_tableNames[1]
+                // Fast O(1) short-circuit when the index bitmap has zero matches.
+                IF SELF:_predicateBitmap:NextMatch(1) == 0
+                    (firstTable)->DbGoTop()
+                    SELF:_finished := TRUE
+                    RETURN FALSE
+                ENDIF
+                // When the workarea has no active index order and no active filter,
+                // jump directly between matching physical RecNos via DbGoto.
+                // When an active order or filter is set, preserve its traversal order.
+                LOCAL activeOrder := (LONG)(firstTable)->DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
+                LOCAL filterText := (STRING)(firstTable)->DbInfo(DBI_DBFILTER) AS STRING
+                IF activeOrder == 0 .AND. String.IsNullOrWhiteSpace(filterText)
+                    SELF:_useDirectBitmapSkip := TRUE
+                    SELF:_nextBitmapRecNo := 1
+                    RETURN SELF:AdvanceDirectBitmap(firstTable)
+                ENDIF
+                (firstTable)->DbGoTop()
+                IF (firstTable)->Eof()
+                    SELF:_finished := TRUE
+                    RETURN FALSE
+                ENDIF
+                RETURN TRUE
+            ENDIF
+
             FOR LOCAL i := 1 AS INT TO tableCount
                 SELF:_positions[i] := 1
                 VAR candidates := SELF:_tableCandidates[i]
@@ -112,15 +162,15 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
                     EXIT
                 ENDIF
             NEXT
-            IF SELF:_bitmap .AND. tableCount == 1
-                (SELF:_tableNames[1])->DbGoTop()
-            ENDIF
             SELF:_finished := !available
             RETURN available
         ENDIF
 
-        IF SELF:_bitmap .AND. tableCount == 1
+        IF SELF:_predicateBitmap != NULL .AND. tableCount == 1
             VAR firstTable := SELF:_tableNames[1]
+            IF SELF:_useDirectBitmapSkip
+                RETURN SELF:AdvanceDirectBitmap(firstTable)
+            ENDIF
             (firstTable)->DbSkip(1)
             IF (firstTable)->Eof()
                 (firstTable)->DbGoTop()
@@ -236,7 +286,7 @@ INTERNAL CLASS SqlSelectHashRows IMPLEMENTS ISqlSelectRowSource
     INTERNAL CONSTRUCTOR(tables AS ARRAY, candidates AS Dictionary<STRING,List<LONG>>, ;
         membership AS LOGIC, cursor AS SqlHashJoinCursor)
         SELF:_tables := tables
-        SELF:_initialScan := SqlSelectScanRows{tables, candidates, membership, FALSE}
+        SELF:_initialScan := SqlSelectScanRows{tables, candidates, membership, NULL}
         SELF:_cursor := cursor
         RETURN
 
@@ -255,7 +305,10 @@ INTERNAL CLASS SqlSelectHashRows IMPLEMENTS ISqlSelectRowSource
         LOCAL outerRecNo AS LONG
         LOCAL innerRecNo AS LONG
         IF SELF:_cursor:MoveNext(OUT outerRecNo, OUT innerRecNo)
-            DbGoto(outerRecNo, SELF:_tables[1])
+            LOCAL currentOuter := (LONG)(SELF:_tables[1])->RecNo() AS LONG
+            IF currentOuter != outerRecNo
+                DbGoto(outerRecNo, SELF:_tables[1])
+            ENDIF
             DbGoto(innerRecNo, SELF:_tables[2])
             RETURN TRUE
         ENDIF
@@ -343,7 +396,7 @@ INTERNAL CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
     INTERNAL CONSTRUCTOR(tables AS ARRAY, candidates AS Dictionary<STRING,List<LONG>>, ;
         indexLookup AS SqlJoinIndexLookup)
         SELF:_tables := tables
-        SELF:_initialScan := SqlSelectScanRows{tables, candidates, FALSE, FALSE}
+        SELF:_initialScan := SqlSelectScanRows{tables, candidates, FALSE, NULL}
         LOCAL outerCandidates := NULL AS List<LONG>
         IF candidates != NULL
             candidates:TryGetValue((STRING)tables[1], OUT outerCandidates)
@@ -366,7 +419,10 @@ INTERNAL CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
         LOCAL outerRecNo AS LONG
         LOCAL innerRecNo AS LONG
         IF SELF:_cursor:MoveNext(OUT outerRecNo, OUT innerRecNo)
-            DbGoto(outerRecNo, SELF:_tables[1])
+            LOCAL currentOuter := (LONG)(SELF:_tables[1])->RecNo() AS LONG
+            IF currentOuter != outerRecNo
+                DbGoto(outerRecNo, SELF:_tables[1])
+            ENDIF
             DbGoto(innerRecNo, SELF:_tables[2])
             RETURN TRUE
         ENDIF
@@ -424,7 +480,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareSelectAccessPlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
         hasCorrelatedWhere AS LOGIC, hasCorrelatedInPlan AS LOGIC, joinPlan AS SqlSelectJoinPlan, ;
-        hasLeftOuterJoin AS LOGIC, subqueryResults := NULL AS SqlSubqueryResultStore) AS SqlSelectAccessPlan
+        hasLeftOuterJoin AS LOGIC, subqueryResults := NULL AS SqlSubqueryResultStore, ;
+        outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS SqlSelectAccessPlan
         LOCAL hasWhereClause := selectCtx:WhereClause != NULL AS LOGIC
         LOCAL optimizationsEnabled := SqlOptimizationsEnabled() AS LOGIC
         LOCAL predicateBitmap := NULL AS RecordBitmap
@@ -432,6 +489,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL usesMembershipCandidates := FALSE AS LOGIC
         LOCAL candidateStrategy := SqlSelectCandidateStrategy.Unfiltered AS SqlSelectCandidateStrategy
         LOCAL hasVolatilePredicate := FALSE AS LOGIC
+        LOCAL hasOuterJoinRows := outerJoinState != NULL .AND. outerJoinState:OuterJoinRows != NULL AS LOGIC
 
         IF TryBuildMembershipCandidatePlan(selectCtx, tableNames, optimizationsEnabled, hasWhereClause, ;
             hasCorrelatedInPlan, subqueryResults, OUT candidateRows)
@@ -444,18 +502,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         LOCAL rowSource AS ISqlSelectRowSource
-        IF selectCtx:OuterJoinRows != NULL
-            rowSource := SqlSelectOuterRows{tableNames, selectCtx:OuterJoinRows}
+        IF hasOuterJoinRows
+            rowSource := SqlSelectOuterRows{tableNames, outerJoinState:OuterJoinRows}
         ELSEIF joinPlan:HashCursor != NULL
             rowSource := SqlSelectHashRows{tableNames, candidateRows, usesMembershipCandidates, joinPlan:HashCursor}
         ELSEIF joinPlan:IndexLookup != NULL
             rowSource := SqlSelectIndexRows{tableNames, candidateRows, joinPlan:IndexLookup}
         ELSE
-            rowSource := SqlSelectScanRows{tableNames, candidateRows, usesMembershipCandidates, predicateBitmap != NULL}
+            rowSource := SqlSelectScanRows{tableNames, candidateRows, usesMembershipCandidates, predicateBitmap}
         ENDIF
 
         LOCAL fallbackReason := DetermineAccessFallbackReason(candidateStrategy, optimizationsEnabled, ;
-            hasWhereClause, hasCorrelatedInPlan, hasCorrelatedWhere, selectCtx:OuterJoinRows != NULL, ;
+            hasWhereClause, hasCorrelatedInPlan, hasCorrelatedWhere, hasOuterJoinRows, ;
             joinPlan, hasVolatilePredicate) AS SqlSelectAccessFallbackReason
 
         VAR accessPlan := SqlSelectAccessPlan{rowSource, predicateBitmap, candidateStrategy, fallbackReason}
@@ -510,8 +568,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL recordCount := (LONG)(tableName)->RecCount() AS LONG
             areaScope:Restore()
 
+            // Pass indexOnly=TRUE for single-table queries so unindexed predicates
+            // avoid a redundant full-table DbSetFilter scan before row evaluation.
             VAR queryBitmap := QueryOptimizer.OptimizeQuery( ;
-                selectCtx:WhereClause, recordCount, selectCtx:TableAliases)
+                selectCtx:WhereClause, recordCount, selectCtx:TableAliases, TRUE)
             IF queryBitmap != NULL .AND. !queryBitmap:IsAllMatch()
                 predicateBitmap := queryBitmap
                 RETURN SqlSelectCandidateStrategy.SingleTableBitmap
@@ -538,20 +598,34 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
                 selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts)
             candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
+            LOCAL respectDeleted := SetDeleted() AS LOGIC
             FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
                 VAR candidateTable := (STRING)tableNames[tableIdx]
                 LOCAL candidateBitmap AS RecordBitmap
                 IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT candidateBitmap) .AND. ;
                    !candidateBitmap:IsAllMatch()
                     VAR candidateRecNos := List<LONG>{}
-                    (candidateTable)->DbGoTop()
-                    DO WHILE !(candidateTable)->Eof()
-                        VAR candidateRecNo := (LONG)(candidateTable)->RecNo()
-                        IF candidateBitmap:GetMatchState(candidateRecNo) == RecordBitmap.RecordMatchState.Match
-                            candidateRecNos:Add(candidateRecNo)
-                        ENDIF
-                        (candidateTable)->DbSkip(1)
-                    ENDDO
+                    LOCAL activeOrder := (LONG)(candidateTable)->DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
+                    LOCAL filterText := (STRING)(candidateTable)->DbInfo(DBI_DBFILTER) AS STRING
+                    IF activeOrder == 0 .AND. String.IsNullOrWhiteSpace(filterText)
+                        LOCAL nextRec := candidateBitmap:NextMatch(1) AS LONG
+                        DO WHILE nextRec > 0
+                            DbGoto(nextRec, candidateTable)
+                            IF !(candidateTable)->Eof() .AND. (!respectDeleted .OR. !(candidateTable)->Deleted())
+                                candidateRecNos:Add(nextRec)
+                            ENDIF
+                            nextRec := candidateBitmap:NextMatch(nextRec + 1)
+                        ENDDO
+                    ELSE
+                        (candidateTable)->DbGoTop()
+                        DO WHILE !(candidateTable)->Eof()
+                            VAR candidateRecNo := (LONG)(candidateTable)->RecNo()
+                            IF candidateBitmap:GetMatchState(candidateRecNo) == RecordBitmap.RecordMatchState.Match
+                                candidateRecNos:Add(candidateRecNo)
+                            ENDIF
+                            (candidateTable)->DbSkip(1)
+                        ENDDO
+                    ENDIF
                     candidateRows[candidateTable] := candidateRecNos
                 ENDIF
             NEXT

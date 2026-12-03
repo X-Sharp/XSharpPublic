@@ -75,6 +75,8 @@ PARTIAL CLASS SQLParser
         CASE XTokenType.EQ
         CASE XTokenType.EEQ
         CASE XTokenType.NEQ
+        CASE XTokenType.POUND
+        CASE XTokenType.DOLLAR
             RETURN TRUE
         OTHERWISE
             RETURN FALSE
@@ -83,6 +85,7 @@ PARTIAL CLASS SQLParser
     PRIVATE METHOD PrefixOp() AS LOGIC
         SWITCH SELF:La1
         CASE XTokenType.NOT
+        CASE XTokenType.EXCLAMATIONMARK
             RETURN TRUE
         OTHERWISE
             RETURN FALSE
@@ -179,7 +182,7 @@ PARTIAL CLASS SQLParser
         ENDIF
         IF SELF:PrefixOp()
             VAR o := SELF:ConsumeAndGet()
-            VAR c := SELF:ParseCompareExpression()
+            VAR c := SELF:ParsePrefixExpression()
             e := SqlPrefixExpressionContext{} { Op := o, Expr := c }
         ELSE
             e := SELF:ParseCompareExpression()
@@ -226,10 +229,35 @@ PARTIAL CLASS SQLParser
 
         VAR e := SELF:ParseArithmeticExpression()
 
+        IF SELF:Expect(XTokenType.IS)
+            LOCAL isNotNull := SELF:Expect(XTokenType.NOT) AS LOGIC
+            IF !SELF:Expect(XTokenType.NULL)
+                THROW ArgumentException{"Expected NULL after IS [NOT]", "SQLParser"}
+            ENDIF
+            RETURN SqlIsNullExpressionContext{} { Expr := e, IsNegated := isNotNull }
+        ENDIF
+
         LOCAL isNegated := FALSE AS LOGIC
-        IF SELF:Matches(XTokenType.NOT) .AND. SELF:La2 == XTokenType.IN
+        IF SELF:Matches(XTokenType.NOT) .AND. ;
+           (SELF:La2 == XTokenType.IN .OR. SELF:La2 == XTokenType.LIKE .OR. ;
+            SELF:IdentifierTokenType(2, XTokenType.BETWEEN) == XTokenType.BETWEEN)
             SELF:Consume()
             isNegated := TRUE
+        ENDIF
+        IF SELF:Matches(XTokenType.LIKE)
+            SELF:Consume()
+            VAR patternExpr := SELF:ParseArithmeticExpression()
+            RETURN SqlLikeExpressionContext{} { ;
+                ValueExpression := e, PatternExpression := patternExpr, IsNegated := isNegated }
+        ENDIF
+        IF SELF:TryPromote(OUT VAR _, XTokenType.BETWEEN)
+            VAR lowerExpr := SELF:ParseArithmeticExpression()
+            IF !SELF:Expect(XTokenType.AND)
+                THROW ArgumentException{"Expected AND in BETWEEN expression", "SQLParser"}
+            ENDIF
+            VAR upperExpr := SELF:ParseArithmeticExpression()
+            RETURN SqlBetweenExpressionContext{} { ;
+                ValueExpression := e, LowerExpression := lowerExpr, UpperExpression := upperExpr, IsNegated := isNegated }
         ENDIF
         IF SELF:Matches(XTokenType.IN)
             VAR inToken := SELF:ConsumeAndGet()
@@ -256,7 +284,7 @@ PARTIAL CLASS SQLParser
             RETURN SqlSubqueryExpressionContext{} { ;
                 LeadingToken := inToken, ValueExpression := e, Subquery := SELF:ParseSubquery("IN"), IsNegated := isNegated }
         ELSEIF isNegated
-            THROW ArgumentException{"Expected IN after NOT", "SQLParser"}
+            THROW ArgumentException{"Expected IN, LIKE, or BETWEEN after NOT", "SQLParser"}
         ENDIF
 
         IF SELF:CompareOp()
@@ -316,7 +344,15 @@ PARTIAL CLASS SQLParser
         SELF:Consume() // opening parenthesis
         aggregate := SqlAggregateExpressionContext{} { ;
             FunctionToken := functionToken }
+        IF SELF:Expect(XTokenType.DISTINCT)
+            aggregate:IsDistinct := TRUE
+        ELSE
+            SELF:TryPromote(OUT VAR _, XTokenType.ALL)
+        ENDIF
         IF SELF:Matches(XTokenType.MULT)
+            IF aggregate:IsDistinct
+                THROW ArgumentException{"DISTINCT cannot be used with '*' in aggregate " + functionToken:Text, "SQLParser"}
+            ENDIF
             aggregate:IsStar := TRUE
             SELF:Consume()
         ELSE
@@ -443,6 +479,9 @@ PARTIAL CLASS SQLParser
                 RETURN aggregate
             ENDIF
             IF SELF:La2 == XTokenType.LPAREN
+                IF SELF:IdentifierTokenType(1, XTokenType.CAST) == XTokenType.CAST
+                    RETURN SELF:ParseCastExpression()
+                ENDIF
                 IF SELF:TryParseSpecialFunctionCall(OUT VAR specialFunction)
                     RETURN specialFunction
                 ENDIF
@@ -470,6 +509,104 @@ PARTIAL CLASS SQLParser
         ENDIF
 
         RETURN SELF:ParseOpaqueMacroExpression()
+
+    PRIVATE METHOD ParseCastExpression() AS SqlCastExpressionContext
+        SELF:Promote(XTokenType.CAST)
+        SELF:Consume() // CAST
+        SELF:Consume() // (
+        VAR innerExpr := SELF:ParseExpressionContext()
+        IF innerExpr == NULL
+            THROW ArgumentException{"Expected expression inside CAST(...)", "SQLParser"}
+        ENDIF
+        IF !SELF:Expect(XTokenType.AS)
+            THROW ArgumentException{"Expected AS in CAST expression", "SQLParser"}
+        ENDIF
+        IF !SELF:Matches(XTokenType.ID)
+            THROW ArgumentException{"Expected target type after AS in CAST expression", "SQLParser"}
+        ENDIF
+        VAR rawTypeName := SELF:ConsumeAndGetText():Trim():ToUpperInvariant()
+        VAR normalizedType := NormalizeCastTypeName(rawTypeName)
+        IF String.IsNullOrEmpty(normalizedType)
+            THROW ArgumentException{"Unsupported CAST target type: " + rawTypeName, "SQLParser"}
+        ENDIF
+
+        VAR castExpr := SqlCastExpressionContext{}
+        castExpr:Expr := innerExpr
+        castExpr:TargetType := normalizedType
+
+        IF SELF:Expect(XTokenType.LPAREN)
+            IF !SELF:Matches(XTokenType.NUMERIC_CONST) .OR. !Int32.TryParse(SELF:ConsumeAndGetText(), OUT VAR width)
+                THROW ArgumentException{"Expected numeric width in CAST type specification", "SQLParser"}
+            ENDIF
+            castExpr:Width := width
+            castExpr:HasWidth := TRUE
+            IF SELF:Expect(XTokenType.COMMA)
+                IF !SELF:Matches(XTokenType.NUMERIC_CONST) .OR. !Int32.TryParse(SELF:ConsumeAndGetText(), OUT VAR precision)
+                    THROW ArgumentException{"Expected numeric precision in CAST type specification", "SQLParser"}
+                ENDIF
+                castExpr:Precision := precision
+                castExpr:HasPrecision := TRUE
+            ENDIF
+            IF !SELF:Expect(XTokenType.RPAREN)
+                THROW ArgumentException{"Expected ')' after CAST type width", "SQLParser"}
+            ENDIF
+        ENDIF
+
+        IF SELF:Expect(XTokenType.NULL)
+            castExpr:Nullable := TRUE
+        ELSEIF SELF:Expect(XTokenType.NOT)
+            IF !SELF:Expect(XTokenType.NULL)
+                THROW ArgumentException{"Expected NULL after NOT in CAST expression", "SQLParser"}
+            ENDIF
+            castExpr:Nullable := FALSE
+        ENDIF
+
+        IF !SELF:Expect(XTokenType.RPAREN)
+            THROW ArgumentException{"Expected ')' closing CAST expression", "SQLParser"}
+        ENDIF
+        RETURN castExpr
+
+    PRIVATE STATIC METHOD NormalizeCastTypeName(typeName AS STRING) AS STRING
+        SWITCH typeName
+        CASE "C"
+        CASE "CHAR"
+        CASE "CHARACTER"
+            RETURN "C"
+        CASE "V"
+        CASE "VARCHAR"
+            RETURN "V"
+        CASE "N"
+        CASE "NUM"
+        CASE "NUMERIC"
+            RETURN "N"
+        CASE "I"
+        CASE "INT"
+        CASE "INTEGER"
+            RETURN "I"
+        CASE "F"
+        CASE "FLOAT"
+            RETURN "F"
+        CASE "B"
+        CASE "DOUBLE"
+            RETURN "B"
+        CASE "Y"
+        CASE "CURRENCY"
+            RETURN "Y"
+        CASE "D"
+        CASE "DATE"
+            RETURN "D"
+        CASE "T"
+        CASE "DATETIME"
+            RETURN "T"
+        CASE "L"
+        CASE "LOGICAL"
+            RETURN "L"
+        CASE "M"
+        CASE "MEMO"
+            RETURN "M"
+        OTHERWISE
+            RETURN NULL
+        END SWITCH
 
     PRIVATE METHOD IsLiteralToken(tokenType AS XTokenType) AS LOGIC
         SWITCH tokenType

@@ -82,6 +82,7 @@ INTERNAL CLASS SqlJoinIndexLookup
     PRIVATE STATIC EmptyMatches AS List<LONG>
     INTERNAL OuterKeyCodeBlock AS CODEBLOCK
     PRIVATE _innerTable AS STRING
+    PRIVATE _innerFieldName AS STRING
     PRIVATE _innerKeyCodeBlock AS CODEBLOCK
     PRIVATE _innerRecordNumbers AS HashSet<LONG>
 
@@ -89,9 +90,11 @@ INTERNAL CLASS SqlJoinIndexLookup
         EmptyMatches := List<LONG>{}
         RETURN
 
-    INTERNAL CONSTRUCTOR(innerTable AS STRING, outerKeyCodeBlock AS CODEBLOCK, ;
-        innerKeyCodeBlock AS CODEBLOCK, innerRecordNumbers AS HashSet<LONG>)
+    INTERNAL CONSTRUCTOR(innerTable AS STRING, innerFieldName AS STRING, ;
+        outerKeyCodeBlock AS CODEBLOCK, innerKeyCodeBlock AS CODEBLOCK, ;
+        innerRecordNumbers AS HashSet<LONG>)
         SELF:_innerTable := innerTable
+        SELF:_innerFieldName := innerFieldName
         SELF:OuterKeyCodeBlock := outerKeyCodeBlock
         SELF:_innerKeyCodeBlock := innerKeyCodeBlock
         SELF:_innerRecordNumbers := innerRecordNumbers
@@ -120,7 +123,7 @@ INTERNAL CLASS SqlJoinIndexLookup
         TRY
             VAR matches := List<LONG>{}
             IF SqlIndexHelper.TryCollectEqualitySeekRecNos((OBJECT)outerKey, SELF:_innerRecordNumbers:Count, ;
-                { recordNumber => SELF:AddIfInInnerSet(recordNumber, matches) })
+                { recordNumber => SELF:AddIfInInnerSet(recordNumber, matches) }, SELF:_innerFieldName)
                 RETURN IIF(matches:Count == 0, EmptyMatches, matches)
             ENDIF
         CATCH AS Exception
@@ -171,9 +174,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         descriptor := descriptor:ToUpperInvariant()
         IF descriptor:Length == 1
             fieldType := descriptor
-        // RddFieldInfo.FieldTypeFlags appends a colon and field flags.
-        // Only nullability is needed here; other flags retain the fallback.
-        ELSEIF descriptor:Length == 3 .AND. descriptor[1] == c':' .AND. descriptor[2] == c'0'
+        // RddFieldInfo.FieldTypeFlags appends a colon and field flags
+        // (e.g. ":0" nullable, ":+" autoincrement, ":B" binary). Accept safe flags
+        // so AUTOINC primary keys and nullable/varchar fields can use hash/index joins.
+        ELSEIF descriptor:Length >= 3 .AND. descriptor[1] == c':'
             fieldType := descriptor:Substring(0, 1)
         ELSE
             RETURN FALSE
@@ -217,6 +221,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN fieldType:Equals("Y", StringComparison.OrdinalIgnoreCase) .OR. ;
                fieldType:Equals("C", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("V", StringComparison.OrdinalIgnoreCase) .OR. ;
                fieldType:Equals("D", StringComparison.OrdinalIgnoreCase) .OR. ;
                fieldType:Equals("T", StringComparison.OrdinalIgnoreCase) .OR. ;
                fieldType:Equals("L", StringComparison.OrdinalIgnoreCase)
@@ -225,6 +230,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN IsSqlEqualityKeyFieldType(fieldType) .AND. ;
                (IsHashJoinFieldType(fieldType) .OR. ;
                 String.Equals(fieldType, "Y", StringComparison.OrdinalIgnoreCase))
+
+    PRIVATE STATIC METHOD IsMachineSqlCollation() AS LOGIC
+        LOCAL foxCollation := RuntimeState.GetValue<STRING>(Set.CollateFox) AS STRING
+        RETURN String.IsNullOrEmpty(foxCollation) .OR. ;
+               String.Equals(foxCollation, "MACHINE", StringComparison.OrdinalIgnoreCase)
 
     PRIVATE STATIC METHOD SqlEqualityKeyFieldsCompatible(leftTable AS STRING, leftField AS STRING, ;
         rightTable AS STRING, rightField AS STRING) AS LOGIC
@@ -245,8 +255,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF !String.Equals(leftType, rightType, StringComparison.OrdinalIgnoreCase)
             RETURN FALSE
         ENDIF
-        IF leftType == "C"
-            RETURN leftLength == rightLength
+        IF leftType == "C" .OR. leftType == "V"
+            IF !IsMachineSqlCollation()
+                RETURN FALSE
+            ENDIF
+            IF leftType == "C"
+                RETURN leftLength == rightLength
+            ENDIF
+            // Under SET ANSI OFF, variable-length VARCHAR values use prefix
+            // matching ('AB' = 'ABC'), which cannot be hashed safely.
+            RETURN RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
         ENDIF
         RETURN TRUE
 
@@ -400,10 +418,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR compatibleFields := SqlEqualityKeyFieldsCompatible(resolvedOuterTable, pair:OuterField:Name, ;
                 innerTable, pair:InnerField:Name)
             VAR activeFieldOrder := IsActiveJoinFieldOrder(innerTable, pair:InnerField:Name)
-            // Character indexes can use a tag-specific collation that differs
-            // from SQL equality. Keep those joins on the existing safe plans.
+            // Character/Varchar indexes can use a tag-specific collation or
+            // SET ANSI prefix semantics that differ from direct seek equality.
             IF String.Equals(outerFieldType, "C", StringComparison.OrdinalIgnoreCase) .OR. ;
                String.Equals(innerFieldType, "C", StringComparison.OrdinalIgnoreCase) .OR. ;
+               String.Equals(outerFieldType, "V", StringComparison.OrdinalIgnoreCase) .OR. ;
+               String.Equals(innerFieldType, "V", StringComparison.OrdinalIgnoreCase) .OR. ;
                !compatibleFields .OR. !activeFieldOrder
                 LOOP
             ENDIF
@@ -435,7 +455,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF innerRecordNumbers:Count == 0
                 RETURN NULL
             ENDIF
-            RETURN SqlJoinIndexLookup{innerTable, outerKeyCodeBlock, ;
+            RETURN SqlJoinIndexLookup{innerTable, pair:InnerField:Name, outerKeyCodeBlock, ;
                                       innerKeyCodeBlock, innerRecordNumbers}
         NEXT
         RETURN NULL

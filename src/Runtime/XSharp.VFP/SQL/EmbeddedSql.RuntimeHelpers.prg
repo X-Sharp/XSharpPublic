@@ -41,9 +41,24 @@ INTERNAL STATIC CLASS SqlTableFiles
                     resolvedPath := ""
                 END TRY
             ENDIF
-            (aliasName)->DbCloseArea()
+            TRY
+                (aliasName)->DbCloseArea()
+            CATCH AS Exception
+                NOP
+            END TRY
         ENDIF
-        DeleteTableFiles(resolvedPath)
+        IF !String.IsNullOrEmpty(resolvedPath)
+            FOREACH VAR extension IN SidecarExtensions
+                TRY
+                    VAR filePath := Path.ChangeExtension(resolvedPath, extension)
+                    IF File.Exists(filePath)
+                        File.Delete(filePath)
+                    ENDIF
+                CATCH AS Exception
+                    NOP
+                END TRY
+            NEXT
+        ENDIF
         RETURN
 
     INTERNAL STATIC METHOD ResolveTablePath(tableName AS STRING) AS STRING
@@ -200,27 +215,44 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 END CLASS
 
 /// <summary>
-/// Single-value equality comparer matching SqlEqualityKeyComparer semantics
-/// (NULL == NULL, ordinal string comparison, cross-type numeric hashing).
+/// Runtime-only outer-join and work-area snapshot state kept outside parsed
+/// FoxSelectContext ASTs so parsed query trees remain immutable across runs.
+/// </summary>
+INTERNAL CLASS SqlOuterJoinRuntimeState
+    INTERNAL OuterJoinRows AS List<LONG[]>
+    INTERNAL OuterNullRecordNumbers AS LONG[]
+    INTERNAL WorkAreaRecordSnapshot AS Dictionary<STRING,LONG>
+END CLASS
+
+/// <summary>
+/// Single-value equality comparer matching VFP SQL key semantics
+/// (NULL == NULL, trailing-space-trimmed ordinal string comparison,
+/// cross-type numeric equality/hashing).
 /// </summary>
 INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
     INTERNAL STATIC INITONLY Instance := SqlEqualityValueComparer{} AS SqlEqualityValueComparer
 
     PUBLIC METHOD Equals(left AS USUAL, right AS USUAL) AS LOGIC
-        IF left:IsNull .OR. right:IsNull
-            RETURN left:IsNull == right:IsNull
+        LOCAL leftNull := IsNil(left) .OR. left:IsNull AS LOGIC
+        LOCAL rightNull := IsNil(right) .OR. right:IsNull AS LOGIC
+        IF leftNull .OR. rightNull
+            RETURN leftNull == rightNull
         ENDIF
-        IF UsualType(left) == __UsualType.String .AND. UsualType(right) == __UsualType.String
-            RETURN String.Equals(left:ToString(), right:ToString(), StringComparison.Ordinal)
+        VAR leftType := UsualType(left)
+        VAR rightType := UsualType(right)
+        IF (leftType == __UsualType.String .OR. leftType == __UsualType.Memo) .AND. ;
+           (rightType == __UsualType.String .OR. rightType == __UsualType.Memo)
+            RETURN String.Equals(left:ToString():TrimEnd(), right:ToString():TrimEnd(), StringComparison.Ordinal)
         ENDIF
         RETURN EqualityComparer<USUAL>.Default:Equals(left, right)
 
     PUBLIC METHOD GetHashCode(value AS USUAL) AS INT
-        IF value:IsNull
+        IF IsNil(value) .OR. value:IsNull
             RETURN 0
         ENDIF
-        IF UsualType(value) == __UsualType.String
-            RETURN StringComparer.Ordinal:GetHashCode(value:ToString())
+        VAR valueType := UsualType(value)
+        IF valueType == __UsualType.String .OR. valueType == __UsualType.Memo
+            RETURN StringComparer.Ordinal:GetHashCode(value:ToString():TrimEnd())
         ENDIF
         IF value:IsNumeric
             RETURN Convert.ToDouble(value:Value):GetHashCode()

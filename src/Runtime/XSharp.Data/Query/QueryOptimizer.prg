@@ -29,7 +29,8 @@ END CLASS
 
 PUBLIC CLASS QueryOptimizer
 
-    PUBLIC STATIC METHOD OptimizeQuery(query AS SqlExpressionContext, recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
+    PUBLIC STATIC METHOD OptimizeQuery(query AS SqlExpressionContext, recordCount AS LONG, ;
+        tableAliases AS Dictionary<STRING, STRING>, indexOnly := FALSE AS LOGIC) AS RecordBitmap
         LOCAL result AS RecordBitmap
         result := RecordBitmap{}
         result:Length := recordCount
@@ -40,19 +41,21 @@ PUBLIC CLASS QueryOptimizer
             RETURN result
         ENDIF
 
-        // Determine if the expression is optimizable
-        IF IsOptimizable(query, tableAliases)
-            RETURN EvaluateOptimizableExpression(query, recordCount, tableAliases)
-        ELSE
-            // If not fully optimizable, return a bitmap with all records marked for evaluation
-            result:Fill()
-            RETURN result
+        // Partial AND optimization: even when part of a single-table WHERE is
+        // non-optimizable (e.g. a function call), indexed AND conjuncts can still
+        // narrow candidates while the caller re-evaluates the complete predicate.
+        VAR partialBitmap := TryEvaluateExpression(query, recordCount, tableAliases, indexOnly)
+        IF partialBitmap != NULL
+            RETURN partialBitmap
         ENDIF
+
+        result:Fill()
+        RETURN result
 
     PUBLIC STATIC METHOD OptimizeQuery(query AS SqlExpressionContext, recordCount AS LONG) AS RecordBitmap
         LOCAL emptyTableAliases AS Dictionary<STRING, STRING>
         emptyTableAliases := Dictionary<STRING, STRING>{}
-        RETURN OptimizeQuery(query, recordCount, emptyTableAliases)
+        RETURN OptimizeQuery(query, recordCount, emptyTableAliases, FALSE)
 
     /// <summary>
     /// Builds per-table candidate bitmaps from safe predicates in a multi-table WHERE expression.
@@ -113,7 +116,10 @@ PUBLIC CLASS QueryOptimizer
             RETURN
         ENDIF
 
-        VAR candidateBitmap := EvaluateOptimizableExpression(expression, recordCount, tableAliases)
+        VAR candidateBitmap := TryEvaluateExpression(expression, recordCount, tableAliases, FALSE)
+        IF candidateBitmap == NULL
+            RETURN
+        ENDIF
         LOCAL existingBitmap AS RecordBitmap
         IF plan:CandidateBitmaps:TryGetValue(dependencies[0], OUT existingBitmap)
             existingBitmap:And(candidateBitmap)
@@ -174,38 +180,74 @@ PUBLIC CLASS QueryOptimizer
         // Default to not optimizable
         RETURN FALSE
 
-    PRIVATE STATIC METHOD EvaluateOptimizableExpression(expression AS SqlExpressionContext, recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
-        LOCAL result := RecordBitmap{} as RecordBitmap
-        result:Length := recordCount
-
+    PRIVATE STATIC METHOD TryEvaluateExpression(expression AS SqlExpressionContext, recordCount AS LONG, ;
+        tableAliases AS Dictionary<STRING, STRING>, indexOnly AS LOGIC) AS RecordBitmap
+        IF expression == NULL
+            RETURN NULL
+        ENDIF
         TRY
-            // Handle compare expressions (field = value, field > value, etc.)
-            IF expression IS SqlCompareExpressionContext VAR compExpr
-                RETURN EvaluateCompareExpression(compExpr, recordCount, tableAliases)
-            ENDIF
-
-            // Handle parenthesized expressions
             IF expression IS SqlParenExpressionContext VAR parenExpr
-                RETURN EvaluateOptimizableExpression(parenExpr:Expr, recordCount, tableAliases)
+                RETURN TryEvaluateExpression(parenExpr:Expr, recordCount, tableAliases, indexOnly)
             ENDIF
 
-            // Handle logic expressions (AND, OR)
+            IF expression IS SqlCompareExpressionContext VAR compExpr
+                IF !IsOptimizable(compExpr, tableAliases)
+                    RETURN NULL
+                ENDIF
+                RETURN EvaluateCompareExpression(compExpr, recordCount, tableAliases, indexOnly)
+            ENDIF
+
             IF expression IS SqlLogicExpressionContext VAR logicExpr
-                RETURN EvaluateLogicExpression(logicExpr, recordCount, tableAliases)
+                IF logicExpr:Op:Type == XTokenType.AND
+                    VAR leftBitmap := TryEvaluateExpression(logicExpr:Left, recordCount, tableAliases, indexOnly)
+                    VAR rightBitmap := TryEvaluateExpression(logicExpr:Right, recordCount, tableAliases, indexOnly)
+                    IF leftBitmap != NULL .AND. rightBitmap != NULL
+                        // Only combine bitmaps from the same single-table domain.
+                        IF logicExpr:GetTableDependencies(tableAliases):Count == 1
+                            leftBitmap:And(rightBitmap)
+                            RETURN leftBitmap
+                        ENDIF
+                        RETURN NULL
+                    ELSEIF leftBitmap != NULL .AND. logicExpr:Left:GetTableDependencies(tableAliases):Count == 1
+                        RETURN leftBitmap
+                    ELSEIF rightBitmap != NULL .AND. logicExpr:Right:GetTableDependencies(tableAliases):Count == 1
+                        RETURN rightBitmap
+                    ENDIF
+                    RETURN NULL
+                ELSEIF logicExpr:Op:Type == XTokenType.OR
+                    IF logicExpr:GetTableDependencies(tableAliases):Count != 1
+                        RETURN NULL
+                    ENDIF
+                    VAR leftOr := TryEvaluateExpression(logicExpr:Left, recordCount, tableAliases, indexOnly)
+                    IF leftOr == NULL
+                        RETURN NULL
+                    ENDIF
+                    VAR rightOr := TryEvaluateExpression(logicExpr:Right, recordCount, tableAliases, indexOnly)
+                    IF rightOr == NULL
+                        RETURN NULL
+                    ENDIF
+                    leftOr:Or(rightOr)
+                    RETURN leftOr
+                ENDIF
+                RETURN NULL
             ENDIF
 
-            // Handle prefix expressions (NOT)
-            IF expression IS SqlPrefixExpressionContext VAR prefixExpr
-                RETURN EvaluatePrefixExpression(prefixExpr, recordCount, tableAliases)
+            IF expression IS SqlPrefixExpressionContext VAR prefixExpr .AND. prefixExpr:Op:Type == XTokenType.NOT
+                IF !IsOptimizable(prefixExpr, tableAliases)
+                    RETURN NULL
+                ENDIF
+                VAR innerBitmap := TryEvaluateExpression(prefixExpr:Expr, recordCount, tableAliases, indexOnly)
+                IF innerBitmap == NULL
+                    RETURN NULL
+                ENDIF
+                innerBitmap:Not()
+                RETURN innerBitmap
             ENDIF
 
-            // For other cases, evaluate using codeblock fallback
-            result:Fill()
+            RETURN NULL
         CATCH AS Exception
-            result:Fill()  // On error, include all records (safe fallback)
+            RETURN NULL
         END TRY
-
-        RETURN result
 
     PRIVATE STATIC METHOD TryExtractSimpleComparison(compareExpr AS SqlCompareExpressionContext, ;
         tableAliases AS Dictionary<STRING, STRING>, info OUT SimpleComparisonInfo) AS LOGIC
@@ -267,14 +309,11 @@ PUBLIC CLASS QueryOptimizer
         info:NormalizedOperator := normalizedOp
         RETURN TRUE
 
-    PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
-        LOCAL result := RecordBitmap{} AS RecordBitmap
-        result:Length := recordCount
-
+    PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, ;
+        recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>, indexOnly AS LOGIC) AS RecordBitmap
         LOCAL comparison AS SimpleComparisonInfo
         IF !TryExtractSimpleComparison(compareExpr, tableAliases, OUT comparison)
-            result:Fill()
-            RETURN result
+            RETURN NULL
         ENDIF
 
         LOCAL tableName := comparison:TableName AS STRING
@@ -283,8 +322,7 @@ PUBLIC CLASS QueryOptimizer
 
         IF !DbSelectArea(tableName)
             IF !DbUseArea(TRUE, "DBFVFP", tableName, tableName, TRUE, FALSE)
-                result:Fill()
-                RETURN result
+                RETURN NULL
             ENDIF
             openedByOptimizer := TRUE
         ENDIF
@@ -293,6 +331,7 @@ PUBLIC CLASS QueryOptimizer
         LOCAL savedFilterBlock := NULL AS ICodeblock
         LOCAL savedFilterText := "" AS STRING
         LOCAL savedRecordNumber := (LONG)(tableName)->RecNo() AS LONG
+        LOCAL savedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
         VAR rddObject := DbInfo(DBI_RDD_OBJECT)
         IF rddObject IS Workarea VAR workarea
             IF workarea:FilterInfo != NULL
@@ -309,19 +348,24 @@ PUBLIC CLASS QueryOptimizer
             // in FINALLY after candidate construction.
             (tableName)->DbSetFilter(NULL)
 
-            // Check if there are any orders/indexes available for optimization
-            LOCAL orderCount := DbOrderInfo(DBOI_ORDERCOUNT, 0, 0) AS LONG
-
+            // Check if any open index tag is eligible for Rushmore optimization.
+            LOCAL orderCount := (LONG)DbOrderInfo(DBOI_ORDERCOUNT, "", NIL) AS LONG
             IF orderCount > 0
                 TRY
-                    VAR bitmap := EvaluateWithIndex(comparison, recordCount)
+                    VAR bitmap := EvaluateWithIndex(comparison, recordCount, savedOrder)
                     IF bitmap != NULL
                         RETURN bitmap
                     ENDIF
                 CATCH AS Exception
-                    // If index-based evaluation fails, fall back to filter approach
+                    // If index-based evaluation fails, fall through safely.
                     NOP
                 END TRY
+            ENDIF
+
+            // Single-table callers pass indexOnly=TRUE to avoid performing a
+            // redundant full-table DbSetFilter scan when no index tag matches.
+            IF indexOnly
+                RETURN NULL
             ENDIF
 
             LOCAL opSymbol := "" AS STRING
@@ -331,6 +375,7 @@ PUBLIC CLASS QueryOptimizer
             CASE XTokenType.EEQ
                 opSymbol := "=="
             CASE XTokenType.NEQ
+            CASE XTokenType.POUND
                 opSymbol := "<>"
             CASE XTokenType.LT
                 opSymbol := "<"
@@ -340,24 +385,33 @@ PUBLIC CLASS QueryOptimizer
                 opSymbol := "<="
             CASE XTokenType.GTE
                 opSymbol := ">="
+            OTHERWISE
+                RETURN NULL
             END SWITCH
 
-            // Use MCompile to evaluate the invariant expression and build filter
+            // Format invariant value safely using invariant X#/VFP literal syntax.
             LOCAL macroValue := "" AS STRING
             TRY
                 VAR cb := MCompile(comparison:InvariantExpression:ToString())
                 IF cb != NULL
-                    LOCAL val := (OBJECT)cb:Eval(NULL) AS OBJECT
-                    IF val != NULL
-                        macroValue := IIF(UsualType(val) == __UsualType.String, ;
-                            Chr(34) + AllTrim((STRING)val) + Chr(34), val:ToString())
+                    LOCAL val := (USUAL)cb:Eval(NULL) AS USUAL
+                    IF !IsNil(val) .AND. !val:IsNull
+                        VAR sb := System.Text.StringBuilder{}
+                        SqlExpressionContext.AppendLiteralValue(sb, val)
+                        macroValue := sb:ToString()
                     ENDIF
                 ENDIF
             CATCH AS Exception
                 macroValue := comparison:InvariantExpression:ToResolvedString(tableAliases)
             END TRY
+            IF String.IsNullOrEmpty(macroValue)
+                RETURN NULL
+            ENDIF
 
             LOCAL filterExpr := comparison:FieldName + " " + opSymbol + " " + macroValue AS STRING
+
+            LOCAL result := RecordBitmap{} AS RecordBitmap
+            result:Length := recordCount
 
             // Apply filter and scan records
             DbSetFilter(NULL)
@@ -370,12 +424,16 @@ PUBLIC CLASS QueryOptimizer
                 (tableName)->DbSkip(1)
             ENDDO
 
+            RETURN result
         FINALLY
             IF openedByOptimizer
                 IF DbSelectArea(tableName)
                     DbCloseArea()
                 ENDIF
             ELSE
+                IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != savedOrder
+                    DbSetOrder(savedOrder)
+                ENDIF
                 // Restore the caller's table filter and record position.
                 IF savedFilterActive
                     (tableName)->DbSetFilter(savedFilterBlock, savedFilterText)
@@ -393,38 +451,8 @@ PUBLIC CLASS QueryOptimizer
             ENDIF
         END TRY
 
-        RETURN result
-
-    PRIVATE STATIC METHOD EvaluateLogicExpression(logicExpr AS SqlLogicExpressionContext, recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
-        LOCAL leftBitmap := EvaluateOptimizableExpression(logicExpr:Left, recordCount, tableAliases) AS RecordBitmap
-        LOCAL rightBitmap := EvaluateOptimizableExpression(logicExpr:Right, recordCount, tableAliases) AS RecordBitmap
-
-        // Apply the logical operator to combine the bitmaps
-        SWITCH logicExpr:Op:Type
-        CASE XTokenType.AND
-            leftBitmap:And(rightBitmap)
-        CASE XTokenType.OR
-            leftBitmap:Or(rightBitmap)
-        OTHERWISE
-            leftBitmap:And(rightBitmap)  // Default to AND
-        END SWITCH
-
-        RETURN leftBitmap
-
-    PRIVATE STATIC METHOD EvaluatePrefixExpression(prefixExpr AS SqlPrefixExpressionContext, recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
-        LOCAL innerBitmap := EvaluateOptimizableExpression(prefixExpr:Expr, recordCount, tableAliases) AS RecordBitmap
-
-        // Apply the prefix operator (currently only NOT is supported)
-        SWITCH prefixExpr:Op:Type
-        CASE XTokenType.NOT
-            innerBitmap:Not()
-        OTHERWISE
-            NOP
-        END SWITCH
-
-        RETURN innerBitmap
-
-    PRIVATE STATIC METHOD EvaluateWithIndex(comparison AS SimpleComparisonInfo, recordCount AS LONG) AS RecordBitmap
+    PRIVATE STATIC METHOD EvaluateWithIndex(comparison AS SimpleComparisonInfo, recordCount AS LONG, ;
+        savedOrder AS LONG) AS RecordBitmap
         LOCAL opText := comparison:NormalizedOperator AS XTokenType
         IF opText != XTokenType.EQ .AND. opText != XTokenType.LT .AND. ;
            opText != XTokenType.LTE .AND. opText != XTokenType.GT .AND. opText != XTokenType.GTE
@@ -439,11 +467,24 @@ PUBLIC CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
-        // A seek uses the currently selected order. Do not use it unless that
-        // order is a plain, unfiltered, unscoped key on this exact field.
+        // For character index seeks, only optimize under default MACHINE collation.
+        IF invariantValue IS STRING
+            LOCAL foxCollation := RuntimeState.GetValue<STRING>(Set.CollateFox) AS STRING
+            IF !String.IsNullOrEmpty(foxCollation) .AND. ;
+               !String.Equals(foxCollation, "MACHINE", StringComparison.OrdinalIgnoreCase)
+                RETURN NULL
+            ENDIF
+        ENDIF
+
+        // Rushmore multi-tag discovery: find any open non-unique, unfiltered,
+        // unscoped index tag on this field (preferring the active order).
         LOCAL tableName := comparison:TableName AS STRING
-        IF !SqlIndexHelper.IsActiveSimpleFieldOrder(tableName, comparison:FieldName, FALSE)
+        LOCAL tagOrder := SqlIndexHelper.FindSimpleFieldOrder(tableName, comparison:FieldName, FALSE) AS LONG
+        IF tagOrder <= 0
             RETURN NULL
+        ENDIF
+        IF tagOrder != savedOrder
+            DbSetOrder(tagOrder)
         ENDIF
         System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
 
@@ -451,39 +492,97 @@ PUBLIC CLASS QueryOptimizer
         result:Length := recordCount
 
         IF opText == XTokenType.EQ
-            // Seek both ends of the duplicate run. The bitmap remains keyed by
-            // physical RecNo so results from different index orders compose.
+            // Collect duplicate run via physical RecNo so bitmaps from different
+            // index orders compose cleanly.
             IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(invariantValue, recordCount, ;
-                { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) })
+                { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
+                comparison:FieldName)
                 RETURN NULL
             ENDIF
             RETURN result
         ENDIF
 
-        LOCAL descending := (LOGIC)(tableName)->DbOrderInfo(DBOI_ISDESC, "", NIL) AS LOGIC
-        LOCAL skipDirection := 1 AS LONG
-        LOCAL seekLast := FALSE AS LOGIC
-        SWITCH opText
-        CASE XTokenType.LT
-            seekLast := FALSE
-            skipDirection := -1
-        CASE XTokenType.LTE
-            seekLast := TRUE
-            skipDirection := -1
-        CASE XTokenType.GT
-            seekLast := TRUE
-            skipDirection := 1
-        CASE XTokenType.GTE
-            seekLast := FALSE
-            skipDirection := 1
-        END SWITCH
-        CoreDb.Seek(invariantValue, TRUE, seekLast)
-        IF descending
-            skipDirection := -skipDirection
+        // Use exact Seek(soft=FALSE) for inclusive/exclusive hit boundaries and
+        // Seek(soft=TRUE, last=descending) on misses so DbfCdx always uses its
+        // deterministic forward softseek (internal Last=FALSE) without stepping
+        // backward on miss.
+        LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagOrder) AS LOGIC
+        LOCAL skipDirection AS LONG
+        IF !descending
+            SWITCH opText
+            CASE XTokenType.GTE
+                CoreDb.Seek(invariantValue, TRUE, FALSE)
+                skipDirection := 1
+            CASE XTokenType.GT
+                CoreDb.Seek(invariantValue, FALSE, TRUE)
+                IF CoreDb.Found()
+                    CoreDb.Skip(1)
+                ELSE
+                    CoreDb.Seek(invariantValue, TRUE, FALSE)
+                ENDIF
+                skipDirection := 1
+            CASE XTokenType.LT
+                CoreDb.Seek(invariantValue, TRUE, FALSE)
+                IF CoreDb.Eof()
+                    CoreDb.GoBottom()
+                ELSE
+                    CoreDb.Skip(-1)
+                ENDIF
+                skipDirection := -1
+            CASE XTokenType.LTE
+                CoreDb.Seek(invariantValue, FALSE, TRUE)
+                IF !CoreDb.Found()
+                    CoreDb.Seek(invariantValue, TRUE, FALSE)
+                    IF CoreDb.Eof()
+                        CoreDb.GoBottom()
+                    ELSE
+                        CoreDb.Skip(-1)
+                    ENDIF
+                ENDIF
+                skipDirection := -1
+            OTHERWISE
+                RETURN NULL
+            END SWITCH
+        ELSE
+            // Descending index: Top holds largest keys, Bottom holds smallest keys.
+            // Seek(val, TRUE, TRUE) maps to internal Last=FALSE in DbfCdx, landing on
+            // the smallest key >= val (or EOF if all keys are < val).
+            SWITCH opText
+            CASE XTokenType.GTE
+                CoreDb.Seek(invariantValue, TRUE, TRUE)
+                skipDirection := -1
+            CASE XTokenType.GT
+                CoreDb.Seek(invariantValue, FALSE, FALSE)
+                IF CoreDb.Found()
+                    CoreDb.Skip(-1)
+                ELSE
+                    CoreDb.Seek(invariantValue, TRUE, TRUE)
+                ENDIF
+                skipDirection := -1
+            CASE XTokenType.LT
+                CoreDb.Seek(invariantValue, TRUE, TRUE)
+                IF CoreDb.Eof()
+                    CoreDb.GoTop()
+                ELSE
+                    CoreDb.Skip(1)
+                ENDIF
+                skipDirection := 1
+            CASE XTokenType.LTE
+                CoreDb.Seek(invariantValue, FALSE, FALSE)
+                IF !CoreDb.Found()
+                    CoreDb.Seek(invariantValue, TRUE, TRUE)
+                    IF CoreDb.Eof()
+                        CoreDb.GoTop()
+                    ELSE
+                        CoreDb.Skip(1)
+                    ENDIF
+                ENDIF
+                skipDirection := 1
+            OTHERWISE
+                RETURN NULL
+            END SWITCH
         ENDIF
-        IF opText == XTokenType.LT .OR. opText == XTokenType.GT
-            CoreDb.Skip(skipDirection)
-        ENDIF
+
         DO WHILE !CoreDb.Eof() .AND. !CoreDb.Bof()
             VAR physicalRecNo := (LONG)CoreDb.Recno()
             result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match)

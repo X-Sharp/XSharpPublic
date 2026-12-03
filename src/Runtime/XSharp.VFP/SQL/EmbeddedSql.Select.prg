@@ -38,9 +38,32 @@ INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRo
         SELF:_orderBy := orderBy
         RETURN
 
+    INTERNAL STATIC METHOD CompareKeyValues(leftVal AS USUAL, rightVal AS USUAL) AS INT
+        LOCAL leftNull := IsNil(leftVal) .OR. leftVal:IsNull AS LOGIC
+        LOCAL rightNull := IsNil(rightVal) .OR. rightVal:IsNull AS LOGIC
+        IF leftNull .OR. rightNull
+            IF leftNull == rightNull
+                RETURN 0
+            ENDIF
+            RETURN IIF(leftNull, -1, 1)
+        ENDIF
+        RETURN leftVal:CompareTo(rightVal)
+
+    INTERNAL STATIC METHOD AreSortKeysEqual(left AS SqlSelectResultRow, right AS SqlSelectResultRow) AS LOGIC
+        IF left:SortValues == NULL .OR. right:SortValues == NULL .OR. ;
+           left:SortValues:Length != right:SortValues:Length
+            RETURN FALSE
+        ENDIF
+        FOR LOCAL i := 1 AS INT TO left:SortValues:Length
+            IF CompareKeyValues(left:SortValues[i], right:SortValues[i]) != 0
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
     PUBLIC METHOD Compare(left AS SqlSelectResultRow, right AS SqlSelectResultRow) AS INT
         FOR LOCAL i := 0 AS INT UPTO _orderBy:Count - 1
-            VAR difference := left:SortValues[i + 1]:CompareTo(right:SortValues[i + 1])
+            VAR difference := CompareKeyValues(left:SortValues[i + 1], right:SortValues[i + 1])
             IF difference != 0
                 RETURN IIF(_orderBy[i]:Descending, -difference, difference)
             ENDIF
@@ -61,19 +84,28 @@ END CLASS
 /// Output configuration and accumulation buffers for SELECT finalization.
 INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL ResultTable AS STRING
+    INTERNAL WriteAlias AS STRING
+    INTERNAL TempPath AS STRING
+    INTERNAL SelfReplacing AS LOGIC
+    INTERNAL ExistingResultArea AS DWORD
     INTERNAL FieldList AS ARRAY
     INTERNAL Projections AS List<SqlSelectProjection>
     INTERNAL IsDistinct AS LOGIC
     INTERNAL DistinctValues AS HashSet<USUAL[]>
     INTERNAL MaxRecords AS LONG
+    INTERNAL TopPercent AS LOGIC
+    INTERNAL TopPercentValue AS REAL8
     INTERNAL HasOrderBy AS LOGIC
     INTERNAL OrderCodeBlocks AS List<SqlExpressionPlan>
+    INTERNAL OrderProjectionIndices AS INT[]
     INTERNAL OrderedRows AS List<SqlSelectResultRow>
+    INTERNAL WrittenRowCount AS LONG
 END CLASS
 
 /// State shared by SELECT row materialization and result finalization.
 INTERNAL CLASS SqlSelectExecutionState
     INTERNAL SelectContext AS FoxSelectContext
+    INTERNAL OuterJoinState AS SqlOuterJoinRuntimeState
     INTERNAL SourceSet AS SqlSelectSourceSet
     INTERNAL TableNames AS ARRAY
     INTERNAL ScalarMemos AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
@@ -206,19 +238,34 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF database == NULL .OR. selectCtx == NULL
             RETURN
         ENDIF
+        // Expand views in pre-existing derived tables before inserting newly expanded views.
+        IF selectCtx:DerivedTables != NULL .AND. selectCtx:DerivedTables:Count > 0
+            LOCAL existingDerived := List<FoxSelectContext>{selectCtx:DerivedTables:Values} AS List<FoxSelectContext>
+            FOREACH VAR derived IN existingDerived
+                ExpandDatabaseViews(derived, viewStack)
+            NEXT
+        ENDIF
         FOR LOCAL tableIndex := 0 AS INT TO selectCtx:TableList:Count - 1
             LOCAL sourceName := (STRING)selectCtx:TableList[tableIndex] AS STRING
+            IF selectCtx:DerivedTables:ContainsKey(sourceName)
+                LOOP
+            ENDIF
             LOCAL view := database:FindView(sourceName) AS XSharp.RDD.DbcView
             IF view == NULL
                 LOOP
             ENDIF
             LOCAL viewAlias := sourceName AS STRING
-            FOREACH VAR aliasEntry IN selectCtx:TableAliases
-                IF String.Equals(aliasEntry:Value, sourceName, StringComparison.OrdinalIgnoreCase)
-                    viewAlias := aliasEntry:Key
-                    EXIT
-                ENDIF
-            NEXT
+            IF selectCtx:SourceAliases != NULL .AND. tableIndex < selectCtx:SourceAliases:Count .AND. ;
+               !String.IsNullOrEmpty(selectCtx:SourceAliases[tableIndex])
+                viewAlias := selectCtx:SourceAliases[tableIndex]
+            ELSE
+                FOREACH VAR aliasEntry IN selectCtx:TableAliases
+                    IF String.Equals(aliasEntry:Value, sourceName, StringComparison.OrdinalIgnoreCase)
+                        viewAlias := aliasEntry:Key
+                        EXIT
+                    ENDIF
+                NEXT
+            ENDIF
             LOCAL viewSql := view:Properties:GetValue<STRING>(XSharp.RDD.DatabasePropertyType.SQL) AS STRING
             IF String.IsNullOrWhiteSpace(viewSql)
                 THROW Error{"View has no stored SELECT definition: " + sourceName}
@@ -237,19 +284,39 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 selectCtx:Joins[tableIndex - 1]:TableName := viewAlias
             ENDIF
         NEXT
+        FOREACH VAR expression IN selectCtx:SelectList
+            ExpandDatabaseViewsInExpression(expression, viewStack)
+        NEXT
+        ExpandDatabaseViewsInExpression(selectCtx:WhereClause, viewStack)
+        ExpandDatabaseViewsInExpression(selectCtx:HavingClause, viewStack)
+        FOREACH VAR joinContext IN selectCtx:Joins
+            ExpandDatabaseViewsInExpression(joinContext:OnClause, viewStack)
+        NEXT
         IF selectCtx:UnionBranches != NULL
             FOREACH VAR branch IN selectCtx:UnionBranches
                 ExpandDatabaseViews(branch, viewStack)
             NEXT
         ENDIF
-        IF selectCtx:DerivedTables != NULL
-            FOREACH VAR derived IN selectCtx:DerivedTables:Values
-                ExpandDatabaseViews(derived, viewStack)
-            NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD ExpandDatabaseViewsInExpression(expression AS SqlExpressionContext, ;
+        viewStack AS HashSet<STRING>) AS VOID
+        IF expression == NULL
+            RETURN
         ENDIF
+        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. ;
+           subqueryExpression:Subquery != NULL
+            ExpandDatabaseViews(subqueryExpression:Subquery, viewStack)
+        ENDIF
+        expression:ForEachChild({ child => ExpandDatabaseViewsInExpression(child, viewStack) })
         RETURN
 
     STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext) AS VOID
+        ExecuteSelect(selectCtx, NULL)
+        RETURN
+
+    INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, ;
+        outerJoinState AS SqlOuterJoinRuntimeState) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL target := IIF(String.IsNullOrEmpty(selectCtx:TargetCursor), "QUERYRESULT", AllTrim(selectCtx:TargetCursor)) AS STRING
         LOCAL targetAlreadyOpen := Used(target) AS LOGIC
@@ -257,7 +324,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         TRY
             ValidateSelectSubqueries(selectCtx)
             derivedScope:Materialize("DT", TRUE)
-            ExecuteSelectCore(selectCtx)
+            ExecuteSelectCore(selectCtx, outerJoinState)
         CATCH
             IF !targetAlreadyOpen .AND. Used(target)
                 (target)->DbCloseArea()
@@ -269,7 +336,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext) AS VOID
+    PRIVATE STATIC METHOD IsSourceTableName(tableNames AS ARRAY, candidate AS STRING) AS LOGIC
+        FOR LOCAL i := 1 AS DWORD TO ALen(tableNames)
+            IF String.Equals((STRING)tableNames[i], candidate, StringComparison.OrdinalIgnoreCase)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext, ;
+        outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS VOID
         IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
             ExecuteUnionSelect(selectCtx)
             RETURN
@@ -278,13 +354,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL hasOuterJoin := HasOuterJoin(selectCtx) AS LOGIC
         LOCAL hasFlatHashJoin := HasPotentialFlatHashJoin(selectCtx) AS LOGIC
         IF (hasOuterJoin .OR. selectCtx:HasNestedJoinGroups .OR. hasFlatHashJoin) .AND. ;
-           selectCtx:OuterJoinRows == NULL
+           (outerJoinState == NULL .OR. outerJoinState:OuterJoinRows == NULL)
+            LOCAL workAreaSnapshot := NULL AS Dictionary<STRING,LONG>
             IF EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
-                selectCtx:WorkAreaRecordSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
-            ELSE
-                selectCtx:WorkAreaRecordSnapshot := NULL
+                workAreaSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
             ENDIF
-            ExecuteOuterJoinSelect(selectCtx)
+            ExecuteOuterJoinSelect(selectCtx, workAreaSnapshot)
             RETURN
         ENDIF
 
@@ -296,62 +371,84 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL sourceSet := PrepareSelectSources(selectCtx:TableList) AS SqlSelectSourceSet
         LOCAL tableNames := sourceSet:TableNames AS ARRAY
 
-        // Prepare uncorrelated projection subqueries once. Correlated values are
-        // deferred until their current outer row or group is positioned.
-        LOCAL scalarMemos := Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>{} ;
-            AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
-        LOCAL subqueryResults := SqlSubqueryResultStore{} AS SqlSubqueryResultStore
-        FOREACH VAR projectionExpression IN selectCtx:SelectList
-            PrepareSubqueryExpression(projectionExpression, selectCtx:TableAliases, ;
-                SqlSubqueryPreparationMode.DeferCorrelated, scalarMemos, subqueryResults)
-        NEXT
-
-        LOCAL fieldList AS ARRAY
-        LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT fieldList, subqueryResults) ;
-            AS List<SqlSelectProjection>
-
         LOCAL resultTable := "QUERYRESULT" AS STRING
         IF !String.IsNullOrEmpty(AllTrim(selectCtx:TargetCursor))
             resultTable := AllTrim(selectCtx:TargetCursor)
         ENDIF
 
-        // VFP replaces an INTO CURSOR target in its existing work area. Keep
-        // that area number so the new result has the same observable identity.
+        LOCAL selfReplacing := IsSourceTableName(tableNames, resultTable) AS LOGIC
+        LOCAL writeAlias := IIF(selfReplacing, SqlTemporaryNames.NewAlias("SELF"), resultTable) AS STRING
         LOCAL existingResultArea := 0 AS DWORD
-        IF Used(resultTable)
-            existingResultArea := (DWORD)Select(resultTable)
-            (resultTable)->DbCloseArea()
-            DbSelectArea(existingResultArea)
-        ENDIF
+        LOCAL tempPath := "" AS STRING
+        LOCAL resultCreated := FALSE AS LOGIC
 
-        LOCAL tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf") AS STRING
         TRY
-            IF !DbCreate(tempPath, fieldList, "DBFVFP", existingResultArea == 0, resultTable)
+            // Prepare uncorrelated projection subqueries once. Correlated values are
+            // deferred until their current outer row or group is positioned.
+            LOCAL scalarMemos := Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>{} ;
+                AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
+            LOCAL subqueryResults := SqlSubqueryResultStore{} AS SqlSubqueryResultStore
+            FOREACH VAR projectionExpression IN selectCtx:SelectList
+                PrepareSubqueryExpression(projectionExpression, selectCtx:TableAliases, ;
+                    SqlSubqueryPreparationMode.DeferCorrelated, scalarMemos, subqueryResults)
+            NEXT
+
+            LOCAL fieldList AS ARRAY
+            LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT fieldList, subqueryResults) ;
+                AS List<SqlSelectProjection>
+
+            IF selectCtx:HavingClause != NULL
+                PrepareSubqueryExpression(selectCtx:HavingClause, selectCtx:TableAliases, ;
+                    SqlSubqueryPreparationMode.DeferCorrelated, scalarMemos, subqueryResults)
+            ENDIF
+            FOREACH VAR orderItem IN selectCtx:OrderByClause
+                PrepareSubqueryExpression(orderItem:Expression, selectCtx:TableAliases, ;
+                    SqlSubqueryPreparationMode.DeferCorrelated, scalarMemos, subqueryResults)
+            NEXT
+
+            // VFP replaces an INTO CURSOR target in its existing work area. Keep
+            // that area number so the new result has the same observable identity.
+            // When the target cursor is also a FROM source (SELECT ... FROM c INTO CURSOR c),
+            // stage into a temporary alias and swap only after reading completes.
+            IF Used(resultTable)
+                existingResultArea := (DWORD)Select(resultTable)
+                IF !selfReplacing
+                    (resultTable)->DbCloseArea()
+                    DbSelectArea(existingResultArea)
+                ENDIF
+            ENDIF
+
+            tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
+            LOCAL openInNewArea := selfReplacing .OR. existingResultArea == 0 AS LOGIC
+            IF !DbCreate(tempPath, fieldList, "DBFVFP", openInNewArea, writeAlias)
                 THROW Error{"Could not create result table: " + resultTable}
             ENDIF
+            resultCreated := TRUE
 
             VAR expressionEvaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults}
             VAR wherePlan := PrepareSelectWherePlan(selectCtx, tableNames, expressionEvaluationContext)
             VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext)
             VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan:HasCorrelatedWhere, ;
-                wherePlan:CorrelatedInPlan != NULL, joinPlan, hasOuterJoin, subqueryResults)
+                wherePlan:CorrelatedInPlan != NULL, joinPlan, hasOuterJoin, subqueryResults, outerJoinState)
 
             VAR aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, hasStarSelection)
             LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
             CompileProjectionEvaluators(projections, aggregateMode, expressionEvaluationContext)
 
-            VAR outputPlan := PrepareSelectOutputPlan(selectCtx, resultTable, fieldList, projections, ;
+            VAR outputPlan := PrepareSelectOutputPlan(selectCtx, resultTable, writeAlias, tempPath, ;
+                selfReplacing, existingResultArea, fieldList, projections, ;
                 aggregateMode, expressionEvaluationContext)
 
             LOCAL havingCodeBlock := NULL AS SqlExpressionPlan
             LOCAL hasRowHaving := selectCtx:HavingClause != NULL .AND. !aggregateMode AS LOGIC
             IF hasRowHaving
-                havingCodeBlock := SqlExpressionExecutor.CompileValue( ;
+                havingCodeBlock := SqlExpressionExecutor.CompilePredicate( ;
                     selectCtx:HavingClause, expressionEvaluationContext)
             ENDIF
 
             VAR executionState := SqlSelectExecutionState{}
             executionState:SelectContext := selectCtx
+            executionState:OuterJoinState := outerJoinState
             executionState:SourceSet := sourceSet
             executionState:TableNames := tableNames
             executionState:ScalarMemos := scalarMemos
@@ -368,10 +465,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             MaterializeSelectRows(executionState)
             FinalizeSelectExecution(executionState)
         CATCH AS Exception
-            // VFP closes an INTO CURSOR target when execution fails after
-            // replacement has started. Also remove the partial result files.
-            SqlTableFiles.CloseAndDeleteCursor(resultTable, tempPath)
+            IF resultCreated
+                // VFP closes an INTO CURSOR target when execution fails after
+                // replacement has started. Also remove the partial result files.
+                SqlTableFiles.CloseAndDeleteCursor(writeAlias, tempPath)
+                IF selfReplacing .AND. Used(resultTable)
+                    (resultTable)->DbCloseArea()
+                ENDIF
+            ENDIF
             THROW
+        FINALLY
+            sourceSet:CloseNewlyOpenedSources()
         END TRY
         RETURN
 
@@ -393,11 +497,91 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN FALSE
 
+    PRIVATE STATIC METHOD ResolveOrderByProjectionIndex(orderExpression AS SqlExpressionContext, ;
+        projections AS IList<SqlSelectProjection>) AS INT
+        IF orderExpression == NULL .OR. projections == NULL .OR. projections:Count == 0
+            RETURN 0
+        ENDIF
+        IF orderExpression IS SqlLiteralExpressionContext VAR literal .AND. ;
+           literal:Token != NULL .AND. literal:Token:Type == XTokenType.NUMERIC_CONST
+            LOCAL ordinal AS INT
+            IF Int32.TryParse(literal:Token:Text:Trim(), OUT ordinal)
+                IF ordinal < 1 .OR. ordinal > projections:Count
+                    THROW Error{"ORDER BY ordinal is outside the SELECT list"}
+                ENDIF
+                RETURN ordinal
+            ENDIF
+        ENDIF
+        IF orderExpression IS SqlNameExpressionContext VAR nameExpression .AND. ;
+           String.IsNullOrEmpty(nameExpression:Table)
+            FOR LOCAL i := 0 AS INT TO projections:Count - 1
+                IF !String.IsNullOrEmpty(projections[i]:Alias) .AND. ;
+                   nameExpression:Name:Equals(projections[i]:Alias, StringComparison.OrdinalIgnoreCase)
+                    RETURN i + 1
+                ENDIF
+            NEXT
+            FOR LOCAL i := 0 AS INT TO projections:Count - 1
+                IF !String.IsNullOrEmpty(projections[i]:OutputName) .AND. ;
+                   nameExpression:Name:Equals(projections[i]:OutputName, StringComparison.OrdinalIgnoreCase)
+                    RETURN i + 1
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN 0
+
+    PRIVATE STATIC METHOD EvaluateTopSpecification(selectCtx AS FoxSelectContext, ;
+        expressionContext AS SqlExpressionEvaluationContext, ;
+        maxRecords OUT LONG, topPercent OUT LOGIC, topPercentValue OUT REAL8) AS VOID
+        maxRecords := -1
+        topPercent := selectCtx:TopPercent
+        topPercentValue := 0.0
+
+        IF selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount)
+            RETURN
+        ENDIF
+
+        LOCAL rawValue AS USUAL
+        IF selectCtx:TopExpression != NULL
+            VAR topPlan := SqlExpressionExecutor.CompileValue(selectCtx:TopExpression, expressionContext)
+            rawValue := topPlan:Value()
+        ELSE
+            LOCAL parsedInt AS REAL8
+            IF !Double.TryParse(selectCtx:TopCount:Trim(), System.Globalization.NumberStyles.Float, ;
+                System.Globalization.CultureInfo.InvariantCulture, OUT parsedInt)
+                THROW Error{"Invalid TOP expression: " + selectCtx:TopCount}
+            ENDIF
+            rawValue := parsedInt
+        ENDIF
+
+        IF IsNil(rawValue) .OR. rawValue:IsNull .OR. !rawValue:IsNumeric
+            THROW Error{"TOP requires a numeric expression"}
+        ENDIF
+
+        LOCAL numericValue := Convert.ToDouble(rawValue:Value) AS REAL8
+        IF topPercent
+            IF numericValue <= 0.0 .OR. numericValue > 100.0
+                THROW Error{"TOP PERCENT value must be between 0.01 and 100"}
+            ENDIF
+            topPercentValue := numericValue
+        ELSE
+            LOCAL count := (LONG)Math.Truncate(numericValue) AS LONG
+            IF count <= 0
+                THROW Error{"TOP value must be greater than zero"}
+            ENDIF
+            maxRecords := count
+        ENDIF
+        RETURN
+
     PRIVATE STATIC METHOD PrepareSelectOutputPlan(selectCtx AS FoxSelectContext, resultTable AS STRING, ;
+        writeAlias AS STRING, tempPath AS STRING, selfReplacing AS LOGIC, existingResultArea AS DWORD, ;
         fieldList AS ARRAY, projections AS List<SqlSelectProjection>, aggregateMode AS LOGIC, ;
         expressionContext AS SqlExpressionEvaluationContext) AS SqlSelectOutputPlan
         VAR plan := SqlSelectOutputPlan{}
         plan:ResultTable := resultTable
+        plan:WriteAlias := writeAlias
+        plan:TempPath := tempPath
+        plan:SelfReplacing := selfReplacing
+        plan:ExistingResultArea := existingResultArea
         plan:FieldList := fieldList
         plan:Projections := projections
         plan:IsDistinct := selectCtx:IsDistinct
@@ -405,21 +589,23 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             plan:DistinctValues := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
         ENDIF
 
-        LOCAL maxRecords := -1 AS LONG
-        IF !String.IsNullOrEmpty(selectCtx:TopCount)
-            IF Int32.TryParse(selectCtx:TopCount, OUT maxRecords) .AND. maxRecords <= 0
-                maxRecords := 1
-            ENDIF
-        ENDIF
-        plan:MaxRecords := maxRecords
+        EvaluateTopSpecification(selectCtx, expressionContext, OUT plan:MaxRecords, OUT plan:TopPercent, OUT plan:TopPercentValue)
 
         plan:HasOrderBy := selectCtx:OrderByClause:Count > 0
         plan:OrderCodeBlocks := List<SqlExpressionPlan>{}
+        plan:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
         plan:OrderedRows := List<SqlSelectResultRow>{}
         IF plan:HasOrderBy .AND. !aggregateMode
-            FOREACH VAR orderItem IN selectCtx:OrderByClause
-                plan:OrderCodeBlocks:Add(SqlExpressionExecutor.CompileValue( ;
-                    orderItem:Expression, expressionContext))
+            FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
+                VAR orderItem := selectCtx:OrderByClause[orderIndex]
+                VAR projIdx := ResolveOrderByProjectionIndex(orderItem:Expression, projections)
+                plan:OrderProjectionIndices[orderIndex + 1] := projIdx
+                IF projIdx > 0
+                    plan:OrderCodeBlocks:Add(NULL)
+                ELSE
+                    plan:OrderCodeBlocks:Add(SqlExpressionExecutor.CompileValue( ;
+                        orderItem:Expression, expressionContext))
+                ENDIF
             NEXT
         ENDIF
         RETURN plan
@@ -471,21 +657,24 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL outputPlan := state:OutputPlan AS SqlSelectOutputPlan
         LOCAL fieldList := outputPlan:FieldList AS ARRAY
         LOCAL projections := outputPlan:Projections AS List<SqlSelectProjection>
-        LOCAL resultTable := outputPlan:ResultTable AS STRING
+        LOCAL writeAlias := outputPlan:WriteAlias AS STRING
         LOCAL whereCodeBlock := wherePlan:WhereCodeBlock AS CODEBLOCK
         LOCAL hasWhereClause := wherePlan:HasWhereClause AS LOGIC
         LOCAL hasCorrelatedWhere := wherePlan:HasCorrelatedWhere AS LOGIC
         LOCAL threeValueWhere := wherePlan:ThreeValueWhere AS SqlExpressionPlan
         LOCAL correlatedInPlan := wherePlan:CorrelatedInPlan AS SqlCorrelatedInPlan
         LOCAL onPredicates := state:JoinPlan:OnPredicates AS List<SqlExpressionPlan>
-        LOCAL checkJoinOn := selectCtx:OuterJoinRows == NULL .AND. onPredicates:Count > 0 AS LOGIC
+        LOCAL hasOuterJoinRows := state:OuterJoinState != NULL .AND. state:OuterJoinState:OuterJoinRows != NULL AS LOGIC
+        LOCAL checkJoinOn := !hasOuterJoinRows .AND. onPredicates:Count > 0 AS LOGIC
         LOCAL predicateBitmap := state:AccessPlan:PredicateBitmap AS RecordBitmap
         LOCAL useSingleTableBitmap := predicateBitmap != NULL .AND. ALen(tableNames) == 1 AS LOGIC
         LOCAL isDistinct := outputPlan:IsDistinct AS LOGIC
         LOCAL distinctValues := outputPlan:DistinctValues AS HashSet<USUAL[]>
         LOCAL maxRecords := outputPlan:MaxRecords AS LONG
         LOCAL hasOrderBy := outputPlan:HasOrderBy AS LOGIC
+        LOCAL bufferRows := hasOrderBy .OR. outputPlan:TopPercent AS LOGIC
         LOCAL orderCodeBlocks := outputPlan:OrderCodeBlocks AS List<SqlExpressionPlan>
+        LOCAL orderProjectionIndices := outputPlan:OrderProjectionIndices AS INT[]
         LOCAL orderedRows := outputPlan:OrderedRows AS List<SqlSelectResultRow>
         LOCAL aggregationContext := state:AggregationContext AS SqlSelectAggregationContext
         LOCAL aggregateMode := state:AggregateMode AS LOGIC
@@ -575,18 +764,27 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOOP
             ENDIF
 
-            IF hasOrderBy
-                LOCAL sortValues := USUAL[]{orderCodeBlocks:Count} AS USUAL[]
-                FOR LOCAL i := 1 AS DWORD TO orderCodeBlocks:Count
-                    sortValues[i] := orderCodeBlocks[(INT)i - 1]:Value()
-                NEXT
+            IF bufferRows
+                LOCAL sortValues := NULL AS USUAL[]
+                IF hasOrderBy
+                    sortValues := USUAL[]{orderCodeBlocks:Count}
+                    FOR LOCAL i := 1 AS DWORD TO orderCodeBlocks:Count
+                        VAR projIdx := orderProjectionIndices[(INT)i]
+                        IF projIdx > 0
+                            sortValues[i] := sourceValues[projIdx]
+                        ELSE
+                            sortValues[i] := orderCodeBlocks[(INT)i - 1]:Value()
+                        ENDIF
+                    NEXT
+                ENDIF
                 orderedRows:Add(SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount})
             ELSE
-                AppendSelectResult(resultTable, fieldList, sourceValues)
+                AppendSelectResult(writeAlias, fieldList, sourceValues)
+                outputPlan:WrittenRowCount++
             ENDIF
 
             recordCount++
-            IF !hasOrderBy .AND. maxRecords > 0 .AND. recordCount >= maxRecords
+            IF !bufferRows .AND. maxRecords > 0 .AND. recordCount >= maxRecords
                 continueProcessing := FALSE
             ENDIF
         ENDDO
@@ -597,10 +795,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF isDistinct .AND. !distinctValues:Add(aggregateRow:Values)
                     LOOP
                 ENDIF
-                IF hasOrderBy
+                IF bufferRows
                     orderedRows:Add(aggregateRow)
                 ELSEIF maxRecords <= 0 .OR. recordCount < maxRecords
-                    AppendSelectResult(resultTable, fieldList, aggregateRow:Values)
+                    AppendSelectResult(writeAlias, fieldList, aggregateRow:Values)
+                    outputPlan:WrittenRowCount++
                 ENDIF
                 recordCount++
             NEXT
@@ -609,31 +808,72 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD FinalizeSelectExecution(state AS SqlSelectExecutionState) AS VOID
         VAR outputPlan := state:OutputPlan
-        IF outputPlan:HasOrderBy
-            outputPlan:OrderedRows:Sort(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
-            LOCAL rowsToWrite := outputPlan:OrderedRows:Count AS LONG
-            IF outputPlan:MaxRecords > 0
-                rowsToWrite := Math.Min(rowsToWrite, outputPlan:MaxRecords)
+        IF outputPlan:HasOrderBy .OR. outputPlan:TopPercent
+            IF outputPlan:HasOrderBy
+                outputPlan:OrderedRows:Sort(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
+            ENDIF
+            LOCAL totalRows := outputPlan:OrderedRows:Count AS LONG
+            LOCAL rowsToWrite := totalRows AS LONG
+            IF outputPlan:TopPercent
+                rowsToWrite := (LONG)Math.Ceiling(totalRows * outputPlan:TopPercentValue / 100.0)
+                rowsToWrite := Math.Min(totalRows, Math.Max(0, rowsToWrite))
+            ELSEIF outputPlan:MaxRecords > 0
+                rowsToWrite := Math.Min(totalRows, outputPlan:MaxRecords)
+            ENDIF
+            // VFP 9 TOP with ORDER BY includes all rows tying with the Nth sort key.
+            IF outputPlan:HasOrderBy .AND. (outputPlan:MaxRecords > 0 .OR. outputPlan:TopPercent) .AND. ;
+               rowsToWrite > 0 .AND. rowsToWrite < totalRows
+                VAR boundaryRow := outputPlan:OrderedRows[(INT)rowsToWrite - 1]
+                DO WHILE rowsToWrite < totalRows .AND. ;
+                         SqlSelectResultRowComparer.AreSortKeysEqual(boundaryRow, outputPlan:OrderedRows[(INT)rowsToWrite])
+                    rowsToWrite++
+                ENDDO
             ENDIF
             FOR LOCAL rowIndex := 0 AS LONG UPTO rowsToWrite - 1
-                AppendSelectResult(outputPlan:ResultTable, outputPlan:FieldList, outputPlan:OrderedRows[(INT)rowIndex]:Values)
+                AppendSelectResult(outputPlan:WriteAlias, outputPlan:FieldList, outputPlan:OrderedRows[(INT)rowIndex]:Values)
+                outputPlan:WrittenRowCount++
             NEXT
         ENDIF
 
         state:SourceSet:CloseNewlyOpenedSources()
-        // Set the result table as the current work area.
+
+        IF outputPlan:SelfReplacing
+            (outputPlan:WriteAlias)->DbCloseArea()
+            IF Used(outputPlan:ResultTable)
+                (outputPlan:ResultTable)->DbCloseArea()
+            ENDIF
+            IF outputPlan:ExistingResultArea > 0
+                DbSelectArea(outputPlan:ExistingResultArea)
+            ENDIF
+            IF !DbUseArea(outputPlan:ExistingResultArea == 0, "DBFVFP", outputPlan:TempPath, ;
+                          outputPlan:ResultTable, TRUE, FALSE)
+                THROW Error{"Could not reopen self-replaced SELECT cursor: " + outputPlan:ResultTable}
+            ENDIF
+        ENDIF
+
+        // Set the result table as the current work area, positioned at record 1.
         DbSelectArea(outputPlan:ResultTable)
+        DbGoTop()
+        RuntimeState.Tally := outputPlan:WrittenRowCount
+        _TALLY := outputPlan:WrittenRowCount
         RETURN
 
-    PRIVATE STATIC METHOD CopySelectBranch(source AS FoxSelectContext, targetCursor AS STRING) AS FoxSelectContext
+    PRIVATE STATIC METHOD CopySelectBranch(source AS FoxSelectContext, targetCursor AS STRING, ;
+        includeOrderBy := FALSE AS LOGIC, includeDerivedTables := TRUE AS LOGIC) AS FoxSelectContext
         LOCAL branch := FoxSelectContext{} AS FoxSelectContext
         branch:TopCount := source:TopCount
+        branch:TopExpression := source:TopExpression
+        branch:TopPercent := source:TopPercent
         branch:IsDistinct := source:IsDistinct
+        branch:IsForce := source:IsForce
         branch:SelectList := source:SelectList
         branch:FieldSelectionList := source:FieldSelectionList
         branch:TableList := source:TableList
         branch:SourceAliases := source:SourceAliases
         branch:TableAliases := source:TableAliases
+        IF includeDerivedTables
+            branch:DerivedTables := source:DerivedTables
+        ENDIF
         branch:JoinList := source:JoinList
         branch:Joins := source:Joins
         branch:FromRoot := source:FromRoot
@@ -643,18 +883,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         branch:GroupByClause := source:GroupByClause
         branch:GroupByItems := source:GroupByItems
         branch:HavingClause := source:HavingClause
+        IF includeOrderBy
+            branch:OrderByClause := source:OrderByClause
+        ENDIF
         RETURN branch
 
     STATIC METHOD AppendSelectResult(resultTable AS STRING, fieldList AS ARRAY, sourceValues AS USUAL[]) AS VOID
         (resultTable)->DbAppend()
         FOR LOCAL i := 1 AS DWORD TO sourceValues:Length
             // Explicitly set the null bit; append defaults vary by field type and RDD.
-            IF sourceValues[i]:IsNull
+            IF IsNil(sourceValues[i]) .OR. sourceValues[i]:IsNull
                 (resultTable)->FieldPut(i, NULL)
             ELSEIF fieldList[i][2] == "C"
                 (resultTable)->FieldPut(i, sourceValues[i]:ToString())
             ELSEIF fieldList[i][2] == "N" .AND. UsualType(sourceValues[i]) == __UsualType.String .AND. ;
-                   Double.TryParse(sourceValues[i]:ToString():Trim(), OUT VAR numericValue)
+                   Double.TryParse(sourceValues[i]:ToString():Trim(), System.Globalization.NumberStyles.Float, ;
+                       System.Globalization.CultureInfo.InvariantCulture, OUT VAR numericValue)
                 (resultTable)->FieldPut(i, numericValue)
             ELSE
                 (resultTable)->FieldPut(i, sourceValues[i])
@@ -673,6 +917,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF targetExists .AND. !IsArray(currentValue)
             THROW Error{__VfpStr(VFPErrors.VFP_VARIABLE_NOT_ARRAY, arrayName)}
         ENDIF
+
+        RuntimeState.Tally := rowCount
+        _TALLY := rowCount
 
         // VFP leaves both undefined targets and existing arrays untouched when
         // the SELECT produces no rows.
@@ -734,6 +981,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
 
         DbSelectArea(tableAlias)
+        DbGoTop()
+        RuntimeState.Tally := rowCount
+        _TALLY := rowCount
         RETURN
 
 END CLASS

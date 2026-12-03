@@ -201,13 +201,19 @@ FUNCTION TestIndexedEqualityOptimizer() AS VOID
         VerifyTable(3, "Character indexed equality must return duplicate key rows", TRUE, {{1}, {4}, {6}})
         VerifyIndexEqualitySeek(before, optimizationsEnabled)
 
-        // An unrelated active order must not be used for an Age predicate.
+        // Rushmore multi-tag discovery: with IdOrder active, an Age predicate
+        // discovers and uses AgeOrder, then restores IdOrder afterward.
         DbSelectArea("indexed_equality_table")
         OrdSetFocus("IdOrder")
+        LOCAL activeOrderBefore := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
         before := QueryOptimizerIndexSeekCount()
         SELECT Id FROM indexed_equality_table WHERE Age = 30 INTO CURSOR MismatchedOrderResult
-        VerifyTable(3, "Mismatched active order must preserve equality results", TRUE, {{1}, {4}, {6}})
-        VerifyIndexEqualitySeek(before, FALSE)
+        VerifyTable(3, "Multi-tag discovery must preserve equality results", TRUE, {{1}, {4}, {6}})
+        VerifyIndexEqualitySeek(before, optimizationsEnabled)
+        DbSelectArea("indexed_equality_table")
+        IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != activeOrderBefore
+            THROW Exception{"Multi-tag discovery must restore the caller's active order"}
+        ENDIF
 
         // Range membership follows index key order; bitmap bits still use
         // physical record numbers so other index predicates can combine.
@@ -979,6 +985,408 @@ FUNCTION TestCorrelatedInOptimizationBenchmark() AS VOID
         ENDIF
         IF Used("correlated_bench_child")
             USE IN correlated_bench_child
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION TestRushmoreAndPerfUpgrades() AS VOID
+    LOCAL optimizationsEnabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
+    LOCAL oldDeleted := SetDeleted() AS LOGIC
+    TRY
+        // 1. RecordBitmap logical length & NextMatch / Not() without phantom bits.
+        VAR bm := RecordBitmap{}
+        bm:Length := 10
+        bm:SetMatchState(2, RecordBitmap.RecordMatchState.Match)
+        bm:SetMatchState(7, RecordBitmap.RecordMatchState.Match)
+        IF bm:NextMatch(1) != 2 .OR. bm:NextMatch(3) != 7 .OR. bm:NextMatch(8) != 0
+            THROW Exception{"RecordBitmap.NextMatch did not return exact matching record numbers"}
+        ENDIF
+        bm:Not()
+        IF bm:CountMatches() != 8 .OR. bm:GetMatchState(11) != RecordBitmap.RecordMatchState.NoMatch
+            THROW Exception{"RecordBitmap.Not should invert only logical Length bits"}
+        ENDIF
+
+        // 2. Range seeks (<, <=, >, >=) on exact hits, duplicates, misses (below/between/above)
+        //    on BOTH ascending and descending indexes.
+        CREATE CURSOR rm_range (Id I, KeyVal I, Note C(10))
+        INSERT INTO rm_range VALUES (1, 10, "a")
+        INSERT INTO rm_range VALUES (2, 20, "b")
+        INSERT INTO rm_range VALUES (3, 20, "c")
+        INSERT INTO rm_range VALUES (4, 30, "d")
+        DbSelectArea("rm_range")
+        IF !DbCreateOrder("KeyTag",, "KeyVal") .OR. !DbCreateOrder("IdTag",, "Id")
+            THROW Exception{"Failed to create range test orders"}
+        ENDIF
+
+        FOR LOCAL pass := 1 AS INT TO 2
+            LOCAL isDesc := (pass == 2) AS LOGIC
+            DbSelectArea("rm_range")
+            OrdSetFocus("KeyTag")
+            OrdDescend("KeyTag",, isDesc)
+
+            // Miss between keys: KeyVal > 15 must NOT drop 20!
+            SELECT Id FROM rm_range WHERE KeyVal > 15 ORDER BY Id INTO CURSOR rm_gt_miss
+            VerifyTable(3, "Range > miss between keys (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}, {4}})
+
+            // Miss between keys: KeyVal <= 15 must NOT include 20!
+            SELECT Id FROM rm_range WHERE KeyVal <= 15 ORDER BY Id INTO CURSOR rm_lte_miss
+            VerifyTable(1, "Range <= miss between keys (desc=" + isDesc:ToString() + ")", TRUE, {{1}})
+
+            // Miss above max: KeyVal <= 99 and KeyVal < 99 must return ALL 4 rows!
+            SELECT Id FROM rm_range WHERE KeyVal <= 99 ORDER BY Id INTO CURSOR rm_lte_above
+            VerifyTable(4, "Range <= above max key (desc=" + isDesc:ToString() + ")", TRUE, {{1}, {2}, {3}, {4}})
+
+            SELECT Id FROM rm_range WHERE KeyVal < 99 ORDER BY Id INTO CURSOR rm_lt_above
+            VerifyTable(4, "Range < above max key (desc=" + isDesc:ToString() + ")", TRUE, {{1}, {2}, {3}, {4}})
+
+            // Miss below min: KeyVal >= 5 and KeyVal > 5 must return ALL 4 rows; KeyVal <= 5 returns 0!
+            SELECT Id FROM rm_range WHERE KeyVal >= 5 ORDER BY Id INTO CURSOR rm_gte_below
+            VerifyTable(4, "Range >= below min key (desc=" + isDesc:ToString() + ")", TRUE, {{1}, {2}, {3}, {4}})
+
+            SELECT Id FROM rm_range WHERE KeyVal <= 5 ORDER BY Id INTO CURSOR rm_lte_below
+            VerifyTable(0, "Range <= below min key (desc=" + isDesc:ToString() + ")", TRUE)
+
+            // Exact duplicate boundary: <= 20, < 20, >= 20, > 20
+            SELECT Id FROM rm_range WHERE KeyVal <= 20 ORDER BY Id INTO CURSOR rm_lte_dup
+            VerifyTable(3, "Range <= duplicate key (desc=" + isDesc:ToString() + ")", TRUE, {{1}, {2}, {3}})
+
+            SELECT Id FROM rm_range WHERE KeyVal < 20 ORDER BY Id INTO CURSOR rm_lt_dup
+            VerifyTable(1, "Range < duplicate key (desc=" + isDesc:ToString() + ")", TRUE, {{1}})
+
+            SELECT Id FROM rm_range WHERE KeyVal >= 20 ORDER BY Id INTO CURSOR rm_gte_dup
+            VerifyTable(3, "Range >= duplicate key (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}, {4}})
+
+            SELECT Id FROM rm_range WHERE KeyVal > 20 ORDER BY Id INTO CURSOR rm_gt_dup
+            VerifyTable(1, "Range > duplicate key (desc=" + isDesc:ToString() + ")", TRUE, {{4}})
+        NEXT
+
+        // 3. Multi-tag discovery with SET ORDER TO 0 (direct bitmap DbGoto skip) + SET DELETED + partial AND.
+        DbSelectArea("rm_range")
+        OrdDescend("KeyTag",, FALSE)
+        OrdSetFocus(0)
+        LOCAL seeksBefore := QueryOptimizerIndexSeekCount() AS INT
+        SELECT Id FROM rm_range WHERE KeyVal = 20 AND UPPER(Note) = 'C' INTO CURSOR rm_partial_and
+        VerifyIndexEqualitySeek(seeksBefore, optimizationsEnabled)
+        VerifyTable(1, "Partial AND with non-active tag should seek KeyTag and recheck residual", TRUE, {{3}})
+
+        // Unindexed column must NOT perform an index seek.
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        SELECT Id FROM rm_range WHERE Note = 'b' INTO CURSOR rm_unindexed
+        VerifyIndexEqualitySeek(seeksBefore, FALSE)
+        VerifyTable(1, "Unindexed column should return exact row without index seek", TRUE, {{2}})
+
+        // Direct bitmap DbGoto skip must honor SET DELETED ON.
+        DbSelectArea("rm_range")
+        GO 2
+        __DbDelete()
+        SetDeleted(TRUE)
+        SELECT Id FROM rm_range WHERE KeyVal = 20 INTO CURSOR rm_del_skip
+        VerifyTable(1, "Direct bitmap DbGoto scan must respect SET DELETED ON", TRUE, {{3}})
+        SetDeleted(oldDeleted)
+
+        // 4. UNIQUE index must be rejected by SqlIndexHelper so duplicates are never dropped.
+        CREATE CURSOR rm_uniq (Id I, DupKey I)
+        INSERT INTO rm_uniq VALUES (1, 10)
+        INSERT INTO rm_uniq VALUES (2, 10)
+        INSERT INTO rm_uniq VALUES (3, 20)
+        DbSelectArea("rm_uniq")
+        IF !DbCreateOrder("UniqTag",, "DupKey", NIL, TRUE)
+            THROW Exception{"Failed to create UNIQUE index"}
+        ENDIF
+        OrdSetFocus("UniqTag")
+        IF SqlIndexHelper.FindSimpleFieldOrder("rm_uniq", "DupKey", FALSE) != 0
+            THROW Exception{"SqlIndexHelper must reject UNIQUE indexes"}
+        ENDIF
+        OrdSetFocus(0)
+        SELECT Id FROM rm_uniq WHERE DupKey = 10 ORDER BY Id INTO CURSOR rm_uniq_res
+        VerifyTable(2, "UNIQUE index rejection must preserve all duplicate rows", TRUE, {{1}, {2}})
+
+        // 5. INTEGER AUTOINC primary keys must be eligible for hash joins.
+        CREATE CURSOR rm_auto_parent (Id I AUTOINC, Name C(10), Tag C(4))
+        CREATE CURSOR rm_auto_child (ParentId I, Val I)
+        INSERT INTO rm_auto_parent(Name, Tag) VALUES ("P1", "A")
+        INSERT INTO rm_auto_parent(Name, Tag) VALUES ("P2", "B")
+        INSERT INTO rm_auto_child VALUES (1, 100)
+        INSERT INTO rm_auto_child VALUES (2, 200)
+        LOCAL hashBefore := SqlOptimizationCount("HashJoins") AS INT
+        SELECT p.Name, c.Val FROM rm_auto_parent p INNER JOIN rm_auto_child c ON p.Id = c.ParentId ORDER BY p.Id INTO CURSOR rm_auto_join
+        VerifySqlOptimization("HashJoins", hashBefore)
+        VerifyTable(2, "INTEGER AUTOINC primary keys should participate in hash joins", TRUE, {{"P1", 100}, {"P2", 200}})
+
+        // 6. Single-compile grouped expression evaluation over 150 distinct groups (including apostrophes).
+        CREATE CURSOR rm_grp_perf (GrpKey C(15), Val I)
+        FOR LOCAL g := 1 AS INT TO 150
+            LOCAL lbl := IIF(g % 2 == 0, "O'Grp" + AllTrim(Str(g)), "Grp" + AllTrim(Str(g))) AS STRING
+            INSERT INTO rm_grp_perf VALUES (lbl, g)
+            INSERT INTO rm_grp_perf VALUES (lbl, g * 2)
+        NEXT
+        SELECT GrpKey, SUM(Val) AS TotalVal, COUNT(*) AS Cnt ;
+            FROM rm_grp_perf GROUP BY GrpKey HAVING SUM(Val) >= 30 ORDER BY TotalVal DESC INTO CURSOR rm_grp_res
+        VerifyTable(141, "Single-compile grouped evaluation should handle 150 groups with apostrophes accurately", TRUE)
+    FINALLY
+        SetDeleted(oldDeleted)
+        FOREACH VAR a IN <STRING>{"rm_range", "rm_uniq", "rm_auto_parent", "rm_auto_child", "rm_grp_perf"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+FUNCTION TestRushmoreMultiTagBenchmark() AS VOID
+    CREATE CURSOR rm_bench_tbl (Id I, Category I, Score I, Tag C(10))
+    FOR LOCAL rowIndex := 1 AS INT TO 2000
+        INSERT INTO rm_bench_tbl VALUES (rowIndex, rowIndex % 100, rowIndex, "T" + AllTrim(Str(rowIndex % 10)))
+    NEXT
+    DbSelectArea("rm_bench_tbl")
+    IF !DbCreateOrder("CatTag",, "Category") .OR. !DbCreateOrder("ScoreTag",, "Score")
+        THROW Exception{"Failed to create Rushmore benchmark orders"}
+    ENDIF
+    // No active order: exercises multi-tag Rushmore discovery, index-only
+    // bitmap construction, and direct RecordBitmap.NextMatch + DbGoto skips.
+    OrdSetFocus(0)
+
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_bench_tbl WHERE Category = 42 AND Score >= 1500 INTO CURSOR RmMultiTagBenchResult" AS STRING
+    LOCAL switchName := EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch AS STRING
+    LOCAL previousSwitch := FALSE AS LOGIC
+    LOCAL switchWasSet := AppContext.TryGetSwitch(switchName, OUT previousSwitch) AS LOGIC
+    LOCAL optimizedMilliseconds AS INT64
+    LOCAL baselineMilliseconds AS INT64
+    LOCAL timer := Stopwatch{} AS Stopwatch
+
+    TRY
+        AppContext.SetSwitch(switchName, FALSE)
+        __SqlSelect(query)
+        USE IN RmMultiTagBenchResult
+
+        AppContext.SetSwitch(switchName, TRUE)
+        __SqlSelect(query)
+        USE IN RmMultiTagBenchResult
+
+        AppContext.SetSwitch(switchName, FALSE)
+        LOCAL seeksBefore := QueryOptimizerIndexSeekCount() AS INT
+        timer:Restart()
+        __SqlSelect(query)
+        timer:Stop()
+        optimizedMilliseconds := timer:ElapsedMilliseconds
+        LOCAL seeksUsed := QueryOptimizerIndexSeekCount() - seeksBefore AS INT
+        IF seeksUsed < 2
+            THROW Exception{"Rushmore multi-tag benchmark expected at least 2 index seeks; got " + seeksUsed:ToString()}
+        ENDIF
+        GO TOP
+        IF (LONG)FieldGet(1) != 5
+            THROW Exception{"Optimized Rushmore multi-tag benchmark returned an incorrect count"}
+        ENDIF
+        USE IN RmMultiTagBenchResult
+
+        AppContext.SetSwitch(switchName, TRUE)
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        timer:Restart()
+        __SqlSelect(query)
+        timer:Stop()
+        baselineMilliseconds := timer:ElapsedMilliseconds
+        IF QueryOptimizerIndexSeekCount() != seeksBefore
+            THROW Exception{"Baseline Rushmore multi-tag benchmark should not perform index seeks"}
+        ENDIF
+        GO TOP
+        IF (LONG)FieldGet(1) != 5
+            THROW Exception{"Baseline Rushmore multi-tag benchmark returned an incorrect count"}
+        ENDIF
+
+        IF Verbose
+            ? "Rushmore multi-tag milliseconds (optimized, baseline):", optimizedMilliseconds, baselineMilliseconds, "seeks:", seeksUsed
+        ENDIF
+    FINALLY
+        AppContext.SetSwitch(switchName, IIF(switchWasSet, previousSwitch, FALSE))
+        IF Used("RmMultiTagBenchResult")
+            USE IN RmMultiTagBenchResult
+        ENDIF
+        IF Used("rm_bench_tbl")
+            USE IN rm_bench_tbl
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION TestIndexJoinBenchmark() AS VOID
+    CREATE CURSOR idx_join_bench_left (Id I, JoinId I)
+    CREATE CURSOR idx_join_bench_right (JoinId I, Val I, Active L)
+    FOR LOCAL rowIndex := 1 AS INT TO 200
+        INSERT INTO idx_join_bench_left VALUES (rowIndex, rowIndex)
+    NEXT
+    FOR LOCAL rowIndex := 1 AS INT TO 400
+        INSERT INTO idx_join_bench_right VALUES (rowIndex, rowIndex * 10, (rowIndex % 2) == 0)
+    NEXT
+    DbSelectArea("idx_join_bench_right")
+    IF !DbCreateOrder("JoinIdTag",, "JoinId")
+        THROW Exception{"Failed to create index join benchmark order"}
+    ENDIF
+    OrdSetFocus("JoinIdTag")
+
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM idx_join_bench_left lhs INNER JOIN idx_join_bench_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. INTO CURSOR IdxJoinBenchResult" AS STRING
+    LOCAL switchName := EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch AS STRING
+    LOCAL previousSwitch := FALSE AS LOGIC
+    LOCAL switchWasSet := AppContext.TryGetSwitch(switchName, OUT previousSwitch) AS LOGIC
+    LOCAL optimizedMilliseconds AS INT64
+    LOCAL baselineMilliseconds AS INT64
+    LOCAL timer := Stopwatch{} AS Stopwatch
+
+    TRY
+        AppContext.SetSwitch(switchName, FALSE)
+        __SqlSelect(query)
+        USE IN IdxJoinBenchResult
+
+        AppContext.SetSwitch(switchName, TRUE)
+        __SqlSelect(query)
+        USE IN IdxJoinBenchResult
+
+        AppContext.SetSwitch(switchName, FALSE)
+        LOCAL joinsBefore := SqlOptimizationCount("IndexJoins") AS INT
+        timer:Restart()
+        __SqlSelect(query)
+        timer:Stop()
+        optimizedMilliseconds := timer:ElapsedMilliseconds
+        VerifySqlOptimization("IndexJoins", joinsBefore)
+        GO TOP
+        IF (LONG)FieldGet(1) != 100
+            THROW Exception{"Optimized index join benchmark returned an incorrect count"}
+        ENDIF
+        USE IN IdxJoinBenchResult
+
+        AppContext.SetSwitch(switchName, TRUE)
+        joinsBefore := SqlOptimizationCount("IndexJoins")
+        timer:Restart()
+        __SqlSelect(query)
+        timer:Stop()
+        baselineMilliseconds := timer:ElapsedMilliseconds
+        VerifySqlOptimization("IndexJoins", joinsBefore)
+        GO TOP
+        IF (LONG)FieldGet(1) != 100
+            THROW Exception{"Baseline index join benchmark returned an incorrect count"}
+        ENDIF
+
+        IF Verbose
+            ? "Index join milliseconds (optimized, baseline):", optimizedMilliseconds, baselineMilliseconds
+        ENDIF
+    FINALLY
+        AppContext.SetSwitch(switchName, IIF(switchWasSet, previousSwitch, FALSE))
+        IF Used("IdxJoinBenchResult")
+            USE IN IdxJoinBenchResult
+        ENDIF
+        IF Used("idx_join_bench_left")
+            USE IN idx_join_bench_left
+        ENDIF
+        IF Used("idx_join_bench_right")
+            USE IN idx_join_bench_right
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION TestAutoIncHashJoinBenchmark() AS VOID
+    CREATE CURSOR autoinc_bench_parent (Id I AUTOINC, Name C(10), Tag C(4))
+    CREATE CURSOR autoinc_bench_child (ParentId I, Val I)
+    FOR LOCAL rowIndex := 1 AS INT TO 250
+        INSERT INTO autoinc_bench_parent(Name, Tag) VALUES ("P" + AllTrim(Str(rowIndex)), "A")
+        INSERT INTO autoinc_bench_child VALUES (rowIndex, rowIndex * 5)
+    NEXT
+
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM autoinc_bench_parent p INNER JOIN autoinc_bench_child c ON p.Id = c.ParentId INTO CURSOR AutoIncHashBenchResult" AS STRING
+    LOCAL switchName := EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch AS STRING
+    LOCAL previousSwitch := FALSE AS LOGIC
+    LOCAL switchWasSet := AppContext.TryGetSwitch(switchName, OUT previousSwitch) AS LOGIC
+    LOCAL optimizedMilliseconds AS INT64
+    LOCAL baselineMilliseconds AS INT64
+    LOCAL timer := Stopwatch{} AS Stopwatch
+
+    TRY
+        AppContext.SetSwitch(switchName, FALSE)
+        __SqlSelect(query)
+        USE IN AutoIncHashBenchResult
+
+        AppContext.SetSwitch(switchName, TRUE)
+        __SqlSelect(query)
+        USE IN AutoIncHashBenchResult
+
+        AppContext.SetSwitch(switchName, FALSE)
+        LOCAL joinsBefore := SqlOptimizationCount("HashJoins") AS INT
+        timer:Restart()
+        __SqlSelect(query)
+        timer:Stop()
+        optimizedMilliseconds := timer:ElapsedMilliseconds
+        VerifySqlOptimization("HashJoins", joinsBefore)
+        GO TOP
+        IF (LONG)FieldGet(1) != 250
+            THROW Exception{"Optimized AUTOINC hash join benchmark returned an incorrect count"}
+        ENDIF
+        USE IN AutoIncHashBenchResult
+
+        AppContext.SetSwitch(switchName, TRUE)
+        joinsBefore := SqlOptimizationCount("HashJoins")
+        timer:Restart()
+        __SqlSelect(query)
+        timer:Stop()
+        baselineMilliseconds := timer:ElapsedMilliseconds
+        VerifySqlOptimization("HashJoins", joinsBefore)
+        GO TOP
+        IF (LONG)FieldGet(1) != 250
+            THROW Exception{"Baseline AUTOINC hash join benchmark returned an incorrect count"}
+        ENDIF
+
+        IF Verbose
+            ? "AUTOINC hash join milliseconds (optimized, baseline):", optimizedMilliseconds, baselineMilliseconds
+        ENDIF
+    FINALLY
+        AppContext.SetSwitch(switchName, IIF(switchWasSet, previousSwitch, FALSE))
+        IF Used("AutoIncHashBenchResult")
+            USE IN AutoIncHashBenchResult
+        ENDIF
+        IF Used("autoinc_bench_parent")
+            USE IN autoinc_bench_parent
+        ENDIF
+        IF Used("autoinc_bench_child")
+            USE IN autoinc_bench_child
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION TestGroupedExpressionBenchmark() AS VOID
+    CREATE CURSOR grp_bench_tbl (GrpKey C(16), Val I)
+    FOR LOCAL g := 1 AS INT TO 500
+        LOCAL lbl := IIF(g % 2 == 0, "O'Grp" + AllTrim(Str(g)), "Grp" + AllTrim(Str(g))) AS STRING
+        INSERT INTO grp_bench_tbl VALUES (lbl, g)
+        INSERT INTO grp_bench_tbl VALUES (lbl, g * 2)
+        INSERT INTO grp_bench_tbl VALUES (lbl, g * 3)
+    NEXT
+
+    LOCAL query := "SELECT GrpKey, SUM(Val) AS TotalVal, AVG(Val) AS AvgVal, COUNT(*) AS Cnt FROM grp_bench_tbl GROUP BY GrpKey HAVING SUM(Val) >= 300 ORDER BY TotalVal DESC INTO CURSOR GrpBenchResult" AS STRING
+    LOCAL timer := Stopwatch{} AS Stopwatch
+    LOCAL elapsedMilliseconds AS INT64
+
+    TRY
+        // Warm up single-compile grouped expression evaluation before timing.
+        __SqlSelect(query)
+        USE IN GrpBenchResult
+
+        timer:Restart()
+        __SqlSelect(query)
+        timer:Stop()
+        elapsedMilliseconds := timer:ElapsedMilliseconds
+        IF RecCount() != 451
+            THROW Exception{"Grouped expression benchmark expected 451 groups; got " + RecCount():ToString()}
+        ENDIF
+        GO TOP
+        IF (LONG)FieldGet(2) != 3000 .OR. (LONG)FieldGet(4) != 3
+            THROW Exception{"Grouped expression benchmark returned an unexpected top group"}
+        ENDIF
+
+        IF Verbose
+            ? "Grouped expression milliseconds (500 groups / 1500 rows):", elapsedMilliseconds
+        ENDIF
+    FINALLY
+        IF Used("GrpBenchResult")
+            USE IN GrpBenchResult
+        ENDIF
+        IF Used("grp_bench_tbl")
+            USE IN grp_bench_tbl
         ENDIF
     END TRY
     RETURN

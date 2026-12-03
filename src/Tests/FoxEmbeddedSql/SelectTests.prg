@@ -2455,8 +2455,8 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
 
     SELECT p.Id, d.Id FROM nested_parent p LEFT JOIN ;
         (SELECT c.Id FROM nested_empty c) d ON p.Id = d.Id ORDER BY p.Id
-    VerifyTable(5, "LEFT JOIN should NULL-extend an empty derived right source", TRUE, ;
-        {{1, NULL}, {2, NULL}, {3, NULL}, {4, NULL}, {NULL, NULL}})
+    VerifyTable(5, "LEFT JOIN should NULL-extend an empty derived right source (ORDER BY sorts NULL first per VFP 9)", TRUE, ;
+        {{NULL, NULL}, {1, NULL}, {2, NULL}, {3, NULL}, {4, NULL}})
 
     SELECT p.Id, d.Id FROM nested_parent p, ;
         (SELECT c.Id FROM nested_child c WHERE c.Id > 1) d ;
@@ -3395,7 +3395,7 @@ FUNCTION TestHashJoin() AS VOID
     IF SqlOptimizationCount("HashJoins") != hashJoinsBefore
         THROW Exception{"Mismatched character key widths should retain the nested-loop fallback"}
     ENDIF
-    VerifyTable(0, "Mismatched-width character equality should retain the baseline comparison result", TRUE)
+    VerifyTable(2, "Mismatched-width character equality should match under VFP SQL SET ANSI semantics", TRUE, {{1.25}, {-2.50}})
     USE IN hash_fraction_left
     USE IN hash_fraction_right
     USE IN hash_width_right
@@ -4122,5 +4122,206 @@ FUNCTION TestRefactoringRegressions() AS VOID
 
     USE IN reg_reuse_a
     USE IN reg_reuse_b
+    RETURN
+
+FUNCTION TestVfp9SelectCoreAndClauses() AS VOID
+    LOCAL previousAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+    TRY
+        // 1. ORDER BY preserved on LEFT JOIN, grouped join, and 3-table hash join,
+        //    plus ORDER BY ordinals, aliases, and NULL-first sorting.
+        CREATE CURSOR v9_left (Id I, Tag C(5))
+        CREATE CURSOR v9_right (Id I, RightVal C(6))
+        CREATE CURSOR v9_third (Id I, Score I)
+        INSERT INTO v9_left VALUES (3, "C")
+        INSERT INTO v9_left VALUES (1, "A")
+        INSERT INTO v9_left VALUES (2, "B")
+        INSERT INTO v9_right VALUES (1, "R1")
+        INSERT INTO v9_right VALUES (3, "R3")
+        INSERT INTO v9_third VALUES (1, 10)
+        INSERT INTO v9_third VALUES (3, 30)
+
+        SELECT l.Id, r.RightVal FROM v9_left l LEFT JOIN v9_right r ON l.Id = r.Id ORDER BY l.Id DESC INTO CURSOR v9_lj_ord
+        IF RecNo() != 1 .OR. _TALLY != 3
+            THROW Exception{"SELECT LEFT JOIN should position at RecNo 1 and update _TALLY"}
+        ENDIF
+        VerifyFieldNullability("v9_lj_ord", "RightVal", TRUE, "LEFT JOIN non-nullable right column must become nullable in result")
+        VerifyTable(3, "LEFT JOIN must preserve ORDER BY DESC", TRUE, {{3, "R3"}, {2, NULL}, {1, "R1"}})
+
+        SELECT l.Id, r.RightVal, t.Score FROM v9_left l ;
+            INNER JOIN v9_right r ON l.Id = r.Id ;
+            INNER JOIN v9_third t ON r.Id = t.Id ;
+            ORDER BY t.Score DESC INTO CURSOR v9_3way_ord
+        VerifyTable(2, "3-table flat hash join must preserve ORDER BY", TRUE, {{3, "R3", 30}, {1, "R1", 10}})
+
+        SELECT l.Id, l.Id * 10 AS Scaled FROM v9_left l ORDER BY 2 DESC INTO CURSOR v9_ord_ordinal
+        VerifyTable(3, "Non-aggregate ORDER BY ordinal should sort by projected column", TRUE, {{3, 30}, {2, 20}, {1, 10}})
+
+        SELECT l.Id, l.Id * 10 AS Scaled FROM v9_left l ORDER BY Scaled ASC INTO CURSOR v9_ord_alias
+        VerifyTable(3, "Non-aggregate ORDER BY alias should sort by projected column", TRUE, {{1, 10}, {2, 20}, {3, 30}})
+
+        // 2. Self-replacing cursor, work-area preservation on read-only reopen, and DBI_ISTEMPORARY cleanup.
+        CREATE CURSOR v9_self (Id I, Name C(10))
+        INSERT INTO v9_self VALUES (1, "One")
+        INSERT INTO v9_self VALUES (2, "Two")
+        INSERT INTO v9_self VALUES (3, "Three")
+        LOCAL selfArea := (DWORD)Select("v9_self") AS DWORD
+        SELECT Id, Name FROM v9_self WHERE Id >= 2 ORDER BY Id INTO CURSOR v9_self READWRITE
+        IF (DWORD)Select("v9_self") != selfArea .OR. _TALLY != 2 .OR. RecNo() != 1
+            THROW Exception{"Self-replacing SELECT INTO CURSOR should preserve work area, _TALLY, and RecNo 1"}
+        ENDIF
+        LOCAL tempDbfPath := (STRING)("v9_self")->DbInfo(DBI_FULLPATH) AS STRING
+        VerifyTable(2, "Self-replacing cursor should retain filtered rows", TRUE, {{2, "Two"}, {3, "Three"}})
+        IF System.IO.File.Exists(tempDbfPath)
+            THROW Exception{"Temporary SELECT cursor file should be deleted on close (DBI_ISTEMPORARY): " + tempDbfPath}
+        ENDIF
+
+        SELECT Id, Tag FROM v9_left ORDER BY Id INTO CURSOR v9_ro_cur
+        LOCAL roArea := (DWORD)Select("v9_ro_cur") AS DWORD
+        SELECT Id, Tag FROM v9_left WHERE Id <= 2 ORDER BY Id INTO CURSOR v9_ro_cur
+        IF (DWORD)Select("v9_ro_cur") != roArea
+            THROW Exception{"Replacing a read-only INTO CURSOR should preserve its work-area number"}
+        ENDIF
+        LOCAL roTempPath := (STRING)("v9_ro_cur")->DbInfo(DBI_FULLPATH) AS STRING
+        VerifyTable(2, "Replaced read-only cursor should contain new rows", TRUE, {{1, "A"}, {2, "B"}})
+        IF System.IO.File.Exists(roTempPath)
+            THROW Exception{"Read-only SELECT cursor temp file should be deleted on close: " + roTempPath}
+        ENDIF
+
+        // 3. IS [NOT] NULL, [NOT] LIKE, [NOT] BETWEEN, CAST, literals & escaped quotes.
+        CREATE CURSOR v9_pred (Id I, Name C(15) NULL, Amt N(8,2) NULL)
+        INSERT INTO v9_pred VALUES (1, "O'Brien", 15.50)
+        INSERT INTO v9_pred VALUES (2, "Alpha_1", 25.00)
+        INSERT INTO v9_pred VALUES (3, "Alpine", 50.00)
+        INSERT INTO v9_pred VALUES (4, NULL, NULL)
+
+        SELECT Id FROM v9_pred WHERE Name IS NULL INTO CURSOR v9_isnull
+        VerifyTable(1, "IS NULL should match only NULL rows", TRUE, {{4}})
+
+        SELECT Id FROM v9_pred WHERE Name IS NOT NULL AND Amt BETWEEN 15 AND 30 ORDER BY Id INTO CURSOR v9_between
+        VerifyTable(2, "IS NOT NULL + BETWEEN should include endpoints and exclude NULLs", TRUE, {{1}, {2}})
+
+        SELECT Id FROM v9_pred WHERE Amt NOT BETWEEN 20 AND 40 ORDER BY Id INTO CURSOR v9_not_between
+        VerifyTable(2, "NOT BETWEEN should exclude NULLs (3VL)", TRUE, {{1}, {3}})
+
+        SELECT Id FROM v9_pred WHERE Name LIKE 'Alp%' ORDER BY Id INTO CURSOR v9_like
+        VerifyTable(2, "LIKE with % should match prefixes and exclude NULLs", TRUE, {{2}, {3}})
+
+        SELECT Id FROM v9_pred WHERE Name LIKE "O'B%" INTO CURSOR v9_like_quote_inline
+        VerifyTable(1, "Double-quoted LIKE pattern with apostrophe should match", TRUE, {{1}})
+
+        __SqlSelect("SELECT Id FROM v9_pred WHERE Name LIKE 'O''B%' INTO CURSOR v9_like_quote")
+        VerifyTable(1, "Doubled SQL single quotes should match apostrophes", TRUE, {{1}})
+
+        SELECT Id FROM v9_pred WHERE Name NOT LIKE 'Alp%' ORDER BY Id INTO CURSOR v9_not_like
+        VerifyTable(1, "NOT LIKE should exclude NULLs (3VL)", TRUE, {{1}})
+
+        __SqlSelect("SELECT Id, CAST(Amt AS I NULL) AS IntAmt, CAST(Name AS V(5) NULL) AS ShortName, " + ;
+                    "1.5 AS DecLit, -5 AS NegLit, 'O''Brien' AS QuoteLit " + ;
+                    "FROM v9_pred WHERE Id = 1 INTO CURSOR v9_cast")
+        VerifyFieldType("v9_cast", "IntAmt", "I:0", "CAST AS I NULL should create nullable Integer field")
+        VerifyFieldType("v9_cast", "ShortName", "V:0", "CAST AS V(5) NULL should create nullable Varchar field")
+        VerifyTable(1, "CAST and literal/negative projections should produce exact values", TRUE, ;
+            {{1, 16, "O'Bri", 1.5, -5, "O'Brien"}})
+
+        // 4. SET ANSI ON vs OFF string comparison in SQL = and IN.
+        CREATE CURSOR v9_ansi (Id I, Code C(5))
+        INSERT INTO v9_ansi VALUES (1, "AB")
+        INSERT INTO v9_ansi VALUES (2, "ABC")
+        INSERT INTO v9_ansi VALUES (3, "XYZ")
+
+        RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+        SELECT Id FROM v9_ansi WHERE Code = 'AB' ORDER BY Id INTO CURSOR v9_ansi_off
+        VerifyTable(2, "SET ANSI OFF should match prefix 'AB' against 'AB   ' and 'ABC  '", TRUE, {{1}, {2}})
+
+        RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+        SELECT Id FROM v9_ansi WHERE Code = 'AB' ORDER BY Id INTO CURSOR v9_ansi_on
+        VerifyTable(1, "SET ANSI ON should blank-pad 'AB' to match only 'AB   '", TRUE, {{1}})
+
+        SELECT Id FROM v9_ansi WHERE Code IN ('AB', 'XYZ') ORDER BY Id INTO CURSOR v9_ansi_in
+        VerifyTable(2, "SQL IN should respect SET ANSI ON", TRUE, {{1}, {3}})
+        RuntimeState.SetValue(Set.SqlAnsi, previousAnsi)
+
+        // 5. TOP nExpr [PERCENT] with VFP 9 tie-inclusion and validation.
+        CREATE CURSOR v9_top (Id I, Score I)
+        INSERT INTO v9_top VALUES (1, 100)
+        INSERT INTO v9_top VALUES (2, 90)
+        INSERT INTO v9_top VALUES (3, 90)
+        INSERT INTO v9_top VALUES (4, 80)
+        INSERT INTO v9_top VALUES (5, 70)
+
+        SELECT TOP 2 Id, Score FROM v9_top ORDER BY Score DESC INTO CURSOR v9_top_ties
+        VerifyTable(3, "TOP 2 ORDER BY should include rows tying on the 2nd sort key per VFP 9", TRUE, ;
+            {{1, 100}, {2, 90}, {3, 90}})
+
+        SELECT TOP 40 PERCENT Id, Score FROM v9_top ORDER BY Score DESC INTO CURSOR v9_top_pct
+        VerifyTable(3, "TOP 40 PERCENT of 5 rows (=2) with tie at 90 should return 3 rows", TRUE, ;
+            {{1, 100}, {2, 90}, {3, 90}})
+
+        LOCAL invalidTopRejected := FALSE AS LOGIC
+        TRY
+            SELECT TOP 0 Id FROM v9_top ORDER BY Id INTO CURSOR v9_top_bad
+        CATCH AS Exception
+            invalidTopRejected := TRUE
+        END TRY
+        IF !invalidTopRejected
+            THROW Exception{"TOP 0 should raise an error"}
+        ENDIF
+
+        // 6. Aggregates: DISTINCT, empty table, compound NULL-sensitive aggregate, apostrophes, ORDER BY ordinal.
+        CREATE CURSOR v9_empty (Id I, Amt N(8,2) NULL)
+        SELECT COUNT(*) AS Cnt, COUNT(*) + 1 AS CntPlus, SUM(Amt) AS SumAmt FROM v9_empty INTO CURSOR v9_empty_agg
+        VerifyTable(1, "Empty-table aggregate without GROUP BY should return COUNT=0, COUNT+1=1, SUM=NULL", TRUE, ;
+            {{0, 1, NULL}})
+
+        SELECT COUNT(*) AS Cnt FROM v9_empty HAVING COUNT(*) = 0 INTO CURSOR v9_empty_hav
+        VerifyTable(1, "HAVING COUNT(*) = 0 on empty table should match", TRUE, {{0}})
+
+        CREATE CURSOR v9_agg (Grp C(10), Amt I NULL)
+        INSERT INTO v9_agg VALUES ("O'Brien", 10)
+        INSERT INTO v9_agg VALUES ("O'Brien", 10)
+        INSERT INTO v9_agg VALUES ("O'Brien", 20)
+        INSERT INTO v9_agg VALUES ("O'Brien", NULL)
+        INSERT INTO v9_agg VALUES ("D'Angelo", -5)
+        INSERT INTO v9_agg VALUES ("D'Angelo", 5)
+
+        SELECT Grp, COUNT(DISTINCT Amt) AS DistCnt, SUM(DISTINCT Amt) AS DistSum ;
+            FROM v9_agg GROUP BY Grp HAVING SUM(IIF(Amt > 0, Amt, 0)) > 15 ORDER BY 1 INTO CURSOR v9_dist_agg
+        VerifyTable(1, "DISTINCT aggregates + compound HAVING SUM(IIF(...)) + apostrophe group keys should work cleanly", TRUE, ;
+            {{"O'Brien", 2, 30}})
+
+        // 7. UNION schema widening (C width, numeric precision, C+M -> M, nullability, derived table in UNION branch).
+        CREATE CURSOR v9_u1 (Id I, Label C(4))
+        CREATE CURSOR v9_u2 (Id N(10, 2) NULL, Label C(12) NULL)
+        INSERT INTO v9_u1 VALUES (1, "Abcd")
+        INSERT INTO v9_u2 VALUES (2.75, "LongerLabel!")
+        INSERT INTO v9_u2 VALUES (NULL, NULL)
+
+        SELECT Id, Label FROM v9_u1 UNION ALL SELECT Id, Label FROM v9_u2 ORDER BY Id INTO CURSOR v9_u_widen
+        IF _TALLY != 3 .OR. RecNo() != 1
+            THROW Exception{"UNION should set _TALLY and position at RecNo 1"}
+        ENDIF
+        VerifyFieldNullability("v9_u_widen", "Id", TRUE, "UNION should propagate nullability from branch 2")
+        VerifyFieldNullability("v9_u_widen", "Label", TRUE, "UNION should propagate Label nullability from branch 2")
+        VerifyTable(3, "UNION should widen numeric precision and character width across branches", TRUE, ;
+            {{NULL, NULL}, {1.00, "Abcd"}, {2.75, "LongerLabel!"}})
+
+        SELECT u.Id FROM (SELECT Id FROM v9_u1) u UNION ALL SELECT d.Id FROM (SELECT Id FROM v9_u1) d INTO CURSOR v9_u_derived
+        VerifyTable(2, "UNION branches containing derived tables should materialize cleanly", TRUE, {{1}, {1}})
+
+        // 8. 0-row INTO ARRAY sets _TALLY = 0 and leaves array untouched.
+        _TALLY := 99
+        SELECT Id FROM v9_empty INTO ARRAY v9_empty_arr
+        IF _TALLY != 0
+            THROW Exception{"0-row SELECT INTO ARRAY must set _TALLY to 0"}
+        ENDIF
+    FINALLY
+        RuntimeState.SetValue(Set.SqlAnsi, previousAnsi)
+        FOREACH VAR a IN <STRING>{"v9_left", "v9_right", "v9_third", "v9_self", "v9_ro_cur", ;
+                                   "v9_pred", "v9_ansi", "v9_top", "v9_empty", "v9_agg", "v9_u1", "v9_u2"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
     RETURN
 

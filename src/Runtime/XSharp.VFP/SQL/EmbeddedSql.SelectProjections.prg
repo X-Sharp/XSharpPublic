@@ -185,6 +185,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN NULL
 
+    PRIVATE STATIC METHOD UnwrapParens(expression AS SqlExpressionContext) AS SqlExpressionContext
+        DO WHILE expression IS SqlParenExpressionContext VAR paren
+            expression := paren:Expr
+        ENDDO
+        RETURN expression
+
     PRIVATE STATIC METHOD BuildProjectionOutputField(projection AS SqlSelectProjection, ;
         fieldInfo AS ARRAY, projectionNullable AS LOGIC) AS ARRAY
         IF fieldInfo != NULL
@@ -196,11 +202,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 projection:OutputName, outputFlags}
         ENDIF
 
-        VAR expressionAggregates := List<SqlAggregateExpressionContext>{}
-        CollectAggregates(projection:Expression, expressionAggregates)
         LOCAL defaultFlags := IIF(projectionNullable, (LONG)DBFFieldFlags.Nullable, 0) AS LONG
-        IF expressionAggregates:Count > 0
-            VAR aggregateType := expressionAggregates[0]:FunctionToken:Type
+        VAR unwrapped := UnwrapParens(projection:Expression)
+        IF unwrapped IS SqlAggregateExpressionContext VAR topAggregate
+            VAR aggregateType := topAggregate:FunctionToken:Type
             IF aggregateType == XTokenType.COUNT .OR. aggregateType == XTokenType.CNT
                 RETURN {projection:OutputName, "N", 10, 0, projection:OutputName, defaultFlags}
             ENDIF
@@ -225,10 +230,24 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
             RETURN IsSelectFieldNullable(nameExpression, selectCtx, schemaCache)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
-            IF subqueryExpression:IsScalar() .OR. subqueryExpression:IsIn()
-                RETURN TRUE
+            IF subqueryExpression:IsExists()
+                RETURN FALSE
             ENDIF
             RETURN TRUE
+        ELSEIF expression IS SqlIsNullExpressionContext
+            RETURN FALSE
+        ELSEIF expression IS SqlLikeExpressionContext VAR likeExpression
+            RETURN IsSelectProjectionNullable(likeExpression:ValueExpression, selectCtx, schemaCache) .OR. ;
+                   IsSelectProjectionNullable(likeExpression:PatternExpression, selectCtx, schemaCache)
+        ELSEIF expression IS SqlBetweenExpressionContext VAR betweenExpression
+            RETURN IsSelectProjectionNullable(betweenExpression:ValueExpression, selectCtx, schemaCache) .OR. ;
+                   IsSelectProjectionNullable(betweenExpression:LowerExpression, selectCtx, schemaCache) .OR. ;
+                   IsSelectProjectionNullable(betweenExpression:UpperExpression, selectCtx, schemaCache)
+        ELSEIF expression IS SqlCastExpressionContext VAR castExpression
+            IF castExpression:Nullable:HasValue
+                RETURN castExpression:Nullable:Value
+            ENDIF
+            RETURN IsSelectProjectionNullable(castExpression:Expr, selectCtx, schemaCache)
         ELSEIF expression IS SqlInListExpressionContext VAR inListExpression
             IF IsSelectProjectionNullable(inListExpression:ValueExpression, selectCtx, schemaCache)
                 RETURN TRUE
@@ -278,11 +297,27 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         // rules retain conservative nullable metadata.
         RETURN TRUE
 
+    PRIVATE STATIC METHOD IsTableOuterJoinNullable(selectCtx AS FoxSelectContext, resolvedTable AS STRING) AS LOGIC
+        IF selectCtx == NULL .OR. String.IsNullOrEmpty(resolvedTable) .OR. selectCtx:Joins:Count == 0
+            RETURN FALSE
+        ENDIF
+        LOCAL nullableSources := ComputeNullableJoinSources(selectCtx) AS LOGIC[]
+        FOR LOCAL sourceIndex := 0 AS INT TO selectCtx:TableList:Count - 1
+            IF nullableSources[sourceIndex + 1] .AND. ;
+               String.Equals((STRING)selectCtx:TableList[sourceIndex], resolvedTable, StringComparison.OrdinalIgnoreCase)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
     PRIVATE STATIC METHOD IsSelectFieldNullable(expression AS SqlNameExpressionContext, ;
         selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, ARRAY>) AS LOGIC
         LOCAL sourceTable := expression:Table AS STRING
         IF !String.IsNullOrEmpty(sourceTable)
             LOCAL resolvedTable := ResolveSourceTable(sourceTable, selectCtx:TableAliases) AS STRING
+            IF IsTableOuterJoinNullable(selectCtx, resolvedTable)
+                RETURN TRUE
+            ENDIF
             IF Used(resolvedTable)
                 VAR fieldPos := (resolvedTable)->FieldPos(expression:Name)
                 IF fieldPos > 0
@@ -305,8 +340,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         // stay conservative if metadata is requested first.
                         RETURN TRUE
                     ENDIF
-                    VAR sourceStruct := GetCachedTableStruct(currentTable, schemaCache)
-                    nullable := ((LONG)sourceStruct[fieldPos][6] & (LONG)DBFFieldFlags.Nullable) != 0
+                    IF IsTableOuterJoinNullable(selectCtx, currentTable)
+                        nullable := TRUE
+                    ELSE
+                        VAR sourceStruct := GetCachedTableStruct(currentTable, schemaCache)
+                        nullable := ((LONG)sourceStruct[fieldPos][6] & (LONG)DBFFieldFlags.Nullable) != 0
+                    ENDIF
                     foundField := TRUE
                 ENDIF
             ENDIF
@@ -370,13 +409,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             CASE XTokenType.NUMERIC_CONST
                 VAR numberText := token:Text:Trim()
                 VAR decimalPoint := numberText:IndexOf(".")
+                // DBF Numeric width includes the decimal point character.
                 LOCAL numericWidth := numberText:Length AS INT
                 LOCAL numericDecimals := 0 AS INT
                 IF decimalPoint >= 0
                     numericDecimals := numberText:Length - decimalPoint - 1
-                    numericWidth--
                 ENDIF
-                RETURN {NULL, "N", Math.Max(1, numericWidth), numericDecimals, NULL, ;
+                RETURN {NULL, "N", Math.Min(20, Math.Max(1, numericWidth)), numericDecimals, NULL, ;
                     (LONG)DBFFieldFlags.Nullable}
             CASE XTokenType.STRING_CONST
                 VAR stringText := token:Text
@@ -411,8 +450,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN {NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             RETURN NULL
-        ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext
+        ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext .OR. ;
+               expression IS SqlIsNullExpressionContext .OR. expression IS SqlLikeExpressionContext .OR. ;
+               expression IS SqlBetweenExpressionContext
             RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+        ELSEIF expression IS SqlCastExpressionContext VAR castExpression
+            RETURN InferCastFieldDefinition(castExpression)
         ELSEIF expression IS SqlInListExpressionContext .OR. ;
                (expression IS SqlSubqueryExpressionContext VAR membershipSchemaExpression .AND. ;
                 (membershipSchemaExpression:IsIn() .OR. membershipSchemaExpression:IsQuantified()))
@@ -421,7 +464,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF prefixExpression:Op:Type == XTokenType.NOT
                 RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
-            RETURN InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache)
+            VAR innerDef := InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache)
+            IF innerDef != NULL .AND. prefixExpression:Op:Type == XTokenType.MINUS
+                VAR innerType := ((STRING)innerDef[2]):ToUpperInvariant():Substring(0, 1)
+                IF innerType == "N"
+                    LOCAL w := Math.Min(20, (INT)innerDef[3] + 1) AS INT
+                    RETURN {NULL, "N", w, innerDef[4], NULL, (LONG)DBFFieldFlags.Nullable}
+                ENDIF
+            ENDIF
+            RETURN innerDef
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
             IF functionCall:FunctionToken:Type == XTokenType.ISNULL .OR. ;
                functionCall:FunctionToken:Type == XTokenType.INLIST
@@ -435,6 +486,40 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
         ENDIF
         RETURN NULL
+
+    PRIVATE STATIC METHOD InferCastFieldDefinition(castExpr AS SqlCastExpressionContext) AS ARRAY
+        LOCAL targetType := castExpr:TargetType AS STRING
+        LOCAL width := 0 AS INT
+        LOCAL precision := 0 AS INT
+        SWITCH targetType
+        CASE "C"
+        CASE "V"
+            width := IIF(castExpr:HasWidth, Math.Min(254, Math.Max(1, castExpr:Width)), 10)
+        CASE "M"
+            width := 4
+        CASE "I"
+            width := 4
+        CASE "Y"
+            width := 8
+            precision := 4
+        CASE "D"
+        CASE "T"
+            width := 8
+        CASE "L"
+            width := 1
+        CASE "N"
+        CASE "F"
+            width := IIF(castExpr:HasWidth, Math.Min(20, Math.Max(1, castExpr:Width)), 10)
+            precision := IIF(castExpr:HasPrecision, Math.Min(width - 1, Math.Max(0, castExpr:Precision)), 0)
+        CASE "B"
+            width := 8
+            precision := IIF(castExpr:HasWidth, Math.Max(0, castExpr:Width), IIF(castExpr:HasPrecision, Math.Max(0, castExpr:Precision), 2))
+        OTHERWISE
+            RETURN NULL
+        END SWITCH
+        LOCAL flags := IIF(!castExpr:Nullable:HasValue .OR. castExpr:Nullable:Value, ;
+            (LONG)DBFFieldFlags.Nullable, 0) AS LONG
+        RETURN {NULL, targetType, width, precision, NULL, flags}
 
     PRIVATE STATIC METHOD InferArithmeticFieldDefinition(expression AS SqlBinaryExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
@@ -468,8 +553,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             IF expression:Op:Type == XTokenType.PLUS .OR. expression:Op:Type == XTokenType.MINUS
                 numericWidth++
+            ELSEIF expression:Op:Type == XTokenType.MULT
+                numericWidth := leftWidth + rightWidth
+                numericDecimals := Math.Min(10, leftDecimals + rightDecimals)
+            ELSEIF expression:Op:Type == XTokenType.DIV
+                numericDecimals := Math.Max(4, Math.Max(leftDecimals, rightDecimals))
+                numericWidth := Math.Max(numericWidth, leftWidth + numericDecimals + 1)
             ENDIF
-            numericWidth := Math.Min(20, Math.Max(numericDecimals + 1, numericWidth))
+            numericWidth := Math.Min(20, Math.Max(numericDecimals + IIF(numericDecimals > 0, 2, 1), numericWidth))
             RETURN {NULL, "N", numericWidth, numericDecimals, NULL, (LONG)DBFFieldFlags.Nullable}
         ENDIF
         IF leftType == "C" .AND. rightType == "C" .AND. expression:Op:Type == XTokenType.PLUS

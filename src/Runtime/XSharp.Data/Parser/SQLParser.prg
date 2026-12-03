@@ -83,9 +83,109 @@ PARTIAL CLASS SQLParser
         RETURN sb:ToString():Trim()
 
 
-    METHOD ParseConstraints(token as XToken, table as FoxCreateTableContext) as logic
-
-        return true
+    METHOD ParseConstraints(token AS XToken, table AS FoxCreateTableContext) AS LOGIC
+        // Consume table-level PRIMARY KEY / UNIQUE / FOREIGN KEY / REFERENCES
+        // constraints cleanly so ParseCreateCursorTable always advances.
+        IF SELF:Expect(XTokenType.PRIMARY)
+            IF !SELF:Expect(XTokenType.KEY)
+                SELF:SetError("Expected KEY after PRIMARY", SELF:Lt1)
+                RETURN FALSE
+            ENDIF
+            VAR keyExpr := SELF:ParseExpressionContext()
+            IF keyExpr == NULL
+                SELF:SetError("Expected key expression after PRIMARY KEY", SELF:Lt1)
+                RETURN FALSE
+            ENDIF
+            IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
+                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR _)
+                    SELF:SetError("Expected tag name after TAG", SELF:Lt1)
+                    RETURN FALSE
+                ENDIF
+            ENDIF
+            IF SELF:Expect(XTokenType.COLLATE)
+                IF SELF:Eoi() .OR. SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.RPAREN)
+                    SELF:SetError("Expected collation name after COLLATE", SELF:Lt1)
+                    RETURN FALSE
+                ENDIF
+                SELF:Consume()
+            ENDIF
+            RETURN TRUE
+        ELSEIF SELF:Expect(XTokenType.UNIQUE)
+            VAR uniqueExpr := SELF:ParseExpressionContext()
+            IF uniqueExpr == NULL
+                SELF:SetError("Expected key expression after UNIQUE", SELF:Lt1)
+                RETURN FALSE
+            ENDIF
+            IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
+                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR _)
+                    SELF:SetError("Expected tag name after TAG", SELF:Lt1)
+                    RETURN FALSE
+                ENDIF
+            ENDIF
+            IF SELF:Expect(XTokenType.COLLATE)
+                IF SELF:Eoi() .OR. SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.RPAREN)
+                    SELF:SetError("Expected collation name after COLLATE", SELF:Lt1)
+                    RETURN FALSE
+                ENDIF
+                SELF:Consume()
+            ENDIF
+            RETURN TRUE
+        ELSEIF SELF:Expect(XTokenType.FOREIGN)
+            IF !SELF:Expect(XTokenType.KEY)
+                SELF:SetError("Expected KEY after FOREIGN", SELF:Lt1)
+                RETURN FALSE
+            ENDIF
+            VAR fkExpr := SELF:ParseExpressionContext()
+            IF fkExpr == NULL
+                SELF:SetError("Expected key expression after FOREIGN KEY", SELF:Lt1)
+                RETURN FALSE
+            ENDIF
+            IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
+                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR _)
+                    SELF:SetError("Expected tag name after TAG", SELF:Lt1)
+                    RETURN FALSE
+                ENDIF
+            ENDIF
+            IF SELF:Matches(XTokenType.ID) .AND. SELF:Lt1:Text:Equals("NODUP", StringComparison.OrdinalIgnoreCase)
+                SELF:Consume()
+            ENDIF
+            IF SELF:Expect(XTokenType.COLLATE)
+                IF SELF:Eoi() .OR. SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.RPAREN)
+                    SELF:SetError("Expected collation name after COLLATE", SELF:Lt1)
+                    RETURN FALSE
+                ENDIF
+                SELF:Consume()
+            ENDIF
+            IF !SELF:Expect(XTokenType.REFERENCES)
+                SELF:SetError("Expected REFERENCES in FOREIGN KEY constraint", SELF:Lt1)
+                RETURN FALSE
+            ENDIF
+            IF !SELF:ParseTableName(OUT VAR _)
+                SELF:SetError("Expected referenced table name after REFERENCES", SELF:Lt1)
+                RETURN FALSE
+            ENDIF
+            IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
+                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR _)
+                    SELF:SetError("Expected tag name after REFERENCES TAG", SELF:Lt1)
+                    RETURN FALSE
+                ENDIF
+            ENDIF
+            RETURN TRUE
+        ELSEIF SELF:Expect(XTokenType.REFERENCES)
+            IF !SELF:ParseTableName(OUT VAR _)
+                SELF:SetError("Expected referenced table name after REFERENCES", SELF:Lt1)
+                RETURN FALSE
+            ENDIF
+            IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
+                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR _)
+                    SELF:SetError("Expected tag name after REFERENCES TAG", SELF:Lt1)
+                    RETURN FALSE
+                ENDIF
+            ENDIF
+            RETURN TRUE
+        ENDIF
+        SELF:SetError("Unsupported table constraint in CREATE TABLE", token)
+        RETURN FALSE
 
     PRIVATE METHOD PromoteAutoIncrementStepAhead() AS VOID
         LOCAL nLevel := 0 AS LONG
@@ -273,10 +373,12 @@ PARTIAL CLASS SQLParser
                     switch La1
                     case XTokenType.FOREIGN
                     case XTokenType.PRIMARY
+                    case XTokenType.UNIQUE
                     case XTokenType.REFERENCES
                         IF ! SELF:ParseConstraints(Lt, table)
-                            done := true
-                        endif
+                            RETURN FALSE
+                        ENDIF
+                        SELF:Expect(XTokenType.COMMA)
                     case XTokenType.CHECK
                         SELF:Consume()
                         table:RuleExpression := SELF:ParseExpressionContext()
@@ -331,7 +433,8 @@ PARTIAL CLASS SQLParser
                 DO WHILE TRUE
                     LOCAL sfxStr AS STRING
                     sfxStr := suffix:ToString()
-                    candidate := col:Name:Substring(0, 10 - sfxStr:Length) + sfxStr
+                    LOCAL prefixLen := Math.Min(col:Name:Length, Math.Max(0, 10 - sfxStr:Length)) AS INT
+                    candidate := col:Name:Substring(0, prefixLen) + sfxStr
                     IF ! usedNames:Contains(candidate)
                         EXIT
                     ENDIF
@@ -708,7 +811,52 @@ PARTIAL CLASS SQLParser
             ENDIF
             RETURN TRUE
 
-    METHOD ParseSelectStatement(stmt out FoxSelectContext) AS LOGIC
+    METHOD ParseSelectStatement(stmt OUT FoxSelectContext) AS LOGIC
+        IF !SELF:ParseSelectQueryBody(OUT stmt)
+            RETURN FALSE
+        ENDIF
+
+        IF SELF:Expect(XTokenType.INTO)
+            IF SELF:Expect(XTokenType.CURSOR)
+                IF !SELF:Matches(XTokenType.ID)
+                    SELF:SetError("Expected cursor name after INTO CURSOR")
+                    RETURN FALSE
+                ENDIF
+                stmt:TargetCursor := SELF:ConsumeAndGetText()
+                DO WHILE TRUE
+                    IF SELF:TryPromote(OUT VAR _, XTokenType.NOFILTER)
+                        stmt:TargetCursorNoFilter := TRUE
+                    ELSEIF SELF:TryPromote(OUT VAR _, XTokenType.READWRITE)
+                        stmt:TargetCursorReadWrite := TRUE
+                    ELSE
+                        EXIT
+                    ENDIF
+                ENDDO
+            ELSEIF SELF:TryPromote(OUT VAR _, XTokenType.ARRAY)
+                IF !SELF:Matches(XTokenType.ID)
+                    SELF:SetError("Expected array name after INTO ARRAY")
+                    RETURN FALSE
+                ENDIF
+                stmt:TargetArray := SELF:ConsumeAndGetText()
+            ELSEIF SELF:Expect(XTokenType.TABLE) .OR. SELF:TryPromote(OUT VAR _, XTokenType.DBF)
+                LOCAL targetTable AS STRING
+                IF !SELF:ParseTableName(OUT targetTable)
+                    SELF:SetError("Expected table name after INTO TABLE/DBF")
+                    RETURN FALSE
+                ENDIF
+                stmt:TargetTable := targetTable
+            ELSE
+                SELF:SetError("Expected CURSOR, ARRAY, TABLE, or DBF after INTO")
+                RETURN FALSE
+            ENDIF
+        ENDIF
+        IF !SELF:Eos()
+            SELF:SetError("Unexpected token after SELECT statement")
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE METHOD ParseSelectQueryBody(stmt OUT FoxSelectContext) AS LOGIC
         stmt := FoxSelectContext{}
         IF !SELF:ParseSelectBranch(OUT stmt)
             RETURN FALSE
@@ -718,6 +866,8 @@ PARTIAL CLASS SQLParser
             LOCAL unionAll := FALSE AS LOGIC
             IF SELF:TryPromote(OUT VAR _, XTokenType.ALL)
                 unionAll := TRUE
+            ELSE
+                SELF:Expect(XTokenType.DISTINCT)
             ENDIF
             IF !SELF:Matches(XTokenType.SELECT)
                 SELF:SetError("Expected SELECT after UNION")
@@ -732,7 +882,7 @@ PARTIAL CLASS SQLParser
             stmt:UnionBranches:Add(branch)
         ENDDO
 
-        // VFP places one ORDER BY and INTO clause after the UNION chain.
+        // VFP places one ORDER BY clause after the UNION chain.
         IF SELF:Expect(XTokenType.ORDER) .AND. SELF:Expect(XTokenType.BY)
             DO WHILE TRUE
                 SELF:_parsingOrderBy := TRUE
@@ -748,74 +898,52 @@ PARTIAL CLASS SQLParser
                 ENDIF
             ENDDO
         ENDIF
-
-        IF SELF:Expect(XTokenType.INTO)
-            IF SELF:Expect(XTokenType.CURSOR)
-                IF !SELF:Matches(XTokenType.ID)
-                    SELF:SetError("Expected cursor name after INTO CURSOR")
-                    RETURN FALSE
-                ENDIF
-                stmt:TargetCursor := SELF:ConsumeAndGetText()
-                IF SELF:TryPromote(OUT VAR _, XTokenType.NOFILTER)
-                    stmt:TargetCursorNoFilter := TRUE
-                ENDIF
-                IF SELF:TryPromote(OUT VAR _, XTokenType.READWRITE)
-                    stmt:TargetCursorReadWrite := TRUE
-                ENDIF
-            ELSEIF SELF:TryPromote(OUT VAR _, XTokenType.ARRAY)
-                IF !SELF:Matches(XTokenType.ID)
-                    SELF:SetError("Expected array name after INTO ARRAY")
-                    RETURN FALSE
-                ENDIF
-                stmt:TargetArray := SELF:ConsumeAndGetText()
-            ELSEIF SELF:Expect(XTokenType.TABLE)
-                LOCAL targetTable AS STRING
-                IF !SELF:ParseTableName(OUT targetTable)
-                    SELF:SetError("Expected table name after INTO TABLE")
-                    RETURN FALSE
-                ENDIF
-                stmt:TargetTable := targetTable
-            ELSE
-                SELF:SetError("Expected CURSOR, ARRAY, or TABLE after INTO")
-                RETURN FALSE
-            ENDIF
-        ENDIF
-        IF !SELF:Eos()
-            SELF:SetError("Unexpected token after SELECT statement")
-            RETURN FALSE
-        ENDIF
         RETURN TRUE
 
-    PRIVATE METHOD ParseSelectBranch(stmt out FoxSelectContext) AS LOGIC
+    PRIVATE METHOD ParseSelectBranch(stmt OUT FoxSelectContext) AS LOGIC
         /*
-        SELECT [DISTINCT] [TOP n] select_list
-           FROM table_list [WITH (NOLOCK)]
+        SELECT [ALL | DISTINCT] [TOP nExpr [PERCENT]] select_list
+           FROM [FORCE] table_list [WITH (NOLOCK)]
            [WHERE condition]
            [GROUP BY group_list]
            [HAVING condition]
-           [ORDER BY order_list]
         */
         stmt := FoxSelectContext{}
         IF ! SELF:Expect(XTokenType.SELECT)
-            return FALSE
+            RETURN FALSE
         ENDIF
 
-        // Check for DISTINCT
+        // Check for DISTINCT or ALL
         IF SELF:Expect(XTokenType.DISTINCT)
             stmt:IsDistinct := TRUE
+        ELSE
+            SELF:TryPromote(OUT VAR _, XTokenType.ALL)
         ENDIF
 
-        // Check for TOP clause
+        // Check for TOP clause (literal, variable, or parenthesized expression + optional PERCENT)
         IF SELF:Expect(XTokenType.TOP)
-            var topToken := SELF:ConsumeAndGet()
-            stmt:TopCount := topToken:Text
+            TRY
+                stmt:TopExpression := SELF:ParseUnaryArithmeticExpression()
+            CATCH e AS Exception
+                SELF:SetError("Expected numeric expression after TOP: " + e:Message, SELF:Lt1)
+                RETURN FALSE
+            END TRY
+            stmt:TopCount := stmt:TopExpression:ToString():Trim()
+            IF SELF:TryPromote(OUT VAR _, XTokenType.PERCENT)
+                stmt:TopPercent := TRUE
+            ENDIF
         ENDIF
 
-        SELF:ParseSelectList(stmt)
+        IF !SELF:ParseSelectList(stmt)
+            RETURN FALSE
+        ENDIF
 
         IF ! SELF:Expect(XTokenType.FROM)
             SELF:SetError("Expected FROM clause")
             RETURN FALSE
+        ENDIF
+        IF SELF:TryPromote(OUT VAR _, XTokenType.FORCE)
+            stmt:IsForce := TRUE
         ENDIF
 
         IF !SELF:ParseSelectFromClause(stmt)
@@ -826,8 +954,12 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN TRUE
 
-    PRIVATE METHOD ParseSelectList(stmt AS FoxSelectContext) AS VOID
-        DO WHILE SELF:Matches(XTokenType.ID) .OR. SELF:Matches(XTokenType.MULT) .OR. SELF:Matches(XTokenType.LPAREN)
+    PRIVATE METHOD ParseSelectList(stmt AS FoxSelectContext) AS LOGIC
+        DO WHILE !SELF:Eos() .AND. !SELF:Matches(XTokenType.FROM) .AND. ;
+                 !SELF:Matches(XTokenType.INTO) .AND. !SELF:Matches(XTokenType.UNION) .AND. ;
+                 !SELF:Matches(XTokenType.ORDER) .AND. !SELF:Matches(XTokenType.GROUP) .AND. ;
+                 !SELF:Matches(XTokenType.HAVING) .AND. !SELF:Matches(XTokenType.WHERE) .AND. ;
+                 !SELF:Matches(XTokenType.RPAREN)
             LOCAL expression AS SqlExpressionContext
             LOCAL aliasName := NULL AS STRING
             IF SELF:Matches(XTokenType.MULT)
@@ -843,7 +975,11 @@ PARTIAL CLASS SQLParser
                 expression := SELF:ParseExpressionContext()
             ENDIF
 
-            IF SELF:Expect(XTokenType.AS) .AND. SELF:Matches(XTokenType.ID)
+            IF SELF:Expect(XTokenType.AS)
+                IF !SELF:Matches(XTokenType.ID)
+                    SELF:SetError("Expected column alias after AS", SELF:Lt1)
+                    RETURN FALSE
+                ENDIF
                 aliasName := SELF:ConsumeAndGetText()
             ELSEIF SELF:Matches(XTokenType.ID) .AND. !SELF:Matches(XTokenType.COMMA) .AND. !SELF:Matches(XTokenType.FROM)
                 aliasName := SELF:ConsumeAndGetText()
@@ -855,7 +991,7 @@ PARTIAL CLASS SQLParser
                 EXIT
             ENDIF
         ENDDO
-        RETURN
+        RETURN TRUE
 
     PRIVATE METHOD ParseSelectFromClause(stmt AS FoxSelectContext) AS LOGIC
         LOCAL root AS FoxSelectFromNode
@@ -1068,7 +1204,7 @@ PARTIAL CLASS SQLParser
         derivedQuery := NULL
         IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 == XTokenType.SELECT
             SELF:Consume()
-            IF !SELF:ParseSelectBranch(OUT derivedQuery)
+            IF !SELF:ParseSelectQueryBody(OUT derivedQuery)
                 RETURN FALSE
             ENDIF
             IF !SELF:Expect(XTokenType.RPAREN)

@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -7,6 +7,8 @@
 BEGIN NAMESPACE XSharp.VFP
 
 INTERNAL STATIC CLASS SqlTemporaryNames
+
+    PRIVATE STATIC temporaryDirectoryForTesting := NULL AS STRING
 
     INTERNAL STATIC METHOD NewToken() AS STRING
         RETURN System.Guid.NewGuid():ToString("N")
@@ -19,7 +21,16 @@ INTERNAL STATIC CLASS SqlTemporaryNames
         RETURN __UniqueAlias(aliasName)
 
     INTERNAL STATIC METHOD NewTemporaryPath(prefix AS STRING, extension AS STRING) AS STRING
-        RETURN CreatePath(System.IO.Path.GetTempPath(), prefix, extension, NewToken())
+        LOCAL directory := temporaryDirectoryForTesting AS STRING
+        IF System.String.IsNullOrEmpty(directory)
+            directory := System.IO.Path.GetTempPath()
+        ENDIF
+        RETURN CreatePath(directory, prefix, extension, NewToken())
+
+    INTERNAL STATIC METHOD SetTemporaryDirectoryForTesting(directory AS STRING) AS STRING
+        LOCAL previousDirectory := temporaryDirectoryForTesting AS STRING
+        temporaryDirectoryForTesting := directory
+        RETURN previousDirectory
 
     INTERNAL STATIC METHOD CreatePath(directory AS STRING, prefix AS STRING, ;
         extension AS STRING, uniqueToken AS STRING) AS STRING

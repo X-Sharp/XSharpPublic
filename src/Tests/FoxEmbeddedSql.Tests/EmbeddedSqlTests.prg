@@ -165,6 +165,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RunInEmbeddedSqlScope({ => TestTemporarySqlNames() }, FALSE)
             RETURN
 
+        [Fact];
+        PUBLIC METHOD IntermediateCursorCleanup() AS VOID
+            RunInEmbeddedSqlScope({ => TestIntermediateCursorCleanup() }, FALSE)
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD HashJoin(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestHashJoin() }, disableOptimizations)

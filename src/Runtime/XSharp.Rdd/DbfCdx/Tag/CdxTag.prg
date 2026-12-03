@@ -556,7 +556,24 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             CASE TypeCode.Single
             CASE TypeCode.Double
             CASE TypeCode.Decimal
-                IF sLen == 4
+                IF SELF:_NullableKey .AND. sLen == 5
+                    // Match the marker and four-byte payload emitted by _getIntFieldValue.
+                    // A fractional seek value cannot be encoded as an integer boundary.
+                    IF !(toConvert IS LONG VAR integerKey)
+                        RETURN FALSE
+                    ENDIF
+                    LongToFoxOrder(integerKey, SELF:_keyBuffer)
+                    buffer[0] := 128
+                    System.Array.Copy(SELF:_keyBuffer, 0, buffer, 1, 4)
+                    resultLength := 5
+                ELSEIF SELF:_NullableKey .AND. sLen == 9
+                    // Nullable Number and Date keys store a marker followed by
+                    // the eight-byte Fox-order numeric payload.
+                    DoubleToFoxOrder(Convert.ToDouble(toConvert), SELF:_keyBuffer)
+                    buffer[0] := 128
+                    System.Array.Copy(SELF:_keyBuffer, 0, buffer, 1, 8)
+                    resultLength := 9
+                ELSEIF sLen == 4
                     LongToFoxOrder(Convert.ToInt32(toConvert), buffer)
                     resultLength := 4
                 ELSE

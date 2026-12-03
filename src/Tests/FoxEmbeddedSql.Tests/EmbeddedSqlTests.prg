@@ -181,6 +181,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NullableCdxKeyEncoding(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestNullableCdxKeyEncoding() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD LeftOuterJoin(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestLeftOuterJoin() }, disableOptimizations)
             RETURN

@@ -59,6 +59,10 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CardinalityHashOverIndex", { warmup, runs => CardinalityHashOverIndexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AutoIncHashJoin", { warmup, runs => AutoIncHashJoinBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedExpression", { warmup, runs => GroupedExpressionBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreExpressionIndex", { warmup, runs => RushmoreExpressionIndexBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreCompositePrefix", { warmup, runs => RushmoreCompositePrefixBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreIsNullIndex", { warmup, runs => RushmoreIsNullIndexBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"PureFunctionPrefilteredJoin", { warmup, runs => PureFunctionPrefilteredJoinBenchmark(warmup, runs) }})
 
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks

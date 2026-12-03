@@ -296,5 +296,30 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD MultiTagAndCostBasedIndexJoin(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestMultiTagAndCostBasedIndexJoin() }, disableOptimizations)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD PureFunctionVolatilityClassification(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestPureFunctionVolatilityClassification() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD VariableAndMemVarInvariantOptimization(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestVariableAndMemVarInvariantOptimization() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ExpressionAndFilteredIndexOptimization(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestExpressionAndFilteredIndexOptimization() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CompositeKeyPrefixOptimization(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestCompositeKeyPrefixOptimization() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD IndexedIsNullOptimization(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestIndexedIsNullOptimization() }, disableOptimizations)
+            RETURN
     END CLASS
 END NAMESPACE

@@ -450,3 +450,106 @@ FUNCTION VerifyRushmoreSeeks(previous AS INT, expected AS INT) AS VOID
         THROW Exception{i"Expected {expected} Rushmore index seeks, got {seeks}"}
     ENDIF
     RETURN
+
+FUNCTION RushmoreExpressionIndexBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_expr_bench (Id I, Name C(16))
+    TRY
+        FOR LOCAL i := 1 AS INT TO 20000
+            INSERT INTO rm_expr_bench VALUES (i, IIF(i % 1000 == 42, "Smith           ", "User" + PadL(AllTrim(Str(i)), 6, "0") + "      "))
+        NEXT
+        DbSelectArea("rm_expr_bench")
+        IF !DbCreateOrder("UNameTag",, "UPPER(Name)")
+            THROW Exception{"Failed to create UPPER(Name) benchmark order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+        PRIVATE pcBenchName := "smith"
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_expr_bench WHERE UPPER(Name) = UPPER(m.pcBenchName) INTO CURSOR RmExprBenchResult" AS STRING
+        ReportBenchmark(query, "RmExprBenchResult", warmups, iterations, { => VerifyResultCount(20) }, ;
+            TRUE, { disabled => CheckQueryDiagnostic(disabled, "ExpressionIndexSeeks", 1) })
+    FINALLY
+        IF Used("rm_expr_bench")
+            USE IN rm_expr_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION RushmoreCompositePrefixBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_comp_bench (Id I, Dept C(4), Code C(6))
+    TRY
+        FOR LOCAL i := 1 AS INT TO 20000
+            LOCAL dept := IIF(i % 1000 == 7, "ENG ", "D" + PadL(AllTrim(Str(i % 50)), 3, "0")) AS STRING
+            INSERT INTO rm_comp_bench VALUES (i, dept, PadL(AllTrim(Str(i)), 6, "0"))
+        NEXT
+        DbSelectArea("rm_comp_bench")
+        IF !DbCreateOrder("DeptCode",, "Dept + Code")
+            THROW Exception{"Failed to create Dept + Code benchmark order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_comp_bench WHERE Dept = 'ENG' INTO CURSOR RmCompBenchResult" AS STRING
+        ReportBenchmark(query, "RmCompBenchResult", warmups, iterations, { => VerifyResultCount(20) }, ;
+            TRUE, { disabled => CheckQueryDiagnostic(disabled, "CompositePrefixSeeks", 1) })
+    FINALLY
+        IF Used("rm_comp_bench")
+            USE IN rm_comp_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION RushmoreIsNullIndexBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_null_bench (Id I, ShipDate D NULL)
+    TRY
+        FOR LOCAL i := 1 AS INT TO 20000
+            LOCAL vShip := IIF(i % 1000 == 1, (USUAL).NULL., (USUAL)({^2024-01-01} + (i % 365))) AS USUAL
+            INSERT INTO rm_null_bench VALUES (i, vShip)
+        NEXT
+        DbSelectArea("rm_null_bench")
+        IF !DbCreateOrder("ShipTag",, "ShipDate")
+            THROW Exception{"Failed to create ShipDate nullable benchmark order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_null_bench WHERE ShipDate IS NULL INTO CURSOR RmNullBenchResult" AS STRING
+        ReportBenchmark(query, "RmNullBenchResult", warmups, iterations, { => VerifyResultCount(20) }, ;
+            TRUE, { disabled => CheckQueryDiagnostic(disabled, "NullIndexScans", 1) })
+    FINALLY
+        IF Used("rm_null_bench")
+            USE IN rm_null_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION PureFunctionPrefilteredJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_pf_left (Id I, Region C(4))
+    CREATE CURSOR rm_pf_right (Id I, LeftId I, Note C(12))
+    TRY
+        FOR LOCAL i := 1 AS INT TO 400
+            INSERT INTO rm_pf_left VALUES (i, IIF(i <= 25, "EU  ", "US  "))
+        NEXT
+        FOR LOCAL i := 1 AS INT TO 800
+            INSERT INTO rm_pf_right VALUES (i, i, IIF(i % 2 == 0, "Active      ", "            "))
+        NEXT
+        DbSelectArea("rm_pf_left")
+        IF !DbCreateOrder("RegTag",, "Region")
+            THROW Exception{"Failed to create rm_pf_left Region order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbSelectArea("rm_pf_right")
+        IF !DbCreateOrder("LIdTag",, "LeftId")
+            THROW Exception{"Failed to create rm_pf_right LeftId order"}
+        ENDIF
+        OrdSetFocus(0)
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_pf_left l INNER JOIN rm_pf_right r ON l.Id = r.LeftId " + ;
+            "WHERE l.Region = 'EU' AND !EMPTY(r.Note) INTO CURSOR RmPfJoinBenchResult" AS STRING
+        ReportBenchmark(query, "RmPfJoinBenchResult", warmups, iterations, { => VerifyResultCount(12) }, ;
+            TRUE, { disabled => CheckOptimizerCounter("WherePrefilteredJoins") })
+    FINALLY
+        IF Used("rm_pf_left")
+            USE IN rm_pf_left
+        ENDIF
+        IF Used("rm_pf_right")
+            USE IN rm_pf_right
+        ENDIF
+    END TRY
+    RETURN

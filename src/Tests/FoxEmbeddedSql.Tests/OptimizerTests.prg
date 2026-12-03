@@ -415,25 +415,25 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
     SELECT * FROM TableA, TableB WHERE TableA.ID = 2 .AND. TableA.Value = "Item A2" .AND. TableB.SKU = 103
     VerifyTable(1, "Test 4 failed", FALSE)
 
-    // Test 5: Cross-table comparison (not optimizable)
-    LOCAL volatileFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") AS INT
+    // Test 5: Cross-table comparison using a pure function (INT) has no single-table selective candidates
+    LOCAL noCandidateFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackNoSelectiveCandidates") AS INT
     disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled")
     SELECT * FROM TableA, TableB WHERE TableA.ID = INT(TableB.SKU / 100)
     IF optimizationsDisabled
         IF SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") <= disabledFallbacksBefore .OR. ;
-           SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") != volatileFallbacksBefore
+           SqlOptimizationCount("AccessPlanFallbackNoSelectiveCandidates") != noCandidateFallbacksBefore
             THROW Exception{"Unexpected fallback classification with optimizations disabled"}
         ENDIF
     ELSE
-        IF SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") <= volatileFallbacksBefore .OR. ;
+        IF SqlOptimizationCount("AccessPlanFallbackNoSelectiveCandidates") <= noCandidateFallbacksBefore .OR. ;
            SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") != disabledFallbacksBefore
-            THROW Exception{"Function-based multi-table predicate should use the safe volatile fallback"}
+            THROW Exception{"Pure function cross-table comparison should report NoSelectiveCandidates fallback"}
         ENDIF
     ENDIF
     VerifyTable(2, "Test 5 failed", FALSE)
 
     // Test 5b: A bare non-equality cross-table comparison has no single-table or join-key candidates.
-    LOCAL noCandidateFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackNoSelectiveCandidates") AS INT
+    noCandidateFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackNoSelectiveCandidates")
     disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled")
     SELECT * FROM TableA, TableB WHERE TableA.ID < TableB.SKU
     IF optimizationsDisabled
@@ -454,6 +454,23 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
     SELECT * FROM TableA, TableB WHERE TableA.ID = TableB.SKU
     VerifySqlOptimization("HashJoins", commaHashBefore)
     VerifyTable(2, "Test 5c failed", FALSE)
+
+    // Test 5d: A genuinely volatile function (UDF / RECNO) still uses the safe volatile fallback.
+    LOCAL volatileFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") AS INT
+    disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled")
+    SELECT * FROM TableA, TableB WHERE TableA.ID = SqlVolatileProbe(INT(TableB.SKU / 100))
+    IF optimizationsDisabled
+        IF SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") <= disabledFallbacksBefore .OR. ;
+           SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") != volatileFallbacksBefore
+            THROW Exception{"Unexpected fallback classification with optimizations disabled"}
+        ENDIF
+    ELSE
+        IF SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") <= volatileFallbacksBefore .OR. ;
+           SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") != disabledFallbacksBefore
+            THROW Exception{"UDF multi-table predicate should use the safe volatile fallback"}
+        ENDIF
+    ENDIF
+    VerifyTable(2, "Test 5d failed", FALSE)
 
     // Test 6: Complex nested conditions
     SELECT * FROM TableA, TableB WHERE (TableA.ID = 1 .OR. TableA.ID = 2) .AND. TableB.SKU >= 103
@@ -795,9 +812,13 @@ FUNCTION TestIndexedOrPredicate() AS VOID
             THROW Exception{"Indexed OR should fall back on an empty seed"}
         ENDIF
         SELECT Id FROM indexed_or_rows WHERE Grp = 42 OR ABS(Id) = 3 INTO CURSOR indexed_or_function
-        VerifyTable(3, "Indexed OR preserves results for a function in the residual", TRUE, {{1}, {3}, {6}})
+        VerifyTable(3, "Indexed OR preserves results for a pure function in the residual", TRUE, {{1}, {3}, {6}})
+        VerifySqlOptimization("IndexedOrPlans", plans)
+        plans := SqlOptimizationCount("IndexedOrPlans")
+        SELECT Id FROM indexed_or_rows WHERE Grp = 42 OR SqlVolatileProbe(Id) = 3 INTO CURSOR indexed_or_volatile
+        VerifyTable(3, "Indexed OR preserves results for a volatile function in the residual", TRUE, {{1}, {3}, {6}})
         IF SqlOptimizationCount("IndexedOrPlans") != plans
-            THROW Exception{"Indexed OR should leave function calls to ordinary WHERE evaluation"}
+            THROW Exception{"Indexed OR should leave volatile function calls to ordinary WHERE evaluation"}
         ENDIF
         DbSelectArea("indexed_or_rows")
         OrdSetFocus("GrpTag")
@@ -809,7 +830,7 @@ FUNCTION TestIndexedOrPredicate() AS VOID
     FINALLY
         SetDeleted(oldDeleted)
         FOREACH VAR areaName IN <STRING>{"indexed_or_result", "indexed_or_top", "indexed_or_visible", ;
-            "indexed_or_miss", "indexed_or_function", "indexed_or_empty", "indexed_or_ordered", "indexed_or_rows"}
+            "indexed_or_miss", "indexed_or_function", "indexed_or_volatile", "indexed_or_empty", "indexed_or_ordered", "indexed_or_rows"}
             IF Used(areaName)
                 (areaName)->DbCloseArea()
             ENDIF
@@ -1862,6 +1883,576 @@ FUNCTION TestMultiTagAndCostBasedIndexJoin() AS VOID
         ENDIF
     FINALLY
         FOREACH VAR a IN <STRING>{"mc_res", "mc_small", "mc_large", "mc_num_outer", "mc_custom_inner"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+FUNCTION SqlVolatileProbe(nVal AS INT) AS INT
+    RETURN nVal
+
+FUNCTION TestPureFunctionVolatilityClassification() AS VOID
+    LOCAL disabled := FALSE AS LOGIC
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
+    LOCAL enabled := !disabled AS LOGIC
+    TRY
+        CREATE CURSOR pf_left (Id I, Region C(4), Name C(12))
+        CREATE CURSOR pf_right (Id I, LeftId I, Note C(12) NULL)
+        FOR LOCAL i := 1 AS INT TO 60
+            INSERT INTO pf_left VALUES (i, IIF(i <= 5, "EU  ", "US  "), IIF(i % 2 == 0, "Alice       ", "Bob         "))
+            INSERT INTO pf_right VALUES (i, i, IIF(i % 2 == 0, "Active      ", "            "))
+        NEXT
+        DbSelectArea("pf_left")
+        IF !DbCreateOrder("RegTag",, "Region")
+            THROW Exception{"Failed to create pf_left Region tag"}
+        ENDIF
+        OrdSetFocus(0)
+        DbSelectArea("pf_right")
+        IF !DbCreateOrder("LIdTag",, "LeftId")
+            THROW Exception{"Failed to create pf_right LeftId tag"}
+        ENDIF
+        OrdSetFocus(0)
+
+        // 1. Pure functions (EMPTY, UPPER, ISNULL, ALLTRIM, IIF, NVL) must NOT block WHERE-prefiltered joins.
+        LOCAL prefilterBefore := SqlOptimizationCount("WherePrefilteredJoins") AS INT
+        LOCAL indexJoinBefore := SqlOptimizationCount("IndexJoins") AS INT
+        SELECT l.Id, r.Id FROM pf_left l INNER JOIN pf_right r ON l.Id = r.LeftId ;
+            WHERE l.Region = "EU" AND !EMPTY(r.Note) AND UPPER(ALLTRIM(l.Name)) = "ALICE" ;
+            ORDER BY l.Id INTO CURSOR pf_res
+        VerifyTable(2, "Pure functions in WHERE must allow WHERE-prefiltered IndexJoin", TRUE, {{2, 2}, {4, 4}})
+        VerifySqlOptimization("WherePrefilteredJoins", prefilterBefore)
+        VerifySqlOptimization("IndexJoins", indexJoinBefore)
+
+        // 2. Pure functions in comma equi-join WHERE must still activate HashJoin / IndexJoin.
+        prefilterBefore := SqlOptimizationCount("WherePrefilteredJoins")
+        SELECT l.Id, r.Id FROM pf_left l, pf_right r ;
+            WHERE l.Id = r.LeftId AND l.Region = "EU" AND !ISNULL(r.Note) AND IIF(NVL(r.Note, "") = "Active", .T., .F.) ;
+            ORDER BY l.Id INTO CURSOR pf_res
+        VerifyTable(2, "Pure functions in comma equi-join WHERE must keep join prefiltering", TRUE, {{2, 2}, {4, 4}})
+        VerifySqlOptimization("WherePrefilteredJoins", prefilterBefore)
+
+        // 3. Pure functions wrapping a volatile UDF must STILL stay volatile and fall back safely.
+        LOCAL volatileBefore := SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") AS INT
+        SELECT l.Id, r.Id FROM pf_left l, pf_right r ;
+            WHERE l.Region = "EU" AND l.Id = SqlVolatileProbe(r.LeftId) ;
+            ORDER BY l.Id INTO CURSOR pf_res
+        VerifyTable(5, "UDF in multi-table WHERE must remain volatile and produce exact results", TRUE, ;
+            {{1, 1}, {2, 2}, {3, 3}, {4, 4}, {5, 5}})
+        IF enabled .AND. SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") <= volatileBefore
+            THROW Exception{"UDF in multi-table WHERE must trigger AccessPlanFallbackVolatilePredicate"}
+        ENDIF
+
+        // 4. Pure function wrapping a volatile call (UPPER(... + STR(RECNO()))) stays volatile.
+        volatileBefore := SqlOptimizationCount("AccessPlanFallbackVolatilePredicate")
+        SELECT l.Id, r.Id FROM pf_left l, pf_right r ;
+            WHERE l.Id = r.LeftId AND l.Region = "EU" AND !EMPTY(UPPER(STR(RECNO()))) ;
+            ORDER BY l.Id INTO CURSOR pf_res
+        VerifyTable(5, "Nested RECNO() inside pure UPPER/EMPTY must remain volatile", TRUE, ;
+            {{1, 1}, {2, 2}, {3, 3}, {4, 4}, {5, 5}})
+        IF enabled .AND. SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") <= volatileBefore
+            THROW Exception{"Nested volatile call inside pure function must stay volatile"}
+        ENDIF
+
+        // 5. 3-arg DATE(y, m, d) is pure while 0-arg DATE() remains volatile.
+        IF !XSharp.Data.Query.SqlFunctionClassification.IsPureFunction("DATE", 3) .OR. ;
+           XSharp.Data.Query.SqlFunctionClassification.IsPureFunction("DATE", 0) .OR. ;
+           !XSharp.Data.Query.SqlFunctionClassification.IsPureFunction("DATETIME", 6) .OR. ;
+           XSharp.Data.Query.SqlFunctionClassification.IsPureFunction("DATETIME", 0) .OR. ;
+           XSharp.Data.Query.SqlFunctionClassification.IsPureFunction("EVALUATE", 1) .OR. ;
+           XSharp.Data.Query.SqlFunctionClassification.IsPureFunction("TYPE", 1) .OR. ;
+           XSharp.Data.Query.SqlFunctionClassification.IsPureFunction("RAND", 0)
+            THROW Exception{"SqlFunctionClassification pure/volatile boundary mismatch"}
+        ENDIF
+    FINALLY
+        FOREACH VAR a IN <STRING>{"pf_res", "pf_left", "pf_right"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+FUNCTION TestVariableAndMemVarInvariantOptimization() AS VOID
+    LOCAL disabled := FALSE AS LOGIC
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
+    LOCAL enabled := !disabled AS LOGIC
+    TRY
+        CREATE CURSOR vm_tbl (Id I NULL, Code C(8), Name C(12))
+        FOR LOCAL i := 1 AS INT TO 50
+            INSERT INTO vm_tbl VALUES (i, "C" + PadL(AllTrim(Str(i)), 4, "0") + "   ", ;
+                IIF(i == 25, "Smith       ", "User" + PadL(AllTrim(Str(i)), 4, "0") + "    "))
+        NEXT
+        DbSelectArea("vm_tbl")
+        IF !DbCreateOrder("IdTag",, "Id") .OR. !DbCreateOrder("CodeTag",, "Code") .OR. ;
+           !DbCreateOrder("UNameTag",, "UPPER(Name)")
+            THROW Exception{"Failed to create vm_tbl indexes"}
+        ENDIF
+        OrdSetFocus(0)
+
+        // 1. LOCAL variable invariant (unqualified and m.-qualified, including column-name shadowing).
+        LOCAL nTarget := 25 AS INT
+        LOCAL seeksBefore := QueryOptimizerIndexSeekCount() AS INT
+        SELECT Id FROM vm_tbl WHERE Id = nTarget INTO CURSOR vm_res
+        VerifyTable(1, "Unqualified LOCAL invariant must optimize and match row 25", TRUE, {{25}})
+        VerifyIndexEqualitySeek(seeksBefore, enabled)
+
+        LOCAL Id := 25 AS INT
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        SELECT Id FROM vm_tbl WHERE Id = m.Id INTO CURSOR vm_res
+        VerifyTable(1, "m.Id shadowing column Id must resolve LHS to column and RHS to local", TRUE, {{25}})
+        VerifyIndexEqualitySeek(seeksBefore, enabled)
+
+        // 2. PRIVATE MemVar and pure function over m.var (UPPER(m.lcSearch)) against expression index.
+        PRIVATE pcCode := "C0010"
+        PRIVATE pcSearch := "smith"
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        SELECT Id FROM vm_tbl WHERE Code = m.pcCode INTO CURSOR vm_res
+        VerifyTable(1, "PRIVATE m.pcCode invariant must use CodeTag", TRUE, {{10}})
+        VerifyIndexEqualitySeek(seeksBefore, enabled)
+
+        LOCAL exprSeeksBefore := QueryOptimizerDiagnostic("ExpressionIndexSeeks") AS INT
+        SELECT Id FROM vm_tbl WHERE UPPER(Name) = UPPER(m.pcSearch) INTO CURSOR vm_res
+        VerifyTable(1, "UPPER(Name) = UPPER(m.pcSearch) must use UNameTag", TRUE, {{25}})
+        IF enabled .AND. QueryOptimizerDiagnostic("ExpressionIndexSeeks") <= exprSeeksBefore
+            THROW Exception{"Expected ExpressionIndexSeeks to increment for UPPER(Name) = UPPER(m.pcSearch)"}
+        ENDIF
+
+        // 3. Variable bounds in BETWEEN and IN list (including NULL variable in IN list).
+        LOCAL nLo := 10 AS INT
+        LOCAL nHi := 12 AS INT
+        LOCAL boundedBefore := QueryOptimizerDiagnostic("BoundedRangeScans") AS INT
+        SELECT Id FROM vm_tbl WHERE Id BETWEEN m.nLo AND m.nHi ORDER BY Id INTO CURSOR vm_res
+        VerifyTable(3, "BETWEEN m.nLo AND m.nHi must optimize", TRUE, {{10}, {11}, {12}})
+        IF enabled .AND. QueryOptimizerDiagnostic("BoundedRangeScans") <= boundedBefore
+            THROW Exception{"Expected BoundedRangeScans to increment for BETWEEN m.nLo AND m.nHi"}
+        ENDIF
+
+        LOCAL uNull := .NULL. AS USUAL
+        LOCAL inBefore := QueryOptimizerDiagnostic("InListSeeks") AS INT
+        SELECT Id FROM vm_tbl WHERE Id IN (m.nLo, m.uNull, m.nHi) ORDER BY Id INTO CURSOR vm_res
+        VerifyTable(2, "IN (m.nLo, m.uNull, m.nHi) must skip NULL variable item safely", TRUE, {{10}, {12}})
+        IF enabled .AND. QueryOptimizerDiagnostic("InListSeeks") <= inBefore
+            THROW Exception{"Expected InListSeeks to increment for variable IN list"}
+        ENDIF
+
+        // NULL variable in equality comparison must safely return 0 rows.
+        SELECT Id FROM vm_tbl WHERE Id = m.uNull INTO CURSOR vm_res
+        VerifyTable(0, "Id = m.uNull must return 0 rows", TRUE)
+
+        // 4. Regression: m.var inside a non-correlated subquery must NOT throw a false correlation error.
+        CREATE CURSOR vm_child (ParentId I, Score I)
+        INSERT INTO vm_child VALUES (10, 90)
+        INSERT INTO vm_child VALUES (25, 40)
+        INSERT INTO vm_child VALUES (30, 95)
+        LOCAL nMinScore := 80 AS INT
+        SELECT Id FROM vm_tbl WHERE Id IN (SELECT c.ParentId FROM vm_child c WHERE c.Score >= m.nMinScore) ;
+            ORDER BY Id INTO CURSOR vm_res
+        VerifyTable(2, "m.var inside non-correlated IN subquery must succeed", TRUE, {{10}, {30}})
+
+        // 5. Real outer alias named 'm' in a correlated subquery must STILL work as a table correlation!
+        SELECT m.Id FROM vm_tbl m WHERE EXISTS (SELECT c.ParentId FROM vm_child c WHERE c.ParentId = m.Id AND c.Score >= 80) ;
+            ORDER BY m.Id INTO CURSOR vm_res
+        VerifyTable(2, "Correlated subquery referencing outer alias m must keep working", TRUE, {{10}, {30}})
+    FINALLY
+        FOREACH VAR a IN <STRING>{"vm_res", "vm_tbl", "vm_child"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+FUNCTION TestExpressionAndFilteredIndexOptimization() AS VOID
+    LOCAL disabled := FALSE AS LOGIC
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
+    LOCAL enabled := !disabled AS LOGIC
+    LOCAL savedAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+    LOCAL savedDeleted := SetDeleted() AS LOGIC
+    TRY
+        RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+        SetDeleted(FALSE)
+
+        CREATE CURSOR ex_tbl (Id I, Name C(10), Code C(8), OrdDate D, Flag I)
+        INSERT INTO ex_tbl VALUES (1, "Alice     ", "ab120001", {^2024-01-10}, 1)
+        INSERT INTO ex_tbl VALUES (2, "ALICE     ", "AB120002", {^2024-02-15}, 0)
+        INSERT INTO ex_tbl VALUES (3, "Bob       ", "cd340003", {^2024-03-20}, 1)
+        INSERT INTO ex_tbl VALUES (4, "Charlie   ", "ef560004", {^2024-04-25}, 1)
+        INSERT INTO ex_tbl VALUES (5, "David     ", "gh780005", {^2024-05-30}, 0)
+        // Mark row 5 deleted for DELETED() and FOR !DELETED() tests
+        DbSelectArea("ex_tbl")
+        DbGoto(5)
+        __DbDelete()
+
+        IF !DbCreateOrder("UNameTag",, "UPPER(Name)") .OR. ;
+           !DbCreateOrder("LCodeTag",, "LOWER(Code)") .OR. ;
+           !DbCreateOrder("DtTag",, "DTOS(OrdDate)") .OR. ;
+           !DbCreateOrder("LeftTag",, "LEFT(Code, 4)") .OR. ;
+           !DbCreateOrder("DelTag",, "DELETED()")
+            THROW Exception{"Failed to create expression index tags"}
+        ENDIF
+        OrdSetFocus(0)
+
+        // 1. UPPER(Name) equality, LIKE prefix, BETWEEN, collapsed range, and IN list (ANSI ON).
+        LOCAL exprBefore := QueryOptimizerDiagnostic("ExpressionIndexSeeks") AS INT
+        SELECT Id FROM ex_tbl WHERE UPPER(Name) = "ALICE" ORDER BY Id INTO CURSOR ex_res
+        VerifyTable(2, "UPPER(Name) = 'ALICE' must match both case variants", TRUE, {{1}, {2}})
+        IF enabled .AND. QueryOptimizerDiagnostic("ExpressionIndexSeeks") <= exprBefore
+            THROW Exception{"Expected ExpressionIndexSeeks for UPPER(Name) = 'ALICE'"}
+        ENDIF
+
+        exprBefore := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+        LOCAL likeBefore := QueryOptimizerDiagnostic("LikePrefixSeeks") AS INT
+        SELECT Id FROM ex_tbl WHERE UPPER(Name) LIKE "AL%" ORDER BY Id INTO CURSOR ex_res
+        VerifyTable(2, "UPPER(Name) LIKE 'AL%' must use expression prefix scan", TRUE, {{1}, {2}})
+        IF enabled .AND. (QueryOptimizerDiagnostic("ExpressionIndexSeeks") <= exprBefore .OR. ;
+                          QueryOptimizerDiagnostic("LikePrefixSeeks") <= likeBefore)
+            THROW Exception{"Expected ExpressionIndexSeeks and LikePrefixSeeks for UPPER(Name) LIKE 'AL%'"}
+        ENDIF
+
+        exprBefore := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+        LOCAL boundedBefore := QueryOptimizerDiagnostic("BoundedRangeScans") AS INT
+        SELECT Id FROM ex_tbl WHERE UPPER(Name) >= "BOB" AND UPPER(Name) <= "CHARLIE" ORDER BY Id INTO CURSOR ex_res
+        VerifyTable(2, "Collapsed range on UPPER(Name) must use bounded expression range scan", TRUE, {{3}, {4}})
+        IF enabled .AND. (QueryOptimizerDiagnostic("ExpressionIndexSeeks") <= exprBefore .OR. ;
+                          QueryOptimizerDiagnostic("BoundedRangeScans") <= boundedBefore)
+            THROW Exception{"Expected bounded range expression scan for UPPER(Name)"}
+        ENDIF
+
+        exprBefore := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+        SELECT Id FROM ex_tbl WHERE UPPER(Name) IN ("BOB", "CHARLIE") ORDER BY Id INTO CURSOR ex_res
+        VerifyTable(2, "UPPER(Name) IN (...) must use expression index", TRUE, {{3}, {4}})
+        IF enabled .AND. QueryOptimizerDiagnostic("ExpressionIndexSeeks") <= exprBefore
+            THROW Exception{"Expected ExpressionIndexSeeks for UPPER(Name) IN (...)"}
+        ENDIF
+
+        // 2. LOWER(Code), DTOS(OrdDate), and LEFT(Code, 4) expression indexes.
+        exprBefore := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+        SELECT Id FROM ex_tbl WHERE LOWER(Code) = "ab120002" INTO CURSOR ex_res
+        VerifyTable(1, "LOWER(Code) expression index must match row 2", TRUE, {{2}})
+        IF enabled .AND. QueryOptimizerDiagnostic("ExpressionIndexSeeks") <= exprBefore
+            THROW Exception{"Expected ExpressionIndexSeeks for LOWER(Code)"}
+        ENDIF
+
+        exprBefore := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+        SELECT Id FROM ex_tbl WHERE DTOS(OrdDate) BETWEEN "20240201" AND "20240430" ORDER BY Id INTO CURSOR ex_res
+        VerifyTable(3, "DTOS(OrdDate) BETWEEN must use expression index", TRUE, {{2}, {3}, {4}})
+        IF enabled .AND. QueryOptimizerDiagnostic("ExpressionIndexSeeks") <= exprBefore
+            THROW Exception{"Expected ExpressionIndexSeeks for DTOS(OrdDate) BETWEEN"}
+        ENDIF
+
+        exprBefore := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+        SELECT Id FROM ex_tbl WHERE LEFT(Code, 4) = "cd34" INTO CURSOR ex_res
+        VerifyTable(1, "LEFT(Code, 4) expression index must match row 3", TRUE, {{3}})
+        IF enabled .AND. QueryOptimizerDiagnostic("ExpressionIndexSeeks") <= exprBefore
+            THROW Exception{"Expected ExpressionIndexSeeks for LEFT(Code, 4)"}
+        ENDIF
+
+        // 3. DELETED() expression index under SET DELETED OFF (!DELETED(), DELETED(), DELETED() = .F.).
+        exprBefore := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+        SELECT Id FROM ex_tbl WHERE !DELETED() ORDER BY Id INTO CURSOR ex_res
+        VerifyTable(4, "WHERE !DELETED() with DELETED() index must return 4 active rows", TRUE, {{1}, {2}, {3}, {4}})
+        IF enabled .AND. QueryOptimizerDiagnostic("ExpressionIndexSeeks") <= exprBefore
+            THROW Exception{"Expected ExpressionIndexSeeks for WHERE !DELETED()"}
+        ENDIF
+
+        exprBefore := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+        SELECT Id FROM ex_tbl WHERE DELETED() ORDER BY Id INTO CURSOR ex_res
+        VerifyTable(1, "WHERE DELETED() with DELETED() index must return deleted row 5", TRUE, {{5}})
+        IF enabled .AND. QueryOptimizerDiagnostic("ExpressionIndexSeeks") <= exprBefore
+            THROW Exception{"Expected ExpressionIndexSeeks for WHERE DELETED()"}
+        ENDIF
+
+        exprBefore := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
+        SELECT Id FROM ex_tbl WHERE DELETED() = .F. AND UPPER(Name) = "BOB" INTO CURSOR ex_res
+        VerifyTable(1, "WHERE DELETED() = .F. AND UPPER(Name) = 'BOB' must combine expression bitmaps", TRUE, {{3}})
+        IF enabled .AND. QueryOptimizerDiagnostic("ExpressionIndexSeeks") <= exprBefore
+            THROW Exception{"Expected ExpressionIndexSeeks for DELETED() = .F."}
+        ENDIF
+
+        // 4. FOR !DELETED() filtered tag: eligible under SET DELETED ON, rejected under SET DELETED OFF;
+        //    arbitrary FOR Flag = 1 tag is always rejected.
+        CREATE CURSOR ex_filt (Id I, KeyVal I, Flag I)
+        INSERT INTO ex_filt VALUES (1, 10, 1)
+        INSERT INTO ex_filt VALUES (2, 10, 0)
+        INSERT INTO ex_filt VALUES (3, 20, 1)
+        DbSelectArea("ex_filt")
+        DbGoto(2)
+        __DbDelete()
+        // Create FOR !DELETED() tag and an arbitrary FOR Flag = 1 tag
+        OrdCondSet("!DELETED()", {|| !Deleted()})
+        IF !DbCreateOrder("NoDelTag",, "KeyVal")
+            THROW Exception{"Failed to create FOR !DELETED() tag"}
+        ENDIF
+        OrdCondSet("Flag = 1", {|| FieldGet(3) == 1})
+        IF !DbCreateOrder("FlagOnly",, "Flag")
+            THROW Exception{"Failed to create FOR Flag = 1 tag"}
+        ENDIF
+        OrdCondSet()
+        OrdSetFocus(0)
+
+        SetDeleted(FALSE)
+        LOCAL seeksBefore := QueryOptimizerIndexSeekCount() AS INT
+        SELECT Id FROM ex_filt WHERE KeyVal = 10 ORDER BY Id INTO CURSOR ex_res
+        VerifyTable(2, "FOR !DELETED() tag must NOT be used when SET DELETED OFF", TRUE, {{1}, {2}})
+        VerifyIndexEqualitySeek(seeksBefore, FALSE)
+
+        SetDeleted(TRUE)
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        SELECT Id FROM ex_filt WHERE KeyVal = 10 ORDER BY Id INTO CURSOR ex_res
+        VerifyTable(1, "FOR !DELETED() tag must be used when SET DELETED ON", TRUE, {{1}})
+        VerifyIndexEqualitySeek(seeksBefore, enabled)
+
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        SELECT Id FROM ex_filt WHERE Flag = 0 ORDER BY Id INTO CURSOR ex_res
+        VerifyTable(0, "Arbitrary FOR Flag = 1 tag must always be rejected", TRUE)
+        VerifyIndexEqualitySeek(seeksBefore, FALSE)
+    FINALLY
+        RuntimeState.SetValue(Set.SqlAnsi, savedAnsi)
+        SetDeleted(savedDeleted)
+        FOREACH VAR a IN <STRING>{"ex_res", "ex_tbl", "ex_filt"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+FUNCTION TestCompositeKeyPrefixOptimization() AS VOID
+    LOCAL disabled := FALSE AS LOGIC
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
+    LOCAL enabled := !disabled AS LOGIC
+    LOCAL savedAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+    TRY
+        RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+        CREATE CURSOR cp_tbl (Id I, Dept C(4), Code C(6), Score I)
+        INSERT INTO cp_tbl VALUES (1, "ACT ", "000001", 10)
+        INSERT INTO cp_tbl VALUES (2, "ENG ", "000001", 20)
+        INSERT INTO cp_tbl VALUES (3, "ENG ", "000002", 30)
+        INSERT INTO cp_tbl VALUES (4, "HR  ", "000001", 40)
+        INSERT INTO cp_tbl VALUES (5, "OPS ", "000001", 50)
+        INSERT INTO cp_tbl VALUES (6, "OPS ", "000002", 60)
+
+        DbSelectArea("cp_tbl")
+        IF !DbCreateOrder("DeptCode",, "Dept + Code")
+            THROW Exception{"Failed to create composite Dept + Code tag"}
+        ENDIF
+        OrdSetFocus(0)
+
+        // 1. Ascending composite prefix: =, ==, LIKE, IN, BETWEEN, and open ranges.
+        LOCAL cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks") AS INT
+        SELECT Id FROM cp_tbl WHERE Dept = "ENG" ORDER BY Id INTO CURSOR cp_res
+        VerifyTable(2, "Composite prefix Dept = 'ENG' (ANSI ON)", TRUE, {{2}, {3}})
+        IF enabled .AND. QueryOptimizerDiagnostic("CompositePrefixSeeks") <= cpBefore
+            THROW Exception{"Expected CompositePrefixSeeks for Dept = 'ENG'"}
+        ENDIF
+
+        cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks")
+        SELECT Id FROM cp_tbl WHERE Dept == "HR  " ORDER BY Id INTO CURSOR cp_res
+        VerifyTable(1, "Composite prefix Dept == 'HR  '", TRUE, {{4}})
+        IF enabled .AND. QueryOptimizerDiagnostic("CompositePrefixSeeks") <= cpBefore
+            THROW Exception{"Expected CompositePrefixSeeks for Dept == 'HR  '"}
+        ENDIF
+
+        cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks")
+        SELECT Id FROM cp_tbl WHERE Dept LIKE "EN%" ORDER BY Id INTO CURSOR cp_res
+        VerifyTable(2, "Composite prefix Dept LIKE 'EN%'", TRUE, {{2}, {3}})
+        IF enabled .AND. QueryOptimizerDiagnostic("CompositePrefixSeeks") <= cpBefore
+            THROW Exception{"Expected CompositePrefixSeeks for Dept LIKE 'EN%'"}
+        ENDIF
+
+        cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks")
+        SELECT Id FROM cp_tbl WHERE Dept IN ("ACT", "HR") ORDER BY Id INTO CURSOR cp_res
+        VerifyTable(2, "Composite prefix Dept IN ('ACT', 'HR')", TRUE, {{1}, {4}})
+        IF enabled .AND. QueryOptimizerDiagnostic("CompositePrefixSeeks") <= cpBefore
+            THROW Exception{"Expected CompositePrefixSeeks for Dept IN (...)"}
+        ENDIF
+
+        cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks")
+        SELECT Id FROM cp_tbl WHERE Dept BETWEEN "ENG" AND "HR" ORDER BY Id INTO CURSOR cp_res
+        VerifyTable(3, "Composite prefix Dept BETWEEN 'ENG' AND 'HR'", TRUE, {{2}, {3}, {4}})
+        IF enabled .AND. QueryOptimizerDiagnostic("CompositePrefixSeeks") <= cpBefore
+            THROW Exception{"Expected CompositePrefixSeeks for Dept BETWEEN"}
+        ENDIF
+
+        cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks")
+        SELECT Id FROM cp_tbl WHERE Dept > "ENG" AND Dept < "OPS" ORDER BY Id INTO CURSOR cp_res
+        VerifyTable(1, "Composite prefix strict Dept > 'ENG' AND Dept < 'OPS'", TRUE, {{4}})
+        IF enabled .AND. QueryOptimizerDiagnostic("CompositePrefixSeeks") <= cpBefore
+            THROW Exception{"Expected CompositePrefixSeeks for strict bounded composite range"}
+        ENDIF
+
+        // 2. Descending composite tag verification.
+        CREATE CURSOR cp_desc (Id I, Dept C(4), Code C(6))
+        INSERT INTO cp_desc VALUES (1, "ACT ", "000001")
+        INSERT INTO cp_desc VALUES (2, "ENG ", "000001")
+        INSERT INTO cp_desc VALUES (3, "ENG ", "000002")
+        INSERT INTO cp_desc VALUES (4, "HR  ", "000001")
+        INSERT INTO cp_desc VALUES (5, "OPS ", "000001")
+        DbSelectArea("cp_desc")
+        IF !DbCreateOrder("DeptDesc",, "Dept + Code")
+            THROW Exception{"Failed to create descending composite tag"}
+        ENDIF
+        OrdDescend("DeptDesc",, TRUE)
+        OrdSetFocus(0)
+
+        cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks")
+        SELECT Id FROM cp_desc WHERE Dept = "ENG" ORDER BY Id INTO CURSOR cp_res
+        VerifyTable(2, "Descending composite prefix Dept = 'ENG'", TRUE, {{2}, {3}})
+        IF enabled .AND. QueryOptimizerDiagnostic("CompositePrefixSeeks") <= cpBefore
+            THROW Exception{"Expected CompositePrefixSeeks on descending composite tag"}
+        ENDIF
+
+        cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks")
+        SELECT Id FROM cp_desc WHERE Dept BETWEEN "ENG" AND "HR" ORDER BY Id INTO CURSOR cp_res
+        VerifyTable(3, "Descending composite prefix BETWEEN", TRUE, {{2}, {3}, {4}})
+        IF enabled .AND. QueryOptimizerDiagnostic("CompositePrefixSeeks") <= cpBefore
+            THROW Exception{"Expected CompositePrefixSeeks on descending composite BETWEEN"}
+        ENDIF
+
+        // 3. SET ANSI OFF partial equality on composite prefix.
+        RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+        cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks")
+        SELECT Id FROM cp_tbl WHERE Dept = "E" ORDER BY Id INTO CURSOR cp_res
+        VerifyTable(2, "Composite prefix SET ANSI OFF Dept = 'E'", TRUE, {{2}, {3}})
+        IF enabled .AND. QueryOptimizerDiagnostic("CompositePrefixSeeks") <= cpBefore
+            THROW Exception{"Expected CompositePrefixSeeks for SET ANSI OFF prefix equality"}
+        ENDIF
+        RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+
+        // 4. Expression composite prefix: UPPER(Dept) + STR(Id, 5).
+        CREATE CURSOR cp_expr (Id I, Dept C(4))
+        INSERT INTO cp_expr VALUES (1, "eng ")
+        INSERT INTO cp_expr VALUES (2, "ENG ")
+        INSERT INTO cp_expr VALUES (3, "ops ")
+        DbSelectArea("cp_expr")
+        IF !DbCreateOrder("UDeptId",, "UPPER(Dept) + STR(Id, 5)")
+            THROW Exception{"Failed to create UPPER(Dept) + STR(Id, 5) tag"}
+        ENDIF
+        OrdSetFocus(0)
+        cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks")
+        SELECT Id FROM cp_expr WHERE UPPER(Dept) = "ENG" ORDER BY Id INTO CURSOR cp_res
+        VerifyTable(2, "Composite expression prefix UPPER(Dept) = 'ENG'", TRUE, {{1}, {2}})
+        IF enabled .AND. QueryOptimizerDiagnostic("CompositePrefixSeeks") <= cpBefore
+            THROW Exception{"Expected CompositePrefixSeeks for UPPER(Dept) + STR(Id, 5)"}
+        ENDIF
+
+        // 5. Safety guards: ALLTRIM(Dept) + Code, nullable component, and numeric A + B must fall back safely.
+        CREATE CURSOR cp_unsafe (Id I, Dept C(4), OptCode C(4) NULL, NumA I, NumB I)
+        INSERT INTO cp_unsafe VALUES (1, "ENG ", "A1  ", 10, 5)
+        INSERT INTO cp_unsafe VALUES (2, "ENG ", .NULL., 20, 5)
+        DbSelectArea("cp_unsafe")
+        IF !DbCreateOrder("NullComp",, "Dept + OptCode") .OR. ;
+           !DbCreateOrder("NumSum",, "NumA + NumB")
+            THROW Exception{"Failed to create unsafe composite guard tags"}
+        ENDIF
+        OrdSetFocus(0)
+        cpBefore := QueryOptimizerDiagnostic("CompositePrefixSeeks")
+        SELECT Id FROM cp_unsafe WHERE Dept = "ENG" ORDER BY Id INTO CURSOR cp_res
+        VerifyTable(2, "Composite tag with nullable component must fall back safely", TRUE, {{1}, {2}})
+        SELECT Id FROM cp_unsafe WHERE NumA = 10 INTO CURSOR cp_res
+        VerifyTable(1, "Numeric addition tag NumA + NumB must never match composite prefix", TRUE, {{1}})
+        IF QueryOptimizerDiagnostic("CompositePrefixSeeks") != cpBefore
+            THROW Exception{"Unsafe composite tags must not trigger CompositePrefixSeeks"}
+        ENDIF
+    FINALLY
+        RuntimeState.SetValue(Set.SqlAnsi, savedAnsi)
+        FOREACH VAR a IN <STRING>{"cp_res", "cp_tbl", "cp_desc", "cp_expr", "cp_unsafe"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+FUNCTION TestIndexedIsNullOptimization() AS VOID
+    LOCAL disabled := FALSE AS LOGIC
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
+    LOCAL enabled := !disabled AS LOGIC
+    TRY
+        // 1. Ascending nullable tags across I, N, D, and C columns with sparse NULLs.
+        CREATE CURSOR nl_tbl (Id I, NullInt I NULL, NullNum N(8,2) NULL, NullDate D NULL, NonNull I)
+        FOR LOCAL i := 1 AS INT TO 40
+            LOCAL vInt := IIF(i == 7 .OR. i == 33, (USUAL).NULL., (USUAL)(i * 10)) AS USUAL
+            LOCAL vNum := IIF(i == 15, (USUAL).NULL., (USUAL)(i * 1.5)) AS USUAL
+            LOCAL vDate := IIF(i == 2 .OR. i == 40, (USUAL).NULL., (USUAL)({^2024-01-01} + i)) AS USUAL
+            INSERT INTO nl_tbl VALUES (i, vInt, vNum, vDate, i)
+        NEXT
+        DbSelectArea("nl_tbl")
+        IF !DbCreateOrder("IntTag",, "NullInt") .OR. ;
+           !DbCreateOrder("NumTag",, "NullNum") .OR. ;
+           !DbCreateOrder("DateTag",, "NullDate")
+            THROW Exception{"Failed to create nullable IS NULL test tags"}
+        ENDIF
+        OrdSetFocus(0)
+
+        LOCAL nullBefore := QueryOptimizerDiagnostic("NullIndexScans") AS INT
+        SELECT Id FROM nl_tbl WHERE NullInt IS NULL ORDER BY Id INTO CURSOR nl_res
+        VerifyTable(2, "NullInt IS NULL must return rows 7 and 33", TRUE, {{7}, {33}})
+        IF enabled .AND. QueryOptimizerDiagnostic("NullIndexScans") <= nullBefore
+            THROW Exception{"Expected NullIndexScans for NullInt IS NULL"}
+        ENDIF
+
+        nullBefore := QueryOptimizerDiagnostic("NullIndexScans")
+        SELECT Id FROM nl_tbl WHERE NullNum IS NULL INTO CURSOR nl_res
+        VerifyTable(1, "NullNum IS NULL must return row 15", TRUE, {{15}})
+        IF enabled .AND. QueryOptimizerDiagnostic("NullIndexScans") <= nullBefore
+            THROW Exception{"Expected NullIndexScans for NullNum IS NULL"}
+        ENDIF
+
+        nullBefore := QueryOptimizerDiagnostic("NullIndexScans")
+        SELECT Id FROM nl_tbl WHERE NullDate IS NULL ORDER BY Id INTO CURSOR nl_res
+        VerifyTable(2, "NullDate IS NULL must return rows 2 and 40", TRUE, {{2}, {40}})
+        IF enabled .AND. QueryOptimizerDiagnostic("NullIndexScans") <= nullBefore
+            THROW Exception{"Expected NullIndexScans for NullDate IS NULL"}
+        ENDIF
+
+        // Combined OR with equality + IS NULL.
+        nullBefore := QueryOptimizerDiagnostic("NullIndexScans")
+        SELECT Id FROM nl_tbl WHERE NullInt = 100 OR NullInt IS NULL ORDER BY Id INTO CURSOR nl_res
+        VerifyTable(3, "NullInt = 100 OR NullInt IS NULL must union index bitmaps", TRUE, {{7}, {10}, {33}})
+        IF enabled .AND. QueryOptimizerDiagnostic("NullIndexScans") <= nullBefore
+            THROW Exception{"Expected NullIndexScans inside OR with IS NULL"}
+        ENDIF
+
+        // Non-nullable column IS NULL short-circuits to 0 rows.
+        nullBefore := QueryOptimizerDiagnostic("NullIndexScans")
+        SELECT Id FROM nl_tbl WHERE NonNull IS NULL INTO CURSOR nl_res
+        VerifyTable(0, "Non-nullable column IS NULL must return 0 rows", TRUE)
+        IF enabled .AND. QueryOptimizerDiagnostic("NullIndexScans") <= nullBefore
+            THROW Exception{"Expected NullIndexScans O(1) short-circuit for non-nullable IS NULL"}
+        ENDIF
+
+        // 2. Descending nullable tag, all-NULL table, and zero-NULL table.
+        CREATE CURSOR nl_desc (Id I, Val I NULL)
+        INSERT INTO nl_desc VALUES (1, 10)
+        INSERT INTO nl_desc VALUES (2, .NULL.)
+        INSERT INTO nl_desc VALUES (3, 20)
+        INSERT INTO nl_desc VALUES (4, .NULL.)
+        DbSelectArea("nl_desc")
+        IF !DbCreateOrder("ValDescTag",, "Val")
+            THROW Exception{"Failed to create descending nullable tag"}
+        ENDIF
+        OrdDescend("ValDescTag",, TRUE)
+        OrdSetFocus(0)
+        nullBefore := QueryOptimizerDiagnostic("NullIndexScans")
+        SELECT Id FROM nl_desc WHERE Val IS NULL ORDER BY Id INTO CURSOR nl_res
+        VerifyTable(2, "Descending nullable tag IS NULL must return rows 2 and 4", TRUE, {{2}, {4}})
+        IF enabled .AND. QueryOptimizerDiagnostic("NullIndexScans") <= nullBefore
+            THROW Exception{"Expected NullIndexScans on descending nullable tag"}
+        ENDIF
+
+        // 3. LEFT JOIN outer-null safety: right.NonNull IS NULL must still find unmatched LEFT JOIN rows!
+        CREATE CURSOR nl_left (Id I)
+        CREATE CURSOR nl_right (Id I, RefId I)
+        INSERT INTO nl_left VALUES (1)
+        INSERT INTO nl_left VALUES (2)
+        INSERT INTO nl_right VALUES (10, 1)
+        SELECT l.Id FROM nl_left l LEFT JOIN nl_right r ON l.Id = r.RefId WHERE r.Id IS NULL INTO CURSOR nl_res
+        VerifyTable(1, "LEFT JOIN with right non-nullable column IS NULL must preserve unmatched row 2", TRUE, {{2}})
+    FINALLY
+        FOREACH VAR a IN <STRING>{"nl_res", "nl_tbl", "nl_desc", "nl_left", "nl_right"}
             IF Used(a)
                 (a)->DbCloseArea()
             ENDIF

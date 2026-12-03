@@ -70,7 +70,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
            !inExpression:IsIn() .OR. inExpression:IsNegated
             THROW Error{"DELETE currently supports only a positive IN (SELECT ...) predicate"}
         ENDIF
-        IF HasExternalSubqueryReference(inExpression:Subquery)
+        IF HasExternalSubqueryReference(inExpression:Subquery, aliases)
             THROW Error{"Correlated DELETE IN subqueries are not supported yet"}
         ENDIF
 
@@ -157,7 +157,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD ShouldSkipSubqueryPreparation(query AS FoxSelectContext, isPrepared AS LOGIC, ;
         outerTableAliases AS Dictionary<STRING,STRING>, mode AS SqlSubqueryPreparationMode, ;
         articleAndKind AS STRING, isCorrelated OUT LOGIC, shouldDefer OUT LOGIC) AS LOGIC
-        isCorrelated := HasExternalSubqueryReference(query)
+        isCorrelated := HasExternalSubqueryReference(query, outerTableAliases)
         shouldDefer := FALSE
         IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. !isCorrelated .AND. isPrepared
             RETURN TRUE

@@ -149,7 +149,9 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
             ENDIF
             childNegated := FALSE
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
-            facts:ContainsPotentiallyVolatileOperation := TRUE
+            IF !SqlFunctionClassification.IsPureFunction(functionCall)
+                facts:ContainsPotentiallyVolatileOperation := TRUE
+            ENDIF
             IF functionCall:FunctionToken != NULL .AND. functionCall:FunctionToken:Type == XTokenType.INLIST
                 facts:ContainsNullSensitiveOperation := TRUE
             ENDIF

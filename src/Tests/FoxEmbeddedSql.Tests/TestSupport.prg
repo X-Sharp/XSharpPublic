@@ -20,31 +20,8 @@ FUNCTION InsertTemporalKeyRow(aliasName AS STRING, id AS INT, dateValue AS USUAL
     FieldPut(4, logicalValue)
     RETURN
 
-FUNCTION PrintTable() AS DWORD
-    LOCAL count := 0 AS DWORD
-
-    IF Verbose
-        ? "RECORDS:"
-        LOCAL resultTable AS STRING
-        LOCAL fields AS ARRAY
-        resultTable = DbDataSource():Name
-        fields := DbStruct()
-        GO TOP
-        DO WHILE !EOF()
-            count++
-            ? "  ", "| Rec:", count:ToString(), "| "
-            FOREACH VAR f IN fields
-                ?? f[1]+":", &(resultTable+"->"+f[1]), "| "
-            NEXT
-            SKIP
-        ENDDO
-    ENDIF
-
-    RETURN count
-
 FUNCTION VerifyTable(expectedRecords AS DWORD, message AS STRING, closeTable := FALSE AS LOGIC, expectedData := NULL AS ARRAY) AS VOID
     VAR  actualRecords := RecCount()
-    PrintTable()
     IF expectedRecords != actualRecords
         IF closeTable
             DbCloseArea()
@@ -133,25 +110,6 @@ FUNCTION VerifyFieldType(cursorName AS STRING, fieldName AS STRING, ;
     ENDIF
     RETURN
 
-FUNCTION VerifyTable(expectedRecords AS DWORD, message AS STRING, closeTable := TRUE AS LOGIC) AS VOID STRICT
-    LOCAL actualCount AS DWORD
-    actualCount := RecCount()
-
-    IF actualCount != expectedRecords
-        ? "FAILED:", message
-        ? "  Expected:", expectedRecords, "records"
-        ? "  Actual:", actualCount, "records"
-        THROW Exception{message + " Expected: " + expectedRecords:ToString() + " Actual: " + actualCount:ToString()}
-    ENDIF
-
-    IF Verbose
-        ? "PASSED: Expected", expectedRecords, "records - Got", actualCount
-    ENDIF
-
-    IF closeTable
-        DbCloseArea()
-    ENDIF
-RETURN
 FUNCTION ValueSame(value1 AS USUAL, value2 AS USUAL) AS LOGIC
     IF IsNull(value1) .OR. IsNull(value2)
         RETURN IsNull(value1) .AND. IsNull(value2)
@@ -190,10 +148,3 @@ FUNCTION TestValueComparison() AS VOID
         THROW Exception{"Different numeric values should not compare equal"}
     ENDIF
     RETURN
-
-FUNCTION Title(title AS STRING) AS VOID
-    IF Verbose
-        ? ""
-        ? "===", title, "==="
-    ENDIF
-

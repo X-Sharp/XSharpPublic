@@ -1,0 +1,240 @@
+﻿USING System
+USING Xunit
+
+[assembly: CollectionBehavior(DisableTestParallelization := TRUE)];
+
+BEGIN NAMESPACE FoxEmbeddedSql.Tests
+
+    PUBLIC CLASS ParserTests
+        [Fact];
+        PUBLIC METHOD SqlParser() AS VOID
+            RunInEmbeddedSqlScope({ => TestSqlParser() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD FieldResolution() AS VOID
+            RunInEmbeddedSqlScope({ => TestFieldResolution() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TableResolution() AS VOID
+            RunInEmbeddedSqlScope({ => TestTableResolution() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD SelectParsing() AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectParsing() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD InsertParsing() AS VOID
+            RunInEmbeddedSqlScope({ => TestInsertParsing() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD ParserPromotedSqlWords() AS VOID
+            RunInEmbeddedSqlScope({ => TestParserPromotedSqlWords() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD Vfp9SqlSyntaxParsing() AS VOID
+            RunInEmbeddedSqlScope({ => TestVfp9SqlSyntaxParsing() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD CreateViewAndAstChildTraversal() AS VOID
+            RunInEmbeddedSqlScope({ => TestCreateViewAndAstChildTraversal() }, FALSE)
+            RETURN
+    END CLASS
+
+    PUBLIC CLASS DdlDmlTests
+        [Fact];
+        PUBLIC METHOD Create() AS VOID
+            RunInEmbeddedSqlScope({ => TestCreate() }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UpdateFrom(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestUpdateFrom() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DeleteJoin(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestDeleteJoin() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DeleteInSubquery(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestDeleteInSubquery() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DropTable(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestDropTable() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD AlterTableColumns(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestAlterTableColumns() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ViewLifecycle(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestViewLifecycle() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InsertFromSelect(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestInsertFromSelect() }, disableOptimizations)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD CreateTables() AS VOID
+            RunInEmbeddedSqlScope({ => TestCreateTables() }, FALSE)
+            RETURN
+    END CLASS
+
+    PUBLIC CLASS SelectTests
+        [Fact];
+        PUBLIC METHOD ValueComparison() AS VOID
+            RunInEmbeddedSqlScope({ => TestValueComparison() }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelectFunctionality(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectFunctionality() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DistinctGroupKeys(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestDistinctGroupKeys() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD MixedWildcardProjection(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestMixedWildcardProjection() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelectIntoArray(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectIntoArray() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelectIntoTable(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectIntoTable() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelectCursorOptions(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectCursorOptions() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelectCursorReuse(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectCursorReuse() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelectSourceWorkAreaOwnership(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectSourceWorkAreaOwnership() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NestedSubqueryFunctionality(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestNestedSubqueryFunctionality() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CrossJoinFunctionality(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestCrossJoinFunctionality() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UnionFunctionality(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestUnionFunctionality() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DeletedCandidateRows(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestDeletedCandidateRows() }, disableOptimizations)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TemporarySqlNames() AS VOID
+            RunInEmbeddedSqlScope({ => TestTemporarySqlNames() }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD HashJoin(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestHashJoin() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelectFunctionProjections(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectFunctionProjections() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelectNullability(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectNullability() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD LeftOuterJoin(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestLeftOuterJoin() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD RefactoringRegressions(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestRefactoringRegressions() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD Vfp9SelectCoreAndClauses(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestVfp9SelectCoreAndClauses() }, disableOptimizations)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD SelectUDC() AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectUDC() }, FALSE)
+            RETURN
+    END CLASS
+
+    PUBLIC CLASS OptimizerTests
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD IndexJoin(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestIndexJoin() }, disableOptimizations)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD QueryOptimizer() AS VOID
+            RunInEmbeddedSqlScope({ => TestQueryOptimizer() }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD IndexedEqualityOptimizer(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestIndexedEqualityOptimizer() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD RushmoreAndPerfUpgrades(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestRushmoreAndPerfUpgrades() }, disableOptimizations)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD OptimizerBitmap() AS VOID
+            RunInEmbeddedSqlScope({ => TestOptimizerBitmap() }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD MembershipBitmap(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestMembershipBitmap() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD MultiTableOptimizer(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestMultiTableOptimizer() }, disableOptimizations)
+            RETURN
+    END CLASS
+END NAMESPACE

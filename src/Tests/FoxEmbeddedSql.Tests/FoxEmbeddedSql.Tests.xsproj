@@ -1,11 +1,13 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <RootNamespace>FoxEmbeddedSql</RootNamespace>
+    <OutputType>Library</OutputType>
+    <RootNamespace>FoxEmbeddedSql.Tests</RootNamespace>
+    <IsTestProject>true</IsTestProject>
     <TargetFramework>net47</TargetFramework>
-    <UseWindowsForms>true</UseWindowsForms>
-    <Name>FoxEmbeddedSql</Name>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+    <Name>FoxEmbeddedSql.Tests</Name>
+    <IncludePaths>$(MSBuildThisFileDirectory)..\..\Common;$(IncludePaths)</IncludePaths>
     <Dialect>FoxPro</Dialect>
     <Allowdot>True</Allowdot>
     <NamedArgs>False</NamedArgs>
@@ -15,10 +17,9 @@
     <Vo9>True</Vo9>
     <Fox1>true</Fox1>
     <InitLocals>true</InitLocals>
-    <AssemblyName>FoxEmbeddedSql</AssemblyName>
+    <AssemblyName>FoxEmbeddedSql.Tests</AssemblyName>
     <Undeclared>True</Undeclared>
     <LB>True</LB>
-    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Runtime\MacroCompiler\XSharp.MacroCompiler.csproj" />
@@ -27,6 +28,11 @@
     <ProjectReference Include="..\..\Runtime\XSharp.Rdd\XSharp.RDD.xsproj" />
     <ProjectReference Include="..\..\Runtime\XSharp.RT\XSharp.RT.xsproj" />
     <ProjectReference Include="..\..\Runtime\XSharp.VFP\XSharp.VFP.xsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.5.0" />
+    <PackageReference Include="xunit" Version="2.4.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.4.3" PrivateAssets="all" />
   </ItemGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'">
     <PlatformTarget>AnyCPU</PlatformTarget>

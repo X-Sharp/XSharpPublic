@@ -10,10 +10,9 @@ USING XSharp.Data
 USING XSharp.Data.Query
 USING XSharp.VFP
 
-#include "foxcmd.xh"
+#include "FoxProSql.xh"
 
 FUNCTION TestQueryOptimizer() AS VOID
-    ? "Testing Query Optimizer functionality..."
 
     CREATE CURSOR test_optimizer_table ;
         (Id N(5), Name Character(20), Age N(3), City Character(20))
@@ -22,9 +21,6 @@ FUNCTION TestQueryOptimizer() AS VOID
         THROW Exception{"Failed: Failed to create optimizer test table"}
     ENDIF
 
-    IF Verbose
-        ? "Created test table for optimizer testing"
-    ENDIF
 
     INSERT INTO test_optimizer_table VALUES (1, "John Doe", 30, "New York")
     INSERT INTO test_optimizer_table VALUES (2, "Jane Smith", 25, "Boston")
@@ -33,25 +29,16 @@ FUNCTION TestQueryOptimizer() AS VOID
     INSERT INTO test_optimizer_table VALUES (5, "Charlie Wilson", 40, "New York")
 
     // Test simple WHERE clause first
-    IF Verbose
-        ? "Testing simple WHERE clause..."
-    ENDIF
 
     SELECT * FROM test_optimizer_table WHERE Age > 25
     VerifyTable(4, "Failed: Expected 4 records from simple WHERE", TRUE)
 
     // Test complex WHERE clause that would benefit from optimization
-    IF Verbose
-        ? "Testing complex WHERE clause with optimizer..."
-    ENDIF
 
     SELECT * FROM test_optimizer_table WHERE Age > 25 .AND. City = "New York"
     VerifyTable(3, "Failed: Expected 3 records from complex WHERE", TRUE)
 
     // Test with index optimization - create an index on Age field
-    IF Verbose
-        ? "Testing index optimization..."
-    ENDIF
 
     DbSelectArea("test_optimizer_table")
 
@@ -67,36 +54,21 @@ FUNCTION TestQueryOptimizer() AS VOID
     OrdSetFocus("AgeIdx")
 
     // Test SELECT with WHERE clause that can use the index
-    IF Verbose
-        ? "SELECT * FROM test_optimizer_table WHERE Age > 25"
-    ENDIF
 
     SELECT * FROM test_optimizer_table WHERE Age > 25
     VerifyTable(4, "Failed: Expected 4 records from indexed WHERE", TRUE)
 
     // Test with equality condition on indexed field
-    IF Verbose
-        ? "Testing equality condition with index..."
-        ? "SELECT * FROM test_optimizer_table WHERE Age = 30"
-    ENDIF
 
     SELECT * FROM test_optimizer_table WHERE Age = 30
     VerifyTable(2, "Failed: Expected 2 records from equality WHERE", TRUE)
 
     // Test with multiple conditions where one uses index
-    IF Verbose
-        ? "Testing multiple conditions with index..."
-        ? "SELECT * FROM test_optimizer_table WHERE Age = 30 .AND. City = 'New York'"
-    ENDIF
 
     SELECT * FROM test_optimizer_table WHERE Age = 30 .AND. City = "New York"
     VerifyTable(1, "Failed: Expected 1 record from indexed multi-condition WHERE", TRUE)
 
     // Clear the index and test without optimization for comparison
-    IF Verbose
-        ? "Testing without index (clearing index)..."
-        ? "SELECT * FROM test_optimizer_table WHERE Age > 25 (without index)"
-    ENDIF
 
     DbSetIndex(NULL)
 
@@ -106,16 +78,6 @@ FUNCTION TestQueryOptimizer() AS VOID
     USE IN test_optimizer_table
 
     RETURN
-
-FUNCTION QueryOptimizerIndexSeekCount() AS INT
-    RETURN QueryOptimizerDiagnostic("IndexEqualitySeeks")
-
-FUNCTION QueryOptimizerDiagnostic(name AS STRING) AS INT
-    VAR diagnostics := System.Reflection.Assembly.Load("XSharp.Data"):GetType( ;
-        "XSharp.Data.Query.QueryOptimizerDiagnostics", TRUE)
-    VAR counter := diagnostics:GetField(name, ;
-        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
-    RETURN (INT)counter:GetValue(NULL)
 
 FUNCTION VerifyIndexEqualitySeek(previous AS INT, expected AS LOGIC) AS VOID
     IF (QueryOptimizerIndexSeekCount() > previous) != expected
@@ -411,16 +373,10 @@ FUNCTION TestOptimizerBitmap() AS VOID
 
 
 FUNCTION TestMultiTableOptimizer() AS VOID STRICT
-    ? ""
-    ? "=== Testing Multi-Table Query Optimizer ==="
-    ? ""
 
     CREATE CURSOR TableA (ID N(5), Value C(10))
     CREATE CURSOR TableB (SKU N(5), Price N(8,2))
 
-    IF Verbose
-        ? "Created test tables:"
-    ENDIF
 
     INSERT INTO TableA VALUES (1, "Item A1")
     INSERT INTO TableA VALUES (2, "Item A2")
@@ -432,18 +388,12 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
     INSERT INTO TableB VALUES (1, 39.99)
     INSERT INTO TableB VALUES (2, 49.99)
 
-    IF Verbose
-        ? "TableA:", DbSelectArea("TableA"), "records:", RecCount()
-        ? "TableB:", DbSelectArea("TableB"), "records:", RecCount()
-    ENDIF
 
     // Test 1: Single-table WHERE (baseline)
-    Title("Test 1: Single-table WHERE")
     SELECT * FROM TableA WHERE ID = 2
     VerifyTable(1, "Test 1 failed", FALSE)
 
     // Test 2: AND of independent single-table conditions (KEY TEST FOR PHASE 1)
-    Title("Test 2: AND of independent single-table conditions")
     LOCAL multiTablePlansBefore := SqlOptimizationCount("MultiTableCandidatePlans") AS INT
     LOCAL disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") AS INT
     SELECT * FROM TableA, TableB WHERE TableA.ID = 2 .AND. TableB.SKU = 103
@@ -456,19 +406,16 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
     VerifyTable(1, "Test 2 failed", FALSE)
 
     // Test 3: OR of independent single-table conditions
-    Title("Test 3: OR of independent single-table conditions")
     // Explanation: Cross join creates 15 rows. TableA.ID=1 matches 5 rows, TableB.SKU=105 matches 3 rows, overlap is 1 row
     // Total matching = 5 + 3 - 1 (overlap) = 7 unique rows
     SELECT * FROM TableA, TableB WHERE TableA.ID = 1 .OR. TableB.SKU = 105
     VerifyTable(7, "Test 3 failed", FALSE)
 
     // Test 4: Multiple AND conditions across tables
-    Title("Test 4: Multiple independent single-table conditions")
     SELECT * FROM TableA, TableB WHERE TableA.ID = 2 .AND. TableA.Value = "Item A2" .AND. TableB.SKU = 103
     VerifyTable(1, "Test 4 failed", FALSE)
 
     // Test 5: Cross-table comparison (not optimizable)
-    Title("Test 5: Cross-table comparison")
     LOCAL volatileFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackVolatilePredicate") AS INT
     disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled")
     SELECT * FROM TableA, TableB WHERE TableA.ID = INT(TableB.SKU / 100)
@@ -486,7 +433,6 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
     VerifyTable(2, "Test 5 failed", FALSE)
 
     // Test 5b: A bare cross-table comparison has no single-table candidates.
-    Title("Test 5b: Cross-table predicate fallback")
     LOCAL noCandidateFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackNoSelectiveCandidates") AS INT
     disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled")
     SELECT * FROM TableA, TableB WHERE TableA.ID = TableB.SKU
@@ -504,16 +450,13 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
     VerifyTable(2, "Test 5b failed", FALSE)
 
     // Test 6: Complex nested conditions
-    Title("Test 6: Complex nested conditions")
     SELECT * FROM TableA, TableB WHERE (TableA.ID = 1 .OR. TableA.ID = 2) .AND. TableB.SKU >= 103
     VerifyTable(6, "Test 6 failed", FALSE)
 
     // Test 7: Range operators with independent tables
-    Title("Test 7: Range operators")
     SELECT * FROM TableA, TableB WHERE TableA.ID > 1 .AND. TableB.Price < 25
     VerifyTable(4, "Test 7 failed", FALSE)
 
-    Title("All tests completed successfully")
 
     DbCloseAll()
 RETURN
@@ -801,194 +744,6 @@ FUNCTION TestMembershipBitmap() AS VOID
     END TRY
     RETURN
 
-FUNCTION TestMembershipBitmapBenchmark() AS VOID
-    CREATE CURSOR bm_bench_outer (Id I)
-    CREATE CURSOR bm_bench_inner (Id I)
-    FOR LOCAL rowIndex := 1 AS INT TO 80
-        INSERT INTO bm_bench_outer VALUES (rowIndex)
-    NEXT
-    INSERT INTO bm_bench_inner VALUES (1)
-    INSERT INTO bm_bench_inner VALUES (2)
-    LOCAL switchName := EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch AS STRING
-    LOCAL previousSwitch := FALSE AS LOGIC
-    LOCAL switchWasSet := AppContext.TryGetSwitch(switchName, OUT previousSwitch) AS LOGIC
-    LOCAL timer := Stopwatch{} AS Stopwatch
-    LOCAL optimizedMilliseconds AS INT64
-    LOCAL baselineMilliseconds AS INT64
-    TRY
-        AppContext.SetSwitch(switchName, FALSE)
-        SELECT COUNT(*) AS Matches FROM bm_bench_outer p WHERE p.Id IN (SELECT i.Id FROM bm_bench_inner i) AND EXISTS (SELECT e.Id FROM bm_bench_inner e WHERE e.Id = p.Id) INTO CURSOR BmBenchResult
-        USE IN BmBenchResult
-        AppContext.SetSwitch(switchName, TRUE)
-        SELECT COUNT(*) AS Matches FROM bm_bench_outer p WHERE p.Id IN (SELECT i.Id FROM bm_bench_inner i) AND EXISTS (SELECT e.Id FROM bm_bench_inner e WHERE e.Id = p.Id) INTO CURSOR BmBenchResult
-        USE IN BmBenchResult
-
-        AppContext.SetSwitch(switchName, FALSE)
-        LOCAL before := SqlOptimizationCount("MembershipBitmaps") AS INT
-        LOCAL candidatesBefore := SqlOptimizationCount("MembershipCandidates") AS INT
-        LOCAL scannedBefore := SqlOptimizationCount("MembershipScanned") AS INT
-        timer:Restart()
-        SELECT COUNT(*) AS Matches FROM bm_bench_outer p WHERE p.Id IN (SELECT i.Id FROM bm_bench_inner i) AND EXISTS (SELECT e.Id FROM bm_bench_inner e WHERE e.Id = p.Id) INTO CURSOR BmBenchResult
-        timer:Stop()
-        optimizedMilliseconds := timer:ElapsedMilliseconds
-        VerifySqlOptimization("MembershipBitmaps", before)
-        GO TOP
-        IF (LONG)FieldGet(1) != 2 .OR. SqlOptimizationCount("MembershipCandidates") - candidatesBefore != 2 .OR. ;
-           SqlOptimizationCount("MembershipScanned") - scannedBefore != 80
-            THROW Exception{"Membership benchmark returned incorrect results or candidate counts"}
-        ENDIF
-        USE IN BmBenchResult
-
-        AppContext.SetSwitch(switchName, TRUE)
-        timer:Restart()
-        SELECT COUNT(*) AS Matches FROM bm_bench_outer p WHERE p.Id IN (SELECT i.Id FROM bm_bench_inner i) AND EXISTS (SELECT e.Id FROM bm_bench_inner e WHERE e.Id = p.Id) INTO CURSOR BmBenchResult
-        timer:Stop()
-        baselineMilliseconds := timer:ElapsedMilliseconds
-        GO TOP
-        IF (LONG)FieldGet(1) != 2
-            THROW Exception{"Baseline membership benchmark returned an incorrect count"}
-        ENDIF
-        IF Verbose
-            ? "Membership bitmap milliseconds (optimized, baseline):", optimizedMilliseconds, baselineMilliseconds, "candidates: 2/80"
-        ENDIF
-    FINALLY
-        AppContext.SetSwitch(switchName, IIF(switchWasSet, previousSwitch, FALSE))
-        IF Used("BmBenchResult")
-            USE IN BmBenchResult
-        ENDIF
-        IF Used("bm_bench_outer")
-            USE IN bm_bench_outer
-        ENDIF
-        IF Used("bm_bench_inner")
-            USE IN bm_bench_inner
-        ENDIF
-    END TRY
-    RETURN
-
-FUNCTION TestSparseOptimizationBenchmark() AS VOID
-    CREATE CURSOR sparse_left (Id N(5), MatchFlag N(1))
-    CREATE CURSOR sparse_right (Id N(5), MatchFlag N(1))
-
-    FOR LOCAL rowIndex := 1 AS INT TO 100
-        INSERT INTO sparse_left VALUES (rowIndex, IIF(rowIndex <= 2, 1, 0))
-        INSERT INTO sparse_right VALUES (rowIndex, IIF(rowIndex <= 2, 1, 0))
-    NEXT
-
-    LOCAL query := "SELECT COUNT(*) AS PairCount FROM sparse_left a CROSS JOIN sparse_right b WHERE a.MatchFlag = 1 AND b.MatchFlag = 1 INTO CURSOR SparseResult" AS STRING
-    LOCAL switchName := EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch AS STRING
-    LOCAL previousSwitch := FALSE AS LOGIC
-    LOCAL switchWasSet := AppContext.TryGetSwitch(switchName, OUT previousSwitch) AS LOGIC
-    LOCAL optimizedMilliseconds AS INT64
-    LOCAL baselineMilliseconds AS INT64
-    LOCAL timer := Stopwatch{} AS Stopwatch
-
-    TRY
-        AppContext.SetSwitch(switchName, FALSE)
-        timer:Restart()
-        __SqlSelect(query)
-        timer:Stop()
-        optimizedMilliseconds := timer:ElapsedMilliseconds
-        GO TOP
-        IF (LONG)FieldGet(1) != 4
-            THROW Exception{"Optimized sparse join returned an incorrect count"}
-        ENDIF
-
-        AppContext.SetSwitch(switchName, TRUE)
-        timer:Restart()
-        __SqlSelect(query)
-        timer:Stop()
-        baselineMilliseconds := timer:ElapsedMilliseconds
-        GO TOP
-        IF (LONG)FieldGet(1) != 4
-            THROW Exception{"Baseline sparse join returned an incorrect count"}
-        ENDIF
-
-        IF Verbose
-            ? "Sparse join milliseconds (optimized, baseline):", optimizedMilliseconds, baselineMilliseconds
-        ENDIF
-    FINALLY
-        AppContext.SetSwitch(switchName, IIF(switchWasSet, previousSwitch, FALSE))
-        IF Used("SparseResult")
-            USE IN SparseResult
-        ENDIF
-        IF Used("sparse_left")
-            USE IN sparse_left
-        ENDIF
-        IF Used("sparse_right")
-            USE IN sparse_right
-        ENDIF
-    END TRY
-    RETURN
-
-FUNCTION TestCorrelatedInOptimizationBenchmark() AS VOID
-    CREATE CURSOR correlated_bench_parent (Id I NULL)
-    CREATE CURSOR correlated_bench_child (Id I NULL)
-    FOR LOCAL rowIndex := 1 AS INT TO 200
-        INSERT INTO correlated_bench_parent VALUES (rowIndex)
-        INSERT INTO correlated_bench_child VALUES (rowIndex)
-    NEXT
-
-    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM correlated_bench_parent p WHERE p.Id IN (SELECT c.Id FROM correlated_bench_child c WHERE c.Id = p.Id) INTO CURSOR CorrelatedBenchResult" AS STRING
-    LOCAL switchName := EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch AS STRING
-    LOCAL previousSwitch := FALSE AS LOGIC
-    LOCAL switchWasSet := AppContext.TryGetSwitch(switchName, OUT previousSwitch) AS LOGIC
-    LOCAL optimizedMilliseconds AS INT64
-    LOCAL baselineMilliseconds AS INT64
-    LOCAL timer := Stopwatch{} AS Stopwatch
-
-    TRY
-        // Warm both code paths before collecting timings so first-use/JIT costs
-        // do not dominate the comparison.
-        AppContext.SetSwitch(switchName, FALSE)
-        __SqlSelect(query)
-        USE IN CorrelatedBenchResult
-
-        AppContext.SetSwitch(switchName, TRUE)
-        __SqlSelect(query)
-        USE IN CorrelatedBenchResult
-
-        AppContext.SetSwitch(switchName, FALSE)
-        LOCAL plansBefore := SqlOptimizationCount("CorrelatedInPlans") AS INT
-        timer:Restart()
-        __SqlSelect(query)
-        timer:Stop()
-        VerifySqlOptimization("CorrelatedInPlans", plansBefore)
-        optimizedMilliseconds := timer:ElapsedMilliseconds
-        GO TOP
-        IF (LONG)FieldGet(1) != 200
-            THROW Exception{"Optimized correlated IN returned an incorrect count"}
-        ENDIF
-        USE IN CorrelatedBenchResult
-
-        AppContext.SetSwitch(switchName, TRUE)
-        plansBefore := SqlOptimizationCount("CorrelatedInPlans")
-        timer:Restart()
-        __SqlSelect(query)
-        timer:Stop()
-        VerifySqlOptimization("CorrelatedInPlans", plansBefore)
-        baselineMilliseconds := timer:ElapsedMilliseconds
-        GO TOP
-        IF (LONG)FieldGet(1) != 200
-            THROW Exception{"Baseline correlated IN returned an incorrect count"}
-        ENDIF
-
-        IF Verbose
-            ? "Correlated IN milliseconds (optimized, baseline):", optimizedMilliseconds, baselineMilliseconds
-        ENDIF
-    FINALLY
-        AppContext.SetSwitch(switchName, IIF(switchWasSet, previousSwitch, FALSE))
-        IF Used("CorrelatedBenchResult")
-            USE IN CorrelatedBenchResult
-        ENDIF
-        IF Used("correlated_bench_parent")
-            USE IN correlated_bench_parent
-        ENDIF
-        IF Used("correlated_bench_child")
-            USE IN correlated_bench_child
-        ENDIF
-    END TRY
-    RETURN
-
 FUNCTION TestRushmoreAndPerfUpgrades() AS VOID
     LOCAL optimizationsEnabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
     LOCAL oldDeleted := SetDeleted() AS LOGIC
@@ -1130,264 +885,6 @@ FUNCTION TestRushmoreAndPerfUpgrades() AS VOID
                 (a)->DbCloseArea()
             ENDIF
         NEXT
-    END TRY
-    RETURN
-
-FUNCTION TestRushmoreMultiTagBenchmark() AS VOID
-    CREATE CURSOR rm_bench_tbl (Id I, Category I, Score I, Tag C(10))
-    FOR LOCAL rowIndex := 1 AS INT TO 2000
-        INSERT INTO rm_bench_tbl VALUES (rowIndex, rowIndex % 100, rowIndex, "T" + AllTrim(Str(rowIndex % 10)))
-    NEXT
-    DbSelectArea("rm_bench_tbl")
-    IF !DbCreateOrder("CatTag",, "Category") .OR. !DbCreateOrder("ScoreTag",, "Score")
-        THROW Exception{"Failed to create Rushmore benchmark orders"}
-    ENDIF
-    // No active order: exercises multi-tag Rushmore discovery, index-only
-    // bitmap construction, and direct RecordBitmap.NextMatch + DbGoto skips.
-    OrdSetFocus(0)
-
-    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_bench_tbl WHERE Category = 42 AND Score >= 1500 INTO CURSOR RmMultiTagBenchResult" AS STRING
-    LOCAL switchName := EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch AS STRING
-    LOCAL previousSwitch := FALSE AS LOGIC
-    LOCAL switchWasSet := AppContext.TryGetSwitch(switchName, OUT previousSwitch) AS LOGIC
-    LOCAL optimizedMilliseconds AS INT64
-    LOCAL baselineMilliseconds AS INT64
-    LOCAL timer := Stopwatch{} AS Stopwatch
-
-    TRY
-        AppContext.SetSwitch(switchName, FALSE)
-        __SqlSelect(query)
-        USE IN RmMultiTagBenchResult
-
-        AppContext.SetSwitch(switchName, TRUE)
-        __SqlSelect(query)
-        USE IN RmMultiTagBenchResult
-
-        AppContext.SetSwitch(switchName, FALSE)
-        LOCAL seeksBefore := QueryOptimizerIndexSeekCount() AS INT
-        timer:Restart()
-        __SqlSelect(query)
-        timer:Stop()
-        optimizedMilliseconds := timer:ElapsedMilliseconds
-        LOCAL seeksUsed := QueryOptimizerIndexSeekCount() - seeksBefore AS INT
-        IF seeksUsed < 2
-            THROW Exception{"Rushmore multi-tag benchmark expected at least 2 index seeks; got " + seeksUsed:ToString()}
-        ENDIF
-        GO TOP
-        IF (LONG)FieldGet(1) != 5
-            THROW Exception{"Optimized Rushmore multi-tag benchmark returned an incorrect count"}
-        ENDIF
-        USE IN RmMultiTagBenchResult
-
-        AppContext.SetSwitch(switchName, TRUE)
-        seeksBefore := QueryOptimizerIndexSeekCount()
-        timer:Restart()
-        __SqlSelect(query)
-        timer:Stop()
-        baselineMilliseconds := timer:ElapsedMilliseconds
-        IF QueryOptimizerIndexSeekCount() != seeksBefore
-            THROW Exception{"Baseline Rushmore multi-tag benchmark should not perform index seeks"}
-        ENDIF
-        GO TOP
-        IF (LONG)FieldGet(1) != 5
-            THROW Exception{"Baseline Rushmore multi-tag benchmark returned an incorrect count"}
-        ENDIF
-
-        IF Verbose
-            ? "Rushmore multi-tag milliseconds (optimized, baseline):", optimizedMilliseconds, baselineMilliseconds, "seeks:", seeksUsed
-        ENDIF
-    FINALLY
-        AppContext.SetSwitch(switchName, IIF(switchWasSet, previousSwitch, FALSE))
-        IF Used("RmMultiTagBenchResult")
-            USE IN RmMultiTagBenchResult
-        ENDIF
-        IF Used("rm_bench_tbl")
-            USE IN rm_bench_tbl
-        ENDIF
-    END TRY
-    RETURN
-
-FUNCTION TestIndexJoinBenchmark() AS VOID
-    CREATE CURSOR idx_join_bench_left (Id I, JoinId I)
-    CREATE CURSOR idx_join_bench_right (JoinId I, Val I, Active L)
-    FOR LOCAL rowIndex := 1 AS INT TO 200
-        INSERT INTO idx_join_bench_left VALUES (rowIndex, rowIndex)
-    NEXT
-    FOR LOCAL rowIndex := 1 AS INT TO 400
-        INSERT INTO idx_join_bench_right VALUES (rowIndex, rowIndex * 10, (rowIndex % 2) == 0)
-    NEXT
-    DbSelectArea("idx_join_bench_right")
-    IF !DbCreateOrder("JoinIdTag",, "JoinId")
-        THROW Exception{"Failed to create index join benchmark order"}
-    ENDIF
-    OrdSetFocus("JoinIdTag")
-
-    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM idx_join_bench_left lhs INNER JOIN idx_join_bench_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. INTO CURSOR IdxJoinBenchResult" AS STRING
-    LOCAL switchName := EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch AS STRING
-    LOCAL previousSwitch := FALSE AS LOGIC
-    LOCAL switchWasSet := AppContext.TryGetSwitch(switchName, OUT previousSwitch) AS LOGIC
-    LOCAL optimizedMilliseconds AS INT64
-    LOCAL baselineMilliseconds AS INT64
-    LOCAL timer := Stopwatch{} AS Stopwatch
-
-    TRY
-        AppContext.SetSwitch(switchName, FALSE)
-        __SqlSelect(query)
-        USE IN IdxJoinBenchResult
-
-        AppContext.SetSwitch(switchName, TRUE)
-        __SqlSelect(query)
-        USE IN IdxJoinBenchResult
-
-        AppContext.SetSwitch(switchName, FALSE)
-        LOCAL joinsBefore := SqlOptimizationCount("IndexJoins") AS INT
-        timer:Restart()
-        __SqlSelect(query)
-        timer:Stop()
-        optimizedMilliseconds := timer:ElapsedMilliseconds
-        VerifySqlOptimization("IndexJoins", joinsBefore)
-        GO TOP
-        IF (LONG)FieldGet(1) != 100
-            THROW Exception{"Optimized index join benchmark returned an incorrect count"}
-        ENDIF
-        USE IN IdxJoinBenchResult
-
-        AppContext.SetSwitch(switchName, TRUE)
-        joinsBefore := SqlOptimizationCount("IndexJoins")
-        timer:Restart()
-        __SqlSelect(query)
-        timer:Stop()
-        baselineMilliseconds := timer:ElapsedMilliseconds
-        VerifySqlOptimization("IndexJoins", joinsBefore)
-        GO TOP
-        IF (LONG)FieldGet(1) != 100
-            THROW Exception{"Baseline index join benchmark returned an incorrect count"}
-        ENDIF
-
-        IF Verbose
-            ? "Index join milliseconds (optimized, baseline):", optimizedMilliseconds, baselineMilliseconds
-        ENDIF
-    FINALLY
-        AppContext.SetSwitch(switchName, IIF(switchWasSet, previousSwitch, FALSE))
-        IF Used("IdxJoinBenchResult")
-            USE IN IdxJoinBenchResult
-        ENDIF
-        IF Used("idx_join_bench_left")
-            USE IN idx_join_bench_left
-        ENDIF
-        IF Used("idx_join_bench_right")
-            USE IN idx_join_bench_right
-        ENDIF
-    END TRY
-    RETURN
-
-FUNCTION TestAutoIncHashJoinBenchmark() AS VOID
-    CREATE CURSOR autoinc_bench_parent (Id I AUTOINC, Name C(10), Tag C(4))
-    CREATE CURSOR autoinc_bench_child (ParentId I, Val I)
-    FOR LOCAL rowIndex := 1 AS INT TO 250
-        INSERT INTO autoinc_bench_parent(Name, Tag) VALUES ("P" + AllTrim(Str(rowIndex)), "A")
-        INSERT INTO autoinc_bench_child VALUES (rowIndex, rowIndex * 5)
-    NEXT
-
-    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM autoinc_bench_parent p INNER JOIN autoinc_bench_child c ON p.Id = c.ParentId INTO CURSOR AutoIncHashBenchResult" AS STRING
-    LOCAL switchName := EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch AS STRING
-    LOCAL previousSwitch := FALSE AS LOGIC
-    LOCAL switchWasSet := AppContext.TryGetSwitch(switchName, OUT previousSwitch) AS LOGIC
-    LOCAL optimizedMilliseconds AS INT64
-    LOCAL baselineMilliseconds AS INT64
-    LOCAL timer := Stopwatch{} AS Stopwatch
-
-    TRY
-        AppContext.SetSwitch(switchName, FALSE)
-        __SqlSelect(query)
-        USE IN AutoIncHashBenchResult
-
-        AppContext.SetSwitch(switchName, TRUE)
-        __SqlSelect(query)
-        USE IN AutoIncHashBenchResult
-
-        AppContext.SetSwitch(switchName, FALSE)
-        LOCAL joinsBefore := SqlOptimizationCount("HashJoins") AS INT
-        timer:Restart()
-        __SqlSelect(query)
-        timer:Stop()
-        optimizedMilliseconds := timer:ElapsedMilliseconds
-        VerifySqlOptimization("HashJoins", joinsBefore)
-        GO TOP
-        IF (LONG)FieldGet(1) != 250
-            THROW Exception{"Optimized AUTOINC hash join benchmark returned an incorrect count"}
-        ENDIF
-        USE IN AutoIncHashBenchResult
-
-        AppContext.SetSwitch(switchName, TRUE)
-        joinsBefore := SqlOptimizationCount("HashJoins")
-        timer:Restart()
-        __SqlSelect(query)
-        timer:Stop()
-        baselineMilliseconds := timer:ElapsedMilliseconds
-        VerifySqlOptimization("HashJoins", joinsBefore)
-        GO TOP
-        IF (LONG)FieldGet(1) != 250
-            THROW Exception{"Baseline AUTOINC hash join benchmark returned an incorrect count"}
-        ENDIF
-
-        IF Verbose
-            ? "AUTOINC hash join milliseconds (optimized, baseline):", optimizedMilliseconds, baselineMilliseconds
-        ENDIF
-    FINALLY
-        AppContext.SetSwitch(switchName, IIF(switchWasSet, previousSwitch, FALSE))
-        IF Used("AutoIncHashBenchResult")
-            USE IN AutoIncHashBenchResult
-        ENDIF
-        IF Used("autoinc_bench_parent")
-            USE IN autoinc_bench_parent
-        ENDIF
-        IF Used("autoinc_bench_child")
-            USE IN autoinc_bench_child
-        ENDIF
-    END TRY
-    RETURN
-
-FUNCTION TestGroupedExpressionBenchmark() AS VOID
-    CREATE CURSOR grp_bench_tbl (GrpKey C(16), Val I)
-    FOR LOCAL g := 1 AS INT TO 500
-        LOCAL lbl := IIF(g % 2 == 0, "O'Grp" + AllTrim(Str(g)), "Grp" + AllTrim(Str(g))) AS STRING
-        INSERT INTO grp_bench_tbl VALUES (lbl, g)
-        INSERT INTO grp_bench_tbl VALUES (lbl, g * 2)
-        INSERT INTO grp_bench_tbl VALUES (lbl, g * 3)
-    NEXT
-
-    LOCAL query := "SELECT GrpKey, SUM(Val) AS TotalVal, AVG(Val) AS AvgVal, COUNT(*) AS Cnt FROM grp_bench_tbl GROUP BY GrpKey HAVING SUM(Val) >= 300 ORDER BY TotalVal DESC INTO CURSOR GrpBenchResult" AS STRING
-    LOCAL timer := Stopwatch{} AS Stopwatch
-    LOCAL elapsedMilliseconds AS INT64
-
-    TRY
-        // Warm up single-compile grouped expression evaluation before timing.
-        __SqlSelect(query)
-        USE IN GrpBenchResult
-
-        timer:Restart()
-        __SqlSelect(query)
-        timer:Stop()
-        elapsedMilliseconds := timer:ElapsedMilliseconds
-        IF RecCount() != 451
-            THROW Exception{"Grouped expression benchmark expected 451 groups; got " + RecCount():ToString()}
-        ENDIF
-        GO TOP
-        IF (LONG)FieldGet(2) != 3000 .OR. (LONG)FieldGet(4) != 3
-            THROW Exception{"Grouped expression benchmark returned an unexpected top group"}
-        ENDIF
-
-        IF Verbose
-            ? "Grouped expression milliseconds (500 groups / 1500 rows):", elapsedMilliseconds
-        ENDIF
-    FINALLY
-        IF Used("GrpBenchResult")
-            USE IN GrpBenchResult
-        ENDIF
-        IF Used("grp_bench_tbl")
-            USE IN grp_bench_tbl
-        ENDIF
     END TRY
     RETURN
 

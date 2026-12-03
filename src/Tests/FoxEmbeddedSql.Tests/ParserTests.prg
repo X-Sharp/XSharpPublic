@@ -1,5 +1,6 @@
 ﻿// ParserTests.prg
 USING System
+USING XunitAssert := Xunit.Assert
 USING System.Diagnostics
 USING System.Collections.Generic
 USING System.Linq
@@ -10,27 +11,9 @@ USING XSharp.Data
 USING XSharp.Data.Query
 USING XSharp.VFP
 
-#include "foxcmd.xh"
-
-FUNCTION TestNewSqlFeatures() AS VOID
-    ? "Testing new SQL features..."
-
-    // Test SELECT parsing
-    TestSelectParsing()
-
-    // Test INSERT parsing
-    TestInsertParsing()
-
-    // Test parser-only promotion for DDL and DML grammar words
-    TestParserPromotedSqlWords()
-
-    // Test SELECT UDC functionality
-    TestSelectUDC()
-
-    RETURN
+#include "FoxProSql.xh"
 
 FUNCTION TestParserPromotedSqlWords() AS VOID
-    ? "Testing parser-promoted DDL and DML words..."
 
     VAR addTokens := XSqlLexer{"ALTER TABLE sample aDd cOlUmN extra C(10)"}:AllTokens()
     IF !ParserHasTokenType(addTokens, "aDd", XTokenType.ID) .OR. ;
@@ -188,23 +171,7 @@ FUNCTION ParserHasTokenType(tokens AS IList<XToken>, text AS STRING, tokenType A
     NEXT
     RETURN FALSE
 
-FUNCTION TestSelectUDC() AS VOID
-    ? "Testing SELECT UDC functionality..."
-
-    // This would test the actual UDC functionality if the table existed
-    // For now, we'll just show what would happen
-    IF Verbose
-        ? "SELECT UDCs have been defined in foxcmd.xh"
-        ? "- Basic SELECT: SELECT field1, field2 FROM table WHERE condition"
-        ? "- SELECT with DISTINCT: SELECT DISTINCT field1 FROM table"
-        ? "- SELECT with TOP: SELECT TOP 10 field1 FROM table"
-        ? "These UDCs map to the __SqlSelect function"
-    ENDIF
-
-    RETURN
-
 FUNCTION TestSelectParsing() AS VOID
-    ? "Testing SELECT parsing..."
 
     LOCAL selectSql AS STRING
     selectSql := "SELECT DISTINCT TOP 10 CustomerID, CompanyName, ContactName FROM Customers WHERE City = 'New York' ORDER BY CompanyName DESC, CustomerID ASC"
@@ -220,19 +187,11 @@ FUNCTION TestSelectParsing() AS VOID
            selectCtx:OrderByClause[1]:Descending
             THROW Exception{"ORDER BY should preserve both keys and their directions"}
         ENDIF
-        IF Verbose
-            ? "Successfully parsed SELECT statement"
-            ? "Top Count:", selectCtx:TopCount
-            ? "Is Distinct:", selectCtx:IsDistinct
-            ? "Select List Count:", selectCtx:SelectList:Count
-            ? "Table List Count:", selectCtx:TableList:Count
-            ? "Where Clause:", selectCtx:WhereClause
-            ? "Order By Clause:", selectCtx:OrderByClause
-
-            FOREACH VAR col IN selectCtx:SelectList
-                ? "  Column:", col:ToString()
-            NEXT
-        ENDIF
+        XunitAssert.Equal("10", selectCtx:TopCount)
+        XunitAssert.True(selectCtx:IsDistinct)
+        XunitAssert.Equal(3, selectCtx:SelectList:Count)
+        XunitAssert.Equal(1, selectCtx:TableList:Count)
+        XunitAssert.NotNull(selectCtx:WhereClause)
     ELSE
         THROW Exception{ "Failed to parse SELECT statement: " + parser:Error }
     ENDIF
@@ -635,7 +594,6 @@ FUNCTION TestSelectParsing() AS VOID
     RETURN
 
 FUNCTION TestInsertParsing() AS VOID
-    ? "Testing INSERT parsing..."
 
     LOCAL insertSql AS STRING
     insertSql := "INSERT INTO Employees (FirstName, LastName, Salary) VALUES ('John', 'Doe', 50000)"
@@ -649,20 +607,12 @@ FUNCTION TestInsertParsing() AS VOID
         THROW Exception{"Failed to parse INSERT statement: " + parser:Error}
     ENDIF
 
-    IF Verbose
-        ? "Successfully parsed INSERT statement"
-        ? "Table Name:", insertCtx:TableName
-        ? "Column List Count:", insertCtx:ColumnList:Count
-        ? "Value List Count:", insertCtx:ValueList:Count
-
-        FOREACH VAR col IN insertCtx:ColumnList
-            ? "  Column:", col
-        NEXT
-
-        FOREACH VAR val IN insertCtx:ValueList
-            ? "  Value:", val:ToString()
-        NEXT
-    ENDIF
+    XunitAssert.Equal("EMPLOYEES", insertCtx:TableName:ToUpperInvariant())
+    XunitAssert.Equal("FIRSTNAME,LASTNAME,SALARY", String.Join(",", insertCtx:ColumnList):ToUpperInvariant())
+    XunitAssert.Equal(3, insertCtx:ValueList:Count)
+    XunitAssert.Equal("'John'", insertCtx:ValueList[0]:ToString():Trim())
+    XunitAssert.Equal("'Doe'", insertCtx:ValueList[1]:ToString():Trim())
+    XunitAssert.Equal("50000", insertCtx:ValueList[2]:ToString():Trim())
 
     RETURN
 
@@ -681,32 +631,11 @@ FUNCTION TestFieldResolution() AS VOID
         THROW Exception{"Failed to parse: " + parser:Error}
     ENDIF
 
-    IF Verbose
-        ? "Successfully parsed SELECT statement"
-
-        ? "Original SELECT expressions:"
-        FOR VAR i := 0 TO selectCtx:SelectList:Count - 1
-            ? i"  {selectCtx:SelectList[i]:ToString()}"
-        NEXT
-
-        IF selectCtx:WhereClause != NULL
-            ? i"Original WHERE clause: {selectCtx:WhereClause:ToString()}"
-        ENDIF
-
-        ? "Available tables:"
-        FOREACH VAR table IN selectCtx:TableList
-            ? i"  {table}"
-        NEXT
-
-        ? "Resolved SELECT expressions:"
-        FOR VAR i := 0 TO selectCtx:SelectList:Count - 1
-            ? "  ", selectCtx:SelectList[i]:ToResolvedString(selectCtx:TableAliases)
-        NEXT
-
-        IF selectCtx:WhereClause != NULL
-            ? i"Resolved WHERE clause:", selectCtx:WhereClause:ToResolvedString(selectCtx:TableAliases)
-        ENDIF
-    ENDIF
+    XunitAssert.Equal("TABLE1->FIELD1", selectCtx:SelectList[0]:ToResolvedString(selectCtx:TableAliases):Trim():ToUpperInvariant())
+    XunitAssert.Equal("TABLE2->FIELD2", selectCtx:SelectList[1]:ToResolvedString(selectCtx:TableAliases):Trim():ToUpperInvariant())
+    VAR resolvedWhere := selectCtx:WhereClause:ToResolvedString(selectCtx:TableAliases):ToUpperInvariant()
+    XunitAssert.Contains("TABLE1->ID", resolvedWhere)
+    XunitAssert.Contains("TABLE2->ID", resolvedWhere)
 
     USE IN table1
     USE IN table2
@@ -729,23 +658,13 @@ FUNCTION TestTableResolution() AS VOID
         THROW Exception{"Failed to parse: " + parser:Error}
     ENDIF
 
-    IF Verbose
-        ? "Successfully parsed SELECT statement"
-        ? "Tables in FROM clause: " + String.Join(", ", selectCtx:TableList)
-
-        // Test individual expression dependencies
-        FOR LOCAL i := 0 AS INT TO selectCtx:SelectList:Count - 1
-            VAR expr := selectCtx:SelectList[i]
-            VAR exprDeps := expr:GetTableDependencies(selectCtx:TableAliases)
-            ? "Expression " + i:ToString() + " (" + expr:ToString() + ") depends on tables: " + String.Join(", ", exprDeps)
-        NEXT
-
-        // Test WHERE clause dependencies
-        IF selectCtx:WhereClause != NULL
-            VAR whereDeps := selectCtx:WhereClause:GetTableDependencies(selectCtx:TableAliases)
-            ? "WHERE clause depends on tables: " + String.Join(", ", whereDeps)
-        ENDIF
-    ENDIF
+    XunitAssert.Equal("CUSTOMERS,ORDERS", String.Join(",", selectCtx:TableList):ToUpperInvariant())
+    XunitAssert.Equal("CUSTOMERS", String.Join(",", selectCtx:SelectList[0]:GetTableDependencies(selectCtx:TableAliases)):ToUpperInvariant())
+    XunitAssert.Equal("ORDERS", String.Join(",", selectCtx:SelectList[1]:GetTableDependencies(selectCtx:TableAliases)):ToUpperInvariant())
+    VAR whereDeps := selectCtx:WhereClause:GetTableDependencies(selectCtx:TableAliases)
+    XunitAssert.Equal(2, whereDeps:Count)
+    XunitAssert.Contains("CUSTOMERS", String.Join(",", whereDeps):ToUpperInvariant())
+    XunitAssert.Contains("ORDERS", String.Join(",", whereDeps):ToUpperInvariant())
 
     // Verify parsing succeeded
     IF selectCtx:TableList:Count == 0 .OR. selectCtx:SelectList:Count == 0
@@ -768,10 +687,6 @@ FUNCTION TestTableResolution() AS VOID
     // Test another SQL statement with different constructs
     sql := "SELECT c.Name, o.Total FROM Customers c, Orders o WHERE c.Id = o.CustomerId AND o.Total > 100"
 
-    IF Verbose
-        ? ""
-        ? "Parsing SQL: " + sql
-    ENDIF
 
     lexer := XSqlLexer{sql}
     tokens := lexer:AllTokens()
@@ -782,16 +697,12 @@ FUNCTION TestTableResolution() AS VOID
         THROW Exception{"Failed to parse: " + parser:Error}
     ENDIF
 
-    IF Verbose
-        ? "Successfully parsed SELECT statement"
-        ? "Tables in FROM clause: " + String.Join(", ", selectCtx:TableList)
-
-        // Test WHERE clause dependencies
-        IF selectCtx:WhereClause != NULL
-            VAR whereDeps := selectCtx:WhereClause:GetTableDependencies(selectCtx:TableAliases)
-            ? "WHERE clause depends on tables: " + String.Join(", ", whereDeps)
-        ENDIF
-    ENDIF
+    XunitAssert.Equal("CUSTOMERS", String.Join(",", selectCtx:SelectList[0]:GetTableDependencies(selectCtx:TableAliases)):ToUpperInvariant())
+    XunitAssert.Equal("ORDERS", String.Join(",", selectCtx:SelectList[1]:GetTableDependencies(selectCtx:TableAliases)):ToUpperInvariant())
+    whereDeps := selectCtx:WhereClause:GetTableDependencies(selectCtx:TableAliases)
+    XunitAssert.Equal(2, whereDeps:Count)
+    XunitAssert.Contains("CUSTOMERS", String.Join(",", whereDeps):ToUpperInvariant())
+    XunitAssert.Contains("ORDERS", String.Join(",", whereDeps):ToUpperInvariant())
 
     // Verify parsing succeeded with aliases
     IF selectCtx:TableList:Count == 0 .OR. selectCtx:SelectList:Count == 0
@@ -803,54 +714,9 @@ FUNCTION TestTableResolution() AS VOID
 
     RETURN
 
-FUNCTION PrintContext(ctx AS XSharp.Parsers.SqlExpressionContext, depth := 0 AS INT)
-    IF Verbose
-        IF ctx IS SqlNameExpressionContext VAR s
-            ? STRING{c" ", depth*2} + "NAME: " + s:ToString()
-        ELSEIF ctx IS SqlLiteralExpressionContext VAR literal
-            ? STRING{c" ", depth*2} + "LITERAL: " + literal:ToString()
-        ELSEIF ctx IS SqlSimpleExpressionContext VAR s
-            ? STRING{c" ", depth*2} + "SIMPLE: " + s:ToString()
-        ELSEIF ctx IS SqlBinaryExpressionContext VAR binary
-            ? STRING{c" ", depth*2} + "BINARY: " + binary:Op:Text
-            PrintContext(binary:Left, depth + 1)
-            PrintContext(binary:Right, depth + 1)
-        ELSEIF ctx IS SqlCompositeExpressionContext VAR c
-            ? STRING{c" ", depth*2} + "COMPOSITE: " + c:ToString() + " NAMES: " + c:Names:Count:ToString()
-        ELSEIF ctx IS SqlParenExpressionContext VAR p
-            ? STRING{c" ", depth*2} + "PAREN: "
-            PrintContext(p:Expr, depth + 1)
-        ELSEIF ctx IS SqlPrefixExpressionContext VAR pr
-            ? STRING{c" ", depth*2} + "PREFIX: " + pr:Op:Text
-            PrintContext(pr:Expr, depth + 1)
-        ELSEIF ctx IS SqlLogicExpressionContext VAR l
-            ? STRING{c" ", depth*2} + "LOGIC: " + l:Op:Text
-            PrintContext(l:Left, depth + 1)
-            PrintContext(l:Right, depth + 1)
-        ELSEIF ctx IS SqlCompareExpressionContext VAR co
-            ? STRING{c" ", depth*2} + "COMPARE: " + co:Op:Text
-            PrintContext(co:Left, depth + 1)
-            PrintContext(co:Right, depth + 1)
-        ENDIF
-    ENDIF
-
-    RETURN
-
 FUNCTION TestSqlParser () AS VOID
-    VAR sCommand := "xi = 1 AND (yi+1)+table.zed = 2"
-    VAR lexer := XSqlLexer{sCommand}
-    VAR tokens := lexer:AllTokens()
-    var parser := SqlParser{XTokenList{tokens}}
-
-    IF Verbose
-        ? sCommand
-    ENDIF
-
-    VAR ctx := parser:ParseExpressionContext()
-    IF Verbose
-        ? ctx:ToString()
-        PrintContext(ctx)
-    ENDIF
+    VAR expression := ParseSqlExpressionForTest("xi = 1 AND (yi+1)+table.zed = 2")
+    XunitAssert.IsType<SqlLogicExpressionContext>(expression)
 
     VAR chainedComparison := ParseSqlExpressionForTest("a = b = c")
     IF !(chainedComparison IS SqlCompositeExpressionContext)
@@ -1094,8 +960,6 @@ FUNCTION TestSqlParser () AS VOID
         THROW Exception{"Parser accepted a dangling OR operator"}
     ENDIF
 
-    TestCreateViewAndAstChildTraversal()
-    TestVfp9SqlSyntaxParsing()
 RETURN
 
 FUNCTION TestVfp9SqlSyntaxParsing() AS VOID

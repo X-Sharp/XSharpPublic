@@ -1,3 +1,0 @@
-// Experimental embedded SQL commands used only by this test program.
-// Runtime-tested commands are defined in src/Common/FoxProSql.xh.
-#include "FoxProSql.xh"

@@ -1,0 +1,62 @@
+﻿USING System
+USING XSharp.VFP
+
+FUNCTION RunInEmbeddedSqlScope(work AS Action, disableOptimizations AS LOGIC) AS VOID
+    LOCAL switchName := EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch AS STRING
+    LOCAL previousSwitch := FALSE AS LOGIC
+    AppContext.TryGetSwitch(switchName, OUT previousSwitch)
+    LOCAL previousDialect := RuntimeState.Dialect AS XSharpDialect
+    VAR previousAutoLock := RuntimeState.AutoLock
+    VAR previousAutoUnlock := RuntimeState.AutoUnLock
+    LOCAL previousRdd := RddSetDefault() AS STRING
+    LOCAL previousFloatDelta := RuntimeState.FloatDelta AS REAL8
+    LOCAL previousDirectory := Environment.CurrentDirectory AS STRING
+    LOCAL previousDefault := SetDefault() AS STRING
+    LOCAL previousPath := SetPath() AS STRING
+    LOCAL previousAutoOpen := RuntimeState.GetValue<LOGIC>(Set.AutoOpen) AS LOGIC
+    LOCAL previousDeleted := SetDeleted() AS LOGIC
+    LOCAL previousErrorBlock := ErrorBlock() AS USUAL
+    LOCAL folder := System.IO.Path.Combine(System.IO.Path.GetTempPath(), ;
+        "FoxEmbeddedSql-" + Guid.NewGuid():ToString("N")) AS STRING
+
+    System.IO.Directory.CreateDirectory(folder)
+    TRY
+        // The xUnit host has no XSharp entry point to select the FoxPro dialect.
+        RuntimeState.Dialect := XSharpDialect.FoxPro
+        RuntimeState.AutoLock := { => __FoxAutoLock() }
+        RuntimeState.AutoUnLock := { => __FoxAutoUnLock() }
+        RddSetDefault("DBFVFP")
+        // DBC scenarios need their structural indexes opened automatically.
+        RuntimeState.SetValue(Set.AutoOpen, TRUE)
+        SetDefault(folder)
+        AppContext.SetSwitch(switchName, disableOptimizations)
+        // Dedicated FLOATDELTA scenarios set their own nonzero values.
+        RuntimeState.FloatDelta := 0
+        ErrorBlock({|error| ThrowEmbeddedSqlTestError(error)})
+        work()
+    FINALLY
+        TRY
+            ErrorBlock(previousErrorBlock)
+            __VFPCloseDatabases(TRUE)
+        FINALLY
+            AppContext.SetSwitch(switchName, previousSwitch)
+            RuntimeState.FloatDelta := previousFloatDelta
+            SetDeleted(previousDeleted)
+            RuntimeState.SetValue(Set.AutoOpen, previousAutoOpen)
+            RuntimeState.Dialect := previousDialect
+            RuntimeState.AutoLock := previousAutoLock
+            RuntimeState.AutoUnLock := previousAutoUnlock
+            RddSetDefault(previousRdd)
+            SetDefault(previousDefault)
+            SetPath(previousPath)
+            Environment.CurrentDirectory := previousDirectory
+            System.IO.Directory.Delete(folder, TRUE)
+        END TRY
+    END TRY
+    RETURN
+
+FUNCTION ThrowEmbeddedSqlTestError(oError AS OBJECT) AS USUAL
+    IF oError IS Exception VAR ex
+        THROW ex
+    ENDIF
+    THROW Exception{"Unexpected embedded SQL runtime error"}

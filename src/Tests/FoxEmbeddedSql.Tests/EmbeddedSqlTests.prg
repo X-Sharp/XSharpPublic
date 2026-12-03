@@ -208,6 +208,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
 
     PUBLIC CLASS OptimizerTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TypedEqualityBitmaps(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestTypedEqualityBitmaps() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD IndexedOrPredicate(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestIndexedOrPredicate() }, disableOptimizations)
             RETURN

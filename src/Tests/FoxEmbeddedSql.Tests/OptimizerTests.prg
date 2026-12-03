@@ -811,6 +811,65 @@ FUNCTION TestIndexedOrPredicate() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestTypedEqualityBitmaps() AS VOID
+    LOCAL enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
+    LOCAL savedAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+    LOCAL savedDelta := RuntimeState.FloatDelta AS REAL8
+    CREATE CURSOR typed_bitmap_rows (Id I, Qty N(8,2) NULL, DayVal D NULL, Label C(2), Flag L, Units I)
+    TRY
+        RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+        INSERT INTO typed_bitmap_rows VALUES (1, 1.25, {^2024-01-02}, "AB", .T., 0)
+        INSERT INTO typed_bitmap_rows VALUES (2, 1.25, {^2024-01-02}, "AB", .T., 1)
+        INSERT INTO typed_bitmap_rows VALUES (3, .NULL., .NULL., "AC", .F., 1)
+        INSERT INTO typed_bitmap_rows VALUES (4, 2.5, SToD(""), "AC", .F., 0)
+        DbSelectArea("typed_bitmap_rows")
+        IF !DbCreateOrder("QtyTag",, "Qty") .OR. !DbCreateOrder("DayTag",, "DayVal") .OR. ;
+           !DbCreateOrder("LabelTag",, "Label") .OR. !DbCreateOrder("FlagTag",, "Flag")
+            THROW Exception{"Could not create typed equality orders"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+
+        FOREACH VAR predicate IN <STRING>{"Qty = 1.25", "DayVal = {^2024-01-02}", "Label = 'AB'"}
+            LOCAL plans := SqlOptimizationCount("IndexedOrPlans") AS INT
+            __SqlSelect("SELECT Id FROM typed_bitmap_rows WHERE " + predicate + ;
+                " OR Units = 1 ORDER BY Id INTO CURSOR typed_bitmap_result")
+            VerifyTable(3, predicate + " OR residual", TRUE, {{1}, {2}, {3}})
+            IF (SqlOptimizationCount("IndexedOrPlans") > plans) != enabled
+                THROW Exception{"Unexpected indexed OR selection for " + predicate}
+            ENDIF
+        NEXT
+
+        LOCAL negated := SqlOptimizationCount("NegatedBitmapPlans") AS INT
+        SELECT Id FROM typed_bitmap_rows WHERE NOT (Qty = 1.25 AND DayVal = {^2024-01-02} AND Units = 1) ;
+            ORDER BY Id INTO CURSOR typed_bitmap_result
+        VerifyTable(2, "NOT rechecks nullable numeric and date operands", TRUE, {{1}, {4}})
+        VerifySqlOptimization("NegatedBitmapPlans", negated)
+
+        LOCAL before := SqlOptimizationCount("IndexedOrPlans") AS INT
+        SELECT Id FROM typed_bitmap_rows WHERE Flag = .T. OR Units = 1 ORDER BY Id INTO CURSOR typed_bitmap_result
+        VerifyTable(3, "Logical predicates use ordinary SQL comparison", TRUE, {{1}, {2}, {3}})
+        RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+        SELECT Id FROM typed_bitmap_rows WHERE Label = 'A' OR Units = 1 ORDER BY Id INTO CURSOR typed_bitmap_result
+        VerifyTable(4, "ANSI OFF preserves prefix matches", TRUE, {{1}, {2}, {3}, {4}})
+        RuntimeState.FloatDelta := 0.02
+        SELECT Id FROM typed_bitmap_rows WHERE Qty = 1.26 OR Units = 1 ORDER BY Id INTO CURSOR typed_bitmap_result
+        VerifyTable(3, "Approximate numeric equality falls back", TRUE, {{1}, {2}, {3}})
+        IF SqlOptimizationCount("IndexedOrPlans") != before
+            THROW Exception{"Unsupported equality settings should use ordinary WHERE evaluation"}
+        ENDIF
+    FINALLY
+        RuntimeState.FloatDelta := savedDelta
+        RuntimeState.SetValue(Set.SqlAnsi, savedAnsi)
+        IF Used("typed_bitmap_result")
+            USE IN typed_bitmap_result
+        ENDIF
+        IF Used("typed_bitmap_rows")
+            USE IN typed_bitmap_rows
+        ENDIF
+    END TRY
+    RETURN
+
 FUNCTION TestNegatedBitmapPredicate() AS VOID
     LOCAL optimizationsEnabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
     LOCAL expectedSeeks := IIF(optimizationsEnabled, 1, 0) AS INT

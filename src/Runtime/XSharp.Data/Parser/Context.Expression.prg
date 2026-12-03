@@ -195,6 +195,11 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
             NEXT
         ENDIF
 
+    METHOD IsMemoryVariable(tableAliases AS IDictionary<STRING,STRING>) AS LOGIC
+        RETURN !String.IsNullOrEmpty(SELF:Table) .AND. ;
+               String.Equals(SELF:Table, "m", StringComparison.OrdinalIgnoreCase) .AND. ;
+               (tableAliases == NULL .OR. !tableAliases:ContainsKey(SELF:Table))
+
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
         IF Tokens != NULL .AND. Tokens:Count > 0
             sb:Append(Tokens[0]:Leadingws)
@@ -202,7 +207,7 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         IF !String.IsNullOrEmpty(Table)
             // If we have a table qualifier, convert TABLE.FIELD to TABLE->FIELD
             LOCAL tableName AS STRING
-            IF !tableAliases:TryGetValue(Table, OUT tableName)
+            IF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT tableName)
                 tableName := Table
             ENDIF
             sb:Append(tableName)
@@ -211,11 +216,13 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         ELSE
             // For unqualified fields, we need to resolve them based on available tables
             VAR matchingTables := List<STRING>{}
-            FOREACH VAR table IN tableAliases:Values
-                IF FieldInTable(table, Name)
-                    matchingTables:Add(table)
-                ENDIF
-            NEXT
+            IF tableAliases != NULL
+                FOREACH VAR table IN tableAliases:Values
+                    IF FieldInTable(table, Name)
+                        matchingTables:Add(table)
+                    ENDIF
+                NEXT
+            ENDIF
 
             IF matchingTables:Count == 0
                 // Field doesn't exist in any table - just output the name
@@ -236,11 +243,11 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         // If we have a table qualifier, add that table to dependencies
         IF !String.IsNullOrEmpty(Table)
             LOCAL tableName AS STRING
-            IF !tableAliases:TryGetValue(Table, OUT tableName)
+            IF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT tableName)
                 tableName := Table
             ENDIF
             result:Add(tableName)
-        ELSE
+        ELSEIF tableAliases != NULL
             // For unqualified fields, find which tables contain this field
             VAR matchingTables := List<STRING>{}
             FOREACH VAR table IN tableAliases:Values

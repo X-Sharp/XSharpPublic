@@ -185,7 +185,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN FindMembershipCandidate(logicExpression:Right, aliases, tableName, subqueryResults)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR inExpression .AND. inExpression:IsIn()
             IF !HasPreparedSubqueryValues(inExpression, subqueryResults) .OR. ;
-               HasExternalSubqueryReference(inExpression:Subquery) .OR. ;
+               HasExternalSubqueryReference(inExpression:Subquery, aliases) .OR. ;
                !(inExpression:ValueExpression IS SqlNameExpressionContext VAR field) .OR. ;
                String.IsNullOrEmpty(field:Table)
                 RETURN NULL
@@ -258,13 +258,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF subqueryExpression:IsQuantified()
                 RETURN TRUE
             ELSEIF subqueryExpression:IsScalar()
-                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery) .AND. ;
+                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery, outerAliases) .AND. ;
                        !IsSafeCorrelatedCandidate(subqueryExpression:Subquery, outerAliases, TRUE)
             ELSEIF subqueryExpression:IsExists()
-                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery) .AND. ;
+                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery, outerAliases) .AND. ;
                        !IsSafeCorrelatedCandidate(subqueryExpression:Subquery, outerAliases, FALSE)
             ELSEIF subqueryExpression:IsIn()
-                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery)
+                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery, outerAliases)
             ENDIF
         ENDIF
         LOCAL found := FALSE AS LOGIC
@@ -274,7 +274,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD IsSafeMembershipOperand(expression AS SqlExpressionContext, ;
         outerAliases AS Dictionary<STRING,STRING>) AS LOGIC
         IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
-            RETURN !HasExternalSubqueryReference(scalarExpression:Subquery) .OR. ;
+            RETURN !HasExternalSubqueryReference(scalarExpression:Subquery, outerAliases) .OR. ;
                    IsSafeCorrelatedCandidate(scalarExpression:Subquery, outerAliases, TRUE)
         ELSEIF expression IS SqlNameExpressionContext VAR field
             IF String.IsNullOrEmpty(field:Table) .OR. !outerAliases:ContainsKey(field:Table)
@@ -328,10 +328,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                                      IsNumericMembershipOperand(comparison:Right, outerAliases, subqueryResults)))
         ELSEIF expression IS SqlSubqueryExpressionContext VAR inExpression .AND. inExpression:IsIn()
             RETURN HasPreparedSubqueryValues(inExpression, subqueryResults) .AND. ;
-                   !HasExternalSubqueryReference(inExpression:Subquery) .AND. ;
+                   !HasExternalSubqueryReference(inExpression:Subquery, outerAliases) .AND. ;
                    IsSafeMembershipOperand(inExpression:ValueExpression, outerAliases)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
-            RETURN !HasExternalSubqueryReference(existsExpression:Subquery) .OR. ;
+            RETURN !HasExternalSubqueryReference(existsExpression:Subquery, outerAliases) .OR. ;
                    IsSafeCorrelatedCandidate(existsExpression:Subquery, outerAliases, FALSE)
         ENDIF
         RETURN FALSE
@@ -394,7 +394,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD TryCreateCorrelatedInPlan(inExpression AS SqlSubqueryExpressionContext, ;
         outerTableAliases AS Dictionary<STRING,STRING>, outerTableName AS STRING) AS SqlCorrelatedInPlan
         VAR subquery := inExpression:Subquery
-        IF !HasExternalSubqueryReference(subquery) .OR. ;
+        IF !HasExternalSubqueryReference(subquery, outerTableAliases) .OR. ;
            HasUnsupportedSubqueryCorrelation(subquery, outerTableAliases) .OR. ;
            subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
            subquery:Joins:Count != 0 .OR. subquery:GroupByItems:Count != 0 .OR. ;

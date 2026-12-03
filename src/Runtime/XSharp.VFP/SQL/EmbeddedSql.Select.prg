@@ -694,9 +694,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL havingCodeBlock := state:HavingCodeBlock AS SqlExpressionPlan
         LOCAL recordCount := 0 AS DWORD
         LOCAL rowSource := state:AccessPlan:RowSource AS ISqlSelectRowSource
+        LOCAL primarySourceArea := IIF(ALen(tableNames) >= 1, RuntimeState.Workareas:FindAlias((STRING)tableNames[1]), 0) AS DWORD
         LOCAL continueProcessing := TRUE AS LOGIC
 
         DO WHILE continueProcessing .AND. rowSource:MoveNext()
+            IF primarySourceArea > 0 .AND. DbSelect() != primarySourceArea
+                DbSelectArea(primarySourceArea)
+            ENDIF
             LOCAL includeRecord := TRUE AS LOGIC
 
             // Join predicates run before WHERE, matching row-combination semantics.

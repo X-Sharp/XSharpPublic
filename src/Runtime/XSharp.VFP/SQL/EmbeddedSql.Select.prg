@@ -134,6 +134,7 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC MembershipScanned AS INT
     INTERNAL STATIC DerivedTableExecutions AS INT
     INTERNAL STATIC MultiTableCandidatePlans AS INT
+    INTERNAL STATIC WherePrefilteredJoins AS INT
     INTERNAL STATIC NegatedBitmapPlans AS INT
     INTERNAL STATIC IndexedOrPlans AS INT
     INTERNAL STATIC IndexedOrResidualEvaluations AS INT
@@ -434,9 +435,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             VAR expressionEvaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults}
             VAR wherePlan := PrepareSelectWherePlan(selectCtx, tableNames, expressionEvaluationContext)
-            VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext)
+            VAR multiTableWhereCandidates := PrepareMultiTableWhereCandidates(selectCtx, tableNames, wherePlan, ;
+                hasOuterJoin, outerJoinState)
+            VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
+                wherePlan, multiTableWhereCandidates)
             VAR accessPlan := PrepareSelectAccessPlan(selectCtx, tableNames, wherePlan, joinPlan, ;
-                hasOuterJoin, subqueryResults, outerJoinState)
+                hasOuterJoin, subqueryResults, outerJoinState, multiTableWhereCandidates)
 
             VAR aggregationContext := PrepareSelectAggregation(selectCtx, expressionEvaluationContext, hasStarSelection)
             LOCAL aggregateMode := aggregationContext != NULL AS LOGIC

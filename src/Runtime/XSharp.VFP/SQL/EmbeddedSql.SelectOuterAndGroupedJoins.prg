@@ -206,8 +206,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FOR LOCAL i := 0 AS INT TO tableCount - 1
             tableNames[i + 1] := (STRING)selectCtx:TableList[i]
         NEXT
-        VAR sourceRecords := CollectJoinSourceRecords(selectCtx, physicalRecordOrder, runtimeState)
+        LOCAL hasPrefilteredSource := FALSE AS LOGIC
+        VAR sourceRecords := CollectJoinSourceRecords(selectCtx, physicalRecordOrder, runtimeState, OUT hasPrefilteredSource)
         VAR joinCodeBlocks := CompileJoinPredicatePlans(selectCtx)
+        LOCAL recordedPrefilteredJoin := FALSE AS LOGIC
 
         FOREACH VAR firstRecord IN sourceRecords[0]
             VAR row := LONG[]{tableCount}
@@ -228,7 +230,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL hashLookup AS SqlJoinHashLookup
             LOCAL indexLookup AS SqlJoinIndexLookup
             TryCreateStepJoinLookup(selectCtx, tableNames, joinIndex, physicalRecordOrder, ;
-                rows:Count, rightRecords, OUT indexLookup, OUT hashLookup)
+                rightAliasesLeft, outOfScopeTargets != NULL, rows:Count, rightRecords, ;
+                OUT indexLookup, OUT hashLookup)
+            IF !recordedPrefilteredJoin .AND. hasPrefilteredSource .AND. (indexLookup != NULL .OR. hashLookup != NULL)
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
+                recordedPrefilteredJoin := TRUE
+            ENDIF
 
             VAR predicatePlan := joinCodeBlocks[joinIndex]
             FOREACH VAR leftRow IN rows
@@ -312,11 +319,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN FALSE
 
     PRIVATE STATIC METHOD TryCreateStepJoinLookup(selectCtx AS FoxSelectContext, tableNames AS STRING[], ;
-        joinIndex AS INT, physicalRecordOrder AS LOGIC, leftRowCount AS INT, rightRecords AS IList<LONG>, ;
+        joinIndex AS INT, physicalRecordOrder AS LOGIC, rightAliasesLeft AS LOGIC, hasOutOfScopeTargets AS LOGIC, ;
+        leftRowCount AS INT, rightRecords AS IList<LONG>, ;
         indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup) AS VOID
         indexLookup := NULL
         hashLookup := NULL
-        IF physicalRecordOrder .OR. leftRowCount <= 0 .OR. rightRecords:Count <= 0
+        IF physicalRecordOrder .OR. rightAliasesLeft .OR. leftRowCount <= 0 .OR. rightRecords:Count <= 0
             RETURN
         ENDIF
         VAR joinContext := selectCtx:Joins[joinIndex]
@@ -325,15 +333,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             outerTables:Add(tableNames[sourceIndex])
         NEXT
         VAR rightTableName := tableNames[joinIndex + 2]
-        indexLookup := TryCreateJoinIndexLookup(joinContext:OnClause, selectCtx:TableAliases, ;
-            outerTables, rightTableName, rightRecords)
+        LOCAL allowWhereEquiKeys := !hasOutOfScopeTargets .AND. !HasOuterJoin(selectCtx) .AND. ;
+            selectCtx:WhereClause != NULL .AND. ;
+            !HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases) .AND. ;
+            !ContainsPotentiallyVolatileExpression(selectCtx:WhereClause) AS LOGIC
+
+        TrySelectJoinLookup(joinContext:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
+            selectCtx:TableAliases, outerTables, rightTableName, leftRowCount, rightRecords:Count, ;
+            rightRecords, NULL, NULL, OUT indexLookup, OUT hashLookup)
         IF indexLookup != NULL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
-            RETURN
-        ENDIF
-        hashLookup := TryCreateJoinHashLookup(joinContext:OnClause, selectCtx:TableAliases, ;
-            outerTables, rightTableName, rightRecords)
-        IF hashLookup != NULL
+        ELSEIF hashLookup != NULL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
         ENDIF
         RETURN
@@ -408,26 +418,75 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD BuildGroupedJoinRows(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
         runtimeState AS SqlOuterJoinRuntimeState) AS List<LONG[]>
-        VAR sourceRecords := CollectJoinSourceRecords(selectCtx, physicalRecordOrder, runtimeState)
+        VAR sourceRecords := CollectJoinSourceRecords(selectCtx, physicalRecordOrder, runtimeState, OUT VAR _)
         VAR plans := CompileJoinPredicatePlans(selectCtx)
         RETURN BuildGroupedJoinNodeRows(selectCtx:FromRoot, selectCtx, sourceRecords, plans, runtimeState)
 
+    PRIVATE STATIC METHOD HasRightOrFullJoin(selectCtx AS FoxSelectContext) AS LOGIC
+        FOREACH VAR joinContext IN selectCtx:Joins
+            IF joinContext:Kind == FoxSelectJoinKind.Right .OR. joinContext:Kind == FoxSelectJoinKind.Full
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
     PRIVATE STATIC METHOD CollectJoinSourceRecords(selectCtx AS FoxSelectContext, ;
-        physicalRecordOrder AS LOGIC, runtimeState AS SqlOuterJoinRuntimeState) AS List<List<LONG>>
+        physicalRecordOrder AS LOGIC, runtimeState AS SqlOuterJoinRuntimeState, ;
+        hasPrefilteredSource OUT LOGIC) AS List<List<LONG>>
+        hasPrefilteredSource := FALSE
         VAR sourceRecords := List<List<LONG>>{selectCtx:TableList:Count}
         LOCAL nullRecordNumbers := IIF(runtimeState != NULL, runtimeState:OuterNullRecordNumbers, NULL) AS LONG[]
+
+        LOCAL whereBitmaps := NULL AS Dictionary<STRING, RecordBitmap>
+        LOCAL hasOuter := HasOuterJoin(selectCtx) AS LOGIC
+        LOCAL hasRightOrFull := HasRightOrFullJoin(selectCtx) AS LOGIC
+        IF !physicalRecordOrder .AND. SqlOptimizationsEnabled() .AND. selectCtx:WhereClause != NULL .AND. ;
+           !selectCtx:HasNestedJoinGroups .AND. ;
+           (!hasOuter .OR. !hasRightOrFull) .AND. ;
+           !HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases) .AND. ;
+           !ContainsPotentiallyVolatileExpression(selectCtx:WhereClause)
+            VAR tableRecordCounts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
+            VAR areaScope := SqlWorkAreaScope.Capture()
+            LOCAL hasDuplicateTable := FALSE AS LOGIC
+            FOR LOCAL sourceIndex := 0 AS INT TO selectCtx:TableList:Count - 1
+                VAR tableName := (STRING)selectCtx:TableList[sourceIndex]
+                IF tableRecordCounts:ContainsKey(tableName)
+                    hasDuplicateTable := TRUE
+                    EXIT
+                ENDIF
+                (tableName)->DbSelectArea()
+                tableRecordCounts[tableName] := (LONG)(tableName)->RecCount()
+            NEXT
+            areaScope:Restore()
+            IF !hasDuplicateTable
+                VAR plan := QueryOptimizer.OptimizeMultiTableQuery( ;
+                    selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts)
+                IF plan != NULL .AND. plan:CandidateBitmaps:Count > 0
+                    whereBitmaps := plan:CandidateBitmaps
+                ENDIF
+            ENDIF
+        ENDIF
+
         FOR LOCAL sourceIndex := 0 AS INT TO selectCtx:TableList:Count - 1
             VAR tableName := (STRING)selectCtx:TableList[sourceIndex]
+            LOCAL excludedRecNo := IIF(nullRecordNumbers != NULL, nullRecordNumbers[sourceIndex + 1], 0) AS LONG
+            LOCAL canPrefilter := whereBitmaps != NULL .AND. (!hasOuter .OR. sourceIndex == 0) AS LOGIC
+            LOCAL candidateBitmap := NULL AS RecordBitmap
             VAR tableRecords := List<LONG>{}
-            (tableName)->DbGoTop()
-            DO WHILE !(tableName)->Eof()
-                VAR sourceRecord := (LONG)(tableName)->RecNo()
-                IF nullRecordNumbers == NULL .OR. ;
-                   nullRecordNumbers[sourceIndex + 1] != sourceRecord
-                    tableRecords:Add(sourceRecord)
-                ENDIF
-                (tableName)->DbSkip(1)
-            ENDDO
+            IF canPrefilter .AND. whereBitmaps:TryGetValue(tableName, OUT candidateBitmap) .AND. ;
+               !candidateBitmap:IsAllMatch()
+                tableRecords := MaterializeCandidateRecordList(tableName, candidateBitmap, excludedRecNo)
+                hasPrefilteredSource := TRUE
+            ELSE
+                (tableName)->DbGoTop()
+                DO WHILE !(tableName)->Eof()
+                    VAR sourceRecord := (LONG)(tableName)->RecNo()
+                    IF excludedRecNo == 0 .OR. excludedRecNo != sourceRecord
+                        tableRecords:Add(sourceRecord)
+                    ENDIF
+                    (tableName)->DbSkip(1)
+                ENDDO
+            ENDIF
             IF physicalRecordOrder
                 tableRecords:Sort()
             ENDIF

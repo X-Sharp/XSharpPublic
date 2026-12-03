@@ -281,5 +281,20 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD IndexSafetyAndCoverageGuards(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestIndexSafetyAndCoverageGuards() }, disableOptimizations)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD JoinWhereBitmapIntegration(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestJoinWhereBitmapIntegration() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CommaAndMultiwayJoinOptimization(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestCommaAndMultiwayJoinOptimization() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD MultiTagAndCostBasedIndexJoin(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestMultiTagAndCostBasedIndexJoin() }, disableOptimizations)
+            RETURN
     END CLASS
 END NAMESPACE

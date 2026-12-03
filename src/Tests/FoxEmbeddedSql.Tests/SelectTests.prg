@@ -3638,6 +3638,58 @@ FUNCTION TestSelectNullability() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestNullableCdxKeyEncoding() AS VOID
+    CREATE CURSOR nullable_cdx_keys (Id I, Amount N(10,2) NULL, EventDate D NULL, Whole I NULL)
+    TRY
+        INSERT INTO nullable_cdx_keys VALUES (1, .NULL., .NULL., .NULL.)
+        INSERT INTO nullable_cdx_keys VALUES (2, 42.6, DATE(2024, 2, 1), 42)
+        INSERT INTO nullable_cdx_keys VALUES (3, 42.6, DATE(2024, 2, 1), 42)
+        INSERT INTO nullable_cdx_keys VALUES (4, -1.25, DATE(2023, 12, 31), -1)
+
+        DbSelectArea("nullable_cdx_keys")
+        IF !DbCreateOrder("Amt",, "Amount") .OR. ;
+           !DbCreateOrder("EvtDate",, "EventDate") .OR. ;
+           !DbCreateOrder("Whole",, "Whole") .OR. ;
+           !DbCreateOrder("AmtExpr",, "Amount + 0")
+            THROW Exception{"Could not create nullable CDX key regression orders"}
+        ENDIF
+
+        OrdSetFocus("Amt")
+        IF !DbSeek(42.6) .OR. nullable_cdx_keys->Amount != 42.6
+            THROW Exception{"Nullable numeric CDX seek should find the matching key"}
+        ENDIF
+        IF !DbSeek(-1.25) .OR. nullable_cdx_keys->Amount != -1.25
+            THROW Exception{"Nullable numeric CDX seek should encode negative values"}
+        ENDIF
+
+        OrdSetFocus("EvtDate")
+        IF !DbSeek(DATE(2024, 2, 1)) .OR. nullable_cdx_keys->EventDate != DATE(2024, 2, 1)
+            THROW Exception{"Nullable Date CDX seek should find the matching key"}
+        ENDIF
+
+        OrdSetFocus("Whole")
+        IF !DbSeek(42) .OR. nullable_cdx_keys->Whole != 42
+            THROW Exception{"Nullable Integer CDX seek should find the matching key"}
+        ENDIF
+
+        OrdSetFocus("AmtExpr")
+        IF !DbSeek(42.6) .OR. nullable_cdx_keys->Amount != 42.6
+            THROW Exception{"Nullable numeric expression CDX seek should find the matching key"}
+        ENDIF
+
+        OrdSetFocus("Amt")
+        SELECT Id FROM nullable_cdx_keys WHERE Amount = 42.6 INTO CURSOR nullable_cdx_sql_result
+        VerifyTable(2, "Nullable numeric index optimization should preserve duplicate matches", TRUE, {{2}, {3}})
+    FINALLY
+        IF Used("nullable_cdx_sql_result")
+            USE IN nullable_cdx_sql_result
+        ENDIF
+        IF Used("nullable_cdx_keys")
+            USE IN nullable_cdx_keys
+        ENDIF
+    END TRY
+    RETURN
+
 FUNCTION TestIndexJoin() AS VOID
     TRY
         CREATE CURSOR index_join_left (JoinId I NULL, LeftName C(20))

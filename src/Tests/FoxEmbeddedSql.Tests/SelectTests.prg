@@ -3176,6 +3176,219 @@ FUNCTION TestTemporarySqlNames() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestIntermediateCursorCleanup() AS VOID
+    LOCAL temporaryDirectory := System.IO.Path.Combine(System.IO.Path.GetTempPath(), ;
+        "FoxEmbeddedSqlIntermediate-" + System.Guid.NewGuid():ToString("N")) AS STRING
+    VAR assembly := System.Reflection.Assembly.Load("XSharp.VFP")
+    VAR temporaryNamesType := assembly:GetType("XSharp.VFP.SqlTemporaryNames", TRUE)
+    VAR bindingFlags := System.Reflection.BindingFlags.Static | ;
+        System.Reflection.BindingFlags.NonPublic
+    VAR setTemporaryDirectory := temporaryNamesType:GetMethod("SetTemporaryDirectoryForTesting", bindingFlags)
+    IF setTemporaryDirectory == NULL
+        THROW Exception{"Temporary SQL directory test hook is not available"}
+    ENDIF
+
+    LOCAL previousTemporaryDirectory AS STRING
+    LOCAL temporaryDirectoryInstalled := FALSE AS LOGIC
+    System.IO.Directory.CreateDirectory(temporaryDirectory)
+    TRY
+        CREATE CURSOR cleanup_left (Id I)
+        CREATE CURSOR cleanup_right (Id I)
+        CREATE CURSOR cleanup_text (Value C(5))
+        CREATE CURSOR cleanup_insert_target (Id I)
+        CREATE CURSOR cleanup_insert_mismatch_target (Id I, OtherId I)
+        INSERT INTO cleanup_left VALUES (1)
+        INSERT INTO cleanup_left VALUES (2)
+        INSERT INTO cleanup_left VALUES (3)
+        INSERT INTO cleanup_right VALUES (1)
+        INSERT INTO cleanup_right VALUES (2)
+        INSERT INTO cleanup_text VALUES ("one")
+
+        previousTemporaryDirectory := (STRING)setTemporaryDirectory:Invoke(NULL, <OBJECT>{temporaryDirectory})
+        temporaryDirectoryInstalled := TRUE
+
+        SELECT l.Id, r.Id AS RightId FROM cleanup_left l ;
+            LEFT JOIN cleanup_right r ON l.Id = r.Id INTO CURSOR cleanup_outer_result READWRITE
+        VerifyOpenTemporarySqlResult(temporaryDirectory, "cleanup_outer_result", ;
+            "LEFT JOIN should dispose its nullable-side work table")
+        VerifyTable(3, "LEFT JOIN cleanup test should return its rows", TRUE, ;
+            {{1, 1}, {2, 2}, {3, NULL}})
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "Closing the LEFT JOIN result should remove its file")
+
+        SELECT Id FROM cleanup_left UNION ALL SELECT Id FROM cleanup_right ;
+            INTO CURSOR cleanup_union_result READWRITE
+        VerifyOpenTemporarySqlResult(temporaryDirectory, "cleanup_union_result", ;
+            "UNION should dispose its branch cursors")
+        VerifyTable(5, "UNION cleanup test should preserve branch rows", TRUE, ;
+            {{1}, {2}, {3}, {1}, {2}})
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "Closing the UNION result should remove its file")
+
+        SELECT d.Id FROM (SELECT Id FROM cleanup_left) d INTO CURSOR cleanup_derived_result READWRITE
+        VerifyOpenTemporarySqlResult(temporaryDirectory, "cleanup_derived_result", ;
+            "Derived-table materialization should dispose its intermediate cursor")
+        VerifyTable(3, "Derived-table cleanup test should return its rows", TRUE, {{1}, {2}, {3}})
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "Closing the derived-table result should remove its file")
+
+        SELECT l.Id FROM cleanup_left l WHERE l.Id IN ;
+            (SELECT r.Id FROM cleanup_right r) INTO CURSOR cleanup_subquery_result READWRITE
+        VerifyOpenTemporarySqlResult(temporaryDirectory, "cleanup_subquery_result", ;
+            "IN subquery materialization should dispose its intermediate cursor")
+        VerifyTable(2, "IN subquery cleanup test should return its matches", TRUE, {{1}, {2}})
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "Closing the subquery result should remove its file")
+
+        LOCAL correlatedPlansBefore := SqlOptimizationCount("CorrelatedInPlans") AS INT
+        SELECT l.Id FROM cleanup_left l WHERE l.Id IN ;
+            (SELECT r.Id FROM cleanup_right r WHERE r.Id = l.Id) ;
+            INTO CURSOR cleanup_correlated_result READWRITE
+        VerifySqlOptimization("CorrelatedInPlans", correlatedPlansBefore)
+        VerifyOpenTemporarySqlResult(temporaryDirectory, "cleanup_correlated_result", ;
+            "Correlated IN optimization should dispose its inner cursor")
+        VerifyTable(2, "Correlated IN cleanup test should return its matches", TRUE, {{1}, {2}})
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "Closing the correlated result should remove its file")
+
+        LOCAL arrayResult AS __FoxArray
+        arrayResult := __FoxArray{1, 1}
+        SELECT Id FROM cleanup_left ORDER BY Id DESC INTO ARRAY arrayResult
+        IF ALen(arrayResult, 1) != 3 .OR. ALen(arrayResult, 2) != 1 .OR. ;
+           arrayResult[1, 1] != 3 .OR. arrayResult[3, 1] != 1
+            THROW Exception{"SELECT INTO ARRAY cleanup test should preserve its result"}
+        ENDIF
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "SELECT INTO ARRAY should remove its result cursor")
+
+        LOCAL tablePath := System.IO.Path.Combine(SetDefault(), "FoxSqlIntermediateCleanup.DBF") AS STRING
+        SELECT Id FROM cleanup_left INTO TABLE (tablePath)
+        IF RecCount() != 3 .OR. FieldGet(1) != 1 .OR. !System.IO.File.Exists(tablePath)
+            THROW Exception{"SELECT INTO TABLE cleanup test should preserve its result"}
+        ENDIF
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "SELECT INTO TABLE should remove its result cursor")
+
+        INSERT INTO cleanup_insert_target SELECT Id FROM cleanup_left WHERE Id = 2
+        IF RecCount("cleanup_insert_target") != 1 .OR. cleanup_insert_target->Id != 2
+            THROW Exception{"INSERT SELECT cleanup test should preserve its inserted row"}
+        ENDIF
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "INSERT SELECT should remove its result cursor")
+
+        LOCAL unionFailureCaught := FALSE AS LOGIC
+        TRY
+            SELECT Id FROM cleanup_left UNION ALL SELECT Value FROM cleanup_text ;
+                INTO CURSOR cleanup_union_failure READWRITE
+        CATCH AS Exception
+            unionFailureCaught := TRUE
+        END TRY
+        IF !unionFailureCaught .OR. Used("cleanup_union_failure")
+            THROW Exception{"A failing UNION should report its error without retaining its result alias"}
+        ENDIF
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "A failing UNION should dispose every branch cursor")
+
+        LOCAL outerFailureCaught := FALSE AS LOGIC
+        TRY
+            SELECT l.MissingField FROM cleanup_left l ;
+                LEFT JOIN cleanup_right r ON l.Id = r.Id INTO CURSOR cleanup_outer_failure READWRITE
+        CATCH AS Exception
+            outerFailureCaught := TRUE
+        END TRY
+        IF !outerFailureCaught .OR. Used("cleanup_outer_failure")
+            THROW Exception{"A failing LEFT JOIN should report its error without retaining its result alias"}
+        ENDIF
+        VerifyTemporarySqlFiles(temporaryDirectory, "", ;
+            "A failing LEFT JOIN should dispose its nullable-side work table")
+
+        LOCAL derivedFailureCaught := FALSE AS LOGIC
+        TRY
+            SELECT d.MissingField FROM (SELECT Id FROM cleanup_left) d ;
+                INTO CURSOR cleanup_derived_failure READWRITE
+        CATCH AS Exception
+            derivedFailureCaught := TRUE
+        END TRY
+        IF !derivedFailureCaught .OR. Used("cleanup_derived_failure")
+            THROW Exception{"A failing derived-table query should report its error without retaining its result alias"}
+        ENDIF
+        VerifyTemporarySqlFiles(temporaryDirectory, "", ;
+            "A failing parent query should dispose its derived-table cursor")
+
+        LOCAL scalarFailureCaught := FALSE AS LOGIC
+        TRY
+            SELECT Id FROM cleanup_left WHERE Id = (SELECT Id FROM cleanup_right) ;
+                INTO CURSOR cleanup_scalar_failure READWRITE
+        CATCH AS Exception
+            scalarFailureCaught := TRUE
+        END TRY
+        IF !scalarFailureCaught .OR. Used("cleanup_scalar_failure")
+            THROW Exception{"A multi-row scalar subquery should fail without retaining its result alias"}
+        ENDIF
+        VerifyTemporarySqlFiles(temporaryDirectory, "", ;
+            "A failing scalar subquery should dispose its intermediate cursor")
+
+        LOCAL scalarArrayTarget := 42 AS INT
+        LOCAL arrayFailureCaught := FALSE AS LOGIC
+        TRY
+            SELECT Id FROM cleanup_left INTO ARRAY scalarArrayTarget
+        CATCH AS Exception
+            arrayFailureCaught := TRUE
+        END TRY
+        IF !arrayFailureCaught .OR. scalarArrayTarget != 42
+            THROW Exception{"A rejected SELECT INTO ARRAY should preserve the target and report its error"}
+        ENDIF
+        VerifyTemporarySqlFiles(temporaryDirectory, "", ;
+            "A failing SELECT INTO ARRAY consumer should dispose its result cursor")
+
+        LOCAL insertFailureCaught := FALSE AS LOGIC
+        TRY
+            INSERT INTO cleanup_insert_mismatch_target (Id, OtherId) SELECT Id FROM cleanup_left
+        CATCH AS Exception
+            insertFailureCaught := TRUE
+        END TRY
+        IF !insertFailureCaught
+            THROW Exception{"A mismatched INSERT SELECT should report its error"}
+        ENDIF
+        VerifyTemporarySqlFiles(temporaryDirectory, "", ;
+            "A failing INSERT SELECT should dispose its result cursor")
+    FINALLY
+        TRY
+            __VFPCloseDatabases(TRUE)
+        FINALLY
+            IF temporaryDirectoryInstalled
+                setTemporaryDirectory:Invoke(NULL, <OBJECT>{previousTemporaryDirectory})
+            ENDIF
+            IF System.IO.Directory.Exists(temporaryDirectory)
+                System.IO.Directory.Delete(temporaryDirectory, TRUE)
+            ENDIF
+        END TRY
+    END TRY
+    RETURN
+
+FUNCTION VerifyOpenTemporarySqlResult(temporaryDirectory AS STRING, aliasName AS STRING, ;
+    message AS STRING) AS STRING
+    IF !Used(aliasName)
+        THROW Exception{message + " (result alias is not open)"}
+    ENDIF
+    LOCAL resultPath := (STRING)(aliasName)->DbInfo(DBI_FULLPATH) AS STRING
+    IF !System.IO.File.Exists(resultPath)
+        THROW Exception{message + " (result file is missing: " + resultPath + ")"}
+    ENDIF
+    VerifyTemporarySqlFiles(temporaryDirectory, resultPath, message)
+    RETURN resultPath
+
+FUNCTION VerifyTemporarySqlFiles(temporaryDirectory AS STRING, expectedFile AS STRING, ;
+    message AS STRING) AS VOID
+    LOCAL files := System.IO.Directory.GetFiles(temporaryDirectory) AS STRING[]
+    IF String.IsNullOrEmpty(expectedFile)
+        IF files:Length != 0
+            THROW Exception{message + " (found " + files:Length:ToString() + ;
+                " leftover file(s) in " + temporaryDirectory + ")"}
+        ENDIF
+        RETURN
+    ENDIF
+    IF files:Length != 1
+        THROW Exception{message + " (expected only the open result file, found " + ;
+            files:Length:ToString() + " file(s): " + System.String.Join(", ", files) + ")"}
+    ENDIF
+    IF !String.Equals(System.IO.Path.GetFullPath(files[1]), ;
+        System.IO.Path.GetFullPath(expectedFile), StringComparison.OrdinalIgnoreCase)
+        THROW Exception{message + " (unexpected temporary file: " + files[1] + ")"}
+    ENDIF
+    RETURN
+
 FUNCTION TestHashJoin() AS VOID
 
     CREATE CURSOR hash_join_left (JoinId N(8,2) NULL, LeftName C(20))

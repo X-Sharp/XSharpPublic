@@ -218,6 +218,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NegatedBitmapPredicate(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestNegatedBitmapPredicate() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD RushmoreAndPerfUpgrades(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestRushmoreAndPerfUpgrades() }, disableOptimizations)
             RETURN

@@ -63,7 +63,43 @@ FUNCTION RushmoreMultiTagBenchmark(warmups AS INT, iterations AS INT) AS VOID
     LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_bench_tbl WHERE Category = 42 AND Score >= 1500 INTO CURSOR RmMultiTagBenchResult" AS STRING
 
     ReportBenchmark(query, "RmMultiTagBenchResult", warmups, iterations, ;
-        { => VerifyResultCount(5) }, TRUE, { disabled => CheckRushmoreSeeks(disabled) })
+        { => VerifyResultCount(5) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 2) })
+    RETURN
+
+FUNCTION RushmoreNegatedResidualBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_negated_bench (Bucket I, Units I)
+    FOR LOCAL rowIndex := 1 AS INT TO 20000
+        INSERT INTO rm_negated_bench VALUES (rowIndex % 100, IIF(rowIndex <= 10000, 0, 1))
+    NEXT
+    DbSelectArea("rm_negated_bench")
+    IF !DbCreateOrder("BucketTag",, "Bucket")
+        THROW Exception{"Failed to create the negated residual benchmark order"}
+    ENDIF
+    OrdSetFocus(0)
+
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_negated_bench " + ;
+        "WHERE Bucket = 42 AND NOT (Bucket = 42 AND Units = 1) INTO CURSOR RmNegatedBenchResult" AS STRING
+
+    ReportBenchmark(query, "RmNegatedBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(100) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 1) })
+    RETURN
+
+FUNCTION RushmoreStandaloneNotBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_not_bench (Bucket I, Units I)
+    FOR LOCAL rowIndex := 1 AS INT TO 20000
+        INSERT INTO rm_not_bench VALUES (IIF(rowIndex <= 18000, 42, 43), IIF(rowIndex <= 17000, 1, 0))
+    NEXT
+    DbSelectArea("rm_not_bench")
+    IF !DbCreateOrder("BucketTag",, "Bucket")
+        THROW Exception{"Failed to create the standalone NOT benchmark order"}
+    ENDIF
+    OrdSetFocus(0)
+    DbGoTop()
+
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_not_bench " + ;
+        "WHERE NOT (Bucket = 42 AND Units = 1) INTO CURSOR RmNotBenchResult" AS STRING
+    ReportBenchmark(query, "RmNotBenchResult", warmups, iterations, { => VerifyResultCount(3000) }, ;
+        TRUE, { disabled => CheckOptimizerCounter("NegatedBitmapPlans") })
     RETURN
 
 FUNCTION IndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -158,13 +194,14 @@ FUNCTION VerifyMembershipCounters(bitmaps AS INT, candidates AS INT, scanned AS 
     ENDIF
     RETURN
 
-FUNCTION CheckRushmoreSeeks(disabled AS LOGIC) AS Action
+FUNCTION CheckRushmoreSeeks(disabled AS LOGIC, enabledSeeks AS INT) AS Action
     LOCAL previous := QueryOptimizerIndexSeekCount() AS INT
-    RETURN { => VerifyRushmoreSeeks(previous, disabled) }
+    LOCAL expected := IIF(disabled, 0, enabledSeeks) AS INT
+    RETURN { => VerifyRushmoreSeeks(previous, expected) }
 
-FUNCTION VerifyRushmoreSeeks(previous AS INT, disabled AS LOGIC) AS VOID
+FUNCTION VerifyRushmoreSeeks(previous AS INT, expected AS INT) AS VOID
     LOCAL seeks := QueryOptimizerIndexSeekCount() - previous AS INT
-    IF (disabled .AND. seeks != 0) .OR. (!disabled .AND. seeks < 2)
-        THROW Exception{i"Unexpected number of Rushmore index seeks: {seeks}"}
+    IF seeks != expected
+        THROW Exception{i"Expected {expected} Rushmore index seeks, got {seeks}"}
     ENDIF
     RETURN

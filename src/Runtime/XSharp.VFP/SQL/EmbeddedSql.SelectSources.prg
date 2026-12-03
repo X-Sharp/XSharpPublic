@@ -6,9 +6,12 @@
 
 USING System
 USING System.Collections.Generic
+USING System.Globalization
 USING XSharp.Data.Query
 USING XSharp.Internal
 USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.VFP
 
@@ -22,6 +25,7 @@ INTERNAL ENUM SqlSelectCandidateStrategy
     MEMBER MembershipCandidates := 1
     MEMBER SingleTableBitmap := 2
     MEMBER MultiTableCandidates := 3
+    MEMBER NegatedBitmap := 4
 END ENUM
 
 INTERNAL ENUM SqlSelectAccessFallbackReason
@@ -37,14 +41,16 @@ END ENUM
 INTERNAL CLASS SqlSelectAccessPlan
     INTERNAL RowSource AS ISqlSelectRowSource
     INTERNAL PredicateBitmap AS RecordBitmap
+    INTERNAL PredicateBitmapIsExact AS LOGIC
     INTERNAL CandidateStrategy AS SqlSelectCandidateStrategy
     INTERNAL FallbackReason AS SqlSelectAccessFallbackReason
 
     INTERNAL CONSTRUCTOR(rowSource AS ISqlSelectRowSource, predicateBitmap AS RecordBitmap, ;
         candidateStrategy AS SqlSelectCandidateStrategy, ;
-        fallbackReason AS SqlSelectAccessFallbackReason)
+        fallbackReason AS SqlSelectAccessFallbackReason, predicateBitmapIsExact AS LOGIC)
         SELF:RowSource := rowSource
         SELF:PredicateBitmap := predicateBitmap
+        SELF:PredicateBitmapIsExact := predicateBitmapIsExact
         SELF:CandidateStrategy := candidateStrategy
         SELF:FallbackReason := fallbackReason
         RETURN
@@ -479,12 +485,15 @@ END CLASS
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareSelectAccessPlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
-        hasCorrelatedWhere AS LOGIC, hasCorrelatedInPlan AS LOGIC, joinPlan AS SqlSelectJoinPlan, ;
+        wherePlan AS SqlSelectWherePlan, joinPlan AS SqlSelectJoinPlan, ;
         hasLeftOuterJoin AS LOGIC, subqueryResults := NULL AS SqlSubqueryResultStore, ;
         outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS SqlSelectAccessPlan
-        LOCAL hasWhereClause := selectCtx:WhereClause != NULL AS LOGIC
+        LOCAL hasWhereClause := wherePlan:HasWhereClause AS LOGIC
+        LOCAL hasCorrelatedWhere := wherePlan:HasCorrelatedWhere AS LOGIC
+        LOCAL hasCorrelatedInPlan := wherePlan:CorrelatedInPlan != NULL AS LOGIC
         LOCAL optimizationsEnabled := SqlOptimizationsEnabled() AS LOGIC
         LOCAL predicateBitmap := NULL AS RecordBitmap
+        LOCAL predicateBitmapIsExact := FALSE AS LOGIC
         LOCAL candidateRows := NULL AS Dictionary<STRING,List<LONG>>
         LOCAL usesMembershipCandidates := FALSE AS LOGIC
         LOCAL candidateStrategy := SqlSelectCandidateStrategy.Unfiltered AS SqlSelectCandidateStrategy
@@ -495,6 +504,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             hasCorrelatedInPlan, subqueryResults, OUT candidateRows)
             usesMembershipCandidates := TRUE
             candidateStrategy := SqlSelectCandidateStrategy.MembershipCandidates
+        ELSEIF optimizationsEnabled .AND. hasWhereClause .AND. !hasCorrelatedWhere .AND. !hasCorrelatedInPlan .AND. ;
+               tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
+               TryBuildNegatedBitmap(selectCtx, (STRING)tableNames[1], OUT predicateBitmap, OUT predicateBitmapIsExact)
+            candidateStrategy := SqlSelectCandidateStrategy.NegatedBitmap
         ELSE
             candidateStrategy := TryBuildBitmapOrMultiTablePlan(selectCtx, tableNames, optimizationsEnabled, ;
                 hasWhereClause, hasCorrelatedWhere, hasCorrelatedInPlan, joinPlan, hasLeftOuterJoin, ;
@@ -516,7 +529,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             hasWhereClause, hasCorrelatedInPlan, hasCorrelatedWhere, hasOuterJoinRows, ;
             joinPlan, hasVolatilePredicate) AS SqlSelectAccessFallbackReason
 
-        VAR accessPlan := SqlSelectAccessPlan{rowSource, predicateBitmap, candidateStrategy, fallbackReason}
+        VAR accessPlan := SqlSelectAccessPlan{rowSource, predicateBitmap, candidateStrategy, fallbackReason, ;
+            predicateBitmapIsExact}
         SqlOptimizationDiagnostics.RecordSelectAccessPlan(accessPlan)
         RETURN accessPlan
 
@@ -547,6 +561,124 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
         candidateRows[tableName] := membershipRows
         RETURN TRUE
+
+    PRIVATE STATIC METHOD TryBuildNegatedBitmap(selectCtx AS FoxSelectContext, tableName AS STRING, ;
+        bitmap OUT RecordBitmap, isExact OUT LOGIC) AS LOGIC
+        bitmap := NULL
+        isExact := FALSE
+        IF selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)
+            RETURN FALSE
+        ENDIF
+        LOCAL expression := UnwrapSqlParentheses(selectCtx:WhereClause) AS SqlExpressionContext
+        IF !(expression IS SqlPrefixExpressionContext VAR negation) .OR. negation:Op:Type != XTokenType.NOT
+            RETURN FALSE
+        ENDIF
+
+        VAR areaScope := SqlWorkAreaScope.Capture()
+        DbSelectArea(tableName)
+        TRY
+            IF !String.Equals(RddName(), "DBFVFP", StringComparison.OrdinalIgnoreCase) .OR. ;
+               ((LOGIC)DbInfo(DBI_SHARED) .AND. !(LOGIC)DbInfo(DBI_ISTEMPORARY)) .OR. ;
+               (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != 0 .OR. ;
+               !(DbInfo(DBI_RDD_OBJECT) IS Workarea VAR area) .OR. area:BoF .OR. ;
+               (area:FilterInfo != NULL .AND. area:FilterInfo:Active)
+                RETURN FALSE
+            ENDIF
+            LOCAL recordCount := (LONG)area:RecCount AS LONG
+            LOCAL hasNullableField := FALSE AS LOGIC
+            VAR equalities := List<KeyValuePair<INT,USUAL>>{}
+            IF recordCount == 0 .OR. ;
+               !CollectIntegerEqualities(negation:Expr, selectCtx:TableAliases, tableName, equalities, REF hasNullableField)
+                RETURN FALSE
+            ENDIF
+
+            LOCAL savedRecord := area:RecNo AS DWORD
+            TRY
+                VAR innerBitmap := QueryOptimizer.OptimizeQuery(negation:Expr, recordCount, selectCtx:TableAliases, TRUE)
+                LOCAL recNo := innerBitmap:NextMatch(1) AS LONG
+                IF recNo == 0 .OR. innerBitmap:IsAllMatch()
+                    RETURN FALSE
+                ENDIF
+
+                // Refine the positive candidates to the exact set of TRUE rows before inversion.
+                LOCAL hasTrueRow := FALSE AS LOGIC
+                DO WHILE recNo != 0
+                    IF !area:GoTo((DWORD)recNo) .OR. area:EoF
+                        RETURN FALSE
+                    ENDIF
+                    IF MatchesIntegerEqualities(area, equalities)
+                        hasTrueRow := TRUE
+                    ELSE
+                        innerBitmap:SetMatchState(recNo, RecordBitmap.RecordMatchState.NoMatch)
+                    ENDIF
+                    recNo := innerBitmap:NextMatch(recNo + 1)
+                ENDDO
+                IF !hasTrueRow
+                    RETURN FALSE
+                ENDIF
+
+                innerBitmap:Not()
+                bitmap := innerBitmap
+                // With nullable operands the complement also includes UNKNOWN rows.
+                isExact := !hasNullableField
+                RETURN TRUE
+            FINALLY
+                area:GoTo(savedRecord)
+            END TRY
+        FINALLY
+            areaScope:Restore()
+        END TRY
+
+    PRIVATE STATIC METHOD CollectIntegerEqualities(expression AS SqlExpressionContext, ;
+        tableAliases AS Dictionary<STRING, STRING>, tableName AS STRING, equalities AS List<KeyValuePair<INT,USUAL>>, ;
+        hasNullableField REF LOGIC) AS LOGIC
+        expression := UnwrapSqlParentheses(expression)
+        IF expression IS SqlLogicExpressionContext VAR conjunction .AND. conjunction:Op:Type == XTokenType.AND
+            RETURN CollectIntegerEqualities(conjunction:Left, tableAliases, tableName, equalities, REF hasNullableField) .AND. ;
+                   CollectIntegerEqualities(conjunction:Right, tableAliases, tableName, equalities, REF hasNullableField)
+        ENDIF
+        IF !(expression IS SqlCompareExpressionContext VAR comparison) .OR. comparison:Op:Type != XTokenType.EQ
+            RETURN FALSE
+        ENDIF
+        LOCAL field := comparison:Left AS SqlExpressionContext
+        LOCAL literal := comparison:Right AS SqlExpressionContext
+        IF !(field IS SqlNameExpressionContext)
+            field := comparison:Right
+            literal := comparison:Left
+        ENDIF
+        IF !(field IS SqlNameExpressionContext VAR name) .OR. ;
+           (!(literal IS SqlLiteralExpressionContext) .AND. !(literal IS SqlPrefixExpressionContext)) .OR. ;
+           !Int32.TryParse(literal:ToString():Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, OUT VAR number)
+            RETURN FALSE
+        ENDIF
+
+        VAR sources := name:GetTableDependencies(tableAliases)
+        IF sources:Count != 1 .OR. !String.Equals(sources[0], tableName, StringComparison.OrdinalIgnoreCase) .OR. ;
+           !TryGetSqlFieldMetadata(tableName, name:Name, OUT VAR fieldType, OUT VAR fieldLength) .OR. ;
+           fieldType != "I" .OR. fieldLength != 4
+            RETURN FALSE
+        ENDIF
+        LOCAL fieldPosition := (INT)FieldPos(name:Name) AS INT
+        hasNullableField := hasNullableField .OR. ;
+            ((LONG)DbFieldInfo(DBS_FLAGS, fieldPosition) & (LONG)DBFFieldFlags.Nullable) != 0
+        equalities:Add(KeyValuePair<INT,USUAL>{fieldPosition, number})
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD MatchesIntegerEqualities(area AS Workarea, equalities AS List<KeyValuePair<INT,USUAL>>) AS LOGIC
+        // Every equality must be TRUE for the conjunction to be TRUE.
+        FOREACH VAR equality IN equalities
+            VAR fieldValue := (USUAL)area:GetValue(equality:Key)
+            IF SqlExpressionPlan.CompareValues(fieldValue, equality:Value, XTokenType.EQ) != SqlTriState.True
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD UnwrapSqlParentheses(expression AS SqlExpressionContext) AS SqlExpressionContext
+        DO WHILE expression IS SqlParenExpressionContext VAR paren
+            expression := paren:Expr
+        ENDDO
+        RETURN expression
 
     PRIVATE STATIC METHOD TryBuildBitmapOrMultiTablePlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
         optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, hasCorrelatedWhere AS LOGIC, ;

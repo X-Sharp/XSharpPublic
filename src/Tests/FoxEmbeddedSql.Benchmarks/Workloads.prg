@@ -126,6 +126,37 @@ FUNCTION RushmoreIndexedOrBenchmark(indexedMatches AS INT, warmups AS INT, itera
     ENDIF
     RETURN
 
+FUNCTION RushmoreTypedOrBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    LOCAL savedAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+    CREATE CURSOR rm_typed_or (Qty N(8,2) NULL, DayVal D NULL, Label C(2), Units I)
+    TRY
+        RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+        FOR LOCAL rowIndex := 1 AS INT TO 20000
+            LOCAL denseKey := rowIndex <= 18000 AS LOGIC
+            INSERT INTO rm_typed_or VALUES (IIF(denseKey, 1.25, 2.5), ;
+                IIF(denseKey, {^2024-01-02}, {^2024-01-03}), IIF(denseKey, "AB", "AC"), ;
+                IIF(rowIndex == 20000, 1, 0))
+        NEXT
+        DbSelectArea("rm_typed_or")
+        IF !DbCreateOrder("QtyTag",, "Qty") .OR. !DbCreateOrder("DayTag",, "DayVal") .OR. ;
+           !DbCreateOrder("LabelTag",, "Label")
+            THROW Exception{"Failed to create typed OR orders"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+        FOREACH VAR predicate IN <STRING>{"Qty = 1.25", "DayVal = {^2024-01-02}", "Label = 'AB'"}
+            Console.WriteLine("  " + predicate)
+            LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_typed_or WHERE " + predicate + ;
+                " OR Units = 1 INTO CURSOR RmTypedOrResult" AS STRING
+            ReportBenchmark(query, "RmTypedOrResult", warmups, iterations, { => VerifyResultCount(18001) }, ;
+                TRUE, { disabled => CheckOptimizerCounter("IndexedOrPlans") })
+        NEXT
+    FINALLY
+        RuntimeState.SetValue(Set.SqlAnsi, savedAnsi)
+        USE IN rm_typed_or
+    END TRY
+    RETURN
+
 FUNCTION IndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR idx_join_bench_left (Id I, JoinId I)
     CREATE CURSOR idx_join_bench_right (JoinId I, Val I, Active L)

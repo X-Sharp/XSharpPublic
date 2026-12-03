@@ -49,6 +49,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreStandaloneNot", { warmup, runs => RushmoreStandaloneNotBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreIndexedOrDense", { warmup, runs => RushmoreIndexedOrBenchmark(18000, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreIndexedOrSparse", { warmup, runs => RushmoreIndexedOrBenchmark(20, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreTypedOr", { warmup, runs => RushmoreTypedOrBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexJoin", { warmup, runs => IndexJoinBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AutoIncHashJoin", { warmup, runs => AutoIncHashJoinBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedExpression", { warmup, runs => GroupedExpressionBenchmark(warmup, runs) }})

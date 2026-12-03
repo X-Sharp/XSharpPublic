@@ -25,6 +25,7 @@ INTERNAL CLASS SimpleComparisonInfo
     INTERNAL FieldName AS STRING
     INTERNAL InvariantExpression AS SqlExpressionContext
     INTERNAL NormalizedOperator AS XTokenType
+    INTERNAL FieldOnRight AS LOGIC
 END CLASS
 
 PUBLIC CLASS QueryOptimizer
@@ -232,7 +233,7 @@ PUBLIC CLASS QueryOptimizer
             RETURN NULL
         END TRY
 
-    PRIVATE STATIC METHOD TryExtractSimpleComparison(compareExpr AS SqlCompareExpressionContext, ;
+    INTERNAL STATIC METHOD TryExtractSimpleComparison(compareExpr AS SqlCompareExpressionContext, ;
         tableAliases AS Dictionary<STRING, STRING>, info OUT SimpleComparisonInfo) AS LOGIC
         info := NULL
         LOCAL leftDeps := compareExpr:Left:GetTableDependencies(tableAliases) AS IList<STRING>
@@ -290,6 +291,7 @@ PUBLIC CLASS QueryOptimizer
         info:FieldName := fieldName
         info:InvariantExpression := invariantExpr
         info:NormalizedOperator := normalizedOp
+        info:FieldOnRight := fieldOnRight
         RETURN TRUE
 
     PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, ;
@@ -450,6 +452,14 @@ PUBLIC CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
+        IF RuntimeState.FloatDelta != 0
+            LOCAL descriptor := (STRING)DbFieldInfo(DBS_TYPE, FieldPos(comparison:FieldName)) AS STRING
+            IF !String.IsNullOrEmpty(descriptor) .AND. (descriptor[0] == c'N' .OR. ;
+                descriptor[0] == c'B' .OR. descriptor[0] == c'F')
+                RETURN NULL
+            ENDIF
+        ENDIF
+
         // Nullable CDX integer tags encode a four-byte integer after the NULL marker.
         // Leave other value types to the predicate evaluator to preserve range boundaries.
         IF !(invariantValue IS LONG)
@@ -583,7 +593,7 @@ PUBLIC CLASS QueryOptimizer
 
         RETURN result
 
-    PRIVATE STATIC METHOD TryEvaluateIndexInvariant(expression AS SqlExpressionContext) AS OBJECT
+    INTERNAL STATIC METHOD TryEvaluateIndexInvariant(expression AS SqlExpressionContext) AS OBJECT
         IF !IsInvariantExpression(expression)
             RETURN NULL
         ENDIF

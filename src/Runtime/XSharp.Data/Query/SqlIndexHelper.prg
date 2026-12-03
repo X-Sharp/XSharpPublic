@@ -117,7 +117,9 @@ PUBLIC STATIC CLASS SqlIndexHelper
     /// </summary>
     PUBLIC STATIC METHOD TryCollectEqualitySeekRecNos(seekValue AS OBJECT, maxTraversal AS LONG, ;
         onMatch AS Action<LONG>, fieldName := "" AS STRING) AS LOGIC
-        CoreDb.Seek(seekValue, FALSE, FALSE)
+        IF !CoreDb.Seek(seekValue, FALSE, FALSE)
+            RETURN FALSE
+        ENDIF
         IF !CoreDb.Found()
             RETURN TRUE
         ENDIF
@@ -135,7 +137,9 @@ PUBLIC STATIC CLASS SqlIndexHelper
                         RETURN TRUE
                     ENDIF
                     onMatch((LONG)CoreDb.Recno())
-                    CoreDb.Skip(1)
+                    IF !CoreDb.Skip(1)
+                        RETURN FALSE
+                    ENDIF
                     traversed++
                 ENDDO
                 RETURN CoreDb.Eof() .OR. CoreDb.Bof()
@@ -143,7 +147,9 @@ PUBLIC STATIC CLASS SqlIndexHelper
         ENDIF
 
         VAR firstRecNo := (LONG)CoreDb.Recno()
-        CoreDb.Seek(seekValue, FALSE, TRUE)
+        IF !CoreDb.Seek(seekValue, FALSE, TRUE)
+            RETURN FALSE
+        ENDIF
         IF !CoreDb.Found()
             RETURN FALSE
         ENDIF
@@ -153,7 +159,9 @@ PUBLIC STATIC CLASS SqlIndexHelper
             RETURN TRUE
         ENDIF
 
-        CoreDb.Seek(seekValue, FALSE, FALSE)
+        IF !CoreDb.Seek(seekValue, FALSE, FALSE)
+            RETURN FALSE
+        ENDIF
         IF !CoreDb.Found() .OR. (LONG)CoreDb.Recno() != firstRecNo
             RETURN FALSE
         ENDIF
@@ -167,46 +175,32 @@ PUBLIC STATIC CLASS SqlIndexHelper
             IF physicalRecNo == lastRecNo
                 RETURN TRUE
             ENDIF
-            CoreDb.Skip(1)
+            IF !CoreDb.Skip(1)
+                RETURN FALSE
+            ENDIF
             dupTraversed++
         ENDDO
         RETURN FALSE
 
-    // The caller has selected a complete, unscoped integer field tag.
-    INTERNAL STATIC METHOD TryBuildExactIntegerEqualityBitmap(value AS LONG, recordCount AS LONG) AS RecordBitmap
-        IF !CoreDb.Seek(value, FALSE, FALSE) .OR. !CoreDb.Found()
-            RETURN NULL
-        ENDIF
-        LOCAL firstRecord := (LONG)CoreDb.Recno() AS LONG
-        IF !CoreDb.Seek(value, FALSE, TRUE) .OR. !CoreDb.Found()
-            RETURN NULL
-        ENDIF
-        LOCAL lastRecord := (LONG)CoreDb.Recno() AS LONG
-        IF !CoreDb.Seek(value, FALSE, FALSE) .OR. !CoreDb.Found() .OR. CoreDb.Recno() != firstRecord
-            RETURN NULL
-        ENDIF
-
+    // The caller has verified that the tag covers the table and that the seek
+    // can find every SQL match. Refine keys with the SQL predicate if needed.
+    INTERNAL STATIC METHOD TryBuildEqualityBitmap(value AS OBJECT, recordCount AS LONG, ;
+        matchesPredicate AS Func<LOGIC>) AS RecordBitmap
         VAR matches := RecordBitmap{}
         matches:Length := recordCount
-        FOR LOCAL count := 1 AS LONG TO recordCount
-            LOCAL recNo := (LONG)CoreDb.Recno() AS LONG
-            IF recNo < 1 .OR. recNo > recordCount .OR. CoreDb.Eof() .OR. CoreDb.Bof() .OR. ;
-               matches:GetMatchState(recNo) == RecordBitmap.RecordMatchState.Match
-                RETURN NULL
+        LOCAL valid := TRUE AS LOGIC
+        LOCAL lastRecord := 0 AS LONG
+        IF !TryCollectEqualitySeekRecNos(value, recordCount, { recNo =>
+            IF recNo < 1 .OR. recNo > recordCount .OR. recNo == lastRecord
+                valid := FALSE
+            ELSEIF matchesPredicate == NULL .OR. matchesPredicate()
+                matches:SetMatchState(recNo, RecordBitmap.RecordMatchState.Match)
             ENDIF
-            matches:SetMatchState(recNo, RecordBitmap.RecordMatchState.Match)
-            IF recNo == lastRecord
-                // A sparse run rarely repays the setup cost of materializing its bitmap.
-                IF (INT64)count * 4 >= recordCount
-                    RETURN matches
-                ENDIF
-                RETURN NULL
-            ENDIF
-            IF !CoreDb.Skip(1)
-                RETURN NULL
-            ENDIF
-        NEXT
-        RETURN NULL
+            lastRecord := recNo
+        })
+            RETURN NULL
+        ENDIF
+        RETURN IIF(valid, matches, NULL)
 
 END CLASS
 

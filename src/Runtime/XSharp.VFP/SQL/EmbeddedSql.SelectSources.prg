@@ -57,6 +57,31 @@ INTERNAL CLASS SqlSelectAccessPlan
         RETURN
 END CLASS
 
+INTERNAL CLASS SqlFieldEquality
+    INTERNAL FieldName AS STRING
+    INTERNAL FieldPosition AS INT
+    INTERNAL FieldType AS STRING
+    INTERNAL Value AS USUAL
+    INTERNAL FieldOnRight AS LOGIC
+    INTERNAL NullableField AS LOGIC
+
+    INTERNAL CONSTRUCTOR(fieldName AS STRING, fieldPosition AS INT, fieldType AS STRING, ;
+        literalValue AS OBJECT, fieldOnRight AS LOGIC, nullableField AS LOGIC)
+        SELF:FieldName := fieldName
+        SELF:FieldPosition := fieldPosition
+        SELF:FieldType := fieldType
+        SELF:Value := (USUAL)literalValue
+        SELF:FieldOnRight := fieldOnRight
+        SELF:NullableField := nullableField
+
+    INTERNAL METHOD Matches(area AS Workarea) AS LOGIC
+        VAR fieldValue := (USUAL)area:GetValue(SELF:FieldPosition)
+        IF SELF:FieldOnRight
+            RETURN SqlExpressionPlan.CompareValues(SELF:Value, fieldValue, XTokenType.EQ) == SqlTriState.True
+        ENDIF
+        RETURN SqlExpressionPlan.CompareValues(fieldValue, SELF:Value, XTokenType.EQ) == SqlTriState.True
+END CLASS
+
 INTERNAL CLASS SqlSelectOrRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _source AS ISqlSelectRowSource
     PRIVATE _tableName AS STRING
@@ -638,35 +663,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                (area:FilterInfo != NULL .AND. area:FilterInfo:Active)
                 RETURN NULL
             ENDIF
-            VAR equalities := List<KeyValuePair<INT,USUAL>>{}
-            LOCAL nullableField := FALSE AS LOGIC
-            IF !CollectIntegerEqualities(disjunction:Left, selectCtx:TableAliases, tableName, equalities, REF nullableField)
+            VAR equalities := List<SqlFieldEquality>{}
+            IF !CollectFieldEqualities(disjunction:Left, selectCtx:TableAliases, tableName, equalities)
                 RETURN NULL
             ENDIF
-            VAR equality := equalities[0]
-            VAR fieldName := FieldName((DWORD)equality:Key)
-            VAR orderNumber := SqlIndexHelper.FindSimpleFieldOrder(tableName, fieldName, TRUE)
-            IF orderNumber <= 0 .OR. (LOGIC)DbOrderInfo(DBOI_CUSTOM, "", orderNumber)
-                RETURN NULL
+            VAR matches := TryBuildFieldEqualityBitmap(tableName, area, equalities[0])
+            IF matches != NULL .AND. matches:Length > 0 .AND. (INT64)matches:CountMatches() * 4 >= matches:Length
+                RETURN matches
             ENDIF
-            LOCAL savedRecord := area:RecNo AS DWORD
-            LOCAL savedDeleted := SetDeleted() AS LOGIC
-            TRY
-                SetDeleted(FALSE)
-                DbSetOrder(orderNumber)
-                IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != orderNumber
-                    RETURN NULL
-                ENDIF
-                // A tag built with a record scope can lack rows without a FOR expression.
-                IF (LONG)DbOrderInfo(DBOI_KEYCOUNT, "", orderNumber) != (LONG)area:RecCount
-                    RETURN NULL
-                ENDIF
-                RETURN SqlIndexHelper.TryBuildExactIntegerEqualityBitmap(equality:Value, (LONG)area:RecCount)
-            FINALLY
-                SetDeleted(savedDeleted)
-                DbSetOrder(0)
-                area:GoTo(savedRecord)
-            END TRY
+            RETURN NULL
         CATCH AS Exception
             RETURN NULL
         FINALLY
@@ -695,37 +700,52 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                (area:FilterInfo != NULL .AND. area:FilterInfo:Active)
                 RETURN FALSE
             ENDIF
-            LOCAL recordCount := (LONG)area:RecCount AS LONG
-            LOCAL hasNullableField := FALSE AS LOGIC
-            VAR equalities := List<KeyValuePair<INT,USUAL>>{}
-            IF recordCount == 0 .OR. ;
-               !CollectIntegerEqualities(negation:Expr, selectCtx:TableAliases, tableName, equalities, REF hasNullableField)
+            VAR equalities := List<SqlFieldEquality>{}
+            IF area:RecCount == 0 .OR. ;
+               !CollectFieldEqualities(negation:Expr, selectCtx:TableAliases, tableName, equalities)
                 RETURN FALSE
             ENDIF
 
             LOCAL savedRecord := area:RecNo AS DWORD
             TRY
-                VAR innerBitmap := QueryOptimizer.OptimizeQuery(negation:Expr, recordCount, selectCtx:TableAliases, TRUE)
+                LOCAL innerBitmap := NULL AS RecordBitmap
+                LOCAL hasNullableField := FALSE AS LOGIC
+                VAR residual := List<SqlFieldEquality>{}
+                FOREACH VAR equality IN equalities
+                    hasNullableField := hasNullableField .OR. equality:NullableField
+                    VAR matches := TryBuildFieldEqualityBitmap(tableName, area, equality)
+                    IF matches == NULL
+                        residual:Add(equality)
+                    ELSEIF innerBitmap == NULL
+                        innerBitmap := matches
+                    ELSE
+                        innerBitmap:And(matches)
+                    ENDIF
+                NEXT
+                IF innerBitmap == NULL .OR. innerBitmap:IsAllMatch()
+                    RETURN FALSE
+                ENDIF
                 LOCAL recNo := innerBitmap:NextMatch(1) AS LONG
-                IF recNo == 0 .OR. innerBitmap:IsAllMatch()
+                IF recNo == 0
                     RETURN FALSE
                 ENDIF
 
-                // Refine the positive candidates to the exact set of TRUE rows before inversion.
-                LOCAL hasTrueRow := FALSE AS LOGIC
-                DO WHILE recNo != 0
-                    IF !area:GoTo((DWORD)recNo) .OR. area:EoF
+                IF residual:Count > 0
+                    DO WHILE recNo != 0
+                        IF !area:GoTo((DWORD)recNo) .OR. area:EoF
+                            RETURN FALSE
+                        ENDIF
+                        FOREACH VAR equality IN residual
+                            IF !equality:Matches(area)
+                                innerBitmap:SetMatchState(recNo, RecordBitmap.RecordMatchState.NoMatch)
+                                EXIT
+                            ENDIF
+                        NEXT
+                        recNo := innerBitmap:NextMatch(recNo + 1)
+                    ENDDO
+                    IF innerBitmap:NextMatch(1) == 0
                         RETURN FALSE
                     ENDIF
-                    IF MatchesIntegerEqualities(area, equalities)
-                        hasTrueRow := TRUE
-                    ELSE
-                        innerBitmap:SetMatchState(recNo, RecordBitmap.RecordMatchState.NoMatch)
-                    ENDIF
-                    recNo := innerBitmap:NextMatch(recNo + 1)
-                ENDDO
-                IF !hasTrueRow
-                    RETURN FALSE
                 ENDIF
 
                 innerBitmap:Not()
@@ -740,50 +760,115 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             areaScope:Restore()
         END TRY
 
-    PRIVATE STATIC METHOD CollectIntegerEqualities(expression AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, tableName AS STRING, equalities AS List<KeyValuePair<INT,USUAL>>, ;
-        hasNullableField REF LOGIC) AS LOGIC
+    PRIVATE STATIC METHOD CollectFieldEqualities(expression AS SqlExpressionContext, ;
+        tableAliases AS Dictionary<STRING, STRING>, tableName AS STRING, equalities AS List<SqlFieldEquality>) AS LOGIC
         expression := UnwrapSqlParentheses(expression)
         IF expression IS SqlLogicExpressionContext VAR conjunction .AND. conjunction:Op:Type == XTokenType.AND
-            RETURN CollectIntegerEqualities(conjunction:Left, tableAliases, tableName, equalities, REF hasNullableField) .AND. ;
-                   CollectIntegerEqualities(conjunction:Right, tableAliases, tableName, equalities, REF hasNullableField)
+            RETURN CollectFieldEqualities(conjunction:Left, tableAliases, tableName, equalities) .AND. ;
+                   CollectFieldEqualities(conjunction:Right, tableAliases, tableName, equalities)
         ENDIF
-        IF !(expression IS SqlCompareExpressionContext VAR comparison) .OR. comparison:Op:Type != XTokenType.EQ
-            RETURN FALSE
-        ENDIF
-        LOCAL field := comparison:Left AS SqlExpressionContext
-        LOCAL literal := comparison:Right AS SqlExpressionContext
-        IF !(field IS SqlNameExpressionContext)
-            field := comparison:Right
-            literal := comparison:Left
-        ENDIF
-        IF !(field IS SqlNameExpressionContext VAR name) .OR. ;
-           (!(literal IS SqlLiteralExpressionContext) .AND. !(literal IS SqlPrefixExpressionContext)) .OR. ;
-           !Int32.TryParse(literal:ToString():Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, OUT VAR number)
+        IF !(expression IS SqlCompareExpressionContext VAR comparison) .OR. comparison:Op:Type != XTokenType.EQ .OR. ;
+           !QueryOptimizer.TryExtractSimpleComparison(comparison, tableAliases, OUT VAR info) .OR. ;
+           !(info:FieldExpression IS SqlNameExpressionContext) .OR. ;
+           !String.Equals(info:TableName, tableName, StringComparison.OrdinalIgnoreCase) .OR. ;
+           !TryGetSqlFieldMetadata(tableName, info:FieldName, OUT VAR fieldType, OUT VAR fieldLength)
             RETURN FALSE
         ENDIF
 
-        VAR sources := name:GetTableDependencies(tableAliases)
-        IF sources:Count != 1 .OR. !String.Equals(sources[0], tableName, StringComparison.OrdinalIgnoreCase) .OR. ;
-           !TryGetSqlFieldMetadata(tableName, name:Name, OUT VAR fieldType, OUT VAR fieldLength) .OR. ;
-           fieldType != "I" .OR. fieldLength != 4
-            RETURN FALSE
-        ENDIF
-        LOCAL fieldPosition := (INT)FieldPos(name:Name) AS INT
-        hasNullableField := hasNullableField .OR. ;
-            ((LONG)DbFieldInfo(DBS_FLAGS, fieldPosition) & (LONG)DBFFieldFlags.Nullable) != 0
-        equalities:Add(KeyValuePair<INT,USUAL>{fieldPosition, number})
-        RETURN TRUE
-
-    PRIVATE STATIC METHOD MatchesIntegerEqualities(area AS Workarea, equalities AS List<KeyValuePair<INT,USUAL>>) AS LOGIC
-        // Every equality must be TRUE for the conjunction to be TRUE.
-        FOREACH VAR equality IN equalities
-            VAR fieldValue := (USUAL)area:GetValue(equality:Key)
-            IF SqlExpressionPlan.CompareValues(fieldValue, equality:Value, XTokenType.EQ) != SqlTriState.True
+        LOCAL literal := UnwrapSqlParentheses(info:InvariantExpression) AS SqlExpressionContext
+        IF literal IS SqlPrefixExpressionContext VAR prefix
+            IF !(UnwrapSqlParentheses(prefix:Expr) IS SqlLiteralExpressionContext)
                 RETURN FALSE
             ENDIF
-        NEXT
+        ELSEIF !(literal IS SqlLiteralExpressionContext)
+            RETURN FALSE
+        ENDIF
+        VAR value := QueryOptimizer.TryEvaluateIndexInvariant(literal)
+        IF value == NULL
+            RETURN FALSE
+        ENDIF
+        LOCAL fieldPosition := (INT)FieldPos(info:FieldName) AS INT
+        LOCAL flags := (LONG)DbFieldInfo(DBS_FLAGS, fieldPosition) AS LONG
+        LOCAL nullableField := (flags & (LONG)DBFFieldFlags.Nullable) != 0 AS LOGIC
+        SWITCH fieldType
+        CASE "I"
+            IF fieldLength != 4 .OR. !(value IS LONG)
+                RETURN FALSE
+            ENDIF
+        CASE "N"
+            IF RuntimeState.FloatDelta != 0 .OR. (!(value IS LONG) .AND. !(value IS IFloat))
+                RETURN FALSE
+            ENDIF
+            // CDX distinguishes the two IEEE zero encodings.
+            IF Convert.ToDouble(value) == 0
+                RETURN FALSE
+            ENDIF
+        CASE "D"
+            // FoxPro strict date literals may arrive from the macro compiler
+            // as midnight DateTime values.
+            IF value IS IDate VAR dateValue
+                IF dateValue:IsEmpty
+                    RETURN FALSE
+                ENDIF
+            ELSEIF !(value IS DateTime VAR dateTimeValue) .OR. ;
+                   dateTimeValue == DateTime.MinValue .OR. dateTimeValue:TimeOfDay != TimeSpan.Zero
+                RETURN FALSE
+            ENDIF
+        CASE "C"
+            // Fixed width MACHINE keys can represent SQL ANSI padded equality.
+            IF nullableField .OR. (flags & (LONG)DBFFieldFlags.Binary) != 0 .OR. ;
+               !(value IS STRING VAR keyText) .OR. keyText:Length != fieldLength .OR. ;
+               !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) .OR. !IsMachineSqlCollation()
+                RETURN FALSE
+            ENDIF
+            FOREACH VAR character IN keyText
+                IF character < c' ' .OR. character > c'~'
+                    RETURN FALSE
+                ENDIF
+            NEXT
+        OTHERWISE
+            RETURN FALSE
+        END SWITCH
+        equalities:Add(SqlFieldEquality{info:FieldName, fieldPosition, fieldType, value, info:FieldOnRight, nullableField})
         RETURN TRUE
+
+    // Select a complete tag in the current work area, then restore navigation
+    // and deletion visibility before the caller uses the bitmap.
+    PRIVATE STATIC METHOD TryBuildFieldEqualityBitmap(tableName AS STRING, area AS Workarea, ;
+        equality AS SqlFieldEquality) AS RecordBitmap
+        VAR orderNumber := SqlIndexHelper.FindSimpleFieldOrder(tableName, equality:FieldName, TRUE)
+        IF orderNumber <= 0 .OR. (LOGIC)DbOrderInfo(DBOI_CUSTOM, "", orderNumber)
+            RETURN NULL
+        ENDIF
+        IF equality:FieldType == "C"
+            LOCAL collation := (STRING)DbOrderInfo(DBOI_COLLATION, "", orderNumber) AS STRING
+            IF !String.IsNullOrEmpty(collation) .AND. !String.Equals(collation, "MACHINE", StringComparison.OrdinalIgnoreCase)
+                RETURN NULL
+            ENDIF
+        ENDIF
+        LOCAL savedRecord := area:RecNo AS DWORD
+        LOCAL savedDeleted := SetDeleted() AS LOGIC
+        TRY
+            SetDeleted(FALSE)
+            DbSetOrder(orderNumber)
+            LOCAL recordCount := (LONG)area:RecCount AS LONG
+            IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != orderNumber .OR. ;
+               (LONG)DbOrderInfo(DBOI_KEYCOUNT, "", orderNumber) != recordCount
+                RETURN NULL
+            ENDIF
+            System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
+            LOCAL refine := NULL AS Func<LOGIC>
+            IF equality:FieldType != "I"
+                refine := { => equality:Matches(area) }
+            ENDIF
+            RETURN SqlIndexHelper.TryBuildEqualityBitmap((OBJECT)equality:Value, recordCount, refine)
+        CATCH AS Exception
+            RETURN NULL
+        FINALLY
+            SetDeleted(savedDeleted)
+            DbSetOrder(0)
+            area:GoTo(savedRecord)
+        END TRY
 
     PRIVATE STATIC METHOD UnwrapSqlParentheses(expression AS SqlExpressionContext) AS SqlExpressionContext
         DO WHILE expression IS SqlParenExpressionContext VAR paren

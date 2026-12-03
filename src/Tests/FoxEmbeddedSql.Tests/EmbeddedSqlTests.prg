@@ -208,6 +208,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
 
     PUBLIC CLASS OptimizerTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD IndexedOrPredicate(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestIndexedOrPredicate() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD IndexJoin(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestIndexJoin() }, disableOptimizations)
             RETURN

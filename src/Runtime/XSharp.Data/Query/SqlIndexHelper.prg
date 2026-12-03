@@ -172,6 +172,42 @@ PUBLIC STATIC CLASS SqlIndexHelper
         ENDDO
         RETURN FALSE
 
+    // The caller has selected a complete, unscoped integer field tag.
+    INTERNAL STATIC METHOD TryBuildExactIntegerEqualityBitmap(value AS LONG, recordCount AS LONG) AS RecordBitmap
+        IF !CoreDb.Seek(value, FALSE, FALSE) .OR. !CoreDb.Found()
+            RETURN NULL
+        ENDIF
+        LOCAL firstRecord := (LONG)CoreDb.Recno() AS LONG
+        IF !CoreDb.Seek(value, FALSE, TRUE) .OR. !CoreDb.Found()
+            RETURN NULL
+        ENDIF
+        LOCAL lastRecord := (LONG)CoreDb.Recno() AS LONG
+        IF !CoreDb.Seek(value, FALSE, FALSE) .OR. !CoreDb.Found() .OR. CoreDb.Recno() != firstRecord
+            RETURN NULL
+        ENDIF
+
+        VAR matches := RecordBitmap{}
+        matches:Length := recordCount
+        FOR LOCAL count := 1 AS LONG TO recordCount
+            LOCAL recNo := (LONG)CoreDb.Recno() AS LONG
+            IF recNo < 1 .OR. recNo > recordCount .OR. CoreDb.Eof() .OR. CoreDb.Bof() .OR. ;
+               matches:GetMatchState(recNo) == RecordBitmap.RecordMatchState.Match
+                RETURN NULL
+            ENDIF
+            matches:SetMatchState(recNo, RecordBitmap.RecordMatchState.Match)
+            IF recNo == lastRecord
+                // A sparse run rarely repays the setup cost of materializing its bitmap.
+                IF (INT64)count * 4 >= recordCount
+                    RETURN matches
+                ENDIF
+                RETURN NULL
+            ENDIF
+            IF !CoreDb.Skip(1)
+                RETURN NULL
+            ENDIF
+        NEXT
+        RETURN NULL
+
 END CLASS
 
 END NAMESPACE

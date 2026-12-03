@@ -135,6 +135,8 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC DerivedTableExecutions AS INT
     INTERNAL STATIC MultiTableCandidatePlans AS INT
     INTERNAL STATIC NegatedBitmapPlans AS INT
+    INTERNAL STATIC IndexedOrPlans AS INT
+    INTERNAL STATIC IndexedOrResidualEvaluations AS INT
     INTERNAL STATIC AccessPlanFallbacks AS INT
     INTERNAL STATIC AccessPlanFallbackOptimizationsDisabled AS INT
     INTERNAL STATIC AccessPlanFallbackNoPredicate AS INT
@@ -146,6 +148,8 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC METHOD RecordSelectAccessPlan(plan AS SqlSelectAccessPlan) AS VOID
         IF plan:CandidateStrategy == SqlSelectCandidateStrategy.MultiTableCandidates
             System.Threading.Interlocked.Increment(REF MultiTableCandidatePlans)
+        ELSEIF plan:CandidateStrategy == SqlSelectCandidateStrategy.IndexedOr
+            System.Threading.Interlocked.Increment(REF IndexedOrPlans)
         ELSEIF plan:CandidateStrategy == SqlSelectCandidateStrategy.NegatedBitmap
             System.Threading.Interlocked.Increment(REF NegatedBitmapPlans)
         ENDIF
@@ -662,7 +666,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL projections := outputPlan:Projections AS List<SqlSelectProjection>
         LOCAL writeAlias := outputPlan:WriteAlias AS STRING
         LOCAL whereCodeBlock := wherePlan:WhereCodeBlock AS CODEBLOCK
-        LOCAL hasWhereClause := wherePlan:HasWhereClause .AND. !state:AccessPlan:PredicateBitmapIsExact AS LOGIC
+        LOCAL hasWhereClause := wherePlan:HasWhereClause .AND. !state:AccessPlan:PredicateBitmapIsExact .AND. ;
+            state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.IndexedOr AS LOGIC
         LOCAL hasCorrelatedWhere := wherePlan:HasCorrelatedWhere AS LOGIC
         LOCAL threeValueWhere := wherePlan:ThreeValueWhere AS SqlExpressionPlan
         LOCAL correlatedInPlan := wherePlan:CorrelatedInPlan AS SqlCorrelatedInPlan

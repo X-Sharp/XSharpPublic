@@ -157,6 +157,98 @@ FUNCTION RushmoreTypedOrBenchmark(warmups AS INT, iterations AS INT) AS VOID
     END TRY
     RETURN
 
+FUNCTION RushmoreBetweenRangeBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_between_bench (Id I, Score I)
+    TRY
+        FOR LOCAL rowIndex := 1 AS INT TO 20000
+            INSERT INTO rm_between_bench VALUES (rowIndex, rowIndex)
+        NEXT
+        DbSelectArea("rm_between_bench")
+        IF !DbCreateOrder("ScoreTag",, "Score")
+            THROW Exception{"Failed to create BETWEEN benchmark order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+
+        Console.WriteLine("  Score BETWEEN 10000 AND 10050")
+        LOCAL betweenQuery := "SELECT COUNT(*) AS MatchCount FROM rm_between_bench " + ;
+            "WHERE Score BETWEEN 10000 AND 10050 INTO CURSOR RmBetweenBenchResult" AS STRING
+        ReportBenchmark(betweenQuery, "RmBetweenBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(51) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "BoundedRangeScans", 1) })
+
+        Console.WriteLine("  Score >= 10000 AND Score <= 10050")
+        LOCAL collapsedQuery := "SELECT COUNT(*) AS MatchCount FROM rm_between_bench " + ;
+            "WHERE Score >= 10000 AND Score <= 10050 INTO CURSOR RmBetweenBenchResult" AS STRING
+        ReportBenchmark(collapsedQuery, "RmBetweenBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(51) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "BoundedRangeScans", 1) })
+    FINALLY
+        IF Used("rm_between_bench")
+            USE IN rm_between_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION RushmoreInListBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_in_bench (Id I, Category I)
+    TRY
+        FOR LOCAL rowIndex := 1 AS INT TO 20000
+            INSERT INTO rm_in_bench VALUES (rowIndex, rowIndex % 1000)
+        NEXT
+        DbSelectArea("rm_in_bench")
+        IF !DbCreateOrder("CatTag",, "Category")
+            THROW Exception{"Failed to create IN list benchmark order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_in_bench " + ;
+            "WHERE Category IN (7, 19, 42, 73) INTO CURSOR RmInBenchResult" AS STRING
+        ReportBenchmark(query, "RmInBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(80) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "InListSeeks", 1) })
+    FINALLY
+        IF Used("rm_in_bench")
+            USE IN rm_in_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION RushmoreLikePrefixBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_like_bench (Id I, Code C(10))
+    TRY
+        FOR LOCAL rowIndex := 1 AS INT TO 20000
+            LOCAL bucket := (rowIndex % 500):ToString("D3") AS STRING
+            INSERT INTO rm_like_bench VALUES (rowIndex, "P" + bucket + "_" + (rowIndex % 100):ToString("D2"))
+        NEXT
+        DbSelectArea("rm_like_bench")
+        IF !DbCreateOrder("CodeTag",, "Code")
+            THROW Exception{"Failed to create LIKE prefix benchmark order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_like_bench " + ;
+            "WHERE Code LIKE 'P042%' INTO CURSOR RmLikeBenchResult" AS STRING
+        ReportBenchmark(query, "RmLikeBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(40) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "LikePrefixSeeks", 1) })
+    FINALLY
+        IF Used("rm_like_bench")
+            USE IN rm_like_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION CheckQueryDiagnostic(disabled AS LOGIC, name AS STRING, expectedEnabled AS INT) AS Action
+    LOCAL previous := QueryOptimizerDiagnostic(name) AS INT
+    LOCAL expected := IIF(disabled, 0, expectedEnabled) AS INT
+    RETURN { => VerifyQueryDiagnostic(name, previous, expected) }
+
+FUNCTION VerifyQueryDiagnostic(name AS STRING, previous AS INT, expected AS INT) AS VOID
+    LOCAL actual := QueryOptimizerDiagnostic(name) - previous AS INT
+    IF actual != expected
+        THROW Exception{i"Expected {expected} {name}, got {actual}"}
+    ENDIF
+    RETURN
+
 FUNCTION IndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR idx_join_bench_left (Id I, JoinId I)
     CREATE CURSOR idx_join_bench_right (JoinId I, Val I, Active L)

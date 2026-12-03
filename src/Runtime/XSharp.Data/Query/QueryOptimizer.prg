@@ -11,12 +11,17 @@ USING XSharp.Parsers
 USING XSharp.Data
 USING XSharp
 USING XSharp.RDD
+USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Query
 
 INTERNAL STATIC CLASS QueryOptimizerDiagnostics
     INTERNAL STATIC IndexEqualitySeeks AS INT
+    INTERNAL STATIC BoundedRangeScans AS INT
+    INTERNAL STATIC InListSeeks AS INT
+    INTERNAL STATIC LikePrefixSeeks AS INT
+    INTERNAL STATIC IndexRangeEntriesScanned AS INT
 END CLASS
 
 INTERNAL CLASS SimpleComparisonInfo
@@ -26,6 +31,103 @@ INTERNAL CLASS SimpleComparisonInfo
     INTERNAL InvariantExpression AS SqlExpressionContext
     INTERNAL NormalizedOperator AS XTokenType
     INTERNAL FieldOnRight AS LOGIC
+END CLASS
+
+INTERNAL ENUM SqlSeekValueStatus
+    MEMBER Unsupported := 0
+    MEMBER Valid := 1
+    MEMBER Impossible := 2
+END ENUM
+
+INTERNAL CLASS SqlIndexFieldMetadata
+    INTERNAL FieldName AS STRING
+    INTERNAL FieldPosition AS INT
+    INTERNAL FieldType AS STRING
+    INTERNAL FieldLength AS INT
+    INTERNAL Flags AS LONG
+    INTERNAL NullableField AS LOGIC
+    INTERNAL BinaryField AS LOGIC
+END CLASS
+
+INTERNAL CLASS SqlRangeBounds
+    INTERNAL TableName AS STRING
+    INTERNAL FieldName AS STRING
+    INTERNAL HasLower AS LOGIC
+    INTERNAL LowerValue AS OBJECT
+    INTERNAL LowerInclusive AS LOGIC
+    INTERNAL HasUpper AS LOGIC
+    INTERNAL UpperValue AS OBJECT
+    INTERNAL UpperInclusive AS LOGIC
+END CLASS
+
+INTERNAL CLASS SqlOptimizerWorkAreaScope
+    INTERNAL TableName AS STRING
+    INTERNAL SavedArea AS DWORD
+    INTERNAL OpenedByOptimizer AS LOGIC
+    INTERNAL SavedFilterActive AS LOGIC
+    INTERNAL SavedFilterBlock AS ICodeblock
+    INTERNAL SavedFilterText AS STRING
+    INTERNAL SavedRecordNumber AS LONG
+    INTERNAL SavedOrder AS LONG
+
+    INTERNAL STATIC METHOD TryEnter(tableName AS STRING, scope OUT SqlOptimizerWorkAreaScope) AS LOGIC
+        scope := NULL
+        LOCAL savedArea := DbSelect() AS DWORD
+        LOCAL openedByOptimizer := FALSE AS LOGIC
+        IF !DbSelectArea(tableName)
+            IF !DbUseArea(TRUE, "DBFVFP", tableName, tableName, TRUE, FALSE)
+                IF savedArea > 0
+                    DbSelectArea(savedArea)
+                ENDIF
+                RETURN FALSE
+            ENDIF
+            openedByOptimizer := TRUE
+        ENDIF
+
+        VAR captured := SqlOptimizerWorkAreaScope{}
+        captured:TableName := tableName
+        captured:SavedArea := savedArea
+        captured:OpenedByOptimizer := openedByOptimizer
+        captured:SavedRecordNumber := (LONG)(tableName)->RecNo()
+        captured:SavedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
+        VAR rddObject := DbInfo(DBI_RDD_OBJECT)
+        IF rddObject IS Workarea VAR workarea
+            IF workarea:FilterInfo != NULL
+                captured:SavedFilterActive := workarea:FilterInfo:Active
+                captured:SavedFilterBlock := workarea:FilterInfo:FilterBlock
+                captured:SavedFilterText := workarea:FilterInfo:FilterText
+            ENDIF
+        ENDIF
+        // Candidate generation evaluates the SQL predicate over the full table,
+        // independent of a pre-existing workarea filter. Restore in FINALLY.
+        (tableName)->DbSetFilter(NULL)
+        scope := captured
+        RETURN TRUE
+
+    INTERNAL METHOD Restore() AS VOID
+        IF SELF:OpenedByOptimizer
+            IF DbSelectArea(SELF:TableName)
+                DbCloseArea()
+            ENDIF
+        ELSE
+            IF DbSelectArea(SELF:TableName)
+                IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != SELF:SavedOrder
+                    DbSetOrder(SELF:SavedOrder)
+                ENDIF
+                IF SELF:SavedFilterActive
+                    (SELF:TableName)->DbSetFilter(SELF:SavedFilterBlock, SELF:SavedFilterText)
+                ELSE
+                    (SELF:TableName)->DbSetFilter(NULL)
+                ENDIF
+                IF SELF:SavedRecordNumber > 0
+                    (SELF:TableName)->DbGoto(SELF:SavedRecordNumber)
+                ENDIF
+            ENDIF
+        ENDIF
+        IF SELF:SavedArea > 0
+            DbSelectArea(SELF:SavedArea)
+        ENDIF
+        RETURN
 END CLASS
 
 PUBLIC CLASS QueryOptimizer
@@ -61,40 +163,45 @@ PUBLIC CLASS QueryOptimizer
 
         LOCAL plan := QueryOptimizationPlan{} AS QueryOptimizationPlan
         IF query != NULL
-            CollectTableCandidates(query, tableAliases, tableRecordCounts, plan)
+            VAR groupedConjuncts := Dictionary<STRING, List<SqlExpressionContext>>{StringComparer.OrdinalIgnoreCase}
+            CollectTableConjuncts(query, tableAliases, groupedConjuncts)
+            FOREACH VAR entry IN groupedConjuncts
+                LOCAL recordCount AS LONG
+                IF !tableRecordCounts:TryGetValue(entry:Key, OUT recordCount)
+                    LOOP
+                ENDIF
+                VAR candidateBitmap := TryEvaluateConjunction(entry:Value, recordCount, tableAliases, FALSE)
+                IF candidateBitmap == NULL
+                    LOOP
+                ENDIF
+                LOCAL existingBitmap AS RecordBitmap
+                IF plan:CandidateBitmaps:TryGetValue(entry:Key, OUT existingBitmap)
+                    existingBitmap:And(candidateBitmap)
+                ELSE
+                    plan:CandidateBitmaps[entry:Key] := candidateBitmap
+                ENDIF
+            NEXT
         ENDIF
         RETURN plan
 
-    PRIVATE STATIC METHOD CollectTableCandidates(expression AS SqlExpressionContext, ;
+    PRIVATE STATIC METHOD CollectTableConjuncts(expression AS SqlExpressionContext, ;
         tableAliases AS Dictionary<STRING, STRING>, ;
-        tableRecordCounts AS Dictionary<STRING, LONG>, ;
-        plan AS QueryOptimizationPlan) AS VOID
+        groupedConjuncts AS Dictionary<STRING, List<SqlExpressionContext>>) AS VOID
 
         // Parentheses do not change which table domains a safe candidate can constrain.
         IF expression IS SqlParenExpressionContext VAR parenExpr
-            CollectTableCandidates(parenExpr:Expr, tableAliases, tableRecordCounts, plan)
+            CollectTableConjuncts(parenExpr:Expr, tableAliases, groupedConjuncts)
             RETURN
         ENDIF
 
-        IF expression IS SqlLogicExpressionContext VAR logicExpr
-            // A bitmap can represent a subtree over one table. If the whole AND is
-            // ineligible, visit each side independently to extract safe conjuncts.
-            IF IsOptimizable(expression, tableAliases)
-                AddTableCandidate(expression, tableAliases, tableRecordCounts, plan)
-            ELSEIF logicExpr:Op:Type == XTokenType.AND
-                CollectTableCandidates(logicExpr:Left, tableAliases, tableRecordCounts, plan)
-                CollectTableCandidates(logicExpr:Right, tableAliases, tableRecordCounts, plan)
-            ENDIF
+        IF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == XTokenType.AND
+            // Always split AND trees so interleaved single-table conjuncts on the same
+            // table (e.g. a.X >= 10 AND b.Y = 1 AND a.X <= 20) can be grouped and
+            // collapsed into a single bounded range scan.
+            CollectTableConjuncts(logicExpr:Left, tableAliases, groupedConjuncts)
+            CollectTableConjuncts(logicExpr:Right, tableAliases, groupedConjuncts)
             RETURN
         ENDIF
-
-        AddTableCandidate(expression, tableAliases, tableRecordCounts, plan)
-        RETURN
-
-    PRIVATE STATIC METHOD AddTableCandidate(expression AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, ;
-        tableRecordCounts AS Dictionary<STRING, LONG>, ;
-        plan AS QueryOptimizationPlan) AS VOID
 
         IF !IsOptimizable(expression, tableAliases)
             RETURN
@@ -105,25 +212,18 @@ PUBLIC CLASS QueryOptimizer
             RETURN
         ENDIF
 
-        LOCAL recordCount AS LONG
-        IF !tableRecordCounts:TryGetValue(dependencies[0], OUT recordCount)
-            RETURN
+        LOCAL tableName := dependencies[0] AS STRING
+        LOCAL list AS List<SqlExpressionContext>
+        IF !groupedConjuncts:TryGetValue(tableName, OUT list)
+            list := List<SqlExpressionContext>{}
+            groupedConjuncts[tableName] := list
         ENDIF
-
-        VAR candidateBitmap := TryEvaluateExpression(expression, recordCount, tableAliases, FALSE)
-        IF candidateBitmap == NULL
-            RETURN
-        ENDIF
-        LOCAL existingBitmap AS RecordBitmap
-        IF plan:CandidateBitmaps:TryGetValue(dependencies[0], OUT existingBitmap)
-            existingBitmap:And(candidateBitmap)
-        ELSE
-            plan:CandidateBitmaps[dependencies[0]] := candidateBitmap
-        ENDIF
+        list:Add(expression)
         RETURN
 
     PRIVATE STATIC METHOD IsOptimizable(expression AS SqlExpressionContext, tableAliases AS Dictionary<STRING, STRING>) AS LOGIC
-        // An expression is optimizable if it depends on at most one table and contains comparisons
+        // An expression is optimizable if it depends on at most one table and uses
+        // supported comparison, range, membership, or prefix predicates.
         // Scalar function calls remain residual predicates until a function-specific
         // rewrite can prove candidate generation preserves their NULL semantics.
         IF expression IS SqlFunctionCallExpressionContext
@@ -134,7 +234,7 @@ PUBLIC CLASS QueryOptimizer
             RETURN TRUE
         ENDIF
         IF expression IS SqlNameExpressionContext
-            LOCAL dependencies := expression:GetTableDependencies(tableAliases) as IList<STRING>
+            LOCAL dependencies := expression:GetTableDependencies(tableAliases) AS IList<STRING>
             RETURN dependencies:Count == 1
         ENDIF
 
@@ -151,6 +251,43 @@ PUBLIC CLASS QueryOptimizer
             VAR rightOpt := IsOptimizable(compExpr:Right, tableAliases)
             VAR dependencies := compExpr:GetTableDependencies(tableAliases)
             RETURN leftOpt .AND. rightOpt .AND. dependencies:Count == 1 .AND. (leftInvariant .OR. rightInvariant)
+        ENDIF
+
+        IF expression IS SqlBetweenExpressionContext VAR betweenExpr
+            IF betweenExpr:IsNegated .OR. betweenExpr:ValueExpression == NULL .OR. ;
+               betweenExpr:LowerExpression == NULL .OR. betweenExpr:UpperExpression == NULL
+                RETURN FALSE
+            ENDIF
+            RETURN UnwrapParentheses(betweenExpr:ValueExpression) IS SqlNameExpressionContext .AND. ;
+                   IsInvariantExpression(betweenExpr:LowerExpression) .AND. ;
+                   IsInvariantExpression(betweenExpr:UpperExpression) .AND. ;
+                   betweenExpr:GetTableDependencies(tableAliases):Count == 1
+        ENDIF
+
+        IF expression IS SqlInListExpressionContext VAR inExpr
+            IF inExpr:IsNegated .OR. inExpr:ValueExpression == NULL .OR. ;
+               inExpr:Items == NULL .OR. inExpr:Items:Count == 0
+                RETURN FALSE
+            ENDIF
+            IF !(UnwrapParentheses(inExpr:ValueExpression) IS SqlNameExpressionContext) .OR. ;
+               inExpr:ValueExpression:GetTableDependencies(tableAliases):Count != 1
+                RETURN FALSE
+            ENDIF
+            FOREACH VAR item IN inExpr:Items
+                IF !IsInvariantExpression(item)
+                    RETURN FALSE
+                ENDIF
+            NEXT
+            RETURN TRUE
+        ENDIF
+
+        IF expression IS SqlLikeExpressionContext VAR likeExpr
+            IF likeExpr:IsNegated .OR. likeExpr:ValueExpression == NULL .OR. likeExpr:PatternExpression == NULL
+                RETURN FALSE
+            ENDIF
+            RETURN UnwrapParentheses(likeExpr:ValueExpression) IS SqlNameExpressionContext .AND. ;
+                   IsInvariantExpression(likeExpr:PatternExpression) .AND. ;
+                   likeExpr:GetTableDependencies(tableAliases):Count == 1
         ENDIF
 
         IF expression IS SqlLogicExpressionContext VAR logicExpr
@@ -191,23 +328,23 @@ PUBLIC CLASS QueryOptimizer
                 RETURN EvaluateCompareExpression(compExpr, recordCount, tableAliases, indexOnly)
             ENDIF
 
+            IF expression IS SqlBetweenExpressionContext VAR betweenExpr
+                RETURN EvaluateBetweenExpression(betweenExpr, recordCount, tableAliases)
+            ENDIF
+
+            IF expression IS SqlInListExpressionContext VAR inExpr
+                RETURN EvaluateInListExpression(inExpr, recordCount, tableAliases)
+            ENDIF
+
+            IF expression IS SqlLikeExpressionContext VAR likeExpr
+                RETURN EvaluateLikeExpression(likeExpr, recordCount, tableAliases)
+            ENDIF
+
             IF expression IS SqlLogicExpressionContext VAR logicExpr
                 IF logicExpr:Op:Type == XTokenType.AND
-                    VAR leftBitmap := TryEvaluateExpression(logicExpr:Left, recordCount, tableAliases, indexOnly)
-                    VAR rightBitmap := TryEvaluateExpression(logicExpr:Right, recordCount, tableAliases, indexOnly)
-                    IF leftBitmap != NULL .AND. rightBitmap != NULL
-                        // Only combine bitmaps from the same single-table domain.
-                        IF logicExpr:GetTableDependencies(tableAliases):Count == 1
-                            leftBitmap:And(rightBitmap)
-                            RETURN leftBitmap
-                        ENDIF
-                        RETURN NULL
-                    ELSEIF leftBitmap != NULL .AND. logicExpr:Left:GetTableDependencies(tableAliases):Count == 1
-                        RETURN leftBitmap
-                    ELSEIF rightBitmap != NULL .AND. logicExpr:Right:GetTableDependencies(tableAliases):Count == 1
-                        RETURN rightBitmap
-                    ENDIF
-                    RETURN NULL
+                    VAR conjuncts := List<SqlExpressionContext>{}
+                    FlattenAndConjuncts(logicExpr, conjuncts)
+                    RETURN TryEvaluateConjunction(conjuncts, recordCount, tableAliases, indexOnly)
                 ELSEIF logicExpr:Op:Type == XTokenType.OR
                     IF logicExpr:GetTableDependencies(tableAliases):Count != 1
                         RETURN NULL
@@ -232,6 +369,177 @@ PUBLIC CLASS QueryOptimizer
         CATCH AS Exception
             RETURN NULL
         END TRY
+
+    PRIVATE STATIC METHOD FlattenAndConjuncts(expression AS SqlExpressionContext, ;
+        conjuncts AS List<SqlExpressionContext>) AS VOID
+        expression := UnwrapParentheses(expression)
+        IF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == XTokenType.AND
+            FlattenAndConjuncts(logicExpr:Left, conjuncts)
+            FlattenAndConjuncts(logicExpr:Right, conjuncts)
+            RETURN
+        ENDIF
+        conjuncts:Add(expression)
+        RETURN
+
+    PRIVATE STATIC METHOD TryEvaluateConjunction(conjuncts AS IList<SqlExpressionContext>, ;
+        recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>, indexOnly AS LOGIC) AS RecordBitmap
+        IF conjuncts == NULL .OR. conjuncts:Count == 0
+            RETURN NULL
+        ENDIF
+        IF conjuncts:Count == 1
+            RETURN TryEvaluateExpression(conjuncts[0], recordCount, tableAliases, indexOnly)
+        ENDIF
+
+        // Group same-field range comparisons (<, <=, >, >=) so pairs like
+        // (Score >= 1500 AND Score <= 1550) execute a single O(log N + K)
+        // bounded range scan instead of two full-tail O(N) scans.
+        VAR rangeGroups := Dictionary<STRING, List<INT>>{StringComparer.OrdinalIgnoreCase}
+        VAR rangeInfos := Dictionary<INT, SimpleComparisonInfo>{}
+        VAR rangeValues := Dictionary<INT, OBJECT>{}
+        FOR LOCAL i := 0 AS INT TO conjuncts:Count - 1
+            LOCAL unwrapped := UnwrapParentheses(conjuncts[i]) AS SqlExpressionContext
+            IF unwrapped IS SqlCompareExpressionContext VAR compareExpr
+                LOCAL info AS SimpleComparisonInfo
+                IF TryExtractSimpleComparison(compareExpr, tableAliases, OUT info) .AND. ;
+                   IsRangeOperator(info:NormalizedOperator) .AND. ;
+                   info:FieldExpression IS SqlNameExpressionContext .AND. ;
+                   !String.IsNullOrEmpty(info:FieldName)
+                    VAR val := TryEvaluateIndexInvariant(info:InvariantExpression)
+                    IF val != NULL
+                        LOCAL key := info:TableName + "|" + info:FieldName AS STRING
+                        LOCAL group AS List<INT>
+                        IF !rangeGroups:TryGetValue(key, OUT group)
+                            group := List<INT>{}
+                            rangeGroups[key] := group
+                        ENDIF
+                        group:Add(i)
+                        rangeInfos[i] := info
+                        rangeValues[i] := val
+                    ENDIF
+                ENDIF
+            ENDIF
+        NEXT
+
+        LOCAL consumed := LOGIC[]{conjuncts:Count} AS LOGIC[]
+        LOCAL combinedBitmap := NULL AS RecordBitmap
+        LOCAL combinedTable := NULL AS STRING
+
+        FOREACH VAR groupEntry IN rangeGroups
+            VAR indices := groupEntry:Value
+            IF indices:Count < 2
+                LOOP
+            ENDIF
+            LOCAL bounds AS SqlRangeBounds
+            IF !TryBuildMergedRangeBounds(indices, rangeInfos, rangeValues, OUT bounds)
+                LOOP
+            ENDIF
+            VAR boundedBitmap := EvaluateRangeBoundsWithIndex(bounds, recordCount)
+            IF boundedBitmap == NULL
+                LOOP
+            ENDIF
+            IF combinedTable == NULL
+                combinedTable := bounds:TableName
+            ELSEIF !String.Equals(combinedTable, bounds:TableName, StringComparison.OrdinalIgnoreCase)
+                RETURN NULL
+            ENDIF
+            IF combinedBitmap == NULL
+                combinedBitmap := boundedBitmap
+            ELSE
+                combinedBitmap:And(boundedBitmap)
+            ENDIF
+            FOREACH VAR idx IN indices
+                consumed[idx + 1] := TRUE
+            NEXT
+        NEXT
+
+        FOR LOCAL i := 0 AS INT TO conjuncts:Count - 1
+            IF consumed[i + 1]
+                LOOP
+            ENDIF
+            VAR expr := conjuncts[i]
+            VAR deps := expr:GetTableDependencies(tableAliases)
+            IF deps:Count != 1
+                LOOP
+            ENDIF
+            VAR bitmap := TryEvaluateExpression(expr, recordCount, tableAliases, indexOnly)
+            IF bitmap == NULL
+                LOOP
+            ENDIF
+            IF combinedTable == NULL
+                combinedTable := deps[0]
+            ELSEIF !String.Equals(combinedTable, deps[0], StringComparison.OrdinalIgnoreCase)
+                RETURN NULL
+            ENDIF
+            IF combinedBitmap == NULL
+                combinedBitmap := bitmap
+            ELSE
+                combinedBitmap:And(bitmap)
+            ENDIF
+        NEXT
+
+        RETURN combinedBitmap
+
+    PRIVATE STATIC METHOD IsRangeOperator(op AS XTokenType) AS LOGIC
+        RETURN op == XTokenType.LT .OR. op == XTokenType.LTE .OR. ;
+               op == XTokenType.GT .OR. op == XTokenType.GTE
+
+    PRIVATE STATIC METHOD TryBuildMergedRangeBounds(indices AS List<INT>, ;
+        rangeInfos AS Dictionary<INT, SimpleComparisonInfo>, ;
+        rangeValues AS Dictionary<INT, OBJECT>, bounds OUT SqlRangeBounds) AS LOGIC
+        bounds := NULL
+        VAR firstInfo := rangeInfos[indices[0]]
+        VAR merged := SqlRangeBounds{}
+        merged:TableName := firstInfo:TableName
+        merged:FieldName := firstInfo:FieldName
+
+        FOREACH VAR idx IN indices
+            VAR info := rangeInfos[idx]
+            VAR val := rangeValues[idx]
+            LOCAL op := info:NormalizedOperator AS XTokenType
+            IF op == XTokenType.GT .OR. op == XTokenType.GTE
+                LOCAL isInc := (op == XTokenType.GTE) AS LOGIC
+                IF !merged:HasLower
+                    merged:HasLower := TRUE
+                    merged:LowerValue := val
+                    merged:LowerInclusive := isInc
+                ELSE
+                    LOCAL cmp AS INT
+                    IF !TryCompareInvariantValues(merged:LowerValue, val, OUT cmp)
+                        RETURN FALSE
+                    ENDIF
+                    IF cmp < 0
+                        merged:LowerValue := val
+                        merged:LowerInclusive := isInc
+                    ELSEIF cmp == 0
+                        merged:LowerInclusive := merged:LowerInclusive .AND. isInc
+                    ENDIF
+                ENDIF
+            ELSEIF op == XTokenType.LT .OR. op == XTokenType.LTE
+                LOCAL isInc := (op == XTokenType.LTE) AS LOGIC
+                IF !merged:HasUpper
+                    merged:HasUpper := TRUE
+                    merged:UpperValue := val
+                    merged:UpperInclusive := isInc
+                ELSE
+                    LOCAL cmp AS INT
+                    IF !TryCompareInvariantValues(merged:UpperValue, val, OUT cmp)
+                        RETURN FALSE
+                    ENDIF
+                    IF cmp > 0
+                        merged:UpperValue := val
+                        merged:UpperInclusive := isInc
+                    ELSEIF cmp == 0
+                        merged:UpperInclusive := merged:UpperInclusive .AND. isInc
+                    ENDIF
+                ENDIF
+            ENDIF
+        NEXT
+
+        IF !merged:HasLower .AND. !merged:HasUpper
+            RETURN FALSE
+        ENDIF
+        bounds := merged
+        RETURN TRUE
 
     INTERNAL STATIC METHOD TryExtractSimpleComparison(compareExpr AS SqlCompareExpressionContext, ;
         tableAliases AS Dictionary<STRING, STRING>, info OUT SimpleComparisonInfo) AS LOGIC
@@ -278,9 +586,11 @@ PUBLIC CLASS QueryOptimizer
             END SWITCH
         ENDIF
 
+        LOCAL unwrappedField := UnwrapParentheses(fieldExpr) AS SqlExpressionContext
         LOCAL fieldName AS STRING
-        IF fieldExpr IS SqlNameExpressionContext VAR nameExpression
+        IF unwrappedField IS SqlNameExpressionContext VAR nameExpression
             fieldName := nameExpression:Name
+            fieldExpr := unwrappedField
         ELSE
             fieldName := fieldExpr:ToString()
         ENDIF
@@ -302,42 +612,17 @@ PUBLIC CLASS QueryOptimizer
         ENDIF
 
         LOCAL tableName := comparison:TableName AS STRING
-        LOCAL savedArea := DbSelect() AS DWORD
-        LOCAL openedByOptimizer := FALSE AS LOGIC
-
-        IF !DbSelectArea(tableName)
-            IF !DbUseArea(TRUE, "DBFVFP", tableName, tableName, TRUE, FALSE)
-                RETURN NULL
-            ENDIF
-            openedByOptimizer := TRUE
-        ENDIF
-
-        LOCAL savedFilterActive := FALSE AS LOGIC
-        LOCAL savedFilterBlock := NULL AS ICodeblock
-        LOCAL savedFilterText := "" AS STRING
-        LOCAL savedRecordNumber := (LONG)(tableName)->RecNo() AS LONG
-        LOCAL savedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
-        VAR rddObject := DbInfo(DBI_RDD_OBJECT)
-        IF rddObject IS Workarea VAR workarea
-            IF workarea:FilterInfo != NULL
-                savedFilterActive := workarea:FilterInfo:Active
-                savedFilterBlock := workarea:FilterInfo:FilterBlock
-                savedFilterText := workarea:FilterInfo:FilterText
-            ENDIF
+        LOCAL scope AS SqlOptimizerWorkAreaScope
+        IF !SqlOptimizerWorkAreaScope.TryEnter(tableName, OUT scope)
+            RETURN NULL
         ENDIF
 
         TRY
-            // Match the scan fallback below: candidate generation evaluates
-            // the SQL predicate over the full table, independent of a
-            // pre-existing workarea filter. The original filter is restored
-            // in FINALLY after candidate construction.
-            (tableName)->DbSetFilter(NULL)
-
             // Check if any open index tag is eligible for Rushmore optimization.
             LOCAL orderCount := (LONG)DbOrderInfo(DBOI_ORDERCOUNT, "", NIL) AS LONG
             IF orderCount > 0
                 TRY
-                    VAR bitmap := EvaluateWithIndex(comparison, recordCount, savedOrder)
+                    VAR bitmap := EvaluateWithIndex(comparison, recordCount, scope:SavedOrder)
                     IF bitmap != NULL
                         RETURN bitmap
                     ENDIF
@@ -411,36 +696,15 @@ PUBLIC CLASS QueryOptimizer
 
             RETURN result
         FINALLY
-            IF openedByOptimizer
-                IF DbSelectArea(tableName)
-                    DbCloseArea()
-                ENDIF
-            ELSE
-                IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != savedOrder
-                    DbSetOrder(savedOrder)
-                ENDIF
-                // Restore the caller's table filter and record position.
-                IF savedFilterActive
-                    (tableName)->DbSetFilter(savedFilterBlock, savedFilterText)
-                ELSE
-                    (tableName)->DbSetFilter(NULL)
-                ENDIF
-
-                IF savedRecordNumber > 0
-                    (tableName)->DbGoto(savedRecordNumber)
-                ENDIF
-            ENDIF
-
-            IF savedArea > 0
-                DbSelectArea(savedArea)
-            ENDIF
+            scope:Restore()
         END TRY
 
     PRIVATE STATIC METHOD EvaluateWithIndex(comparison AS SimpleComparisonInfo, recordCount AS LONG, ;
         savedOrder AS LONG) AS RecordBitmap
         LOCAL opText := comparison:NormalizedOperator AS XTokenType
-        IF opText != XTokenType.EQ .AND. opText != XTokenType.LT .AND. ;
-           opText != XTokenType.LTE .AND. opText != XTokenType.GT .AND. opText != XTokenType.GTE
+        IF opText != XTokenType.EQ .AND. opText != XTokenType.EEQ .AND. ;
+           opText != XTokenType.LT .AND. opText != XTokenType.LTE .AND. ;
+           opText != XTokenType.GT .AND. opText != XTokenType.GTE
             RETURN NULL
         ENDIF
         IF !(comparison:FieldExpression IS SqlNameExpressionContext) .OR. String.IsNullOrEmpty(comparison:FieldName)
@@ -452,51 +716,47 @@ PUBLIC CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
-        IF RuntimeState.FloatDelta != 0
-            LOCAL descriptor := (STRING)DbFieldInfo(DBS_TYPE, FieldPos(comparison:FieldName)) AS STRING
-            IF !String.IsNullOrEmpty(descriptor) .AND. (descriptor[0] == c'N' .OR. ;
-                descriptor[0] == c'B' .OR. descriptor[0] == c'F')
-                RETURN NULL
-            ENDIF
+        LOCAL meta AS SqlIndexFieldMetadata
+        IF !TryGetIndexFieldMetadata(comparison:FieldName, OUT meta)
+            RETURN NULL
         ENDIF
 
-        // Nullable CDX integer tags encode a four-byte integer after the NULL marker.
-        // Leave other value types to the predicate evaluator to preserve range boundaries.
-        IF !(invariantValue IS LONG)
-            LOCAL fieldType := (STRING)DbFieldInfo(DBS_TYPE, FieldPos(comparison:FieldName)) AS STRING
-            IF fieldType != NULL .AND. fieldType:StartsWith("I:0", StringComparison.Ordinal)
-                RETURN NULL
-            ENDIF
-        ENDIF
-
-        // For character index seeks, only optimize under default MACHINE collation.
-        IF invariantValue IS STRING
-            LOCAL foxCollation := RuntimeState.GetValue<STRING>(Set.CollateFox) AS STRING
-            IF !String.IsNullOrEmpty(foxCollation) .AND. ;
-               !String.Equals(foxCollation, "MACHINE", StringComparison.OrdinalIgnoreCase)
-                RETURN NULL
-            ENDIF
-        ENDIF
-
-        // Rushmore multi-tag discovery: find any open non-unique, unfiltered,
-        // unscoped index tag on this field (preferring the active order).
+        // Rushmore multi-tag discovery: find any open non-unique, non-custom,
+        // unfiltered, unscoped index tag on this field (preferring the active order).
         LOCAL tableName := comparison:TableName AS STRING
         LOCAL tagOrder := SqlIndexHelper.FindSimpleFieldOrder(tableName, comparison:FieldName, FALSE) AS LONG
         IF tagOrder <= 0
             RETURN NULL
         ENDIF
+
+        LOCAL effectiveInclusive := (opText == XTokenType.LTE .OR. opText == XTokenType.GTE) AS LOGIC
+        LOCAL normalizedKey AS OBJECT
+        VAR keyStatus := TryPrepareSeekValue(meta, invariantValue, opText, tagOrder, ;
+            OUT normalizedKey, REF effectiveInclusive)
+        IF keyStatus == SqlSeekValueStatus.Unsupported
+            RETURN NULL
+        ENDIF
+
         IF tagOrder != savedOrder
             DbSetOrder(tagOrder)
         ENDIF
-        System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
+        IF !SqlIndexHelper.HasCompleteKeyCoverage(tagOrder, recordCount)
+            RETURN NULL
+        ENDIF
 
         LOCAL result := RecordBitmap{} AS RecordBitmap
         result:Length := recordCount
 
-        IF opText == XTokenType.EQ
+        IF keyStatus == SqlSeekValueStatus.Impossible
+            RETURN result
+        ENDIF
+
+        System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
+
+        IF opText == XTokenType.EQ .OR. opText == XTokenType.EEQ
             // Collect duplicate run via physical RecNo so bitmaps from different
             // index orders compose cleanly.
-            IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(invariantValue, recordCount, ;
+            IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(normalizedKey, recordCount, ;
                 { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
                 comparison:FieldName)
                 RETURN NULL
@@ -504,101 +764,617 @@ PUBLIC CLASS QueryOptimizer
             RETURN result
         ENDIF
 
-        // Use exact Seek(soft=FALSE) for inclusive/exclusive hit boundaries and
-        // Seek(soft=TRUE, last=descending) on misses so DbfCdx always uses its
-        // deterministic forward softseek (internal Last=FALSE) without stepping
-        // backward on miss.
         LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagOrder) AS LOGIC
-        LOCAL skipDirection AS LONG
-        IF !descending
-            SWITCH opText
-            CASE XTokenType.GTE
-                CoreDb.Seek(invariantValue, TRUE, FALSE)
-                skipDirection := 1
-            CASE XTokenType.GT
-                CoreDb.Seek(invariantValue, FALSE, TRUE)
-                IF CoreDb.Found()
-                    CoreDb.Skip(1)
-                ELSE
-                    CoreDb.Seek(invariantValue, TRUE, FALSE)
-                ENDIF
-                skipDirection := 1
-            CASE XTokenType.LT
-                CoreDb.Seek(invariantValue, TRUE, FALSE)
-                IF CoreDb.Eof()
-                    CoreDb.GoBottom()
-                ELSE
-                    CoreDb.Skip(-1)
-                ENDIF
-                skipDirection := -1
-            CASE XTokenType.LTE
-                CoreDb.Seek(invariantValue, FALSE, TRUE)
-                IF !CoreDb.Found()
-                    CoreDb.Seek(invariantValue, TRUE, FALSE)
-                    IF CoreDb.Eof()
-                        CoreDb.GoBottom()
-                    ELSE
-                        CoreDb.Skip(-1)
-                    ENDIF
-                ENDIF
-                skipDirection := -1
-            OTHERWISE
-                RETURN NULL
-            END SWITCH
-        ELSE
-            // Descending index: Top holds largest keys, Bottom holds smallest keys.
-            // Seek(val, TRUE, TRUE) maps to internal Last=FALSE in DbfCdx, landing on
-            // the smallest key >= val (or EOF if all keys are < val).
-            SWITCH opText
-            CASE XTokenType.GTE
-                CoreDb.Seek(invariantValue, TRUE, TRUE)
-                skipDirection := -1
-            CASE XTokenType.GT
-                CoreDb.Seek(invariantValue, FALSE, FALSE)
-                IF CoreDb.Found()
-                    CoreDb.Skip(-1)
-                ELSE
-                    CoreDb.Seek(invariantValue, TRUE, TRUE)
-                ENDIF
-                skipDirection := -1
-            CASE XTokenType.LT
-                CoreDb.Seek(invariantValue, TRUE, TRUE)
-                IF CoreDb.Eof()
-                    CoreDb.GoTop()
-                ELSE
-                    CoreDb.Skip(1)
-                ENDIF
-                skipDirection := 1
-            CASE XTokenType.LTE
-                CoreDb.Seek(invariantValue, FALSE, FALSE)
-                IF !CoreDb.Found()
-                    CoreDb.Seek(invariantValue, TRUE, TRUE)
-                    IF CoreDb.Eof()
-                        CoreDb.GoTop()
-                    ELSE
-                        CoreDb.Skip(1)
-                    ENDIF
-                ENDIF
-                skipDirection := 1
-            OTHERWISE
-                RETURN NULL
-            END SWITCH
+        LOCAL hasLower := (opText == XTokenType.GT .OR. opText == XTokenType.GTE) AS LOGIC
+        LOCAL hasUpper := (opText == XTokenType.LT .OR. opText == XTokenType.LTE) AS LOGIC
+        LOCAL scanned AS LONG
+        IF !SqlIndexHelper.TryCollectRangeRecNos( ;
+            hasLower, IIF(hasLower, normalizedKey, NULL), IIF(hasLower, effectiveInclusive, FALSE), ;
+            hasUpper, IIF(hasUpper, normalizedKey, NULL), IIF(hasUpper, effectiveInclusive, FALSE), ;
+            descending, meta:FieldPosition, recordCount, NULL, ;
+            { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
+            OUT scanned)
+            RETURN NULL
+        ENDIF
+        System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
+        RETURN result
+
+    PRIVATE STATIC METHOD EvaluateBetweenExpression(betweenExpr AS SqlBetweenExpressionContext, ;
+        recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
+        IF betweenExpr == NULL .OR. betweenExpr:IsNegated .OR. ;
+           betweenExpr:ValueExpression == NULL .OR. ;
+           betweenExpr:LowerExpression == NULL .OR. betweenExpr:UpperExpression == NULL
+            RETURN NULL
+        ENDIF
+        LOCAL tableName AS STRING
+        LOCAL fieldName AS STRING
+        IF !TryExtractSingleTableField(betweenExpr:ValueExpression, tableAliases, OUT tableName, OUT fieldName)
+            RETURN NULL
+        ENDIF
+        VAR lowerValue := TryEvaluateIndexInvariant(betweenExpr:LowerExpression)
+        VAR upperValue := TryEvaluateIndexInvariant(betweenExpr:UpperExpression)
+        IF lowerValue == NULL .OR. upperValue == NULL
+            RETURN NULL
         ENDIF
 
-        DO WHILE !CoreDb.Eof() .AND. !CoreDb.Bof()
-            VAR physicalRecNo := (LONG)CoreDb.Recno()
-            result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match)
-            CoreDb.Skip(skipDirection)
-        ENDDO
+        VAR bounds := SqlRangeBounds{}
+        bounds:TableName := tableName
+        bounds:FieldName := fieldName
+        bounds:HasLower := TRUE
+        bounds:LowerValue := lowerValue
+        bounds:LowerInclusive := TRUE
+        bounds:HasUpper := TRUE
+        bounds:UpperValue := upperValue
+        bounds:UpperInclusive := TRUE
+        RETURN EvaluateRangeBoundsWithIndex(bounds, recordCount)
 
-        RETURN result
+    PRIVATE STATIC METHOD EvaluateRangeBoundsWithIndex(bounds AS SqlRangeBounds, recordCount AS LONG) AS RecordBitmap
+        IF bounds == NULL .OR. (!bounds:HasLower .AND. !bounds:HasUpper)
+            RETURN NULL
+        ENDIF
+
+        LOCAL scope AS SqlOptimizerWorkAreaScope
+        IF !SqlOptimizerWorkAreaScope.TryEnter(bounds:TableName, OUT scope)
+            RETURN NULL
+        ENDIF
+
+        TRY
+            LOCAL orderCount := (LONG)DbOrderInfo(DBOI_ORDERCOUNT, "", NIL) AS LONG
+            IF orderCount <= 0
+                RETURN NULL
+            ENDIF
+            LOCAL meta AS SqlIndexFieldMetadata
+            IF !TryGetIndexFieldMetadata(bounds:FieldName, OUT meta)
+                RETURN NULL
+            ENDIF
+            LOCAL tagOrder := SqlIndexHelper.FindSimpleFieldOrder(bounds:TableName, bounds:FieldName, FALSE) AS LONG
+            IF tagOrder <= 0
+                RETURN NULL
+            ENDIF
+
+            LOCAL lowerKey := NULL AS OBJECT
+            LOCAL lowerInc := bounds:LowerInclusive AS LOGIC
+            IF bounds:HasLower
+                LOCAL lowerOp := IIF(bounds:LowerInclusive, XTokenType.GTE, XTokenType.GT) AS XTokenType
+                VAR lowerStatus := TryPrepareSeekValue(meta, bounds:LowerValue, lowerOp, tagOrder, ;
+                    OUT lowerKey, REF lowerInc)
+                IF lowerStatus != SqlSeekValueStatus.Valid
+                    RETURN NULL
+                ENDIF
+            ENDIF
+
+            LOCAL upperKey := NULL AS OBJECT
+            LOCAL upperInc := bounds:UpperInclusive AS LOGIC
+            IF bounds:HasUpper
+                LOCAL upperOp := IIF(bounds:UpperInclusive, XTokenType.LTE, XTokenType.LT) AS XTokenType
+                VAR upperStatus := TryPrepareSeekValue(meta, bounds:UpperValue, upperOp, tagOrder, ;
+                    OUT upperKey, REF upperInc)
+                IF upperStatus != SqlSeekValueStatus.Valid
+                    RETURN NULL
+                ENDIF
+            ENDIF
+
+            IF tagOrder != scope:SavedOrder
+                DbSetOrder(tagOrder)
+            ENDIF
+            IF !SqlIndexHelper.HasCompleteKeyCoverage(tagOrder, recordCount)
+                RETURN NULL
+            ENDIF
+
+            LOCAL result := RecordBitmap{} AS RecordBitmap
+            result:Length := recordCount
+
+            IF bounds:HasLower .AND. bounds:HasUpper
+                LOCAL boundCmp AS INT
+                IF !TryCompareNormalizedKeys(meta:FieldType, lowerKey, upperKey, OUT boundCmp)
+                    RETURN NULL
+                ENDIF
+                IF boundCmp > 0 .OR. (boundCmp == 0 .AND. (!lowerInc .OR. !upperInc))
+                    // Contradictory or inverted range (e.g. BETWEEN 50 AND 10): 0 matches.
+                    System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
+                    RETURN result
+                ENDIF
+                IF boundCmp == 0 .AND. lowerInc .AND. upperInc
+                    // Degenerate point range (e.g. BETWEEN 20 AND 20): direct equality seek.
+                    System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
+                    System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
+                    IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(lowerKey, recordCount, ;
+                        { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
+                        bounds:FieldName)
+                        RETURN NULL
+                    ENDIF
+                    RETURN result
+                ENDIF
+            ENDIF
+
+            LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagOrder) AS LOGIC
+            LOCAL fieldType := meta:FieldType AS STRING
+            LOCAL compareFunc := BuildFieldToBoundComparer(fieldType) AS Func<USUAL, OBJECT, INT>
+            System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
+            IF bounds:HasLower .AND. bounds:HasUpper
+                System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
+            ENDIF
+
+            LOCAL scanned AS LONG
+            IF !SqlIndexHelper.TryCollectRangeRecNos( ;
+                bounds:HasLower, lowerKey, lowerInc, ;
+                bounds:HasUpper, upperKey, upperInc, ;
+                descending, meta:FieldPosition, recordCount, compareFunc, ;
+                { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
+                OUT scanned)
+                RETURN NULL
+            ENDIF
+            System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
+            RETURN result
+        CATCH AS Exception
+            RETURN NULL
+        FINALLY
+            scope:Restore()
+        END TRY
+
+    PRIVATE STATIC METHOD EvaluateInListExpression(inExpr AS SqlInListExpressionContext, ;
+        recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
+        IF inExpr == NULL .OR. inExpr:IsNegated .OR. ;
+           inExpr:ValueExpression == NULL .OR. inExpr:Items == NULL .OR. inExpr:Items:Count == 0
+            RETURN NULL
+        ENDIF
+
+        LOCAL tableName AS STRING
+        LOCAL fieldName AS STRING
+        IF !TryExtractSingleTableField(inExpr:ValueExpression, tableAliases, OUT tableName, OUT fieldName)
+            RETURN NULL
+        ENDIF
+
+        VAR rawValues := List<OBJECT>{inExpr:Items:Count}
+        FOREACH VAR item IN inExpr:Items
+            LOCAL unwrapped := UnwrapParentheses(item) AS SqlExpressionContext
+            IF unwrapped IS SqlLiteralExpressionContext VAR literal .AND. ;
+               literal:Token != NULL .AND. literal:Token:Type == XTokenType.NULL
+                // Positive IN ignores NULL list entries (x = NULL is UNKNOWN, never TRUE).
+                LOOP
+            ENDIF
+            VAR evaluated := TryEvaluateIndexInvariant(unwrapped)
+            IF evaluated == NULL
+                RETURN NULL
+            ENDIF
+            rawValues:Add(evaluated)
+        NEXT
+
+        LOCAL scope AS SqlOptimizerWorkAreaScope
+        IF !SqlOptimizerWorkAreaScope.TryEnter(tableName, OUT scope)
+            RETURN NULL
+        ENDIF
+
+        TRY
+            LOCAL orderCount := (LONG)DbOrderInfo(DBOI_ORDERCOUNT, "", NIL) AS LONG
+            IF orderCount <= 0
+                RETURN NULL
+            ENDIF
+            LOCAL meta AS SqlIndexFieldMetadata
+            IF !TryGetIndexFieldMetadata(fieldName, OUT meta)
+                RETURN NULL
+            ENDIF
+            LOCAL tagOrder := SqlIndexHelper.FindSimpleFieldOrder(tableName, fieldName, FALSE) AS LONG
+            IF tagOrder <= 0
+                RETURN NULL
+            ENDIF
+
+            VAR uniqueSeekKeys := List<OBJECT>{rawValues:Count}
+            VAR seenCanonical := HashSet<OBJECT>{}
+            FOREACH VAR rawVal IN rawValues
+                LOCAL unusedInclusive := FALSE AS LOGIC
+                LOCAL normalizedKey AS OBJECT
+                VAR status := TryPrepareSeekValue(meta, rawVal, XTokenType.EQ, tagOrder, ;
+                    OUT normalizedKey, REF unusedInclusive)
+                IF status == SqlSeekValueStatus.Unsupported
+                    RETURN NULL
+                ELSEIF status == SqlSeekValueStatus.Impossible
+                    LOOP
+                ENDIF
+                VAR canonicalKey := BuildCanonicalDedupeKey(meta:FieldType, normalizedKey)
+                IF seenCanonical:Add(canonicalKey)
+                    uniqueSeekKeys:Add(normalizedKey)
+                ENDIF
+            NEXT
+
+            IF tagOrder != scope:SavedOrder
+                DbSetOrder(tagOrder)
+            ENDIF
+            IF !SqlIndexHelper.HasCompleteKeyCoverage(tagOrder, recordCount)
+                RETURN NULL
+            ENDIF
+
+            LOCAL result := RecordBitmap{} AS RecordBitmap
+            result:Length := recordCount
+
+            FOREACH VAR seekKey IN uniqueSeekKeys
+                System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
+                IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(seekKey, recordCount, ;
+                    { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
+                    fieldName)
+                    RETURN NULL
+                ENDIF
+            NEXT
+
+            System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.InListSeeks)
+            RETURN result
+        CATCH AS Exception
+            RETURN NULL
+        FINALLY
+            scope:Restore()
+        END TRY
+
+    PRIVATE STATIC METHOD EvaluateLikeExpression(likeExpr AS SqlLikeExpressionContext, ;
+        recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
+        IF likeExpr == NULL .OR. likeExpr:IsNegated .OR. ;
+           likeExpr:ValueExpression == NULL .OR. likeExpr:PatternExpression == NULL
+            RETURN NULL
+        ENDIF
+
+        LOCAL tableName AS STRING
+        LOCAL fieldName AS STRING
+        IF !TryExtractSingleTableField(likeExpr:ValueExpression, tableAliases, OUT tableName, OUT fieldName)
+            RETURN NULL
+        ENDIF
+
+        VAR patternObj := TryEvaluateIndexInvariant(likeExpr:PatternExpression)
+        IF !(patternObj IS STRING VAR pattern)
+            RETURN NULL
+        ENDIF
+        LOCAL prefix AS STRING
+        IF !TryExtractLikePrefix(pattern, OUT prefix) .OR. !IsPrintableAscii(prefix)
+            RETURN NULL
+        ENDIF
+
+        LOCAL scope AS SqlOptimizerWorkAreaScope
+        IF !SqlOptimizerWorkAreaScope.TryEnter(tableName, OUT scope)
+            RETURN NULL
+        ENDIF
+
+        TRY
+            LOCAL orderCount := (LONG)DbOrderInfo(DBOI_ORDERCOUNT, "", NIL) AS LONG
+            IF orderCount <= 0
+                RETURN NULL
+            ENDIF
+            LOCAL meta AS SqlIndexFieldMetadata
+            IF !TryGetIndexFieldMetadata(fieldName, OUT meta)
+                RETURN NULL
+            ENDIF
+            IF meta:FieldType != "C" .OR. meta:NullableField .OR. meta:BinaryField
+                RETURN NULL
+            ENDIF
+
+            LOCAL tagOrder := SqlIndexHelper.FindSimpleFieldOrder(tableName, fieldName, FALSE) AS LONG
+            IF tagOrder <= 0 .OR. !SqlIndexHelper.IsMachineTagCollation(tagOrder)
+                RETURN NULL
+            ENDIF
+
+            IF tagOrder != scope:SavedOrder
+                DbSetOrder(tagOrder)
+            ENDIF
+            IF !SqlIndexHelper.HasCompleteKeyCoverage(tagOrder, recordCount)
+                RETURN NULL
+            ENDIF
+
+            LOCAL result := RecordBitmap{} AS RecordBitmap
+            result:Length := recordCount
+
+            IF prefix:Length > meta:FieldLength
+                // A fixed-width C(FieldLength) column can never start with a longer prefix.
+                System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.LikePrefixSeeks)
+                System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
+                RETURN result
+            ENDIF
+
+            System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
+            System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.LikePrefixSeeks)
+            System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
+
+            IF prefix:Length == meta:FieldLength
+                IF !SqlIndexHelper.TryCollectEqualitySeekRecNos(prefix, recordCount, ;
+                    { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
+                    fieldName)
+                    RETURN NULL
+                ENDIF
+                RETURN result
+            ENDIF
+
+            LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagOrder) AS LOGIC
+            LOCAL scanned AS LONG
+            IF !SqlIndexHelper.TryCollectPrefixRangeRecNos(prefix, meta:FieldLength, ;
+                descending, meta:FieldPosition, recordCount, ;
+                { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
+                OUT scanned)
+                RETURN NULL
+            ENDIF
+            System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
+            RETURN result
+        CATCH AS Exception
+            RETURN NULL
+        FINALLY
+            scope:Restore()
+        END TRY
+
+    PRIVATE STATIC METHOD TryExtractSingleTableField(expression AS SqlExpressionContext, ;
+        tableAliases AS Dictionary<STRING, STRING>, tableName OUT STRING, fieldName OUT STRING) AS LOGIC
+        tableName := NULL
+        fieldName := NULL
+        LOCAL unwrapped := UnwrapParentheses(expression) AS SqlExpressionContext
+        IF !(unwrapped IS SqlNameExpressionContext VAR nameExpr) .OR. String.IsNullOrEmpty(nameExpr:Name)
+            RETURN FALSE
+        ENDIF
+        VAR deps := nameExpr:GetTableDependencies(tableAliases)
+        IF deps:Count != 1 .OR. String.IsNullOrEmpty(deps[0])
+            RETURN FALSE
+        ENDIF
+        tableName := deps[0]
+        fieldName := nameExpr:Name
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD TryGetIndexFieldMetadata(fieldName AS STRING, meta OUT SqlIndexFieldMetadata) AS LOGIC
+        meta := NULL
+        LOCAL fieldPos := (INT)FieldPos(fieldName) AS INT
+        IF fieldPos <= 0
+            RETURN FALSE
+        ENDIF
+        LOCAL descriptor := (STRING)DbFieldInfo(DBS_TYPE, fieldPos) AS STRING
+        IF String.IsNullOrEmpty(descriptor)
+            RETURN FALSE
+        ENDIF
+        descriptor := descriptor:ToUpperInvariant()
+        LOCAL baseType AS STRING
+        IF descriptor:Length == 1
+            baseType := descriptor
+        ELSEIF descriptor:Length >= 3 .AND. descriptor[1] == c':'
+            baseType := descriptor:Substring(0, 1)
+        ELSE
+            RETURN FALSE
+        ENDIF
+        LOCAL flags := (LONG)DbFieldInfo(DBS_FLAGS, fieldPos) AS LONG
+        LOCAL fieldLength := (INT)DbFieldInfo(DBS_LEN, fieldPos) AS INT
+        meta := SqlIndexFieldMetadata{}
+        meta:FieldName := fieldName
+        meta:FieldPosition := fieldPos
+        meta:FieldType := baseType
+        meta:FieldLength := fieldLength
+        meta:Flags := flags
+        meta:NullableField := (flags & (LONG)DBFFieldFlags.Nullable) != 0
+        meta:BinaryField := (flags & (LONG)DBFFieldFlags.Binary) != 0
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD TryPrepareSeekValue(meta AS SqlIndexFieldMetadata, rawValue AS OBJECT, ;
+        op AS XTokenType, tagOrder AS LONG, normalizedKey OUT OBJECT, ;
+        effectiveInclusive REF LOGIC) AS SqlSeekValueStatus
+        normalizedKey := NULL
+        IF meta == NULL .OR. rawValue == NULL
+            RETURN SqlSeekValueStatus.Unsupported
+        ENDIF
+
+        SWITCH meta:FieldType
+        CASE "I"
+            // Both nullable and non-nullable 4-byte integer tags encode a 4-byte integer.
+            // Reject fractional/non-LONG values so Convert.ToInt32 rounding never shifts boundaries.
+            IF meta:FieldLength != 4 .OR. !(rawValue IS LONG)
+                RETURN SqlSeekValueStatus.Unsupported
+            ENDIF
+            normalizedKey := rawValue
+            RETURN SqlSeekValueStatus.Valid
+
+        CASE "N"
+        CASE "B"
+        CASE "F"
+            IF RuntimeState.FloatDelta != 0 .OR. !IsNumericSeekObject(rawValue)
+                RETURN SqlSeekValueStatus.Unsupported
+            ENDIF
+            // CDX distinguishes the two IEEE zero encodings (+0.0 / -0.0).
+            IF Convert.ToDouble(rawValue) == 0
+                RETURN SqlSeekValueStatus.Unsupported
+            ENDIF
+            normalizedKey := rawValue
+            RETURN SqlSeekValueStatus.Valid
+
+        CASE "D"
+            IF rawValue IS IDate VAR dateVal
+                IF dateVal:IsEmpty
+                    RETURN SqlSeekValueStatus.Unsupported
+                ENDIF
+                normalizedKey := rawValue
+                RETURN SqlSeekValueStatus.Valid
+            ELSEIF rawValue IS DateTime VAR dtVal
+                IF dtVal == DateTime.MinValue .OR. dtVal:TimeOfDay != TimeSpan.Zero
+                    RETURN SqlSeekValueStatus.Unsupported
+                ENDIF
+                normalizedKey := rawValue
+                RETURN SqlSeekValueStatus.Valid
+            ENDIF
+            RETURN SqlSeekValueStatus.Unsupported
+
+        CASE "C"
+            IF meta:NullableField .OR. meta:BinaryField .OR. ;
+               !SqlIndexHelper.IsMachineTagCollation(tagOrder) .OR. ;
+               !(rawValue IS STRING VAR text) .OR. !IsPrintableAscii(text)
+                RETURN SqlSeekValueStatus.Unsupported
+            ENDIF
+            IF op == XTokenType.EEQ
+                IF text:Length != meta:FieldLength
+                    RETURN SqlSeekValueStatus.Impossible
+                ENDIF
+                normalizedKey := text
+                RETURN SqlSeekValueStatus.Valid
+            ENDIF
+            LOCAL ansiOn := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+            IF op == XTokenType.EQ
+                IF ansiOn
+                    IF text:Length < meta:FieldLength
+                        normalizedKey := text:PadRight(meta:FieldLength, c' ')
+                        RETURN SqlSeekValueStatus.Valid
+                    ELSEIF text:Length > meta:FieldLength
+                        FOR LOCAL i := meta:FieldLength AS INT TO text:Length - 1
+                            IF text[i] != c' '
+                                RETURN SqlSeekValueStatus.Impossible
+                            ENDIF
+                        NEXT
+                        normalizedKey := text:Substring(0, meta:FieldLength)
+                        RETURN SqlSeekValueStatus.Valid
+                    ENDIF
+                    normalizedKey := text
+                    RETURN SqlSeekValueStatus.Valid
+                ELSE
+                    // Under SET ANSI OFF, col = '' matches every non-NULL row.
+                    IF text:Length == 0
+                        RETURN SqlSeekValueStatus.Unsupported
+                    ENDIF
+                    IF text:Length > meta:FieldLength
+                        normalizedKey := text:Substring(0, meta:FieldLength)
+                    ELSE
+                        normalizedKey := text
+                    ENDIF
+                    RETURN SqlSeekValueStatus.Valid
+                ENDIF
+            ENDIF
+            // Range operators (<, <=, >, >=) on fixed-width C columns.
+            IF text:Length > meta:FieldLength
+                RETURN SqlSeekValueStatus.Unsupported
+            ENDIF
+            IF ansiOn
+                normalizedKey := text:PadRight(meta:FieldLength, c' ')
+                RETURN SqlSeekValueStatus.Valid
+            ENDIF
+            // Under SET ANSI OFF, widen to sound full-width bounds; ThreeValueWhere rechecks exact boundaries.
+            IF op == XTokenType.GT .OR. op == XTokenType.GTE
+                normalizedKey := text:PadRight(meta:FieldLength, c'\0')
+                effectiveInclusive := TRUE
+                RETURN SqlSeekValueStatus.Valid
+            ELSEIF op == XTokenType.LT .OR. op == XTokenType.LTE
+                normalizedKey := text:PadRight(meta:FieldLength, c' ')
+                effectiveInclusive := TRUE
+                RETURN SqlSeekValueStatus.Valid
+            ENDIF
+            RETURN SqlSeekValueStatus.Unsupported
+
+        OTHERWISE
+            // Leave T (DateTime drops time in CdxTag._ToString), Y, L, V, M to the SQL evaluator.
+            RETURN SqlSeekValueStatus.Unsupported
+        END SWITCH
+
+    PRIVATE STATIC METHOD TryExtractLikePrefix(pattern AS STRING, prefix OUT STRING) AS LOGIC
+        prefix := ""
+        IF String.IsNullOrEmpty(pattern)
+            RETURN FALSE
+        ENDIF
+        LOCAL wildcardPos := pattern:IndexOfAny(<CHAR>{c'%', c'_'}) AS INT
+        IF wildcardPos == 0
+            RETURN FALSE
+        ENDIF
+        prefix := IIF(wildcardPos < 0, pattern, pattern:Substring(0, wildcardPos))
+        RETURN prefix:Length > 0
+
+    PRIVATE STATIC METHOD IsNumericSeekObject(val AS OBJECT) AS LOGIC
+        RETURN val IS LONG .OR. val IS INT64 .OR. val IS IFloat .OR. ;
+               val IS REAL8 .OR. val IS REAL4 .OR. val IS DECIMAL .OR. ;
+               val IS SHORT .OR. val IS BYTE .OR. val IS WORD .OR. val IS DWORD
+
+    PRIVATE STATIC METHOD IsDateSeekObject(val AS OBJECT) AS LOGIC
+        RETURN val IS IDate .OR. val IS DateTime
+
+    PRIVATE STATIC METHOD ToDateKey(val AS OBJECT) AS DateTime
+        IF val IS IDate VAR d
+            RETURN IIF(d:IsEmpty, DateTime.MinValue, DateTime{d:Year, d:Month, d:Day})
+        ELSEIF val IS DateTime VAR dt
+            RETURN dt:Date
+        ENDIF
+        RETURN DateTime.MinValue
+
+    PRIVATE STATIC METHOD IsPrintableAscii(text AS STRING) AS LOGIC
+        FOREACH VAR ch IN text
+            IF ch < c' ' .OR. ch > c'~'
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD TryCompareInvariantValues(leftVal AS OBJECT, rightVal AS OBJECT, cmp OUT INT) AS LOGIC
+        cmp := 0
+        IF IsNumericSeekObject(leftVal) .AND. IsNumericSeekObject(rightVal)
+            cmp := Convert.ToDouble(leftVal):CompareTo(Convert.ToDouble(rightVal))
+            RETURN TRUE
+        ELSEIF IsDateSeekObject(leftVal) .AND. IsDateSeekObject(rightVal)
+            cmp := ToDateKey(leftVal):CompareTo(ToDateKey(rightVal))
+            RETURN TRUE
+        ELSEIF leftVal IS STRING VAR leftStr .AND. rightVal IS STRING VAR rightStr
+            IF RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+                LOCAL maxLen := Math.Max(leftStr:Length, rightStr:Length) AS INT
+                cmp := String.Compare(leftStr:PadRight(maxLen, c' '), rightStr:PadRight(maxLen, c' '), StringComparison.Ordinal)
+            ELSE
+                cmp := String.Compare(leftStr, rightStr, StringComparison.Ordinal)
+            ENDIF
+            RETURN TRUE
+        ENDIF
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD TryCompareNormalizedKeys(fieldType AS STRING, leftKey AS OBJECT, ;
+        rightKey AS OBJECT, cmp OUT INT) AS LOGIC
+        cmp := 0
+        SWITCH fieldType
+        CASE "I"
+            cmp := ((LONG)leftKey):CompareTo((LONG)rightKey)
+            RETURN TRUE
+        CASE "N"
+        CASE "B"
+        CASE "F"
+            cmp := Convert.ToDouble(leftKey):CompareTo(Convert.ToDouble(rightKey))
+            RETURN TRUE
+        CASE "D"
+            cmp := ToDateKey(leftKey):CompareTo(ToDateKey(rightKey))
+            RETURN TRUE
+        CASE "C"
+            cmp := String.Compare((STRING)leftKey, (STRING)rightKey, StringComparison.Ordinal)
+            RETURN TRUE
+        END SWITCH
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD BuildFieldToBoundComparer(fieldType AS STRING) AS Func<USUAL, OBJECT, INT>
+        SWITCH fieldType
+        CASE "I"
+            RETURN { currentVal, boundVal => ((LONG)currentVal):CompareTo((LONG)boundVal) }
+        CASE "N"
+        CASE "B"
+        CASE "F"
+            RETURN { currentVal, boundVal => ((REAL8)currentVal):CompareTo(Convert.ToDouble(boundVal)) }
+        CASE "D"
+            RETURN { currentVal, boundVal => ToDateKey((OBJECT)currentVal):CompareTo(ToDateKey(boundVal)) }
+        CASE "C"
+            RETURN { currentVal, boundVal => String.Compare(currentVal:ToString(), (STRING)boundVal, StringComparison.Ordinal) }
+        END SWITCH
+        RETURN NULL
+
+    PRIVATE STATIC METHOD BuildCanonicalDedupeKey(fieldType AS STRING, normalizedKey AS OBJECT) AS OBJECT
+        SWITCH fieldType
+        CASE "I"
+            RETURN (LONG)normalizedKey
+        CASE "N"
+        CASE "B"
+        CASE "F"
+            RETURN Convert.ToDouble(normalizedKey)
+        CASE "D"
+            RETURN ToDateKey(normalizedKey)
+        CASE "C"
+            RETURN (STRING)normalizedKey
+        END SWITCH
+        RETURN normalizedKey
+
+    PRIVATE STATIC METHOD UnwrapParentheses(expression AS SqlExpressionContext) AS SqlExpressionContext
+        DO WHILE expression IS SqlParenExpressionContext VAR paren
+            expression := paren:Expr
+        ENDDO
+        RETURN expression
 
     INTERNAL STATIC METHOD TryEvaluateIndexInvariant(expression AS SqlExpressionContext) AS OBJECT
         IF !IsInvariantExpression(expression)
             RETURN NULL
         ENDIF
         TRY
-            VAR evaluated := Evaluate(expression:ToString())
+            VAR evaluated := Evaluate(expression:ToResolvedString(NULL))
             IF IsNil(evaluated) .OR. ((USUAL)evaluated):IsNull
                 RETURN NULL
             ENDIF
@@ -632,4 +1408,3 @@ PUBLIC CLASS QueryOptimizer
 END CLASS
 
 END NAMESPACE
-

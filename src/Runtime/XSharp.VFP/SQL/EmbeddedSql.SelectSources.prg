@@ -837,14 +837,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD TryBuildFieldEqualityBitmap(tableName AS STRING, area AS Workarea, ;
         equality AS SqlFieldEquality) AS RecordBitmap
         VAR orderNumber := SqlIndexHelper.FindSimpleFieldOrder(tableName, equality:FieldName, TRUE)
-        IF orderNumber <= 0 .OR. (LOGIC)DbOrderInfo(DBOI_CUSTOM, "", orderNumber)
+        IF orderNumber <= 0
             RETURN NULL
         ENDIF
-        IF equality:FieldType == "C"
-            LOCAL collation := (STRING)DbOrderInfo(DBOI_COLLATION, "", orderNumber) AS STRING
-            IF !String.IsNullOrEmpty(collation) .AND. !String.Equals(collation, "MACHINE", StringComparison.OrdinalIgnoreCase)
-                RETURN NULL
-            ENDIF
+        IF equality:FieldType == "C" .AND. !SqlIndexHelper.IsMachineTagCollation(orderNumber)
+            RETURN NULL
         ENDIF
         LOCAL savedRecord := area:RecNo AS DWORD
         LOCAL savedDeleted := SetDeleted() AS LOGIC
@@ -852,8 +849,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SetDeleted(FALSE)
             DbSetOrder(orderNumber)
             LOCAL recordCount := (LONG)area:RecCount AS LONG
-            IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != orderNumber .OR. ;
-               (LONG)DbOrderInfo(DBOI_KEYCOUNT, "", orderNumber) != recordCount
+            IF !SqlIndexHelper.HasCompleteKeyCoverage(orderNumber, recordCount)
                 RETURN NULL
             ENDIF
             System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)

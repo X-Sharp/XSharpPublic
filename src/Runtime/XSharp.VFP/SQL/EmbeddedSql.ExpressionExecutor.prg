@@ -637,6 +637,13 @@ INTERNAL CLASS SqlExpressionPlan
         END SWITCH
         RETURN FALSE
 
+    PRIVATE STATIC METHOD ToComparisonDateTime(value AS USUAL, valueType AS DWORD) AS DateTime
+        IF valueType == __UsualType.Date
+            VAR d := (DATE)value
+            RETURN IIF(d:IsEmpty, DateTime.MinValue, DateTime{d:Year, d:Month, d:Day})
+        ENDIF
+        RETURN (DateTime)value
+
     INTERNAL STATIC METHOD CompareValues(leftValue AS USUAL, rightValue AS USUAL, op AS XTokenType) AS SqlTriState
         IF IsUnknown(leftValue) .OR. IsUnknown(rightValue)
             RETURN SqlTriState.Unknown
@@ -647,6 +654,29 @@ INTERNAL CLASS SqlExpressionPlan
            (rightType == __UsualType.String .OR. rightType == __UsualType.Memo)
             RETURN IIF(CompareStringsSql(leftValue:ToString(), rightValue:ToString(), op), ;
                 SqlTriState.True, SqlTriState.False)
+        ENDIF
+        IF (leftType == __UsualType.Date .OR. leftType == __UsualType.DateTime) .AND. ;
+           (rightType == __UsualType.Date .OR. rightType == __UsualType.DateTime)
+            LOCAL cmp := ToComparisonDateTime(leftValue, leftType):CompareTo( ;
+                ToComparisonDateTime(rightValue, rightType)) AS INT
+            LOCAL dateMatches := FALSE AS LOGIC
+            SWITCH op
+            CASE XTokenType.EQ
+            CASE XTokenType.EEQ
+                dateMatches := cmp == 0
+            CASE XTokenType.NEQ
+            CASE XTokenType.POUND
+                dateMatches := cmp != 0
+            CASE XTokenType.LT
+                dateMatches := cmp < 0
+            CASE XTokenType.LTE
+                dateMatches := cmp <= 0
+            CASE XTokenType.GT
+                dateMatches := cmp > 0
+            CASE XTokenType.GTE
+                dateMatches := cmp >= 0
+            END SWITCH
+            RETURN IIF(dateMatches, SqlTriState.True, SqlTriState.False)
         ENDIF
         LOCAL matches := FALSE AS LOGIC
         SWITCH op

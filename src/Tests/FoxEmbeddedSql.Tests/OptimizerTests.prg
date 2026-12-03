@@ -1124,3 +1124,457 @@ FUNCTION TestRushmoreAndPerfUpgrades() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestBetweenAndBoundedRangeOptimization() AS VOID
+    LOCAL enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
+    LOCAL savedAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+    LOCAL oldDeleted := SetDeleted() AS LOGIC
+    CREATE CURSOR rm_between (Id I, Score I NULL, Amount N(8,2) NULL, DayVal D NULL, Name C(8))
+    TRY
+        RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+        INSERT INTO rm_between VALUES (1, 10, 10.50, {^2024-01-01}, "Alpha")
+        INSERT INTO rm_between VALUES (2, 20, 20.50, {^2024-01-05}, "Beta")
+        INSERT INTO rm_between VALUES (3, 20, 20.50, {^2024-01-05}, "Beta")
+        INSERT INTO rm_between VALUES (4, 30, 30.50, {^2024-01-10}, "Gamma")
+        INSERT INTO rm_between VALUES (5, 40, 40.50, {^2024-01-15}, "Delta")
+        INSERT INTO rm_between VALUES (6, .NULL., .NULL., .NULL., "Epsilon")
+
+        DbSelectArea("rm_between")
+        IF !DbCreateOrder("ScoreTag",, "Score") .OR. !DbCreateOrder("AmtTag",, "Amount") .OR. ;
+           !DbCreateOrder("DayTag",, "DayVal") .OR. !DbCreateOrder("NameTag",, "Name")
+            THROW Exception{"Failed to create BETWEEN test orders"}
+        ENDIF
+
+        FOR LOCAL pass := 1 AS INT TO 2
+            LOCAL isDesc := (pass == 2) AS LOGIC
+            DbSelectArea("rm_between")
+            OrdDescend("ScoreTag",, isDesc)
+            OrdDescend("AmtTag",, isDesc)
+            OrdDescend("DayTag",, isDesc)
+            OrdDescend("NameTag",, isDesc)
+            OrdSetFocus(0)
+
+            // Inclusive BETWEEN across duplicate boundary (Score 20..30).
+            LOCAL boundedBefore := QueryOptimizerDiagnostic("BoundedRangeScans") AS INT
+            SELECT Id FROM rm_between WHERE Score BETWEEN 20 AND 30 ORDER BY Id INTO CURSOR rm_bt_res
+            VerifyTable(3, "BETWEEN Score 20..30 (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}, {4}})
+            IF (QueryOptimizerDiagnostic("BoundedRangeScans") > boundedBefore) != enabled
+                THROW Exception{"Expected BoundedRangeScans activation for BETWEEN Score"}
+            ENDIF
+
+            // Inverted BETWEEN returns 0 rows without scanning index entries.
+            boundedBefore := QueryOptimizerDiagnostic("BoundedRangeScans")
+            LOCAL scannedBefore := QueryOptimizerDiagnostic("IndexRangeEntriesScanned") AS INT
+            SELECT Id FROM rm_between WHERE Score BETWEEN 40 AND 10 ORDER BY Id INTO CURSOR rm_bt_res
+            VerifyTable(0, "Inverted BETWEEN must return 0 rows (desc=" + isDesc:ToString() + ")", TRUE)
+            IF enabled .AND. (QueryOptimizerDiagnostic("BoundedRangeScans") <= boundedBefore .OR. ;
+                QueryOptimizerDiagnostic("IndexRangeEntriesScanned") != scannedBefore)
+                THROW Exception{"Inverted BETWEEN should short-circuit with 0 scanned entries"}
+            ENDIF
+
+            // Degenerate point BETWEEN (20..20) uses equality seek.
+            boundedBefore := QueryOptimizerDiagnostic("BoundedRangeScans")
+            SELECT Id FROM rm_between WHERE Score BETWEEN 20 AND 20 ORDER BY Id INTO CURSOR rm_bt_res
+            VerifyTable(2, "Point BETWEEN 20..20 (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}})
+            IF (QueryOptimizerDiagnostic("BoundedRangeScans") > boundedBefore) != enabled
+                THROW Exception{"Expected BoundedRangeScans for point BETWEEN"}
+            ENDIF
+
+            // BETWEEN on Numeric, Date, and Character columns.
+            SELECT Id FROM rm_between WHERE Amount BETWEEN 15.00 AND 35.00 ORDER BY Id INTO CURSOR rm_bt_res
+            VerifyTable(3, "BETWEEN Numeric (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}, {4}})
+
+            SELECT Id FROM rm_between WHERE DayVal BETWEEN {^2024-01-04} AND {^2024-01-12} ORDER BY Id INTO CURSOR rm_bt_res
+            VerifyTable(3, "BETWEEN Date (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}, {4}})
+
+            RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+            SELECT Id FROM rm_between WHERE Name BETWEEN 'Beta' AND 'Delta' ORDER BY Id INTO CURSOR rm_bt_res
+            VerifyTable(3, "BETWEEN Character ANSI ON (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}, {5}})
+
+            RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+            SELECT Id FROM rm_between WHERE Name BETWEEN 'Beta' AND 'Gamma' ORDER BY Id INTO CURSOR rm_bt_res
+            VerifyTable(4, "BETWEEN Character ANSI OFF (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}, {5}, {6}})
+            RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+
+            // NOT BETWEEN and NULL bounds must preserve exact 3-valued SQL semantics.
+            SELECT Id FROM rm_between WHERE Score NOT BETWEEN 20 AND 30 ORDER BY Id INTO CURSOR rm_bt_res
+            VerifyTable(2, "NOT BETWEEN excludes NULLs (desc=" + isDesc:ToString() + ")", TRUE, {{1}, {5}})
+
+            SELECT Id FROM rm_between WHERE Score BETWEEN .NULL. AND 30 ORDER BY Id INTO CURSOR rm_bt_res
+            VerifyTable(0, "BETWEEN with NULL bound must return 0 rows", TRUE)
+        NEXT
+
+        // Bounded AND range collapse: verify O(log N + K) entry count on a 1000-row table.
+        CREATE CURSOR rm_bound_big (Id I, Cat I, Score I)
+        FOR LOCAL r := 1 AS INT TO 1000
+            INSERT INTO rm_bound_big VALUES (r, r % 10, r)
+        NEXT
+        DbSelectArea("rm_bound_big")
+        IF !DbCreateOrder("CatTag",, "Cat") .OR. !DbCreateOrder("ScoreTag",, "Score")
+            THROW Exception{"Failed to create bounded AND test orders"}
+        ENDIF
+        OrdSetFocus(0)
+
+        LOCAL bounded := QueryOptimizerDiagnostic("BoundedRangeScans") AS INT
+        LOCAL scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned") AS INT
+        LOCAL seeks := QueryOptimizerIndexSeekCount() AS INT
+        SELECT Id FROM rm_bound_big WHERE Score >= 500 AND Score <= 509 ORDER BY Id INTO CURSOR rm_bt_res
+        VerifyTable(10, "Bounded AND >= AND <= must return 10 rows", TRUE)
+        IF enabled
+            IF QueryOptimizerDiagnostic("BoundedRangeScans") - bounded != 1
+                THROW Exception{"Score >= 500 AND Score <= 509 must collapse into 1 bounded range scan"}
+            ENDIF
+            IF QueryOptimizerIndexSeekCount() - seeks != 1
+                THROW Exception{"Collapsed bounded AND range must execute 1 seek, not 2"}
+            ENDIF
+            LOCAL deltaScanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - scanned AS INT
+            IF deltaScanned > 12
+                THROW Exception{i"Bounded range scanned too many entries ({deltaScanned}); expected O(K)"}
+            ENDIF
+        ENDIF
+
+        // Strict exclusive bounds (> AND <) and 3-way AND with another indexed column.
+        bounded := QueryOptimizerDiagnostic("BoundedRangeScans")
+        scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned")
+        SELECT Id FROM rm_bound_big WHERE Cat = 2 AND Score > 500 AND Score < 515 ORDER BY Id INTO CURSOR rm_bt_res
+        VerifyTable(2, "3-way AND with collapsed strict bounded range", TRUE, {{502}, {512}})
+        IF enabled
+            IF QueryOptimizerDiagnostic("BoundedRangeScans") - bounded != 1
+                THROW Exception{"3-way AND must collapse Score > 500 AND Score < 515 into 1 bounded scan"}
+            ENDIF
+            IF QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - scanned > 16
+                THROW Exception{"3-way bounded range scanned too many entries"}
+            ENDIF
+        ENDIF
+
+        // SET DELETED ON with BETWEEN.
+        DbSelectArea("rm_between")
+        OrdDescend("ScoreTag",, FALSE)
+        GO 2
+        __DbDelete()
+        SetDeleted(TRUE)
+        SELECT Id FROM rm_between WHERE Score BETWEEN 20 AND 30 ORDER BY Id INTO CURSOR rm_bt_res
+        VerifyTable(2, "BETWEEN must honor SET DELETED ON", TRUE, {{3}, {4}})
+        SetDeleted(oldDeleted)
+
+        // Multi-table interleaved AND range collapsing.
+        CREATE CURSOR rm_bt_other (TagId I)
+        INSERT INTO rm_bt_other VALUES (1)
+        SELECT b.Id FROM rm_between b, rm_bt_other o WHERE b.Score >= 20 AND o.TagId = 1 AND b.Score <= 30 ORDER BY b.Id INTO CURSOR rm_bt_res
+        VerifyTable(3, "Multi-table interleaved bounded range", TRUE, {{2}, {3}, {4}})
+    FINALLY
+        SetDeleted(oldDeleted)
+        RuntimeState.SetValue(Set.SqlAnsi, savedAnsi)
+        FOREACH VAR a IN <STRING>{"rm_bt_res", "rm_between", "rm_bound_big", "rm_bt_other"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+FUNCTION TestInListAndExactEqualityOptimization() AS VOID
+    LOCAL enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
+    LOCAL savedAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+    LOCAL oldDeleted := SetDeleted() AS LOGIC
+    CREATE CURSOR rm_in_tbl (Id I, Cat I NULL, Amt N(8,2) NULL, DayVal D NULL, Label C(6))
+    TRY
+        RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+        INSERT INTO rm_in_tbl VALUES (1, 10, 1.50, {^2024-02-01}, "AB    ")
+        INSERT INTO rm_in_tbl VALUES (2, 20, 2.50, {^2024-02-02}, "ABC   ")
+        INSERT INTO rm_in_tbl VALUES (3, 20, 2.50, {^2024-02-02}, "AB    ")
+        INSERT INTO rm_in_tbl VALUES (4, 30, 3.50, {^2024-02-03}, "XYZ   ")
+        INSERT INTO rm_in_tbl VALUES (5, .NULL., .NULL., .NULL., "ZZZ   ")
+
+        DbSelectArea("rm_in_tbl")
+        IF !DbCreateOrder("CatTag",, "Cat") .OR. !DbCreateOrder("AmtTag",, "Amt") .OR. ;
+           !DbCreateOrder("DayTag",, "DayVal") .OR. !DbCreateOrder("LblTag",, "Label")
+            THROW Exception{"Failed to create IN / == test orders"}
+        ENDIF
+        OrdSetFocus(0)
+
+        // Integer IN list with duplicates and NULL item: deduplicates seeks (only 2 seeks for 10, 20).
+        LOCAL inBefore := QueryOptimizerDiagnostic("InListSeeks") AS INT
+        LOCAL seeksBefore := QueryOptimizerIndexSeekCount() AS INT
+        SELECT Id FROM rm_in_tbl WHERE Cat IN (10, 20, 20, .NULL.) ORDER BY Id INTO CURSOR rm_in_res
+        VerifyTable(3, "Integer IN list with duplicate and NULL item", TRUE, {{1}, {2}, {3}})
+        IF enabled
+            IF QueryOptimizerDiagnostic("InListSeeks") - inBefore != 1
+                THROW Exception{"Expected InListSeeks activation for Cat IN (...)"}
+            ENDIF
+            IF QueryOptimizerIndexSeekCount() - seeksBefore != 2
+                THROW Exception{"Duplicate/NULL items in IN list should deduplicate to 2 seeks"}
+            ENDIF
+        ENDIF
+
+        // All-NULL IN list returns 0 rows.
+        inBefore := QueryOptimizerDiagnostic("InListSeeks")
+        SELECT Id FROM rm_in_tbl WHERE Cat IN (.NULL.) ORDER BY Id INTO CURSOR rm_in_res
+        VerifyTable(0, "All-NULL IN list must return 0 rows", TRUE)
+        IF (QueryOptimizerDiagnostic("InListSeeks") > inBefore) != enabled
+            THROW Exception{"Expected InListSeeks for all-NULL IN list"}
+        ENDIF
+
+        // NOT IN preserves 3-valued NULL semantics (falls back safely).
+        SELECT Id FROM rm_in_tbl WHERE Cat NOT IN (10, 20) ORDER BY Id INTO CURSOR rm_in_res
+        VerifyTable(1, "NOT IN excludes NULLs", TRUE, {{4}})
+        SELECT Id FROM rm_in_tbl WHERE Cat NOT IN (10, .NULL.) ORDER BY Id INTO CURSOR rm_in_res
+        VerifyTable(0, "NOT IN with NULL list entry returns 0 rows", TRUE)
+
+        // Numeric and Date IN lists.
+        inBefore := QueryOptimizerDiagnostic("InListSeeks")
+        SELECT Id FROM rm_in_tbl WHERE Amt IN (1.50, 3.50) ORDER BY Id INTO CURSOR rm_in_res
+        VerifyTable(2, "Numeric IN list", TRUE, {{1}, {4}})
+        IF (QueryOptimizerDiagnostic("InListSeeks") > inBefore) != enabled
+            THROW Exception{"Expected InListSeeks for numeric IN list"}
+        ENDIF
+
+        inBefore := QueryOptimizerDiagnostic("InListSeeks")
+        SELECT Id FROM rm_in_tbl WHERE DayVal IN ({^2024-02-01}, {^2024-02-03}) ORDER BY Id INTO CURSOR rm_in_res
+        VerifyTable(2, "Date IN list", TRUE, {{1}, {4}})
+        IF (QueryOptimizerDiagnostic("InListSeeks") > inBefore) != enabled
+            THROW Exception{"Expected InListSeeks for date IN list"}
+        ENDIF
+
+        // Character IN list under SET ANSI ON and OFF.
+        RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+        inBefore := QueryOptimizerDiagnostic("InListSeeks")
+        SELECT Id FROM rm_in_tbl WHERE Label IN ('AB', 'XYZ', 'TOOLONGVALUE') ORDER BY Id INTO CURSOR rm_in_res
+        VerifyTable(3, "Character IN list under SET ANSI ON", TRUE, {{1}, {3}, {4}})
+        IF (QueryOptimizerDiagnostic("InListSeeks") > inBefore) != enabled
+            THROW Exception{"Expected InListSeeks for character IN list (ANSI ON)"}
+        ENDIF
+
+        RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+        inBefore := QueryOptimizerDiagnostic("InListSeeks")
+        SELECT Id FROM rm_in_tbl WHERE Label IN ('AB') ORDER BY Id INTO CURSOR rm_in_res
+        VerifyTable(3, "Character IN list under SET ANSI OFF preserves prefix matches", TRUE, {{1}, {2}, {3}})
+        IF (QueryOptimizerDiagnostic("InListSeeks") > inBefore) != enabled
+            THROW Exception{"Expected InListSeeks for character IN list (ANSI OFF)"}
+        ENDIF
+
+        // Exact equality (==) optimization on integer and character (including length mismatch).
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        SELECT Id FROM rm_in_tbl WHERE Cat == 20 ORDER BY Id INTO CURSOR rm_in_res
+        VerifyTable(2, "Exact equality == on integer", TRUE, {{2}, {3}})
+        VerifyIndexEqualitySeek(seeksBefore, enabled)
+
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        SELECT Id FROM rm_in_tbl WHERE Label == 'AB    ' ORDER BY Id INTO CURSOR rm_in_res
+        VerifyTable(2, "Exact equality == on full-width character", TRUE, {{1}, {3}})
+        VerifyIndexEqualitySeek(seeksBefore, enabled)
+
+        SELECT Id FROM rm_in_tbl WHERE Label == 'AB' ORDER BY Id INTO CURSOR rm_in_res
+        VerifyTable(0, "Exact equality == with shorter literal must not match C(6)", TRUE)
+
+        // Descending tag with IN list + SET DELETED ON.
+        DbSelectArea("rm_in_tbl")
+        OrdDescend("CatTag",, TRUE)
+        GO 3
+        __DbDelete()
+        SetDeleted(TRUE)
+        SELECT Id FROM rm_in_tbl WHERE Cat IN (10, 20) ORDER BY Id INTO CURSOR rm_in_res
+        VerifyTable(2, "Descending IN list with SET DELETED ON", TRUE, {{1}, {2}})
+    FINALLY
+        SetDeleted(oldDeleted)
+        RuntimeState.SetValue(Set.SqlAnsi, savedAnsi)
+        FOREACH VAR a IN <STRING>{"rm_in_res", "rm_in_tbl"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+FUNCTION TestLikePrefixOptimization() AS VOID
+    LOCAL enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
+    LOCAL oldDeleted := SetDeleted() AS LOGIC
+    CREATE CURSOR rm_like_tbl (Id I, Code C(8))
+    TRY
+        INSERT INTO rm_like_tbl VALUES (1, "AAA100  ")
+        INSERT INTO rm_like_tbl VALUES (2, "ABC001  ")
+        INSERT INTO rm_like_tbl VALUES (3, "ABC002  ")
+        INSERT INTO rm_like_tbl VALUES (4, "ABCZ99  ")
+        INSERT INTO rm_like_tbl VALUES (5, "ABD001  ")
+        INSERT INTO rm_like_tbl VALUES (6, "ZZZ001  ")
+
+        DbSelectArea("rm_like_tbl")
+        IF !DbCreateOrder("CodeTag",, "Code")
+            THROW Exception{"Failed to create LIKE prefix test order"}
+        ENDIF
+
+        FOR LOCAL pass := 1 AS INT TO 2
+            LOCAL isDesc := (pass == 2) AS LOGIC
+            DbSelectArea("rm_like_tbl")
+            OrdDescend("CodeTag",, isDesc)
+            OrdSetFocus(0)
+
+            LOCAL likeBefore := QueryOptimizerDiagnostic("LikePrefixSeeks") AS INT
+            SELECT Id FROM rm_like_tbl WHERE Code LIKE 'ABC%' ORDER BY Id INTO CURSOR rm_like_res
+            VerifyTable(3, "LIKE 'ABC%' prefix seek (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}, {4}})
+            IF (QueryOptimizerDiagnostic("LikePrefixSeeks") > likeBefore) != enabled
+                THROW Exception{"Expected LikePrefixSeeks for LIKE 'ABC%'"}
+            ENDIF
+
+            // Prefix with additional wildcard/suffix rechecked by ThreeValueWhere.
+            likeBefore := QueryOptimizerDiagnostic("LikePrefixSeeks")
+            SELECT Id FROM rm_like_tbl WHERE Code LIKE 'ABC%99%' ORDER BY Id INTO CURSOR rm_like_res
+            VerifyTable(1, "LIKE 'ABC%99%' prefix candidates + full recheck (desc=" + isDesc:ToString() + ")", TRUE, {{4}})
+            IF (QueryOptimizerDiagnostic("LikePrefixSeeks") > likeBefore) != enabled
+                THROW Exception{"Expected LikePrefixSeeks for LIKE 'ABC%99%'"}
+            ENDIF
+
+            // Prefix followed by single-char wildcard '_'.
+            likeBefore := QueryOptimizerDiagnostic("LikePrefixSeeks")
+            SELECT Id FROM rm_like_tbl WHERE Code LIKE 'ABC00_  ' ORDER BY Id INTO CURSOR rm_like_res
+            VerifyTable(2, "LIKE 'ABC00_  ' (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}})
+            IF (QueryOptimizerDiagnostic("LikePrefixSeeks") > likeBefore) != enabled
+                THROW Exception{"Expected LikePrefixSeeks for LIKE 'ABC00_  '"}
+            ENDIF
+
+            // Exact full-width LIKE without wildcards.
+            likeBefore := QueryOptimizerDiagnostic("LikePrefixSeeks")
+            SELECT Id FROM rm_like_tbl WHERE Code LIKE 'ABC001  ' ORDER BY Id INTO CURSOR rm_like_res
+            VerifyTable(1, "Exact full-width LIKE (desc=" + isDesc:ToString() + ")", TRUE, {{2}})
+            IF (QueryOptimizerDiagnostic("LikePrefixSeeks") > likeBefore) != enabled
+                THROW Exception{"Expected LikePrefixSeeks for exact full-width LIKE"}
+            ENDIF
+
+            // Prefix miss (no matching keys).
+            SELECT Id FROM rm_like_tbl WHERE Code LIKE 'ABM%' ORDER BY Id INTO CURSOR rm_like_res
+            VerifyTable(0, "LIKE prefix miss (desc=" + isDesc:ToString() + ")", TRUE)
+
+            // Prefix longer than field length returns 0 rows.
+            likeBefore := QueryOptimizerDiagnostic("LikePrefixSeeks")
+            SELECT Id FROM rm_like_tbl WHERE Code LIKE 'ABCDEFGHI%' ORDER BY Id INTO CURSOR rm_like_res
+            VerifyTable(0, "LIKE prefix longer than C(8) returns 0 rows (desc=" + isDesc:ToString() + ")", TRUE)
+            IF (QueryOptimizerDiagnostic("LikePrefixSeeks") > likeBefore) != enabled
+                THROW Exception{"Expected LikePrefixSeeks short-circuit for overlong prefix"}
+            ENDIF
+
+            // Leading wildcard and NOT LIKE must fall back cleanly without using prefix seek.
+            likeBefore := QueryOptimizerDiagnostic("LikePrefixSeeks")
+            SELECT Id FROM rm_like_tbl WHERE Code LIKE '%001  ' ORDER BY Id INTO CURSOR rm_like_res
+            VerifyTable(3, "Leading wildcard LIKE '%001  ' (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {5}, {6}})
+            SELECT Id FROM rm_like_tbl WHERE Code LIKE '_BC%' ORDER BY Id INTO CURSOR rm_like_res
+            VerifyTable(3, "Leading underscore LIKE '_BC%' (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}, {4}})
+            SELECT Id FROM rm_like_tbl WHERE Code NOT LIKE 'ABC%' ORDER BY Id INTO CURSOR rm_like_res
+            VerifyTable(3, "NOT LIKE 'ABC%' (desc=" + isDesc:ToString() + ")", TRUE, {{1}, {5}, {6}})
+            IF QueryOptimizerDiagnostic("LikePrefixSeeks") != likeBefore
+                THROW Exception{"Leading-wildcard and NOT LIKE must not invoke LikePrefixSeeks"}
+            ENDIF
+        NEXT
+
+        // SET DELETED ON with LIKE prefix seek.
+        DbSelectArea("rm_like_tbl")
+        OrdDescend("CodeTag",, FALSE)
+        GO 3
+        __DbDelete()
+        SetDeleted(TRUE)
+        SELECT Id FROM rm_like_tbl WHERE Code LIKE 'ABC%' ORDER BY Id INTO CURSOR rm_like_res
+        VerifyTable(2, "LIKE prefix must honor SET DELETED ON", TRUE, {{2}, {4}})
+    FINALLY
+        SetDeleted(oldDeleted)
+        FOREACH VAR a IN <STRING>{"rm_like_res", "rm_like_tbl"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+FUNCTION TestIndexSafetyAndCoverageGuards() AS VOID
+    LOCAL savedAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+    TRY
+        // 1. Custom index tag (DBOI_CUSTOM) must be rejected so unindexed rows are never dropped.
+        CREATE CURSOR rm_custom_tbl (Id I, KeyVal I)
+        INSERT INTO rm_custom_tbl VALUES (1, 10)
+        INSERT INTO rm_custom_tbl VALUES (2, 20)
+        DbSelectArea("rm_custom_tbl")
+        IF !DbCreateOrder("CustomTag",, "KeyVal")
+            THROW Exception{"Failed to create custom-tag test order"}
+        ENDIF
+        DbOrderInfo(DBOI_CUSTOM, "", 1, TRUE)
+        IF SqlIndexHelper.FindSimpleFieldOrder("rm_custom_tbl", "KeyVal", FALSE) != 0
+            THROW Exception{"SqlIndexHelper must reject custom (DBOI_CUSTOM) index tags"}
+        ENDIF
+        INSERT INTO rm_custom_tbl VALUES (3, 10)
+        OrdSetFocus(0)
+        LOCAL seeksBefore := QueryOptimizerIndexSeekCount() AS INT
+        SELECT Id FROM rm_custom_tbl WHERE KeyVal = 10 ORDER BY Id INTO CURSOR rm_guard_res
+        VerifyTable(2, "Custom tag fallback must not drop rows added after marking custom", TRUE, {{1}, {3}})
+        VerifyIndexEqualitySeek(seeksBefore, FALSE)
+
+        // 2. Non-nullable integer tag must NOT round fractional range boundary (Id > 42.6 must include 43!).
+        CREATE CURSOR rm_int_frac (Id I)
+        INSERT INTO rm_int_frac VALUES (42)
+        INSERT INTO rm_int_frac VALUES (43)
+        INSERT INTO rm_int_frac VALUES (44)
+        DbSelectArea("rm_int_frac")
+        IF !DbCreateOrder("IdTag",, "Id")
+            THROW Exception{"Failed to create non-nullable integer test order"}
+        ENDIF
+        OrdSetFocus(0)
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        SELECT Id FROM rm_int_frac WHERE Id > 42.6 ORDER BY Id INTO CURSOR rm_guard_res
+        VerifyTable(2, "Non-nullable integer > 42.6 must include 43", TRUE, {{43}, {44}})
+        VerifyIndexEqualitySeek(seeksBefore, FALSE)
+
+        // 3. SET ANSI OFF empty-string equality must return every non-NULL row.
+        CREATE CURSOR rm_ansi_empty (Id I, Label C(6))
+        INSERT INTO rm_ansi_empty VALUES (1, "Alpha ")
+        INSERT INTO rm_ansi_empty VALUES (2, "Beta  ")
+        INSERT INTO rm_ansi_empty VALUES (3, "      ")
+        DbSelectArea("rm_ansi_empty")
+        IF !DbCreateOrder("LblTag",, "Label")
+            THROW Exception{"Failed to create ANSI empty-string test order"}
+        ENDIF
+        OrdSetFocus(0)
+        RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        SELECT Id FROM rm_ansi_empty WHERE Label = '' ORDER BY Id INTO CURSOR rm_guard_res
+        VerifyTable(3, "SET ANSI OFF Label = '' must return all non-NULL rows", TRUE, {{1}, {2}, {3}})
+        VerifyIndexEqualitySeek(seeksBefore, FALSE)
+
+        // 4. Unsupported indexed field types (Logical, nullable Character) and nonzero FLOATDELTA must fall back safely.
+        LOCAL savedDelta := RuntimeState.FloatDelta AS REAL8
+        CREATE CURSOR rm_guard_types (Id I, Flag L, NullLabel C(6) NULL, Qty N(8,2))
+        TRY
+            INSERT INTO rm_guard_types VALUES (1, .T., "Alpha ", 1.25)
+            INSERT INTO rm_guard_types VALUES (2, .F., .NULL., 1.26)
+            INSERT INTO rm_guard_types VALUES (3, .T., "Beta  ", 2.50)
+            DbSelectArea("rm_guard_types")
+            IF !DbCreateOrder("FlagTag",, "Flag") .OR. !DbCreateOrder("NullLblTag",, "NullLabel") .OR. ;
+               !DbCreateOrder("QtyTag",, "Qty")
+                THROW Exception{"Failed to create unsupported-type guard orders"}
+            ENDIF
+            OrdSetFocus(0)
+
+            seeksBefore := QueryOptimizerIndexSeekCount()
+            SELECT Id FROM rm_guard_types WHERE Flag = .T. ORDER BY Id INTO CURSOR rm_guard_res
+            VerifyTable(2, "Logical indexed tag falls back safely", TRUE, {{1}, {3}})
+            VerifyIndexEqualitySeek(seeksBefore, FALSE)
+
+            seeksBefore := QueryOptimizerIndexSeekCount()
+            SELECT Id FROM rm_guard_types WHERE NullLabel LIKE 'Alpha%' ORDER BY Id INTO CURSOR rm_guard_res
+            VerifyTable(1, "Nullable Character LIKE falls back safely", TRUE, {{1}})
+            VerifyIndexEqualitySeek(seeksBefore, FALSE)
+
+            RuntimeState.FloatDelta := 0.02
+            seeksBefore := QueryOptimizerIndexSeekCount()
+            SELECT Id FROM rm_guard_types WHERE Qty BETWEEN 1.25 AND 1.25 ORDER BY Id INTO CURSOR rm_guard_res
+            VerifyTable(2, "Nonzero FLOATDELTA BETWEEN falls back safely", TRUE, {{1}, {2}})
+            VerifyIndexEqualitySeek(seeksBefore, FALSE)
+        FINALLY
+            RuntimeState.FloatDelta := savedDelta
+        END TRY
+    FINALLY
+        RuntimeState.SetValue(Set.SqlAnsi, savedAnsi)
+        FOREACH VAR a IN <STRING>{"rm_guard_res", "rm_custom_tbl", "rm_int_frac", "rm_ansi_empty", "rm_guard_types"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+

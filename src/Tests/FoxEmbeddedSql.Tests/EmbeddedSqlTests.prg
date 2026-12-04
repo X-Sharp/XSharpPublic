@@ -153,6 +153,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD DistinctGroupKeys(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestDistinctGroupKeys() }, disableOptimizations)
+            RunInEmbeddedSqlScope({ => TestTrailingTabKeys() }, disableOptimizations)
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];

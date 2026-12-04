@@ -431,6 +431,38 @@ FUNCTION GroupedExpressionBenchmark(warmups AS INT, iterations AS INT, useCurren
     ReportBenchmark(query, "GrpBenchResult", warmups, iterations, { => VerifyGroupedResult(implicitOrder) }, FALSE)
     RETURN
 
+FUNCTION GroupedPaddedTextBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR grp_padded_bench (GrpKey C(64))
+    TRY
+        FOR LOCAL groupIndex := 1 AS INT TO 100
+            LOCAL label := "Group" + groupIndex:ToString() AS STRING
+            FOR LOCAL repeatIndex := 1 AS INT TO 100
+                INSERT INTO grp_padded_bench VALUES (label)
+            NEXT
+        NEXT
+        LOCAL query := "SELECT GrpKey, COUNT(*) AS Hits FROM grp_padded_bench " + ;
+            "GROUP BY GrpKey ORDER BY GrpKey INTO CURSOR GrpBenchResult" AS STRING
+        ReportBenchmark(query, "GrpBenchResult", warmups, iterations, { => VerifyPaddedGroups() }, FALSE)
+    FINALLY
+        IF Used("grp_padded_bench")
+            USE IN grp_padded_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION VerifyPaddedGroups() AS VOID
+    IF RecCount() != 100
+        THROW Exception{"Expected 100 padded text groups"}
+    ENDIF
+    DbGoTop()
+    DO WHILE !Eof()
+        IF (LONG)FieldGet(2) != 100
+            THROW Exception{"Expected 100 rows per padded text group"}
+        ENDIF
+        DbSkip()
+    ENDDO
+    RETURN
+
 FUNCTION VerifyGroupedResult(implicitOrder AS LOGIC) AS VOID
     IF RecCount() != 451
         THROW Exception{"Expected 451 groups, got " + RecCount():ToString()}

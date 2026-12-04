@@ -63,21 +63,6 @@ END CLASS
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
-    INTERNAL STATIC METHOD PrepareDeleteInPredicate(expression AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>) AS SqlExpressionPlan
-        IF !(expression IS SqlSubqueryExpressionContext VAR inExpression) .OR. ;
-           !inExpression:IsIn() .OR. inExpression:IsNegated
-            THROW Error{"DELETE currently supports only a positive IN (SELECT ...) predicate"}
-        ENDIF
-        IF HasExternalSubqueryReference(inExpression:Subquery, aliases)
-            THROW Error{"Correlated DELETE IN subqueries are not supported yet"}
-        ENDIF
-
-        VAR subqueryResults := SqlSubqueryResultStore{}
-        PrepareSubqueryExpression(expression, aliases, SqlSubqueryPreparationMode.ExecuteImmediately, NULL, subqueryResults)
-        VAR evaluationContext := SqlExpressionEvaluationContext{aliases, NULL, subqueryResults}
-        RETURN SqlExpressionExecutor.CompilePredicate(expression, evaluationContext)
-
     PRIVATE STATIC METHOD IsSimpleEmptyNullProjection(expression AS SqlExpressionContext) AS LOGIC
         VAR unwrapped := UnwrapParens(expression)
         VAR aggregates := List<SqlAggregateExpressionContext>{}

@@ -54,6 +54,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DeleteSubqueryPredicates(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestDeleteSubqueryPredicates() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD UpdateFromPhysicalRecords(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestUpdateFromPhysicalRecords() }, disableOptimizations)
             RETURN

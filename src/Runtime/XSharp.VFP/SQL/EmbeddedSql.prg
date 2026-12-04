@@ -512,20 +512,39 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL recordCount := (LONG)RecCount() AS LONG
         LOCAL predicate := NULL AS SqlExpressionPlan
         LOCAL candidates := NULL AS RecordBitmap
+        LOCAL correlatedIn := NULL AS SqlCorrelatedInPlan
+        LOCAL matchingRecords := NULL AS List<LONG>
+        LOCAL subqueryResults := NULL AS SqlSubqueryResultStore
+        VAR optimize := RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
 
         IF whereClause != NULL
             VAR analysis := SqlExpressionAnalysis.Analyze(whereClause)
             IF analysis:ContainsSubquery
-                predicate := PrepareDeleteInPredicate(whereClause, aliases)
-            ELSE
-                predicate := SqlExpressionExecutor.CompilePredicate(whereClause, SqlExpressionEvaluationContext{aliases, NULL, NULL})
-                IF recordCount > 0 .AND. !analysis:ContainsPotentiallyVolatileOperation .AND. ;
-                   RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
-                    VAR bitmap := QueryOptimizer.OptimizeQuery(whereClause, recordCount, aliases, TRUE)
-                    IF !bitmap:IsAllMatch()
-                        candidates := bitmap
+                ValidateNestedSubqueries(whereClause, aliases)
+                ValidateDeleteCorrelation(whereClause, aliases, targetAlias)
+                VAR correlated := HasCorrelatedInSubquery(whereClause, aliases)
+                IF correlated
+                    matchingRecords := List<LONG>{}
+                    IF optimize .AND. UnwrapParens(whereClause) IS SqlSubqueryExpressionContext VAR inExpression .AND. ;
+                       inExpression:IsIn() .AND. !inExpression:IsNegated
+                        correlatedIn := TryCreateCorrelatedInPlan(inExpression, aliases, targetAlias)
                     ENDIF
                 ENDIF
+                IF correlatedIn == NULL
+                    subqueryResults := SqlSubqueryResultStore{}
+                    VAR preparationMode := IIF(correlated, SqlSubqueryPreparationMode.DeferCorrelated, ;
+                        SqlSubqueryPreparationMode.ExecuteImmediately)
+                    PrepareSubqueryExpression(whereClause, aliases, preparationMode, NULL, subqueryResults)
+                ENDIF
+            ELSEIF optimize .AND. recordCount > 0 .AND. !analysis:ContainsPotentiallyVolatileOperation
+                VAR bitmap := QueryOptimizer.OptimizeQuery(whereClause, recordCount, aliases, TRUE)
+                IF !bitmap:IsAllMatch()
+                    candidates := bitmap
+                ENDIF
+            ENDIF
+            IF correlatedIn == NULL
+                predicate := SqlExpressionExecutor.CompilePredicate(whereClause, ;
+                    SqlExpressionEvaluationContext{aliases, NULL, subqueryResults})
             ENDIF
         ENDIF
 
@@ -538,22 +557,61 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     EXIT
                 ENDIF
             ENDIF
-            IF PositionVisibleSqlRecord(targetAlias, recordNumber, respectDeleted) .AND. (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
-                DbSelectArea(targetAlias)
-                IF RecNo() != recordNumber
-                    DbGoto(recordNumber, targetAlias)
+            IF PositionVisibleSqlRecord(targetAlias, recordNumber, respectDeleted)
+                IF matchingRecords != NULL .AND. correlatedIn == NULL
+                    PrepareSubqueryExpression(whereClause, aliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
+                        NULL, subqueryResults)
                 ENDIF
-                IF __DbDelete()
-                    deletedCount++
-                    finalRecord := recordNumber
+                VAR matches := IIF(correlatedIn != NULL, correlatedIn:Matches(), ;
+                    predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
+                IF matches
+                    IF matchingRecords != NULL
+                        matchingRecords:Add(recordNumber)
+                    ELSEIF DeleteSqlRecord(targetAlias, recordNumber)
+                        deletedCount++
+                        finalRecord := recordNumber
+                    ENDIF
                 ENDIF
             ENDIF
             recordNumber++
         ENDDO
+        IF matchingRecords != NULL
+            FOREACH VAR matchedRecord IN matchingRecords
+                IF DeleteSqlRecord(targetAlias, matchedRecord)
+                    deletedCount++
+                    finalRecord := matchedRecord
+                ENDIF
+            NEXT
+        ENDIF
         IF (targetAlias)->RecNo() != finalRecord
             DbGoto(finalRecord, targetAlias)
         ENDIF
         RETURN deletedCount
+
+    PRIVATE STATIC METHOD ValidateDeleteCorrelation(expression AS SqlExpressionContext, ;
+        aliases AS Dictionary<STRING,STRING>, targetAlias AS STRING) AS VOID
+        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. ;
+           HasExternalSubqueryReference(subqueryExpression:Subquery, aliases)
+            VAR query := subqueryExpression:Subquery
+            IF query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0
+                THROW Error{"Correlated DELETE subqueries require one base source"}
+            ENDIF
+            VAR source := (STRING)query:TableList[0]
+            IF String.Equals(source, targetAlias, StringComparison.OrdinalIgnoreCase) .OR. ;
+               (Used(source) .AND. Select(source) == Select(targetAlias)) .OR. ;
+               String.Equals(Path.GetFileNameWithoutExtension(source), targetAlias, StringComparison.OrdinalIgnoreCase)
+                THROW Error{"Correlated DELETE subqueries require a source distinct from the target"}
+            ENDIF
+        ENDIF
+        expression:ForEachChild({ child => ValidateDeleteCorrelation(child, aliases, targetAlias) })
+        RETURN
+
+    PRIVATE STATIC METHOD DeleteSqlRecord(targetAlias AS STRING, recordNumber AS LONG) AS LOGIC
+        DbSelectArea(targetAlias)
+        IF RecNo() != recordNumber
+            DbGoto(recordNumber)
+        ENDIF
+        RETURN __DbDelete()
 
     PRIVATE STATIC METHOD ExecuteSourceListDelete(targetAlias AS STRING, sourceAlias AS STRING, ;
         whereClause AS SqlExpressionContext) AS LONG

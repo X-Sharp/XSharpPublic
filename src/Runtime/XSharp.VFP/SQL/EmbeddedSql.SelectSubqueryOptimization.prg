@@ -454,6 +454,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF correlationKeys:Count < 1 .OR. !hasMembershipCorrelation .OR. ;
            (innerOnlyWhere != NULL .AND. ;
             (HasExternalSubqueryDependency(innerOnlyWhere, subquery:TableAliases) .OR. ;
+             ContainsPotentiallyVolatileExpression(innerOnlyWhere) .OR. ;
              ContainsInSubqueryExpression(innerOnlyWhere)))
             RETURN NULL
         ENDIF

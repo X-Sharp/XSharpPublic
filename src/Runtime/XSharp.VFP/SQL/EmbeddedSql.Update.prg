@@ -336,9 +336,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             LOCAL candidateRows := sourceRows AS List<LONG[]>
             IF sourceRowsByTarget != NULL
-                IF !sourceRowsByTarget:TryGetValue(targetRecord, OUT candidateRows)
-                    candidateRows := NULL
-                ENDIF
+                candidateRows := IIF(sourceRowsByTarget:TryGetValue(targetRecord, OUT VAR targetRows), targetRows, NULL)
             ENDIF
 
             IF candidateRows != NULL

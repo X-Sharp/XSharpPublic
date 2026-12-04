@@ -3,8 +3,7 @@ USING XSharp.VFP
 
 FUNCTION RunInEmbeddedSqlScope(work AS Action, disableOptimizations AS LOGIC) AS VOID
     LOCAL switchName := EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch AS STRING
-    LOCAL previousSwitch := FALSE AS LOGIC
-    AppContext.TryGetSwitch(switchName, OUT previousSwitch)
+    AppContext.TryGetSwitch(switchName, OUT VAR previousSwitch)
     LOCAL previousDialect := RuntimeState.Dialect AS XSharpDialect
     VAR previousAutoLock := RuntimeState.AutoLock
     VAR previousAutoUnlock := RuntimeState.AutoUnLock

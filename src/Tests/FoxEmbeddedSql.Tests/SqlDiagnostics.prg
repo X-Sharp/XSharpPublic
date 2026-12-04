@@ -7,8 +7,7 @@ FUNCTION SqlOptimizationCount(name AS STRING) AS INT
     RETURN (INT)field:GetValue(NULL)
 
 FUNCTION VerifySqlOptimization(name AS STRING, previous AS INT) AS VOID
-    LOCAL disabled := FALSE AS LOGIC
-    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT VAR disabled)
     IF (SqlOptimizationCount(name) > previous) == disabled
         THROW Exception{"Unexpected optimizer selection: " + name}
     ENDIF

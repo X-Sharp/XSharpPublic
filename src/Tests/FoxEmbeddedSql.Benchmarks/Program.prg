@@ -73,6 +73,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CompoundCorrelatedExists", { warmup, runs => CompoundCorrelatedExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GeneralCorrelatedIn", { warmup, runs => GeneralCorrelatedInBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedScalarWhere", { warmup, runs => CorrelatedScalarWhereBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedScalarHighCard", { warmup, runs => CorrelatedScalarHighCardBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinIndexLookup", { warmup, runs => LeftJoinIndexLookupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedJoinHash", { warmup, runs => GroupedJoinHashBenchmark(warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
@@ -419,14 +420,37 @@ FUNCTION CorrelatedScalarWhereBenchmark(warmups AS INT, iterations AS INT) AS VO
     RETURN
 
 FUNCTION CaptureScalarWhereDiagnostics(disabled AS LOGIC) AS Action
-    VAR plans := SqlOptimizationCount("CorrelatedScalarCachePlans")
-    VAR hits := SqlOptimizationCount("CorrelatedScalarCacheHits")
-    RETURN { => VerifyScalarWhereDiagnostics(disabled, plans, hits) }
+    VAR plans := SqlOptimizationCount("CorrelatedScalarPlans")
+    VAR executions := SqlOptimizationCount("ScalarExecutions")
+    RETURN { => VerifyScalarWhereDiagnostics(disabled, plans, executions) }
 
-FUNCTION VerifyScalarWhereDiagnostics(disabled AS LOGIC, plans AS INT, hits AS INT) AS VOID
-    VerifySqlOptimization("CorrelatedScalarCachePlans", plans)
-    IF !disabled .AND. SqlOptimizationCount("CorrelatedScalarCacheHits") <= hits
-        THROW Exception{"Expected correlated scalar cache hits in WHERE benchmark"}
+FUNCTION VerifyScalarWhereDiagnostics(disabled AS LOGIC, plans AS INT, executions AS INT) AS VOID
+    VerifySqlOptimization("CorrelatedScalarPlans", plans)
+    IF !disabled .AND. SqlOptimizationCount("ScalarExecutions") != executions
+        THROW Exception{"Expected single-pass correlated scalar precomputation with zero per-row scalar executions"}
+    ENDIF
+    RETURN
+
+FUNCTION CorrelatedScalarHighCardBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_schc_outer (Id I, Bucket I)
+    CREATE CURSOR bench_schc_inner (CustId I, Amount I)
+    FOR LOCAL rowNumber := 1 AS INT TO 250
+        INSERT INTO bench_schc_outer VALUES (rowNumber, rowNumber % 5)
+        INSERT INTO bench_schc_inner VALUES (rowNumber, rowNumber * 10)
+        IF rowNumber % 2 == 0
+            INSERT INTO bench_schc_inner VALUES (rowNumber, rowNumber * 5)
+        ENDIF
+    NEXT
+    ReportBenchmark("SELECT o.Id, (SELECT SUM(i.Amount) FROM bench_schc_inner i WHERE i.CustId = o.Id) AS TotalAmt " + ;
+        "FROM bench_schc_outer o INTO CURSOR bench_schc_result", ;
+        "bench_schc_result", warmups, iterations, { => VerifyHighCardScalarResult(250) }, TRUE, ;
+        { disabled => CaptureScalarWhereDiagnostics(disabled) })
+    RETURN
+
+FUNCTION VerifyHighCardScalarResult(expectedRows AS INT) AS VOID
+    IF (INT)RecCount() != expectedRows
+        THROW Exception{i"Expected {expectedRows} rows, got {RecCount()}"}
     ENDIF
     RETURN
 

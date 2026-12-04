@@ -127,6 +127,7 @@ END CLASS
 INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelatedInPlans AS INT
     INTERNAL STATIC CorrelatedExistsPlans AS INT
+    INTERNAL STATIC CorrelatedScalarPlans AS INT
     INTERNAL STATIC HashJoins AS INT
     INTERNAL STATIC IndexJoins AS INT
     INTERNAL STATIC ExistsExecutions AS INT

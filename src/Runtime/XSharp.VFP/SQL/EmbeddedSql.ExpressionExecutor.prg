@@ -63,9 +63,10 @@ INTERNAL CLASS SqlSubqueryResult
     INTERNAL IsPrepared AS LOGIC
     INTERNAL ExistsEvaluator AS SqlCorrelatedExistsEvaluator
     INTERNAL InEvaluator AS SqlCorrelatedInEvaluator
+    INTERNAL ScalarEvaluator AS SqlCorrelatedScalarEvaluator
     INTERNAL ScalarMemo AS SqlCorrelatedScalarMemo
 
-    INTERNAL PROPERTY HasDecorrelatedEvaluator AS LOGIC GET SELF:ExistsEvaluator != NULL .OR. SELF:InEvaluator != NULL
+    INTERNAL PROPERTY HasDecorrelatedEvaluator AS LOGIC GET SELF:ExistsEvaluator != NULL .OR. SELF:InEvaluator != NULL .OR. SELF:ScalarEvaluator != NULL
 END CLASS
 
 /// Per-execution storage mapping parsed subquery AST nodes to their prepared runtime results,
@@ -695,7 +696,11 @@ INTERNAL CLASS SqlExpressionPlan
 
     PRIVATE METHOD GetScalarValue() AS USUAL
         IF SELF:SubqueryResults != NULL
-            RETURN SELF:SubqueryResults:GetRequired(SELF:Subquery, "Scalar"):Value
+            VAR result := SELF:SubqueryResults:GetRequired(SELF:Subquery, "Scalar")
+            IF result:ScalarEvaluator != NULL
+                RETURN result:ScalarEvaluator:Evaluate()
+            ENDIF
+            RETURN result:Value
         ENDIF
         RETURN SELF:Subquery:Value
 

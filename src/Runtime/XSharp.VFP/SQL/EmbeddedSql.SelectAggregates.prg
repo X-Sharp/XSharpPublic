@@ -105,7 +105,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         expression:ForEachChild({ child => CollectAggregates(child, aggregates, childInsideAggregate) })
         RETURN
 
-    PRIVATE STATIC METHOD UpdateAggregate(state AS SqlAggregateState, value AS USUAL, isStar AS LOGIC) AS VOID
+    INTERNAL STATIC METHOD UpdateAggregate(state AS SqlAggregateState, value AS USUAL, isStar AS LOGIC) AS VOID
         IF state:FunctionType == XTokenType.COUNT .OR. state:FunctionType == XTokenType.CNT
             IF isStar
                 state:Count++
@@ -144,31 +144,33 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         state:Count++
         RETURN
 
-    INTERNAL STATIC METHOD GetAggregateValueBySlot(slotIndex AS INT, group AS SqlAggregateGroup) AS USUAL
-        VAR state := group:States[slotIndex]
+    INTERNAL STATIC METHOD FinalizeAggregateState(state AS SqlAggregateState, hasInputRows AS LOGIC) AS USUAL
         SWITCH state:FunctionType
         CASE XTokenType.COUNT
         CASE XTokenType.CNT
             RETURN state:Count
         CASE XTokenType.SUM
-            IF group:InputCount == 0 .OR. state:Count == 0
+            IF !hasInputRows .OR. state:Count == 0
                 RETURN USUAL{DBNull.Value}
             ENDIF
             RETURN state:NumericTotal
         CASE XTokenType.AVG
-            IF group:InputCount == 0 .OR. state:Count == 0
+            IF !hasInputRows .OR. state:Count == 0
                 RETURN USUAL{DBNull.Value}
             ENDIF
             RETURN state:NumericTotal / state:Count
         CASE XTokenType.MIN
         CASE XTokenType.MAX
-            IF group:InputCount == 0 .OR. !state:HasValue
+            IF !hasInputRows .OR. !state:HasValue
                 RETURN USUAL{DBNull.Value}
             ENDIF
             RETURN state:Value
         OTHERWISE
             THROW Error{"Unsupported aggregate function: " + state:FunctionType:ToString()}
         END SWITCH
+
+    INTERNAL STATIC METHOD GetAggregateValueBySlot(slotIndex AS INT, group AS SqlAggregateGroup) AS USUAL
+        RETURN FinalizeAggregateState(group:States[slotIndex], group:InputCount > 0)
 
     INTERNAL STATIC METHOD TryMatchGroupExpressionIndex(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING,STRING>, context AS SqlSelectAggregationContext, ;
@@ -364,7 +366,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL havingPlan := NULL AS SqlExpressionPlan
         LOCAL havingHasCorrelated := FALSE AS LOGIC
         IF selectCtx:HavingClause != NULL
-            havingHasCorrelated := HasCorrelatedProjectionSubquery(selectCtx:HavingClause)
+            havingHasCorrelated := HasCorrelatedProjectionSubquery(selectCtx:HavingClause, selectCtx:TableAliases)
             havingPlan := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, evalContext)
         ENDIF
 
@@ -372,7 +374,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL selectPlans := SqlExpressionPlan[]{selectCount} AS SqlExpressionPlan[]
         FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
             VAR selExpr := selectCtx:SelectList[selectIndex]
-            correlatedFlags[selectIndex + 1] := HasCorrelatedProjectionSubquery(selExpr)
+            correlatedFlags[selectIndex + 1] := HasCorrelatedProjectionSubquery(selExpr, selectCtx:TableAliases)
             selectPlans[selectIndex + 1] := SqlExpressionExecutor.CompileValue(selExpr, evalContext)
         NEXT
 
@@ -389,7 +391,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 orderOrdinals[orderIndex + 1] := ord
             ELSE
-                orderCorrelatedFlags[orderIndex + 1] := HasCorrelatedProjectionSubquery(orderExpr)
+                orderCorrelatedFlags[orderIndex + 1] := HasCorrelatedProjectionSubquery(orderExpr, selectCtx:TableAliases)
                 orderPlans[orderIndex + 1] := SqlExpressionExecutor.CompileValue(orderExpr, evalContext)
             ENDIF
         NEXT

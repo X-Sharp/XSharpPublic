@@ -90,8 +90,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
                 SqlWorkarea.SelectAreaFast(resultRdd:Area)
                 resultRdd:GoTop()
-                RuntimeState.Tally := unionRows:Count
-                _TALLY := unionRows:Count
+                SetSqlTally(unionRows:Count)
             CATCH
                 SqlTableFiles.CloseAndDeleteCursor(resultAlias, tempPath)
                 THROW

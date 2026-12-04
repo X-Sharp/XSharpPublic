@@ -77,6 +77,39 @@ INTERNAL STATIC CLASS SqlTableFiles
         ENDIF
         RETURN tablePath
 
+    INTERNAL STATIC METHOD CloseWorkAreasForPath(dbfPath AS STRING) AS VOID
+        IF String.IsNullOrWhiteSpace(dbfPath)
+            RETURN
+        ENDIF
+        LOCAL fullTarget AS STRING
+        TRY
+            fullTarget := Path.GetFullPath(dbfPath)
+        CATCH AS Exception
+            RETURN
+        END TRY
+        FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
+            VAR rdd := RuntimeState.Workareas:GetRDD(area)
+            IF rdd == NULL
+                LOOP
+            ENDIF
+            LOCAL rddPath := NULL AS STRING
+            TRY
+                rddPath := (STRING)rdd:Info(DBI_FULLPATH, NULL)
+            CATCH AS Exception
+                rddPath := NULL
+            END TRY
+            IF !String.IsNullOrWhiteSpace(rddPath)
+                TRY
+                    IF String.Equals(Path.GetFullPath(rddPath), fullTarget, StringComparison.OrdinalIgnoreCase)
+                        RuntimeState.Workareas:CloseArea(area)
+                    ENDIF
+                CATCH AS Exception
+                    NOP
+                END TRY
+            ENDIF
+        NEXT
+        RETURN
+
 END CLASS
 
 INTERNAL CLASS SqlDerivedTableMaterialization
@@ -436,6 +469,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN resolved
         ENDIF
         RETURN aliasOrTable
+
+    INTERNAL STATIC METHOD SetSqlTally(count AS LONG) AS VOID
+        RuntimeState.Tally := count
+        _TALLY := count
+        RETURN
 
 END CLASS
 

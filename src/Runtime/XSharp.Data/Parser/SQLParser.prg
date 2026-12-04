@@ -1002,17 +1002,64 @@ PARTIAL CLASS SQLParser
 
     PRIVATE METHOD ParseSelectFromClause(stmt AS FoxSelectContext) AS LOGIC
         LOCAL root AS FoxSelectFromNode
-        IF !SELF:ParseSelectFromSource(stmt, "FROM", FALSE, OUT root)
+        IF !SELF:ParseSelectJoinChain(stmt, "FROM", FALSE, OUT root, OUT VAR _)
             RETURN FALSE
         ENDIF
 
-        // Keep the legacy source and join lists for execution paths that can
-        // use the flat representation. FromRoot also retains parenthesized
-        // join grouping, whose semantics cannot be recovered from those lists.
-        DO WHILE SELF:IsSelectJoinStart()
+        // Comma separates table-expressions with lower precedence than explicit
+        // JOIN clauses. Keep the flat source/join lists for flat execution paths
+        // while preserving true precedence in FromRoot (and setting HasNestedJoinGroups
+        // when a later comma group contains a RIGHT or FULL join so earlier comma
+        // groups are never NULL-extended).
+        DO WHILE SELF:Matches(XTokenType.COMMA)
+            SELF:Consume()
+            VAR commaJoin := FoxSelectJoinContext{}
+            commaJoin:Kind := FoxSelectJoinKind.Cross
+            commaJoin:IsCommaSource := TRUE
+            LOCAL commaJoinIndex := stmt:Joins:Count AS INT
+            LOCAL rightStartLeaf := stmt:TableList:Count AS INT
+            stmt:Joins:Add(commaJoin)
+
+            LOCAL right AS FoxSelectFromNode
+            LOCAL rightHasRightOrFull AS LOGIC
+            IF !SELF:ParseSelectJoinChain(stmt, "JOIN", TRUE, OUT right, OUT rightHasRightOrFull)
+                RETURN FALSE
+            ENDIF
+            IF rightStartLeaf < stmt:TableList:Count
+                commaJoin:TableName := stmt:TableList[rightStartLeaf]
+                commaJoin:Alias := stmt:SourceAliases[rightStartLeaf]
+            ENDIF
+            IF SELF:Matches(XTokenType.ON)
+                SELF:SetError("CROSS JOIN cannot have an ON clause")
+                RETURN FALSE
+            ENDIF
+            IF rightHasRightOrFull
+                stmt:HasNestedJoinGroups := TRUE
+            ENDIF
+
+            VAR crossNode := FoxSelectFromNode{}
+            crossNode:Kind := FoxSelectFromNodeKind.Join
+            crossNode:LeftNode := root
+            crossNode:RightNode := right
+            crossNode:JoinKind := FoxSelectJoinKind.Cross
+            crossNode:JoinIndex := commaJoinIndex
+            crossNode:IsCommaSource := TRUE
+            root := crossNode
+        ENDDO
+        stmt:FromRoot := root
+        RETURN TRUE
+
+    PRIVATE METHOD ParseSelectJoinChain(stmt AS FoxSelectContext, sourcePosition AS STRING, ;
+        requireAliasAfterAs AS LOGIC, chainRoot OUT FoxSelectFromNode, hasRightOrFull OUT LOGIC) AS LOGIC
+        chainRoot := NULL
+        hasRightOrFull := FALSE
+        IF !SELF:ParseSelectFromSource(stmt, sourcePosition, requireAliasAfterAs, OUT chainRoot)
+            RETURN FALSE
+        ENDIF
+
+        DO WHILE SELF:IsSelectExplicitJoinStart()
             LOCAL joinKind AS FoxSelectJoinKind
-            LOCAL commaSource AS LOGIC
-            IF !SELF:ParseSelectJoinType(OUT joinKind, OUT commaSource)
+            IF !SELF:ParseSelectExplicitJoinType(OUT joinKind)
                 RETURN FALSE
             ENDIF
 
@@ -1027,10 +1074,12 @@ PARTIAL CLASS SQLParser
                 joinContext:Alias := stmt:SourceAliases[right:LeafIndex]
             ENDIF
             joinContext:Kind := joinKind
-            joinContext:IsCommaSource := commaSource
-            IF !commaSource .AND. (joinKind == FoxSelectJoinKind.Inner .OR. ;
+            IF joinKind == FoxSelectJoinKind.Right .OR. joinKind == FoxSelectJoinKind.Full
+                hasRightOrFull := TRUE
+            ENDIF
+            IF joinKind == FoxSelectJoinKind.Inner .OR. ;
                joinKind == FoxSelectJoinKind.Left .OR. joinKind == FoxSelectJoinKind.Right .OR. ;
-               joinKind == FoxSelectJoinKind.Full)
+               joinKind == FoxSelectJoinKind.Full
                 IF !SELF:Expect(XTokenType.ON)
                     SELF:SetError("Expected ON clause for JOIN")
                     RETURN FALSE
@@ -1048,15 +1097,13 @@ PARTIAL CLASS SQLParser
 
             VAR joinNode := FoxSelectFromNode{}
             joinNode:Kind := FoxSelectFromNodeKind.Join
-            joinNode:LeftNode := root
+            joinNode:LeftNode := chainRoot
             joinNode:RightNode := right
             joinNode:JoinKind := joinKind
             joinNode:OnClause := joinContext:OnClause
             joinNode:JoinIndex := stmt:Joins:Count - 1
-            joinNode:IsCommaSource := commaSource
-            root := joinNode
+            chainRoot := joinNode
         ENDDO
-        stmt:FromRoot := root
         RETURN TRUE
 
     PRIVATE METHOD ParseSelectFromSource(stmt AS FoxSelectContext, sourcePosition AS STRING, ;
@@ -1152,17 +1199,13 @@ PARTIAL CLASS SQLParser
         copy:RightNode := SELF:CloneSelectFromNode(source:RightNode, leafOffset, joinOffset)
         RETURN copy
 
-    PRIVATE METHOD IsSelectJoinStart() AS LOGIC
-        RETURN SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.JOIN) .OR. ;
+    PRIVATE METHOD IsSelectExplicitJoinStart() AS LOGIC
+        RETURN SELF:Matches(XTokenType.JOIN) .OR. ;
                SELF:Matches(XTokenType.CROSS) .OR. SELF:IsSelectJoinModifier(SELF:La1)
 
-    PRIVATE METHOD ParseSelectJoinType(joinKind OUT FoxSelectJoinKind, commaSource OUT LOGIC) AS LOGIC
+    PRIVATE METHOD ParseSelectExplicitJoinType(joinKind OUT FoxSelectJoinKind) AS LOGIC
         joinKind := FoxSelectJoinKind.Inner
-        commaSource := SELF:Expect(XTokenType.COMMA)
-        IF commaSource
-            joinKind := FoxSelectJoinKind.Cross
-            RETURN TRUE
-        ELSEIF SELF:Matches(XTokenType.CROSS)
+        IF SELF:Matches(XTokenType.CROSS)
             SELF:ConsumeAndGet()
             IF !SELF:Expect(XTokenType.JOIN)
                 SELF:SetError("Expected JOIN after CROSS")

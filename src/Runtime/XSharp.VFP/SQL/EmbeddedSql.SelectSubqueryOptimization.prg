@@ -18,18 +18,18 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.VFP
 
 INTERNAL CLASS SqlCorrelatedKeyProbe
-    PRIVATE _blocks AS IList<CODEBLOCK>
+    PRIVATE _plans AS IList<SqlExpressionPlan>
     PRIVATE _probeKey AS USUAL[]
 
-    INTERNAL CONSTRUCTOR(blocks AS IList<CODEBLOCK>)
-        SELF:_blocks := blocks
-        SELF:_probeKey := USUAL[]{blocks:Count}
+    INTERNAL CONSTRUCTOR(plans AS IList<SqlExpressionPlan>)
+        SELF:_plans := plans
+        SELF:_probeKey := USUAL[]{plans:Count}
         RETURN
 
     INTERNAL METHOD EvaluateProbeKey(hasNullKey OUT LOGIC) AS USUAL[]
         hasNullKey := FALSE
-        FOR LOCAL keyIndex := 1 AS INT TO SELF:_blocks:Count
-            VAR value := (USUAL)SELF:_blocks[keyIndex - 1]:Eval()
+        FOR LOCAL keyIndex := 1 AS INT TO SELF:_plans:Count
+            VAR value := SELF:_plans[keyIndex - 1]:Value()
             SELF:_probeKey[keyIndex] := value
             IF value:IsNull
                 hasNullKey := TRUE
@@ -44,9 +44,9 @@ INTERNAL CLASS SqlCorrelatedScalarMemo
     INTERNAL Values AS Dictionary<USUAL[],USUAL>
     PRIVATE _probe AS SqlCorrelatedKeyProbe
 
-    INTERNAL CONSTRUCTOR(outerValueCodeBlocks AS IList<CODEBLOCK>)
+    INTERNAL CONSTRUCTOR(outerValuePlans AS IList<SqlExpressionPlan>)
         SELF:Values := Dictionary<USUAL[],USUAL>{SqlEqualityKeyComparer{}}
-        SELF:_probe := SqlCorrelatedKeyProbe{outerValueCodeBlocks}
+        SELF:_probe := SqlCorrelatedKeyProbe{outerValuePlans}
         RETURN
 
     INTERNAL METHOD EvaluateProbeKey(hasNullKey OUT LOGIC) AS USUAL[]
@@ -193,7 +193,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN NULL
 
     PRIVATE STATIC METHOD TryCreateCorrelatedScalarMemo(subquery AS FoxSelectContext, ;
-        outerTableAliases AS Dictionary<STRING,STRING>) AS SqlCorrelatedScalarMemo
+        outerTableAliases AS Dictionary<STRING,STRING>, ;
+        outerNullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlCorrelatedScalarMemo
         IF subquery:SelectList:Count != 1 .OR. subquery:TableList:Count == 0 .OR. ;
            subquery:UnionBranches:Count != 0
             RETURN NULL
@@ -223,7 +224,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN NULL
             ENDIF
         NEXT
-        LOCAL outerValueCodeBlocks := List<CODEBLOCK>{} AS List<CODEBLOCK>
+        VAR outerEvalContext := SqlExpressionEvaluationContext{outerTableAliases, NULL, NULL, NULL, outerNullExtendedTables}
+        LOCAL outerValuePlans := List<SqlExpressionPlan>{} AS List<SqlExpressionPlan>
         FOREACH VAR keyPair IN correlationKeys
             VAR outerField := keyPair:OuterField
             LOCAL resolvedOuterTable := ResolveSourceTable(outerField:Table, outerTableAliases) AS STRING
@@ -236,13 +238,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF !IsSqlEqualityKeyFieldType(outerFieldType) .OR. !IsSqlEqualityKeyFieldType(innerFieldType)
                 RETURN NULL
             ENDIF
-            VAR outerValueCodeBlock := MCompile(outerField:ToResolvedString(outerTableAliases))
-            IF outerValueCodeBlock == NULL
+            LOCAL outerValuePlan AS SqlExpressionPlan
+            TRY
+                outerValuePlan := SqlExpressionExecutor.CompileValue(outerField, outerEvalContext)
+            CATCH AS Exception
+                RETURN NULL
+            END TRY
+            IF outerValuePlan == NULL
                 RETURN NULL
             ENDIF
-            outerValueCodeBlocks:Add(outerValueCodeBlock)
+            outerValuePlans:Add(outerValuePlan)
         NEXT
-        RETURN SqlCorrelatedScalarMemo{outerValueCodeBlocks}
+        RETURN SqlCorrelatedScalarMemo{outerValuePlans}
 
     PRIVATE STATIC METHOD HasPreparedSubqueryValues(inExpression AS SqlSubqueryExpressionContext, ;
         subqueryResults AS SqlSubqueryResultStore) AS LOGIC
@@ -646,7 +653,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN positions
 
     PRIVATE STATIC METHOD TryCreateCorrelatedExistsEvaluator(query AS FoxSelectContext, ;
-        aliases AS Dictionary<STRING,STRING>) AS SqlCorrelatedExistsEvaluator
+        aliases AS Dictionary<STRING,STRING>, ;
+        outerNullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlCorrelatedExistsEvaluator
         IF query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. ;
            query:Joins:Count != 0 .OR. query:HavingClause != NULL .OR. ;
            query:OrderByClause:Count != 0 .OR. query:UnionBranches:Count != 0 .OR. ;
@@ -677,8 +685,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
 
-        VAR keyBlocks := BindCorrelatedKeyFields(keyPairs, query:TableAliases, aliases)
-        IF keyBlocks == NULL
+        VAR keyPlans := BindCorrelatedKeyFields(keyPairs, query:TableAliases, aliases, outerNullExtendedTables)
+        IF keyPlans == NULL
             RETURN NULL
         ENDIF
         VAR fieldPositions := TryResolveInnerKeyFieldPositions(innerTable, keyPairs, query:TableAliases)
@@ -692,7 +700,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ScanInnerTableForCorrelation(innerTable, query:TableAliases, remainder, fieldPositions, ;
             { rowValues => AddCorrelatedExistsKey(rowValues, keyCount, keys) })
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedExistsPlans)
-        RETURN SqlCorrelatedExistsEvaluator{keys, SqlCorrelatedKeyProbe{keyBlocks}}
+        RETURN SqlCorrelatedExistsEvaluator{keys, SqlCorrelatedKeyProbe{keyPlans}}
 
     PRIVATE STATIC METHOD AddCorrelatedExistsKey(rowValues AS USUAL[], keyCount AS INT, ;
         keys AS HashSet<USUAL[]>) AS VOID
@@ -711,8 +719,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD BindCorrelatedKeyFields(pairs AS IList<SqlEqualityKeyFieldPair>, ;
-        innerAliases AS IDictionary<STRING,STRING>, outerAliases AS IDictionary<STRING,STRING>) AS List<CODEBLOCK>
-        VAR blocks := List<CODEBLOCK>{pairs:Count}
+        innerAliases AS IDictionary<STRING,STRING>, outerAliases AS IDictionary<STRING,STRING>, ;
+        outerNullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS List<SqlExpressionPlan>
+        VAR evalContext := SqlExpressionEvaluationContext{outerAliases, NULL, NULL, NULL, outerNullExtendedTables}
+        VAR plans := List<SqlExpressionPlan>{pairs:Count}
         FOREACH VAR pair IN pairs
             VAR outerTable := ResolveSourceTable(pair:OuterField:Table, outerAliases)
             VAR innerTable := ResolveSourceTable(pair:InnerField:Table, innerAliases)
@@ -720,16 +730,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                !SqlEqualityKeyFieldsCompatible(outerTable, pair:OuterField:Name, innerTable, pair:InnerField:Name)
                 RETURN NULL
             ENDIF
-            VAR block := MCompile(pair:OuterField:ToResolvedString(outerAliases))
-            IF block == NULL
+            LOCAL plan AS SqlExpressionPlan
+            TRY
+                plan := SqlExpressionExecutor.CompileValue(pair:OuterField, evalContext)
+            CATCH AS Exception
+                RETURN NULL
+            END TRY
+            IF plan == NULL
                 RETURN NULL
             ENDIF
-            blocks:Add(block)
+            plans:Add(plan)
         NEXT
-        RETURN blocks
+        RETURN plans
 
     PRIVATE STATIC METHOD TryCreateCorrelatedInEvaluator(inExpression AS SqlSubqueryExpressionContext, ;
-        outerTableAliases AS Dictionary<STRING,STRING>) AS SqlCorrelatedInEvaluator
+        outerTableAliases AS Dictionary<STRING,STRING>, ;
+        outerNullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlCorrelatedInEvaluator
         VAR subquery := inExpression:Subquery
         IF subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
            subquery:DerivedTables:Count != 0 .OR. subquery:Joins:Count != 0 .OR. ;
@@ -777,8 +793,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
 
-        VAR outerKeyCodeBlocks := BindCorrelatedKeyFields(correlationKeys, subquery:TableAliases, outerTableAliases)
-        IF outerKeyCodeBlocks == NULL
+        VAR outerKeyPlans := BindCorrelatedKeyFields(correlationKeys, subquery:TableAliases, outerTableAliases, outerNullExtendedTables)
+        IF outerKeyPlans == NULL
             RETURN NULL
         ENDIF
 
@@ -797,7 +813,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ScanInnerTableForCorrelation(innerTable, subquery:TableAliases, innerOnlyWhere, fieldPositions, ;
             { rowValues => AddCorrelatedInBucketValue(rowValues, keyCount, keyBuffer, buckets) })
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedInPlans)
-        RETURN SqlCorrelatedInEvaluator{SqlCorrelatedKeyProbe{outerKeyCodeBlocks}, buckets}
+        RETURN SqlCorrelatedInEvaluator{SqlCorrelatedKeyProbe{outerKeyPlans}, buckets}
 
     PRIVATE STATIC METHOD AddCorrelatedInBucketValue(rowValues AS USUAL[], keyCount AS INT, ;
         keyBuffer AS USUAL[], buckets AS Dictionary<USUAL[],SqlCorrelatedInBucket>) AS VOID

@@ -219,13 +219,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD PositionAggregateGroupSources(selectCtx AS FoxSelectContext, group AS SqlAggregateGroup) AS VOID
+    PRIVATE STATIC METHOD PositionAggregateGroupSources(selectCtx AS FoxSelectContext, group AS SqlAggregateGroup, ;
+        outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS VOID
         IF group:SourceRecordNumbers == NULL .OR. group:SourceRecordNumbers:Length != selectCtx:TableList:Count
             RETURN
         ENDIF
-        FOR LOCAL sourceIndex := 0 AS INT TO selectCtx:TableList:Count - 1
-            DbGoto(group:SourceRecordNumbers[sourceIndex + 1], selectCtx:TableList[sourceIndex])
-        NEXT
+        PositionJoinSources(selectCtx:TableList, group:SourceRecordNumbers, outerJoinState)
         RETURN
 
     PRIVATE STATIC METHOD PrepareSelectAggregation(selectCtx AS FoxSelectContext, ;
@@ -316,7 +315,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD AccumulateSelectAggregationRow(context AS SqlSelectAggregationContext, ;
-        tableNames AS ARRAY) AS VOID
+        tableNames AS ARRAY, outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS VOID
         LOCAL keyValues := USUAL[]{context:GroupCodeBlocks:Count} AS USUAL[]
         FOR LOCAL keyIndex := 1 AS INT TO context:GroupCodeBlocks:Count
             keyValues[keyIndex] := context:GroupCodeBlocks[keyIndex - 1]:Value()
@@ -330,22 +329,29 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF group:InputCount == 0
             group:SourceRecordNumbers := LONG[]{ALen(tableNames)}
             FOR LOCAL sourceIndex := 1 AS INT TO ALen(tableNames)
-                group:SourceRecordNumbers[sourceIndex] := (LONG)(tableNames[sourceIndex])->RecNo()
+                VAR tableName := (STRING)tableNames[sourceIndex]
+                IF outerJoinState != NULL .AND. outerJoinState:IsNullExtended(tableName)
+                    group:SourceRecordNumbers[sourceIndex] := 0
+                ELSE
+                    group:SourceRecordNumbers[sourceIndex] := (LONG)(tableName)->RecNo()
+                ENDIF
             NEXT
         ENDIF
         UpdateGroup(group, context)
         RETURN
 
     PRIVATE STATIC METHOD ProjectSelectAggregationRows(context AS SqlSelectAggregationContext, ;
-        selectCtx AS FoxSelectContext, subqueryResults := NULL AS SqlSubqueryResultStore) ;
+        selectCtx AS FoxSelectContext, subqueryResults := NULL AS SqlSubqueryResultStore, ;
+        outerJoinState := NULL AS SqlOuterJoinRuntimeState) ;
         AS List<SqlSelectResultRow>
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
         LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
+        LOCAL nullExtendedTables := outerJoinState?:NullExtendedTables AS Dictionary<STRING,LOGIC>
 
         // Precompile HAVING, SELECT, and ORDER BY plans once per query using
         // group-key and aggregate-slot readers (zero per-group MCompile calls).
         VAR groupScope := SqlGroupEvaluationScope{selectCtx, context}
-        VAR evalContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults, groupScope}
+        VAR evalContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults, groupScope, nullExtendedTables}
 
         LOCAL havingPlan := NULL AS SqlExpressionPlan
         LOCAL havingHasCorrelated := FALSE AS LOGIC
@@ -386,9 +392,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             IF havingPlan != NULL
                 IF havingHasCorrelated
-                    PositionAggregateGroupSources(selectCtx, group)
+                    PositionAggregateGroupSources(selectCtx, group, outerJoinState)
                     PrepareSubqueryExpression(selectCtx:HavingClause, ;
-                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
+                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults, nullExtendedTables)
                 ENDIF
                 IF havingPlan:Evaluate() != SqlTriState.True
                     LOOP
@@ -398,9 +404,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL resultValues := USUAL[]{selectCount} AS USUAL[]
             FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
                 IF correlatedFlags[selectIndex + 1]
-                    PositionAggregateGroupSources(selectCtx, group)
+                    PositionAggregateGroupSources(selectCtx, group, outerJoinState)
                     PrepareSubqueryExpression(selectCtx:SelectList[selectIndex], ;
-                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
+                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults, nullExtendedTables)
                 ENDIF
                 resultValues[selectIndex + 1] := selectPlans[selectIndex + 1]:Value()
             NEXT
@@ -411,9 +417,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     sortValues[orderIndex + 1] := resultValues[orderOrdinals[orderIndex + 1]]
                 ELSE
                     IF orderCorrelatedFlags[orderIndex + 1]
-                        PositionAggregateGroupSources(selectCtx, group)
+                        PositionAggregateGroupSources(selectCtx, group, outerJoinState)
                         PrepareSubqueryExpression(selectCtx:OrderByClause[orderIndex]:Expression, ;
-                            selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
+                            selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults, nullExtendedTables)
                     ENDIF
                     sortValues[orderIndex + 1] := orderPlans[orderIndex + 1]:Value()
                 ENDIF

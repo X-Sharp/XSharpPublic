@@ -326,6 +326,32 @@ FUNCTION TestSelectParsing() AS VOID
         THROW Exception{"FULL OUTER JOIN should parse with join-kind metadata: " + fullJoinParser:Error}
     ENDIF
 
+    // Comma binds looser than explicit RIGHT/FULL JOIN so earlier comma groups are not NULL-extended.
+    VAR commaRightParser := SQLParser{XTokenList{XSqlLexer{ ;
+        "SELECT a.Id, b.Id, c.Id FROM TableA a, TableB b RIGHT JOIN TableC c ON b.Id = c.Id"}:AllTokens()}}
+    IF !commaRightParser:ParseSelectStatement(OUT VAR commaRightCtx) .OR. ;
+       !commaRightCtx:HasNestedJoinGroups .OR. commaRightCtx:TableList:Count != 3 .OR. ;
+       commaRightCtx:Joins:Count != 2 .OR. !commaRightCtx:Joins[0]:IsCommaSource .OR. ;
+       commaRightCtx:Joins[0]:Kind != FoxSelectJoinKind.Cross .OR. ;
+       commaRightCtx:Joins[1]:Kind != FoxSelectJoinKind.Right
+        THROW Exception{"Comma + RIGHT JOIN must preserve comma/RIGHT metadata and enable grouped join precedence"}
+    ENDIF
+
+    VAR commaFullParser := SQLParser{XTokenList{XSqlLexer{ ;
+        "SELECT a.Id, b.Id, c.Id FROM TableA a, TableB b FULL OUTER JOIN TableC c ON b.Id = c.Id"}:AllTokens()}}
+    IF !commaFullParser:ParseSelectStatement(OUT VAR commaFullCtx) .OR. ;
+       !commaFullCtx:HasNestedJoinGroups .OR. commaFullCtx:Joins:Count != 2 .OR. ;
+       commaFullCtx:Joins[1]:Kind != FoxSelectJoinKind.Full
+        THROW Exception{"Comma + FULL JOIN must preserve comma/FULL metadata and enable grouped join precedence"}
+    ENDIF
+
+    VAR commaLeftParser := SQLParser{XTokenList{XSqlLexer{ ;
+        "SELECT a.Id, c.Id FROM TableA a, TableB b LEFT JOIN TableC c ON b.Id = c.Id"}:AllTokens()}}
+    IF !commaLeftParser:ParseSelectStatement(OUT VAR commaLeftCtx) .OR. commaLeftCtx:HasNestedJoinGroups .OR. ;
+       commaLeftCtx:Joins:Count != 2 .OR. commaLeftCtx:Joins[1]:Kind != FoxSelectJoinKind.Left
+        THROW Exception{"Comma + LEFT JOIN should retain flat execution when no RIGHT/FULL join follows the comma"}
+    ENDIF
+
     VAR invalidOuterJoinParser := SQLParser{XTokenList{XSqlLexer{ ;
         "SELECT a.Id FROM TableA a OUTER JOIN TableB b ON a.Id = b.Id"}:AllTokens()}}
     IF invalidOuterJoinParser:ParseSelectStatement(OUT VAR _) .OR. ;

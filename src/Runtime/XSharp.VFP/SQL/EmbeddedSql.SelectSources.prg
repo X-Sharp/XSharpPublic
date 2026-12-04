@@ -328,7 +328,7 @@ END CLASS
 
 INTERNAL CLASS SqlHashJoinCursor
     PRIVATE _outerTable AS STRING
-    PRIVATE _outerKeyCodeBlocks AS IList<CODEBLOCK>
+    PRIVATE _outerKeyPlans AS IList<SqlExpressionPlan>
     PRIVATE _keyBuckets AS Dictionary<USUAL[],List<LONG>>
     PRIVATE _outerCandidates AS IList<LONG>
     PRIVATE _outerCandidateIndex AS INT
@@ -338,14 +338,14 @@ INTERNAL CLASS SqlHashJoinCursor
     PRIVATE _currentOuterRecNo AS LONG
     PRIVATE _started AS LOGIC
 
-    INTERNAL CONSTRUCTOR(outerTable AS STRING, outerKeyCodeBlocks AS IList<CODEBLOCK>, ;
+    INTERNAL CONSTRUCTOR(outerTable AS STRING, outerKeyPlans AS IList<SqlExpressionPlan>, ;
         keyBuckets AS Dictionary<USUAL[],List<LONG>>, outerCandidates := NULL AS IList<LONG>)
         SELF:_outerTable := outerTable
-        SELF:_outerKeyCodeBlocks := outerKeyCodeBlocks
+        SELF:_outerKeyPlans := outerKeyPlans
         SELF:_keyBuckets := keyBuckets
         SELF:_outerCandidates := outerCandidates
         SELF:_outerCandidateIndex := 0
-        SELF:_probeKey := USUAL[]{outerKeyCodeBlocks:Count}
+        SELF:_probeKey := USUAL[]{outerKeyPlans:Count}
         SELF:_currentBucket := NULL
         SELF:_bucketIndex := 0
         SELF:_currentOuterRecNo := 0
@@ -386,8 +386,8 @@ INTERNAL CLASS SqlHashJoinCursor
             SELF:_currentBucket := NULL
             SELF:_bucketIndex := 0
             LOCAL hasNullKey := FALSE AS LOGIC
-            FOR LOCAL keyIndex := 1 AS INT TO SELF:_outerKeyCodeBlocks:Count
-                VAR keyPart := (USUAL)SELF:_outerKeyCodeBlocks[keyIndex - 1]:Eval()
+            FOR LOCAL keyIndex := 1 AS INT TO SELF:_outerKeyPlans:Count
+                VAR keyPart := SELF:_outerKeyPlans[keyIndex - 1]:Value()
                 SELF:_probeKey[keyIndex] := keyPart
                 IF keyPart:IsNull
                     hasNullKey := TRUE
@@ -559,23 +559,26 @@ INTERNAL CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
 END CLASS
 
 INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
-    PRIVATE _tables AS ARRAY
+    PRIVATE _tables AS STRING[]
     PRIVATE _rows AS List<LONG[]>
+    PRIVATE _outerJoinState AS SqlOuterJoinRuntimeState
     PRIVATE _index := 0 AS INT
 
-    INTERNAL CONSTRUCTOR(tables AS ARRAY, rows AS List<LONG[]>)
-        SELF:_tables := tables
-        SELF:_rows := rows
+    INTERNAL CONSTRUCTOR(tables AS ARRAY, outerJoinState AS SqlOuterJoinRuntimeState)
+        LOCAL tableCount := (INT)ALen(tables) AS INT
+        SELF:_tables := STRING[]{tableCount}
+        FOR LOCAL i := 1 AS INT TO tableCount
+            SELF:_tables[i] := (STRING)tables[i]
+        NEXT
+        SELF:_rows := outerJoinState:OuterJoinRows
+        SELF:_outerJoinState := outerJoinState
         RETURN
 
     PUBLIC METHOD MoveNext() AS LOGIC
         IF SELF:_index >= SELF:_rows:Count
             RETURN FALSE
         ENDIF
-        VAR row := SELF:_rows[SELF:_index]
-        FOR LOCAL i := 1 AS DWORD TO ALen(SELF:_tables)
-            DbGoto(row[i], SELF:_tables[i])
-        NEXT
+        FoxEmbeddedSQL.PositionJoinSources(SELF:_tables, SELF:_rows[SELF:_index], SELF:_outerJoinState)
         SELF:_index++
         RETURN TRUE
 END CLASS
@@ -655,7 +658,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         LOCAL rowSource AS ISqlSelectRowSource
         IF hasOuterJoinRows
-            rowSource := SqlSelectOuterRows{tableNames, outerJoinState:OuterJoinRows}
+            rowSource := SqlSelectOuterRows{tableNames, outerJoinState}
         ELSEIF joinPlan:HashCursor != NULL
             rowSource := SqlSelectHashRows{tableNames, candidateRows, usesMembershipCandidates, joinPlan:HashCursor}
         ELSEIF joinPlan:IndexLookup != NULL

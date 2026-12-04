@@ -43,7 +43,7 @@ END CLASS
 // normal join executor can preserve the RDD's row identity and ordering.
 INTERNAL CLASS SqlJoinHashLookup
     PRIVATE STATIC EmptyMatches AS List<LONG>
-    PRIVATE _outerKeyCodeBlocks AS IList<CODEBLOCK>
+    PRIVATE _outerKeyPlans AS IList<SqlExpressionPlan>
     PRIVATE _buckets AS Dictionary<USUAL[],List<LONG>>
     PRIVATE _probeKey AS USUAL[]
 
@@ -51,16 +51,16 @@ INTERNAL CLASS SqlJoinHashLookup
         EmptyMatches := List<LONG>{}
         RETURN
 
-    INTERNAL CONSTRUCTOR(outerKeyCodeBlocks AS IList<CODEBLOCK>, ;
+    INTERNAL CONSTRUCTOR(outerKeyPlans AS IList<SqlExpressionPlan>, ;
         buckets AS Dictionary<USUAL[],List<LONG>>)
-        SELF:_outerKeyCodeBlocks := outerKeyCodeBlocks
+        SELF:_outerKeyPlans := outerKeyPlans
         SELF:_buckets := buckets
-        SELF:_probeKey := USUAL[]{outerKeyCodeBlocks:Count}
+        SELF:_probeKey := USUAL[]{outerKeyPlans:Count}
         RETURN
 
     INTERNAL METHOD FindMatches() AS List<LONG>
-        FOR LOCAL i := 1 AS INT TO SELF:_outerKeyCodeBlocks:Count
-            VAR value := (USUAL)SELF:_outerKeyCodeBlocks[i - 1]:Eval()
+        FOR LOCAL i := 1 AS INT TO SELF:_outerKeyPlans:Count
+            VAR value := SELF:_outerKeyPlans[i - 1]:Value()
             SELF:_probeKey[i] := value
             IF value:IsNull
                 RETURN EmptyMatches
@@ -73,7 +73,7 @@ INTERNAL CLASS SqlJoinHashLookup
         RETURN EmptyMatches
 
     INTERNAL METHOD CreateCursor(outerTable AS STRING, outerCandidates := NULL AS IList<LONG>) AS SqlHashJoinCursor
-        RETURN SqlHashJoinCursor{outerTable, SELF:_outerKeyCodeBlocks, SELF:_buckets, outerCandidates}
+        RETURN SqlHashJoinCursor{outerTable, SELF:_outerKeyPlans, SELF:_buckets, outerCandidates}
 END CLASS
 
 // Uses any eligible simple-field CDX order on the incoming source to probe one
@@ -82,7 +82,7 @@ END CLASS
 // caller's responsibility.
 INTERNAL CLASS SqlJoinIndexLookup
     PRIVATE STATIC EmptyMatches AS List<LONG>
-    INTERNAL OuterKeyCodeBlock AS CODEBLOCK
+    INTERNAL OuterKeyPlan AS SqlExpressionPlan
     PRIVATE _innerTable AS STRING
     PRIVATE _innerFieldName AS STRING
     PRIVATE _innerFieldType AS STRING
@@ -99,14 +99,14 @@ INTERNAL CLASS SqlJoinIndexLookup
 
     INTERNAL CONSTRUCTOR(innerTable AS STRING, innerFieldName AS STRING, innerFieldType AS STRING, ;
         tagOrder AS LONG, innerRecordCount AS LONG, ;
-        outerKeyCodeBlock AS CODEBLOCK, innerKeyCodeBlock AS CODEBLOCK, ;
+        outerKeyPlan AS SqlExpressionPlan, innerKeyCodeBlock AS CODEBLOCK, ;
         innerRecordNumbers AS HashSet<LONG>, innerCandidateBitmap AS RecordBitmap)
         SELF:_innerTable := innerTable
         SELF:_innerFieldName := innerFieldName
         SELF:_innerFieldType := innerFieldType
         SELF:_tagOrder := tagOrder
         SELF:_innerRecordCount := innerRecordCount
-        SELF:OuterKeyCodeBlock := outerKeyCodeBlock
+        SELF:OuterKeyPlan := outerKeyPlan
         SELF:_innerKeyCodeBlock := innerKeyCodeBlock
         SELF:_innerRecordNumbers := innerRecordNumbers
         SELF:_innerCandidateBitmap := innerCandidateBitmap
@@ -124,7 +124,7 @@ INTERNAL CLASS SqlJoinIndexLookup
         RETURN SELF:_innerRecordCount > 0
 
     INTERNAL METHOD FindMatches() AS List<LONG>
-        VAR outerKey := (USUAL)SELF:OuterKeyCodeBlock:Eval()
+        VAR outerKey := SELF:OuterKeyPlan:Value()
         IF outerKey:IsNull
             RETURN EmptyMatches
         ENDIF
@@ -407,7 +407,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD TryCreateJoinHashLookup(onClause AS SqlExpressionContext, ;
         whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
-        innerTable AS STRING, innerRecords AS IList<LONG>) AS SqlJoinHashLookup
+        innerTable AS STRING, innerRecords AS IList<LONG>, ;
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlJoinHashLookup
         IF !SqlOptimizationsEnabled()
             RETURN NULL
         ENDIF
@@ -422,19 +423,26 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
 
-        VAR outerKeyCodeBlocks := List<CODEBLOCK>{keyPairs:Count}
+        VAR outerEvalContext := SqlExpressionEvaluationContext{tableAliases, NULL, NULL, NULL, nullExtendedTables}
+        VAR outerKeyPlans := List<SqlExpressionPlan>{keyPairs:Count}
         VAR innerKeyCodeBlocks := List<CODEBLOCK>{keyPairs:Count}
         FOREACH VAR pair IN keyPairs
             IF !SqlEqualityKeyFieldsCompatible(ResolveOuterTableFor(pair, tableAliases), pair:OuterField:Name, ;
                                                innerTable, pair:InnerField:Name)
                 RETURN NULL
             ENDIF
-            VAR outerCode := MCompile(pair:OuterField:ToResolvedString(tableAliases))
-            VAR innerCode := MCompile(pair:InnerField:ToResolvedString(tableAliases))
-            IF outerCode == NULL .OR. innerCode == NULL
+            LOCAL outerPlan AS SqlExpressionPlan
+            LOCAL innerCode AS CODEBLOCK
+            TRY
+                outerPlan := SqlExpressionExecutor.CompileValue(pair:OuterField, outerEvalContext)
+                innerCode := MCompile(pair:InnerField:ToResolvedString(tableAliases))
+            CATCH AS Exception
+                RETURN NULL
+            END TRY
+            IF outerPlan == NULL .OR. innerCode == NULL
                 RETURN NULL
             ENDIF
-            outerKeyCodeBlocks:Add(outerCode)
+            outerKeyPlans:Add(outerPlan)
             innerKeyCodeBlocks:Add(innerCode)
         NEXT
 
@@ -452,7 +460,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     (innerTable)->DbSkip(1)
                 ENDDO
             ENDIF
-            RETURN SqlJoinHashLookup{outerKeyCodeBlocks, buckets}
+            RETURN SqlJoinHashLookup{outerKeyPlans, buckets}
         CATCH AS Exception
             RETURN NULL
         END TRY
@@ -524,7 +532,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
         innerTable AS STRING, innerRecords AS IList<LONG>, ;
-        innerCandidateBitmap AS RecordBitmap) AS SqlJoinIndexLookup
+        innerCandidateBitmap AS RecordBitmap, ;
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlJoinIndexLookup
         IF !SqlOptimizationsEnabled()
             RETURN NULL
         ENDIF
@@ -544,6 +553,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
 
+        VAR outerEvalContext := SqlExpressionEvaluationContext{tableAliases, NULL, NULL, NULL, nullExtendedTables}
         FOREACH VAR pair IN keyPairs
             VAR resolvedOuterTable := ResolveOuterTableFor(pair, tableAliases)
             VAR outerFieldType := HashJoinFieldType(resolvedOuterTable, pair:OuterField:Name)
@@ -560,15 +570,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOOP
             ENDIF
 
-            LOCAL outerKeyCodeBlock AS CODEBLOCK
+            LOCAL outerKeyPlan AS SqlExpressionPlan
             LOCAL innerKeyCodeBlock AS CODEBLOCK
             TRY
-                outerKeyCodeBlock := MCompile(pair:OuterField:ToResolvedString(tableAliases))
+                outerKeyPlan := SqlExpressionExecutor.CompileValue(pair:OuterField, outerEvalContext)
                 innerKeyCodeBlock := MCompile(pair:InnerField:ToResolvedString(tableAliases))
             CATCH AS Exception
                 LOOP
             END TRY
-            IF outerKeyCodeBlock == NULL .OR. innerKeyCodeBlock == NULL
+            IF outerKeyPlan == NULL .OR. innerKeyCodeBlock == NULL
                 LOOP
             ENDIF
 
@@ -583,7 +593,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
             RETURN SqlJoinIndexLookup{innerTable, pair:InnerField:Name, innerFieldType:ToUpperInvariant(), ;
-                                      tagOrder, innerRecCount, outerKeyCodeBlock, innerKeyCodeBlock, ;
+                                      tagOrder, innerRecCount, outerKeyPlan, innerKeyCodeBlock, ;
                                       innerRecordNumbers, innerCandidateBitmap}
         NEXT
         RETURN NULL
@@ -594,7 +604,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         innerTable AS STRING, outerEstCount AS LONG, innerEstCount AS LONG, ;
         innerRecords AS IList<LONG>, innerCandidateBitmap AS RecordBitmap, ;
         getHashInnerRecords AS Func<IList<LONG>>, ;
-        indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup) AS VOID
+        indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup, ;
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS VOID
         indexLookup := NULL
         hashLookup := NULL
         IF outerEstCount <= 0 .OR. innerEstCount <= 0
@@ -608,24 +619,24 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         //   avoids excessive B-tree seeks per outer row.
         IF outerEstCount <= innerEstCount
             indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, allowWhereEquiKeys, ;
-                tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap)
+                tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables)
             IF indexLookup != NULL
                 RETURN
             ENDIF
             LOCAL hashInner := IIF(innerRecords != NULL, innerRecords, ;
                 IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
             hashLookup := TryCreateJoinHashLookup(onClause, whereClause, allowWhereEquiKeys, ;
-                tableAliases, outerTables, innerTable, hashInner)
+                tableAliases, outerTables, innerTable, hashInner, nullExtendedTables)
         ELSE
             LOCAL hashInner := IIF(innerRecords != NULL, innerRecords, ;
                 IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
             hashLookup := TryCreateJoinHashLookup(onClause, whereClause, allowWhereEquiKeys, ;
-                tableAliases, outerTables, innerTable, hashInner)
+                tableAliases, outerTables, innerTable, hashInner, nullExtendedTables)
             IF hashLookup != NULL
                 RETURN
             ENDIF
             indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, allowWhereEquiKeys, ;
-                tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap)
+                tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables)
         ENDIF
         RETURN
 

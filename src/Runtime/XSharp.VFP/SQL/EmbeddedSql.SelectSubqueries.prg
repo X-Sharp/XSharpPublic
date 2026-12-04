@@ -29,8 +29,10 @@ INTERNAL CLASS SqlSubqueryCursorExecution
     PRIVATE _previousTarget AS STRING
     PRIVATE _areaScope AS SqlWorkAreaScope
     PRIVATE _addedAliases AS List<STRING>
+    PRIVATE _outerNullExtendedTables AS Dictionary<STRING,LOGIC>
 
-    INTERNAL CONSTRUCTOR(query AS FoxSelectContext, outerAliases AS Dictionary<STRING,STRING>, correlated AS LOGIC)
+    INTERNAL CONSTRUCTOR(query AS FoxSelectContext, outerAliases AS Dictionary<STRING,STRING>, correlated AS LOGIC, ;
+        outerNullExtendedTables := NULL AS Dictionary<STRING,LOGIC>)
         SELF:Query := query
         SELF:Alias := SqlTemporaryNames.NewAlias("SQ")
         SELF:_previousTarget := query:TargetCursor
@@ -44,11 +46,34 @@ INTERNAL CLASS SqlSubqueryCursorExecution
                     SELF:_addedAliases:Add(outerAlias:Key)
                 ENDIF
             NEXT
+            IF outerNullExtendedTables != NULL .AND. outerNullExtendedTables:Count > 0
+                VAR inherited := Dictionary<STRING,LOGIC>{StringComparer.OrdinalIgnoreCase}
+                FOREACH VAR entry IN outerNullExtendedTables
+                    LOCAL shadowed := FALSE AS LOGIC
+                    FOREACH VAR innerTable IN query:TableList
+                        IF String.Equals((STRING)innerTable, entry:Key, StringComparison.OrdinalIgnoreCase)
+                            shadowed := TRUE
+                            EXIT
+                        ENDIF
+                    NEXT
+                    IF !shadowed
+                        inherited[entry:Key] := entry:Value
+                    ENDIF
+                NEXT
+                IF inherited:Count > 0
+                    SELF:_outerNullExtendedTables := inherited
+                ENDIF
+            ENDIF
         ENDIF
         RETURN
 
     INTERNAL METHOD Execute(existsOnly := FALSE AS LOGIC) AS VOID
-        FoxEmbeddedSQL.ExecuteSelect(SELF:Query, NULL, existsOnly)
+        LOCAL inheritedState := NULL AS SqlOuterJoinRuntimeState
+        IF SELF:_outerNullExtendedTables != NULL
+            inheritedState := SqlOuterJoinRuntimeState{}
+            inheritedState:NullExtendedTables := SELF:_outerNullExtendedTables
+        ENDIF
+        FoxEmbeddedSQL.ExecuteSelect(SELF:Query, inheritedState, existsOnly)
         RETURN
 
     INTERNAL METHOD Dispose() AS VOID
@@ -85,29 +110,30 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     INTERNAL STATIC METHOD PrepareSubqueryExpression(expression AS SqlExpressionContext, ;
         outerTableAliases := NULL AS Dictionary<STRING,STRING>, ;
         mode := SqlSubqueryPreparationMode.ExecuteImmediately AS SqlSubqueryPreparationMode, ;
-        subqueryResults := NULL AS SqlSubqueryResultStore) AS LOGIC
+        subqueryResults := NULL AS SqlSubqueryResultStore, ;
+        outerNullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS LOGIC
         IF expression == NULL
             RETURN FALSE
         ENDIF
         IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
             LOCAL valueNeedsRefresh := PrepareSubqueryExpression(subqueryExpression:ValueExpression, ;
-                outerTableAliases, mode, subqueryResults) AS LOGIC
+                outerTableAliases, mode, subqueryResults, outerNullExtendedTables) AS LOGIC
             LOCAL subqueryNeedsRefresh := FALSE AS LOGIC
             IF subqueryExpression:IsScalar()
-                subqueryNeedsRefresh := PrepareScalarSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults)
+                subqueryNeedsRefresh := PrepareScalarSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults, outerNullExtendedTables)
             ELSEIF subqueryExpression:IsExists()
-                subqueryNeedsRefresh := PrepareExistsSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults)
+                subqueryNeedsRefresh := PrepareExistsSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults, outerNullExtendedTables)
             ELSEIF subqueryExpression:IsIn()
-                subqueryNeedsRefresh := PrepareValueListSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults, "an IN", "IN")
+                subqueryNeedsRefresh := PrepareValueListSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults, "an IN", "IN", outerNullExtendedTables)
             ELSEIF subqueryExpression:IsQuantified()
-                subqueryNeedsRefresh := PrepareValueListSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults, "a quantified", "Quantified")
+                subqueryNeedsRefresh := PrepareValueListSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults, "a quantified", "Quantified", outerNullExtendedTables)
             ENDIF
             RETURN valueNeedsRefresh .OR. subqueryNeedsRefresh
         ENDIF
 
         LOCAL needsRefresh := FALSE AS LOGIC
         expression:ForEachChild({ child => ;
-            needsRefresh := PrepareSubqueryExpression(child, outerTableAliases, mode, subqueryResults) .OR. needsRefresh })
+            needsRefresh := PrepareSubqueryExpression(child, outerTableAliases, mode, subqueryResults, outerNullExtendedTables) .OR. needsRefresh })
         RETURN needsRefresh
 
     PRIVATE STATIC METHOD GetOrCreateSubqueryResult(expression AS SqlSubqueryExpressionContext, ;
@@ -153,7 +179,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareScalarSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerTableAliases AS Dictionary<STRING,STRING>, mode AS SqlSubqueryPreparationMode, ;
-        subqueryResults AS SqlSubqueryResultStore) AS LOGIC
+        subqueryResults AS SqlSubqueryResultStore, ;
+        outerNullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         VAR scalarQuery := expression:Subquery
         VAR result := GetOrCreateSubqueryResult(expression, subqueryResults)
         LOCAL scalarCorrelated AS LOGIC
@@ -171,7 +198,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 result:ResultFieldDefinition := InferCorrelatedScalarResultFieldDefinition(scalarQuery)
             ENDIF
             IF CanOptimizeSubqueries() .AND. subqueryResults != NULL .AND. result:ScalarMemo == NULL
-                VAR deferredMemo := TryCreateCorrelatedScalarMemo(scalarQuery, outerTableAliases)
+                VAR deferredMemo := TryCreateCorrelatedScalarMemo(scalarQuery, outerTableAliases, outerNullExtendedTables)
                 IF deferredMemo != NULL
                     result:ScalarMemo := deferredMemo
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarCachePlans)
@@ -221,7 +248,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDIF
 
-        VAR scalarExecution := SqlSubqueryCursorExecution{scalarQuery, outerTableAliases, scalarCorrelated}
+        VAR scalarExecution := SqlSubqueryCursorExecution{scalarQuery, outerTableAliases, scalarCorrelated, outerNullExtendedTables}
         result:IsPrepared := FALSE
         TRY
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ScalarExecutions)
@@ -252,7 +279,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareExistsSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerTableAliases AS Dictionary<STRING,STRING>, mode AS SqlSubqueryPreparationMode, ;
-        subqueryResults AS SqlSubqueryResultStore) AS LOGIC
+        subqueryResults AS SqlSubqueryResultStore, ;
+        outerNullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         VAR existsQuery := expression:Subquery
         VAR existsAggregates := List<SqlAggregateExpressionContext>{}
         FOREACH VAR selectedExpression IN existsQuery:SelectList
@@ -275,14 +303,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF shouldDefer
             result:HasRows := FALSE
             IF CanOptimizeSubqueries() .AND. subqueryResults != NULL .AND. result:ExistsEvaluator == NULL
-                result:ExistsEvaluator := TryCreateCorrelatedExistsEvaluator(existsQuery, outerTableAliases)
+                result:ExistsEvaluator := TryCreateCorrelatedExistsEvaluator(existsQuery, outerTableAliases, outerNullExtendedTables)
             ENDIF
             result:IsPrepared := TRUE
             SyncLegacySubqueryNode(expression, result, subqueryResults)
             RETURN result:ExistsEvaluator == NULL
         ENDIF
 
-        VAR existsExecution := SqlSubqueryCursorExecution{existsQuery, outerTableAliases, existsCorrelated}
+        VAR existsExecution := SqlSubqueryCursorExecution{existsQuery, outerTableAliases, existsCorrelated, outerNullExtendedTables}
         result:IsPrepared := FALSE
         TRY
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExistsExecutions)
@@ -302,7 +330,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareValueListSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerTableAliases AS Dictionary<STRING,STRING>, mode AS SqlSubqueryPreparationMode, ;
-        subqueryResults AS SqlSubqueryResultStore, articleAndKind AS STRING, shortKind AS STRING) AS LOGIC
+        subqueryResults AS SqlSubqueryResultStore, articleAndKind AS STRING, shortKind AS STRING, ;
+        outerNullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         VAR subquery := expression:Subquery
         VAR result := GetOrCreateSubqueryResult(expression, subqueryResults)
         IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:InEvaluator != NULL
@@ -320,14 +349,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF shouldDefer
             result:Values := List<USUAL>{}
             IF expression:IsIn() .AND. CanOptimizeSubqueries() .AND. subqueryResults != NULL .AND. result:InEvaluator == NULL
-                result:InEvaluator := TryCreateCorrelatedInEvaluator(expression, outerTableAliases)
+                result:InEvaluator := TryCreateCorrelatedInEvaluator(expression, outerTableAliases, outerNullExtendedTables)
             ENDIF
             result:IsPrepared := TRUE
             SyncLegacySubqueryNode(expression, result, subqueryResults)
             RETURN result:InEvaluator == NULL
         ENDIF
 
-        VAR execution := SqlSubqueryCursorExecution{subquery, outerTableAliases, isCorrelated}
+        VAR execution := SqlSubqueryCursorExecution{subquery, outerTableAliases, isCorrelated, outerNullExtendedTables}
         result:IsPrepared := FALSE
         TRY
             // Correlated names are lexical references, not additional FROM

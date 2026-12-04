@@ -47,8 +47,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL sourceContext := updateContext:FromContext AS FoxSelectContext
         LOCAL executionContext := NULL AS FoxSelectContext
         LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
-        LOCAL outerAliases := NULL AS List<STRING>
-        LOCAL outerPaths := NULL AS List<STRING>
 
         TRY
             VAR targetInfo := ResolveUpdateTarget(updateContext, sourceContext)
@@ -56,9 +54,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL sourceRows AS List<LONG[]>
             LOCAL outerRuntimeState AS SqlOuterJoinRuntimeState
             PrepareUpdateSources(sourceContext, targetInfo, derivedScope, ;
-                OUT executionContext, OUT outerRuntimeState, OUT outerAliases, OUT outerPaths, OUT aliases, OUT sourceRows)
+                OUT executionContext, OUT outerRuntimeState, OUT aliases, OUT sourceRows)
 
-            VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases)
+            VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases, outerRuntimeState?:NullExtendedTables)
             LOCAL updatedCount AS LONG
             IF sourceContext == NULL
                 updatedCount := ApplySingleTableUpdate(updateContext:WhereClause, targetInfo:TargetArea, aliases, updatePlan)
@@ -71,7 +69,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             _TALLY := updatedCount
             RETURN TRUE
         FINALLY
-            CleanupUpdateOuterSources(outerAliases, outerPaths)
             derivedScope:Dispose()
             areaScope:Restore()
         END TRY
@@ -138,12 +135,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD PrepareUpdateSources(sourceContext AS FoxSelectContext, ;
         targetInfo AS SqlUpdateTargetInfo, derivedScope AS SqlDerivedTableScope, ;
         executionContext OUT FoxSelectContext, outerRuntimeState OUT SqlOuterJoinRuntimeState, ;
-        outerAliases OUT List<STRING>, outerPaths OUT List<STRING>, ;
         aliases OUT Dictionary<STRING,STRING>, sourceRows OUT List<LONG[]>) AS VOID
         executionContext := NULL
         outerRuntimeState := NULL
-        outerAliases := List<STRING>{}
-        outerPaths := List<STRING>{}
         aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
         sourceRows := List<LONG[]>{}
 
@@ -167,20 +161,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         NEXT
 
-        LOCAL hasOuterJoin := FALSE AS LOGIC
-        FOREACH VAR joinContext IN sourceContext:Joins
-            IF joinContext:Kind == FoxSelectJoinKind.Left .OR. ;
-               joinContext:Kind == FoxSelectJoinKind.Right .OR. ;
-               joinContext:Kind == FoxSelectJoinKind.Full
-                hasOuterJoin := TRUE
-                EXIT
-            ENDIF
-        NEXT
-        IF hasOuterJoin
-            executionContext := CreateOuterJoinExecutionContext(sourceContext, targetInfo:TargetSourceIndex, TRUE, ;
-                NULL, OUT outerRuntimeState, OUT outerAliases, OUT outerPaths)
-        ELSE
-            executionContext := sourceContext
+        executionContext := sourceContext
+        IF HasOuterJoin(sourceContext)
+            outerRuntimeState := CreateOuterJoinRuntimeState(sourceContext, targetInfo:TargetSourceIndex, NULL)
         ENDIF
 
         FOREACH VAR aliasEntry IN executionContext:TableAliases
@@ -194,9 +177,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD PrepareUpdatePlan(updateContext AS FoxUpdateContext, ;
-        targetArea AS STRING, aliases AS Dictionary<STRING,STRING>) AS SqlUpdatePlan
+        targetArea AS STRING, aliases AS Dictionary<STRING,STRING>, ;
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlUpdatePlan
         VAR subqueryResults := SqlSubqueryResultStore{}
-        VAR evaluationContext := SqlExpressionEvaluationContext{aliases, NULL, subqueryResults}
+        VAR evaluationContext := SqlExpressionEvaluationContext{aliases, NULL, subqueryResults, NULL, nullExtendedTables}
         VAR plan := SqlUpdatePlan{subqueryResults}
         LOCAL setSubqueryCount := 0 AS INT
         plan:CanUseBitmap := TRUE
@@ -216,9 +200,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF assignment:HasSubquery
                 setSubqueryCount += analysis:SubqueryCount
                 assignment:NeedsSubqueryRefresh := PrepareSubqueryExpression(expression, aliases, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
+                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults, nullExtendedTables)
             ENDIF
-            IF assignment:HasSubquery .OR. analysis:ContainsBetweenFunction
+            IF assignment:HasSubquery .OR. analysis:ContainsBetweenFunction .OR. nullExtendedTables != NULL
                 assignment:ValuePlan := SqlExpressionExecutor.CompileValue(expression, evaluationContext)
             ELSE
                 VAR assignmentText := expression:ToResolvedString(aliases)
@@ -243,7 +227,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             plan:WhereHasSubquery := whereAnalysis:ContainsSubquery
             IF plan:WhereHasSubquery
                 plan:WhereNeedsSubqueryRefresh := PrepareSubqueryExpression(updateContext:WhereClause, aliases, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
+                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults, nullExtendedTables)
             ENDIF
             plan:CanUseBitmap := plan:CanUseBitmap .AND. !plan:WhereNeedsSubqueryRefresh .AND. ;
                 IsSafeForOuterBitmapPruning(updateContext:WhereClause, aliases, subqueryResults)
@@ -352,38 +336,38 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 FOR LOCAL sourceRowIndex := 0 AS INT TO candidateRows:Count - 1
                     VAR sourceRow := candidateRows[sourceRowIndex]
                     IF targetSourceIndex >= 0 .AND. executionContext != NULL .AND. ;
-                       IsUnmatchedRightJoinTarget(executionContext, targetSourceIndex, sourceRow, outerRuntimeState)
+                       IsUnmatchedRightJoinTarget(executionContext, targetSourceIndex, sourceRow)
                         LOOP
                     ENDIF
 
                     IF executionContext != NULL
-                        FOR LOCAL sourceIndex := 0 AS INT TO executionContext:TableList:Count - 1
-                            DbGoto(sourceRow[sourceIndex + 1], executionContext:TableList[sourceIndex])
-                        NEXT
+                        PositionJoinSources(executionContext:TableList, sourceRow, outerRuntimeState)
                     ENDIF
-                    IF TryApplyUpdateRow(targetArea, targetRecord, updateContext:WhereClause, aliases, plan)
+                    IF TryApplyUpdateRow(targetArea, targetRecord, updateContext:WhereClause, aliases, plan, outerRuntimeState?:NullExtendedTables)
                         updatedCount++
                         EXIT
                     ENDIF
                 NEXT
             ENDIF
         NEXT
+        outerRuntimeState?:ResetNullState()
         RETURN updatedCount
 
     PRIVATE STATIC METHOD TryApplyUpdateRow(targetArea AS STRING, targetRecord AS LONG, ;
-        whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LOGIC
+        whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan, ;
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS LOGIC
         DbSelectArea(targetArea)
         IF RecNo() != targetRecord
             DbGoto(targetRecord)
         ENDIF
-        IF !EvaluateUpdateWhere(whereClause, aliases, plan)
+        IF !EvaluateUpdateWhere(whereClause, aliases, plan, nullExtendedTables)
             RETURN FALSE
         ENDIF
         DbSelectArea(targetArea)
         IF RecNo() != targetRecord
             DbGoto(targetRecord)
         ENDIF
-        ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults)
+        ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults, nullExtendedTables)
         RETURN TRUE
 
     PRIVATE STATIC METHOD TryCreateUpdateSourceLookup(whereClause AS SqlExpressionContext, ;
@@ -411,25 +395,27 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN lookup
 
     PRIVATE STATIC METHOD EvaluateUpdateWhere(whereClause AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LOGIC
+        aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan, ;
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS LOGIC
         IF whereClause == NULL
             RETURN TRUE
         ENDIF
         IF plan:WhereNeedsSubqueryRefresh
             PrepareSubqueryExpression(whereClause, aliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
-                plan:SubqueryResults)
+                plan:SubqueryResults, nullExtendedTables)
         ENDIF
         RETURN plan:WherePlan:Evaluate() == SqlTriState.True
 
     PRIVATE STATIC METHOD ApplyUpdateAssignments(assignments AS IList<SqlUpdateAssignment>, ;
-        aliases AS Dictionary<STRING,STRING>, subqueryResults AS SqlSubqueryResultStore) AS VOID
+        aliases AS Dictionary<STRING,STRING>, subqueryResults AS SqlSubqueryResultStore, ;
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS VOID
         DbAutoLock()
         TRY
             FOREACH VAR assignment IN assignments
                 LOCAL value AS USUAL
                 IF assignment:NeedsSubqueryRefresh
                     PrepareSubqueryExpression(assignment:Expression, aliases, ;
-                        SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
+                        SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults, nullExtendedTables)
                 ENDIF
                 IF assignment:ValuePlan != NULL
                     value := assignment:ValuePlan:Value()
@@ -444,11 +430,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD IsUnmatchedRightJoinTarget(source AS FoxSelectContext, targetSourceIndex AS INT, ;
-        sourceRow AS LONG[], outerRuntimeState AS SqlOuterJoinRuntimeState) AS LOGIC
-        LOCAL nullRecordNumbers := IIF(outerRuntimeState != NULL, outerRuntimeState:OuterNullRecordNumbers, NULL) AS LONG[]
+        sourceRow AS LONG[]) AS LOGIC
         IF source:HasNestedJoinGroups
-            RETURN IsUnmatchedRightJoinTargetInNode(source:FromRoot, targetSourceIndex, sourceRow, ;
-                                                    nullRecordNumbers)
+            RETURN IsUnmatchedRightJoinTargetInNode(source:FromRoot, targetSourceIndex, sourceRow)
         ENDIF
         FOR LOCAL joinIndex := 0 AS INT TO source:Joins:Count - 1
             IF source:Joins[joinIndex]:Kind != FoxSelectJoinKind.Right .OR. ;
@@ -456,9 +440,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOOP
             ENDIF
             FOR LOCAL leftSourceIndex := 0 AS INT TO joinIndex
-                IF nullRecordNumbers == NULL .OR. ;
-                   nullRecordNumbers[leftSourceIndex + 1] == 0 .OR. ;
-                   sourceRow[leftSourceIndex + 1] != nullRecordNumbers[leftSourceIndex + 1]
+                IF sourceRow[leftSourceIndex + 1] != 0
                     RETURN FALSE
                 ENDIF
             NEXT
@@ -504,17 +486,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN nullableLeft .OR. nullableRight
 
     PRIVATE STATIC METHOD IsUnmatchedRightJoinTargetInNode(node AS FoxSelectFromNode, ;
-        targetSourceIndex AS INT, sourceRow AS LONG[], nullRecordNumbers AS LONG[]) AS LOGIC
+        targetSourceIndex AS INT, sourceRow AS LONG[]) AS LOGIC
         IF node == NULL .OR. node:Kind == FoxSelectFromNodeKind.Source
             RETURN FALSE
         ENDIF
         IF node:JoinKind == FoxSelectJoinKind.Right .AND. ;
            JoinNodeContainsSource(node:RightNode, targetSourceIndex) .AND. ;
-           JoinNodeIsNullExtended(node:LeftNode, sourceRow, nullRecordNumbers)
+           JoinNodeIsNullExtended(node:LeftNode, sourceRow)
             RETURN TRUE
         ENDIF
-        RETURN IsUnmatchedRightJoinTargetInNode(node:LeftNode, targetSourceIndex, sourceRow, nullRecordNumbers) .OR. ;
-               IsUnmatchedRightJoinTargetInNode(node:RightNode, targetSourceIndex, sourceRow, nullRecordNumbers)
+        RETURN IsUnmatchedRightJoinTargetInNode(node:LeftNode, targetSourceIndex, sourceRow) .OR. ;
+               IsUnmatchedRightJoinTargetInNode(node:RightNode, targetSourceIndex, sourceRow)
 
     PRIVATE STATIC METHOD JoinNodeContainsSource(node AS FoxSelectFromNode, sourceIndex AS INT) AS LOGIC
         IF node == NULL
@@ -526,37 +508,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN JoinNodeContainsSource(node:LeftNode, sourceIndex) .OR. ;
                JoinNodeContainsSource(node:RightNode, sourceIndex)
 
-    PRIVATE STATIC METHOD JoinNodeIsNullExtended(node AS FoxSelectFromNode, sourceRow AS LONG[], ;
-        nullRecordNumbers AS LONG[]) AS LOGIC
+    PRIVATE STATIC METHOD JoinNodeIsNullExtended(node AS FoxSelectFromNode, sourceRow AS LONG[]) AS LOGIC
         IF node == NULL
             RETURN TRUE
         ENDIF
         IF node:Kind == FoxSelectFromNodeKind.Source
-            LOCAL nullRecord AS LONG
-            IF nullRecordNumbers == NULL
-                RETURN FALSE
-            ENDIF
-            nullRecord := nullRecordNumbers[node:LeafIndex + 1]
-            RETURN nullRecord > 0 .AND. sourceRow[node:LeafIndex + 1] == nullRecord
+            RETURN sourceRow[node:LeafIndex + 1] == 0
         ENDIF
-        RETURN JoinNodeIsNullExtended(node:LeftNode, sourceRow, nullRecordNumbers) .AND. ;
-               JoinNodeIsNullExtended(node:RightNode, sourceRow, nullRecordNumbers)
-
-    PRIVATE STATIC METHOD CleanupUpdateOuterSources(outerAliases AS List<STRING>, ;
-        outerPaths AS List<STRING>) AS VOID
-        IF outerAliases != NULL
-            FOREACH VAR aliasName IN outerAliases
-                IF Used(aliasName)
-                    DbCloseArea(aliasName)
-                ENDIF
-            NEXT
-        ENDIF
-        IF outerPaths != NULL
-            FOREACH VAR path IN outerPaths
-                SqlTableFiles.DeleteTableFiles(path)
-            NEXT
-        ENDIF
-        RETURN
+        RETURN JoinNodeIsNullExtended(node:LeftNode, sourceRow) .AND. ;
+               JoinNodeIsNullExtended(node:RightNode, sourceRow)
 
 END CLASS
 

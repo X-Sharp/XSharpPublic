@@ -1053,9 +1053,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 defaultValue := 0
             ENDIF
             VAR states := Dictionary<USUAL[], SqlAggregateState>{SqlEqualityKeyComparer{}}
-            ScanInnerTableForCorrelation(innerTable, subquery:TableAliases, remainder, fieldPositions, ;
-                { rowValues => AccumulateCorrelatedScalarAggregate(rowValues, keyCount, ;
-                    aggFunction, aggIsDistinct, aggIsStar, valuePlan, states) })
+            VAR isCurrency := IsCurrencyAggregate(aggFunction, valueExpr, subquery:TableAliases, subquery:DerivedTables)
+            TRY
+                ScanInnerTableForCorrelation(innerTable, subquery:TableAliases, remainder, fieldPositions, ;
+                    { rowValues => AccumulateCorrelatedScalarAggregate(rowValues, keyCount, ;
+                        aggFunction, aggIsDistinct, aggIsStar, isCurrency, valuePlan, states) })
+            CATCH AS OverflowException WHEN isCurrency
+                // An outer row may never probe the overflowing group.
+                RETURN NULL
+            END TRY
             FOREACH VAR entry IN states
                 values[entry:Key] := FinalizeAggregateState(entry:Value, TRUE)
             NEXT
@@ -1069,7 +1075,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN SqlCorrelatedScalarEvaluator{SqlCorrelatedKeyProbe{outerKeyPlans}, values, multiRowKeys, defaultValue, isCardinalitySafe}
 
     PRIVATE STATIC METHOD AccumulateCorrelatedScalarAggregate(rowValues AS USUAL[], keyCount AS INT, ;
-        aggFunction AS XTokenType, aggIsDistinct AS LOGIC, aggIsStar AS LOGIC, ;
+        aggFunction AS XTokenType, aggIsDistinct AS LOGIC, aggIsStar AS LOGIC, isCurrency AS LOGIC, ;
         valuePlan AS SqlExpressionPlan, states AS Dictionary<USUAL[], SqlAggregateState>) AS VOID
         FOR LOCAL index := 1 AS INT TO keyCount
             IF rowValues[index]:IsNull
@@ -1080,7 +1086,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF !CopyCorrelationKey(rowValues, keyCount, OUT VAR keyCopy)
                 RETURN
             ENDIF
-            state := SqlAggregateState{aggFunction, aggIsDistinct}
+            state := SqlAggregateState{aggFunction, aggIsDistinct, isCurrency}
             states[keyCopy] := state
         ENDIF
         LOCAL val := NIL AS USUAL

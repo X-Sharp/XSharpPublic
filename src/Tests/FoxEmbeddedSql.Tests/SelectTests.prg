@@ -6056,3 +6056,75 @@ FUNCTION TestDeleteMultiSourceAndSubqueryParity() AS VOID
         NEXT
     END TRY
     RETURN
+
+FUNCTION TestCurrencyAggregates(disableOptimizations AS LOGIC) AS VOID
+    CREATE CURSOR cur_amt (Grp I, Amt Y NULL)
+    AppendCurrencyAggregateRow(1, (CURRENCY)500000000000000.0000m)
+    AppendCurrencyAggregateRow(1, (CURRENCY)0.0003m)
+    AppendCurrencyAggregateRow(1, (CURRENCY)-500000000000000.0000m)
+    AppendCurrencyAggregateRow(2, (CURRENCY)0.0001m)
+    AppendCurrencyAggregateRow(2, (CURRENCY)0.0002m)
+    AppendCurrencyAggregateRow(3, (CURRENCY)-0.0001m)
+    AppendCurrencyAggregateRow(3, (CURRENCY)-0.0002m)
+    AppendCurrencyAggregateRow(4, DBNull.Value)
+    SELECT Grp, SUM((a.Amt)) AS Total, AVG(a.Amt) AS Mean ;
+        FROM cur_amt a GROUP BY Grp ORDER BY Grp
+    VAR schema := DbStruct()
+    FOR VAR column := 2 TO 3
+        Xunit.Assert.Equal("Y:0", (STRING)schema[column][2])
+        Xunit.Assert.Equal(8, (INT)schema[column][3])
+    NEXT
+    VerifyTable(4, "Currency aggregates preserve precision, rounding and NULL", TRUE, ;
+        {{1, (CURRENCY)0.0003m, (CURRENCY)0.0001m}, {2, (CURRENCY)0.0003m, (CURRENCY)0.0002m}, ;
+         {3, (CURRENCY)-0.0003m, (CURRENCY)-0.0002m}, {4, DBNull.Value, DBNull.Value}})
+
+    SELECT SUM(d.Amt) AS Total, AVG(d.Amt) AS Mean ;
+        FROM (SELECT Amt FROM cur_amt WHERE Grp = 99) d
+    Xunit.Assert.Equal("Y:0", (STRING)DbStruct()[1][2])
+    VerifyTable(1, "Empty Currency aggregates return NULL", TRUE, {{DBNull.Value, DBNull.Value}})
+
+    AppendCurrencyAggregateRow(2, (CURRENCY)0.0002m)
+    SELECT SUM(DISTINCT Amt) AS Total FROM cur_amt WHERE Grp = 2
+    VerifyTable(1, "Currency DISTINCT removes duplicates", TRUE, {{(CURRENCY)0.0003m}})
+
+    CREATE CURSOR cur_keys (Grp I)
+    INSERT INTO cur_keys VALUES (1)
+    INSERT INTO cur_keys VALUES (4)
+    INSERT INTO cur_keys VALUES (5)
+    VAR plansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
+    SELECT k.Grp, (SELECT SUM(a.Amt) FROM cur_amt a WHERE a.Grp = k.Grp) AS Total ;
+        FROM cur_keys k ORDER BY k.Grp
+    IF !disableOptimizations
+        Xunit.Assert.True(SqlOptimizationCount("CorrelatedScalarPlans") > plansBefore)
+    ENDIF
+    Xunit.Assert.Equal("Y:0", (STRING)DbStruct()[2][2])
+    VerifyTable(3, "Correlated Currency SUM preserves values and NULLs", TRUE, ;
+        {{1, (CURRENCY)0.0003m}, {4, DBNull.Value}, {5, DBNull.Value}})
+
+    AppendCurrencyAggregateRow(9, (CURRENCY)600000000000000m)
+    AppendCurrencyAggregateRow(9, (CURRENCY)600000000000000m)
+    SELECT k.Grp, (SELECT AVG(a.Amt) FROM cur_amt a WHERE a.Grp = k.Grp) AS Mean ;
+        FROM cur_keys k WHERE k.Grp = 1
+    VerifyTable(1, "Unprobed overflow does not fail a correlated query", TRUE, {{1, (CURRENCY)0.0001m}})
+    INSERT INTO cur_keys VALUES (9)
+    LOCAL overflowed := FALSE AS LOGIC
+    TRY
+        SELECT (SELECT AVG(a.Amt) FROM cur_amt a WHERE a.Grp = k.Grp) AS Mean ;
+            FROM cur_keys k WHERE k.Grp = 9
+    CATCH error AS Exception
+        overflowed := error:ToString():Contains("Currency value is out of range.")
+    END TRY
+    Xunit.Assert.True(overflowed)
+    RETURN
+
+STATIC FUNCTION AppendCurrencyAggregateRow(groupId AS INT, amount AS USUAL) AS VOID
+    LOCAL previousArea := Select() AS DWORD
+    DbSelectArea("cur_amt")
+    TRY
+        DbAppend()
+        FieldPut(1, groupId)
+        FieldPut(2, amount)
+    FINALLY
+        DbSelectArea(previousArea)
+    END TRY
+    RETURN

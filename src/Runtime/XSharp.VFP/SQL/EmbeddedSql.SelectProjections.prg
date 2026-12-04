@@ -400,6 +400,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             scope:Restore()
         END TRY
 
+    PRIVATE STATIC METHOD IsCurrencyAggregate(functionType AS XTokenType, argument AS SqlExpressionContext, ;
+        aliases AS Dictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
+        schemaCache := NULL AS Dictionary<STRING,ARRAY>) AS LOGIC
+        IF (functionType != XTokenType.SUM .AND. functionType != XTokenType.AVG) .OR. ;
+           !(UnwrapParens(argument) IS SqlNameExpressionContext)
+            RETURN FALSE
+        ENDIF
+        VAR definition := InferScalarProjectionFieldDefinition(argument, aliases, derivedTables, NULL, schemaCache)
+        RETURN definition != NULL .AND. ((STRING)definition[2]):StartsWith("Y", StringComparison.Ordinal)
+
     PRIVATE STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, ;
         derivedTables := NULL AS Dictionary<STRING,FoxSelectContext>, ;
@@ -493,6 +503,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF aggregateExpression:Argument IS SqlNameExpressionContext
                     RETURN InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, derivedTables, subqueryResults, schemaCache)
                 ENDIF
+            ELSEIF IsCurrencyAggregate(aggregateExpression:FunctionToken:Type, aggregateExpression:Argument, ;
+                aliases, derivedTables, schemaCache)
+                RETURN {NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ELSE
                 RETURN {NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF

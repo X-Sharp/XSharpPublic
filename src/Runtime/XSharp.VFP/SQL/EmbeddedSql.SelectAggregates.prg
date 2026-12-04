@@ -23,10 +23,12 @@ INTERNAL CLASS SqlAggregateState
     PUBLIC PROPERTY DistinctValues AS HashSet<USUAL> AUTO
     PUBLIC PROPERTY Count AS LONG AUTO
     PUBLIC PROPERTY NumericTotal AS FLOAT AUTO
+    INTERNAL CurrencyTotal AS System.Decimal
+    INTERNAL INITONLY IsCurrency AS LOGIC
     PUBLIC PROPERTY Value AS USUAL AUTO
     PUBLIC PROPERTY HasValue AS LOGIC AUTO
 
-    INTERNAL CONSTRUCTOR(functionType AS XTokenType, isDistinct := FALSE AS LOGIC)
+    INTERNAL CONSTRUCTOR(functionType AS XTokenType, isDistinct := FALSE AS LOGIC, isCurrency := FALSE AS LOGIC)
         SELF:FunctionType := functionType
         SELF:IsDistinct := isDistinct
         IF isDistinct
@@ -34,6 +36,7 @@ INTERNAL CLASS SqlAggregateState
         ENDIF
         SELF:Count := 0
         SELF:NumericTotal := 0
+        SELF:IsCurrency := isCurrency
         SELF:HasValue := FALSE
         RETURN
 END CLASS
@@ -45,13 +48,14 @@ INTERNAL CLASS SqlAggregateGroup
     PUBLIC PROPERTY InputCount AS LONG AUTO
     PUBLIC PROPERTY SourceRecordNumbers AS LONG[] AUTO
 
-    INTERNAL CONSTRUCTOR(keyValues AS USUAL[], aggregates AS IList<SqlAggregateExpressionContext>, sequence AS LONG)
+    INTERNAL CONSTRUCTOR(keyValues AS USUAL[], aggregates AS IList<SqlAggregateExpressionContext>, ;
+        currencyAggregates AS LOGIC[], sequence AS LONG)
         SELF:KeyValues := keyValues
         SELF:Sequence := sequence
         SELF:InputCount := 0
         SELF:States := SqlAggregateState[]{aggregates:Count}
         FOR LOCAL i := 0 AS INT TO aggregates:Count - 1
-            SELF:States[i + 1] := SqlAggregateState{aggregates[i]:FunctionToken:Type, aggregates[i]:IsDistinct}
+            SELF:States[i + 1] := SqlAggregateState{aggregates[i]:FunctionToken:Type, aggregates[i]:IsDistinct, currencyAggregates[i + 1]}
         NEXT
         RETURN
 END CLASS
@@ -61,6 +65,7 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL AggregateIndexMap AS Dictionary<SqlAggregateExpressionContext, INT>
     INTERNAL AggregateEvaluators AS SqlExpressionPlan[]
     INTERNAL AggregateIsStar AS LOGIC[]
+    INTERNAL CurrencyAggregates AS LOGIC[]
     INTERNAL GroupExpressions AS List<SqlExpressionContext>
     INTERNAL ResolvedGroupExpressions AS STRING[]
     INTERNAL GroupCodeBlocks AS List<SqlExpressionPlan>
@@ -124,7 +129,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         IF state:FunctionType == XTokenType.SUM .OR. state:FunctionType == XTokenType.AVG
             IF value:IsNumeric
-                state:NumericTotal += (FLOAT)value
+                IF state:IsCurrency
+                    state:CurrencyTotal += (System.Decimal)(CURRENCY)value
+                    IF state:CurrencyTotal > 922337203685477.5807m .OR. ;
+                       state:CurrencyTotal < -922337203685477.5808m
+                        THROW OverflowException{"Currency value is out of range."}
+                    ENDIF
+                ELSE
+                    state:NumericTotal += (FLOAT)value
+                ENDIF
                 state:Count++
             ELSE
                 THROW Error{i"{state:FunctionType} requires a numeric expression"}
@@ -153,10 +166,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF !hasInputRows .OR. state:Count == 0
                 RETURN USUAL{DBNull.Value}
             ENDIF
+            IF state:IsCurrency
+                RETURN (CURRENCY)state:CurrencyTotal
+            ENDIF
             RETURN state:NumericTotal
         CASE XTokenType.AVG
             IF !hasInputRows .OR. state:Count == 0
                 RETURN USUAL{DBNull.Value}
+            ENDIF
+            IF state:IsCurrency
+                RETURN (CURRENCY)Math.Round(state:CurrencyTotal / state:Count, 4, MidpointRounding.AwayFromZero)
             ENDIF
             RETURN state:NumericTotal / state:Count
         CASE XTokenType.MIN
@@ -250,6 +269,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         VAR context := SqlSelectAggregationContext{aggregates}
+        context:CurrencyAggregates := LOGIC[]{aggregates:Count}
         context:SourceRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
         FOREACH VAR groupItem IN selectCtx:GroupByItems
             VAR resolvedGroupItem := ResolveGroupItem(groupItem, selectCtx)
@@ -276,6 +296,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                functionType != XTokenType.MIN .AND. functionType != XTokenType.MAX
                 THROW Error{"Unsupported aggregate function: " + aggregate:FunctionToken:Text}
             ENDIF
+            context:CurrencyAggregates[i + 1] := IsCurrencyAggregate(functionType, aggregate:Argument, ;
+                selectCtx:TableAliases, selectCtx:DerivedTables)
             IF !aggregate:IsStar
                 context:AggregateEvaluators[i + 1] := SqlExpressionExecutor.CompileValue( ;
                     aggregate:Argument, evaluationContext)
@@ -285,7 +307,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
 
         IF context:GroupExpressions:Count == 0
-            VAR emptyGroup := SqlAggregateGroup{USUAL[]{0}, context:Aggregates, 0}
+            VAR emptyGroup := SqlAggregateGroup{USUAL[]{0}, context:Aggregates, context:CurrencyAggregates, 0}
             context:GroupsByKey[emptyGroup:KeyValues] := emptyGroup
             context:Groups:Add(emptyGroup)
         ENDIF
@@ -331,7 +353,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             keyValues[keyIndex] := context:GroupCodeBlocks[keyIndex - 1]:Value()
         NEXT
         IF !context:GroupsByKey:TryGetValue(keyValues, OUT VAR group)
-            group := SqlAggregateGroup{keyValues, context:Aggregates, (LONG)context:Groups:Count}
+            group := SqlAggregateGroup{keyValues, context:Aggregates, context:CurrencyAggregates, (LONG)context:Groups:Count}
             context:GroupsByKey[keyValues] := group
             context:Groups:Add(group)
         ENDIF

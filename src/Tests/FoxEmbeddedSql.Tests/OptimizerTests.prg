@@ -1163,6 +1163,75 @@ FUNCTION TestRushmoreAndPerfUpgrades() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestDateIndexWithDateTimeBounds() AS VOID
+    VAR enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+    VAR savedDeleted := SetDeleted()
+    TRY
+        CREATE CURSOR date_bounds (Id I, DayVal D NULL, Marked L)
+        INSERT INTO date_bounds VALUES (1, {^2024-01-01}, .F.)
+        INSERT INTO date_bounds VALUES (2, {^2024-01-02}, .F.)
+        INSERT INTO date_bounds VALUES (3, {^2024-01-02}, .F.)
+        INSERT INTO date_bounds VALUES (4, {^2024-01-03}, .F.)
+        INSERT INTO date_bounds VALUES (5, SToD(""), .F.)
+        INSERT INTO date_bounds VALUES (6, .NULL., .F.)
+        INSERT INTO date_bounds VALUES (7, {^2024-01-02}, .F.)
+        DELETE FROM date_bounds WHERE Id = 7
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        DbSelectArea("date_bounds")
+        SetDeleted(TRUE)
+        IF !DbCreateOrder("DayTag",, "DayVal")
+            THROW Exception{"Failed to create Date boundary order"}
+        ENDIF
+
+        FOR LOCAL pass := 1 AS INT TO 2
+            DbSelectArea("date_bounds")
+            OrdDescend("DayTag",, pass == 2)
+            OrdSetFocus(0)
+
+            FOREACH VAR predicate IN <STRING>{ ;
+                "DayVal <= {^2024-01-02} AND DayVal < {^2024-01-02 12:00:00}", ;
+                "DayVal < {^2024-01-02 12:00:00} AND DayVal <= {^2024-01-02}"}
+                VAR before := QueryOptimizerDiagnostic("IndexEqualitySeeks")
+                __SqlSelect("SELECT Id FROM date_bounds WHERE " + predicate + " ORDER BY Id INTO CURSOR date_bounds_res")
+                VerifyTable(4, predicate, TRUE, {{1}, {2}, {3}, {5}})
+                VerifyIndexEqualitySeek(before, enabled)
+            NEXT
+
+            VAR boundedBefore := QueryOptimizerDiagnostic("BoundedRangeScans")
+            SELECT Id FROM date_bounds WHERE DayVal BETWEEN {^2024-01-02 12:00:00} AND {^2024-01-03} ;
+                ORDER BY Id INTO CURSOR date_bounds_res
+            VerifyTable(1, "BETWEEN excludes midnight below the lower bound", TRUE, {{4}})
+            Xunit.Assert.Equal(enabled, QueryOptimizerDiagnostic("BoundedRangeScans") > boundedBefore)
+
+            VAR seekBefore := QueryOptimizerDiagnostic("IndexEqualitySeeks")
+            SELECT Id FROM date_bounds WHERE {^2024-01-02 12:00:00} <= DayVal INTO CURSOR date_bounds_res
+            VerifyTable(1, "Reversed lower bound excludes the boundary date", TRUE, {{4}})
+            VerifyIndexEqualitySeek(seekBefore, enabled)
+
+            SELECT Id FROM date_bounds WHERE DayVal == {^2024-01-02 12:00:00} INTO CURSOR date_bounds_res
+            VerifyTable(0, "A Date cannot equal noon", TRUE)
+            VAR inBefore := QueryOptimizerDiagnostic("InListSeeks")
+            SELECT Id FROM date_bounds WHERE DayVal IN ({^2024-01-02 00:00:00}, {^2024-01-03 12:00:00}, .NULL.) ;
+                ORDER BY Id INTO CURSOR date_bounds_res
+            VerifyTable(2, "IN skips noon keys and keeps both midnight duplicates", TRUE, {{2}, {3}})
+            Xunit.Assert.Equal(enabled, QueryOptimizerDiagnostic("InListSeeks") > inBefore)
+        NEXT
+
+        UPDATE date_bounds SET Marked = .T. WHERE DayVal >= {^2024-01-02} AND DayVal < {^2024-01-02 12:00:00}
+        Xunit.Assert.Equal(2, (INT)_TALLY)
+        SELECT Id FROM date_bounds WHERE Marked ORDER BY Id INTO CURSOR date_bounds_res
+        VerifyTable(2, "UPDATE marks the two visible boundary rows", TRUE, {{2}, {3}})
+    FINALLY
+        IF Used("date_bounds_res")
+            USE IN date_bounds_res
+        ENDIF
+        IF Used("date_bounds")
+            USE IN date_bounds
+        ENDIF
+        SetDeleted(savedDeleted)
+    END TRY
+    RETURN
+
 FUNCTION TestBetweenAndBoundedRangeOptimization() AS VOID
     LOCAL enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
     LOCAL savedAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC

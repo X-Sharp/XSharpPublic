@@ -325,6 +325,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD BetweenAndBoundedRangeOptimization(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestBetweenAndBoundedRangeOptimization() }, disableOptimizations)
+            RunInEmbeddedSqlScope({ => TestDateIndexWithDateTimeBounds() }, disableOptimizations)
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];

@@ -826,7 +826,17 @@ CLASS XProject
             SELF:_OtherFilesDict:Add(filePath)
         ELSE
             SELF:_OtherFilesDict:Add(filePath)
-            XDatabase.DeleteFile(filePath)
+            // A source file that is not compiled (BuildAction != Compile) must not show up in intellisense:
+            // delete what an earlier parse stored. Only files that can have code: for the others (resources,
+            // VO binaries, ...) there is nothing to delete but the row of the file itself, which the ModelWalker
+            // then inserted and updated again, for every such file each time the solution opened.
+            SWITCH XFileTypeHelpers.GetFileType(filePath)
+            CASE XFileType.SourceCode
+            CASE XFileType.PreprocessorOutput
+            CASE XFileType.Header
+            CASE XFileType.XAML
+                XDatabase.DeleteFile(filePath)
+            END SWITCH
         ENDIF
         IF SELF:Name != OrphanedFilesProject.OrphanName .and. XSolution.OrphanedFilesProject != NULL
             if filePath != XSolution.BuiltInFunctions

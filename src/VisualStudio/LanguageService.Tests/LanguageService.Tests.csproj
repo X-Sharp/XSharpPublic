@@ -32,4 +32,9 @@
       <HintPath>$(XSharpArtifactsDir)Shared\$(Configuration)\XSharp.VSParser.dll</HintPath>
     </Reference>
   </ItemGroup>
+  <ItemGroup>
+    <!-- The native part of System.Data.SQLite, for the tests that open the code model database -->
+    <None Include="$(XSharpArtifactsDir)2022\$(Configuration)\x64\SQLite.Interop.dll" Link="x64\SQLite.Interop.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(XSharpArtifactsDir)2022\$(Configuration)\x86\SQLite.Interop.dll" Link="x86\SQLite.Interop.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
 </Project>

@@ -11,6 +11,7 @@ USING XSharp.Data.Query
 USING XSharp.Internal
 USING XSharp.Parsers
 USING XSharp.RDD
+USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.VFP
@@ -83,7 +84,7 @@ END CLASS
 INTERNAL CLASS SqlJoinIndexLookup
     PRIVATE STATIC EmptyMatches AS List<LONG>
     INTERNAL OuterKeyPlan AS SqlExpressionPlan
-    PRIVATE _innerTable AS STRING
+    PRIVATE _innerRdd AS IRdd
     PRIVATE _innerFieldName AS STRING
     PRIVATE _innerFieldType AS STRING
     PRIVATE _tagOrder AS LONG
@@ -101,7 +102,7 @@ INTERNAL CLASS SqlJoinIndexLookup
         tagOrder AS LONG, innerRecordCount AS LONG, ;
         outerKeyPlan AS SqlExpressionPlan, innerKeyCodeBlock AS CODEBLOCK, ;
         innerRecordNumbers AS HashSet<LONG>, innerCandidateBitmap AS RecordBitmap)
-        SELF:_innerTable := innerTable
+        SELF:_innerRdd := SqlWorkarea.GetRddRequired(innerTable, "index join inner table")
         SELF:_innerFieldName := innerFieldName
         SELF:_innerFieldType := innerFieldType
         SELF:_tagOrder := tagOrder
@@ -128,11 +129,10 @@ INTERNAL CLASS SqlJoinIndexLookup
         IF outerKey:IsNull
             RETURN EmptyMatches
         ENDIF
-        VAR areaScope := SqlWorkAreaScope.Capture()
+        VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(SELF:_innerRdd:Area)
         LOCAL savedOrder := 0 AS LONG
         LOCAL switchedOrder := FALSE AS LOGIC
         TRY
-            DbSelectArea(SELF:_innerTable)
             savedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
             IF savedOrder != SELF:_tagOrder
                 DbSetOrder(SELF:_tagOrder)
@@ -188,7 +188,7 @@ INTERNAL CLASS SqlJoinIndexLookup
            SELF:_innerCandidateBitmap:GetMatchState(recordNumber) != RecordBitmap.RecordMatchState.Match
             RETURN FALSE
         ENDIF
-        IF SELF:_respectDeleted .AND. (SELF:_innerTable)->Deleted()
+        IF SELF:_respectDeleted .AND. SELF:_innerRdd:Deleted
             RETURN FALSE
         ENDIF
         RETURN TRUE
@@ -201,16 +201,16 @@ INTERNAL CLASS SqlJoinIndexLookup
 
     PRIVATE METHOD ScanMatches(outerKey AS USUAL) AS List<LONG>
         VAR matches := List<LONG>{}
-        (SELF:_innerTable)->DbGoTop()
-        DO WHILE !(SELF:_innerTable)->Eof()
-            VAR recordNumber := (LONG)(SELF:_innerTable)->RecNo()
+        SELF:_innerRdd:GoTop()
+        DO WHILE !SELF:_innerRdd:EoF
+            VAR recordNumber := (LONG)SELF:_innerRdd:RecNo
             IF SELF:IsAllowedInnerRecord(recordNumber)
                 VAR innerKey := (USUAL)SELF:_innerKeyCodeBlock:Eval()
                 IF !innerKey:IsNull .AND. innerKey = outerKey
                     matches:Add(recordNumber)
                 ENDIF
             ENDIF
-            (SELF:_innerTable)->DbSkip(1)
+            SELF:_innerRdd:Skip(1)
         ENDDO
         IF matches:Count == 0
             RETURN EmptyMatches
@@ -224,27 +224,20 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         fieldType OUT STRING, fieldLength OUT INT) AS LOGIC
         fieldType := NULL
         fieldLength := 0
-        VAR fieldPosition := (tableName)->FieldPos(fieldName)
+        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+        IF rdd == NULL
+            RETURN FALSE
+        ENDIF
+        VAR fieldPosition := rdd:FieldIndex(fieldName)
         IF fieldPosition <= 0
             RETURN FALSE
         ENDIF
-        VAR fieldInfo := (tableName)->DbStruct()[fieldPosition]
-        LOCAL descriptor := (STRING)fieldInfo[2] AS STRING
-        IF String.IsNullOrEmpty(descriptor)
+        VAR fieldInfo := rdd:GetField(fieldPosition)
+        IF fieldInfo == NULL .OR. fieldInfo:FieldType == DbFieldType.Unknown
             RETURN FALSE
         ENDIF
-        descriptor := descriptor:ToUpperInvariant()
-        IF descriptor:Length == 1
-            fieldType := descriptor
-        // RddFieldInfo.FieldTypeFlags appends a colon and field flags
-        // (e.g. ":0" nullable, ":+" autoincrement, ":B" binary). Accept safe flags
-        // so AUTOINC primary keys and nullable/varchar fields can use hash/index joins.
-        ELSEIF descriptor:Length >= 3 .AND. descriptor[1] == c':'
-            fieldType := descriptor:Substring(0, 1)
-        ELSE
-            RETURN FALSE
-        ENDIF
-        fieldLength := (INT)fieldInfo[3]
+        fieldType := ((CHAR)(BYTE)fieldInfo:FieldType):ToString():ToUpperInvariant()
+        fieldLength := fieldInfo:Length
         RETURN TRUE
 
     PRIVATE STATIC METHOD HashJoinFieldType(tableName AS STRING, fieldName AS STRING) AS STRING
@@ -423,41 +416,50 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
 
+        VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
+        IF innerRdd == NULL
+            RETURN NULL
+        ENDIF
+
         VAR outerEvalContext := SqlExpressionEvaluationContext{tableAliases, NULL, NULL, NULL, nullExtendedTables}
         VAR outerKeyPlans := List<SqlExpressionPlan>{keyPairs:Count}
-        VAR innerKeyCodeBlocks := List<CODEBLOCK>{keyPairs:Count}
+        VAR innerFieldPositions := INT[]{keyPairs:Count}
+        LOCAL pairIndex := 0 AS INT
         FOREACH VAR pair IN keyPairs
             IF !SqlEqualityKeyFieldsCompatible(ResolveOuterTableFor(pair, tableAliases), pair:OuterField:Name, ;
                                                innerTable, pair:InnerField:Name)
                 RETURN NULL
             ENDIF
+            LOCAL innerFieldPos := (INT)innerRdd:FieldIndex(pair:InnerField:Name) AS INT
+            IF innerFieldPos <= 0
+                RETURN NULL
+            ENDIF
             LOCAL outerPlan AS SqlExpressionPlan
-            LOCAL innerCode AS CODEBLOCK
             TRY
                 outerPlan := SqlExpressionExecutor.CompileValue(pair:OuterField, outerEvalContext)
-                innerCode := MCompile(pair:InnerField:ToResolvedString(tableAliases))
             CATCH AS Exception
                 RETURN NULL
             END TRY
-            IF outerPlan == NULL .OR. innerCode == NULL
+            IF outerPlan == NULL
                 RETURN NULL
             ENDIF
             outerKeyPlans:Add(outerPlan)
-            innerKeyCodeBlocks:Add(innerCode)
+            pairIndex++
+            innerFieldPositions[pairIndex] := innerFieldPos
         NEXT
 
         VAR buckets := Dictionary<USUAL[],List<LONG>>{SqlEqualityKeyComparer{}}
         TRY
             IF innerRecords != NULL
                 FOREACH VAR recordNumber IN innerRecords
-                    AddJoinHashRecord(innerTable, recordNumber, innerKeyCodeBlocks, buckets, FALSE)
+                    AddJoinHashRecord(innerRdd, recordNumber, innerFieldPositions, buckets, FALSE)
                 NEXT
             ELSE
-                (innerTable)->DbGoTop()
-                DO WHILE !(innerTable)->Eof()
-                    VAR recordNumber := (LONG)(innerTable)->RecNo()
-                    AddJoinHashRecord(innerTable, recordNumber, innerKeyCodeBlocks, buckets, TRUE)
-                    (innerTable)->DbSkip(1)
+                innerRdd:GoTop()
+                DO WHILE !innerRdd:EoF
+                    VAR recordNumber := (LONG)innerRdd:RecNo
+                    AddJoinHashRecord(innerRdd, recordNumber, innerFieldPositions, buckets, TRUE)
+                    innerRdd:Skip(1)
                 ENDDO
             ENDIF
             RETURN SqlJoinHashLookup{outerKeyPlans, buckets}
@@ -465,15 +467,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         END TRY
 
-    PRIVATE STATIC METHOD AddJoinHashRecord(innerTable AS STRING, recordNumber AS LONG, ;
-        innerKeyCodeBlocks AS IList<CODEBLOCK>, buckets AS Dictionary<USUAL[],List<LONG>>, ;
+    PRIVATE STATIC METHOD AddJoinHashRecord(innerRdd AS IRdd, recordNumber AS LONG, ;
+        innerFieldPositions AS INT[], buckets AS Dictionary<USUAL[],List<LONG>>, ;
         sourceRecordIsCurrent AS LOGIC) AS VOID
         IF !sourceRecordIsCurrent
-            DbGoto(recordNumber, innerTable)
+            innerRdd:GoTo((DWORD)recordNumber)
         ENDIF
-        VAR key := USUAL[]{innerKeyCodeBlocks:Count}
-        FOR LOCAL i := 1 AS INT TO innerKeyCodeBlocks:Count
-            key[i] := (USUAL)innerKeyCodeBlocks[i - 1]:Eval()
+        VAR key := USUAL[]{innerFieldPositions:Length}
+        FOR LOCAL i := 1 AS INT TO innerFieldPositions:Length
+            key[i] := USUAL{innerRdd:GetValue(innerFieldPositions[i])}
             IF key[i]:IsNull
                 RETURN
             ENDIF
@@ -506,13 +508,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END SWITCH
 
     PRIVATE STATIC METHOD VerifyJoinTagCoverage(tableName AS STRING, tagOrder AS LONG, recordCount AS LONG) AS LOGIC
-        VAR areaScope := SqlWorkAreaScope.Capture()
+        LOCAL areaScope AS SqlWorkAreaScope
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT areaScope, OUT VAR _)
+            RETURN FALSE
+        ENDIF
         LOCAL savedOrder := 0 AS LONG
         LOCAL switchedOrder := FALSE AS LOGIC
         TRY
-            IF !DbSelectArea(tableName)
-                RETURN FALSE
-            ENDIF
             savedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
             IF savedOrder != tagOrder
                 DbSetOrder(tagOrder)
@@ -548,7 +550,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
 
-        LOCAL innerRecCount := (LONG)(innerTable)->RecCount() AS LONG
+        VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
+        LOCAL innerRecCount := IIF(innerRdd != NULL, (LONG)innerRdd:RecCount, 0) AS LONG
         IF innerRecCount <= 0
             RETURN NULL
         ENDIF
@@ -711,10 +714,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 (multiTableWhereCandidates == NULL .OR. !multiTableWhereCandidates:HasVolatilePredicate) .AND. ;
                 wherePlan:SafeForOuterBitmapPruning AS LOGIC
 
+            VAR outerRdd := SqlWorkarea.TryGetRdd(outerTable)
+            VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
             LOCAL outerEst := IIF(multiTableWhereCandidates != NULL, ;
-                multiTableWhereCandidates:GetEstimatedRowCount(outerTable), (LONG)(outerTable)->RecCount()) AS LONG
+                multiTableWhereCandidates:GetEstimatedRowCount(outerTable), IIF(outerRdd != NULL, (LONG)outerRdd:RecCount, 0)) AS LONG
             LOCAL innerEst := IIF(multiTableWhereCandidates != NULL, ;
-                multiTableWhereCandidates:GetEstimatedRowCount(innerTable), (LONG)(innerTable)->RecCount()) AS LONG
+                multiTableWhereCandidates:GetEstimatedRowCount(innerTable), IIF(innerRdd != NULL, (LONG)innerRdd:RecCount, 0)) AS LONG
 
             IF outerEst > 0 .AND. innerEst > 0
                 LOCAL innerBitmap := NULL AS RecordBitmap

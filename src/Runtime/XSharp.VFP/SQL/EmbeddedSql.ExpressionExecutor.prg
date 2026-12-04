@@ -8,6 +8,7 @@ USING System.Collections.Generic
 USING System.Text
 USING XSharp.Data.Query
 USING XSharp.Parsers
+USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.VFP
 
@@ -235,8 +236,8 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             RETURN FALSE
         ENDIF
         FOREACH VAR tableName IN selectCtx:TableList
-            VAR resolved := (STRING)tableName
-            IF Used(resolved) .AND. (resolved)->FieldPos(nameExpr:Name) > 0
+            VAR rdd := SqlWorkarea.TryGetRdd((STRING)tableName)
+            IF rdd != NULL .AND. rdd:FieldIndex(nameExpr:Name) > 0
                 RETURN TRUE
             ENDIF
         NEXT
@@ -333,8 +334,9 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         RETURN found
 
     PRIVATE STATIC METHOD TryResolveNullExtendedField(nameExpr AS SqlNameExpressionContext, ;
-        context AS SqlExpressionEvaluationContext, tableName OUT STRING, fieldPos OUT DWORD) AS LOGIC
+        context AS SqlExpressionEvaluationContext, tableName OUT STRING, fieldRdd OUT IRdd, fieldPos OUT DWORD) AS LOGIC
         tableName := NULL
+        fieldRdd := NULL
         fieldPos := 0
         IF nameExpr == NULL .OR. context:NullExtendedTables == NULL .OR. ;
            context:NullExtendedTables:Count == 0 .OR. nameExpr:IsMemoryVariable(context:TableAliases)
@@ -342,12 +344,16 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ENDIF
         IF !String.IsNullOrEmpty(nameExpr:Table)
             VAR resolved := FoxEmbeddedSQL.ResolveSourceTable(nameExpr:Table, context:TableAliases)
-            IF !String.IsNullOrEmpty(resolved) .AND. context:NullExtendedTables:ContainsKey(resolved) .AND. Used(resolved)
-                VAR pos := (resolved)->FieldPos(nameExpr:Name)
-                IF pos > 0
-                    tableName := resolved
-                    fieldPos := pos
-                    RETURN TRUE
+            IF !String.IsNullOrEmpty(resolved) .AND. context:NullExtendedTables:ContainsKey(resolved)
+                VAR rdd := SqlWorkarea.TryGetRdd(resolved)
+                IF rdd != NULL
+                    VAR pos := rdd:FieldIndex(nameExpr:Name)
+                    IF pos > 0
+                        tableName := resolved
+                        fieldRdd := rdd
+                        fieldPos := (DWORD)pos
+                        RETURN TRUE
+                    ENDIF
                 ENDIF
             ENDIF
             RETURN FALSE
@@ -355,18 +361,22 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         // For unqualified names, only bind to a nullable table if no non-nullable source owns the column.
         IF context:TableAliases != NULL
             FOREACH VAR candidate IN context:TableAliases:Values
-                IF !context:NullExtendedTables:ContainsKey(candidate) .AND. Used(candidate) .AND. ;
-                   (candidate)->FieldPos(nameExpr:Name) > 0
-                    RETURN FALSE
+                IF !context:NullExtendedTables:ContainsKey(candidate)
+                    VAR candidateRdd := SqlWorkarea.TryGetRdd(candidate)
+                    IF candidateRdd != NULL .AND. candidateRdd:FieldIndex(nameExpr:Name) > 0
+                        RETURN FALSE
+                    ENDIF
                 ENDIF
             NEXT
         ENDIF
         FOREACH VAR nullableTable IN context:NullExtendedTables:Keys
-            IF Used(nullableTable)
-                VAR pos := (nullableTable)->FieldPos(nameExpr:Name)
+            VAR rdd := SqlWorkarea.TryGetRdd(nullableTable)
+            IF rdd != NULL
+                VAR pos := rdd:FieldIndex(nameExpr:Name)
                 IF pos > 0
                     tableName := nullableTable
-                    fieldPos := pos
+                    fieldRdd := rdd
+                    fieldPos := (DWORD)pos
                     RETURN TRUE
                 ENDIF
             ENDIF
@@ -380,7 +390,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             RETURN FALSE
         ENDIF
         IF expression IS SqlNameExpressionContext VAR nameExpr
-            RETURN TryResolveNullExtendedField(nameExpr, context, OUT VAR _, OUT VAR _)
+            RETURN TryResolveNullExtendedField(nameExpr, context, OUT VAR _, OUT VAR _, OUT VAR _)
         ENDIF
         LOCAL found := FALSE AS LOGIC
         expression:ForEachChild({ child => found := found .OR. ExpressionReferencesNullExtendedTable(child, context) })
@@ -407,11 +417,13 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         IF context:NullExtendedTables != NULL .AND. context:NullExtendedTables:Count > 0
             IF expression IS SqlNameExpressionContext VAR nameExpr
                 LOCAL fieldTable AS STRING
+                LOCAL fieldRdd AS IRdd
                 LOCAL fieldPos AS DWORD
-                IF TryResolveNullExtendedField(nameExpr, context, OUT fieldTable, OUT fieldPos)
+                IF TryResolveNullExtendedField(nameExpr, context, OUT fieldTable, OUT fieldRdd, OUT fieldPos)
                     VAR fieldNode := SqlExpressionPlan{}
                     fieldNode:Kind := SqlExpressionPlanKind.FieldRef
                     fieldNode:FieldTable := fieldTable
+                    fieldNode:FieldRdd := fieldRdd
                     fieldNode:FieldPosition := fieldPos
                     fieldNode:NullExtendedTables := context:NullExtendedTables
                     RETURN fieldNode
@@ -634,6 +646,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL GroupScope AS SqlGroupEvaluationScope
     INTERNAL SlotIndex AS INT
     INTERNAL FieldTable AS STRING
+    INTERNAL FieldRdd AS IRdd
     INTERNAL FieldPosition AS DWORD
     INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
     PRIVATE _argBuffer AS USUAL[]
@@ -649,7 +662,7 @@ INTERNAL CLASS SqlExpressionPlan
                SELF:NullExtendedTables:TryGetValue(SELF:FieldTable, OUT isNullExtended) .AND. isNullExtended
                 RETURN USUAL{DBNull.Value}
             ENDIF
-            RETURN (USUAL)(SELF:FieldTable)->FieldGet(SELF:FieldPosition)
+            RETURN USUAL{SELF:FieldRdd:GetValue((INT)SELF:FieldPosition)}
         ELSEIF SELF:Kind == SqlExpressionPlanKind.GroupKey
             RETURN SELF:GroupScope:CurrentGroup:KeyValues[SELF:SlotIndex]
         ELSEIF SELF:Kind == SqlExpressionPlanKind.AggregateRef

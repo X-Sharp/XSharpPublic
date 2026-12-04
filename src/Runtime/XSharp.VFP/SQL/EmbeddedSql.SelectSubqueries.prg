@@ -254,16 +254,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ScalarExecutions)
             scalarExecution:Execute()
             VAR scalarAlias := scalarExecution:Alias
-            IF !Used(scalarAlias) .OR. (scalarAlias)->FCount() != 1
+            VAR scalarRdd := SqlWorkarea.TryGetRdd(scalarAlias)
+            IF scalarRdd == NULL .OR. scalarRdd:FieldCount != 1
                 THROW Error{"Scalar subquery must return exactly one column"}
             ENDIF
-            result:ResultFieldDefinition := (scalarAlias)->DbStruct()[1]
-            (scalarAlias)->DbGoTop()
+            SqlWorkarea.SelectAreaFast(scalarRdd:Area)
+            result:ResultFieldDefinition := DbStruct()[1]
+            scalarRdd:GoTop()
             result:Value := NULL
-            IF !(scalarAlias)->Eof()
-                result:Value := (USUAL)(scalarAlias)->FieldGet(1)
-                (scalarAlias)->DbSkip(1)
-                IF !(scalarAlias)->Eof()
+            IF !scalarRdd:EoF
+                result:Value := USUAL{scalarRdd:GetValue(1)}
+                scalarRdd:Skip(1)
+                IF !scalarRdd:EoF
                     THROW Error{"Scalar subquery returned more than one record"}
                 ENDIF
             ENDIF
@@ -316,11 +318,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExistsExecutions)
             existsExecution:Execute(IsSimpleExistsQuery(existsQuery))
             VAR existsAlias := existsExecution:Alias
-            IF !Used(existsAlias)
+            VAR existsRdd := SqlWorkarea.TryGetRdd(existsAlias)
+            IF existsRdd == NULL
                 THROW Error{"EXISTS subquery did not produce a result cursor"}
             ENDIF
-            (existsAlias)->DbGoTop()
-            result:HasRows := !(existsAlias)->Eof()
+            existsRdd:GoTop()
+            result:HasRows := !existsRdd:EoF
             result:IsPrepared := TRUE
         FINALLY
             SyncLegacySubqueryNode(expression, result, subqueryResults)
@@ -363,17 +366,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             // sources. Add their parent mappings only while executing this SELECT.
             execution:Execute()
             VAR alias := execution:Alias
-            IF !Used(alias)
+            VAR cursorRdd := SqlWorkarea.TryGetRdd(alias)
+            IF cursorRdd == NULL
                 THROW Error{shortKind + " subquery did not produce a result cursor"}
             ENDIF
-            IF (alias)->FCount() != 1
+            IF cursorRdd:FieldCount != 1
                 THROW Error{shortKind + " subquery must return exactly one column"}
             ENDIF
             VAR values := List<USUAL>{}
-            (alias)->DbGoTop()
-            DO WHILE !(alias)->Eof()
-                values:Add((USUAL)(alias)->FieldGet(1))
-                (alias)->DbSkip(1)
+            cursorRdd:GoTop()
+            DO WHILE !cursorRdd:EoF
+                values:Add(USUAL{cursorRdd:GetValue(1)})
+                cursorRdd:Skip(1)
             ENDDO
             result:Values := values
             result:IsPrepared := TRUE
@@ -400,8 +404,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 query:TableAliases, query:DerivedTables)
         FINALLY
             FOREACH VAR tableName IN openedTables
-                IF Used(tableName)
-                    (tableName)->DbCloseArea()
+                VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+                IF rdd != NULL
+                    RuntimeState.Workareas:CloseArea(rdd:Area)
                 ENDIF
             NEXT
             areaScope:Restore()

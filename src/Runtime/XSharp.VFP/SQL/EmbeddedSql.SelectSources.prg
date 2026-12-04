@@ -84,19 +84,19 @@ END CLASS
 
 INTERNAL CLASS SqlSelectOrRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _source AS ISqlSelectRowSource
-    PRIVATE _tableName AS STRING
+    PRIVATE _tableRdd AS IRdd
     PRIVATE _trueRows AS RecordBitmap
     PRIVATE _residual AS SqlExpressionPlan
 
     INTERNAL CONSTRUCTOR(source AS ISqlSelectRowSource, tableName AS STRING, trueRows AS RecordBitmap, residual AS SqlExpressionPlan)
         SELF:_source := source
-        SELF:_tableName := tableName
+        SELF:_tableRdd := SqlWorkarea.GetRddRequired(tableName, "OR row source")
         SELF:_trueRows := trueRows
         SELF:_residual := residual
 
     PUBLIC METHOD MoveNext() AS LOGIC
         DO WHILE SELF:_source:MoveNext()
-            IF SELF:_trueRows:GetMatchState((LONG)(SELF:_tableName)->RecNo()) == RecordBitmap.RecordMatchState.Match
+            IF SELF:_trueRows:GetMatchState((LONG)SELF:_tableRdd:RecNo) == RecordBitmap.RecordMatchState.Match
                 RETURN TRUE
             ENDIF
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexedOrResidualEvaluations)
@@ -108,7 +108,7 @@ INTERNAL CLASS SqlSelectOrRows IMPLEMENTS ISqlSelectRowSource
 END CLASS
 
 INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
-    PRIVATE _tableNames AS STRING[]
+    PRIVATE _tableRdds AS IRdd[]
     PRIVATE _tableCandidates AS List<LONG>[]
     PRIVATE _positions AS INT[]
     PRIVATE _membership AS LOGIC
@@ -122,12 +122,12 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
     INTERNAL CONSTRUCTOR(tables AS ARRAY, candidates AS Dictionary<STRING,List<LONG>>, ;
         membership AS LOGIC, predicateBitmap AS RecordBitmap)
         LOCAL tableCount := (INT)ALen(tables) AS INT
-        SELF:_tableNames := STRING[]{tableCount}
+        SELF:_tableRdds := IRdd[]{tableCount}
         SELF:_tableCandidates := List<LONG>[]{tableCount}
         SELF:_positions := INT[]{tableCount}
         FOR LOCAL i := 1 AS INT TO tableCount
             VAR tableName := (STRING)tables[i]
-            SELF:_tableNames[i] := tableName
+            SELF:_tableRdds[i] := SqlWorkarea.GetRddRequired(tableName, "SELECT scan source")
             LOCAL tableCandidateList := NULL AS List<LONG>
             IF candidates != NULL
                 candidates:TryGetValue(tableName, OUT tableCandidateList)
@@ -140,20 +140,20 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         SELF:_respectDeleted := SetDeleted()
         RETURN
 
-    PRIVATE METHOD AdvanceDirectBitmap(tableName AS STRING) AS LOGIC
+    PRIVATE METHOD AdvanceDirectBitmap(tableRdd AS IRdd) AS LOGIC
         DO WHILE TRUE
             LOCAL recNo := SELF:_predicateBitmap:NextMatch(SELF:_nextBitmapRecNo) AS LONG
             IF recNo <= 0
-                (tableName)->DbGoTop()
+                tableRdd:GoTop()
                 SELF:_finished := TRUE
                 RETURN FALSE
             ENDIF
             SELF:_nextBitmapRecNo := recNo + 1
-            DbGoto(recNo, tableName)
-            IF (tableName)->Eof()
+            tableRdd:GoTo((DWORD)recNo)
+            IF tableRdd:EoF
                 LOOP
             ENDIF
-            IF SELF:_respectDeleted .AND. (tableName)->Deleted()
+            IF SELF:_respectDeleted .AND. tableRdd:Deleted
                 LOOP
             ENDIF
             RETURN TRUE
@@ -163,29 +163,27 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         IF SELF:_finished
             RETURN FALSE
         ENDIF
-        LOCAL tableCount := SELF:_tableNames:Length AS INT
+        LOCAL tableCount := SELF:_tableRdds:Length AS INT
         IF !SELF:_started
             SELF:_started := TRUE
             IF SELF:_predicateBitmap != NULL .AND. tableCount == 1
-                VAR firstTable := SELF:_tableNames[1]
+                VAR firstRdd := SELF:_tableRdds[1]
                 // Fast O(1) short-circuit when the index bitmap has zero matches.
                 IF SELF:_predicateBitmap:NextMatch(1) == 0
-                    (firstTable)->DbGoTop()
+                    firstRdd:GoTop()
                     SELF:_finished := TRUE
                     RETURN FALSE
                 ENDIF
                 // When the workarea has no active index order and no active filter,
-                // jump directly between matching physical RecNos via DbGoto.
+                // jump directly between matching physical RecNos via GoTo.
                 // When an active order or filter is set, preserve its traversal order.
-                LOCAL activeOrder := (LONG)(firstTable)->DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
-                LOCAL filterText := (STRING)(firstTable)->DbInfo(DBI_DBFILTER) AS STRING
-                IF activeOrder == 0 .AND. String.IsNullOrWhiteSpace(filterText)
+                IF SqlWorkarea.IsWorkareaUnfilteredUnordered(firstRdd)
                     SELF:_useDirectBitmapSkip := TRUE
                     SELF:_nextBitmapRecNo := 1
-                    RETURN SELF:AdvanceDirectBitmap(firstTable)
+                    RETURN SELF:AdvanceDirectBitmap(firstRdd)
                 ENDIF
-                (firstTable)->DbGoTop()
-                IF (firstTable)->Eof()
+                firstRdd:GoTop()
+                IF firstRdd:EoF
                     SELF:_finished := TRUE
                     RETURN FALSE
                 ENDIF
@@ -195,15 +193,15 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
             FOR LOCAL i := 1 AS INT TO tableCount
                 SELF:_positions[i] := 1
                 VAR candidates := SELF:_tableCandidates[i]
-                VAR tableName := SELF:_tableNames[i]
+                VAR tableRdd := SELF:_tableRdds[i]
                 IF candidates != NULL
                     IF candidates:Count > 0
-                        DbGoto(candidates[0], tableName)
+                        tableRdd:GoTo((DWORD)candidates[0])
                     ELSEIF SELF:_membership
-                        (tableName)->DbGoTop()
+                        tableRdd:GoTop()
                     ENDIF
                 ELSE
-                    (tableName)->DbGoTop()
+                    tableRdd:GoTop()
                 ENDIF
             NEXT
             LOCAL available := TRUE AS LOGIC
@@ -214,7 +212,7 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
                         available := FALSE
                         EXIT
                     ENDIF
-                ELSEIF (SELF:_tableNames[i])->Eof()
+                ELSEIF SELF:_tableRdds[i]:EoF
                     available := FALSE
                     EXIT
                 ENDIF
@@ -224,13 +222,13 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         ENDIF
 
         IF SELF:_predicateBitmap != NULL .AND. tableCount == 1
-            VAR firstTable := SELF:_tableNames[1]
+            VAR firstRdd := SELF:_tableRdds[1]
             IF SELF:_useDirectBitmapSkip
-                RETURN SELF:AdvanceDirectBitmap(firstTable)
+                RETURN SELF:AdvanceDirectBitmap(firstRdd)
             ENDIF
-            (firstTable)->DbSkip(1)
-            IF (firstTable)->Eof()
-                (firstTable)->DbGoTop()
+            firstRdd:Skip(1)
+            IF firstRdd:EoF
+                firstRdd:GoTop()
                 SELF:_finished := TRUE
                 RETURN FALSE
             ENDIF
@@ -239,32 +237,32 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
 
         LOCAL position := tableCount AS INT
         DO WHILE position >= 1
-            VAR tableName := SELF:_tableNames[position]
+            VAR tableRdd := SELF:_tableRdds[position]
             VAR candidates := SELF:_tableCandidates[position]
             IF candidates != NULL
                 SELF:_positions[position]++
                 IF SELF:_positions[position] <= candidates:Count
-                    DbGoto(candidates[SELF:_positions[position] - 1], tableName)
+                    tableRdd:GoTo((DWORD)candidates[SELF:_positions[position] - 1])
                 ELSE
-                    (tableName)->DbGoBottom()
-                    (tableName)->DbSkip(1)
+                    tableRdd:GoBottom()
+                    tableRdd:Skip(1)
                 ENDIF
             ELSE
-                (tableName)->DbSkip(1)
+                tableRdd:Skip(1)
                 SELF:_positions[position]++
             ENDIF
-            IF !(tableName)->Eof()
+            IF !tableRdd:EoF
                 RETURN TRUE
             ENDIF
             SELF:_positions[position] := 1
             IF candidates != NULL
                 IF SELF:_membership .AND. tableCount == 1
-                    (tableName)->DbGoTop()
+                    tableRdd:GoTop()
                 ELSE
-                    DbGoto(candidates[0], tableName)
+                    tableRdd:GoTo((DWORD)candidates[0])
                 ENDIF
             ELSE
-                (tableName)->DbGoTop()
+                tableRdd:GoTop()
             ENDIF
             position--
         ENDDO
@@ -293,13 +291,8 @@ INTERNAL CLASS SqlMultiTableWhereCandidates
         IF SELF:CandidateBitmaps:TryGetValue(tableName, OUT bitmap)
             RETURN bitmap:CountMatches()
         ENDIF
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        TRY
-            (tableName)->DbSelectArea()
-            RETURN (LONG)(tableName)->RecCount()
-        FINALLY
-            areaScope:Restore()
-        END TRY
+        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+        RETURN IIF(rdd != NULL, (LONG)rdd:RecCount, 0)
 
     INTERNAL METHOD GetOrMaterializeRows(tableName AS STRING) AS List<LONG>
         LOCAL cached AS List<LONG>
@@ -326,8 +319,12 @@ INTERNAL CLASS SqlMultiTableWhereCandidates
         RETURN result
 END CLASS
 
-INTERNAL CLASS SqlHashJoinCursor
-    PRIVATE _outerTable AS STRING
+INTERNAL INTERFACE ISqlTwoTableJoinCursor
+    METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
+END INTERFACE
+
+INTERNAL CLASS SqlHashJoinCursor IMPLEMENTS ISqlTwoTableJoinCursor
+    PRIVATE _outerRdd AS IRdd
     PRIVATE _outerKeyPlans AS IList<SqlExpressionPlan>
     PRIVATE _keyBuckets AS Dictionary<USUAL[],List<LONG>>
     PRIVATE _outerCandidates AS IList<LONG>
@@ -340,7 +337,7 @@ INTERNAL CLASS SqlHashJoinCursor
 
     INTERNAL CONSTRUCTOR(outerTable AS STRING, outerKeyPlans AS IList<SqlExpressionPlan>, ;
         keyBuckets AS Dictionary<USUAL[],List<LONG>>, outerCandidates := NULL AS IList<LONG>)
-        SELF:_outerTable := outerTable
+        SELF:_outerRdd := SqlWorkarea.GetRddRequired(outerTable, "hash join outer table")
         SELF:_outerKeyPlans := outerKeyPlans
         SELF:_keyBuckets := keyBuckets
         SELF:_outerCandidates := outerCandidates
@@ -352,7 +349,7 @@ INTERNAL CLASS SqlHashJoinCursor
         SELF:_started := FALSE
         RETURN
 
-    INTERNAL METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
+    PUBLIC METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
         outerRecNo := 0
         innerRecNo := 0
         DO WHILE TRUE
@@ -369,18 +366,18 @@ INTERNAL CLASS SqlHashJoinCursor
                 ENDIF
                 SELF:_currentOuterRecNo := SELF:_outerCandidates[SELF:_outerCandidateIndex]
                 SELF:_outerCandidateIndex++
-                DbGoto(SELF:_currentOuterRecNo, SELF:_outerTable)
+                SELF:_outerRdd:GoTo((DWORD)SELF:_currentOuterRecNo)
             ELSE
                 IF SELF:_started
-                    (SELF:_outerTable)->DbSkip(1)
+                    SELF:_outerRdd:Skip(1)
                 ELSE
-                    (SELF:_outerTable)->DbGoTop()
+                    SELF:_outerRdd:GoTop()
                     SELF:_started := TRUE
                 ENDIF
-                IF (SELF:_outerTable)->Eof()
+                IF SELF:_outerRdd:EoF
                     RETURN FALSE
                 ENDIF
-                SELF:_currentOuterRecNo := (LONG)(SELF:_outerTable)->RecNo()
+                SELF:_currentOuterRecNo := (LONG)SELF:_outerRdd:RecNo
             ENDIF
 
             SELF:_currentBucket := NULL
@@ -400,52 +397,8 @@ INTERNAL CLASS SqlHashJoinCursor
         ENDDO
 END CLASS
 
-INTERNAL CLASS SqlSelectHashRows IMPLEMENTS ISqlSelectRowSource
-    PRIVATE _tables AS ARRAY
-    PRIVATE _initialScan AS SqlSelectScanRows
-    PRIVATE _cursor AS SqlHashJoinCursor
-    PRIVATE _started AS LOGIC
-    PRIVATE _finished AS LOGIC
-
-    INTERNAL CONSTRUCTOR(tables AS ARRAY, candidates AS Dictionary<STRING,List<LONG>>, ;
-        membership AS LOGIC, cursor AS SqlHashJoinCursor)
-        SELF:_tables := tables
-        SELF:_initialScan := SqlSelectScanRows{tables, candidates, membership, NULL}
-        SELF:_cursor := cursor
-        RETURN
-
-    PUBLIC METHOD MoveNext() AS LOGIC
-        IF SELF:_finished
-            RETURN FALSE
-        ENDIF
-        LOCAL first := !SELF:_started AS LOGIC
-        IF first
-            SELF:_started := TRUE
-            IF !SELF:_initialScan:MoveNext()
-                SELF:_finished := TRUE
-                RETURN FALSE
-            ENDIF
-        ENDIF
-        LOCAL outerRecNo AS LONG
-        LOCAL innerRecNo AS LONG
-        IF SELF:_cursor:MoveNext(OUT outerRecNo, OUT innerRecNo)
-            LOCAL currentOuter := (LONG)(SELF:_tables[1])->RecNo() AS LONG
-            IF currentOuter != outerRecNo
-                DbGoto(outerRecNo, SELF:_tables[1])
-            ENDIF
-            DbGoto(innerRecNo, SELF:_tables[2])
-            RETURN TRUE
-        ENDIF
-        IF !first
-            (SELF:_tables[1])->DbGoTop()
-            (SELF:_tables[2])->DbGoTop()
-        ENDIF
-        SELF:_finished := TRUE
-        RETURN FALSE
-END CLASS
-
-INTERNAL CLASS SqlIndexJoinCursor
-    PRIVATE _outerTable AS STRING
+INTERNAL CLASS SqlIndexJoinCursor IMPLEMENTS ISqlTwoTableJoinCursor
+    PRIVATE _outerRdd AS IRdd
     PRIVATE _indexLookup AS SqlJoinIndexLookup
     PRIVATE _outerCandidates AS IList<LONG>
     PRIVATE _outerCandidateIndex AS INT
@@ -457,7 +410,7 @@ INTERNAL CLASS SqlIndexJoinCursor
 
     INTERNAL CONSTRUCTOR(outerTable AS STRING, outerCandidates AS IList<LONG>, ;
         indexLookup AS SqlJoinIndexLookup)
-        SELF:_outerTable := outerTable
+        SELF:_outerRdd := SqlWorkarea.GetRddRequired(outerTable, "index join outer table")
         SELF:_indexLookup := indexLookup
         SELF:_outerCandidates := outerCandidates
         SELF:_outerCandidateIndex := 0
@@ -468,7 +421,7 @@ INTERNAL CLASS SqlIndexJoinCursor
         SELF:_finished := FALSE
         RETURN
 
-    INTERNAL METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
+    PUBLIC METHOD MoveNext(outerRecNo OUT LONG, innerRecNo OUT LONG) AS LOGIC
         outerRecNo := 0
         innerRecNo := 0
         IF SELF:_finished .OR. !SELF:_indexLookup:HasInnerRecords
@@ -490,19 +443,19 @@ INTERNAL CLASS SqlIndexJoinCursor
                 ENDIF
                 SELF:_currentOuterRecNo := SELF:_outerCandidates[SELF:_outerCandidateIndex]
                 SELF:_outerCandidateIndex++
-                DbGoto(SELF:_currentOuterRecNo, SELF:_outerTable)
+                SELF:_outerRdd:GoTo((DWORD)SELF:_currentOuterRecNo)
             ELSE
                 IF SELF:_started
-                    (SELF:_outerTable)->DbSkip(1)
+                    SELF:_outerRdd:Skip(1)
                 ELSE
-                    (SELF:_outerTable)->DbGoTop()
+                    SELF:_outerRdd:GoTop()
                     SELF:_started := TRUE
                 ENDIF
-                IF (SELF:_outerTable)->Eof()
+                IF SELF:_outerRdd:EoF
                     SELF:_finished := TRUE
                     RETURN FALSE
                 ENDIF
-                SELF:_currentOuterRecNo := (LONG)(SELF:_outerTable)->RecNo()
+                SELF:_currentOuterRecNo := (LONG)SELF:_outerRdd:RecNo
             ENDIF
 
             SELF:_currentMatches := SELF:_indexLookup:FindMatches()
@@ -510,24 +463,20 @@ INTERNAL CLASS SqlIndexJoinCursor
         ENDDO
 END CLASS
 
-INTERNAL CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
-    PRIVATE _tables AS ARRAY
+INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
+    PRIVATE _outerRdd AS IRdd
+    PRIVATE _innerRdd AS IRdd
     PRIVATE _initialScan AS SqlSelectScanRows
-    PRIVATE _cursor AS SqlIndexJoinCursor
+    PRIVATE _cursor AS ISqlTwoTableJoinCursor
     PRIVATE _started AS LOGIC
     PRIVATE _finished AS LOGIC
 
     INTERNAL CONSTRUCTOR(tables AS ARRAY, candidates AS Dictionary<STRING,List<LONG>>, ;
-        indexLookup AS SqlJoinIndexLookup)
-        SELF:_tables := tables
-        SELF:_initialScan := SqlSelectScanRows{tables, candidates, FALSE, NULL}
-        LOCAL outerCandidates := NULL AS List<LONG>
-        IF candidates != NULL
-            candidates:TryGetValue((STRING)tables[1], OUT outerCandidates)
-        ENDIF
-        SELF:_cursor := SqlIndexJoinCursor{(STRING)tables[1], outerCandidates, indexLookup}
-        SELF:_started := FALSE
-        SELF:_finished := FALSE
+        membership AS LOGIC, cursor AS ISqlTwoTableJoinCursor)
+        SELF:_outerRdd := SqlWorkarea.GetRddRequired((STRING)tables[1], "two-table join outer source")
+        SELF:_innerRdd := SqlWorkarea.GetRddRequired((STRING)tables[2], "two-table join inner source")
+        SELF:_initialScan := SqlSelectScanRows{tables, candidates, membership, NULL}
+        SELF:_cursor := cursor
         RETURN
 
     PUBLIC METHOD MoveNext() AS LOGIC
@@ -535,24 +484,25 @@ INTERNAL CLASS SqlSelectIndexRows IMPLEMENTS ISqlSelectRowSource
             RETURN FALSE
         ENDIF
         LOCAL first := !SELF:_started AS LOGIC
-        SELF:_started := TRUE
-        IF first .AND. !SELF:_initialScan:MoveNext()
-            SELF:_finished := TRUE
-            RETURN FALSE
+        IF first
+            SELF:_started := TRUE
+            IF !SELF:_initialScan:MoveNext()
+                SELF:_finished := TRUE
+                RETURN FALSE
+            ENDIF
         ENDIF
         LOCAL outerRecNo AS LONG
         LOCAL innerRecNo AS LONG
         IF SELF:_cursor:MoveNext(OUT outerRecNo, OUT innerRecNo)
-            LOCAL currentOuter := (LONG)(SELF:_tables[1])->RecNo() AS LONG
-            IF currentOuter != outerRecNo
-                DbGoto(outerRecNo, SELF:_tables[1])
+            IF (LONG)SELF:_outerRdd:RecNo != outerRecNo
+                SELF:_outerRdd:GoTo((DWORD)outerRecNo)
             ENDIF
-            DbGoto(innerRecNo, SELF:_tables[2])
+            SELF:_innerRdd:GoTo((DWORD)innerRecNo)
             RETURN TRUE
         ENDIF
         IF !first
-            (SELF:_tables[1])->DbGoTop()
-            (SELF:_tables[2])->DbGoTop()
+            SELF:_outerRdd:GoTop()
+            SELF:_innerRdd:GoTop()
         ENDIF
         SELF:_finished := TRUE
         RETURN FALSE
@@ -560,6 +510,7 @@ END CLASS
 
 INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _tables AS STRING[]
+    PRIVATE _tableRdds AS IRdd[]
     PRIVATE _rows AS List<LONG[]>
     PRIVATE _outerJoinState AS SqlOuterJoinRuntimeState
     PRIVATE _index := 0 AS INT
@@ -567,8 +518,11 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
     INTERNAL CONSTRUCTOR(tables AS ARRAY, outerJoinState AS SqlOuterJoinRuntimeState)
         LOCAL tableCount := (INT)ALen(tables) AS INT
         SELF:_tables := STRING[]{tableCount}
+        SELF:_tableRdds := IRdd[]{tableCount}
         FOR LOCAL i := 1 AS INT TO tableCount
-            SELF:_tables[i] := (STRING)tables[i]
+            VAR tableName := (STRING)tables[i]
+            SELF:_tables[i] := tableName
+            SELF:_tableRdds[i] := SqlWorkarea.TryGetRdd(tableName)
         NEXT
         SELF:_rows := outerJoinState:OuterJoinRows
         SELF:_outerJoinState := outerJoinState
@@ -578,7 +532,7 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
         IF SELF:_index >= SELF:_rows:Count
             RETURN FALSE
         ENDIF
-        FoxEmbeddedSQL.PositionJoinSources(SELF:_tables, SELF:_rows[SELF:_index], SELF:_outerJoinState)
+        FoxEmbeddedSQL.PositionJoinSources(SELF:_tables, SELF:_tableRdds, SELF:_rows[SELF:_index], SELF:_outerJoinState)
         SELF:_index++
         RETURN TRUE
 END CLASS
@@ -597,7 +551,10 @@ INTERNAL CLASS SqlSelectSourceSet
     INTERNAL METHOD CloseNewlyOpenedSources() AS VOID
         FOR LOCAL i := 1 AS DWORD TO ALen(SELF:TableNames)
             IF !SELF:_originalAreas[i]
-                (SELF:TableNames[i])->DbCloseArea()
+                VAR rdd := SqlWorkarea.TryGetRdd((STRING)SELF:TableNames[i])
+                IF rdd != NULL
+                    RuntimeState.Workareas:CloseArea(rdd:Area)
+                ENDIF
             ENDIF
         NEXT
         RETURN
@@ -660,9 +617,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF hasOuterJoinRows
             rowSource := SqlSelectOuterRows{tableNames, outerJoinState}
         ELSEIF joinPlan:HashCursor != NULL
-            rowSource := SqlSelectHashRows{tableNames, candidateRows, usesMembershipCandidates, joinPlan:HashCursor}
+            rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, usesMembershipCandidates, joinPlan:HashCursor}
         ELSEIF joinPlan:IndexLookup != NULL
-            rowSource := SqlSelectIndexRows{tableNames, candidateRows, joinPlan:IndexLookup}
+            LOCAL outerCandidates := NULL AS List<LONG>
+            IF candidateRows != NULL
+                candidateRows:TryGetValue((STRING)tableNames[1], OUT outerCandidates)
+            ENDIF
+            rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, FALSE, ;
+                SqlIndexJoinCursor{(STRING)tableNames[1], outerCandidates, joinPlan:IndexLookup}}
         ELSE
             rowSource := SqlSelectScanRows{tableNames, candidateRows, usesMembershipCandidates, predicateBitmap}
         ENDIF
@@ -735,13 +697,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         NEXT
 
-        VAR scope := SqlWorkAreaScope.Capture()
-        DbSelectArea(tableName)
+        LOCAL scope AS SqlWorkAreaScope
+        LOCAL rdd AS IRdd
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT scope, OUT rdd)
+            RETURN NULL
+        ENDIF
         TRY
             IF !String.Equals(RddName(), "DBFVFP", StringComparison.OrdinalIgnoreCase) .OR. ;
                ((LOGIC)DbInfo(DBI_SHARED) .AND. !(LOGIC)DbInfo(DBI_ISTEMPORARY)) .OR. ;
                (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != 0 .OR. ;
-               !(DbInfo(DBI_RDD_OBJECT) IS Workarea VAR area) .OR. area:BoF .OR. ;
+               !(rdd IS Workarea VAR area) .OR. area:BoF .OR. ;
                (area:FilterInfo != NULL .AND. area:FilterInfo:Active)
                 RETURN NULL
             ENDIF
@@ -772,13 +737,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN FALSE
         ENDIF
 
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        DbSelectArea(tableName)
+        LOCAL areaScope AS SqlWorkAreaScope
+        LOCAL rdd AS IRdd
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT areaScope, OUT rdd)
+            RETURN FALSE
+        ENDIF
         TRY
             IF !String.Equals(RddName(), "DBFVFP", StringComparison.OrdinalIgnoreCase) .OR. ;
                ((LOGIC)DbInfo(DBI_SHARED) .AND. !(LOGIC)DbInfo(DBI_ISTEMPORARY)) .OR. ;
                (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != 0 .OR. ;
-               !(DbInfo(DBI_RDD_OBJECT) IS Workarea VAR area) .OR. area:BoF .OR. ;
+               !(rdd IS Workarea VAR area) .OR. area:BoF .OR. ;
                (area:FilterInfo != NULL .AND. area:FilterInfo:Active)
                 RETURN FALSE
             ENDIF
@@ -957,29 +925,28 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     INTERNAL STATIC METHOD MaterializeCandidateRecordList(candidateTable AS STRING, ;
         candidateBitmap AS RecordBitmap, excludedRecNo := 0 AS LONG) AS List<LONG>
         VAR candidateRecNos := List<LONG>{}
+        VAR candidateRdd := SqlWorkarea.GetRddRequired(candidateTable, "candidate bitmap materialization")
         LOCAL respectDeleted := SetDeleted() AS LOGIC
-        LOCAL activeOrder := (LONG)(candidateTable)->DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
-        LOCAL filterText := (STRING)(candidateTable)->DbInfo(DBI_DBFILTER) AS STRING
-        IF activeOrder == 0 .AND. String.IsNullOrWhiteSpace(filterText)
+        IF SqlWorkarea.IsWorkareaUnfilteredUnordered(candidateRdd)
             LOCAL nextRec := candidateBitmap:NextMatch(1) AS LONG
             DO WHILE nextRec > 0
                 IF nextRec != excludedRecNo
-                    DbGoto(nextRec, candidateTable)
-                    IF !(candidateTable)->Eof() .AND. (!respectDeleted .OR. !(candidateTable)->Deleted())
+                    candidateRdd:GoTo((DWORD)nextRec)
+                    IF !candidateRdd:EoF .AND. (!respectDeleted .OR. !candidateRdd:Deleted)
                         candidateRecNos:Add(nextRec)
                     ENDIF
                 ENDIF
                 nextRec := candidateBitmap:NextMatch(nextRec + 1)
             ENDDO
         ELSE
-            (candidateTable)->DbGoTop()
-            DO WHILE !(candidateTable)->Eof()
-                VAR candidateRecNo := (LONG)(candidateTable)->RecNo()
+            candidateRdd:GoTop()
+            DO WHILE !candidateRdd:EoF
+                VAR candidateRecNo := (LONG)candidateRdd:RecNo
                 IF candidateRecNo != excludedRecNo .AND. ;
                    candidateBitmap:GetMatchState(candidateRecNo) == RecordBitmap.RecordMatchState.Match
                     candidateRecNos:Add(candidateRecNo)
                 ENDIF
-                (candidateTable)->DbSkip(1)
+                candidateRdd:Skip(1)
             ENDDO
         ENDIF
         RETURN candidateRecNos
@@ -999,15 +966,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN result
         ENDIF
 
-        VAR tableRecordCounts := Dictionary<STRING,LONG>{StringComparer.OrdinalIgnoreCase}
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
-            VAR tableName := (STRING)tableNames[tableIdx]
-            (tableName)->DbSelectArea()
-            tableRecordCounts[tableName] := (LONG)(tableName)->RecCount()
-        NEXT
-        areaScope:Restore()
-
+        VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(tableNames)
         VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
             selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts)
         FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
@@ -1040,10 +999,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN SqlSelectCandidateStrategy.Unfiltered
             ENDIF
             LOCAL tableName := (STRING)tableNames[1] AS STRING
-            VAR areaScope := SqlWorkAreaScope.Capture()
-            (tableName)->DbSelectArea()
-            LOCAL recordCount := (LONG)(tableName)->RecCount() AS LONG
-            areaScope:Restore()
+            VAR tableRdd := SqlWorkarea.TryGetRdd(tableName)
+            LOCAL recordCount := IIF(tableRdd != NULL, (LONG)tableRdd:RecCount, 0) AS LONG
 
             // Pass indexOnly=TRUE for single-table queries so unindexed predicates
             // avoid a redundant full-table DbSetFilter scan before row evaluation.
@@ -1077,15 +1034,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN SqlSelectCandidateStrategy.Unfiltered
             ENDIF
 
-            VAR tableRecordCounts := Dictionary<STRING,LONG>{StringComparer.OrdinalIgnoreCase}
-            VAR areaScope := SqlWorkAreaScope.Capture()
-            FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
-                VAR tableName := (STRING)tableNames[tableIdx]
-                (tableName)->DbSelectArea()
-                tableRecordCounts[tableName] := (LONG)(tableName)->RecCount()
-            NEXT
-            areaScope:Restore()
-
+            VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(tableNames)
             VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
                 selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts)
             candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}

@@ -199,6 +199,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
         RETURN FALSE
 
     PRIVATE STATIC METHOD AllReferencedFieldsNonNullableNonBinary(tokens AS List<XToken>) AS LOGIC
+        VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
+        IF oRdd == NULL
+            RETURN FALSE
+        ENDIF
         FOR LOCAL i := 0 AS INT TO tokens:Count - 1
             VAR tok := tokens[i]
             IF tok:Type != XTokenType.ID .AND. ;
@@ -214,10 +218,11 @@ PUBLIC STATIC CLASS SqlIndexHelper
                (tokens[i + 1]:Type == XTokenType.DOT .OR. tokens[i + 1]:Type == XTokenType.ALIAS)
                 LOOP
             ENDIF
-            LOCAL fieldPos := (INT)FieldPos(tok:Text) AS INT
+            LOCAL fieldPos := oRdd:FieldIndex(tok:Text) AS LONG
             IF fieldPos > 0
-                LOCAL flags := (LONG)DbFieldInfo(DBS_FLAGS, fieldPos) AS LONG
-                IF (flags & ((LONG)DBFFieldFlags.Nullable | (LONG)DBFFieldFlags.Binary)) != 0
+                VAR fieldInfo := oRdd:GetField(fieldPos)
+                IF fieldInfo != NULL .AND. ;
+                   ((LONG)fieldInfo:Flags & ((LONG)DBFFieldFlags.Nullable | (LONG)DBFFieldFlags.Binary)) != 0
                     RETURN FALSE
                 ENDIF
             ENDIF
@@ -321,12 +326,13 @@ PUBLIC STATIC CLASS SqlIndexHelper
         IF String.IsNullOrWhiteSpace(canonicalExpr)
             RETURN NULL
         ENDIF
-        LOCAL previousArea := DbSelect() AS DWORD
+        LOCAL areaScope AS SqlWorkAreaScope
+        LOCAL oRdd AS IRdd
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT areaScope, OUT oRdd)
+            RETURN NULL
+        ENDIF
         TRY
-            IF !DbSelectArea(tableName)
-                RETURN NULL
-            ENDIF
-            IF requireUnfilteredWorkarea .AND. IsWorkareaFilterActive()
+            IF requireUnfilteredWorkarea .AND. IsWorkareaFilterActive(oRdd)
                 RETURN NULL
             ENDIF
             LOCAL bestMatch := NULL AS SqlIndexTagMatch
@@ -363,9 +369,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
         CATCH AS Exception
             RETURN NULL
         FINALLY
-            IF previousArea > 0
-                DbSelectArea(previousArea)
-            ENDIF
+            areaScope:Restore()
         END TRY
 
     /// <summary>
@@ -397,9 +401,8 @@ PUBLIC STATIC CLASS SqlIndexHelper
             RETURN FALSE
         END TRY
 
-    PRIVATE STATIC METHOD IsWorkareaFilterActive() AS LOGIC
-        VAR rddObject := DbInfo(DBI_RDD_OBJECT)
-        RETURN rddObject IS Workarea VAR workarea .AND. ;
+    PRIVATE STATIC METHOD IsWorkareaFilterActive(oRdd AS IRdd) AS LOGIC
+        RETURN oRdd IS Workarea VAR workarea .AND. ;
                workarea:FilterInfo != NULL .AND. workarea:FilterInfo:Active
 
     /// <summary>
@@ -408,25 +411,24 @@ PUBLIC STATIC CLASS SqlIndexHelper
     /// </summary>
     PUBLIC STATIC METHOD IsActiveSimpleFieldOrder(tableName AS STRING, fieldName AS STRING, ;
         requireUnfilteredWorkarea := FALSE AS LOGIC) AS LOGIC
-        LOCAL previousArea := DbSelect() AS DWORD
+        LOCAL areaScope AS SqlWorkAreaScope
+        LOCAL oRdd AS IRdd
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT areaScope, OUT oRdd)
+            RETURN FALSE
+        ENDIF
         TRY
-            IF !DbSelectArea(tableName)
-                RETURN FALSE
-            ENDIF
             VAR orderNumber := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
             IF !IsSimpleFieldOrderNumber(orderNumber, fieldName)
                 RETURN FALSE
             ENDIF
-            IF requireUnfilteredWorkarea .AND. IsWorkareaFilterActive()
+            IF requireUnfilteredWorkarea .AND. IsWorkareaFilterActive(oRdd)
                 RETURN FALSE
             ENDIF
             RETURN TRUE
         CATCH AS Exception
             RETURN FALSE
         FINALLY
-            IF previousArea > 0
-                DbSelectArea(previousArea)
-            ENDIF
+            areaScope:Restore()
         END TRY
 
     /// <summary>
@@ -436,12 +438,13 @@ PUBLIC STATIC CLASS SqlIndexHelper
     /// </summary>
     PUBLIC STATIC METHOD FindSimpleFieldOrder(tableName AS STRING, fieldName AS STRING, ;
         requireUnfilteredWorkarea := FALSE AS LOGIC) AS LONG
-        LOCAL previousArea := DbSelect() AS DWORD
+        LOCAL areaScope AS SqlWorkAreaScope
+        LOCAL oRdd AS IRdd
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT areaScope, OUT oRdd)
+            RETURN 0
+        ENDIF
         TRY
-            IF !DbSelectArea(tableName)
-                RETURN 0
-            ENDIF
-            IF requireUnfilteredWorkarea .AND. IsWorkareaFilterActive()
+            IF requireUnfilteredWorkarea .AND. IsWorkareaFilterActive(oRdd)
                 RETURN 0
             ENDIF
             LOCAL activeOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
@@ -461,9 +464,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
         CATCH AS Exception
             RETURN 0
         FINALLY
-            IF previousArea > 0
-                DbSelectArea(previousArea)
-            ENDIF
+            areaScope:Restore()
         END TRY
 
     /// <summary>
@@ -473,65 +474,66 @@ PUBLIC STATIC CLASS SqlIndexHelper
     /// </summary>
     PUBLIC STATIC METHOD TryCollectEqualitySeekRecNos(seekValue AS OBJECT, maxTraversal AS LONG, ;
         onMatch AS Action<LONG>, fieldName := "" AS STRING) AS LOGIC
-        IF !CoreDb.Seek(seekValue, FALSE, FALSE)
+        VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
+        IF oRdd == NULL .OR. !SqlWorkarea.Seek(oRdd, seekValue, FALSE, FALSE)
             RETURN FALSE
         ENDIF
-        IF !CoreDb.Found()
+        IF !oRdd:Found
             RETURN TRUE
         ENDIF
 
         // Fast 1-seek path for non-character keys: every matching entry in the
         // duplicate run has the exact same typed field value as the first match.
         IF !(seekValue IS STRING) .AND. !String.IsNullOrEmpty(fieldName)
-            VAR fieldPos := FieldPos(fieldName)
+            VAR fieldPos := oRdd:FieldIndex(fieldName)
             IF fieldPos > 0
-                VAR firstVal := (USUAL)FieldGet(fieldPos)
+                VAR firstVal := USUAL{oRdd:GetValue(fieldPos)}
                 LOCAL traversed := 0 AS LONG
-                DO WHILE traversed <= maxTraversal .AND. !CoreDb.Eof() .AND. !CoreDb.Bof()
-                    VAR currentVal := (USUAL)FieldGet(fieldPos)
+                DO WHILE traversed <= maxTraversal .AND. !oRdd:EoF .AND. !oRdd:BoF
+                    VAR currentVal := USUAL{oRdd:GetValue(fieldPos)}
                     IF currentVal:IsNull .OR. !(currentVal == firstVal)
                         RETURN TRUE
                     ENDIF
-                    onMatch((LONG)CoreDb.Recno())
-                    IF !CoreDb.Skip(1)
+                    onMatch((LONG)oRdd:RecNo)
+                    IF !oRdd:Skip(1)
                         RETURN FALSE
                     ENDIF
                     traversed++
                 ENDDO
-                RETURN CoreDb.Eof() .OR. CoreDb.Bof()
+                RETURN oRdd:EoF .OR. oRdd:BoF
             ENDIF
         ENDIF
 
-        VAR firstRecNo := (LONG)CoreDb.Recno()
-        IF !CoreDb.Seek(seekValue, FALSE, TRUE)
+        VAR firstRecNo := (LONG)oRdd:RecNo
+        IF !SqlWorkarea.Seek(oRdd, seekValue, FALSE, TRUE)
             RETURN FALSE
         ENDIF
-        IF !CoreDb.Found()
+        IF !oRdd:Found
             RETURN FALSE
         ENDIF
-        VAR lastRecNo := (LONG)CoreDb.Recno()
+        VAR lastRecNo := (LONG)oRdd:RecNo
         IF firstRecNo == lastRecNo
             onMatch(firstRecNo)
             RETURN TRUE
         ENDIF
 
-        IF !CoreDb.Seek(seekValue, FALSE, FALSE)
+        IF !SqlWorkarea.Seek(oRdd, seekValue, FALSE, FALSE)
             RETURN FALSE
         ENDIF
-        IF !CoreDb.Found() .OR. (LONG)CoreDb.Recno() != firstRecNo
+        IF !oRdd:Found .OR. (LONG)oRdd:RecNo != firstRecNo
             RETURN FALSE
         ENDIF
 
-        // DbSkip(1) always advances to the next entry in the active order,
+        // Skip(1) always advances to the next entry in the active order,
         // including when that order is descending.
         LOCAL dupTraversed := 0 AS LONG
-        DO WHILE dupTraversed <= maxTraversal .AND. !CoreDb.Eof() .AND. !CoreDb.Bof()
-            VAR physicalRecNo := (LONG)CoreDb.Recno()
+        DO WHILE dupTraversed <= maxTraversal .AND. !oRdd:EoF .AND. !oRdd:BoF
+            VAR physicalRecNo := (LONG)oRdd:RecNo
             onMatch(physicalRecNo)
             IF physicalRecNo == lastRecNo
                 RETURN TRUE
             ENDIF
-            IF !CoreDb.Skip(1)
+            IF !oRdd:Skip(1)
                 RETURN FALSE
             ENDIF
             dupTraversed++
@@ -608,56 +610,56 @@ PUBLIC STATIC CLASS SqlIndexHelper
     /// Positions the currently selected order at the starting entry of a
     /// range operator (&lt;, &lt;=, &gt;, &gt;=) and returns the skip direction.
     /// </summary>
-    PRIVATE STATIC METHOD TryPositionRangeStart(boundValue AS OBJECT, op AS XTokenType, ;
+    PRIVATE STATIC METHOD TryPositionRangeStart(oRdd AS IRdd, boundValue AS OBJECT, op AS XTokenType, ;
         descending AS LOGIC, skipDirection OUT LONG) AS LOGIC
         skipDirection := 0
         IF !descending
             SWITCH op
             CASE XTokenType.GTE
-                IF !CoreDb.Seek(boundValue, TRUE, FALSE)
+                IF !SqlWorkarea.Seek(oRdd, boundValue, TRUE, FALSE)
                     RETURN FALSE
                 ENDIF
                 skipDirection := 1
                 RETURN TRUE
             CASE XTokenType.GT
-                IF !CoreDb.Seek(boundValue, FALSE, TRUE)
+                IF !SqlWorkarea.Seek(oRdd, boundValue, FALSE, TRUE)
                     RETURN FALSE
                 ENDIF
-                IF CoreDb.Found()
-                    IF !CoreDb.Skip(1)
+                IF oRdd:Found
+                    IF !oRdd:Skip(1)
                         RETURN FALSE
                     ENDIF
-                ELSEIF !CoreDb.Seek(boundValue, TRUE, FALSE)
+                ELSEIF !SqlWorkarea.Seek(oRdd, boundValue, TRUE, FALSE)
                     RETURN FALSE
                 ENDIF
                 skipDirection := 1
                 RETURN TRUE
             CASE XTokenType.LT
-                IF !CoreDb.Seek(boundValue, TRUE, FALSE)
+                IF !SqlWorkarea.Seek(oRdd, boundValue, TRUE, FALSE)
                     RETURN FALSE
                 ENDIF
-                IF CoreDb.Eof()
-                    IF !CoreDb.GoBottom()
+                IF oRdd:EoF
+                    IF !oRdd:GoBottom()
                         RETURN FALSE
                     ENDIF
-                ELSEIF !CoreDb.Skip(-1)
+                ELSEIF !oRdd:Skip(-1)
                     RETURN FALSE
                 ENDIF
                 skipDirection := -1
                 RETURN TRUE
             CASE XTokenType.LTE
-                IF !CoreDb.Seek(boundValue, FALSE, TRUE)
+                IF !SqlWorkarea.Seek(oRdd, boundValue, FALSE, TRUE)
                     RETURN FALSE
                 ENDIF
-                IF !CoreDb.Found()
-                    IF !CoreDb.Seek(boundValue, TRUE, FALSE)
+                IF !oRdd:Found
+                    IF !SqlWorkarea.Seek(oRdd, boundValue, TRUE, FALSE)
                         RETURN FALSE
                     ENDIF
-                    IF CoreDb.Eof()
-                        IF !CoreDb.GoBottom()
+                    IF oRdd:EoF
+                        IF !oRdd:GoBottom()
                             RETURN FALSE
                         ENDIF
-                    ELSEIF !CoreDb.Skip(-1)
+                    ELSEIF !oRdd:Skip(-1)
                         RETURN FALSE
                     ENDIF
                 ENDIF
@@ -672,50 +674,50 @@ PUBLIC STATIC CLASS SqlIndexHelper
         // the smallest key >= val (or EOF if all keys are < val).
         SWITCH op
         CASE XTokenType.GTE
-            IF !CoreDb.Seek(boundValue, TRUE, TRUE)
+            IF !SqlWorkarea.Seek(oRdd, boundValue, TRUE, TRUE)
                 RETURN FALSE
             ENDIF
             skipDirection := -1
             RETURN TRUE
         CASE XTokenType.GT
-            IF !CoreDb.Seek(boundValue, FALSE, FALSE)
+            IF !SqlWorkarea.Seek(oRdd, boundValue, FALSE, FALSE)
                 RETURN FALSE
             ENDIF
-            IF CoreDb.Found()
-                IF !CoreDb.Skip(-1)
+            IF oRdd:Found
+                IF !oRdd:Skip(-1)
                     RETURN FALSE
                 ENDIF
-            ELSEIF !CoreDb.Seek(boundValue, TRUE, TRUE)
+            ELSEIF !SqlWorkarea.Seek(oRdd, boundValue, TRUE, TRUE)
                 RETURN FALSE
             ENDIF
             skipDirection := -1
             RETURN TRUE
         CASE XTokenType.LT
-            IF !CoreDb.Seek(boundValue, TRUE, TRUE)
+            IF !SqlWorkarea.Seek(oRdd, boundValue, TRUE, TRUE)
                 RETURN FALSE
             ENDIF
-            IF CoreDb.Eof()
-                IF !CoreDb.GoTop()
+            IF oRdd:EoF
+                IF !oRdd:GoTop()
                     RETURN FALSE
                 ENDIF
-            ELSEIF !CoreDb.Skip(1)
+            ELSEIF !oRdd:Skip(1)
                 RETURN FALSE
             ENDIF
             skipDirection := 1
             RETURN TRUE
         CASE XTokenType.LTE
-            IF !CoreDb.Seek(boundValue, FALSE, FALSE)
+            IF !SqlWorkarea.Seek(oRdd, boundValue, FALSE, FALSE)
                 RETURN FALSE
             ENDIF
-            IF !CoreDb.Found()
-                IF !CoreDb.Seek(boundValue, TRUE, TRUE)
+            IF !oRdd:Found
+                IF !SqlWorkarea.Seek(oRdd, boundValue, TRUE, TRUE)
                     RETURN FALSE
                 ENDIF
-                IF CoreDb.Eof()
-                    IF !CoreDb.GoTop()
+                IF oRdd:EoF
+                    IF !oRdd:GoTop()
                         RETURN FALSE
                     ENDIF
-                ELSEIF !CoreDb.Skip(1)
+                ELSEIF !oRdd:Skip(1)
                     RETURN FALSE
                 ENDIF
             ENDIF
@@ -738,7 +740,8 @@ PUBLIC STATIC CLASS SqlIndexHelper
         onMatch AS Action<LONG>, entriesScanned OUT LONG, ;
         getCurrentKey := NULL AS Func<USUAL>) AS LOGIC
         entriesScanned := 0
-        IF !hasLower .AND. !hasUpper
+        VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
+        IF oRdd == NULL .OR. (!hasLower .AND. !hasUpper)
             RETURN FALSE
         ENDIF
 
@@ -774,27 +777,27 @@ PUBLIC STATIC CLASS SqlIndexHelper
         ENDIF
 
         LOCAL skipDirection AS LONG
-        IF !TryPositionRangeStart(startValue, startOp, descending, OUT skipDirection)
+        IF !TryPositionRangeStart(oRdd, startValue, startOp, descending, OUT skipDirection)
             RETURN FALSE
         ENDIF
 
         LOCAL movingTowardSmaller := (!descending .AND. skipDirection < 0) .OR. ;
                                      (descending .AND. skipDirection > 0) AS LOGIC
 
-        DO WHILE !CoreDb.Eof() .AND. !CoreDb.Bof()
+        DO WHILE !oRdd:EoF .AND. !oRdd:BoF
             IF entriesScanned >= maxTraversal
                 RETURN FALSE
             ENDIF
             entriesScanned++
 
             IF getCurrentKey != NULL .OR. fieldPos > 0
-                VAR currentVal := IIF(getCurrentKey != NULL, getCurrentKey(), (USUAL)FieldGet(fieldPos))
+                VAR currentVal := IIF(getCurrentKey != NULL, getCurrentKey(), USUAL{oRdd:GetValue(fieldPos)})
                 IF IsNil(currentVal) .OR. currentVal:IsNull
                     // NULL keys sort before all non-NULL values in CDX.
                     IF movingTowardSmaller
                         EXIT
                     ENDIF
-                    IF !CoreDb.Skip(skipDirection)
+                    IF !oRdd:Skip(skipDirection)
                         RETURN FALSE
                     ENDIF
                     LOOP
@@ -813,12 +816,12 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 ENDIF
             ENDIF
 
-            VAR physicalRecNo := (LONG)CoreDb.Recno()
+            VAR physicalRecNo := (LONG)oRdd:RecNo
             IF physicalRecNo < 1 .OR. physicalRecNo > maxTraversal
                 RETURN FALSE
             ENDIF
             onMatch(physicalRecNo)
-            IF !CoreDb.Skip(skipDirection)
+            IF !oRdd:Skip(skipDirection)
                 RETURN FALSE
             ENDIF
         ENDDO
@@ -839,43 +842,44 @@ PUBLIC STATIC CLASS SqlIndexHelper
         onMatch AS Action<LONG>, entriesScanned OUT LONG, ;
         getCurrentKey := NULL AS Func<USUAL>) AS LOGIC
         entriesScanned := 0
-        IF String.IsNullOrEmpty(prefix) .OR. prefix:Length > keyLength .OR. ;
+        VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
+        IF oRdd == NULL .OR. String.IsNullOrEmpty(prefix) .OR. prefix:Length > keyLength .OR. ;
            (fieldPos <= 0 .AND. getCurrentKey == NULL)
             RETURN FALSE
         ENDIF
 
         IF !descending
             LOCAL lowerKey := prefix:PadRight(keyLength, c'\0') AS STRING
-            IF !CoreDb.Seek(lowerKey, TRUE, FALSE)
+            IF !SqlWorkarea.Seek(oRdd, lowerKey, TRUE, FALSE)
                 RETURN FALSE
             ENDIF
         ELSE
             LOCAL upperPrefix := BuildNextAsciiPrefix(prefix) AS STRING
             LOCAL upperKey := upperPrefix:PadRight(keyLength, c'\0') AS STRING
-            IF !CoreDb.Seek(upperKey, TRUE, TRUE)
+            IF !SqlWorkarea.Seek(oRdd, upperKey, TRUE, TRUE)
                 RETURN FALSE
             ENDIF
-            IF CoreDb.Eof()
-                IF !CoreDb.GoTop()
+            IF oRdd:EoF
+                IF !oRdd:GoTop()
                     RETURN FALSE
                 ENDIF
-            ELSEIF !CoreDb.Skip(1)
+            ELSEIF !oRdd:Skip(1)
                 RETURN FALSE
             ENDIF
         ENDIF
 
-        DO WHILE !CoreDb.Eof() .AND. !CoreDb.Bof()
+        DO WHILE !oRdd:EoF .AND. !oRdd:BoF
             IF entriesScanned >= maxTraversal
                 RETURN FALSE
             ENDIF
             entriesScanned++
 
-            VAR currentVal := IIF(getCurrentKey != NULL, getCurrentKey(), (USUAL)FieldGet(fieldPos))
+            VAR currentVal := IIF(getCurrentKey != NULL, getCurrentKey(), USUAL{oRdd:GetValue(fieldPos)})
             IF IsNil(currentVal) .OR. currentVal:IsNull
                 IF descending
                     EXIT
                 ENDIF
-                IF !CoreDb.Skip(1)
+                IF !oRdd:Skip(1)
                     RETURN FALSE
                 ENDIF
                 LOOP
@@ -886,12 +890,12 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 EXIT
             ENDIF
 
-            VAR physicalRecNo := (LONG)CoreDb.Recno()
+            VAR physicalRecNo := (LONG)oRdd:RecNo
             IF physicalRecNo < 1 .OR. physicalRecNo > maxTraversal
                 RETURN FALSE
             ENDIF
             onMatch(physicalRecNo)
-            IF !CoreDb.Skip(1)
+            IF !oRdd:Skip(1)
                 RETURN FALSE
             ENDIF
         ENDDO
@@ -909,7 +913,9 @@ PUBLIC STATIC CLASS SqlIndexHelper
         maxTraversal AS LONG, getCurrentKey AS Func<USUAL>, ;
         onMatch AS Action<LONG>, entriesScanned OUT LONG) AS LOGIC
         entriesScanned := 0
-        IF (!hasLower .AND. !hasUpper) .OR. prefixWidth <= 0 .OR. keyLength <= prefixWidth .OR. getCurrentKey == NULL
+        VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
+        IF oRdd == NULL .OR. (!hasLower .AND. !hasUpper) .OR. prefixWidth <= 0 .OR. ;
+           keyLength <= prefixWidth .OR. getCurrentKey == NULL
             RETURN FALSE
         ENDIF
 
@@ -921,7 +927,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
         IF hasLower .AND. hasUpper
             IF !descending
                 LOCAL seekPrefix := IIF(lowerInclusive, lowerPrefix, BuildNextAsciiPrefix(lowerPrefix)) AS STRING
-                IF !CoreDb.Seek(seekPrefix:PadRight(keyLength, c'\0'), TRUE, FALSE)
+                IF !SqlWorkarea.Seek(oRdd, seekPrefix:PadRight(keyLength, c'\0'), TRUE, FALSE)
                     RETURN FALSE
                 ENDIF
                 skipDirection := 1
@@ -930,14 +936,14 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 stopInclusive := upperInclusive
             ELSE
                 LOCAL seekPrefix := IIF(upperInclusive, BuildNextAsciiPrefix(upperPrefix), upperPrefix) AS STRING
-                IF !CoreDb.Seek(seekPrefix:PadRight(keyLength, c'\0'), TRUE, TRUE)
+                IF !SqlWorkarea.Seek(oRdd, seekPrefix:PadRight(keyLength, c'\0'), TRUE, TRUE)
                     RETURN FALSE
                 ENDIF
-                IF CoreDb.Eof()
-                    IF !CoreDb.GoTop()
+                IF oRdd:EoF
+                    IF !oRdd:GoTop()
                         RETURN FALSE
                     ENDIF
-                ELSEIF !CoreDb.Skip(1)
+                ELSEIF !oRdd:Skip(1)
                     RETURN FALSE
                 ENDIF
                 skipDirection := 1
@@ -948,12 +954,12 @@ PUBLIC STATIC CLASS SqlIndexHelper
         ELSEIF hasLower
             LOCAL seekPrefix := IIF(lowerInclusive, lowerPrefix, BuildNextAsciiPrefix(lowerPrefix)) AS STRING
             IF !descending
-                IF !CoreDb.Seek(seekPrefix:PadRight(keyLength, c'\0'), TRUE, FALSE)
+                IF !SqlWorkarea.Seek(oRdd, seekPrefix:PadRight(keyLength, c'\0'), TRUE, FALSE)
                     RETURN FALSE
                 ENDIF
                 skipDirection := 1
             ELSE
-                IF !CoreDb.Seek(seekPrefix:PadRight(keyLength, c'\0'), TRUE, TRUE)
+                IF !SqlWorkarea.Seek(oRdd, seekPrefix:PadRight(keyLength, c'\0'), TRUE, TRUE)
                     RETURN FALSE
                 ENDIF
                 skipDirection := -1
@@ -961,33 +967,33 @@ PUBLIC STATIC CLASS SqlIndexHelper
         ELSE
             LOCAL seekPrefix := IIF(upperInclusive, BuildNextAsciiPrefix(upperPrefix), upperPrefix) AS STRING
             IF !descending
-                IF !CoreDb.Seek(seekPrefix:PadRight(keyLength, c'\0'), TRUE, FALSE)
+                IF !SqlWorkarea.Seek(oRdd, seekPrefix:PadRight(keyLength, c'\0'), TRUE, FALSE)
                     RETURN FALSE
                 ENDIF
-                IF CoreDb.Eof()
-                    IF !CoreDb.GoBottom()
+                IF oRdd:EoF
+                    IF !oRdd:GoBottom()
                         RETURN FALSE
                     ENDIF
-                ELSEIF !CoreDb.Skip(-1)
+                ELSEIF !oRdd:Skip(-1)
                     RETURN FALSE
                 ENDIF
                 skipDirection := -1
             ELSE
-                IF !CoreDb.Seek(seekPrefix:PadRight(keyLength, c'\0'), TRUE, TRUE)
+                IF !SqlWorkarea.Seek(oRdd, seekPrefix:PadRight(keyLength, c'\0'), TRUE, TRUE)
                     RETURN FALSE
                 ENDIF
-                IF CoreDb.Eof()
-                    IF !CoreDb.GoTop()
+                IF oRdd:EoF
+                    IF !oRdd:GoTop()
                         RETURN FALSE
                     ENDIF
-                ELSEIF !CoreDb.Skip(1)
+                ELSEIF !oRdd:Skip(1)
                     RETURN FALSE
                 ENDIF
                 skipDirection := 1
             ENDIF
         ENDIF
 
-        DO WHILE !CoreDb.Eof() .AND. !CoreDb.Bof()
+        DO WHILE !oRdd:EoF .AND. !oRdd:BoF
             IF entriesScanned >= maxTraversal
                 RETURN FALSE
             ENDIF
@@ -1012,12 +1018,12 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 ENDIF
             ENDIF
 
-            VAR physicalRecNo := (LONG)CoreDb.Recno()
+            VAR physicalRecNo := (LONG)oRdd:RecNo
             IF physicalRecNo < 1 .OR. physicalRecNo > maxTraversal
                 RETURN FALSE
             ENDIF
             onMatch(physicalRecNo)
-            IF !CoreDb.Skip(skipDirection)
+            IF !oRdd:Skip(skipDirection)
                 RETURN FALSE
             ENDIF
         ENDDO
@@ -1032,37 +1038,38 @@ PUBLIC STATIC CLASS SqlIndexHelper
     PUBLIC STATIC METHOD TryCollectNullRecNos(descending AS LOGIC, fieldPos AS INT, ;
         maxTraversal AS LONG, onMatch AS Action<LONG>, entriesScanned OUT LONG) AS LOGIC
         entriesScanned := 0
-        IF fieldPos <= 0
+        VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
+        IF oRdd == NULL .OR. fieldPos <= 0
             RETURN FALSE
         ENDIF
         LOCAL skipDirection := IIF(descending, -1, 1) AS LONG
         IF !descending
-            IF !CoreDb.GoTop()
+            IF !oRdd:GoTop()
                 RETURN FALSE
             ENDIF
         ELSE
-            IF !CoreDb.GoBottom()
+            IF !oRdd:GoBottom()
                 RETURN FALSE
             ENDIF
         ENDIF
 
-        DO WHILE !CoreDb.Eof() .AND. !CoreDb.Bof()
+        DO WHILE !oRdd:EoF .AND. !oRdd:BoF
             IF entriesScanned >= maxTraversal
                 RETURN FALSE
             ENDIF
             entriesScanned++
 
-            VAR currentVal := (USUAL)FieldGet(fieldPos)
+            VAR currentVal := USUAL{oRdd:GetValue(fieldPos)}
             IF !IsNil(currentVal) .AND. !currentVal:IsNull
                 EXIT
             ENDIF
 
-            VAR physicalRecNo := (LONG)CoreDb.Recno()
+            VAR physicalRecNo := (LONG)oRdd:RecNo
             IF physicalRecNo < 1 .OR. physicalRecNo > maxTraversal
                 RETURN FALSE
             ENDIF
             onMatch(physicalRecNo)
-            IF !CoreDb.Skip(skipDirection)
+            IF !oRdd:Skip(skipDirection)
                 RETURN FALSE
             ENDIF
         ENDDO

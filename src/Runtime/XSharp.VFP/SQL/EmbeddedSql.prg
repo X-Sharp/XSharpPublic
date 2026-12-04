@@ -8,9 +8,11 @@ USING XSharp.Data
 USING XSharp.Parsers
 USING XSharp.Internal
 USING XSharp.RDD
+USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 USING XSharp.Data.Query
 USING System.Collections.Generic
+USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
@@ -98,17 +100,21 @@ FUNCTION __SqlInsertMemVar(sTable as STRING) AS LOGIC
     IF ! FoxEmbeddedSQL.OpenArea(sTable)
         return FALSE
     ENDIF
-    DbAppend()
-    local nMax    := FCount() as DWORD
-    local nFld as DWORD
-    FOR nFld := 1 to nMax
-        var fName := FieldName(nFld)
-        var uValue :=  XSharp.MemVar.GetSafe(fName)
-        if uValue != nil
-            FieldPut(nFld, FoxEmbeddedSQL.Convert(FieldGet(nFld), uValue))
-        ENDIF
-    NEXT
-    DbUnLock()
+    VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT FROM MEMVAR target")
+    SqlWorkarea.AppendChecked(targetRdd, TRUE)
+    TRY
+        LOCAL nMax := targetRdd:FieldCount AS LONG
+        FOR LOCAL nFld := 1 AS LONG TO nMax
+            VAR fieldInfo := targetRdd:GetField(nFld)
+            VAR uValue := XSharp.MemVar.GetSafe(fieldInfo:Name)
+            IF !IsNil(uValue)
+                VAR converted := FoxEmbeddedSQL.ConvertForField(fieldInfo, uValue)
+                SqlWorkarea.PutValueChecked(targetRdd, nFld, IIF(converted:IsNull, NULL, (OBJECT)converted))
+            ENDIF
+        NEXT
+    FINALLY
+        targetRdd:UnLock(0)
+    END TRY
     RETURN Used()
 
 
@@ -120,17 +126,22 @@ FUNCTION __SqlInsertFromObject(sTable as STRING, oValues as Object) AS Logic
     IF ! FoxEmbeddedSQL.OpenArea(sTable)
         return FALSE
     ENDIF
-    DbAppend()
-    if oValues IS XSharp.VFP.Empty VAR eValue
-        var props := eValue:Properties
-        foreach var prop in props
-            var pos := FieldPos(prop:Name)
-            IF pos > 0
-                FieldPut(pos, FoxEmbeddedSQL.Convert(FieldGet(pos), prop:Value))
-            endif
-        next
-    endif
-    DbUnLock()
+    VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT FROM NAME target")
+    SqlWorkarea.AppendChecked(targetRdd, TRUE)
+    TRY
+        IF oValues IS XSharp.VFP.Empty VAR eValue
+            VAR props := eValue:Properties
+            FOREACH VAR prop IN props
+                VAR pos := targetRdd:FieldIndex(prop:Name)
+                IF pos > 0
+                    VAR converted := FoxEmbeddedSQL.ConvertForField(targetRdd:GetField(pos), prop:Value)
+                    SqlWorkarea.PutValueChecked(targetRdd, pos, IIF(converted:IsNull, NULL, (OBJECT)converted))
+                ENDIF
+            NEXT
+        ENDIF
+    FINALLY
+        targetRdd:UnLock(0)
+    END TRY
     RETURN Used()
 
 FUNCTION __SqlInsertFromArray(sTable as STRING, aValues as ARRAY) AS LOGIC
@@ -140,13 +151,17 @@ FUNCTION __SqlInsertFromArray(sTable as STRING, aValues as ARRAY) AS LOGIC
     IF ! FoxEmbeddedSQL.OpenArea(sTable)
         return FALSE
     ENDIF
-    DbAppend()
-    local nMax := Min(FCount(), ALen(aValues)) as DWORD
-    local nFld as DWORD
-    FOR nFld := 1 to nMax
-        FieldPut(nFld, FoxEmbeddedSQL.Convert(FieldGet(nFld), aValues[nFld]))
-    NEXT
-    DbUnLock()
+    VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT FROM ARRAY target")
+    SqlWorkarea.AppendChecked(targetRdd, TRUE)
+    TRY
+        LOCAL nMax := (LONG)Math.Min((DWORD)targetRdd:FieldCount, ALen(aValues)) AS LONG
+        FOR LOCAL nFld := 1 AS LONG TO nMax
+            VAR converted := FoxEmbeddedSQL.ConvertForField(targetRdd:GetField(nFld), aValues[(DWORD)nFld])
+            SqlWorkarea.PutValueChecked(targetRdd, nFld, IIF(converted:IsNull, NULL, (OBJECT)converted))
+        NEXT
+    FINALLY
+        targetRdd:UnLock(0)
+    END TRY
     RETURN Used()
 
 FUNCTION __SqlInsertValues(sTable as STRING, aFields as ARRAY, aValues as ARRAY) AS LOGIC
@@ -168,10 +183,13 @@ FUNCTION __SqlInsertValues(sTable as STRING, aFields as ARRAY, aValues as ARRAY)
         nMax := Min(ALen(aFields), ALen(aValues))
     ENDIF
     DbAppend()
-    FOR i := 1 to nMax
-        __FieldSet(aFields[i], aValues[i])
-    NEXT
-    DbUnLock()
+    TRY
+        FOR i := 1 to nMax
+            __FieldSet(aFields[i], aValues[i])
+        NEXT
+    FINALLY
+        DbUnLock()
+    END TRY
     RETURN TRUE
 
 [NeedsAccessToLocals(FALSE)];
@@ -188,56 +206,62 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         ENDIF
         selectContext:TargetCursor := resultAlias
         FoxEmbeddedSQL.ExecuteSelect(selectContext)
-        IF !Used(resultAlias)
+        VAR resultRdd := SqlWorkarea.TryGetRdd(resultAlias)
+        IF resultRdd == NULL
             THROW Error{"INSERT SELECT did not produce a result cursor"}
         ENDIF
-        resultPath := (resultAlias)->DbInfo(DBI_FULLPATH)
+        resultPath := (STRING)resultRdd:Info(DBI_FULLPATH, NULL)
 
         IF !FoxEmbeddedSQL.OpenArea(sTable)
             THROW Error{"Could not open INSERT target: " + sTable}
         ENDIF
+        VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT SELECT target")
 
-        LOCAL resultColumnCount := (resultAlias)->FCount() AS DWORD
-        LOCAL targetColumnCount := IIF(ALen(aFields) > 0, ALen(aFields), FCount()) AS DWORD
+        LOCAL resultColumnCount := resultRdd:FieldCount AS LONG
+        LOCAL targetColumnCount := IIF(ALen(aFields) > 0, (LONG)ALen(aFields), targetRdd:FieldCount) AS LONG
         IF resultColumnCount != targetColumnCount
             THROW Error{"The number of SELECT values doesn't match the number of INSERT columns"}
         ENDIF
 
-        LOCAL targetPositions := DWORD[]{targetColumnCount} AS DWORD[]
-        FOR LOCAL columnIndex := 1 AS DWORD TO targetColumnCount
-            LOCAL fieldName := IIF(ALen(aFields) > 0, (STRING)aFields[columnIndex], FieldName(columnIndex)) AS STRING
-            targetPositions[columnIndex] := FieldPos(fieldName)
+        LOCAL targetPositions := LONG[]{targetColumnCount} AS LONG[]
+        LOCAL targetFields := RddFieldInfo[]{targetColumnCount} AS RddFieldInfo[]
+        FOR LOCAL columnIndex := 1 AS LONG TO targetColumnCount
+            LOCAL fieldName := IIF(ALen(aFields) > 0, (STRING)aFields[(DWORD)columnIndex], targetRdd:FieldName(columnIndex)) AS STRING
+            targetPositions[columnIndex] := targetRdd:FieldIndex(fieldName)
             IF targetPositions[columnIndex] == 0
                 THROW Error{"INSERT target column not found: " + fieldName}
             ENDIF
+            targetFields[columnIndex] := targetRdd:GetField(targetPositions[columnIndex])
         NEXT
 
-        LOCAL rowCount := (LONG)(resultAlias)->RecCount() AS LONG
+        LOCAL rowCount := (LONG)resultRdd:RecCount AS LONG
         IF rowCount > 0
-            (resultAlias)->DbGoTop()
+            LOCAL values := USUAL[]{resultColumnCount} AS USUAL[]
+            resultRdd:GoTop()
             FOR LOCAL rowIndex := 1 AS LONG TO rowCount
-                LOCAL values := USUAL[]{resultColumnCount} AS USUAL[]
-                FOR LOCAL columnIndex := 1 AS DWORD TO resultColumnCount
-                    values[columnIndex] := (resultAlias)->FieldGet(columnIndex)
+                FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
+                    values[columnIndex] := USUAL{resultRdd:GetValue(columnIndex)}
                 NEXT
 
-                DbSelectArea(sTable)
-                DbAppend()
-                FOR LOCAL columnIndex := 1 AS DWORD TO resultColumnCount
-                    LOCAL targetPosition := targetPositions[columnIndex] AS DWORD
-                    LOCAL targetValue := FieldGet(targetPosition) AS USUAL
-                    LOCAL sourceValue := values[columnIndex] AS USUAL
-                    IF sourceValue:IsNull
-                        FieldPut(targetPosition, NULL)
-                    ELSE
-                        FieldPut(targetPosition, FoxEmbeddedSQL.Convert(targetValue, sourceValue))
-                    ENDIF
-                NEXT
-                DbUnLock()
+                SqlWorkarea.AppendChecked(targetRdd, TRUE)
+                TRY
+                    FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
+                        LOCAL targetPosition := targetPositions[columnIndex] AS LONG
+                        LOCAL sourceValue := values[columnIndex] AS USUAL
+                        IF sourceValue:IsNull
+                            SqlWorkarea.PutValueChecked(targetRdd, targetPosition, NULL)
+                        ELSE
+                            VAR converted := FoxEmbeddedSQL.ConvertForField(targetFields[columnIndex], sourceValue)
+                            SqlWorkarea.PutValueChecked(targetRdd, targetPosition, IIF(converted:IsNull, NULL, (OBJECT)converted))
+                        ENDIF
+                    NEXT
+                FINALLY
+                    targetRdd:UnLock(0)
+                END TRY
                 insertedCount++
 
                 IF rowIndex < rowCount
-                    (resultAlias)->DbSkip(1)
+                    resultRdd:Skip(1)
                 ENDIF
             NEXT
         ENDIF
@@ -293,20 +317,22 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
                 LOCAL finalAlias := IIF(String.IsNullOrEmpty(oContext:TargetCursor), ;
                     "QUERYRESULT", AllTrim(oContext:TargetCursor)) AS STRING
                 IF !String.IsNullOrEmpty(oContext:TargetCursor) .AND. !oContext:TargetCursorReadWrite
-                    LOCAL cursorArea := (DWORD)Select(finalAlias) AS DWORD
-                    LOCAL cursorPath := (finalAlias)->DbInfo(DBI_FULLPATH) AS STRING
-                    DbCloseArea(finalAlias)
+                    VAR cursorRdd := SqlWorkarea.GetRddRequired(finalAlias, "SELECT read-only cursor")
+                    LOCAL cursorArea := cursorRdd:Area AS DWORD
+                    LOCAL cursorPath := (STRING)cursorRdd:Info(DBI_FULLPATH, NULL) AS STRING
+                    RuntimeState.Workareas:CloseArea(cursorArea)
                     IF cursorArea > 0
-                        DbSelectArea(cursorArea)
+                        SqlWorkarea.SelectAreaFast(cursorArea)
                     ENDIF
                     IF !DbUseArea(cursorArea == 0, "DBFVFP", cursorPath, finalAlias, TRUE, TRUE)
                         THROW Error{"Could not reopen SELECT cursor as read-only: " + finalAlias}
                     ENDIF
                 ENDIF
-                IF Used(finalAlias)
-                    DbSelectArea(finalAlias)
-                    DbInfo(DBI_ISTEMPORARY, TRUE)
-                    DbGoTop()
+                VAR finalRdd := SqlWorkarea.TryGetRdd(finalAlias)
+                IF finalRdd != NULL
+                    SqlWorkarea.SelectAreaFast(finalRdd:Area)
+                    finalRdd:Info(DBI_ISTEMPORARY, TRUE)
+                    finalRdd:GoTop()
                 ENDIF
             ENDIF
         ENDIF
@@ -431,10 +457,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         TRY
             selectCtx:TargetCursor := tempCursor
             FoxEmbeddedSQL.ExecuteSelect(selectCtx)
-            IF !Used(tempCursor)
+            VAR cursorRdd := SqlWorkarea.TryGetRdd(tempCursor)
+            IF cursorRdd == NULL
                 THROW Error{missingCursorError}
             ENDIF
-            cursorPath := (STRING)(tempCursor)->DbInfo(DBI_FULLPATH)
+            cursorPath := (STRING)cursorRdd:Info(DBI_FULLPATH, NULL)
             consumer(tempCursor)
         FINALLY
             SqlTableFiles.CloseAndDeleteCursor(tempCursor, cursorPath)
@@ -487,17 +514,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             areaScope:Restore()
         END TRY
 
-    PRIVATE STATIC METHOD PositionVisibleSqlRecord(tableName AS STRING, recordNumber AS LONG, respectDeleted AS LOGIC) AS LOGIC
-        DbSelectArea(tableName)
-        DbGoto(recordNumber)
-        RETURN !Eof() .AND. (!respectDeleted .OR. !Deleted())
+    PRIVATE STATIC METHOD PositionVisibleSqlRecord(oRdd AS IRdd, recordNumber AS LONG, respectDeleted AS LOGIC) AS LOGIC
+        oRdd:GoTo((DWORD)recordNumber)
+        RETURN !oRdd:EoF .AND. (!respectDeleted .OR. !oRdd:Deleted)
 
     PRIVATE STATIC METHOD CollectPhysicalSqlRecords(tableName AS STRING, excludedRecord := 0 AS LONG) AS List<LONG>
         VAR records := List<LONG>{}
+        VAR oRdd := SqlWorkarea.GetRddRequired(tableName, "physical record scan")
         LOCAL respectDeleted := SetDeleted() AS LOGIC
-        LOCAL recordCount := (LONG)(tableName)->RecCount() AS LONG
+        LOCAL recordCount := (LONG)oRdd:RecCount AS LONG
         FOR LOCAL recordNumber := 1 AS LONG TO recordCount
-            IF recordNumber != excludedRecord .AND. PositionVisibleSqlRecord(tableName, recordNumber, respectDeleted)
+            IF recordNumber != excludedRecord .AND. PositionVisibleSqlRecord(oRdd, recordNumber, respectDeleted)
                 records:Add(recordNumber)
             ENDIF
         NEXT
@@ -506,10 +533,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD ExecuteSingleTableDelete(targetAlias AS STRING, whereClause AS SqlExpressionContext) AS LONG
         VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
         aliases[targetAlias] := targetAlias
-        DbSelectArea(targetAlias)
-        LOCAL finalRecord := (LONG)RecNo() AS LONG
+        VAR targetRdd := SqlWorkarea.GetRddRequired(targetAlias, "DELETE target")
+        SqlWorkarea.SelectAreaFast(targetRdd:Area)
+        LOCAL finalRecord := (LONG)targetRdd:RecNo AS LONG
         LOCAL respectDeleted := SetDeleted() AS LOGIC
-        LOCAL recordCount := (LONG)RecCount() AS LONG
+        LOCAL recordCount := (LONG)targetRdd:RecCount AS LONG
         LOCAL predicate := NULL AS SqlExpressionPlan
         LOCAL candidates := NULL AS RecordBitmap
         LOCAL matchingRecords := NULL AS List<LONG>
@@ -551,7 +579,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     EXIT
                 ENDIF
             ENDIF
-            IF PositionVisibleSqlRecord(targetAlias, recordNumber, respectDeleted)
+            IF PositionVisibleSqlRecord(targetRdd, recordNumber, respectDeleted)
+                SqlWorkarea.SelectAreaFast(targetRdd:Area)
                 IF needsSubqueryRefresh
                     PrepareSubqueryExpression(whereClause, aliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
                         subqueryResults)
@@ -560,7 +589,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF matches
                     IF matchingRecords != NULL
                         matchingRecords:Add(recordNumber)
-                    ELSEIF DeleteSqlRecord(targetAlias, recordNumber)
+                    ELSEIF DeleteSqlRecord(targetRdd, recordNumber)
                         deletedCount++
                         finalRecord := recordNumber
                     ENDIF
@@ -570,14 +599,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDDO
         IF matchingRecords != NULL
             FOREACH VAR matchedRecord IN matchingRecords
-                IF DeleteSqlRecord(targetAlias, matchedRecord)
+                IF DeleteSqlRecord(targetRdd, matchedRecord)
                     deletedCount++
                     finalRecord := matchedRecord
                 ENDIF
             NEXT
         ENDIF
-        IF (targetAlias)->RecNo() != finalRecord
-            DbGoto(finalRecord, targetAlias)
+        IF (LONG)targetRdd:RecNo != finalRecord
+            targetRdd:GoTo((DWORD)finalRecord)
         ENDIF
         RETURN deletedCount
 
@@ -599,10 +628,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         expression:ForEachChild({ child => ValidateDeleteCorrelation(child, aliases, targetAlias) })
         RETURN
 
-    PRIVATE STATIC METHOD DeleteSqlRecord(targetAlias AS STRING, recordNumber AS LONG) AS LOGIC
-        DbSelectArea(targetAlias)
-        IF RecNo() != recordNumber
-            DbGoto(recordNumber)
+    PRIVATE STATIC METHOD DeleteSqlRecord(targetRdd AS IRdd, recordNumber AS LONG) AS LOGIC
+        SqlWorkarea.SelectAreaFast(targetRdd:Area)
+        IF (LONG)targetRdd:RecNo != recordNumber
+            targetRdd:GoTo((DWORD)recordNumber)
         ENDIF
         RETURN __DbDelete()
 
@@ -611,6 +640,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF !OpenArea(sourceAlias)
             THROW Error{"Could not open DELETE source table: " + sourceAlias}
         ENDIF
+        VAR targetRdd := SqlWorkarea.GetRddRequired(targetAlias, "DELETE target")
+        VAR sourceRdd := SqlWorkarea.GetRddRequired(sourceAlias, "DELETE source")
 
         LOCAL predicate := NULL AS SqlExpressionPlan
         IF whereClause != NULL
@@ -624,33 +655,34 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         LOCAL respectDeleted := SetDeleted() AS LOGIC
-        LOCAL targetRowCount := (LONG)(targetAlias)->RecCount() AS LONG
-        LOCAL sourceRowCount := (LONG)(sourceAlias)->RecCount() AS LONG
-        IF predicate == NULL .AND. !HasDeleteSourceMatch(sourceAlias, sourceRowCount, respectDeleted, NULL)
+        LOCAL targetRowCount := (LONG)targetRdd:RecCount AS LONG
+        LOCAL sourceRowCount := (LONG)sourceRdd:RecCount AS LONG
+        IF predicate == NULL .AND. !HasDeleteSourceMatch(sourceRdd, sourceRowCount, respectDeleted, NULL)
             RETURN 0
         ENDIF
 
         LOCAL deletedCount := 0 AS LONG
         FOR LOCAL targetRecord := 1 AS LONG TO targetRowCount
-            IF PositionVisibleSqlRecord(targetAlias, targetRecord, respectDeleted) .AND. ;
-               (predicate == NULL .OR. HasDeleteSourceMatch(sourceAlias, sourceRowCount, respectDeleted, predicate))
-                DbSelectArea(targetAlias)
-                IF RecNo() != targetRecord
-                    DbGoto(targetRecord)
-                ENDIF
-                IF __DbDelete()
+            IF PositionVisibleSqlRecord(targetRdd, targetRecord, respectDeleted) .AND. ;
+               (predicate == NULL .OR. HasDeleteSourceMatch(sourceRdd, sourceRowCount, respectDeleted, predicate))
+                IF DeleteSqlRecord(targetRdd, targetRecord)
                     deletedCount++
                 ENDIF
             ENDIF
         NEXT
         RETURN deletedCount
 
-    PRIVATE STATIC METHOD HasDeleteSourceMatch(sourceAlias AS STRING, sourceRowCount AS LONG, ;
+    PRIVATE STATIC METHOD HasDeleteSourceMatch(sourceRdd AS IRdd, sourceRowCount AS LONG, ;
         respectDeleted AS LOGIC, predicate AS SqlExpressionPlan) AS LOGIC
         FOR LOCAL sourceRecord := 1 AS LONG TO sourceRowCount
-            IF PositionVisibleSqlRecord(sourceAlias, sourceRecord, respectDeleted) .AND. ;
-               (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
-                RETURN TRUE
+            IF PositionVisibleSqlRecord(sourceRdd, sourceRecord, respectDeleted)
+                IF predicate == NULL
+                    RETURN TRUE
+                ENDIF
+                SqlWorkarea.SelectAreaFast(sourceRdd:Area)
+                IF predicate:Evaluate() == SqlTriState.True
+                    RETURN TRUE
+                ENDIF
             ENDIF
         NEXT
         RETURN FALSE
@@ -740,70 +772,219 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         DbUseArea(TRUE, "DBFVFP", sTable, sTable, TRUE, FALSE)
         RETURN Used(sTable)
 
-    STATIC METHOD Convert(currentVal AS USUAL, newVal AS USUAL) AS USUAL
-        IF UsualType(currentVal) == UsualType(newVal)
+    STATIC METHOD ConvertForField(fieldInfo AS RddFieldInfo, newVal AS USUAL) AS USUAL
+        IF fieldInfo == NULL
             RETURN newVal
         ENDIF
-        LOCAL oValue AS OBJECT
-        oValue := __castclass(OBJECT, newVal)
-        VAR sValue := oValue:ToString()
+        LOCAL isNullable := ((LONG)fieldInfo:Flags & (LONG)DBFFieldFlags.Nullable) != 0 AS LOGIC
+        RETURN ConvertToFieldType(fieldInfo:FieldType, isNullable, newVal)
+
+    STATIC METHOD Convert(currentVal AS USUAL, newVal AS USUAL) AS USUAL
+        IF IsNil(newVal) .OR. newVal:IsNull
+            RETURN USUAL{DBNull.Value}
+        ENDIF
+        IF IsNil(currentVal) .OR. currentVal:IsNull .OR. UsualType(currentVal) == UsualType(newVal)
+            RETURN newVal
+        ENDIF
+        LOCAL targetType := DbFieldType.Unknown AS DbFieldType
         SWITCH UsualType(currentVal)
         CASE __UsualType.Long
-            IF Int32.TryParse(sValue, OUT VAR result)
-                RETURN result
-            ENDIF
-            RETURN 0
+        CASE __UsualType.Int64
+            targetType := DbFieldType.Integer
         CASE __UsualType.Float
+        CASE __UsualType.Decimal
+            targetType := DbFieldType.Double
         CASE __UsualType.Currency
-            IF Double.TryParse(sValue, OUT VAR result)
-                RETURN result
-            ENDIF
-            RETURN 0.0
+            targetType := DbFieldType.Currency
+        CASE __UsualType.Logic
+            targetType := DbFieldType.Logic
         CASE __UsualType.Date
-            RETURN CToD(sValue)
+            targetType := DbFieldType.Date
+        CASE __UsualType.DateTime
+            targetType := DbFieldType.DateTime
         CASE __UsualType.String
         CASE __UsualType.Memo
-            RETURN sValue
+            targetType := DbFieldType.Character
         CASE __UsualType.Binary
-            RETURN (Binary)sValue
+            targetType := DbFieldType.Blob
+        OTHERWISE
+            RETURN newVal
         END SWITCH
-        RETURN NIL
+        RETURN ConvertToFieldType(targetType, FALSE, newVal)
+
+    PRIVATE STATIC METHOD ConvertToFieldType(targetType AS DbFieldType, isNullable AS LOGIC, newVal AS USUAL) AS USUAL
+        IF IsNil(newVal) .OR. newVal:IsNull
+            IF isNullable
+                RETURN USUAL{DBNull.Value}
+            ENDIF
+            SWITCH targetType
+            CASE DbFieldType.Integer
+                RETURN 0
+            CASE DbFieldType.Number
+            CASE DbFieldType.Float
+            CASE DbFieldType.Double
+                RETURN 0.0
+            CASE DbFieldType.Currency
+                RETURN (CURRENCY)0
+            CASE DbFieldType.Logic
+                RETURN FALSE
+            CASE DbFieldType.Date
+                RETURN DATE{}
+            CASE DbFieldType.DateTime
+                RETURN System.DateTime.MinValue
+            CASE DbFieldType.Character
+            CASE DbFieldType.VarChar
+            CASE DbFieldType.Memo
+                RETURN ""
+            CASE DbFieldType.Blob
+            CASE DbFieldType.VarBinary
+            CASE DbFieldType.General
+            CASE DbFieldType.Picture
+                RETURN (BINARY)""
+            OTHERWISE
+                RETURN NIL
+            END SWITCH
+        ENDIF
+
+        SWITCH targetType
+        CASE DbFieldType.Integer
+            IF newVal:IsNumeric
+                RETURN System.Convert.ToInt32(Math.Round( ;
+                    System.Convert.ToDouble(newVal:Value, CultureInfo.InvariantCulture), ;
+                    MidpointRounding.AwayFromZero))
+            ENDIF
+            VAR intText := newVal:ToString():Trim()
+            IF Int32.TryParse(intText, NumberStyles.Integer, CultureInfo.InvariantCulture, OUT VAR parsedInt)
+                RETURN parsedInt
+            ENDIF
+            IF Double.TryParse(intText, NumberStyles.Float, CultureInfo.InvariantCulture, OUT VAR parsedIntFloat)
+                RETURN System.Convert.ToInt32(Math.Round(parsedIntFloat, MidpointRounding.AwayFromZero))
+            ENDIF
+            RETURN 0
+        CASE DbFieldType.Number
+        CASE DbFieldType.Float
+        CASE DbFieldType.Double
+            IF newVal:IsNumeric
+                RETURN System.Convert.ToDouble(newVal:Value, CultureInfo.InvariantCulture)
+            ENDIF
+            IF Double.TryParse(newVal:ToString():Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, OUT VAR parsedDouble)
+                RETURN parsedDouble
+            ENDIF
+            RETURN 0.0
+        CASE DbFieldType.Currency
+            IF UsualType(newVal) == __UsualType.Currency
+                RETURN newVal
+            ENDIF
+            IF newVal:IsNumeric
+                RETURN (CURRENCY)System.Convert.ToDecimal(newVal:Value, CultureInfo.InvariantCulture)
+            ENDIF
+            IF Decimal.TryParse(newVal:ToString():Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, OUT VAR parsedDecimal)
+                RETURN (CURRENCY)parsedDecimal
+            ENDIF
+            RETURN (CURRENCY)0
+        CASE DbFieldType.Logic
+            IF UsualType(newVal) == __UsualType.Logic
+                RETURN (LOGIC)newVal
+            ENDIF
+            IF newVal:IsNumeric
+                RETURN System.Convert.ToDouble(newVal:Value, CultureInfo.InvariantCulture) != 0.0
+            ENDIF
+            VAR logicText := newVal:ToString():Trim():ToUpperInvariant()
+            RETURN logicText == ".T." .OR. logicText == "T" .OR. logicText == "TRUE" .OR. ;
+                   logicText == "Y" .OR. logicText == "YES" .OR. logicText == "1"
+        CASE DbFieldType.Date
+            IF UsualType(newVal) == __UsualType.Date
+                RETURN (DATE)newVal
+            ENDIF
+            IF UsualType(newVal) == __UsualType.DateTime
+                RETURN DATE{(System.DateTime)newVal}
+            ENDIF
+            VAR dateText := newVal:ToString():Trim()
+            VAR parsedDate := CToD(dateText)
+            IF !parsedDate:IsEmpty
+                RETURN parsedDate
+            ENDIF
+            IF System.DateTime.TryParse(dateText, CultureInfo.InvariantCulture, DateTimeStyles.None, OUT VAR invariantDate)
+                RETURN DATE{invariantDate}
+            ENDIF
+            RETURN DATE{}
+        CASE DbFieldType.DateTime
+            IF UsualType(newVal) == __UsualType.DateTime
+                RETURN (System.DateTime)newVal
+            ENDIF
+            IF UsualType(newVal) == __UsualType.Date
+                VAR d := (DATE)newVal
+                RETURN IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d)
+            ENDIF
+            VAR dateTimeText := newVal:ToString():Trim()
+            VAR parsedDateTime := CToT(dateTimeText)
+            IF parsedDateTime != System.DateTime.MinValue
+                RETURN parsedDateTime
+            ENDIF
+            IF System.DateTime.TryParse(dateTimeText, CultureInfo.InvariantCulture, DateTimeStyles.None, OUT VAR invariantDateTime)
+                RETURN invariantDateTime
+            ENDIF
+            RETURN System.DateTime.MinValue
+        CASE DbFieldType.Character
+        CASE DbFieldType.VarChar
+        CASE DbFieldType.Memo
+            IF UsualType(newVal) == __UsualType.String
+                RETURN (STRING)newVal
+            ENDIF
+            RETURN System.Convert.ToString(newVal:Value, CultureInfo.InvariantCulture)
+        CASE DbFieldType.Blob
+        CASE DbFieldType.VarBinary
+        CASE DbFieldType.General
+        CASE DbFieldType.Picture
+            IF UsualType(newVal) == __UsualType.Binary
+                RETURN newVal
+            ENDIF
+            IF newVal:Value IS BYTE[] VAR rawBytes
+                RETURN BINARY{rawBytes}
+            ENDIF
+            RETURN (BINARY)newVal:ToString()
+        OTHERWISE
+            RETURN newVal
+        END SWITCH
 
     STATIC METHOD SqlAlterTable(table AS FoxAlterTableContext) AS LOGIC
         VAR areaScope := SqlWorkAreaScope.Capture()
-        IF table == NULL
-            THROW Error{"Invalid ALTER TABLE command"}
-        ENDIF
-        IF table:Mode == FoxAlterMode.AlterTable .OR. table:ColumnInfo == NULL
-            THROW Error{"ALTER TABLE table rules are not supported yet: " + table:TableRules}
-        ENDIF
-        IF !FoxEmbeddedSQL.OpenArea(table:Name)
-            THROW Error{"Table " + table:Name + " not found"}
-        ENDIF
-
-        LOCAL area := RuntimeState.Workareas:FindAlias(table:Name) AS DWORD
-        IF area == 0
-            THROW Error{"Table " + table:Name + " not found"}
-        ENDIF
-        LOCAL oRdd := RuntimeState.Workareas:GetRDD(area) AS IRdd
-        LOCAL column := table:ColumnInfo AS FoxColumnContext
-        LOCAL index := oRdd:FieldIndex(column:Name) AS LONG
-        LOCAL oldFields := NULL AS RddFieldInfo[]
-        IF oRdd IS XSharp.RDD.Workarea VAR oldWorkarea
-            oldFields := oldWorkarea:_Fields
-        ENDIF
-
-        LOCAL newStruct := BuildAlteredTableStructure(table, DbStruct(), index) AS ARRAY
-        LOCAL linkedDbc := ValidateAlterTableLinkedDbc(oRdd) AS STRING
-
-        LOCAL oldFile := (STRING)oRdd:Info(DBI_FULLPATH, NULL) AS STRING
-        LOCAL memoExt := (STRING)oRdd:Info(DBI_MEMOEXT, NULL) AS STRING
-        LOCAL uniquePart := SqlTemporaryNames.NewToken() AS STRING
-        LOCAL tempAlias := SqlTemporaryNames.NewAliasWithToken("SQLALT", uniquePart) AS STRING
-        VAR fileSwap := SqlAlterFileSwapState{oldFile, memoExt, uniquePart}
+        LOCAL oldFile := "" AS STRING
+        LOCAL tempAlias := "" AS STRING
+        LOCAL fileSwap := NULL AS SqlAlterFileSwapState
         LOCAL tableWasClosed := FALSE AS LOGIC
 
         TRY
+            IF table == NULL
+                THROW Error{"Invalid ALTER TABLE command"}
+            ENDIF
+            IF table:Mode == FoxAlterMode.AlterTable .OR. table:ColumnInfo == NULL
+                THROW Error{"ALTER TABLE table rules are not supported yet: " + table:TableRules}
+            ENDIF
+            IF !FoxEmbeddedSQL.OpenArea(table:Name)
+                THROW Error{"Table " + table:Name + " not found"}
+            ENDIF
+
+            VAR oRdd := SqlWorkarea.TryGetRdd(table:Name)
+            IF oRdd == NULL
+                THROW Error{"Table " + table:Name + " not found"}
+            ENDIF
+            LOCAL column := table:ColumnInfo AS FoxColumnContext
+            LOCAL index := oRdd:FieldIndex(column:Name) AS LONG
+            LOCAL oldFields := NULL AS RddFieldInfo[]
+            IF oRdd IS XSharp.RDD.Workarea VAR oldWorkarea
+                oldFields := oldWorkarea:_Fields
+            ENDIF
+
+            LOCAL newStruct := BuildAlteredTableStructure(table, DbStruct(), index) AS ARRAY
+            LOCAL linkedDbc := ValidateAlterTableLinkedDbc(oRdd) AS STRING
+
+            oldFile := (STRING)oRdd:Info(DBI_FULLPATH, NULL)
+            LOCAL memoExt := (STRING)oRdd:Info(DBI_MEMOEXT, NULL) AS STRING
+            LOCAL uniquePart := SqlTemporaryNames.NewToken() AS STRING
+            tempAlias := SqlTemporaryNames.NewAliasWithToken("SQLALT", uniquePart)
+            fileSwap := SqlAlterFileSwapState{oldFile, memoExt, uniquePart}
+
             DbCloseArea(table:Name)
             tableWasClosed := TRUE
 
@@ -814,19 +995,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             fileSwap:CommitBackups()
             RETURN TRUE
         CATCH
-            IF fileSwap:Committed
+            IF fileSwap != NULL .AND. fileSwap:Committed
                 THROW
             ENDIF
-            IF Used(tempAlias)
+            IF !String.IsNullOrEmpty(tempAlias) .AND. Used(tempAlias)
                 DbCloseArea(tempAlias)
             ENDIF
-            IF Used(table:Name)
-                DbCloseArea(table:Name)
+            IF table != NULL .AND. !String.IsNullOrEmpty(table:Name) .AND. Used(table:Name)
+                IF tableWasClosed
+                    DbCloseArea(table:Name)
+                ENDIF
             ENDIF
-            fileSwap:Rollback()
+            fileSwap?:Rollback()
             THROW
         FINALLY
-            fileSwap:CleanupStagedFiles()
+            fileSwap?:CleanupStagedFiles()
             IF tableWasClosed .AND. File.Exists(oldFile) .AND. !Used(table:Name)
                 DbUseArea(TRUE, "DBFVFP", oldFile, table:Name, FALSE, FALSE)
             ENDIF

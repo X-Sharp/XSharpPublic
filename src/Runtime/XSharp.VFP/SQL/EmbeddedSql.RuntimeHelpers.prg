@@ -7,6 +7,7 @@
 USING System
 USING System.Collections.Generic
 USING System.IO
+USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
 
@@ -33,16 +34,17 @@ INTERNAL STATIC CLASS SqlTableFiles
 
     INTERNAL STATIC METHOD CloseAndDeleteCursor(aliasName AS STRING, dbfPath := "" AS STRING) AS VOID
         LOCAL resolvedPath := dbfPath AS STRING
-        IF !String.IsNullOrEmpty(aliasName) .AND. Used(aliasName)
+        VAR rdd := SqlWorkarea.TryGetRdd(aliasName)
+        IF rdd != NULL
             IF String.IsNullOrEmpty(resolvedPath)
                 TRY
-                    resolvedPath := (STRING)(aliasName)->DbInfo(DBI_FULLPATH)
+                    resolvedPath := (STRING)rdd:Info(DBI_FULLPATH, NULL)
                 CATCH AS Exception
                     resolvedPath := ""
                 END TRY
             ENDIF
             TRY
-                (aliasName)->DbCloseArea()
+                RuntimeState.Workareas:CloseArea(rdd:Area)
             CATCH AS Exception
                 NOP
             END TRY
@@ -76,26 +78,6 @@ INTERNAL STATIC CLASS SqlTableFiles
         RETURN tablePath
 
 END CLASS
-
-/// <summary>
-/// Saves and restores the currently selected work area across a TRY/FINALLY scope.
-/// </summary>
-INTERNAL STRUCTURE SqlWorkAreaScope
-    PRIVATE _savedArea AS DWORD
-
-    INTERNAL PROPERTY SavedArea AS DWORD GET SELF:_savedArea
-
-    INTERNAL STATIC METHOD Capture() AS SqlWorkAreaScope
-        LOCAL scope := SqlWorkAreaScope{} AS SqlWorkAreaScope
-        scope:_savedArea := VoDbGetSelect()
-        RETURN scope
-
-    INTERNAL METHOD Restore() AS VOID
-        IF SELF:_savedArea > 0
-            DbSelectArea(SELF:_savedArea)
-        ENDIF
-        RETURN
-END STRUCTURE
 
 INTERNAL CLASS SqlDerivedTableMaterialization
     INTERNAL Query AS FoxSelectContext
@@ -163,10 +145,11 @@ INTERNAL CLASS SqlDerivedTableScope
             FINALLY
                 derivedQuery:TargetCursor := entry:OriginalTargetCursor
             END TRY
-            IF !Used(entry:CursorName)
+            VAR derivedRdd := SqlWorkarea.TryGetRdd(entry:CursorName)
+            IF derivedRdd == NULL
                 THROW Error{missingCursorError}
             ENDIF
-            entry:CursorPath := (STRING)(entry:CursorName)->DbInfo(DBI_FULLPATH)
+            entry:CursorPath := (STRING)derivedRdd:Info(DBI_FULLPATH, NULL)
             SELF:_owner:TableList[sourceIndex] := entry:CursorName
             SELF:_owner:TableAliases[sourceAlias] := entry:CursorName
             IF sourceIndex > 0 .AND. !SELF:_owner:HasNestedJoinGroups

@@ -47,8 +47,8 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         ENDIF
         RETURN
 
-    INTERNAL METHOD Execute() AS VOID
-        FoxEmbeddedSQL.ExecuteSelect(SELF:Query)
+    INTERNAL METHOD Execute(existsOnly := FALSE AS LOGIC) AS VOID
+        FoxEmbeddedSQL.ExecuteSelect(SELF:Query, NULL, existsOnly)
         RETURN
 
     INTERNAL METHOD Dispose() AS VOID
@@ -275,7 +275,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         result:IsPrepared := FALSE
         TRY
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExistsExecutions)
-            existsExecution:Execute()
+            existsExecution:Execute(IsSimpleExistsQuery(existsQuery))
             VAR existsAlias := existsExecution:Alias
             IF !Used(existsAlias)
                 THROW Error{"EXISTS subquery did not produce a result cursor"}

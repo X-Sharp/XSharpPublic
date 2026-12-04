@@ -6,6 +6,7 @@
 
 USING System
 USING System.Collections.Generic
+USING System.Linq
 USING XSharp.Data
 USING XSharp.Data.Query
 USING XSharp.Internal
@@ -16,21 +17,19 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.VFP
 
-INTERNAL CLASS SqlCorrelatedScalarMemo
-    INTERNAL OuterValueCodeBlocks AS IList<CODEBLOCK>
-    INTERNAL Values AS Dictionary<USUAL[],USUAL>
+INTERNAL CLASS SqlCorrelatedKeyProbe
+    PRIVATE _blocks AS IList<CODEBLOCK>
     PRIVATE _probeKey AS USUAL[]
 
-    INTERNAL CONSTRUCTOR(outerValueCodeBlocks AS IList<CODEBLOCK>)
-        SELF:OuterValueCodeBlocks := outerValueCodeBlocks
-        SELF:Values := Dictionary<USUAL[],USUAL>{SqlEqualityKeyComparer{}}
-        SELF:_probeKey := USUAL[]{outerValueCodeBlocks:Count}
+    INTERNAL CONSTRUCTOR(blocks AS IList<CODEBLOCK>)
+        SELF:_blocks := blocks
+        SELF:_probeKey := USUAL[]{blocks:Count}
         RETURN
 
     INTERNAL METHOD EvaluateProbeKey(hasNullKey OUT LOGIC) AS USUAL[]
         hasNullKey := FALSE
-        FOR LOCAL keyIndex := 1 AS INT TO SELF:OuterValueCodeBlocks:Count
-            VAR value := (USUAL)SELF:OuterValueCodeBlocks[keyIndex - 1]:Eval()
+        FOR LOCAL keyIndex := 1 AS INT TO SELF:_blocks:Count
+            VAR value := (USUAL)SELF:_blocks[keyIndex - 1]:Eval()
             SELF:_probeKey[keyIndex] := value
             IF value:IsNull
                 hasNullKey := TRUE
@@ -38,6 +37,20 @@ INTERNAL CLASS SqlCorrelatedScalarMemo
             ENDIF
         NEXT
         RETURN SELF:_probeKey
+
+END CLASS
+
+INTERNAL CLASS SqlCorrelatedScalarMemo
+    INTERNAL Values AS Dictionary<USUAL[],USUAL>
+    PRIVATE _probe AS SqlCorrelatedKeyProbe
+
+    INTERNAL CONSTRUCTOR(outerValueCodeBlocks AS IList<CODEBLOCK>)
+        SELF:Values := Dictionary<USUAL[],USUAL>{SqlEqualityKeyComparer{}}
+        SELF:_probe := SqlCorrelatedKeyProbe{outerValueCodeBlocks}
+        RETURN
+
+    INTERNAL METHOD EvaluateProbeKey(hasNullKey OUT LOGIC) AS USUAL[]
+        RETURN SELF:_probe:EvaluateProbeKey(OUT hasNullKey)
 
     INTERNAL METHOD StoreValue(probeKey AS USUAL[], value AS USUAL) AS VOID
         VAR storedKey := USUAL[]{probeKey:Length}
@@ -48,43 +61,54 @@ INTERNAL CLASS SqlCorrelatedScalarMemo
         RETURN
 END CLASS
 
-INTERNAL CLASS SqlCorrelatedInPlan
+INTERNAL INTERFACE ISqlCorrelatedWherePlan
+    METHOD Matches() AS LOGIC
+END INTERFACE
+
+INTERNAL CLASS SqlCorrelatedInPlan IMPLEMENTS ISqlCorrelatedWherePlan
     PRIVATE _outerValueCodeBlock AS CODEBLOCK
-    PRIVATE _outerKeyCodeBlocks AS IList<CODEBLOCK>
+    PRIVATE _probe AS SqlCorrelatedKeyProbe
     PRIVATE _innerValues AS Dictionary<USUAL[],HashSet<USUAL>>
-    PRIVATE _probeOuterKey AS USUAL[]
     PRIVATE _isNegated AS LOGIC
 
     INTERNAL CONSTRUCTOR(outerValueCodeBlock AS CODEBLOCK, outerKeyCodeBlocks AS IList<CODEBLOCK>, ;
         innerValues AS Dictionary<USUAL[],HashSet<USUAL>>, isNegated AS LOGIC)
         SELF:_outerValueCodeBlock := outerValueCodeBlock
-        SELF:_outerKeyCodeBlocks := outerKeyCodeBlocks
+        SELF:_probe := SqlCorrelatedKeyProbe{outerKeyCodeBlocks}
         SELF:_innerValues := innerValues
-        SELF:_probeOuterKey := USUAL[]{outerKeyCodeBlocks:Count}
         SELF:_isNegated := isNegated
         RETURN
 
-    INTERNAL METHOD Matches() AS LOGIC
+    PUBLIC METHOD Matches() AS LOGIC
         LOCAL outerValue := (USUAL)SELF:_outerValueCodeBlock:Eval() AS USUAL
         LOCAL found := FALSE AS LOGIC
-        LOCAL hasNullKey := FALSE AS LOGIC
-        FOR LOCAL keyIndex := 1 AS INT TO SELF:_outerKeyCodeBlocks:Count
-            VAR keyValue := (USUAL)SELF:_outerKeyCodeBlocks[keyIndex - 1]:Eval()
-            SELF:_probeOuterKey[keyIndex] := keyValue
-            IF keyValue:IsNull
-                hasNullKey := TRUE
-                EXIT
-            ENDIF
-        NEXT
+        VAR probeKey := SELF:_probe:EvaluateProbeKey(OUT VAR hasNullKey)
         IF !hasNullKey .AND. !outerValue:IsNull
             LOCAL innerSet AS HashSet<USUAL>
-            IF SELF:_innerValues:TryGetValue(SELF:_probeOuterKey, OUT innerSet)
+            IF SELF:_innerValues:TryGetValue(probeKey, OUT innerSet)
                 found := innerSet:Contains(outerValue)
             ENDIF
         ENDIF
         // A NULL correlation component makes the correlated equality return no
         // rows. NOT IN therefore complements the empty result set as before.
         RETURN IIF(SELF:_isNegated, !found, found)
+END CLASS
+
+INTERNAL CLASS SqlCorrelatedExistsPlan IMPLEMENTS ISqlCorrelatedWherePlan
+    PRIVATE _keys AS HashSet<USUAL[]>
+    PRIVATE _probe AS SqlCorrelatedKeyProbe
+    PRIVATE _negated AS LOGIC
+
+    INTERNAL CONSTRUCTOR(keys AS HashSet<USUAL[]>, probe AS SqlCorrelatedKeyProbe, negated AS LOGIC)
+        SELF:_keys := keys
+        SELF:_probe := probe
+        SELF:_negated := negated
+        RETURN
+
+    PUBLIC METHOD Matches() AS LOGIC
+        VAR key := SELF:_probe:EvaluateProbeKey(OUT VAR hasNull)
+        VAR found := !hasNull .AND. SELF:_keys:Contains(key)
+        RETURN found != SELF:_negated
 END CLASS
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
@@ -391,6 +415,140 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN SqlExpressionAnalysis.Analyze(expression):ContainsPotentiallyVolatileOperation
     END METHOD
 
+    PRIVATE STATIC METHOD IsSimpleExistsQuery(query AS FoxSelectContext) AS LOGIC
+        RETURN query:TableList:Count == 1 .AND. query:DerivedTables:Count == 0 .AND. ;
+               query:Joins:Count == 0 .AND. query:GroupByItems:Count == 0 .AND. query:HavingClause == NULL .AND. ;
+               query:OrderByClause:Count == 0 .AND. query:UnionBranches:Count == 0 .AND. !query:IsDistinct .AND. ;
+               query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount) .AND. ;
+               !query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
+
+    PRIVATE STATIC METHOD ValidateExistsProjection(query AS FoxSelectContext) AS VOID
+        VAR source := (STRING)query:TableList[0]
+        FOREACH VAR item IN query:SelectList
+            ValidateExistsProjectionExpression(item, query:TableAliases, source)
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD ValidateExistsProjectionExpression(expression AS SqlExpressionContext, ;
+        aliases AS Dictionary<STRING,STRING>, source AS STRING) AS VOID
+        IF expression IS SqlNameExpressionContext VAR field .AND. !field:IsMemoryVariable(aliases)
+            IF String.IsNullOrEmpty(field:Table)
+                IF (source)->FieldPos(field:Name) == 0 .AND. !XSharp.MemVar.TryGet(field:Name, OUT VAR _)
+                    THROW Error{"EXISTS projection column not found: " + field:Name}
+                ENDIF
+            ELSE
+                VAR tableName := ResolveSourceTable(field:Table, aliases)
+                IF !Used(tableName) .OR. (tableName)->FieldPos(field:Name) == 0
+                    THROW Error{"EXISTS projection column not found: " + field:Name}
+                ENDIF
+            ENDIF
+        ELSEIF expression IS SqlWildcardExpressionContext VAR wildcard .AND. ;
+               !String.IsNullOrEmpty(wildcard:Table) .AND. !aliases:ContainsKey(wildcard:Table)
+            THROW Error{"Invalid EXISTS projection alias: " + wildcard:Table}
+        ENDIF
+        expression:ForEachChild({ child => ValidateExistsProjectionExpression(child, aliases, source) })
+        RETURN
+
+    PRIVATE STATIC METHOD TryCreateCorrelatedWherePlan(expression AS SqlExpressionContext, ;
+        aliases AS Dictionary<STRING,STRING>, outerTable AS STRING, allowNegatedIn AS LOGIC) AS ISqlCorrelatedWherePlan
+        VAR root := UnwrapParens(expression)
+        IF root IS SqlSubqueryExpressionContext VAR membership .AND. membership:IsIn() .AND. ;
+           (allowNegatedIn .OR. !membership:IsNegated)
+            RETURN TryCreateCorrelatedInPlan(membership, aliases, outerTable)
+        ENDIF
+        IF !RuntimeState.Optimize
+            RETURN NULL
+        ENDIF
+        LOCAL negated := FALSE AS LOGIC
+        IF root IS SqlPrefixExpressionContext VAR prefix .AND. ;
+           (prefix:Op:Type == XTokenType.NOT .OR. prefix:Op:Type == XTokenType.EXCLAMATIONMARK)
+            root := UnwrapParens(prefix:Expr)
+            negated := TRUE
+        ENDIF
+        IF root IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
+            RETURN TryCreateCorrelatedExistsPlan(existsExpression:Subquery, aliases, outerTable, negated)
+        ENDIF
+        RETURN NULL
+
+    PRIVATE STATIC METHOD TryCreateCorrelatedExistsPlan(query AS FoxSelectContext, aliases AS Dictionary<STRING,STRING>, ;
+        outerTable AS STRING, negated AS LOGIC) AS ISqlCorrelatedWherePlan
+        IF !IsSimpleExistsQuery(query) .OR. !HasExternalSubqueryReference(query, aliases) .OR. ;
+           HasUnsupportedSubqueryCorrelation(query, aliases)
+            RETURN NULL
+        ENDIF
+        VAR innerTable := (STRING)query:TableList[0]
+        IF !Used(innerTable) .OR. Select(innerTable) == Select(outerTable)
+            RETURN NULL
+        ENDIF
+        VAR aggregates := List<SqlAggregateExpressionContext>{}
+        FOREACH VAR item IN query:SelectList
+            CollectAggregates(item, aggregates)
+        NEXT
+        IF aggregates:Count > 0
+            RETURN NULL
+        ENDIF
+        VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
+        VAR remainder := ExtractCorrelatedKeyEqualities(query:WhereClause, query:TableAliases, aliases, keyPairs)
+        IF keyPairs:Count == 0 .OR. HasExternalSubqueryDependency(remainder, query:TableAliases) .OR. ;
+           ContainsPotentiallyVolatileExpression(remainder)
+            RETURN NULL
+        ENDIF
+
+        VAR keyBlocks := BindCorrelatedKeyFields(keyPairs, query:TableAliases, aliases)
+        IF keyBlocks == NULL
+            RETURN NULL
+        ENDIF
+        ValidateExistsProjection(query)
+        VAR resultAlias := SqlTemporaryNames.NewAlias("SQ")
+        VAR keyQuery := CopySelectBranch(query, resultAlias)
+        keyQuery:WhereClause := remainder
+        keyQuery:SelectList := List<SqlExpressionContext>{keyPairs:Count}
+        keyQuery:FieldSelectionList := NULL
+        FOREACH VAR pair IN keyPairs
+            keyQuery:SelectList:Add(pair:InnerField)
+        NEXT
+        VAR keys := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
+        VAR areaScope := SqlWorkAreaScope.Capture()
+        TRY
+            ExecuteSelect(keyQuery)
+            (resultAlias)->DbGoTop()
+            DO WHILE !(resultAlias)->Eof()
+                VAR key := USUAL[]{keyPairs:Count}
+                LOCAL hasNull := FALSE AS LOGIC
+                FOR LOCAL index := 1 AS INT TO keyPairs:Count
+                    key[index] := (USUAL)(resultAlias)->FieldGet(index)
+                    hasNull := hasNull .OR. key[index]:IsNull
+                NEXT
+                IF !hasNull
+                    keys:Add(key)
+                ENDIF
+                (resultAlias)->DbSkip(1)
+            ENDDO
+        FINALLY
+            SqlTableFiles.CloseAndDeleteCursor(resultAlias)
+            areaScope:Restore()
+        END TRY
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedExistsPlans)
+        RETURN SqlCorrelatedExistsPlan{keys, SqlCorrelatedKeyProbe{keyBlocks}, negated}
+
+    PRIVATE STATIC METHOD BindCorrelatedKeyFields(pairs AS IList<SqlEqualityKeyFieldPair>, ;
+        innerAliases AS IDictionary<STRING,STRING>, outerAliases AS IDictionary<STRING,STRING>) AS List<CODEBLOCK>
+        VAR blocks := List<CODEBLOCK>{pairs:Count}
+        FOREACH VAR pair IN pairs
+            VAR outerTable := ResolveSourceTable(pair:OuterField:Table, outerAliases)
+            VAR innerTable := ResolveSourceTable(pair:InnerField:Table, innerAliases)
+            IF !Used(outerTable) .OR. !Used(innerTable) .OR. ;
+               !SqlEqualityKeyFieldsCompatible(outerTable, pair:OuterField:Name, innerTable, pair:InnerField:Name)
+                RETURN NULL
+            ENDIF
+            VAR block := MCompile(pair:OuterField:ToResolvedString(outerAliases))
+            IF block == NULL
+                RETURN NULL
+            ENDIF
+            blocks:Add(block)
+        NEXT
+        RETURN blocks
+
     PRIVATE STATIC METHOD TryCreateCorrelatedInPlan(inExpression AS SqlSubqueryExpressionContext, ;
         outerTableAliases AS Dictionary<STRING,STRING>, outerTableName AS STRING) AS SqlCorrelatedInPlan
         VAR subquery := inExpression:Subquery
@@ -430,32 +588,25 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR innerOnlyWhere := ExtractCorrelatedKeyEqualities(subquery:WhereClause, ;
             subquery:TableAliases, outerTableAliases, correlationKeys)
         LOCAL hasMembershipCorrelation := FALSE AS LOGIC
-        LOCAL outerKeyCodeBlocks := List<CODEBLOCK>{} AS List<CODEBLOCK>
         FOREACH VAR keyPair IN correlationKeys
-            LOCAL pairOuterTable := ResolveSourceTable(keyPair:OuterField:Table, outerTableAliases) AS STRING
-            LOCAL pairInnerTable := ResolveSourceTable(keyPair:InnerField:Table, subquery:TableAliases) AS STRING
-            IF !Used(pairOuterTable) .OR. !Used(pairInnerTable) .OR. ;
-               !SqlEqualityKeyFieldsCompatible(pairOuterTable, keyPair:OuterField:Name, ;
-                                               pairInnerTable, keyPair:InnerField:Name)
-                RETURN NULL
-            ENDIF
             IF keyPair:OuterField:ToResolvedString(outerTableAliases):Equals( ;
                outerValue:ToResolvedString(outerTableAliases), StringComparison.OrdinalIgnoreCase) .AND. ;
                keyPair:InnerField:ToResolvedString(subquery:TableAliases):Equals( ;
                innerValue:ToResolvedString(subquery:TableAliases), StringComparison.OrdinalIgnoreCase)
                 hasMembershipCorrelation := TRUE
+                EXIT
             ENDIF
-            VAR keyCodeBlock := MCompile(keyPair:OuterField:ToResolvedString(outerTableAliases))
-            IF keyCodeBlock == NULL
-                RETURN NULL
-            ENDIF
-            outerKeyCodeBlocks:Add(keyCodeBlock)
         NEXT
         IF correlationKeys:Count < 1 .OR. !hasMembershipCorrelation .OR. ;
            (innerOnlyWhere != NULL .AND. ;
             (HasExternalSubqueryDependency(innerOnlyWhere, subquery:TableAliases) .OR. ;
              ContainsPotentiallyVolatileExpression(innerOnlyWhere) .OR. ;
              ContainsInSubqueryExpression(innerOnlyWhere)))
+            RETURN NULL
+        ENDIF
+
+        VAR outerKeyCodeBlocks := BindCorrelatedKeyFields(correlationKeys, subquery:TableAliases, outerTableAliases)
+        IF outerKeyCodeBlocks == NULL
             RETURN NULL
         ENDIF
 

@@ -1821,7 +1821,7 @@ FUNCTION TestExplicitTargetDelete() AS VOID
     CREATE CURSOR del_target (Id I)
     CREATE CURSOR del_source (Id I)
     INSERT INTO del_target VALUES (1)
-    INSERT INTO del_target VALUES (2)
+    INSERT INTO del_target VALUES (cutoff)
     INSERT INTO del_target VALUES (3)
 
     DELETE del_target FROM del_source
@@ -1857,7 +1857,7 @@ FUNCTION TestExplicitTargetDelete() AS VOID
 
     SELECT del_source
     DbSetFilter(NULL)
-    DELETE WHERE Id = 2
+    DELETE WHERE FIELD->Id = 2
     Xunit.Assert.Equal(2, (INT)_TALLY)
     SET DELETED ON
     DELETE del_target FROM del_source
@@ -1922,6 +1922,76 @@ FUNCTION TestDeleteJoin() AS VOID
     ENDIF
     RETURN
 
+FUNCTION UnexpectedExistsProjection(value AS USUAL) AS USUAL
+    THROW Exception{"EXISTS evaluated its unused projection: " + value:ToString()}
+
+FUNCTION TestCorrelatedExists() AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR ex_target (Id I, Grp I NULL, Bucket I)
+    CREATE CURSOR ex_source (Grp I NULL, Bucket I, Flag I)
+    INSERT INTO ex_target VALUES (1, 7, 1)
+    INSERT INTO ex_target VALUES (2, 7, 1)
+    INSERT INTO ex_target VALUES (3, 7, 2)
+    INSERT INTO ex_target VALUES (4, .NULL., 1)
+    INSERT INTO ex_source VALUES (7, 1, 1)
+    INSERT INTO ex_source VALUES (7, 1, 1)
+    INSERT INTO ex_source VALUES (7, 2, 0)
+    INSERT INTO ex_source VALUES (.NULL., 1, 1)
+
+    VAR before := SqlOptimizationCount("CorrelatedExistsPlans")
+    SELECT t.Id FROM ex_target t WHERE EXISTS ;
+        (SELECT UnexpectedExistsProjection(s.Flag) FROM ex_source s WHERE s.Grp = t.Grp AND s.Bucket = t.Bucket AND s.Flag = 1) ;
+        ORDER BY t.Id INTO CURSOR ex_result
+    VerifySqlOptimization("CorrelatedExistsPlans", before)
+    VerifyTable(2, "EXISTS retains duplicate outer matches", TRUE, {{1}, {2}})
+
+    before := SqlOptimizationCount("CorrelatedExistsPlans")
+    SELECT t.Id FROM ex_target t WHERE NOT EXISTS ;
+        (SELECT s.Flag FROM ex_source s WHERE s.Grp = t.Grp AND s.Bucket = t.Bucket AND s.Flag = 1) ;
+        ORDER BY t.Id INTO CURSOR ex_result
+    VerifySqlOptimization("CorrelatedExistsPlans", before)
+    VerifyTable(2, "NOT EXISTS includes NULL probes and rejected residuals", TRUE, {{3}, {4}})
+
+    before := SqlOptimizationCount("CorrelatedExistsPlans")
+    SELECT t.Id FROM ex_target t WHERE t.Id = 3 OR EXISTS ;
+        (SELECT s.Flag FROM ex_source s WHERE s.Grp = t.Grp AND s.Flag = 99) INTO CURSOR ex_result
+    Xunit.Assert.Equal(before, SqlOptimizationCount("CorrelatedExistsPlans"))
+    VerifyTable(1, "Compound predicate keeps the fallback and handles an empty result", TRUE, {{3}})
+
+    FOREACH VAR columnName IN <STRING>{"s.NoSuchColumn", "NoSuchColumn"}
+        LOCAL rejected := FALSE AS LOGIC
+        TRY
+            __SqlSelect("SELECT t.Id FROM ex_target t WHERE EXISTS (SELECT " + columnName + ;
+                " FROM ex_source s WHERE s.Grp = t.Grp) INTO CURSOR ex_result")
+        CATCH error AS Exception
+            rejected := error:Message:IndexOf("NoSuchColumn", StringComparison.OrdinalIgnoreCase) >= 0
+        END TRY
+        Xunit.Assert.True(rejected)
+    NEXT
+
+    before := SqlOptimizationCount("CorrelatedExistsPlans")
+    DELETE FROM ex_target WHERE EXISTS (SELECT s.Flag FROM ex_source s ;
+        WHERE s.Grp = ex_target.Grp AND s.Bucket = ex_target.Bucket AND s.Flag = 1)
+    VerifySqlOptimization("CorrelatedExistsPlans", before)
+    Xunit.Assert.Equal(2, (INT)_TALLY)
+    FOR LOCAL recordNumber := 1 AS INT TO 4
+        ("ex_target")->DbGoto(recordNumber)
+        Xunit.Assert.Equal(recordNumber <= 2, ("ex_target")->Deleted())
+    NEXT
+    before := SqlOptimizationCount("CorrelatedExistsPlans")
+    DELETE FROM ex_target WHERE NOT EXISTS (SELECT s.Flag FROM ex_source s ;
+        WHERE s.Grp = ex_target.Grp AND s.Bucket = ex_target.Bucket AND s.Flag = 1)
+    VerifySqlOptimization("CorrelatedExistsPlans", before)
+    Xunit.Assert.Equal(2, (INT)_TALLY)
+    FOR LOCAL recordNumber := 1 AS INT TO 4
+        ("ex_target")->DbGoto(recordNumber)
+        Xunit.Assert.True(("ex_target")->Deleted())
+    NEXT
+    DbCloseArea("ex_target")
+    DbCloseArea("ex_source")
+    RETURN
+
 FUNCTION TestDeleteSubqueryPredicates() AS VOID
     LOCAL limitId := 4 AS INT
     SET OPTIMIZE ON
@@ -1930,7 +2000,7 @@ FUNCTION TestDeleteSubqueryPredicates() AS VOID
     CREATE CURSOR dq_source (Id I NULL)
     INSERT INTO dq_target VALUES (1)
     INSERT INTO dq_target VALUES (2)
-    INSERT INTO dq_target VALUES (4)
+    INSERT INTO dq_target VALUES (limitId)
     INSERT INTO dq_target VALUES (.NULL.)
     INSERT INTO dq_source VALUES (1)
     INSERT INTO dq_source VALUES (2)
@@ -3423,6 +3493,8 @@ FUNCTION TestIntermediateCursorCleanup() AS VOID
         VerifyTable(2, "Correlated IN cleanup test should return its matches", TRUE, {{1}, {2}})
         VerifyTemporarySqlFiles(temporaryDirectory, "", "Closing the correlated result should remove its file")
 
+        TestCorrelatedExists()
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "EXISTS should dispose cursors after success and failure")
         TestDeleteSubqueryPredicates()
         VerifyTemporarySqlFiles(temporaryDirectory, "", "DELETE subqueries should dispose cursors after success and failure")
 

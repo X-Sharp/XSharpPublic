@@ -78,7 +78,7 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL WhereClause AS STRING
     INTERNAL WhereCodeBlock AS CODEBLOCK
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
-    INTERNAL CorrelatedInPlan AS SqlCorrelatedInPlan
+    INTERNAL CorrelatedWherePlan AS ISqlCorrelatedWherePlan
 END CLASS
 
 /// Output configuration and accumulation buffers for SELECT finalization.
@@ -122,6 +122,7 @@ END CLASS
 
 INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC CorrelatedInPlans AS INT
+    INTERNAL STATIC CorrelatedExistsPlans AS INT
     INTERNAL STATIC HashJoins AS INT
     INTERNAL STATIC IndexJoins AS INT
     INTERNAL STATIC ExistsExecutions AS INT
@@ -324,7 +325,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, ;
-        outerJoinState AS SqlOuterJoinRuntimeState) AS VOID
+        outerJoinState AS SqlOuterJoinRuntimeState, existsOnly := FALSE AS LOGIC) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL target := IIF(String.IsNullOrEmpty(selectCtx:TargetCursor), "QUERYRESULT", AllTrim(selectCtx:TargetCursor)) AS STRING
         LOCAL targetAlreadyOpen := Used(target) AS LOGIC
@@ -332,7 +333,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         TRY
             ValidateSelectSubqueries(selectCtx)
             derivedScope:Materialize("DT", TRUE)
-            ExecuteSelectCore(selectCtx, outerJoinState)
+            ExecuteSelectCore(selectCtx, outerJoinState, existsOnly)
         CATCH
             IF !targetAlreadyOpen .AND. Used(target)
                 (target)->DbCloseArea()
@@ -353,7 +354,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN FALSE
 
     PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext, ;
-        outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS VOID
+        outerJoinState AS SqlOuterJoinRuntimeState, existsOnly AS LOGIC) AS VOID
         IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
             ExecuteUnionSelect(selectCtx)
             RETURN
@@ -391,6 +392,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL resultCreated := FALSE AS LOGIC
 
         TRY
+            IF existsOnly
+                ValidateExistsProjection(selectCtx)
+                selectCtx := CopySelectBranch(selectCtx, selectCtx:TargetCursor)
+                selectCtx:SelectList := List<SqlExpressionContext>{}
+                selectCtx:SelectList:Add(SqlLiteralExpressionContext{} { Token := XSqlLexer{"1"}:AllTokens()[0] })
+                selectCtx:FieldSelectionList := NULL
+            ENDIF
             // Prepare uncorrelated projection subqueries once. Correlated values are
             // deferred until their current outer row or group is positioned.
             LOCAL scalarMemos := Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>{} ;
@@ -629,14 +637,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         plan:HasWhereClause := TRUE
-        IF SqlOptimizationsEnabled() .AND. tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
-           selectCtx:WhereClause IS SqlSubqueryExpressionContext VAR correlatedInExpression .AND. ;
-           correlatedInExpression:IsIn()
-            plan:CorrelatedInPlan := TryCreateCorrelatedInPlan( ;
-                correlatedInExpression, selectCtx:TableAliases, (STRING)tableNames[1])
+        IF SqlOptimizationsEnabled() .AND. tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0
+            plan:CorrelatedWherePlan := TryCreateCorrelatedWherePlan( ;
+                selectCtx:WhereClause, selectCtx:TableAliases, (STRING)tableNames[1], TRUE)
         ENDIF
 
-        IF plan:CorrelatedInPlan == NULL
+        IF plan:CorrelatedWherePlan == NULL
             plan:HasCorrelatedWhere := HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases)
             LOCAL preparationMode := IIF(plan:HasCorrelatedWhere, ;
                 SqlSubqueryPreparationMode.DeferCorrelated, ;
@@ -674,7 +680,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.IndexedOr AS LOGIC
         LOCAL hasCorrelatedWhere := wherePlan:HasCorrelatedWhere AS LOGIC
         LOCAL threeValueWhere := wherePlan:ThreeValueWhere AS SqlExpressionPlan
-        LOCAL correlatedInPlan := wherePlan:CorrelatedInPlan AS SqlCorrelatedInPlan
+        LOCAL correlatedWherePlan := wherePlan:CorrelatedWherePlan AS ISqlCorrelatedWherePlan
         LOCAL onPredicates := state:JoinPlan:OnPredicates AS List<SqlExpressionPlan>
         LOCAL hasOuterJoinRows := state:OuterJoinState != NULL .AND. state:OuterJoinState:OuterJoinRows != NULL AS LOGIC
         LOCAL checkJoinOn := !hasOuterJoinRows .AND. onPredicates:Count > 0 AS LOGIC
@@ -718,12 +724,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
 
             IF includeRecord .AND. hasWhereClause
-                IF hasCorrelatedWhere .AND. correlatedInPlan == NULL
+                IF hasCorrelatedWhere .AND. correlatedWherePlan == NULL
                     PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, ;
                         SqlSubqueryPreparationMode.RefreshCorrelated, NULL, subqueryResults)
                 ENDIF
-                IF correlatedInPlan != NULL
-                    includeRecord := correlatedInPlan:Matches()
+                IF correlatedWherePlan != NULL
+                    includeRecord := correlatedWherePlan:Matches()
                 ELSEIF threeValueWhere != NULL
                     IF useSingleTableBitmap
                         LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() AS LONG

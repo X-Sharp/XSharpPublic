@@ -512,7 +512,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL recordCount := (LONG)RecCount() AS LONG
         LOCAL predicate := NULL AS SqlExpressionPlan
         LOCAL candidates := NULL AS RecordBitmap
-        LOCAL correlatedIn := NULL AS SqlCorrelatedInPlan
+        LOCAL correlatedPlan := NULL AS ISqlCorrelatedWherePlan
         LOCAL matchingRecords := NULL AS List<LONG>
         LOCAL subqueryResults := NULL AS SqlSubqueryResultStore
         VAR optimize := RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
@@ -525,12 +525,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 VAR correlated := HasCorrelatedInSubquery(whereClause, aliases)
                 IF correlated
                     matchingRecords := List<LONG>{}
-                    IF optimize .AND. UnwrapParens(whereClause) IS SqlSubqueryExpressionContext VAR inExpression .AND. ;
-                       inExpression:IsIn() .AND. !inExpression:IsNegated
-                        correlatedIn := TryCreateCorrelatedInPlan(inExpression, aliases, targetAlias)
+                    IF optimize
+                        correlatedPlan := TryCreateCorrelatedWherePlan(whereClause, aliases, targetAlias, FALSE)
                     ENDIF
                 ENDIF
-                IF correlatedIn == NULL
+                IF correlatedPlan == NULL
                     subqueryResults := SqlSubqueryResultStore{}
                     VAR preparationMode := IIF(correlated, SqlSubqueryPreparationMode.DeferCorrelated, ;
                         SqlSubqueryPreparationMode.ExecuteImmediately)
@@ -542,7 +541,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     candidates := bitmap
                 ENDIF
             ENDIF
-            IF correlatedIn == NULL
+            IF correlatedPlan == NULL
                 predicate := SqlExpressionExecutor.CompilePredicate(whereClause, ;
                     SqlExpressionEvaluationContext{aliases, NULL, subqueryResults})
             ENDIF
@@ -558,11 +557,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
             IF PositionVisibleSqlRecord(targetAlias, recordNumber, respectDeleted)
-                IF matchingRecords != NULL .AND. correlatedIn == NULL
+                IF matchingRecords != NULL .AND. correlatedPlan == NULL
                     PrepareSubqueryExpression(whereClause, aliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
                         NULL, subqueryResults)
                 ENDIF
-                VAR matches := IIF(correlatedIn != NULL, correlatedIn:Matches(), ;
+                VAR matches := IIF(correlatedPlan != NULL, correlatedPlan:Matches(), ;
                     predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
                 IF matches
                     IF matchingRecords != NULL

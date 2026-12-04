@@ -609,7 +609,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         multiTableWhereCandidates := NULL AS SqlMultiTableWhereCandidates) AS SqlSelectAccessPlan
         LOCAL hasWhereClause := wherePlan:HasWhereClause AS LOGIC
         LOCAL hasCorrelatedWhere := wherePlan:HasCorrelatedWhere AS LOGIC
-        LOCAL hasCorrelatedInPlan := wherePlan:CorrelatedInPlan != NULL AS LOGIC
+        LOCAL hasCorrelatedWherePlan := wherePlan:CorrelatedWherePlan != NULL AS LOGIC
         LOCAL optimizationsEnabled := SqlOptimizationsEnabled() AS LOGIC
         LOCAL predicateBitmap := NULL AS RecordBitmap
         LOCAL predicateBitmapIsExact := FALSE AS LOGIC
@@ -621,10 +621,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL hasOuterJoinRows := outerJoinState != NULL .AND. outerJoinState:OuterJoinRows != NULL AS LOGIC
 
         IF TryBuildMembershipCandidatePlan(selectCtx, tableNames, optimizationsEnabled, hasWhereClause, ;
-            hasCorrelatedInPlan, subqueryResults, OUT candidateRows)
+            hasCorrelatedWherePlan, subqueryResults, OUT candidateRows)
             usesMembershipCandidates := TRUE
             candidateStrategy := SqlSelectCandidateStrategy.MembershipCandidates
-        ELSEIF optimizationsEnabled .AND. hasWhereClause .AND. !hasCorrelatedWhere .AND. !hasCorrelatedInPlan .AND. ;
+        ELSEIF optimizationsEnabled .AND. hasWhereClause .AND. !hasCorrelatedWhere .AND. !hasCorrelatedWherePlan .AND. ;
                tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
                TryBuildNegatedBitmap(selectCtx, (STRING)tableNames[1], OUT predicateBitmap, OUT predicateBitmapIsExact)
             candidateStrategy := SqlSelectCandidateStrategy.NegatedBitmap
@@ -637,7 +637,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 candidateStrategy := SqlSelectCandidateStrategy.IndexedOr
             ELSE
                 candidateStrategy := TryBuildBitmapOrMultiTablePlan(selectCtx, tableNames, optimizationsEnabled, ;
-                    hasWhereClause, hasCorrelatedWhere, hasCorrelatedInPlan, joinPlan, hasLeftOuterJoin, ;
+                    hasWhereClause, hasCorrelatedWhere, hasCorrelatedWherePlan, joinPlan, hasLeftOuterJoin, ;
                     multiTableWhereCandidates, OUT predicateBitmap, OUT candidateRows, OUT hasVolatilePredicate)
             ENDIF
         ENDIF
@@ -668,7 +668,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         LOCAL fallbackReason := DetermineAccessFallbackReason(candidateStrategy, optimizationsEnabled, ;
-            hasWhereClause, hasCorrelatedInPlan, hasCorrelatedWhere, hasOuterJoinRows, ;
+            hasWhereClause, hasCorrelatedWherePlan, hasCorrelatedWhere, hasOuterJoinRows, ;
             joinPlan, hasVolatilePredicate) AS SqlSelectAccessFallbackReason
 
         VAR accessPlan := SqlSelectAccessPlan{rowSource, predicateBitmap, candidateStrategy, fallbackReason, ;
@@ -677,10 +677,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN accessPlan
 
     PRIVATE STATIC METHOD TryBuildMembershipCandidatePlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
-        optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, hasCorrelatedInPlan AS LOGIC, ;
+        optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, hasCorrelatedWherePlan AS LOGIC, ;
         subqueryResults AS SqlSubqueryResultStore, candidateRows OUT Dictionary<STRING,List<LONG>>) AS LOGIC
         candidateRows := NULL
-        IF !optimizationsEnabled .OR. !hasWhereClause .OR. hasCorrelatedInPlan .OR. ;
+        IF !optimizationsEnabled .OR. !hasWhereClause .OR. hasCorrelatedWherePlan .OR. ;
            tableNames:Count != 1 .OR. selectCtx:Joins:Count != 0
             RETURN FALSE
         ENDIF
@@ -985,7 +985,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         outerJoinState AS SqlOuterJoinRuntimeState) AS SqlMultiTableWhereCandidates
         IF !SqlOptimizationsEnabled() .OR. tableNames == NULL .OR. tableNames:Count <= 1 .OR. ;
            !wherePlan:HasWhereClause .OR. wherePlan:HasCorrelatedWhere .OR. ;
-           wherePlan:CorrelatedInPlan != NULL .OR. hasOuterJoin .OR. ;
+           wherePlan:CorrelatedWherePlan != NULL .OR. hasOuterJoin .OR. ;
            (outerJoinState != NULL .AND. outerJoinState:OuterJoinRows != NULL)
             RETURN NULL
         ENDIF
@@ -1019,7 +1019,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD TryBuildBitmapOrMultiTablePlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
         optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, hasCorrelatedWhere AS LOGIC, ;
-        hasCorrelatedInPlan AS LOGIC, joinPlan AS SqlSelectJoinPlan, hasLeftOuterJoin AS LOGIC, ;
+        hasCorrelatedWherePlan AS LOGIC, joinPlan AS SqlSelectJoinPlan, hasLeftOuterJoin AS LOGIC, ;
         multiTableWhereCandidates AS SqlMultiTableWhereCandidates, ;
         predicateBitmap OUT RecordBitmap, candidateRows OUT Dictionary<STRING,List<LONG>>, ;
         hasVolatilePredicate OUT LOGIC) AS SqlSelectCandidateStrategy
@@ -1031,7 +1031,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN SqlSelectCandidateStrategy.Unfiltered
         ENDIF
 
-        IF tableNames:Count == 1 .AND. !hasCorrelatedInPlan
+        IF tableNames:Count == 1 .AND. !hasCorrelatedWherePlan
             LOCAL tableName := (STRING)tableNames[1] AS STRING
             VAR areaScope := SqlWorkAreaScope.Capture()
             (tableName)->DbSelectArea()
@@ -1098,7 +1098,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN SqlSelectCandidateStrategy.Unfiltered
 
     PRIVATE STATIC METHOD DetermineAccessFallbackReason(candidateStrategy AS SqlSelectCandidateStrategy, ;
-        optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, hasCorrelatedInPlan AS LOGIC, ;
+        optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, hasCorrelatedWherePlan AS LOGIC, ;
         hasCorrelatedWhere AS LOGIC, hasOuterJoinRows AS LOGIC, joinPlan AS SqlSelectJoinPlan, ;
         hasVolatilePredicate AS LOGIC) AS SqlSelectAccessFallbackReason
         IF candidateStrategy != SqlSelectCandidateStrategy.Unfiltered
@@ -1108,7 +1108,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN SqlSelectAccessFallbackReason.OptimizationsDisabled
         ELSEIF !hasWhereClause
             RETURN SqlSelectAccessFallbackReason.NoPredicate
-        ELSEIF hasCorrelatedInPlan
+        ELSEIF hasCorrelatedWherePlan
             RETURN SqlSelectAccessFallbackReason.AlternativePlan
         ELSEIF hasCorrelatedWhere
             RETURN SqlSelectAccessFallbackReason.CorrelatedPredicate

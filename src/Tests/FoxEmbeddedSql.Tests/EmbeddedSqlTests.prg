@@ -376,5 +376,10 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD OuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestOuterAndGroupedJoinOptimization(disableOptimizations) }, disableOptimizations)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations) }, disableOptimizations)
+            RETURN
     END CLASS
 END NAMESPACE

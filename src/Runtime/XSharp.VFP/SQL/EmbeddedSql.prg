@@ -549,7 +549,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR analysis := SqlExpressionAnalysis.Analyze(whereClause)
             IF analysis:ContainsSubquery
                 ValidateNestedSubqueries(whereClause, aliases)
-                ValidateDeleteCorrelation(whereClause, aliases, targetAlias)
+                ValidateDeleteCorrelation(whereClause, aliases)
                 VAR correlated := HasCorrelatedInSubquery(whereClause, aliases)
                 IF correlated
                     matchingRecords := List<LONG>{}
@@ -611,21 +611,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN deletedCount
 
     PRIVATE STATIC METHOD ValidateDeleteCorrelation(expression AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>, targetAlias AS STRING) AS VOID
+        aliases AS Dictionary<STRING,STRING>) AS VOID
         IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. ;
            HasExternalSubqueryReference(subqueryExpression:Subquery, aliases)
             VAR query := subqueryExpression:Subquery
             IF query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0
                 THROW Error{"Correlated DELETE subqueries require one base source"}
             ENDIF
-            VAR source := (STRING)query:TableList[0]
-            IF String.Equals(source, targetAlias, StringComparison.OrdinalIgnoreCase) .OR. ;
-               (Used(source) .AND. Select(source) == Select(targetAlias)) .OR. ;
-               String.Equals(Path.GetFileNameWithoutExtension(source), targetAlias, StringComparison.OrdinalIgnoreCase)
-                THROW Error{"Correlated DELETE subqueries require a source distinct from the target"}
-            ENDIF
         ENDIF
-        expression:ForEachChild({ child => ValidateDeleteCorrelation(child, aliases, targetAlias) })
+        expression:ForEachChild({ child => ValidateDeleteCorrelation(child, aliases) })
         RETURN
 
     PRIVATE STATIC METHOD DeleteSqlRecord(targetRdd AS IRdd, recordNumber AS LONG) AS LOGIC

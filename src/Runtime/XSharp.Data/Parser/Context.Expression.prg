@@ -8,6 +8,7 @@ USING System
 USING System.Collections.Generic
 USING System.Text
 USING System.Diagnostics
+USING XSharp.Data.Query
 USING XSharp.RDD.Support
 USING XSharp.RDD.Enums
 
@@ -261,16 +262,8 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
 
     /// Helper method to check if a field exists in a table
     PRIVATE STATIC METHOD FieldInTable(tableName AS STRING, fieldName AS STRING) AS LOGIC
-        IF String.Equals(Alias(), tableName, StringComparison.OrdinalIgnoreCase)
-            RETURN FieldPos(fieldName) > 0
-        ENDIF
-
-        VAR area := RuntimeState.Workareas:FindAlias(tableName)
-        IF area > 0
-            RETURN (tableName)->FieldPos(fieldName) > 0
-        ENDIF
-
-        RETURN FALSE
+        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+        RETURN rdd != NULL .AND. rdd:FieldIndex(fieldName) > 0
 END CLASS
 
 /// Aggregate call represented in the expression tree so SELECT, HAVING, and

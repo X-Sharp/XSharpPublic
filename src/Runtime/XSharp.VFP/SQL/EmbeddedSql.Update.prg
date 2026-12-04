@@ -46,10 +46,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL sourceContext := updateContext:FromContext AS FoxSelectContext
         LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
+        LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext} AS SqlSourceWorkAreaScope
 
         TRY
             VAR targetInfo := ResolveUpdateTarget(updateContext, sourceContext)
-            PrepareUpdateSources(sourceContext, targetInfo, derivedScope, ;
+            PrepareUpdateSources(sourceContext, targetInfo, derivedScope, sourceWorkAreaScope, ;
                 OUT VAR executionContext, OUT VAR outerRuntimeState, OUT VAR aliases, OUT VAR sourceRows)
 
             VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases, outerRuntimeState?:NullExtendedTables)
@@ -65,6 +66,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             _TALLY := updatedCount
             RETURN TRUE
         FINALLY
+            sourceWorkAreaScope:Dispose()
             derivedScope:Dispose()
             areaScope:Restore()
         END TRY
@@ -88,8 +90,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         info:TargetArea := targetSourceName
         FOR LOCAL sourceIndex := 0 AS INT TO sourceContext:TableList:Count - 1
-            IF String.Equals((STRING)sourceContext:TableList[sourceIndex], targetSourceName, ;
-                             StringComparison.OrdinalIgnoreCase)
+            LOCAL sourceAlias := IIF(sourceContext:SourceAliases != NULL .AND. ;
+                sourceIndex < sourceContext:SourceAliases:Count .AND. ;
+                !String.IsNullOrEmpty(sourceContext:SourceAliases[sourceIndex]), ;
+                sourceContext:SourceAliases[sourceIndex], (STRING)sourceContext:TableList[sourceIndex]) AS STRING
+            IF String.Equals(sourceAlias, info:TargetAlias, StringComparison.OrdinalIgnoreCase)
                 info:TargetSourceIndex := sourceIndex
                 EXIT
             ENDIF
@@ -128,6 +133,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareUpdateSources(sourceContext AS FoxSelectContext, ;
         targetInfo AS SqlUpdateTargetInfo, derivedScope AS SqlDerivedTableScope, ;
+        sourceWorkAreaScope AS SqlSourceWorkAreaScope, ;
         executionContext OUT FoxSelectContext, outerRuntimeState OUT SqlOuterJoinRuntimeState, ;
         aliases OUT Dictionary<STRING,STRING>, sourceRows OUT List<LONG[]>) AS VOID
         executionContext := NULL
@@ -147,6 +153,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         derivedScope:Materialize("UPD", FALSE, ;
             { query => ExpandDatabaseViews(query, HashSet<STRING>{StringComparer.OrdinalIgnoreCase}) }, ;
             "UPDATE derived table did not produce a result cursor")
+
+        LOCAL reservedWorkAreas := IIF(targetInfo:TargetSourceIndex < 0, <STRING>{targetInfo:TargetArea}, NULL) AS IEnumerable<STRING>
+        sourceWorkAreaScope:OpenDuplicateSources(reservedWorkAreas, targetInfo:TargetSourceIndex)
 
         FOR LOCAL sourceIndex := 0 AS INT TO sourceContext:TableList:Count - 1
             VAR sourceName := (STRING)sourceContext:TableList[sourceIndex]

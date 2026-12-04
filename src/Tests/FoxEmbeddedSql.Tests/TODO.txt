@@ -5,14 +5,12 @@
 [SELECT] Decide whether default cursor alias without INTO should remain QUERYRESULT (X# compatibility) or switch to VFP 9 Query (read-only), and whether TOP without ORDER BY / per-branch UNION TOP remain X# extensions.
 [SELECT] Support LOCAL arrays in SELECT INTO ARRAY (currently MemVar-only despite [NeedsAccessToLocals(TRUE)]).
 [SELECT] Verify VFP work-area behavior for automatically opened closed DBF sources on failure across aliases, joins, and subqueries (auto-opened sources now close in FINALLY on SELECT failure).
-[JOIN] Support self-joins with separate workareas (USE ... AGAIN) so self-joins and self-correlated subqueries do not collide on a single workarea pointer.
 [JOIN] Add build-side hash-join cardinality swapping and nested-loop crossover cost selection beyond IndexJoin-vs-HashJoin selection.
 [DERIVED] Verify nested and multiple derived tables with grouping, ordering, UNION, aliases, and joins; expand coverage beyond basic derived UNION + ORDER BY.
 [SUBQUERY] Extend correlation beyond immediate-parent WHERE patterns to supported SELECT, HAVING, JOIN ON, and multi-level outer scopes, plus unqualified outer column references.
-[SUBQUERY] Extend DELETE subqueries to separate-source statements and correlated self-reads. Verify and align inner source filter behavior with VFP, which ignores work-area filters in DELETE subqueries. Support multiple distinct DELETE sources and table aliases.
+[SUBQUERY] Extend DELETE subqueries to separate-source statements. Verify and align inner source filter behavior with VFP, which ignores work-area filters in DELETE subqueries. Support multiple distinct DELETE sources and table aliases.
 [SUBQUERY] Expand decorrelation and memoization to correlated UNION subqueries and single-pass correlated scalar precomputation; avoid per-row on-disk temp DBFs for remaining non-decorrelated subqueries.
 [DDL/DML] Enable [NeedsAccessToLocals(TRUE)] for __SqlInsertFromSQL and __SqlInsertMemVar (fixing LOCAL variable access in DML).
-[DDL/DML] Support UPDATE FROM target-alias self-joins.
 [DDL/DML] Implement CREATE TABLE/CURSOR parsed-but-ignored features: CREATE DBF, CODEPAGE = n, FROM ARRAY, AUTOINC NEXTVALUE/STEP, PRIMARY KEY/UNIQUE/FOREIGN KEY/REFERENCES/CHECK/DEFAULT persistence, exclusive open, and failure cleanup.
 [DDL/DML] Extend ALTER TABLE beyond single-column ADD/ALTER/DROP to VFP Mode 2 (SET/DROP DEFAULT/CHECK/NULL), table rules/indexes/relations, RENAME COLUMN, SET DELETED record preservation, cursor DBI_ISTEMPORARY, and atomic DBC+DBF rollback.
 [DDL/DML] Complete INSERT parity: _TALLY on all 5 INSERT forms, 2D arrays in INSERT FROM ARRAY, non-Empty objects in INSERT FROM NAME, and column/value count validation in INSERT VALUES.

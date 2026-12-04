@@ -695,8 +695,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF SqlOptimizationsEnabled() .AND. tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
            (selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Inner .OR. ;
             selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Cross) .AND. ;
-           (selectCtx:Joins[0]:OnClause == NULL .OR. !ContainsPotentiallyVolatileExpression(selectCtx:Joins[0]:OnClause)) .AND. ;
-           !((STRING)tableNames[1]):Equals((STRING)tableNames[2], StringComparison.OrdinalIgnoreCase)
+           (selectCtx:Joins[0]:OnClause == NULL .OR. !ContainsPotentiallyVolatileExpression(selectCtx:Joins[0]:OnClause))
             VAR outerTable := (STRING)tableNames[1]
             VAR innerTable := (STRING)tableNames[2]
             VAR outerTables := List<STRING>{1}

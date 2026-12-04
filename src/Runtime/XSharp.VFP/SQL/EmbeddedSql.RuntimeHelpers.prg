@@ -178,6 +178,249 @@ INTERNAL CLASS SqlDerivedTableScope
         RETURN
 END CLASS
 
+INTERNAL CLASS SqlSourceWorkAreaEntry
+    INTERNAL SourceIndex AS INT
+    INTERNAL SourceAlias AS STRING
+    INTERNAL OriginalTableName AS STRING
+    INTERNAL OriginalAliasTarget AS STRING
+    INTERNAL OriginalJoinTableName AS STRING
+    INTERNAL CloneAlias AS STRING
+    INTERNAL IsSnapshot AS LOGIC
+    INTERNAL TempPath AS STRING
+END CLASS
+
+/// <summary>
+/// Opens separate read-only workareas (USE ... AGAIN semantics) for duplicate
+/// source occurrences in self-joins and for inner sources that collide with
+/// reserved outer workareas in correlated subqueries or UPDATE FROM statements.
+/// Patches the owning FoxSelectContext for execution and restores original
+/// metadata while closing opened workareas on Dispose.
+/// </summary>
+INTERNAL CLASS SqlSourceWorkAreaScope
+    PRIVATE _owner AS FoxSelectContext
+    PRIVATE _entries AS List<SqlSourceWorkAreaEntry>
+
+    INTERNAL CONSTRUCTOR(owner AS FoxSelectContext)
+        SELF:_owner := owner
+        SELF:_entries := List<SqlSourceWorkAreaEntry>{}
+        RETURN
+
+    INTERNAL METHOD OpenDuplicateSources(reservedWorkAreas := NULL AS IEnumerable<STRING>, ;
+        preferredOriginalIndex := -1 AS INT) AS VOID
+        IF SELF:_owner == NULL .OR. SELF:_owner:TableList == NULL .OR. SELF:_owner:TableList:Count == 0
+            RETURN
+        ENDIF
+
+        LOCAL tableCount := SELF:_owner:TableList:Count AS INT
+        VAR seenSourceAliases := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        FOR LOCAL i := 0 AS INT TO tableCount - 1
+            VAR sourceAlias := SELF:GetSourceAlias(i)
+            IF !seenSourceAliases:Add(sourceAlias)
+                THROW Error{"Duplicate source alias in FROM clause: " + sourceAlias}
+            ENDIF
+        NEXT
+
+        VAR claimedNames := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        VAR claimedAreas := HashSet<DWORD>{}
+        IF reservedWorkAreas != NULL
+            FOREACH VAR reserved IN reservedWorkAreas
+                IF !String.IsNullOrWhiteSpace(reserved)
+                    claimedNames:Add(reserved)
+                    VAR reservedRdd := SqlWorkarea.TryGetRdd(reserved)
+                    IF reservedRdd != NULL .AND. reservedRdd:Area > 0
+                        claimedAreas:Add(reservedRdd:Area)
+                    ENDIF
+                ENDIF
+            NEXT
+        ENDIF
+
+        IF preferredOriginalIndex >= 0 .AND. preferredOriginalIndex < tableCount
+            SELF:ProcessSourceIndex(preferredOriginalIndex, claimedNames, claimedAreas)
+        ENDIF
+        FOR LOCAL sourceIndex := 0 AS INT TO tableCount - 1
+            IF sourceIndex == preferredOriginalIndex
+                LOOP
+            ENDIF
+            SELF:ProcessSourceIndex(sourceIndex, claimedNames, claimedAreas)
+        NEXT
+        RETURN
+
+    PRIVATE METHOD GetSourceAlias(sourceIndex AS INT) AS STRING
+        IF SELF:_owner:SourceAliases != NULL .AND. sourceIndex < SELF:_owner:SourceAliases:Count .AND. ;
+           !String.IsNullOrEmpty(SELF:_owner:SourceAliases[sourceIndex])
+            RETURN SELF:_owner:SourceAliases[sourceIndex]
+        ENDIF
+        RETURN (STRING)SELF:_owner:TableList[sourceIndex]
+
+    PRIVATE METHOD ProcessSourceIndex(sourceIndex AS INT, claimedNames AS HashSet<STRING>, ;
+        claimedAreas AS HashSet<DWORD>) AS VOID
+        VAR tableName := (STRING)SELF:_owner:TableList[sourceIndex]
+        IF SELF:_owner:DerivedTables != NULL .AND. SELF:_owner:DerivedTables:ContainsKey(tableName)
+            RETURN
+        ENDIF
+        VAR sourceAlias := SELF:GetSourceAlias(sourceIndex)
+        VAR existingRdd := SqlWorkarea.TryGetRdd(tableName)
+        LOCAL collides := claimedNames:Contains(tableName) .OR. ;
+            (existingRdd != NULL .AND. existingRdd:Area > 0 .AND. claimedAreas:Contains(existingRdd:Area)) AS LOGIC
+
+        IF !collides
+            claimedNames:Add(tableName)
+            IF existingRdd != NULL .AND. existingRdd:Area > 0
+                claimedAreas:Add(existingRdd:Area)
+            ENDIF
+            RETURN
+        ENDIF
+
+        VAR cloneAlias := SqlTemporaryNames.NewAlias("SA")
+        OpenAgainWorkArea(tableName, cloneAlias, OUT VAR isSnapshot, OUT VAR tempPath)
+
+        VAR entry := SqlSourceWorkAreaEntry{}
+        entry:SourceIndex := sourceIndex
+        entry:SourceAlias := sourceAlias
+        entry:OriginalTableName := tableName
+        entry:OriginalAliasTarget := IIF(SELF:_owner:TableAliases:TryGetValue(sourceAlias, OUT VAR currentTarget), ;
+            currentTarget, tableName)
+        IF sourceIndex > 0 .AND. !SELF:_owner:HasNestedJoinGroups .AND. sourceIndex - 1 < SELF:_owner:Joins:Count
+            entry:OriginalJoinTableName := SELF:_owner:Joins[sourceIndex - 1]:TableName
+        ENDIF
+        entry:CloneAlias := cloneAlias
+        entry:IsSnapshot := isSnapshot
+        entry:TempPath := tempPath
+        SELF:_entries:Add(entry)
+
+        SELF:_owner:TableList[sourceIndex] := cloneAlias
+        SELF:_owner:TableAliases[sourceAlias] := cloneAlias
+        IF sourceIndex > 0 .AND. !SELF:_owner:HasNestedJoinGroups .AND. sourceIndex - 1 < SELF:_owner:Joins:Count
+            SELF:_owner:Joins[sourceIndex - 1]:TableName := cloneAlias
+        ENDIF
+
+        claimedNames:Add(cloneAlias)
+        VAR cloneRdd := SqlWorkarea.TryGetRdd(cloneAlias)
+        IF cloneRdd != NULL .AND. cloneRdd:Area > 0
+            claimedAreas:Add(cloneRdd:Area)
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD OpenAgainWorkArea(tableName AS STRING, cloneAlias AS STRING, ;
+        isSnapshot OUT LOGIC, tempPath OUT STRING) AS VOID
+        isSnapshot := FALSE
+        tempPath := ""
+        VAR areaScope := SqlWorkAreaScope.Capture()
+        TRY
+            VAR baseRdd := SqlWorkarea.TryGetRdd(tableName)
+            IF baseRdd != NULL
+                baseRdd:Flush()
+                LOCAL canShare := baseRdd IS Workarea VAR wa .AND. wa:Shared AS LOGIC
+                LOCAL fullPath := (STRING)baseRdd:Info(DBI_FULLPATH, NULL) AS STRING
+                LOCAL driver := IIF(String.IsNullOrEmpty(baseRdd:Driver), "DBFVFP", baseRdd:Driver) AS STRING
+                LOCAL filterText := "" AS STRING
+                VAR filterObj := baseRdd:Info(DBI_DBFILTER, NULL)
+                IF filterObj != NULL
+                    filterText := filterObj:ToString()
+                ENDIF
+
+                IF canShare .AND. !String.IsNullOrEmpty(fullPath) .AND. File.Exists(fullPath)
+                    LOCAL opened := FALSE AS LOGIC
+                    TRY
+                        opened := DbUseArea(TRUE, driver, fullPath, cloneAlias, TRUE, TRUE) .AND. ;
+                                  SqlWorkarea.TryGetRdd(cloneAlias) != NULL
+                    CATCH AS Exception
+                        opened := FALSE
+                    END TRY
+                    IF opened
+                        IF !String.IsNullOrWhiteSpace(filterText)
+                            VAR cloneRdd := SqlWorkarea.TryGetRdd(cloneAlias)
+                            SqlWorkarea.SelectAreaFast(cloneRdd:Area)
+                            DbSetFilter(filterText)
+                        ENDIF
+                        RETURN
+                    ENDIF
+                ENDIF
+
+                isSnapshot := TRUE
+                CreateSnapshotFromRdd(baseRdd, cloneAlias, OUT tempPath)
+                RETURN
+            ENDIF
+
+            IF !DbUseArea(TRUE, "DBFVFP", tableName, cloneAlias, TRUE, TRUE) .OR. ;
+               SqlWorkarea.TryGetRdd(cloneAlias) == NULL
+                THROW Error{"Could not open table: " + tableName}
+            ENDIF
+        FINALLY
+            areaScope:Restore()
+        END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD CreateSnapshotFromRdd(baseRdd AS IRdd, cloneAlias AS STRING, ;
+        tempPath OUT STRING) AS VOID
+        tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
+        VAR areaScope := SqlWorkAreaScope.Capture()
+        LOCAL savedRecNo := (LONG)baseRdd:RecNo AS LONG
+        LOCAL wasBof := baseRdd:BoF AS LOGIC
+        LOCAL wasEof := baseRdd:EoF AS LOGIC
+        TRY
+            SqlWorkarea.SelectAreaFast(baseRdd:Area)
+            VAR sourceStruct := DbStruct()
+            IF !DbCreate(tempPath, sourceStruct, "DBFVFP", TRUE, cloneAlias)
+                THROW Error{"Could not create temporary snapshot for source: " + baseRdd:Alias}
+            ENDIF
+            VAR cloneRdd := SqlWorkarea.GetRddRequired(cloneAlias, "source snapshot")
+            LOCAL fieldCount := baseRdd:FieldCount AS INT
+            baseRdd:GoTop()
+            DO WHILE !baseRdd:EoF
+                SqlWorkarea.AppendChecked(cloneRdd, TRUE)
+                FOR LOCAL col := 1 AS INT TO fieldCount
+                    VAR val := baseRdd:GetValue(col)
+                    SqlWorkarea.PutValueChecked(cloneRdd, col, IIF(val == NULL .OR. val == DBNull.Value, NULL, val))
+                NEXT
+                baseRdd:Skip(1)
+            ENDDO
+            cloneRdd:GoTop()
+        CATCH
+            SqlTableFiles.CloseAndDeleteCursor(cloneAlias, tempPath)
+            THROW
+        FINALLY
+            IF wasBof .AND. !wasEof
+                baseRdd:GoTop()
+                baseRdd:Skip(-1)
+            ELSEIF wasEof
+                baseRdd:GoBottom()
+                baseRdd:Skip(1)
+            ELSEIF savedRecNo > 0
+                baseRdd:GoTo((DWORD)savedRecNo)
+            ENDIF
+            areaScope:Restore()
+        END TRY
+        RETURN
+
+    INTERNAL METHOD Dispose() AS VOID
+        FOR LOCAL entryIndex := SELF:_entries:Count - 1 AS INT DOWNTO 0
+            VAR entry := SELF:_entries[entryIndex]
+            IF SELF:_owner != NULL
+                SELF:_owner:TableList[entry:SourceIndex] := entry:OriginalTableName
+                SELF:_owner:TableAliases[entry:SourceAlias] := entry:OriginalAliasTarget
+                IF entry:SourceIndex > 0 .AND. !SELF:_owner:HasNestedJoinGroups .AND. ;
+                   entry:SourceIndex - 1 < SELF:_owner:Joins:Count
+                    SELF:_owner:Joins[entry:SourceIndex - 1]:TableName := entry:OriginalJoinTableName
+                ENDIF
+            ENDIF
+            IF entry:IsSnapshot
+                SqlTableFiles.CloseAndDeleteCursor(entry:CloneAlias, entry:TempPath)
+            ELSE
+                VAR cloneRdd := SqlWorkarea.TryGetRdd(entry:CloneAlias)
+                IF cloneRdd != NULL
+                    TRY
+                        RuntimeState.Workareas:CloseArea(cloneRdd:Area)
+                    CATCH AS Exception
+                        NOP
+                    END TRY
+                ENDIF
+            ENDIF
+        NEXT
+        SELF:_entries:Clear()
+        RETURN
+END CLASS
+
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     /// <summary>

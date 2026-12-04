@@ -78,7 +78,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF !expressionFacts:ContainsSubquery
                 projection:ResolvedExpression := expression:ToResolvedString(selectCtx:TableAliases)
             ELSE
-                projection:HasCorrelatedSubquery := HasCorrelatedProjectionSubquery(expression)
+                projection:HasCorrelatedSubquery := HasCorrelatedProjectionSubquery(expression, selectCtx:TableAliases)
             ENDIF
 
             LOCAL fieldInfo := projection:FieldDefinition AS ARRAY

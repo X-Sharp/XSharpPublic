@@ -1922,6 +1922,81 @@ FUNCTION TestDeleteJoin() AS VOID
     ENDIF
     RETURN
 
+FUNCTION TestDeleteSubqueryPredicates() AS VOID
+    LOCAL limitId := 4 AS INT
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR dq_target (Id I NULL)
+    CREATE CURSOR dq_source (Id I NULL)
+    INSERT INTO dq_target VALUES (1)
+    INSERT INTO dq_target VALUES (2)
+    INSERT INTO dq_target VALUES (4)
+    INSERT INTO dq_target VALUES (.NULL.)
+    INSERT INTO dq_source VALUES (1)
+    INSERT INTO dq_source VALUES (2)
+    INSERT INTO dq_source VALUES (2)
+    INSERT INTO dq_source VALUES (.NULL.)
+
+    DELETE FROM dq_target WHERE Id NOT IN (SELECT Id FROM dq_source)
+    Xunit.Assert.Equal(0, (INT)_TALLY)
+    DELETE FROM dq_target WHERE Id NOT IN (SELECT Id FROM dq_source WHERE Id = 99)
+    VerifyDeleteSubqueryRows(TRUE, TRUE, TRUE, TRUE)
+    DELETE FROM dq_target WHERE Id = (SELECT Id FROM dq_source WHERE Id = 1)
+    VerifyDeleteSubqueryRows(TRUE, FALSE, FALSE, FALSE)
+    DELETE FROM dq_target WHERE Id = ANY (SELECT Id FROM dq_source)
+    VerifyDeleteSubqueryRows(TRUE, TRUE, FALSE, FALSE)
+
+    SELECT dq_source
+    DELETE FROM dq_target WHERE Id = m.limitId OR EXISTS (SELECT dq_source.Id FROM dq_source WHERE dq_source.Id = dq_target.Id)
+    Xunit.Assert.True(String.Equals(Alias(), "dq_source", StringComparison.OrdinalIgnoreCase))
+    VerifyDeleteSubqueryRows(TRUE, TRUE, TRUE, FALSE)
+    DELETE FROM dq_target WHERE NOT EXISTS (SELECT dq_source.Id FROM dq_source WHERE dq_source.Id = dq_target.Id)
+    VerifyDeleteSubqueryRows(FALSE, FALSE, TRUE, TRUE)
+
+    DELETE FROM dq_target WHERE dq_target.Id NOT IN (SELECT dq_source.Id FROM dq_source WHERE dq_source.Id = dq_target.Id)
+    VerifyDeleteSubqueryRows(FALSE, FALSE, TRUE, TRUE)
+    ("dq_target")->DbGoto(1)
+    ("dq_target")->__DbDelete()
+    SET DELETED ON
+    VAR before := SqlOptimizationCount("CorrelatedInPlans")
+    DELETE FROM dq_target WHERE dq_target.Id IN (SELECT dq_source.Id FROM dq_source WHERE dq_source.Id = dq_target.Id)
+    VerifySqlOptimization("CorrelatedInPlans", before)
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    SET DELETED OFF
+    SELECT dq_target
+    RECALL ALL
+
+    SELECT dq_source
+    LOCAL rejected := FALSE AS LOGIC
+    TRY
+        DELETE FROM dq_target WHERE dq_target.Id = (SELECT dq_source.Id FROM dq_source WHERE dq_source.Id = dq_target.Id)
+    CATCH error AS Exception
+        rejected := error:Message:Contains("more than one record")
+    END TRY
+    Xunit.Assert.True(rejected)
+    Xunit.Assert.True(String.Equals(Alias(), "dq_source", StringComparison.OrdinalIgnoreCase))
+    FOR LOCAL recordNumber := 1 AS LONG TO 4
+        ("dq_target")->DbGoto(recordNumber)
+        Xunit.Assert.False(("dq_target")->Deleted())
+    NEXT
+    DbCloseArea("dq_target")
+    DbCloseArea("dq_source")
+    RETURN
+
+FUNCTION VerifyDeleteSubqueryRows(first AS LOGIC, second AS LOGIC, third AS LOGIC, fourth AS LOGIC) AS VOID
+    VAR expected := <LOGIC>{first, second, third, fourth}
+    LOCAL count := 0 AS LONG
+    FOR LOCAL recordNumber := 1 AS INT TO expected:Length
+        ("dq_target")->DbGoto(recordNumber)
+        Xunit.Assert.Equal(expected[recordNumber], ("dq_target")->Deleted())
+        IF expected[recordNumber]
+            count++
+        ENDIF
+    NEXT
+    Xunit.Assert.Equal(count, (LONG)_TALLY)
+    RECALL ALL IN dq_target
+    RETURN
+
 FUNCTION TestDeleteInSubquery() AS VOID
     CREATE CURSOR delete_in_target (Id I, Value C(12))
     CREATE CURSOR delete_in_source (Id I)
@@ -1981,15 +2056,8 @@ FUNCTION TestDeleteInSubquery() AS VOID
         THROW Exception{"DELETE IN with an empty result must preserve all unmatched target rows"}
     ENDIF
 
-    LOCAL unsupportedNotInRejected := FALSE AS LOGIC
-    TRY
-        DELETE FROM delete_in_target WHERE Id NOT IN (SELECT Id FROM delete_in_source)
-    CATCH ex AS Exception
-        unsupportedNotInRejected := ex:Message:Contains("positive IN")
-    END TRY
-    IF !unsupportedNotInRejected
-        THROW Exception{"DELETE NOT IN should fail clearly until it is implemented"}
-    ENDIF
+    DELETE FROM delete_in_target WHERE Id NOT IN (SELECT Id FROM delete_in_source)
+    Xunit.Assert.Equal(2, (INT)_TALLY)
 
     IF Used("delete_in_target")
         DbCloseArea("delete_in_target")
@@ -3354,6 +3422,9 @@ FUNCTION TestIntermediateCursorCleanup() AS VOID
             "Correlated IN optimization should dispose its inner cursor")
         VerifyTable(2, "Correlated IN cleanup test should return its matches", TRUE, {{1}, {2}})
         VerifyTemporarySqlFiles(temporaryDirectory, "", "Closing the correlated result should remove its file")
+
+        TestDeleteSubqueryPredicates()
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "DELETE subqueries should dispose cursors after success and failure")
 
         LOCAL arrayResult AS __FoxArray
         arrayResult := __FoxArray{1, 1}

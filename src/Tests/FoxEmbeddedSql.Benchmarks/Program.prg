@@ -68,6 +68,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseDelete", { warmup, runs => SparseDeleteBenchmark(warmup, runs) }})
 
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseUpdateFrom", { warmup, runs => SparseUpdateFromBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedDelete", { warmup, runs => CorrelatedDeleteBenchmark(warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
         IF benchmark:Key:IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
@@ -265,6 +266,47 @@ FUNCTION SparseUpdateFromBenchmark(warmups AS INT, iterations AS INT) AS VOID
             UPDATE bench_upd_target SET Qty = 0 WHERE Id = 500
         NEXT
         VAR label := IIF(useHash, "Hash join", "Nested scan")
+        Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms")
+    NEXT
+    RETURN
+
+FUNCTION CorrelatedDeleteBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR bench_dq_target (Id I)
+    CREATE CURSOR bench_dq_source (Id I)
+    FOR LOCAL rowNumber := 1 AS INT TO 50
+        INSERT INTO bench_dq_target VALUES (rowNumber)
+        INSERT INTO bench_dq_source VALUES (rowNumber * 2)
+    NEXT
+
+    FOREACH VAR optimized IN <LOGIC>{TRUE, FALSE}
+        AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, !optimized)
+        VAR samples := List<REAL8>{iterations}
+        VAR timer := Stopwatch{}
+        FOR LOCAL sample := -warmups AS INT TO iterations - 1
+            VAR before := SqlOptimizationCount("CorrelatedInPlans")
+            timer:Restart()
+            DELETE FROM bench_dq_target WHERE bench_dq_target.Id IN ;
+                (SELECT bench_dq_source.Id FROM bench_dq_source WHERE bench_dq_source.Id = bench_dq_target.Id)
+            timer:Stop()
+            VerifySqlOptimization("CorrelatedInPlans", before)
+            IF _TALLY != 25
+                THROW Exception{"Unexpected correlated DELETE tally"}
+            ENDIF
+            SELECT bench_dq_target
+            FOR LOCAL rowNumber := 1 AS INT TO 50
+                DbGoto(rowNumber)
+                IF Deleted() != (rowNumber % 2 == 0)
+                    THROW Exception{"Correlated DELETE changed an unexpected record"}
+                ENDIF
+            NEXT
+            RECALL ALL
+            IF sample >= 0
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        NEXT
+        VAR label := IIF(optimized, "Decorrelated IN", "Per-row subquery")
         Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms")
     NEXT
     RETURN

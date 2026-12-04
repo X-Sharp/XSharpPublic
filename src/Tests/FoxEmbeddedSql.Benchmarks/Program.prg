@@ -69,6 +69,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
 
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseUpdateFrom", { warmup, runs => SparseUpdateFromBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedDelete", { warmup, runs => CorrelatedDeleteBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedExists", { warmup, runs => CorrelatedExistsBenchmark(warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
         IF benchmark:Key:IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
@@ -309,4 +310,42 @@ FUNCTION CorrelatedDeleteBenchmark(warmups AS INT, iterations AS INT) AS VOID
         VAR label := IIF(optimized, "Decorrelated IN", "Per-row subquery")
         Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms")
     NEXT
+    RETURN
+
+FUNCTION CorrelatedExistsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_ex_outer (Id I)
+    CREATE CURSOR bench_ex_inner (Id I)
+    FOR LOCAL rowNumber := 1 AS INT TO 50
+        INSERT INTO bench_ex_outer VALUES (rowNumber)
+        INSERT INTO bench_ex_inner VALUES (rowNumber * 2)
+    NEXT
+    ReportBenchmark("SELECT o.Id FROM bench_ex_outer o WHERE EXISTS " + ;
+        "(SELECT i.Id FROM bench_ex_inner i WHERE i.Id = o.Id) ORDER BY o.Id INTO CURSOR bench_ex_result", ;
+        "bench_ex_result", warmups, iterations, { => VerifyExistsBenchmarkRows() }, TRUE, ;
+        { disabled => CaptureExistsBenchmarkDiagnostics(disabled) })
+    RETURN
+
+FUNCTION VerifyExistsBenchmarkRows() AS VOID
+    IF RecCount() != 25
+        THROW Exception{"Unexpected correlated EXISTS row count"}
+    ENDIF
+    FOR LOCAL rowNumber := 1 AS INT TO 25
+        DbGoto(rowNumber)
+        IF FieldGet(1) != rowNumber * 2
+            THROW Exception{"Correlated EXISTS returned an unexpected row"}
+        ENDIF
+    NEXT
+    RETURN
+
+FUNCTION CaptureExistsBenchmarkDiagnostics(disabled AS LOGIC) AS Action
+    VAR plans := SqlOptimizationCount("CorrelatedExistsPlans")
+    VAR executions := SqlOptimizationCount("ExistsExecutions")
+    RETURN { => VerifyExistsBenchmarkDiagnostics(disabled, plans, executions) }
+
+FUNCTION VerifyExistsBenchmarkDiagnostics(disabled AS LOGIC, plans AS INT, executions AS INT) AS VOID
+    VerifySqlOptimization("CorrelatedExistsPlans", plans)
+    IF SqlOptimizationCount("ExistsExecutions") - executions != IIF(disabled, 50, 0)
+        THROW Exception{"Unexpected number of per-row EXISTS executions"}
+    ENDIF
     RETURN

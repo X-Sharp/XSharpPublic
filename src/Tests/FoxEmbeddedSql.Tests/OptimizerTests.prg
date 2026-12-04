@@ -2039,13 +2039,13 @@ FUNCTION TestVariableAndMemVarInvariantOptimization() AS VOID
         LOCAL nTarget := 25 AS INT
         LOCAL seeksBefore := QueryOptimizerIndexSeekCount() AS INT
         SELECT Id FROM vm_tbl WHERE Id = nTarget INTO CURSOR vm_res
-        VerifyTable(1, "Unqualified LOCAL invariant must optimize and match row 25", TRUE, {{25}})
+        VerifyTable(1, "Unqualified LOCAL invariant must optimize and match row 25", TRUE, {{nTarget}})
         VerifyIndexEqualitySeek(seeksBefore, enabled)
 
         LOCAL Id := 25 AS INT
         seeksBefore := QueryOptimizerIndexSeekCount()
         SELECT Id FROM vm_tbl WHERE Id = m.Id INTO CURSOR vm_res
-        VerifyTable(1, "m.Id shadowing column Id must resolve LHS to column and RHS to local", TRUE, {{25}})
+        VerifyTable(1, "m.Id shadowing column Id must resolve LHS to column and RHS to local", TRUE, {{Id}})
         VerifyIndexEqualitySeek(seeksBefore, enabled)
 
         // 2. PRIVATE MemVar and pure function over m.var (UPPER(m.lcSearch)) against expression index.
@@ -2068,15 +2068,16 @@ FUNCTION TestVariableAndMemVarInvariantOptimization() AS VOID
         LOCAL nHi := 12 AS INT
         LOCAL boundedBefore := QueryOptimizerDiagnostic("BoundedRangeScans") AS INT
         SELECT Id FROM vm_tbl WHERE Id BETWEEN m.nLo AND m.nHi ORDER BY Id INTO CURSOR vm_res
-        VerifyTable(3, "BETWEEN m.nLo AND m.nHi must optimize", TRUE, {{10}, {11}, {12}})
+        VerifyTable(3, "BETWEEN m.nLo AND m.nHi must optimize", TRUE, {{nLo}, {nLo + 1}, {nHi}})
         IF enabled .AND. QueryOptimizerDiagnostic("BoundedRangeScans") <= boundedBefore
             THROW Exception{"Expected BoundedRangeScans to increment for BETWEEN m.nLo AND m.nHi"}
         ENDIF
 
         LOCAL uNull := .NULL. AS USUAL
+        Xunit.Assert.True(IsNull(uNull))
         LOCAL inBefore := QueryOptimizerDiagnostic("InListSeeks") AS INT
         SELECT Id FROM vm_tbl WHERE Id IN (m.nLo, m.uNull, m.nHi) ORDER BY Id INTO CURSOR vm_res
-        VerifyTable(2, "IN (m.nLo, m.uNull, m.nHi) must skip NULL variable item safely", TRUE, {{10}, {12}})
+        VerifyTable(2, "IN (m.nLo, m.uNull, m.nHi) must skip NULL variable item safely", TRUE, {{nLo}, {nHi}})
         IF enabled .AND. QueryOptimizerDiagnostic("InListSeeks") <= inBefore
             THROW Exception{"Expected InListSeeks to increment for variable IN list"}
         ENDIF
@@ -2087,10 +2088,10 @@ FUNCTION TestVariableAndMemVarInvariantOptimization() AS VOID
 
         // 4. Regression: m.var inside a non-correlated subquery must NOT throw a false correlation error.
         CREATE CURSOR vm_child (ParentId I, Score I)
-        INSERT INTO vm_child VALUES (10, 90)
+        LOCAL nMinScore := 80 AS INT
+        INSERT INTO vm_child VALUES (10, nMinScore + 10)
         INSERT INTO vm_child VALUES (25, 40)
         INSERT INTO vm_child VALUES (30, 95)
-        LOCAL nMinScore := 80 AS INT
         SELECT Id FROM vm_tbl WHERE Id IN (SELECT c.ParentId FROM vm_child c WHERE c.Score >= m.nMinScore) ;
             ORDER BY Id INTO CURSOR vm_res
         VerifyTable(2, "m.var inside non-correlated IN subquery must succeed", TRUE, {{10}, {30}})
@@ -2516,7 +2517,7 @@ FUNCTION TestSingleTableUpdate(disableOptimizations AS LOGIC) AS VOID
         CREATE CURSOR upd_caller (Id I)
         UPDATE upd_one SET Qty = 0
         Xunit.Assert.Equal(0, (INT)_TALLY)
-        INSERT INTO upd_one VALUES (1, 10, 'apple')
+        INSERT INTO upd_one VALUES (cutoff, 10, 'apple')
         INSERT INTO upd_one VALUES (1, 20, .NULL.)
         INSERT INTO upd_one VALUES (2, 30, 'pear')
         INSERT INTO upd_one VALUES (1, 15, 'plum')
@@ -2584,7 +2585,7 @@ FUNCTION TestSingleTableDelete(disableOptimizations AS LOGIC) AS VOID
         SET OPTIMIZE ON
         CREATE CURSOR del_one (Id I, Qty I, Note C(8) NULL)
         CREATE CURSOR del_keys (Id I)
-        INSERT INTO del_one VALUES (1, 10, 'apple')
+        INSERT INTO del_one VALUES (cutoff, 10, 'apple')
         INSERT INTO del_one VALUES (1, 30, .NULL.)
         INSERT INTO del_one VALUES (2, 20, 'pear')
         INSERT INTO del_one VALUES (1, 15, 'plum')

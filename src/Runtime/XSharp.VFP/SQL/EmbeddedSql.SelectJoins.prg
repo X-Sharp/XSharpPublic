@@ -696,7 +696,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             outerTables:Add(outerTable)
 
             LOCAL allowWhereEquiKeys := wherePlan != NULL .AND. wherePlan:HasWhereClause .AND. ;
-                !wherePlan:HasCorrelatedWhere .AND. wherePlan:CorrelatedInPlan == NULL .AND. ;
+                !wherePlan:HasCorrelatedWhere .AND. wherePlan:CorrelatedWherePlan == NULL .AND. ;
                 (multiTableWhereCandidates == NULL .OR. !multiTableWhereCandidates:HasVolatilePredicate) .AND. ;
                 !ContainsPotentiallyVolatileExpression(selectCtx:WhereClause) AS LOGIC
 

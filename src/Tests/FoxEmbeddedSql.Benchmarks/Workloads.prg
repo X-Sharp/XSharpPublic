@@ -158,14 +158,14 @@ FUNCTION RushmoreTypedOrBenchmark(warmups AS INT, iterations AS INT) AS VOID
     RETURN
 
 FUNCTION RushmoreBetweenRangeBenchmark(warmups AS INT, iterations AS INT) AS VOID
-    CREATE CURSOR rm_between_bench (Id I, Score I)
+    CREATE CURSOR rm_between_bench (Id I, Score I, DayVal D)
     TRY
         FOR LOCAL rowIndex := 1 AS INT TO 20000
-            INSERT INTO rm_between_bench VALUES (rowIndex, rowIndex)
+            INSERT INTO rm_between_bench VALUES (rowIndex, rowIndex, SToD("20240101") + (rowIndex % 1000))
         NEXT
         DbSelectArea("rm_between_bench")
-        IF !DbCreateOrder("ScoreTag",, "Score")
-            THROW Exception{"Failed to create BETWEEN benchmark order"}
+        IF !DbCreateOrder("ScoreTag",, "Score") .OR. !DbCreateOrder("DayTag",, "DayVal")
+            THROW Exception{"Failed to create BETWEEN benchmark orders"}
         ENDIF
         OrdSetFocus(0)
         DbGoTop()
@@ -181,11 +181,30 @@ FUNCTION RushmoreBetweenRangeBenchmark(warmups AS INT, iterations AS INT) AS VOI
             "WHERE Score >= 10000 AND Score <= 10050 INTO CURSOR RmBetweenBenchResult" AS STRING
         ReportBenchmark(collapsedQuery, "RmBetweenBenchResult", warmups, iterations, ;
             { => VerifyResultCount(51) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "BoundedRangeScans", 1) })
+
+        Console.WriteLine("  DayVal BETWEEN January 22 noon AND January 23 noon")
+        LOCAL dateQuery := "SELECT COUNT(*) AS MatchCount FROM rm_between_bench " + ;
+            "WHERE DayVal BETWEEN {^2024-01-22 12:00:00} AND {^2024-01-23 12:00:00} INTO CURSOR RmBetweenBenchResult" AS STRING
+        ReportBenchmark(dateQuery, "RmBetweenBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(20) }, TRUE, { disabled => CheckDateRangeWork(disabled) })
     FINALLY
         IF Used("rm_between_bench")
             USE IN rm_between_bench
         ENDIF
     END TRY
+    RETURN
+
+FUNCTION CheckDateRangeWork(disabled AS LOGIC) AS Action
+    VAR checkBounded := CheckQueryDiagnostic(disabled, "BoundedRangeScans", 1)
+    VAR previous := QueryOptimizerDiagnostic("IndexRangeEntriesScanned")
+    RETURN { => VerifyDateRangeWork(checkBounded, previous, disabled) }
+
+FUNCTION VerifyDateRangeWork(checkBounded AS Action, previous AS INT, disabled AS LOGIC) AS VOID
+    checkBounded()
+    VAR scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - previous
+    IF (disabled .AND. scanned != 0) .OR. (!disabled .AND. (scanned < 20 .OR. scanned > 21))
+        THROW Exception{i"Unexpected number of Date index entries scanned: {scanned}"}
+    ENDIF
     RETURN
 
 FUNCTION RushmoreInListBenchmark(warmups AS INT, iterations AS INT) AS VOID

@@ -1610,10 +1610,19 @@ PUBLIC CLASS QueryOptimizer
                 normalizedKey := rawValue
                 RETURN SqlSeekValueStatus.Valid
             ELSEIF rawValue IS DateTime VAR dtVal
-                IF dtVal == DateTime.MinValue .OR. dtVal:TimeOfDay != TimeSpan.Zero
+                VAR day := dtVal:Date
+                IF day == DateTime.MinValue
                     RETURN SqlSeekValueStatus.Unsupported
                 ENDIF
-                normalizedKey := rawValue
+                IF dtVal != day
+                    // A stored Date represents midnight. A time later that day
+                    // moves the lower boundary past it and includes it in the upper boundary.
+                    IF op == XTokenType.EQ .OR. op == XTokenType.EEQ
+                        RETURN SqlSeekValueStatus.Impossible
+                    ENDIF
+                    effectiveInclusive := op == XTokenType.LT .OR. op == XTokenType.LTE
+                ENDIF
+                normalizedKey := day
                 RETURN SqlSeekValueStatus.Valid
             ENDIF
             RETURN SqlSeekValueStatus.Unsupported
@@ -1706,11 +1715,11 @@ PUBLIC CLASS QueryOptimizer
     PRIVATE STATIC METHOD IsDateSeekObject(val AS OBJECT) AS LOGIC
         RETURN val IS IDate .OR. val IS DateTime
 
-    PRIVATE STATIC METHOD ToDateKey(val AS OBJECT) AS DateTime
+    PRIVATE STATIC METHOD ToComparisonDateTime(val AS OBJECT) AS DateTime
         IF val IS IDate VAR d
             RETURN IIF(d:IsEmpty, DateTime.MinValue, DateTime{d:Year, d:Month, d:Day})
         ELSEIF val IS DateTime VAR dt
-            RETURN dt:Date
+            RETURN dt
         ENDIF
         RETURN DateTime.MinValue
 
@@ -1728,7 +1737,7 @@ PUBLIC CLASS QueryOptimizer
             cmp := Convert.ToDouble(leftVal):CompareTo(Convert.ToDouble(rightVal))
             RETURN TRUE
         ELSEIF IsDateSeekObject(leftVal) .AND. IsDateSeekObject(rightVal)
-            cmp := ToDateKey(leftVal):CompareTo(ToDateKey(rightVal))
+            cmp := ToComparisonDateTime(leftVal):CompareTo(ToComparisonDateTime(rightVal))
             RETURN TRUE
         ELSEIF leftVal IS STRING VAR leftStr .AND. rightVal IS STRING VAR rightStr
             IF RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
@@ -1754,7 +1763,7 @@ PUBLIC CLASS QueryOptimizer
             cmp := Convert.ToDouble(leftKey):CompareTo(Convert.ToDouble(rightKey))
             RETURN TRUE
         CASE "D"
-            cmp := ToDateKey(leftKey):CompareTo(ToDateKey(rightKey))
+            cmp := ToComparisonDateTime(leftKey):CompareTo(ToComparisonDateTime(rightKey))
             RETURN TRUE
         CASE "C"
             cmp := String.Compare((STRING)leftKey, (STRING)rightKey, StringComparison.Ordinal)
@@ -1771,7 +1780,7 @@ PUBLIC CLASS QueryOptimizer
         CASE "F"
             RETURN { currentVal, boundVal => ((REAL8)currentVal):CompareTo(Convert.ToDouble(boundVal)) }
         CASE "D"
-            RETURN { currentVal, boundVal => ToDateKey((OBJECT)currentVal):CompareTo(ToDateKey(boundVal)) }
+            RETURN { currentVal, boundVal => ToComparisonDateTime((OBJECT)currentVal):CompareTo(ToComparisonDateTime(boundVal)) }
         CASE "C"
             RETURN { currentVal, boundVal => String.Compare(currentVal:ToString(), (STRING)boundVal, StringComparison.Ordinal) }
         END SWITCH
@@ -1786,7 +1795,7 @@ PUBLIC CLASS QueryOptimizer
         CASE "F"
             RETURN Convert.ToDouble(normalizedKey)
         CASE "D"
-            RETURN ToDateKey(normalizedKey)
+            RETURN ToComparisonDateTime(normalizedKey)
         CASE "C"
             RETURN (STRING)normalizedKey
         END SWITCH

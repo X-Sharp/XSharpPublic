@@ -28,6 +28,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
     INTERNAL Alias AS STRING
     PRIVATE _previousTarget AS STRING
     PRIVATE _areaScope AS SqlWorkAreaScope
+    PRIVATE _sourceWorkAreaScope AS SqlSourceWorkAreaScope
     PRIVATE _addedAliases AS List<STRING>
     PRIVATE _outerNullExtendedTables AS Dictionary<STRING,LOGIC>
 
@@ -37,9 +38,11 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         SELF:Alias := SqlTemporaryNames.NewAlias("SQ")
         SELF:_previousTarget := query:TargetCursor
         SELF:_areaScope := SqlWorkAreaScope.Capture()
+        SELF:_sourceWorkAreaScope := SqlSourceWorkAreaScope{query}
         SELF:_addedAliases := List<STRING>{}
         query:TargetCursor := SELF:Alias
         IF correlated
+            SELF:_sourceWorkAreaScope:OpenDuplicateSources(outerAliases?:Values)
             FOREACH VAR outerAlias IN outerAliases
                 IF !query:TableAliases:ContainsKey(outerAlias:Key)
                     query:TableAliases[outerAlias:Key] := outerAlias:Value
@@ -81,6 +84,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         FOREACH VAR aliasName IN SELF:_addedAliases
             SELF:Query:TableAliases:Remove(aliasName)
         NEXT
+        SELF:_sourceWorkAreaScope?:Dispose()
         SqlTableFiles.CloseAndDeleteCursor(SELF:Alias)
         SELF:_areaScope:Restore()
         RETURN

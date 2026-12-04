@@ -20,7 +20,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD ExecuteOuterJoinSelect(source AS FoxSelectContext, ;
         workAreaSnapshot AS Dictionary<STRING,LONG>, ;
-        inheritedNullTables := NULL AS Dictionary<STRING,LOGIC>) AS VOID
+        inheritedNullTables := NULL AS Dictionary<STRING,LOGIC>, ;
+        sourceWorkAreaScope := NULL AS SqlSourceWorkAreaScope) AS VOID
         LOCAL sourceSet := PrepareSelectSources(source:TableList) AS SqlSelectSourceSet
         LOCAL resultAlias := IIF(String.IsNullOrEmpty(source:TargetCursor), ;
             "QUERYRESULT", AllTrim(source:TargetCursor)) AS STRING
@@ -28,7 +29,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR runtimeState := CreateOuterJoinRuntimeState(source, -1, workAreaSnapshot, inheritedNullTables)
             runtimeState:OuterJoinRows := BuildLeftJoinRows(source, FALSE, runtimeState)
             runtimeState:ResetNullState()
-            ExecuteSelectCore(source, runtimeState, FALSE)
+            ExecuteSelectCore(source, runtimeState, FALSE, sourceWorkAreaScope)
             DbSelectArea(resultAlias)
         FINALLY
             sourceSet:CloseNewlyOpenedSources()
@@ -145,7 +146,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 joinContext:Kind == FoxSelectJoinKind.Right .OR. joinContext:Kind == FoxSelectJoinKind.Full
             VAR joinedRows := List<LONG[]>{}
             VAR matchedRightRecords := HashSet<LONG>{}
-            VAR rightAliasesLeft := ContainsTableBefore(tableNames, rightTableName, joinIndex + 1)
             VAR outOfScopeTargets := BuildOutOfScopeJoinSnapshotTargets(selectCtx, joinIndex, runtimeState)
             VAR rightBitmap := TryGetJoinSourceBitmap(whereBitmaps, rightTableName, !hasOuter)
             IF rightBitmap != NULL
@@ -153,7 +153,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
 
             LOCAL rightRecords := NULL AS List<LONG>
-            IF needsRightRecordsList .OR. rightAliasesLeft
+            IF needsRightRecordsList
                 rightRecords := CollectSingleJoinSourceRecords(rightTableName, rightBitmap, physicalRecordOrder)
                 sourceRecords[rightSourceIndex + 1] := rightRecords
             ENDIF
@@ -162,7 +162,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL rightEstCount := IIF(rightRecords != NULL, rightRecords:Count, ;
                 IIF(rightBitmap != NULL, rightBitmap:CountMatches(), (LONG)rightRdd:RecCount)) AS LONG
             TryCreateStepJoinLookup(selectCtx, tableNames, joinIndex, physicalRecordOrder, ;
-                rightAliasesLeft, outOfScopeTargets != NULL, rows:Count, rightEstCount, ;
+                outOfScopeTargets != NULL, rows:Count, rightEstCount, ;
                 rightRecords, rightBitmap, ;
                 { => GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder) }, ;
                 runtimeState?:NullExtendedTables, OUT VAR indexLookup, OUT VAR hashLookup)
@@ -180,10 +180,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOCAL foundMatch := FALSE AS LOGIC
                 LOCAL candidateRecords := rightRecords AS IList<LONG>
 
-                IF !rightAliasesLeft .OR. indexLookup != NULL .OR. hashLookup != NULL
-                    PositionJoinSources(tableNames, tableRdds, leftRow, runtimeState, joinIndex + 1)
-                    ApplyOutOfScopeJoinSnapshotTargets(outOfScopeTargets, runtimeState)
-                ENDIF
+                PositionJoinSources(tableNames, tableRdds, leftRow, runtimeState, joinIndex + 1)
+                ApplyOutOfScopeJoinSnapshotTargets(outOfScopeTargets, runtimeState)
 
                 IF indexLookup != NULL
                     candidateRecords := indexLookup:FindMatches()
@@ -192,9 +190,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
 
                 FOREACH VAR rightRecord IN candidateRecords
-                    IF rightAliasesLeft
-                        PositionJoinSources(tableNames, tableRdds, leftRow, runtimeState, joinIndex + 1)
-                    ENDIF
                     runtimeState?:SetNullExtended(rightTableName, FALSE)
                     rightRdd:GoTo((DWORD)rightRecord)
 
@@ -257,23 +252,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN NULL
 
-    PRIVATE STATIC METHOD ContainsTableBefore(tableNames AS STRING[], targetTable AS STRING, ;
-        leftCount AS INT) AS LOGIC
-        FOR LOCAL i := 1 AS INT TO leftCount
-            IF String.Equals(tableNames[i], targetTable, StringComparison.OrdinalIgnoreCase)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
     PRIVATE STATIC METHOD TryCreateStepJoinLookup(selectCtx AS FoxSelectContext, tableNames AS STRING[], ;
-        joinIndex AS INT, physicalRecordOrder AS LOGIC, rightAliasesLeft AS LOGIC, hasOutOfScopeTargets AS LOGIC, ;
+        joinIndex AS INT, physicalRecordOrder AS LOGIC, hasOutOfScopeTargets AS LOGIC, ;
         leftRowCount AS INT, rightEstCount AS LONG, rightRecords AS IList<LONG>, rightBitmap AS RecordBitmap, ;
         getHashInnerRecords AS Func<IList<LONG>>, nullExtendedTables AS Dictionary<STRING,LOGIC>, ;
         indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup) AS VOID
         indexLookup := NULL
         hashLookup := NULL
-        IF physicalRecordOrder .OR. rightAliasesLeft .OR. leftRowCount <= 0 .OR. rightEstCount <= 0
+        IF physicalRecordOrder .OR. leftRowCount <= 0 .OR. rightEstCount <= 0
             RETURN
         ENDIF
         VAR joinContext := selectCtx:Joins[joinIndex]
@@ -446,16 +432,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         CollectJoinNodeLeaves(node:RightNode, selectCtx, leafIndices, tableNames)
         RETURN
 
-    PRIVATE STATIC METHOD HasTableNameOverlap(leftTables AS IList<STRING>, rightTables AS IList<STRING>) AS LOGIC
-        FOREACH VAR leftTable IN leftTables
-            FOREACH VAR rightTable IN rightTables
-                IF String.Equals(leftTable, rightTable, StringComparison.OrdinalIgnoreCase)
-                    RETURN TRUE
-                ENDIF
-            NEXT
-        NEXT
-        RETURN FALSE
-
     PRIVATE STATIC METHOD CollectGroupedJoinEquiKeys(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING,STRING>, leftTables AS HashSet<STRING>, ;
         rightTables AS HashSet<STRING>, keys AS IList<SqlEqualityKeyFieldPair>) AS VOID
@@ -589,10 +565,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR rightLeaves := List<INT>{}
         VAR rightTables := List<STRING>{}
         CollectJoinNodeLeaves(node:RightNode, selectCtx, rightLeaves, rightTables)
-        VAR hasOverlap := HasTableNameOverlap(leftTables, rightTables)
         VAR outOfScopeTargets := BuildOutOfScopeJoinSnapshotTargetsForNode(node, selectCtx, leftLeaves, rightLeaves, runtimeState)
         LOCAL canOptimize := !physicalRecordOrder .AND. SqlOptimizationsEnabled() .AND. ;
-            node:JoinKind != FoxSelectJoinKind.Cross .AND. !hasOverlap .AND. outOfScopeTargets == NULL .AND. ;
+            node:JoinKind != FoxSelectJoinKind.Cross .AND. outOfScopeTargets == NULL .AND. ;
             node:OnClause != NULL .AND. !ContainsPotentiallyVolatileExpression(node:OnClause) AS LOGIC
 
         // Zero-prescan IndexJoin for an indexed leaf right operand on Inner/Left joins.

@@ -111,6 +111,7 @@ INTERNAL CLASS SqlSelectExecutionState
     INTERNAL SelectContext AS FoxSelectContext
     INTERNAL OuterJoinState AS SqlOuterJoinRuntimeState
     INTERNAL SourceSet AS SqlSelectSourceSet
+    INTERNAL SourceWorkAreaScope AS SqlSourceWorkAreaScope
     INTERNAL TableNames AS ARRAY
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL WherePlan AS SqlSelectWherePlan
@@ -330,10 +331,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL target := IIF(String.IsNullOrEmpty(selectCtx:TargetCursor), "QUERYRESULT", AllTrim(selectCtx:TargetCursor)) AS STRING
         LOCAL targetAlreadyOpen := Used(target) AS LOGIC
         VAR derivedScope := SqlDerivedTableScope{selectCtx}
+        VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{selectCtx}
         TRY
             ValidateSelectSubqueries(selectCtx)
             derivedScope:Materialize("DT", TRUE)
-            ExecuteSelectCore(selectCtx, outerJoinState, existsOnly)
+            IF selectCtx:UnionBranches == NULL .OR. selectCtx:UnionBranches:Count == 0
+                sourceWorkAreaScope:OpenDuplicateSources()
+            ENDIF
+            ExecuteSelectCore(selectCtx, outerJoinState, existsOnly, sourceWorkAreaScope)
         CATCH
             IF !targetAlreadyOpen
                 VAR targetRdd := SqlWorkarea.TryGetRdd(target)
@@ -344,6 +349,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             areaScope:Restore()
             THROW
         FINALLY
+            sourceWorkAreaScope:Dispose()
             derivedScope:Dispose()
         END TRY
         RETURN
@@ -357,7 +363,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN FALSE
 
     PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext, ;
-        outerJoinState AS SqlOuterJoinRuntimeState, existsOnly AS LOGIC) AS VOID
+        outerJoinState AS SqlOuterJoinRuntimeState, existsOnly AS LOGIC, ;
+        sourceWorkAreaScope := NULL AS SqlSourceWorkAreaScope) AS VOID
         IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
             ExecuteUnionSelect(selectCtx)
             RETURN
@@ -371,7 +378,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
                 workAreaSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
             ENDIF
-            ExecuteOuterJoinSelect(selectCtx, workAreaSnapshot, outerJoinState?:NullExtendedTables)
+            ExecuteOuterJoinSelect(selectCtx, workAreaSnapshot, outerJoinState?:NullExtendedTables, sourceWorkAreaScope)
             RETURN
         ENDIF
 
@@ -471,6 +478,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             executionState:SelectContext := selectCtx
             executionState:OuterJoinState := outerJoinState
             executionState:SourceSet := sourceSet
+            executionState:SourceWorkAreaScope := sourceWorkAreaScope
             executionState:TableNames := tableNames
             executionState:SubqueryResults := subqueryResults
             executionState:WherePlan := wherePlan
@@ -855,6 +863,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         state:SourceSet:CloseNewlyOpenedSources()
+        state:SourceWorkAreaScope?:Dispose()
 
         IF outputPlan:SelfReplacing
             RuntimeState.Workareas:CloseArea(outputPlan:WriteRdd:Area)

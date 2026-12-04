@@ -100,13 +100,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF subquery:UnionBranches:Count > 0 .OR. subquery:WhereClause == NULL
             RETURN TRUE
         ENDIF
-        FOREACH VAR dependency IN subquery:WhereClause:GetTableDependencies(subquery:TableAliases)
-            IF ContainsTableValue(subquery:TableAliases, dependency) .OR. ;
-               IsUnboundMemoryVariableDependency(dependency, subquery:TableAliases, outerTableAliases)
+        VAR qualifiers := List<STRING>{}
+        CollectQualifiedTableReferences(subquery:WhereClause, qualifiers)
+        FOREACH VAR qualifier IN qualifiers
+            IF IsLocalSubqueryQualifier(qualifier, subquery:TableAliases, outerTableAliases)
                 LOOP
             ENDIF
-            IF !outerTableAliases:ContainsKey(dependency) .AND. ;
-               !ContainsTableValue(outerTableAliases, dependency)
+            IF !outerTableAliases:ContainsKey(qualifier) .AND. ;
+               !ContainsTableValue(outerTableAliases, qualifier)
                 RETURN TRUE
             ENDIF
         NEXT
@@ -322,17 +323,52 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN FALSE
 
+    PRIVATE STATIC METHOD IsLocalSubqueryQualifier(qualifier AS STRING, ;
+            innerAliases AS Dictionary<STRING,STRING>, ;
+            outerAliases AS Dictionary<STRING,STRING>) AS LOGIC
+        IF innerAliases != NULL .AND. innerAliases:ContainsKey(qualifier)
+            RETURN TRUE
+        ENDIF
+        IF IsUnboundMemoryVariableDependency(qualifier, innerAliases, outerAliases)
+            RETURN TRUE
+        ENDIF
+        // When an outer query explicitly owns the qualifier (e.g., outer FROM emp
+        // vs inner FROM emp m referencing emp.Id), treat it as correlated rather
+        // than matching the inner table's backing name.
+        IF outerAliases != NULL .AND. outerAliases:ContainsKey(qualifier)
+            RETURN FALSE
+        ENDIF
+        RETURN ContainsTableValue(innerAliases, qualifier)
+
+    PRIVATE STATIC METHOD CollectQualifiedTableReferences(expression AS SqlExpressionContext, ;
+            qualifiers AS IList<STRING>) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
+        IF expression IS SqlNameExpressionContext VAR nameExpression
+            IF !String.IsNullOrEmpty(nameExpression:Table)
+                qualifiers:Add(nameExpression:Table)
+            ENDIF
+            RETURN
+        ELSEIF expression IS SqlWildcardExpressionContext VAR wildcardExpression
+            IF !String.IsNullOrEmpty(wildcardExpression:Table)
+                qualifiers:Add(wildcardExpression:Table)
+            ENDIF
+            RETURN
+        ENDIF
+        expression:ForEachChild({ child => CollectQualifiedTableReferences(child, qualifiers) })
+        RETURN
+
     PRIVATE STATIC METHOD HasExternalSubqueryDependency(expression AS SqlExpressionContext, ;
             aliases AS Dictionary<STRING,STRING>, ;
             outerAliases := NULL AS Dictionary<STRING,STRING>) AS LOGIC
         IF expression == NULL
             RETURN FALSE
         ENDIF
-        // GetTableDependencies already walks the structured expression tree.
-        // Recursing here as well repeats that work for every subtree.
-        FOREACH VAR dependency IN expression:GetTableDependencies(aliases)
-            IF !ContainsTableValue(aliases, dependency) .AND. ;
-               !IsUnboundMemoryVariableDependency(dependency, aliases, outerAliases)
+        VAR qualifiers := List<STRING>{}
+        CollectQualifiedTableReferences(expression, qualifiers)
+        FOREACH VAR qualifier IN qualifiers
+            IF !IsLocalSubqueryQualifier(qualifier, aliases, outerAliases)
                 RETURN TRUE
             ENDIF
         NEXT

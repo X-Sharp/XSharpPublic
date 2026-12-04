@@ -5203,3 +5203,302 @@ FUNCTION TestConvertAndSafetyGuards() AS VOID
         NEXT
     END TRY
     RETURN
+
+FUNCTION TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC) AS VOID
+    LOCAL diskAlias := "sj_disk_" + System.Guid.NewGuid():ToString("N"):Substring(0, 8) AS STRING
+    LOCAL diskPath := System.IO.Path.Combine(SetDefault(), diskAlias + ".dbf") AS STRING
+    TRY
+        SET DELETED ON
+        CREATE CURSOR sj_emp (Id I, MgrId I, Dept I, Sal I, Name C(12))
+        INSERT INTO sj_emp VALUES (1, 0, 10, 100, "CEO")
+        INSERT INTO sj_emp VALUES (2, 1, 10, 80, "VP")
+        INSERT INTO sj_emp VALUES (3, 2, 10, 60, "Lead")
+        INSERT INTO sj_emp VALUES (4, 2, 20, 90, "Eng1")
+        INSERT INTO sj_emp VALUES (5, 4, 20, 50, "Eng2")
+
+        DbSelectArea("sj_emp")
+        Xunit.Assert.True(DbCreateOrder("IdTag",, "Id"))
+        Xunit.Assert.True(DbCreateOrder("DeptTag",, "Dept"))
+        OrdSetFocus(0)
+
+        // 1. INNER self-join (also verifies join optimization on shared AGAIN workarea).
+        LOCAL joinsBefore := SqlOptimizationCount("HashJoins") + SqlOptimizationCount("IndexJoins") AS INT
+        SELECT e.Id, e.Name, m.Name AS MgrName ;
+            FROM sj_emp e ;
+            INNER JOIN sj_emp m ON e.MgrId = m.Id ;
+            ORDER BY e.Id ;
+            INTO CURSOR sj_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("HashJoins") + SqlOptimizationCount("IndexJoins") > joinsBefore)
+        ENDIF
+        VerifyTable(4, "INNER self-join should pair each employee with their manager", FALSE, ;
+            { {2, "VP", "CEO"}, {3, "Lead", "VP"}, {4, "Eng1", "VP"}, {5, "Eng2", "Eng1"} })
+
+        // 2. LEFT OUTER self-join + nullability metadata (preserved side non-nullable, optional side nullable).
+        SELECT e.Id, e.Name, m.Name AS MgrName ;
+            FROM sj_emp e ;
+            LEFT JOIN sj_emp m ON e.MgrId = m.Id ;
+            ORDER BY e.Id ;
+            INTO CURSOR sj_res
+        DbSelectArea("sj_res")
+        LOCAL resStruct := DbStruct() AS ARRAY
+        Xunit.Assert.Equal(0, ((LONG)resStruct[2][6]) & (LONG)XSharp.RDD.Enums.DBFFieldFlags.Nullable)
+        Xunit.Assert.NotEqual(0, ((LONG)resStruct[3][6]) & (LONG)XSharp.RDD.Enums.DBFFieldFlags.Nullable)
+        VerifyTable(5, "LEFT self-join should NULL-extend only the optional side", FALSE, ;
+            { {1, "CEO", NULL}, {2, "VP", "CEO"}, {3, "Lead", "VP"}, {4, "Eng1", "VP"}, {5, "Eng2", "Eng1"} })
+
+        // 3. RIGHT and FULL self-joins.
+        SELECT e.Id AS EmpId, m.Id AS MgrId ;
+            FROM sj_emp e ;
+            RIGHT JOIN sj_emp m ON e.MgrId = m.Id ;
+            ORDER BY m.Id, e.Id ;
+            INTO CURSOR sj_res
+        VerifyTable(6, "RIGHT self-join should preserve managers without reports", FALSE, ;
+            { {2, 1}, {3, 2}, {4, 2}, {NULL, 3}, {5, 4}, {NULL, 5} })
+
+        SELECT e.Id AS EmpId, m.Id AS MgrId ;
+            FROM sj_emp e ;
+            FULL JOIN sj_emp m ON e.MgrId = m.Id ;
+            ORDER BY e.Id, m.Id ;
+            INTO CURSOR sj_res
+        VerifyTable(7, "FULL self-join should preserve unmatched rows on both sides", FALSE, ;
+            { {NULL, 3}, {NULL, 5}, {1, NULL}, {2, 1}, {3, 2}, {4, 2}, {5, 4} })
+
+        // 4. 3-way comma self-join and grouped self-join.
+        SELECT a.Name AS Emp, b.Name AS Mgr, c.Name AS GrandMgr ;
+            FROM sj_emp a, sj_emp b, sj_emp c ;
+            WHERE a.MgrId = b.Id AND b.MgrId = c.Id ;
+            ORDER BY a.Id ;
+            INTO CURSOR sj_res
+        VerifyTable(3, "3-way comma self-join should resolve three independent workareas", FALSE, ;
+            { {"Lead", "VP", "CEO"}, {"Eng1", "VP", "CEO"}, {"Eng2", "Eng1", "VP"} })
+
+        SELECT a.Name AS Emp, b.Name AS Mgr, c.Name AS GrandMgr ;
+            FROM (sj_emp a INNER JOIN sj_emp b ON a.MgrId = b.Id) ;
+            LEFT JOIN sj_emp c ON b.MgrId = c.Id ;
+            ORDER BY a.Id ;
+            INTO CURSOR sj_res
+        VerifyTable(4, "Grouped self-join should combine inner and outer self-join branches", FALSE, ;
+            { {"VP", "CEO", NULL}, {"Lead", "VP", "CEO"}, {"Eng1", "VP", "CEO"}, {"Eng2", "Eng1", "VP"} })
+
+        // 5. Alias wildcard and unaliased + aliased self-joins in both orders.
+        SELECT e.Id, sj_emp.Name AS MgrName FROM sj_emp e INNER JOIN sj_emp ON e.MgrId = sj_emp.Id WHERE e.Id = 3 INTO CURSOR sj_res
+        VerifyTable(1, "Aliased-left + unaliased-right self-join should stay independent", FALSE, { {3, "VP"} })
+
+        SELECT sj_emp.Id, m.Name AS MgrName FROM sj_emp INNER JOIN sj_emp m ON sj_emp.MgrId = m.Id WHERE sj_emp.Id = 3 INTO CURSOR sj_res
+        VerifyTable(1, "Unaliased-left + aliased-right self-join should stay independent", FALSE, { {3, "VP"} })
+
+        SELECT e.*, m.Name AS MgrName FROM sj_emp e INNER JOIN sj_emp m ON e.MgrId = m.Id WHERE e.Id = 2 INTO CURSOR sj_res
+        DbSelectArea("sj_res")
+        Xunit.Assert.Equal(6, (INT)FCount())
+        Xunit.Assert.Equal("VP", AllTrim((STRING)sj_res->Name))
+        Xunit.Assert.Equal("CEO", AllTrim((STRING)sj_res->MgrName))
+
+        // 6. Duplicate source aliases in same FROM must be rejected (both explicit and unaliased).
+        LOCAL dupAliasRejected := FALSE AS LOGIC
+        TRY
+            SELECT a.Id FROM sj_emp a INNER JOIN sj_emp a ON a.Id = a.Id INTO CURSOR sj_dup
+        CATCH ex AS Exception
+            dupAliasRejected := ex:Message:Contains("Duplicate table alias")
+        END TRY
+        Xunit.Assert.True(dupAliasRejected)
+
+        LOCAL dupUnaliasedRejected := FALSE AS LOGIC
+        TRY
+            SELECT sj_emp.Id FROM sj_emp INNER JOIN sj_emp ON sj_emp.Id = sj_emp.Id INTO CURSOR sj_dup
+        CATCH ex AS Exception
+            dupUnaliasedRejected := ex:Message:Contains("Duplicate source alias")
+        END TRY
+        Xunit.Assert.True(dupUnaliasedRejected)
+
+        // 7. Closed on-disk DBF, exclusive table, READWRITE cursor, and self-replacing cursor self-joins.
+        DbCreate(diskPath, { {"Id", "I", 4, 0}, {"MgrId", "I", 4, 0}, {"Name", "C", 12, 0} }, "DBFVFP", TRUE, diskAlias)
+        __SqlInsertValues(diskAlias, {}, {1, 0, "CEO"})
+        __SqlInsertValues(diskAlias, {}, {2, 1, "VP"})
+        __SqlInsertValues(diskAlias, {}, {3, 2, "Lead"})
+        DbCloseArea(diskAlias)
+        Xunit.Assert.False(Used(diskAlias))
+
+        LOCAL closedSql := "SELECT e.Id, m.Name AS MgrName FROM " + diskAlias + " e INNER JOIN " + diskAlias + ;
+            " m ON e.MgrId = m.Id ORDER BY e.Id INTO CURSOR sj_res" AS STRING
+        __SqlSelect(closedSql)
+        Xunit.Assert.False(Used(diskAlias))
+        VerifyTable(2, "Self-join on closed on-disk DBF should open and clean up both handles", FALSE, ;
+            { {2, "CEO"}, {3, "VP"} })
+
+        // Exclusive table self-join (exercises snapshot fallback without sharing violation).
+        Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", diskPath, diskAlias, FALSE, FALSE))
+        DbSelectArea(diskAlias)
+        DbGoto(2)
+        LOCAL exclSql := "SELECT e.Id, m.Name AS MgrName FROM " + diskAlias + " e LEFT JOIN " + diskAlias + ;
+            " m ON e.MgrId = m.Id ORDER BY e.Id INTO CURSOR sj_res" AS STRING
+        __SqlSelect(exclSql)
+        VerifyTable(3, "Self-join on exclusively-opened table should use snapshot fallback", FALSE, ;
+            { {1, NULL}, {2, "CEO"}, {3, "VP"} })
+
+        // SELECT INTO CURSOR READWRITE (opened exclusive by DbCreate) + self-replacing self-join.
+        SELECT Id, MgrId, Name FROM sj_emp WHERE Id <= 3 ORDER BY Id INTO CURSOR sj_rw READWRITE
+        SELECT e.Id, NVL(m.Name, "NONE") AS MgrName ;
+            FROM sj_rw e ;
+            LEFT JOIN sj_rw m ON e.MgrId = m.Id ;
+            ORDER BY e.Id ;
+            INTO CURSOR sj_rw READWRITE
+        VerifyTable(3, "Self-replacing self-join on READWRITE cursor should succeed cleanly", FALSE, ;
+            { {1, "NONE"}, {2, "CEO"}, {3, "VP"} })
+
+        // 8. Self-correlated subqueries in SELECT (aliased outer AND unaliased outer).
+        LOCAL existsBefore := SqlOptimizationCount("CorrelatedExistsPlans") AS INT
+        SELECT e.Id FROM sj_emp e ;
+            WHERE EXISTS (SELECT 1 FROM sj_emp m WHERE m.MgrId = e.Id) ;
+            ORDER BY e.Id ;
+            INTO CURSOR sj_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("CorrelatedExistsPlans") > existsBefore)
+        ENDIF
+        VerifyTable(3, "Aliased self-correlated EXISTS should return managers", FALSE, { {1}, {2}, {4} })
+
+        // Unaliased outer + aliased inner (previously misclassified as uncorrelated).
+        existsBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        SELECT sj_emp.Id FROM sj_emp ;
+            WHERE EXISTS (SELECT 1 FROM sj_emp m WHERE m.MgrId = sj_emp.Id) ;
+            ORDER BY sj_emp.Id ;
+            INTO CURSOR sj_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("CorrelatedExistsPlans") > existsBefore)
+        ENDIF
+        VerifyTable(3, "Unaliased-outer self-correlated EXISTS should detect correlation", FALSE, { {1}, {2}, {4} })
+
+        LOCAL inBefore := SqlOptimizationCount("CorrelatedInPlans") AS INT
+        SELECT e.Id FROM sj_emp e ;
+            WHERE e.Id IN (SELECT m.MgrId FROM sj_emp m WHERE m.Dept = e.Dept) ;
+            ORDER BY e.Id ;
+            INTO CURSOR sj_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("CorrelatedInPlans") > inBefore)
+        ENDIF
+        VerifyTable(3, "Self-correlated IN should match same-department managers", FALSE, { {1}, {2}, {4} })
+
+        LOCAL scalarBefore := SqlOptimizationCount("CorrelatedScalarCachePlans") AS INT
+        SELECT e.Id FROM sj_emp e ;
+            WHERE e.Sal > (SELECT AVG(m.Sal) FROM sj_emp m WHERE m.Dept = e.Dept) ;
+            ORDER BY e.Id ;
+            INTO CURSOR sj_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("CorrelatedScalarCachePlans") > scalarBefore)
+        ENDIF
+        VerifyTable(2, "Self-correlated scalar AVG in WHERE should compare against dept average", FALSE, { {1}, {4} })
+
+        SELECT sj_emp.Id, (SELECT COUNT(*) FROM sj_emp m WHERE m.MgrId = sj_emp.Id) AS Reports ;
+            FROM sj_emp ;
+            ORDER BY sj_emp.Id ;
+            INTO CURSOR sj_res
+        VerifyTable(5, "Unaliased-outer self-correlated scalar in SELECT projection should count direct reports", FALSE, ;
+            { {1, 1}, {2, 2}, {3, 0}, {4, 1}, {5, 0} })
+
+        // 9. UPDATE FROM target-alias self-joins (target outside FROM, target at index 0, target at index 1, LEFT JOIN, exclusive).
+        CREATE CURSOR sj_upd (Id I, MgrId I, Bonus I, Name C(12), MgrName C(12))
+        INSERT INTO sj_upd VALUES (1, 0, 10, "CEO", "")
+        INSERT INTO sj_upd VALUES (2, 1, 10, "VP", "")
+        INSERT INTO sj_upd VALUES (3, 2, 10, "Lead", "")
+        INSERT INTO sj_upd VALUES (4, 2, 10, "Eng1", "")
+
+        LOCAL hashBefore := SqlOptimizationCount("HashJoins") AS INT
+        UPDATE sj_upd SET MgrName = m.Name FROM sj_upd m WHERE sj_upd.MgrId = m.Id
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("HashJoins") > hashBefore)
+        ENDIF
+        Xunit.Assert.Equal(3, (INT)_TALLY)
+        DbSelectArea("sj_upd")
+        DbGoto(1) ; Xunit.Assert.Equal("", AllTrim((STRING)sj_upd->MgrName))
+        DbGoto(2) ; Xunit.Assert.Equal("CEO", AllTrim((STRING)sj_upd->MgrName))
+        DbGoto(3) ; Xunit.Assert.Equal("VP", AllTrim((STRING)sj_upd->MgrName))
+        DbGoto(4) ; Xunit.Assert.Equal("VP", AllTrim((STRING)sj_upd->MgrName))
+
+        // Target at index 1 (m) in FROM self-join (must update managers 1 & 2, NOT reports 2, 3, 4!).
+        UPDATE m SET Bonus = m.Bonus + 50 FROM sj_upd e INNER JOIN sj_upd m ON e.MgrId = m.Id
+        Xunit.Assert.Equal(2, (INT)_TALLY)
+        DbSelectArea("sj_upd")
+        DbGoto(1) ; Xunit.Assert.Equal(60, (INT)sj_upd->Bonus)
+        DbGoto(2) ; Xunit.Assert.Equal(60, (INT)sj_upd->Bonus)
+        DbGoto(3) ; Xunit.Assert.Equal(10, (INT)sj_upd->Bonus)
+        DbGoto(4) ; Xunit.Assert.Equal(10, (INT)sj_upd->Bonus)
+
+        // Target at index 0 (e) on preserved side of LEFT JOIN.
+        UPDATE e SET MgrName = NVL(m.Name, "TOP") FROM sj_upd e LEFT JOIN sj_upd m ON e.MgrId = m.Id
+        Xunit.Assert.Equal(4, (INT)_TALLY)
+        DbSelectArea("sj_upd")
+        DbGoto(1) ; Xunit.Assert.Equal("TOP", AllTrim((STRING)sj_upd->MgrName))
+        DbGoto(3) ; Xunit.Assert.Equal("VP", AllTrim((STRING)sj_upd->MgrName))
+
+        // Target on nullable right side of LEFT JOIN must still be rejected.
+        LOCAL updOuterRejected := FALSE AS LOGIC
+        TRY
+            UPDATE m SET Bonus = 1 FROM sj_upd e LEFT JOIN sj_upd m ON e.MgrId = m.Id
+        CATCH AS Exception
+            updOuterRejected := TRUE
+        END TRY
+        Xunit.Assert.True(updOuterRejected)
+
+        // Exclusive-table UPDATE self-join.
+        LOCAL updExclSql := "UPDATE " + diskAlias + " SET Name = m.Name FROM " + diskAlias + ;
+            " m WHERE " + diskAlias + ".MgrId = m.Id AND " + diskAlias + ".Id = 3" AS STRING
+        __SqlUpdate(updExclSql)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        DbSelectArea(diskAlias)
+        DbGoto(3)
+        Xunit.Assert.Equal("VP", AllTrim((STRING)FieldGet(3)))
+
+        // 10. DELETE correlated self-reads (EXISTS, scalar AVG, IN).
+        CREATE CURSOR sj_del (Id I, MgrId I, Dept I, Sal I)
+        INSERT INTO sj_del VALUES (1, 0, 10, 100)
+        INSERT INTO sj_del VALUES (2, 1, 10, 80)
+        INSERT INTO sj_del VALUES (3, 2, 10, 60)
+        INSERT INTO sj_del VALUES (4, 2, 20, 90)
+        INSERT INTO sj_del VALUES (5, 4, 20, 50)
+
+        SET DELETED OFF
+        DbSelectArea("sj_emp")
+        DELETE FROM sj_del WHERE EXISTS (SELECT 1 FROM sj_del m WHERE m.MgrId = sj_del.Id)
+        Xunit.Assert.Equal(3, (INT)_TALLY)
+        Xunit.Assert.True(String.Equals(Alias(), "sj_emp", StringComparison.OrdinalIgnoreCase))
+        DbSelectArea("sj_del")
+        DbGoto(1) ; Xunit.Assert.True(Deleted())
+        DbGoto(2) ; Xunit.Assert.True(Deleted())
+        DbGoto(3) ; Xunit.Assert.False(Deleted())
+        DbGoto(4) ; Xunit.Assert.True(Deleted())
+        DbGoto(5) ; Xunit.Assert.False(Deleted())
+        RECALL ALL IN sj_del
+
+        DELETE FROM sj_del WHERE sj_del.Sal < (SELECT AVG(m.Sal) FROM sj_del m WHERE m.Dept = sj_del.Dept)
+        Xunit.Assert.Equal(2, (INT)_TALLY)
+        DbSelectArea("sj_del")
+        DbGoto(1) ; Xunit.Assert.False(Deleted())
+        DbGoto(2) ; Xunit.Assert.False(Deleted())
+        DbGoto(3) ; Xunit.Assert.True(Deleted())
+        DbGoto(4) ; Xunit.Assert.False(Deleted())
+        DbGoto(5) ; Xunit.Assert.True(Deleted())
+        RECALL ALL IN sj_del
+
+        DELETE FROM sj_del WHERE sj_del.Id IN (SELECT m.MgrId FROM sj_del m WHERE m.Dept = sj_del.Dept)
+        Xunit.Assert.Equal(3, (INT)_TALLY)
+        DbSelectArea("sj_del")
+        DbGoto(1) ; Xunit.Assert.True(Deleted())
+        DbGoto(2) ; Xunit.Assert.True(Deleted())
+        DbGoto(3) ; Xunit.Assert.False(Deleted())
+        DbGoto(4) ; Xunit.Assert.True(Deleted())
+        DbGoto(5) ; Xunit.Assert.False(Deleted())
+    FINALLY
+        SET DELETED OFF
+        FOREACH VAR a IN <STRING>{"sj_emp", "sj_res", "sj_rw", "sj_dup", "sj_upd", "sj_del", diskAlias}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+        FOREACH VAR ext IN <STRING>{".dbf", ".fpt", ".cdx"}
+            VAR filePath := System.IO.Path.ChangeExtension(diskPath, ext)
+            IF System.IO.File.Exists(filePath)
+                System.IO.File.Delete(filePath)
+            ENDIF
+        NEXT
+    END TRY
+    RETURN

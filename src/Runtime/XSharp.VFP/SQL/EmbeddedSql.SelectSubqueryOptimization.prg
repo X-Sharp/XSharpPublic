@@ -116,19 +116,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD CanOptimizeSubqueries() AS LOGIC
         RETURN RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
 
-    PRIVATE STATIC METHOD HasCorrelatedWorkAreaConflict(outerAliases AS IDictionary<STRING,STRING>, ;
-        innerTable AS STRING) AS LOGIC
-        IF outerAliases == NULL .OR. !Used(innerTable)
-            RETURN TRUE
-        ENDIF
-        LOCAL innerArea := Select(innerTable) AS DWORD
-        FOREACH VAR outerTable IN outerAliases:Values
-            IF Used(outerTable) .AND. Select(outerTable) == innerArea
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
     PRIVATE STATIC METHOD RestoreRecordPosition(oRdd AS IRdd, savedRecNo AS LONG, ;
         wasBof AS LOGIC, wasEof AS LOGIC) AS VOID
         IF oRdd == NULL
@@ -674,7 +661,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
         VAR innerTable := (STRING)query:TableList[0]
-        IF !Used(innerTable) .OR. HasCorrelatedWorkAreaConflict(aliases, innerTable)
+        IF !Used(innerTable)
             RETURN NULL
         ENDIF
         IF query:GroupByItems:Count > 0
@@ -777,8 +764,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL innerTable := (STRING)subquery:TableList[0] AS STRING
         LOCAL resolvedInnerTable := ResolveSourceTable(innerValue:Table, subquery:TableAliases) AS STRING
         IF !resolvedInnerTable:Equals(innerTable, StringComparison.OrdinalIgnoreCase) .OR. ;
-           !Used(resolvedOuterTable) .OR. !Used(innerTable) .OR. ;
-           HasCorrelatedWorkAreaConflict(outerTableAliases, innerTable)
+           !Used(resolvedOuterTable) .OR. !Used(innerTable)
             RETURN NULL
         ENDIF
         IF !SqlEqualityKeyFieldsCompatible(resolvedOuterTable, outerValue:Name, innerTable, innerValue:Name)

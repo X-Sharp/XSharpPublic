@@ -1047,6 +1047,11 @@ PUBLIC CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
+        // Padded comparisons can use the existing character index rules.
+        IF !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) .AND. (lowerValue IS STRING .OR. upperValue IS STRING)
+            RETURN NULL
+        ENDIF
+
         VAR bounds := SqlRangeBounds{}
         bounds:TableName := target:TableName
         bounds:FieldName := IIF(target:IsSimpleField, target:FieldName, target:CanonicalExpression)

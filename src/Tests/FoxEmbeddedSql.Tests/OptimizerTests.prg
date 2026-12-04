@@ -1188,6 +1188,13 @@ FUNCTION TestBetweenAndBoundedRangeOptimization() AS VOID
                 THROW Exception{"Expected BoundedRangeScans activation for BETWEEN Score"}
             ENDIF
 
+            boundedBefore := QueryOptimizerDiagnostic("BoundedRangeScans")
+            sElEcT Id fRoM rm_between wHeRe bEtWeEn(Score, 20, 30) aNd Id <> 3 ORDER BY Id INTO CURSOR rm_bt_res
+            VerifyTable(2, "BETWEEN() shares the bounded range and rechecks the predicate", TRUE, {{2}, {4}})
+            IF (QueryOptimizerDiagnostic("BoundedRangeScans") > boundedBefore) != enabled
+                THROW Exception{"Expected BoundedRangeScans activation for BETWEEN()"}
+            ENDIF
+
             // Inverted BETWEEN returns 0 rows without scanning index entries.
             boundedBefore := QueryOptimizerDiagnostic("BoundedRangeScans")
             LOCAL scannedBefore := QueryOptimizerDiagnostic("IndexRangeEntriesScanned") AS INT
@@ -1219,7 +1226,7 @@ FUNCTION TestBetweenAndBoundedRangeOptimization() AS VOID
 
             RuntimeState.SetValue(Set.SqlAnsi, FALSE)
             SELECT Id FROM rm_between WHERE Name BETWEEN 'Beta' AND 'Gamma' ORDER BY Id INTO CURSOR rm_bt_res
-            VerifyTable(4, "BETWEEN Character ANSI OFF (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}, {5}, {6}})
+            VerifyTable(5, "BETWEEN Character ANSI OFF (desc=" + isDesc:ToString() + ")", TRUE, {{2}, {3}, {4}, {5}, {6}})
             RuntimeState.SetValue(Set.SqlAnsi, TRUE)
 
             // NOT BETWEEN and NULL bounds must preserve exact 3-valued SQL semantics.
@@ -1229,6 +1236,43 @@ FUNCTION TestBetweenAndBoundedRangeOptimization() AS VOID
             SELECT Id FROM rm_between WHERE Score BETWEEN .NULL. AND 30 ORDER BY Id INTO CURSOR rm_bt_res
             VerifyTable(0, "BETWEEN with NULL bound must return 0 rows", TRUE)
         NEXT
+
+        SELECT BETWEEN(Score, .NULL., 20) AS InRange FROM rm_between WHERE Id IN (1, 4, 6) ORDER BY Id INTO CURSOR rm_bt_res
+        VerifyTable(3, "BETWEEN() projection preserves false and NULL", TRUE, {{.NULL.}, {FALSE}, {.NULL.}})
+        SELECT Id FROM rm_between WHERE NOT BETWEEN(Score, 20, 30) ORDER BY Id INTO CURSOR rm_bt_res
+        VerifyTable(2, "NOT BETWEEN() excludes unknown comparisons", TRUE, {{1}, {5}})
+
+        FOR LOCAL ansiMode := 0 AS INT TO 1
+            VAR expected := IIF(ansiMode == 0, 6, 0)
+            RuntimeState.SetValue(Set.SqlAnsi, ansiMode == 1)
+            SELECT Id FROM rm_between WHERE BETWEEN('abc', 'a', 'ab') INTO CURSOR rm_bt_res
+            VerifyTable(expected, "BETWEEN() uses SQL ANSI character comparison", TRUE)
+            SELECT Id FROM rm_between WHERE 'abc' BETWEEN 'a' AND 'ab' INTO CURSOR rm_bt_res
+            VerifyTable(expected, "BETWEEN clause shares SQL ANSI character comparison", TRUE)
+        NEXT
+        SELECT Id FROM rm_between WHERE BETWEEN(DayVal, {^2024-01-05 00:00:00}, {^2024-01-05 23:59:59}) ;
+            ORDER BY Id INTO CURSOR rm_bt_res
+        VerifyTable(2, "BETWEEN() compares Date to DateTime", TRUE, {{2}, {3}})
+
+        SELECT 'MiXeD' AS Label FROM rm_between WHERE bEtWeEn(Id, 1, 1) INTO CURSOR rm_bt_res
+        VerifyTable(1, "Mixed-case function lookup leaves literal contents intact", TRUE, {{"MiXeD"}})
+        FOREACH VAR invalidPredicate IN <STRING>{"BETWEEN(1, '0', '2')", "1 BETWEEN '0' AND '2'"}
+            LOCAL rejected := FALSE AS LOGIC
+            TRY
+                __SqlSelect("SELECT Id FROM rm_between WHERE " + invalidPredicate + " INTO CURSOR rm_bt_res")
+            CATCH
+                rejected := TRUE
+            END TRY
+            Xunit.Assert.True(rejected)
+        NEXT
+
+        CREATE CURSOR between_update (Id I, Qty I NULL, InRange L NULL)
+        INSERT INTO between_update VALUES (1, 3, .NULL.)
+        INSERT INTO between_update VALUES (2, 1, .NULL.)
+        UPDATE between_update SET InRange = bEtWeEn(Qty, .NULL., 2) WHERE BETWEEN(Id, 1, 2)
+        Xunit.Assert.Equal(2, (INT)_TALLY)
+        SELECT InRange FROM between_update ORDER BY Id INTO CURSOR rm_bt_res
+        VerifyTable(2, "UPDATE SET BETWEEN() keeps false and NULL", TRUE, {{FALSE}, {.NULL.}})
 
         // Bounded AND range collapse: verify O(log N + K) entry count on a 1000-row table.
         CREATE CURSOR rm_bound_big (Id I, Cat I, Score I)

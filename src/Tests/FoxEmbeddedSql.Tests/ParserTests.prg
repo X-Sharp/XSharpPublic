@@ -105,6 +105,19 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
         THROW Exception{"DELETE FROM FORCE should parse and promote FORCE: " + deleteParser:Error}
     ENDIF
 
+    FOREACH VAR invalidRange IN <STRING>{"BETWEEN(Id, 1)", "BeTwEeN(Id, 1, 2, 3)"}
+        LOCAL rejected := FALSE AS LOGIC
+        TRY
+            VAR rangeParser := SQLParser.FromCommand("SELECT Id FROM target WHERE " + invalidRange)
+            rejected := !rangeParser:ParseSelectStatement(OUT VAR _)
+        CATCH argError AS ArgumentException
+            rejected := argError:Message:Contains("exactly three")
+        END TRY
+        IF !rejected
+            THROW Exception{"Expected BETWEEN() arity error"}
+        ENDIF
+    NEXT
+
     VAR updateTokens := XSqlLexer{"UPDATE target SET value = 1 FROM FORCE source WHERE target.value = source.value"}:AllTokens()
     VAR updateParser := SQLParser{XTokenList{updateTokens}}
     LOCAL updateContext AS FoxUpdateContext

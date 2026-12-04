@@ -766,6 +766,7 @@ CLASS SqlBetweenExpressionContext INHERIT SqlExpressionContext
     PROPERTY LowerExpression AS SqlExpressionContext AUTO
     PROPERTY UpperExpression AS SqlExpressionContext AUTO
     PROPERTY IsNegated AS LOGIC AUTO
+    PROPERTY IsFunctionCall AS LOGIC AUTO
     CONSTRUCTOR()
         RETURN
     OVERRIDE METHOD ForEachChild(visitor AS Action<SqlExpressionContext>) AS VOID
@@ -780,29 +781,26 @@ CLASS SqlBetweenExpressionContext INHERIT SqlExpressionContext
         ENDIF
         RETURN
     OVERRIDE METHOD RenderString(sb AS StringBuilder) AS VOID
-        IF ValueExpression != NULL
-            ValueExpression:RenderString(sb)
-        ENDIF
-        sb:Append(IIF(IsNegated, " NOT BETWEEN ", " BETWEEN "))
-        IF LowerExpression != NULL
-            LowerExpression:RenderString(sb)
-        ENDIF
-        sb:Append(" AND ")
-        IF UpperExpression != NULL
-            UpperExpression:RenderString(sb)
-        ENDIF
+        SELF:RenderRange(sb, NULL)
+        RETURN
+
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        IF ValueExpression != NULL
-            ValueExpression:RenderStringWithFieldResolution(sb, tableAliases)
+        SELF:RenderRange(sb, tableAliases)
+        RETURN
+
+    PRIVATE METHOD RenderRange(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
+        IF SELF:IsFunctionCall
+            sb:Append("BETWEEN(")
         ENDIF
-        sb:Append(IIF(IsNegated, " NOT BETWEEN ", " BETWEEN "))
-        IF LowerExpression != NULL
-            LowerExpression:RenderStringWithFieldResolution(sb, tableAliases)
+        SELF:ValueExpression?:RenderStringWithFieldResolution(sb, tableAliases)
+        sb:Append(IIF(SELF:IsFunctionCall, ", ", IIF(SELF:IsNegated, " NOT BETWEEN ", " BETWEEN ")))
+        SELF:LowerExpression?:RenderStringWithFieldResolution(sb, tableAliases)
+        sb:Append(IIF(SELF:IsFunctionCall, ", ", " AND "))
+        SELF:UpperExpression?:RenderStringWithFieldResolution(sb, tableAliases)
+        IF SELF:IsFunctionCall
+            sb:Append(")")
         ENDIF
-        sb:Append(" AND ")
-        IF UpperExpression != NULL
-            UpperExpression:RenderStringWithFieldResolution(sb, tableAliases)
-        ENDIF
+        RETURN
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
         VAR result := List<STRING>{}
         FOREACH VAR child IN <SqlExpressionContext>{ValueExpression, LowerExpression, UpperExpression}

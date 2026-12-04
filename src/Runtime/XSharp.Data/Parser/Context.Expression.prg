@@ -206,8 +206,7 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         ENDIF
         IF !String.IsNullOrEmpty(Table)
             // If we have a table qualifier, convert TABLE.FIELD to TABLE->FIELD
-            LOCAL tableName AS STRING
-            IF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT tableName)
+            IF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT VAR tableName)
                 tableName := Table
             ENDIF
             sb:Append(tableName)
@@ -242,8 +241,7 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         VAR result := List<STRING>{}
         // If we have a table qualifier, add that table to dependencies
         IF !String.IsNullOrEmpty(Table)
-            LOCAL tableName AS STRING
-            IF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT tableName)
+            IF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT VAR tableName)
                 tableName := Table
             ENDIF
             result:Add(tableName)

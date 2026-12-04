@@ -81,8 +81,7 @@ INTERNAL CLASS SqlCorrelatedInEvaluator
 
     INTERNAL METHOD Evaluate(candidate AS USUAL, negated AS LOGIC) AS SqlTriState
         VAR probeKey := SELF:_probe:EvaluateProbeKey(OUT VAR hasNullKey)
-        LOCAL bucket AS SqlCorrelatedInBucket
-        IF hasNullKey .OR. !SELF:_buckets:TryGetValue(probeKey, OUT bucket)
+        IF hasNullKey .OR. !SELF:_buckets:TryGetValue(probeKey, OUT VAR bucket)
             // A NULL correlation component or missing key means the inner query returned 0 rows.
             RETURN IIF(negated, SqlTriState.True, SqlTriState.False)
         ENDIF
@@ -183,8 +182,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF Used(tableName)
             RETURN HashJoinFieldType(tableName, fieldName)
         ENDIF
-        LOCAL derivedQuery AS FoxSelectContext
-        IF derivedTables != NULL .AND. derivedTables:TryGetValue(tableName, OUT derivedQuery)
+        IF derivedTables != NULL .AND. derivedTables:TryGetValue(tableName, OUT VAR derivedQuery)
             VAR derivedField := InferDerivedTableFieldDefinition(derivedQuery, fieldName)
             IF derivedField != NULL .AND. derivedField:Length >= 2 .AND. derivedField[2] != NULL
                 LOCAL descriptor := ((STRING)derivedField[2]):ToUpperInvariant() AS STRING
@@ -257,16 +255,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD HasPreparedSubqueryValues(inExpression AS SqlSubqueryExpressionContext, ;
         subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         IF subqueryResults != NULL
-            LOCAL result AS SqlSubqueryResult
-            RETURN subqueryResults:TryGet(inExpression, OUT result) .AND. result:Values != NULL
+            RETURN subqueryResults:TryGet(inExpression, OUT VAR result) .AND. result:Values != NULL
         ENDIF
         RETURN inExpression:Values != NULL
 
     PRIVATE STATIC METHOD TryGetPreparedScalarValue(scalarExpression AS SqlSubqueryExpressionContext, ;
         subqueryResults AS SqlSubqueryResultStore, scalarValue OUT USUAL) AS LOGIC
         IF subqueryResults != NULL
-            LOCAL result AS SqlSubqueryResult
-            IF subqueryResults:TryGet(scalarExpression, OUT result)
+            IF subqueryResults:TryGet(scalarExpression, OUT VAR result)
                 scalarValue := result:Value
                 RETURN TRUE
             ENDIF
@@ -403,8 +399,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             // Deferred correlated values have not been read yet. Eligibility
             // already restricts them to COUNT(*), which is numeric.
-            LOCAL scalarValue AS USUAL
-            IF !TryGetPreparedScalarValue(scalarExpression, subqueryResults, OUT scalarValue)
+            IF !TryGetPreparedScalarValue(scalarExpression, subqueryResults, OUT VAR scalarValue)
                 RETURN TRUE
             ENDIF
             RETURN IsNil(scalarValue) .OR. scalarValue:IsNull .OR. scalarValue:IsNumeric
@@ -447,9 +442,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD BuildMembershipCandidates(expression AS SqlSubqueryExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, tableName AS STRING, ;
         subqueryResults := NULL AS SqlSubqueryResultStore) AS List<LONG>
-        LOCAL areaScope AS SqlWorkAreaScope
-        LOCAL tableRdd AS IRdd
-        IF !SqlWorkAreaScope.TryEnter(tableName, OUT areaScope, OUT tableRdd)
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR areaScope, OUT VAR tableRdd)
             RETURN NULL
         ENDIF
         LOCAL savedRecNo := (LONG)tableRdd:RecNo AS LONG
@@ -582,9 +575,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD ScanInnerTableForCorrelation(innerTable AS STRING, ;
         innerAliases AS Dictionary<STRING,STRING>, remainder AS SqlExpressionContext, ;
         fieldPositions AS INT[], onRow AS Action<USUAL[]>) AS VOID
-        LOCAL areaScope AS SqlWorkAreaScope
-        LOCAL innerRdd AS IRdd
-        IF !SqlWorkAreaScope.TryEnter(innerTable, OUT areaScope, OUT innerRdd)
+        IF !SqlWorkAreaScope.TryEnter(innerTable, OUT VAR areaScope, OUT VAR innerRdd)
             RETURN
         ENDIF
         LOCAL savedRecNo := (LONG)innerRdd:RecNo AS LONG
@@ -687,8 +678,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
         IF query:GroupByItems:Count > 0
-            LOCAL groupColumns AS HashSet<STRING>
-            IF !TryCollectSimpleGroupColumns(query, innerTable, OUT groupColumns)
+            IF !TryCollectSimpleGroupColumns(query, innerTable, OUT VAR groupColumns)
                 RETURN NULL
             ENDIF
             FOREACH VAR item IN query:SelectList
@@ -795,8 +785,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
         IF subquery:GroupByItems:Count > 0
-            LOCAL groupColumns AS HashSet<STRING>
-            IF !TryCollectSimpleGroupColumns(subquery, innerTable, OUT groupColumns) .OR. ;
+            IF !TryCollectSimpleGroupColumns(subquery, innerTable, OUT VAR groupColumns) .OR. ;
                !groupColumns:Contains(innerValue:Name)
                 RETURN NULL
             ENDIF
@@ -845,8 +834,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             keyBuffer[keyIndex] := keyVal
         NEXT
-        LOCAL bucket AS SqlCorrelatedInBucket
-        IF !buckets:TryGetValue(keyBuffer, OUT bucket)
+        IF !buckets:TryGetValue(keyBuffer, OUT VAR bucket)
             VAR storedKey := USUAL[]{keyCount}
             FOR LOCAL keyIndex := 1 AS INT TO keyCount
                 storedKey[keyIndex] := keyBuffer[keyIndex]

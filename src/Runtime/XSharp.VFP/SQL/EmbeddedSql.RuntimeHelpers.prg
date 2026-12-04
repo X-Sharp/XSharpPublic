@@ -189,8 +189,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF String.IsNullOrEmpty(aliasOrTable) .OR. aliases == NULL
             RETURN aliasOrTable
         ENDIF
-        LOCAL resolved AS STRING
-        IF aliases:TryGetValue(aliasOrTable, OUT resolved) .AND. !String.IsNullOrEmpty(resolved)
+        IF aliases:TryGetValue(aliasOrTable, OUT VAR resolved) .AND. !String.IsNullOrEmpty(resolved)
             RETURN resolved
         ENDIF
         RETURN aliasOrTable
@@ -214,9 +213,8 @@ INTERNAL CLASS SqlOuterJoinRuntimeState
         RETURN
 
     INTERNAL METHOD IsNullExtended(tableName AS STRING) AS LOGIC
-        LOCAL isNull AS LOGIC
         RETURN SELF:NullExtendedTables != NULL .AND. !String.IsNullOrEmpty(tableName) .AND. ;
-               SELF:NullExtendedTables:TryGetValue(tableName, OUT isNull) .AND. isNull
+               SELF:NullExtendedTables:TryGetValue(tableName, OUT VAR isNull) .AND. isNull
 
     INTERNAL METHOD ResetNullState() AS VOID
         IF SELF:NullExtendedTables == NULL .OR. SELF:NullExtendedTables:Count == 0

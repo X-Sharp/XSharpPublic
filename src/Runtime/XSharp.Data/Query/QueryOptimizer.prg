@@ -186,16 +186,14 @@ PUBLIC CLASS QueryOptimizer
             VAR groupedConjuncts := Dictionary<STRING, List<SqlExpressionContext>>{StringComparer.OrdinalIgnoreCase}
             CollectTableConjuncts(query, tableAliases, groupedConjuncts)
             FOREACH VAR entry IN groupedConjuncts
-                LOCAL recordCount AS LONG
-                IF !tableRecordCounts:TryGetValue(entry:Key, OUT recordCount)
+                IF !tableRecordCounts:TryGetValue(entry:Key, OUT VAR recordCount)
                     LOOP
                 ENDIF
                 VAR candidateBitmap := TryEvaluateConjunction(entry:Value, recordCount, tableAliases, FALSE)
                 IF candidateBitmap == NULL
                     LOOP
                 ENDIF
-                LOCAL existingBitmap AS RecordBitmap
-                IF plan:CandidateBitmaps:TryGetValue(entry:Key, OUT existingBitmap)
+                IF plan:CandidateBitmaps:TryGetValue(entry:Key, OUT VAR existingBitmap)
                     existingBitmap:And(candidateBitmap)
                 ELSE
                     plan:CandidateBitmaps[entry:Key] := candidateBitmap
@@ -233,8 +231,7 @@ PUBLIC CLASS QueryOptimizer
         ENDIF
 
         LOCAL tableName := dependencies[0] AS STRING
-        LOCAL list AS List<SqlExpressionContext>
-        IF !groupedConjuncts:TryGetValue(tableName, OUT list)
+        IF !groupedConjuncts:TryGetValue(tableName, OUT VAR list)
             list := List<SqlExpressionContext>{}
             groupedConjuncts[tableName] := list
         ENDIF
@@ -259,9 +256,8 @@ PUBLIC CLASS QueryOptimizer
         ENDIF
 
         // Pure supported expression targets (e.g. UPPER(col), LOWER(col), DTOS(col), LEFT(col, n), DELETED())
-        LOCAL unusedTarget AS SqlOptimizableTarget
         IF expression IS SqlFunctionCallExpressionContext VAR fnCall
-            RETURN TryExtractOptimizableTarget(fnCall, tableAliases, OUT unusedTarget)
+            RETURN TryExtractOptimizableTarget(fnCall, tableAliases, OUT VAR _)
         ENDIF
 
         // Indexed IS NULL predicate on a single-table column
@@ -285,7 +281,7 @@ PUBLIC CLASS QueryOptimizer
                 RETURN FALSE
             ENDIF
             VAR valueSide := IIF(leftInvariant, compExpr:Right, compExpr:Left)
-            IF TryExtractOptimizableTarget(valueSide, tableAliases, OUT unusedTarget)
+            IF TryExtractOptimizableTarget(valueSide, tableAliases, OUT VAR _)
                 RETURN TRUE
             ENDIF
             VAR dependencies := GetEffectiveTableDependencies(compExpr, tableAliases)
@@ -297,8 +293,8 @@ PUBLIC CLASS QueryOptimizer
                betweenExpr:LowerExpression == NULL .OR. betweenExpr:UpperExpression == NULL
                 RETURN FALSE
             ENDIF
-            RETURN TryExtractOptimizableTarget(betweenExpr:ValueExpression, tableAliases, OUT unusedTarget) .AND. ;
-                   !unusedTarget:IsDeletedExpression .AND. ;
+            RETURN TryExtractOptimizableTarget(betweenExpr:ValueExpression, tableAliases, OUT VAR betweenTarget) .AND. ;
+                   !betweenTarget:IsDeletedExpression .AND. ;
                    IsInvariantExpression(betweenExpr:LowerExpression, tableAliases) .AND. ;
                    IsInvariantExpression(betweenExpr:UpperExpression, tableAliases)
         ENDIF
@@ -308,8 +304,8 @@ PUBLIC CLASS QueryOptimizer
                inExpr:Items == NULL .OR. inExpr:Items:Count == 0
                 RETURN FALSE
             ENDIF
-            IF !TryExtractOptimizableTarget(inExpr:ValueExpression, tableAliases, OUT unusedTarget) .OR. ;
-               unusedTarget:IsDeletedExpression
+            IF !TryExtractOptimizableTarget(inExpr:ValueExpression, tableAliases, OUT VAR inTarget) .OR. ;
+               inTarget:IsDeletedExpression
                 RETURN FALSE
             ENDIF
             FOREACH VAR item IN inExpr:Items
@@ -324,8 +320,8 @@ PUBLIC CLASS QueryOptimizer
             IF likeExpr:IsNegated .OR. likeExpr:ValueExpression == NULL .OR. likeExpr:PatternExpression == NULL
                 RETURN FALSE
             ENDIF
-            RETURN TryExtractOptimizableTarget(likeExpr:ValueExpression, tableAliases, OUT unusedTarget) .AND. ;
-                   !unusedTarget:IsDeletedExpression .AND. ;
+            RETURN TryExtractOptimizableTarget(likeExpr:ValueExpression, tableAliases, OUT VAR likeTarget) .AND. ;
+                   !likeTarget:IsDeletedExpression .AND. ;
                    IsInvariantExpression(likeExpr:PatternExpression, tableAliases)
         ENDIF
 
@@ -349,7 +345,7 @@ PUBLIC CLASS QueryOptimizer
             IF prefixExpr:Op:Type == XTokenType.NOT .OR. ;
                prefixExpr:Op:Type == XTokenType.EXCLAMATIONMARK .OR. ;
                prefixExpr:Op:Type == XTokenType.LOGIC_NOT
-                RETURN TryExtractDeletedTarget(prefixExpr:Expr, tableAliases, OUT unusedTarget)
+                RETURN TryExtractDeletedTarget(prefixExpr:Expr, tableAliases, OUT VAR _)
             ENDIF
             RETURN IsOptimizable(prefixExpr:Expr, tableAliases)
         ENDIF
@@ -372,8 +368,7 @@ PUBLIC CLASS QueryOptimizer
             ENDIF
 
             IF expression IS SqlFunctionCallExpressionContext VAR fnCall
-                LOCAL deletedTarget AS SqlOptimizableTarget
-                IF TryExtractDeletedTarget(fnCall, tableAliases, OUT deletedTarget)
+                IF TryExtractDeletedTarget(fnCall, tableAliases, OUT VAR deletedTarget)
                     RETURN EvaluateDeletedExpression(deletedTarget, TRUE, recordCount)
                 ENDIF
                 RETURN NULL
@@ -384,8 +379,7 @@ PUBLIC CLASS QueryOptimizer
                    (prefixExpr:Op:Type == XTokenType.NOT .OR. ;
                     prefixExpr:Op:Type == XTokenType.EXCLAMATIONMARK .OR. ;
                     prefixExpr:Op:Type == XTokenType.LOGIC_NOT)
-                    LOCAL deletedTarget AS SqlOptimizableTarget
-                    IF TryExtractDeletedTarget(prefixExpr:Expr, tableAliases, OUT deletedTarget)
+                    IF TryExtractDeletedTarget(prefixExpr:Expr, tableAliases, OUT VAR deletedTarget)
                         RETURN EvaluateDeletedExpression(deletedTarget, FALSE, recordCount)
                     ENDIF
                 ENDIF
@@ -470,16 +464,12 @@ PUBLIC CLASS QueryOptimizer
         FOR LOCAL i := 0 AS INT TO conjuncts:Count - 1
             LOCAL unwrapped := UnwrapParentheses(conjuncts[i]) AS SqlExpressionContext
             IF unwrapped IS SqlCompareExpressionContext VAR compareExpr
-                LOCAL info AS SimpleComparisonInfo
-                IF TryExtractSimpleComparison(compareExpr, tableAliases, OUT info) .AND. ;
+                IF TryExtractSimpleComparison(compareExpr, tableAliases, OUT VAR info) .AND. ;
                    IsRangeOperator(info:NormalizedOperator) .AND. ;
                    info:Target != NULL .AND. !info:Target:IsDeletedExpression
-                    LOCAL val AS OBJECT
-                    LOCAL isNullVal AS LOGIC
-                    IF TryEvaluateIndexInvariant(info:InvariantExpression, tableAliases, OUT val, OUT isNullVal) .AND. !isNullVal
+                    IF TryEvaluateIndexInvariant(info:InvariantExpression, tableAliases, OUT VAR val, OUT VAR isNullVal) .AND. !isNullVal
                         LOCAL key := info:TableName + "|" + info:Target:CanonicalExpression AS STRING
-                        LOCAL group AS List<INT>
-                        IF !rangeGroups:TryGetValue(key, OUT group)
+                        IF !rangeGroups:TryGetValue(key, OUT VAR group)
                             group := List<INT>{}
                             rangeGroups[key] := group
                         ENDIF
@@ -500,8 +490,7 @@ PUBLIC CLASS QueryOptimizer
             IF indices:Count < 2
                 LOOP
             ENDIF
-            LOCAL bounds AS SqlRangeBounds
-            IF !TryBuildMergedRangeBounds(indices, rangeInfos, rangeValues, OUT bounds)
+            IF !TryBuildMergedRangeBounds(indices, rangeInfos, rangeValues, OUT VAR bounds)
                 LOOP
             ENDIF
             VAR boundedBitmap := EvaluateRangeBoundsWithIndex(bounds, recordCount)
@@ -528,8 +517,7 @@ PUBLIC CLASS QueryOptimizer
                 LOOP
             ENDIF
             VAR expr := conjuncts[i]
-            LOCAL exprTable AS STRING
-            IF !TryResolveConjunctTable(expr, tableAliases, OUT exprTable)
+            IF !TryResolveConjunctTable(expr, tableAliases, OUT VAR exprTable)
                 LOOP
             ENDIF
             VAR bitmap := TryEvaluateExpression(expr, recordCount, tableAliases, indexOnly)
@@ -559,21 +547,19 @@ PUBLIC CLASS QueryOptimizer
             RETURN TRUE
         ENDIF
         IF deps:Count == 0
-            LOCAL deletedTarget AS SqlOptimizableTarget
             LOCAL unwrapped := UnwrapParentheses(expr) AS SqlExpressionContext
-            IF TryExtractDeletedTarget(unwrapped, tableAliases, OUT deletedTarget)
+            IF TryExtractDeletedTarget(unwrapped, tableAliases, OUT VAR deletedTarget)
                 tableName := deletedTarget:TableName
                 RETURN TRUE
             ENDIF
             IF unwrapped IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op != NULL .AND. ;
                (prefix:Op:Type == XTokenType.NOT .OR. prefix:Op:Type == XTokenType.EXCLAMATIONMARK .OR. prefix:Op:Type == XTokenType.LOGIC_NOT) .AND. ;
-               TryExtractDeletedTarget(prefix:Expr, tableAliases, OUT deletedTarget)
-                tableName := deletedTarget:TableName
+               TryExtractDeletedTarget(prefix:Expr, tableAliases, OUT VAR negatedDeletedTarget)
+                tableName := negatedDeletedTarget:TableName
                 RETURN TRUE
             ENDIF
             IF unwrapped IS SqlCompareExpressionContext VAR cmp
-                LOCAL info AS SimpleComparisonInfo
-                IF TryExtractSimpleComparison(cmp, tableAliases, OUT info) .AND. info:Target != NULL .AND. info:Target:IsDeletedExpression
+                IF TryExtractSimpleComparison(cmp, tableAliases, OUT VAR info) .AND. info:Target != NULL .AND. info:Target:IsDeletedExpression
                     tableName := info:TableName
                     RETURN TRUE
                 ENDIF
@@ -606,8 +592,7 @@ PUBLIC CLASS QueryOptimizer
                     merged:LowerValue := val
                     merged:LowerInclusive := isInc
                 ELSE
-                    LOCAL cmp AS INT
-                    IF !TryCompareInvariantValues(merged:LowerValue, val, OUT cmp)
+                    IF !TryCompareInvariantValues(merged:LowerValue, val, OUT VAR cmp)
                         RETURN FALSE
                     ENDIF
                     IF cmp < 0
@@ -624,8 +609,7 @@ PUBLIC CLASS QueryOptimizer
                     merged:UpperValue := val
                     merged:UpperInclusive := isInc
                 ELSE
-                    LOCAL cmp AS INT
-                    IF !TryCompareInvariantValues(merged:UpperValue, val, OUT cmp)
+                    IF !TryCompareInvariantValues(merged:UpperValue, val, OUT VAR cmp)
                         RETURN FALSE
                     ENDIF
                     IF cmp > 0
@@ -665,10 +649,9 @@ PUBLIC CLASS QueryOptimizer
             RETURN FALSE
         ENDIF
 
-        LOCAL target AS SqlOptimizableTarget
         LOCAL tableName := NULL AS STRING
         LOCAL fieldName := NULL AS STRING
-        IF TryExtractOptimizableTarget(fieldExpr, tableAliases, OUT target)
+        IF TryExtractOptimizableTarget(fieldExpr, tableAliases, OUT VAR target)
             tableName := target:TableName
             fieldName := IIF(target:IsSimpleField, target:FieldName, target:CanonicalExpression)
             fieldExpr := UnwrapParentheses(fieldExpr)
@@ -703,14 +686,12 @@ PUBLIC CLASS QueryOptimizer
 
     PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, ;
         recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>, indexOnly AS LOGIC) AS RecordBitmap
-        LOCAL comparison AS SimpleComparisonInfo
-        IF !TryExtractSimpleComparison(compareExpr, tableAliases, OUT comparison)
+        IF !TryExtractSimpleComparison(compareExpr, tableAliases, OUT VAR comparison)
             RETURN NULL
         ENDIF
 
         LOCAL tableName := comparison:TableName AS STRING
-        LOCAL scope AS SqlOptimizerWorkAreaScope
-        IF !SqlOptimizerWorkAreaScope.TryEnter(tableName, OUT scope)
+        IF !SqlOptimizerWorkAreaScope.TryEnter(tableName, OUT VAR scope)
             RETURN NULL
         ENDIF
 
@@ -824,8 +805,7 @@ PUBLIC CLASS QueryOptimizer
         IF target == NULL .OR. !target:IsDeletedExpression
             RETURN NULL
         ENDIF
-        LOCAL scope AS SqlOptimizerWorkAreaScope
-        IF !SqlOptimizerWorkAreaScope.TryEnter(target:TableName, OUT scope)
+        IF !SqlOptimizerWorkAreaScope.TryEnter(target:TableName, OUT VAR scope)
             RETURN NULL
         ENDIF
         TRY
@@ -864,18 +844,14 @@ PUBLIC CLASS QueryOptimizer
         IF isNullExpr == NULL .OR. isNullExpr:IsNegated .OR. isNullExpr:Expr == NULL
             RETURN NULL
         ENDIF
-        LOCAL tableName AS STRING
-        LOCAL fieldName AS STRING
-        IF !TryExtractSingleTableField(isNullExpr:Expr, tableAliases, OUT tableName, OUT fieldName)
+        IF !TryExtractSingleTableField(isNullExpr:Expr, tableAliases, OUT VAR tableName, OUT VAR fieldName)
             RETURN NULL
         ENDIF
-        LOCAL scope AS SqlOptimizerWorkAreaScope
-        IF !SqlOptimizerWorkAreaScope.TryEnter(tableName, OUT scope)
+        IF !SqlOptimizerWorkAreaScope.TryEnter(tableName, OUT VAR scope)
             RETURN NULL
         ENDIF
         TRY
-            LOCAL meta AS SqlIndexFieldMetadata
-            IF !TryGetIndexFieldMetadata(fieldName, OUT meta)
+            IF !TryGetIndexFieldMetadata(fieldName, OUT VAR meta)
                 RETURN NULL
             ENDIF
             LOCAL result := RecordBitmap{} AS RecordBitmap
@@ -901,10 +877,9 @@ PUBLIC CLASS QueryOptimizer
                 RETURN NULL
             ENDIF
             LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagMatch:OrderNumber) AS LOGIC
-            LOCAL scanned AS LONG
             IF !SqlIndexHelper.TryCollectNullRecNos(descending, meta:FieldPosition, recordCount, ;
                 { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                OUT scanned)
+                OUT VAR scanned)
                 RETURN NULL
             ENDIF
             System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.NullIndexScans)
@@ -932,14 +907,11 @@ PUBLIC CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
-        LOCAL invariantValue AS OBJECT
-        LOCAL isNullValue AS LOGIC
-        IF !TryEvaluateIndexInvariant(comparison:InvariantExpression, tableAliases, OUT invariantValue, OUT isNullValue) .OR. isNullValue
+        IF !TryEvaluateIndexInvariant(comparison:InvariantExpression, tableAliases, OUT VAR invariantValue, OUT VAR isNullValue) .OR. isNullValue
             RETURN NULL
         ENDIF
 
-        LOCAL meta AS SqlIndexFieldMetadata
-        IF !TryBuildTargetMetadata(target, OUT meta)
+        IF !TryBuildTargetMetadata(target, OUT VAR meta)
             RETURN NULL
         ENDIF
 
@@ -955,9 +927,8 @@ PUBLIC CLASS QueryOptimizer
         ENDIF
 
         LOCAL effectiveInclusive := (opText == XTokenType.LTE .OR. opText == XTokenType.GTE) AS LOGIC
-        LOCAL normalizedKey AS OBJECT
         VAR keyStatus := TryPrepareSeekValue(meta, invariantValue, opText, tagMatch:OrderNumber, ;
-            target:IsDeletedExpression, OUT normalizedKey, REF effectiveInclusive)
+            target:IsDeletedExpression, OUT VAR normalizedKey, REF effectiveInclusive)
         IF keyStatus == SqlSeekValueStatus.Unsupported
             RETURN NULL
         ENDIF
@@ -984,11 +955,10 @@ PUBLIC CLASS QueryOptimizer
 
         IF opText == XTokenType.EQ .OR. opText == XTokenType.EEQ
             IF tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix
-                LOCAL prefixScanned AS LONG
                 IF !SqlIndexHelper.TryCollectPrefixRangeRecNos((STRING)normalizedKey, tagMatch:KeySize, ;
                     descending, 0, recordCount, ;
                     { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                    OUT prefixScanned, keyReader)
+                    OUT VAR prefixScanned, keyReader)
                     RETURN NULL
                 ENDIF
                 System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, prefixScanned)
@@ -1007,17 +977,16 @@ PUBLIC CLASS QueryOptimizer
 
         LOCAL hasLower := (opText == XTokenType.GT .OR. opText == XTokenType.GTE) AS LOGIC
         LOCAL hasUpper := (opText == XTokenType.LT .OR. opText == XTokenType.LTE) AS LOGIC
-        LOCAL scanned AS LONG
         IF tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix
             IF !SqlIndexHelper.TryCollectCompositePrefixRangeRecNos( ;
                 hasLower, IIF(hasLower, (STRING)normalizedKey, NULL), IIF(hasLower, effectiveInclusive, FALSE), ;
                 hasUpper, IIF(hasUpper, (STRING)normalizedKey, NULL), IIF(hasUpper, effectiveInclusive, FALSE), ;
                 tagMatch:PrefixWidth, tagMatch:KeySize, descending, recordCount, keyReader, ;
                 { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                OUT scanned)
+                OUT VAR compositeScanned)
                 RETURN NULL
             ENDIF
-            System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
+            System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, compositeScanned)
             RETURN result
         ENDIF
 
@@ -1026,7 +995,7 @@ PUBLIC CLASS QueryOptimizer
             hasUpper, IIF(hasUpper, normalizedKey, NULL), IIF(hasUpper, effectiveInclusive, FALSE), ;
             descending, meta:FieldPosition, recordCount, NULL, ;
             { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-            OUT scanned, IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, NULL, keyReader))
+            OUT VAR scanned, IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, NULL, keyReader))
             RETURN NULL
         ENDIF
         System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
@@ -1039,16 +1008,11 @@ PUBLIC CLASS QueryOptimizer
            betweenExpr:LowerExpression == NULL .OR. betweenExpr:UpperExpression == NULL
             RETURN NULL
         ENDIF
-        LOCAL target AS SqlOptimizableTarget
-        IF !TryExtractOptimizableTarget(betweenExpr:ValueExpression, tableAliases, OUT target) .OR. target:IsDeletedExpression
+        IF !TryExtractOptimizableTarget(betweenExpr:ValueExpression, tableAliases, OUT VAR target) .OR. target:IsDeletedExpression
             RETURN NULL
         ENDIF
-        LOCAL lowerValue AS OBJECT
-        LOCAL lowerIsNull AS LOGIC
-        LOCAL upperValue AS OBJECT
-        LOCAL upperIsNull AS LOGIC
-        IF !TryEvaluateIndexInvariant(betweenExpr:LowerExpression, tableAliases, OUT lowerValue, OUT lowerIsNull) .OR. lowerIsNull .OR. ;
-           !TryEvaluateIndexInvariant(betweenExpr:UpperExpression, tableAliases, OUT upperValue, OUT upperIsNull) .OR. upperIsNull
+        IF !TryEvaluateIndexInvariant(betweenExpr:LowerExpression, tableAliases, OUT VAR lowerValue, OUT VAR lowerIsNull) .OR. lowerIsNull .OR. ;
+           !TryEvaluateIndexInvariant(betweenExpr:UpperExpression, tableAliases, OUT VAR upperValue, OUT VAR upperIsNull) .OR. upperIsNull
             RETURN NULL
         ENDIF
 
@@ -1075,8 +1039,7 @@ PUBLIC CLASS QueryOptimizer
         ENDIF
 
         LOCAL target := bounds:Target AS SqlOptimizableTarget
-        LOCAL scope AS SqlOptimizerWorkAreaScope
-        IF !SqlOptimizerWorkAreaScope.TryEnter(bounds:TableName, OUT scope)
+        IF !SqlOptimizerWorkAreaScope.TryEnter(bounds:TableName, OUT VAR scope)
             RETURN NULL
         ENDIF
 
@@ -1085,8 +1048,7 @@ PUBLIC CLASS QueryOptimizer
             IF orderCount <= 0
                 RETURN NULL
             ENDIF
-            LOCAL meta AS SqlIndexFieldMetadata
-            IF !TryBuildTargetMetadata(target, OUT meta)
+            IF !TryBuildTargetMetadata(target, OUT VAR meta)
                 RETURN NULL
             ENDIF
             LOCAL tagMatch := SqlIndexHelper.FindMatchingOrder(bounds:TableName, target:CanonicalExpression, ;
@@ -1130,8 +1092,7 @@ PUBLIC CLASS QueryOptimizer
             LOCAL keyReader := BuildTagKeyReader(tagMatch, meta) AS Func<USUAL>
 
             IF bounds:HasLower .AND. bounds:HasUpper
-                LOCAL boundCmp AS INT
-                IF !TryCompareNormalizedKeys(meta:FieldType, lowerKey, upperKey, OUT boundCmp)
+                IF !TryCompareNormalizedKeys(meta:FieldType, lowerKey, upperKey, OUT VAR boundCmp)
                     RETURN NULL
                 ENDIF
                 IF boundCmp > 0 .OR. (boundCmp == 0 .AND. (!lowerInc .OR. !upperInc))
@@ -1146,11 +1107,10 @@ PUBLIC CLASS QueryOptimizer
                     System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
                     RecordTagMatchDiagnostic(tagMatch)
                     IF tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix
-                        LOCAL pointScanned AS LONG
                         IF !SqlIndexHelper.TryCollectPrefixRangeRecNos((STRING)lowerKey, tagMatch:KeySize, ;
                             descending, 0, recordCount, ;
                             { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                            OUT pointScanned, keyReader)
+                            OUT VAR pointScanned, keyReader)
                             RETURN NULL
                         ENDIF
                         System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, pointScanned)
@@ -1172,17 +1132,16 @@ PUBLIC CLASS QueryOptimizer
                 System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
             ENDIF
 
-            LOCAL scanned AS LONG
             IF tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix
                 IF !SqlIndexHelper.TryCollectCompositePrefixRangeRecNos( ;
                     bounds:HasLower, (STRING)lowerKey, lowerInc, ;
                     bounds:HasUpper, (STRING)upperKey, upperInc, ;
                     tagMatch:PrefixWidth, tagMatch:KeySize, descending, recordCount, keyReader, ;
                     { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                    OUT scanned)
+                    OUT VAR compositeScanned)
                     RETURN NULL
                 ENDIF
-                System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
+                System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, compositeScanned)
                 RETURN result
             ENDIF
 
@@ -1193,7 +1152,7 @@ PUBLIC CLASS QueryOptimizer
                 bounds:HasUpper, upperKey, upperInc, ;
                 descending, meta:FieldPosition, recordCount, compareFunc, ;
                 { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                OUT scanned, IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, NULL, keyReader))
+                OUT VAR scanned, IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, NULL, keyReader))
                 RETURN NULL
             ENDIF
             System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
@@ -1211,8 +1170,7 @@ PUBLIC CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
-        LOCAL target AS SqlOptimizableTarget
-        IF !TryExtractOptimizableTarget(inExpr:ValueExpression, tableAliases, OUT target) .OR. target:IsDeletedExpression
+        IF !TryExtractOptimizableTarget(inExpr:ValueExpression, tableAliases, OUT VAR target) .OR. target:IsDeletedExpression
             RETURN NULL
         ENDIF
 
@@ -1224,9 +1182,7 @@ PUBLIC CLASS QueryOptimizer
                 // Positive IN ignores NULL list entries (x = NULL is UNKNOWN, never TRUE).
                 LOOP
             ENDIF
-            LOCAL evaluated AS OBJECT
-            LOCAL isNullVal AS LOGIC
-            IF !TryEvaluateIndexInvariant(unwrapped, tableAliases, OUT evaluated, OUT isNullVal)
+            IF !TryEvaluateIndexInvariant(unwrapped, tableAliases, OUT VAR evaluated, OUT VAR isNullVal)
                 RETURN NULL
             ENDIF
             IF isNullVal
@@ -1235,8 +1191,7 @@ PUBLIC CLASS QueryOptimizer
             rawValues:Add(evaluated)
         NEXT
 
-        LOCAL scope AS SqlOptimizerWorkAreaScope
-        IF !SqlOptimizerWorkAreaScope.TryEnter(target:TableName, OUT scope)
+        IF !SqlOptimizerWorkAreaScope.TryEnter(target:TableName, OUT VAR scope)
             RETURN NULL
         ENDIF
 
@@ -1245,8 +1200,7 @@ PUBLIC CLASS QueryOptimizer
             IF orderCount <= 0
                 RETURN NULL
             ENDIF
-            LOCAL meta AS SqlIndexFieldMetadata
-            IF !TryBuildTargetMetadata(target, OUT meta)
+            IF !TryBuildTargetMetadata(target, OUT VAR meta)
                 RETURN NULL
             ENDIF
             LOCAL tagMatch := SqlIndexHelper.FindMatchingOrder(target:TableName, target:CanonicalExpression, ;
@@ -1259,9 +1213,8 @@ PUBLIC CLASS QueryOptimizer
             VAR seenCanonical := HashSet<OBJECT>{}
             FOREACH VAR rawVal IN rawValues
                 LOCAL unusedInclusive := FALSE AS LOGIC
-                LOCAL normalizedKey AS OBJECT
                 VAR status := TryPrepareSeekValue(meta, rawVal, XTokenType.EQ, tagMatch:OrderNumber, ;
-                    FALSE, OUT normalizedKey, REF unusedInclusive)
+                    FALSE, OUT VAR normalizedKey, REF unusedInclusive)
                 IF status == SqlSeekValueStatus.Unsupported
                     RETURN NULL
                 ELSEIF status == SqlSeekValueStatus.Impossible
@@ -1290,11 +1243,10 @@ PUBLIC CLASS QueryOptimizer
                 System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
                 RecordTagMatchDiagnostic(tagMatch)
                 IF tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix
-                    LOCAL prefixScanned AS LONG
                     IF !SqlIndexHelper.TryCollectPrefixRangeRecNos((STRING)seekKey, tagMatch:KeySize, ;
                         descending, 0, recordCount, ;
                         { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                        OUT prefixScanned, keyReader)
+                        OUT VAR prefixScanned, keyReader)
                         RETURN NULL
                     ENDIF
                     System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, prefixScanned)
@@ -1320,24 +1272,19 @@ PUBLIC CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
-        LOCAL target AS SqlOptimizableTarget
-        IF !TryExtractOptimizableTarget(likeExpr:ValueExpression, tableAliases, OUT target) .OR. target:IsDeletedExpression
+        IF !TryExtractOptimizableTarget(likeExpr:ValueExpression, tableAliases, OUT VAR target) .OR. target:IsDeletedExpression
             RETURN NULL
         ENDIF
 
-        LOCAL patternObj AS OBJECT
-        LOCAL patternIsNull AS LOGIC
-        IF !TryEvaluateIndexInvariant(likeExpr:PatternExpression, tableAliases, OUT patternObj, OUT patternIsNull) .OR. ;
+        IF !TryEvaluateIndexInvariant(likeExpr:PatternExpression, tableAliases, OUT VAR patternObj, OUT VAR patternIsNull) .OR. ;
            patternIsNull .OR. !(patternObj IS STRING VAR pattern)
             RETURN NULL
         ENDIF
-        LOCAL prefix AS STRING
-        IF !TryExtractLikePrefix(pattern, OUT prefix) .OR. !IsPrintableAscii(prefix)
+        IF !TryExtractLikePrefix(pattern, OUT VAR prefix) .OR. !IsPrintableAscii(prefix)
             RETURN NULL
         ENDIF
 
-        LOCAL scope AS SqlOptimizerWorkAreaScope
-        IF !SqlOptimizerWorkAreaScope.TryEnter(target:TableName, OUT scope)
+        IF !SqlOptimizerWorkAreaScope.TryEnter(target:TableName, OUT VAR scope)
             RETURN NULL
         ENDIF
 
@@ -1346,8 +1293,7 @@ PUBLIC CLASS QueryOptimizer
             IF orderCount <= 0
                 RETURN NULL
             ENDIF
-            LOCAL meta AS SqlIndexFieldMetadata
-            IF !TryBuildTargetMetadata(target, OUT meta)
+            IF !TryBuildTargetMetadata(target, OUT VAR meta)
                 RETURN NULL
             ENDIF
             IF meta:FieldType != "C" .OR. meta:NullableField .OR. meta:BinaryField
@@ -1397,11 +1343,10 @@ PUBLIC CLASS QueryOptimizer
             ENDIF
 
             LOCAL keyLen := IIF(tagMatch:MatchKind == SqlIndexMatchKind.CompositePrefix, tagMatch:KeySize, meta:FieldLength) AS INT
-            LOCAL scanned AS LONG
             IF !SqlIndexHelper.TryCollectPrefixRangeRecNos(prefix, keyLen, ;
                 descending, meta:FieldPosition, recordCount, ;
                 { physicalRecNo => result:SetMatchState(physicalRecNo, RecordBitmap.RecordMatchState.Match) }, ;
-                OUT scanned, IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, NULL, keyReader))
+                OUT VAR scanned, IIF(tagMatch:MatchKind == SqlIndexMatchKind.SimpleField, NULL, keyReader))
                 RETURN NULL
             ENDIF
             System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
@@ -1459,8 +1404,7 @@ PUBLIC CLASS QueryOptimizer
         IF argCount != 0 .OR. !String.Equals(fnCall:FunctionToken:Text:Trim(), "DELETED", StringComparison.OrdinalIgnoreCase)
             RETURN FALSE
         ENDIF
-        LOCAL singleTable AS STRING
-        IF !TryResolveSingleTableFromAliases(tableAliases, OUT singleTable)
+        IF !TryResolveSingleTableFromAliases(tableAliases, OUT VAR singleTable)
             RETURN FALSE
         ENDIF
         target := SqlOptimizableTarget{}
@@ -1488,9 +1432,7 @@ PUBLIC CLASS QueryOptimizer
             RETURN FALSE
         ENDIF
 
-        LOCAL tableName AS STRING
-        LOCAL fieldName AS STRING
-        IF TryExtractSingleTableField(unwrapped, tableAliases, OUT tableName, OUT fieldName)
+        IF TryExtractSingleTableField(unwrapped, tableAliases, OUT VAR tableName, OUT VAR fieldName)
             target := SqlOptimizableTarget{}
             target:TableName := tableName
             target:CanonicalExpression := fieldName:Trim():ToUpperInvariant()
@@ -1508,26 +1450,25 @@ PUBLIC CLASS QueryOptimizer
             LOCAL fnName := fnCall:FunctionToken:Text:Trim():ToUpperInvariant() AS STRING
             LOCAL argCount := IIF(fnCall:Exprs != NULL, fnCall:Exprs:Count, 0) AS INT
             IF (fnName == "UPPER" .OR. fnName == "LOWER" .OR. fnName == "DTOS") .AND. argCount == 1
-                IF !TryExtractSingleTableField(fnCall:Exprs[0], tableAliases, OUT tableName, OUT fieldName)
+                IF !TryExtractSingleTableField(fnCall:Exprs[0], tableAliases, OUT VAR fnTable, OUT VAR fnField)
                     RETURN FALSE
                 ENDIF
                 target := SqlOptimizableTarget{}
-                target:TableName := tableName
-                target:CanonicalExpression := fnName + "(" + fieldName:Trim():ToUpperInvariant() + ")"
-                target:BaseFieldName := fieldName
+                target:TableName := fnTable
+                target:CanonicalExpression := fnName + "(" + fnField:Trim():ToUpperInvariant() + ")"
+                target:BaseFieldName := fnField
                 target:ExpectedPrefixWidth := IIF(fnName == "DTOS", 8, 0)
                 RETURN TRUE
             ENDIF
             IF (fnName == "LEFT" .OR. fnName == "PADR") .AND. argCount == 2
-                LOCAL width AS INT
-                IF !TryExtractSingleTableField(fnCall:Exprs[0], tableAliases, OUT tableName, OUT fieldName) .OR. ;
-                   !TryExtractPositiveIntLiteral(fnCall:Exprs[1], OUT width)
+                IF !TryExtractSingleTableField(fnCall:Exprs[0], tableAliases, OUT VAR padTable, OUT VAR padField) .OR. ;
+                   !TryExtractPositiveIntLiteral(fnCall:Exprs[1], OUT VAR width)
                     RETURN FALSE
                 ENDIF
                 target := SqlOptimizableTarget{}
-                target:TableName := tableName
-                target:CanonicalExpression := fnName + "(" + fieldName:Trim():ToUpperInvariant() + "," + width:ToString() + ")"
-                target:BaseFieldName := fieldName
+                target:TableName := padTable
+                target:CanonicalExpression := fnName + "(" + padField:Trim():ToUpperInvariant() + "," + width:ToString() + ")"
+                target:BaseFieldName := padField
                 target:ExpectedPrefixWidth := width
                 RETURN TRUE
             ENDIF
@@ -1558,8 +1499,7 @@ PUBLIC CLASS QueryOptimizer
             meta:FieldLength := 1
             RETURN TRUE
         ENDIF
-        LOCAL baseMeta AS SqlIndexFieldMetadata
-        IF !TryGetIndexFieldMetadata(target:BaseFieldName, OUT baseMeta)
+        IF !TryGetIndexFieldMetadata(target:BaseFieldName, OUT VAR baseMeta)
             RETURN FALSE
         ENDIF
         IF baseMeta:NullableField .OR. baseMeta:BinaryField
@@ -1883,9 +1823,7 @@ PUBLIC CLASS QueryOptimizer
         RETURN
 
     INTERNAL STATIC METHOD TryEvaluateIndexInvariant(expression AS SqlExpressionContext) AS OBJECT
-        LOCAL value AS OBJECT
-        LOCAL isNullValue AS LOGIC
-        IF TryEvaluateIndexInvariant(expression, NULL, OUT value, OUT isNullValue) .AND. !isNullValue
+        IF TryEvaluateIndexInvariant(expression, NULL, OUT VAR value, OUT VAR isNullValue) .AND. !isNullValue
             RETURN value
         ENDIF
         RETURN NULL

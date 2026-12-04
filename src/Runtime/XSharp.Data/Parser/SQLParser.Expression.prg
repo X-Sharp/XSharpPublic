@@ -212,8 +212,7 @@ PARTIAL CLASS SQLParser
             THROW ArgumentException{"Unclosed " + predicateName + " subquery", "SQLParser"}
         ENDIF
         VAR subParser := SQLParser{XTokenList{subqueryTokens}}
-        LOCAL subquery AS FoxSelectContext
-        IF !subParser:ParseSelectStatement(OUT subquery) .OR. !subParser:Eoi()
+        IF !subParser:ParseSelectStatement(OUT VAR subquery) .OR. !subParser:Eoi()
             THROW ArgumentException{"Invalid " + predicateName + " subquery: " + subParser:Error, "SQLParser"}
         ENDIF
         RETURN subquery
@@ -336,8 +335,7 @@ PARTIAL CLASS SQLParser
         RETURN
 
     PRIVATE METHOD TryParseAggregateCall(aggregate OUT SqlAggregateExpressionContext) AS LOGIC
-        LOCAL functionToken AS XToken
-        IF !SELF:TryConsumeFunction(OUT functionToken, aggregateFunctions)
+        IF !SELF:TryConsumeFunction(OUT VAR functionToken, aggregateFunctions)
             aggregate := NULL
             RETURN FALSE
         ENDIF
@@ -365,8 +363,7 @@ PARTIAL CLASS SQLParser
         RETURN TRUE
 
     PRIVATE METHOD TryParseSpecialFunctionCall(functionCall OUT SqlFunctionCallExpressionContext) AS LOGIC
-        LOCAL functionToken AS XToken
-        IF !SELF:TryConsumeFunction(OUT functionToken, specialFunctions)
+        IF !SELF:TryConsumeFunction(OUT VAR functionToken, specialFunctions)
             functionCall := NULL
             RETURN FALSE
         ENDIF

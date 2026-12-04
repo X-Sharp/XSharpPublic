@@ -39,10 +39,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD GetCachedTableStruct(tableName AS STRING, ;
         schemaCache AS Dictionary<STRING, ARRAY>) AS ARRAY
-        LOCAL structure AS ARRAY
-        IF !schemaCache:TryGetValue(tableName, OUT structure)
-            LOCAL scope AS SqlWorkAreaScope
-            IF !SqlWorkAreaScope.TryEnter(tableName, OUT scope, OUT VAR _)
+        IF !schemaCache:TryGetValue(tableName, OUT VAR structure)
+            IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR scope, OUT VAR _)
                 THROW Error{"Work area is not open for schema inspection: " + tableName}
             ENDIF
             TRY
@@ -112,8 +110,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOCAL firstSource := 1 AS DWORD
                 LOCAL lastSource := ALen(tableNames) AS DWORD
                 IF !String.IsNullOrWhiteSpace(wildcard:Table)
-                    LOCAL wildcardSource := NULL AS STRING
-                    IF !selectCtx:TableAliases:TryGetValue(wildcard:Table, OUT wildcardSource)
+                    IF !selectCtx:TableAliases:TryGetValue(wildcard:Table, OUT VAR wildcardSource)
                         THROW Error{"Invalid alias specification: " + wildcard:Table}
                     ENDIF
                     LOCAL foundSource := FALSE AS LOGIC
@@ -371,8 +368,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF schemaCache != NULL
             RETURN GetCachedTableStruct(tableName, schemaCache)[fieldPosition]
         ENDIF
-        LOCAL scope AS SqlWorkAreaScope
-        IF !SqlWorkAreaScope.TryEnter(tableName, OUT scope, OUT VAR _)
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR scope, OUT VAR _)
             RETURN NULL
         ENDIF
         TRY
@@ -394,9 +390,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
             RETURN InferScalarProjectionFieldDefinition(parenExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache)
         ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
-            LOCAL derivedQuery AS FoxSelectContext
             IF derivedTables != NULL .AND. !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
-               derivedTables:TryGetValue(nameExpression:Table, OUT derivedQuery)
+               derivedTables:TryGetValue(nameExpression:Table, OUT VAR derivedQuery)
                 // During parent SELECT execution the materialized derived
                 // source is open and carries the authoritative expanded schema.
                 LOCAL derivedSource := ResolveSourceTable(nameExpression:Table, aliases) AS STRING
@@ -691,8 +686,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 baseName := baseName:Substring(0, 10)
             ENDIF
             baseNames:Add(baseName)
-            LOCAL occurrenceCount := 0 AS INT
-            IF occurrenceCounts:TryGetValue(baseName, OUT occurrenceCount)
+            IF occurrenceCounts:TryGetValue(baseName, OUT VAR occurrenceCount)
                 occurrenceCounts[baseName] := occurrenceCount + 1
             ELSE
                 occurrenceCounts[baseName] := 1
@@ -715,8 +709,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 result:Add(baseName)
                 LOOP
             ENDIF
-            LOCAL ordinal := 0 AS INT
-            duplicateOrdinals:TryGetValue(baseName, OUT ordinal)
+            duplicateOrdinals:TryGetValue(baseName, OUT VAR ordinal)
             LOCAL candidate := SelectDuplicateProjectionName(baseName, ordinal) AS STRING
             DO WHILE usedNames:Contains(candidate)
                 ordinal++

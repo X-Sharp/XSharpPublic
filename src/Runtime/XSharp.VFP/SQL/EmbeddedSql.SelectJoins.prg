@@ -67,8 +67,7 @@ INTERNAL CLASS SqlJoinHashLookup
                 RETURN EmptyMatches
             ENDIF
         NEXT
-        LOCAL matches AS List<LONG>
-        IF SELF:_buckets:TryGetValue(SELF:_probeKey, OUT matches)
+        IF SELF:_buckets:TryGetValue(SELF:_probeKey, OUT VAR matches)
             RETURN matches
         ENDIF
         RETURN EmptyMatches
@@ -241,8 +240,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN TRUE
 
     PRIVATE STATIC METHOD HashJoinFieldType(tableName AS STRING, fieldName AS STRING) AS STRING
-        LOCAL fieldType AS STRING
-        IF TryGetSqlFieldMetadata(tableName, fieldName, OUT fieldType, OUT VAR _)
+        IF TryGetSqlFieldMetadata(tableName, fieldName, OUT VAR fieldType, OUT VAR _)
             RETURN fieldType
         ENDIF
         RETURN NULL
@@ -293,12 +291,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD SqlEqualityKeyFieldsCompatible(leftTable AS STRING, leftField AS STRING, ;
         rightTable AS STRING, rightField AS STRING) AS LOGIC
-        LOCAL leftType AS STRING
-        LOCAL leftLength AS INT
-        LOCAL rightType AS STRING
-        LOCAL rightLength AS INT
-        IF !TryGetSqlFieldMetadata(leftTable, leftField, OUT leftType, OUT leftLength) .OR. ;
-           !TryGetSqlFieldMetadata(rightTable, rightField, OUT rightType, OUT rightLength)
+        IF !TryGetSqlFieldMetadata(leftTable, leftField, OUT VAR leftType, OUT VAR leftLength) .OR. ;
+           !TryGetSqlFieldMetadata(rightTable, rightField, OUT VAR rightType, OUT VAR rightLength)
             RETURN FALSE
         ENDIF
         IF !IsSqlEqualityKeyFieldType(leftType) .OR. !IsSqlEqualityKeyFieldType(rightType)
@@ -508,8 +502,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END SWITCH
 
     PRIVATE STATIC METHOD VerifyJoinTagCoverage(tableName AS STRING, tagOrder AS LONG, recordCount AS LONG) AS LOGIC
-        LOCAL areaScope AS SqlWorkAreaScope
-        IF !SqlWorkAreaScope.TryEnter(tableName, OUT areaScope, OUT VAR _)
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR areaScope, OUT VAR _)
             RETURN FALSE
         ENDIF
         LOCAL savedOrder := 0 AS LONG
@@ -727,12 +720,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     multiTableWhereCandidates:TryGetBitmap(innerTable, OUT innerBitmap)
                 ENDIF
 
-                LOCAL hashLookup AS SqlJoinHashLookup
                 TrySelectJoinLookup(selectCtx:Joins[0]:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
                     selectCtx:TableAliases, outerTables, innerTable, outerEst, innerEst, ;
                     NULL, innerBitmap, ;
                     { => IIF(multiTableWhereCandidates != NULL, multiTableWhereCandidates:GetOrMaterializeRows(innerTable), NULL) }, ;
-                    OUT indexLookup, OUT hashLookup)
+                    OUT indexLookup, OUT VAR hashLookup)
 
                 IF indexLookup != NULL
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)

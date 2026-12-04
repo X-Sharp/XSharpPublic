@@ -217,13 +217,11 @@ PUBLIC STATIC CLASS EmbeddedSqlRuntimeOptions
         "XSharp.VFP.EmbeddedSql.DisableOutOfScopeJoinWorkAreaCompatibility" AS STRING
 
     PUBLIC STATIC METHOD OptimizationsEnabled() AS LOGIC
-        LOCAL disabled := FALSE AS LOGIC
-        AppContext.TryGetSwitch(DisableOptimizationsSwitch, OUT disabled)
+        AppContext.TryGetSwitch(DisableOptimizationsSwitch, OUT VAR disabled)
         RETURN !disabled
 
     PUBLIC STATIC METHOD OutOfScopeJoinWorkAreaCompatibilityEnabled() AS LOGIC
-        LOCAL disabled := FALSE AS LOGIC
-        AppContext.TryGetSwitch(DisableOutOfScopeJoinWorkAreaCompatibilitySwitch, OUT disabled)
+        AppContext.TryGetSwitch(DisableOutOfScopeJoinWorkAreaCompatibilitySwitch, OUT VAR disabled)
         RETURN !disabled
 END CLASS
 
@@ -239,8 +237,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD ParseSqlSelectDefinition(sCommand AS STRING) AS FoxSelectContext
         VAR parser := SQLParser.FromCommand(sCommand)
-        LOCAL selectCtx AS FoxSelectContext
-        IF !parser:ParseSelectStatement(OUT selectCtx)
+        IF !parser:ParseSelectStatement(OUT VAR selectCtx)
             THROW Error{"Syntax error in SELECT command: " + parser:Error + CRLF + sCommand}
         ENDIF
         RETURN selectCtx
@@ -414,8 +411,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults, nullExtendedTables)
             NEXT
 
-            LOCAL fieldList AS ARRAY
-            LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT fieldList, subqueryResults) ;
+            LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT VAR fieldList, subqueryResults) ;
                 AS List<SqlSelectProjection>
 
             IF selectCtx:HavingClause != NULL
@@ -531,8 +527,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         IF orderExpression IS SqlLiteralExpressionContext VAR literal .AND. ;
            literal:Token != NULL .AND. literal:Token:Type == XTokenType.NUMERIC_CONST
-            LOCAL ordinal AS INT
-            IF Int32.TryParse(literal:Token:Text:Trim(), OUT ordinal)
+            IF Int32.TryParse(literal:Token:Text:Trim(), OUT VAR ordinal)
                 IF ordinal < 1 .OR. ordinal > projections:Count
                     THROW Error{"ORDER BY ordinal is outside the SELECT list"}
                 ENDIF
@@ -572,9 +567,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR topPlan := SqlExpressionExecutor.CompileValue(selectCtx:TopExpression, expressionContext)
             rawValue := topPlan:Value()
         ELSE
-            LOCAL parsedInt AS REAL8
             IF !Double.TryParse(selectCtx:TopCount:Trim(), System.Globalization.NumberStyles.Float, ;
-                System.Globalization.CultureInfo.InvariantCulture, OUT parsedInt)
+                System.Globalization.CultureInfo.InvariantCulture, OUT VAR parsedInt)
                 THROW Error{"Invalid TOP expression: " + selectCtx:TopCount}
             ENDIF
             rawValue := parsedInt
@@ -952,8 +946,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         LOCAL rowCount := (LONG)cursorRdd:RecCount AS LONG
         LOCAL columnCount := (LONG)cursorRdd:FieldCount AS LONG
-        LOCAL currentValue := NULL AS USUAL
-        LOCAL targetExists := XSharp.MemVar.TryGet(arrayName, OUT currentValue) AS LOGIC
+        LOCAL targetExists := XSharp.MemVar.TryGet(arrayName, OUT VAR currentValue) AS LOGIC
 
         IF targetExists .AND. !IsArray(currentValue)
             THROW Error{__VfpStr(VFPErrors.VFP_VARIABLE_NOT_ARRAY, arrayName)}

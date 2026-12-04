@@ -12,12 +12,11 @@
 [JOIN] Add build-side hash-join cardinality swapping and nested-loop crossover cost selection beyond IndexJoin-vs-HashJoin selection.
 [DERIVED] Verify nested and multiple derived tables with grouping, ordering, UNION, aliases, and joins; expand coverage beyond basic derived UNION + ORDER BY.
 [SUBQUERY] Extend correlation beyond immediate-parent WHERE patterns to supported SELECT, HAVING, JOIN ON, and multi-level outer scopes, plus unqualified outer column references.
-[SUBQUERY] Add support for correlated DELETE subqueries, NOT IN/EXISTS/scalar/compound WHERE in DELETE, and broader DELETE source lists (including DELETE target FROM source without comma and table aliases).
+[SUBQUERY] Add support for correlated DELETE subqueries, NOT IN/EXISTS/scalar/compound WHERE in DELETE, and broader DELETE source lists (multiple distinct sources and table aliases).
 [SUBQUERY] Expand decorrelation and memoization to EXISTS/NOT EXISTS, general correlated IN, scalar subqueries in WHERE, and grouped/DISTINCT/ordered/TOP/UNION subqueries; avoid per-row on-disk temp DBFs.
 [DDL/DML] Fix FoxEmbeddedSQL.Convert bugs (NULL NRE, nullable/DateTime/Logic/Decimal returning NIL, float-to-int returning 0, locale-dependent Double.TryParse/CToD).
-[DDL/DML] Enable [NeedsAccessToLocals(TRUE)] for __SqlDelete, __SqlInsertFromSQL, and __SqlInsertMemVar (fixing LOCAL variable access in DML).
+[DDL/DML] Enable [NeedsAccessToLocals(TRUE)] for __SqlInsertFromSQL and __SqlInsertMemVar (fixing LOCAL variable access in DML).
 [DDL/DML] Fix UPDATE FROM target traversal under SET DELETED / SET FILTER and active-index mutation, extend SQL predicate support to WHERE without subqueries, support target-alias self-joins, and verify VFP 9 multi-match semantics.
-[DDL/DML] Fix DELETE SET DELETED ON / SET FILTER optimized-vs-baseline _TALLY parity, row locking, and FoxProSql.xh UDC routing for DELETE target FROM source and SQL predicates.
 [DDL/DML] Implement CREATE TABLE/CURSOR parsed-but-ignored features: CREATE DBF, CODEPAGE = n, FROM ARRAY, AUTOINC NEXTVALUE/STEP, PRIMARY KEY/UNIQUE/FOREIGN KEY/REFERENCES/CHECK/DEFAULT persistence, exclusive open, and failure cleanup.
 [DDL/DML] Extend ALTER TABLE beyond single-column ADD/ALTER/DROP to VFP Mode 2 (SET/DROP DEFAULT/CHECK/NULL), table rules/indexes/relations, RENAME COLUMN, SET DELETED record preservation, cursor DBI_ISTEMPORARY, pre-TRY work-area restore, and atomic DBC+DBF rollback.
 [DDL/DML] Complete INSERT parity: _TALLY on all 5 INSERT forms, 2D arrays in INSERT FROM ARRAY, non-Empty objects in INSERT FROM NAME, column/value count validation in INSERT VALUES, and row-lock TRY/FINALLY guards.

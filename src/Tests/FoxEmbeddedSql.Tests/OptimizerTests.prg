@@ -2576,3 +2576,71 @@ FUNCTION TestSingleTableUpdate(disableOptimizations AS LOGIC) AS VOID
         RuntimeState.Optimize := previousOptimize
     END TRY
     RETURN
+
+FUNCTION TestSingleTableDelete(disableOptimizations AS LOGIC) AS VOID
+    LOCAL previousOptimize := RuntimeState.Optimize AS LOGIC
+    LOCAL cutoff := 1 AS INT
+    TRY
+        SET OPTIMIZE ON
+        CREATE CURSOR del_one (Id I, Qty I, Note C(8) NULL)
+        CREATE CURSOR del_keys (Id I)
+        INSERT INTO del_one VALUES (1, 10, 'apple')
+        INSERT INTO del_one VALUES (1, 30, .NULL.)
+        INSERT INTO del_one VALUES (2, 20, 'pear')
+        INSERT INTO del_one VALUES (1, 15, 'plum')
+        INSERT INTO del_keys VALUES (1)
+        INSERT INTO del_keys VALUES (1)
+        SELECT del_one
+        INDEX ON Id TAG del_id
+        INDEX ON Qty TAG del_qty
+        GO 2
+        DELETE
+        DbSetFilter("Id = 2")
+        SET DELETED ON
+        SELECT del_keys
+
+        VAR before := QueryOptimizerIndexSeekCount()
+        DELETE FROM del_one WHERE Id = m.cutoff AND Qty BETWEEN 10 AND 20 AND Note LIKE 'a%'
+        VerifyIndexEqualitySeek(before, !disableOptimizations)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(1, (INT)RuntimeState.Tally)
+        Xunit.Assert.Equal(1, (INT)("del_one")->RecNo())
+        Xunit.Assert.True(String.Equals(Alias(), "del_keys", StringComparison.OrdinalIgnoreCase))
+        Xunit.Assert.True(String.Equals(("del_one")->OrdName(), "del_qty", StringComparison.OrdinalIgnoreCase))
+        Xunit.Assert.Equal("Id = 2", ("del_one")->DbFilter())
+
+        DELETE FROM del_one WHERE Id IN (SELECT Id FROM del_keys)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(4, (INT)("del_one")->RecNo())
+        DELETE FROM del_one WHERE Id IN (8, 9)
+        Xunit.Assert.Equal(0, (INT)_TALLY)
+        Xunit.Assert.Equal(4, (INT)("del_one")->RecNo())
+
+        SET DELETED OFF
+        SET OPTIMIZE OFF
+        before := QueryOptimizerIndexSeekCount()
+        DELETE FROM del_one WHERE Id = m.cutoff AND Note IS NULL
+        VerifyIndexEqualitySeek(before, FALSE)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        ("del_one")->DbGoto(3)
+        Xunit.Assert.False(("del_one")->Deleted())
+        FOREACH VAR malformed IN <STRING>{"DELETE FROM", "DELETE FROM del_one WHERE", ;
+            "DELETE FROM del_one WHERE Id = 2 unexpected"}
+            LOCAL rejected := FALSE AS LOGIC
+            TRY
+                __SqlDelete(malformed)
+            CATCH
+                rejected := TRUE
+            END TRY
+            Xunit.Assert.True(rejected)
+            Xunit.Assert.False(("del_one")->Deleted())
+        NEXT
+
+        DELETE FROM del_one
+        Xunit.Assert.Equal(4, (INT)_TALLY)
+        ("del_one")->DbGoto(3)
+        Xunit.Assert.True(("del_one")->Deleted())
+    FINALLY
+        RuntimeState.Optimize := previousOptimize
+    END TRY
+    RETURN

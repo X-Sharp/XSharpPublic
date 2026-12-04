@@ -64,8 +64,7 @@ END CLASS
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     INTERNAL STATIC METHOD PrepareDeleteInPredicate(expression AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>, tableName AS STRING, candidateRows OUT List<LONG>) AS SqlExpressionPlan
-        candidateRows := NULL
+        aliases AS Dictionary<STRING,STRING>) AS SqlExpressionPlan
         IF !(expression IS SqlSubqueryExpressionContext VAR inExpression) .OR. ;
            !inExpression:IsIn() .OR. inExpression:IsNegated
             THROW Error{"DELETE currently supports only a positive IN (SELECT ...) predicate"}
@@ -77,14 +76,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR subqueryResults := SqlSubqueryResultStore{}
         PrepareSubqueryExpression(expression, aliases, SqlSubqueryPreparationMode.ExecuteImmediately, NULL, subqueryResults)
         VAR evaluationContext := SqlExpressionEvaluationContext{aliases, NULL, subqueryResults}
-        VAR predicate := SqlExpressionExecutor.CompilePredicate(expression, evaluationContext)
-        IF SqlOptimizationsEnabled() .AND. IsSafeMembershipRemainder(expression, aliases, FALSE, subqueryResults)
-            VAR candidate := FindMembershipCandidate(expression, aliases, tableName, subqueryResults)
-            IF candidate != NULL
-                candidateRows := BuildMembershipCandidates(candidate, aliases, tableName, subqueryResults)
-            ENDIF
-        ENDIF
-        RETURN predicate
+        RETURN SqlExpressionExecutor.CompilePredicate(expression, evaluationContext)
 
     PRIVATE STATIC METHOD IsSimpleEmptyNullProjection(expression AS SqlExpressionContext) AS LOGIC
         VAR unwrapped := UnwrapParens(expression)

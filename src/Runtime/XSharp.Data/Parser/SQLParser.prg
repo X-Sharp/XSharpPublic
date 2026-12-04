@@ -642,15 +642,13 @@ PARTIAL CLASS SQLParser
             IF SELF:TryPromote(OUT VAR _, XTokenType.FORCE)
                 stmt:IsForce := TRUE
             ENDIF
-            DO WHILE SELF:Matches(XTokenType.ID)
-                IF SELF:ParseTableName( OUT VAR sName)
-                    stmt:TableList:Add(sName)
-                ELSE
-                    SELF:SetError("Unexpected token ", SELF:Lt1)
+            REPEAT
+                IF !SELF:ParseTableName(OUT VAR sourceName)
+                    SELF:SetError("Expected DELETE source table")
                     RETURN FALSE
                 ENDIF
-                SELF:Expect(XTokenType.COMMA)
-            ENDDO
+                stmt:TableList:Add(sourceName)
+            UNTIL !SELF:Expect(XTokenType.COMMA)
         ELSEIF SELF:Expect(XTokenType.JOIN)
             DO WHILE SELF:Matches(XTokenType.ID)
                 IF SELF:ParseTableName( OUT VAR sName)
@@ -668,6 +666,10 @@ PARTIAL CLASS SQLParser
         ENDIF
         IF SELF:Expect(XTokenType.WHERE)
             stmt:WhereClause := SELF:ParseExpressionContext()
+            IF stmt:WhereClause == NULL
+                SELF:SetError("Expected DELETE WHERE expression")
+                RETURN FALSE
+            ENDIF
         ENDIF
         IF SELF:Eos() .or. SELF:Eoi()
             return true

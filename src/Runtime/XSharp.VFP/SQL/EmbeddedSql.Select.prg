@@ -369,7 +369,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
                 workAreaSnapshot := CaptureWorkAreaRecordNumbers(selectCtx)
             ENDIF
-            ExecuteOuterJoinSelect(selectCtx, workAreaSnapshot)
+            ExecuteOuterJoinSelect(selectCtx, workAreaSnapshot, outerJoinState?:NullExtendedTables)
             RETURN
         ENDIF
 
@@ -403,9 +403,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             // Prepare uncorrelated projection subqueries once. Correlated values are
             // deferred until their current outer row or group is positioned.
             LOCAL subqueryResults := SqlSubqueryResultStore{} AS SqlSubqueryResultStore
+            LOCAL nullExtendedTables := outerJoinState?:NullExtendedTables AS Dictionary<STRING,LOGIC>
             FOREACH VAR projectionExpression IN selectCtx:SelectList
                 PrepareSubqueryExpression(projectionExpression, selectCtx:TableAliases, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
+                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults, nullExtendedTables)
             NEXT
 
             LOCAL fieldList AS ARRAY
@@ -414,11 +415,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             IF selectCtx:HavingClause != NULL
                 PrepareSubqueryExpression(selectCtx:HavingClause, selectCtx:TableAliases, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
+                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults, nullExtendedTables)
             ENDIF
             FOREACH VAR orderItem IN selectCtx:OrderByClause
                 PrepareSubqueryExpression(orderItem:Expression, selectCtx:TableAliases, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
+                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults, nullExtendedTables)
             NEXT
 
             // VFP replaces an INTO CURSOR target in its existing work area. Keep
@@ -440,7 +441,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             resultCreated := TRUE
 
-            VAR expressionEvaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults}
+            VAR expressionEvaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults, NULL, nullExtendedTables}
             VAR wherePlan := PrepareSelectWherePlan(selectCtx, expressionEvaluationContext)
             VAR multiTableWhereCandidates := PrepareMultiTableWhereCandidates(selectCtx, tableNames, wherePlan, ;
                 hasOuterJoin, outerJoinState)
@@ -640,7 +641,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SqlSubqueryPreparationMode.DeferCorrelated, ;
             SqlSubqueryPreparationMode.ExecuteImmediately) AS SqlSubqueryPreparationMode
         plan:NeedsPerRowSubqueryRefresh := PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, ;
-            preparationMode, expressionContext:SubqueryResults)
+            preparationMode, expressionContext:SubqueryResults, expressionContext:NullExtendedTables)
         plan:HasDecorrelatedSubquery := plan:HasCorrelatedWhere .AND. !plan:NeedsPerRowSubqueryRefresh
         plan:SafeForOuterBitmapPruning := IsSafeForOuterBitmapPruning(selectCtx:WhereClause, ;
             selectCtx:TableAliases, expressionContext:SubqueryResults)
@@ -648,7 +649,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
         IF whereFacts:ContainsNullSensitiveOperation .OR. ;
            whereFacts:ContainsSubquery .OR. ;
-           whereFacts:ContainsNegatedMembership
+           whereFacts:ContainsNegatedMembership .OR. ;
+           expressionContext:NullExtendedTables != NULL
             plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate( ;
                 selectCtx:WhereClause, expressionContext)
         ELSE
@@ -661,6 +663,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         // Hoist hot-path references to locals once outside the candidate scan loop.
         LOCAL selectCtx := state:SelectContext AS FoxSelectContext
         LOCAL tableNames := state:TableNames AS ARRAY
+        LOCAL outerJoinState := state:OuterJoinState AS SqlOuterJoinRuntimeState
+        LOCAL nullExtendedTables := outerJoinState?:NullExtendedTables AS Dictionary<STRING,LOGIC>
         LOCAL subqueryResults := state:SubqueryResults AS SqlSubqueryResultStore
         LOCAL wherePlan := state:WherePlan AS SqlSelectWherePlan
         LOCAL outputPlan := state:OutputPlan AS SqlSelectOutputPlan
@@ -717,7 +721,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF includeRecord .AND. hasWhereClause
                 IF needsWhereSubqueryRefresh
                     PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, ;
-                        SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
+                        SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults, nullExtendedTables)
                 ENDIF
                 IF threeValueWhere != NULL
                     IF useSingleTableBitmap
@@ -752,7 +756,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
 
             IF aggregateMode
-                AccumulateSelectAggregationRow(aggregationContext, tableNames)
+                AccumulateSelectAggregationRow(aggregationContext, tableNames, outerJoinState)
                 LOOP
             ENDIF
 
@@ -762,7 +766,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF projection:HasCorrelatedSubquery
                     PrepareSubqueryExpression(projection:Expression, ;
                         selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
-                        subqueryResults)
+                        subqueryResults, nullExtendedTables)
                 ENDIF
                 IF projection:Evaluator != NULL
                     sourceValues[i] := projection:Evaluator:Value()
@@ -801,7 +805,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDDO
 
         IF aggregateMode
-            VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, subqueryResults)
+            VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, subqueryResults, outerJoinState)
             FOREACH VAR aggregateRow IN aggregateRows
                 IF isDistinct .AND. !distinctValues:Add(aggregateRow:Values)
                     LOOP

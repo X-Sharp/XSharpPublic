@@ -1631,7 +1631,7 @@ FUNCTION TestUpdateFrom() AS VOID
         THROW Exception{"UPDATE FROM RIGHT JOIN should not update targets without a right-side match"}
     ENDIF
     DbGoto(3)
-    IF update_right_target->Value != 300
+    IF IsNull(update_right_target->Value) .OR. update_right_target->Value != 300
         THROW Exception{"UPDATE FROM RIGHT JOIN should evaluate the right-only row with NULL extension"}
     ENDIF
 
@@ -1662,7 +1662,7 @@ FUNCTION TestUpdateFrom() AS VOID
         THROW Exception{"UPDATE FROM FULL JOIN should use matched source rows"}
     ENDIF
     DbGoto(3)
-    IF update_full_target->Value != 300
+    IF IsNull(update_full_target->Value) .OR. update_full_target->Value != 300
         THROW Exception{"UPDATE FROM FULL JOIN should preserve unmatched right-source rows"}
     ENDIF
     DbGoto(4)
@@ -3733,6 +3733,8 @@ FUNCTION TestIntermediateCursorCleanup() AS VOID
         VerifyTemporarySqlFiles(temporaryDirectory, "", "EXISTS should dispose cursors after success and failure")
         TestExpandedCorrelatedSubqueries()
         VerifyTemporarySqlFiles(temporaryDirectory, "", "Expanded correlated subqueries should leave no temp files")
+        TestCommaAndGroupedOuterJoins()
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "Zero-copy outer and grouped joins should leave no temp files")
         TestDeleteSubqueryPredicates()
         VerifyTemporarySqlFiles(temporaryDirectory, "", "DELETE subqueries should dispose cursors after success and failure")
 
@@ -4642,6 +4644,120 @@ FUNCTION TestLeftOuterJoin() AS VOID
     USE IN outer_group_left
     USE IN outer_group_middle
     USE IN outer_group_right
+    RETURN
+
+FUNCTION TestCommaAndGroupedOuterJoins() AS VOID
+    TRY
+        SET DELETED OFF
+
+        // 1. Comma + RIGHT JOIN precedence: a is NOT NULL-extended when c has no match in b.
+        CREATE CURSOR cj_a (Id I, Tag I)
+        CREATE CURSOR cj_b (Id I, Val I)
+        CREATE CURSOR cj_c (Id I, Bid I)
+        CREATE CURSOR cj_empty (Id I, Val I)
+        INSERT INTO cj_a VALUES (10, 0)
+        INSERT INTO cj_a VALUES (20, 0)
+        INSERT INTO cj_b VALUES (1, 100)
+        INSERT INTO cj_b VALUES (2, 200)
+        INSERT INTO cj_c VALUES (1, 1)
+        INSERT INTO cj_c VALUES (3, 99) // unmatched in b
+
+        SELECT a.Id, b.Id, c.Id FROM cj_a a, cj_b b RIGHT JOIN cj_c c ON b.Id = c.Bid ;
+            ORDER BY a.Id, c.Id INTO CURSOR cj_res
+        VerifyTable(4, "Comma + RIGHT JOIN must cross every row of a with RIGHT JOIN (b, c) without NULL-extending a", TRUE, ;
+            { {10, 1, 1}, {10, NULL, 3}, {20, 1, 1}, {20, NULL, 3} })
+
+        // Empty earlier comma source produces 0 rows (never NULL-extended).
+        SELECT a.Id, b.Id, c.Id FROM cj_empty a, cj_b b RIGHT JOIN cj_c c ON b.Id = c.Bid INTO CURSOR cj_res
+        VerifyTable(0, "Empty comma source before RIGHT JOIN must produce 0 rows", TRUE)
+
+        // Comma + FULL JOIN: a is never NULL-extended; b and c are independently NULL-extended.
+        SELECT a.Id, b.Id, c.Id FROM cj_a a, cj_b b FULL OUTER JOIN cj_c c ON b.Id = c.Bid ;
+            ORDER BY a.Id, b.Id, c.Id INTO CURSOR cj_res
+        VerifyTable(6, "Comma + FULL JOIN must preserve a on every row while NULL-extending b and c independently", TRUE, ;
+            { {10, NULL, 3}, {10, 1, 1}, {10, 2, NULL}, {20, NULL, 3}, {20, 1, 1}, {20, 2, NULL} })
+
+        // Explicit parentheses (a, b) RIGHT JOIN c DO NULL-extend both a and b.
+        SELECT a.Id, b.Id, c.Id FROM (cj_a a, cj_b b) RIGHT JOIN cj_c c ON b.Id = c.Bid ;
+            ORDER BY a.Id, c.Id INTO CURSOR cj_res
+        VerifyTable(3, "Explicitly parenthesized (a, b) RIGHT JOIN c must NULL-extend both a and b", TRUE, ;
+            { {NULL, NULL, 3}, {10, 1, 1}, {20, 1, 1} })
+
+        // UPDATE targeting earlier comma source a with a later RIGHT JOIN must be allowed (a is not nullable!).
+        UPDATE cj_a SET Tag = NVL(b.Val, c.Id) FROM cj_a, cj_b b RIGHT JOIN cj_c c ON b.Id = c.Bid ;
+            WHERE c.Id = 3
+        Xunit.Assert.Equal(2, (INT)_TALLY)
+        ("cj_a")->DbGoto(1); Xunit.Assert.Equal(3, (INT)("cj_a")->FieldGet(2))
+        ("cj_a")->DbGoto(2); Xunit.Assert.Equal(3, (INT)("cj_a")->FieldGet(2))
+
+        // 2. Expanded grouped-join tree coverage: empty operands, duplicate keys, deeper 4-table tree,
+        //    expressions/aggregates/SELECT */correlated subqueries over zero-copy NULL-extended columns.
+        CREATE CURSOR gt_a (Id I, Amt I)
+        CREATE CURSOR gt_b (Id I, Aid I, Amt I)
+        CREATE CURSOR gt_c (Id I, Cid I)
+        CREATE CURSOR gt_d (Id I, Cid I, Bonus I)
+        INSERT INTO gt_a VALUES (1, 10)
+        INSERT INTO gt_a VALUES (2, 20)
+        INSERT INTO gt_a VALUES (3, 30)
+        INSERT INTO gt_b VALUES (10, 1, 5)
+        INSERT INTO gt_b VALUES (11, 1, 7) // duplicate Aid = 1
+        INSERT INTO gt_c VALUES (1, 1)
+        INSERT INTO gt_c VALUES (2, 2)
+        INSERT INTO gt_d VALUES (1, 1, 100)
+        INSERT INTO gt_d VALUES (3, 3, 300) // unmatched in c
+
+        // 4-table parenthesized tree: (a LEFT JOIN b) INNER JOIN (c RIGHT JOIN d)
+        SELECT a.Id, b.Id, c.Id, d.Bonus ;
+            FROM (gt_a a LEFT JOIN gt_b b ON a.Id = b.Aid) ;
+                 INNER JOIN (gt_c c RIGHT JOIN gt_d d ON c.Cid = d.Cid) ON a.Id = d.Cid ;
+            ORDER BY a.Id, b.Id INTO CURSOR cj_res
+        VerifyTable(3, "4-table parenthesized join tree must handle duplicates and NULL extensions on both sides", TRUE, ;
+            { {1, 10, 1, 100}, {1, 11, 1, 100}, {3, NULL, NULL, 300} })
+
+        // Empty operands inside grouped join tree.
+        SELECT a.Id, e.Id, d.Bonus ;
+            FROM gt_a a LEFT JOIN (cj_empty e RIGHT JOIN gt_d d ON e.Id = d.Cid) ON a.Id = d.Cid ;
+            ORDER BY a.Id INTO CURSOR cj_res
+        VerifyTable(3, "Grouped join with empty middle operand must NULL-extend middle and unmatched right", TRUE, ;
+            { {1, NULL, 100}, {2, NULL, NULL}, {3, NULL, 300} })
+
+        SELECT a.Id, b.Id, e.Id ;
+            FROM gt_a a LEFT JOIN (gt_b b INNER JOIN cj_empty e ON b.Aid = e.Id) ON a.Id = b.Aid ;
+            ORDER BY a.Id INTO CURSOR cj_res
+        VerifyTable(3, "Grouped LEFT JOIN against empty inner subtree must preserve all left rows with NULLs", TRUE, ;
+            { {1, NULL, NULL}, {2, NULL, NULL}, {3, NULL, NULL} })
+
+        // Expressions, aggregates, GROUP BY, and correlated subqueries (both decorrelated and per-row) over NULL-extended columns.
+        SELECT a.Id, COUNT(b.Id) AS MatchCnt, SUM(b.Amt) AS TotalAmt, NVL(SUM(b.Amt), -1) AS SafeAmt ;
+            FROM gt_a a LEFT JOIN gt_b b ON a.Id = b.Aid ;
+            GROUP BY a.Id ORDER BY a.Id INTO CURSOR cj_res
+        VerifyTable(3, "Aggregates over zero-copy LEFT JOIN must treat NULL-extended columns as NULL", TRUE, ;
+            { {1, 2, 12, 12}, {2, 0, NULL, -1}, {3, 0, NULL, -1} })
+
+        SELECT * FROM gt_a a LEFT JOIN gt_b b ON a.Id = b.Aid ORDER BY a.Id, b.Id INTO CURSOR cj_res
+        VerifyTable(4, "SELECT * over zero-copy LEFT JOIN must expose NULLs for unmatched rows", TRUE, ;
+            { {1, 10, 10, 1, 5}, {1, 10, 11, 1, 7}, {2, 20, NULL, NULL, NULL}, {3, 30, NULL, NULL, NULL} })
+
+        // Per-row inequality-correlated EXISTS referencing a NULL-extended outer column.
+        SELECT a.Id FROM gt_a a LEFT JOIN gt_b b ON a.Id = b.Aid ;
+            WHERE EXISTS (SELECT 1 FROM gt_d d WHERE d.Bonus > b.Amt) ;
+            ORDER BY a.Id INTO CURSOR cj_res
+        VerifyTable(2, "Per-row correlated EXISTS over NULL-extended outer column must treat NULL comparison as false", TRUE, ;
+            { {1}, {1} })
+
+        // Chained LEFT JOIN where step 2 joins on step 1's NULL-extended column.
+        SELECT a.Id, b.Id, d.Bonus ;
+            FROM gt_a a LEFT JOIN gt_b b ON a.Id = b.Aid LEFT JOIN gt_d d ON b.Aid = d.Cid ;
+            ORDER BY a.Id, b.Id INTO CURSOR cj_res
+        VerifyTable(4, "Chained LEFT JOIN on a NULL-extended column must not match when intermediate side is NULL", TRUE, ;
+            { {1, 10, 100}, {1, 11, 100}, {2, NULL, NULL}, {3, NULL, NULL} })
+    FINALLY
+        FOREACH VAR aliasName IN <STRING>{"cj_a", "cj_b", "cj_c", "cj_empty", "cj_res", "gt_a", "gt_b", "gt_c", "gt_d"}
+            IF Used(aliasName)
+                DbCloseArea(aliasName)
+            ENDIF
+        NEXT
+    END TRY
     RETURN
 
 FUNCTION TestRefactoringRegressions() AS VOID

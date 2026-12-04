@@ -73,6 +73,8 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CompoundCorrelatedExists", { warmup, runs => CompoundCorrelatedExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GeneralCorrelatedIn", { warmup, runs => GeneralCorrelatedInBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedScalarWhere", { warmup, runs => CorrelatedScalarWhereBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinIndexLookup", { warmup, runs => LeftJoinIndexLookupBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedJoinHash", { warmup, runs => GroupedJoinHashBenchmark(warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
         IF benchmark:Key:IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
@@ -426,4 +428,47 @@ FUNCTION VerifyScalarWhereDiagnostics(disabled AS LOGIC, plans AS INT, hits AS I
     IF !disabled .AND. SqlOptimizationCount("CorrelatedScalarCacheHits") <= hits
         THROW Exception{"Expected correlated scalar cache hits in WHERE benchmark"}
     ENDIF
+    RETURN
+
+FUNCTION LeftJoinIndexLookupBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_lj_left (Id I, Region C(4))
+    CREATE CURSOR bench_lj_right (Id I, LeftId I, Amount I)
+    FOR LOCAL i := 1 AS INT TO 200
+        INSERT INTO bench_lj_left VALUES (i, IIF(i <= 20, "EU  ", "US  "))
+    NEXT
+    FOR LOCAL i := 1 AS INT TO 2000
+        INSERT INTO bench_lj_right VALUES (i, i * 2, i)
+    NEXT
+    SELECT bench_lj_left
+    INDEX ON Region TAG lj_reg
+    OrdSetFocus(0)
+    SELECT bench_lj_right
+    INDEX ON LeftId TAG lj_lid
+    OrdSetFocus(0)
+
+    ReportBenchmark("SELECT COUNT(*) AS MatchCount FROM bench_lj_left l LEFT JOIN bench_lj_right r " + ;
+        "ON l.Id = r.LeftId WHERE l.Region = 'EU  ' INTO CURSOR bench_lj_result", ;
+        "bench_lj_result", warmups, iterations, { => VerifyResultCount(20) }, TRUE, ;
+        { disabled => CheckOptimizerCounter("IndexJoins") })
+    RETURN
+
+FUNCTION GroupedJoinHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_gj_l (Id I)
+    CREATE CURSOR bench_gj_m (Id I)
+    CREATE CURSOR bench_gj_r (Id I)
+    FOR LOCAL i := 1 AS INT TO 200
+        INSERT INTO bench_gj_l VALUES (i)
+        IF i % 2 == 0
+            INSERT INTO bench_gj_m VALUES (i)
+        ENDIF
+        INSERT INTO bench_gj_r VALUES (i)
+    NEXT
+
+    ReportBenchmark("SELECT COUNT(*) AS MatchCount FROM bench_gj_l l " + ;
+        "LEFT JOIN (bench_gj_m m RIGHT JOIN bench_gj_r r ON m.Id = r.Id) ON l.Id = r.Id " + ;
+        "INTO CURSOR bench_gj_result", ;
+        "bench_gj_result", warmups, iterations, { => VerifyResultCount(200) }, TRUE, ;
+        { disabled => CheckOptimizerCounter("HashJoins") })
     RETURN

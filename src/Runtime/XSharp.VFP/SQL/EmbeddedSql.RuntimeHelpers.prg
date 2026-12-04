@@ -220,8 +220,30 @@ END CLASS
 /// </summary>
 INTERNAL CLASS SqlOuterJoinRuntimeState
     INTERNAL OuterJoinRows AS List<LONG[]>
-    INTERNAL OuterNullRecordNumbers AS LONG[]
+    INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
     INTERNAL WorkAreaRecordSnapshot AS Dictionary<STRING,LONG>
+
+    INTERNAL METHOD SetNullExtended(tableName AS STRING, isNull AS LOGIC) AS VOID
+        IF SELF:NullExtendedTables != NULL .AND. !String.IsNullOrEmpty(tableName) .AND. ;
+           SELF:NullExtendedTables:ContainsKey(tableName)
+            SELF:NullExtendedTables[tableName] := isNull
+        ENDIF
+        RETURN
+
+    INTERNAL METHOD IsNullExtended(tableName AS STRING) AS LOGIC
+        LOCAL isNull AS LOGIC
+        RETURN SELF:NullExtendedTables != NULL .AND. !String.IsNullOrEmpty(tableName) .AND. ;
+               SELF:NullExtendedTables:TryGetValue(tableName, OUT isNull) .AND. isNull
+
+    INTERNAL METHOD ResetNullState() AS VOID
+        IF SELF:NullExtendedTables == NULL .OR. SELF:NullExtendedTables:Count == 0
+            RETURN
+        ENDIF
+        VAR keys := List<STRING>{SELF:NullExtendedTables:Keys}
+        FOREACH VAR key IN keys
+            SELF:NullExtendedTables[key] := FALSE
+        NEXT
+        RETURN
 END CLASS
 
 /// <summary>

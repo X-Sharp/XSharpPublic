@@ -2723,3 +2723,84 @@ FUNCTION TestSubqueryIndexBitmapComposition(disableOptimizations AS LOGIC) AS VO
         NEXT
     END TRY
     RETURN
+
+FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS VOID
+    TRY
+        SET DELETED OFF
+        // 1. Zero-copy LEFT JOIN preserves CDX indexes on the right table so IndexJoin fires!
+        CREATE CURSOR oj_left (Id I, Region C(4))
+        CREATE CURSOR oj_right (Id I, LeftId I, Val I)
+        FOR LOCAL i := 1 AS INT TO 20
+            INSERT INTO oj_left VALUES (i, IIF(i <= 3, "EU  ", "US  "))
+        NEXT
+        FOR LOCAL i := 1 AS INT TO 100
+            INSERT INTO oj_right VALUES (i, i, i * 10)
+        NEXT
+        SELECT oj_left
+        INDEX ON Region TAG oj_reg
+        OrdSetFocus(0)
+        SELECT oj_right
+        INDEX ON LeftId TAG oj_lid
+        OrdSetFocus(0)
+
+        VAR indexBefore := SqlOptimizationCount("IndexJoins")
+        VAR preBefore := SqlOptimizationCount("WherePrefilteredJoins")
+        SELECT l.Id, r.Val FROM oj_left l LEFT JOIN oj_right r ON l.Id = r.LeftId ;
+            WHERE l.Region = "EU  " ORDER BY l.Id INTO CURSOR oj_res
+        VerifySqlOptimization("IndexJoins", indexBefore)
+        VerifySqlOptimization("WherePrefilteredJoins", preBefore)
+        VerifyTable(3, "Zero-copy LEFT JOIN with indexed right table must activate IndexJoin", TRUE, ;
+            { {1, 10}, {2, 20}, {3, 30} })
+
+        // Verify unmatched rows still return NULL with IndexJoin active.
+        INSERT INTO oj_left VALUES (999, "EU  ")
+        indexBefore := SqlOptimizationCount("IndexJoins")
+        SELECT l.Id, r.Val FROM oj_left l LEFT JOIN oj_right r ON l.Id = r.LeftId ;
+            WHERE l.Region = "EU  " ORDER BY l.Id INTO CURSOR oj_res
+        VerifySqlOptimization("IndexJoins", indexBefore)
+        VerifyTable(4, "Indexed LEFT JOIN must still preserve unmatched rows with NULL", TRUE, ;
+            { {1, 10}, {2, 20}, {3, 30}, {999, NULL} })
+
+        // 2. Grouped join tree activates HashJoin (subtree-to-subtree) and IndexJoin (indexed leaf right).
+        CREATE CURSOR gj_l (Id I)
+        CREATE CURSOR gj_m (Id I)
+        CREATE CURSOR gj_r (Id I)
+        INSERT INTO gj_l VALUES (1)
+        INSERT INTO gj_l VALUES (2)
+        INSERT INTO gj_l VALUES (3)
+        INSERT INTO gj_m VALUES (2)
+        INSERT INTO gj_r VALUES (2)
+        INSERT INTO gj_r VALUES (3)
+
+        VAR hashBefore := SqlOptimizationCount("HashJoins")
+        SELECT l.Id, m.Id, r.Id FROM gj_l l ;
+            LEFT JOIN (gj_m m RIGHT JOIN gj_r r ON m.Id = r.Id) ON l.Id = r.Id ;
+            ORDER BY l.Id INTO CURSOR oj_res
+        Xunit.Assert.Equal(IIF(disableOptimizations, 0, 2), SqlOptimizationCount("HashJoins") - hashBefore)
+        VerifyTable(3, "Grouped LEFT/RIGHT join must use HashJoin at both join nodes", TRUE, ;
+            { {1, NULL, NULL}, {2, 2, 2}, {3, NULL, 3} })
+
+        // Grouped tree with indexed leaf right operand activates IndexJoin.
+        indexBefore := SqlOptimizationCount("IndexJoins")
+        SELECT l.Id, r.Val FROM (gj_l l LEFT JOIN gj_m m ON l.Id = m.Id) ;
+            LEFT JOIN oj_right r ON l.Id = r.LeftId ;
+            ORDER BY l.Id INTO CURSOR oj_res
+        VerifySqlOptimization("IndexJoins", indexBefore)
+        VerifyTable(3, "Grouped join tree with larger indexed right leaf must activate IndexJoin", TRUE, ;
+            { {1, 10}, {2, 20}, {3, 30} })
+
+        // Comma + RIGHT JOIN activates HashJoin on the RIGHT JOIN subtree.
+        hashBefore := SqlOptimizationCount("HashJoins")
+        SELECT l.Id, m.Id, r.Id FROM gj_l l, gj_m m RIGHT JOIN gj_r r ON m.Id = r.Id ;
+            ORDER BY l.Id, r.Id INTO CURSOR oj_res
+        VerifySqlOptimization("HashJoins", hashBefore)
+        VerifyTable(6, "Comma + RIGHT JOIN must activate HashJoin on the RIGHT JOIN group", TRUE, ;
+            { {1, 2, 2}, {1, NULL, 3}, {2, 2, 2}, {2, NULL, 3}, {3, 2, 2}, {3, NULL, 3} })
+    FINALLY
+        FOREACH VAR aliasName IN <STRING>{"oj_left", "oj_right", "oj_res", "gj_l", "gj_m", "gj_r"}
+            IF Used(aliasName)
+                DbCloseArea(aliasName)
+            ENDIF
+        NEXT
+    END TRY
+    RETURN

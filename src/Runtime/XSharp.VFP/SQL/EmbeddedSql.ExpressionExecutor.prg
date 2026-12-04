@@ -38,6 +38,7 @@ INTERNAL ENUM SqlExpressionPlanKind
     MEMBER ContainsOp := 16
     MEMBER GroupKey := 17
     MEMBER AggregateRef := 18
+    MEMBER FieldRef := 19
 END ENUM
 
 /// Holds the active aggregate group during single-compile grouped expression evaluation.
@@ -190,15 +191,18 @@ INTERNAL CLASS SqlExpressionEvaluationContext
     INTERNAL GroupExpressionSourceResolver AS Func<SqlExpressionContext,STRING>
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL GroupScope AS SqlGroupEvaluationScope
+    INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
 
     INTERNAL CONSTRUCTOR(tableAliases AS IDictionary<STRING,STRING>, ;
         groupExpressionSourceResolver := NULL AS Func<SqlExpressionContext,STRING>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
-        groupScope := NULL AS SqlGroupEvaluationScope)
+        groupScope := NULL AS SqlGroupEvaluationScope, ;
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>)
         SELF:TableAliases := tableAliases
         SELF:GroupExpressionSourceResolver := groupExpressionSourceResolver
         SELF:SubqueryResults := subqueryResults
         SELF:GroupScope := groupScope
+        SELF:NullExtendedTables := nullExtendedTables
         RETURN
 
     INTERNAL METHOD ResolveExpressionSource(expression AS SqlExpressionContext) AS STRING
@@ -328,6 +332,60 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         expression:ForEachChild({ child => found := found .OR. ContainsGroupSlotReference(child, groupScope) })
         RETURN found
 
+    PRIVATE STATIC METHOD TryResolveNullExtendedField(nameExpr AS SqlNameExpressionContext, ;
+        context AS SqlExpressionEvaluationContext, tableName OUT STRING, fieldPos OUT DWORD) AS LOGIC
+        tableName := NULL
+        fieldPos := 0
+        IF nameExpr == NULL .OR. context:NullExtendedTables == NULL .OR. ;
+           context:NullExtendedTables:Count == 0 .OR. nameExpr:IsMemoryVariable(context:TableAliases)
+            RETURN FALSE
+        ENDIF
+        IF !String.IsNullOrEmpty(nameExpr:Table)
+            VAR resolved := FoxEmbeddedSQL.ResolveSourceTable(nameExpr:Table, context:TableAliases)
+            IF !String.IsNullOrEmpty(resolved) .AND. context:NullExtendedTables:ContainsKey(resolved) .AND. Used(resolved)
+                VAR pos := (resolved)->FieldPos(nameExpr:Name)
+                IF pos > 0
+                    tableName := resolved
+                    fieldPos := pos
+                    RETURN TRUE
+                ENDIF
+            ENDIF
+            RETURN FALSE
+        ENDIF
+        // For unqualified names, only bind to a nullable table if no non-nullable source owns the column.
+        IF context:TableAliases != NULL
+            FOREACH VAR candidate IN context:TableAliases:Values
+                IF !context:NullExtendedTables:ContainsKey(candidate) .AND. Used(candidate) .AND. ;
+                   (candidate)->FieldPos(nameExpr:Name) > 0
+                    RETURN FALSE
+                ENDIF
+            NEXT
+        ENDIF
+        FOREACH VAR nullableTable IN context:NullExtendedTables:Keys
+            IF Used(nullableTable)
+                VAR pos := (nullableTable)->FieldPos(nameExpr:Name)
+                IF pos > 0
+                    tableName := nullableTable
+                    fieldPos := pos
+                    RETURN TRUE
+                ENDIF
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD ExpressionReferencesNullExtendedTable(expression AS SqlExpressionContext, ;
+        context AS SqlExpressionEvaluationContext) AS LOGIC
+        IF expression == NULL .OR. context:NullExtendedTables == NULL .OR. context:NullExtendedTables:Count == 0 .OR. ;
+           expression IS SqlSimpleExpressionContext .OR. expression IS SqlSubqueryExpressionContext
+            RETURN FALSE
+        ENDIF
+        IF expression IS SqlNameExpressionContext VAR nameExpr
+            RETURN TryResolveNullExtendedField(nameExpr, context, OUT VAR _, OUT VAR _)
+        ENDIF
+        LOCAL found := FALSE AS LOGIC
+        expression:ForEachChild({ child => found := found .OR. ExpressionReferencesNullExtendedTable(child, context) })
+        RETURN found
+
     PRIVATE STATIC METHOD CompileOperand(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
         IF expression IS SqlSubqueryExpressionContext VAR scalar .AND. scalar:IsScalar()
@@ -343,6 +401,24 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 RETURN groupedPlan
             ENDIF
             IF ContainsGroupSlotReference(expression, context:GroupScope)
+                RETURN CompilePredicateNode(expression, context)
+            ENDIF
+        ENDIF
+        IF context:NullExtendedTables != NULL .AND. context:NullExtendedTables:Count > 0
+            IF expression IS SqlNameExpressionContext VAR nameExpr
+                LOCAL fieldTable AS STRING
+                LOCAL fieldPos AS DWORD
+                IF TryResolveNullExtendedField(nameExpr, context, OUT fieldTable, OUT fieldPos)
+                    VAR fieldNode := SqlExpressionPlan{}
+                    fieldNode:Kind := SqlExpressionPlanKind.FieldRef
+                    fieldNode:FieldTable := fieldTable
+                    fieldNode:FieldPosition := fieldPos
+                    fieldNode:NullExtendedTables := context:NullExtendedTables
+                    RETURN fieldNode
+                ENDIF
+            ELSEIF !(expression IS SqlLiteralExpressionContext) .AND. ;
+                   !(expression IS SqlSimpleExpressionContext) .AND. ;
+                   ExpressionReferencesNullExtendedTable(expression, context)
                 RETURN CompilePredicateNode(expression, context)
             ENDIF
         ENDIF
@@ -531,7 +607,9 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSEIF expression IS SqlNameExpressionContext .OR. expression IS SqlLiteralExpressionContext .OR. ;
                expression IS SqlSimpleExpressionContext
             node := CompileOperand(expression, context)
-            node:Kind := SqlExpressionPlanKind.Bool
+            IF node:Kind != SqlExpressionPlanKind.FieldRef
+                node:Kind := SqlExpressionPlanKind.Bool
+            ENDIF
         ELSE
             THROW Error{"Unsupported predicate in WHERE containing a scalar subquery"}
         ENDIF
@@ -555,6 +633,9 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL CastSpec AS SqlCastExpressionContext
     INTERNAL GroupScope AS SqlGroupEvaluationScope
     INTERNAL SlotIndex AS INT
+    INTERNAL FieldTable AS STRING
+    INTERNAL FieldPosition AS DWORD
+    INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
     PRIVATE _argBuffer AS USUAL[]
 
     INTERNAL METHOD InitializeArgumentBuffer(size AS INT) AS VOID
@@ -562,7 +643,14 @@ INTERNAL CLASS SqlExpressionPlan
         RETURN
 
     INTERNAL METHOD Value() AS USUAL
-        IF SELF:Kind == SqlExpressionPlanKind.GroupKey
+        IF SELF:Kind == SqlExpressionPlanKind.FieldRef
+            LOCAL isNullExtended AS LOGIC
+            IF SELF:NullExtendedTables != NULL .AND. ;
+               SELF:NullExtendedTables:TryGetValue(SELF:FieldTable, OUT isNullExtended) .AND. isNullExtended
+                RETURN USUAL{DBNull.Value}
+            ENDIF
+            RETURN (USUAL)(SELF:FieldTable)->FieldGet(SELF:FieldPosition)
+        ELSEIF SELF:Kind == SqlExpressionPlanKind.GroupKey
             RETURN SELF:GroupScope:CurrentGroup:KeyValues[SELF:SlotIndex]
         ELSEIF SELF:Kind == SqlExpressionPlanKind.AggregateRef
             RETURN FoxEmbeddedSQL.GetAggregateValueBySlot(SELF:SlotIndex, SELF:GroupScope:CurrentGroup)
@@ -1051,6 +1139,7 @@ INTERNAL CLASS SqlExpressionPlan
         CASE SqlExpressionPlanKind.Prefix
         CASE SqlExpressionPlanKind.GroupKey
         CASE SqlExpressionPlanKind.AggregateRef
+        CASE SqlExpressionPlanKind.FieldRef
             VAR boolValue := SELF:Value()
             IF IsUnknown(boolValue)
                 RETURN SqlTriState.Unknown

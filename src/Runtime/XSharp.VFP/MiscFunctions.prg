@@ -22,7 +22,7 @@ FUNCTION IsMouse( ) AS LOGIC
 /// <include file="VFPDocs.xml" path="Runtimefunctions/nvl/*" />
 [FoxProFunction("NVL", FoxFunctionCategory.General, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION NVL( eExpression1, eExpression2) AS USUAL CLIPPER
-    IF IsNil(eExpression1)
+    IF IsNil(eExpression1) .OR. eExpression1:IsNull
         RETURN eExpression2
     ENDIF
     RETURN eExpression1

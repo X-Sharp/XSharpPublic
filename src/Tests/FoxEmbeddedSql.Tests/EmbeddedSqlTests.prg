@@ -231,6 +231,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CommaAndGroupedOuterJoins(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestCommaAndGroupedOuterJoins() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD RefactoringRegressions(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestRefactoringRegressions() }, disableOptimizations)
             RETURN
@@ -360,6 +365,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD SubqueryIndexBitmapComposition(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestSubqueryIndexBitmapComposition(disableOptimizations) }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD OuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestOuterAndGroupedJoinOptimization(disableOptimizations) }, disableOptimizations)
             RETURN
     END CLASS
 END NAMESPACE

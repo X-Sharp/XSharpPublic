@@ -98,6 +98,31 @@ namespace XSharp.LanguageService.Tests
         }
 
         [Fact]
+        public void GetType_OnMissingDll_IsThrottled()
+        {
+            XAssembly.DiskCheckInterval = TimeSpan.FromHours(1);
+            var asm = new XAssembly(_path, DateTime.MinValue);
+            Assert.Null(asm.GetType("Xunit.Assert"));
+            CopySampleDll();
+            Assert.Null(asm.GetType("Xunit.Assert"));
+            XAssembly.DiskCheckInterval = TimeSpan.Zero;
+            Assert.NotNull(asm.GetType("Xunit.Assert"));
+        }
+
+        [Fact]
+        public void Refresh_AfterRebuild_IncrementsReadCount()
+        {
+            XAssembly.DiskCheckInterval = TimeSpan.Zero;
+            var asm = CreateAssembly();
+            var before = asm.ReadCount;
+            asm.Refresh();
+            Assert.Equal(before, asm.ReadCount);
+            MakeOlder();
+            asm.Refresh();
+            Assert.Equal(before + 1, asm.ReadCount);
+        }
+
+        [Fact]
         public void Read_UsesFreshProbe()
         {
             XAssembly.DiskCheckInterval = TimeSpan.FromHours(1);

@@ -36,6 +36,8 @@ PROPERTY Version              AS STRING AUTO
     // How long the result of a disk check (exists, last write time) is reused. Lookups ask for it for every
     // referenced assembly, so asking the file system each time made them slow on large solutions.
 STATIC PROPERTY DiskCheckInterval AS TimeSpan AUTO := TimeSpan.FromSeconds(5)
+    // Number of reads of the assembly file. Projects compare it to know when their cached types are stale.
+PROPERTY ReadCount            AS INT64 AUTO GET PRIVATE SET
 
 STATIC CONSTRUCTOR
     RETURN
@@ -102,6 +104,7 @@ METHOD Read() AS LOGIC
             ENDIF
         ENDIF
         SELF:_wasRead := TRUE
+        SELF:ReadCount += 1
     END LOCK
     RETURN SELF:Loaded
 
@@ -113,7 +116,8 @@ METHOD AddProject(project AS XProject) AS VOID
     ENDIF
 
 METHOD GetType(name AS STRING) AS XPETypeSymbol
-    IF SELF:IsModifiedOnDisk .OR. ! SELF:_wasRead
+    // Exists first: for a missing file Read() would ask the disk on every lookup
+    IF SELF:Exists .AND. (SELF:IsModifiedOnDisk .OR. ! SELF:_wasRead)
         SELF:Read()
     ENDIF
     IF SELF:Types:ContainsKey(name)
@@ -146,7 +150,8 @@ METHOD GetType(name AS STRING) AS XPETypeSymbol
         // so any methods that we already cached are loaded.
         // here we look in the database
         // After we changed this then we can get rid of the Namespaces collection in the XAssembly class as well.
-        FOREACH VAR ns IN SELF:Namespaces
+        // Namespaces is NULL until the file was read (missing file)
+        FOREACH VAR ns IN SELF:Namespaces DEFAULT List<STRING>{}
             VAR fullName := ns+"."+name
             IF SELF:Types:ContainsKey(fullName)
                 VAR found := Types[fullName]

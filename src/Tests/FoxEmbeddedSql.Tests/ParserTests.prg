@@ -53,8 +53,7 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
         THROW Exception{"CREATE TABLE options should start as identifiers in the lexer"}
     ENDIF
     VAR createParser := SQLParser{XTokenList{createTokens}}
-    LOCAL createContext AS FoxCreateTableContext
-    IF !createParser:ParseCreateTable(OUT createContext) .OR. ;
+    IF !createParser:ParseCreateTable(OUT VAR createContext) .OR. ;
        createContext:LongName != "LongName" .OR. !createContext:Free .OR. ;
        !ParserHasTokenType(createTokens, "nAmE", XTokenType.NAME) .OR. ;
        !ParserHasTokenType(createTokens, "fReE", XTokenType.FREE)
@@ -63,8 +62,7 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
 
     VAR arrayTokens := XSqlLexer{"CREATE TABLE sample FROM aRrAy FieldNames"}:AllTokens()
     VAR arrayParser := SQLParser{XTokenList{arrayTokens}}
-    LOCAL arrayContext AS FoxCreateTableContext
-    IF !arrayParser:ParseCreateTable(OUT arrayContext) .OR. ;
+    IF !arrayParser:ParseCreateTable(OUT VAR arrayContext) .OR. ;
        arrayContext:ArrayName != "FieldNames" .OR. ;
        !ParserHasTokenType(arrayTokens, "aRrAy", XTokenType.ARRAY)
         THROW Exception{"CREATE TABLE FROM ARRAY should promote ARRAY in its grammar position: " + arrayParser:Error}
@@ -76,8 +74,7 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
         THROW Exception{"AUTOINC options should start as identifiers in the lexer"}
     ENDIF
     VAR autoIncParser := SQLParser{XTokenList{autoIncTokens}}
-    LOCAL autoIncContext AS FoxCreateTableContext
-    IF !autoIncParser:ParseCreateTable(OUT autoIncContext) .OR. autoIncContext:Columns:Count != 1 .OR. ;
+    IF !autoIncParser:ParseCreateTable(OUT VAR autoIncContext) .OR. autoIncContext:Columns:Count != 1 .OR. ;
        autoIncContext:Columns[0]:NextValue != 10 .OR. autoIncContext:Columns[0]:StepValue != 3 .OR. ;
        !ParserHasTokenType(autoIncTokens, "nExTvAlUe", XTokenType.NEXTVALUE) .OR. ;
        !ParserHasTokenType(autoIncTokens, "sTeP", XTokenType.STEP)
@@ -86,8 +83,7 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
 
     VAR tagTokens := XSqlLexer{"CREATE TABLE child (parent I REFERENCES parent TAG parent_idx)"}:AllTokens()
     VAR tagParser := SQLParser{XTokenList{tagTokens}}
-    LOCAL tagContext AS FoxCreateTableContext
-    IF !tagParser:ParseCreateTable(OUT tagContext) .OR. tagContext:Columns:Count != 1 .OR. ;
+    IF !tagParser:ParseCreateTable(OUT VAR tagContext) .OR. tagContext:Columns:Count != 1 .OR. ;
        tagContext:Columns[0]:ForeignTag != "parent_idx" .OR. ;
        !ParserHasTokenType(tagTokens, "TAG", XTokenType.TAG)
         THROW Exception{"REFERENCES TAG should parse and promote TAG: " + tagParser:Error}
@@ -98,8 +94,7 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
         THROW Exception{"DELETE FORCE should start as an identifier in the lexer"}
     ENDIF
     VAR deleteParser := SQLParser{XTokenList{deleteTokens}}
-    LOCAL deleteContext AS FoxDeleteContext
-    IF !deleteParser:ParseDeleteStatement(OUT deleteContext) .OR. !deleteContext:IsForce .OR. ;
+    IF !deleteParser:ParseDeleteStatement(OUT VAR deleteContext) .OR. !deleteContext:IsForce .OR. ;
        deleteContext:TableList:Count != 1 .OR. deleteContext:TableList[0] != "source" .OR. ;
        !ParserHasTokenType(deleteTokens, "fOrCe", XTokenType.FORCE)
         THROW Exception{"DELETE FROM FORCE should parse and promote FORCE: " + deleteParser:Error}
@@ -120,8 +115,7 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
 
     VAR updateTokens := XSqlLexer{"UPDATE target SET value = 1 FROM FORCE source WHERE target.value = source.value"}:AllTokens()
     VAR updateParser := SQLParser{XTokenList{updateTokens}}
-    LOCAL updateContext AS FoxUpdateContext
-    IF !updateParser:ParseUpdateStatement(OUT updateContext) .OR. !updateContext:IsForce .OR. ;
+    IF !updateParser:ParseUpdateStatement(OUT VAR updateContext) .OR. !updateContext:IsForce .OR. ;
        updateContext:FromContext == NULL .OR. !updateContext:FromContext:IsForce .OR. ;
        updateContext:FromContext:TableList:Count != 1 .OR. updateContext:FromContext:TableList[0] != "source" .OR. ;
        !ParserHasTokenType(updateTokens, "FORCE", XTokenType.FORCE)
@@ -192,9 +186,7 @@ FUNCTION TestSelectParsing() AS VOID
     VAR lexer := XSqlLexer{selectSql}
     VAR tokens := lexer:AllTokens()
     VAR parser := SqlParser{XTokenList{tokens}}
-    LOCAL selectCtx AS FoxSelectContext
-
-    IF parser:ParseSelectStatement(OUT selectCtx)
+    IF parser:ParseSelectStatement(OUT VAR selectCtx)
         IF selectCtx:OrderByClause:Count != 2 .OR. ;
            !selectCtx:OrderByClause[0]:Descending .OR. ;
            selectCtx:OrderByClause[1]:Descending
@@ -210,8 +202,7 @@ FUNCTION TestSelectParsing() AS VOID
     ENDIF
 
     VAR mixedWildcardParser := SQLParser{XTokenList{XSqlLexer{"SELECT Id, source.*, Label + '!' AS Decorated FROM source"}:AllTokens()}}
-    LOCAL mixedWildcardCtx AS FoxSelectContext
-    IF !mixedWildcardParser:ParseSelectStatement(OUT mixedWildcardCtx) .OR. ;
+    IF !mixedWildcardParser:ParseSelectStatement(OUT VAR mixedWildcardCtx) .OR. ;
        mixedWildcardCtx:SelectList:Count != 3 .OR. ;
        !(mixedWildcardCtx:SelectList[1] IS SqlWildcardExpressionContext VAR qualifiedWildcard) .OR. ;
        qualifiedWildcard:Table != "source"
@@ -219,15 +210,13 @@ FUNCTION TestSelectParsing() AS VOID
     ENDIF
 
     VAR bareWildcardParser := SQLParser{XTokenList{XSqlLexer{"SELECT *, Id, Label FROM source"}:AllTokens()}}
-    LOCAL bareWildcardCtx AS FoxSelectContext
-    IF !bareWildcardParser:ParseSelectStatement(OUT bareWildcardCtx) .OR. ;
+    IF !bareWildcardParser:ParseSelectStatement(OUT VAR bareWildcardCtx) .OR. ;
        !(bareWildcardCtx:SelectList[0] IS SqlWildcardExpressionContext)
         THROW Exception{"SELECT should parse a bare wildcard before named projection items: " + bareWildcardParser:Error}
     ENDIF
 
     VAR trailingWildcardParser := SQLParser{XTokenList{XSqlLexer{"SELECT Id, * FROM source"}:AllTokens()}}
-    LOCAL trailingWildcardCtx AS FoxSelectContext
-    IF !trailingWildcardParser:ParseSelectStatement(OUT trailingWildcardCtx) .OR. ;
+    IF !trailingWildcardParser:ParseSelectStatement(OUT VAR trailingWildcardCtx) .OR. ;
        !(trailingWildcardCtx:SelectList[1] IS SqlWildcardExpressionContext)
         THROW Exception{"SELECT should parse a bare wildcard after named projection items: " + trailingWildcardParser:Error}
     ENDIF
@@ -235,8 +224,7 @@ FUNCTION TestSelectParsing() AS VOID
     VAR arrayOutputTokens := XSqlLexer{"SELECT Id FROM Customers INTO ARRAY CustomerRows"}:AllTokens()
     LOCAL arrayWordStartedAsId := ParserHasTokenType(arrayOutputTokens, "ARRAY", XTokenType.ID) AS LOGIC
     VAR arrayOutputParser := SQLParser{XTokenList{arrayOutputTokens}}
-    LOCAL arrayOutputCtx AS FoxSelectContext
-    IF !arrayOutputParser:ParseSelectStatement(OUT arrayOutputCtx)
+    IF !arrayOutputParser:ParseSelectStatement(OUT VAR arrayOutputCtx)
         THROW Exception{"SELECT INTO ARRAY should retain its target and not set a cursor target: " + arrayOutputParser:Error}
     ENDIF
     IF arrayOutputCtx:TargetArray != "CustomerRows" .OR. !String.IsNullOrEmpty(arrayOutputCtx:TargetCursor) .OR. ;
@@ -250,16 +238,14 @@ FUNCTION TestSelectParsing() AS VOID
     ENDIF
 
     VAR tableOutputParser := SQLParser{XTokenList{XSqlLexer{"SELECT Id FROM Customers INTO TABLE customer_copy"}:AllTokens()}}
-    LOCAL tableOutputCtx AS FoxSelectContext
-    IF !tableOutputParser:ParseSelectStatement(OUT tableOutputCtx) .OR. ;
+    IF !tableOutputParser:ParseSelectStatement(OUT VAR tableOutputCtx) .OR. ;
        tableOutputCtx:TargetTable != "customer_copy" .OR. ;
        !String.IsNullOrEmpty(tableOutputCtx:TargetCursor) .OR. !String.IsNullOrEmpty(tableOutputCtx:TargetArray)
         THROW Exception{"SELECT INTO TABLE should retain a persistent table target: " + tableOutputParser:Error}
     ENDIF
 
     VAR cursorOptionsParser := SQLParser{XTokenList{XSqlLexer{"SELECT Id FROM Customers INTO CURSOR customer_rows NOFILTER READWRITE"}:AllTokens()}}
-    LOCAL cursorOptionsCtx AS FoxSelectContext
-    IF !cursorOptionsParser:ParseSelectStatement(OUT cursorOptionsCtx) .OR. ;
+    IF !cursorOptionsParser:ParseSelectStatement(OUT VAR cursorOptionsCtx) .OR. ;
        cursorOptionsCtx:TargetCursor != "customer_rows" .OR. ;
        !cursorOptionsCtx:TargetCursorNoFilter .OR. !cursorOptionsCtx:TargetCursorReadWrite
         THROW Exception{"INTO CURSOR should retain NOFILTER and READWRITE options: " + cursorOptionsParser:Error}
@@ -267,15 +253,13 @@ FUNCTION TestSelectParsing() AS VOID
 
     VAR joinLexer := XSqlLexer{"SELECT a.Id FROM TableA a JOIN TableB b ON a.Id = b.Id INNER JOIN TableC c ON b.Id = c.Id"}
     VAR joinParser := SqlParser{XTokenList{joinLexer:AllTokens()}}
-    LOCAL joinCtx AS FoxSelectContext
-    IF !joinParser:ParseSelectStatement(OUT joinCtx) .OR. joinCtx:Joins:Count != 2
+    IF !joinParser:ParseSelectStatement(OUT VAR joinCtx) .OR. joinCtx:Joins:Count != 2
         THROW Exception{"Failed to parse chained INNER JOIN metadata: " + joinParser:Error}
     ENDIF
 
     VAR aggregateLexer := XSqlLexer{"SELECT Region, sum(Amount) / count(*) + Tax AS Adjusted FROM Sales GROUP BY Region HAVING sum(Amount) > 0"}
     VAR aggregateParser := SQLParser{XTokenList{aggregateLexer:AllTokens()}}
-    LOCAL aggregateCtx AS FoxSelectContext
-    IF !aggregateParser:ParseSelectStatement(OUT aggregateCtx)
+    IF !aggregateParser:ParseSelectStatement(OUT VAR aggregateCtx)
         THROW Exception{"Failed to parse composed aggregate expression: " + aggregateParser:Error}
     ENDIF
     IF aggregateCtx:SelectList:Count != 2 .OR. aggregateCtx:GroupByItems:Count != 1
@@ -288,8 +272,7 @@ FUNCTION TestSelectParsing() AS VOID
     ENDIF
 
     VAR functionParser := SQLParser{XTokenList{XSqlLexer{"SELECT isnull(inlist(Id, 1, 2)) AS IsMatch FROM Sales"}:AllTokens()}}
-    LOCAL functionCtx AS FoxSelectContext
-    IF !functionParser:ParseSelectStatement(OUT functionCtx) .OR. ;
+    IF !functionParser:ParseSelectStatement(OUT VAR functionCtx) .OR. ;
        !(functionCtx:SelectList[0] IS SqlFunctionCallExpressionContext VAR outerFunction) .OR. ;
        !outerFunction:FunctionToken:Text:Equals("isnull", StringComparison.OrdinalIgnoreCase) .OR. outerFunction:Exprs:Count != 1 .OR. ;
        !(outerFunction:Exprs[0] IS SqlFunctionCallExpressionContext VAR innerFunction) .OR. ;
@@ -299,15 +282,13 @@ FUNCTION TestSelectParsing() AS VOID
 
     VAR outerJoinLexer := XSqlLexer{"SELECT a.Id FROM TableA a LEFT OUTER JOIN TableB b ON a.Id = b.Id"}
     VAR outerJoinParser := SqlParser{XTokenList{outerJoinLexer:AllTokens()}}
-    LOCAL outerJoinCtx AS FoxSelectContext
-    IF !outerJoinParser:ParseSelectStatement(OUT outerJoinCtx) .OR. ;
+    IF !outerJoinParser:ParseSelectStatement(OUT VAR outerJoinCtx) .OR. ;
        outerJoinCtx:Joins:Count != 1 .OR. outerJoinCtx:Joins[0]:Kind != FoxSelectJoinKind.Left
         THROW Exception{"LEFT OUTER JOIN should parse as a left join: " + outerJoinParser:Error}
     ENDIF
 
     VAR unaliasedOuterParser := SQLParser{XTokenList{XSqlLexer{"SELECT TableA.Id FROM TableA LEFT OUTER JOIN TableB ON TableA.Id = TableB.Id"}:AllTokens()}}
-    LOCAL unaliasedOuterCtx AS FoxSelectContext
-    IF !unaliasedOuterParser:ParseSelectStatement(OUT unaliasedOuterCtx) .OR. ;
+    IF !unaliasedOuterParser:ParseSelectStatement(OUT VAR unaliasedOuterCtx) .OR. ;
        unaliasedOuterCtx:Joins:Count != 1 .OR. unaliasedOuterCtx:Joins[0]:Kind != FoxSelectJoinKind.Left
         THROW Exception{"LEFT OUTER JOIN modifiers should not be consumed as an implicit table alias: " + unaliasedOuterParser:Error}
     ENDIF
@@ -361,8 +342,7 @@ FUNCTION TestSelectParsing() AS VOID
 
     VAR chainedOuterLexer := XSqlLexer{"SELECT a.Id FROM TableA a LEFT JOIN TableB b ON a.Id = b.Id LEFT OUTER JOIN TableC c ON b.Id = c.Id"}
     VAR chainedOuterParser := SqlParser{XTokenList{chainedOuterLexer:AllTokens()}}
-    LOCAL chainedOuterCtx AS FoxSelectContext
-    IF !chainedOuterParser:ParseSelectStatement(OUT chainedOuterCtx) .OR. ;
+    IF !chainedOuterParser:ParseSelectStatement(OUT VAR chainedOuterCtx) .OR. ;
        chainedOuterCtx:Joins:Count != 2 .OR. ;
        chainedOuterCtx:Joins[0]:Kind != FoxSelectJoinKind.Left .OR. ;
        chainedOuterCtx:Joins[1]:Kind != FoxSelectJoinKind.Left
@@ -384,8 +364,7 @@ FUNCTION TestSelectParsing() AS VOID
         THROW Exception{"SQL lexer should leave parser-only SELECT words as IDs"}
     ENDIF
     VAR promotionParser := SQLParser{XTokenList{promotionTokens}}
-    LOCAL promotionCtx AS FoxSelectContext
-    IF !promotionParser:ParseSelectStatement(OUT promotionCtx) .OR. ;
+    IF !promotionParser:ParseSelectStatement(OUT VAR promotionCtx) .OR. ;
        promotionCtx:Joins:Count != 2 .OR. promotionCtx:Joins[0]:Kind != FoxSelectJoinKind.Left .OR. ;
        promotionCtx:Joins[1]:Kind != FoxSelectJoinKind.Inner .OR. ;
        promotionCtx:OrderByClause:Count != 2 .OR. promotionCtx:OrderByClause[0]:Descending .OR. ;
@@ -405,8 +384,7 @@ FUNCTION TestSelectParsing() AS VOID
 
     VAR keywordIdentifierTokens := XSqlLexer{"SELECT left, inner, asc FROM TableA left"}:AllTokens()
     VAR keywordIdentifierParser := SQLParser{XTokenList{keywordIdentifierTokens}}
-    LOCAL keywordIdentifierCtx AS FoxSelectContext
-    IF !keywordIdentifierParser:ParseSelectStatement(OUT keywordIdentifierCtx) .OR. ;
+    IF !keywordIdentifierParser:ParseSelectStatement(OUT VAR keywordIdentifierCtx) .OR. ;
        keywordIdentifierCtx:SelectList:Count != 3 .OR. ;
        !keywordIdentifierCtx:TableAliases:ContainsKey("left")
         THROW Exception{"Join modifiers and order directions should remain usable as identifiers: " + keywordIdentifierParser:Error}
@@ -431,8 +409,7 @@ FUNCTION TestSelectParsing() AS VOID
 
     VAR unionLexer := XSqlLexer{"SELECT Id FROM FirstTable UNION ALL SELECT Id FROM SecondTable UNION SELECT Id FROM ThirdTable ORDER BY Id DESC INTO CURSOR UnionResult"}
     VAR unionParser := SQLParser{XTokenList{unionLexer:AllTokens()}}
-    LOCAL unionCtx AS FoxSelectContext
-    IF !unionParser:ParseSelectStatement(OUT unionCtx)
+    IF !unionParser:ParseSelectStatement(OUT VAR unionCtx)
         THROW Exception{"Failed to parse UNION chain: " + unionParser:Error}
     ENDIF
     IF unionCtx:UnionBranches:Count != 2 .OR. unionCtx:UnionAll:Count != 2 .OR. ;
@@ -443,8 +420,7 @@ FUNCTION TestSelectParsing() AS VOID
 
     VAR derivedLexer := XSqlLexer{"SELECT d.Id FROM (SELECT c.Id FROM Child c WHERE c.Id > 1) d WHERE d.Id < 5"}
     VAR derivedParser := SQLParser{XTokenList{derivedLexer:AllTokens()}}
-    LOCAL derivedCtx AS FoxSelectContext
-    IF !derivedParser:ParseSelectStatement(OUT derivedCtx) .OR. ;
+    IF !derivedParser:ParseSelectStatement(OUT VAR derivedCtx) .OR. ;
        derivedCtx:DerivedTables:Count != 1 .OR. ;
        !derivedCtx:DerivedTables:ContainsKey("d") .OR. ;
        derivedCtx:DerivedTables["d"]:SelectList:Count != 1
@@ -454,8 +430,7 @@ FUNCTION TestSelectParsing() AS VOID
         "SELECT p.Id, d.Id FROM Parent p INNER JOIN (SELECT c.Id FROM Child c) d ON p.Id = d.Id", ;
         "SELECT d.Id, p.Id FROM (SELECT c.Id FROM Child c) AS d JOIN Parent p ON d.Id = p.Id" }
         VAR derivedJoinParser := SQLParser{XTokenList{XSqlLexer{derivedJoinSql}:AllTokens()}}
-        LOCAL derivedJoinCtx AS FoxSelectContext
-        IF !derivedJoinParser:ParseSelectStatement(OUT derivedJoinCtx) .OR. ;
+        IF !derivedJoinParser:ParseSelectStatement(OUT VAR derivedJoinCtx) .OR. ;
            derivedJoinCtx:DerivedTables:Count != 1 .OR. derivedJoinCtx:Joins:Count != 1 .OR. ;
            derivedJoinCtx:Joins[0]:Kind != FoxSelectJoinKind.Inner .OR. derivedJoinCtx:TableList:Count != 2
             THROW Exception{"INNER JOIN should accept one derived source in either position: " + derivedJoinParser:Error}
@@ -465,8 +440,7 @@ FUNCTION TestSelectParsing() AS VOID
         "INNER JOIN (SELECT x.Id FROM Other x) b ON a.Id = b.Id " + ;
         "INNER JOIN Parent p ON b.Id = p.Id"
     VAR multipleDerivedParser := SQLParser{XTokenList{XSqlLexer{multipleDerivedSql}:AllTokens()}}
-    LOCAL multipleDerivedCtx AS FoxSelectContext
-    IF !multipleDerivedParser:ParseSelectStatement(OUT multipleDerivedCtx) .OR. ;
+    IF !multipleDerivedParser:ParseSelectStatement(OUT VAR multipleDerivedCtx) .OR. ;
        multipleDerivedCtx:DerivedTables:Count != 2 .OR. multipleDerivedCtx:TableList:Count != 3 .OR. ;
        multipleDerivedCtx:Joins:Count != 2 .OR. multipleDerivedCtx:Joins[0]:Kind != FoxSelectJoinKind.Inner .OR. ;
        multipleDerivedCtx:Joins[1]:Kind != FoxSelectJoinKind.Inner
@@ -480,8 +454,7 @@ FUNCTION TestSelectParsing() AS VOID
         "SELECT d.Id, o.Id FROM Other o LEFT JOIN (SELECT c.Id FROM Child c) d ON o.Id = d.Id", ;
         "SELECT d.Id, o.Id FROM Other o, (SELECT c.Id FROM Child c) d LEFT JOIN Third t ON d.Id = t.Id" }
         VAR mixedDerivedParser := SQLParser{XTokenList{XSqlLexer{derivedJoinSql}:AllTokens()}}
-        LOCAL mixedDerivedCtx AS FoxSelectContext
-        IF !mixedDerivedParser:ParseSelectStatement(OUT mixedDerivedCtx) .OR. ;
+        IF !mixedDerivedParser:ParseSelectStatement(OUT VAR mixedDerivedCtx) .OR. ;
            mixedDerivedCtx:TableList:Count != mixedDerivedCtx:Joins:Count + 1 .OR. ;
            mixedDerivedCtx:DerivedTables:Count != 1
             THROW Exception{"Derived tables should parse in comma, CROSS, LEFT, and mixed source lists: " + mixedDerivedParser:Error}
@@ -503,16 +476,14 @@ FUNCTION TestSelectParsing() AS VOID
     VAR inLexer := XSqlLexer{"SELECT a.Id FROM Parent a WHERE a.Id IN (SELECT b.Id FROM Child b WHERE b.Active = .T.)"}
     VAR scalarLexer := XSqlLexer{"SELECT a.Id FROM Parent a WHERE a.Id >= (SELECT b.Id FROM Child b WHERE b.Active = .T.)"}
     VAR scalarParser := SQLParser{XTokenList{scalarLexer:AllTokens()}}
-    LOCAL scalarCtx AS FoxSelectContext
-    IF !scalarParser:ParseSelectStatement(OUT scalarCtx) .OR. ;
+    IF !scalarParser:ParseSelectStatement(OUT VAR scalarCtx) .OR. ;
        !(scalarCtx:WhereClause IS SqlCompareExpressionContext VAR scalarComparison) .OR. ;
        !(scalarComparison:Right IS SqlSubqueryExpressionContext VAR scalarExpression) .OR. ;
        !scalarExpression:IsScalar() .OR. scalarExpression:LeadingToken:Type != XTokenType.LPAREN
         THROW Exception{"Scalar comparison should use the shared subquery node with its opening parenthesis token"}
     ENDIF
     VAR scalarProjectionParser := SQLParser{XTokenList{XSqlLexer{"SELECT (SELECT b.Id FROM Child b) AS ChildId FROM Parent"}:AllTokens()}}
-    LOCAL scalarProjectionCtx AS FoxSelectContext
-    IF !scalarProjectionParser:ParseSelectStatement(OUT scalarProjectionCtx) .OR. ;
+    IF !scalarProjectionParser:ParseSelectStatement(OUT VAR scalarProjectionCtx) .OR. ;
        scalarProjectionCtx:SelectList:Count != 1 .OR. ;
        !(scalarProjectionCtx:SelectList[0] IS SqlSubqueryExpressionContext VAR scalarProjectionSubquery) .OR. ;
        !scalarProjectionSubquery:IsScalar() .OR. ;
@@ -520,8 +491,7 @@ FUNCTION TestSelectParsing() AS VOID
         THROW Exception{"Scalar SELECT-list subquery should parse as a named projection"}
     ENDIF
     VAR scalarExpressionParser := SQLParser{XTokenList{XSqlLexer{"SELECT a.Id + (SELECT b.Id FROM Child b) AS Total FROM Parent a"}:AllTokens()}}
-    LOCAL scalarExpressionCtx AS FoxSelectContext
-    IF !scalarExpressionParser:ParseSelectStatement(OUT scalarExpressionCtx) .OR. ;
+    IF !scalarExpressionParser:ParseSelectStatement(OUT VAR scalarExpressionCtx) .OR. ;
        scalarExpressionCtx:SelectList:Count != 1 .OR. ;
        !(scalarExpressionCtx:SelectList[0] IS SqlBinaryExpressionContext VAR scalarProjectionExpression) .OR. ;
        !(scalarProjectionExpression:Right IS SqlSubqueryExpressionContext VAR projectionSubquery) .OR. ;
@@ -530,7 +500,6 @@ FUNCTION TestSelectParsing() AS VOID
     ENDIF
     FOREACH VAR quantifier IN <STRING>{"ANY", "SOME", "ALL"}
         VAR quantifiedParser := SQLParser{XTokenList{XSqlLexer{"SELECT a.Id FROM Parent a WHERE a.Id >= " + quantifier + " (SELECT b.Id FROM Child b)"}:AllTokens()}}
-        LOCAL quantifiedCtx AS FoxSelectContext
         LOCAL expectedQuantifier AS XTokenType
         SWITCH quantifier
         CASE "ANY"
@@ -540,7 +509,7 @@ FUNCTION TestSelectParsing() AS VOID
         CASE "ALL"
             expectedQuantifier := XTokenType.ALL
         END SWITCH
-        IF !quantifiedParser:ParseSelectStatement(OUT quantifiedCtx) .OR. ;
+        IF !quantifiedParser:ParseSelectStatement(OUT VAR quantifiedCtx) .OR. ;
            !(quantifiedCtx:WhereClause IS SqlSubqueryExpressionContext VAR quantifiedExpression) .OR. ;
            !quantifiedExpression:IsQuantified() .OR. quantifiedExpression:LeadingToken:Type != expectedQuantifier .OR. ;
            quantifiedExpression:Op:Type != XTokenType.GTE .OR. ;
@@ -550,8 +519,7 @@ FUNCTION TestSelectParsing() AS VOID
     NEXT
     VAR existsLexer := XSqlLexer{"SELECT a.Id FROM Parent a WHERE NOT EXISTS (SELECT b.Id FROM Child b WHERE b.Id = a.Id)"}
     VAR existsParser := SQLParser{XTokenList{existsLexer:AllTokens()}}
-    LOCAL existsCtx AS FoxSelectContext
-    IF !existsParser:ParseSelectStatement(OUT existsCtx) .OR. ;
+    IF !existsParser:ParseSelectStatement(OUT VAR existsCtx) .OR. ;
        !(existsCtx:WhereClause IS SqlPrefixExpressionContext VAR existsPrefix) .OR. ;
        !(existsPrefix:Expr IS SqlSubqueryExpressionContext VAR existsExpression) .OR. ;
        !existsExpression:IsExists() .OR. existsExpression:LeadingToken:Type != XTokenType.EXISTS
@@ -589,8 +557,7 @@ FUNCTION TestSelectParsing() AS VOID
         ENDIF
     NEXT
     VAR inParser := SQLParser{XTokenList{inLexer:AllTokens()}}
-    LOCAL inCtx AS FoxSelectContext
-    IF !inParser:ParseSelectStatement(OUT inCtx) .OR. ;
+    IF !inParser:ParseSelectStatement(OUT VAR inCtx) .OR. ;
        !(inCtx:WhereClause IS SqlSubqueryExpressionContext VAR inExpression) .OR. ;
        !inExpression:IsIn() .OR. inExpression:LeadingToken:Type != XTokenType.IN
         THROW Exception{"IN subquery predicate should use the shared subquery node and preserve its leading token"}
@@ -601,8 +568,7 @@ FUNCTION TestSelectParsing() AS VOID
 
     VAR notInLexer := XSqlLexer{"SELECT Id FROM Parent WHERE Id NOT IN (SELECT Id FROM Child)"}
     VAR notInParser := SQLParser{XTokenList{notInLexer:AllTokens()}}
-    LOCAL notInCtx AS FoxSelectContext
-    IF !notInParser:ParseSelectStatement(OUT notInCtx) .OR. ;
+    IF !notInParser:ParseSelectStatement(OUT VAR notInCtx) .OR. ;
        !(notInCtx:WhereClause IS SqlSubqueryExpressionContext VAR notInExpression) .OR. ;
        !notInExpression:IsIn() .OR. ;
        !notInExpression:IsNegated
@@ -611,8 +577,7 @@ FUNCTION TestSelectParsing() AS VOID
 
     VAR inListLexer := XSqlLexer{"SELECT Id FROM Parent WHERE Id IN (1, 2, 3)"}
     VAR inListParser := SQLParser{XTokenList{inListLexer:AllTokens()}}
-    LOCAL inListCtx AS FoxSelectContext
-    IF !inListParser:ParseSelectStatement(OUT inListCtx) .OR. ;
+    IF !inListParser:ParseSelectStatement(OUT VAR inListCtx) .OR. ;
        !(inListCtx:WhereClause IS SqlInListExpressionContext VAR inListExpression) .OR. ;
        inListExpression:Items:Count != 3
         THROW Exception{"Existing literal IN lists should remain parseable"}
@@ -640,9 +605,7 @@ FUNCTION TestInsertParsing() AS VOID
     VAR lexer := XSqlLexer{insertSql}
     VAR tokens := lexer:AllTokens()
     VAR parser := SqlParser{XTokenList{tokens}}
-    LOCAL insertCtx AS FoxInsertContext
-
-    IF !parser:ParseInsertStatement(OUT insertCtx)
+    IF !parser:ParseInsertStatement(OUT VAR insertCtx)
         THROW Exception{"Failed to parse INSERT statement: " + parser:Error}
     ENDIF
 
@@ -661,12 +624,11 @@ FUNCTION TestFieldResolution() AS VOID
     VAR lexer := XSqlLexer{sqlText}
     VAR tokens := lexer:AllTokens()
     VAR parser := SQLParser{XTokenList{tokens}}
-    VAR selectCtx := FoxSelectContext{}
 
     CREATE CURSOR table1 (ID N(5), field1 C(20))
     CREATE CURSOR table2 (ID N(5), field2 C(20))
 
-    IF !parser:ParseSelectStatement(out selectCtx)
+    IF !parser:ParseSelectStatement(OUT VAR selectCtx)
         THROW Exception{"Failed to parse: " + parser:Error}
     ENDIF
 
@@ -688,12 +650,11 @@ FUNCTION TestTableResolution() AS VOID
     VAR lexer := XSqlLexer{sql}
     VAR tokens := lexer:AllTokens()
     VAR parser := SQLParser{XTokenList{tokens}}
-    VAR selectCtx := FoxSelectContext{}
 
     CREATE CURSOR customers (ID N(5), Name c(20))
     CREATE CURSOR orders (Id N(5), CustomerId N(5), TotalVal C(20))
 
-    IF !parser:ParseSelectStatement(out selectCtx)
+    IF !parser:ParseSelectStatement(OUT VAR selectCtx)
         THROW Exception{"Failed to parse: " + parser:Error}
     ENDIF
 
@@ -712,14 +673,13 @@ FUNCTION TestTableResolution() AS VOID
 
     lexer := XSqlLexer{"SELECT CustomerId, ProductId FROM Sales GROUP BY CustomerId, ProductId HAVING CustomerId > 0"}
     parser := SQLParser{XTokenList{lexer:AllTokens()}}
-    selectCtx := FoxSelectContext{}
-    IF !parser:ParseSelectStatement(OUT selectCtx)
+    IF !parser:ParseSelectStatement(OUT VAR groupByCtx)
         THROW Exception{"Failed to parse multi-key GROUP BY: " + parser:Error}
     ENDIF
-    IF selectCtx:GroupByItems:Count != 2 .OR. selectCtx:GroupByClause != selectCtx:GroupByItems[0]
+    IF groupByCtx:GroupByItems:Count != 2 .OR. groupByCtx:GroupByClause != groupByCtx:GroupByItems[0]
         THROW Exception{"GROUP BY should preserve all keys and the legacy first-key property"}
     ENDIF
-    IF selectCtx:HavingClause == NULL
+    IF groupByCtx:HavingClause == NULL
         THROW Exception{"HAVING should be parsed after a multi-key GROUP BY"}
     ENDIF
 
@@ -730,21 +690,20 @@ FUNCTION TestTableResolution() AS VOID
     lexer := XSqlLexer{sql}
     tokens := lexer:AllTokens()
     parser := SQLParser{XTokenList{tokens}}
-    selectCtx := FoxSelectContext{}
 
-    IF !parser:ParseSelectStatement(out selectCtx)
+    IF !parser:ParseSelectStatement(OUT VAR aliasedCtx)
         THROW Exception{"Failed to parse: " + parser:Error}
     ENDIF
 
-    XunitAssert.Equal("CUSTOMERS", String.Join(",", selectCtx:SelectList[0]:GetTableDependencies(selectCtx:TableAliases)):ToUpperInvariant())
-    XunitAssert.Equal("ORDERS", String.Join(",", selectCtx:SelectList[1]:GetTableDependencies(selectCtx:TableAliases)):ToUpperInvariant())
-    whereDeps := selectCtx:WhereClause:GetTableDependencies(selectCtx:TableAliases)
+    XunitAssert.Equal("CUSTOMERS", String.Join(",", aliasedCtx:SelectList[0]:GetTableDependencies(aliasedCtx:TableAliases)):ToUpperInvariant())
+    XunitAssert.Equal("ORDERS", String.Join(",", aliasedCtx:SelectList[1]:GetTableDependencies(aliasedCtx:TableAliases)):ToUpperInvariant())
+    whereDeps := aliasedCtx:WhereClause:GetTableDependencies(aliasedCtx:TableAliases)
     XunitAssert.Equal(2, whereDeps:Count)
     XunitAssert.Contains("CUSTOMERS", String.Join(",", whereDeps):ToUpperInvariant())
     XunitAssert.Contains("ORDERS", String.Join(",", whereDeps):ToUpperInvariant())
 
     // Verify parsing succeeded with aliases
-    IF selectCtx:TableList:Count == 0 .OR. selectCtx:SelectList:Count == 0
+    IF aliasedCtx:TableList:Count == 0 .OR. aliasedCtx:SelectList:Count == 0
         THROW Exception{"Failed: Parsing did not produce expected results"}
     ENDIF
 
@@ -1002,8 +961,6 @@ FUNCTION TestSqlParser () AS VOID
 RETURN
 
 FUNCTION TestVfp9SqlSyntaxParsing() AS VOID
-    LOCAL selectCtx AS FoxSelectContext
-
     // IS [NOT] NULL, [NOT] LIKE, [NOT] BETWEEN, CAST, DISTINCT aggregates,
     // SELECT ALL, TOP expr PERCENT, FROM FORCE, READWRITE NOFILTER, INTO DBF.
     VAR parser := SQLParser.FromCommand( ;
@@ -1012,7 +969,7 @@ FUNCTION TestVfp9SqlSyntaxParsing() AS VOID
         "FROM FORCE Orders a " + ;
         "WHERE a.Code IS NOT NULL AND a.Name NOT LIKE 'Z%' AND a.Amt BETWEEN 10 AND 100 AND !a.Flag AND a.Id # 0 " + ;
         "GROUP BY a.Id ORDER BY 1 DESC INTO CURSOR ParsedVfp9 READWRITE NOFILTER")
-    IF !parser:ParseSelectStatement(OUT selectCtx)
+    IF !parser:ParseSelectStatement(OUT VAR selectCtx)
         THROW Exception{"Failed to parse VFP 9 SELECT syntax: " + parser:Error}
     ENDIF
     IF !selectCtx:TopPercent .OR. selectCtx:TopExpression == NULL .OR. !selectCtx:IsForce .OR. ;
@@ -1032,46 +989,44 @@ FUNCTION TestVfp9SqlSyntaxParsing() AS VOID
     // INTO DBF synonym and derived table with UNION + ORDER BY.
     parser := SQLParser.FromCommand( ;
         "SELECT u.Id FROM (SELECT Id FROM t1 UNION ALL SELECT Id FROM t2 ORDER BY Id DESC) AS u INTO DBF out_tbl")
-    IF !parser:ParseSelectStatement(OUT selectCtx) .OR. selectCtx:TargetTable != "out_tbl" .OR. ;
-       !selectCtx:DerivedTables:ContainsKey("u") .OR. selectCtx:DerivedTables["u"]:UnionBranches:Count != 1 .OR. ;
-       selectCtx:DerivedTables["u"]:OrderByClause:Count != 1
+    IF !parser:ParseSelectStatement(OUT VAR derivedSelectCtx) .OR. derivedSelectCtx:TargetTable != "out_tbl" .OR. ;
+       !derivedSelectCtx:DerivedTables:ContainsKey("u") .OR. derivedSelectCtx:DerivedTables["u"]:UnionBranches:Count != 1 .OR. ;
+       derivedSelectCtx:DerivedTables["u"]:OrderByClause:Count != 1
         THROW Exception{"Derived table with UNION + ORDER BY and INTO DBF should parse cleanly"}
     ENDIF
 
     // Double NOT and VFP date literal {^2025-06-15}.
     parser := SQLParser.FromCommand("SELECT Id FROM t WHERE NOT NOT (d = {^2025-06-15}) AND 'ab' $ Label")
-    IF !parser:ParseSelectStatement(OUT selectCtx)
+    IF !parser:ParseSelectStatement(OUT VAR _)
         THROW Exception{"Double NOT, VFP date literal, and $ operator should parse cleanly: " + parser:Error}
     ENDIF
 
     // Dangling AS without alias must fail.
     parser := SQLParser.FromCommand("SELECT a AS FROM t")
-    IF parser:ParseSelectStatement(OUT selectCtx)
+    IF parser:ParseSelectStatement(OUT VAR _)
         THROW Exception{"SELECT with dangling AS and no alias should fail parsing"}
     ENDIF
 
     // CREATE TABLE table-level constraints must terminate cleanly (no infinite loop).
-    LOCAL createCtx AS FoxCreateTableContext
     parser := SQLParser.FromCommand( ;
         "CREATE TABLE OrdCheck (OrdId I, CustId I, Code C(10), " + ;
         "PRIMARY KEY OrdId TAG OrdId, UNIQUE Code TAG CodeTag, " + ;
         "FOREIGN KEY CustId TAG CustId REFERENCES Customers TAG CustId)")
-    IF !parser:ParseCreateTable(OUT createCtx) .OR. createCtx:Columns:Count != 3
+    IF !parser:ParseCreateTable(OUT VAR createCtx) .OR. createCtx:Columns:Count != 3
         THROW Exception{"CREATE TABLE with table-level constraints should parse cleanly without hanging: " + parser:Error}
     ENDIF
 
     // Duplicate short column names must not throw ArgumentOutOfRangeException.
     parser := SQLParser.FromCommand("CREATE TABLE DupShort (Id I, Id I)")
-    IF !parser:ParseCreateTable(OUT createCtx) .OR. createCtx:Columns:Count != 2 .OR. ;
-       createCtx:Columns[0]:Name == createCtx:Columns[1]:Name
+    IF !parser:ParseCreateTable(OUT VAR dupCreateCtx) .OR. dupCreateCtx:Columns:Count != 2 .OR. ;
+       dupCreateCtx:Columns[0]:Name == dupCreateCtx:Columns[1]:Name
         THROW Exception{"CREATE TABLE with duplicate short names should deduplicate safely: " + parser:Error}
     ENDIF
     RETURN
 
 FUNCTION TestCreateViewAndAstChildTraversal() AS VOID
-    LOCAL viewCtx AS FoxCreateViewContext
     VAR parser := SQLParser.FromCommand("CREATE SQL VIEW LocalView AS SELECT Id, Label AS DispLabel FROM ViewSource WHERE Label = 'AS REMOTE'")
-    IF !parser:ParseCreateViewStatement(OUT viewCtx)
+    IF !parser:ParseCreateViewStatement(OUT VAR viewCtx)
         THROW Exception{"Failed to parse CREATE SQL VIEW with quoted keywords: " + parser:Error}
     ENDIF
     IF viewCtx:Name != "LocalView" .OR. viewCtx:HasUnsupportedRemoteOptions
@@ -1085,22 +1040,22 @@ FUNCTION TestCreateViewAndAstChildTraversal() AS VOID
     ENDIF
 
     parser := SQLParser.FromCommand("CREATE VIEW SimpleView AS SELECT Id FROM ViewSource")
-    IF !parser:ParseCreateViewStatement(OUT viewCtx) .OR. viewCtx:Name != "SimpleView" .OR. viewCtx:HasUnsupportedRemoteOptions
+    IF !parser:ParseCreateViewStatement(OUT VAR simpleViewCtx) .OR. simpleViewCtx:Name != "SimpleView" .OR. simpleViewCtx:HasUnsupportedRemoteOptions
         THROW Exception{"CREATE VIEW without optional SQL keyword should parse cleanly"}
     ENDIF
 
     parser := SQLParser.FromCommand("CREATE SQL VIEW RemoteView REMOTE AS SELECT Id FROM ViewSource")
-    IF !parser:ParseCreateViewStatement(OUT viewCtx) .OR. !viewCtx:HasUnsupportedRemoteOptions
+    IF !parser:ParseCreateViewStatement(OUT VAR remoteViewCtx) .OR. !remoteViewCtx:HasUnsupportedRemoteOptions
         THROW Exception{"CREATE VIEW REMOTE should flag unsupported remote options"}
     ENDIF
 
     parser := SQLParser.FromCommand("CREATE SQL VIEW ShareView CONNECTION MyConn SHARE AS SELECT Id FROM ViewSource")
-    IF !parser:ParseCreateViewStatement(OUT viewCtx) .OR. !viewCtx:HasUnsupportedRemoteOptions
+    IF !parser:ParseCreateViewStatement(OUT VAR shareViewCtx) .OR. !shareViewCtx:HasUnsupportedRemoteOptions
         THROW Exception{"CREATE VIEW CONNECTION/SHARE should flag unsupported remote options"}
     ENDIF
 
     parser := SQLParser.FromCommand("CREATE VIEW BrokenView AS")
-    IF parser:ParseCreateViewStatement(OUT viewCtx)
+    IF parser:ParseCreateViewStatement(OUT VAR _)
         THROW Exception{"CREATE VIEW without SELECT should fail parsing"}
     ENDIF
 

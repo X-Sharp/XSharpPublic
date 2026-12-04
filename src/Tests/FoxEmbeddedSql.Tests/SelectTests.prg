@@ -2667,8 +2667,7 @@ FUNCTION TestUnionFunctionality() AS VOID
     RETURN
 
 FUNCTION TestNestedSubqueryFunctionality() AS VOID
-    LOCAL optimizationsDisabled := FALSE AS LOGIC
-    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT optimizationsDisabled)
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT VAR optimizationsDisabled)
 
     CREATE CURSOR nested_parent (Id N(5) NULL)
     CREATE CURSOR nested_parent_duplicates (Id N(5) NULL)
@@ -4602,8 +4601,7 @@ FUNCTION TestLeftOuterJoin() AS VOID
 
     // Disabling the compatibility switch restores row-wise X# evaluation.
     LOCAL compatibilitySwitch := EmbeddedSqlRuntimeOptions.DisableOutOfScopeJoinWorkAreaCompatibilitySwitch AS STRING
-    LOCAL previousCompatibilitySwitch := FALSE AS LOGIC
-    LOCAL compatibilitySwitchWasSet := AppContext.TryGetSwitch(compatibilitySwitch, OUT previousCompatibilitySwitch) AS LOGIC
+    LOCAL compatibilitySwitchWasSet := AppContext.TryGetSwitch(compatibilitySwitch, OUT VAR previousCompatibilitySwitch) AS LOGIC
     TRY
         AppContext.SetSwitch(compatibilitySwitch, TRUE)
         outer_left->DbGoto(3)

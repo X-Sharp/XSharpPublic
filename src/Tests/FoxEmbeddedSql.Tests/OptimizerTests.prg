@@ -398,8 +398,7 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
     LOCAL disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") AS INT
     SELECT * FROM TableA, TableB WHERE TableA.ID = 2 .AND. TableB.SKU = 103
     VerifySqlOptimization("MultiTableCandidatePlans", multiTablePlansBefore)
-    LOCAL optimizationsDisabled := FALSE AS LOGIC
-    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT optimizationsDisabled)
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT VAR optimizationsDisabled)
     IF (SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") > disabledFallbacksBefore) != optimizationsDisabled
         THROW Exception{"Unexpected optimization-disabled fallback classification"}
     ENDIF
@@ -531,8 +530,7 @@ FUNCTION TestMembershipBitmap() AS VOID
     INSERT INTO bitmap_inner VALUES (NULL)
 
     LOCAL oldDeleted := SetDeleted() AS LOGIC
-    LOCAL disabled := FALSE AS LOGIC
-    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT VAR disabled)
     TRY
         LOCAL before := SqlOptimizationCount("MembershipBitmaps") AS INT
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i)
@@ -1952,8 +1950,7 @@ FUNCTION SqlVolatileProbe(nVal AS INT) AS INT
     RETURN nVal
 
 FUNCTION TestPureFunctionVolatilityClassification() AS VOID
-    LOCAL disabled := FALSE AS LOGIC
-    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT VAR disabled)
     LOCAL enabled := !disabled AS LOGIC
     TRY
         CREATE CURSOR pf_left (Id I, Region C(4), Name C(12))
@@ -2033,8 +2030,7 @@ FUNCTION TestPureFunctionVolatilityClassification() AS VOID
     RETURN
 
 FUNCTION TestVariableAndMemVarInvariantOptimization() AS VOID
-    LOCAL disabled := FALSE AS LOGIC
-    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT VAR disabled)
     LOCAL enabled := !disabled AS LOGIC
     TRY
         CREATE CURSOR vm_tbl (Id I NULL, Code C(8), Name C(12))
@@ -2124,8 +2120,7 @@ FUNCTION TestVariableAndMemVarInvariantOptimization() AS VOID
     RETURN
 
 FUNCTION TestExpressionAndFilteredIndexOptimization() AS VOID
-    LOCAL disabled := FALSE AS LOGIC
-    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT VAR disabled)
     LOCAL enabled := !disabled AS LOGIC
     LOCAL savedAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
     LOCAL savedDeleted := SetDeleted() AS LOGIC
@@ -2279,8 +2274,7 @@ FUNCTION TestExpressionAndFilteredIndexOptimization() AS VOID
     RETURN
 
 FUNCTION TestCompositeKeyPrefixOptimization() AS VOID
-    LOCAL disabled := FALSE AS LOGIC
-    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT VAR disabled)
     LOCAL enabled := !disabled AS LOGIC
     LOCAL savedAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
     TRY
@@ -2426,8 +2420,7 @@ FUNCTION TestCompositeKeyPrefixOptimization() AS VOID
     RETURN
 
 FUNCTION TestIndexedIsNullOptimization() AS VOID
-    LOCAL disabled := FALSE AS LOGIC
-    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT disabled)
+    AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT VAR disabled)
     LOCAL enabled := !disabled AS LOGIC
     TRY
         // 1. Ascending nullable tags across I, N, D, and C columns with sparse NULLs.

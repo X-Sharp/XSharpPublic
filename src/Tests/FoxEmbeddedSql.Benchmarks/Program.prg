@@ -101,8 +101,7 @@ FUNCTION ReadArgument(args AS List<STRING>, index AS INT, option AS STRING) AS S
     RETURN args[index]
 
 FUNCTION ReadCount(args AS List<STRING>, index AS INT, option AS STRING, minimum AS INT) AS INT
-    LOCAL count AS INT
-    IF !Int32.TryParse(ReadArgument(args, index, option), NumberStyles.None, CultureInfo.InvariantCulture, OUT count) ;
+    IF !Int32.TryParse(ReadArgument(args, index, option), NumberStyles.None, CultureInfo.InvariantCulture, OUT VAR count) ;
        .OR. count < minimum
         THROW ArgumentException{i"{option} requires an integer of at least {minimum}"}
     ENDIF

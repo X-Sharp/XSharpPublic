@@ -81,16 +81,14 @@ FUNCTION __SqlInsertMemVar(sTable AS STRING) AS LOGIC
         LOCAL nMax := targetRdd:FieldCount AS LONG
         FOR LOCAL nFld := 1 AS LONG TO nMax
             VAR fieldInfo := targetRdd:GetField(nFld)
-            LOCAL uValue := NIL AS USUAL
-            LOCAL found := FALSE AS LOGIC
-            IF !String.IsNullOrEmpty(fieldInfo:Alias)
-                found := XSharp.MemVar.TryGet(fieldInfo:Alias, OUT uValue)
-            ENDIF
-            IF !found
-                found := XSharp.MemVar.TryGet(fieldInfo:Name, OUT uValue)
-            ENDIF
-            IF found .AND. !IsNil(uValue)
-                FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, fieldInfo, uValue, FALSE)
+            IF !String.IsNullOrEmpty(fieldInfo:Alias) .AND. XSharp.MemVar.TryGet(fieldInfo:Alias, OUT VAR aliasValue)
+                IF !IsNil(aliasValue)
+                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, fieldInfo, aliasValue, FALSE)
+                ENDIF
+            ELSEIF XSharp.MemVar.TryGet(fieldInfo:Name, OUT VAR nameValue)
+                IF !IsNil(nameValue)
+                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, fieldInfo, nameValue, FALSE)
+                ENDIF
             ENDIF
         NEXT
     FINALLY
@@ -873,15 +871,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     STATIC METHOD ParseSqlCreate(sCommand AS STRING, lCursor AS LOGIC) AS FoxCreateTableContext
         VAR parser := SQLParser.FromCommand(sCommand)
-        LOCAL table AS FoxCreateTableContext
         IF lCursor
-            IF !parser:ParseCreateCursor(OUT table)
+            IF !parser:ParseCreateCursor(OUT VAR cursorTable)
                 THROW Error{"Syntax error in command: " + parser:Error + CRLF + sCommand}
             ENDIF
-        ELSE
-            IF !parser:ParseCreateTable(OUT table)
-                THROW Error{"Syntax error in command: " + parser:Error + CRLF + sCommand}
-            ENDIF
+            RETURN cursorTable
+        ENDIF
+        IF !parser:ParseCreateTable(OUT VAR table)
+            THROW Error{"Syntax error in command: " + parser:Error + CRLF + sCommand}
         ENDIF
         RETURN table
 

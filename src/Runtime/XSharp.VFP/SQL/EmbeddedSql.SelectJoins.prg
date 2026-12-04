@@ -714,10 +714,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 multiTableWhereCandidates:GetEstimatedRowCount(innerTable), IIF(innerRdd != NULL, (LONG)innerRdd:RecCount, 0)) AS LONG
 
             IF outerEst > 0 .AND. innerEst > 0
-                LOCAL innerBitmap := NULL AS RecordBitmap
-                IF multiTableWhereCandidates != NULL
-                    multiTableWhereCandidates:TryGetBitmap(innerTable, OUT innerBitmap)
-                ENDIF
+                LOCAL innerBitmap := IIF(multiTableWhereCandidates != NULL .AND. ;
+                    multiTableWhereCandidates:TryGetBitmap(innerTable, OUT VAR candidateInnerBitmap), ;
+                    candidateInnerBitmap, NULL) AS RecordBitmap
 
                 TrySelectJoinLookup(selectCtx:Joins[0]:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
                     selectCtx:TableAliases, outerTables, innerTable, outerEst, innerEst, ;

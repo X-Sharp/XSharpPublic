@@ -128,11 +128,9 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         FOR LOCAL i := 1 AS INT TO tableCount
             VAR tableName := (STRING)tables[i]
             SELF:_tableRdds[i] := SqlWorkarea.GetRddRequired(tableName, "SELECT scan source")
-            LOCAL tableCandidateList := NULL AS List<LONG>
-            IF candidates != NULL
-                candidates:TryGetValue(tableName, OUT tableCandidateList)
+            IF candidates != NULL .AND. candidates:TryGetValue(tableName, OUT VAR tableCandidateList)
+                SELF:_tableCandidates[i] := tableCandidateList
             ENDIF
-            SELF:_tableCandidates[i] := tableCandidateList
         NEXT
         SELF:_membership := membership
         SELF:_predicateBitmap := predicateBitmap
@@ -614,10 +612,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ELSEIF joinPlan:HashCursor != NULL
             rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, usesMembershipCandidates, joinPlan:HashCursor}
         ELSEIF joinPlan:IndexLookup != NULL
-            LOCAL outerCandidates := NULL AS List<LONG>
-            IF candidateRows != NULL
-                candidateRows:TryGetValue((STRING)tableNames[1], OUT outerCandidates)
-            ENDIF
+            LOCAL outerCandidates := IIF(candidateRows != NULL .AND. ;
+                candidateRows:TryGetValue((STRING)tableNames[1], OUT VAR foundOuterCandidates), ;
+                foundOuterCandidates, NULL) AS List<LONG>
             rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, FALSE, ;
                 SqlIndexJoinCursor{(STRING)tableNames[1], outerCandidates, joinPlan:IndexLookup}}
         ELSE

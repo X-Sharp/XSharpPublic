@@ -253,6 +253,7 @@ BEGIN NAMESPACE XSharp.RDD
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/DbfCharacterColumn/*" />
     CLASS DbfCharacterColumn INHERIT DbfColumn
+        PRIVATE STATIC INITONLY PaddingCharacters := <CHAR>{c' '} AS CHAR[]
 
          CONSTRUCTOR(oInfo AS RddFieldInfo,oRDD AS XSharp.RDD.DBF)
             SUPER(oInfo, oRDD)
@@ -354,7 +355,7 @@ BEGIN NAMESPACE XSharp.RDD
                     ENDIF
                 ENDIF
                 result := SUPER:_GetString(buffer, len)
-                result := result:TrimEnd()
+                result := result:TrimEnd(PaddingCharacters)
             ELSE
                 result := SUPER:_GetString(buffer, len)
                 IF String.IsNullOrEmpty(result)

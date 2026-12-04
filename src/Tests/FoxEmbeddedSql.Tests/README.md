@@ -35,3 +35,21 @@ COUNT FOR txt = "AB" TO lnCount
 In VFP, the SQL query returns IDs 1 and 2 with optimization enabled or disabled, and `lnCount` is 1. In X#, the unindexed multi-table optimizer can use an xBase `DbSetFilter` to build its candidate set. Under these settings, that filter can drop the `ABC` row before the final SQL `WHERE` runs.
 
 The optimizer change and any additional compatibility option are deferred.
+
+## Ties at the ordered TOP cutoff
+
+X# includes every row tied on the `ORDER BY` keys at the cutoff for both `TOP n` and `TOP n PERCENT`. In Visual FoxPro 9.0.7423, `SET ENGINEBEHAVIOR` controls that behavior. Modes 70-80 include ties, and modes 81-90 stop at the requested row count. VFP 9 defaults to mode 90.
+
+For five rows with scores `100, 90, 90, 80, 70`, both `TOP 2` and `TOP 40 PERCENT` with `ORDER BY Score DESC` give these results.
+
+| Runtime mode | Scores returned |
+|---|---|
+| X# | `100, 90, 90` |
+| VFP 9, `SET ENGINEBEHAVIOR 80` | `100, 90, 90` |
+| VFP 9, default mode 90 | `100, 90` |
+
+An engine-mode compatibility setting and bounded sorting for ordered `TOP` are deferred.
+
+## Implicit MACHINE ordering of grouped text
+
+Grouping treats trailing spaces as padding and keeps tabs significant. With `AB` and `AB` followed by a tab stored in a `C(6)` column, Visual FoxPro 9.0.7423 placed the tab group first when `GROUP BY` had no `ORDER BY`. X# sorts the trimmed byte keys and places the shorter `AB` key first. This implicit ordering difference is deferred.

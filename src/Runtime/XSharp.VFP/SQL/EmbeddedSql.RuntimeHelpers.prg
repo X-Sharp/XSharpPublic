@@ -589,7 +589,7 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
         VAR rightType := UsualType(right)
         IF (leftType == __UsualType.String .OR. leftType == __UsualType.Memo) .AND. ;
            (rightType == __UsualType.String .OR. rightType == __UsualType.Memo)
-            RETURN String.Equals(left:ToString():TrimEnd(), right:ToString():TrimEnd(), StringComparison.Ordinal)
+            RETURN ExactStringHelpers.EqualsIgnoringTrailingBlanks(left:ToString(), right:ToString())
         ENDIF
         RETURN EqualityComparer<USUAL>.Default:Equals(left, right)
 
@@ -599,12 +599,23 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
         ENDIF
         VAR valueType := UsualType(value)
         IF valueType == __UsualType.String .OR. valueType == __UsualType.Memo
-            RETURN StringComparer.Ordinal:GetHashCode(value:ToString():TrimEnd())
+            RETURN HashTextKey(value:ToString())
         ENDIF
         IF value:IsNumeric
             RETURN Convert.ToDouble(value:Value):GetHashCode()
         ENDIF
         RETURN EqualityComparer<USUAL>.Default:GetHashCode(value)
+
+    PRIVATE STATIC METHOD HashTextKey(text AS STRING) AS INT
+        VAR length := ExactStringHelpers.LengthWithoutTrailingBlanks(text)
+        LOCAL hash := 5381 AS INT
+        // Mix each significant UTF-16 code unit without creating a substring.
+        BEGIN UNCHECKED
+            FOR LOCAL i := 0 AS INT TO length - 1
+                hash := hash * 65599 + (INT)text[i]
+            NEXT
+            RETURN hash
+        END UNCHECKED
 END CLASS
 
 END NAMESPACE

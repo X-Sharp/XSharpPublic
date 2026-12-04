@@ -395,6 +395,54 @@ FUNCTION TestMachineGroupOrder() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestTrailingTabKeys() AS VOID
+    VAR previousCollation := SetFoxCollation("MACHINE")
+    VAR previousAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+    TRY
+        CREATE CURSOR sql_text_keys (Id I, FixedKey C(6) NULL, VarKey V(6) NULL)
+        LOCAL tabKey := "AB" + Chr(9) AS STRING
+        INSERT INTO sql_text_keys VALUES (1, "AB", "AB")
+        INSERT INTO sql_text_keys VALUES (2, tabKey, tabKey)
+        INSERT INTO sql_text_keys VALUES (3, tabKey, tabKey + " ")
+        INSERT INTO sql_text_keys VALUES (4, "AB  ", "AB  ")
+        INSERT INTO sql_text_keys VALUES (5, .NULL., .NULL.)
+
+        FOR LOCAL ansiMode := 0 AS INT TO 1
+            RuntimeState.SetValue(Set.SqlAnsi, ansiMode == 1)
+            FOREACH VAR fieldName IN <STRING>{"FixedKey", "VarKey"}
+                __SqlSelect("SELECT COUNT(*) AS Hits FROM sql_text_keys GROUP BY " + fieldName + ;
+                    " ORDER BY Hits INTO CURSOR sql_text_result")
+                VerifyTable(3, fieldName + " GROUP BY keeps tab, space-padded, and NULL keys separate", TRUE, {{1}, {2}, {2}})
+
+                __SqlSelect("SELECT DISTINCT " + fieldName + " FROM sql_text_keys INTO CURSOR sql_text_result")
+                VerifyTable(3, "DISTINCT retains the tab and NULL keys", TRUE)
+
+                __SqlSelect("SELECT COUNT(DISTINCT " + fieldName + ") AS Hits FROM sql_text_keys INTO CURSOR sql_text_result")
+                VerifyTable(1, "COUNT(DISTINCT) retains the tab key and skips NULL", TRUE, {{2}})
+
+                __SqlSelect("SELECT " + fieldName + " FROM sql_text_keys WHERE Id <= 2 UNION SELECT " + ;
+                    fieldName + " FROM sql_text_keys WHERE Id > 2 INTO CURSOR sql_text_result")
+                VerifyTable(3, "UNION deduplicates blank padding and retains the tab and NULL keys", TRUE)
+            NEXT
+
+            VAR hashJoinsBefore := SqlOptimizationCount("HashJoins")
+            SELECT COUNT(*) AS Hits FROM sql_text_keys l INNER JOIN sql_text_keys r ON l.FixedKey = r.FixedKey ;
+                INTO CURSOR sql_text_result
+            VerifyTable(1, "Character joins keep duplicate matches and reject NULL and tab/blank mismatches", TRUE, {{8}})
+            VerifySqlOptimization("HashJoins", hashJoinsBefore)
+        NEXT
+    FINALLY
+        IF Used("sql_text_result")
+            USE IN sql_text_result
+        ENDIF
+        IF Used("sql_text_keys")
+            USE IN sql_text_keys
+        ENDIF
+        RuntimeState.SetValue(Set.SqlAnsi, previousAnsi)
+        SetFoxCollation(previousCollation)
+    END TRY
+    RETURN
+
 FUNCTION TestDistinctGroupKeys() AS VOID
     LOCAL previousCollation := SetFoxCollation("MACHINE") AS STRING
     TRY

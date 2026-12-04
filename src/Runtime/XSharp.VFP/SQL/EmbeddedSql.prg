@@ -512,10 +512,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL recordCount := (LONG)RecCount() AS LONG
         LOCAL predicate := NULL AS SqlExpressionPlan
         LOCAL candidates := NULL AS RecordBitmap
-        LOCAL correlatedPlan := NULL AS ISqlCorrelatedWherePlan
         LOCAL matchingRecords := NULL AS List<LONG>
         LOCAL subqueryResults := NULL AS SqlSubqueryResultStore
-        VAR optimize := RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
+        LOCAL needsSubqueryRefresh := FALSE AS LOGIC
+        VAR optimize := CanOptimizeSubqueries()
 
         IF whereClause != NULL
             VAR analysis := SqlExpressionAnalysis.Analyze(whereClause)
@@ -525,26 +525,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 VAR correlated := HasCorrelatedInSubquery(whereClause, aliases)
                 IF correlated
                     matchingRecords := List<LONG>{}
-                    IF optimize
-                        correlatedPlan := TryCreateCorrelatedWherePlan(whereClause, aliases, targetAlias, FALSE)
-                    ENDIF
                 ENDIF
-                IF correlatedPlan == NULL
-                    subqueryResults := SqlSubqueryResultStore{}
-                    VAR preparationMode := IIF(correlated, SqlSubqueryPreparationMode.DeferCorrelated, ;
-                        SqlSubqueryPreparationMode.ExecuteImmediately)
-                    PrepareSubqueryExpression(whereClause, aliases, preparationMode, NULL, subqueryResults)
-                ENDIF
-            ELSEIF optimize .AND. recordCount > 0 .AND. !analysis:ContainsPotentiallyVolatileOperation
+                subqueryResults := SqlSubqueryResultStore{}
+                VAR preparationMode := IIF(correlated, SqlSubqueryPreparationMode.DeferCorrelated, ;
+                    SqlSubqueryPreparationMode.ExecuteImmediately)
+                needsSubqueryRefresh := PrepareSubqueryExpression(whereClause, aliases, preparationMode, subqueryResults)
+            ENDIF
+            IF optimize .AND. recordCount > 0 .AND. !needsSubqueryRefresh .AND. ;
+               IsSafeForOuterBitmapPruning(whereClause, aliases, subqueryResults)
                 VAR bitmap := QueryOptimizer.OptimizeQuery(whereClause, recordCount, aliases, TRUE)
                 IF !bitmap:IsAllMatch()
                     candidates := bitmap
                 ENDIF
             ENDIF
-            IF correlatedPlan == NULL
-                predicate := SqlExpressionExecutor.CompilePredicate(whereClause, ;
-                    SqlExpressionEvaluationContext{aliases, NULL, subqueryResults})
-            ENDIF
+            predicate := SqlExpressionExecutor.CompilePredicate(whereClause, ;
+                SqlExpressionEvaluationContext{aliases, NULL, subqueryResults})
         ENDIF
 
         LOCAL deletedCount := 0 AS LONG
@@ -557,12 +552,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
             IF PositionVisibleSqlRecord(targetAlias, recordNumber, respectDeleted)
-                IF matchingRecords != NULL .AND. correlatedPlan == NULL
+                IF needsSubqueryRefresh
                     PrepareSubqueryExpression(whereClause, aliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
-                        NULL, subqueryResults)
+                        subqueryResults)
                 ENDIF
-                VAR matches := IIF(correlatedPlan != NULL, correlatedPlan:Matches(), ;
-                    predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
+                VAR matches := predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True
                 IF matches
                     IF matchingRecords != NULL
                         matchingRecords:Add(recordNumber)

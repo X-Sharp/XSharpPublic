@@ -59,6 +59,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ExpandedCorrelatedSubqueries(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestExpandedCorrelatedSubqueries() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD DeleteSubqueryPredicates(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestDeleteSubqueryPredicates() }, disableOptimizations)
             RETURN
@@ -350,6 +355,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD IndexedIsNullOptimization(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestIndexedIsNullOptimization() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SubqueryIndexBitmapComposition(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSubqueryIndexBitmapComposition(disableOptimizations) }, disableOptimizations)
             RETURN
     END CLASS
 END NAMESPACE

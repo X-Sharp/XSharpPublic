@@ -17,6 +17,7 @@ INTERNAL CLASS SqlUpdateAssignment
     INTERNAL Evaluator AS CODEBLOCK
     INTERNAL ValuePlan AS SqlExpressionPlan
     INTERNAL HasSubquery AS LOGIC
+    INTERNAL NeedsSubqueryRefresh AS LOGIC
 END CLASS
 
 INTERNAL CLASS SqlUpdateTargetInfo
@@ -29,6 +30,7 @@ INTERNAL CLASS SqlUpdatePlan
     INTERNAL Assignments AS List<SqlUpdateAssignment>
     INTERNAL WherePlan AS SqlExpressionPlan
     INTERNAL WhereHasSubquery AS LOGIC
+    INTERNAL WhereNeedsSubqueryRefresh AS LOGIC
     INTERNAL CanUseBitmap AS LOGIC
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
 
@@ -213,8 +215,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             IF assignment:HasSubquery
                 setSubqueryCount += analysis:SubqueryCount
-                PrepareSubqueryExpression(expression, aliases, SqlSubqueryPreparationMode.DeferCorrelated, ;
-                    NULL, subqueryResults)
+                assignment:NeedsSubqueryRefresh := PrepareSubqueryExpression(expression, aliases, ;
+                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
             ENDIF
             IF assignment:HasSubquery .OR. analysis:ContainsBetweenFunction
                 assignment:ValuePlan := SqlExpressionExecutor.CompileValue(expression, evaluationContext)
@@ -239,11 +241,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF updateContext:WhereClause != NULL
             VAR whereAnalysis := SqlExpressionAnalysis.Analyze(updateContext:WhereClause)
             plan:WhereHasSubquery := whereAnalysis:ContainsSubquery
-            plan:CanUseBitmap := plan:CanUseBitmap .AND. !whereAnalysis:ContainsPotentiallyVolatileOperation
             IF plan:WhereHasSubquery
-                PrepareSubqueryExpression(updateContext:WhereClause, aliases, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, NULL, subqueryResults)
+                plan:WhereNeedsSubqueryRefresh := PrepareSubqueryExpression(updateContext:WhereClause, aliases, ;
+                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
             ENDIF
+            plan:CanUseBitmap := plan:CanUseBitmap .AND. !plan:WhereNeedsSubqueryRefresh .AND. ;
+                IsSafeForOuterBitmapPruning(updateContext:WhereClause, aliases, subqueryResults)
             plan:WherePlan := SqlExpressionExecutor.CompilePredicate(updateContext:WhereClause, evaluationContext)
         ENDIF
         RETURN plan
@@ -412,9 +415,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF whereClause == NULL
             RETURN TRUE
         ENDIF
-        IF plan:WhereHasSubquery
+        IF plan:WhereNeedsSubqueryRefresh
             PrepareSubqueryExpression(whereClause, aliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
-                NULL, plan:SubqueryResults)
+                plan:SubqueryResults)
         ENDIF
         RETURN plan:WherePlan:Evaluate() == SqlTriState.True
 
@@ -424,9 +427,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         TRY
             FOREACH VAR assignment IN assignments
                 LOCAL value AS USUAL
-                IF assignment:HasSubquery
+                IF assignment:NeedsSubqueryRefresh
                     PrepareSubqueryExpression(assignment:Expression, aliases, ;
-                        SqlSubqueryPreparationMode.RefreshCorrelated, NULL, subqueryResults)
+                        SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
                 IF assignment:ValuePlan != NULL
                     value := assignment:ValuePlan:Value()

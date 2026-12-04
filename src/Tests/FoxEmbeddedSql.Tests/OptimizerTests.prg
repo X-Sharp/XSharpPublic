@@ -577,12 +577,22 @@ FUNCTION TestMembershipBitmap() AS VOID
         VerifyTable(0, "The complete WHERE predicate must filter candidates", TRUE)
 
         LOCAL existsBefore := SqlOptimizationCount("ExistsExecutions") AS INT
+        LOCAL existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans") AS INT
         before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i) AND EXISTS (SELECT e.Id FROM bitmap_inner e WHERE e.Id = p.Id)
         VerifySqlOptimization("MembershipBitmaps", before)
+        VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
         VerifyTable(2, "Membership bitmap should retain the complete correlated WHERE", TRUE, {{4}, {2}})
-        IF SqlOptimizationCount("ExistsExecutions") - existsBefore != IIF(disabled, 5, 2)
-            THROW Exception{"Membership bitmap should reduce correlated EXISTS executions"}
+        IF SqlOptimizationCount("ExistsExecutions") - existsBefore != IIF(disabled, 5, 0)
+            THROW Exception{"Equality-correlated EXISTS should decorrelate alongside membership bitmaps"}
+        ENDIF
+
+        existsBefore := SqlOptimizationCount("ExistsExecutions")
+        before := SqlOptimizationCount("MembershipBitmaps")
+        SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i) AND EXISTS (SELECT e.Id FROM bitmap_inner e WHERE e.Id >= p.Id)
+        VerifyTable(2, "Membership bitmap with inequality EXISTS should retain all matches", TRUE, {{4}, {2}})
+        IF SqlOptimizationCount("ExistsExecutions") - existsBefore != 5
+            THROW Exception{"Inequality-correlated EXISTS should stay on safe per-row evaluation"}
         ENDIF
 
         LOCAL scalarBefore := SqlOptimizationCount("ScalarExecutions") AS INT
@@ -636,16 +646,18 @@ FUNCTION TestMembershipBitmap() AS VOID
         VerifyTable(1, "FLOATDELTA membership bitmap should preserve the baseline predicate result", TRUE, {{1.25}})
 
         LOCAL temporalExistsBefore := SqlOptimizationCount("ExistsExecutions") AS INT
+        LOCAL temporalExistsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans") AS INT
         before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_temporal_outer p ;
             WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i) AND ;
                   EXISTS (SELECT e.Id FROM bitmap_temporal_inner e WHERE e.Id = p.Id AND ;
                       e.Dte = p.Dte AND e.Stamp = p.Stamp AND e.Active = p.Active)
         VerifySqlOptimization("MembershipBitmaps", before)
+        VerifySqlOptimization("CorrelatedExistsPlans", temporalExistsPlansBefore)
         VerifyTable(2, "Date/datetime/logical correlated EXISTS should stay eligible for membership pruning", TRUE, ;
             {{4}, {2}})
-        IF SqlOptimizationCount("ExistsExecutions") - temporalExistsBefore != IIF(disabled, 3, 2)
-            THROW Exception{"Composite temporal EXISTS should run only for membership candidates when optimized"}
+        IF SqlOptimizationCount("ExistsExecutions") - temporalExistsBefore != IIF(disabled, 3, 0)
+            THROW Exception{"Composite temporal EXISTS should decorrelate when optimized"}
         ENDIF
 
         before := SqlOptimizationCount("MembershipBitmaps")
@@ -2643,5 +2655,71 @@ FUNCTION TestSingleTableDelete(disableOptimizations AS LOGIC) AS VOID
         Xunit.Assert.True(("del_one")->Deleted())
     FINALLY
         RuntimeState.Optimize := previousOptimize
+    END TRY
+    RETURN
+
+FUNCTION TestSubqueryIndexBitmapComposition(disableOptimizations AS LOGIC) AS VOID
+    LOCAL previousOptimize := RuntimeState.Optimize AS LOGIC
+    TRY
+        SET OPTIMIZE ON
+        SET DELETED OFF
+        CREATE CURSOR comp_outer (Id I, Region C(4), ItemId I, Flag I)
+        CREATE CURSOR comp_inner (CustId I, ItemId I, Active L)
+        FOR LOCAL i := 1 AS INT TO 200
+            INSERT INTO comp_outer VALUES (i, IIF(i <= 5, "EU  ", "US  "), i % 10, 0)
+        NEXT
+        INSERT INTO comp_inner VALUES (1, 1, .T.)
+        INSERT INTO comp_inner VALUES (3, 3, .T.)
+        INSERT INTO comp_inner VALUES (5, 9, .T.)
+        INSERT INTO comp_inner VALUES (150, 0, .T.)
+
+        SELECT comp_outer
+        INDEX ON Region TAG reg_tag
+        OrdSetFocus(0)
+
+        // SELECT: Rushmore index on Region composes with decorrelated EXISTS.
+        VAR seeksBefore := QueryOptimizerIndexSeekCount()
+        VAR existsBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        SELECT o.Id FROM comp_outer o ;
+            WHERE o.Region = "EU  " AND EXISTS (SELECT 1 FROM comp_inner i WHERE i.CustId = o.Id) ;
+            ORDER BY o.Id INTO CURSOR comp_res
+        VerifyIndexEqualitySeek(seeksBefore, !disableOptimizations)
+        VerifySqlOptimization("CorrelatedExistsPlans", existsBefore)
+        VerifyTable(3, "SELECT must compose Rushmore index bitmap with decorrelated EXISTS", TRUE, {{1}, {3}, {5}})
+
+        // SELECT: Rushmore index on Region composes with general correlated IN.
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        VAR inBefore := SqlOptimizationCount("CorrelatedInPlans")
+        SELECT o.Id FROM comp_outer o ;
+            WHERE o.Region = "EU  " AND o.ItemId IN (SELECT i.ItemId FROM comp_inner i WHERE i.CustId = o.Id) ;
+            ORDER BY o.Id INTO CURSOR comp_res
+        VerifyIndexEqualitySeek(seeksBefore, !disableOptimizations)
+        VerifySqlOptimization("CorrelatedInPlans", inBefore)
+        VerifyTable(2, "SELECT must compose Rushmore index bitmap with general correlated IN", TRUE, {{1}, {3}})
+
+        // UPDATE: Rushmore index on Region composes with decorrelated EXISTS.
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        existsBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        UPDATE comp_outer SET Flag = 7 ;
+            WHERE comp_outer.Region = "EU  " AND EXISTS (SELECT 1 FROM comp_inner i WHERE i.CustId = comp_outer.Id)
+        VerifyIndexEqualitySeek(seeksBefore, !disableOptimizations)
+        VerifySqlOptimization("CorrelatedExistsPlans", existsBefore)
+        Xunit.Assert.Equal(3, (INT)_TALLY)
+
+        // DELETE: Rushmore index on Region composes with general correlated IN.
+        seeksBefore := QueryOptimizerIndexSeekCount()
+        inBefore := SqlOptimizationCount("CorrelatedInPlans")
+        DELETE FROM comp_outer ;
+            WHERE comp_outer.Region = "EU  " AND comp_outer.ItemId IN (SELECT i.ItemId FROM comp_inner i WHERE i.CustId = comp_outer.Id)
+        VerifyIndexEqualitySeek(seeksBefore, !disableOptimizations)
+        VerifySqlOptimization("CorrelatedInPlans", inBefore)
+        Xunit.Assert.Equal(2, (INT)_TALLY)
+    FINALLY
+        RuntimeState.Optimize := previousOptimize
+        FOREACH VAR aliasName IN <STRING>{"comp_outer", "comp_inner", "comp_res"}
+            IF Used(aliasName)
+                DbCloseArea(aliasName)
+            ENDIF
+        NEXT
     END TRY
     RETURN

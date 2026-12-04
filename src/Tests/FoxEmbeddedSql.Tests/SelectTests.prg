@@ -1956,8 +1956,8 @@ FUNCTION TestCorrelatedExists() AS VOID
     before := SqlOptimizationCount("CorrelatedExistsPlans")
     SELECT t.Id FROM ex_target t WHERE t.Id = 3 OR EXISTS ;
         (SELECT s.Flag FROM ex_source s WHERE s.Grp = t.Grp AND s.Flag = 99) INTO CURSOR ex_result
-    Xunit.Assert.Equal(before, SqlOptimizationCount("CorrelatedExistsPlans"))
-    VerifyTable(1, "Compound predicate keeps the fallback and handles an empty result", TRUE, {{3}})
+    VerifySqlOptimization("CorrelatedExistsPlans", before)
+    VerifyTable(1, "Compound predicate decorrelates EXISTS and handles an empty result", TRUE, {{3}})
 
     FOREACH VAR columnName IN <STRING>{"s.NoSuchColumn", "NoSuchColumn"}
         LOCAL rejected := FALSE AS LOGIC
@@ -1990,6 +1990,240 @@ FUNCTION TestCorrelatedExists() AS VOID
     NEXT
     DbCloseArea("ex_target")
     DbCloseArea("ex_source")
+    RETURN
+
+FUNCTION TestExpandedCorrelatedSubqueries() AS VOID
+    LOCAL previousOptimize := RuntimeState.Optimize AS LOGIC
+    LOCAL optimizationsDisabled := !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
+    TRY
+        SET OPTIMIZE ON
+        SET DELETED OFF
+
+        // 1. General correlated IN / NOT IN with full 3-valued NULL semantics (outer value != correlation key).
+        CREATE CURSOR gci_orders (RowId I, CustId I NULL, ItemId I NULL, Active L)
+        CREATE CURSOR gci_lines (CustId I NULL, ItemId I NULL, Qty I)
+        INSERT INTO gci_orders VALUES (1, 10, 100, .T.)     // matches (10, 100)
+        INSERT INTO gci_orders VALUES (2, 10, 200, .T.)     // bucket {100}, no NULL -> NOT IN is TRUE
+        INSERT INTO gci_orders VALUES (3, 10, .NULL., .T.)  // bucket {100}, NULL outer -> UNKNOWN
+        INSERT INTO gci_orders VALUES (4, 20, 100, .T.)     // bucket {100, NULL} -> IN TRUE, NOT IN FALSE
+        INSERT INTO gci_orders VALUES (5, 20, 300, .T.)     // bucket {100, NULL} -> UNKNOWN
+        INSERT INTO gci_orders VALUES (6, 30, 100, .T.)     // empty bucket -> IN FALSE, NOT IN TRUE
+        INSERT INTO gci_orders VALUES (7, 30, .NULL., .T.)  // empty bucket -> IN FALSE, NOT IN TRUE even for NULL!
+        INSERT INTO gci_orders VALUES (8, .NULL., 100, .T.) // NULL correlation key -> empty -> NOT IN TRUE
+        INSERT INTO gci_orders VALUES (9, .NULL., .NULL., .F.) // NULL key + NULL item -> empty -> NOT IN TRUE
+
+        INSERT INTO gci_lines VALUES (10, 100, 1)
+        INSERT INTO gci_lines VALUES (10, 100, 2)
+        INSERT INTO gci_lines VALUES (20, 100, 1)
+        INSERT INTO gci_lines VALUES (20, .NULL., 1)
+        INSERT INTO gci_lines VALUES (.NULL., 100, 1)
+
+        VAR inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
+        SELECT o.RowId FROM gci_orders o ;
+            WHERE o.ItemId IN (SELECT l.ItemId FROM gci_lines l WHERE l.CustId = o.CustId) ;
+            ORDER BY o.RowId INTO CURSOR gci_res
+        VerifySqlOptimization("CorrelatedInPlans", inPlansBefore)
+        VerifyTable(2, "General correlated IN must match non-key membership column", TRUE, {{1}, {4}})
+
+        inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
+        SELECT o.RowId FROM gci_orders o ;
+            WHERE o.ItemId NOT IN (SELECT l.ItemId FROM gci_lines l WHERE l.CustId = o.CustId) ;
+            ORDER BY o.RowId INTO CURSOR gci_res
+        VerifySqlOptimization("CorrelatedInPlans", inPlansBefore)
+        VerifyTable(5, "General correlated NOT IN must preserve 3-valued NULL and empty-set semantics", TRUE, ;
+            {{2}, {6}, {7}, {8}, {9}})
+
+        inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
+        SELECT o.RowId FROM gci_orders o ;
+            WHERE NOT (o.ItemId IN (SELECT l.ItemId FROM gci_lines l WHERE l.CustId = o.CustId)) ;
+            ORDER BY o.RowId INTO CURSOR gci_res
+        VerifySqlOptimization("CorrelatedInPlans", inPlansBefore)
+        VerifyTable(5, "NOT around general correlated IN must match NOT IN semantics", TRUE, ;
+            {{2}, {6}, {7}, {8}, {9}})
+
+        inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
+        SELECT o.RowId FROM gci_orders o ;
+            WHERE o.Active AND o.ItemId IN (SELECT DISTINCT l.ItemId FROM gci_lines l WHERE l.CustId = o.CustId) ;
+            ORDER BY o.RowId INTO CURSOR gci_res
+        VerifySqlOptimization("CorrelatedInPlans", inPlansBefore)
+        VerifyTable(2, "Compound AND + DISTINCT general correlated IN must decorrelate", TRUE, {{1}, {4}})
+
+        inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
+        SELECT o.RowId FROM gci_orders o ;
+            WHERE o.ItemId IN (SELECT l.ItemId FROM gci_lines l WHERE l.CustId = o.CustId GROUP BY l.ItemId) ;
+            ORDER BY o.RowId INTO CURSOR gci_res
+        VerifySqlOptimization("CorrelatedInPlans", inPlansBefore)
+        VerifyTable(2, "Grouped correlated IN without HAVING must decorrelate", TRUE, {{1}, {4}})
+
+        // 2. Compound EXISTS / NOT EXISTS with DISTINCT, GROUP BY, multi-table INNER/LEFT JOIN.
+        VAR existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        VAR existsExecBefore := SqlOptimizationCount("ExistsExecutions")
+        SELECT o.RowId FROM gci_orders o ;
+            WHERE o.Active AND EXISTS (SELECT DISTINCT l.ItemId FROM gci_lines l WHERE l.CustId = o.CustId AND l.Qty = 2) ;
+            ORDER BY o.RowId INTO CURSOR gci_res
+        VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 9, 0), SqlOptimizationCount("ExistsExecutions") - existsExecBefore)
+        VerifyTable(3, "Compound AND + DISTINCT correlated EXISTS must decorrelate with zero per-row executions", TRUE, ;
+            {{1}, {2}, {3}})
+
+        existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        SELECT o.RowId FROM gci_orders o ;
+            WHERE EXISTS (SELECT l.CustId FROM gci_lines l WHERE l.CustId = o.CustId GROUP BY l.CustId) ;
+              AND NOT EXISTS (SELECT l.CustId FROM gci_lines l WHERE l.CustId = o.CustId AND l.Qty = 2) ;
+            ORDER BY o.RowId INTO CURSOR gci_res
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 2), SqlOptimizationCount("CorrelatedExistsPlans") - existsPlansBefore)
+        VerifyTable(2, "Grouped EXISTS combined with NOT EXISTS must decorrelate both subqueries", TRUE, {{4}, {5}})
+
+        // Invalid column in grouped EXISTS must still fail clearly (not silently bypassed).
+        LOCAL invalidGroupedRejected := FALSE AS LOGIC
+        TRY
+            __SqlSelect("SELECT o.RowId FROM gci_orders o WHERE EXISTS (SELECT l.Qty FROM gci_lines l WHERE l.CustId = o.CustId GROUP BY l.CustId) INTO CURSOR gci_res")
+        CATCH AS Exception
+            invalidGroupedRejected := TRUE
+        END TRY
+        Xunit.Assert.True(invalidGroupedRejected)
+
+        CREATE CURSOR gci_cust (CustId I, Tier C(4))
+        INSERT INTO gci_cust VALUES (10, "GOLD")
+        INSERT INTO gci_cust VALUES (20, "GOLD")
+        INSERT INTO gci_cust VALUES (30, "BASE")
+
+        existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        SELECT o.RowId FROM gci_orders o INNER JOIN gci_cust c ON o.CustId = c.CustId ;
+            WHERE c.Tier = "GOLD" AND EXISTS (SELECT 1 FROM gci_lines l WHERE l.CustId = o.CustId AND l.Qty = 2) ;
+            ORDER BY o.RowId INTO CURSOR gci_res
+        VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
+        VerifyTable(3, "Multi-table INNER JOIN with correlated EXISTS must decorrelate", TRUE, {{1}, {2}, {3}})
+
+        inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
+        SELECT o.RowId FROM gci_orders o LEFT JOIN gci_cust c ON o.CustId = c.CustId ;
+            WHERE o.ItemId IN (SELECT l.ItemId FROM gci_lines l WHERE l.CustId = c.CustId) ;
+            ORDER BY o.RowId INTO CURSOR gci_res
+        VerifySqlOptimization("CorrelatedInPlans", inPlansBefore)
+        VerifyTable(2, "LEFT JOIN with NULL-extended outer key and general correlated IN must match baseline", TRUE, {{1}, {4}})
+
+        // 3. DELETE and UPDATE with general correlated IN/NOT IN and compound EXISTS.
+        CREATE CURSOR gci_del (RowId I, CustId I NULL, ItemId I NULL)
+        INSERT INTO gci_del VALUES (1, 10, 100)
+        INSERT INTO gci_del VALUES (2, 10, 200)
+        INSERT INTO gci_del VALUES (3, 20, 300)
+        INSERT INTO gci_del VALUES (4, 30, 100)
+        INSERT INTO gci_del VALUES (5, .NULL., .NULL.)
+
+        inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
+        DELETE FROM gci_del WHERE gci_del.ItemId NOT IN (SELECT l.ItemId FROM gci_lines l WHERE l.CustId = gci_del.CustId)
+        VerifySqlOptimization("CorrelatedInPlans", inPlansBefore)
+        Xunit.Assert.Equal(3, (INT)_TALLY) // rows 2, 4, 5 (row 3 has NULL in bucket 20 -> UNKNOWN)
+        ("gci_del")->DbGoto(1); Xunit.Assert.False(("gci_del")->Deleted())
+        ("gci_del")->DbGoto(2); Xunit.Assert.True(("gci_del")->Deleted())
+        ("gci_del")->DbGoto(3); Xunit.Assert.False(("gci_del")->Deleted())
+        ("gci_del")->DbGoto(4); Xunit.Assert.True(("gci_del")->Deleted())
+        ("gci_del")->DbGoto(5); Xunit.Assert.True(("gci_del")->Deleted())
+        RECALL ALL IN gci_del
+
+        CREATE CURSOR gci_upd (RowId I, CustId I NULL, ItemId I NULL, Flag I)
+        INSERT INTO gci_upd VALUES (1, 10, 100, 0)
+        INSERT INTO gci_upd VALUES (2, 10, 200, 0)
+        INSERT INTO gci_upd VALUES (3, 20, 100, 0)
+        INSERT INTO gci_upd VALUES (4, .NULL., 100, 0)
+
+        existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        UPDATE gci_upd SET Flag = 1 ;
+            WHERE gci_upd.ItemId = 100 AND EXISTS (SELECT 1 FROM gci_lines l WHERE l.CustId = gci_upd.CustId)
+        VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
+        Xunit.Assert.Equal(2, (INT)_TALLY)
+
+        inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
+        UPDATE gci_upd SET Flag = 2 ;
+            WHERE gci_upd.ItemId IN (SELECT l.ItemId FROM gci_lines l WHERE l.CustId = gci_upd.CustId AND l.Qty = 2)
+        VerifySqlOptimization("CorrelatedInPlans", inPlansBefore)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        ("gci_upd")->DbGoto(1); Xunit.Assert.Equal(2, (INT)("gci_upd")->FieldGet(4))
+        ("gci_upd")->DbGoto(3); Xunit.Assert.Equal(1, (INT)("gci_upd")->FieldGet(4))
+
+        // 4. Correlated scalar memoization in WHERE, UPDATE SET, UPDATE WHERE, and DISTINCT/GROUP BY/HAVING/TOP.
+        CREATE CURSOR gcs_outer (RowId I, Grp I NULL, Tag I NULL, Total I)
+        CREATE CURSOR gcs_inner (Grp I NULL, Tag I NULL, Val I)
+        INSERT INTO gcs_outer VALUES (1, 1, 1, 0)
+        INSERT INTO gcs_outer VALUES (2, 1, 1, 0)
+        INSERT INTO gcs_outer VALUES (3, 2, 1, 0)
+        INSERT INTO gcs_outer VALUES (4, .NULL., 1, 0)
+        INSERT INTO gcs_outer VALUES (5, .NULL., 2, 0)
+        INSERT INTO gcs_inner VALUES (1, 1, 10)
+        INSERT INTO gcs_inner VALUES (1, 1, 20)
+        INSERT INTO gcs_inner VALUES (2, 1, 5)
+
+        VAR scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
+        VAR scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+        VAR scalarNullKeysBefore := SqlOptimizationCount("CorrelatedScalarNullKeys")
+        VAR scalarExecBefore := SqlOptimizationCount("ScalarExecutions")
+        SELECT o.RowId FROM gcs_outer o ;
+            WHERE (SELECT COUNT(*) FROM gcs_inner i WHERE i.Grp = o.Grp) = 2 ;
+            ORDER BY o.RowId INTO CURSOR gcs_res
+        VerifyTable(2, "Correlated scalar in WHERE must match and memoize repeated/NULL keys", TRUE, {{1}, {2}})
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore)
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore)
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 2), SqlOptimizationCount("CorrelatedScalarNullKeys") - scalarNullKeysBefore)
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 5, 2), SqlOptimizationCount("ScalarExecutions") - scalarExecBefore)
+
+        // GROUP BY COUNT(*) on a NULL correlation key returns 0 rows -> NULL, NOT 0!
+        scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
+        scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+        SELECT o.RowId, (SELECT COUNT(*) FROM gcs_inner i WHERE i.Grp = o.Grp GROUP BY i.Grp) AS GrpCnt ;
+            FROM gcs_outer o ORDER BY o.RowId INTO CURSOR gcs_res
+        VerifyTable(5, "Grouped correlated scalar COUNT(*) must return NULL on 0 matches and memoize repeated keys", TRUE, ;
+            {{1, 2}, {2, 2}, {3, 1}, {4, NULL}, {5, NULL}})
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore)
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore)
+
+        // DISTINCT + ORDER BY + TOP 1 correlated scalar memoization.
+        scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
+        scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+        SELECT o.RowId, (SELECT DISTINCT TOP 1 i.Val FROM gcs_inner i WHERE i.Grp = o.Grp ORDER BY i.Val DESC) AS TopVal ;
+            FROM gcs_outer o ORDER BY o.RowId INTO CURSOR gcs_res
+        VerifyTable(5, "DISTINCT TOP 1 ORDER BY correlated scalar must memoize repeated keys", TRUE, ;
+            {{1, 20}, {2, 20}, {3, 5}, {4, NULL}, {5, NULL}})
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore)
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore)
+
+        // Composite NULL key with non-shortcutted expression (COUNT(*) + 1) must not corrupt cache keys.
+        SELECT o.RowId, (SELECT COUNT(*) + 1 FROM gcs_inner i WHERE i.Grp = o.Grp AND i.Tag = o.Tag) AS CntPlus ;
+            FROM gcs_outer o ORDER BY o.RowId INTO CURSOR gcs_res
+        VerifyTable(5, "Composite NULL key with compound COUNT(*)+1 must evaluate cleanly", TRUE, ;
+            {{1, 3}, {2, 3}, {3, 2}, {4, 1}, {5, 1}})
+
+        // UPDATE SET correlated scalar memoization.
+        scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+        UPDATE gcs_outer SET Total = (SELECT COUNT(*) FROM gcs_inner i WHERE i.Grp = gcs_outer.Grp)
+        Xunit.Assert.Equal(5, (INT)_TALLY)
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore)
+        ("gcs_outer")->DbGoto(1); Xunit.Assert.Equal(2, (INT)("gcs_outer")->FieldGet(4))
+        ("gcs_outer")->DbGoto(4); Xunit.Assert.Equal(0, (INT)("gcs_outer")->FieldGet(4))
+
+        // 5. SET OPTIMIZE OFF disables correlated IN, EXISTS, and scalar memoization uniformly.
+        SET OPTIMIZE OFF
+        inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
+        existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
+        SELECT o.RowId FROM gci_orders o ;
+            WHERE o.ItemId IN (SELECT l.ItemId FROM gci_lines l WHERE l.CustId = o.CustId) ;
+              AND EXISTS (SELECT 1 FROM gci_lines l WHERE l.CustId = o.CustId) ;
+            ORDER BY o.RowId INTO CURSOR gci_res
+        VerifyTable(2, "SET OPTIMIZE OFF must preserve exact results", TRUE, {{1}, {4}})
+        SELECT o.RowId FROM gcs_outer o WHERE (SELECT COUNT(*) FROM gcs_inner i WHERE i.Grp = o.Grp) = 2 ;
+            ORDER BY o.RowId INTO CURSOR gcs_res
+        VerifyTable(2, "SET OPTIMIZE OFF must preserve scalar WHERE results", TRUE, {{1}, {2}})
+        Xunit.Assert.Equal(inPlansBefore, SqlOptimizationCount("CorrelatedInPlans"))
+        Xunit.Assert.Equal(existsPlansBefore, SqlOptimizationCount("CorrelatedExistsPlans"))
+        Xunit.Assert.Equal(scalarCachePlansBefore, SqlOptimizationCount("CorrelatedScalarCachePlans"))
+    FINALLY
+        RuntimeState.Optimize := previousOptimize
+        FOREACH VAR aliasName IN <STRING>{"gci_orders", "gci_lines", "gci_cust", "gci_del", "gci_upd", "gcs_outer", "gcs_inner", "gci_res", "gcs_res"}
+            IF Used(aliasName)
+                DbCloseArea(aliasName)
+            ENDIF
+        NEXT
+    END TRY
     RETURN
 
 FUNCTION TestDeleteSubqueryPredicates() AS VOID
@@ -2802,8 +3036,8 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
     SELECT p.Id FROM nested_parent p WHERE p.Id = (SELECT c.Id FROM nested_child c WHERE c.Id = p.Id AND c.Label = "four") AND p.Id <= (SELECT c.Id FROM nested_child c WHERE c.Label = "four")
     VerifyTable(1, "Mixed scalar subqueries should retain correlation", TRUE, {{4}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != 6
-        THROW Exception{"Uncorrelated scalar subqueries should execute once during correlated refresh"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 6, 5)
+        THROW Exception{"Uncorrelated scalar subqueries should execute once and correlated NULL keys should short-circuit"}
     ENDIF
     SELECT p.Id FROM nested_parent p WHERE p.Id < (SELECT COUNT(*) FROM nested_child)
     VerifyTable(3, "Scalar subquery should allow aggregate values", TRUE, {{1}, {2}, {3}})
@@ -3091,10 +3325,12 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     SELECT p.Id FROM nested_parent p WHERE EXISTS (SELECT p.Id FROM nested_child p WHERE p.Id = 2)
     VerifyTable(5, "An inner alias should shadow the outer alias", TRUE)
     LOCAL existsBefore := SqlOptimizationCount("ExistsExecutions") AS INT
+    LOCAL existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans") AS INT
     SELECT p.Id FROM nested_parent p WHERE EXISTS (SELECT c.Id FROM nested_child c WHERE c.Id = p.Id) AND EXISTS (SELECT Id FROM nested_child)
     VerifyTable(2, "Mixed correlated and uncorrelated EXISTS predicates should match", TRUE, {{2}, {4}})
-    IF SqlOptimizationCount("ExistsExecutions") - existsBefore != 6
-        THROW Exception{"Uncorrelated EXISTS should execute once per outer query"}
+    VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
+    IF SqlOptimizationCount("ExistsExecutions") - existsBefore != IIF(optimizationsDisabled, 6, 1)
+        THROW Exception{"Uncorrelated EXISTS should execute once and correlated EXISTS should decorrelate when optimized"}
     ENDIF
 
     SELECT p.Id FROM nested_parent p WHERE p.Id IN (SELECT c.Id FROM nested_child c) AND NOT EXISTS (SELECT e.Id FROM nested_empty e)
@@ -3495,6 +3731,8 @@ FUNCTION TestIntermediateCursorCleanup() AS VOID
 
         TestCorrelatedExists()
         VerifyTemporarySqlFiles(temporaryDirectory, "", "EXISTS should dispose cursors after success and failure")
+        TestExpandedCorrelatedSubqueries()
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "Expanded correlated subqueries should leave no temp files")
         TestDeleteSubqueryPredicates()
         VerifyTemporarySqlFiles(temporaryDirectory, "", "DELETE subqueries should dispose cursors after success and failure")
 

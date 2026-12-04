@@ -75,10 +75,12 @@ END CLASS
 INTERNAL CLASS SqlSelectWherePlan
     INTERNAL HasWhereClause AS LOGIC
     INTERNAL HasCorrelatedWhere AS LOGIC
+    INTERNAL NeedsPerRowSubqueryRefresh AS LOGIC
+    INTERNAL HasDecorrelatedSubquery AS LOGIC
+    INTERNAL SafeForOuterBitmapPruning AS LOGIC
     INTERNAL WhereClause AS STRING
     INTERNAL WhereCodeBlock AS CODEBLOCK
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
-    INTERNAL CorrelatedWherePlan AS ISqlCorrelatedWherePlan
 END CLASS
 
 /// Output configuration and accumulation buffers for SELECT finalization.
@@ -108,7 +110,6 @@ INTERNAL CLASS SqlSelectExecutionState
     INTERNAL OuterJoinState AS SqlOuterJoinRuntimeState
     INTERNAL SourceSet AS SqlSelectSourceSet
     INTERNAL TableNames AS ARRAY
-    INTERNAL ScalarMemos AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL WherePlan AS SqlSelectWherePlan
     INTERNAL JoinPlan AS SqlSelectJoinPlan
@@ -401,12 +402,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             // Prepare uncorrelated projection subqueries once. Correlated values are
             // deferred until their current outer row or group is positioned.
-            LOCAL scalarMemos := Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>{} ;
-                AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
             LOCAL subqueryResults := SqlSubqueryResultStore{} AS SqlSubqueryResultStore
             FOREACH VAR projectionExpression IN selectCtx:SelectList
                 PrepareSubqueryExpression(projectionExpression, selectCtx:TableAliases, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, scalarMemos, subqueryResults)
+                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
             NEXT
 
             LOCAL fieldList AS ARRAY
@@ -415,11 +414,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             IF selectCtx:HavingClause != NULL
                 PrepareSubqueryExpression(selectCtx:HavingClause, selectCtx:TableAliases, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, scalarMemos, subqueryResults)
+                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
             ENDIF
             FOREACH VAR orderItem IN selectCtx:OrderByClause
                 PrepareSubqueryExpression(orderItem:Expression, selectCtx:TableAliases, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, scalarMemos, subqueryResults)
+                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
             NEXT
 
             // VFP replaces an INTO CURSOR target in its existing work area. Keep
@@ -442,7 +441,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             resultCreated := TRUE
 
             VAR expressionEvaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults}
-            VAR wherePlan := PrepareSelectWherePlan(selectCtx, tableNames, expressionEvaluationContext)
+            VAR wherePlan := PrepareSelectWherePlan(selectCtx, expressionEvaluationContext)
             VAR multiTableWhereCandidates := PrepareMultiTableWhereCandidates(selectCtx, tableNames, wherePlan, ;
                 hasOuterJoin, outerJoinState)
             VAR joinPlan := PrepareSelectJoinPlan(selectCtx, tableNames, expressionEvaluationContext, ;
@@ -470,7 +469,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             executionState:OuterJoinState := outerJoinState
             executionState:SourceSet := sourceSet
             executionState:TableNames := tableNames
-            executionState:ScalarMemos := scalarMemos
             executionState:SubqueryResults := subqueryResults
             executionState:WherePlan := wherePlan
             executionState:JoinPlan := joinPlan
@@ -630,37 +628,32 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN plan
 
     PRIVATE STATIC METHOD PrepareSelectWherePlan(selectCtx AS FoxSelectContext, ;
-        tableNames AS ARRAY, expressionContext AS SqlExpressionEvaluationContext) AS SqlSelectWherePlan
+        expressionContext AS SqlExpressionEvaluationContext) AS SqlSelectWherePlan
         VAR plan := SqlSelectWherePlan{}
         IF selectCtx:WhereClause == NULL
             RETURN plan
         ENDIF
 
         plan:HasWhereClause := TRUE
-        IF SqlOptimizationsEnabled() .AND. tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0
-            plan:CorrelatedWherePlan := TryCreateCorrelatedWherePlan( ;
-                selectCtx:WhereClause, selectCtx:TableAliases, (STRING)tableNames[1], TRUE)
-        ENDIF
+        plan:HasCorrelatedWhere := HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases)
+        LOCAL preparationMode := IIF(plan:HasCorrelatedWhere, ;
+            SqlSubqueryPreparationMode.DeferCorrelated, ;
+            SqlSubqueryPreparationMode.ExecuteImmediately) AS SqlSubqueryPreparationMode
+        plan:NeedsPerRowSubqueryRefresh := PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, ;
+            preparationMode, expressionContext:SubqueryResults)
+        plan:HasDecorrelatedSubquery := plan:HasCorrelatedWhere .AND. !plan:NeedsPerRowSubqueryRefresh
+        plan:SafeForOuterBitmapPruning := IsSafeForOuterBitmapPruning(selectCtx:WhereClause, ;
+            selectCtx:TableAliases, expressionContext:SubqueryResults)
 
-        IF plan:CorrelatedWherePlan == NULL
-            plan:HasCorrelatedWhere := HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases)
-            LOCAL preparationMode := IIF(plan:HasCorrelatedWhere, ;
-                SqlSubqueryPreparationMode.DeferCorrelated, ;
-                SqlSubqueryPreparationMode.ExecuteImmediately) AS SqlSubqueryPreparationMode
-            PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, preparationMode, ;
-                NULL, expressionContext:SubqueryResults)
-            VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
-            IF whereFacts:ContainsNullSensitiveOperation .OR. ;
-               whereFacts:ContainsSubquery .OR. ;
-               whereFacts:ContainsNegatedMembership
-                plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate( ;
-                    selectCtx:WhereClause, expressionContext)
-            ELSE
-                plan:WhereClause := selectCtx:WhereClause:ToResolvedString(selectCtx:TableAliases)
-                plan:WhereCodeBlock := MCompile(plan:WhereClause)
-            ENDIF
+        VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
+        IF whereFacts:ContainsNullSensitiveOperation .OR. ;
+           whereFacts:ContainsSubquery .OR. ;
+           whereFacts:ContainsNegatedMembership
+            plan:ThreeValueWhere := SqlExpressionExecutor.CompilePredicate( ;
+                selectCtx:WhereClause, expressionContext)
         ELSE
-            plan:WhereClause := ""
+            plan:WhereClause := selectCtx:WhereClause:ToResolvedString(selectCtx:TableAliases)
+            plan:WhereCodeBlock := MCompile(plan:WhereClause)
         ENDIF
         RETURN plan
 
@@ -668,7 +661,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         // Hoist hot-path references to locals once outside the candidate scan loop.
         LOCAL selectCtx := state:SelectContext AS FoxSelectContext
         LOCAL tableNames := state:TableNames AS ARRAY
-        LOCAL scalarMemos := state:ScalarMemos AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>
         LOCAL subqueryResults := state:SubqueryResults AS SqlSubqueryResultStore
         LOCAL wherePlan := state:WherePlan AS SqlSelectWherePlan
         LOCAL outputPlan := state:OutputPlan AS SqlSelectOutputPlan
@@ -678,9 +670,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL whereCodeBlock := wherePlan:WhereCodeBlock AS CODEBLOCK
         LOCAL hasWhereClause := wherePlan:HasWhereClause .AND. !state:AccessPlan:PredicateBitmapIsExact .AND. ;
             state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.IndexedOr AS LOGIC
-        LOCAL hasCorrelatedWhere := wherePlan:HasCorrelatedWhere AS LOGIC
+        LOCAL needsWhereSubqueryRefresh := wherePlan:NeedsPerRowSubqueryRefresh AS LOGIC
         LOCAL threeValueWhere := wherePlan:ThreeValueWhere AS SqlExpressionPlan
-        LOCAL correlatedWherePlan := wherePlan:CorrelatedWherePlan AS ISqlCorrelatedWherePlan
         LOCAL onPredicates := state:JoinPlan:OnPredicates AS List<SqlExpressionPlan>
         LOCAL hasOuterJoinRows := state:OuterJoinState != NULL .AND. state:OuterJoinState:OuterJoinRows != NULL AS LOGIC
         LOCAL checkJoinOn := !hasOuterJoinRows .AND. onPredicates:Count > 0 AS LOGIC
@@ -724,13 +715,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
 
             IF includeRecord .AND. hasWhereClause
-                IF hasCorrelatedWhere .AND. correlatedWherePlan == NULL
+                IF needsWhereSubqueryRefresh
                     PrepareSubqueryExpression(selectCtx:WhereClause, selectCtx:TableAliases, ;
-                        SqlSubqueryPreparationMode.RefreshCorrelated, NULL, subqueryResults)
+                        SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
-                IF correlatedWherePlan != NULL
-                    includeRecord := correlatedWherePlan:Matches()
-                ELSEIF threeValueWhere != NULL
+                IF threeValueWhere != NULL
                     IF useSingleTableBitmap
                         LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() AS LONG
                         includeRecord := predicateBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match .AND. ;
@@ -773,7 +762,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF projection:HasCorrelatedSubquery
                     PrepareSubqueryExpression(projection:Expression, ;
                         selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
-                        scalarMemos, subqueryResults)
+                        subqueryResults)
                 ENDIF
                 IF projection:Evaluator != NULL
                     sourceValues[i] := projection:Evaluator:Value()
@@ -812,7 +801,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDDO
 
         IF aggregateMode
-            VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, scalarMemos, subqueryResults)
+            VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, subqueryResults)
             FOREACH VAR aggregateRow IN aggregateRows
                 IF isDistinct .AND. !distinctValues:Add(aggregateRow:Values)
                     LOOP

@@ -27,7 +27,6 @@ END CLASS
 
 INTERNAL CLASS SqlUpdatePlan
     INTERNAL Assignments AS List<SqlUpdateAssignment>
-    INTERNAL WhereBlock AS CODEBLOCK
     INTERNAL WherePlan AS SqlExpressionPlan
     INTERNAL WhereHasSubquery AS LOGIC
     INTERNAL CanUseBitmap AS LOGIC
@@ -217,7 +216,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 PrepareSubqueryExpression(expression, aliases, SqlSubqueryPreparationMode.DeferCorrelated, ;
                     NULL, subqueryResults)
             ENDIF
-            IF assignment:HasSubquery .OR. (updateContext:FromContext == NULL .AND. analysis:ContainsBetweenFunction)
+            IF assignment:HasSubquery .OR. analysis:ContainsBetweenFunction
                 assignment:ValuePlan := SqlExpressionExecutor.CompileValue(expression, evaluationContext)
             ELSE
                 VAR assignmentText := expression:ToResolvedString(aliases)
@@ -245,16 +244,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 PrepareSubqueryExpression(updateContext:WhereClause, aliases, ;
                     SqlSubqueryPreparationMode.DeferCorrelated, NULL, subqueryResults)
             ENDIF
-            IF plan:WhereHasSubquery .OR. (updateContext:FromContext == NULL .AND. ;
-               (whereAnalysis:ContainsNullSensitiveOperation .OR. whereAnalysis:ContainsNegatedMembership))
-                plan:WherePlan := SqlExpressionExecutor.CompilePredicate(updateContext:WhereClause, evaluationContext)
-            ELSE
-                VAR whereText := updateContext:WhereClause:ToResolvedString(aliases)
-                plan:WhereBlock := MCompile(whereText)
-                IF plan:WhereBlock == NULL
-                    THROW Error{"Could not compile UPDATE WHERE expression: " + whereText}
-                ENDIF
-            ENDIF
+            plan:WherePlan := SqlExpressionExecutor.CompilePredicate(updateContext:WhereClause, evaluationContext)
         ENDIF
         RETURN plan
 
@@ -284,9 +274,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     EXIT
                 ENDIF
             ENDIF
-            DbGoto(recordNumber, targetArea)
-            DbSelectArea(targetArea)
-            IF !Eof() .AND. (!respectDeleted .OR. !Deleted()) .AND. EvaluateUpdateWhere(whereClause, aliases, plan)
+            IF PositionVisibleSqlRecord(targetArea, recordNumber, respectDeleted) .AND. EvaluateUpdateWhere(whereClause, aliases, plan)
                 ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults)
                 updatedCount++
                 finalRecord := recordNumber
@@ -333,9 +321,23 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN 0
         ENDIF
 
-        DbGoTop()
-        FOR LOCAL targetIndex := 1 AS LONG TO targetRowCount
-            LOCAL targetRecord := (LONG)RecNo() AS LONG
+        LOCAL respectDeleted := SetDeleted() AS LOGIC
+        VAR hashLookup := TryCreateUpdateSourceLookup(updateContext:WhereClause, targetInfo, ;
+            executionContext, sourceRows, aliases, plan)
+        FOR LOCAL targetRecord := 1 AS LONG TO targetRowCount
+            IF !PositionVisibleSqlRecord(targetArea, targetRecord, respectDeleted)
+                LOOP
+            ENDIF
+            IF hashLookup != NULL
+                FOREACH VAR sourceRecord IN hashLookup:FindMatches()
+                    DbGoto(sourceRecord, executionContext:TableList[0])
+                    IF TryApplyUpdateRow(targetArea, targetRecord, updateContext:WhereClause, aliases, plan)
+                        updatedCount++
+                        EXIT
+                    ENDIF
+                NEXT
+                LOOP
+            ENDIF
             LOCAL candidateRows := sourceRows AS List<LONG[]>
             IF sourceRowsByTarget != NULL
                 IF !sourceRowsByTarget:TryGetValue(targetRecord, OUT candidateRows)
@@ -356,23 +358,54 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                             DbGoto(sourceRow[sourceIndex + 1], executionContext:TableList[sourceIndex])
                         NEXT
                     ENDIF
-                    DbGoto(targetRecord, targetArea)
-                    DbSelectArea(targetArea)
-
-                    IF EvaluateUpdateWhere(updateContext:WhereClause, aliases, plan)
-                        ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults)
+                    IF TryApplyUpdateRow(targetArea, targetRecord, updateContext:WhereClause, aliases, plan)
                         updatedCount++
                         EXIT
                     ENDIF
                 NEXT
             ENDIF
-
-            DbGoto(targetRecord, targetArea)
-            IF targetIndex < targetRowCount
-                DbSkip(1)
-            ENDIF
         NEXT
         RETURN updatedCount
+
+    PRIVATE STATIC METHOD TryApplyUpdateRow(targetArea AS STRING, targetRecord AS LONG, ;
+        whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LOGIC
+        DbSelectArea(targetArea)
+        IF RecNo() != targetRecord
+            DbGoto(targetRecord)
+        ENDIF
+        IF !EvaluateUpdateWhere(whereClause, aliases, plan)
+            RETURN FALSE
+        ENDIF
+        DbSelectArea(targetArea)
+        IF RecNo() != targetRecord
+            DbGoto(targetRecord)
+        ENDIF
+        ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults)
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD TryCreateUpdateSourceLookup(whereClause AS SqlExpressionContext, ;
+        targetInfo AS SqlUpdateTargetInfo, executionContext AS FoxSelectContext, sourceRows AS List<LONG[]>, ;
+        aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS SqlJoinHashLookup
+        IF whereClause == NULL .OR. targetInfo:TargetSourceIndex >= 0 .OR. executionContext:TableList:Count != 1 .OR. ;
+           sourceRows:Count == 0 .OR. !plan:CanUseBitmap .OR. !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled()
+            RETURN NULL
+        ENDIF
+        VAR sourceArea := (STRING)executionContext:TableList[0]
+        IF Select(sourceArea) == Select(targetInfo:TargetArea)
+            RETURN NULL
+        ENDIF
+
+        VAR records := List<LONG>{sourceRows:Count}
+        FOREACH VAR row IN sourceRows
+            records:Add(row[1])
+        NEXT
+        VAR outerTables := List<STRING>{1}
+        outerTables:Add(targetInfo:TargetArea)
+        VAR lookup := TryCreateJoinHashLookup(NULL, whereClause, TRUE, aliases, outerTables, sourceArea, records)
+        IF lookup != NULL
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
+        ENDIF
+        RETURN lookup
 
     PRIVATE STATIC METHOD EvaluateUpdateWhere(whereClause AS SqlExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LOGIC
@@ -383,11 +416,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             PrepareSubqueryExpression(whereClause, aliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
                 NULL, plan:SubqueryResults)
         ENDIF
-        IF plan:WherePlan != NULL
-            RETURN plan:WherePlan:Evaluate() == SqlTriState.True
-        ENDIF
-        VAR matchValue := (USUAL)plan:WhereBlock:Eval()
-        RETURN !IsNil(matchValue) .AND. !matchValue:IsNull .AND. (LOGIC)matchValue
+        RETURN plan:WherePlan:Evaluate() == SqlTriState.True
 
     PRIVATE STATIC METHOD ApplyUpdateAssignments(assignments AS IList<SqlUpdateAssignment>, ;
         aliases AS Dictionary<STRING,STRING>, subqueryResults AS SqlSubqueryResultStore) AS VOID

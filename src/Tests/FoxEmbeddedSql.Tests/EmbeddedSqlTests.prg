@@ -54,6 +54,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UpdateFromPhysicalRecords(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestUpdateFromPhysicalRecords() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD ExplicitTargetDelete(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestExplicitTargetDelete() }, disableOptimizations)
             RETURN

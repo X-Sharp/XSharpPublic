@@ -67,6 +67,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseUpdate", { warmup, runs => SparseUpdateBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseDelete", { warmup, runs => SparseDeleteBenchmark(warmup, runs) }})
 
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseUpdateFrom", { warmup, runs => SparseUpdateFromBenchmark(warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
         IF benchmark:Key:IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
@@ -229,4 +230,41 @@ FUNCTION SparseDeleteBenchmark(warmups AS INT, iterations AS INT) AS VOID
     FINALLY
         RuntimeState.Optimize := previousOptimize
     END TRY
+    RETURN
+
+FUNCTION SparseUpdateFromBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_upd_target (Id I, Qty I)
+    CREATE CURSOR bench_upd_source (Id I, Delta I)
+    FOR LOCAL rowNumber := 1 AS INT TO 500
+        INSERT INTO bench_upd_target VALUES (rowNumber, 0)
+        INSERT INTO bench_upd_source VALUES (1000 - rowNumber, rowNumber)
+    NEXT
+
+    FOREACH VAR useHash IN <LOGIC>{TRUE, FALSE}
+        AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, !useHash)
+        VAR samples := List<REAL8>{iterations}
+        VAR timer := Stopwatch{}
+        FOR LOCAL sample := -warmups AS INT TO iterations - 1
+            VAR before := SqlOptimizationCount("HashJoins")
+            timer:Restart()
+            UPDATE bench_upd_target SET Qty = bench_upd_source.Delta FROM bench_upd_source ;
+                WHERE bench_upd_target.Id = bench_upd_source.Id
+            timer:Stop()
+            VerifySqlOptimization("HashJoins", before)
+            IF _TALLY != 1
+                THROW Exception{"Unexpected UPDATE FROM tally"}
+            ENDIF
+            ("bench_upd_target")->DbGoto(500)
+            IF bench_upd_target->Qty != 500
+                THROW Exception{"UPDATE FROM changed an unexpected record"}
+            ENDIF
+            IF sample >= 0
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            UPDATE bench_upd_target SET Qty = 0 WHERE Id = 500
+        NEXT
+        VAR label := IIF(useHash, "Hash join", "Nested scan")
+        Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms")
+    NEXT
     RETURN

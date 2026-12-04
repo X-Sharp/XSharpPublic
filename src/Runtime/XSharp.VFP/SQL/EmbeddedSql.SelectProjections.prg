@@ -616,6 +616,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 argumentName := aggregateName:Name
             ENDIF
             result := functionName + "_" + argumentName
+        ELSEIF expr IS SqlBetweenExpressionContext VAR rangeExpression .AND. rangeExpression:IsFunctionCall
+            result := "BETWEEN"
         ELSEIF expr IS SqlFunctionCallExpressionContext VAR functionCall
             result := functionCall:FunctionToken:Text
         ELSEIF expr IS SqlCompositeExpressionContext VAR compCtx

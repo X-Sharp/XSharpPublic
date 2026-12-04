@@ -216,6 +216,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 setSubqueryCount += analysis:SubqueryCount
                 PrepareSubqueryExpression(expression, aliases, SqlSubqueryPreparationMode.DeferCorrelated, ;
                     NULL, subqueryResults)
+            ENDIF
+            IF assignment:HasSubquery .OR. (updateContext:FromContext == NULL .AND. analysis:ContainsBetweenFunction)
                 assignment:ValuePlan := SqlExpressionExecutor.CompileValue(expression, evaluationContext)
             ELSE
                 VAR assignmentText := expression:ToResolvedString(aliases)
@@ -396,6 +398,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF assignment:HasSubquery
                     PrepareSubqueryExpression(assignment:Expression, aliases, ;
                         SqlSubqueryPreparationMode.RefreshCorrelated, NULL, subqueryResults)
+                ENDIF
+                IF assignment:ValuePlan != NULL
                     value := assignment:ValuePlan:Value()
                 ELSE
                     value := assignment:Evaluator:Eval()

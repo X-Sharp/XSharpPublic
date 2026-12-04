@@ -21,6 +21,7 @@ PARTIAL CLASS SQLParser
             VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
             specialFunctions:Add(name, i)
         NEXT
+        specialFunctions:Add("BETWEEN", XTokenType.BETWEEN)
         aggregateFunctions := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
         FOR VAR i := XTokenType.FIRST_AGGREGATE+1 TO XTokenType.LAST_AGGREGATE-1
             VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
@@ -483,6 +484,14 @@ PARTIAL CLASS SQLParser
                     RETURN SELF:ParseCastExpression()
                 ENDIF
                 IF SELF:TryParseSpecialFunctionCall(OUT VAR specialFunction)
+                    IF specialFunction:FunctionToken:Type == XTokenType.BETWEEN
+                        IF specialFunction:Exprs:Count != 3
+                            THROW ArgumentException{"BETWEEN requires exactly three arguments", "SQLParser"}
+                        ENDIF
+                        RETURN SqlBetweenExpressionContext{} { IsFunctionCall := TRUE, ;
+                            ValueExpression := specialFunction:Exprs[0], LowerExpression := specialFunction:Exprs[1], ;
+                            UpperExpression := specialFunction:Exprs[2] }
+                    ENDIF
                     RETURN specialFunction
                 ENDIF
                 RETURN SELF:ParseGenericFunctionCall()

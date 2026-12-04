@@ -99,6 +99,7 @@ INTERNAL CLASS SqlExpressionFacts
     INTERNAL SubqueryCount AS INT
     INTERNAL ContainsSubquery AS LOGIC
     INTERNAL ContainsScalarOrQuantifiedSubquery AS LOGIC
+    INTERNAL ContainsBetweenFunction AS LOGIC
     INTERNAL ContainsNullSensitiveOperation AS LOGIC
     INTERNAL ContainsNegatedMembership AS LOGIC
     INTERNAL ContainsPotentiallyVolatileOperation AS LOGIC
@@ -130,9 +131,13 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
                 ENDIF
             ENDIF
             childNegated := FALSE
+        ELSEIF expression IS SqlBetweenExpressionContext VAR rangeExpression
+            facts:ContainsNullSensitiveOperation := TRUE
+            facts:ContainsBetweenFunction := facts:ContainsBetweenFunction .OR. rangeExpression:IsFunctionCall
+            childNegated := FALSE
         ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext .OR. ;
                expression IS SqlIsNullExpressionContext .OR. expression IS SqlLikeExpressionContext .OR. ;
-               expression IS SqlBetweenExpressionContext .OR. expression IS SqlCastExpressionContext
+               expression IS SqlCastExpressionContext
             facts:ContainsNullSensitiveOperation := TRUE
             childNegated := FALSE
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
@@ -639,6 +644,26 @@ INTERNAL CLASS SqlExpressionPlan
         END SWITCH
         RETURN FALSE
 
+    PRIVATE STATIC METHOD CompareRangeBound(value AS USUAL, bound AS USUAL, op AS XTokenType) AS SqlTriState
+        IF IsUnknown(value) .OR. IsUnknown(bound)
+            RETURN SqlTriState.Unknown
+        ENDIF
+        VAR valueType := UsualType(value)
+        VAR boundType := UsualType(bound)
+        VAR valueIsText := valueType == __UsualType.String .OR. valueType == __UsualType.Memo
+        VAR boundIsText := boundType == __UsualType.String .OR. boundType == __UsualType.Memo
+        IF valueIsText != boundIsText
+            THROW Error{"Incompatible operand types in BETWEEN"}
+        ENDIF
+        IF valueIsText .AND. !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+            VAR text := value:ToString()
+            VAR boundText := bound:ToString()
+            VAR comparison := String.Compare(text, 0, boundText, 0, boundText:Length, StringComparison.Ordinal)
+            VAR matches := IIF(op == XTokenType.GTE, comparison >= 0, comparison <= 0)
+            RETURN IIF(matches, SqlTriState.True, SqlTriState.False)
+        ENDIF
+        RETURN CompareValues(value, bound, op)
+
     PRIVATE STATIC METHOD ToComparisonDateTime(value AS USUAL, valueType AS DWORD) AS DateTime
         IF valueType == __UsualType.Date
             VAR d := (DATE)value
@@ -946,8 +971,8 @@ INTERNAL CLASS SqlExpressionPlan
             VAR betweenVal := SELF:Left:Value()
             VAR lowerVal := SELF:Items[0]:Value()
             VAR upperVal := SELF:Items[1]:Value()
-            VAR geState := CompareValues(betweenVal, lowerVal, XTokenType.GTE)
-            VAR leState := CompareValues(betweenVal, upperVal, XTokenType.LTE)
+            VAR geState := CompareRangeBound(betweenVal, lowerVal, XTokenType.GTE)
+            VAR leState := CompareRangeBound(betweenVal, upperVal, XTokenType.LTE)
             LOCAL inRange AS SqlTriState
             IF geState == SqlTriState.False .OR. leState == SqlTriState.False
                 inRange := SqlTriState.False

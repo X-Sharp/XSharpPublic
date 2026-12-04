@@ -353,6 +353,48 @@ FUNCTION TestSelectFunctionality() AS VOID
 
     RETURN
 
+FUNCTION TestMachineGroupOrder() AS VOID
+    LOCAL previousCollation := SetFoxCollation("MACHINE") AS STRING
+    LOCAL previousCodePage := RuntimeState.WinCodePage AS LONG
+    TRY
+        RuntimeState.WinCodePage := 1252
+        CREATE CURSOR machine_group_source (Bucket I, Label C(4) NULL, Amount I)
+        SELECT COUNT(*) AS Hits FROM machine_group_source INTO CURSOR machine_group_result
+        VerifyTable(1, "An empty ungrouped aggregate produces one row", TRUE, {{0}})
+
+        INSERT INTO machine_group_source VALUES (2, "a", 9)
+        INSERT INTO machine_group_source VALUES (1, "b", 3)
+        INSERT INTO machine_group_source VALUES (1, "A", 4)
+        INSERT INTO machine_group_source VALUES (2, "A", 1)
+        INSERT INTO machine_group_source VALUES (1, "A", 1)
+        INSERT INTO machine_group_source VALUES (1, .NULL., 6)
+        LOCAL eAcute := RuntimeState.WinEncoding:GetString(<BYTE>{233}) AS STRING
+        LOCAL euro := RuntimeState.WinEncoding:GetString(<BYTE>{128}) AS STRING
+        INSERT INTO machine_group_source VALUES (1, eAcute, 7)
+        INSERT INTO machine_group_source VALUES (1, euro, 8)
+        INSERT INTO machine_group_source VALUES (1, "a", 2)
+        SELECT SUM(Amount) AS Total FROM machine_group_source INTO CURSOR machine_group_result
+        VerifyTable(1, "Ungrouped aggregation consumes every row", TRUE, {{41}})
+
+        SELECT SUM(Amount) AS Total FROM machine_group_source GROUP BY Bucket, Label ;
+            HAVING SUM(Amount) > 1 INTO CURSOR machine_group_result
+        VerifyTable(7, "Implicit MACHINE ordering uses composite keys and code-page bytes", TRUE, ;
+            {{6}, {5}, {2}, {3}, {8}, {7}, {9}})
+        SELECT SUM(Amount) AS Total FROM machine_group_source GROUP BY Bucket, Label ;
+            HAVING SUM(Amount) > 1 ORDER BY Total DESC INTO CURSOR machine_group_result
+        VerifyTable(7, "Explicit ordering takes precedence", TRUE, {{9}, {8}, {7}, {6}, {5}, {3}, {2}})
+    FINALLY
+        IF Used("machine_group_result")
+            USE IN machine_group_result
+        ENDIF
+        IF Used("machine_group_source")
+            USE IN machine_group_source
+        ENDIF
+        RuntimeState.WinCodePage := previousCodePage
+        SetFoxCollation(previousCollation)
+    END TRY
+    RETURN
+
 FUNCTION TestDistinctGroupKeys() AS VOID
     LOCAL previousCollation := SetFoxCollation("MACHINE") AS STRING
     TRY

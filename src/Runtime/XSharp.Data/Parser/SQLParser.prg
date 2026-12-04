@@ -269,8 +269,8 @@ PARTIAL CLASS SQLParser
             table:Mode := FoxAlterMode.DropColumn
             SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
             table:ColumnInfo := FoxColumnContext{}
-            IF SELF:ExpectAndGet(XTokenType.ID, OUT id)
-                table:ColumnInfo:Name := id:Text
+            IF SELF:ExpectAndGet(XTokenType.ID, OUT VAR dropId)
+                table:ColumnInfo:Name := dropId:Text
             ELSE
                 table := NULL
             ENDIF
@@ -489,12 +489,10 @@ PARTIAL CLASS SQLParser
 
 
     METHOD ParseColumn(oColumns as List<FoxColumnContext>, lTable as LOGIC) AS LOGIC
-        local name      as XToken
-        local oType      as XToken
         local lOk := FALSE as logic
         var sqlField := FoxColumnContext{}
         oColumns:Add(sqlField)
-        IF !SELF:ExpectAndGet(XTokenType.ID, out name)
+        IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR name)
             SELF:SetError("Expected Column Name", SELF:Lt1 )
             RETURN FALSE
         ENDIF
@@ -507,7 +505,7 @@ PARTIAL CLASS SQLParser
         ELSE
             sqlField:Name := name:Text
         ENDIF
-        IF !SELF:ExpectAndGet(XTokenType.ID, out oType)
+        IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR oType)
             SELF:SetError("Expected Column Type", SELF:Lt1 )
             RETURN FALSE
         ENDIF
@@ -725,8 +723,7 @@ PARTIAL CLASS SQLParser
 
         IF !stmt:HasUnsupportedRemoteOptions
             VAR selectParser := SQLParser{XTokenList{selectTokens}}
-            LOCAL selectContext AS FoxSelectContext
-            IF !selectParser:ParseSelectStatement(OUT selectContext)
+            IF !selectParser:ParseSelectStatement(OUT VAR selectContext)
                 SELF:SetError("Invalid SELECT in CREATE VIEW: " + selectParser:Error)
                 RETURN FALSE
             ENDIF
@@ -846,8 +843,7 @@ PARTIAL CLASS SQLParser
                 ENDIF
                 stmt:TargetArray := SELF:ConsumeAndGetText()
             ELSEIF SELF:Expect(XTokenType.TABLE) .OR. SELF:TryPromote(OUT VAR _, XTokenType.DBF)
-                LOCAL targetTable AS STRING
-                IF !SELF:ParseTableName(OUT targetTable)
+                IF !SELF:ParseTableName(OUT VAR targetTable)
                     SELF:SetError("Expected table name after INTO TABLE/DBF")
                     RETURN FALSE
                 ENDIF
@@ -881,8 +877,7 @@ PARTIAL CLASS SQLParser
                 RETURN FALSE
             ENDIF
 
-            LOCAL branch AS FoxSelectContext
-            IF !SELF:ParseSelectBranch(OUT branch)
+            IF !SELF:ParseSelectBranch(OUT VAR branch)
                 RETURN FALSE
             ENDIF
             stmt:UnionAll:Add(unionAll)
@@ -1001,8 +996,7 @@ PARTIAL CLASS SQLParser
         RETURN TRUE
 
     PRIVATE METHOD ParseSelectFromClause(stmt AS FoxSelectContext) AS LOGIC
-        LOCAL root AS FoxSelectFromNode
-        IF !SELF:ParseSelectJoinChain(stmt, "FROM", FALSE, OUT root, OUT VAR _)
+        IF !SELF:ParseSelectJoinChain(stmt, "FROM", FALSE, OUT VAR root, OUT VAR _)
             RETURN FALSE
         ENDIF
 
@@ -1020,9 +1014,7 @@ PARTIAL CLASS SQLParser
             LOCAL rightStartLeaf := stmt:TableList:Count AS INT
             stmt:Joins:Add(commaJoin)
 
-            LOCAL right AS FoxSelectFromNode
-            LOCAL rightHasRightOrFull AS LOGIC
-            IF !SELF:ParseSelectJoinChain(stmt, "JOIN", TRUE, OUT right, OUT rightHasRightOrFull)
+            IF !SELF:ParseSelectJoinChain(stmt, "JOIN", TRUE, OUT VAR right, OUT VAR rightHasRightOrFull)
                 RETURN FALSE
             ENDIF
             IF rightStartLeaf < stmt:TableList:Count
@@ -1058,13 +1050,11 @@ PARTIAL CLASS SQLParser
         ENDIF
 
         DO WHILE SELF:IsSelectExplicitJoinStart()
-            LOCAL joinKind AS FoxSelectJoinKind
-            IF !SELF:ParseSelectExplicitJoinType(OUT joinKind)
+            IF !SELF:ParseSelectExplicitJoinType(OUT VAR joinKind)
                 RETURN FALSE
             ENDIF
 
-            LOCAL right AS FoxSelectFromNode
-            IF !SELF:ParseSelectFromSource(stmt, "JOIN", TRUE, OUT right)
+            IF !SELF:ParseSelectFromSource(stmt, "JOIN", TRUE, OUT VAR right)
                 RETURN FALSE
             ENDIF
 
@@ -1128,11 +1118,8 @@ PARTIAL CLASS SQLParser
             RETURN TRUE
         ENDIF
 
-        LOCAL tableName AS STRING
-        LOCAL tableAlias AS STRING
-        LOCAL derivedQuery AS FoxSelectContext
         IF !SELF:ParseSelectTableSource(sourcePosition, requireAliasAfterAs, ;
-                                       OUT tableName, OUT tableAlias, OUT derivedQuery)
+                                       OUT VAR tableName, OUT VAR tableAlias, OUT VAR derivedQuery)
             RETURN FALSE
         ENDIF
         IF tableAlias != NULL .AND. stmt:TableAliases:ContainsKey(tableAlias)

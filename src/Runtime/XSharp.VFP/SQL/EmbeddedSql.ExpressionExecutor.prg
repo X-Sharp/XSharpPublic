@@ -88,8 +88,7 @@ INTERNAL CLASS SqlSubqueryResultStore
         RETURN FALSE
 
     INTERNAL METHOD GetOrCreate(expression AS SqlSubqueryExpressionContext) AS SqlSubqueryResult
-        LOCAL result AS SqlSubqueryResult
-        IF !SELF:_results:TryGetValue(expression, OUT result)
+        IF !SELF:_results:TryGetValue(expression, OUT VAR result)
             result := SqlSubqueryResult{}
             SELF:_results[expression] := result
         ENDIF
@@ -103,8 +102,7 @@ INTERNAL CLASS SqlSubqueryResultStore
         RETURN SELF:_results:TryGetValue(expression, OUT result)
 
     INTERNAL METHOD GetRequired(expression AS SqlSubqueryExpressionContext, kind AS STRING) AS SqlSubqueryResult
-        LOCAL result AS SqlSubqueryResult
-        IF expression != NULL .AND. SELF:_results:TryGetValue(expression, OUT result) .AND. result:IsPrepared
+        IF expression != NULL .AND. SELF:_results:TryGetValue(expression, OUT VAR result) .AND. result:IsPrepared
             RETURN result
         ENDIF
         THROW InvalidOperationException{kind + " subquery has not been prepared for execution"}
@@ -255,8 +253,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         VAR selectCtx := groupScope:SelectContext
 
         IF expression IS SqlAggregateExpressionContext VAR aggExpr
-            LOCAL aggSlot AS INT
-            IF aggCtx:AggregateIndexMap:TryGetValue(aggExpr, OUT aggSlot)
+            IF aggCtx:AggregateIndexMap:TryGetValue(aggExpr, OUT VAR aggSlot)
                 plan := SqlExpressionPlan{}
                 plan:Kind := SqlExpressionPlanKind.AggregateRef
                 plan:GroupScope := groupScope
@@ -267,8 +264,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ENDIF
 
         IF !SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
-            LOCAL matchedGroupIndex AS INT
-            IF FoxEmbeddedSQL.TryMatchGroupExpressionIndex(expression, context:TableAliases, aggCtx, OUT matchedGroupIndex)
+            IF FoxEmbeddedSQL.TryMatchGroupExpressionIndex(expression, context:TableAliases, aggCtx, OUT VAR matchedGroupIndex)
                 plan := SqlExpressionPlan{}
                 plan:Kind := SqlExpressionPlanKind.GroupKey
                 plan:GroupScope := groupScope
@@ -406,8 +402,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             RETURN scalarOperand
         ENDIF
         IF context:GroupScope != NULL
-            LOCAL groupedPlan AS SqlExpressionPlan
-            IF TryCompileGroupedOperand(expression, context, OUT groupedPlan)
+            IF TryCompileGroupedOperand(expression, context, OUT VAR groupedPlan)
                 RETURN groupedPlan
             ENDIF
             IF ContainsGroupSlotReference(expression, context:GroupScope)
@@ -416,10 +411,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ENDIF
         IF context:NullExtendedTables != NULL .AND. context:NullExtendedTables:Count > 0
             IF expression IS SqlNameExpressionContext VAR nameExpr
-                LOCAL fieldTable AS STRING
-                LOCAL fieldRdd AS IRdd
-                LOCAL fieldPos AS DWORD
-                IF TryResolveNullExtendedField(nameExpr, context, OUT fieldTable, OUT fieldRdd, OUT fieldPos)
+                IF TryResolveNullExtendedField(nameExpr, context, OUT VAR fieldTable, OUT VAR fieldRdd, OUT VAR fieldPos)
                     VAR fieldNode := SqlExpressionPlan{}
                     fieldNode:Kind := SqlExpressionPlanKind.FieldRef
                     fieldNode:FieldTable := fieldTable
@@ -507,8 +499,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             RETURN CompilePredicateNode(paren:Expr, context)
         ENDIF
         IF context:GroupScope != NULL
-            LOCAL groupedNode AS SqlExpressionPlan
-            IF TryCompileGroupedOperand(expression, context, OUT groupedNode)
+            IF TryCompileGroupedOperand(expression, context, OUT VAR groupedNode)
                 RETURN groupedNode
             ENDIF
         ENDIF
@@ -657,9 +648,8 @@ INTERNAL CLASS SqlExpressionPlan
 
     INTERNAL METHOD Value() AS USUAL
         IF SELF:Kind == SqlExpressionPlanKind.FieldRef
-            LOCAL isNullExtended AS LOGIC
             IF SELF:NullExtendedTables != NULL .AND. ;
-               SELF:NullExtendedTables:TryGetValue(SELF:FieldTable, OUT isNullExtended) .AND. isNullExtended
+               SELF:NullExtendedTables:TryGetValue(SELF:FieldTable, OUT VAR isNullExtended) .AND. isNullExtended
                 RETURN USUAL{DBNull.Value}
             ENDIF
             RETURN USUAL{SELF:FieldRdd:GetValue((INT)SELF:FieldPosition)}

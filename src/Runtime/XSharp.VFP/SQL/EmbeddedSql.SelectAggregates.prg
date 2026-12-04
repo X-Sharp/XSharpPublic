@@ -328,8 +328,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FOR LOCAL keyIndex := 1 AS INT TO context:GroupCodeBlocks:Count
             keyValues[keyIndex] := context:GroupCodeBlocks[keyIndex - 1]:Value()
         NEXT
-        LOCAL group AS SqlAggregateGroup
-        IF !context:GroupsByKey:TryGetValue(keyValues, OUT group)
+        IF !context:GroupsByKey:TryGetValue(keyValues, OUT VAR group)
             group := SqlAggregateGroup{keyValues, context:Aggregates, (LONG)context:Groups:Count}
             context:GroupsByKey[keyValues] := group
             context:Groups:Add(group)

@@ -158,8 +158,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 sourceRecords[rightSourceIndex + 1] := rightRecords
             ENDIF
 
-            LOCAL hashLookup AS SqlJoinHashLookup
-            LOCAL indexLookup AS SqlJoinIndexLookup
             VAR rightRdd := tableRdds[joinIndex + 2]
             LOCAL rightEstCount := IIF(rightRecords != NULL, rightRecords:Count, ;
                 IIF(rightBitmap != NULL, rightBitmap:CountMatches(), (LONG)rightRdd:RecCount)) AS LONG
@@ -167,7 +165,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 rightAliasesLeft, outOfScopeTargets != NULL, rows:Count, rightEstCount, ;
                 rightRecords, rightBitmap, ;
                 { => GetOrCollectJoinSourceRecords(sourceRecords, rightSourceIndex, rightTableName, rightBitmap, physicalRecordOrder) }, ;
-                runtimeState?:NullExtendedTables, OUT indexLookup, OUT hashLookup)
+                runtimeState?:NullExtendedTables, OUT VAR indexLookup, OUT VAR hashLookup)
             IF !recordedPrefilteredJoin .AND. hasPrefilteredSource .AND. (indexLookup != NULL .OR. hashLookup != NULL)
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
                 recordedPrefilteredJoin := TRUE
@@ -254,8 +252,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF !allowPrefilter .OR. whereBitmaps == NULL
             RETURN NULL
         ENDIF
-        LOCAL bitmap AS RecordBitmap
-        IF whereBitmaps:TryGetValue(tableName, OUT bitmap) .AND. !bitmap:IsAllMatch()
+        IF whereBitmaps:TryGetValue(tableName, OUT VAR bitmap) .AND. !bitmap:IsAllMatch()
             RETURN bitmap
         ENDIF
         RETURN NULL
@@ -544,8 +541,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 keyBuffer[k] := keyVal
             NEXT
             IF !hasNull
-                LOCAL bucket AS List<INT>
-                IF !buckets:TryGetValue(keyBuffer, OUT bucket)
+                IF !buckets:TryGetValue(keyBuffer, OUT VAR bucket)
                     VAR storedKey := USUAL[]{keyCount}
                     FOR LOCAL k := 1 AS INT TO keyCount
                         storedKey[k] := keyBuffer[k]
@@ -687,8 +683,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     ENDIF
                     probeBuffer[k] := keyVal
                 NEXT
-                LOCAL candidates AS List<INT>
-                IF !hasNullKey .AND. rightBuckets:TryGetValue(probeBuffer, OUT candidates)
+                IF !hasNullKey .AND. rightBuckets:TryGetValue(probeBuffer, OUT VAR candidates)
                     FOREACH VAR rightIndex IN candidates
                         PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[rightIndex], runtimeState)
                         LOCAL matches := FALSE AS LOGIC
@@ -809,8 +804,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             NEXT
             IF sourceIndex >= 0 .AND. !inScopeLeaves:Contains(sourceIndex)
-                LOCAL recordNumber AS LONG
-                IF runtimeState:WorkAreaRecordSnapshot:TryGetValue(dependency, OUT recordNumber) .AND. recordNumber > 0
+                IF runtimeState:WorkAreaRecordSnapshot:TryGetValue(dependency, OUT VAR recordNumber) .AND. recordNumber > 0
                     IF targets == NULL
                         targets := List<KeyValuePair<STRING,LONG>>{}
                     ENDIF
@@ -855,8 +849,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             NEXT
             IF sourceIndex >= 0 .AND. sourceIndex < scopeStart
-                LOCAL recordNumber AS LONG
-                IF runtimeState:WorkAreaRecordSnapshot:TryGetValue(dependency, OUT recordNumber) .AND. recordNumber > 0
+                IF runtimeState:WorkAreaRecordSnapshot:TryGetValue(dependency, OUT VAR recordNumber) .AND. recordNumber > 0
                     IF targets == NULL
                         targets := List<KeyValuePair<STRING,LONG>>{}
                     ENDIF

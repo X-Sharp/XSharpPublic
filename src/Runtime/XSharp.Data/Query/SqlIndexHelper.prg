@@ -76,8 +76,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
     /// is a non-unique, unfiltered, unscoped simple-field key matching fieldName.
     /// </summary>
     PRIVATE STATIC METHOD IsSimpleFieldOrderNumber(orderNumber AS LONG, fieldName AS STRING) AS LOGIC
-        LOCAL keyExpression AS STRING
-        IF !TryValidateOrderBase(orderNumber, FALSE, OUT keyExpression, OUT VAR _)
+        IF !TryValidateOrderBase(orderNumber, FALSE, OUT VAR keyExpression, OUT VAR _)
             RETURN FALSE
         ENDIF
         RETURN String.Equals(keyExpression, fieldName:Trim(), StringComparison.OrdinalIgnoreCase)
@@ -250,9 +249,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
         candidate OUT SqlIndexTagMatch, priority OUT INT) AS LOGIC
         candidate := NULL
         priority := 0
-        LOCAL rawKeyExpr AS STRING
-        LOCAL isNotDeletedFiltered AS LOGIC
-        IF !TryValidateOrderBase(orderNumber, allowNotDeletedFilter, OUT rawKeyExpr, OUT isNotDeletedFiltered)
+        IF !TryValidateOrderBase(orderNumber, allowNotDeletedFilter, OUT VAR rawKeyExpr, OUT VAR isNotDeletedFiltered)
             RETURN FALSE
         ENDIF
         VAR tagTokens := TokenizeMeaningful(rawKeyExpr)
@@ -297,11 +294,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
         ENDIF
 
         // Composite-key leading prefix match (e.g. Dept + Code or UPPER(Dept) + STR(Id, 5))
-        LOCAL leadingTokens AS List<XToken>
         IF !isDeletedExpr .AND. expectedPrefixWidth > 0 .AND. ;
            keyType == (INT)__UsualType.String .AND. keySize > expectedPrefixWidth .AND. ;
            IsMachineTagCollation(orderNumber) .AND. ;
-           TryExtractLeadingConcatSegment(tagTokens, OUT leadingTokens) .AND. ;
+           TryExtractLeadingConcatSegment(tagTokens, OUT VAR leadingTokens) .AND. ;
            AllReferencedFieldsNonNullableNonBinary(tagTokens)
             LOCAL leadingCanonical := CanonicalizeTokens(leadingTokens, NULL, tableName) AS STRING
             IF String.Equals(leadingCanonical, canonicalExpr, StringComparison.OrdinalIgnoreCase)
@@ -326,9 +322,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
         IF String.IsNullOrWhiteSpace(canonicalExpr)
             RETURN NULL
         ENDIF
-        LOCAL areaScope AS SqlWorkAreaScope
-        LOCAL oRdd AS IRdd
-        IF !SqlWorkAreaScope.TryEnter(tableName, OUT areaScope, OUT oRdd)
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR areaScope, OUT VAR oRdd)
             RETURN NULL
         ENDIF
         TRY
@@ -338,13 +332,11 @@ PUBLIC STATIC CLASS SqlIndexHelper
             LOCAL bestMatch := NULL AS SqlIndexTagMatch
             LOCAL bestPriority := 0 AS INT
             LOCAL activeOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
-            LOCAL candidate AS SqlIndexTagMatch
-            LOCAL priority AS INT
             IF activeOrder > 0 .AND. ;
                TryMatchOrderCandidate(activeOrder, tableName, canonicalExpr, isSimpleField, ;
-                   expectedPrefixWidth, isDeletedExpr, allowNotDeletedFilter, OUT candidate, OUT priority)
-                bestMatch := candidate
-                bestPriority := priority
+                   expectedPrefixWidth, isDeletedExpr, allowNotDeletedFilter, OUT VAR activeCandidate, OUT VAR activePriority)
+                bestMatch := activeCandidate
+                bestPriority := activePriority
                 IF bestPriority == 4
                     RETURN bestMatch
                 ENDIF
@@ -355,7 +347,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
                     LOOP
                 ENDIF
                 IF TryMatchOrderCandidate(orderNumber, tableName, canonicalExpr, isSimpleField, ;
-                    expectedPrefixWidth, isDeletedExpr, allowNotDeletedFilter, OUT candidate, OUT priority)
+                    expectedPrefixWidth, isDeletedExpr, allowNotDeletedFilter, OUT VAR candidate, OUT VAR priority)
                     IF priority > bestPriority
                         bestMatch := candidate
                         bestPriority := priority
@@ -411,9 +403,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
     /// </summary>
     PUBLIC STATIC METHOD IsActiveSimpleFieldOrder(tableName AS STRING, fieldName AS STRING, ;
         requireUnfilteredWorkarea := FALSE AS LOGIC) AS LOGIC
-        LOCAL areaScope AS SqlWorkAreaScope
-        LOCAL oRdd AS IRdd
-        IF !SqlWorkAreaScope.TryEnter(tableName, OUT areaScope, OUT oRdd)
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR areaScope, OUT VAR oRdd)
             RETURN FALSE
         ENDIF
         TRY
@@ -438,9 +428,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
     /// </summary>
     PUBLIC STATIC METHOD FindSimpleFieldOrder(tableName AS STRING, fieldName AS STRING, ;
         requireUnfilteredWorkarea := FALSE AS LOGIC) AS LONG
-        LOCAL areaScope AS SqlWorkAreaScope
-        LOCAL oRdd AS IRdd
-        IF !SqlWorkAreaScope.TryEnter(tableName, OUT areaScope, OUT oRdd)
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR areaScope, OUT VAR oRdd)
             RETURN 0
         ENDIF
         TRY
@@ -776,8 +764,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
             startValue := upperValue
         ENDIF
 
-        LOCAL skipDirection AS LONG
-        IF !TryPositionRangeStart(oRdd, startValue, startOp, descending, OUT skipDirection)
+        IF !TryPositionRangeStart(oRdd, startValue, startOp, descending, OUT VAR skipDirection)
             RETURN FALSE
         ENDIF
 

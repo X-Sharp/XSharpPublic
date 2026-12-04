@@ -243,8 +243,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD ResolveUnionOrderField(expression AS SqlExpressionContext, schema AS ARRAY) AS INT
         LOCAL requestedName := AllTrim(expression:ToString()) AS STRING
-        LOCAL ordinal AS INT
-        IF Int32.TryParse(requestedName, OUT ordinal)
+        IF Int32.TryParse(requestedName, OUT VAR ordinal)
             IF ordinal >= 1 .AND. ordinal <= ALen(schema)
                 RETURN ordinal
             ENDIF

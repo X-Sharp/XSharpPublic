@@ -183,10 +183,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         outerNullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         VAR scalarQuery := expression:Subquery
         VAR result := GetOrCreateSubqueryResult(expression, subqueryResults)
-        LOCAL scalarCorrelated AS LOGIC
-        LOCAL shouldDefer AS LOGIC
         IF ShouldSkipSubqueryPreparation(scalarQuery, result:IsPrepared, outerTableAliases, mode, ;
-            "a scalar", OUT scalarCorrelated, OUT shouldDefer)
+            "a scalar", OUT VAR scalarCorrelated, OUT VAR shouldDefer)
             RETURN FALSE
         ENDIF
         IF scalarQuery:SelectList:Count != 1
@@ -237,8 +235,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     ENDIF
                 ENDIF
             ELSE
-                LOCAL memoValue AS USUAL
-                IF scalarMemo:Values:TryGetValue(memoKeyBuffer, OUT memoValue)
+                IF scalarMemo:Values:TryGetValue(memoKeyBuffer, OUT VAR memoValue)
                     result:Value := memoValue
                     result:IsPrepared := TRUE
                     SyncLegacySubqueryNode(expression, result, subqueryResults)
@@ -296,10 +293,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:ExistsEvaluator != NULL
             RETURN FALSE
         ENDIF
-        LOCAL existsCorrelated AS LOGIC
-        LOCAL shouldDefer AS LOGIC
         IF ShouldSkipSubqueryPreparation(existsQuery, result:IsPrepared, outerTableAliases, mode, ;
-            "an EXISTS", OUT existsCorrelated, OUT shouldDefer)
+            "an EXISTS", OUT VAR existsCorrelated, OUT VAR shouldDefer)
             RETURN FALSE
         ENDIF
         IF shouldDefer
@@ -340,10 +335,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:InEvaluator != NULL
             RETURN FALSE
         ENDIF
-        LOCAL isCorrelated AS LOGIC
-        LOCAL shouldDefer AS LOGIC
         IF ShouldSkipSubqueryPreparation(subquery, result:IsPrepared, outerTableAliases, mode, ;
-            articleAndKind, OUT isCorrelated, OUT shouldDefer)
+            articleAndKind, OUT VAR isCorrelated, OUT VAR shouldDefer)
             RETURN FALSE
         ENDIF
         IF subquery:SelectList:Count != 1
@@ -418,8 +411,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN TRUE
         ENDIF
         FOREACH VAR tableName IN query:TableList
-            LOCAL derivedQuery AS FoxSelectContext
-            IF query:DerivedTables != NULL .AND. query:DerivedTables:TryGetValue(tableName, OUT derivedQuery)
+            IF query:DerivedTables != NULL .AND. query:DerivedTables:TryGetValue(tableName, OUT VAR derivedQuery)
                 IF !OpenScalarInferenceTables(derivedQuery, openedTables)
                     RETURN FALSE
                 ENDIF

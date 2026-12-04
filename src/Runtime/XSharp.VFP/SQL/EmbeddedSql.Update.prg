@@ -45,16 +45,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     INTERNAL STATIC METHOD ExecuteUpdate(updateContext AS FoxUpdateContext) AS LOGIC
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL sourceContext := updateContext:FromContext AS FoxSelectContext
-        LOCAL executionContext := NULL AS FoxSelectContext
         LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
 
         TRY
             VAR targetInfo := ResolveUpdateTarget(updateContext, sourceContext)
-            LOCAL aliases AS Dictionary<STRING,STRING>
-            LOCAL sourceRows AS List<LONG[]>
-            LOCAL outerRuntimeState AS SqlOuterJoinRuntimeState
             PrepareUpdateSources(sourceContext, targetInfo, derivedScope, ;
-                OUT executionContext, OUT outerRuntimeState, OUT aliases, OUT sourceRows)
+                OUT VAR executionContext, OUT VAR outerRuntimeState, OUT VAR aliases, OUT VAR sourceRows)
 
             VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases, outerRuntimeState?:NullExtendedTables)
             LOCAL updatedCount AS LONG
@@ -108,10 +104,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD ValidateUpdateTargetOuterJoinRules(sourceContext AS FoxSelectContext, ;
         targetSourceIndex AS INT) AS VOID
         IF sourceContext:HasNestedJoinGroups
-            LOCAL targetFound AS LOGIC
-            LOCAL targetInFullJoin AS LOGIC
             VAR targetNullable := IsUpdateTargetNullable(sourceContext:FromRoot, targetSourceIndex, ;
-                FALSE, OUT targetFound, OUT targetInFullJoin)
+                FALSE, OUT VAR targetFound, OUT VAR targetInFullJoin)
             IF targetInFullJoin
                 THROW Error{"VFP UPDATE target cannot participate in a FULL OUTER JOIN"}
             ELSEIF targetFound .AND. targetNullable
@@ -469,10 +463,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN inheritedNullable .AND. targetFound
         ENDIF
 
-        LOCAL leftFound AS LOGIC
-        LOCAL rightFound AS LOGIC
-        LOCAL leftFull AS LOGIC
-        LOCAL rightFull AS LOGIC
         LOCAL leftNullable := inheritedNullable AS LOGIC
         LOCAL rightNullable := inheritedNullable AS LOGIC
         IF node:JoinKind == FoxSelectJoinKind.Left
@@ -483,10 +473,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             leftNullable := TRUE
             rightNullable := TRUE
         ENDIF
+
         LOCAL nullableLeft := IsUpdateTargetNullable(node:LeftNode, targetSourceIndex, ;
-            leftNullable, OUT leftFound, OUT leftFull) AS LOGIC
+            leftNullable, OUT VAR leftFound, OUT VAR leftFull) AS LOGIC
         LOCAL nullableRight := IsUpdateTargetNullable(node:RightNode, targetSourceIndex, ;
-            rightNullable, OUT rightFound, OUT rightFull) AS LOGIC
+            rightNullable, OUT VAR rightFound, OUT VAR rightFull) AS LOGIC
         targetFound := leftFound .OR. rightFound
         targetInFullJoin := leftFull .OR. rightFull .OR. ;
             (node:JoinKind == FoxSelectJoinKind.Full .AND. targetFound)

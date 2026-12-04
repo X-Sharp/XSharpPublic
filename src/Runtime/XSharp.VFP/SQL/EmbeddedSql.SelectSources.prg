@@ -287,20 +287,17 @@ INTERNAL CLASS SqlMultiTableWhereCandidates
         RETURN SELF:CandidateBitmaps:TryGetValue(tableName, OUT bitmap)
 
     INTERNAL METHOD GetEstimatedRowCount(tableName AS STRING) AS LONG
-        LOCAL bitmap AS RecordBitmap
-        IF SELF:CandidateBitmaps:TryGetValue(tableName, OUT bitmap)
+        IF SELF:CandidateBitmaps:TryGetValue(tableName, OUT VAR bitmap)
             RETURN bitmap:CountMatches()
         ENDIF
         VAR rdd := SqlWorkarea.TryGetRdd(tableName)
         RETURN IIF(rdd != NULL, (LONG)rdd:RecCount, 0)
 
     INTERNAL METHOD GetOrMaterializeRows(tableName AS STRING) AS List<LONG>
-        LOCAL cached AS List<LONG>
-        IF SELF:_materializedRows:TryGetValue(tableName, OUT cached)
+        IF SELF:_materializedRows:TryGetValue(tableName, OUT VAR cached)
             RETURN cached
         ENDIF
-        LOCAL bitmap AS RecordBitmap
-        IF !SELF:CandidateBitmaps:TryGetValue(tableName, OUT bitmap)
+        IF !SELF:CandidateBitmaps:TryGetValue(tableName, OUT VAR bitmap)
             RETURN NULL
         ENDIF
         VAR rows := FoxEmbeddedSQL.MaterializeCandidateRecordList(tableName, bitmap, 0)
@@ -491,9 +488,7 @@ INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
                 RETURN FALSE
             ENDIF
         ENDIF
-        LOCAL outerRecNo AS LONG
-        LOCAL innerRecNo AS LONG
-        IF SELF:_cursor:MoveNext(OUT outerRecNo, OUT innerRecNo)
+        IF SELF:_cursor:MoveNext(OUT VAR outerRecNo, OUT VAR innerRecNo)
             IF (LONG)SELF:_outerRdd:RecNo != outerRecNo
                 SELF:_outerRdd:GoTo((DWORD)outerRecNo)
             ENDIF
@@ -697,9 +692,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         NEXT
 
-        LOCAL scope AS SqlWorkAreaScope
-        LOCAL rdd AS IRdd
-        IF !SqlWorkAreaScope.TryEnter(tableName, OUT scope, OUT rdd)
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR scope, OUT VAR rdd)
             RETURN NULL
         ENDIF
         TRY
@@ -737,9 +730,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN FALSE
         ENDIF
 
-        LOCAL areaScope AS SqlWorkAreaScope
-        LOCAL rdd AS IRdd
-        IF !SqlWorkAreaScope.TryEnter(tableName, OUT areaScope, OUT rdd)
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR areaScope, OUT VAR rdd)
             RETURN FALSE
         ENDIF
         TRY
@@ -971,8 +962,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts)
         FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
             VAR candidateTable := (STRING)tableNames[tableIdx]
-            LOCAL candidateBitmap AS RecordBitmap
-            IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT candidateBitmap) .AND. ;
+            IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT VAR candidateBitmap) .AND. ;
                !candidateBitmap:IsAllMatch()
                 result:CandidateBitmaps[candidateTable] := candidateBitmap
             ENDIF
@@ -1040,8 +1030,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
             FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
                 VAR candidateTable := (STRING)tableNames[tableIdx]
-                LOCAL candidateBitmap AS RecordBitmap
-                IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT candidateBitmap) .AND. ;
+                IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT VAR candidateBitmap) .AND. ;
                    !candidateBitmap:IsAllMatch()
                     candidateRows[candidateTable] := MaterializeCandidateRecordList(candidateTable, candidateBitmap, 0)
                 ENDIF

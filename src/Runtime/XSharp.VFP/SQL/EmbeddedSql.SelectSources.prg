@@ -669,25 +669,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
            ContainsPotentiallyVolatileExpression(disjunction:Right)
             RETURN NULL
         ENDIF
-        // Expressions executed between rows must not invalidate future bitmap entries.
-        IF ContainsPotentiallyVolatileExpression(selectCtx:HavingClause)
+        IF ContainsVolatileSelectOutput(selectCtx)
             RETURN NULL
         ENDIF
-        FOREACH VAR projection IN selectCtx:SelectList
-            IF ContainsPotentiallyVolatileExpression(projection)
-                RETURN NULL
-            ENDIF
-        NEXT
-        FOREACH VAR orderItem IN selectCtx:OrderByClause
-            IF ContainsPotentiallyVolatileExpression(orderItem:Expression)
-                RETURN NULL
-            ENDIF
-        NEXT
-        FOREACH VAR groupItem IN selectCtx:GroupByItems
-            IF ContainsPotentiallyVolatileExpression(groupItem)
-                RETURN NULL
-            ENDIF
-        NEXT
 
         IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR scope, OUT VAR rdd)
             RETURN NULL
@@ -714,6 +698,28 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FINALLY
             scope:Restore()
         END TRY
+
+    PRIVATE STATIC METHOD ContainsVolatileSelectOutput(selectCtx AS FoxSelectContext) AS LOGIC
+        // Expressions executed between rows can invalidate future bitmap entries.
+        IF ContainsPotentiallyVolatileExpression(selectCtx:HavingClause)
+            RETURN TRUE
+        ENDIF
+        FOREACH VAR projection IN selectCtx:SelectList
+            IF ContainsPotentiallyVolatileExpression(projection)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        FOREACH VAR orderItem IN selectCtx:OrderByClause
+            IF ContainsPotentiallyVolatileExpression(orderItem:Expression)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        FOREACH VAR groupItem IN selectCtx:GroupByItems
+            IF ContainsPotentiallyVolatileExpression(groupItem)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
 
     PRIVATE STATIC METHOD TryBuildNegatedBitmap(selectCtx AS FoxSelectContext, tableName AS STRING, ;
         bitmap OUT RecordBitmap, isExact OUT LOGIC) AS LOGIC
@@ -957,7 +963,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(tableNames)
         VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
-            selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts)
+            selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts, FALSE, CanPruneCrossTableOr(selectCtx))
         FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
             VAR candidateTable := (STRING)tableNames[tableIdx]
             IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT VAR candidateBitmap) .AND. ;
@@ -966,6 +972,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         NEXT
         RETURN result
+
+    PRIVATE STATIC METHOD CanPruneCrossTableOr(selectCtx AS FoxSelectContext) AS LOGIC
+        IF selectCtx:HasNestedJoinGroups .OR. HasOuterJoin(selectCtx)
+            RETURN FALSE
+        ENDIF
+        VAR whereAnalysis := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
+        IF whereAnalysis:ContainsSubquery .OR. whereAnalysis:ContainsPotentiallyVolatileOperation
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR joinContext IN selectCtx:Joins
+            VAR onAnalysis := SqlExpressionAnalysis.Analyze(joinContext:OnClause)
+            IF onAnalysis:ContainsSubquery .OR. onAnalysis:ContainsPotentiallyVolatileOperation
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN !ContainsVolatileSelectOutput(selectCtx)
 
     PRIVATE STATIC METHOD TryBuildBitmapOrMultiTablePlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
         optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, needsPerRowSubqueryRefresh AS LOGIC, ;

@@ -17,6 +17,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Query
 
 INTERNAL STATIC CLASS QueryOptimizerDiagnostics
+    INTERNAL STATIC CrossTableOrCandidatePlans AS INT
     INTERNAL STATIC IndexEqualitySeeks AS INT
     INTERNAL STATIC BoundedRangeScans AS INT
     INTERNAL STATIC InListSeeks AS INT
@@ -182,10 +183,20 @@ PUBLIC CLASS QueryOptimizer
         tableRecordCounts AS Dictionary<STRING, LONG>, ;
         indexOnly := FALSE AS LOGIC) AS QueryOptimizationPlan
 
-        LOCAL plan := QueryOptimizationPlan{} AS QueryOptimizationPlan
+        RETURN OptimizeMultiTableQuery(query, tableAliases, tableRecordCounts, indexOnly, FALSE)
+
+    INTERNAL STATIC METHOD OptimizeMultiTableQuery(query AS SqlExpressionContext, ;
+        tableAliases AS Dictionary<STRING, STRING>, tableRecordCounts AS Dictionary<STRING, LONG>, ;
+        indexOnly AS LOGIC, allowCrossTableOr AS LOGIC) AS QueryOptimizationPlan
+
+        VAR plan := QueryOptimizationPlan{}
         IF query != NULL
             VAR groupedConjuncts := Dictionary<STRING, List<SqlExpressionContext>>{StringComparer.OrdinalIgnoreCase}
-            CollectTableConjuncts(query, tableAliases, groupedConjuncts)
+            LOCAL disjunctions := NULL AS List<SqlExpressionContext>
+            IF allowCrossTableOr
+                disjunctions := List<SqlExpressionContext>{}
+            ENDIF
+            CollectTableConjuncts(query, tableAliases, groupedConjuncts, disjunctions)
             FOREACH VAR entry IN groupedConjuncts
                 IF !tableRecordCounts:TryGetValue(entry:Key, OUT VAR recordCount)
                     LOOP
@@ -194,22 +205,85 @@ PUBLIC CLASS QueryOptimizer
                 IF candidateBitmap == NULL
                     LOOP
                 ENDIF
-                IF plan:CandidateBitmaps:TryGetValue(entry:Key, OUT VAR existingBitmap)
-                    existingBitmap:And(candidateBitmap)
-                ELSE
-                    plan:CandidateBitmaps[entry:Key] := candidateBitmap
-                ENDIF
+                plan:CandidateBitmaps[entry:Key] := candidateBitmap
             NEXT
+            IF disjunctions != NULL
+                LOCAL applied := FALSE AS LOGIC
+                FOREACH VAR disjunction IN disjunctions
+                    IF AddDisjunctionCandidates(disjunction, tableAliases, tableRecordCounts, plan)
+                        applied := TRUE
+                    ENDIF
+                NEXT
+                IF applied
+                    System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.CrossTableOrCandidatePlans)
+                ENDIF
+            ENDIF
         ENDIF
         RETURN plan
 
+    PRIVATE STATIC METHOD AddDisjunctionCandidates(disjunction AS SqlExpressionContext, ;
+        tableAliases AS Dictionary<STRING, STRING>, tableRecordCounts AS Dictionary<STRING, LONG>, ;
+        plan AS QueryOptimizationPlan) AS LOGIC
+        VAR arms := List<SqlExpressionContext>{}
+        FlattenLogicalTerms(disjunction, XTokenType.OR, arms)
+        VAR armConjuncts := List<Dictionary<STRING, List<SqlExpressionContext>>>{arms:Count}
+        VAR sharedTables := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        FOREACH VAR arm IN arms
+            VAR grouped := Dictionary<STRING, List<SqlExpressionContext>>{StringComparer.OrdinalIgnoreCase}
+            CollectTableConjuncts(arm, tableAliases, grouped)
+            IF armConjuncts:Count == 0
+                sharedTables:UnionWith(grouped:Keys)
+            ELSE
+                sharedTables:IntersectWith(grouped:Keys)
+            ENDIF
+            IF sharedTables:Count == 0
+                RETURN FALSE
+            ENDIF
+            armConjuncts:Add(grouped)
+        NEXT
+
+        LOCAL applied := FALSE AS LOGIC
+        FOREACH VAR tableName IN sharedTables
+            IF !tableRecordCounts:TryGetValue(tableName, OUT VAR recordCount)
+                LOOP
+            ENDIF
+            LOCAL unionBitmap := NULL AS RecordBitmap
+            FOREACH VAR grouped IN armConjuncts
+                // Each arm needs an indexed restriction in this record domain.
+                VAR bitmap := TryEvaluateConjunction(grouped[tableName], recordCount, tableAliases, TRUE)
+                IF bitmap == NULL
+                    unionBitmap := NULL
+                    EXIT
+                ENDIF
+                IF unionBitmap == NULL
+                    unionBitmap := bitmap
+                ELSE
+                    unionBitmap:Or(bitmap)
+                ENDIF
+                IF unionBitmap:IsAllMatch()
+                    EXIT
+                ENDIF
+            NEXT
+            IF unionBitmap == NULL .OR. unionBitmap:IsAllMatch()
+                LOOP
+            ENDIF
+            IF plan:CandidateBitmaps:TryGetValue(tableName, OUT VAR existingBitmap)
+                existingBitmap:And(unionBitmap)
+            ELSE
+                plan:CandidateBitmaps[tableName] := unionBitmap
+            ENDIF
+            applied := TRUE
+        NEXT
+        RETURN applied
+
     PRIVATE STATIC METHOD CollectTableConjuncts(expression AS SqlExpressionContext, ;
         tableAliases AS Dictionary<STRING, STRING>, ;
-        groupedConjuncts AS Dictionary<STRING, List<SqlExpressionContext>>) AS VOID
+        groupedConjuncts AS Dictionary<STRING, List<SqlExpressionContext>>, ;
+        disjunctions := NULL AS List<SqlExpressionContext>) AS VOID
 
         // Parentheses do not change which table domains a safe candidate can constrain.
         IF expression IS SqlParenExpressionContext VAR parenExpr
-            CollectTableConjuncts(parenExpr:Expr, tableAliases, groupedConjuncts)
+            CollectTableConjuncts(parenExpr:Expr, tableAliases, groupedConjuncts, disjunctions)
             RETURN
         ENDIF
 
@@ -217,8 +291,14 @@ PUBLIC CLASS QueryOptimizer
             // Always split AND trees so interleaved single-table conjuncts on the same
             // table (e.g. a.X >= 10 AND b.Y = 1 AND a.X <= 20) can be grouped and
             // collapsed into a single bounded range scan.
-            CollectTableConjuncts(logicExpr:Left, tableAliases, groupedConjuncts)
-            CollectTableConjuncts(logicExpr:Right, tableAliases, groupedConjuncts)
+            CollectTableConjuncts(logicExpr:Left, tableAliases, groupedConjuncts, disjunctions)
+            CollectTableConjuncts(logicExpr:Right, tableAliases, groupedConjuncts, disjunctions)
+            RETURN
+        ENDIF
+
+        IF disjunctions != NULL .AND. expression IS SqlLogicExpressionContext VAR disjunction .AND. ;
+           disjunction:Op:Type == XTokenType.OR .AND. GetEffectiveTableDependencies(disjunction, tableAliases):Count > 1
+            disjunctions:Add(disjunction)
             RETURN
         ENDIF
 
@@ -411,7 +491,7 @@ PUBLIC CLASS QueryOptimizer
             IF expression IS SqlLogicExpressionContext VAR logicExpr
                 IF logicExpr:Op:Type == XTokenType.AND
                     VAR conjuncts := List<SqlExpressionContext>{}
-                    FlattenAndConjuncts(logicExpr, conjuncts)
+                    FlattenLogicalTerms(logicExpr, XTokenType.AND, conjuncts)
                     RETURN TryEvaluateConjunction(conjuncts, recordCount, tableAliases, indexOnly)
                 ELSEIF logicExpr:Op:Type == XTokenType.OR
                     IF GetEffectiveTableDependencies(logicExpr, tableAliases):Count != 1
@@ -436,15 +516,15 @@ PUBLIC CLASS QueryOptimizer
             RETURN NULL
         END TRY
 
-    PRIVATE STATIC METHOD FlattenAndConjuncts(expression AS SqlExpressionContext, ;
-        conjuncts AS List<SqlExpressionContext>) AS VOID
+    PRIVATE STATIC METHOD FlattenLogicalTerms(expression AS SqlExpressionContext, operatorType AS XTokenType, ;
+        terms AS List<SqlExpressionContext>) AS VOID
         expression := UnwrapParentheses(expression)
-        IF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == XTokenType.AND
-            FlattenAndConjuncts(logicExpr:Left, conjuncts)
-            FlattenAndConjuncts(logicExpr:Right, conjuncts)
+        IF expression IS SqlLogicExpressionContext VAR logicExpr .AND. logicExpr:Op:Type == operatorType
+            FlattenLogicalTerms(logicExpr:Left, operatorType, terms)
+            FlattenLogicalTerms(logicExpr:Right, operatorType, terms)
             RETURN
         ENDIF
-        conjuncts:Add(expression)
+        terms:Add(expression)
         RETURN
 
     PRIVATE STATIC METHOD TryEvaluateConjunction(conjuncts AS IList<SqlExpressionContext>, ;

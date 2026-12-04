@@ -147,13 +147,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             temporaryCreated := TRUE
 
             VAR sourceRecords := List<LONG>{}
-            (sourceAlias)->DbGoTop()
-            DO WHILE !(sourceAlias)->Eof()
-                sourceRecords:Add((LONG)(sourceAlias)->RecNo())
-                (sourceAlias)->DbSkip(1)
-            ENDDO
             IF physicalRecordOrder
-                sourceRecords:Sort()
+                sourceRecords := CollectPhysicalSqlRecords(sourceAlias)
+            ELSE
+                (sourceAlias)->DbGoTop()
+                DO WHILE !(sourceAlias)->Eof()
+                    sourceRecords:Add((LONG)(sourceAlias)->RecNo())
+                    (sourceAlias)->DbSkip(1)
+                ENDDO
             ENDIF
             LOCAL fieldCount := (INT)ALen(sourceSchema) AS INT
             FOREACH VAR sourceRecord IN sourceRecords
@@ -477,6 +478,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                !candidateBitmap:IsAllMatch()
                 tableRecords := MaterializeCandidateRecordList(tableName, candidateBitmap, excludedRecNo)
                 hasPrefilteredSource := TRUE
+            ELSEIF physicalRecordOrder
+                tableRecords := CollectPhysicalSqlRecords(tableName, excludedRecNo)
             ELSE
                 (tableName)->DbGoTop()
                 DO WHILE !(tableName)->Eof()
@@ -486,9 +489,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     ENDIF
                     (tableName)->DbSkip(1)
                 ENDDO
-            ENDIF
-            IF physicalRecordOrder
-                tableRecords:Sort()
             ENDIF
             sourceRecords:Add(tableRecords)
         NEXT

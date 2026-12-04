@@ -487,6 +487,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             areaScope:Restore()
         END TRY
 
+    PRIVATE STATIC METHOD PositionVisibleSqlRecord(tableName AS STRING, recordNumber AS LONG, respectDeleted AS LOGIC) AS LOGIC
+        DbSelectArea(tableName)
+        DbGoto(recordNumber)
+        RETURN !Eof() .AND. (!respectDeleted .OR. !Deleted())
+
+    PRIVATE STATIC METHOD CollectPhysicalSqlRecords(tableName AS STRING, excludedRecord := 0 AS LONG) AS List<LONG>
+        VAR records := List<LONG>{}
+        LOCAL respectDeleted := SetDeleted() AS LOGIC
+        LOCAL recordCount := (LONG)(tableName)->RecCount() AS LONG
+        FOR LOCAL recordNumber := 1 AS LONG TO recordCount
+            IF recordNumber != excludedRecord .AND. PositionVisibleSqlRecord(tableName, recordNumber, respectDeleted)
+                records:Add(recordNumber)
+            ENDIF
+        NEXT
+        RETURN records
+
     PRIVATE STATIC METHOD ExecuteSingleTableDelete(targetAlias AS STRING, whereClause AS SqlExpressionContext) AS LONG
         VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
         aliases[targetAlias] := targetAlias
@@ -522,9 +538,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     EXIT
                 ENDIF
             ENDIF
-            DbGoto(recordNumber, targetAlias)
-            DbSelectArea(targetAlias)
-            IF !Eof() .AND. (!respectDeleted .OR. !Deleted()) .AND. (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
+            IF PositionVisibleSqlRecord(targetAlias, recordNumber, respectDeleted) .AND. (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
                 DbSelectArea(targetAlias)
                 IF RecNo() != recordNumber
                     DbGoto(recordNumber, targetAlias)
@@ -567,9 +581,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         LOCAL deletedCount := 0 AS LONG
         FOR LOCAL targetRecord := 1 AS LONG TO targetRowCount
-            DbSelectArea(targetAlias)
-            DbGoto(targetRecord)
-            IF !Eof() .AND. (!respectDeleted .OR. !Deleted()) .AND. ;
+            IF PositionVisibleSqlRecord(targetAlias, targetRecord, respectDeleted) .AND. ;
                (predicate == NULL .OR. HasDeleteSourceMatch(sourceAlias, sourceRowCount, respectDeleted, predicate))
                 DbSelectArea(targetAlias)
                 IF RecNo() != targetRecord
@@ -585,9 +597,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD HasDeleteSourceMatch(sourceAlias AS STRING, sourceRowCount AS LONG, ;
         respectDeleted AS LOGIC, predicate AS SqlExpressionPlan) AS LOGIC
         FOR LOCAL sourceRecord := 1 AS LONG TO sourceRowCount
-            DbSelectArea(sourceAlias)
-            DbGoto(sourceRecord)
-            IF !Eof() .AND. (!respectDeleted .OR. !Deleted()) .AND. ;
+            IF PositionVisibleSqlRecord(sourceAlias, sourceRecord, respectDeleted) .AND. ;
                (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
                 RETURN TRUE
             ENDIF

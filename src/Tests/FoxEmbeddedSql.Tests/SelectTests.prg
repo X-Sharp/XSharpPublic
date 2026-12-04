@@ -1369,6 +1369,68 @@ FUNCTION TestViewLifecycle() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestUpdateFromPhysicalRecords() AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR upd_phys (Id I NULL, Qty I)
+    CREATE CURSOR upd_vals (Id I NULL, Delta I)
+    INSERT INTO upd_phys VALUES (1, 10)
+    INSERT INTO upd_phys VALUES (2, 20)
+    INSERT INTO upd_phys VALUES (3, 30)
+    INSERT INTO upd_phys VALUES (4, 40)
+    INSERT INTO upd_phys VALUES (.NULL., 50)
+    UPDATE upd_phys SET Qty = upd_vals.Delta FROM upd_vals WHERE upd_phys.Id = upd_vals.Id
+    Xunit.Assert.Equal(0, (INT)_TALLY)
+
+    INSERT INTO upd_vals VALUES (1, 900)
+    INSERT INTO upd_vals VALUES (1, 200)
+    INSERT INTO upd_vals VALUES (1, 100)
+    INSERT INTO upd_vals VALUES (2, 500)
+    INSERT INTO upd_vals VALUES (3, 800)
+    INSERT INTO upd_vals VALUES (4, 700)
+    INSERT INTO upd_vals VALUES (.NULL., 600)
+    SELECT upd_phys
+    INDEX ON Qty TAG phys_qty
+    GO 3
+    DELETE
+    DbSetFilter("Id = 4")
+    SELECT upd_vals
+    INDEX ON Delta TAG vals_delta
+    GO 6
+    DELETE
+    DbSetFilter("Id = 4")
+    SET DELETED ON
+
+    VAR before := SqlOptimizationCount("HashJoins")
+    UPDATE upd_phys SET Qty = upd_vals.Delta FROM upd_vals ;
+        WHERE upd_phys.Id = upd_vals.Id AND upd_vals.Delta BETWEEN 100 AND 800
+    VerifySqlOptimization("HashJoins", before)
+    Xunit.Assert.Equal(2, (INT)_TALLY)
+    Xunit.Assert.Equal(2, (INT)RuntimeState.Tally)
+    Xunit.Assert.True(String.Equals(Alias(), "upd_vals", StringComparison.OrdinalIgnoreCase))
+    Xunit.Assert.True(String.Equals(("upd_phys")->OrdName(), "phys_qty", StringComparison.OrdinalIgnoreCase))
+    Xunit.Assert.True(String.Equals(OrdName(), "vals_delta", StringComparison.OrdinalIgnoreCase))
+    Xunit.Assert.Equal("Id = 4", ("upd_phys")->DbFilter())
+    Xunit.Assert.Equal("Id = 4", DbFilter())
+    ("upd_phys")->DbGoto(1)
+    Xunit.Assert.Equal(200, (INT)upd_phys->Qty)
+    ("upd_phys")->DbGoto(2)
+    Xunit.Assert.Equal(500, (INT)upd_phys->Qty)
+    ("upd_phys")->DbGoto(3)
+    Xunit.Assert.Equal(30, (INT)upd_phys->Qty)
+    ("upd_phys")->DbGoto(4)
+    Xunit.Assert.Equal(40, (INT)upd_phys->Qty)
+    ("upd_phys")->DbGoto(5)
+    Xunit.Assert.Equal(50, (INT)upd_phys->Qty)
+
+    UPDATE upd_phys SET Qty = Qty + 1 FROM upd_phys INNER JOIN upd_vals ON upd_phys.Id = upd_vals.Id ;
+        WHERE upd_vals.Delta IN (200, 500)
+    Xunit.Assert.Equal(2, (INT)_TALLY)
+    ("upd_phys")->DbGoto(1)
+    Xunit.Assert.Equal(201, (INT)upd_phys->Qty)
+    ("upd_phys")->DbGoto(2)
+    Xunit.Assert.Equal(501, (INT)upd_phys->Qty)
+    RETURN
+
 FUNCTION TestUpdateFrom() AS VOID
     CREATE CURSOR update_from_target (Id I, Value I, Label C(12))
     CREATE CURSOR update_from_source (Id I, Delta I, NewLabel C(12))

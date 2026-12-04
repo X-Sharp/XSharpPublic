@@ -756,6 +756,76 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR suffix := "_" + alphaSuffix
         VAR prefixLength := Math.Max(0, 10 - suffix:Length)
         RETURN baseName:Substring(0, Math.Min(baseName:Length, prefixLength)) + suffix
+
+    INTERNAL STATIC METHOD ResolveCreateViewFieldNames(context AS FoxSelectContext) AS List<STRING>
+        LOCAL fields := List<STRING>{} AS List<STRING>
+        IF context == NULL
+            RETURN fields
+        ENDIF
+        IF !ContainsWildcardSelection(context:SelectList)
+            IF context:FieldSelectionList != NULL
+                FOREACH VAR selection IN context:FieldSelectionList
+                    IF !String.IsNullOrWhiteSpace(selection:Alias)
+                        fields:Add(selection:Alias)
+                    ELSEIF selection:Expression IS SqlNameExpressionContext VAR nameExpression .AND. ;
+                           !String.IsNullOrWhiteSpace(nameExpression:Name) .AND. nameExpression:Name != "*"
+                        fields:Add(nameExpression:Name)
+                    ELSE
+                        fields:Add(SqlExpressionToFieldName(selection:Expression))
+                    ENDIF
+                NEXT
+            ENDIF
+            RETURN fields
+        ENDIF
+
+        VAR areaScope := SqlWorkAreaScope.Capture()
+        VAR derivedScope := SqlDerivedTableScope{context}
+        VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{context}
+        VAR openedTables := List<STRING>{}
+        TRY
+            derivedScope:Materialize("CVDT", TRUE)
+            sourceWorkAreaScope:OpenDuplicateSources()
+            LOCAL tableNames := {} AS ARRAY
+            VAR activeDbc := XSharp.RDD.DbcManager.ActiveDatabase
+            FOREACH VAR tableName IN context:TableList
+                IF !Used(tableName)
+                    LOCAL opened := FALSE AS LOGIC
+                    IF activeDbc != NULL_OBJECT
+                        VAR dbcTable := activeDbc:FindTable(tableName)
+                        IF dbcTable != NULL_OBJECT .AND. !String.IsNullOrEmpty(dbcTable:Path) .AND. ;
+                           File.Exists(dbcTable:Path)
+                            opened := DbUseArea(TRUE, "DBFVFP", dbcTable:Path, tableName, TRUE, TRUE) .AND. ;
+                                      Used(tableName)
+                        ENDIF
+                    ENDIF
+                    IF !opened .AND. !OpenArea(tableName)
+                        THROW Error{"Could not open CREATE VIEW source table: " + tableName}
+                    ENDIF
+                    openedTables:Add(tableName)
+                ENDIF
+                AAdd(tableNames, tableName)
+            NEXT
+
+            VAR schemaCache := Dictionary<STRING, ARRAY>{StringComparer.OrdinalIgnoreCase}
+            VAR projections := ExpandSelectWildcards(context, tableNames, schemaCache)
+            VAR expressions := List<SqlExpressionContext>{projections:Count}
+            VAR aliases := List<STRING>{projections:Count}
+            FOREACH VAR projection IN projections
+                expressions:Add(projection:Expression)
+                aliases:Add(projection:Alias)
+            NEXT
+            RETURN ResolveSelectProjectionNames(expressions, aliases)
+        FINALLY
+            FOR LOCAL i := openedTables:Count - 1 AS INT DOWNTO 0
+                VAR rdd := SqlWorkarea.TryGetRdd(openedTables[i])
+                IF rdd != NULL
+                    RuntimeState.Workareas:CloseArea(rdd:Area)
+                ENDIF
+            NEXT
+            sourceWorkAreaScope:Dispose()
+            derivedScope:Dispose()
+            areaScope:Restore()
+        END TRY
 END CLASS
 
 END NAMESPACE

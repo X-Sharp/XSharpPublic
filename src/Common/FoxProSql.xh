@@ -28,8 +28,10 @@
 #command CREATE [SQL] VIEW <*clauses*>                     => __SqlCreateView(<"udc">)
 
 // SQL Drop Commands
+// Precedence: most-specific forms defined last = tried first.
 #command DROP TABLE <(table)>                               => __SqlDropTable(<"table">)
-#command DROP VIEW <(view)>                                => __SqlDropView(<"view">)
+#command DROP TABLE <(table)> RECYCLE                       => __SqlDropTable(<"table">, .T.)
+#command DROP VIEW <(view)>                                 => __SqlDropView(<"view">)
 
 
 // DML Commands
@@ -42,8 +44,11 @@
 #command INSERT INTO <(table)> FROM MEMVAR => ;
     __SqlInsertMemVar(<"table"> )
 
-#command INSERT INTO <(table)> [( <(f1)> [, <(fn)> ] )]  VALUES (  <(v1)> [, <(vn)> ] )     => ;
-    __SqlInsertValues(<"table"> , { <"f1"> [, <"fn"> ] },  { <v1> [, <vn> ] } )
+#command INSERT INTO <(table)> VALUES ( <(v1)> [, <(vn)> ] ) => ;
+    __SqlInsertValues(<"table"> , {}, { <v1> [, <vn> ] } )
+
+#command INSERT INTO <(table)> ( <(f1)> [, <(fn)> ] ) VALUES ( <(v1)> [, <(vn)> ] ) => ;
+    __SqlInsertValues(<"table"> , { <"f1"> [, <"fn"> ] }, { <v1> [, <vn> ] } )
 
 #command INSERT INTO <(table)>  FROM ARRAY <ArrayName>   => ;
     __SqlInsertFromArray( <"table">,  <ArrayName>)
@@ -51,8 +56,11 @@
 #command INSERT INTO <(table)> FROM NAME <ObjectName>   => ;
     __SqlInsertFromObject(<"table"> , <ObjectName> )
 
-#command INSERT INTO <(table)> [( <(f1)> [, <(fn)> ] )] <s:SELECT> <*moreclauses*>   => ;
-    __SqlInsertFromSQL(<"udc">, <"table"> , { <"f1"> [, <"fn"> ] },  <"s">+" "+<"moreclauses"> )
+#command INSERT INTO <(table)> <s:SELECT> <*moreclauses*> => ;
+    __SqlInsertFromSQL(<"udc">, <"table"> , {}, <"s">+" "+<"moreclauses"> )
+
+#command INSERT INTO <(table)> ( <(f1)> [, <(fn)> ] ) <s:SELECT> <*moreclauses*> => ;
+    __SqlInsertFromSQL(<"udc">, <"table"> , { <"f1"> [, <"fn"> ] }, <"s">+" "+<"moreclauses"> )
 
 // Preserve the X# procedural DELETE WHERE spelling.
 #command DELETE WHERE <*predicate*> => DELETE FOR <predicate>

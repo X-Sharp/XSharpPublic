@@ -10,7 +10,8 @@ USING XSharp.Data
 USING XSharp.Data.Query
 USING XSharp.VFP
 
-#include "FoxProSql.xh"
+#undef FOXPROSQL_XH
+#include "..\..\Common\FoxProSql.xh"
 
 GLOBAL SqlExpressionEvaluationCount := 0 AS INT
 
@@ -5625,5 +5626,281 @@ FUNCTION TestSinglePassCorrelatedScalarAndInMemoryExists(disableOptimizations AS
                 (a)->DbCloseArea()
             ENDIF
         NEXT
+    END TRY
+    RETURN
+
+CLASS SqlInsertTestPoco
+    PUBLIC PROPERTY Id AS INT AUTO
+    PUBLIC PROPERTY Label AS STRING AUTO
+    CONSTRUCTOR(id AS INT, label AS STRING)
+        SELF:Id := id
+        SELF:Label := label
+        RETURN
+END CLASS
+
+CLASS SqlInsertTestCustom INHERIT XSharp.VFP.Custom
+    PUBLIC PROPERTY Id AS INT AUTO
+    CONSTRUCTOR(id AS INT)
+        SUPER()
+        SELF:Id := id
+        RETURN
+END CLASS
+
+FUNCTION TestDmlAndCatalogParity() AS VOID
+    LOCAL previousDefault := SetDefault() AS STRING
+    LOCAL dbDir := System.IO.Path.Combine(System.IO.Path.GetTempPath(), ;
+        "xs_dml_parity_" + System.Guid.NewGuid():ToString("N"):Substring(0, 8)) AS STRING
+    LOCAL dbName := "DmlParityDb" AS STRING
+    LOCAL dbPath := System.IO.Path.Combine(dbDir, dbName + ".dbc") AS STRING
+    TRY
+        System.IO.Directory.CreateDirectory(dbDir)
+        SetDefault(dbDir)
+
+        // 1. INSERT parity: _TALLY across all 5 forms, LOCALs, 2D arrays, non-Empty objects, validation.
+        CREATE CURSOR dml_ins (Id I, Label C(16))
+        CREATE CURSOR dml_src (Id I, Label C(16))
+        INSERT INTO dml_src VALUES (1, "Src1")
+        INSERT INTO dml_src VALUES (2, "Src2")
+        INSERT INTO dml_src VALUES (3, "Src3")
+
+        // 1a. INSERT VALUES sets _TALLY = 1.
+        _TALLY := 0
+        INSERT INTO dml_ins VALUES (10, "ValuesRow")
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(1L, RuntimeState.Tally)
+
+        // 1b. INSERT FROM MEMVAR reads LOCAL variables and sets _TALLY = 1.
+        LOCAL Id := 20 AS INT
+        LOCAL Label := "LocalMemVar" AS STRING
+        _TALLY := 0
+        INSERT INTO dml_ins FROM MEMVAR
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(20, Id)
+        Xunit.Assert.Equal("LocalMemVar", Label)
+
+        // 1c. INSERT FROM NAME: Empty, plain X# class, VFP Custom subclass with dynamic property, and NULL rejection.
+        LOCAL oEmpty := CreateObject("Empty") AS OBJECT
+        AddProperty(oEmpty, "Id", 30)
+        AddProperty(oEmpty, "Label", "EmptyObj")
+        _TALLY := 0
+        INSERT INTO dml_ins FROM NAME oEmpty
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+
+        LOCAL oPoco := SqlInsertTestPoco{40, "PocoObj"} AS OBJECT
+        _TALLY := 0
+        INSERT INTO dml_ins FROM NAME oPoco
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+
+        LOCAL oCustom := SqlInsertTestCustom{50} AS OBJECT
+        AddProperty(oCustom, "Label", "CustomObj")
+        _TALLY := 0
+        INSERT INTO dml_ins FROM NAME oCustom
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+
+        LOCAL nullObjRejected := FALSE AS LOGIC
+        TRY
+            LOCAL oNull := NULL_OBJECT AS OBJECT
+            INSERT INTO dml_ins FROM NAME oNull
+        CATCH AS Exception
+            nullObjRejected := TRUE
+        END TRY
+        Xunit.Assert.True(nullObjRejected)
+
+        // 1d. INSERT FROM ARRAY: 1D array, 2D __FoxArray, nested X# array-of-arrays, and NULL rejection.
+        LOCAL a1d := { 60, "Arr1D" } AS ARRAY
+        _TALLY := 0
+        INSERT INTO dml_ins FROM ARRAY a1d
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+
+        DIMENSION a2d[2, 2]
+        a2d[1, 1] := 70 ; a2d[1, 2] := "Fox2D_1"
+        a2d[2, 1] := 71 ; a2d[2, 2] := "Fox2D_2"
+        _TALLY := 0
+        INSERT INTO dml_ins FROM ARRAY a2d
+        Xunit.Assert.Equal(2, (INT)_TALLY)
+
+        LOCAL aNested := { {80, "Nest1"}, {81, "Nest2"}, {82, "Nest3"} } AS ARRAY
+        _TALLY := 0
+        INSERT INTO dml_ins FROM ARRAY aNested
+        Xunit.Assert.Equal(3, (INT)_TALLY)
+
+        LOCAL nullArrRejected := FALSE AS LOGIC
+        TRY
+            LOCAL aNull := NULL_ARRAY AS ARRAY
+            INSERT INTO dml_ins FROM ARRAY aNull
+        CATCH AS Exception
+            nullArrRejected := TRUE
+        END TRY
+        Xunit.Assert.True(nullArrRejected)
+
+        // 1e. INSERT SELECT reads LOCAL variable and sets _TALLY = 2.
+        LOCAL localLimit := 2 AS INT
+        _TALLY := 0
+        INSERT INTO dml_ins (Id, Label) SELECT Id, Label FROM dml_src WHERE Id <= m.localLimit
+        Xunit.Assert.Equal(localLimit, (INT)_TALLY)
+
+        SELECT Id, Label FROM dml_ins ORDER BY Id INTO CURSOR dml_check
+        VerifyTable(13, "All 5 INSERT forms should write expected rows", FALSE, ;
+            { {1, "Src1"}, {2, "Src2"}, {10, "ValuesRow"}, {20, "LocalMemVar"}, ;
+              {30, "EmptyObj"}, {40, "PocoObj"}, {50, "CustomObj"}, {60, "Arr1D"}, ;
+              {70, "Fox2D_1"}, {71, "Fox2D_2"}, {80, "Nest1"}, {81, "Nest2"}, {82, "Nest3"} })
+
+        // 2. INSERT VALUES validation: mismatched counts and unknown column must throw with 0 stray rows.
+        LOCAL rowsBefore := (LONG)("dml_ins")->RecCount() AS LONG
+        LOCAL errCount := 0 AS INT
+        TRY
+            INSERT INTO dml_ins (Id, Label) VALUES (99)
+        CATCH AS Exception
+            errCount++
+        END TRY
+        TRY
+            INSERT INTO dml_ins (Id) VALUES (99, "Extra")
+        CATCH AS Exception
+            errCount++
+        END TRY
+        TRY
+            INSERT INTO dml_ins VALUES (99)
+        CATCH AS Exception
+            errCount++
+        END TRY
+        TRY
+            INSERT INTO dml_ins VALUES (99, "X", 123)
+        CATCH AS Exception
+            errCount++
+        END TRY
+        TRY
+            INSERT INTO dml_ins (Id, NoSuchCol) VALUES (99, "X")
+        CATCH AS Exception
+            errCount++
+        END TRY
+        Xunit.Assert.Equal(5, errCount)
+        Xunit.Assert.Equal(rowsBefore, (LONG)("dml_ins")->RecCount())
+        DbSelectArea("dml_ins")
+        Xunit.Assert.Equal(0, (INT)ALen(DbRLockList()))
+
+        // 3. Free-table DROP TABLE (without active DBC): closed, own alias + RECYCLE, alternate alias, missing, cursor.
+        CREATE TABLE DmlFreeClosed (Id I)
+        LOCAL freeClosedPath := (STRING)("DmlFreeClosed")->DbInfo(DBI_FULLPATH) AS STRING
+        DbCloseArea("DmlFreeClosed")
+        DROP TABLE DmlFreeClosed
+        Xunit.Assert.False(System.IO.File.Exists(freeClosedPath))
+
+        CREATE TABLE DmlFreeRecycle (Id I)
+        LOCAL freeRecyclePath := (STRING)("DmlFreeRecycle")->DbInfo(DBI_FULLPATH) AS STRING
+        DROP TABLE DmlFreeRecycle RECYCLE
+        Xunit.Assert.False(Used("DmlFreeRecycle"))
+        Xunit.Assert.False(System.IO.File.Exists(freeRecyclePath))
+
+        CREATE TABLE DmlFreeAlt (Id I)
+        LOCAL freeAltPath := (STRING)("DmlFreeAlt")->DbInfo(DBI_FULLPATH) AS STRING
+        DbCloseArea("DmlFreeAlt")
+        Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", freeAltPath, "alt_free_alias", TRUE, FALSE))
+        DROP TABLE DmlFreeAlt
+        Xunit.Assert.False(Used("alt_free_alias"))
+        Xunit.Assert.False(System.IO.File.Exists(freeAltPath))
+
+        LOCAL cursorDropRejected := FALSE AS LOGIC
+        TRY
+            DROP TABLE dml_ins
+        CATCH AS Exception
+            cursorDropRejected := TRUE
+        END TRY
+        Xunit.Assert.True(cursorDropRejected)
+
+        LOCAL missingDropRejected := FALSE AS LOGIC
+        TRY
+            DROP TABLE NoSuchFreeTable99
+        CATCH AS Exception
+            missingDropRejected := TRUE
+        END TRY
+        Xunit.Assert.True(missingDropRejected)
+
+        // 4. DBC tests: long field INSERT FROM MEMVAR, CREATE VIEW wildcard (*) expansion, DBC DROP TABLE with alternate/AGAIN aliases and FREE table.
+        Xunit.Assert.True(XSharp.RDD.Dbc.Create(dbPath))
+        Xunit.Assert.True(XSharp.RDD.Dbc.Open(dbPath, FALSE, FALSE, FALSE))
+        XSharp.RDD.Dbc.Select(dbName)
+
+        CREATE TABLE DmlLongTbl (Id I, LongDescription C(20))
+        LOCAL LongDescription := "LongFieldValue" AS STRING
+        Id := 5
+        INSERT INTO DmlLongTbl FROM MEMVAR
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        DbSelectArea("DmlLongTbl")
+        DbGoTop()
+        Xunit.Assert.Equal(5, (INT)FieldGet(1))
+        Xunit.Assert.Equal(LongDescription, AllTrim((STRING)FieldGet(2)))
+
+        CREATE TABLE DmlViewA (Id I, Label C(12))
+        INSERT INTO DmlViewA VALUES (1, "One")
+        INSERT INTO DmlViewA VALUES (2, "Two")
+
+        CREATE TABLE DmlViewB (Id I, Extra C(12))
+        INSERT INTO DmlViewB VALUES (1, "ExOne")
+        INSERT INTO DmlViewB VALUES (2, "ExTwo")
+        DbCloseArea("DmlViewB")
+        Xunit.Assert.False(Used("DmlViewB"))
+
+        // Wildcard CREATE VIEW against a closed DBC table must expand real columns and leave source closed.
+        CREATE SQL VIEW WildViewAll AS SELECT * FROM DmlViewB WHERE Id = 2
+        Xunit.Assert.False(Used("DmlViewB"))
+        VAR wildAllView := XSharp.RDD.DbcManager.ActiveDatabase:FindView("WildViewAll")
+        Xunit.Assert.NotNull(wildAllView)
+        Xunit.Assert.Equal(2, wildAllView:Fields:Count)
+        Xunit.Assert.Equal("ID", wildAllView:Fields[0]:ObjectName:ToUpperInvariant())
+        Xunit.Assert.Equal("EXTRA", wildAllView:Fields[1]:ObjectName:ToUpperInvariant())
+        SELECT * FROM WildViewAll INTO CURSOR dml_check
+        VerifyTable(1, "Wildcard CREATE VIEW should return expected rows", FALSE, { {2, "ExTwo"} })
+
+        // Wildcard + aliased column join view.
+        CREATE SQL VIEW WildViewJoin AS SELECT a.*, b.Extra AS DispExtra FROM DmlViewA a INNER JOIN DmlViewB b ON a.Id = b.Id
+        VAR wildJoinView := XSharp.RDD.DbcManager.ActiveDatabase:FindView("WildViewJoin")
+        Xunit.Assert.NotNull(wildJoinView)
+        Xunit.Assert.Equal(3, wildJoinView:Fields:Count)
+        Xunit.Assert.Equal("ID", wildJoinView:Fields[0]:ObjectName:ToUpperInvariant())
+        Xunit.Assert.Equal("LABEL", wildJoinView:Fields[1]:ObjectName:ToUpperInvariant())
+        Xunit.Assert.Equal("DISPEXTRA", wildJoinView:Fields[2]:ObjectName:ToUpperInvariant())
+        SELECT * FROM WildViewJoin ORDER BY Id INTO CURSOR dml_check
+        VerifyTable(2, "Join wildcard CREATE VIEW should project expanded and aliased columns", FALSE, ;
+            { {1, "One", "ExOne"}, {2, "Two", "ExTwo"} })
+
+        // DROP TABLE on a DBC table open under an alternate alias AND opened AGAIN in a second area.
+        CREATE TABLE DmlDropDbc (Id I)
+        LOCAL dropDbcPath := (STRING)("DmlDropDbc")->DbInfo(DBI_FULLPATH) AS STRING
+        DbCloseArea("DmlDropDbc")
+        Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", dropDbcPath, "alt_dbc_1", TRUE, FALSE))
+        Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", dropDbcPath, "alt_dbc_2", TRUE, TRUE))
+        DROP TABLE DmlDropDbc RECYCLE
+        Xunit.Assert.False(Used("alt_dbc_1"))
+        Xunit.Assert.False(Used("alt_dbc_2"))
+        Xunit.Assert.False(System.IO.File.Exists(dropDbcPath))
+        Xunit.Assert.Null(XSharp.RDD.DbcManager.ActiveDatabase:FindTable("DmlDropDbc"))
+
+        // DROP TABLE on a FREE table while a DBC is active.
+        CREATE TABLE DmlFreeInDbc FREE (Id I)
+        LOCAL freeInDbcPath := (STRING)("DmlFreeInDbc")->DbInfo(DBI_FULLPATH) AS STRING
+        DROP TABLE DmlFreeInDbc
+        Xunit.Assert.False(Used("DmlFreeInDbc"))
+        Xunit.Assert.False(System.IO.File.Exists(freeInDbcPath))
+    FINALLY
+        FOREACH VAR a IN <STRING>{"dml_ins", "dml_src", "dml_check", "DmlLongTbl", "DmlViewA", "DmlViewB", ;
+                                   "DmlFreeClosed", "DmlFreeRecycle", "DmlFreeAlt", "alt_free_alias", ;
+                                   "DmlDropDbc", "alt_dbc_1", "alt_dbc_2", "DmlFreeInDbc"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+        TRY
+            XSharp.RDD.Dbc.Close(dbName)
+        CATCH AS Exception
+            NOP
+        END TRY
+        SetDefault(previousDefault)
+        IF System.IO.Directory.Exists(dbDir)
+            TRY
+                System.IO.Directory.Delete(dbDir, TRUE)
+            CATCH AS Exception
+                NOP
+            END TRY
+        ENDIF
     END TRY
     RETURN

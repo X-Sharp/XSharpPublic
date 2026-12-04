@@ -17,20 +17,8 @@ USING System.IO
 USING System.Linq
 USING System.Text
 [NeedsAccessToLocals(FALSE)];
-FUNCTION __SqlDropTable(sTable AS STRING) AS LOGIC
-    VAR areaScope := SqlWorkAreaScope.Capture()
-    LOCAL tableAlias := System.IO.Path.GetFileNameWithoutExtension(AllTrim(sTable)) AS STRING
-    TRY
-        IF Used(tableAlias)
-            DbCloseArea(tableAlias)
-        ENDIF
-        IF !XSharp.RDD.DbcManager.RemoveTable(AllTrim(sTable), TRUE, FALSE)
-            THROW Error{"Could not drop table: " + sTable}
-        ENDIF
-        RETURN TRUE
-    FINALLY
-        areaScope:Restore()
-    END TRY
+FUNCTION __SqlDropTable(sTable AS STRING, lRecycle := FALSE AS LOGIC) AS LOGIC
+    RETURN FoxEmbeddedSQL.DropTable(sTable, lRecycle)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
@@ -42,19 +30,7 @@ FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
         THROW Error{"CREATE VIEW currently supports local views without REMOTE, CONNECTION, or SHARE options"}
     ENDIF
     VAR context := FoxEmbeddedSQL.ParseSqlSelect(viewContext:SelectSql)
-    LOCAL fields := List<STRING>{} AS List<STRING>
-    IF context:FieldSelectionList != NULL
-        FOREACH VAR selection IN context:FieldSelectionList
-            IF !String.IsNullOrWhiteSpace(selection:Alias)
-                fields:Add(selection:Alias)
-            ELSEIF selection:Expression IS SqlNameExpressionContext VAR nameExpression .AND. ;
-                   !String.IsNullOrWhiteSpace(nameExpression:Name) .AND. nameExpression:Name != "*"
-                fields:Add(nameExpression:Name)
-            ELSE
-                fields:Add(FoxEmbeddedSQL.SqlExpressionToFieldName(selection:Expression))
-            ENDIF
-        NEXT
-    ENDIF
+    VAR fields := FoxEmbeddedSQL.ResolveCreateViewFieldNames(context)
     IF !XSharp.RDD.DbcManager.AddView(viewContext:Name, viewContext:SelectSql, fields)
         THROW Error{"Could not create view: " + viewContext:Name}
     ENDIF
@@ -93,12 +69,11 @@ FUNCTION __SqlDelete(sCommand AS STRING) AS LOGIC
     RETURN FoxEmbeddedSQL.ExecuteDelete(deleteContext)
 
 [NeedsAccessToLocals(FALSE)];
-FUNCTION __SqlInsertMemVar(sTable as STRING) AS LOGIC
-    // FoxPro opens the table when needed and keeps it open
-    // FoxPro only writes memvars that exist and also uses locals
-    // Note that FoxPro does "optimistic" type conversions
-    IF ! FoxEmbeddedSQL.OpenArea(sTable)
-        return FALSE
+FUNCTION __SqlInsertMemVar(sTable AS STRING) AS LOGIC
+    // FoxPro opens the table when needed and keeps it open.
+    // FoxPro only writes memvars/locals that exist and uses optimistic type conversions.
+    IF !FoxEmbeddedSQL.OpenArea(sTable)
+        RETURN FALSE
     ENDIF
     VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT FROM MEMVAR target")
     SqlWorkarea.AppendChecked(targetRdd, TRUE)
@@ -106,93 +81,179 @@ FUNCTION __SqlInsertMemVar(sTable as STRING) AS LOGIC
         LOCAL nMax := targetRdd:FieldCount AS LONG
         FOR LOCAL nFld := 1 AS LONG TO nMax
             VAR fieldInfo := targetRdd:GetField(nFld)
-            VAR uValue := XSharp.MemVar.GetSafe(fieldInfo:Name)
-            IF !IsNil(uValue)
-                VAR converted := FoxEmbeddedSQL.ConvertForField(fieldInfo, uValue)
-                SqlWorkarea.PutValueChecked(targetRdd, nFld, IIF(converted:IsNull, NULL, (OBJECT)converted))
+            LOCAL uValue := NIL AS USUAL
+            LOCAL found := FALSE AS LOGIC
+            IF !String.IsNullOrEmpty(fieldInfo:Alias)
+                found := XSharp.MemVar.TryGet(fieldInfo:Alias, OUT uValue)
+            ENDIF
+            IF !found
+                found := XSharp.MemVar.TryGet(fieldInfo:Name, OUT uValue)
+            ENDIF
+            IF found .AND. !IsNil(uValue)
+                FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, fieldInfo, uValue, FALSE)
             ENDIF
         NEXT
     FINALLY
         targetRdd:UnLock(0)
     END TRY
+    FoxEmbeddedSQL.SetSqlTally(1)
     RETURN Used()
 
 
-FUNCTION __SqlInsertFromObject(sTable as STRING, oValues as Object) AS Logic
-    // FoxPro opens the table when needed and keeps it open
-    // FoxPro enumerates the properties from the object and writes the properties that
-    // have a name in the current area
-    // Note that FoxPro does "optimistic" type conversions
-    IF ! FoxEmbeddedSQL.OpenArea(sTable)
-        return FALSE
+FUNCTION __SqlInsertFromObject(sTable AS STRING, oValues AS OBJECT) AS LOGIC
+    // FoxPro opens the table when needed and keeps it open.
+    // Enumerates properties from Empty, VFP subclasses, or .NET/X# objects and writes
+    // matching fields using optimistic type conversions.
+    IF oValues == NULL_OBJECT
+        THROW Error{"INSERT FROM NAME requires a non-null object"}
+    ENDIF
+    IF !FoxEmbeddedSQL.OpenArea(sTable)
+        RETURN FALSE
     ENDIF
     VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT FROM NAME target")
     SqlWorkarea.AppendChecked(targetRdd, TRUE)
     TRY
         IF oValues IS XSharp.VFP.Empty VAR eValue
-            VAR props := eValue:Properties
-            FOREACH VAR prop IN props
+            FOREACH VAR prop IN eValue:Properties
                 VAR pos := targetRdd:FieldIndex(prop:Name)
                 IF pos > 0
-                    VAR converted := FoxEmbeddedSQL.ConvertForField(targetRdd:GetField(pos), prop:Value)
-                    SqlWorkarea.PutValueChecked(targetRdd, pos, IIF(converted:IsNull, NULL, (OBJECT)converted))
+                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, pos, targetRdd:GetField(pos), prop:Value, FALSE)
+                ENDIF
+            NEXT
+        ELSE
+            FOREACH VAR propName IN FoxEmbeddedSQL.CollectObjectPropertyNames(oValues)
+                VAR pos := targetRdd:FieldIndex(propName)
+                IF pos > 0
+                    VAR propValue := IVarGet(oValues, propName)
+                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, pos, targetRdd:GetField(pos), propValue, FALSE)
                 ENDIF
             NEXT
         ENDIF
     FINALLY
         targetRdd:UnLock(0)
     END TRY
+    FoxEmbeddedSQL.SetSqlTally(1)
     RETURN Used()
 
-FUNCTION __SqlInsertFromArray(sTable as STRING, aValues as ARRAY) AS LOGIC
-    // FoxPro opens the table when needed and keeps it open
-    // FoxPro walks the array and assigns values
-    // Note that FoxPro does "optimistic" type conversions
-    IF ! FoxEmbeddedSQL.OpenArea(sTable)
-        return FALSE
+FUNCTION __SqlInsertFromArray(sTable AS STRING, aValues AS ARRAY) AS LOGIC
+    // FoxPro opens the table when needed and keeps it open.
+    // Supports 1D arrays, multi-dimensional __FoxArray, and nested 2D arrays.
+    IF aValues == NULL_ARRAY
+        THROW Error{"INSERT FROM ARRAY requires a non-null array"}
+    ENDIF
+    IF !FoxEmbeddedSQL.OpenArea(sTable)
+        RETURN FALSE
     ENDIF
     VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT FROM ARRAY target")
+    LOCAL fieldCount := targetRdd:FieldCount AS LONG
+    LOCAL insertedCount := 0 AS LONG
+
+    IF aValues IS __FoxArray VAR foxArr .AND. foxArr:MultiDimensional
+        LOCAL rowCount := foxArr:Rows AS LONG
+        LOCAL colCount := Math.Min(fieldCount, foxArr:Columns) AS LONG
+        FOR LOCAL row := 1 AS LONG TO rowCount
+            SqlWorkarea.AppendChecked(targetRdd, TRUE)
+            TRY
+                FOR LOCAL col := 1 AS LONG TO colCount
+                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, col, targetRdd:GetField(col), ;
+                        foxArr[row, col], FALSE)
+                NEXT
+            FINALLY
+                targetRdd:UnLock(0)
+            END TRY
+            insertedCount++
+        NEXT
+    ELSEIF ALen(aValues) > 0 .AND. IsArray(aValues[1])
+        LOCAL rowCount := (LONG)ALen(aValues) AS LONG
+        FOR LOCAL row := 1 AS LONG TO rowCount
+            VAR rowElement := aValues[(DWORD)row]
+            IF !IsArray(rowElement)
+                THROW Error{__VfpStr(VFPErrors.VFP_MULTI_DIM_EXPECTED, nameof(aValues))}
+            ENDIF
+            LOCAL rowValues := (ARRAY)rowElement AS ARRAY
+            LOCAL colCount := (LONG)Math.Min((DWORD)fieldCount, ALen(rowValues)) AS LONG
+            SqlWorkarea.AppendChecked(targetRdd, TRUE)
+            TRY
+                FOR LOCAL col := 1 AS LONG TO colCount
+                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, col, targetRdd:GetField(col), ;
+                        rowValues[(DWORD)col], FALSE)
+                NEXT
+            FINALLY
+                targetRdd:UnLock(0)
+            END TRY
+            insertedCount++
+        NEXT
+    ELSE
+        SqlWorkarea.AppendChecked(targetRdd, TRUE)
+        TRY
+            LOCAL nMax := (LONG)Math.Min((DWORD)fieldCount, ALen(aValues)) AS LONG
+            FOR LOCAL nFld := 1 AS LONG TO nMax
+                FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, targetRdd:GetField(nFld), ;
+                    aValues[(DWORD)nFld], FALSE)
+            NEXT
+        FINALLY
+            targetRdd:UnLock(0)
+        END TRY
+        insertedCount := 1
+    ENDIF
+
+    FoxEmbeddedSQL.SetSqlTally(insertedCount)
+    RETURN Used()
+
+FUNCTION __SqlInsertValues(sTable AS STRING, aFields AS ARRAY, aValues AS ARRAY) AS LOGIC
+    // FoxPro opens the table when needed and keeps it open.
+    IF !FoxEmbeddedSQL.OpenArea(sTable)
+        RETURN FALSE
+    ENDIF
+    VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT VALUES target")
+    LOCAL explicitColumnCount := (LONG)ALen(aFields) AS LONG
+    LOCAL valueCount := (LONG)ALen(aValues) AS LONG
+    LOCAL targetPositions AS LONG[]
+    LOCAL targetFields AS RddFieldInfo[]
+
+    IF explicitColumnCount > 0
+        IF valueCount != explicitColumnCount
+            THROW Error{"The number of VALUES does not match the number of INSERT columns"}
+        ENDIF
+        targetPositions := LONG[]{explicitColumnCount}
+        targetFields := RddFieldInfo[]{explicitColumnCount}
+        FOR LOCAL i := 1 AS LONG TO explicitColumnCount
+            VAR fieldName := (STRING)aFields[(DWORD)i]
+            VAR pos := targetRdd:FieldIndex(fieldName)
+            IF pos == 0
+                THROW Error{"INSERT target column not found: " + fieldName}
+            ENDIF
+            targetPositions[i] := pos
+            targetFields[i] := targetRdd:GetField(pos)
+        NEXT
+    ELSE
+        LOCAL fieldCount := targetRdd:FieldCount AS LONG
+        IF valueCount > fieldCount
+            THROW Error{"Too many values specified for INSERT INTO " + sTable}
+        ELSEIF valueCount < fieldCount
+            THROW Error{"Not enough values specified for INSERT INTO " + sTable}
+        ENDIF
+        targetPositions := LONG[]{valueCount}
+        targetFields := RddFieldInfo[]{valueCount}
+        FOR LOCAL i := 1 AS LONG TO valueCount
+            targetPositions[i] := i
+            targetFields[i] := targetRdd:GetField(i)
+        NEXT
+    ENDIF
+
     SqlWorkarea.AppendChecked(targetRdd, TRUE)
     TRY
-        LOCAL nMax := (LONG)Math.Min((DWORD)targetRdd:FieldCount, ALen(aValues)) AS LONG
-        FOR LOCAL nFld := 1 AS LONG TO nMax
-            VAR converted := FoxEmbeddedSQL.ConvertForField(targetRdd:GetField(nFld), aValues[(DWORD)nFld])
-            SqlWorkarea.PutValueChecked(targetRdd, nFld, IIF(converted:IsNull, NULL, (OBJECT)converted))
+        FOR LOCAL i := 1 AS LONG TO valueCount
+            FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, targetPositions[i], targetFields[i], ;
+                aValues[(DWORD)i], TRUE)
         NEXT
     FINALLY
         targetRdd:UnLock(0)
     END TRY
-    RETURN Used()
-
-FUNCTION __SqlInsertValues(sTable as STRING, aFields as ARRAY, aValues as ARRAY) AS LOGIC
-    // FoxPro opens the table when needed and keeps it open
-    // what does foxpro do when aValues > # of fields
-    // what does foxpro do when aValues < # of fields
-    local i as DWORD
-    local nMax as DWORD
-    IF ! FoxEmbeddedSQL.OpenArea(sTable)
-        return FALSE
-    ENDIF
-    IF ALen(aFields) == 0 .and. ALen(aValues) > 0
-        nMax := ALen(aValues)
-        aFields := ArrayNew(ALen(aValues))
-        FOR i := 1 to nMax
-            aFields[i] := FieldName(i)
-        NEXT
-    ELSE
-        nMax := Min(ALen(aFields), ALen(aValues))
-    ENDIF
-    DbAppend()
-    TRY
-        FOR i := 1 to nMax
-            __FieldSet(aFields[i], aValues[i])
-        NEXT
-    FINALLY
-        DbUnLock()
-    END TRY
+    FoxEmbeddedSQL.SetSqlTally(1)
     RETURN TRUE
 
-[NeedsAccessToLocals(FALSE)];
+[NeedsAccessToLocals(TRUE)];
 FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, sSelect AS STRING) AS LOGIC
     VAR areaScope := SqlWorkAreaScope.Capture()
     LOCAL resultAlias := SqlTemporaryNames.NewAlias("SQLINSERT") AS STRING
@@ -246,14 +307,8 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
                 SqlWorkarea.AppendChecked(targetRdd, TRUE)
                 TRY
                     FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
-                        LOCAL targetPosition := targetPositions[columnIndex] AS LONG
-                        LOCAL sourceValue := values[columnIndex] AS USUAL
-                        IF sourceValue:IsNull
-                            SqlWorkarea.PutValueChecked(targetRdd, targetPosition, NULL)
-                        ELSE
-                            VAR converted := FoxEmbeddedSQL.ConvertForField(targetFields[columnIndex], sourceValue)
-                            SqlWorkarea.PutValueChecked(targetRdd, targetPosition, IIF(converted:IsNull, NULL, (OBJECT)converted))
-                        ENDIF
+                        FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, targetPositions[columnIndex], ;
+                            targetFields[columnIndex], values[columnIndex], TRUE)
                     NEXT
                 FINALLY
                     targetRdd:UnLock(0)
@@ -265,8 +320,7 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
                 ENDIF
             NEXT
         ENDIF
-        RuntimeState.Tally := insertedCount
-        _TALLY := insertedCount
+        FoxEmbeddedSQL.SetSqlTally(insertedCount)
         RETURN TRUE
     FINALLY
         SqlTableFiles.CloseAndDeleteCursor(resultAlias, resultPath)
@@ -448,6 +502,87 @@ END CLASS
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
+    INTERNAL STATIC METHOD DropTable(sTable AS STRING, lRecycle AS LOGIC) AS LOGIC
+        VAR areaScope := SqlWorkAreaScope.Capture()
+        LOCAL trimmed := AllTrim(sTable) AS STRING
+        TRY
+            IF String.IsNullOrEmpty(trimmed)
+                THROW Error{"DROP TABLE requires a table name"}
+            ENDIF
+            LOCAL tableAlias := Path.GetFileNameWithoutExtension(trimmed) AS STRING
+            VAR activeDbc := XSharp.RDD.DbcManager.ActiveDatabase
+            LOCAL dbcTable := IIF(activeDbc != NULL_OBJECT, activeDbc:FindTable(trimmed), NULL_OBJECT) AS XSharp.RDD.DbcTable
+            IF dbcTable != NULL_OBJECT
+                LOCAL dbcPath := dbcTable:Path AS STRING
+                IF String.IsNullOrEmpty(dbcPath)
+                    dbcPath := Path.Combine(Path.GetDirectoryName(activeDbc:FileName), trimmed + ".DBF")
+                ENDIF
+                SqlTableFiles.CloseWorkAreasForPath(dbcPath)
+                IF Used(tableAlias)
+                    DbCloseArea(tableAlias)
+                ENDIF
+                IF !XSharp.RDD.DbcManager.RemoveTable(trimmed, TRUE, lRecycle)
+                    THROW Error{"Could not drop table: " + sTable}
+                ENDIF
+                RETURN TRUE
+            ENDIF
+
+            LOCAL freePath := "" AS STRING
+            VAR openRdd := SqlWorkarea.TryGetRdd(tableAlias)
+            IF openRdd != NULL
+                LOCAL isTempObj := openRdd:Info(DBI_ISTEMPORARY, NULL) AS OBJECT
+                IF isTempObj IS LOGIC VAR isTemp .AND. isTemp
+                    THROW Error{"Cannot DROP TABLE on a temporary cursor: " + sTable}
+                ENDIF
+                freePath := (STRING)openRdd:Info(DBI_FULLPATH, NULL)
+            ENDIF
+            IF String.IsNullOrEmpty(freePath)
+                freePath := SqlTableFiles.ResolveTablePath(trimmed)
+            ENDIF
+            IF !File.Exists(freePath)
+                THROW Error{"Could not drop table: " + sTable}
+            ENDIF
+            SqlTableFiles.CloseWorkAreasForPath(freePath)
+            SqlTableFiles.DeleteTableFiles(freePath)
+            RETURN TRUE
+        FINALLY
+            areaScope:Restore()
+        END TRY
+
+    INTERNAL STATIC METHOD WriteInsertFieldValue(targetRdd AS IRdd, fieldPos AS INT, ;
+        fieldInfo AS RddFieldInfo, rawValue AS USUAL, preserveNullConstraint := FALSE AS LOGIC) AS VOID
+        IF preserveNullConstraint .AND. rawValue:IsNull
+            SqlWorkarea.PutValueChecked(targetRdd, fieldPos, NULL)
+            RETURN
+        ENDIF
+        VAR converted := ConvertForField(fieldInfo, rawValue)
+        SqlWorkarea.PutValueChecked(targetRdd, fieldPos, IIF(converted:IsNull, NULL, (OBJECT)converted))
+        RETURN
+
+    INTERNAL STATIC METHOD CollectObjectPropertyNames(oValues AS OBJECT) AS List<STRING>
+        VAR names := List<STRING>{}
+        VAR seen := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        AddObjectMemberNames(IvarList(oValues), seen, names)
+        IF oValues IS XSharp.IDynamicProperties
+            AddObjectMemberNames(OOPHelpers.IVarList(oValues:GetType()), seen, names)
+        ENDIF
+        RETURN names
+
+    PRIVATE STATIC METHOD AddObjectMemberNames(members AS ARRAY, seen AS HashSet<STRING>, ;
+        names AS List<STRING>) AS VOID
+        IF members == NULL_ARRAY
+            RETURN
+        ENDIF
+        FOREACH VAR item IN members
+            IF item != NIL
+                VAR name := item:ToString()
+                IF !String.IsNullOrEmpty(name) .AND. seen:Add(name)
+                    names:Add(name)
+                ENDIF
+            ENDIF
+        NEXT
+        RETURN
+
     INTERNAL STATIC METHOD ExecuteSelectIntoTemporaryCursor(selectCtx AS FoxSelectContext, ;
         aliasPrefix AS STRING, missingCursorError AS STRING, restoreWorkArea AS LOGIC, ;
         areaScope AS SqlWorkAreaScope, consumer AS Action<STRING>) AS VOID
@@ -507,8 +642,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 deletedCount := ExecuteSourceListDelete(targetAlias, sourceAlias, deleteContext:WhereClause)
             ENDIF
 
-            RuntimeState.Tally := deletedCount
-            _TALLY := deletedCount
+            SetSqlTally(deletedCount)
             RETURN TRUE
         FINALLY
             areaScope:Restore()

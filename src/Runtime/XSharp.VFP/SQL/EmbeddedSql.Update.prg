@@ -62,8 +62,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     executionContext, outerRuntimeState, aliases, updatePlan)
             ENDIF
 
-            RuntimeState.Tally := updatedCount
-            _TALLY := updatedCount
+            SetSqlTally(updatedCount)
             RETURN TRUE
         FINALLY
             sourceWorkAreaScope:Dispose()

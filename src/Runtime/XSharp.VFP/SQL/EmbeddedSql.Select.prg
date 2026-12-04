@@ -885,8 +885,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR resultRdd := SqlWorkarea.GetRddRequired(outputPlan:ResultTable, "SELECT result cursor")
         SqlWorkarea.SelectAreaFast(resultRdd:Area)
         resultRdd:GoTop()
-        RuntimeState.Tally := outputPlan:WrittenRowCount
-        _TALLY := outputPlan:WrittenRowCount
+        SetSqlTally(outputPlan:WrittenRowCount)
         RETURN
 
     PRIVATE STATIC METHOD CopySelectBranch(source AS FoxSelectContext, targetCursor AS STRING, ;
@@ -962,8 +961,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             THROW Error{__VfpStr(VFPErrors.VFP_VARIABLE_NOT_ARRAY, arrayName)}
         ENDIF
 
-        RuntimeState.Tally := rowCount
-        _TALLY := rowCount
+        SetSqlTally(rowCount)
 
         // VFP leaves both undefined targets and existing arrays untouched when
         // the SELECT produces no rows.
@@ -1030,8 +1028,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         SqlWorkarea.SelectAreaFast(targetRdd:Area)
         targetRdd:GoTop()
-        RuntimeState.Tally := rowCount
-        _TALLY := rowCount
+        SetSqlTally(rowCount)
         RETURN
 
 END CLASS

@@ -127,6 +127,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD CreateTables() AS VOID
             RunInEmbeddedSqlScope({ => TestCreateTables() }, FALSE)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DmlAndCatalogParity(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestDmlAndCatalogParity() }, disableOptimizations)
+            RETURN
     END CLASS
 
     PUBLIC CLASS SelectTests

@@ -245,6 +245,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RunInEmbeddedSqlScope({ => TestVfp9SelectCoreAndClauses() }, disableOptimizations)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ConvertAndSafetyGuards(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestConvertAndSafetyGuards() }, disableOptimizations)
+            RETURN
+
         [Fact];
         PUBLIC METHOD SelectUDC() AS VOID
             RunInEmbeddedSqlScope({ => TestSelectUDC() }, FALSE)

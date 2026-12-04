@@ -41,7 +41,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         schemaCache AS Dictionary<STRING, ARRAY>) AS ARRAY
         LOCAL structure AS ARRAY
         IF !schemaCache:TryGetValue(tableName, OUT structure)
-            structure := (tableName)->DbStruct()
+            LOCAL scope AS SqlWorkAreaScope
+            IF !SqlWorkAreaScope.TryEnter(tableName, OUT scope, OUT VAR _)
+                THROW Error{"Work area is not open for schema inspection: " + tableName}
+            ENDIF
+            TRY
+                structure := DbStruct()
+            FINALLY
+                scope:Restore()
+            END TRY
             schemaCache[tableName] := structure
         ENDIF
         RETURN structure
@@ -165,8 +173,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         IF !String.IsNullOrEmpty(expressionTable)
             LOCAL sourceTable := ResolveSourceTable(expressionTable, selectCtx:TableAliases) AS STRING
-            IF Used(sourceTable)
-                VAR fieldPosition := (sourceTable)->FieldPos(expressionField)
+            VAR sourceRdd := SqlWorkarea.TryGetRdd(sourceTable)
+            IF sourceRdd != NULL
+                VAR fieldPosition := sourceRdd:FieldIndex(expressionField)
                 IF fieldPosition > 0
                     RETURN GetCachedTableStruct(sourceTable, schemaCache)[fieldPosition]
                 ENDIF
@@ -177,9 +186,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF !String.IsNullOrEmpty(expressionField)
             FOR LOCAL tableIndex := 1 AS DWORD TO ALen(tableNames)
                 LOCAL currentTable := (STRING)tableNames[tableIndex] AS STRING
-                VAR fieldPosition := (currentTable)->FieldPos(expressionField)
-                IF fieldPosition > 0
-                    RETURN GetCachedTableStruct(currentTable, schemaCache)[fieldPosition]
+                VAR currentRdd := SqlWorkarea.TryGetRdd(currentTable)
+                IF currentRdd != NULL
+                    VAR fieldPosition := currentRdd:FieldIndex(expressionField)
+                    IF fieldPosition > 0
+                        RETURN GetCachedTableStruct(currentTable, schemaCache)[fieldPosition]
+                    ENDIF
                 ENDIF
             NEXT
         ENDIF
@@ -318,11 +330,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF IsTableOuterJoinNullable(selectCtx, resolvedTable)
                 RETURN TRUE
             ENDIF
-            IF Used(resolvedTable)
-                VAR fieldPos := (resolvedTable)->FieldPos(expression:Name)
+            VAR resolvedRdd := SqlWorkarea.TryGetRdd(resolvedTable)
+            IF resolvedRdd != NULL
+                VAR fieldPos := resolvedRdd:FieldIndex(expression:Name)
                 IF fieldPos > 0
-                    VAR sourceStruct := GetCachedTableStruct(resolvedTable, schemaCache)
-                    RETURN (((LONG)sourceStruct[fieldPos][6] & (LONG)DBFFieldFlags.Nullable) != 0)
+                    VAR fieldInfo := resolvedRdd:GetField(fieldPos)
+                    RETURN fieldInfo != NULL .AND. ((LONG)fieldInfo:Flags & (LONG)DBFFieldFlags.Nullable) != 0
                 ENDIF
             ENDIF
             RETURN TRUE
@@ -332,8 +345,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL nullable := TRUE AS LOGIC
         FOREACH VAR tableName IN selectCtx:TableList
             LOCAL currentTable := (STRING)tableName AS STRING
-            IF Used(currentTable)
-                VAR fieldPos := (currentTable)->FieldPos(expression:Name)
+            VAR currentRdd := SqlWorkarea.TryGetRdd(currentTable)
+            IF currentRdd != NULL
+                VAR fieldPos := currentRdd:FieldIndex(expression:Name)
                 IF fieldPos > 0
                     IF foundField
                         // Ambiguous names are rejected by normal resolution;
@@ -343,14 +357,29 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     IF IsTableOuterJoinNullable(selectCtx, currentTable)
                         nullable := TRUE
                     ELSE
-                        VAR sourceStruct := GetCachedTableStruct(currentTable, schemaCache)
-                        nullable := ((LONG)sourceStruct[fieldPos][6] & (LONG)DBFFieldFlags.Nullable) != 0
+                        VAR fieldInfo := currentRdd:GetField(fieldPos)
+                        nullable := fieldInfo != NULL .AND. ((LONG)fieldInfo:Flags & (LONG)DBFFieldFlags.Nullable) != 0
                     ENDIF
                     foundField := TRUE
                 ENDIF
             ENDIF
         NEXT
         RETURN IIF(foundField, nullable, TRUE)
+
+    PRIVATE STATIC METHOD GetTableStructField(tableName AS STRING, fieldPosition AS LONG, ;
+        schemaCache AS Dictionary<STRING, ARRAY>) AS ARRAY
+        IF schemaCache != NULL
+            RETURN GetCachedTableStruct(tableName, schemaCache)[fieldPosition]
+        ENDIF
+        LOCAL scope AS SqlWorkAreaScope
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT scope, OUT VAR _)
+            RETURN NULL
+        ENDIF
+        TRY
+            RETURN DbStruct()[fieldPosition]
+        FINALLY
+            scope:Restore()
+        END TRY
 
     PRIVATE STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, ;
@@ -371,35 +400,35 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 // During parent SELECT execution the materialized derived
                 // source is open and carries the authoritative expanded schema.
                 LOCAL derivedSource := ResolveSourceTable(nameExpression:Table, aliases) AS STRING
-                IF Used(derivedSource)
-                    VAR derivedFieldPosition := (derivedSource)->FieldPos(nameExpression:Name)
+                VAR derivedRdd := SqlWorkarea.TryGetRdd(derivedSource)
+                IF derivedRdd != NULL
+                    VAR derivedFieldPosition := derivedRdd:FieldIndex(nameExpression:Name)
                     IF derivedFieldPosition > 0
-                        RETURN IIF(schemaCache != NULL, ;
-                            GetCachedTableStruct(derivedSource, schemaCache)[derivedFieldPosition], ;
-                            (derivedSource)->DbStruct()[derivedFieldPosition])
+                        RETURN GetTableStructField(derivedSource, derivedFieldPosition, schemaCache)
                     ENDIF
                 ENDIF
                 RETURN InferDerivedTableFieldDefinition(derivedQuery, nameExpression:Name, subqueryResults, schemaCache)
             ENDIF
             LOCAL sourceTable := nameExpression:Table AS STRING
+            LOCAL sourceRdd := NULL AS IRdd
             IF String.IsNullOrEmpty(sourceTable)
                 FOREACH VAR tableAlias IN aliases
                     VAR candidateTable := tableAlias:Value
-                    VAR fieldPosition := (candidateTable)->FieldPos(nameExpression:Name)
-                    IF fieldPosition > 0
+                    VAR candidateRdd := SqlWorkarea.TryGetRdd(candidateTable)
+                    IF candidateRdd != NULL .AND. candidateRdd:FieldIndex(nameExpression:Name) > 0
                         sourceTable := candidateTable
+                        sourceRdd := candidateRdd
                         EXIT
                     ENDIF
                 NEXT
             ELSE
                 sourceTable := ResolveSourceTable(sourceTable, aliases)
+                sourceRdd := SqlWorkarea.TryGetRdd(sourceTable)
             ENDIF
-            IF !String.IsNullOrEmpty(sourceTable) .AND. Used(sourceTable)
-                VAR fieldPosition := (sourceTable)->FieldPos(nameExpression:Name)
+            IF sourceRdd != NULL
+                VAR fieldPosition := sourceRdd:FieldIndex(nameExpression:Name)
                 IF fieldPosition > 0
-                    RETURN IIF(schemaCache != NULL, ;
-                        GetCachedTableStruct(sourceTable, schemaCache)[fieldPosition], ;
-                        (sourceTable)->DbStruct()[fieldPosition])
+                    RETURN GetTableStructField(sourceTable, fieldPosition, schemaCache)
                 ENDIF
             ENDIF
             RETURN NULL

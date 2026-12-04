@@ -237,12 +237,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD ApplySingleTableUpdate(whereClause AS SqlExpressionContext, targetArea AS STRING, ;
         aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LONG
-        DbSelectArea(targetArea)
-        LOCAL recordCount := (LONG)RecCount() AS LONG
+        VAR targetRdd := SqlWorkarea.GetRddRequired(targetArea, "UPDATE target")
+        SqlWorkarea.SelectAreaFast(targetRdd:Area)
+        LOCAL recordCount := (LONG)targetRdd:RecCount AS LONG
         IF recordCount == 0
             RETURN 0
         ENDIF
-        LOCAL finalRecord := (LONG)RecNo() AS LONG
+        LOCAL finalRecord := (LONG)targetRdd:RecNo AS LONG
         LOCAL respectDeleted := SetDeleted() AS LOGIC
         LOCAL candidates := NULL AS RecordBitmap
         IF whereClause != NULL .AND. plan:CanUseBitmap .AND. RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
@@ -261,16 +262,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     EXIT
                 ENDIF
             ENDIF
-            IF PositionVisibleSqlRecord(targetArea, recordNumber, respectDeleted) .AND. EvaluateUpdateWhere(whereClause, aliases, plan)
-                ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults)
-                updatedCount++
-                finalRecord := recordNumber
+            IF PositionVisibleSqlRecord(targetRdd, recordNumber, respectDeleted)
+                SqlWorkarea.SelectAreaFast(targetRdd:Area)
+                IF EvaluateUpdateWhere(whereClause, aliases, plan)
+                    SqlWorkarea.SelectAreaFast(targetRdd:Area)
+                    ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults)
+                    updatedCount++
+                    finalRecord := recordNumber
+                ENDIF
             ENDIF
             recordNumber++
         ENDDO
-        LOCAL currentRecord := (LONG)(targetArea)->RecNo() AS LONG
-        IF currentRecord != finalRecord
-            DbGoto(finalRecord, targetArea)
+        IF (LONG)targetRdd:RecNo != finalRecord
+            targetRdd:GoTo((DWORD)finalRecord)
         ENDIF
         RETURN updatedCount
 
@@ -302,23 +306,26 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             sourceRowsByTarget := BuildSourceRowsByTargetRecord(sourceRows, targetSourceIndex)
         ENDIF
 
-        DbSelectArea(targetArea)
-        LOCAL targetRowCount := (LONG)RecCount() AS LONG
+        VAR targetRdd := SqlWorkarea.GetRddRequired(targetArea, "UPDATE target")
+        SqlWorkarea.SelectAreaFast(targetRdd:Area)
+        LOCAL targetRowCount := (LONG)targetRdd:RecCount AS LONG
         IF targetRowCount <= 0
             RETURN 0
         ENDIF
 
+        VAR sourceRdds := IIF(executionContext != NULL, SqlWorkarea.ResolveRdds(executionContext:TableList), NULL)
         LOCAL respectDeleted := SetDeleted() AS LOGIC
         VAR hashLookup := TryCreateUpdateSourceLookup(updateContext:WhereClause, targetInfo, ;
             executionContext, sourceRows, aliases, plan)
         FOR LOCAL targetRecord := 1 AS LONG TO targetRowCount
-            IF !PositionVisibleSqlRecord(targetArea, targetRecord, respectDeleted)
+            IF !PositionVisibleSqlRecord(targetRdd, targetRecord, respectDeleted)
                 LOOP
             ENDIF
             IF hashLookup != NULL
+                VAR firstSourceRdd := sourceRdds[1]
                 FOREACH VAR sourceRecord IN hashLookup:FindMatches()
-                    DbGoto(sourceRecord, executionContext:TableList[0])
-                    IF TryApplyUpdateRow(targetArea, targetRecord, updateContext:WhereClause, aliases, plan)
+                    firstSourceRdd:GoTo((DWORD)sourceRecord)
+                    IF TryApplyUpdateRow(targetRdd, targetRecord, updateContext:WhereClause, aliases, plan)
                         updatedCount++
                         EXIT
                     ENDIF
@@ -341,9 +348,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     ENDIF
 
                     IF executionContext != NULL
-                        PositionJoinSources(executionContext:TableList, sourceRow, outerRuntimeState)
+                        PositionJoinSources(executionContext:TableList, sourceRdds, sourceRow, outerRuntimeState)
                     ENDIF
-                    IF TryApplyUpdateRow(targetArea, targetRecord, updateContext:WhereClause, aliases, plan, outerRuntimeState?:NullExtendedTables)
+                    IF TryApplyUpdateRow(targetRdd, targetRecord, updateContext:WhereClause, aliases, plan, outerRuntimeState?:NullExtendedTables)
                         updatedCount++
                         EXIT
                     ENDIF
@@ -353,19 +360,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         outerRuntimeState?:ResetNullState()
         RETURN updatedCount
 
-    PRIVATE STATIC METHOD TryApplyUpdateRow(targetArea AS STRING, targetRecord AS LONG, ;
+    PRIVATE STATIC METHOD TryApplyUpdateRow(targetRdd AS IRdd, targetRecord AS LONG, ;
         whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS LOGIC
-        DbSelectArea(targetArea)
-        IF RecNo() != targetRecord
-            DbGoto(targetRecord)
+        SqlWorkarea.SelectAreaFast(targetRdd:Area)
+        IF (LONG)targetRdd:RecNo != targetRecord
+            targetRdd:GoTo((DWORD)targetRecord)
         ENDIF
         IF !EvaluateUpdateWhere(whereClause, aliases, plan, nullExtendedTables)
             RETURN FALSE
         ENDIF
-        DbSelectArea(targetArea)
-        IF RecNo() != targetRecord
-            DbGoto(targetRecord)
+        SqlWorkarea.SelectAreaFast(targetRdd:Area)
+        IF (LONG)targetRdd:RecNo != targetRecord
+            targetRdd:GoTo((DWORD)targetRecord)
         ENDIF
         ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults, nullExtendedTables)
         RETURN TRUE

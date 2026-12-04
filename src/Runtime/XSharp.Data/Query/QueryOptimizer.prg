@@ -77,7 +77,8 @@ END CLASS
 
 INTERNAL CLASS SqlOptimizerWorkAreaScope
     INTERNAL TableName AS STRING
-    INTERNAL SavedArea AS DWORD
+    INTERNAL TargetRdd AS IRdd
+    INTERNAL SavedScope AS SqlWorkAreaScope
     INTERNAL OpenedByOptimizer AS LOGIC
     INTERNAL SavedFilterActive AS LOGIC
     INTERNAL SavedFilterBlock AS ICodeblock
@@ -87,26 +88,32 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
 
     INTERNAL STATIC METHOD TryEnter(tableName AS STRING, scope OUT SqlOptimizerWorkAreaScope) AS LOGIC
         scope := NULL
-        LOCAL savedArea := DbSelect() AS DWORD
+        LOCAL savedScope := SqlWorkAreaScope.Capture() AS SqlWorkAreaScope
         LOCAL openedByOptimizer := FALSE AS LOGIC
-        IF !DbSelectArea(tableName)
+        LOCAL rdd := SqlWorkarea.TryGetRdd(tableName) AS IRdd
+        IF rdd != NULL
+            SqlWorkarea.SelectAreaFast(rdd:Area)
+        ELSE
             IF !DbUseArea(TRUE, "DBFVFP", tableName, tableName, TRUE, FALSE)
-                IF savedArea > 0
-                    DbSelectArea(savedArea)
-                ENDIF
+                savedScope:Restore()
                 RETURN FALSE
             ENDIF
             openedByOptimizer := TRUE
+            rdd := RuntimeState.DataSession:CurrentWorkarea
+            IF rdd == NULL
+                savedScope:Restore()
+                RETURN FALSE
+            ENDIF
         ENDIF
 
         VAR captured := SqlOptimizerWorkAreaScope{}
         captured:TableName := tableName
-        captured:SavedArea := savedArea
+        captured:TargetRdd := rdd
+        captured:SavedScope := savedScope
         captured:OpenedByOptimizer := openedByOptimizer
-        captured:SavedRecordNumber := (LONG)(tableName)->RecNo()
+        captured:SavedRecordNumber := (LONG)rdd:RecNo
         captured:SavedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
-        VAR rddObject := DbInfo(DBI_RDD_OBJECT)
-        IF rddObject IS Workarea VAR workarea
+        IF rdd IS Workarea VAR workarea
             IF workarea:FilterInfo != NULL
                 captured:SavedFilterActive := workarea:FilterInfo:Active
                 captured:SavedFilterBlock := workarea:FilterInfo:FilterBlock
@@ -115,33 +122,31 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
         ENDIF
         // Candidate generation evaluates the SQL predicate over the full table,
         // independent of a pre-existing workarea filter. Restore in FINALLY.
-        (tableName)->DbSetFilter(NULL)
+        DbSetFilter(NULL)
         scope := captured
         RETURN TRUE
 
     INTERNAL METHOD Restore() AS VOID
         IF SELF:OpenedByOptimizer
-            IF DbSelectArea(SELF:TableName)
+            IF SELF:TargetRdd != NULL
+                SqlWorkarea.SelectAreaFast(SELF:TargetRdd:Area)
                 DbCloseArea()
             ENDIF
-        ELSE
-            IF DbSelectArea(SELF:TableName)
-                IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != SELF:SavedOrder
-                    DbSetOrder(SELF:SavedOrder)
-                ENDIF
-                IF SELF:SavedFilterActive
-                    (SELF:TableName)->DbSetFilter(SELF:SavedFilterBlock, SELF:SavedFilterText)
-                ELSE
-                    (SELF:TableName)->DbSetFilter(NULL)
-                ENDIF
-                IF SELF:SavedRecordNumber > 0
-                    (SELF:TableName)->DbGoto(SELF:SavedRecordNumber)
-                ENDIF
+        ELSEIF SELF:TargetRdd != NULL
+            SqlWorkarea.SelectAreaFast(SELF:TargetRdd:Area)
+            IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != SELF:SavedOrder
+                DbSetOrder(SELF:SavedOrder)
+            ENDIF
+            IF SELF:SavedFilterActive
+                DbSetFilter(SELF:SavedFilterBlock, SELF:SavedFilterText)
+            ELSE
+                DbSetFilter(NULL)
+            ENDIF
+            IF SELF:SavedRecordNumber > 0
+                SELF:TargetRdd:GoTo((DWORD)SELF:SavedRecordNumber)
             ENDIF
         ENDIF
-        IF SELF:SavedArea > 0
-            DbSelectArea(SELF:SavedArea)
-        ENDIF
+        SELF:SavedScope:Restore()
         RETURN
 END CLASS
 
@@ -776,14 +781,14 @@ PUBLIC CLASS QueryOptimizer
             result:Length := recordCount
 
             // Apply filter and scan records
+            VAR targetRdd := scope:TargetRdd
             DbSetFilter(NULL)
-            (tableName)->DbSetFilter(filterExpr)
-            (tableName)->DbGoTop()
+            DbSetFilter(filterExpr)
+            targetRdd:GoTop()
 
-            DO WHILE !(tableName)->Eof()
-                VAR recNo := (LONG)(tableName)->RecNo()
-                result:SetMatchState(recNo, RecordBitmap.RecordMatchState.Match)
-                (tableName)->DbSkip(1)
+            DO WHILE !targetRdd:EoF
+                result:SetMatchState((LONG)targetRdd:RecNo, RecordBitmap.RecordMatchState.Match)
+                targetRdd:Skip(1)
             ENDDO
 
             RETURN result

@@ -130,16 +130,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN FALSE
 
-    PRIVATE STATIC METHOD RestoreRecordPosition(tableName AS STRING, savedRecNo AS LONG, ;
+    PRIVATE STATIC METHOD RestoreRecordPosition(oRdd AS IRdd, savedRecNo AS LONG, ;
         wasBof AS LOGIC, wasEof AS LOGIC) AS VOID
+        IF oRdd == NULL
+            RETURN
+        ENDIF
         IF wasBof .AND. !wasEof
-            (tableName)->DbGoTop()
-            (tableName)->DbSkip(-1)
+            oRdd:GoTop()
+            oRdd:Skip(-1)
         ELSEIF wasEof
-            (tableName)->DbGoBottom()
-            (tableName)->DbSkip(1)
+            oRdd:GoBottom()
+            oRdd:Skip(1)
         ELSE
-            DbGoto(savedRecNo, tableName)
+            oRdd:GoTo((DWORD)savedRecNo)
         ENDIF
         RETURN
 
@@ -324,10 +327,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN FALSE
             ENDIF
         ELSE
+            VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
             IF !(query:SelectList[0] IS SqlNameExpressionContext VAR selected) .OR. ;
                String.IsNullOrEmpty(selected:Table) .OR. !query:TableAliases:ContainsKey(selected:Table) .OR. ;
                !String.Equals(query:TableAliases[selected:Table], innerTable, StringComparison.OrdinalIgnoreCase) .OR. ;
-               (innerTable)->FieldPos(selected:Name) == 0
+               innerRdd == NULL .OR. innerRdd:FieldIndex(selected:Name) == 0
                 RETURN FALSE
             ENDIF
         ENDIF
@@ -384,7 +388,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN FALSE
             ENDIF
             VAR tableName := outerAliases[field:Table]
-            RETURN Used(tableName) .AND. (tableName)->FieldPos(field:Name) > 0
+            VAR tableRdd := SqlWorkarea.TryGetRdd(tableName)
+            RETURN tableRdd != NULL .AND. tableRdd:FieldIndex(field:Name) > 0
         ELSEIF expression IS SqlLiteralExpressionContext VAR literal
             VAR tokenType := literal:Token:Type
             RETURN tokenType == XTokenType.NUMERIC_CONST .OR. tokenType == XTokenType.STRING_CONST .OR. ;
@@ -442,25 +447,29 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD BuildMembershipCandidates(expression AS SqlSubqueryExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>, tableName AS STRING, ;
         subqueryResults := NULL AS SqlSubqueryResultStore) AS List<LONG>
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        LOCAL savedRecNo := (LONG)(tableName)->RecNo() AS LONG
-        LOCAL wasBof := (tableName)->Bof() AS LOGIC
-        LOCAL wasEof := (tableName)->Eof() AS LOGIC
+        LOCAL areaScope AS SqlWorkAreaScope
+        LOCAL tableRdd AS IRdd
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT areaScope, OUT tableRdd)
+            RETURN NULL
+        ENDIF
+        LOCAL savedRecNo := (LONG)tableRdd:RecNo AS LONG
+        LOCAL wasBof := tableRdd:BoF AS LOGIC
+        LOCAL wasEof := tableRdd:EoF AS LOGIC
         LOCAL candidates := NULL AS List<LONG>
         TRY
             VAR evaluationContext := SqlExpressionEvaluationContext{aliases, NULL, subqueryResults}
             VAR predicate := SqlExpressionExecutor.CompilePredicate(expression, evaluationContext)
             VAR bitmap := RecordBitmap{}
-            bitmap:Length := (LONG)(tableName)->RecCount()
+            bitmap:Length := (LONG)tableRdd:RecCount
             VAR visited := List<LONG>{}
-            (tableName)->DbGoTop()
-            DO WHILE !(tableName)->Eof()
-                LOCAL recordNumber := (LONG)(tableName)->RecNo() AS LONG
+            tableRdd:GoTop()
+            DO WHILE !tableRdd:EoF
+                LOCAL recordNumber := (LONG)tableRdd:RecNo AS LONG
                 visited:Add(recordNumber)
                 IF predicate:Evaluate() == SqlTriState.True
                     bitmap:SetMatchState(recordNumber, RecordBitmap.RecordMatchState.Match)
                 ENDIF
-                (tableName)->DbSkip(1)
+                tableRdd:Skip(1)
             ENDDO
             candidates := List<LONG>{}
             FOREACH VAR recordNumber IN visited
@@ -474,7 +483,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         CATCH AS Exception
             candidates := NULL
         FINALLY
-            RestoreRecordPosition(tableName, savedRecNo, wasBof, wasEof)
+            RestoreRecordPosition(tableRdd, savedRecNo, wasBof, wasEof)
             areaScope:Restore()
         END TRY
         RETURN candidates
@@ -504,12 +513,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         aliases AS Dictionary<STRING,STRING>, source AS STRING) AS VOID
         IF expression IS SqlNameExpressionContext VAR field .AND. !field:IsMemoryVariable(aliases)
             IF String.IsNullOrEmpty(field:Table)
-                IF (source)->FieldPos(field:Name) == 0 .AND. !XSharp.MemVar.TryGet(field:Name, OUT VAR _)
+                VAR sourceRdd := SqlWorkarea.TryGetRdd(source)
+                IF (sourceRdd == NULL .OR. sourceRdd:FieldIndex(field:Name) == 0) .AND. !XSharp.MemVar.TryGet(field:Name, OUT VAR _)
                     THROW Error{"EXISTS projection column not found: " + field:Name}
                 ENDIF
             ELSE
                 VAR tableName := ResolveSourceTable(field:Table, aliases)
-                IF !Used(tableName) .OR. (tableName)->FieldPos(field:Name) == 0
+                VAR tableRdd := SqlWorkarea.TryGetRdd(tableName)
+                IF tableRdd == NULL .OR. tableRdd:FieldIndex(field:Name) == 0
                     THROW Error{"EXISTS projection column not found: " + field:Name}
                 ENDIF
             ENDIF
@@ -523,6 +534,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD TryCollectSimpleGroupColumns(query AS FoxSelectContext, innerTable AS STRING, ;
         groupColumns OUT HashSet<STRING>) AS LOGIC
         groupColumns := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
+        IF innerRdd == NULL
+            RETURN FALSE
+        ENDIF
         FOREACH VAR groupItem IN query:GroupByItems
             VAR unwrapped := UnwrapParens(groupItem)
             IF !(unwrapped IS SqlNameExpressionContext VAR field) .OR. field:IsMemoryVariable(query:TableAliases)
@@ -534,7 +549,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     RETURN FALSE
                 ENDIF
             ENDIF
-            IF (innerTable)->FieldPos(field:Name) <= 0
+            IF innerRdd:FieldIndex(field:Name) <= 0
                 RETURN FALSE
             ENDIF
             groupColumns:Add(field:Name)
@@ -567,13 +582,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD ScanInnerTableForCorrelation(innerTable AS STRING, ;
         innerAliases AS Dictionary<STRING,STRING>, remainder AS SqlExpressionContext, ;
         fieldPositions AS INT[], onRow AS Action<USUAL[]>) AS VOID
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        LOCAL savedRecNo := (LONG)(innerTable)->RecNo() AS LONG
-        LOCAL wasBof := (innerTable)->Bof() AS LOGIC
-        LOCAL wasEof := (innerTable)->Eof() AS LOGIC
+        LOCAL areaScope AS SqlWorkAreaScope
+        LOCAL innerRdd AS IRdd
+        IF !SqlWorkAreaScope.TryEnter(innerTable, OUT areaScope, OUT innerRdd)
+            RETURN
+        ENDIF
+        LOCAL savedRecNo := (LONG)innerRdd:RecNo AS LONG
+        LOCAL wasBof := innerRdd:BoF AS LOGIC
+        LOCAL wasEof := innerRdd:EoF AS LOGIC
         TRY
-            DbSelectArea(innerTable)
-            LOCAL recordCount := (LONG)RecCount() AS LONG
+            LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
             IF recordCount <= 0
                 RETURN
             ENDIF
@@ -591,9 +609,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     IF bitmap:NextMatch(1) == 0
                         RETURN
                     ENDIF
-                    LOCAL activeOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
-                    LOCAL filterText := (STRING)DbInfo(DBI_DBFILTER) AS STRING
-                    useDirectBitmap := activeOrder == 0 .AND. String.IsNullOrWhiteSpace(filterText)
+                    useDirectBitmap := SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
                 ENDIF
             ENDIF
 
@@ -601,32 +617,32 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF useDirectBitmap
                 LOCAL nextRec := bitmap:NextMatch(1) AS LONG
                 DO WHILE nextRec > 0
-                    DbGoto(nextRec)
-                    IF !Eof() .AND. (!respectDeleted .OR. !Deleted()) .AND. ;
+                    innerRdd:GoTo((DWORD)nextRec)
+                    IF !innerRdd:EoF .AND. (!respectDeleted .OR. !innerRdd:Deleted) .AND. ;
                        (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
                         FOR LOCAL i := 1 AS INT TO fieldPositions:Length
-                            values[i] := (USUAL)FieldGet((DWORD)fieldPositions[i])
+                            values[i] := USUAL{innerRdd:GetValue(fieldPositions[i])}
                         NEXT
                         onRow(values)
                     ENDIF
                     nextRec := bitmap:NextMatch(nextRec + 1)
                 ENDDO
             ELSE
-                DbGoTop()
-                DO WHILE !Eof()
-                    LOCAL currentRec := (LONG)RecNo() AS LONG
+                innerRdd:GoTop()
+                DO WHILE !innerRdd:EoF
+                    LOCAL currentRec := (LONG)innerRdd:RecNo AS LONG
                     IF (bitmap == NULL .OR. bitmap:GetMatchState(currentRec) == RecordBitmap.RecordMatchState.Match) .AND. ;
                        (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
                         FOR LOCAL i := 1 AS INT TO fieldPositions:Length
-                            values[i] := (USUAL)FieldGet((DWORD)fieldPositions[i])
+                            values[i] := USUAL{innerRdd:GetValue(fieldPositions[i])}
                         NEXT
                         onRow(values)
                     ENDIF
-                    DbSkip(1)
+                    innerRdd:Skip(1)
                 ENDDO
             ENDIF
         FINALLY
-            RestoreRecordPosition(innerTable, savedRecNo, wasBof, wasEof)
+            RestoreRecordPosition(innerRdd, savedRecNo, wasBof, wasEof)
             areaScope:Restore()
         END TRY
         RETURN
@@ -634,6 +650,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD TryResolveInnerKeyFieldPositions(innerTable AS STRING, ;
         pairs AS IList<SqlEqualityKeyFieldPair>, innerAliases AS IDictionary<STRING,STRING>, ;
         leadingFieldPosition := 0 AS INT) AS INT[]
+        VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
+        IF innerRdd == NULL
+            RETURN NULL
+        ENDIF
         LOCAL offset := IIF(leadingFieldPosition > 0, 1, 0) AS INT
         VAR positions := INT[]{pairs:Count + offset}
         IF offset == 1
@@ -644,7 +664,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF !String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase)
                 RETURN NULL
             ENDIF
-            LOCAL pos := (INT)(innerTable)->FieldPos(pairs[i]:InnerField:Name) AS INT
+            LOCAL pos := (INT)innerRdd:FieldIndex(pairs[i]:InnerField:Name) AS INT
             IF pos <= 0
                 RETURN NULL
             ENDIF
@@ -798,7 +818,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
 
-        LOCAL valueFieldPos := (INT)(innerTable)->FieldPos(innerValue:Name) AS INT
+        VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
+        LOCAL valueFieldPos := IIF(innerRdd != NULL, (INT)innerRdd:FieldIndex(innerValue:Name), 0) AS INT
         IF valueFieldPos <= 0
             RETURN NULL
         ENDIF

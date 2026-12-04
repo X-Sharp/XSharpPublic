@@ -7,7 +7,9 @@
 USING System
 USING System.Collections.Generic
 USING XSharp.Data
+USING XSharp.Data.Query
 USING XSharp.Parsers
+USING XSharp.RDD
 USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.VFP
@@ -38,17 +40,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 // outer ExecuteSelect scope; branches 1..N materialize here.
                 VAR branch := CopySelectBranch(branchContexts[branchIndex], branchAlias, FALSE, branchIndex > 0)
                 ExecuteSelect(branch)
-                IF Used(branchAlias)
-                    branchPaths[branchIndex] := (STRING)(branchAlias)->DbInfo(DBI_FULLPATH)
-                ENDIF
+                VAR branchRdd := SqlWorkarea.GetRddRequired(branchAlias, "UNION branch cursor")
+                branchPaths[branchIndex] := (STRING)branchRdd:Info(DBI_FULLPATH, NULL)
+                SqlWorkarea.SelectAreaFast(branchRdd:Area)
+                VAR branchStruct := DbStruct()
 
                 IF branchIndex == 0
-                    mergedStruct := CloneUnionSchema((branchAlias)->DbStruct())
-                    unionRows := ReadUnionRows(branchAlias, mergedStruct)
+                    mergedStruct := CloneUnionSchema(branchStruct)
+                    unionRows := ReadUnionRows(branchRdd, mergedStruct)
                 ELSE
-                    VAR branchStruct := (branchAlias)->DbStruct()
                     MergeUnionSchemas(mergedStruct, branchStruct)
-                    VAR branchRows := ReadUnionRows(branchAlias, branchStruct)
+                    VAR branchRows := ReadUnionRows(branchRdd, branchStruct)
                     IF selectCtx:UnionAll[branchIndex - 1]
                         unionRows:AddRange(branchRows)
                     ELSE
@@ -63,10 +65,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             // Preserve existing work-area identity when replacing an open cursor.
             LOCAL existingResultArea := 0 AS DWORD
-            IF Used(resultAlias)
-                existingResultArea := (DWORD)Select(resultAlias)
-                (resultAlias)->DbCloseArea()
-                DbSelectArea(existingResultArea)
+            VAR existingRdd := SqlWorkarea.TryGetRdd(resultAlias)
+            IF existingRdd != NULL
+                existingResultArea := existingRdd:Area
+                RuntimeState.Workareas:CloseArea(existingResultArea)
+                SqlWorkarea.SelectAreaFast(existingResultArea)
             ENDIF
 
             LOCAL tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf") AS STRING
@@ -75,16 +78,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     THROW Error{"Could not create UNION result table: " + resultAlias}
                 ENDIF
 
+                VAR resultRdd := SqlWorkarea.GetRddRequired(resultAlias, "UNION result cursor")
+                VAR columnTypes := BuildColumnFieldTypes(mergedStruct)
                 IF selectCtx:OrderByClause:Count > 0
-                    WriteOrderedUnionRows(resultAlias, mergedStruct, unionRows, selectCtx:OrderByClause)
+                    WriteOrderedUnionRows(resultRdd, mergedStruct, columnTypes, unionRows, selectCtx:OrderByClause)
                 ELSE
                     FOREACH VAR row IN unionRows
-                        AppendSelectResult(resultAlias, mergedStruct, row)
+                        AppendSelectResult(resultRdd, columnTypes, row)
                     NEXT
                 ENDIF
 
-                DbSelectArea(resultAlias)
-                DbGoTop()
+                SqlWorkarea.SelectAreaFast(resultRdd:Area)
+                resultRdd:GoTop()
                 RuntimeState.Tally := unionRows:Count
                 _TALLY := unionRows:Count
             CATCH
@@ -114,8 +119,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN uniqueRows
 
-    PRIVATE STATIC METHOD WriteOrderedUnionRows(resultAlias AS STRING, firstStruct AS ARRAY, ;
-        unionRows AS List<USUAL[]>, orderByClause AS IList<FoxOrderByItem>) AS VOID
+    PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, firstStruct AS ARRAY, ;
+        columnTypes AS STRING[], unionRows AS List<USUAL[]>, orderByClause AS IList<FoxOrderByItem>) AS VOID
         LOCAL orderCount := orderByClause:Count AS INT
         LOCAL orderFieldIndices := INT[]{orderCount} AS INT[]
         FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
@@ -133,19 +138,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         orderedRows:Sort(SqlSelectResultRowComparer{orderByClause})
         FOREACH VAR orderedRow IN orderedRows
-            AppendSelectResult(resultAlias, firstStruct, orderedRow:Values)
+            AppendSelectResult(resultRdd, columnTypes, orderedRow:Values)
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD ReadUnionRows(alias AS STRING, schema AS ARRAY) AS List<USUAL[]>
+    PRIVATE STATIC METHOD ReadUnionRows(branchRdd AS IRdd, schema AS ARRAY) AS List<USUAL[]>
         LOCAL rows := List<USUAL[]>{} AS List<USUAL[]>
         LOCAL fieldCount := (INT)ALen(schema) AS INT
-        DbSelectArea(alias)
-        DbGoTop()
-        DO WHILE !Eof()
+        branchRdd:GoTop()
+        DO WHILE !branchRdd:EoF
             LOCAL values := USUAL[]{fieldCount} AS USUAL[]
             FOR LOCAL fieldIndex := 1 AS INT TO fieldCount
-                VAR fieldValue := FieldGet(fieldIndex)
+                VAR fieldValue := USUAL{branchRdd:GetValue(fieldIndex)}
                 IF IsNull(fieldValue)
                     values[fieldIndex] := NULL
                 ELSE
@@ -153,7 +157,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             NEXT
             rows:Add(values)
-            DbSkip(1)
+            branchRdd:Skip(1)
         ENDDO
         RETURN rows
 

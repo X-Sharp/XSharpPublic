@@ -87,6 +87,8 @@ END CLASS
 INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL ResultTable AS STRING
     INTERNAL WriteAlias AS STRING
+    INTERNAL WriteRdd AS IRdd
+    INTERNAL ColumnFieldTypes AS STRING[]
     INTERNAL TempPath AS STRING
     INTERNAL SelfReplacing AS LOGIC
     INTERNAL ExistingResultArea AS DWORD
@@ -336,8 +338,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             derivedScope:Materialize("DT", TRUE)
             ExecuteSelectCore(selectCtx, outerJoinState, existsOnly)
         CATCH
-            IF !targetAlreadyOpen .AND. Used(target)
-                (target)->DbCloseArea()
+            IF !targetAlreadyOpen
+                VAR targetRdd := SqlWorkarea.TryGetRdd(target)
+                IF targetRdd != NULL
+                    RuntimeState.Workareas:CloseArea(targetRdd:Area)
+                ENDIF
             ENDIF
             areaScope:Restore()
             THROW
@@ -426,11 +431,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             // that area number so the new result has the same observable identity.
             // When the target cursor is also a FROM source (SELECT ... FROM c INTO CURSOR c),
             // stage into a temporary alias and swap only after reading completes.
-            IF Used(resultTable)
-                existingResultArea := (DWORD)Select(resultTable)
+            VAR existingRdd := SqlWorkarea.TryGetRdd(resultTable)
+            IF existingRdd != NULL
+                existingResultArea := existingRdd:Area
                 IF !selfReplacing
-                    (resultTable)->DbCloseArea()
-                    DbSelectArea(existingResultArea)
+                    RuntimeState.Workareas:CloseArea(existingResultArea)
+                    SqlWorkarea.SelectAreaFast(existingResultArea)
                 ENDIF
             ENDIF
 
@@ -487,8 +493,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 // VFP closes an INTO CURSOR target when execution fails after
                 // replacement has started. Also remove the partial result files.
                 SqlTableFiles.CloseAndDeleteCursor(writeAlias, tempPath)
-                IF selfReplacing .AND. Used(resultTable)
-                    (resultTable)->DbCloseArea()
+                IF selfReplacing
+                    VAR targetRdd := SqlWorkarea.TryGetRdd(resultTable)
+                    IF targetRdd != NULL
+                        RuntimeState.Workareas:CloseArea(targetRdd:Area)
+                    ENDIF
                 ENDIF
             ENDIF
             THROW
@@ -597,6 +606,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR plan := SqlSelectOutputPlan{}
         plan:ResultTable := resultTable
         plan:WriteAlias := writeAlias
+        plan:WriteRdd := SqlWorkarea.GetRddRequired(writeAlias, "SELECT output cursor")
+        plan:ColumnFieldTypes := BuildColumnFieldTypes(fieldList)
         plan:TempPath := tempPath
         plan:SelfReplacing := selfReplacing
         plan:ExistingResultArea := existingResultArea
@@ -668,9 +679,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL subqueryResults := state:SubqueryResults AS SqlSubqueryResultStore
         LOCAL wherePlan := state:WherePlan AS SqlSelectWherePlan
         LOCAL outputPlan := state:OutputPlan AS SqlSelectOutputPlan
-        LOCAL fieldList := outputPlan:FieldList AS ARRAY
+        LOCAL writeRdd := outputPlan:WriteRdd AS IRdd
+        LOCAL columnFieldTypes := outputPlan:ColumnFieldTypes AS STRING[]
         LOCAL projections := outputPlan:Projections AS List<SqlSelectProjection>
-        LOCAL writeAlias := outputPlan:WriteAlias AS STRING
         LOCAL whereCodeBlock := wherePlan:WhereCodeBlock AS CODEBLOCK
         LOCAL hasWhereClause := wherePlan:HasWhereClause .AND. !state:AccessPlan:PredicateBitmapIsExact .AND. ;
             state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.IndexedOr AS LOGIC
@@ -695,13 +706,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL havingCodeBlock := state:HavingCodeBlock AS SqlExpressionPlan
         LOCAL recordCount := 0 AS DWORD
         LOCAL rowSource := state:AccessPlan:RowSource AS ISqlSelectRowSource
-        LOCAL primarySourceArea := IIF(ALen(tableNames) >= 1, RuntimeState.Workareas:FindAlias((STRING)tableNames[1]), 0) AS DWORD
+        LOCAL primaryRdd := IIF(ALen(tableNames) >= 1, SqlWorkarea.TryGetRdd((STRING)tableNames[1]), NULL) AS IRdd
+        LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
         LOCAL continueProcessing := TRUE AS LOGIC
 
         DO WHILE continueProcessing .AND. rowSource:MoveNext()
-            IF primarySourceArea > 0 .AND. DbSelect() != primarySourceArea
-                DbSelectArea(primarySourceArea)
-            ENDIF
+            SqlWorkarea.SelectAreaFast(primarySourceArea)
             LOCAL includeRecord := TRUE AS LOGIC
 
             // Join predicates run before WHERE, matching row-combination semantics.
@@ -725,14 +735,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 IF threeValueWhere != NULL
                     IF useSingleTableBitmap
-                        LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() AS LONG
+                        LOCAL currentRecNo := (LONG)primaryRdd:RecNo AS LONG
                         includeRecord := predicateBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match .AND. ;
                             threeValueWhere:Evaluate() == SqlTriState.True
                     ELSE
                         includeRecord := threeValueWhere:Evaluate() == SqlTriState.True
                     ENDIF
                 ELSEIF useSingleTableBitmap
-                    LOCAL currentRecNo := (LONG)(tableNames[1])->RecNo() AS LONG
+                    LOCAL currentRecNo := (LONG)primaryRdd:RecNo AS LONG
                     includeRecord := predicateBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match
                 ELSE
                     TRY
@@ -794,7 +804,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 orderedRows:Add(SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount})
             ELSE
-                AppendSelectResult(writeAlias, fieldList, sourceValues)
+                AppendSelectResult(writeRdd, columnFieldTypes, sourceValues)
                 outputPlan:WrittenRowCount++
             ENDIF
 
@@ -813,7 +823,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF bufferRows
                     orderedRows:Add(aggregateRow)
                 ELSEIF maxRecords <= 0 .OR. recordCount < maxRecords
-                    AppendSelectResult(writeAlias, fieldList, aggregateRow:Values)
+                    AppendSelectResult(writeRdd, columnFieldTypes, aggregateRow:Values)
                     outputPlan:WrittenRowCount++
                 ENDIF
                 recordCount++
@@ -845,7 +855,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDDO
             ENDIF
             FOR LOCAL rowIndex := 0 AS LONG UPTO rowsToWrite - 1
-                AppendSelectResult(outputPlan:WriteAlias, outputPlan:FieldList, outputPlan:OrderedRows[(INT)rowIndex]:Values)
+                AppendSelectResult(outputPlan:WriteRdd, outputPlan:ColumnFieldTypes, outputPlan:OrderedRows[(INT)rowIndex]:Values)
                 outputPlan:WrittenRowCount++
             NEXT
         ENDIF
@@ -853,12 +863,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         state:SourceSet:CloseNewlyOpenedSources()
 
         IF outputPlan:SelfReplacing
-            (outputPlan:WriteAlias)->DbCloseArea()
-            IF Used(outputPlan:ResultTable)
-                (outputPlan:ResultTable)->DbCloseArea()
+            RuntimeState.Workareas:CloseArea(outputPlan:WriteRdd:Area)
+            VAR existingTargetRdd := SqlWorkarea.TryGetRdd(outputPlan:ResultTable)
+            IF existingTargetRdd != NULL
+                RuntimeState.Workareas:CloseArea(existingTargetRdd:Area)
             ENDIF
             IF outputPlan:ExistingResultArea > 0
-                DbSelectArea(outputPlan:ExistingResultArea)
+                SqlWorkarea.SelectAreaFast(outputPlan:ExistingResultArea)
             ENDIF
             IF !DbUseArea(outputPlan:ExistingResultArea == 0, "DBFVFP", outputPlan:TempPath, ;
                           outputPlan:ResultTable, TRUE, FALSE)
@@ -867,8 +878,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         // Set the result table as the current work area, positioned at record 1.
-        DbSelectArea(outputPlan:ResultTable)
-        DbGoTop()
+        VAR resultRdd := SqlWorkarea.GetRddRequired(outputPlan:ResultTable, "SELECT result cursor")
+        SqlWorkarea.SelectAreaFast(resultRdd:Area)
+        resultRdd:GoTop()
         RuntimeState.Tally := outputPlan:WrittenRowCount
         _TALLY := outputPlan:WrittenRowCount
         RETURN
@@ -903,29 +915,43 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN branch
 
-    STATIC METHOD AppendSelectResult(resultTable AS STRING, fieldList AS ARRAY, sourceValues AS USUAL[]) AS VOID
-        (resultTable)->DbAppend()
-        FOR LOCAL i := 1 AS DWORD TO sourceValues:Length
+    INTERNAL STATIC METHOD BuildColumnFieldTypes(fieldList AS ARRAY) AS STRING[]
+        LOCAL count := (INT)ALen(fieldList) AS INT
+        VAR types := STRING[]{count}
+        FOR LOCAL i := 1 AS INT TO count
+            types[i] := (STRING)fieldList[i][2]
+        NEXT
+        RETURN types
+
+    INTERNAL STATIC METHOD AppendSelectResult(resultRdd AS IRdd, columnFieldTypes AS STRING[], sourceValues AS USUAL[]) AS VOID
+        SqlWorkarea.AppendChecked(resultRdd, TRUE)
+        FOR LOCAL i := 1 AS INT TO sourceValues:Length
             // Explicitly set the null bit; append defaults vary by field type and RDD.
-            IF IsNil(sourceValues[i]) .OR. sourceValues[i]:IsNull
-                (resultTable)->FieldPut(i, NULL)
-            ELSEIF fieldList[i][2] == "C"
-                (resultTable)->FieldPut(i, sourceValues[i]:ToString())
-            ELSEIF fieldList[i][2] == "N" .AND. UsualType(sourceValues[i]) == __UsualType.String .AND. ;
-                   Double.TryParse(sourceValues[i]:ToString():Trim(), System.Globalization.NumberStyles.Float, ;
+            VAR val := sourceValues[i]
+            IF IsNil(val) .OR. val:IsNull
+                SqlWorkarea.PutValueChecked(resultRdd, i, NULL)
+            ELSEIF columnFieldTypes[i] == "C"
+                SqlWorkarea.PutValueChecked(resultRdd, i, val:ToString())
+            ELSEIF columnFieldTypes[i] == "N" .AND. UsualType(val) == __UsualType.String .AND. ;
+                   Double.TryParse(val:ToString():Trim(), System.Globalization.NumberStyles.Float, ;
                        System.Globalization.CultureInfo.InvariantCulture, OUT VAR numericValue)
-                (resultTable)->FieldPut(i, numericValue)
+                SqlWorkarea.PutValueChecked(resultRdd, i, numericValue)
             ELSE
-                (resultTable)->FieldPut(i, sourceValues[i])
+                SqlWorkarea.PutValueChecked(resultRdd, i, (OBJECT)val)
             ENDIF
         NEXT
         RETURN
 
-    STATIC METHOD CopySelectCursorToArray(cursorName AS STRING, arrayName AS STRING) AS VOID
-        DbSelectArea(cursorName)
+    STATIC METHOD AppendSelectResult(resultTable AS STRING, fieldList AS ARRAY, sourceValues AS USUAL[]) AS VOID
+        VAR resultRdd := SqlWorkarea.GetRddRequired(resultTable, "SELECT result cursor")
+        AppendSelectResult(resultRdd, BuildColumnFieldTypes(fieldList), sourceValues)
+        RETURN
 
-        LOCAL rowCount := (LONG)RecCount() AS LONG
-        LOCAL columnCount := (LONG)FCount() AS LONG
+    STATIC METHOD CopySelectCursorToArray(cursorName AS STRING, arrayName AS STRING) AS VOID
+        VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO ARRAY cursor")
+
+        LOCAL rowCount := (LONG)cursorRdd:RecCount AS LONG
+        LOCAL columnCount := (LONG)cursorRdd:FieldCount AS LONG
         LOCAL currentValue := NULL AS USUAL
         LOCAL targetExists := XSharp.MemVar.TryGet(arrayName, OUT currentValue) AS LOGIC
 
@@ -949,13 +975,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             targetArray := __FoxArray{(DWORD)rowCount, (DWORD)columnCount}
         ENDIF
 
-        DbGoTop()
+        cursorRdd:GoTop()
         FOR LOCAL rowIndex := 1 AS LONG TO rowCount
             FOR LOCAL columnIndex := 1 AS LONG TO columnCount
-                targetArray[rowIndex, columnIndex] := FieldGet((DWORD)columnIndex)
+                targetArray[rowIndex, columnIndex] := USUAL{cursorRdd:GetValue(columnIndex)}
             NEXT
             IF rowIndex < rowCount
-                DbSkip(1)
+                cursorRdd:Skip(1)
             ENDIF
         NEXT
 
@@ -965,8 +991,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     STATIC METHOD CopySelectCursorToTable(cursorName AS STRING, targetTable AS STRING) AS VOID
         LOCAL tablePath := SqlTableFiles.ResolveTablePath(targetTable) AS STRING
         LOCAL tableAlias := Path.GetFileNameWithoutExtension(tablePath) AS STRING
-        IF Used(tableAlias)
-            (tableAlias)->DbCloseArea()
+        VAR existingTargetRdd := SqlWorkarea.TryGetRdd(tableAlias)
+        IF existingTargetRdd != NULL
+            RuntimeState.Workareas:CloseArea(existingTargetRdd:Area)
         ENDIF
         IF File.Exists(tablePath)
             IF SetSafety()
@@ -975,28 +1002,31 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SqlTableFiles.DeleteTableFiles(tablePath)
         ENDIF
 
-        DbSelectArea(cursorName)
+        VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
+        SqlWorkarea.SelectAreaFast(cursorRdd:Area)
         VAR fieldList := DbStruct()
-        LOCAL rowCount := (LONG)RecCount() AS LONG
+        LOCAL rowCount := (LONG)cursorRdd:RecCount AS LONG
         IF !DbCreate(tablePath, fieldList, "DBFVFP", TRUE, tableAlias)
             THROW Error{"Could not create SELECT INTO TABLE target: " + tablePath}
         ENDIF
 
-        DbSelectArea(cursorName)
-        DbGoTop()
+        VAR targetRdd := SqlWorkarea.GetRddRequired(tableAlias, "SELECT INTO TABLE target")
+        VAR columnTypes := BuildColumnFieldTypes(fieldList)
+        LOCAL colCount := (INT)ALen(fieldList) AS INT
+        LOCAL rowValues := USUAL[]{colCount} AS USUAL[]
+        cursorRdd:GoTop()
         FOR LOCAL rowIndex := 1 AS LONG TO rowCount
-            LOCAL rowValues := USUAL[]{fieldList:Length} AS USUAL[]
-            FOR LOCAL columnIndex := 1 AS LONG TO fieldList:Length
-                rowValues[columnIndex] := FieldGet((DWORD)columnIndex)
+            FOR LOCAL columnIndex := 1 AS INT TO colCount
+                rowValues[columnIndex] := USUAL{cursorRdd:GetValue(columnIndex)}
             NEXT
-            AppendSelectResult(tableAlias, fieldList, rowValues)
+            AppendSelectResult(targetRdd, columnTypes, rowValues)
             IF rowIndex < rowCount
-                DbSkip(1)
+                cursorRdd:Skip(1)
             ENDIF
         NEXT
 
-        DbSelectArea(tableAlias)
-        DbGoTop()
+        SqlWorkarea.SelectAreaFast(targetRdd:Area)
+        targetRdd:GoTop()
         RuntimeState.Tally := rowCount
         _TALLY := rowCount
         RETURN

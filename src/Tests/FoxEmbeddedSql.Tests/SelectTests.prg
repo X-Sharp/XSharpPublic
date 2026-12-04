@@ -5106,3 +5106,100 @@ FUNCTION TestSelectUDC() AS VOID
     SELECT TOP 1 Id FROM udc_source ORDER BY Id DESC INTO CURSOR udc_result
     VerifyTable(1, "SELECT TOP command should respect sort order", TRUE, {{3}})
     RETURN
+
+FUNCTION TestConvertAndSafetyGuards() AS VOID
+    VAR savedCulture := System.Threading.Thread.CurrentThread:CurrentCulture
+    TRY
+        // 1. FoxEmbeddedSQL.Convert / INSERT into nullable, DateTime, Logic, Currency, Float->Int,
+        //    and invariant decimal parsing under a comma-decimal culture (de-DE).
+        System.Threading.Thread.CurrentThread:CurrentCulture := System.Globalization.CultureInfo{"de-DE"}
+
+        CREATE CURSOR conv_tgt (Id I NULL, Amount N(10, 2) NULL, Price Y NULL, Active L NULL, Stamp T NULL, Label C(12) NULL)
+        CREATE CURSOR conv_src (Id N(10, 2) NULL, Amount C(10) NULL, Price N(10, 2) NULL, Active C(4) NULL, Stamp T NULL, Label I NULL)
+        LOCAL expectedStamp := System.DateTime{2026, 4, 15, 10, 30, 0} AS System.DateTime
+        INSERT INTO conv_src VALUES (12.6, "45.75", 19.95, ".T.", expectedStamp, 777)
+        INSERT INTO conv_src VALUES (NULL, NULL, NULL, NULL, NULL, NULL)
+
+        INSERT INTO conv_tgt SELECT Id, Amount, Price, Active, Stamp, Label FROM conv_src
+        Xunit.Assert.Equal(2, (INT)_TALLY)
+
+        DbSelectArea("conv_tgt")
+        DbGoto(1)
+        Xunit.Assert.Equal(13, (INT)conv_tgt->Id)
+        Xunit.Assert.Equal(45.75, (REAL8)conv_tgt->Amount, 2)
+        Xunit.Assert.Equal(19.95m, (DECIMAL)(CURRENCY)conv_tgt->Price)
+        Xunit.Assert.True((LOGIC)conv_tgt->Active)
+        Xunit.Assert.Equal(expectedStamp, (System.DateTime)conv_tgt->Stamp)
+        Xunit.Assert.Equal("777", AllTrim((STRING)conv_tgt->Label))
+
+        DbGoto(2)
+        Xunit.Assert.True(IsNull(conv_tgt->Id))
+        Xunit.Assert.True(IsNull(conv_tgt->Amount))
+        Xunit.Assert.True(IsNull(conv_tgt->Price))
+        Xunit.Assert.True(IsNull(conv_tgt->Active))
+        Xunit.Assert.True(IsNull(conv_tgt->Stamp))
+        Xunit.Assert.True(IsNull(conv_tgt->Label))
+
+        // INSERT FROM ARRAY into nullable columns with non-NULL and NULL values (previously returned NIL / threw NRE).
+        LOCAL arrRow := { 9.4, "12.50", 3.25, "TRUE", expectedStamp, 42 } AS ARRAY
+        INSERT INTO conv_tgt FROM ARRAY arrRow
+        DbSelectArea("conv_tgt")
+        DbGoBottom()
+        Xunit.Assert.Equal(9, (INT)conv_tgt->Id)
+        Xunit.Assert.Equal(12.50, (REAL8)conv_tgt->Amount, 2)
+        Xunit.Assert.Equal(3.25m, (DECIMAL)(CURRENCY)conv_tgt->Price)
+        Xunit.Assert.True((LOGIC)conv_tgt->Active)
+        Xunit.Assert.Equal(expectedStamp, (System.DateTime)conv_tgt->Stamp)
+        Xunit.Assert.Equal("42", AllTrim((STRING)conv_tgt->Label))
+
+        LOCAL arrNullRow := { NULL, NULL, NULL, NULL, NULL, NULL } AS ARRAY
+        INSERT INTO conv_tgt FROM ARRAY arrNullRow
+        DbSelectArea("conv_tgt")
+        DbGoBottom()
+        Xunit.Assert.True(IsNull(conv_tgt->Id))
+        Xunit.Assert.True(IsNull(conv_tgt->Label))
+
+        // Direct FoxEmbeddedSQL.Convert edge cases: NULL input must not NRE; float-to-int must round cleanly.
+        Xunit.Assert.True(IsNull(XSharp.VFP.FoxEmbeddedSQL.Convert(0, NULL)))
+        Xunit.Assert.Equal(7, (INT)XSharp.VFP.FoxEmbeddedSQL.Convert(0, 6.8))
+        Xunit.Assert.Equal(3.5, (REAL8)XSharp.VFP.FoxEmbeddedSQL.Convert(0.0, "3.5"), 2)
+        Xunit.Assert.True((LOGIC)XSharp.VFP.FoxEmbeddedSQL.Convert(FALSE, ".T."))
+        Xunit.Assert.Equal(expectedStamp, (System.DateTime)XSharp.VFP.FoxEmbeddedSQL.Convert(System.DateTime.MinValue, expectedStamp))
+
+        // 2. Workarea restoration when ALTER TABLE fails before file swap.
+        CREATE CURSOR guard_anchor (Id I)
+        INSERT INTO guard_anchor VALUES (1)
+        CREATE CURSOR guard_alt (Id I, Name C(10))
+        INSERT INTO guard_alt VALUES (1, "One")
+
+        DbSelectArea("guard_anchor")
+        LOCAL anchorArea := Select() AS DWORD
+        LOCAL alterFailed := FALSE AS LOGIC
+        TRY
+            ALTER TABLE guard_alt DROP COLUMN NonExistentCol
+        CATCH AS Exception
+            alterFailed := TRUE
+        END TRY
+        Xunit.Assert.True(alterFailed)
+        Xunit.Assert.Equal(anchorArea, (DWORD)Select())
+
+        // 3. Record lock release when INSERT fails mid-row (invalid field name in INSERT VALUES).
+        CREATE CURSOR guard_lock (Id I, Name C(10))
+        LOCAL insertFailed := FALSE AS LOGIC
+        TRY
+            INSERT INTO guard_lock (Id, MissingCol) VALUES (1, "X")
+        CATCH AS Exception
+            insertFailed := TRUE
+        END TRY
+        Xunit.Assert.True(insertFailed)
+        DbSelectArea("guard_lock")
+        Xunit.Assert.Equal(0, (INT)ALen(DbRLockList()))
+    FINALLY
+        System.Threading.Thread.CurrentThread:CurrentCulture := savedCulture
+        FOREACH VAR a IN <STRING>{"conv_tgt", "conv_src", "guard_anchor", "guard_alt", "guard_lock"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN

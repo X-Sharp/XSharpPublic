@@ -187,6 +187,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         outerNullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         VAR scalarQuery := expression:Subquery
         VAR result := GetOrCreateSubqueryResult(expression, subqueryResults)
+        IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:ScalarEvaluator != NULL
+            IF !result:ScalarEvaluator:IsCardinalitySafe
+                result:ScalarEvaluator:CheckCardinality()
+            ENDIF
+            RETURN FALSE
+        ENDIF
         IF ShouldSkipSubqueryPreparation(scalarQuery, result:IsPrepared, outerTableAliases, mode, ;
             "a scalar", OUT VAR scalarCorrelated, OUT VAR shouldDefer)
             RETURN FALSE
@@ -199,16 +205,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF result:ResultFieldDefinition == NULL
                 result:ResultFieldDefinition := InferCorrelatedScalarResultFieldDefinition(scalarQuery)
             ENDIF
-            IF CanOptimizeSubqueries() .AND. subqueryResults != NULL .AND. result:ScalarMemo == NULL
-                VAR deferredMemo := TryCreateCorrelatedScalarMemo(scalarQuery, outerTableAliases, outerNullExtendedTables)
-                IF deferredMemo != NULL
-                    result:ScalarMemo := deferredMemo
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarCachePlans)
+            IF CanOptimizeSubqueries() .AND. subqueryResults != NULL
+                IF result:ScalarEvaluator == NULL
+                    result:ScalarEvaluator := TryCreateCorrelatedScalarEvaluator(scalarQuery, outerTableAliases, outerNullExtendedTables)
+                ENDIF
+                IF result:ScalarEvaluator == NULL .AND. result:ScalarMemo == NULL
+                    VAR deferredMemo := TryCreateCorrelatedScalarMemo(scalarQuery, outerTableAliases, outerNullExtendedTables)
+                    IF deferredMemo != NULL
+                        result:ScalarMemo := deferredMemo
+                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarCachePlans)
+                    ENDIF
                 ENDIF
             ENDIF
             result:IsPrepared := TRUE
             SyncLegacySubqueryNode(expression, result, subqueryResults)
-            RETURN TRUE
+            RETURN result:ScalarEvaluator == NULL .OR. !result:ScalarEvaluator:IsCardinalitySafe
         ENDIF
 
         LOCAL scalarMemo := result:ScalarMemo AS SqlCorrelatedScalarMemo
@@ -311,10 +322,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN result:ExistsEvaluator == NULL
         ENDIF
 
-        VAR existsExecution := SqlSubqueryCursorExecution{existsQuery, outerTableAliases, existsCorrelated, outerNullExtendedTables}
         result:IsPrepared := FALSE
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExistsExecutions)
+        IF TryEvaluateSimpleExistsInMemory(existsQuery, outerTableAliases, existsCorrelated, ;
+            outerNullExtendedTables, OUT VAR inMemoryHasRows)
+            result:HasRows := inMemoryHasRows
+            result:IsPrepared := TRUE
+            SyncLegacySubqueryNode(expression, result, subqueryResults)
+            RETURN existsCorrelated
+        ENDIF
+
+        VAR existsExecution := SqlSubqueryCursorExecution{existsQuery, outerTableAliases, existsCorrelated, outerNullExtendedTables}
         TRY
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExistsExecutions)
             existsExecution:Execute(IsSimpleExistsQuery(existsQuery))
             VAR existsAlias := existsExecution:Alias
             VAR existsRdd := SqlWorkarea.TryGetRdd(existsAlias)

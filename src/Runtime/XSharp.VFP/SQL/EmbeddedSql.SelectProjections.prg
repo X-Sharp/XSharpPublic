@@ -78,7 +78,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF !expressionFacts:ContainsSubquery
                 projection:ResolvedExpression := expression:ToResolvedString(selectCtx:TableAliases)
             ELSE
-                projection:HasCorrelatedSubquery := HasCorrelatedProjectionSubquery(expression, selectCtx:TableAliases)
+                projection:HasCorrelatedSubquery := ExpressionNeedsSubqueryRefresh(expression, selectCtx:TableAliases, subqueryResults)
             ENDIF
 
             LOCAL fieldInfo := projection:FieldDefinition AS ARRAY
@@ -99,6 +99,29 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             AAdd(fieldList, BuildProjectionOutputField(projection, fieldInfo, projectionNullable))
         NEXT
         RETURN projections
+
+    PRIVATE STATIC METHOD ExpressionNeedsSubqueryRefresh(expression AS SqlExpressionContext, ;
+        outerAliases AS Dictionary<STRING,STRING>, subqueryResults AS SqlSubqueryResultStore) AS LOGIC
+        IF expression == NULL
+            RETURN FALSE
+        ENDIF
+        IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. subqueryExpression:Subquery != NULL
+            IF ExpressionNeedsSubqueryRefresh(subqueryExpression:ValueExpression, outerAliases, subqueryResults)
+                RETURN TRUE
+            ENDIF
+            IF HasExternalSubqueryReference(subqueryExpression:Subquery, outerAliases)
+                IF subqueryResults != NULL .AND. subqueryResults:TryGet(subqueryExpression, OUT VAR result) .AND. ;
+                   result:HasDecorrelatedEvaluator .AND. ;
+                   (result:ScalarEvaluator == NULL .OR. result:ScalarEvaluator:IsCardinalitySafe)
+                    RETURN FALSE
+                ENDIF
+                RETURN TRUE
+            ENDIF
+            RETURN FALSE
+        ENDIF
+        LOCAL needs := FALSE AS LOGIC
+        expression:ForEachChild({ child => needs := needs .OR. ExpressionNeedsSubqueryRefresh(child, outerAliases, subqueryResults) })
+        RETURN needs
 
     PRIVATE STATIC METHOD ExpandSelectWildcards(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
         schemaCache AS Dictionary<STRING, ARRAY>) AS List<SqlSelectProjection>

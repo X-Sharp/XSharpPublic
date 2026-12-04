@@ -2153,22 +2153,18 @@ FUNCTION TestExpandedCorrelatedSubqueries() AS VOID
         INSERT INTO gcs_inner VALUES (1, 1, 20)
         INSERT INTO gcs_inner VALUES (2, 1, 5)
 
-        VAR scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
-        VAR scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
-        VAR scalarNullKeysBefore := SqlOptimizationCount("CorrelatedScalarNullKeys")
+        VAR scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
         VAR scalarExecBefore := SqlOptimizationCount("ScalarExecutions")
         SELECT o.RowId FROM gcs_outer o ;
             WHERE (SELECT COUNT(*) FROM gcs_inner i WHERE i.Grp = o.Grp) = 2 ;
             ORDER BY o.RowId INTO CURSOR gcs_res
-        VerifyTable(2, "Correlated scalar in WHERE must match and memoize repeated/NULL keys", TRUE, {{1}, {2}})
-        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore)
-        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore)
-        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 2), SqlOptimizationCount("CorrelatedScalarNullKeys") - scalarNullKeysBefore)
-        Xunit.Assert.Equal(IIF(optimizationsDisabled, 5, 2), SqlOptimizationCount("ScalarExecutions") - scalarExecBefore)
+        VerifyTable(2, "Correlated scalar in WHERE must match via single-pass precomputation", TRUE, {{1}, {2}})
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 1), SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore)
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 5, 0), SqlOptimizationCount("ScalarExecutions") - scalarExecBefore)
 
         // GROUP BY COUNT(*) on a NULL correlation key returns 0 rows -> NULL, NOT 0!
-        scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
-        scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+        VAR scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
+        VAR scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
         SELECT o.RowId, (SELECT COUNT(*) FROM gcs_inner i WHERE i.Grp = o.Grp GROUP BY i.Grp) AS GrpCnt ;
             FROM gcs_outer o ORDER BY o.RowId INTO CURSOR gcs_res
         VerifyTable(5, "Grouped correlated scalar COUNT(*) must return NULL on 0 matches and memoize repeated keys", TRUE, ;
@@ -2192,18 +2188,21 @@ FUNCTION TestExpandedCorrelatedSubqueries() AS VOID
         VerifyTable(5, "Composite NULL key with compound COUNT(*)+1 must evaluate cleanly", TRUE, ;
             {{1, 3}, {2, 3}, {3, 2}, {4, 1}, {5, 1}})
 
-        // UPDATE SET correlated scalar memoization.
-        scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+        // UPDATE SET correlated scalar single-pass precomputation.
+        scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
+        scalarExecBefore := SqlOptimizationCount("ScalarExecutions")
         UPDATE gcs_outer SET Total = (SELECT COUNT(*) FROM gcs_inner i WHERE i.Grp = gcs_outer.Grp)
         Xunit.Assert.Equal(5, (INT)_TALLY)
-        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 1), SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore)
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 0, 1), SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore)
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 5, 0), SqlOptimizationCount("ScalarExecutions") - scalarExecBefore)
         ("gcs_outer")->DbGoto(1); Xunit.Assert.Equal(2, (INT)("gcs_outer")->FieldGet(4))
         ("gcs_outer")->DbGoto(4); Xunit.Assert.Equal(0, (INT)("gcs_outer")->FieldGet(4))
 
-        // 5. SET OPTIMIZE OFF disables correlated IN, EXISTS, and scalar memoization uniformly.
+        // 5. SET OPTIMIZE OFF disables correlated IN, EXISTS, and scalar precomputation/memoization uniformly.
         SET OPTIMIZE OFF
         inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
         existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
         scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
         SELECT o.RowId FROM gci_orders o ;
             WHERE o.ItemId IN (SELECT l.ItemId FROM gci_lines l WHERE l.CustId = o.CustId) ;
@@ -2215,6 +2214,7 @@ FUNCTION TestExpandedCorrelatedSubqueries() AS VOID
         VerifyTable(2, "SET OPTIMIZE OFF must preserve scalar WHERE results", TRUE, {{1}, {2}})
         Xunit.Assert.Equal(inPlansBefore, SqlOptimizationCount("CorrelatedInPlans"))
         Xunit.Assert.Equal(existsPlansBefore, SqlOptimizationCount("CorrelatedExistsPlans"))
+        Xunit.Assert.Equal(scalarPlansBefore, SqlOptimizationCount("CorrelatedScalarPlans"))
         Xunit.Assert.Equal(scalarCachePlansBefore, SqlOptimizationCount("CorrelatedScalarCachePlans"))
     FINALLY
         RuntimeState.Optimize := previousOptimize
@@ -3036,8 +3036,8 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
     SELECT p.Id FROM nested_parent p WHERE p.Id = (SELECT c.Id FROM nested_child c WHERE c.Id = p.Id AND c.Label = "four") AND p.Id <= (SELECT c.Id FROM nested_child c WHERE c.Label = "four")
     VerifyTable(1, "Mixed scalar subqueries should retain correlation", TRUE, {{4}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 6, 5)
-        THROW Exception{"Uncorrelated scalar subqueries should execute once and correlated NULL keys should short-circuit"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 6, 1)
+        THROW Exception{"Uncorrelated scalar subqueries should execute once and correlated scalar should precompute in a single pass"}
     ENDIF
     SELECT p.Id FROM nested_parent p WHERE p.Id < (SELECT COUNT(*) FROM nested_child)
     VerifyTable(3, "Scalar subquery should allow aggregate values", TRUE, {{1}, {2}, {3}})
@@ -3087,62 +3087,52 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
         THROW Exception{"Quantified subqueries should reject multiple columns"}
     ENDIF
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
+    LOCAL scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans") AS INT
     SELECT p.Id, (SELECT c.Id FROM nested_child c WHERE c.Id = p.Id AND c.Label != "duplicate") AS ChildId ;
         FROM nested_parent p
     VerifyTable(5, "Correlated scalar projection should evaluate once per outer row", TRUE, ;
         {{1, NULL}, {2, 2}, {3, NULL}, {4, 4}, {NULL, NULL}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 5, 4)
-        THROW Exception{"Correlated scalar projection should execute once per non-NULL key when memoization is enabled"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 5, 0) .OR. ;
+       SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore != IIF(optimizationsDisabled, 0, 1)
+        THROW Exception{"Correlated scalar projection should precompute in a single pass when optimizations are enabled"}
     ENDIF
 
     LOCAL scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans") AS INT
     LOCAL scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits") AS INT
-    LOCAL scalarNullKeysBefore := SqlOptimizationCount("CorrelatedScalarNullKeys") AS INT
+    scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
     SELECT p.Id, (SELECT c.Id FROM nested_scalar_unique c WHERE c.Id = p.Id) AS ChildId ;
         FROM nested_parent_duplicates p
     VerifyTable(4, "Correlated scalar projection should reuse repeated keys and preserve NULL results", TRUE, ;
         {{2, 2}, {2, 2}, {4, 4}, {NULL, NULL}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 4, 2)
-        THROW Exception{"Repeated correlated scalar keys should avoid redundant subquery executions"}
-    ENDIF
-    IF SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarNullKeys") - scalarNullKeysBefore != IIF(optimizationsDisabled, 0, 1)
-        THROW Exception{"Correlated scalar memoization diagnostics should reflect optimized cache use"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 4, 0) .OR. ;
+       SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore != IIF(optimizationsDisabled, 0, 1)
+        THROW Exception{"Single-pass correlated scalar projection should avoid per-key subquery executions"}
     ENDIF
 
-    scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
-    scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+    scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
     SELECT p.Id, (SELECT c.OutVal FROM nested_char_child c WHERE c.Code = p.Code) AS ChildVal ;
         FROM nested_char_parent p
     VerifyTable(4, "Character scalar keys should preserve case-sensitive VFP equality and reuse identical keys", TRUE, ;
         {{1, 11}, {2, 12}, {3, 11}, {4, NULL}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 4, 3) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore != IIF(optimizationsDisabled, 0, 1)
-        THROW Exception{"Character scalar memoization should reuse exact duplicate keys without conflating case variants"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 4, 0) .OR. ;
+       SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore != IIF(optimizationsDisabled, 0, 1)
+        THROW Exception{"Character scalar precomputation should preserve exact case-sensitive keys without per-key executions"}
     ENDIF
 
-    scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
-    scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
-    scalarNullKeysBefore := SqlOptimizationCount("CorrelatedScalarNullKeys")
+    scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
     SELECT p.Id, (SELECT c.OutVal FROM nested_currency_child c WHERE c.Amount = p.Amount) AS ChildVal ;
         FROM nested_currency_parent p
     VerifyTable(4, "Currency scalar keys should match exact values, reuse duplicates, and propagate NULL", TRUE, ;
         {{1, 25}, {2, 25}, {3, 41}, {4, NULL}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 4, 2) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarNullKeys") - scalarNullKeysBefore != IIF(optimizationsDisabled, 0, 1)
-        THROW Exception{"Currency scalar memoization should reuse exact fixed-point keys and skip NULL keys only when enabled"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 4, 0) .OR. ;
+       SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore != IIF(optimizationsDisabled, 0, 1)
+        THROW Exception{"Currency scalar precomputation should avoid per-key executions when enabled"}
     ENDIF
 
-    scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
-    scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
-    scalarNullKeysBefore := SqlOptimizationCount("CorrelatedScalarNullKeys")
+    scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
     SELECT p.Id, p.Bucket, ;
         (SELECT c.OutVal FROM nested_composite_child c ;
@@ -3150,39 +3140,33 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
         FROM nested_composite_parent p
     VerifyTable(6, "Composite scalar keys should distinguish partial matches and propagate NULL components", TRUE, ;
         {{2, 1, 21}, {2, 1, 21}, {2, 2, 22}, {4, 1, 41}, {NULL, 1, NULL}, {4, NULL, NULL}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 6, 3) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarNullKeys") - scalarNullKeysBefore != IIF(optimizationsDisabled, 0, 2)
-        THROW Exception{"Composite scalar memoization should use complete non-NULL tuples only when enabled"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 6, 0) .OR. ;
+       SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore != IIF(optimizationsDisabled, 0, 1)
+        THROW Exception{"Composite scalar precomputation should use complete non-NULL tuples without per-key executions"}
     ENDIF
 
-    scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
-    scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+    scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
     SELECT p.Id, (SELECT COUNT(*) FROM nested_key_child c ;
         WHERE c.Id = p.Id AND c.Code = p.Code AND c.Amount = p.Amount) AS Matches ;
         FROM nested_key_parent p
-    VerifyTable(6, "Composite character and currency scalar keys should memoize as one tuple", TRUE, ;
+    VerifyTable(6, "Composite character and currency scalar keys should precompute as one tuple", TRUE, ;
         {{1, 2}, {1, 2}, {1, 1}, {1, 1}, {2, 0}, {3, 0}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 6, 4) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore != IIF(optimizationsDisabled, 0, 1)
-        THROW Exception{"Mixed character/currency scalar tuples should cache repeated complete keys only when enabled"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 6, 0) .OR. ;
+       SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore != IIF(optimizationsDisabled, 0, 1)
+        THROW Exception{"Mixed character/currency scalar tuples should precompute in a single pass when enabled"}
     ENDIF
 
-    scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
-    scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+    scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
     SELECT p.Id, (SELECT COUNT(*) FROM nested_temporal_child c ;
         WHERE c.Id = p.Id AND c.Dte = p.Dte AND c.Stamp = p.Stamp AND c.Active = p.Active) AS Matches ;
         FROM nested_temporal_parent p
-    VerifyTable(6, "Date, datetime, and logical scalar keys should memoize as a composite tuple", TRUE, ;
+    VerifyTable(6, "Date, datetime, and logical scalar keys should precompute as a composite tuple", TRUE, ;
         {{1, 2}, {1, 2}, {1, 1}, {2, 1}, {3, 0}, {4, 0}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 6, 4) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore != IIF(optimizationsDisabled, 0, 1)
-        THROW Exception{"Date/datetime/logical composite scalar keys should share the tuple cache"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 6, 0) .OR. ;
+       SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore != IIF(optimizationsDisabled, 0, 1)
+        THROW Exception{"Date/datetime/logical composite scalar keys should precompute in a single pass"}
     ENDIF
 
     scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
@@ -3231,27 +3215,27 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     ENDIF
 
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
+    scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
     SELECT p.Id, COUNT(*) AS ParentCount, ;
         (SELECT c.Id FROM nested_child c WHERE c.Id = p.Id AND c.Label != "duplicate") AS ChildId ;
         FROM nested_group_parent p GROUP BY p.Id ORDER BY p.Id
     VerifyTable(2, "Grouped correlated scalar projection should evaluate for each group", TRUE, ;
         {{2, 2, 2}, {4, 1, 4}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != 2
-        THROW Exception{"Grouped correlated scalar projection should execute once per group"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 2, 0) .OR. ;
+       SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore != IIF(optimizationsDisabled, 0, 1)
+        THROW Exception{"Grouped correlated scalar projection should precompute in a single pass when enabled"}
     ENDIF
 
-    scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
-    scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+    scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
     SELECT p.Id, p.Bucket, COUNT(*) AS ParentCount, ;
         (SELECT c.Id FROM nested_child c WHERE c.Id = p.Id AND c.Label != "duplicate") AS ChildId ;
         FROM nested_group_parent p GROUP BY p.Id, p.Bucket ORDER BY p.Id, p.Bucket
     VerifyTable(3, "Grouped scalar projection should reuse a key across distinct groups", TRUE, ;
         {{2, 1, 1, 2}, {2, 2, 1, 2}, {4, 1, 1, 4}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 3, 2) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore != IIF(optimizationsDisabled, 0, 1)
-        THROW Exception{"Grouped scalar memoization should reuse repeated group keys only when enabled"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 3, 0) .OR. ;
+       SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore != IIF(optimizationsDisabled, 0, 1)
+        THROW Exception{"Grouped scalar precomputation should avoid per-group executions when enabled"}
     ENDIF
 
     LOCAL ungroupedProjectionCorrelationRejected := FALSE AS LOGIC
@@ -3480,18 +3464,16 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     VerifySqlOptimization("CorrelatedInPlans", correlatedPlansBefore)
     VerifyTable(4, "Correlated IN should support Double and differently sized Float keys", TRUE, {{1}, {2}, {3}, {4}})
 
-    scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
-    scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+    scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
     SELECT p.Id, (SELECT COUNT(*) FROM nested_binary_child c ;
         WHERE c.DoubleKey = p.DoubleKey AND c.FloatKey = p.FloatKey) AS Matches ;
         FROM nested_binary_parent p ORDER BY p.Id
-    VerifyTable(4, "Correlated scalar memoization should accept Double and Float composite keys", TRUE, ;
+    VerifyTable(4, "Correlated scalar precomputation should accept Double and Float composite keys", TRUE, ;
         {{1, 2}, {2, 2}, {3, 1}, {4, 1}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 4, 3) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore != IIF(optimizationsDisabled, 0, 1)
-        THROW Exception{"Double/Float scalar memoization should reuse repeated composite keys only when enabled"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 4, 0) .OR. ;
+       SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore != IIF(optimizationsDisabled, 0, 1)
+        THROW Exception{"Double/Float scalar precomputation should avoid per-key executions when enabled"}
     ENDIF
 
     correlatedPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
@@ -3501,17 +3483,15 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     VerifySqlOptimization("CorrelatedInPlans", correlatedPlansBefore)
     VerifyTable(3, "Correlated IN should use composite keys across numeric DBF types", TRUE, {{1}, {1}, {2}})
 
-    scalarCachePlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
-    scalarCacheHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+    scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
     scalarBefore := SqlOptimizationCount("ScalarExecutions")
     SELECT p.Id, (SELECT COUNT(*) FROM nested_numeric_child c ;
         WHERE c.BKey = p.NKey AND c.FKey = p.YKey) AS Matches FROM nested_numeric_parent p
-    VerifyTable(3, "Scalar memoization should reuse cross-type numeric composite keys", TRUE, ;
+    VerifyTable(3, "Scalar precomputation should reuse cross-type numeric composite keys", TRUE, ;
         {{1, 2}, {1, 2}, {2, 2}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 3, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCachePlans") - scalarCachePlansBefore != IIF(optimizationsDisabled, 0, 1) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarCacheHits") - scalarCacheHitsBefore != IIF(optimizationsDisabled, 0, 2)
-        THROW Exception{"Cross-type scalar memoization should reuse duplicate numeric tuples only when enabled"}
+    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 3, 0) .OR. ;
+       SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore != IIF(optimizationsDisabled, 0, 1)
+        THROW Exception{"Cross-type scalar precomputation should avoid per-key executions when enabled"}
     ENDIF
 
     CREATE CURSOR nested_floatdelta_parent (FloatValue F(10,3))
@@ -3519,14 +3499,16 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     INSERT INTO nested_floatdelta_parent VALUES (1.000)
     INSERT INTO nested_floatdelta_child VALUES (1.005)
     LOCAL savedNestedFloatDelta := RuntimeState.FloatDelta AS REAL8
+    LOCAL floatDeltaScalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans") AS INT
     LOCAL floatDeltaPlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans") AS INT
     TRY
         RuntimeState.FloatDelta := 0.01
         SELECT p.FloatValue, (SELECT COUNT(*) FROM nested_floatdelta_child c WHERE c.FloatValue = p.FloatValue) AS Matches ;
             FROM nested_floatdelta_parent p
         VerifyTable(1, "FLOATDELTA scalar equality should match baseline semantics", TRUE, {{1.0, 1}})
-        IF SqlOptimizationCount("CorrelatedScalarCachePlans") != floatDeltaPlansBefore
-            THROW Exception{"Approximate FLOAT scalar keys must bypass memoization"}
+        IF SqlOptimizationCount("CorrelatedScalarPlans") != floatDeltaScalarPlansBefore .OR. ;
+           SqlOptimizationCount("CorrelatedScalarCachePlans") != floatDeltaPlansBefore
+            THROW Exception{"Approximate FLOAT scalar keys must bypass precomputation and memoization"}
         ENDIF
     FINALLY
         RuntimeState.FloatDelta := savedNestedFloatDelta
@@ -5378,13 +5360,13 @@ FUNCTION TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC)
         ENDIF
         VerifyTable(3, "Self-correlated IN should match same-department managers", FALSE, { {1}, {2}, {4} })
 
-        LOCAL scalarBefore := SqlOptimizationCount("CorrelatedScalarCachePlans") AS INT
+        LOCAL scalarBefore := SqlOptimizationCount("CorrelatedScalarPlans") AS INT
         SELECT e.Id FROM sj_emp e ;
             WHERE e.Sal > (SELECT AVG(m.Sal) FROM sj_emp m WHERE m.Dept = e.Dept) ;
             ORDER BY e.Id ;
             INTO CURSOR sj_res
         IF !disableOptimizations
-            Xunit.Assert.True(SqlOptimizationCount("CorrelatedScalarCachePlans") > scalarBefore)
+            Xunit.Assert.True(SqlOptimizationCount("CorrelatedScalarPlans") > scalarBefore)
         ENDIF
         VerifyTable(2, "Self-correlated scalar AVG in WHERE should compare against dept average", FALSE, { {1}, {4} })
 
@@ -5498,6 +5480,149 @@ FUNCTION TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC)
             VAR filePath := System.IO.Path.ChangeExtension(diskPath, ext)
             IF System.IO.File.Exists(filePath)
                 System.IO.File.Delete(filePath)
+            ENDIF
+        NEXT
+    END TRY
+    RETURN
+
+FUNCTION TestSinglePassCorrelatedScalarAndInMemoryExists(disableOptimizations AS LOGIC) AS VOID
+    TRY
+        SET OPTIMIZE ON
+        SET DELETED ON
+
+        CREATE CURSOR sp_outer (Id I NULL, Bucket I, Label C(10))
+        INSERT INTO sp_outer VALUES (1, 1, "Alpha")
+        INSERT INTO sp_outer VALUES (2, 1, "Beta")
+        INSERT INTO sp_outer VALUES (3, 2, "Gamma")
+        INSERT INTO sp_outer VALUES (4, 2, "Delta")
+        INSERT INTO sp_outer VALUES (NULL, 1, "NullRow")
+        DbSelectArea("sp_outer")
+        Xunit.Assert.True(DbCreateOrder("BktTag",, "Bucket"))
+        OrdSetFocus(0)
+
+        CREATE CURSOR sp_inner (CustId I NULL, Qty I NULL, Price I NULL, Status C(4))
+        INSERT INTO sp_inner VALUES (1, 2, 10, "PAID")
+        INSERT INTO sp_inner VALUES (1, 2, 10, "PAID")
+        INSERT INTO sp_inner VALUES (1, 3, 20, "PAID")
+        INSERT INTO sp_inner VALUES (1, NULL, 50, "PAID")
+        INSERT INTO sp_inner VALUES (1, 9, 99, "VOID")
+        INSERT INTO sp_inner VALUES (2, 5, 4, "PAID")
+        INSERT INTO sp_inner VALUES (3, NULL, NULL, "PAID")
+        INSERT INTO sp_inner VALUES (99, 1, 10, "PAID")
+        INSERT INTO sp_inner VALUES (99, 2, 20, "PAID")
+
+        // 1. Single-pass COUNT(*), COUNT(col), COUNT(DISTINCT col), SUM(expr), SUM(DISTINCT col), AVG, MIN, MAX.
+        LOCAL plansBefore := SqlOptimizationCount("CorrelatedScalarPlans") AS INT
+        LOCAL execBefore := SqlOptimizationCount("ScalarExecutions") AS INT
+        SELECT o.Id, ;
+            (SELECT COUNT(*) FROM sp_inner i WHERE i.CustId = o.Id AND i.Status = "PAID") AS CntAll, ;
+            (SELECT COUNT(i.Qty) FROM sp_inner i WHERE i.CustId = o.Id AND i.Status = "PAID") AS CntQty, ;
+            (SELECT COUNT(DISTINCT i.Qty) FROM sp_inner i WHERE i.CustId = o.Id AND i.Status = "PAID") AS CntDist, ;
+            (SELECT SUM(i.Qty * i.Price) FROM sp_inner i WHERE i.CustId = o.Id AND i.Status = "PAID") AS SumAmt, ;
+            (SELECT SUM(DISTINCT i.Qty) FROM sp_inner i WHERE i.CustId = o.Id AND i.Status = "PAID") AS SumDist, ;
+            (SELECT AVG(i.Qty) FROM sp_inner i WHERE i.CustId = o.Id AND i.Status = "PAID") AS AvgQty, ;
+            (SELECT MIN(i.Price) FROM sp_inner i WHERE i.CustId = o.Id AND i.Status = "PAID") AS MinP, ;
+            (SELECT MAX(i.Price) FROM sp_inner i WHERE i.CustId = o.Id AND i.Status = "PAID") AS MaxP ;
+            FROM sp_outer o ;
+            ORDER BY o.Id ;
+            INTO CURSOR sp_res
+        IF !disableOptimizations
+            Xunit.Assert.Equal(8, SqlOptimizationCount("CorrelatedScalarPlans") - plansBefore)
+            Xunit.Assert.Equal(0, SqlOptimizationCount("ScalarExecutions") - execBefore)
+        ENDIF
+        VerifyTable(5, "Single-pass correlated scalar aggregates should match VFP semantics for NULLs and missing keys", FALSE, ;
+            { {NULL, 0, 0, 0, NULL, NULL, NULL, NULL, NULL}, ;
+              {1, 4, 3, 2, 100.0, 5.0, 2.3333, 10, 50}, ;
+              {2, 1, 1, 1, 20.0, 5.0, 5.0, 4, 4}, ;
+              {3, 1, 0, 0, NULL, NULL, NULL, NULL, NULL}, ;
+              {4, 0, 0, 0, NULL, NULL, NULL, NULL, NULL} })
+
+        // 2. Lazy cardinality check on bare non-aggregate scalar lookup:
+        //    Key 99 has 2 rows in sp_inner, but is never probed by sp_outer -> MUST SUCCEED.
+        CREATE CURSOR sp_lookup (Id I NULL, Tag C(8))
+        INSERT INTO sp_lookup VALUES (1, "One")
+        INSERT INTO sp_lookup VALUES (2, "Two")
+        INSERT INTO sp_lookup VALUES (99, "DupA")
+        INSERT INTO sp_lookup VALUES (99, "DupB")
+
+        plansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
+        execBefore := SqlOptimizationCount("ScalarExecutions")
+        SELECT o.Id, (SELECT l.Tag FROM sp_lookup l WHERE l.Id = o.Id) AS Tag ;
+            FROM sp_outer o ORDER BY o.Id INTO CURSOR sp_res
+        IF !disableOptimizations
+            Xunit.Assert.Equal(1, SqlOptimizationCount("CorrelatedScalarPlans") - plansBefore)
+            Xunit.Assert.Equal(0, SqlOptimizationCount("ScalarExecutions") - execBefore)
+        ENDIF
+        VerifyTable(5, "Unprobed duplicate key in inner table must not trigger spurious cardinality error", FALSE, ;
+            { {NULL, NULL}, {1, "One"}, {2, "Two"}, {3, NULL}, {4, NULL} })
+
+        // Probing key 99 MUST throw "more than one record".
+        INSERT INTO sp_outer VALUES (99, 2, "DupProbe")
+        LOCAL dupThrew := FALSE AS LOGIC
+        TRY
+            SELECT o.Id, (SELECT l.Tag FROM sp_lookup l WHERE l.Id = o.Id) AS Tag ;
+                FROM sp_outer o INTO CURSOR sp_res
+        CATCH ex AS Exception
+            dupThrew := ex:Message:Contains("more than one record")
+        END TRY
+        Xunit.Assert.True(dupThrew)
+        DELETE FROM sp_outer WHERE Id = 99
+
+        // 3. Outer Rushmore index bitmap composition alongside precomputed aggregate scalar subquery.
+        LOCAL seeksBefore := QueryOptimizerIndexSeekCount() AS INT
+        plansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
+        execBefore := SqlOptimizationCount("ScalarExecutions")
+        SELECT o.Id FROM sp_outer o ;
+            WHERE o.Bucket = 1 AND (SELECT COUNT(*) FROM sp_inner i WHERE i.CustId = o.Id AND i.Status = "PAID") >= 1 ;
+            ORDER BY o.Id INTO CURSOR sp_res
+        IF !disableOptimizations
+            Xunit.Assert.True(QueryOptimizerIndexSeekCount() > seeksBefore)
+            Xunit.Assert.Equal(1, SqlOptimizationCount("CorrelatedScalarPlans") - plansBefore)
+            Xunit.Assert.Equal(0, SqlOptimizationCount("ScalarExecutions") - execBefore)
+        ENDIF
+        VerifyTable(2, "Precomputed aggregate scalar should compose with outer Rushmore index bitmap", FALSE, ;
+            { {1}, {2} })
+
+        // 4. Grouped outer query with unaliased self-correlated scalar in HAVING and SELECT.
+        CREATE CURSOR sp_emp (Id I, Dept I, Sal I)
+        INSERT INTO sp_emp VALUES (1, 10, 100)
+        INSERT INTO sp_emp VALUES (2, 10, 60)
+        INSERT INTO sp_emp VALUES (3, 20, 40)
+        INSERT INTO sp_emp VALUES (4, 20, 20)
+
+        plansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
+        execBefore := SqlOptimizationCount("ScalarExecutions")
+        SELECT sp_emp.Dept, (SELECT MAX(m.Sal) FROM sp_emp m WHERE m.Dept = sp_emp.Dept) AS MaxSal ;
+            FROM sp_emp ;
+            GROUP BY sp_emp.Dept ;
+            HAVING (SELECT AVG(m.Sal) FROM sp_emp m WHERE m.Dept = sp_emp.Dept) >= 50 ;
+            ORDER BY sp_emp.Dept INTO CURSOR sp_res
+        IF !disableOptimizations
+            Xunit.Assert.Equal(2, SqlOptimizationCount("CorrelatedScalarPlans") - plansBefore)
+            Xunit.Assert.Equal(0, SqlOptimizationCount("ScalarExecutions") - execBefore)
+        ENDIF
+        VerifyTable(1, "Grouped outer query with unaliased self-correlated scalar in HAVING/SELECT should precompute cleanly", FALSE, ;
+            { {10, 100} })
+
+        // 5. Zero-temp-DBF non-equality correlated EXISTS and self-correlated non-equality EXISTS.
+        LOCAL existsBefore := SqlOptimizationCount("ExistsExecutions") AS INT
+        SELECT o.Id FROM sp_outer o ;
+            WHERE EXISTS (SELECT 1 FROM sp_inner i WHERE i.Status = "PAID" AND i.Price > o.Id * 15) ;
+            ORDER BY o.Id INTO CURSOR sp_res
+        Xunit.Assert.True(SqlOptimizationCount("ExistsExecutions") > existsBefore)
+        VerifyTable(3, "Non-equality correlated EXISTS should evaluate accurately in memory", FALSE, ;
+            { {1}, {2}, {3} })
+
+        SELECT sp_emp.Id FROM sp_emp ;
+            WHERE EXISTS (SELECT 1 FROM sp_emp m WHERE m.Dept = sp_emp.Dept AND m.Sal > sp_emp.Sal) ;
+            ORDER BY sp_emp.Id INTO CURSOR sp_res
+        VerifyTable(2, "Self-correlated non-equality EXISTS should isolate workarea in memory", FALSE, ;
+            { {2}, {4} })
+    FINALLY
+        SET DELETED OFF
+        FOREACH VAR a IN <STRING>{"sp_outer", "sp_inner", "sp_lookup", "sp_emp", "sp_res"}
+            IF Used(a)
+                (a)->DbCloseArea()
             ENDIF
         NEXT
     END TRY

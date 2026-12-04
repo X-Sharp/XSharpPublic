@@ -596,12 +596,14 @@ FUNCTION TestMembershipBitmap() AS VOID
         ENDIF
 
         LOCAL scalarBefore := SqlOptimizationCount("ScalarExecutions") AS INT
+        LOCAL scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans") AS INT
         before := SqlOptimizationCount("MembershipBitmaps")
         SELECT p.Id FROM bitmap_outer p WHERE p.Id IN (SELECT i.Id FROM bitmap_inner i WHERE i.Id = 4) AND 1 = (SELECT COUNT(*) FROM bitmap_inner e WHERE e.Id = p.Id)
         VerifySqlOptimization("MembershipBitmaps", before)
+        VerifySqlOptimization("CorrelatedScalarPlans", scalarPlansBefore)
         VerifyTable(1, "Membership candidates should retain the correlated scalar predicate", TRUE, {{4}})
-        IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(disabled, 5, 1)
-            THROW Exception{"Membership bitmap should reduce correlated scalar executions"}
+        IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(disabled, 5, 0)
+            THROW Exception{"Precomputed correlated scalar should eliminate per-row scalar executions alongside membership bitmaps"}
         ENDIF
 
         before := SqlOptimizationCount("MembershipBitmaps")

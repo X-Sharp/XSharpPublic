@@ -619,15 +619,15 @@ PARTIAL CLASS SQLParser
 
     METHOD ParseDeleteStatement(stmt out FoxDeleteContext) AS LOGIC
         /*
-        DELETE [Target] FROM [FORCE] Table_List [[, Table_List ...] | [JOIN [ Table_List]]]
+        DELETE [Target] FROM [FORCE] Table_List [, Table_List ...]
            [WHERE FilterCondition1 [AND | OR FilterCondition2 ...]]
         */
         stmt := FoxDeleteContext{}
-        IF ! SELF:Expect(XTokenType.DELETE)
-            return FALSE
+        IF !SELF:Expect(XTokenType.DELETE)
+            RETURN FALSE
         ENDIF
         IF SELF:Matches(XTokenType.ID)
-            IF SELF:ParseTableName( OUT VAR sName)
+            IF SELF:ParseTableName(OUT VAR sName)
                 stmt:TableList:Add(sName)
             ELSE
                 SELF:SetError("Unexpected token ", SELF:Lt1)
@@ -640,16 +640,38 @@ PARTIAL CLASS SQLParser
             IF SELF:TryPromote(OUT VAR _, XTokenType.FORCE)
                 stmt:IsForce := TRUE
             ENDIF
+            VAR fromCtx := FoxSelectContext{}
+            fromCtx:IsForce := stmt:IsForce
+            LOCAL sourceIndex := 0 AS INT
             REPEAT
-                IF !SELF:ParseTableName(OUT VAR sourceName)
-                    SELF:SetError("Expected DELETE source table")
+                IF !SELF:ParseSelectTableSource(IIF(sourceIndex == 0, "FROM", "comma"), TRUE, ;
+                                                OUT VAR sourceName, OUT VAR sourceAlias, OUT VAR derivedQuery)
                     RETURN FALSE
                 ENDIF
+                IF sourceAlias != NULL .AND. fromCtx:TableAliases:ContainsKey(sourceAlias)
+                    SELF:SetError("Duplicate table alias: " + sourceAlias)
+                    RETURN FALSE
+                ENDIF
+                IF SELF:IsSelectExplicitJoinStart()
+                    SELF:SetError("DELETE requires comma-separated sources")
+                    RETURN FALSE
+                ENDIF
+                SELF:AddSelectTableSource(fromCtx, sourceName, sourceAlias, derivedQuery)
+                IF sourceIndex > 0
+                    VAR commaJoin := FoxSelectJoinContext{}
+                    commaJoin:Kind := FoxSelectJoinKind.Cross
+                    commaJoin:IsCommaSource := TRUE
+                    commaJoin:TableName := fromCtx:TableList[sourceIndex]
+                    commaJoin:Alias := fromCtx:SourceAliases[sourceIndex]
+                    fromCtx:Joins:Add(commaJoin)
+                ENDIF
                 stmt:TableList:Add(sourceName)
+                sourceIndex++
             UNTIL !SELF:Expect(XTokenType.COMMA)
+            stmt:FromContext := fromCtx
         ELSEIF SELF:Expect(XTokenType.JOIN)
             DO WHILE SELF:Matches(XTokenType.ID)
-                IF SELF:ParseTableName( OUT VAR sName)
+                IF SELF:ParseTableName(OUT VAR sName)
                     stmt:TableList:Add(sName)
                 ELSE
                     SELF:SetError("Unexpected token ", SELF:Lt1)
@@ -669,11 +691,11 @@ PARTIAL CLASS SQLParser
                 RETURN FALSE
             ENDIF
         ENDIF
-        IF SELF:Eos() .or. SELF:Eoi()
-            return true
+        IF SELF:Eos() .OR. SELF:Eoi()
+            RETURN TRUE
         ELSE
             SELF:SetError("Expected Where clause or EOS")
-            return false
+            RETURN FALSE
         ENDIF
 
     METHOD ParseCreateViewStatement(stmt OUT FoxCreateViewContext) AS LOGIC

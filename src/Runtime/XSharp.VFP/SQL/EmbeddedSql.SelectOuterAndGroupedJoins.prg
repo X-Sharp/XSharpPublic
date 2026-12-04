@@ -259,7 +259,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup) AS VOID
         indexLookup := NULL
         hashLookup := NULL
-        IF physicalRecordOrder .OR. leftRowCount <= 0 .OR. rightEstCount <= 0
+        IF leftRowCount <= 0 .OR. rightEstCount <= 0 .OR. !SqlOptimizationsEnabled()
+            RETURN
+        ENDIF
+        IF physicalRecordOrder .AND. !RuntimeState.Optimize
             RETURN
         ENDIF
         VAR joinContext := selectCtx:Joins[joinIndex]
@@ -272,6 +275,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             selectCtx:WhereClause != NULL .AND. ;
             !HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases) .AND. ;
             !ContainsPotentiallyVolatileExpression(selectCtx:WhereClause) AS LOGIC
+
+        IF physicalRecordOrder
+            // Preserve exact physical record order in hash buckets for DML statements.
+            LOCAL hashInner := IIF(rightRecords != NULL, rightRecords, ;
+                IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
+            hashLookup := TryCreateJoinHashLookup(joinContext:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
+                selectCtx:TableAliases, outerTables, rightTableName, hashInner, nullExtendedTables)
+            IF hashLookup != NULL
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
+            ENDIF
+            RETURN
+        ENDIF
 
         TrySelectJoinLookup(joinContext:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
             selectCtx:TableAliases, outerTables, rightTableName, leftRowCount, rightEstCount, ;
@@ -367,8 +382,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         physicalRecordOrder AS LOGIC) AS Dictionary<STRING, RecordBitmap>
         LOCAL hasOuter := HasOuterJoin(selectCtx) AS LOGIC
         LOCAL hasRightOrFull := HasRightOrFullJoin(selectCtx) AS LOGIC
-        IF physicalRecordOrder .OR. !SqlOptimizationsEnabled() .OR. selectCtx:WhereClause == NULL .OR. ;
-           selectCtx:HasNestedJoinGroups .OR. (hasOuter .AND. hasRightOrFull) .OR. ;
+        IF !SqlOptimizationsEnabled() .OR. (physicalRecordOrder .AND. !RuntimeState.Optimize) .OR. ;
+           selectCtx:WhereClause == NULL .OR. selectCtx:HasNestedJoinGroups .OR. ;
+           (hasOuter .AND. hasRightOrFull) .OR. ;
            HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases) .OR. ;
            ContainsPotentiallyVolatileExpression(selectCtx:WhereClause)
             RETURN NULL
@@ -378,7 +394,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
         VAR plan := QueryOptimizer.OptimizeMultiTableQuery( ;
-            selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts)
+            selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts, physicalRecordOrder)
         IF plan != NULL .AND. plan:CandidateBitmaps:Count > 0
             RETURN plan:CandidateBitmaps
         ENDIF
@@ -387,7 +403,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD CollectSingleJoinSourceRecords(tableName AS STRING, ;
         candidateBitmap AS RecordBitmap, physicalRecordOrder AS LOGIC) AS List<LONG>
         IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
-            RETURN MaterializeCandidateRecordList(tableName, candidateBitmap, 0)
+            RETURN MaterializeCandidateRecordList(tableName, candidateBitmap, 0, physicalRecordOrder)
         ENDIF
         IF physicalRecordOrder
             RETURN CollectPhysicalSqlRecords(tableName, 0)

@@ -911,11 +911,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN expression
 
     INTERNAL STATIC METHOD MaterializeCandidateRecordList(candidateTable AS STRING, ;
-        candidateBitmap AS RecordBitmap, excludedRecNo := 0 AS LONG) AS List<LONG>
+        candidateBitmap AS RecordBitmap, excludedRecNo := 0 AS LONG, ;
+        physicalRecordOrder := FALSE AS LOGIC) AS List<LONG>
         VAR candidateRecNos := List<LONG>{}
         VAR candidateRdd := SqlWorkarea.GetRddRequired(candidateTable, "candidate bitmap materialization")
         LOCAL respectDeleted := SetDeleted() AS LOGIC
-        IF SqlWorkarea.IsWorkareaUnfilteredUnordered(candidateRdd)
+        IF physicalRecordOrder .OR. SqlWorkarea.IsWorkareaUnfilteredUnordered(candidateRdd)
             LOCAL nextRec := candidateBitmap:NextMatch(1) AS LONG
             DO WHILE nextRec > 0
                 IF nextRec != excludedRecNo

@@ -20,7 +20,7 @@ INTERNAL CLASS SqlUpdateAssignment
     INTERNAL NeedsSubqueryRefresh AS LOGIC
 END CLASS
 
-INTERNAL CLASS SqlUpdateTargetInfo
+INTERNAL CLASS SqlDmlTargetInfo
     INTERNAL TargetAlias AS STRING
     INTERNAL TargetArea AS STRING
     INTERNAL TargetSourceIndex AS INT
@@ -49,13 +49,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext} AS SqlSourceWorkAreaScope
 
         TRY
-            VAR targetInfo := ResolveUpdateTarget(updateContext, sourceContext)
-            PrepareUpdateSources(sourceContext, targetInfo, derivedScope, sourceWorkAreaScope, ;
+            VAR targetInfo := ResolveDmlTarget(updateContext:TableName, sourceContext, "UPDATE", TRUE)
+            PrepareDmlSources(sourceContext, targetInfo, "UPDATE", "UPD", updateContext:WhereClause, ;
+                derivedScope, sourceWorkAreaScope, ;
                 OUT VAR executionContext, OUT VAR outerRuntimeState, OUT VAR aliases, OUT VAR sourceRows)
 
             VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases, outerRuntimeState?:NullExtendedTables)
             LOCAL updatedCount AS LONG
-            IF sourceContext == NULL
+            IF executionContext == NULL
                 updatedCount := ApplySingleTableUpdate(updateContext:WhereClause, targetInfo:TargetArea, aliases, updatePlan)
             ELSE
                 updatedCount := ApplyUpdateRows(updateContext, targetInfo, sourceRows, ;
@@ -70,39 +71,57 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             areaScope:Restore()
         END TRY
 
-    PRIVATE STATIC METHOD ResolveUpdateTarget(updateContext AS FoxUpdateContext, ;
-        sourceContext AS FoxSelectContext) AS SqlUpdateTargetInfo
-        VAR info := SqlUpdateTargetInfo{}
-        info:TargetAlias := AllTrim(updateContext:TableName)
+    PRIVATE STATIC METHOD GetDmlSourceAlias(sourceContext AS FoxSelectContext, sourceIndex AS INT) AS STRING
+        IF sourceContext:SourceAliases != NULL .AND. sourceIndex < sourceContext:SourceAliases:Count .AND. ;
+           !String.IsNullOrEmpty(sourceContext:SourceAliases[sourceIndex])
+            RETURN sourceContext:SourceAliases[sourceIndex]
+        ENDIF
+        RETURN (STRING)sourceContext:TableList[sourceIndex]
+
+    PRIVATE STATIC METHOD ResolveDmlTarget(targetName AS STRING, sourceContext AS FoxSelectContext, ;
+        commandName AS STRING, validateOuterJoinRules AS LOGIC) AS SqlDmlTargetInfo
+        VAR info := SqlDmlTargetInfo{}
+        info:TargetAlias := AllTrim(targetName)
         info:TargetArea := info:TargetAlias
         info:TargetSourceIndex := -1
 
         IF sourceContext == NULL
             RETURN info
         ENDIF
+        IF String.IsNullOrEmpty(info:TargetAlias)
+            IF sourceContext:TableList:Count != 1
+                THROW Error{commandName + " without an explicit target requires exactly one source"}
+            ENDIF
+            VAR singleAlias := GetDmlSourceAlias(sourceContext, 0)
+            IF sourceContext:DerivedTables:ContainsKey(singleAlias)
+                THROW Error{"VFP " + commandName + " cannot target a derived table result"}
+            ENDIF
+            info:TargetAlias := singleAlias
+            info:TargetArea := (STRING)sourceContext:TableList[0]
+            info:TargetSourceIndex := 0
+            RETURN info
+        ENDIF
         IF !sourceContext:TableAliases:TryGetValue(info:TargetAlias, OUT VAR targetSourceName)
             RETURN info
         ENDIF
         IF sourceContext:DerivedTables:ContainsKey(info:TargetAlias)
-            THROW Error{"VFP UPDATE cannot target a derived table result"}
+            THROW Error{"VFP " + commandName + " cannot target a derived table result"}
         ENDIF
 
         info:TargetArea := targetSourceName
         FOR LOCAL sourceIndex := 0 AS INT TO sourceContext:TableList:Count - 1
-            LOCAL sourceAlias := IIF(sourceContext:SourceAliases != NULL .AND. ;
-                sourceIndex < sourceContext:SourceAliases:Count .AND. ;
-                !String.IsNullOrEmpty(sourceContext:SourceAliases[sourceIndex]), ;
-                sourceContext:SourceAliases[sourceIndex], (STRING)sourceContext:TableList[sourceIndex]) AS STRING
-            IF String.Equals(sourceAlias, info:TargetAlias, StringComparison.OrdinalIgnoreCase)
+            IF String.Equals(GetDmlSourceAlias(sourceContext, sourceIndex), info:TargetAlias, StringComparison.OrdinalIgnoreCase)
                 info:TargetSourceIndex := sourceIndex
                 EXIT
             ENDIF
         NEXT
         IF info:TargetSourceIndex < 0
-            THROW Error{"UPDATE target alias was not found in its FROM source list"}
+            THROW Error{commandName + " target alias was not found in its FROM source list"}
         ENDIF
 
-        ValidateUpdateTargetOuterJoinRules(sourceContext, info:TargetSourceIndex)
+        IF validateOuterJoinRules
+            ValidateUpdateTargetOuterJoinRules(sourceContext, info:TargetSourceIndex)
+        ENDIF
         RETURN info
 
     PRIVATE STATIC METHOD ValidateUpdateTargetOuterJoinRules(sourceContext AS FoxSelectContext, ;
@@ -130,8 +149,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD PrepareUpdateSources(sourceContext AS FoxSelectContext, ;
-        targetInfo AS SqlUpdateTargetInfo, derivedScope AS SqlDerivedTableScope, ;
+    PRIVATE STATIC METHOD PrepareDmlSources(sourceContext AS FoxSelectContext, ;
+        targetInfo AS SqlDmlTargetInfo, commandName AS STRING, derivedPrefix AS STRING, ;
+        whereClause AS SqlExpressionContext, derivedScope AS SqlDerivedTableScope, ;
         sourceWorkAreaScope AS SqlSourceWorkAreaScope, ;
         executionContext OUT FoxSelectContext, outerRuntimeState OUT SqlOuterJoinRuntimeState, ;
         aliases OUT Dictionary<STRING,STRING>, sourceRows OUT List<LONG[]>) AS VOID
@@ -141,7 +161,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         sourceRows := List<LONG[]>{}
 
         IF !OpenArea(targetInfo:TargetArea)
-            THROW Error{"Could not open UPDATE target table: " + targetInfo:TargetArea}
+            THROW Error{"Could not open " + commandName + " target table: " + targetInfo:TargetArea}
         ENDIF
         aliases[targetInfo:TargetAlias] := targetInfo:TargetArea
 
@@ -149,9 +169,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN
         ENDIF
 
-        derivedScope:Materialize("UPD", FALSE, ;
+        derivedScope:Materialize(derivedPrefix, FALSE, ;
             { query => ExpandDatabaseViews(query, HashSet<STRING>{StringComparer.OrdinalIgnoreCase}) }, ;
-            "UPDATE derived table did not produce a result cursor")
+            commandName + " derived table did not produce a result cursor")
 
         LOCAL reservedWorkAreas := IIF(targetInfo:TargetSourceIndex < 0, <STRING>{targetInfo:TargetArea}, NULL) AS IEnumerable<STRING>
         sourceWorkAreaScope:OpenDuplicateSources(reservedWorkAreas, targetInfo:TargetSourceIndex)
@@ -159,23 +179,38 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FOR LOCAL sourceIndex := 0 AS INT TO sourceContext:TableList:Count - 1
             VAR sourceName := (STRING)sourceContext:TableList[sourceIndex]
             IF !OpenArea(sourceName)
-                THROW Error{"Could not open UPDATE source table: " + sourceName}
+                THROW Error{"Could not open " + commandName + " source table: " + sourceName}
             ENDIF
         NEXT
+
+        FOREACH VAR aliasEntry IN sourceContext:TableAliases
+            aliases[aliasEntry:Key] := aliasEntry:Value
+        NEXT
+        IF targetInfo:TargetSourceIndex >= 0
+            targetInfo:TargetArea := sourceContext:TableAliases[targetInfo:TargetAlias]
+            aliases[targetInfo:TargetAlias] := targetInfo:TargetArea
+        ENDIF
+
+        // Single-table statements (including aliased single-table FROM target t) use the fast single-table path.
+        IF sourceContext:TableList:Count == 1 .AND. targetInfo:TargetSourceIndex == 0
+            RETURN
+        ENDIF
 
         executionContext := sourceContext
         IF HasOuterJoin(sourceContext)
             outerRuntimeState := CreateOuterJoinRuntimeState(sourceContext, targetInfo:TargetSourceIndex, NULL)
         ENDIF
 
-        FOREACH VAR aliasEntry IN executionContext:TableAliases
-            aliases[aliasEntry:Key] := aliasEntry:Value
-        NEXT
-        IF targetInfo:TargetSourceIndex >= 0
-            targetInfo:TargetArea := executionContext:TableAliases[targetInfo:TargetAlias]
-            aliases[targetInfo:TargetAlias] := targetInfo:TargetArea
-        ENDIF
-        sourceRows := BuildLeftJoinRows(executionContext, TRUE, outerRuntimeState)
+        LOCAL previousWhere := executionContext:WhereClause AS SqlExpressionContext
+        TRY
+            IF whereClause != NULL .AND. previousWhere == NULL .AND. ;
+               (targetInfo:TargetSourceIndex >= 0 .OR. !SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery)
+                executionContext:WhereClause := whereClause
+            ENDIF
+            sourceRows := BuildLeftJoinRows(executionContext, TRUE, outerRuntimeState)
+        FINALLY
+            executionContext:WhereClause := previousWhere
+        END TRY
         RETURN
 
     PRIVATE STATIC METHOD PrepareUpdatePlan(updateContext AS FoxUpdateContext, ;
@@ -294,7 +329,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN index
 
     PRIVATE STATIC METHOD ApplyUpdateRows(updateContext AS FoxUpdateContext, ;
-        targetInfo AS SqlUpdateTargetInfo, sourceRows AS List<LONG[]>, ;
+        targetInfo AS SqlDmlTargetInfo, sourceRows AS List<LONG[]>, ;
         executionContext AS FoxSelectContext, outerRuntimeState AS SqlOuterJoinRuntimeState, ;
         aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LONG
         LOCAL targetArea := targetInfo:TargetArea AS STRING
@@ -317,8 +352,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         VAR sourceRdds := IIF(executionContext != NULL, SqlWorkarea.ResolveRdds(executionContext:TableList), NULL)
         LOCAL respectDeleted := SetDeleted() AS LOGIC
-        VAR hashLookup := TryCreateUpdateSourceLookup(updateContext:WhereClause, targetInfo, ;
-            executionContext, sourceRows, aliases, plan)
+        VAR hashLookup := TryCreateDmlSourceLookup(updateContext:WhereClause, targetInfo, ;
+            executionContext, sourceRows, aliases, plan:CanUseBitmap)
         FOR LOCAL targetRecord := 1 AS LONG TO targetRowCount
             IF !PositionVisibleSqlRecord(targetRdd, targetRecord, respectDeleted)
                 LOOP
@@ -377,11 +412,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults, nullExtendedTables)
         RETURN TRUE
 
-    PRIVATE STATIC METHOD TryCreateUpdateSourceLookup(whereClause AS SqlExpressionContext, ;
-        targetInfo AS SqlUpdateTargetInfo, executionContext AS FoxSelectContext, sourceRows AS List<LONG[]>, ;
-        aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS SqlJoinHashLookup
+    PRIVATE STATIC METHOD TryCreateDmlSourceLookup(whereClause AS SqlExpressionContext, ;
+        targetInfo AS SqlDmlTargetInfo, executionContext AS FoxSelectContext, sourceRows AS List<LONG[]>, ;
+        aliases AS Dictionary<STRING,STRING>, canUseBitmap AS LOGIC) AS SqlJoinHashLookup
         IF whereClause == NULL .OR. targetInfo:TargetSourceIndex >= 0 .OR. executionContext:TableList:Count != 1 .OR. ;
-           sourceRows:Count == 0 .OR. !plan:CanUseBitmap .OR. !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled()
+           sourceRows:Count == 0 .OR. !canUseBitmap .OR. !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled()
             RETURN NULL
         ENDIF
         VAR sourceArea := (STRING)executionContext:TableList[0]

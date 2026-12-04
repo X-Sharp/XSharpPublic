@@ -96,9 +96,31 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
     VAR deleteParser := SQLParser{XTokenList{deleteTokens}}
     IF !deleteParser:ParseDeleteStatement(OUT VAR deleteContext) .OR. !deleteContext:IsForce .OR. ;
        deleteContext:TableList:Count != 1 .OR. deleteContext:TableList[0] != "source" .OR. ;
+       deleteContext:FromContext == NULL .OR. deleteContext:FromContext:TableList:Count != 1 .OR. ;
        !ParserHasTokenType(deleteTokens, "fOrCe", XTokenType.FORCE)
         THROW Exception{"DELETE FROM FORCE should parse and promote FORCE: " + deleteParser:Error}
     ENDIF
+
+    VAR aliasedDeleteParser := SQLParser.FromCommand( ;
+        "DELETE t FROM target AS t, source s, (SELECT Id FROM extra) d WHERE t.Id = s.Id AND s.Id = d.Id")
+    IF !aliasedDeleteParser:ParseDeleteStatement(OUT VAR aliasedDeleteCtx) .OR. ;
+       aliasedDeleteCtx:TableName != "t" .OR. aliasedDeleteCtx:FromContext == NULL .OR. ;
+       aliasedDeleteCtx:FromContext:TableList:Count != 3 .OR. ;
+       aliasedDeleteCtx:FromContext:Joins:Count != 2 .OR. ;
+       !aliasedDeleteCtx:FromContext:TableAliases:ContainsKey("t") .OR. ;
+       !aliasedDeleteCtx:FromContext:TableAliases:ContainsKey("s") .OR. ;
+       !aliasedDeleteCtx:FromContext:DerivedTables:ContainsKey("d")
+        THROW Exception{"Aliased multi-source/derived DELETE should parse cleanly: " + aliasedDeleteParser:Error}
+    ENDIF
+
+    FOREACH VAR badDelete IN <STRING>{ ;
+        "DELETE a FROM t1 a, t2 a WHERE a.Id = 1", ;
+        "DELETE t FROM target t INNER JOIN source s ON t.Id = s.Id" }
+        VAR badDeleteParser := SQLParser.FromCommand(badDelete)
+        IF badDeleteParser:ParseDeleteStatement(OUT VAR _)
+            THROW Exception{"Invalid DELETE syntax should be rejected: " + badDelete}
+        ENDIF
+    NEXT
 
     FOREACH VAR invalidRange IN <STRING>{"BETWEEN(Id, 1)", "BeTwEeN(Id, 1, 2, 3)"}
         LOCAL rejected := FALSE AS LOGIC

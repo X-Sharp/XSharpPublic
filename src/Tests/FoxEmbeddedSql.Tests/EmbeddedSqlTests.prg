@@ -99,6 +99,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DeleteMultiSourceAndSubqueryParity(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestDeleteMultiSourceAndSubqueryParity() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD DeleteInSubquery(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestDeleteInSubquery() }, disableOptimizations)
             RETURN

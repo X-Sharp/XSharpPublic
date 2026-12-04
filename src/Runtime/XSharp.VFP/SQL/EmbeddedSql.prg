@@ -82,7 +82,7 @@ FUNCTION __SqlUpdate(sCommand AS STRING) AS LOGIC
     ENDIF
     RETURN FoxEmbeddedSQL.ExecuteUpdate(updateContext)
 
-[NeedsAccessToLocals(FALSE)];
+[NeedsAccessToLocals(TRUE)];
 FUNCTION __SqlDelete(sCommand AS STRING) AS LOGIC
     VAR parser := SQLParser.FromCommand(sCommand)
     IF !parser:ParseDeleteStatement(OUT VAR deleteContext)
@@ -448,15 +448,36 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     INTERNAL STATIC METHOD ExecuteDelete(deleteContext AS FoxDeleteContext) AS LOGIC
         VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
-            IF deleteContext:WhereClause == NULL
-                THROW Error{"DELETE requires a WHERE condition"}
+            IF deleteContext:JoinList:Count != 0
+                THROW Error{"DELETE requires comma-separated sources"}
+            ENDIF
+            LOCAL targetAlias := AllTrim(deleteContext:TableName) AS STRING
+            LOCAL sourceAlias := NULL AS STRING
+            IF String.IsNullOrEmpty(targetAlias)
+                IF deleteContext:TableList:Count != 1
+                    THROW Error{"DELETE without an explicit target requires exactly one source"}
+                ENDIF
+                targetAlias := AllTrim(deleteContext:TableList[0])
+            ELSE
+                FOREACH VAR tableName IN deleteContext:TableList
+                    VAR aliasName := AllTrim(tableName)
+                    IF !String.Equals(aliasName, targetAlias, StringComparison.OrdinalIgnoreCase)
+                        IF sourceAlias != NULL
+                            THROW Error{"DELETE supports at most one source besides the target"}
+                        ENDIF
+                        sourceAlias := aliasName
+                    ENDIF
+                NEXT
             ENDIF
 
+            IF !OpenArea(targetAlias)
+                THROW Error{"Could not open DELETE target table: " + targetAlias}
+            ENDIF
             LOCAL deletedCount AS LONG
-            IF String.IsNullOrWhiteSpace(deleteContext:TableName)
-                deletedCount := ExecuteSubqueryDelete(deleteContext)
+            IF sourceAlias == NULL
+                deletedCount := ExecuteSingleTableDelete(targetAlias, deleteContext:WhereClause)
             ELSE
-                deletedCount := ExecuteSourceListDelete(deleteContext)
+                deletedCount := ExecuteSourceListDelete(targetAlias, sourceAlias, deleteContext:WhereClause)
             ENDIF
 
             RuntimeState.Tally := deletedCount
@@ -466,92 +487,112 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             areaScope:Restore()
         END TRY
 
-    PRIVATE STATIC METHOD ExecuteSubqueryDelete(deleteContext AS FoxDeleteContext) AS LONG
-        IF deleteContext:TableList:Count != 1 .OR. deleteContext:JoinList:Count != 0
-            THROW Error{"DELETE subquery currently supports one target table"}
-        ENDIF
-        LOCAL targetAlias := AllTrim(deleteContext:TableList[0]) AS STRING
-        IF !FoxEmbeddedSQL.OpenArea(targetAlias)
-            THROW Error{"Could not open DELETE target table: " + targetAlias}
-        ENDIF
-
+    PRIVATE STATIC METHOD ExecuteSingleTableDelete(targetAlias AS STRING, whereClause AS SqlExpressionContext) AS LONG
         VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
         aliases[targetAlias] := targetAlias
-        LOCAL candidateRows AS List<LONG>
-        VAR deletePredicate := FoxEmbeddedSQL.PrepareDeleteInPredicate( ;
-            deleteContext:WhereClause, aliases, targetAlias, OUT candidateRows)
-
         DbSelectArea(targetAlias)
-        LOCAL iterationCount := IIF(candidateRows != NULL, (LONG)candidateRows:Count, (LONG)RecCount()) AS LONG
-        LOCAL deletedCount := 0 AS LONG
-        FOR LOCAL targetIndex := 0 AS LONG TO iterationCount - 1
-            LOCAL targetRecord := IIF(candidateRows != NULL, candidateRows[targetIndex], targetIndex + 1) AS LONG
-            DbGoto(targetRecord, targetAlias)
-            IF deletePredicate:Evaluate() == SqlTriState.True
-                DbSelectArea(targetAlias)
-                DbGoto(targetRecord, targetAlias)
-                __DbDelete()
-                deletedCount++
+        LOCAL finalRecord := (LONG)RecNo() AS LONG
+        LOCAL respectDeleted := SetDeleted() AS LOGIC
+        LOCAL recordCount := (LONG)RecCount() AS LONG
+        LOCAL predicate := NULL AS SqlExpressionPlan
+        LOCAL candidates := NULL AS RecordBitmap
+
+        IF whereClause != NULL
+            VAR analysis := SqlExpressionAnalysis.Analyze(whereClause)
+            IF analysis:ContainsSubquery
+                predicate := PrepareDeleteInPredicate(whereClause, aliases)
+            ELSE
+                predicate := SqlExpressionExecutor.CompilePredicate(whereClause, SqlExpressionEvaluationContext{aliases, NULL, NULL})
+                IF recordCount > 0 .AND. !analysis:ContainsPotentiallyVolatileOperation .AND. ;
+                   RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
+                    VAR bitmap := QueryOptimizer.OptimizeQuery(whereClause, recordCount, aliases, TRUE)
+                    IF !bitmap:IsAllMatch()
+                        candidates := bitmap
+                    ENDIF
+                ENDIF
             ENDIF
-        NEXT
-        RETURN deletedCount
-
-    PRIVATE STATIC METHOD ExecuteSourceListDelete(deleteContext AS FoxDeleteContext) AS LONG
-        IF deleteContext:JoinList:Count != 0
-            THROW Error{"DELETE source-list currently requires comma-separated sources"}
-        ENDIF
-        LOCAL targetAlias := AllTrim(deleteContext:TableName) AS STRING
-        LOCAL sourceAlias := "" AS STRING
-        LOCAL sourceCount := 0 AS INT
-        FOREACH VAR tableName IN deleteContext:TableList
-            IF !String.Equals(AllTrim(tableName), targetAlias, StringComparison.OrdinalIgnoreCase)
-                sourceCount++
-                sourceAlias := AllTrim(tableName)
-            ENDIF
-        NEXT
-        IF sourceCount != 1
-            THROW Error{"DELETE source-list currently supports exactly one source table besides the target"}
-        ENDIF
-        IF String.Equals(targetAlias, sourceAlias, StringComparison.OrdinalIgnoreCase)
-            THROW Error{"DELETE target and source must be different work areas"}
-        ENDIF
-        IF !FoxEmbeddedSQL.OpenArea(targetAlias) .OR. !FoxEmbeddedSQL.OpenArea(sourceAlias)
-            THROW Error{"Could not open DELETE target or source table"}
         ENDIF
 
-        VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
-        aliases[targetAlias] := targetAlias
-        aliases[sourceAlias] := sourceAlias
-        VAR whereExpression := deleteContext:WhereClause:ToResolvedString(aliases)
-        VAR whereBlock := MCompile(whereExpression)
-        IF whereBlock == NULL
-            THROW Error{"Could not compile DELETE WHERE expression: " + whereExpression}
-        ENDIF
-
-        DbSelectArea(targetAlias)
-        LOCAL targetRowCount := (LONG)RecCount() AS LONG
-        LOCAL sourceRowCount := (LONG)(sourceAlias)->RecCount() AS LONG
         LOCAL deletedCount := 0 AS LONG
-        FOR LOCAL targetRecord := 1 AS LONG TO targetRowCount
-            DbGoto(targetRecord, targetAlias)
-            LOCAL matched := FALSE AS LOGIC
-            DbSelectArea(sourceAlias)
-            FOR LOCAL sourceRecord := 1 AS LONG TO sourceRowCount
-                DbGoto(sourceRecord, sourceAlias)
-                VAR matchValue := (USUAL)whereBlock:Eval()
-                IF !IsNil(matchValue) .AND. !matchValue:IsNull .AND. (LOGIC)matchValue
-                    matched := TRUE
+        LOCAL recordNumber := 1 AS LONG
+        DO WHILE recordNumber <= recordCount
+            IF candidates != NULL
+                recordNumber := candidates:NextMatch(recordNumber)
+                IF recordNumber <= 0
                     EXIT
                 ENDIF
-            NEXT
-            IF matched
+            ENDIF
+            DbGoto(recordNumber, targetAlias)
+            DbSelectArea(targetAlias)
+            IF !Eof() .AND. (!respectDeleted .OR. !Deleted()) .AND. (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
                 DbSelectArea(targetAlias)
-                DbGoto(targetRecord, targetAlias)
-                __DbDelete()
-                deletedCount++
+                IF RecNo() != recordNumber
+                    DbGoto(recordNumber, targetAlias)
+                ENDIF
+                IF __DbDelete()
+                    deletedCount++
+                    finalRecord := recordNumber
+                ENDIF
+            ENDIF
+            recordNumber++
+        ENDDO
+        IF (targetAlias)->RecNo() != finalRecord
+            DbGoto(finalRecord, targetAlias)
+        ENDIF
+        RETURN deletedCount
+
+    PRIVATE STATIC METHOD ExecuteSourceListDelete(targetAlias AS STRING, sourceAlias AS STRING, ;
+        whereClause AS SqlExpressionContext) AS LONG
+        IF !OpenArea(sourceAlias)
+            THROW Error{"Could not open DELETE source table: " + sourceAlias}
+        ENDIF
+
+        LOCAL predicate := NULL AS SqlExpressionPlan
+        IF whereClause != NULL
+            IF SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery
+                THROW Error{"DELETE with a separate source does not support WHERE subqueries"}
+            ENDIF
+            VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
+            aliases[targetAlias] := targetAlias
+            aliases[sourceAlias] := sourceAlias
+            predicate := SqlExpressionExecutor.CompilePredicate(whereClause, SqlExpressionEvaluationContext{aliases, NULL, NULL})
+        ENDIF
+
+        LOCAL respectDeleted := SetDeleted() AS LOGIC
+        LOCAL targetRowCount := (LONG)(targetAlias)->RecCount() AS LONG
+        LOCAL sourceRowCount := (LONG)(sourceAlias)->RecCount() AS LONG
+        IF predicate == NULL .AND. !HasDeleteSourceMatch(sourceAlias, sourceRowCount, respectDeleted, NULL)
+            RETURN 0
+        ENDIF
+
+        LOCAL deletedCount := 0 AS LONG
+        FOR LOCAL targetRecord := 1 AS LONG TO targetRowCount
+            DbSelectArea(targetAlias)
+            DbGoto(targetRecord)
+            IF !Eof() .AND. (!respectDeleted .OR. !Deleted()) .AND. ;
+               (predicate == NULL .OR. HasDeleteSourceMatch(sourceAlias, sourceRowCount, respectDeleted, predicate))
+                DbSelectArea(targetAlias)
+                IF RecNo() != targetRecord
+                    DbGoto(targetRecord)
+                ENDIF
+                IF __DbDelete()
+                    deletedCount++
+                ENDIF
             ENDIF
         NEXT
         RETURN deletedCount
+
+    PRIVATE STATIC METHOD HasDeleteSourceMatch(sourceAlias AS STRING, sourceRowCount AS LONG, ;
+        respectDeleted AS LOGIC, predicate AS SqlExpressionPlan) AS LOGIC
+        FOR LOCAL sourceRecord := 1 AS LONG TO sourceRowCount
+            DbSelectArea(sourceAlias)
+            DbGoto(sourceRecord)
+            IF !Eof() .AND. (!respectDeleted .OR. !Deleted()) .AND. ;
+               (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
 
     STATIC METHOD CreateTableCursor(oTable AS FoxCreateTableContext) AS LOGIC
         IF oTable != NULL

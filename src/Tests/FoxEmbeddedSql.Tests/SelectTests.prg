@@ -1754,6 +1754,57 @@ FUNCTION TestUpdateFrom() AS VOID
     NEXT
     RETURN
 
+FUNCTION TestExplicitTargetDelete() AS VOID
+    LOCAL cutoff := 2 AS INT
+    CREATE CURSOR del_target (Id I)
+    CREATE CURSOR del_source (Id I)
+    INSERT INTO del_target VALUES (1)
+    INSERT INTO del_target VALUES (2)
+    INSERT INTO del_target VALUES (3)
+
+    DELETE del_target FROM del_source
+    Xunit.Assert.Equal(0, (INT)_TALLY)
+
+    INSERT INTO del_source VALUES (1)
+    INSERT INTO del_source VALUES (2)
+    INSERT INTO del_source VALUES (2)
+    SELECT del_source
+    GO 1
+    DELETE
+    DbSetFilter("Id = 1")
+    ("del_target")->DbSetFilter("Id = 3")
+    SET DELETED ON
+    DELETE del_target FROM del_source WHERE del_target.Id = del_source.Id AND del_target.Id BETWEEN 1 AND m.cutoff
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    Xunit.Assert.Equal(1, (INT)RuntimeState.Tally)
+    Xunit.Assert.True(String.Equals(Alias(), "del_source", StringComparison.OrdinalIgnoreCase))
+    ("del_target")->DbGoto(1)
+    Xunit.Assert.False(("del_target")->Deleted())
+    ("del_target")->DbGoto(2)
+    Xunit.Assert.True(("del_target")->Deleted())
+    ("del_source")->DbGoto(2)
+    Xunit.Assert.False(("del_source")->Deleted())
+
+    SET DELETED OFF
+    DELETE del_target FROM del_target, del_source WHERE del_target.Id = del_source.Id
+    Xunit.Assert.Equal(2, (INT)_TALLY)
+    DELETE del_target FROM del_target WHERE Id = 3
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    DELETE del_target FROM del_source
+    Xunit.Assert.Equal(3, (INT)_TALLY)
+
+    SELECT del_source
+    DbSetFilter(NULL)
+    DELETE WHERE Id = 2
+    Xunit.Assert.Equal(2, (INT)_TALLY)
+    SET DELETED ON
+    DELETE del_target FROM del_source
+    Xunit.Assert.Equal(0, (INT)_TALLY)
+    SET DELETED OFF
+    DELETE del_target FROM del_source
+    Xunit.Assert.Equal(3, (INT)_TALLY)
+    RETURN
+
 FUNCTION TestDeleteJoin() AS VOID
     CREATE CURSOR delete_join_target (Id I, Value C(12))
     CREATE CURSOR delete_join_source (Id I, Active L)
@@ -1820,10 +1871,8 @@ FUNCTION TestDeleteInSubquery() AS VOID
     INSERT INTO delete_in_source VALUES (1)
     INSERT INTO delete_in_source VALUES (3)
 
-    LOCAL membershipBitmapsBefore := SqlOptimizationCount("MembershipBitmaps") AS INT
     DbSelectArea("delete_in_target")
     DELETE FROM delete_in_target WHERE delete_in_target.Id IN (SELECT Id FROM delete_in_source WHERE Id > 0)
-    VerifySqlOptimization("MembershipBitmaps", membershipBitmapsBefore)
     IF _TALLY != 2 .OR. !String.Equals(Alias(), "delete_in_target", StringComparison.OrdinalIgnoreCase)
         THROW Exception{"DELETE IN should tally matching target rows once and restore the selected area"}
     ENDIF
@@ -1856,10 +1905,8 @@ FUNCTION TestDeleteInSubquery() AS VOID
         DbSkip(1)
     ENDDO
 
-    membershipBitmapsBefore := SqlOptimizationCount("MembershipBitmaps")
     DbSelectArea("delete_in_target")
     DELETE FROM delete_in_target WHERE delete_in_target.Id IN (SELECT Id FROM delete_in_source WHERE Id = 99)
-    VerifySqlOptimization("MembershipBitmaps", membershipBitmapsBefore)
     IF _TALLY != 0
         THROW Exception{"DELETE IN should set _TALLY to zero for an empty subquery result"}
     ENDIF

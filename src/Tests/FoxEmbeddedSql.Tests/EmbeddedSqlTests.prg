@@ -54,6 +54,16 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ExplicitTargetDelete(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestExplicitTargetDelete() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SingleTableDelete(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSingleTableDelete(disableOptimizations) }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD SingleTableUpdate(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestSingleTableUpdate(disableOptimizations) }, disableOptimizations)
             RETURN

@@ -54,22 +54,12 @@
 #command INSERT INTO <(table)> [( <(f1)> [, <(fn)> ] )] <s:SELECT> <*moreclauses*>   => ;
     __SqlInsertFromSQL(<"udc">, <"table"> , { <"f1"> [, <"fn"> ] },  <"s">+" "+<"moreclauses"> )
 
-// SQL Delete, mapped to normal delete. DELETE - SQL always works on the whole
-// table, so the scope is ALL: without the WHERE clause every record is deleted,
-// with it every record that matches. Without ALL, DELETE FROM <table> would fall
-// into the single record DELETE IN <table> rule and delete the current record only.
-// ALL goes after the FOR clause because the scoped DELETE ... IN rule does not
-// accept it in front of FOR. _TALLY counts the rows that matched, the already
-// deleted ones included.
-#command DELETE [<*clauses*>] WHERE [<*moreclauses*>] => DELETE <clauses> FOR <moreclauses>
-#command DELETE <*target*> FROM <(a)> [<*clauses*>] => DELETE <clauses> ALL IN <target> ; _TALLY := RuntimeState.Tally
-#command DELETE FROM <(a)> [<*clauses*>] => DELETE <clauses> ALL IN <a> ; _TALLY := RuntimeState.Tally
+// Preserve the X# procedural DELETE WHERE spelling.
+#command DELETE WHERE <*predicate*> => DELETE FOR <predicate>
 
-// VFP joins DELETE sources with a comma-separated table list and a WHERE clause.
-#command DELETE <*target*> FROM <(a)> , <*moretables*> WHERE <*whereclause*> => __SqlDelete(<"udc">)
-
-// DELETE predicates with subqueries use the embedded SQL evaluator.
-#command DELETE [<*clauses*>] <s:SELECT> <*moreclauses*> => __SqlDelete(<"udc">)
+// SQL DELETE may name its target separately from the source list.
+#command DELETE <*target*> FROM <*sources*> => __SqlDelete(<"udc">)
+#command DELETE FROM <*sources*> => __SqlDelete(<"udc">)
 
 // Explicit JOIN syntax is not accepted by VFP9 for DELETE.
 #command DELETE [<*clauses*>] JOIN <*moreclauses*> => __NOFOXPROSQL__ <(udc)>

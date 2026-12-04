@@ -337,8 +337,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD ProjectSelectAggregationRows(context AS SqlSelectAggregationContext, ;
-        selectCtx AS FoxSelectContext, scalarMemos AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>, ;
-        subqueryResults := NULL AS SqlSubqueryResultStore) ;
+        selectCtx AS FoxSelectContext, subqueryResults := NULL AS SqlSubqueryResultStore) ;
         AS List<SqlSelectResultRow>
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
         LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
@@ -389,7 +388,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF havingHasCorrelated
                     PositionAggregateGroupSources(selectCtx, group)
                     PrepareSubqueryExpression(selectCtx:HavingClause, ;
-                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, scalarMemos, subqueryResults)
+                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
                 IF havingPlan:Evaluate() != SqlTriState.True
                     LOOP
@@ -401,7 +400,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF correlatedFlags[selectIndex + 1]
                     PositionAggregateGroupSources(selectCtx, group)
                     PrepareSubqueryExpression(selectCtx:SelectList[selectIndex], ;
-                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, scalarMemos, subqueryResults)
+                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
                 resultValues[selectIndex + 1] := selectPlans[selectIndex + 1]:Value()
             NEXT
@@ -414,7 +413,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     IF orderCorrelatedFlags[orderIndex + 1]
                         PositionAggregateGroupSources(selectCtx, group)
                         PrepareSubqueryExpression(selectCtx:OrderByClause[orderIndex]:Expression, ;
-                            selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, scalarMemos, subqueryResults)
+                            selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                     ENDIF
                     sortValues[orderIndex + 1] := orderPlans[orderIndex + 1]:Value()
                 ENDIF

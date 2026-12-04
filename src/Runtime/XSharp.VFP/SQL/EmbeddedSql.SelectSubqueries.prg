@@ -78,33 +78,37 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN FALSE
 
+    PRIVATE STATIC METHOD CanShortcutNullScalarKey(query AS FoxSelectContext) AS LOGIC
+        RETURN query:GroupByItems:Count == 0 .AND. query:HavingClause == NULL .AND. ;
+               query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount)
+
     INTERNAL STATIC METHOD PrepareSubqueryExpression(expression AS SqlExpressionContext, ;
         outerTableAliases := NULL AS Dictionary<STRING,STRING>, ;
         mode := SqlSubqueryPreparationMode.ExecuteImmediately AS SqlSubqueryPreparationMode, ;
-        scalarMemos := NULL AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>, ;
-        subqueryResults := NULL AS SqlSubqueryResultStore) AS VOID
+        subqueryResults := NULL AS SqlSubqueryResultStore) AS LOGIC
         IF expression == NULL
-            RETURN
+            RETURN FALSE
         ENDIF
         IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
+            LOCAL valueNeedsRefresh := PrepareSubqueryExpression(subqueryExpression:ValueExpression, ;
+                outerTableAliases, mode, subqueryResults) AS LOGIC
+            LOCAL subqueryNeedsRefresh := FALSE AS LOGIC
             IF subqueryExpression:IsScalar()
-                PrepareScalarSubquery(subqueryExpression, outerTableAliases, mode, scalarMemos, subqueryResults)
-                RETURN
+                subqueryNeedsRefresh := PrepareScalarSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults)
             ELSEIF subqueryExpression:IsExists()
-                PrepareExistsSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults)
-                RETURN
+                subqueryNeedsRefresh := PrepareExistsSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults)
             ELSEIF subqueryExpression:IsIn()
-                PrepareValueListSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults, "an IN", "IN")
-                RETURN
+                subqueryNeedsRefresh := PrepareValueListSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults, "an IN", "IN")
             ELSEIF subqueryExpression:IsQuantified()
-                PrepareValueListSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults, "a quantified", "Quantified")
-                RETURN
+                subqueryNeedsRefresh := PrepareValueListSubquery(subqueryExpression, outerTableAliases, mode, subqueryResults, "a quantified", "Quantified")
             ENDIF
+            RETURN valueNeedsRefresh .OR. subqueryNeedsRefresh
         ENDIF
 
+        LOCAL needsRefresh := FALSE AS LOGIC
         expression:ForEachChild({ child => ;
-            PrepareSubqueryExpression(child, outerTableAliases, mode, scalarMemos, subqueryResults) })
-        RETURN
+            needsRefresh := PrepareSubqueryExpression(child, outerTableAliases, mode, subqueryResults) .OR. needsRefresh })
+        RETURN needsRefresh
 
     PRIVATE STATIC METHOD GetOrCreateSubqueryResult(expression AS SqlSubqueryExpressionContext, ;
         subqueryResults AS SqlSubqueryResultStore) AS SqlSubqueryResult
@@ -149,15 +153,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareScalarSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerTableAliases AS Dictionary<STRING,STRING>, mode AS SqlSubqueryPreparationMode, ;
-        scalarMemos AS Dictionary<SqlSubqueryExpressionContext,SqlCorrelatedScalarMemo>, ;
-        subqueryResults AS SqlSubqueryResultStore) AS VOID
+        subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         VAR scalarQuery := expression:Subquery
         VAR result := GetOrCreateSubqueryResult(expression, subqueryResults)
         LOCAL scalarCorrelated AS LOGIC
         LOCAL shouldDefer AS LOGIC
         IF ShouldSkipSubqueryPreparation(scalarQuery, result:IsPrepared, outerTableAliases, mode, ;
             "a scalar", OUT scalarCorrelated, OUT shouldDefer)
-            RETURN
+            RETURN FALSE
         ENDIF
         IF scalarQuery:SelectList:Count != 1
             THROW Error{"Scalar subquery must return exactly one column"}
@@ -167,52 +170,54 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF result:ResultFieldDefinition == NULL
                 result:ResultFieldDefinition := InferCorrelatedScalarResultFieldDefinition(scalarQuery)
             ENDIF
-            IF SqlOptimizationsEnabled() .AND. scalarMemos != NULL .AND. ;
-               !scalarMemos:ContainsKey(expression)
+            IF CanOptimizeSubqueries() .AND. subqueryResults != NULL .AND. result:ScalarMemo == NULL
                 VAR deferredMemo := TryCreateCorrelatedScalarMemo(scalarQuery, outerTableAliases)
                 IF deferredMemo != NULL
-                    scalarMemos[expression] := deferredMemo
+                    result:ScalarMemo := deferredMemo
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarCachePlans)
                 ENDIF
             ENDIF
             result:IsPrepared := TRUE
             SyncLegacySubqueryNode(expression, result, subqueryResults)
-            RETURN
+            RETURN TRUE
         ENDIF
 
-        LOCAL scalarMemo := NULL AS SqlCorrelatedScalarMemo
-        LOCAL useScalarMemo := scalarMemos != NULL .AND. scalarMemos:TryGetValue(expression, OUT scalarMemo) AS LOGIC
+        LOCAL scalarMemo := result:ScalarMemo AS SqlCorrelatedScalarMemo
+        LOCAL useScalarMemo := scalarMemo != NULL AS LOGIC
         LOCAL memoKeyBuffer := NULL AS USUAL[]
+        LOCAL hasNullScalarKey := FALSE AS LOGIC
         IF useScalarMemo
-            LOCAL hasNullScalarKey AS LOGIC
             memoKeyBuffer := scalarMemo:EvaluateProbeKey(OUT hasNullScalarKey)
             IF hasNullScalarKey
                 // A NULL equality key cannot match an inner row. Only shortcut
-                // bare COUNT (returns 0) or bare column/SUM/AVG/MIN/MAX (returns NULL);
-                // compound expressions like COUNT(*) + 1 or NVL(SUM(x), 0) must execute.
-                VAR unwrappedProj := UnwrapParens(scalarQuery:SelectList[0])
-                IF unwrappedProj IS SqlAggregateExpressionContext VAR aggProj .AND. ;
-                   (aggProj:FunctionToken:Type == XTokenType.COUNT .OR. aggProj:FunctionToken:Type == XTokenType.CNT)
-                    result:Value := 0
-                    result:IsPrepared := TRUE
-                    SyncLegacySubqueryNode(expression, result, subqueryResults)
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarNullKeys)
-                    RETURN
-                ELSEIF IsSimpleEmptyNullProjection(unwrappedProj)
-                    result:Value := NULL
-                    result:IsPrepared := TRUE
-                    SyncLegacySubqueryNode(expression, result, subqueryResults)
-                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarNullKeys)
-                    RETURN
+                // ungrouped/unfiltered bare COUNT (returns 0) or bare column/SUM/AVG/MIN/MAX (returns NULL);
+                // GROUP BY, HAVING, TOP, and compound expressions must execute.
+                IF CanShortcutNullScalarKey(scalarQuery)
+                    VAR unwrappedProj := UnwrapParens(scalarQuery:SelectList[0])
+                    IF unwrappedProj IS SqlAggregateExpressionContext VAR aggProj .AND. ;
+                       (aggProj:FunctionToken:Type == XTokenType.COUNT .OR. aggProj:FunctionToken:Type == XTokenType.CNT)
+                        result:Value := 0
+                        result:IsPrepared := TRUE
+                        SyncLegacySubqueryNode(expression, result, subqueryResults)
+                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarNullKeys)
+                        RETURN TRUE
+                    ELSEIF IsSimpleEmptyNullProjection(unwrappedProj)
+                        result:Value := NULL
+                        result:IsPrepared := TRUE
+                        SyncLegacySubqueryNode(expression, result, subqueryResults)
+                        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarNullKeys)
+                        RETURN TRUE
+                    ENDIF
                 ENDIF
-            ENDIF
-            LOCAL memoValue AS USUAL
-            IF scalarMemo:Values:TryGetValue(memoKeyBuffer, OUT memoValue)
-                result:Value := memoValue
-                result:IsPrepared := TRUE
-                SyncLegacySubqueryNode(expression, result, subqueryResults)
-                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarCacheHits)
-                RETURN
+            ELSE
+                LOCAL memoValue AS USUAL
+                IF scalarMemo:Values:TryGetValue(memoKeyBuffer, OUT memoValue)
+                    result:Value := memoValue
+                    result:IsPrepared := TRUE
+                    SyncLegacySubqueryNode(expression, result, subqueryResults)
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarCacheHits)
+                    RETURN TRUE
+                ENDIF
             ENDIF
         ENDIF
 
@@ -236,18 +241,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
             result:IsPrepared := TRUE
-            IF useScalarMemo
+            IF useScalarMemo .AND. !hasNullScalarKey
                 scalarMemo:StoreValue(memoKeyBuffer, result:Value)
             ENDIF
         FINALLY
             SyncLegacySubqueryNode(expression, result, subqueryResults)
             scalarExecution:Dispose()
         END TRY
-        RETURN
+        RETURN scalarCorrelated
 
     PRIVATE STATIC METHOD PrepareExistsSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerTableAliases AS Dictionary<STRING,STRING>, mode AS SqlSubqueryPreparationMode, ;
-        subqueryResults AS SqlSubqueryResultStore) AS VOID
+        subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         VAR existsQuery := expression:Subquery
         VAR existsAggregates := List<SqlAggregateExpressionContext>{}
         FOREACH VAR selectedExpression IN existsQuery:SelectList
@@ -258,17 +263,23 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         VAR result := GetOrCreateSubqueryResult(expression, subqueryResults)
+        IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:ExistsEvaluator != NULL
+            RETURN FALSE
+        ENDIF
         LOCAL existsCorrelated AS LOGIC
         LOCAL shouldDefer AS LOGIC
         IF ShouldSkipSubqueryPreparation(existsQuery, result:IsPrepared, outerTableAliases, mode, ;
             "an EXISTS", OUT existsCorrelated, OUT shouldDefer)
-            RETURN
+            RETURN FALSE
         ENDIF
         IF shouldDefer
             result:HasRows := FALSE
+            IF CanOptimizeSubqueries() .AND. subqueryResults != NULL .AND. result:ExistsEvaluator == NULL
+                result:ExistsEvaluator := TryCreateCorrelatedExistsEvaluator(existsQuery, outerTableAliases)
+            ENDIF
             result:IsPrepared := TRUE
             SyncLegacySubqueryNode(expression, result, subqueryResults)
-            RETURN
+            RETURN result:ExistsEvaluator == NULL
         ENDIF
 
         VAR existsExecution := SqlSubqueryCursorExecution{existsQuery, outerTableAliases, existsCorrelated}
@@ -287,27 +298,33 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SyncLegacySubqueryNode(expression, result, subqueryResults)
             existsExecution:Dispose()
         END TRY
-        RETURN
+        RETURN existsCorrelated
 
     PRIVATE STATIC METHOD PrepareValueListSubquery(expression AS SqlSubqueryExpressionContext, ;
         outerTableAliases AS Dictionary<STRING,STRING>, mode AS SqlSubqueryPreparationMode, ;
-        subqueryResults AS SqlSubqueryResultStore, articleAndKind AS STRING, shortKind AS STRING) AS VOID
+        subqueryResults AS SqlSubqueryResultStore, articleAndKind AS STRING, shortKind AS STRING) AS LOGIC
         VAR subquery := expression:Subquery
         VAR result := GetOrCreateSubqueryResult(expression, subqueryResults)
+        IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:InEvaluator != NULL
+            RETURN FALSE
+        ENDIF
         LOCAL isCorrelated AS LOGIC
         LOCAL shouldDefer AS LOGIC
         IF ShouldSkipSubqueryPreparation(subquery, result:IsPrepared, outerTableAliases, mode, ;
             articleAndKind, OUT isCorrelated, OUT shouldDefer)
-            RETURN
-        ENDIF
-        IF shouldDefer
-            result:Values := List<USUAL>{}
-            result:IsPrepared := TRUE
-            SyncLegacySubqueryNode(expression, result, subqueryResults)
-            RETURN
+            RETURN FALSE
         ENDIF
         IF subquery:SelectList:Count != 1
             THROW Error{shortKind + " subquery must return exactly one column"}
+        ENDIF
+        IF shouldDefer
+            result:Values := List<USUAL>{}
+            IF expression:IsIn() .AND. CanOptimizeSubqueries() .AND. subqueryResults != NULL .AND. result:InEvaluator == NULL
+                result:InEvaluator := TryCreateCorrelatedInEvaluator(expression, outerTableAliases)
+            ENDIF
+            result:IsPrepared := TRUE
+            SyncLegacySubqueryNode(expression, result, subqueryResults)
+            RETURN result:InEvaluator == NULL
         ENDIF
 
         VAR execution := SqlSubqueryCursorExecution{subquery, outerTableAliases, isCorrelated}
@@ -335,7 +352,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SyncLegacySubqueryNode(expression, result, subqueryResults)
             execution:Dispose()
         END TRY
-        RETURN
+        RETURN isCorrelated
 
     /// Determine whether a SELECT projection may produce NULL. LEFT JOIN's
     /// temporary source copies already mark NULL-extended fields nullable, so

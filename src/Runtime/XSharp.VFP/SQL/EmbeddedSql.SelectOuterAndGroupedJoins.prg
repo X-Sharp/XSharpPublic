@@ -504,7 +504,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 plans:Add(NULL)
             ELSE
                 PrepareSubqueryExpression(onClause, selectCtx:TableAliases, ;
-                    SqlSubqueryPreparationMode.ExecuteImmediately, NULL, subqueryResults)
+                    SqlSubqueryPreparationMode.ExecuteImmediately, subqueryResults)
                 plans:Add(SqlExpressionExecutor.CompileValue(onClause, evaluationContext))
             ENDIF
         NEXT

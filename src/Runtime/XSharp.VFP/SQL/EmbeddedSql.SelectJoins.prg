@@ -675,7 +675,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FOREACH VAR joinContext IN selectCtx:Joins
             IF joinContext:Kind == FoxSelectJoinKind.Inner .OR. joinContext:Kind == FoxSelectJoinKind.Left
                 PrepareSubqueryExpression(joinContext:OnClause, selectCtx:TableAliases, ;
-                    SqlSubqueryPreparationMode.ExecuteImmediately, NULL, evaluationContext:SubqueryResults)
+                    SqlSubqueryPreparationMode.ExecuteImmediately, evaluationContext:SubqueryResults)
                 VAR predicate := SqlExpressionExecutor.CompileValue( ;
                     joinContext:OnClause, evaluationContext)
                 onPredicates:Add(predicate)
@@ -696,9 +696,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             outerTables:Add(outerTable)
 
             LOCAL allowWhereEquiKeys := wherePlan != NULL .AND. wherePlan:HasWhereClause .AND. ;
-                !wherePlan:HasCorrelatedWhere .AND. wherePlan:CorrelatedWherePlan == NULL .AND. ;
+                !wherePlan:NeedsPerRowSubqueryRefresh .AND. ;
                 (multiTableWhereCandidates == NULL .OR. !multiTableWhereCandidates:HasVolatilePredicate) .AND. ;
-                !ContainsPotentiallyVolatileExpression(selectCtx:WhereClause) AS LOGIC
+                wherePlan:SafeForOuterBitmapPruning AS LOGIC
 
             LOCAL outerEst := IIF(multiTableWhereCandidates != NULL, ;
                 multiTableWhereCandidates:GetEstimatedRowCount(outerTable), (LONG)(outerTable)->RecCount()) AS LONG

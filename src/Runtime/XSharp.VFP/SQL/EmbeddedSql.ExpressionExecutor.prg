@@ -59,6 +59,11 @@ INTERNAL CLASS SqlSubqueryResult
     INTERNAL ResultFieldDefinition AS ARRAY
     INTERNAL Values AS IList<USUAL>
     INTERNAL IsPrepared AS LOGIC
+    INTERNAL ExistsEvaluator AS SqlCorrelatedExistsEvaluator
+    INTERNAL InEvaluator AS SqlCorrelatedInEvaluator
+    INTERNAL ScalarMemo AS SqlCorrelatedScalarMemo
+
+    INTERNAL PROPERTY HasDecorrelatedEvaluator AS LOGIC GET SELF:ExistsEvaluator != NULL .OR. SELF:InEvaluator != NULL
 END CLASS
 
 /// Per-execution storage mapping parsed subquery AST nodes to their prepared runtime results,
@@ -69,6 +74,16 @@ INTERNAL CLASS SqlSubqueryResultStore
     INTERNAL CONSTRUCTOR()
         SELF:_results := Dictionary<SqlSubqueryExpressionContext, SqlSubqueryResult>{}
         RETURN
+
+    INTERNAL PROPERTY HasDecorrelatedEvaluators AS LOGIC GET SELF:ComputeHasDecorrelatedEvaluators()
+
+    PRIVATE METHOD ComputeHasDecorrelatedEvaluators() AS LOGIC
+        FOREACH VAR result IN SELF:_results:Values
+            IF result:HasDecorrelatedEvaluator
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
 
     INTERNAL METHOD GetOrCreate(expression AS SqlSubqueryExpressionContext) AS SqlSubqueryResult
         LOCAL result AS SqlSubqueryResult
@@ -595,7 +610,11 @@ INTERNAL CLASS SqlExpressionPlan
 
     PRIVATE METHOD GetExistsHasRows() AS LOGIC
         IF SELF:SubqueryResults != NULL
-            RETURN SELF:SubqueryResults:GetRequired(SELF:Subquery, "EXISTS"):HasRows
+            VAR result := SELF:SubqueryResults:GetRequired(SELF:Subquery, "EXISTS")
+            IF result:ExistsEvaluator != NULL
+                RETURN result:ExistsEvaluator:HasRows()
+            ENDIF
+            RETURN result:HasRows
         ENDIF
         RETURN SELF:Subquery:HasRows
 
@@ -948,6 +967,13 @@ INTERNAL CLASS SqlExpressionPlan
         CASE SqlExpressionPlanKind.InOp
             VAR candidate := SELF:Left:Value()
             IF SELF:Subquery != NULL
+                IF SELF:SubqueryResults != NULL
+                    VAR inResult := SELF:SubqueryResults:GetRequired(SELF:Subquery, "IN")
+                    IF inResult:InEvaluator != NULL
+                        RETURN inResult:InEvaluator:Evaluate(candidate, SELF:Negated)
+                    ENDIF
+                    RETURN MembershipState(candidate, inResult:Values, SELF:Negated, TRUE)
+                ENDIF
                 RETURN MembershipState(candidate, SELF:GetSubqueryValues("IN"), SELF:Negated, TRUE)
             ENDIF
             // Evaluate every list argument exactly once, in source order.

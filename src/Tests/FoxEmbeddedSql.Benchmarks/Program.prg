@@ -70,6 +70,9 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseUpdateFrom", { warmup, runs => SparseUpdateFromBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedDelete", { warmup, runs => CorrelatedDeleteBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedExists", { warmup, runs => CorrelatedExistsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CompoundCorrelatedExists", { warmup, runs => CompoundCorrelatedExistsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GeneralCorrelatedIn", { warmup, runs => GeneralCorrelatedInBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedScalarWhere", { warmup, runs => CorrelatedScalarWhereBenchmark(warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
         IF benchmark:Key:IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
@@ -347,5 +350,80 @@ FUNCTION VerifyExistsBenchmarkDiagnostics(disabled AS LOGIC, plans AS INT, execu
     VerifySqlOptimization("CorrelatedExistsPlans", plans)
     IF SqlOptimizationCount("ExistsExecutions") - executions != IIF(disabled, 50, 0)
         THROW Exception{"Unexpected number of per-row EXISTS executions"}
+    ENDIF
+    RETURN
+
+FUNCTION CompoundCorrelatedExistsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_cex_outer (Id I, Bucket I)
+    CREATE CURSOR bench_cex_inner (Id I)
+    FOR LOCAL rowNumber := 1 AS INT TO 200
+        INSERT INTO bench_cex_outer VALUES (rowNumber, rowNumber % 4)
+        IF rowNumber % 2 == 0
+            INSERT INTO bench_cex_inner VALUES (rowNumber)
+        ENDIF
+    NEXT
+    SELECT bench_cex_outer
+    INDEX ON Bucket TAG bkt_tag
+    OrdSetFocus(0)
+    ReportBenchmark("SELECT COUNT(*) AS MatchCount FROM bench_cex_outer o WHERE o.Bucket = 0 AND EXISTS " + ;
+        "(SELECT i.Id FROM bench_cex_inner i WHERE i.Id = o.Id) INTO CURSOR bench_cex_result", ;
+        "bench_cex_result", warmups, iterations, { => VerifyResultCount(50) }, TRUE, ;
+        { disabled => CaptureCompoundExistsDiagnostics(disabled) })
+    RETURN
+
+FUNCTION CaptureCompoundExistsDiagnostics(disabled AS LOGIC) AS Action
+    VAR seeks := QueryOptimizerIndexSeekCount()
+    VAR plans := SqlOptimizationCount("CorrelatedExistsPlans")
+    RETURN { => VerifyCompoundExistsDiagnostics(disabled, seeks, plans) }
+
+FUNCTION VerifyCompoundExistsDiagnostics(disabled AS LOGIC, seeks AS INT, plans AS INT) AS VOID
+    IF (QueryOptimizerIndexSeekCount() > seeks) != !disabled
+        THROW Exception{"Unexpected index seek activation in compound correlated EXISTS benchmark"}
+    ENDIF
+    VerifySqlOptimization("CorrelatedExistsPlans", plans)
+    RETURN
+
+FUNCTION GeneralCorrelatedInBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_gin_outer (Id I, CustId I, ItemId I)
+    CREATE CURSOR bench_gin_inner (CustId I, ItemId I)
+    FOR LOCAL rowNumber := 1 AS INT TO 100
+        INSERT INTO bench_gin_outer VALUES (rowNumber, rowNumber % 20, rowNumber % 5)
+        INSERT INTO bench_gin_inner VALUES (rowNumber % 20, rowNumber % 10)
+    NEXT
+    ReportBenchmark("SELECT COUNT(*) AS MatchCount FROM bench_gin_outer o WHERE o.ItemId IN " + ;
+        "(SELECT i.ItemId FROM bench_gin_inner i WHERE i.CustId = o.CustId) INTO CURSOR bench_gin_result", ;
+        "bench_gin_result", warmups, iterations, { => VerifyResultCount(50) }, TRUE, ;
+        { disabled => CheckOptimizerCounter("CorrelatedInPlans") })
+    RETURN
+
+FUNCTION CorrelatedScalarWhereBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_scw_outer (Id I, Grp I)
+    CREATE CURSOR bench_scw_inner (Grp I)
+    FOR LOCAL rowNumber := 1 AS INT TO 100
+        INSERT INTO bench_scw_outer VALUES (rowNumber, rowNumber % 5)
+    NEXT
+    FOR LOCAL grp := 0 AS INT TO 4
+        FOR LOCAL copies := 0 AS INT TO grp
+            INSERT INTO bench_scw_inner VALUES (grp)
+        NEXT
+    NEXT
+    ReportBenchmark("SELECT COUNT(*) AS MatchCount FROM bench_scw_outer o WHERE " + ;
+        "(SELECT COUNT(*) FROM bench_scw_inner i WHERE i.Grp = o.Grp) >= 4 INTO CURSOR bench_scw_result", ;
+        "bench_scw_result", warmups, iterations, { => VerifyResultCount(40) }, TRUE, ;
+        { disabled => CaptureScalarWhereDiagnostics(disabled) })
+    RETURN
+
+FUNCTION CaptureScalarWhereDiagnostics(disabled AS LOGIC) AS Action
+    VAR plans := SqlOptimizationCount("CorrelatedScalarCachePlans")
+    VAR hits := SqlOptimizationCount("CorrelatedScalarCacheHits")
+    RETURN { => VerifyScalarWhereDiagnostics(disabled, plans, hits) }
+
+FUNCTION VerifyScalarWhereDiagnostics(disabled AS LOGIC, plans AS INT, hits AS INT) AS VOID
+    VerifySqlOptimization("CorrelatedScalarCachePlans", plans)
+    IF !disabled .AND. SqlOptimizationCount("CorrelatedScalarCacheHits") <= hits
+        THROW Exception{"Expected correlated scalar cache hits in WHERE benchmark"}
     ENDIF
     RETURN

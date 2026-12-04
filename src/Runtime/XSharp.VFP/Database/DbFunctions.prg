@@ -618,7 +618,6 @@ FUNCTION DbCopyXStructFox(cTargetFile AS STRING) AS LOGIC
 /// <seealso cref="NeedsAccessToLocalsAttribute" />
 [NeedsAccessToLocals(FALSE)];
 FUNCTION DbLocate(cbForCondition, cbWhileCondition, nNext, nRecord, lRest, lNoOpt ) AS LOGIC CLIPPER
-    ? cbForCondition
     RETURN XSharp.RT.Functions.DbLocate(_Args())
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbeval/*" />

@@ -156,6 +156,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD MachineGroupOrder(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestMachineGroupOrder() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD MixedWildcardProjection(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestMixedWildcardProjection() }, disableOptimizations)
             RETURN

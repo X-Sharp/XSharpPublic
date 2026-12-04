@@ -69,6 +69,7 @@ INTERNAL CLASS SqlSelectAggregationContext
     INTERNAL GroupExpressions AS List<SqlExpressionContext>
     INTERNAL ResolvedGroupExpressions AS STRING[]
     INTERNAL GroupCodeBlocks AS List<SqlExpressionPlan>
+    INTERNAL LookupKey AS USUAL[]
     INTERNAL GroupsByKey AS Dictionary<USUAL[],SqlAggregateGroup>
     INTERNAL Groups AS List<SqlAggregateGroup>
     INTERNAL SourceRdds AS IRdd[]
@@ -308,8 +309,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         IF context:GroupExpressions:Count == 0
             VAR emptyGroup := SqlAggregateGroup{USUAL[]{0}, context:Aggregates, context:CurrencyAggregates, 0}
-            context:GroupsByKey[emptyGroup:KeyValues] := emptyGroup
             context:Groups:Add(emptyGroup)
+        ELSE
+            context:LookupKey := USUAL[]{context:GroupExpressions:Count}
         ENDIF
         RETURN context
 
@@ -348,7 +350,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD AccumulateSelectAggregationRow(context AS SqlSelectAggregationContext, ;
         tableNames AS ARRAY, outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS VOID
-        LOCAL keyValues := USUAL[]{context:GroupCodeBlocks:Count} AS USUAL[]
+        IF context:LookupKey == NULL
+            AccumulateGroupRow(context:Groups[0], context, tableNames, outerJoinState)
+            RETURN
+        ENDIF
+        VAR keyValues := context:LookupKey
         FOR LOCAL keyIndex := 1 AS INT TO context:GroupCodeBlocks:Count
             keyValues[keyIndex] := context:GroupCodeBlocks[keyIndex - 1]:Value()
         NEXT
@@ -356,7 +362,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             group := SqlAggregateGroup{keyValues, context:Aggregates, context:CurrencyAggregates, (LONG)context:Groups:Count}
             context:GroupsByKey[keyValues] := group
             context:Groups:Add(group)
+            context:LookupKey := USUAL[]{keyValues:Length}
         ENDIF
+        AccumulateGroupRow(group, context, tableNames, outerJoinState)
+        RETURN
+
+    PRIVATE STATIC METHOD AccumulateGroupRow(group AS SqlAggregateGroup, context AS SqlSelectAggregationContext, ;
+        tableNames AS ARRAY, outerJoinState AS SqlOuterJoinRuntimeState) AS VOID
         IF group:InputCount == 0
             LOCAL tableCount := (INT)ALen(tableNames) AS INT
             group:SourceRecordNumbers := LONG[]{tableCount}
@@ -418,6 +430,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         NEXT
 
+        LOCAL implicitOrder := orderCount == 0 .AND. context:GroupExpressions:Count > 0 .AND. ;
+            selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount) .AND. IsMachineSqlCollation() AS LOGIC
+        LOCAL encoding := NULL AS Encoding
+        IF implicitOrder
+            encoding := RuntimeState.WinEncoding
+        ENDIF
         VAR resultRows := List<SqlSelectResultRow>{context:Groups:Count}
         FOREACH VAR group IN context:Groups
             groupScope:CurrentGroup := group
@@ -443,7 +461,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 resultValues[selectIndex + 1] := selectPlans[selectIndex + 1]:Value()
             NEXT
 
-            LOCAL sortValues := USUAL[]{orderCount} AS USUAL[]
+            LOCAL sortValues := NULL AS USUAL[]
+            IF orderCount > 0
+                sortValues := USUAL[]{orderCount}
+            ENDIF
             FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
                 IF orderOrdinals[orderIndex + 1] > 0
                     sortValues[orderIndex + 1] := resultValues[orderOrdinals[orderIndex + 1]]
@@ -456,9 +477,27 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     sortValues[orderIndex + 1] := orderPlans[orderIndex + 1]:Value()
                 ENDIF
             NEXT
+            IF implicitOrder
+                sortValues := BuildMachineGroupSortKeys(group:KeyValues, encoding)
+            ENDIF
             resultRows:Add(SqlSelectResultRow{resultValues, sortValues, group:Sequence})
         NEXT
+        IF implicitOrder
+            resultRows:Sort(SqlSelectResultRowComparer{NULL})
+        ENDIF
         RETURN resultRows
+
+    PRIVATE STATIC METHOD BuildMachineGroupSortKeys(groupKeys AS USUAL[], encoding AS Encoding) AS USUAL[]
+        VAR sortKeys := USUAL[]{groupKeys:Length}
+        FOR LOCAL i := 1 AS INT TO groupKeys:Length
+            VAR value := groupKeys[i]
+            IF !value:IsNull .AND. (value:IsString .OR. UsualType(value) == __UsualType.Memo)
+                sortKeys[i] := __Binary{encoding:GetBytes(value:ToString():TrimEnd(c' '))}
+            ELSE
+                sortKeys[i] := value
+            ENDIF
+        NEXT
+        RETURN sortKeys
 
 END CLASS
 

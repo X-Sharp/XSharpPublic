@@ -1,7 +1,7 @@
 [VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
 [SELECT] Implement or explicitly reject remaining unsupported SELECT options, including per-table WITH (BUFFERING = lExpr), INTO TABLE ... DATABASE ... NAME ..., TO FILE/PRINTER/SCREEN, PREFERENCE, NOCONSOLE, PLAIN, NOWAIT, and flexible INTO clause positioning.
 [SELECT] Verify VFP output names (EXP_1/EXP_2) for unnamed expressions, long-name collisions, and dynamic/first-row type inference for functions beyond CAST/arithmetic/concatenation (currently falling back to C(50)).
-[SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics, implicit GROUP BY ascending ordering vs insertion order, and numeric/currency precision (Decimal accumulation in SUM/AVG).
+[SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics and numeric/currency precision (Decimal accumulation in SUM/AVG).
 [SELECT] Decide whether default cursor alias without INTO should remain QUERYRESULT (X# compatibility) or switch to VFP 9 Query (read-only), and whether TOP without ORDER BY / per-branch UNION TOP remain X# extensions.
 [SELECT] Verify VFP work-area behavior for automatically opened closed DBF sources on failure across aliases, joins, and subqueries (auto-opened sources now close in FINALLY on SELECT failure).
 [JOIN] Add build-side hash-join cardinality swapping and nested-loop crossover cost selection beyond IndexJoin-vs-HashJoin selection.

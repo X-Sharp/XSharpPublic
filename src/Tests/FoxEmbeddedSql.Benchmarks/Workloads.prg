@@ -382,7 +382,7 @@ FUNCTION AutoIncHashJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
         { => VerifyResultCount(250) }, TRUE, { disabled => CheckOptimizerCounter("HashJoins") })
     RETURN
 
-FUNCTION GroupedExpressionBenchmark(warmups AS INT, iterations AS INT, useCurrency := FALSE AS LOGIC) AS VOID
+FUNCTION GroupedExpressionBenchmark(warmups AS INT, iterations AS INT, useCurrency := FALSE AS LOGIC, implicitOrder := FALSE AS LOGIC) AS VOID
     IF useCurrency
         CREATE CURSOR grp_bench_tbl (GrpKey C(16), Val Y)
     ELSE
@@ -395,17 +395,31 @@ FUNCTION GroupedExpressionBenchmark(warmups AS INT, iterations AS INT, useCurren
         INSERT INTO grp_bench_tbl VALUES (lbl, g * 3)
     NEXT
 
-    LOCAL query := "SELECT GrpKey, SUM(Val) AS TotalVal, AVG(Val) AS AvgVal, COUNT(*) AS Cnt FROM grp_bench_tbl GROUP BY GrpKey HAVING SUM(Val) >= 300 ORDER BY TotalVal DESC INTO CURSOR GrpBenchResult" AS STRING
+    LOCAL query := "SELECT GrpKey, SUM(Val) AS TotalVal, AVG(Val) AS AvgVal, COUNT(*) AS Cnt FROM grp_bench_tbl GROUP BY GrpKey HAVING SUM(Val) >= 300" AS STRING
+    IF !implicitOrder
+        query += " ORDER BY TotalVal DESC"
+    ENDIF
+    query += " INTO CURSOR GrpBenchResult"
 
-    ReportBenchmark(query, "GrpBenchResult", warmups, iterations, { => VerifyGroupedResult() }, FALSE)
+    ReportBenchmark(query, "GrpBenchResult", warmups, iterations, { => VerifyGroupedResult(implicitOrder) }, FALSE)
     RETURN
 
-FUNCTION VerifyGroupedResult() AS VOID
+FUNCTION VerifyGroupedResult(implicitOrder AS LOGIC) AS VOID
     IF RecCount() != 451
         THROW Exception{"Expected 451 groups, got " + RecCount():ToString()}
     ENDIF
     DbGoTop()
-    IF (LONG)FieldGet(2) != 3000 .OR. (LONG)FieldGet(4) != 3
+    IF implicitOrder
+        LOCAL previous := "" AS STRING
+        DO WHILE !Eof()
+            VAR key := (STRING)FieldGet(1)
+            IF String.CompareOrdinal(previous, key) >= 0
+                THROW Exception{"Grouped benchmark returned keys out of order"}
+            ENDIF
+            previous := key
+            DbSkip()
+        ENDDO
+    ELSEIF (LONG)FieldGet(2) != 3000 .OR. (LONG)FieldGet(4) != 3
         THROW Exception{"Grouped expression benchmark returned an unexpected top group"}
     ENDIF
     RETURN

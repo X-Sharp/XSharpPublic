@@ -62,10 +62,10 @@ INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRo
         RETURN TRUE
 
     PUBLIC METHOD Compare(left AS SqlSelectResultRow, right AS SqlSelectResultRow) AS INT
-        FOR LOCAL i := 0 AS INT UPTO _orderBy:Count - 1
+        FOR LOCAL i := 0 AS INT UPTO left:SortValues:Length - 1
             VAR difference := CompareKeyValues(left:SortValues[i + 1], right:SortValues[i + 1])
             IF difference != 0
-                RETURN IIF(_orderBy[i]:Descending, -difference, difference)
+                RETURN IIF(_orderBy != NULL .AND. _orderBy[i]:Descending, -difference, difference)
             ENDIF
         NEXT
         RETURN left:Sequence:CompareTo(right:Sequence)

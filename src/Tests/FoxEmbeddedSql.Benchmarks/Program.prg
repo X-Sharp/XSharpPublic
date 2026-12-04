@@ -64,6 +64,8 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreIsNullIndex", { warmup, runs => RushmoreIsNullIndexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"PureFunctionPrefilteredJoin", { warmup, runs => PureFunctionPrefilteredJoinBenchmark(warmup, runs) }})
 
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseUpdate", { warmup, runs => SparseUpdateBenchmark(warmup, runs) }})
+
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
         IF benchmark:Key:IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
@@ -143,9 +145,49 @@ FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT
         END TRY
     NEXT
 
+    RETURN SampleMedian(samples)
+
+FUNCTION SampleMedian(samples AS List<REAL8>) AS REAL8
+    LOCAL iterations := samples:Count AS INT
     samples:Sort()
     LOCAL middle := (iterations - iterations % 2) / 2 AS INT
     IF iterations % 2 == 0
         RETURN (samples[middle - 1] + samples[middle]) / 2
     ENDIF
     RETURN samples[middle]
+
+
+FUNCTION SparseUpdateBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    LOCAL previousOptimize := RuntimeState.Optimize AS LOGIC
+    TRY
+        SET OPTIMIZE ON
+        CREATE CURSOR sparse_update (Id I, Qty I)
+        FOR LOCAL rowNumber := 1 AS INT TO 20000
+            INSERT INTO sparse_update VALUES (rowNumber, 0)
+        NEXT
+        INDEX ON Id TAG sparse_id
+        FOR LOCAL mode := 1 AS INT TO 2
+            VAR indexed := mode == 1
+            AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, !indexed)
+            VAR samples := List<REAL8>{iterations}
+            VAR timer := Stopwatch{}
+            FOR LOCAL sample := -warmups TO iterations - 1
+                VAR seeks := QueryOptimizerIndexSeekCount()
+                timer:Restart()
+                UPDATE sparse_update SET Qty = 1 WHERE Id = 17000
+                timer:Stop()
+                IF _TALLY != 1 .OR. (QueryOptimizerIndexSeekCount() > seeks) != indexed
+                    THROW Exception{"Unexpected UPDATE tally or access path"}
+                ENDIF
+                IF sample >= 0
+                    samples:Add(timer:Elapsed:TotalMilliseconds)
+                ENDIF
+                UPDATE sparse_update SET Qty = 0 WHERE Id = 17000
+            NEXT
+            VAR label := IIF(indexed, "Indexed (1 candidate)", "Scan (20000 candidates)")
+            Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms")
+        NEXT
+    FINALLY
+        RuntimeState.Optimize := previousOptimize
+    END TRY
+    RETURN

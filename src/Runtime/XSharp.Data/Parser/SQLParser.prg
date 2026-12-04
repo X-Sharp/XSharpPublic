@@ -792,6 +792,10 @@ PARTIAL CLASS SQLParser
                     // End of list
                     EXIT
                 ENDIF
+                IF !SELF:Matches(XTokenType.ID)
+                    SELF:SetError("Expected UPDATE assignment after comma")
+                    RETURN FALSE
+                ENDIF
             enddo
             IF SELF:Expect(XTokenType.FROM)
                 IF SELF:TryPromote(OUT VAR _, XTokenType.FORCE)
@@ -805,8 +809,9 @@ PARTIAL CLASS SQLParser
             ENDIF
             IF SELF:Expect(XTokenType.WHERE)
                 stmt:WhereClause := SELF:ParseExpressionContext()
-            ELSEIF !SELF:Eoi() .AND. !SELF:Eos()
-                SELF:SetError("Expected WHERE or EOS")
+            ENDIF
+            IF !SELF:Eoi() .AND. !SELF:Eos()
+                SELF:SetError("Unexpected token after UPDATE")
                 RETURN FALSE
             ENDIF
             RETURN TRUE

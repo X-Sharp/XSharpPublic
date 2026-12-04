@@ -382,8 +382,12 @@ FUNCTION AutoIncHashJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
         { => VerifyResultCount(250) }, TRUE, { disabled => CheckOptimizerCounter("HashJoins") })
     RETURN
 
-FUNCTION GroupedExpressionBenchmark(warmups AS INT, iterations AS INT) AS VOID
-    CREATE CURSOR grp_bench_tbl (GrpKey C(16), Val I)
+FUNCTION GroupedExpressionBenchmark(warmups AS INT, iterations AS INT, useCurrency := FALSE AS LOGIC) AS VOID
+    IF useCurrency
+        CREATE CURSOR grp_bench_tbl (GrpKey C(16), Val Y)
+    ELSE
+        CREATE CURSOR grp_bench_tbl (GrpKey C(16), Val I)
+    ENDIF
     FOR LOCAL g := 1 AS INT TO 500
         LOCAL lbl := IIF(g % 2 == 0, "O'Grp" + AllTrim(Str(g)), "Grp" + AllTrim(Str(g))) AS STRING
         INSERT INTO grp_bench_tbl VALUES (lbl, g)

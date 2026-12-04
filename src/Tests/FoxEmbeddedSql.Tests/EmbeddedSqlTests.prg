@@ -393,6 +393,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CurrencyAggregates(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestCurrencyAggregates(disableOptimizations) }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD SinglePassCorrelatedScalarAndInMemoryExists(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestSinglePassCorrelatedScalarAndInMemoryExists(disableOptimizations) }, disableOptimizations)
             RETURN

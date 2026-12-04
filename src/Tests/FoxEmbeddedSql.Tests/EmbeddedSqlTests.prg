@@ -320,6 +320,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD MultiTableOptimizer(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestMultiTableOptimizer() }, disableOptimizations)
+            RunInEmbeddedSqlScope({ => TestIndexedCrossTableOr() }, disableOptimizations)
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];

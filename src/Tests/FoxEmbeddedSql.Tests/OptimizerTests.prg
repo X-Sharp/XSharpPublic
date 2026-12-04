@@ -372,6 +372,69 @@ FUNCTION TestOptimizerBitmap() AS VOID
     RETURN
 
 
+FUNCTION TestIndexedCrossTableOr() AS VOID
+    VAR enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+    TRY
+        CREATE CURSOR or_left (Lid I, Grp I NULL)
+        INSERT INTO or_left VALUES (1, 10)
+        INSERT INTO or_left VALUES (2, 20)
+        INSERT INTO or_left VALUES (3, 10)
+        INSERT INTO or_left VALUES (4, .NULL.)
+        CREATE CURSOR or_right (Rid I, Flag I NULL)
+        INSERT INTO or_right VALUES (11, 1)
+        INSERT INTO or_right VALUES (12, 2)
+        INSERT INTO or_right VALUES (13, 1)
+        INSERT INTO or_right VALUES (14, .NULL.)
+        DbSelectArea("or_left")
+        Xunit.Assert.True(DbCreateOrder("GrpTag",, "Grp"))
+        OrdSetFocus(0)
+        DbSelectArea("or_right")
+        Xunit.Assert.True(DbCreateOrder("FlagTag",, "Flag"))
+        OrdSetFocus(0)
+
+        VAR before := QueryOptimizerDiagnostic("CrossTableOrCandidatePlans")
+        SELECT l.Lid, r.Rid FROM or_left l, or_right r ;
+            WHERE (l.Grp = 10 AND r.Flag = 1) OR (l.Grp = 20 AND r.Flag = 2) ;
+            ORDER BY l.Lid, r.Rid INTO CURSOR or_pairs
+        VerifyTable(5, "Full WHERE eliminates mismatched candidate pairs", TRUE, ;
+            {{1, 11}, {1, 13}, {2, 12}, {3, 11}, {3, 13}})
+        Xunit.Assert.Equal(enabled, QueryOptimizerDiagnostic("CrossTableOrCandidatePlans") > before)
+
+        before := QueryOptimizerDiagnostic("CrossTableOrCandidatePlans")
+        SELECT l.Lid, r.Rid FROM or_left l, or_right r ;
+            WHERE ((l.Grp = 10 AND r.Flag = 1) OR (l.Grp IS NULL AND r.Rid = 12) OR ;
+                   (l.Grp = 99 AND r.Flag = 1) OR (l.Grp = 10 AND r.Rid = 11)) AND r.Rid < 14 ;
+            ORDER BY l.Lid, r.Rid INTO CURSOR or_pairs
+        VerifyTable(5, "Only the left source has an index restriction in every arm", TRUE, ;
+            {{1, 11}, {1, 13}, {3, 11}, {3, 13}, {4, 12}})
+        Xunit.Assert.Equal(enabled, QueryOptimizerDiagnostic("CrossTableOrCandidatePlans") > before)
+
+        before := QueryOptimizerDiagnostic("CrossTableOrCandidatePlans")
+        SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE l.Grp = 20 OR r.Flag = 2 ;
+            ORDER BY l.Lid, r.Rid INTO CURSOR or_pairs
+        VerifyTable(7, "Independent OR arms cannot restrict either source", TRUE)
+        Xunit.Assert.Equal(before, QueryOptimizerDiagnostic("CrossTableOrCandidatePlans"))
+
+        before := QueryOptimizerDiagnostic("CrossTableOrCandidatePlans")
+        SELECT l.Lid, r.Lid AS Rid FROM or_left l INNER JOIN or_left r ON l.Lid != r.Lid ;
+            WHERE (l.Grp = 20 AND r.Grp = 10) OR (l.Grp = 10 AND r.Grp = 20) ;
+            ORDER BY 1, 2 INTO CURSOR or_pairs
+        VerifyTable(4, "Self-join candidate record domains remain separate", TRUE, ;
+            {{1, 2}, {2, 1}, {2, 3}, {3, 2}})
+        Xunit.Assert.Equal(enabled, QueryOptimizerDiagnostic("CrossTableOrCandidatePlans") > before)
+    FINALLY
+        IF Used("or_pairs")
+            USE IN or_pairs
+        ENDIF
+        IF Used("or_left")
+            USE IN or_left
+        ENDIF
+        IF Used("or_right")
+            USE IN or_right
+        ENDIF
+    END TRY
+    RETURN
+
 FUNCTION TestMultiTableOptimizer() AS VOID STRICT
 
     CREATE CURSOR TableA (ID N(5), Value C(10))

@@ -394,7 +394,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
         VAR plan := QueryOptimizer.OptimizeMultiTableQuery( ;
-            selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts, physicalRecordOrder)
+            selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts, physicalRecordOrder, ;
+            !physicalRecordOrder .AND. CanPruneCrossTableOr(selectCtx))
         IF plan != NULL .AND. plan:CandidateBitmaps:Count > 0
             RETURN plan:CandidateBitmaps
         ENDIF

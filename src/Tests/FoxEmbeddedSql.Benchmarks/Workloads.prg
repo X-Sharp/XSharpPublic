@@ -316,6 +316,14 @@ FUNCTION JoinWhereBitmapIndexJoinBenchmark(warmups AS INT, iterations AS INT) AS
             "WHERE o.Score BETWEEN 200 AND 210 INTO CURSOR JwBenchResult" AS STRING
         ReportBenchmark(query, "JwBenchResult", warmups, iterations, ;
             { => VerifyResultCount(11) }, TRUE, { disabled => CheckJoinWhereCounters(disabled) })
+
+        Console.WriteLine("  Indexed cross-table OR")
+        LOCAL orQuery := "SELECT COUNT(*) AS MatchCount FROM jw_bench_orders o " + ;
+            "INNER JOIN jw_bench_customers c ON o.CustId = c.Id " + ;
+            "WHERE (o.Score BETWEEN 200 AND 210 AND c.Id BETWEEN 200 AND 210) " + ;
+            "OR (o.Score BETWEEN 300 AND 310 AND c.Id BETWEEN 300 AND 310) INTO CURSOR JwBenchResult" AS STRING
+        ReportBenchmark(orQuery, "JwBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(22) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "CrossTableOrCandidatePlans", 1) })
     FINALLY
         IF Used("jw_bench_orders")
             USE IN jw_bench_orders

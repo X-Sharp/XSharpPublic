@@ -30,6 +30,7 @@ INTERNAL CLASS SqlUpdatePlan
     INTERNAL WhereBlock AS CODEBLOCK
     INTERNAL WherePlan AS SqlExpressionPlan
     INTERNAL WhereHasSubquery AS LOGIC
+    INTERNAL CanUseBitmap AS LOGIC
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
 
     INTERNAL CONSTRUCTOR(subqueryResults AS SqlSubqueryResultStore)
@@ -57,8 +58,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 OUT executionContext, OUT outerRuntimeState, OUT outerAliases, OUT outerPaths, OUT aliases, OUT sourceRows)
 
             VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases)
-            LOCAL updatedCount := ApplyUpdateRows(updateContext, targetInfo, sourceRows, ;
-                executionContext, outerRuntimeState, aliases, updatePlan) AS LONG
+            LOCAL updatedCount AS LONG
+            IF sourceContext == NULL
+                updatedCount := ApplySingleTableUpdate(updateContext:WhereClause, targetInfo:TargetArea, aliases, updatePlan)
+            ELSE
+                updatedCount := ApplyUpdateRows(updateContext, targetInfo, sourceRows, ;
+                    executionContext, outerRuntimeState, aliases, updatePlan)
+            ENDIF
 
             RuntimeState.Tally := updatedCount
             _TALLY := updatedCount
@@ -146,8 +152,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         aliases[targetInfo:TargetAlias] := targetInfo:TargetArea
 
         IF sourceContext == NULL
-            // UPDATE without FROM still visits each target row once.
-            sourceRows:Add(LONG[]{0})
             RETURN
         ENDIF
 
@@ -194,6 +198,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR evaluationContext := SqlExpressionEvaluationContext{aliases, NULL, subqueryResults}
         VAR plan := SqlUpdatePlan{subqueryResults}
         LOCAL setSubqueryCount := 0 AS INT
+        plan:CanUseBitmap := TRUE
 
         DbSelectArea(targetArea)
         FOR LOCAL assignmentIndex := 0 AS INT TO updateContext:ColumnList:Count - 1
@@ -203,6 +208,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             assignment:ColumnName := updateContext:ColumnList[assignmentIndex]
             assignment:Expression := expression
             assignment:HasSubquery := analysis:ContainsSubquery
+            plan:CanUseBitmap := plan:CanUseBitmap .AND. !analysis:ContainsPotentiallyVolatileOperation
             IF FieldPos(assignment:ColumnName) == 0
                 THROW Error{"UPDATE target column not found: " + assignment:ColumnName}
             ENDIF
@@ -232,9 +238,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF updateContext:WhereClause != NULL
             VAR whereAnalysis := SqlExpressionAnalysis.Analyze(updateContext:WhereClause)
             plan:WhereHasSubquery := whereAnalysis:ContainsSubquery
+            plan:CanUseBitmap := plan:CanUseBitmap .AND. !whereAnalysis:ContainsPotentiallyVolatileOperation
             IF plan:WhereHasSubquery
                 PrepareSubqueryExpression(updateContext:WhereClause, aliases, ;
                     SqlSubqueryPreparationMode.DeferCorrelated, NULL, subqueryResults)
+            ENDIF
+            IF plan:WhereHasSubquery .OR. (updateContext:FromContext == NULL .AND. ;
+               (whereAnalysis:ContainsNullSensitiveOperation .OR. whereAnalysis:ContainsNegatedMembership))
                 plan:WherePlan := SqlExpressionExecutor.CompilePredicate(updateContext:WhereClause, evaluationContext)
             ELSE
                 VAR whereText := updateContext:WhereClause:ToResolvedString(aliases)
@@ -245,6 +255,47 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDIF
         RETURN plan
+
+    PRIVATE STATIC METHOD ApplySingleTableUpdate(whereClause AS SqlExpressionContext, targetArea AS STRING, ;
+        aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan) AS LONG
+        DbSelectArea(targetArea)
+        LOCAL recordCount := (LONG)RecCount() AS LONG
+        IF recordCount == 0
+            RETURN 0
+        ENDIF
+        LOCAL finalRecord := (LONG)RecNo() AS LONG
+        LOCAL respectDeleted := SetDeleted() AS LOGIC
+        LOCAL candidates := NULL AS RecordBitmap
+        IF whereClause != NULL .AND. plan:CanUseBitmap .AND. RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
+            VAR bitmap := QueryOptimizer.OptimizeQuery(whereClause, recordCount, aliases, TRUE)
+            IF !bitmap:IsAllMatch()
+                candidates := bitmap
+            ENDIF
+        ENDIF
+
+        LOCAL updatedCount := 0 AS LONG
+        LOCAL recordNumber := 1 AS LONG
+        DO WHILE recordNumber <= recordCount
+            IF candidates != NULL
+                recordNumber := candidates:NextMatch(recordNumber)
+                IF recordNumber <= 0
+                    EXIT
+                ENDIF
+            ENDIF
+            DbGoto(recordNumber, targetArea)
+            DbSelectArea(targetArea)
+            IF !Eof() .AND. (!respectDeleted .OR. !Deleted()) .AND. EvaluateUpdateWhere(whereClause, aliases, plan)
+                ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults)
+                updatedCount++
+                finalRecord := recordNumber
+            ENDIF
+            recordNumber++
+        ENDDO
+        LOCAL currentRecord := (LONG)(targetArea)->RecNo() AS LONG
+        IF currentRecord != finalRecord
+            DbGoto(finalRecord, targetArea)
+        ENDIF
+        RETURN updatedCount
 
     PRIVATE STATIC METHOD BuildSourceRowsByTargetRecord(sourceRows AS List<LONG[]>, ;
         targetSourceIndex AS INT) AS Dictionary<LONG, List<LONG[]>>
@@ -329,6 +380,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF plan:WhereHasSubquery
             PrepareSubqueryExpression(whereClause, aliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
                 NULL, plan:SubqueryResults)
+        ENDIF
+        IF plan:WherePlan != NULL
             RETURN plan:WherePlan:Evaluate() == SqlTriState.True
         ENDIF
         VAR matchValue := (USUAL)plan:WhereBlock:Eval()

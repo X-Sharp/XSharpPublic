@@ -74,17 +74,7 @@
 // Explicit JOIN syntax is not accepted by VFP9 for DELETE.
 #command DELETE [<*clauses*>] JOIN <*moreclauses*> => __NOFOXPROSQL__ <(udc)>
 
-#command UPDATE <(a)> SET <(f1)> = <x1> [, <(fn)> = <xn>]               ;
-         [WHERE <lfor>]                                                   ;
-      => (<(a)>)->(DbEval(                                              ;
-                 {||DbAutoLock(), __FieldSet(<(f1)>,<x1>) [, __FieldSet(<(fn)>, <xn>)], DbAutoUnLock()},    ;
-                 <{lfor}>))
-
-// Single-source UPDATE ... FROM, handled by the embedded SQL runtime.
-#command UPDATE <*tableName*> SET <*setclauses*> FROM <*fromclause*> [WHERE <*whereclause*>] => __SqlUpdate(<"udc">)
-
-// UPDATE SET subqueries are evaluated by the embedded SQL runtime.
-#command UPDATE <*tableName*> SET <*setclauses*> WHERE <*whereclause*> => __SqlUpdate(<"udc">)
+// Route SQL UPDATE through the embedded runtime.
 #command UPDATE <*tableName*> SET <*setclauses*> => __SqlUpdate(<"udc">)
 
 // SQL Select command

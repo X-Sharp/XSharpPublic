@@ -2462,3 +2462,73 @@ FUNCTION TestIndexedIsNullOptimization() AS VOID
 
 
 
+
+FUNCTION TestSingleTableUpdate(disableOptimizations AS LOGIC) AS VOID
+    LOCAL previousOptimize := RuntimeState.Optimize AS LOGIC
+    LOCAL cutoff := 1 AS INT
+    TRY
+        SET OPTIMIZE ON
+        CREATE CURSOR upd_one (Id I, Qty I, Note C(8) NULL)
+        CREATE CURSOR upd_caller (Id I)
+        UPDATE upd_one SET Qty = 0
+        Xunit.Assert.Equal(0, (INT)_TALLY)
+        INSERT INTO upd_one VALUES (1, 10, 'apple')
+        INSERT INTO upd_one VALUES (1, 20, .NULL.)
+        INSERT INTO upd_one VALUES (2, 30, 'pear')
+        INSERT INTO upd_one VALUES (1, 15, 'plum')
+        SELECT upd_one
+        INDEX ON Id TAG upd_id
+        INDEX ON Qty TAG upd_qty
+        OrdSetFocus("upd_qty")
+        GO 2
+        Xunit.Assert.True(RLock())
+        DbDelete()
+        DbUnlock()
+        DbSetFilter("Id = 2")
+        SET DELETED ON
+        SELECT upd_caller
+
+        VAR before := QueryOptimizerIndexSeekCount()
+        UPDATE upd_one SET Qty = Qty + 100 WHERE Id = m.cutoff AND Qty BETWEEN 10 AND 20 AND Note LIKE 'a%'
+        VerifyIndexEqualitySeek(before, !disableOptimizations)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.True(String.Equals(Alias(), "upd_caller", StringComparison.OrdinalIgnoreCase))
+        SELECT upd_one
+        Xunit.Assert.False(String.IsNullOrEmpty(DbFilter()))
+        Xunit.Assert.True(String.Equals(OrdName(), "upd_qty", StringComparison.OrdinalIgnoreCase))
+
+        SET OPTIMIZE OFF
+        SET DELETED OFF
+        before := QueryOptimizerIndexSeekCount()
+        UPDATE upd_one SET Qty = Qty + 100 WHERE Id = m.cutoff AND Note IS NULL
+        VerifyIndexEqualitySeek(before, FALSE)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        UPDATE upd_one SET Qty = Qty + 100 WHERE Id IN (2, 9)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        UPDATE upd_one SET Qty = Qty + 1
+        Xunit.Assert.Equal(4, (INT)_TALLY)
+        UPDATE upd_one SET Qty = 0 WHERE Note LIKE 'z%' OR Id = 9
+        Xunit.Assert.Equal(0, (INT)_TALLY)
+
+        DbSetFilter(NULL)
+        DbGoto(1)
+        Xunit.Assert.Equal(111, (INT)FieldGet(2))
+        DbGoto(2)
+        Xunit.Assert.Equal(121, (INT)FieldGet(2))
+        DbGoto(3)
+        Xunit.Assert.Equal(131, (INT)FieldGet(2))
+        DbGoto(4)
+        Xunit.Assert.Equal(16, (INT)FieldGet(2))
+        DbGoto(3)
+        LOCAL rejected := FALSE AS LOGIC
+        TRY
+            __SqlUpdate("UPDATE upd_one SET Qty = 0 WHERE Id = 2 unexpected")
+        CATCH
+            rejected := TRUE
+        END TRY
+        Xunit.Assert.True(rejected)
+        Xunit.Assert.Equal(131, (INT)FieldGet(2))
+    FINALLY
+        RuntimeState.Optimize := previousOptimize
+    END TRY
+    RETURN

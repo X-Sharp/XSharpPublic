@@ -74,7 +74,7 @@ FUNCTION __SqlDropView(sView AS STRING) AS LOGIC
         areaScope:Restore()
     END TRY
 
-[NeedsAccessToLocals(FALSE)];
+[NeedsAccessToLocals(TRUE)];
 FUNCTION __SqlUpdate(sCommand AS STRING) AS LOGIC
     VAR parser := SQLParser.FromCommand(sCommand)
     IF !parser:ParseUpdateStatement(OUT VAR updateContext)

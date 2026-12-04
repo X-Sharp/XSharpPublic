@@ -54,6 +54,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SingleTableUpdate(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSingleTableUpdate(disableOptimizations) }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD UpdateFrom(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestUpdateFrom() }, disableOptimizations)
             RETURN

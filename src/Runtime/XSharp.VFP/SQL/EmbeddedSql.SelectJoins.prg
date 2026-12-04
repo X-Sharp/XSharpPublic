@@ -373,7 +373,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 FindHashJoinKeys(onClause, tableAliases, outerTable, innerTable, rawKeys)
             NEXT
         ENDIF
-        IF allowWhereEquiKeys .AND. whereClause != NULL .AND. !ContainsPotentiallyVolatileExpression(whereClause)
+        IF allowWhereEquiKeys .AND. whereClause != NULL
             FOREACH VAR outerTable IN outerTables
                 FindHashJoinKeys(whereClause, tableAliases, outerTable, innerTable, rawKeys)
             NEXT

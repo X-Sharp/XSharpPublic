@@ -5902,3 +5902,157 @@ FUNCTION TestDmlAndCatalogParity() AS VOID
         ENDIF
     END TRY
     RETURN
+
+FUNCTION TestDeleteMultiSourceAndSubqueryParity() AS VOID
+    LOCAL previousOptimize := RuntimeState.Optimize AS LOGIC
+    LOCAL previousDeleted := SetDeleted() AS LOGIC
+    TRY
+        SET OPTIMIZE ON
+        SET DELETED ON
+
+        CREATE CURSOR del_m_t (Id I, Tag C(6), Amount I)
+        CREATE CURSOR del_m_s1 (Id I, Code C(4), Active L)
+        CREATE CURSOR del_m_s2 (Code C(4), Flag L)
+        CREATE CURSOR del_m_sub (Code C(4), Limit I)
+
+        FOR LOCAL i := 1 AS INT TO 8
+            INSERT INTO del_m_t VALUES (i, "T" + AllTrim(Str(i)), i * 10)
+        NEXT
+        INSERT INTO del_m_s1 VALUES (3, "A1", TRUE)
+        INSERT INTO del_m_s1 VALUES (4, "A2", TRUE)
+        INSERT INTO del_m_s1 VALUES (5, "B1", FALSE)
+        INSERT INTO del_m_s1 VALUES (6, "A1", TRUE)
+        INSERT INTO del_m_s1 VALUES (7, "C1", TRUE)
+
+        INSERT INTO del_m_s2 VALUES ("A1", TRUE)
+        INSERT INTO del_m_s2 VALUES ("A2", FALSE)
+        INSERT INTO del_m_s2 VALUES ("C1", TRUE)
+
+        INSERT INTO del_m_sub VALUES ("A1", 25)
+        INSERT INTO del_m_sub VALUES ("A2", 35)
+        INSERT INTO del_m_sub VALUES ("C1", 90)
+
+        // 1. Single-table aliased DELETE (omitted target and explicit target alias).
+        DELETE FROM del_m_t t WHERE t.Id = 1
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(1, (INT)("del_m_t")->RecNo())
+        DELETE t FROM del_m_t AS t WHERE t.Id = 2
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(2, (INT)("del_m_t")->RecNo())
+
+        // 2. Multi-source DELETE with 3 aliased tables (target in FROM) + HashJoin check.
+        VAR hashBefore := SqlOptimizationCount("HashJoins")
+        DELETE t FROM del_m_t t, del_m_s1 a, del_m_s2 b ;
+            WHERE t.Id = a.Id AND a.Code = b.Code AND b.Flag AND t.Id <= 4
+        VerifySqlOptimization("HashJoins", hashBefore)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(3, (INT)("del_m_t")->RecNo())
+
+        // 3. Separate-target multi-source DELETE with 2 distinct aliased sources.
+        DELETE del_m_t FROM del_m_s1 a, del_m_s2 b ;
+            WHERE del_m_t.Id = a.Id AND a.Code = b.Code AND b.Flag AND del_m_t.Id = 6
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(6, (INT)("del_m_t")->RecNo())
+
+        // 4. Separate-source DELETE with uncorrelated IN, correlated EXISTS, and correlated scalar subqueries
+        //    AND active string + codeblock SET FILTER on target, source, and inner subquery tables.
+        DbSelectArea("del_m_t")
+        DbSetFilter("Id = 8")
+        DbSelectArea("del_m_s1")
+        DbSetFilter({ => (INT)FieldGet(1) == 999 }, "Id = 999")
+        DbSelectArea("del_m_sub")
+        DbSetFilter("Code = 'NONE'")
+        DbSelectArea("del_m_s2")
+
+        // Uncorrelated IN subquery on separate-source DELETE (must ignore all active workarea filters).
+        hashBefore := SqlOptimizationCount("HashJoins")
+        DELETE del_m_t FROM del_m_s1 s ;
+            WHERE del_m_t.Id = s.Id AND s.Code IN (SELECT sub.Code FROM del_m_sub sub WHERE sub.Limit = 35)
+        VerifySqlOptimization("HashJoins", hashBefore)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(4, (INT)("del_m_t")->RecNo())
+        Xunit.Assert.True(String.Equals(Alias(), "del_m_s2", StringComparison.OrdinalIgnoreCase))
+        Xunit.Assert.Equal("Id = 8", ("del_m_t")->DbFilter())
+        Xunit.Assert.Equal("Id = 999", ("del_m_s1")->DbFilter())
+        Xunit.Assert.Equal("Code = 'NONE'", ("del_m_sub")->DbFilter())
+
+        // Correlated EXISTS + correlated scalar subquery on separate-source DELETE (ignoring inner filters).
+        DELETE del_m_t FROM del_m_s1 s ;
+            WHERE del_m_t.Id = s.Id AND ;
+                  EXISTS (SELECT 1 FROM del_m_sub sub WHERE sub.Code = s.Code AND del_m_t.Amount < sub.Limit) AND ;
+                  del_m_t.Amount < (SELECT MAX(sub.Limit) FROM del_m_sub sub WHERE sub.Code = s.Code)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(7, (INT)("del_m_t")->RecNo())
+
+        // Single-table DELETE subquery ignoring inner table SET FILTER.
+        DELETE FROM del_m_t WHERE Amount > (SELECT MIN(Limit) FROM del_m_sub WHERE Code = 'A1') AND Id = 8
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+
+        // Verify caller filters remained active and intact after DELETE.
+        DbSelectArea("del_m_sub")
+        Xunit.Assert.Equal("Code = 'NONE'", DbFilter())
+        DbGoTop()
+        Xunit.Assert.True(Eof())
+        DbSetFilter(NULL)
+        DbSelectArea("del_m_s1")
+        Xunit.Assert.Equal("Id = 999", DbFilter())
+        DbGoTop()
+        Xunit.Assert.True(Eof())
+        DbSetFilter(NULL)
+        DbSelectArea("del_m_t")
+        Xunit.Assert.Equal("Id = 8", DbFilter())
+        DbSetFilter(NULL)
+
+        // Only Id = 5 should remain non-deleted in del_m_t.
+        SELECT Id FROM del_m_t ORDER BY Id INTO CURSOR del_m_check
+        VerifyTable(1, "Multi-source and subquery DELETE should leave only Id 5", FALSE, {{5}})
+
+        // 5. Derived table in DELETE FROM.
+        INSERT INTO del_m_t VALUES (9, "T9", 90)
+        INSERT INTO del_m_t VALUES (10, "T10", 100)
+        DELETE t FROM del_m_t t, (SELECT Id FROM del_m_s1 WHERE !Active) d WHERE t.Id = d.Id
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        SELECT Id FROM del_m_t ORDER BY Id INTO CURSOR del_m_check
+        VerifyTable(2, "Derived table DELETE should delete Id 5 and leave 9 and 10", FALSE, {{9}, {10}})
+
+        // 6. Self-join DELETE under SET DELETED ON must evaluate against the pre-delete snapshot.
+        CREATE CURSOR del_self (Id I, ParentId I)
+        INSERT INTO del_self VALUES (1, 0)
+        INSERT INTO del_self VALUES (2, 1)
+        INSERT INTO del_self VALUES (3, 2)
+        INSERT INTO del_self VALUES (4, 99)
+        DELETE t FROM del_self t, del_self other WHERE t.ParentId = other.Id
+        Xunit.Assert.Equal(2, (INT)_TALLY)
+        SELECT Id FROM del_self ORDER BY Id INTO CURSOR del_m_check
+        VerifyTable(2, "Self-join DELETE should remove both rows 2 and 3 from pre-delete snapshot", FALSE, {{1}, {4}})
+
+        // 7. Negative cases must fail cleanly and preserve caller filters and workarea.
+        DbSelectArea("del_m_t")
+        DbSetFilter("Id = 9")
+        LOCAL rejectedCount := 0 AS INT
+        FOREACH VAR invalidSql IN <STRING>{ ;
+            "DELETE FROM del_m_t, del_m_s1", ;
+            "DELETE d FROM (SELECT Id FROM del_m_s1) d", ;
+            "DELETE del_m_t FROM no_such_delete_src_99 WHERE del_m_t.Id = no_such_delete_src_99.Id" }
+            TRY
+                __SqlDelete(invalidSql)
+            CATCH AS Exception
+                rejectedCount++
+            END TRY
+        NEXT
+        Xunit.Assert.Equal(3, rejectedCount)
+        Xunit.Assert.True(String.Equals(Alias(), "del_m_t", StringComparison.OrdinalIgnoreCase))
+        Xunit.Assert.Equal("Id = 9", DbFilter())
+        DbGoTop()
+        Xunit.Assert.Equal(9, (INT)FieldGet(1))
+        DbSetFilter(NULL)
+    FINALLY
+        RuntimeState.Optimize := previousOptimize
+        SetDeleted(previousDeleted)
+        FOREACH VAR a IN <STRING>{"del_m_t", "del_m_s1", "del_m_s2", "del_m_sub", "del_m_check", "del_self"}
+            IF Used(a)
+                (a)->DbCloseArea()
+            ENDIF
+        NEXT
+    END TRY
+    RETURN

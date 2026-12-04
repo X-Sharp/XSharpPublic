@@ -68,6 +68,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseDelete", { warmup, runs => SparseDeleteBenchmark(warmup, runs) }})
 
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseUpdateFrom", { warmup, runs => SparseUpdateFromBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DeleteMultiSourceHash", { warmup, runs => DeleteMultiSourceHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedDelete", { warmup, runs => CorrelatedDeleteBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedExists", { warmup, runs => CorrelatedExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CompoundCorrelatedExists", { warmup, runs => CompoundCorrelatedExistsBenchmark(warmup, runs) }})
@@ -494,4 +495,44 @@ FUNCTION GroupedJoinHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
         "INTO CURSOR bench_gj_result", ;
         "bench_gj_result", warmups, iterations, { => VerifyResultCount(200) }, TRUE, ;
         { disabled => CheckOptimizerCounter("HashJoins") })
+    RETURN
+
+FUNCTION DeleteMultiSourceHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR bench_del_target (Id I)
+    CREATE CURSOR bench_del_source (Id I)
+    FOR LOCAL rowNumber := 1 AS INT TO 1000
+        INSERT INTO bench_del_target VALUES (rowNumber)
+    NEXT
+    FOR LOCAL rowNumber := 1 AS INT TO 1000
+        INSERT INTO bench_del_source VALUES (IIF(rowNumber == 500, 500, rowNumber + 2000))
+    NEXT
+
+    FOREACH VAR useHash IN <LOGIC>{TRUE, FALSE}
+        AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, !useHash)
+        VAR samples := List<REAL8>{iterations}
+        VAR timer := Stopwatch{}
+        FOR LOCAL sample := -warmups AS INT TO iterations - 1
+            VAR before := SqlOptimizationCount("HashJoins")
+            timer:Restart()
+            DELETE bench_del_target FROM bench_del_source WHERE bench_del_target.Id = bench_del_source.Id
+            timer:Stop()
+            VerifySqlOptimization("HashJoins", before)
+            IF _TALLY != 1
+                THROW Exception{"Unexpected multi-source DELETE tally"}
+            ENDIF
+            SELECT bench_del_target
+            DbGoto(500)
+            IF !Deleted()
+                THROW Exception{"Multi-source DELETE missed expected record"}
+            ENDIF
+            RECALL ALL
+            IF sample >= 0
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        NEXT
+        VAR label := IIF(useHash, "Hash join", "Nested scan")
+        Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms")
+    NEXT
     RETURN

@@ -179,7 +179,8 @@ PUBLIC CLASS QueryOptimizer
     /// </summary>
     PUBLIC STATIC METHOD OptimizeMultiTableQuery(query AS SqlExpressionContext, ;
         tableAliases AS Dictionary<STRING, STRING>, ;
-        tableRecordCounts AS Dictionary<STRING, LONG>) AS QueryOptimizationPlan
+        tableRecordCounts AS Dictionary<STRING, LONG>, ;
+        indexOnly := FALSE AS LOGIC) AS QueryOptimizationPlan
 
         LOCAL plan := QueryOptimizationPlan{} AS QueryOptimizationPlan
         IF query != NULL
@@ -189,7 +190,7 @@ PUBLIC CLASS QueryOptimizer
                 IF !tableRecordCounts:TryGetValue(entry:Key, OUT VAR recordCount)
                     LOOP
                 ENDIF
-                VAR candidateBitmap := TryEvaluateConjunction(entry:Value, recordCount, tableAliases, FALSE)
+                VAR candidateBitmap := TryEvaluateConjunction(entry:Value, recordCount, tableAliases, indexOnly)
                 IF candidateBitmap == NULL
                     LOOP
                 ENDIF

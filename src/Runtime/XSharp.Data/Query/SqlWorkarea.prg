@@ -145,12 +145,12 @@ INTERNAL STATIC CLASS SqlWorkarea
         IF rdd == NULL
             RETURN FALSE
         ENDIF
-        IF rdd IS Workarea VAR wa .AND. wa:FilterInfo != NULL .AND. wa:FilterInfo:Active
-            RETURN FALSE
-        ENDIF
         VAR orderObj := rdd:OrderInfo(DBOI_NUMBER, DbOrderInfo{})
         IF orderObj != NULL .AND. Convert.ToInt32(orderObj) != 0
             RETURN FALSE
+        ENDIF
+        IF rdd IS Workarea VAR wa
+            RETURN wa:FilterInfo == NULL .OR. !wa:FilterInfo:Active
         ENDIF
         LOCAL filterObj := rdd:Info(DBI_DBFILTER, NULL) AS OBJECT
         RETURN filterObj == NULL .OR. String.IsNullOrWhiteSpace(filterObj:ToString())

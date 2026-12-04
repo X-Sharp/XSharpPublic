@@ -95,10 +95,11 @@ CLASS FoxColumnContext INHERIT RddFieldInfo
 END CLASS
 
 CLASS FoxDeleteContext
-    PROPERTY TableName  AS STRING AUTO
-    PROPERTY IsForce    AS LOGIC AUTO
-    PROPERTY TableList  AS List<STRING> AUTO
-    PROPERTY JoinList   AS List<STRING> AUTO
+    PROPERTY TableName   AS STRING AUTO
+    PROPERTY IsForce     AS LOGIC AUTO
+    PROPERTY TableList   AS List<STRING> AUTO
+    PROPERTY JoinList    AS List<STRING> AUTO
+    PROPERTY FromContext AS FoxSelectContext AUTO
     PROPERTY WhereClause AS SqlExpressionContext AUTO
     CONSTRUCTOR()
         IsForce   := FALSE

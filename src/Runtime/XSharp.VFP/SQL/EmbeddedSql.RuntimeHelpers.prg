@@ -10,6 +10,7 @@ USING System.IO
 USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.VFP
 
@@ -110,6 +111,62 @@ INTERNAL STATIC CLASS SqlTableFiles
         NEXT
         RETURN
 
+END CLASS
+
+INTERNAL CLASS SqlSuspendedFilterEntry
+    INTERNAL WorkArea AS Workarea
+    INTERNAL FilterBlock AS ICodeblock
+    INTERNAL FilterText AS STRING
+    INTERNAL Optimized AS LOGIC
+
+    INTERNAL CONSTRUCTOR(wa AS Workarea, info AS DbFilterInfo)
+        SELF:WorkArea := wa
+        SELF:FilterBlock := info:FilterBlock
+        SELF:FilterText := info:FilterText
+        SELF:Optimized := info:Optimized
+        RETURN
+END CLASS
+
+/// <summary>
+/// Temporarily suspends active work-area SET FILTER flags without mutating or
+/// recompiling caller filter expressions/codeblocks, restoring them on Restore().
+/// </summary>
+INTERNAL CLASS SqlFilterSuspensionScope
+    PRIVATE _suspendedFilters AS List<SqlSuspendedFilterEntry>
+
+    PRIVATE CONSTRUCTOR(suspendedFilters AS List<SqlSuspendedFilterEntry>)
+        SELF:_suspendedFilters := suspendedFilters
+        RETURN
+
+    INTERNAL STATIC METHOD Capture() AS SqlFilterSuspensionScope
+        LOCAL suspended := NULL AS List<SqlSuspendedFilterEntry>
+        FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
+            VAR rdd := RuntimeState.Workareas:GetRDD(area)
+            IF rdd IS Workarea VAR wa .AND. wa:FilterInfo != NULL .AND. wa:FilterInfo:Active
+                IF suspended == NULL
+                    suspended := List<SqlSuspendedFilterEntry>{}
+                ENDIF
+                suspended:Add(SqlSuspendedFilterEntry{wa, wa:FilterInfo})
+                wa:FilterInfo:Active := FALSE
+            ENDIF
+        NEXT
+        RETURN SqlFilterSuspensionScope{suspended}
+
+    INTERNAL METHOD Restore() AS VOID
+        IF SELF:_suspendedFilters == NULL
+            RETURN
+        ENDIF
+        FOREACH VAR entry IN SELF:_suspendedFilters
+            VAR info := entry:WorkArea:FilterInfo
+            IF info != NULL
+                info:FilterBlock := entry:FilterBlock
+                info:FilterText := entry:FilterText
+                info:Optimized := entry:Optimized
+                info:Active := TRUE
+            ENDIF
+        NEXT
+        SELF:_suspendedFilters:Clear()
+        RETURN
 END CLASS
 
 INTERNAL CLASS SqlDerivedTableMaterialization
@@ -347,9 +404,15 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 LOCAL fullPath := (STRING)baseRdd:Info(DBI_FULLPATH, NULL) AS STRING
                 LOCAL driver := IIF(String.IsNullOrEmpty(baseRdd:Driver), "DBFVFP", baseRdd:Driver) AS STRING
                 LOCAL filterText := "" AS STRING
-                VAR filterObj := baseRdd:Info(DBI_DBFILTER, NULL)
-                IF filterObj != NULL
-                    filterText := filterObj:ToString()
+                LOCAL copyFilter := TRUE AS LOGIC
+                IF baseRdd IS Workarea VAR filterWa
+                    copyFilter := filterWa:FilterInfo != NULL .AND. filterWa:FilterInfo:Active
+                ENDIF
+                IF copyFilter
+                    VAR filterObj := baseRdd:Info(DBI_DBFILTER, NULL)
+                    IF filterObj != NULL
+                        filterText := filterObj:ToString()
+                    ENDIF
                 ENDIF
 
                 IF canShare .AND. !String.IsNullOrEmpty(fullPath) .AND. File.Exists(fullPath)

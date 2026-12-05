@@ -268,6 +268,68 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         RETURN FALSE
 END CLASS
 
+INTERNAL CLASS SqlSelectIndependentOrRows IMPLEMENTS ISqlSelectRowSource
+    PRIVATE INITONLY _left AS IRdd
+    PRIVATE INITONLY _right AS IRdd
+    PRIVATE INITONLY _leftCandidates AS RecordBitmap
+    PRIVATE INITONLY _rightCandidates AS List<LONG>
+    PRIVATE _started AS LOGIC
+    PRIVATE _finished AS LOGIC
+    PRIVATE _scanRight AS LOGIC
+    PRIVATE _rightPosition AS INT
+
+    INTERNAL CONSTRUCTOR(leftRdd AS IRdd, rightRdd AS IRdd, leftCandidates AS RecordBitmap, rightCandidates AS List<LONG>)
+        SELF:_left := leftRdd
+        SELF:_right := rightRdd
+        SELF:_leftCandidates := leftCandidates
+        SELF:_rightCandidates := rightCandidates
+        RETURN
+
+    PUBLIC METHOD MoveNext() AS LOGIC
+        IF SELF:_finished
+            RETURN FALSE
+        ENDIF
+        IF !SELF:_started
+            SELF:_started := TRUE
+            SELF:_left:GoTop()
+            SELF:_right:GoTop()
+            IF SELF:_right:EoF
+                SELF:_finished := TRUE
+                RETURN FALSE
+            ENDIF
+        ELSE
+            IF SELF:_scanRight
+                SELF:_right:Skip(1)
+                IF !SELF:_right:EoF
+                    RETURN TRUE
+                ENDIF
+            ELSEIF SELF:_rightPosition < SELF:_rightCandidates:Count
+                SELF:_right:GoTo((DWORD)SELF:_rightCandidates[SELF:_rightPosition])
+                SELF:_rightPosition++
+                RETURN TRUE
+            ENDIF
+            SELF:_left:Skip(1)
+        ENDIF
+
+        DO WHILE !SELF:_left:EoF
+            SELF:_scanRight := SELF:_leftCandidates:GetMatchState((LONG)SELF:_left:RecNo) == RecordBitmap.RecordMatchState.Match
+            IF SELF:_scanRight
+                SELF:_right:GoTop()
+                RETURN TRUE
+            ENDIF
+            IF SELF:_rightCandidates:Count > 0
+                SELF:_right:GoTo((DWORD)SELF:_rightCandidates[0])
+                SELF:_rightPosition := 1
+                RETURN TRUE
+            ENDIF
+            SELF:_left:Skip(1)
+        ENDDO
+        SELF:_left:GoTop()
+        SELF:_right:GoTop()
+        SELF:_finished := TRUE
+        RETURN FALSE
+END CLASS
+
 INTERNAL CLASS SqlMultiTableWhereCandidates
     INTERNAL CandidateBitmaps AS Dictionary<STRING, RecordBitmap>
     INTERNAL HasVolatilePredicate AS LOGIC
@@ -616,6 +678,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 foundOuterCandidates, NULL) AS List<LONG>
             rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, FALSE, ;
                 SqlIndexJoinCursor{(STRING)tableNames[1], outerCandidates, joinPlan:IndexLookup}}
+        ELSEIF optimizationsEnabled .AND. safeForOuterBitmapPruning .AND. !needsPerRowSubqueryRefresh .AND. ;
+               TryBuildIndependentOrRows(selectCtx, tableNames, OUT rowSource)
+            candidateStrategy := SqlSelectCandidateStrategy.MultiTableCandidates
         ELSE
             rowSource := SqlSelectScanRows{tableNames, candidateRows, usesMembershipCandidates, predicateBitmap}
         ENDIF
@@ -971,6 +1036,37 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         NEXT
         RETURN result
+
+    PRIVATE STATIC METHOD TryBuildIndependentOrRows(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
+        rowSource OUT ISqlSelectRowSource) AS LOGIC
+        rowSource := NULL
+        IF tableNames:Count != 2 .OR. selectCtx:Joins:Count != 1 .OR. !selectCtx:Joins[0]:IsCommaSource .OR. ;
+           !(UnwrapSqlParentheses(selectCtx:WhereClause) IS SqlLogicExpressionContext VAR disjunction) .OR. ;
+           disjunction:Op:Type != XTokenType.OR .OR. !CanPruneCrossTableOr(selectCtx)
+            RETURN FALSE
+        ENDIF
+        VAR leftName := (STRING)tableNames[1]
+        VAR rightName := (STRING)tableNames[2]
+        VAR leftRdd := SqlWorkarea.GetRddRequired(leftName, "SELECT outer source")
+        VAR rightRdd := SqlWorkarea.GetRddRequired(rightName, "SELECT inner source")
+        IF Object.ReferenceEquals(leftRdd, rightRdd) .OR. ;
+           !SqlWorkarea.IsWorkareaUnfilteredUnordered(leftRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(rightRdd)
+            RETURN FALSE
+        ENDIF
+        IF !QueryOptimizer.TryBuildIndependentOrBitmaps(disjunction, selectCtx:TableAliases, leftName, rightName, ;
+            (LONG)leftRdd:RecCount, (LONG)rightRdd:RecCount, OUT VAR leftBitmap, OUT VAR rightBitmap)
+            RETURN FALSE
+        ENDIF
+
+        VAR savedRecNo := rightRdd:RecNo
+        TRY
+            VAR rightCandidates := MaterializeCandidateRecordList(rightName, rightBitmap)
+            rowSource := SqlSelectIndependentOrRows{leftRdd, rightRdd, leftBitmap, rightCandidates}
+        FINALLY
+            rightRdd:GoTo(savedRecNo)
+        END TRY
+        System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndependentCrossTableOrPlans)
+        RETURN TRUE
 
     PRIVATE STATIC METHOD CanPruneCrossTableOr(selectCtx AS FoxSelectContext) AS LOGIC
         IF selectCtx:HasNestedJoinGroups .OR. HasOuterJoin(selectCtx)

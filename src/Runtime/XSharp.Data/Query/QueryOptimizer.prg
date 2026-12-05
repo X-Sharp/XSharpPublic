@@ -17,6 +17,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Query
 
 INTERNAL STATIC CLASS QueryOptimizerDiagnostics
+    INTERNAL STATIC IndependentCrossTableOrPlans AS INT
     INTERNAL STATIC CrossTableOrCandidatePlans AS INT
     INTERNAL STATIC IndexEqualitySeeks AS INT
     INTERNAL STATIC BoundedRangeScans AS INT
@@ -220,6 +221,45 @@ PUBLIC CLASS QueryOptimizer
             ENDIF
         ENDIF
         RETURN plan
+
+    INTERNAL STATIC METHOD TryBuildIndependentOrBitmaps(expression AS SqlExpressionContext, ;
+        aliases AS Dictionary<STRING, STRING>, leftTable AS STRING, rightTable AS STRING, ;
+        leftCount AS LONG, rightCount AS LONG, leftBitmap OUT RecordBitmap, rightBitmap OUT RecordBitmap) AS LOGIC
+        leftBitmap := NULL
+        rightBitmap := NULL
+        IF !(UnwrapParentheses(expression) IS SqlLogicExpressionContext VAR disjunction) .OR. ;
+           disjunction:Op:Type != XTokenType.OR
+            RETURN FALSE
+        ENDIF
+
+        VAR firstArm := disjunction:Left
+        VAR secondArm := disjunction:Right
+        VAR firstDependencies := GetEffectiveTableDependencies(firstArm, aliases)
+        VAR secondDependencies := GetEffectiveTableDependencies(secondArm, aliases)
+        IF firstDependencies:Count != 1 .OR. secondDependencies:Count != 1
+            RETURN FALSE
+        ENDIF
+        IF String.Equals(firstDependencies[0], rightTable, StringComparison.OrdinalIgnoreCase)
+            firstArm := disjunction:Right
+            secondArm := disjunction:Left
+            VAR savedDependencies := firstDependencies
+            firstDependencies := secondDependencies
+            secondDependencies := savedDependencies
+        ENDIF
+        IF !String.Equals(firstDependencies[0], leftTable, StringComparison.OrdinalIgnoreCase) .OR. ;
+           !String.Equals(secondDependencies[0], rightTable, StringComparison.OrdinalIgnoreCase)
+            RETURN FALSE
+        ENDIF
+
+        leftBitmap := TryEvaluateExpression(firstArm, leftCount, aliases, TRUE)
+        rightBitmap := TryEvaluateExpression(secondArm, rightCount, aliases, TRUE)
+        IF leftBitmap == NULL .OR. rightBitmap == NULL
+            RETURN FALSE
+        ENDIF
+        VAR leftMatches := leftBitmap:CountMatches()
+        VAR rightMatches := rightBitmap:CountMatches()
+        VAR candidatePairs := (DECIMAL)leftMatches * rightCount + (DECIMAL)(leftCount - leftMatches) * rightMatches
+        RETURN candidatePairs * 2 <= (DECIMAL)leftCount * rightCount
 
     PRIVATE STATIC METHOD AddDisjunctionCandidates(disjunction AS SqlExpressionContext, ;
         tableAliases AS Dictionary<STRING, STRING>, tableRecordCounts AS Dictionary<STRING, LONG>, ;

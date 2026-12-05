@@ -410,9 +410,89 @@ FUNCTION TestIndexedCrossTableOr() AS VOID
         Xunit.Assert.Equal(enabled, QueryOptimizerDiagnostic("CrossTableOrCandidatePlans") > before)
 
         before := QueryOptimizerDiagnostic("CrossTableOrCandidatePlans")
+        VAR independentBefore := QueryOptimizerDiagnostic("IndependentCrossTableOrPlans")
+        DbSelectArea("or_left")
+        DbGoTo(3)
+        DbSelectArea("or_right")
+        DbGoTo(3)
         SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE l.Grp = 20 OR r.Flag = 2 ;
             ORDER BY l.Lid, r.Rid INTO CURSOR or_pairs
-        VerifyTable(7, "Independent OR arms cannot restrict either source", TRUE)
+        Xunit.Assert.Equal(7, (INT)_TALLY)
+        Xunit.Assert.Equal(Select("or_pairs"), Select())
+        Xunit.Assert.Equal((DWORD)1, XSharp.RT.Functions.RecNo("or_left"))
+        Xunit.Assert.Equal((DWORD)1, XSharp.RT.Functions.RecNo("or_right"))
+        VerifyTable(7, "Independent indexed arms emit overlapping pairs once", TRUE, ;
+            {{1, 12}, {2, 11}, {2, 12}, {2, 13}, {2, 14}, {3, 12}, {4, 12}})
+        Xunit.Assert.Equal(enabled, QueryOptimizerDiagnostic("IndependentCrossTableOrPlans") > independentBefore)
+
+        independentBefore := QueryOptimizerDiagnostic("IndependentCrossTableOrPlans")
+        SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE r.Flag = 99 OR l.Grp = 10 ;
+            INTO CURSOR or_pairs
+        VerifyTable(8, "An empty inner candidate list preserves outer duplicates and traversal order", TRUE, ;
+            {{1, 11}, {1, 12}, {1, 13}, {1, 14}, {3, 11}, {3, 12}, {3, 13}, {3, 14}})
+        Xunit.Assert.Equal(enabled, QueryOptimizerDiagnostic("IndependentCrossTableOrPlans") > independentBefore)
+
+        independentBefore := QueryOptimizerDiagnostic("IndependentCrossTableOrPlans")
+        SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE l.Grp = 99 OR r.Flag = 99 INTO CURSOR or_pairs
+        VerifyTable(0, "Both arms have empty candidate bitmaps", TRUE)
+        Xunit.Assert.Equal(enabled, QueryOptimizerDiagnostic("IndependentCrossTableOrPlans") > independentBefore)
+
+        CREATE CURSOR or_empty (Rid I, Flag I)
+        Xunit.Assert.True(DbCreateOrder("EmptyFlag",, "Flag"))
+        OrdSetFocus(0)
+        SELECT l.Lid, r.Rid FROM or_left l, or_empty r WHERE l.Grp = 20 OR r.Flag = 2 INTO CURSOR or_pairs
+        VerifyTable(0, "An empty source produces no candidate pairs", TRUE)
+
+        independentBefore := QueryOptimizerDiagnostic("IndependentCrossTableOrPlans")
+        SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE l.Grp = 10 OR r.Flag = 1 INTO CURSOR or_pairs
+        VerifyTable(12, "Dense arms use the normal scan", TRUE)
+        SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE l.Lid = 2 OR r.Flag = 2 INTO CURSOR or_pairs
+        VerifyTable(7, "An unindexed arm uses the normal scan", TRUE)
+        DbSelectArea("or_right")
+        OrdSetFocus("FlagTag")
+        SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE l.Grp = 20 OR r.Flag = 2 INTO CURSOR or_pairs
+        VerifyTable(7, "An active order uses the normal scan", TRUE)
+        DbSelectArea("or_right")
+        OrdSetFocus(0)
+        DbSetFilter("Rid >= 12")
+        SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE l.Grp = 20 OR r.Flag = 2 INTO CURSOR or_pairs
+        VerifyTable(6, "An active filter uses the normal scan", TRUE)
+        DbSelectArea("or_right")
+        DbClearFilter()
+        Xunit.Assert.Equal(independentBefore, QueryOptimizerDiagnostic("IndependentCrossTableOrPlans"))
+        SELECT l.Lid, r.Rid FROM or_left l LEFT JOIN or_right r ON l.Lid = r.Rid ;
+            WHERE l.Grp = 20 OR r.Flag = 2 INTO CURSOR or_pairs
+        VerifyTable(1, "Outer join keeps its NULL-extended match", TRUE)
+        Xunit.Assert.Equal(independentBefore, QueryOptimizerDiagnostic("IndependentCrossTableOrPlans"))
+
+        VAR previousDeleted := SetDeleted()
+        TRY
+            DbSelectArea("or_right")
+            DbGoTo(2)
+            Xunit.Assert.True(RLock())
+            DbDelete()
+            DbUnlock()
+            SetDeleted(FALSE)
+            SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE l.Grp = 20 OR r.Flag = 2 ;
+                ORDER BY 1, 2 INTO CURSOR or_pairs
+            VerifyTable(7, "SET DELETED OFF includes deleted candidate rows", TRUE)
+
+            SetDeleted(TRUE)
+            SELECT l.Lid, r.Rid FROM or_left l, or_right r WHERE l.Grp = 20 OR r.Flag = 2 ;
+                ORDER BY 1, 2 INTO CURSOR or_pairs
+            Xunit.Assert.Equal(3, (INT)_TALLY)
+            VerifyTable(3, "SET DELETED ON excludes deleted rows from both scan paths", TRUE, ;
+                {{2, 11}, {2, 13}, {2, 14}})
+            Xunit.Assert.Equal(IIF(enabled, 2, 0), QueryOptimizerDiagnostic("IndependentCrossTableOrPlans") - independentBefore)
+            DbSelectArea("or_right")
+            DbGoTo(2)
+            Xunit.Assert.True(RLock())
+            DbRecall()
+            DbUnlock()
+        FINALLY
+            SetDeleted(previousDeleted)
+        END TRY
+
         Xunit.Assert.Equal(before, QueryOptimizerDiagnostic("CrossTableOrCandidatePlans"))
 
         before := QueryOptimizerDiagnostic("CrossTableOrCandidatePlans")
@@ -425,6 +505,9 @@ FUNCTION TestIndexedCrossTableOr() AS VOID
     FINALLY
         IF Used("or_pairs")
             USE IN or_pairs
+        ENDIF
+        IF Used("or_empty")
+            USE IN or_empty
         ENDIF
         IF Used("or_left")
             USE IN or_left

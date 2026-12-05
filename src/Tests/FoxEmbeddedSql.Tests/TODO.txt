@@ -8,7 +8,7 @@
 [SUBQUERY] Expand decorrelation and memoization to correlated UNION subqueries and avoid per-row on-disk temp DBFs for remaining non-decorrelated scalar/IN subqueries.
 [DDL/DML] Implement CREATE TABLE/CURSOR parsed-but-ignored features: CREATE DBF, CODEPAGE = n, FROM ARRAY, AUTOINC NEXTVALUE/STEP, PRIMARY KEY/UNIQUE/FOREIGN KEY/REFERENCES/CHECK/DEFAULT persistence, exclusive open, and failure cleanup.
 [DDL/DML] Extend ALTER TABLE beyond single-column ADD/ALTER/DROP to VFP Mode 2 (SET/DROP DEFAULT/CHECK/NULL), table rules/indexes/relations, RENAME COLUMN, SET DELETED record preservation, cursor DBI_ISTEMPORARY, and atomic DBC+DBF rollback.
-[OPTIMIZER] Explore cross-table OR cases without a common indexed source constraint in every arm.
+[OPTIMIZER] Explore independent indexed OR arms beyond two-source comma joins with a top-level two-arm disjunction.
 [OPTIMIZER] Verify indexed Currency and DateTime fields and remaining nullable cases against RDD seek and duplicate-key semantics.
 [OPTIMIZER] Add SYS(3054)-style optimization-level reporting and rule-level explanations for rejected plans.
 [TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects, plus randomized optimized-versus-baseline tests.

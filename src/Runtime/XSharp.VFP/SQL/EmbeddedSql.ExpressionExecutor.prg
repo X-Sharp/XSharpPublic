@@ -54,6 +54,25 @@ INTERNAL CLASS SqlGroupEvaluationScope
         RETURN
 END CLASS
 
+INTERNAL ENUM SqlInMemorySubqueryKind
+    MEMBER Exists := 0
+    MEMBER Scalar := 1
+    MEMBER ValueList := 2
+END ENUM
+
+/// Cached compiled plan for evaluating a simple single-table subquery in memory
+/// without creating a temporary DBF cursor on each outer row.
+INTERNAL CLASS SqlInMemorySubqueryPlan
+    INTERNAL InnerTable AS STRING
+    INTERNAL WherePlan AS SqlExpressionPlan
+    INTERNAL ValuePlan AS SqlExpressionPlan
+    INTERNAL AggregationContext AS SqlSelectAggregationContext
+    INTERNAL GroupScope AS SqlGroupEvaluationScope
+    INTERNAL InferredFieldDefinition AS ARRAY
+    INTERNAL IsDistinct AS LOGIC
+    INTERNAL InnerBitmap AS RecordBitmap
+END CLASS
+
 /// Runtime result values for one subquery expression node during a single query execution.
 INTERNAL CLASS SqlSubqueryResult
     INTERNAL HasRows AS LOGIC
@@ -65,6 +84,8 @@ INTERNAL CLASS SqlSubqueryResult
     INTERNAL InEvaluator AS SqlCorrelatedInEvaluator
     INTERNAL ScalarEvaluator AS SqlCorrelatedScalarEvaluator
     INTERNAL ScalarMemo AS SqlCorrelatedScalarMemo
+    INTERNAL InMemoryPlan AS SqlInMemorySubqueryPlan
+    INTERNAL InMemoryPlanUnavailable AS LOGIC
 
     INTERNAL PROPERTY HasDecorrelatedEvaluator AS LOGIC GET SELF:ExistsEvaluator != NULL .OR. SELF:InEvaluator != NULL .OR. SELF:ScalarEvaluator != NULL
 END CLASS

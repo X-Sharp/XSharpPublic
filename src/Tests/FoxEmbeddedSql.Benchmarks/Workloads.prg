@@ -705,3 +705,106 @@ FUNCTION UnqualifiedCorrelatedExistsBenchmark(warmups AS INT, iterations AS INT)
     DbCloseArea("uce_child")
     DbCloseArea("uce_parent")
     RETURN
+
+FUNCTION CorrelatedUnionExistsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR cue_parent (Id I, Code C(6))
+    CREATE CURSOR cue_left (Cid I, Active L)
+    CREATE CURSOR cue_right (Code C(6), Active L)
+    FOR VAR i := 1 TO 120
+        LOCAL code := "C" + PadL(AllTrim(Str(i)), 5, "0") AS STRING
+        INSERT INTO cue_parent VALUES (i, code)
+        INSERT INTO cue_left VALUES (i, (i % 4) == 0)
+        INSERT INTO cue_right VALUES (code, (i % 6) == 0)
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM cue_parent p WHERE EXISTS (" + ;
+        "SELECT 1 FROM cue_left l WHERE l.Cid = p.Id AND l.Active UNION " + ;
+        "SELECT 1 FROM cue_right r WHERE r.Code = p.Code AND r.Active) INTO CURSOR CueBenchResult" AS STRING
+    ReportBenchmark(query, "CueBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(40) }, TRUE, { disabled => CheckOptimizerCounter("CorrelatedExistsPlans") })
+    DbCloseArea("cue_right")
+    DbCloseArea("cue_left")
+    DbCloseArea("cue_parent")
+    RETURN
+
+FUNCTION CorrelatedUnionInBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR cui_parent (Id I, Code C(6), TargetVal I)
+    CREATE CURSOR cui_left (Cid I, Val I)
+    CREATE CURSOR cui_right (Code C(6), Val I)
+    FOR VAR i := 1 TO 120
+        LOCAL code := "C" + PadL(AllTrim(Str(i)), 5, "0") AS STRING
+        INSERT INTO cui_parent VALUES (i, code, i * 10)
+        INSERT INTO cui_left VALUES (i, IIF((i % 3) == 0, i * 10, -1))
+        INSERT INTO cui_right VALUES (code, IIF((i % 5) == 0, i * 10, -2))
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM cui_parent p WHERE p.TargetVal IN (" + ;
+        "SELECT l.Val FROM cui_left l WHERE l.Cid = p.Id UNION " + ;
+        "SELECT r.Val FROM cui_right r WHERE r.Code = p.Code) INTO CURSOR CuiBenchResult" AS STRING
+    ReportBenchmark(query, "CuiBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(56) }, TRUE, { disabled => CheckOptimizerCounter("CorrelatedInPlans") })
+    DbCloseArea("cui_right")
+    DbCloseArea("cui_left")
+    DbCloseArea("cui_parent")
+    RETURN
+
+FUNCTION CorrelatedUnionScalarMemoBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR cusm_parent (Id I, K1 I, K2 I)
+    CREATE CURSOR cusm_left (K1 I, Amt I)
+    CREATE CURSOR cusm_right (K2 I, Amt I)
+    FOR VAR i := 1 TO 120
+        LOCAL key := ((i - 1) % 10) + 1 AS INT
+        INSERT INTO cusm_parent VALUES (i, key, key + 100)
+    NEXT
+    FOR VAR k := 1 TO 10
+        INSERT INTO cusm_left VALUES (k, k * 10)
+        INSERT INTO cusm_left VALUES (k, k * 20)
+        INSERT INTO cusm_right VALUES (k + 100, k * 30)
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM cusm_parent p WHERE (" + ;
+        "SELECT SUM(l.Amt) FROM cusm_left l WHERE l.K1 = p.K1 GROUP BY l.K1 UNION " + ;
+        "SELECT SUM(r.Amt) FROM cusm_right r WHERE r.K2 = p.K2 GROUP BY r.K2) >= 150 INTO CURSOR CusmBenchResult" AS STRING
+    ReportBenchmark(query, "CusmBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(72) }, TRUE, { disabled => CheckOptimizerCounter("CorrelatedScalarCachePlans") })
+    DbCloseArea("cusm_right")
+    DbCloseArea("cusm_left")
+    DbCloseArea("cusm_parent")
+    RETURN
+
+FUNCTION InMemoryCorrelatedScalarBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR imcs_outer (Id I, MinAmt I, Discount I)
+    CREATE CURSOR imcs_inner (Id I, Status C(6), Amt I)
+    FOR VAR i := 1 TO 150
+        INSERT INTO imcs_outer VALUES (i, (i % 15) * 10, 5)
+        INSERT INTO imcs_inner VALUES (i, IIF((i % 5) == 0, "OPEN  ", "CLOSED"), i)
+    NEXT
+    DbSelectArea("imcs_inner")
+    IF !DbCreateOrder("StatusTag",, "Status")
+        THROW Exception{"Failed to create imcs_inner Status index"}
+    ENDIF
+    OrdSetFocus(0)
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM imcs_outer o WHERE (" + ;
+        "SELECT MAX(i.Amt) - o.Discount FROM imcs_inner i WHERE i.Status = 'OPEN' AND i.Amt > o.MinAmt) >= 100 INTO CURSOR ImcsBenchResult" AS STRING
+    ReportBenchmark(query, "ImcsBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(150) }, TRUE, { disabled => CheckOptimizerCounter("InMemoryScalarExecutions") })
+    DbCloseArea("imcs_inner")
+    DbCloseArea("imcs_outer")
+    RETURN
+
+FUNCTION InMemoryCorrelatedInBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR imci_outer (Id I, MinAmt I, TargetVal I)
+    CREATE CURSOR imci_inner (Id I, Status C(6), Amt I, TagVal I)
+    FOR VAR i := 1 TO 150
+        INSERT INTO imci_outer VALUES (i, (i % 15) * 10, i)
+        INSERT INTO imci_inner VALUES (i, IIF((i % 5) == 0, "OPEN  ", "CLOSED"), i, i)
+    NEXT
+    DbSelectArea("imci_inner")
+    IF !DbCreateOrder("StatusTag",, "Status")
+        THROW Exception{"Failed to create imci_inner Status index"}
+    ENDIF
+    OrdSetFocus(0)
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM imci_outer o WHERE o.TargetVal IN (" + ;
+        "SELECT i.TagVal FROM imci_inner i WHERE i.Status = 'OPEN' AND i.Amt >= o.MinAmt) INTO CURSOR ImciBenchResult" AS STRING
+    ReportBenchmark(query, "ImciBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(21) }, TRUE, { disabled => CheckOptimizerCounter("InMemoryValueListExecutions") })
+    DbCloseArea("imci_inner")
+    DbCloseArea("imci_outer")
+    RETURN

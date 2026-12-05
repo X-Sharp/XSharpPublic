@@ -7288,3 +7288,539 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         DbSelectArea(previousArea)
     END TRY
     RETURN
+
+FUNCTION TestInMemoryScalarAndValueListSubqueries(disableOptimizations AS LOGIC) AS VOID
+    LOCAL previousArea := VoDbGetSelect() AS DWORD
+    LOCAL previousOptimize := RuntimeState.Optimize AS LOGIC
+    LOCAL previousDeleted := SetDeleted() AS LOGIC
+    TRY
+        RuntimeState.Optimize := TRUE
+        SET DELETED OFF
+
+        CREATE CURSOR ims_outer (Id I, MinAmt N(10, 2), Discount N(10, 2), TargetVal I NULL)
+        INSERT INTO ims_outer VALUES (1, 150.00, 10.00, 200)
+        INSERT INTO ims_outer VALUES (2, 250.00, 5.00, 300)
+        INSERT INTO ims_outer VALUES (3, 999.00, 0.00, .NULL.)
+        INSERT INTO ims_outer VALUES (4, 50.00, 2.50, 100)
+
+        CREATE CURSOR ims_inner (Id I, Status C(6), Amt N(10, 2), Price Y, TagVal I NULL, Label C(5))
+        INSERT INTO ims_inner VALUES (1, "OPEN  ", 100.00, $10.0005, 100, "A    ")
+        INSERT INTO ims_inner VALUES (2, "OPEN  ", 200.00, $20.0010, 200, "B    ")
+        INSERT INTO ims_inner VALUES (3, "OPEN  ", 200.00, $20.0010, 200, "B    ")
+        INSERT INTO ims_inner VALUES (4, "CLOSED", 300.00, $30.0015, 300, "C    ")
+        INSERT INTO ims_inner VALUES (5, "OPEN  ", 400.00, $40.0020, .NULL., "D    ")
+
+        DbSelectArea("ims_inner")
+        Xunit.Assert.True(DbCreateOrder("StatusTag",, "Status"))
+        OrdSetFocus(0)
+
+        // 1. Non-decorrelated correlated inequality scalar (single match + empty match + inner index bitmap).
+        LOCAL inMemScalarBefore := SqlOptimizationCount("InMemoryScalarExecutions") AS INT
+        SELECT o.Id, (SELECT i.Label FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt + 200) AS TopLabel ;
+            FROM ims_outer o ORDER BY o.Id INTO CURSOR ims_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("InMemoryScalarExecutions") > inMemScalarBefore)
+        ELSE
+            Xunit.Assert.Equal(inMemScalarBefore, SqlOptimizationCount("InMemoryScalarExecutions"))
+        ENDIF
+        VerifyTable(4, "Correlated inequality scalar should evaluate in memory with inner index pruning", TRUE, ;
+            {{1, "D    "}, {2, .NULL.}, {3, .NULL.}, {4, "D    "}})
+
+        // 2. Non-DISTINCT scalar cardinality error vs DISTINCT equal duplicates vs DISTINCT distinct duplicates.
+        LOCAL multiRowThrew := FALSE AS LOGIC
+        TRY
+            SELECT o.Id, (SELECT i.Label FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt AND i.Amt < 300) AS Lbl ;
+                FROM ims_outer o WHERE o.Id = 1 INTO CURSOR ims_err
+        CATCH ex AS Exception
+            multiRowThrew := ex:Message:Contains("more than one record")
+        END TRY
+        Xunit.Assert.True(multiRowThrew)
+
+        inMemScalarBefore := SqlOptimizationCount("InMemoryScalarExecutions")
+        SELECT o.Id, (SELECT DISTINCT i.Label FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt AND i.Amt <= o.MinAmt + 100) AS Lbl ;
+            FROM ims_outer o ORDER BY o.Id INTO CURSOR ims_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("InMemoryScalarExecutions") > inMemScalarBefore)
+        ENDIF
+        VerifyTable(4, "Correlated DISTINCT scalar should collapse equal duplicates in memory", TRUE, ;
+            {{1, "B    "}, {2, .NULL.}, {3, .NULL.}, {4, "A    "}})
+
+        LOCAL distinctMultiThrew := FALSE AS LOGIC
+        TRY
+            SELECT o.Id, (SELECT DISTINCT i.Label FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS Lbl ;
+                FROM ims_outer o WHERE o.Id = 1 INTO CURSOR ims_err
+        CATCH ex AS Exception
+            distinctMultiThrew := ex:Message:Contains("more than one record")
+        END TRY
+        Xunit.Assert.True(distinctMultiThrew)
+
+        // 3. Compound aggregate scalar, COUNT(DISTINCT), Currency SUM/AVG, and empty-match defaults.
+        inMemScalarBefore := SqlOptimizationCount("InMemoryScalarExecutions")
+        SELECT o.Id, ;
+            (SELECT MAX(i.Amt) - o.Discount FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS NetMax, ;
+            (SELECT COUNT(*) + 1 FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS CntPlus, ;
+            (SELECT NVL(SUM(i.Amt), 0) FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS SafeSum, ;
+            (SELECT COUNT(DISTINCT i.Amt) FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS DistCnt, ;
+            (SELECT AVG(i.Price) FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS AvgPrice ;
+            FROM ims_outer o ORDER BY o.Id INTO CURSOR ims_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("InMemoryScalarExecutions") >= inMemScalarBefore + 20)
+        ENDIF
+        VerifyTable(4, "Compound and currency aggregate scalars should evaluate accurately in memory", TRUE, ;
+            { ;
+                {1, 390.00, 4, 800.00, 2, $26.6680}, ;
+                {2, 395.00, 2, 400.00, 1, $40.0020}, ;
+                {3, .NULL., 1, 0.00, 0, .NULL.}, ;
+                {4, 397.50, 5, 900.00, 3, $22.5011} ;
+            })
+
+        // 4. Correlated inequality IN / NOT IN with NULL candidate, NULL inner value, empty set, and DISTINCT.
+        LOCAL inMemValBefore := SqlOptimizationCount("InMemoryValueListExecutions") AS INT
+        SELECT o.Id FROM ims_outer o ;
+            WHERE o.TargetVal IN (SELECT DISTINCT i.TagVal FROM ims_inner i WHERE i.Amt > o.MinAmt) ;
+            ORDER BY o.Id INTO CURSOR ims_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("InMemoryValueListExecutions") > inMemValBefore)
+        ELSE
+            Xunit.Assert.Equal(inMemValBefore, SqlOptimizationCount("InMemoryValueListExecutions"))
+        ENDIF
+        VerifyTable(3, "Correlated inequality IN should evaluate in memory", TRUE, {{1}, {2}, {4}})
+
+        // NULL NOT IN empty set => TRUE (Id=3), non-matching value with NULL in inner set => UNKNOWN (excluded).
+        inMemValBefore := SqlOptimizationCount("InMemoryValueListExecutions")
+        SELECT o.Id FROM ims_outer o ;
+            WHERE o.TargetVal NOT IN (SELECT i.TagVal FROM ims_inner i WHERE i.Amt > o.MinAmt) ;
+            ORDER BY o.Id INTO CURSOR ims_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("InMemoryValueListExecutions") > inMemValBefore)
+        ENDIF
+        VerifyTable(1, "Correlated inequality NOT IN should preserve NULL and empty-set semantics", TRUE, {{3}})
+
+        // 5. Quantified subqueries (> ALL, = ANY, < SOME) — both correlated and uncorrelated, including empty sets.
+        inMemValBefore := SqlOptimizationCount("InMemoryValueListExecutions")
+        SELECT o.Id FROM ims_outer o ;
+            WHERE o.MinAmt > ALL (SELECT i.Amt FROM ims_inner i WHERE i.Status = "CLOSED") ;
+            ORDER BY o.Id INTO CURSOR ims_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("InMemoryValueListExecutions") > inMemValBefore)
+        ENDIF
+        VerifyTable(1, "Uncorrelated > ALL should evaluate in memory", TRUE, {{3}})
+
+        inMemValBefore := SqlOptimizationCount("InMemoryValueListExecutions")
+        SELECT o.Id FROM ims_outer o ;
+            WHERE o.MinAmt > ALL (SELECT i.Amt FROM ims_inner i WHERE i.Amt < o.MinAmt) ;
+            ORDER BY o.Id INTO CURSOR ims_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("InMemoryValueListExecutions") > inMemValBefore)
+        ENDIF
+        VerifyTable(4, "Correlated > ALL including empty inner set should evaluate in memory", TRUE, {{1}, {2}, {3}, {4}})
+
+        SELECT o.Id FROM ims_outer o ;
+            WHERE o.TargetVal = ANY (SELECT i.TagVal FROM ims_inner i WHERE i.Amt > o.MinAmt) ;
+            ORDER BY o.Id INTO CURSOR ims_res
+        VerifyTable(3, "Correlated = ANY should evaluate in memory", TRUE, {{1}, {2}, {4}})
+
+        SELECT o.Id FROM ims_outer o ;
+            WHERE o.MinAmt < SOME (SELECT i.Amt FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) ;
+            ORDER BY o.Id INTO CURSOR ims_res
+        VerifyTable(3, "Correlated < SOME should evaluate in memory", TRUE, {{1}, {2}, {4}})
+
+        // 6. Self-correlated inequality scalar, IN, and quantified subqueries (work-area isolation).
+        CREATE CURSOR ims_emp (Id I, Dept I, Sal I)
+        INSERT INTO ims_emp VALUES (1, 10, 100)
+        INSERT INTO ims_emp VALUES (2, 10, 200)
+        INSERT INTO ims_emp VALUES (3, 10, 300)
+        INSERT INTO ims_emp VALUES (4, 20, 150)
+        INSERT INTO ims_emp VALUES (5, 20, 250)
+
+        inMemScalarBefore := SqlOptimizationCount("InMemoryScalarExecutions")
+        SELECT e.Id, (SELECT MAX(m.Sal) FROM ims_emp m WHERE m.Dept = e.Dept AND m.Sal < e.Sal) AS PrevSal ;
+            FROM ims_emp e ORDER BY e.Id INTO CURSOR ims_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("InMemoryScalarExecutions") > inMemScalarBefore)
+        ENDIF
+        VerifyTable(5, "Self-correlated inequality scalar should isolate workarea in memory", TRUE, ;
+            {{1, .NULL.}, {2, 100}, {3, 200}, {4, .NULL.}, {5, 150}})
+
+        inMemValBefore := SqlOptimizationCount("InMemoryValueListExecutions")
+        SELECT e.Id FROM ims_emp e ;
+            WHERE e.Sal >= ALL (SELECT m.Sal FROM ims_emp m WHERE m.Dept = e.Dept) ;
+            ORDER BY e.Id INTO CURSOR ims_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("InMemoryValueListExecutions") > inMemValBefore)
+        ENDIF
+        VerifyTable(2, "Self-correlated >= ALL should isolate workarea in memory", TRUE, {{3}, {5}})
+
+        // 7. SET DELETED ON filtering + EXISTS in-memory diagnostic check.
+        DELETE FROM ims_inner WHERE Id = 5
+        SET DELETED ON
+
+        LOCAL inMemExistsBefore := SqlOptimizationCount("InMemoryExistsExecutions") AS INT
+        SELECT o.Id FROM ims_outer o ;
+            WHERE EXISTS (SELECT DISTINCT 1 FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) ;
+            ORDER BY o.Id INTO CURSOR ims_res
+        IF !disableOptimizations
+            Xunit.Assert.True(SqlOptimizationCount("InMemoryExistsExecutions") > inMemExistsBefore)
+        ELSE
+            Xunit.Assert.Equal(inMemExistsBefore, SqlOptimizationCount("InMemoryExistsExecutions"))
+        ENDIF
+        VerifyTable(2, "SET DELETED ON should filter deleted inner rows in in-memory EXISTS", TRUE, {{1}, {4}})
+
+        SELECT o.Id, (SELECT MAX(i.Amt) FROM ims_inner i WHERE i.Status = "OPEN" AND i.Amt > o.MinAmt) AS MaxOpen ;
+            FROM ims_outer o ORDER BY o.Id INTO CURSOR ims_res
+        VerifyTable(4, "SET DELETED ON should filter deleted inner rows in in-memory scalar", TRUE, ;
+            {{1, 200.00}, {2, .NULL.}, {3, .NULL.}, {4, 200.00}})
+    FINALLY
+        SET DELETED (previousDeleted)
+        RuntimeState.Optimize := previousOptimize
+        FOREACH VAR aliasName IN <STRING>{"ims_err", "ims_res", "ims_emp", "ims_inner", "ims_outer"}
+            IF Used(aliasName)
+                DbCloseArea(aliasName)
+            ENDIF
+        NEXT
+        DbSelectArea(previousArea)
+    END TRY
+    RETURN
+
+FUNCTION TestCorrelatedUnionSubqueryOptimization(disableOptimizations AS LOGIC) AS VOID
+    LOCAL previousArea := VoDbGetSelect() AS DWORD
+    LOCAL previousOptimize := RuntimeState.Optimize AS LOGIC
+    LOCAL previousDeleted := SetDeleted() AS LOGIC
+    TRY
+        RuntimeState.Optimize := TRUE
+        SET DELETED OFF
+
+        CREATE CURSOR cu_cust (Id I NULL, Code C(4) NULL, MatchVal I NULL, Grp I)
+        INSERT INTO cu_cust VALUES (1, "A   ", 10, 1)
+        INSERT INTO cu_cust VALUES (2, "B   ", 20, 1)
+        INSERT INTO cu_cust VALUES (3, "C   ", 30, 2)
+        INSERT INTO cu_cust VALUES (4, "D   ", .NULL., 2)
+        INSERT INTO cu_cust VALUES (.NULL., "E   ", 50, 3)
+
+        CREATE CURSOR cu_a (Cid I NULL, Val I NULL, Name C(5), Amt N(10, 2), Active L)
+        INSERT INTO cu_a VALUES (1, 10, "Alpha", 100.00, .T.)
+        INSERT INTO cu_a VALUES (2, 20, "Beta ", 200.00, .T.)
+        INSERT INTO cu_a VALUES (2, 99, "Beta ", 200.00, .F.)
+
+        CREATE CURSOR cu_b (Cid I NULL, Code C(4) NULL, Val I NULL, Name C(10), Amt N(10, 2))
+        INSERT INTO cu_b VALUES (1, "A   ", 10, "Alpha     ", 100.00)
+        INSERT INTO cu_b VALUES (3, "C   ", .NULL., "GammaLong ", 300.00)
+        INSERT INTO cu_b VALUES (99, "E   ", 50, "Epsilon   ", 500.00)
+
+        CREATE CURSOR cu_const (Val I NULL)
+        CREATE CURSOR cu_const_nonempty (Val I NULL)
+        INSERT INTO cu_const_nonempty VALUES (77)
+
+        // 1. Correlated UNION / UNION ALL EXISTS: same key, different keys per branch, wildcard, mixed uncorrelated.
+        LOCAL existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans") AS INT
+        LOCAL existsExecBefore := SqlOptimizationCount("ExistsExecutions") AS INT
+        SELECT c.Id FROM cu_cust c ;
+            WHERE EXISTS ( ;
+                SELECT a.Cid FROM cu_a a WHERE a.Cid = c.Id AND a.Active ;
+                UNION ;
+                SELECT b.Cid FROM cu_b b WHERE b.Cid = c.Id ;
+            ) ;
+            ORDER BY c.Id INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
+        IF !disableOptimizations
+            Xunit.Assert.Equal(existsExecBefore, SqlOptimizationCount("ExistsExecutions"))
+        ENDIF
+        VerifyTable(3, "Correlated UNION EXISTS with shared key should decorrelate cleanly", TRUE, {{1}, {2}, {3}})
+
+        // Different outer keys per branch, including NULL in branch 0 key while branch 1 matches on Code='E'.
+        existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        existsExecBefore := SqlOptimizationCount("ExistsExecutions")
+        SELECT c.Code FROM cu_cust c ;
+            WHERE EXISTS ( ;
+                SELECT 1 FROM cu_a a WHERE a.Cid = c.Id ;
+                UNION ALL ;
+                SELECT 1 FROM cu_b b WHERE b.Code = c.Code ;
+            ) ;
+            ORDER BY c.Code INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
+        IF !disableOptimizations
+            Xunit.Assert.Equal(existsExecBefore, SqlOptimizationCount("ExistsExecutions"))
+        ENDIF
+        VerifyTable(4, "Correlated UNION ALL EXISTS with different outer keys should match NULL-keyed outer row via branch 1", TRUE, ;
+            {{"A   "}, {"B   "}, {"C   "}, {"E   "}})
+
+        // Wildcard SELECT * in UNION EXISTS.
+        existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        SELECT c.Code FROM cu_cust c ;
+            WHERE NOT EXISTS ( ;
+                SELECT * FROM cu_a a WHERE a.Cid = c.Id ;
+                UNION ;
+                SELECT * FROM cu_a a2 WHERE a2.Cid = c.Id AND a2.Active ;
+            ) ;
+            ORDER BY c.Code INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
+        VerifyTable(3, "Correlated UNION NOT EXISTS with wildcard branches should decorrelate", TRUE, ;
+            {{"C   "}, {"D   "}, {"E   "}})
+
+        // Mixed correlated + empty uncorrelated branch, and mixed correlated + non-empty uncorrelated branch.
+        existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        SELECT c.Code FROM cu_cust c ;
+            WHERE EXISTS ( ;
+                SELECT a.Val FROM cu_a a WHERE a.Cid = c.Id ;
+                UNION ;
+                SELECT k.Val FROM cu_const k ;
+            ) ;
+            ORDER BY c.Code INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
+        VerifyTable(2, "Correlated UNION EXISTS with empty uncorrelated branch should match only correlated rows", TRUE, ;
+            {{"A   "}, {"B   "}})
+
+        existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        SELECT c.Code FROM cu_cust c ;
+            WHERE EXISTS ( ;
+                SELECT k.Val FROM cu_const k ;
+                UNION ;
+                SELECT a.Val FROM cu_a a WHERE a.Cid = c.Id ;
+            ) ;
+            ORDER BY c.Code INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
+        VerifyTable(2, "Correlated UNION EXISTS with uncorrelated branch 0 and correlated branch 1 should decorrelate", TRUE, ;
+            {{"A   "}, {"B   "}})
+
+        existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        SELECT c.Code FROM cu_cust c ;
+            WHERE EXISTS ( ;
+                SELECT a.Val FROM cu_a a WHERE a.Cid = c.Id ;
+                UNION ;
+                SELECT k.Val FROM cu_const_nonempty k ;
+            ) ;
+            ORDER BY c.Code INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
+        VerifyTable(5, "Correlated UNION EXISTS with non-empty uncorrelated branch should match all outer rows", TRUE, ;
+            {{"A   "}, {"B   "}, {"C   "}, {"D   "}, {"E   "}})
+
+        // 2. Correlated UNION / UNION ALL IN and NOT IN (different outer keys, NULL candidate, NULL in branch 1, mixed uncorrelated).
+        LOCAL inPlansBefore := SqlOptimizationCount("CorrelatedInPlans") AS INT
+        SELECT c.Code FROM cu_cust c ;
+            WHERE c.MatchVal IN ( ;
+                SELECT a.Val FROM cu_a a WHERE a.Cid = c.Id ;
+                UNION ;
+                SELECT b.Val FROM cu_b b WHERE b.Code = c.Code ;
+            ) ;
+            ORDER BY c.Code INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedInPlans", inPlansBefore)
+        VerifyTable(3, "Correlated UNION IN with different outer keys should decorrelate", TRUE, ;
+            {{"A   "}, {"B   "}, {"E   "}})
+
+        // Id=4 has MatchVal=.NULL. and 0 rows in both branches => NULL NOT IN empty => TRUE.
+        // Id=3 has MatchVal=30 and branch 1 yields .NULL. => 30 NOT IN (.NULL.) => UNKNOWN (excluded).
+        inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
+        SELECT c.Code FROM cu_cust c ;
+            WHERE c.MatchVal NOT IN ( ;
+                SELECT a.Val FROM cu_a a WHERE a.Cid = c.Id ;
+                UNION ALL ;
+                SELECT b.Val FROM cu_b b WHERE b.Code = c.Code ;
+            ) ;
+            ORDER BY c.Code INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedInPlans", inPlansBefore)
+        VerifyTable(1, "Correlated UNION ALL NOT IN should preserve NULL and empty-set 3VL", TRUE, {{"D   "}})
+
+        // Mixed correlated + uncorrelated IN branch (77 does not match any outer MatchVal, so result equals correlated matches).
+        inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
+        SELECT c.Code FROM cu_cust c ;
+            WHERE c.MatchVal IN ( ;
+                SELECT a.Val FROM cu_a a WHERE a.Cid = c.Id ;
+                UNION ;
+                SELECT k.Val FROM cu_const_nonempty k ;
+            ) ;
+            ORDER BY c.Code INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedInPlans", inPlansBefore)
+        VerifyTable(2, "Correlated UNION IN with uncorrelated branch should decorrelate", TRUE, {{"A   "}, {"B   "}})
+
+        // 3. Correlated UNION vs UNION ALL scalar decorrelation + SELECT DISTINCT scalar decorrelation.
+        // For Id=1: cu_a yields "Alpha" (C(5)) and cu_b yields "Alpha     " (C(10)) => UNION deduplicates to 1 row, padded to C(10)!
+        LOCAL scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans") AS INT
+        LOCAL scalarExecBefore := SqlOptimizationCount("ScalarExecutions") AS INT
+        SELECT c.Code, ;
+            (SELECT a.Name FROM cu_a a WHERE a.Cid = c.Id ;
+             UNION ;
+             SELECT b.Name FROM cu_b b WHERE b.Code = c.Code) AS MergedName ;
+            FROM cu_cust c ORDER BY c.Code INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedScalarPlans", scalarPlansBefore)
+        IF !disableOptimizations
+            Xunit.Assert.Equal(scalarExecBefore, SqlOptimizationCount("ScalarExecutions"))
+        ENDIF
+        VerifySchemaColumn(DbStruct(), 2, "C", 10, 0, TRUE)
+        VerifyTable(5, "Correlated UNION scalar should deduplicate equal values across branches and widen character width", TRUE, ;
+            { ;
+                {"A   ", "Alpha     "}, ;
+                {"B   ", "Beta      "}, ;
+                {"C   ", "GammaLong "}, ;
+                {"D   ", .NULL.}, ;
+                {"E   ", "Epsilon   "} ;
+            })
+
+        // Exact-length == comparison on widened C(10) UNION scalar in WHERE.
+        SELECT c.Code FROM cu_cust c ;
+            WHERE (SELECT a.Name FROM cu_a a WHERE a.Cid = c.Id ;
+                   UNION ;
+                   SELECT b.Name FROM cu_b b WHERE b.Code = c.Code) == "Beta      " ;
+            ORDER BY c.Code INTO CURSOR cu_res
+        VerifyTable(1, "Correlated UNION scalar should pad character results to widened UNION width for exact == comparison", TRUE, {{"B   "}})
+
+        // Same query with UNION ALL must throw on Id=1 (two identical "Alpha" rows) and Id=2 (two "Beta" rows).
+        LOCAL unionAllScalarThrew := FALSE AS LOGIC
+        TRY
+            SELECT c.Code, ;
+                (SELECT a.Name FROM cu_a a WHERE a.Cid = c.Id ;
+                 UNION ALL ;
+                 SELECT b.Name FROM cu_b b WHERE b.Code = c.Code) AS MergedName ;
+                FROM cu_cust c WHERE c.Code = "A   " INTO CURSOR cu_err
+        CATCH ex AS Exception
+            unionAllScalarThrew := ex:Message:Contains("more than one record")
+        END TRY
+        Xunit.Assert.True(unionAllScalarThrew)
+
+        // Pure UNION ALL succeeds when at most one branch returns one row per outer row.
+        scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
+        scalarExecBefore := SqlOptimizationCount("ScalarExecutions")
+        SELECT c.Code, ;
+            (SELECT a.Amt FROM cu_a a WHERE a.Cid = c.Id AND a.Active ;
+             UNION ALL ;
+             SELECT b.Amt FROM cu_b b WHERE b.Code = c.Code AND b.Cid != 1) AS OnlyAmt ;
+            FROM cu_cust c ORDER BY c.Code INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedScalarPlans", scalarPlansBefore)
+        IF !disableOptimizations
+            Xunit.Assert.Equal(scalarExecBefore, SqlOptimizationCount("ScalarExecutions"))
+        ENDIF
+        VerifyTable(5, "Correlated UNION ALL scalar should decorrelate when single row per outer row", TRUE, ;
+            {{"A   ", 100.00}, {"B   ", 200.00}, {"C   ", 300.00}, {"D   ", .NULL.}, {"E   ", 500.00}})
+
+        // Distinct values across two UNION branches must still throw cardinality error!
+        CREATE CURSOR cu_diff_b (Cid I, Name C(10))
+        INSERT INTO cu_diff_b VALUES (1, "Different ")
+        LOCAL unionDistinctMultiThrew := FALSE AS LOGIC
+        TRY
+            SELECT c.Id, ;
+                (SELECT a.Name FROM cu_a a WHERE a.Cid = c.Id ;
+                 UNION ;
+                 SELECT d.Name FROM cu_diff_b d WHERE d.Cid = c.Id) AS Nm ;
+                FROM cu_cust c WHERE c.Id = 1 INTO CURSOR cu_err
+        CATCH ex AS Exception
+            unionDistinctMultiThrew := ex:Message:Contains("more than one record")
+        END TRY
+        Xunit.Assert.True(unionDistinctMultiThrew)
+
+        // Single-branch SELECT DISTINCT correlated scalar decorrelation.
+        scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
+        scalarExecBefore := SqlOptimizationCount("ScalarExecutions")
+        SELECT c.Code, (SELECT DISTINCT a.Name FROM cu_a a WHERE a.Cid = c.Id) AS DistinctName ;
+            FROM cu_cust c ORDER BY c.Code INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedScalarPlans", scalarPlansBefore)
+        IF !disableOptimizations
+            Xunit.Assert.Equal(scalarExecBefore, SqlOptimizationCount("ScalarExecutions"))
+        ENDIF
+        VerifyTable(5, "Single-branch SELECT DISTINCT correlated scalar should decorrelate and collapse duplicates", TRUE, ;
+            {{"A   ", "Alpha"}, {"B   ", "Beta "}, {"C   ", .NULL.}, {"D   ", .NULL.}, {"E   ", .NULL.}})
+
+        // 4. Correlated UNION / UNION ALL scalar memoization (grouped UNION, mixed UNION/UNION ALL, NULL key component).
+        CREATE CURSOR cu_memo_outer (RowId I, K1 I NULL, K2 C(4) NULL, Extra I)
+        INSERT INTO cu_memo_outer VALUES (1, 1, "X   ", 10)
+        INSERT INTO cu_memo_outer VALUES (2, 1, "X   ", 20)
+        INSERT INTO cu_memo_outer VALUES (3, .NULL., "E   ", 30)
+        INSERT INTO cu_memo_outer VALUES (4, .NULL., "E   ", 40)
+        INSERT INTO cu_memo_outer VALUES (5, 3, "C   ", 50)
+
+        LOCAL memoPlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans") AS INT
+        LOCAL memoHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits") AS INT
+        LOCAL nullShortcutsBefore := SqlOptimizationCount("CorrelatedScalarNullKeys") AS INT
+        SELECT m.RowId, ;
+            (SELECT SUM(a.Amt) FROM cu_a a WHERE a.Cid = m.K1 GROUP BY a.Cid ;
+             UNION ;
+             SELECT SUM(b.Amt) FROM cu_b b WHERE b.Code = m.K2 GROUP BY b.Code) AS UnionSum ;
+            FROM cu_memo_outer m ORDER BY m.RowId INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedScalarCachePlans", memoPlansBefore)
+        IF !disableOptimizations
+            // Rows (1, "X") and (2, "X") share key -> 1 hit; Rows (.NULL., "E") and (.NULL., "E") share key -> 1 hit.
+            Xunit.Assert.Equal(2, SqlOptimizationCount("CorrelatedScalarCacheHits") - memoHitsBefore)
+            // UNION memo must NOT falsely NULL-shortcut when K1 is NULL because branch 1 matches K2="E"!
+            Xunit.Assert.Equal(nullShortcutsBefore, SqlOptimizationCount("CorrelatedScalarNullKeys"))
+        ENDIF
+        VerifyTable(5, "Correlated grouped UNION scalar should memoize safely including NULL-key components", TRUE, ;
+            {{1, 100.00}, {2, 100.00}, {3, 500.00}, {4, 500.00}, {5, 300.00}})
+
+        // Mixed UNION + UNION ALL (3-branch) falls through decorrelation and uses memoization.
+        memoPlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
+        memoHitsBefore := SqlOptimizationCount("CorrelatedScalarCacheHits")
+        SELECT m.RowId, ;
+            (SELECT a.Amt FROM cu_a a WHERE a.Cid = m.K1 ;
+             UNION ;
+             SELECT a2.Amt FROM cu_a a2 WHERE a2.Cid = m.K1 ;
+             UNION ALL ;
+             SELECT b.Amt FROM cu_b b WHERE b.Code = m.K2 AND b.Cid != 1) AS MixedAmt ;
+            FROM cu_memo_outer m ORDER BY m.RowId INTO CURSOR cu_res
+        VerifySqlOptimization("CorrelatedScalarCachePlans", memoPlansBefore)
+        IF !disableOptimizations
+            Xunit.Assert.Equal(2, SqlOptimizationCount("CorrelatedScalarCacheHits") - memoHitsBefore)
+        ENDIF
+        VerifyTable(5, "Mixed UNION + UNION ALL correlated scalar should memoize accurately", TRUE, ;
+            {{1, 100.00}, {2, 100.00}, {3, 500.00}, {4, 500.00}, {5, 300.00}})
+
+        // Negative memoization guard: unkeyed outer column in branch 1 SELECT list must NOT memoize.
+        memoPlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
+        SELECT m.RowId, ;
+            (SELECT a.Amt + m.Extra FROM cu_a a WHERE a.Cid = m.K1 ;
+             UNION ;
+             SELECT b.Amt + m.Extra FROM cu_b b WHERE b.Code = m.K2) AS Adjusted ;
+            FROM cu_memo_outer m ORDER BY m.RowId INTO CURSOR cu_res
+        Xunit.Assert.Equal(memoPlansBefore, SqlOptimizationCount("CorrelatedScalarCachePlans"))
+        VerifyTable(5, "UNION scalar with unkeyed outer column in SELECT list must not return stale memoized values", TRUE, ;
+            {{1, 110.00}, {2, 120.00}, {3, 530.00}, {4, 540.00}, {5, 350.00}})
+
+        // 5. SET DELETED ON with correlated UNION EXISTS / IN / scalar.
+        DELETE FROM cu_b WHERE Cid = 99
+        SET DELETED ON
+
+        SELECT c.Code FROM cu_cust c ;
+            WHERE EXISTS ( ;
+                SELECT a.Cid FROM cu_a a WHERE a.Cid = c.Id ;
+                UNION ;
+                SELECT b.Cid FROM cu_b b WHERE b.Code = c.Code ;
+            ) ;
+            ORDER BY c.Code INTO CURSOR cu_res
+        VerifyTable(3, "SET DELETED ON should exclude deleted rows in decorrelated UNION EXISTS", TRUE, ;
+            {{"A   "}, {"B   "}, {"C   "}})
+
+        // 6. Negative error cases (column-count mismatch, incompatible UNION types, aggregate in EXISTS branch 1).
+        CREATE CURSOR cu_dates (Cid I, Dt D)
+        INSERT INTO cu_dates VALUES (1, {^2025-01-01})
+
+        DbSelectArea("cu_cust")
+        LOCAL callerArea := VoDbGetSelect() AS DWORD
+
+        FOREACH VAR badUnionSql IN <STRING>{ ;
+            "SELECT c.Id FROM cu_cust c WHERE EXISTS (SELECT a.Cid FROM cu_a a WHERE a.Cid = c.Id UNION SELECT b.Cid, b.Val FROM cu_b b WHERE b.Cid = c.Id) INTO CURSOR cu_err", ;
+            "SELECT c.Id FROM cu_cust c WHERE EXISTS (SELECT a.Cid FROM cu_a a WHERE a.Cid = c.Id UNION SELECT d.Dt FROM cu_dates d WHERE d.Cid = c.Id) INTO CURSOR cu_err", ;
+            "SELECT c.Id FROM cu_cust c WHERE c.MatchVal IN (SELECT a.Val FROM cu_a a WHERE a.Cid = c.Id UNION SELECT d.Dt FROM cu_dates d WHERE d.Cid = c.Id) INTO CURSOR cu_err", ;
+            "SELECT c.Id, (SELECT a.Val FROM cu_a a WHERE a.Cid = c.Id UNION SELECT d.Dt FROM cu_dates d WHERE d.Cid = c.Id) AS BadU FROM cu_cust c INTO CURSOR cu_err", ;
+            "SELECT c.Id FROM cu_cust c WHERE EXISTS (SELECT a.Cid FROM cu_a a WHERE a.Cid = c.Id UNION SELECT COUNT(*) FROM cu_b b WHERE b.Cid = c.Id) INTO CURSOR cu_err" ;
+        }
+            LOCAL threw := FALSE AS LOGIC
+            TRY
+                __SqlSelect(badUnionSql)
+            CATCH AS Exception
+                threw := TRUE
+            END TRY
+            IF !threw
+                THROW Exception{"Expected UNION subquery validation failure for: " + badUnionSql}
+            ENDIF
+        NEXT
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+    FINALLY
+        SET DELETED (previousDeleted)
+        RuntimeState.Optimize := previousOptimize
+        FOREACH VAR aliasName IN <STRING>{ ;
+            "cu_err", "cu_res", "cu_dates", "cu_memo_outer", "cu_diff_b", ;
+            "cu_const_nonempty", "cu_const", "cu_b", "cu_a", "cu_cust"}
+            IF Used(aliasName)
+                DbCloseArea(aliasName)
+            ENDIF
+        NEXT
+        DbSelectArea(previousArea)
+    END TRY
+    RETURN

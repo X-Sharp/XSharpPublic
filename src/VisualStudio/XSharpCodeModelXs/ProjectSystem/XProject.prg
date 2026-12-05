@@ -25,6 +25,7 @@ CLASS XProject
     PRIVATE _AssemblyReferences					AS List<XAssembly>
     PRIVATE _AssemblyDict					    AS XDictionary<INT64 ,XAssembly>
     PRIVATE _AssemblyTypeCache                  AS XDictionary<STRING, XPETypeSymbol>
+    PRIVATE _assemblyReadCount                  AS INT64
     PRIVATE _parseOptions := NULL			    AS XParseOptions
     PRIVATE _projectNode						AS IXSharpProject
     PRIVATE _projectOutputDLLs					AS ConcurrentDictionary<STRING, STRING>
@@ -431,12 +432,19 @@ CLASS XProject
         RETURN
 
     METHOD RefreshAssemblyReferences as VOID
+        // The cached types come from the last read of each assembly. Any read counts, also one by a lookup or
+        // another project that shares the assembly, so compare the read counts instead of reading here only.
+        LOCAL readCount := 0 AS INT64
         FOREACH asm as XAssembly in SELF:AssemblyReferences:ToArray()
             if asm:IsModifiedOnDisk .and. asm:Exists
                 asm:Read()
-                SELF:_AssemblyTypeCache?:Clear()
             endif
+            readCount += asm:ReadCount
         NEXT
+        IF readCount != SELF:_assemblyReadCount
+            SELF:_assemblyReadCount := readCount
+            SELF:_AssemblyTypeCache?:Clear()
+        ENDIF
 
     METHOD UpdateAssemblyReference(FileName AS STRING) AS VOID
         IF ! XSettings.DisableAssemblyReferences .AND. ! String.IsNullOrEmpty(FileName)

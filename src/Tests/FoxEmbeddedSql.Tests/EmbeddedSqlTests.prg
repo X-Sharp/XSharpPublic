@@ -286,6 +286,10 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD SelectUDC() AS VOID
             RunInEmbeddedSqlScope({ => TestSelectUDC() }, FALSE)
             RETURN
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD NestedDerivedSources(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestNestedDerivedSources() }, disableOptimizations)
+            RETURN
     END CLASS
 
     PUBLIC CLASS OptimizerTests

@@ -6311,3 +6311,65 @@ FUNCTION VerifyTemporalProjectionSchema() AS VOID
             ((LONG)schema[i][6] & (LONG)XSharp.RDD.Enums.DBFFieldFlags.Nullable) != 0)
     NEXT
     RETURN
+
+FUNCTION TestSelectSourceAcquisitionCleanup() AS VOID
+    LOCAL previousDefault := SetDefault() AS STRING
+    LOCAL directory := System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), ;
+        "FoxSqlSourceCleanup" + Guid.NewGuid():ToString("N")) AS STRING
+    TRY
+        System.IO.Directory.CreateDirectory(directory)
+        SetDefault(directory)
+        CREATE TABLE CleanupSourceA (Id I)
+        INSERT INTO CleanupSourceA VALUES (1)
+        DbCloseArea("CleanupSourceA")
+        CREATE TABLE CleanupSourceB (Id I)
+        INSERT INTO CleanupSourceB VALUES (1)
+        DbCloseArea("CleanupSourceB")
+        CREATE CURSOR CleanupCaller (Id I)
+        LOCAL callerArea := VoDbGetSelect() AS DWORD
+
+        FOREACH VAR sql IN <STRING>{ ;
+            "SELECT Id FROM MissingCleanupSource", ;
+            "SELECT a.Id FROM CleanupSourceA a, CleanupSourceB b, MissingCleanupSource m", ;
+            "SELECT a.Id FROM CleanupSourceA a LEFT JOIN MissingCleanupSource m ON a.Id = m.Id", ;
+            "SELECT d.Id FROM (SELECT a.Id FROM CleanupSourceA a, MissingCleanupSource m) d", ;
+            "SELECT a.Id FROM CleanupSourceA a WHERE a.Id = (SELECT Id FROM CleanupCaller UNION ALL SELECT Id FROM CleanupSourceB)"}
+            LOCAL failed := FALSE AS LOGIC
+            TRY
+                IF sql:Contains("UNION ALL")
+                    INSERT INTO CleanupCaller VALUES (1)
+                ENDIF
+                DbSelectArea(callerArea)
+                VAR parser := SQLParser{XTokenList{XSqlLexer{sql + " INTO CURSOR CleanupAcquireResult"}:AllTokens()}}
+                Xunit.Assert.True(parser:ParseSelectStatement(OUT VAR query), parser:Error)
+                XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(query)
+            CATCH ex AS Error
+                Xunit.Assert.Contains(IIF(sql:Contains("UNION ALL"), "more than one record", "MissingCleanupSource"), ex:Message, StringComparison.OrdinalIgnoreCase)
+                failed := TRUE
+            END TRY
+            Xunit.Assert.True(failed, sql)
+            Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+            Xunit.Assert.True(Used("CleanupCaller"))
+            Xunit.Assert.False(Used("CleanupSourceA"))
+            Xunit.Assert.False(Used("CleanupSourceB"))
+            Xunit.Assert.False(Used("CleanupAcquireResult"))
+        NEXT
+
+        SELECT Id FROM CleanupSourceA INTO CURSOR CleanupAcquireResult
+        VerifyTable(1, "Successful SELECT should release its automatically opened source", TRUE, {{1}})
+        Xunit.Assert.False(Used("CleanupSourceA"))
+        SELECT Id FROM CleanupSourceA INTO CURSOR CleanupSourceA
+        Xunit.Assert.True(Used("CleanupSourceA"))
+        VerifyTable(1, "Self-replacing SELECT should retain the result cursor", TRUE, {{1}})
+    FINALLY
+        FOREACH VAR sourceAlias IN <STRING>{"CleanupSourceA", "CleanupSourceB", "CleanupCaller", "CleanupAcquireResult"}
+            IF Used(sourceAlias)
+                DbCloseArea(sourceAlias)
+            ENDIF
+        NEXT
+        SetDefault(previousDefault)
+        IF System.IO.Directory.Exists(directory)
+            System.IO.Directory.Delete(directory, TRUE)
+        ENDIF
+    END TRY
+    RETURN

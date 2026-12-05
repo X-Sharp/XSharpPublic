@@ -339,7 +339,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, ;
         outerJoinState AS SqlOuterJoinRuntimeState, existsOnly := FALSE AS LOGIC, ;
-        outerScope := NULL AS SqlCorrelationScope) AS VOID
+        outerScope := NULL AS SqlCorrelationScope, ;
+        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL target := IIF(String.IsNullOrEmpty(selectCtx:TargetCursor), "QUERYRESULT", AllTrim(selectCtx:TargetCursor)) AS STRING
         LOCAL targetAlreadyOpen := Used(target) AS LOGIC
@@ -353,7 +354,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF selectCtx:UnionBranches == NULL .OR. selectCtx:UnionBranches:Count == 0
                 sourceWorkAreaScope:OpenDuplicateSources(outerScope?:CollectAllTableNames())
             ENDIF
-            ExecuteSelectCore(selectCtx, outerJoinState, existsOnly, sourceWorkAreaScope, outerScope)
+            ExecuteSelectCore(selectCtx, outerJoinState, existsOnly, sourceWorkAreaScope, outerScope, resolvedLongFieldNames)
         CATCH
             IF !targetAlreadyOpen
                 VAR targetRdd := SqlWorkarea.TryGetRdd(target)
@@ -380,9 +381,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD ExecuteSelectCore(selectCtx AS FoxSelectContext, ;
         outerJoinState AS SqlOuterJoinRuntimeState, existsOnly AS LOGIC, ;
         sourceWorkAreaScope := NULL AS SqlSourceWorkAreaScope, ;
-        outerScope := NULL AS SqlCorrelationScope) AS VOID
+        outerScope := NULL AS SqlCorrelationScope, ;
+        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
         IF selectCtx:UnionBranches != NULL .AND. selectCtx:UnionBranches:Count > 0
-            ExecuteUnionSelect(selectCtx, outerScope)
+            ExecuteUnionSelect(selectCtx, outerScope, resolvedLongFieldNames)
             RETURN
         ENDIF
 
@@ -396,7 +398,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             LOCAL inheritedNulls := IIF(outerJoinState != NULL .AND. outerJoinState:NullExtendedTables != NULL, ;
                 outerJoinState:NullExtendedTables, outerScope?:BuildInheritedNullExtendedTables(selectCtx:TableList)) AS Dictionary<STRING,LOGIC>
-            ExecuteOuterJoinSelect(selectCtx, workAreaSnapshot, inheritedNulls, sourceWorkAreaScope, outerScope)
+            ExecuteOuterJoinSelect(selectCtx, workAreaSnapshot, inheritedNulls, sourceWorkAreaScope, outerScope, resolvedLongFieldNames)
             RETURN
         ENDIF
 
@@ -440,6 +442,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             LOCAL projections := PrepareSelectProjections(selectCtx, tableNames, OUT VAR fieldList, ;
                 subqueryResults, aliasScope, childCorrelationScope, nullExtendedTables) AS List<SqlSelectProjection>
+            IF resolvedLongFieldNames != NULL
+                resolvedLongFieldNames:Clear()
+                FOREACH VAR projection IN projections
+                    resolvedLongFieldNames:Add(IIF(!String.IsNullOrEmpty(projection:LongOutputName), ;
+                        projection:LongOutputName, projection:OutputName))
+                NEXT
+            ENDIF
 
             LOCAL havingNeedsRefresh := FALSE AS LOGIC
             IF selectCtx:HavingClause != NULL
@@ -1031,6 +1040,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         branch:FieldSelectionList := source:FieldSelectionList
         branch:TableList := source:TableList
         branch:SourceAliases := source:SourceAliases
+        branch:SourceBufferingExpressions := source:SourceBufferingExpressions
         branch:TableAliases := source:TableAliases
         IF includeDerivedTables
             branch:DerivedTables := source:DerivedTables
@@ -1127,46 +1137,202 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         XSharp.MemVar.Put(arrayName, targetArray)
         RETURN
 
-    STATIC METHOD CopySelectCursorToTable(cursorName AS STRING, targetTable AS STRING) AS VOID
-        LOCAL tablePath := SqlTableFiles.ResolveTablePath(targetTable) AS STRING
-        LOCAL tableAlias := Path.GetFileNameWithoutExtension(tablePath) AS STRING
-        VAR existingTargetRdd := SqlWorkarea.TryGetRdd(tableAlias)
-        IF existingTargetRdd != NULL
-            RuntimeState.Workareas:CloseArea(existingTargetRdd:Area)
+    PRIVATE STATIC METHOD ValidateSelectTableBuffering(query AS FoxSelectContext) AS VOID
+        IF query == NULL .OR. query:SourceBufferingExpressions == NULL .OR. query:SourceBufferingExpressions:Count == 0
+            RETURN
         ENDIF
-        IF File.Exists(tablePath)
-            IF SetSafety()
-                THROW Error{"File exists: " + tablePath}
+        VAR emptyContext := SqlExpressionEvaluationContext{NULL}
+        FOREACH VAR bufferingExpr IN query:SourceBufferingExpressions
+            IF bufferingExpr == NULL
+                LOOP
             ENDIF
-            SqlTableFiles.DeleteTableFiles(tablePath)
-        ENDIF
-
-        VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
-        SqlWorkarea.SelectAreaFast(cursorRdd:Area)
-        VAR fieldList := DbStruct()
-        LOCAL rowCount := (LONG)cursorRdd:RecCount AS LONG
-        IF !DbCreate(tablePath, fieldList, "DBFVFP", TRUE, tableAlias)
-            THROW Error{"Could not create SELECT INTO TABLE target: " + tablePath}
-        ENDIF
-
-        VAR targetRdd := SqlWorkarea.GetRddRequired(tableAlias, "SELECT INTO TABLE target")
-        VAR columnTypes := BuildColumnFieldTypes(fieldList)
-        LOCAL colCount := (INT)ALen(fieldList) AS INT
-        LOCAL rowValues := USUAL[]{colCount} AS USUAL[]
-        cursorRdd:GoTop()
-        FOR LOCAL rowIndex := 1 AS LONG TO rowCount
-            FOR LOCAL columnIndex := 1 AS INT TO colCount
-                rowValues[columnIndex] := USUAL{cursorRdd:GetValue(columnIndex)}
-            NEXT
-            AppendSelectResult(targetRdd, columnTypes, rowValues)
-            IF rowIndex < rowCount
-                cursorRdd:Skip(1)
+            IF SqlExpressionAnalysis.Analyze(bufferingExpr):ContainsSubquery
+                THROW Error{"WITH (BUFFERING = ...) expression cannot contain subqueries"}
+            ENDIF
+            VAR aggregates := List<SqlAggregateExpressionContext>{}
+            CollectAggregates(bufferingExpr, aggregates)
+            IF aggregates:Count > 0
+                THROW Error{"WITH (BUFFERING = ...) expression cannot contain aggregate functions"}
+            ENDIF
+            VAR plan := SqlExpressionExecutor.CompileValue(bufferingExpr, emptyContext)
+            VAR value := plan:Value()
+            IF IsNil(value) .OR. value:IsNull .OR. UsualType(value) != __UsualType.Logic
+                THROW Error{"WITH (BUFFERING = ...) requires a logical expression"}
+            ENDIF
+            IF (LOGIC)value
+                THROW Error{"WITH (BUFFERING = .T.) is not supported because table and row buffering are not implemented"}
             ENDIF
         NEXT
+        RETURN
 
-        SqlWorkarea.SelectAreaFast(targetRdd:Area)
-        targetRdd:GoTop()
-        SetSqlTally(rowCount)
+    PRIVATE STATIC METHOD ResolveSelectTargetDatabase(databaseSpec AS STRING, openedDatabase OUT LOGIC) AS XSharp.RDD.DbcDatabase
+        openedDatabase := FALSE
+        LOCAL trimmed := AllTrim(databaseSpec) AS STRING
+        IF String.IsNullOrEmpty(trimmed)
+            THROW Error{"INTO TABLE DATABASE requires a database name"}
+        ENDIF
+        LOCAL dbAlias := Path.GetFileNameWithoutExtension(trimmed) AS STRING
+        LOCAL dbPath := SqlTableFiles.ResolveDatabasePath(trimmed) AS STRING
+        LOCAL targetDbc := XSharp.RDD.DbcManager.FindDatabaseByName(dbAlias) AS XSharp.RDD.DbcDatabase
+        IF targetDbc == NULL_OBJECT
+            targetDbc := XSharp.RDD.DbcManager.FindDatabase(dbPath)
+        ENDIF
+        IF targetDbc == NULL_OBJECT
+            IF !File.Exists(dbPath)
+                THROW Error{"Database not found: " + databaseSpec}
+            ENDIF
+            IF !XSharp.RDD.DbcManager.Open(dbPath, TRUE, FALSE, FALSE)
+                THROW Error{"Could not open database: " + databaseSpec}
+            ENDIF
+            openedDatabase := TRUE
+            targetDbc := XSharp.RDD.DbcManager.FindDatabase(dbPath)
+            IF targetDbc == NULL_OBJECT
+                targetDbc := XSharp.RDD.DbcManager.FindDatabaseByName(dbAlias)
+            ENDIF
+            IF targetDbc == NULL_OBJECT
+                THROW Error{"Could not locate opened database: " + databaseSpec}
+            ENDIF
+        ENDIF
+        RETURN targetDbc
+
+    STATIC METHOD CopySelectCursorToTable(cursorName AS STRING, targetTable AS STRING) AS VOID
+        VAR ctx := FoxSelectContext{}
+        ctx:TargetTable := targetTable
+        CopySelectCursorToTable(cursorName, ctx, NULL)
+        RETURN
+
+    STATIC METHOD CopySelectCursorToTable(cursorName AS STRING, selectCtx AS FoxSelectContext, ;
+        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
+        LOCAL tablePath := SqlTableFiles.ResolveTablePath(selectCtx:TargetTable) AS STRING
+        LOCAL hasTargetDatabase := !String.IsNullOrEmpty(selectCtx:TargetDatabase) AS LOGIC
+        LOCAL targetDbc := NULL_OBJECT AS XSharp.RDD.DbcDatabase
+        LOCAL openedTargetDbc := FALSE AS LOGIC
+        LOCAL previousDbc := XSharp.RDD.DbcManager.ActiveDatabase AS XSharp.RDD.DbcDatabase
+        LOCAL switchedDbc := FALSE AS LOGIC
+        LOCAL createdTargetFile := FALSE AS LOGIC
+        LOCAL succeeded := FALSE AS LOGIC
+        LOCAL longTableName := Path.GetFileNameWithoutExtension(tablePath) AS STRING
+        LOCAL openAlias := longTableName AS STRING
+
+        TRY
+            IF hasTargetDatabase
+                targetDbc := ResolveSelectTargetDatabase(selectCtx:TargetDatabase, OUT openedTargetDbc)
+                IF !String.IsNullOrEmpty(selectCtx:TargetTableLongName)
+                    longTableName := AllTrim(selectCtx:TargetTableLongName)
+                    openAlias := longTableName
+                ENDIF
+            ENDIF
+
+            LOCAL existingDbcTable := IIF(targetDbc != NULL_OBJECT, targetDbc:FindTable(longTableName), NULL_OBJECT) AS XSharp.RDD.DbcTable
+            IF SetSafety()
+                IF File.Exists(tablePath)
+                    THROW Error{"File exists: " + tablePath}
+                ENDIF
+                IF existingDbcTable != NULL_OBJECT
+                    THROW Error{"Table '" + longTableName + "' already exists in database " + targetDbc:Name}
+                ENDIF
+            ENDIF
+
+            VAR existingTargetRdd := SqlWorkarea.TryGetRdd(openAlias)
+            IF existingTargetRdd != NULL
+                RuntimeState.Workareas:CloseArea(existingTargetRdd:Area)
+            ENDIF
+            SqlTableFiles.CloseWorkAreasForPath(tablePath)
+
+            IF existingDbcTable != NULL_OBJECT
+                IF !String.IsNullOrEmpty(existingDbcTable:Path)
+                    SqlTableFiles.CloseWorkAreasForPath(SqlTableFiles.ResolveDbcTablePath(targetDbc, existingDbcTable, longTableName))
+                ENDIF
+                XSharp.RDD.DbcManager.Activate(targetDbc)
+                switchedDbc := TRUE
+                IF !XSharp.RDD.DbcManager.RemoveTable(existingDbcTable:ObjectName, FALSE, FALSE)
+                    THROW Error{"Could not replace existing table '" + longTableName + "' in database " + targetDbc:Name}
+                ENDIF
+            ENDIF
+
+            IF File.Exists(tablePath)
+                SqlTableFiles.DeleteTableFiles(tablePath)
+            ENDIF
+
+            VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
+            SqlWorkarea.SelectAreaFast(cursorRdd:Area)
+            VAR fieldList := DbStruct()
+            LOCAL rowCount := (LONG)cursorRdd:RecCount AS LONG
+            LOCAL colCount := (INT)ALen(fieldList) AS INT
+
+            LOCAL longFieldNames := NULL AS List<STRING>
+            IF targetDbc != NULL_OBJECT
+                IF resolvedLongFieldNames != NULL .AND. resolvedLongFieldNames:Count == colCount
+                    longFieldNames := resolvedLongFieldNames
+                ELSE
+                    longFieldNames := List<STRING>{colCount}
+                    FOR LOCAL columnIndex := 1 AS INT TO colCount
+                        VAR fieldInfo := cursorRdd:GetField(columnIndex)
+                        LOCAL longFieldName := IIF(fieldInfo != NULL .AND. !String.IsNullOrEmpty(fieldInfo:Alias), ;
+                            fieldInfo:Alias, cursorRdd:FieldName(columnIndex)) AS STRING
+                        longFieldNames:Add(longFieldName)
+                    NEXT
+                ENDIF
+            ENDIF
+
+            IF !DbCreate(tablePath, fieldList, "DBFVFP", TRUE, openAlias)
+                THROW Error{"Could not create SELECT INTO TABLE target: " + tablePath}
+            ENDIF
+            createdTargetFile := TRUE
+
+            VAR targetRdd := SqlWorkarea.GetRddRequired(openAlias, "SELECT INTO TABLE target")
+            VAR columnTypes := BuildColumnFieldTypes(fieldList)
+            LOCAL rowValues := USUAL[]{colCount} AS USUAL[]
+            cursorRdd:GoTop()
+            FOR LOCAL rowIndex := 1 AS LONG TO rowCount
+                FOR LOCAL columnIndex := 1 AS INT TO colCount
+                    rowValues[columnIndex] := USUAL{cursorRdd:GetValue(columnIndex)}
+                NEXT
+                AppendSelectResult(targetRdd, columnTypes, rowValues)
+                IF rowIndex < rowCount
+                    cursorRdd:Skip(1)
+                ENDIF
+            NEXT
+
+            IF targetDbc != NULL_OBJECT
+                RuntimeState.Workareas:CloseArea(targetRdd:Area)
+                XSharp.RDD.DbcManager.Activate(targetDbc)
+                switchedDbc := TRUE
+                IF !XSharp.RDD.DbcManager.AddTable(tablePath, longTableName, longFieldNames)
+                    THROW Error{"Could not add table '" + longTableName + "' to database " + targetDbc:Name}
+                ENDIF
+                IF !DbUseArea(TRUE, "DBFVFP", tablePath, openAlias, TRUE, FALSE)
+                    THROW Error{"Could not reopen SELECT INTO TABLE target: " + openAlias}
+                ENDIF
+                targetRdd := SqlWorkarea.GetRddRequired(openAlias, "SELECT INTO TABLE target")
+            ENDIF
+
+            SqlWorkarea.SelectAreaFast(targetRdd:Area)
+            targetRdd:GoTop()
+            SetSqlTally(rowCount)
+            succeeded := TRUE
+        CATCH
+            IF createdTargetFile
+                VAR failedRdd := SqlWorkarea.TryGetRdd(openAlias)
+                IF failedRdd != NULL
+                    RuntimeState.Workareas:CloseArea(failedRdd:Area)
+                ENDIF
+                SqlTableFiles.CloseWorkAreasForPath(tablePath)
+                SqlTableFiles.DeleteTableFiles(tablePath)
+            ENDIF
+            IF openedTargetDbc .AND. targetDbc != NULL_OBJECT
+                XSharp.RDD.DbcManager.Close(targetDbc:Name)
+            ENDIF
+            THROW
+        FINALLY
+            IF switchedDbc
+                IF !succeeded .OR. previousDbc != NULL_OBJECT .OR. !openedTargetDbc
+                    XSharp.RDD.DbcManager.Activate(previousDbc)
+                ENDIF
+            ELSEIF succeeded .AND. openedTargetDbc .AND. previousDbc == NULL_OBJECT
+                XSharp.RDD.DbcManager.Activate(targetDbc)
+            ENDIF
+        END TRY
         RETURN
 
 END CLASS

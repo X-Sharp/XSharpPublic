@@ -292,6 +292,9 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked
         IF oDb != NULL
             var base := System.IO.Path.GetFileNameWithoutExtension(SELF:FileName)
             var oTable := oDb:FindTable(System.IO.Path.GetFileName(base))
+            IF oTable == NULL .AND. !String.IsNullOrEmpty(SELF:Alias)
+                oTable := oDb:FindTable(SELF:Alias)
+            ENDIF
             IF oTable != NULL
                 SELF:oDbcTable := oTable
                 // assign aliases

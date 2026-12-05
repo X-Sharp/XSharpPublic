@@ -237,6 +237,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF outerScope == NULL
             ValidateSpecialFunctionArithmetic(query)
         ENDIF
+        ValidateSelectTableBuffering(query)
         VAR nextScope := SqlCorrelationScope.Create(query:TableAliases, NULL, outerScope)
         FOREACH VAR derivedEntry IN query:DerivedTables
             IF HasExternalSubqueryReference(derivedEntry:Value, nextScope)

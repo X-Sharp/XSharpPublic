@@ -64,17 +64,38 @@ INTERNAL STATIC CLASS SqlTableFiles
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD ResolveTablePath(tableName AS STRING) AS STRING
-        LOCAL tablePath := AllTrim(tableName) AS STRING
-        IF String.IsNullOrEmpty(Path.GetExtension(tablePath))
-            tablePath += ".DBF"
+    INTERNAL STATIC METHOD ResolveFilePath(fileName AS STRING, defaultExtension AS STRING) AS STRING
+        LOCAL resolvedPath := AllTrim(fileName) AS STRING
+        IF String.IsNullOrEmpty(Path.GetExtension(resolvedPath))
+            resolvedPath += defaultExtension
         ENDIF
-        IF !Path.IsPathRooted(tablePath)
+        IF !Path.IsPathRooted(resolvedPath)
             LOCAL defaultPath := SetDefault() AS STRING
             IF String.IsNullOrEmpty(defaultPath)
                 defaultPath := Directory.GetCurrentDirectory()
             ENDIF
-            tablePath := Path.Combine(defaultPath, tablePath)
+            resolvedPath := Path.Combine(defaultPath, resolvedPath)
+        ENDIF
+        RETURN resolvedPath
+
+    INTERNAL STATIC METHOD ResolveTablePath(tableName AS STRING) AS STRING
+        RETURN ResolveFilePath(tableName, ".DBF")
+
+    INTERNAL STATIC METHOD ResolveDatabasePath(databaseName AS STRING) AS STRING
+        RETURN ResolveFilePath(databaseName, ".DBC")
+
+    INTERNAL STATIC METHOD ResolveDbcTablePath(dbc AS XSharp.RDD.DbcDatabase, ;
+        dbcTable AS XSharp.RDD.DbcTable, fallbackName AS STRING) AS STRING
+        IF dbc == NULL_OBJECT
+            RETURN ResolveTablePath(fallbackName)
+        ENDIF
+        LOCAL dbcDir := Path.GetDirectoryName(dbc:FileName) AS STRING
+        LOCAL tablePath := dbcTable?:Path AS STRING
+        IF String.IsNullOrEmpty(tablePath)
+            RETURN Path.Combine(dbcDir, fallbackName + ".DBF")
+        ENDIF
+        IF !Path.IsPathRooted(tablePath)
+            RETURN Path.Combine(dbcDir, tablePath)
         ENDIF
         RETURN tablePath
 

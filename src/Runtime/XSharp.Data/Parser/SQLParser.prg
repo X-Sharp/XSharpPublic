@@ -461,6 +461,9 @@ PARTIAL CLASS SQLParser
         ENDIF
         IF SELF:ExpectAndGet(XTokenType.STRING_CONST, out var str)
             name := str:Text
+            IF name:Length >= 2 .AND. name:StartsWith("'") .AND. name:EndsWith("'")
+                name := name:Substring(1, name:Length - 2):Replace("''", "'")
+            ENDIF
             RETURN TRUE
         ENDIF
         IF SELF:ExpectAndGet(XTokenType.LPAREN, out var LParen)
@@ -644,8 +647,8 @@ PARTIAL CLASS SQLParser
             fromCtx:IsForce := stmt:IsForce
             LOCAL sourceIndex := 0 AS INT
             REPEAT
-                IF !SELF:ParseSelectTableSource(IIF(sourceIndex == 0, "FROM", "comma"), TRUE, ;
-                                                OUT VAR sourceName, OUT VAR sourceAlias, OUT VAR derivedQuery)
+                IF !SELF:ParseSelectTableSource(IIF(sourceIndex == 0, "FROM", "comma"), TRUE, FALSE, ;
+                                                OUT VAR sourceName, OUT VAR sourceAlias, OUT VAR derivedQuery, OUT VAR _)
                     RETURN FALSE
                 ENDIF
                 IF sourceAlias != NULL .AND. fromCtx:TableAliases:ContainsKey(sourceAlias)
@@ -656,7 +659,7 @@ PARTIAL CLASS SQLParser
                     SELF:SetError("DELETE requires comma-separated sources")
                     RETURN FALSE
                 ENDIF
-                SELF:AddSelectTableSource(fromCtx, sourceName, sourceAlias, derivedQuery)
+                SELF:AddSelectTableSource(fromCtx, sourceName, sourceAlias, derivedQuery, NULL)
                 IF sourceIndex > 0
                     VAR commaJoin := FoxSelectJoinContext{}
                     commaJoin:Kind := FoxSelectJoinKind.Cross
@@ -824,7 +827,7 @@ PARTIAL CLASS SQLParser
                 ENDIF
                 stmt:FromContext := FoxSelectContext{}
                 stmt:FromContext:IsForce := stmt:IsForce
-                IF !SELF:ParseSelectFromClause(stmt:FromContext)
+                IF !SELF:ParseSelectFromClause(stmt:FromContext, FALSE)
                     RETURN FALSE
                 ENDIF
             ENDIF
@@ -851,6 +854,9 @@ PARTIAL CLASS SQLParser
         RETURN TRUE
 
     PRIVATE METHOD ParseSelectDestination(stmt AS FoxSelectContext) AS LOGIC
+        IF !SELF:RejectUnsupportedSelectOutputOption()
+            RETURN FALSE
+        ENDIF
         IF SELF:Matches(XTokenType.INTO) .AND. ;
            (!String.IsNullOrEmpty(stmt:TargetCursor) .OR. !String.IsNullOrEmpty(stmt:TargetArray) .OR. ;
             !String.IsNullOrEmpty(stmt:TargetTable))
@@ -885,10 +891,62 @@ PARTIAL CLASS SQLParser
                     RETURN FALSE
                 ENDIF
                 stmt:TargetTable := targetTable
+                IF SELF:TryPromote(OUT VAR _, XTokenType.DATABASE)
+                    IF !SELF:ParseTableName(OUT VAR targetDatabase)
+                        SELF:SetError("Expected database name after DATABASE")
+                        RETURN FALSE
+                    ENDIF
+                    stmt:TargetDatabase := targetDatabase
+                    IF SELF:TryPromote(OUT VAR _, XTokenType.NAME)
+                        IF !SELF:ParseTableName(OUT VAR targetTableLongName)
+                            SELF:SetError("Expected long table name after NAME")
+                            RETURN FALSE
+                        ENDIF
+                        stmt:TargetTableLongName := targetTableLongName
+                    ENDIF
+                ELSEIF SELF:IdentifierTokenType(1, XTokenType.NAME) == XTokenType.NAME
+                    SELF:SetError("INTO TABLE NAME requires a DATABASE clause", SELF:Lt1)
+                    RETURN FALSE
+                ENDIF
             ELSE
                 SELF:SetError("Expected CURSOR, ARRAY, TABLE, or DBF after INTO")
                 RETURN FALSE
             ENDIF
+        ENDIF
+        RETURN SELF:RejectUnsupportedSelectOutputOption()
+
+    PRIVATE METHOD ParseSelectDestinationOrReject(stmt AS FoxSelectContext, flexibleInto AS LOGIC) AS LOGIC
+        IF flexibleInto
+            RETURN SELF:ParseSelectDestination(stmt)
+        ENDIF
+        RETURN SELF:RejectUnsupportedSelectOutputOption()
+
+    PRIVATE METHOD IsUnsupportedSelectDisplayOptionToken(token AS XToken) AS LOGIC
+        IF token == NULL .OR. token:Type != XTokenType.ID
+            RETURN FALSE
+        ENDIF
+        VAR text := token:Text
+        RETURN String.Equals(text, "PREFERENCE", StringComparison.OrdinalIgnoreCase) .OR. ;
+               String.Equals(text, "NOCONSOLE", StringComparison.OrdinalIgnoreCase) .OR. ;
+               String.Equals(text, "PLAIN", StringComparison.OrdinalIgnoreCase) .OR. ;
+               String.Equals(text, "NOWAIT", StringComparison.OrdinalIgnoreCase)
+
+    PRIVATE METHOD RejectUnsupportedSelectOutputOption() AS LOGIC
+        IF SELF:Matches(XTokenType.TO)
+            VAR targetToken := SELF:Lt2
+            IF targetToken != NULL .AND. targetToken:Type == XTokenType.ID .AND. ;
+               (String.Equals(targetToken:Text, "FILE", StringComparison.OrdinalIgnoreCase) .OR. ;
+                String.Equals(targetToken:Text, "PRINTER", StringComparison.OrdinalIgnoreCase) .OR. ;
+                String.Equals(targetToken:Text, "SCREEN", StringComparison.OrdinalIgnoreCase))
+                SELF:SetError("SELECT TO " + targetToken:Text:ToUpperInvariant() + " is not supported", SELF:Lt1)
+            ELSE
+                SELF:SetError("SELECT TO output clauses are not supported", SELF:Lt1)
+            ENDIF
+            RETURN FALSE
+        ENDIF
+        IF SELF:IsUnsupportedSelectDisplayOptionToken(SELF:Lt1)
+            SELF:SetError("SELECT " + SELF:Lt1:Text:ToUpperInvariant() + " option is not supported", SELF:Lt1)
+            RETURN FALSE
         ENDIF
         RETURN TRUE
 
@@ -917,7 +975,7 @@ PARTIAL CLASS SQLParser
             stmt:UnionBranches:Add(branch)
         ENDDO
 
-        IF flexibleInto .AND. !SELF:ParseSelectDestination(stmt)
+        IF !SELF:ParseSelectDestinationOrReject(stmt, flexibleInto)
             RETURN FALSE
         ENDIF
 
@@ -936,6 +994,9 @@ PARTIAL CLASS SQLParser
                     EXIT
                 ENDIF
             ENDDO
+        ENDIF
+        IF !flexibleInto .AND. !SELF:RejectUnsupportedSelectOutputOption()
+            RETURN FALSE
         ENDIF
         RETURN TRUE
 
@@ -973,7 +1034,7 @@ PARTIAL CLASS SQLParser
             ENDIF
         ENDIF
 
-        IF !SELF:ParseSelectList(stmt) .OR. (flexibleInto .AND. !SELF:ParseSelectDestination(stmt))
+        IF !SELF:ParseSelectList(stmt) .OR. !SELF:ParseSelectDestinationOrReject(stmt, flexibleInto)
             RETURN FALSE
         ENDIF
 
@@ -985,7 +1046,7 @@ PARTIAL CLASS SQLParser
             stmt:IsForce := TRUE
         ENDIF
 
-        IF !SELF:ParseSelectFromClause(stmt)
+        IF !SELF:ParseSelectFromClause(stmt, TRUE)
             RETURN FALSE
         ENDIF
         IF !SELF:ParseSelectPostFromClauses(stmt, flexibleInto)
@@ -998,22 +1059,29 @@ PARTIAL CLASS SQLParser
             SELF:SetError("Expected SELECT projection before INTO", SELF:Lt1)
             RETURN FALSE
         ENDIF
+        IF SELF:Matches(XTokenType.TO)
+            RETURN SELF:RejectUnsupportedSelectOutputOption()
+        ENDIF
         DO WHILE !SELF:Eos() .AND. !SELF:Matches(XTokenType.FROM) .AND. ;
-                 !SELF:Matches(XTokenType.INTO) .AND. !SELF:Matches(XTokenType.UNION) .AND. ;
+                 !SELF:Matches(XTokenType.INTO) .AND. !SELF:Matches(XTokenType.TO) .AND. ;
+                 !SELF:Matches(XTokenType.UNION) .AND. ;
                  !SELF:Matches(XTokenType.ORDER) .AND. !SELF:Matches(XTokenType.GROUP) .AND. ;
                  !SELF:Matches(XTokenType.HAVING) .AND. !SELF:Matches(XTokenType.WHERE) .AND. ;
                  !SELF:Matches(XTokenType.RPAREN)
             LOCAL expression AS SqlExpressionContext
             LOCAL aliasName := NULL AS STRING
+            LOCAL isWildcard := FALSE AS LOGIC
             IF SELF:Matches(XTokenType.MULT)
                 SELF:Consume()
                 expression := SqlWildcardExpressionContext{}
+                isWildcard := TRUE
             ELSEIF SELF:Matches(XTokenType.ID) .AND. SELF:La2 == XTokenType.DOT .AND. ;
                    SELF:La3 == XTokenType.MULT
                 LOCAL wildcardTable := SELF:ConsumeAndGetText() AS STRING
                 SELF:Consume()
                 SELF:Consume()
                 expression := SqlWildcardExpressionContext{} { Table := wildcardTable }
+                isWildcard := TRUE
             ELSE
                 expression := SELF:ParseExpressionContext()
             ENDIF
@@ -1024,7 +1092,8 @@ PARTIAL CLASS SQLParser
                     RETURN FALSE
                 ENDIF
                 aliasName := SELF:ConsumeAndGetText()
-            ELSEIF SELF:Matches(XTokenType.ID) .AND. !SELF:Matches(XTokenType.COMMA) .AND. !SELF:Matches(XTokenType.FROM)
+            ELSEIF !isWildcard .AND. SELF:Matches(XTokenType.ID) .AND. !SELF:Matches(XTokenType.COMMA) .AND. ;
+                   !SELF:Matches(XTokenType.FROM) .AND. !SELF:IsUnsupportedSelectDisplayOptionToken(SELF:Lt1)
                 aliasName := SELF:ConsumeAndGetText()
             ENDIF
 
@@ -1037,11 +1106,14 @@ PARTIAL CLASS SQLParser
                 SELF:SetError("Expected SELECT projection after comma", SELF:Lt1)
                 RETURN FALSE
             ENDIF
+            IF SELF:Matches(XTokenType.TO)
+                RETURN SELF:RejectUnsupportedSelectOutputOption()
+            ENDIF
         ENDDO
         RETURN TRUE
 
-    PRIVATE METHOD ParseSelectFromClause(stmt AS FoxSelectContext) AS LOGIC
-        IF !SELF:ParseSelectJoinChain(stmt, "FROM", FALSE, OUT VAR root, OUT VAR _)
+    PRIVATE METHOD ParseSelectFromClause(stmt AS FoxSelectContext, allowSelectOptions := FALSE AS LOGIC) AS LOGIC
+        IF !SELF:ParseSelectJoinChain(stmt, "FROM", FALSE, allowSelectOptions, OUT VAR root, OUT VAR _)
             RETURN FALSE
         ENDIF
 
@@ -1059,7 +1131,7 @@ PARTIAL CLASS SQLParser
             LOCAL rightStartLeaf := stmt:TableList:Count AS INT
             stmt:Joins:Add(commaJoin)
 
-            IF !SELF:ParseSelectJoinChain(stmt, "JOIN", TRUE, OUT VAR right, OUT VAR rightHasRightOrFull)
+            IF !SELF:ParseSelectJoinChain(stmt, "JOIN", TRUE, allowSelectOptions, OUT VAR right, OUT VAR rightHasRightOrFull)
                 RETURN FALSE
             ENDIF
             IF rightStartLeaf < stmt:TableList:Count
@@ -1087,10 +1159,11 @@ PARTIAL CLASS SQLParser
         RETURN TRUE
 
     PRIVATE METHOD ParseSelectJoinChain(stmt AS FoxSelectContext, sourcePosition AS STRING, ;
-        requireAliasAfterAs AS LOGIC, chainRoot OUT FoxSelectFromNode, hasRightOrFull OUT LOGIC) AS LOGIC
+        requireAliasAfterAs AS LOGIC, allowSelectOptions AS LOGIC, ;
+        chainRoot OUT FoxSelectFromNode, hasRightOrFull OUT LOGIC) AS LOGIC
         chainRoot := NULL
         hasRightOrFull := FALSE
-        IF !SELF:ParseSelectFromSource(stmt, sourcePosition, requireAliasAfterAs, OUT chainRoot)
+        IF !SELF:ParseSelectFromSource(stmt, sourcePosition, requireAliasAfterAs, allowSelectOptions, OUT chainRoot)
             RETURN FALSE
         ENDIF
 
@@ -1099,7 +1172,7 @@ PARTIAL CLASS SQLParser
                 RETURN FALSE
             ENDIF
 
-            IF !SELF:ParseSelectFromSource(stmt, "JOIN", TRUE, OUT VAR right)
+            IF !SELF:ParseSelectFromSource(stmt, "JOIN", TRUE, allowSelectOptions, OUT VAR right)
                 RETURN FALSE
             ENDIF
 
@@ -1142,17 +1215,21 @@ PARTIAL CLASS SQLParser
         RETURN TRUE
 
     PRIVATE METHOD ParseSelectFromSource(stmt AS FoxSelectContext, sourcePosition AS STRING, ;
-        requireAliasAfterAs AS LOGIC, sourceNode OUT FoxSelectFromNode) AS LOGIC
+        requireAliasAfterAs AS LOGIC, allowSelectOptions AS LOGIC, sourceNode OUT FoxSelectFromNode) AS LOGIC
         sourceNode := NULL
         IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 != XTokenType.SELECT
             SELF:Consume()
             LOCAL group AS FoxSelectContext
             group := FoxSelectContext{}
-            IF !SELF:ParseSelectFromClause(group)
+            IF !SELF:ParseSelectFromClause(group, allowSelectOptions)
                 RETURN FALSE
             ENDIF
             IF !SELF:Expect(XTokenType.RPAREN)
                 SELF:SetError("Expected ')' after joined table group")
+                RETURN FALSE
+            ENDIF
+            IF SELF:Matches(XTokenType.WITH)
+                SELF:SetError("WITH (BUFFERING = ...) must be specified on individual tables, not join groups", SELF:Lt1)
                 RETURN FALSE
             ENDIF
             IF !SELF:MergeSelectFromGroup(stmt, group, OUT sourceNode)
@@ -1163,15 +1240,16 @@ PARTIAL CLASS SQLParser
             RETURN TRUE
         ENDIF
 
-        IF !SELF:ParseSelectTableSource(sourcePosition, requireAliasAfterAs, ;
-                                       OUT VAR tableName, OUT VAR tableAlias, OUT VAR derivedQuery)
+        IF !SELF:ParseSelectTableSource(sourcePosition, requireAliasAfterAs, allowSelectOptions, ;
+                                       OUT VAR tableName, OUT VAR tableAlias, OUT VAR derivedQuery, ;
+                                       OUT VAR bufferingExpression)
             RETURN FALSE
         ENDIF
         IF tableAlias != NULL .AND. stmt:TableAliases:ContainsKey(tableAlias)
             SELF:SetError("Duplicate table alias: " + tableAlias)
             RETURN FALSE
         ENDIF
-        SELF:AddSelectTableSource(stmt, tableName, tableAlias, derivedQuery)
+        SELF:AddSelectTableSource(stmt, tableName, tableAlias, derivedQuery, bufferingExpression)
         sourceNode := FoxSelectFromNode{}
         sourceNode:Kind := FoxSelectFromNodeKind.Source
         sourceNode:LeafIndex := stmt:TableList:Count - 1
@@ -1195,6 +1273,9 @@ PARTIAL CLASS SQLParser
         NEXT
         FOREACH VAR aliasName IN group:SourceAliases
             target:SourceAliases:Add(aliasName)
+        NEXT
+        FOREACH VAR bufferingExpr IN group:SourceBufferingExpressions
+            target:SourceBufferingExpressions:Add(bufferingExpr)
         NEXT
         FOREACH VAR aliasEntry IN group:TableAliases
             target:TableAliases[aliasEntry:Key] := aliasEntry:Value
@@ -1280,10 +1361,12 @@ PARTIAL CLASS SQLParser
         RETURN TRUE
 
     PRIVATE METHOD ParseSelectTableSource(sourcePosition AS STRING, requireAliasAfterAs AS LOGIC, ;
-        tableName OUT STRING, tableAlias OUT STRING, derivedQuery OUT FoxSelectContext) AS LOGIC
+        allowSelectOptions AS LOGIC, tableName OUT STRING, tableAlias OUT STRING, ;
+        derivedQuery OUT FoxSelectContext, bufferingExpression OUT SqlExpressionContext) AS LOGIC
         tableName := NULL
         tableAlias := NULL
         derivedQuery := NULL
+        bufferingExpression := NULL
         IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 == XTokenType.SELECT
             SELF:Consume()
             IF !SELF:ParseSelectQueryBody(OUT derivedQuery)
@@ -1299,10 +1382,15 @@ PARTIAL CLASS SQLParser
                     RETURN FALSE
                 ENDIF
                 tableAlias := SELF:ConsumeAndGetText()
-            ELSEIF SELF:Matches(XTokenType.ID)
+            ELSEIF SELF:Matches(XTokenType.ID) .AND. ;
+                   (!allowSelectOptions .OR. !SELF:IsUnsupportedSelectDisplayOptionToken(SELF:Lt1))
                 tableAlias := SELF:ConsumeAndGetText()
             ELSE
                 SELF:SetError("A derived table requires an alias")
+                RETURN FALSE
+            ENDIF
+            IF SELF:Matches(XTokenType.WITH)
+                SELF:SetError("WITH (BUFFERING = ...) cannot be applied to a derived table", SELF:Lt1)
                 RETURN FALSE
             ENDIF
             tableName := tableAlias
@@ -1323,10 +1411,52 @@ PARTIAL CLASS SQLParser
                 SELF:SetError("Expected table alias after AS")
                 RETURN FALSE
             ENDIF
-        ELSEIF SELF:Matches(XTokenType.ID) .AND. !SELF:PromoteSelectJoinModifierAhead()
+        ELSEIF SELF:Matches(XTokenType.ID) .AND. !SELF:PromoteSelectJoinModifierAhead() .AND. ;
+               (!allowSelectOptions .OR. !SELF:IsUnsupportedSelectDisplayOptionToken(SELF:Lt1))
             tableAlias := SELF:ConsumeAndGetText()
         ENDIF
+        IF !SELF:ParseSelectTableBuffering(allowSelectOptions, OUT bufferingExpression)
+            RETURN FALSE
+        ENDIF
         SELF:PromoteSelectJoinModifierAhead()
+        RETURN TRUE
+
+    PRIVATE METHOD ParseSelectTableBuffering(allowTableBuffering AS LOGIC, ;
+        bufferingExpression OUT SqlExpressionContext) AS LOGIC
+        bufferingExpression := NULL
+        IF !SELF:Matches(XTokenType.WITH)
+            RETURN TRUE
+        ENDIF
+        IF !allowTableBuffering
+            SELF:SetError("WITH (BUFFERING = ...) is only supported in SELECT FROM clauses", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
+        SELF:Consume()
+        IF !SELF:Expect(XTokenType.LPAREN)
+            SELF:SetError("Expected '(' after WITH", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
+        IF !SELF:TryPromote(OUT VAR _, XTokenType.BUFFERING)
+            SELF:SetError("Only WITH (BUFFERING = lExpr) is supported in SELECT FROM clauses", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
+        IF !SELF:Expect(XTokenType.EQ)
+            SELF:SetError("Expected '=' after BUFFERING", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
+        IF SELF:Eos() .OR. SELF:Matches(XTokenType.RPAREN)
+            SELF:SetError("Expected logical expression after BUFFERING =", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
+        bufferingExpression := SELF:ParseExpressionContext()
+        IF bufferingExpression == NULL
+            SELF:SetError("Expected logical expression after BUFFERING =", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
+        IF !SELF:Expect(XTokenType.RPAREN)
+            SELF:SetError("Expected ')' after WITH (BUFFERING = ...)", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
         RETURN TRUE
 
     PRIVATE METHOD PromoteSelectJoinModifierAhead() AS LOGIC
@@ -1357,10 +1487,11 @@ PARTIAL CLASS SQLParser
                tokenType == XTokenType.OUTER
 
     PRIVATE METHOD AddSelectTableSource(stmt AS FoxSelectContext, tableName AS STRING, tableAlias AS STRING, ;
-        derivedQuery AS FoxSelectContext) AS VOID
+        derivedQuery AS FoxSelectContext, bufferingExpression := NULL AS SqlExpressionContext) AS VOID
         stmt:TableList:Add(tableName)
         VAR sourceAlias := tableAlias ?? tableName
         stmt:SourceAliases:Add(sourceAlias)
+        stmt:SourceBufferingExpressions:Add(bufferingExpression)
         stmt:TableAliases[sourceAlias] := tableName
         IF derivedQuery != NULL
             stmt:DerivedTables[tableAlias] := derivedQuery
@@ -1368,22 +1499,13 @@ PARTIAL CLASS SQLParser
         RETURN
 
     PRIVATE METHOD ParseSelectPostFromClauses(stmt AS FoxSelectContext, flexibleInto AS LOGIC) AS LOGIC
-        IF SELF:Expect(XTokenType.WITH)
-            IF SELF:Expect(XTokenType.LPAREN)
-                SELF:ParseExpressionContext()
-                IF !SELF:Expect(XTokenType.RPAREN)
-                    SELF:SetError("Expected ')' after WITH hint")
-                    RETURN FALSE
-                ENDIF
-            ENDIF
-        ENDIF
-        IF flexibleInto .AND. !SELF:ParseSelectDestination(stmt)
+        IF !SELF:ParseSelectDestinationOrReject(stmt, flexibleInto)
             RETURN FALSE
         ENDIF
         IF SELF:Expect(XTokenType.WHERE)
             stmt:WhereClause := SELF:ParseExpressionContext()
         ENDIF
-        IF flexibleInto .AND. !SELF:ParseSelectDestination(stmt)
+        IF !SELF:ParseSelectDestinationOrReject(stmt, flexibleInto)
             RETURN FALSE
         ENDIF
         IF SELF:Expect(XTokenType.GROUP) .AND. SELF:Expect(XTokenType.BY)
@@ -1398,13 +1520,13 @@ PARTIAL CLASS SQLParser
                 stmt:GroupByClause := stmt:GroupByItems[0]
             ENDIF
         ENDIF
-        IF flexibleInto .AND. !SELF:ParseSelectDestination(stmt)
+        IF !SELF:ParseSelectDestinationOrReject(stmt, flexibleInto)
             RETURN FALSE
         ENDIF
         IF SELF:Expect(XTokenType.HAVING)
             stmt:HavingClause := SELF:ParseExpressionContext()
         ENDIF
-        RETURN !flexibleInto .OR. SELF:ParseSelectDestination(stmt)
+        RETURN SELF:ParseSelectDestinationOrReject(stmt, flexibleInto)
 
     METHOD ParseInsertStatement(stmt out FoxInsertContext) AS LOGIC
         /*

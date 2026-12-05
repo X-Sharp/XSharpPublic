@@ -1,5 +1,4 @@
 [VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
-[SELECT] Implement or explicitly reject remaining unsupported SELECT options, including per-table WITH (BUFFERING = lExpr), INTO TABLE ... DATABASE ... NAME ..., TO FILE/PRINTER/SCREEN, PREFERENCE, NOCONSOLE, PLAIN, and NOWAIT.
 [SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics and numeric/currency precision (Decimal accumulation in SUM/AVG).
 [DDL/DML] Implement CREATE TABLE/CURSOR parsed-but-ignored features: CREATE DBF, CODEPAGE = n, FROM ARRAY, AUTOINC NEXTVALUE/STEP, PRIMARY KEY/UNIQUE/FOREIGN KEY/REFERENCES/CHECK/DEFAULT persistence, exclusive open, and failure cleanup.
 [DDL/DML] Extend ALTER TABLE beyond single-column ADD/ALTER/DROP to VFP Mode 2 (SET/DROP DEFAULT/CHECK/NULL), table rules/indexes/relations, RENAME COLUMN, SET DELETED record preservation, cursor DBI_ISTEMPORARY, and atomic DBC+DBF rollback.

@@ -1135,3 +1135,156 @@ FUNCTION TestFlexibleSelectIntoSyntax() AS VOID
         Xunit.Assert.False(accepted, sql)
     NEXT
     RETURN
+
+FUNCTION TestSelectOptionsParsing() AS VOID
+    // 1. INTO TABLE / INTO DBF with DATABASE and optional NAME, quoted & name expressions, flexible positions.
+    VAR dbTokens := XSqlLexer{"SELECT Id FROM src INTO TABLE out_tbl dAtAbAsE mydb nAmE LongTable"}:AllTokens()
+    Xunit.Assert.True(ParserHasTokenType(dbTokens, "dAtAbAsE", XTokenType.ID))
+    Xunit.Assert.True(ParserHasTokenType(dbTokens, "nAmE", XTokenType.ID))
+    VAR dbParser := SQLParser{XTokenList{dbTokens}}
+    Xunit.Assert.True(dbParser:ParseSelectStatement(OUT VAR dbQuery), dbParser:Error)
+    Xunit.Assert.Equal("out_tbl", dbQuery:TargetTable)
+    Xunit.Assert.Equal("mydb", dbQuery:TargetDatabase)
+    Xunit.Assert.Equal("LongTable", dbQuery:TargetTableLongName)
+    Xunit.Assert.True(ParserHasTokenType(dbTokens, "dAtAbAsE", XTokenType.DATABASE))
+    Xunit.Assert.True(ParserHasTokenType(dbTokens, "nAmE", XTokenType.NAME))
+
+    VAR dbfParser := SQLParser.FromCommand("SELECT Id FROM src INTO DBF 'out_dbf' DATABASE 'my_dbc' NAME 'MyLongDbf'")
+    Xunit.Assert.True(dbfParser:ParseSelectStatement(OUT VAR dbfQuery), dbfParser:Error)
+    Xunit.Assert.Equal("out_dbf", dbfQuery:TargetTable)
+    Xunit.Assert.Equal("my_dbc", dbfQuery:TargetDatabase)
+    Xunit.Assert.Equal("MyLongDbf", dbfQuery:TargetTableLongName)
+
+    PRIVATE pcOptTbl := "var_tbl"
+    PRIVATE pcOptDbc := "var_dbc"
+    PRIVATE pcOptLong := "VarLongTbl"
+    VAR exprParser := SQLParser.FromCommand("SELECT Id FROM src INTO TABLE (pcOptTbl) DATABASE (pcOptDbc) NAME (pcOptLong)")
+    Xunit.Assert.True(exprParser:ParseSelectStatement(OUT VAR exprQuery), exprParser:Error)
+    Xunit.Assert.Equal("var_tbl", exprQuery:TargetTable)
+    Xunit.Assert.Equal("var_dbc", exprQuery:TargetDatabase)
+    Xunit.Assert.Equal("VarLongTbl", exprQuery:TargetTableLongName)
+
+    FOREACH VAR sql IN <STRING>{ ;
+        "SELECT Id INTO TABLE out_tbl DATABASE mydb NAME LongTbl FROM src", ;
+        "SELECT Id FROM src INTO TABLE out_tbl DATABASE mydb WHERE Id > 0", ;
+        "SELECT Id FROM src WHERE Id > 0 INTO TABLE out_tbl DATABASE mydb NAME LongTbl GROUP BY Id", ;
+        "SELECT Id FROM src GROUP BY Id INTO TABLE out_tbl DATABASE mydb HAVING Id > 0", ;
+        "SELECT Id FROM src GROUP BY Id HAVING Id > 0 INTO TABLE out_tbl DATABASE mydb NAME LongTbl ORDER BY Id", ;
+        "SELECT Id FROM src UNION ALL SELECT Id FROM src2 INTO TABLE out_tbl DATABASE mydb NAME LongTbl ORDER BY Id" }
+        VAR p := SQLParser.FromCommand(sql)
+        Xunit.Assert.True(p:ParseSelectStatement(OUT VAR q), p:Error)
+        Xunit.Assert.Equal("out_tbl", q:TargetTable)
+        Xunit.Assert.Equal("mydb", q:TargetDatabase)
+    NEXT
+
+    // Negative INTO TABLE DATABASE / NAME cases.
+    VAR missingDbParser := SQLParser.FromCommand("SELECT Id FROM src INTO TABLE out_tbl NAME LongOnly")
+    Xunit.Assert.False(missingDbParser:ParseSelectStatement(OUT VAR _))
+    Xunit.Assert.Contains("DATABASE", missingDbParser:Error, StringComparison.OrdinalIgnoreCase)
+
+    FOREACH VAR badInto IN <STRING>{ ;
+        "SELECT Id FROM src INTO TABLE out_tbl DATABASE", ;
+        "SELECT Id FROM src INTO TABLE out_tbl DATABASE mydb NAME", ;
+        "SELECT Id INTO TABLE a DATABASE db1 FROM src INTO CURSOR b" }
+        VAR p := SQLParser.FromCommand(badInto)
+        Xunit.Assert.False(p:ParseSelectStatement(OUT VAR _), badInto)
+    NEXT
+
+    // 2. Per-table WITH (BUFFERING = lExpr) across FROM, comma joins, explicit joins, join groups, UNION, subqueries.
+    VAR bufTokens := XSqlLexer{"SELECT a.Id FROM t1 a WITH (bUfFeRiNg = .F.) LEFT OUTER JOIN t2 b WITH (BUFFERING = lFlag) ON a.Id = b.Id"}:AllTokens()
+    Xunit.Assert.True(ParserHasTokenType(bufTokens, "bUfFeRiNg", XTokenType.ID))
+    VAR bufParser := SQLParser{XTokenList{bufTokens}}
+    Xunit.Assert.True(bufParser:ParseSelectStatement(OUT VAR bufQuery), bufParser:Error)
+    Xunit.Assert.Equal(2, bufQuery:TableList:Count)
+    Xunit.Assert.Equal(2, bufQuery:SourceBufferingExpressions:Count)
+    Xunit.Assert.NotNull(bufQuery:SourceBufferingExpressions[0])
+    Xunit.Assert.NotNull(bufQuery:SourceBufferingExpressions[1])
+    Xunit.Assert.True(ParserHasTokenType(bufTokens, "bUfFeRiNg", XTokenType.BUFFERING))
+
+    FOREACH VAR validBufSql IN <STRING>{ ;
+        "SELECT Id FROM src WITH (BUFFERING = .F.)", ;
+        "SELECT s.Id FROM src AS s WITH (BUFFERING = .F.)", ;
+        "SELECT a.Id FROM t1 a WITH (BUFFERING = .F.), t2 b WITH (BUFFERING = .T.)", ;
+        "SELECT a.Id FROM t1 a, t2 b WITH (BUFFERING = .F.)", ;
+        "SELECT a.Id FROM (t1 a WITH (BUFFERING = .F.) JOIN t2 b WITH (BUFFERING = .F.) ON a.Id = b.Id) LEFT JOIN t3 c WITH (BUFFERING = .F.) ON a.Id = c.Id", ;
+        "SELECT Id FROM t1 WITH (BUFFERING = .F.) UNION ALL SELECT Id FROM t2 WITH (BUFFERING = .F.)", ;
+        "SELECT d.Id FROM (SELECT Id FROM t1 WITH (BUFFERING = .F.)) d WHERE EXISTS (SELECT 1 FROM t2 WITH (BUFFERING = .F.) WHERE t2.Id = d.Id)" }
+        VAR p := SQLParser.FromCommand(validBufSql)
+        Xunit.Assert.True(p:ParseSelectStatement(OUT VAR q), validBufSql + " => " + p:Error)
+        Xunit.Assert.Equal(q:TableList:Count, q:SourceBufferingExpressions:Count)
+    NEXT
+
+    // Negative WITH cases (including legacy silent-ignore WITH (NOLOCK) and UPDATE/DELETE).
+    FOREACH VAR badWithSql IN <STRING>{ ;
+        "SELECT Id FROM src WITH (NOLOCK)", ;
+        "SELECT Id FROM src WITH (BUFFERING)", ;
+        "SELECT Id FROM src WITH (BUFFERING = )", ;
+        "SELECT Id FROM src WITH (BUFFERING = .F.", ;
+        "SELECT Id FROM src WITH (BUFFERING = .F.) s", ;
+        "SELECT d.Id FROM (SELECT Id FROM src) d WITH (BUFFERING = .F.)", ;
+        "SELECT a.Id FROM (t1 a JOIN t2 b ON a.Id = b.Id) WITH (BUFFERING = .F.)" }
+        VAR p := SQLParser.FromCommand(badWithSql)
+        Xunit.Assert.False(p:ParseSelectStatement(OUT VAR _), badWithSql)
+    NEXT
+
+    VAR nolockParser := SQLParser.FromCommand("SELECT Id FROM src WITH (NOLOCK)")
+    Xunit.Assert.False(nolockParser:ParseSelectStatement(OUT VAR _))
+    Xunit.Assert.Contains("BUFFERING", nolockParser:Error, StringComparison.OrdinalIgnoreCase)
+
+    VAR updWithParser := SQLParser.FromCommand("UPDATE t1 SET Val = 1 FROM t2 WITH (BUFFERING = .F.) WHERE t1.Id = t2.Id")
+    Xunit.Assert.False(updWithParser:ParseUpdateStatement(OUT VAR _))
+    Xunit.Assert.Contains("SELECT", updWithParser:Error, StringComparison.OrdinalIgnoreCase)
+
+    VAR delWithParser := SQLParser.FromCommand("DELETE t1 FROM t1 WITH (BUFFERING = .F.) WHERE t1.Id = 1")
+    Xunit.Assert.False(delWithParser:ParseDeleteStatement(OUT VAR _))
+    Xunit.Assert.Contains("SELECT", delWithParser:Error, StringComparison.OrdinalIgnoreCase)
+
+    // 3. Explicit rejection of unsupported SELECT output & display options across clause positions.
+    VAR unsupportedCases := List<KeyValuePair<STRING, STRING>>{}
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src TO FILE out.txt", "TO FILE"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src TO FILE out.txt ADDITIVE", "TO FILE"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src TO PRINTER", "TO PRINTER"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src TO PRINTER PROMPT", "TO PRINTER"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src TO SCREEN", "TO SCREEN"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id TO FILE out.txt FROM src", "TO FILE"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src WHERE Id > 0 TO PRINTER", "TO PRINTER"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src ORDER BY Id TO SCREEN", "TO SCREEN"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src INTO CURSOR c TO FILE out.txt", "TO FILE"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src PREFERENCE mypref", "PREFERENCE"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src NOCONSOLE", "NOCONSOLE"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src PLAIN", "PLAIN"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src NOWAIT", "NOWAIT"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src s NOCONSOLE", "NOCONSOLE"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src INTO CURSOR c PLAIN", "PLAIN"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src INTO TABLE t DATABASE db NAME lt NOWAIT", "NOWAIT"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src WHERE Id > 0 PREFERENCE mypref", "PREFERENCE"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src GROUP BY Id PLAIN", "PLAIN"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src ORDER BY Id NOCONSOLE", "NOCONSOLE"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id NOCONSOLE FROM src", "NOCONSOLE"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT * PLAIN FROM src", "PLAIN"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src UNION ALL SELECT Id FROM src2 NOWAIT", "NOWAIT"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT d.Id FROM (SELECT Id FROM src NOCONSOLE) d", "NOCONSOLE"})
+    unsupportedCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM src WHERE EXISTS (SELECT 1 FROM src2 TO FILE out.txt)", "TO FILE"})
+    FOREACH VAR unsupportedCase IN unsupportedCases
+        LOCAL parsed := FALSE AS LOGIC
+        LOCAL errorText := "" AS STRING
+        TRY
+            VAR p := SQLParser.FromCommand(unsupportedCase:Key)
+            parsed := p:ParseSelectStatement(OUT VAR _)
+            errorText := p:Error ?? ""
+        CATCH ex AS ArgumentException
+            parsed := FALSE
+            errorText := ex:Message
+        END TRY
+        Xunit.Assert.False(parsed, unsupportedCase:Key)
+        Xunit.Assert.Contains(unsupportedCase:Value, errorText, StringComparison.OrdinalIgnoreCase)
+    NEXT
+
+    // 4. Contextual keywords must remain usable as column names, table names, and explicit AS aliases.
+    FOREACH VAR validIdSql IN <STRING>{ ;
+        "SELECT database, buffering, file, printer, screen, preference, noconsole, plain, nowait FROM database AS plain", ;
+        "SELECT Id AS database, Id AS buffering, Id AS plain, Id AS noconsole, Id AS preference, Id AS nowait FROM src AS buffering" }
+        VAR p := SQLParser.FromCommand(validIdSql)
+        Xunit.Assert.True(p:ParseSelectStatement(OUT VAR _), validIdSql + " => " + p:Error)
+    NEXT
+    RETURN

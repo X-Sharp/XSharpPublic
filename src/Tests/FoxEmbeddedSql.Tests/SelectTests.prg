@@ -7824,3 +7824,303 @@ FUNCTION TestCorrelatedUnionSubqueryOptimization(disableOptimizations AS LOGIC) 
         DbSelectArea(previousArea)
     END TRY
     RETURN
+
+FUNCTION TestSelectOptionsParity() AS VOID
+    LOCAL previousArea := VoDbGetSelect() AS DWORD
+    LOCAL previousDefault := SetDefault() AS STRING
+    LOCAL previousSafety := SetSafety() AS LOGIC
+    LOCAL previousDatabase := XSharp.RDD.Dbc.GetCurrent() AS XSharp.RDD.DbcDatabase
+    LOCAL testDir := System.IO.Path.Combine(System.IO.Path.GetTempPath(), "FoxSqlOpt" + Guid.NewGuid():ToString("N")) AS STRING
+    LOCAL db1Path := System.IO.Path.Combine(testDir, "OptDbOne") AS STRING
+    LOCAL db2Path := System.IO.Path.Combine(testDir, "OptDbTwo") AS STRING
+    LOCAL db3Path := System.IO.Path.Combine(testDir, "OptDbAuto") AS STRING
+    LOCAL db1Name := "OPTDBONE" AS STRING
+    LOCAL db2Name := "OPTDBTWO" AS STRING
+    LOCAL db3Name := "OPTDBAUTO" AS STRING
+
+    TRY
+        System.IO.Directory.CreateDirectory(testDir)
+        SetDefault(testDir)
+        SetSafety(FALSE)
+
+        IF !XSharp.RDD.Dbc.Create(db1Path) .OR. !XSharp.RDD.Dbc.Open(db1Path, FALSE, FALSE, FALSE)
+            THROW Exception{"Could not create/open OptDbOne database"}
+        ENDIF
+        IF !XSharp.RDD.Dbc.Create(db2Path) .OR. !XSharp.RDD.Dbc.Open(db2Path, FALSE, FALSE, FALSE)
+            THROW Exception{"Could not create/open OptDbTwo database"}
+        ENDIF
+        IF !XSharp.RDD.Dbc.Create(db3Path)
+            THROW Exception{"Could not create OptDbAuto database"}
+        ENDIF
+        XSharp.RDD.Dbc.Select(db1Name)
+
+        CREATE CURSOR opt_src (Id I, Name C(12), DeptId I)
+        INSERT INTO opt_src VALUES (1, "Alice", 10)
+        INSERT INTO opt_src VALUES (2, "Bob", 20)
+        INSERT INTO opt_src VALUES (3, "Cara", 10)
+
+        CREATE CURSOR opt_dept (DeptId I, DeptName C(10))
+        INSERT INTO opt_dept VALUES (10, "Eng")
+        INSERT INTO opt_dept VALUES (20, "Sales")
+
+        // 1. INTO TABLE ... DATABASE (active DBC) with long column alias (>10 chars).
+        SELECT Id, Name AS CustomerFullName FROM opt_src ORDER BY Id INTO TABLE tbl_active DATABASE OptDbOne
+        Xunit.Assert.Equal("TBL_ACTIVE", Alias():ToUpperInvariant())
+        Xunit.Assert.Equal(3, (INT)_TALLY)
+        VerifyTable(3, "INTO TABLE DATABASE active DBC should write sorted rows", FALSE, ;
+            {{1, "Alice       "}, {2, "Bob         "}, {3, "Cara        "}})
+        VAR activeDbc := XSharp.RDD.DbcManager.ActiveDatabase
+        Xunit.Assert.Equal(db1Name, activeDbc:Name:ToUpperInvariant())
+        VAR activeTbl := activeDbc:FindTable("tbl_active")
+        Xunit.Assert.NotNull(activeTbl)
+        Xunit.Assert.Equal(2, activeTbl:Fields:Count)
+        Xunit.Assert.Equal("CustomerFullName", activeTbl:Fields[1]:ObjectName, StringComparer.OrdinalIgnoreCase)
+        VAR linkedRdd := (XSharp.RDD.IVfpLinked)RuntimeState.DataSession:CurrentWorkarea
+        Xunit.Assert.False(String.IsNullOrEmpty(linkedRdd:DbcName))
+        DbCloseArea("tbl_active")
+
+        // 2. INTO DBF ... DATABASE (non-active open DBC) NAME LongReportName preserves active DBC and opens under LongReportName.
+        SELECT Id, Name AS VeryLongDisplayName FROM opt_src WHERE DeptId = 10 ORDER BY Id ;
+            INTO DBF short_rpt DATABASE OptDbTwo NAME LongReportName
+        Xunit.Assert.Equal("LONGREPORTNAME", Alias():ToUpperInvariant())
+        Xunit.Assert.Equal(2, (INT)_TALLY)
+        VerifyTable(2, "INTO DBF DATABASE NAME should write filtered rows under long alias", FALSE, ;
+            {{1, "Alice       "}, {3, "Cara        "}})
+        // Caller's active DBC must remain OptDbOne.
+        Xunit.Assert.Equal(db1Name, XSharp.RDD.DbcManager.ActiveDatabase:Name:ToUpperInvariant())
+        VAR db2 := XSharp.RDD.DbcManager.FindDatabaseByName(db2Name)
+        VAR rptTbl := db2:FindTable("LongReportName")
+        Xunit.Assert.NotNull(rptTbl)
+        Xunit.Assert.Equal(2, rptTbl:Fields:Count)
+        Xunit.Assert.Equal("VeryLongDisplayName", rptTbl:Fields[1]:ObjectName, StringComparer.OrdinalIgnoreCase)
+
+        // 3. Wildcard expansion from a DBC table preserves long column names into the new DBC table.
+        SELECT * FROM LongReportName ORDER BY Id INTO TABLE wild_out DATABASE OptDbTwo NAME WildLongReport
+        Xunit.Assert.Equal("WILDLONGREPORT", Alias():ToUpperInvariant())
+        VerifyTable(2, "Wildcard INTO TABLE DATABASE should copy rows", FALSE, ;
+            {{1, "Alice       "}, {3, "Cara        "}})
+        VAR wildTbl := db2:FindTable("WildLongReport")
+        Xunit.Assert.NotNull(wildTbl)
+        Xunit.Assert.Equal("VeryLongDisplayName", wildTbl:Fields[1]:ObjectName, StringComparer.OrdinalIgnoreCase)
+        DbCloseArea("WildLongReport")
+        DbCloseArea("LongReportName")
+
+        // 4. UNION ... INTO TABLE ... DATABASE ... NAME ... with ORDER BY long alias.
+        SELECT Id, Name AS UnionLongLabel FROM opt_src WHERE Id = 3 ;
+            UNION ALL ;
+            SELECT Id, Name FROM opt_src WHERE Id = 1 ;
+            ORDER BY UnionLongLabel ;
+            INTO TABLE union_out DATABASE OptDbTwo NAME UnionLongTable
+        Xunit.Assert.Equal("UNIONLONGTABLE", Alias():ToUpperInvariant())
+        VerifyTable(2, "UNION INTO TABLE DATABASE NAME should order by long alias", FALSE, ;
+            {{1, "Alice       "}, {3, "Cara        "}})
+        VAR unionTbl := db2:FindTable("UnionLongTable")
+        Xunit.Assert.NotNull(unionTbl)
+        Xunit.Assert.Equal("UnionLongLabel", unionTbl:Fields[1]:ObjectName, StringComparer.OrdinalIgnoreCase)
+        DbCloseArea("UnionLongTable")
+
+        // 5. Name expressions and unopened DBC auto-open (leaving caller's active DBC intact).
+        PRIVATE pcAutoTbl := "auto_out"
+        PRIVATE pcAutoDbc := db3Path
+        PRIVATE pcAutoLong := "AutoOpenedReport"
+        SELECT Id FROM opt_src ORDER BY Id INTO TABLE (pcAutoTbl) DATABASE (pcAutoDbc) NAME (pcAutoLong)
+        Xunit.Assert.Equal("AUTOOPENEDREPORT", Alias():ToUpperInvariant())
+        VerifyTable(3, "Unopened DBC should be opened automatically for INTO TABLE DATABASE", TRUE, ;
+            {{1}, {2}, {3}})
+        Xunit.Assert.Equal(db1Name, XSharp.RDD.DbcManager.ActiveDatabase:Name:ToUpperInvariant())
+        VAR db3 := XSharp.RDD.DbcManager.FindDatabaseByName(db3Name)
+        Xunit.Assert.NotNull(db3)
+        Xunit.Assert.NotNull(db3:FindTable("AutoOpenedReport"))
+
+        // 6. INTO TABLE without DATABASE creates a free table even when a DBC is active.
+        SELECT Id FROM opt_src WHERE Id = 2 INTO TABLE free_out
+        Xunit.Assert.Equal("FREE_OUT", Alias():ToUpperInvariant())
+        VAR freeRdd := (XSharp.RDD.IVfpLinked)RuntimeState.DataSession:CurrentWorkarea
+        Xunit.Assert.True(String.IsNullOrEmpty(freeRdd:DbcName))
+        Xunit.Assert.Null(XSharp.RDD.DbcManager.ActiveDatabase:FindTable("free_out"))
+        DbCloseArea("free_out")
+
+        // 7. 0-row INTO TABLE DATABASE registers empty table and sets _TALLY = 0.
+        SELECT Id, Name AS EmptyLongCol FROM opt_src WHERE Id < 0 INTO TABLE empty_out DATABASE OptDbOne NAME EmptyLongTbl
+        Xunit.Assert.Equal("EMPTYLONGTBL", Alias():ToUpperInvariant())
+        Xunit.Assert.Equal(0, (INT)_TALLY)
+        Xunit.Assert.Equal(0, (INT)RecCount())
+        Xunit.Assert.NotNull(XSharp.RDD.DbcManager.ActiveDatabase:FindTable("EmptyLongTbl"))
+        DbCloseArea("EmptyLongTbl")
+
+        // 8. SET SAFETY ON prevents overwrite of existing DBF or DBC table; SET SAFETY OFF replaces cleanly.
+        SetSafety(TRUE)
+        DbSelectArea("opt_src")
+        LOCAL safetyCallerArea := VoDbGetSelect() AS DWORD
+        LOCAL threwSafetyFile := FALSE AS LOGIC
+        TRY
+            SELECT Id FROM opt_src WHERE Id = 1 INTO TABLE tbl_active DATABASE OptDbOne
+        CATCH AS Exception
+            threwSafetyFile := TRUE
+        END TRY
+        Xunit.Assert.True(threwSafetyFile, "SET SAFETY ON should reject overwriting existing DBF")
+        Xunit.Assert.Equal(safetyCallerArea, VoDbGetSelect())
+
+        LOCAL threwSafetyDbc := FALSE AS LOGIC
+        TRY
+            SELECT Id FROM opt_src WHERE Id = 1 INTO TABLE fresh_file DATABASE OptDbOne NAME tbl_active
+        CATCH AS Exception
+            threwSafetyDbc := TRUE
+        END TRY
+        Xunit.Assert.True(threwSafetyDbc, "SET SAFETY ON should reject duplicate DBC table name")
+        Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.Combine(testDir, "fresh_file.DBF")))
+        Xunit.Assert.Equal(safetyCallerArea, VoDbGetSelect())
+
+        SetSafety(FALSE)
+        SELECT Id FROM opt_src WHERE Id = 2 INTO TABLE tbl_active DATABASE OptDbOne
+        VerifyTable(1, "SET SAFETY OFF should replace existing DBC table cleanly", TRUE, {{2}})
+        Xunit.Assert.NotNull(XSharp.RDD.DbcManager.ActiveDatabase:FindTable("tbl_active"))
+
+        // 9. Failure cleanup: missing DBC leaves no orphaned DBF and restores work area and active DBC.
+        DbSelectArea("opt_src")
+        LOCAL missingCallerArea := VoDbGetSelect() AS DWORD
+        LOCAL threwMissingDbc := FALSE AS LOGIC
+        TRY
+            SELECT Id FROM opt_src INTO TABLE ghost_tbl DATABASE NoSuchDbc
+        CATCH ex AS Exception
+            threwMissingDbc := TRUE
+            Xunit.Assert.Contains("Database", ex:Message, StringComparison.OrdinalIgnoreCase)
+        END TRY
+        Xunit.Assert.True(threwMissingDbc)
+        Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.Combine(testDir, "ghost_tbl.DBF")))
+        Xunit.Assert.Equal(missingCallerArea, VoDbGetSelect())
+        Xunit.Assert.Equal(db1Name, XSharp.RDD.DbcManager.ActiveDatabase:Name:ToUpperInvariant())
+
+        // 10. Per-table WITH (BUFFERING = .F.) across single-table, JOIN, nested groups, UNION, derived, subqueries, UPDATE/DELETE.
+        PRIVATE plBufFalse := .F.
+        PRIVATE plBufTrue := .T.
+        LOCAL lLocalBufFalse := .F. AS LOGIC
+        LOCAL lLocalBufTrue := .T. AS LOGIC
+        Xunit.Assert.False(lLocalBufFalse)
+        Xunit.Assert.True(lLocalBufTrue)
+
+        SELECT Id FROM opt_src WITH (BUFFERING = .F.) ORDER BY Id INTO CURSOR buf_res
+        VerifyTable(3, "Single-table WITH (BUFFERING = .F.) should succeed", TRUE, {{1}, {2}, {3}})
+
+        SELECT s.Id, d.DeptName FROM opt_src s WITH (BUFFERING = m.plBufFalse) ;
+            INNER JOIN opt_dept d WITH (BUFFERING = lLocalBufFalse) ON s.DeptId = d.DeptId ;
+            ORDER BY s.Id INTO CURSOR buf_res
+        VerifyTable(3, "JOIN with per-table WITH (BUFFERING = .F.) via memvar/local should succeed", TRUE, ;
+            {{1, "Eng       "}, {2, "Sales     "}, {3, "Eng       "}})
+
+        SELECT d.Id FROM (SELECT Id FROM opt_src WITH (BUFFERING = .F.) WHERE Id <= 2) d ;
+            WHERE EXISTS (SELECT 1 FROM opt_dept p WITH (BUFFERING = .F.) WHERE p.DeptId = 10) ;
+            UNION ALL ;
+            SELECT Id FROM opt_src WITH (BUFFERING = .F.) WHERE Id = 3 ;
+            ORDER BY Id INTO CURSOR buf_res
+        VerifyTable(3, "Derived table, subquery, and UNION with WITH (BUFFERING = .F.) should succeed", TRUE, ;
+            {{1}, {2}, {3}})
+
+        CREATE CURSOR opt_dml (Id I, Tag C(4))
+        INSERT INTO opt_dml VALUES (1, "old")
+        INSERT INTO opt_dml VALUES (2, "old")
+        UPDATE opt_dml SET Tag = "new" WHERE EXISTS (SELECT 1 FROM opt_src WITH (BUFFERING = .F.) WHERE opt_src.Id = opt_dml.Id AND opt_src.DeptId = 10)
+        SELECT Id, Tag FROM opt_dml ORDER BY Id INTO CURSOR buf_res
+        VerifyTable(2, "UPDATE subquery with WITH (BUFFERING = .F.) should succeed", TRUE, ;
+            {{1, "new "}, {2, "old "}})
+
+        DELETE FROM opt_dml WHERE EXISTS (SELECT 1 FROM opt_src WITH (BUFFERING = .F.) WHERE opt_src.Id = opt_dml.Id AND opt_src.DeptId = 20)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        SELECT Id FROM opt_dml WHERE !DELETED() ORDER BY Id INTO CURSOR buf_res
+        VerifyTable(1, "DELETE subquery with WITH (BUFFERING = .F.) should succeed", TRUE, {{1}})
+
+        // 11. Negative runtime cases for WITH (BUFFERING = .T.), non-logical, subquery/aggregate expressions, and unsupported output options.
+        DbSelectArea("opt_src")
+        LOCAL errCallerArea := VoDbGetSelect() AS DWORD
+
+        LOCAL threwLocalTrue := FALSE AS LOGIC
+        TRY
+            SELECT Id FROM opt_src WITH (BUFFERING = lLocalBufTrue) INTO CURSOR buf_err
+        CATCH ex AS Exception
+            threwLocalTrue := TRUE
+            Xunit.Assert.Contains("BUFFERING = .T.", ex:Message, StringComparison.OrdinalIgnoreCase)
+        END TRY
+        Xunit.Assert.True(threwLocalTrue, "WITH (BUFFERING = lLocalBufTrue) must be rejected")
+        Xunit.Assert.False(Used("buf_err"))
+        Xunit.Assert.Equal(errCallerArea, VoDbGetSelect())
+
+        VAR badSelectCases := List<KeyValuePair<STRING, STRING>>{}
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = .T.) INTO CURSOR buf_err", "BUFFERING = .T."})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = m.plBufTrue) INTO CURSOR buf_err", "BUFFERING = .T."})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT s.Id FROM opt_src s WITH (BUFFERING = .F.) JOIN opt_dept d WITH (BUFFERING = .T.) ON s.DeptId = d.DeptId INTO CURSOR buf_err", "BUFFERING = .T."})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = .F.) UNION ALL SELECT Id FROM opt_src WITH (BUFFERING = .T.) INTO CURSOR buf_err", "BUFFERING = .T."})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT d.Id FROM (SELECT Id FROM opt_src WITH (BUFFERING = .T.)) d INTO CURSOR buf_err", "BUFFERING = .T."})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT s.Id FROM opt_src s WHERE EXISTS (SELECT 1 FROM opt_dept d WITH (BUFFERING = .T.) WHERE d.DeptId = s.DeptId) INTO CURSOR buf_err", "BUFFERING = .T."})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = 1) INTO CURSOR buf_err", "logical"})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = 'F') INTO CURSOR buf_err", "logical"})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = .NULL.) INTO CURSOR buf_err", "logical"})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = (SELECT .F. FROM opt_dept WHERE DeptId = 10)) INTO CURSOR buf_err", "subquer"})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = COUNT(*) > 0) INTO CURSOR buf_err", "aggregate"})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src TO FILE out.txt", "TO FILE"})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src TO PRINTER PROMPT", "TO PRINTER"})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src TO SCREEN", "TO SCREEN"})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src PREFERENCE mypref", "PREFERENCE"})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src NOCONSOLE", "NOCONSOLE"})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src PLAIN", "PLAIN"})
+        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src NOWAIT", "NOWAIT"})
+        FOREACH VAR badCase IN badSelectCases
+            LOCAL threw := FALSE AS LOGIC
+            TRY
+                __SqlSelect(badCase:Key)
+            CATCH ex AS Exception
+                threw := TRUE
+                Xunit.Assert.Contains(badCase:Value, ex:Message, StringComparison.OrdinalIgnoreCase)
+            END TRY
+            Xunit.Assert.True(threw, "Expected error for: " + badCase:Key)
+            Xunit.Assert.False(Used("buf_err"))
+            Xunit.Assert.Equal(errCallerArea, VoDbGetSelect())
+        NEXT
+
+        LOCAL threwUpdBuf := FALSE AS LOGIC
+        TRY
+            UPDATE opt_dml SET Tag = "bad" WHERE EXISTS (SELECT 1 FROM opt_src WITH (BUFFERING = .T.) WHERE opt_src.Id = opt_dml.Id)
+        CATCH ex AS Exception
+            threwUpdBuf := TRUE
+            Xunit.Assert.Contains("BUFFERING = .T.", ex:Message, StringComparison.OrdinalIgnoreCase)
+        END TRY
+        Xunit.Assert.True(threwUpdBuf, "UPDATE subquery with WITH (BUFFERING = .T.) must be rejected")
+
+        LOCAL threwDelBuf := FALSE AS LOGIC
+        TRY
+            DELETE FROM opt_dml WHERE EXISTS (SELECT 1 FROM opt_src WITH (BUFFERING = .T.) WHERE opt_src.Id = opt_dml.Id)
+        CATCH ex AS Exception
+            threwDelBuf := TRUE
+            Xunit.Assert.Contains("BUFFERING = .T.", ex:Message, StringComparison.OrdinalIgnoreCase)
+        END TRY
+        Xunit.Assert.True(threwDelBuf, "DELETE subquery with WITH (BUFFERING = .T.) must be rejected")
+        Xunit.Assert.Equal(errCallerArea, VoDbGetSelect())
+    FINALLY
+        FOREACH VAR aliasName IN <STRING>{ ;
+            "buf_err", "buf_res", "opt_dml", "tbl_active", "LongReportName", "WildLongReport", ;
+            "UnionLongTable", "AutoOpenedReport", "free_out", "EmptyLongTbl", "opt_dept", "opt_src"}
+            IF Used(aliasName)
+                DbCloseArea(aliasName)
+            ENDIF
+        NEXT
+        FOREACH VAR dbName IN <STRING>{db3Name, db2Name, db1Name}
+            IF XSharp.RDD.Dbc.IsUsed(dbName)
+                XSharp.RDD.Dbc.Close(dbName)
+            ENDIF
+        NEXT
+        IF previousDatabase == NULL_OBJECT
+            XSharp.RDD.Dbc.Select()
+        ELSE
+            XSharp.RDD.Dbc.Select(previousDatabase:Name)
+        ENDIF
+        SetSafety(previousSafety)
+        SetDefault(previousDefault)
+        IF System.IO.Directory.Exists(testDir)
+            TRY
+                System.IO.Directory.Delete(testDir, TRUE)
+            CATCH
+                NOP
+            END TRY
+        ENDIF
+        DbSelectArea(previousArea)
+    END TRY
+    RETURN

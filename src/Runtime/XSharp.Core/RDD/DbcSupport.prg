@@ -237,7 +237,7 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
 
             // ── Register Table + Field records in the DBC, then write the backlink
-            lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames)
+            lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName)
 
             IF lOk
                 // Back in the user session with area = the DBF.
@@ -264,7 +264,7 @@ BEGIN NAMESPACE XSharp.RDD
         /// Called from both <c>AddTable</c> overloads so the write logic is not duplicated.
         /// </summary>
         PRIVATE STATIC METHOD _RegisterTableInDbc(oActiveDbc AS DbcDatabase, ;
-                cLongName AS STRING, aFieldNames AS List<STRING>) AS LOGIC
+                cLongName AS STRING, aFieldNames AS List<STRING>, cFileName := "" AS STRING) AS LOGIC
             RETURN DbcManager.DoForDatabase({ =>
                 LOCAL nOld AS DWORD
                 CoreDb.Select(oActiveDbc:Area, OUT nOld)
@@ -284,6 +284,11 @@ BEGIN NAMESPACE XSharp.RDD
 
                 // ── Table record ───────────────────────────────────────────────
                 _writeRecord(<OBJECT>{ nTableId, 1, DbcObject.NAME_TABLE, cLongName })
+                IF !String.IsNullOrEmpty(cFileName)
+                    LOCAL props := DatabasePropertyCollection{} AS DatabasePropertyCollection
+                    props:Add(DatabasePropertyType.Path, _MakeRelativePath(oActiveDbc:FileName, cFileName))
+                    CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, props:SaveToMemo())
+                ENDIF
 
                 // ── Field records — one per column in DBF position order ────────
                 FOREACH VAR cFldName IN aFieldNames
@@ -477,6 +482,10 @@ BEGIN NAMESPACE XSharp.RDD
                 cDbfPath := System.IO.Path.Combine( ;
                     System.IO.Path.GetDirectoryName(oActiveDbc:FileName), ;
                     cName + ".DBF")
+            ELSEIF !System.IO.Path.IsPathRooted(cDbfPath)
+                cDbfPath := System.IO.Path.Combine( ;
+                    System.IO.Path.GetDirectoryName(oActiveDbc:FileName), ;
+                    cDbfPath)
             ENDIF
             cDbfPath := System.IO.Path.GetFullPath(cDbfPath)
 

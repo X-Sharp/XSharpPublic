@@ -17,7 +17,8 @@ BEGIN NAMESPACE XSharp.VFP
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD ExecuteUnionSelect(selectCtx AS FoxSelectContext, ;
-        outerScope := NULL AS SqlCorrelationScope) AS VOID
+        outerScope := NULL AS SqlCorrelationScope, ;
+        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
         LOCAL branchContexts := List<FoxSelectContext>{selectCtx:UnionBranches:Count + 1} AS List<FoxSelectContext>
         branchContexts:Add(selectCtx)
         branchContexts:AddRange(selectCtx:UnionBranches)
@@ -40,7 +41,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 // Branch 0's derived tables were already materialized by the
                 // outer ExecuteSelect scope; branches 1..N materialize here.
                 VAR branch := CopySelectBranch(branchContexts[branchIndex], branchAlias, FALSE, branchIndex > 0)
-                ExecuteSelect(branch, NULL, FALSE, outerScope)
+                IF branchIndex == 0
+                    branch:TargetDatabase := selectCtx:TargetDatabase
+                ENDIF
+                ExecuteSelect(branch, NULL, FALSE, outerScope, IIF(branchIndex == 0, resolvedLongFieldNames, NULL))
                 VAR branchRdd := SqlWorkarea.GetRddRequired(branchAlias, "UNION branch cursor")
                 branchPaths[branchIndex] := (STRING)branchRdd:Info(DBI_FULLPATH, NULL)
                 SqlWorkarea.SelectAreaFast(branchRdd:Area)
@@ -82,7 +86,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 VAR resultRdd := SqlWorkarea.GetRddRequired(resultAlias, "UNION result cursor")
                 VAR columnTypes := BuildColumnFieldTypes(mergedStruct)
                 IF selectCtx:OrderByClause:Count > 0
-                    WriteOrderedUnionRows(resultRdd, mergedStruct, columnTypes, unionRows, selectCtx:OrderByClause)
+                    WriteOrderedUnionRows(resultRdd, mergedStruct, columnTypes, unionRows, selectCtx:OrderByClause, resolvedLongFieldNames)
                 ELSE
                     FOREACH VAR row IN unionRows
                         AppendSelectResult(resultRdd, columnTypes, row)
@@ -120,11 +124,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN uniqueRows
 
     PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, firstStruct AS ARRAY, ;
-        columnTypes AS STRING[], unionRows AS List<USUAL[]>, orderByClause AS IList<FoxOrderByItem>) AS VOID
+        columnTypes AS STRING[], unionRows AS List<USUAL[]>, orderByClause AS IList<FoxOrderByItem>, ;
+        longFieldNames := NULL AS List<STRING>) AS VOID
         LOCAL orderCount := orderByClause:Count AS INT
         LOCAL orderFieldIndices := INT[]{orderCount} AS INT[]
         FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
-            orderFieldIndices[orderIndex + 1] := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, firstStruct)
+            orderFieldIndices[orderIndex + 1] := ResolveUnionOrderField(orderByClause[orderIndex]:Expression, firstStruct, longFieldNames)
         NEXT
 
         VAR orderedRows := List<SqlSelectResultRow>{unionRows:Count}
@@ -190,7 +195,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD ResolveUnionOrderField(expression AS SqlExpressionContext, schema AS ARRAY) AS INT
+    PRIVATE STATIC METHOD ResolveUnionOrderField(expression AS SqlExpressionContext, schema AS ARRAY, ;
+        longFieldNames := NULL AS List<STRING>) AS INT
         LOCAL requestedName := AllTrim(expression:ToString()) AS STRING
         IF Int32.TryParse(requestedName, OUT VAR ordinal)
             IF ordinal >= 1 .AND. ordinal <= ALen(schema)
@@ -201,8 +207,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF expression IS SqlNameExpressionContext VAR nameExpression
             requestedName := nameExpression:Name
         ENDIF
-        FOR LOCAL fieldIndex := 1 AS INT TO ALen(schema)
-            IF String.Equals((STRING)schema[fieldIndex][1], requestedName, StringComparison.OrdinalIgnoreCase)
+        FOR LOCAL fieldIndex := 1 AS INT TO (INT)schema:Length
+            LOCAL field := (ARRAY)schema[fieldIndex] AS ARRAY
+            IF String.Equals((STRING)field[1], requestedName, StringComparison.OrdinalIgnoreCase) .OR. ;
+               (field:Length >= 5 .AND. field[5] IS STRING VAR fieldAlias .AND. ;
+                String.Equals(fieldAlias, requestedName, StringComparison.OrdinalIgnoreCase)) .OR. ;
+               (longFieldNames != NULL .AND. fieldIndex <= longFieldNames:Count .AND. ;
+                String.Equals(longFieldNames[fieldIndex - 1], requestedName, StringComparison.OrdinalIgnoreCase))
                 RETURN fieldIndex
             ENDIF
         NEXT

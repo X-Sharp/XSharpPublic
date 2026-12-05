@@ -29,7 +29,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         workAreaSnapshot AS Dictionary<STRING,LONG>, ;
         inheritedNullTables := NULL AS Dictionary<STRING,LOGIC>, ;
         sourceWorkAreaScope := NULL AS SqlSourceWorkAreaScope, ;
-        outerScope := NULL AS SqlCorrelationScope) AS VOID
+        outerScope := NULL AS SqlCorrelationScope, ;
+        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
         LOCAL sourceSet := PrepareSelectSources(source:TableList) AS SqlSelectSourceSet
         LOCAL resultAlias := IIF(String.IsNullOrEmpty(source:TargetCursor), ;
             "QUERYRESULT", AllTrim(source:TargetCursor)) AS STRING
@@ -37,7 +38,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR runtimeState := CreateOuterJoinRuntimeState(source, -1, workAreaSnapshot, inheritedNullTables)
             runtimeState:OuterJoinRows := BuildLeftJoinRows(source, FALSE, runtimeState, outerScope)
             runtimeState:ResetNullState()
-            ExecuteSelectCore(source, runtimeState, FALSE, sourceWorkAreaScope, outerScope)
+            ExecuteSelectCore(source, runtimeState, FALSE, sourceWorkAreaScope, outerScope, resolvedLongFieldNames)
             DbSelectArea(resultAlias)
         FINALLY
             sourceSet:CloseNewlyOpenedSources()

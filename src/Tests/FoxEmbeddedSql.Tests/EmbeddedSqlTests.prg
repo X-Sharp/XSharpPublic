@@ -45,6 +45,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD CreateViewAndAstChildTraversal() AS VOID
             RunInEmbeddedSqlScope({ => TestCreateViewAndAstChildTraversal() }, FALSE)
             RETURN
+
+        [Fact];
+        PUBLIC METHOD SelectOptionsParsing() AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectOptionsParsing() }, FALSE)
+            RETURN
     END CLASS
 
     PUBLIC CLASS DdlDmlTests
@@ -463,6 +468,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD CorrelatedUnionSubqueryOptimization(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestCorrelatedUnionSubqueryOptimization(disableOptimizations) }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelectOptionsParity(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectOptionsParity() }, disableOptimizations)
             RETURN
     END CLASS
 END NAMESPACE

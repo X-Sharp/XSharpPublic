@@ -173,7 +173,9 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
             IF !SqlFunctionClassification.IsPureFunction(functionCall)
                 facts:ContainsPotentiallyVolatileOperation := TRUE
             ENDIF
-            IF functionCall:FunctionToken != NULL .AND. functionCall:FunctionToken:Type == XTokenType.INLIST
+            IF functionCall:FunctionToken != NULL .AND. ;
+               (functionCall:FunctionToken:Type == XTokenType.INLIST .OR. ;
+                SqlExpressionExecutor.TemporalConversionType(functionCall:FunctionToken, functionCall:Exprs:Count) != NULL)
                 facts:ContainsNullSensitiveOperation := TRUE
             ENDIF
             childNegated := FALSE
@@ -215,6 +217,16 @@ END CLASS
 /// Compiles expression contexts into reusable value or predicate plans.
 /// Query preparation, work-area positioning, and optimization stay with the caller.
 INTERNAL STATIC CLASS SqlExpressionExecutor
+    INTERNAL STATIC METHOD TemporalConversionType(token AS XToken, argumentCount AS INT) AS STRING
+        IF argumentCount == 1
+            IF String.Equals(token:Text, "DTOT", StringComparison.OrdinalIgnoreCase)
+                RETURN "T"
+            ELSEIF String.Equals(token:Text, "TTOD", StringComparison.OrdinalIgnoreCase)
+                RETURN "D"
+            ENDIF
+        ENDIF
+        RETURN NULL
+
     INTERNAL STATIC METHOD CompileValue(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
         RETURN CompileOperand(expression, context)
@@ -592,8 +604,11 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 FOREACH VAR argument IN functionCall:Exprs
                     node:Items:Add(CompileOperand(argument, context))
                 NEXT
-                node:InitializeArgumentBuffer(node:Items:Count)
-                node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
+                node:TemporalConversion := TemporalConversionType(functionCall:FunctionToken, node:Items:Count)
+                IF node:TemporalConversion == NULL
+                    node:InitializeArgumentBuffer(node:Items:Count)
+                    node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
+                ENDIF
             ENDIF
         ELSEIF expression IS SqlBinaryExpressionContext VAR arithmeticExpression
             node:Kind := SqlExpressionPlanKind.Arithmetic
@@ -632,6 +647,7 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL Items AS List<SqlExpressionPlan>
     INTERNAL FunctionToken AS XToken
+    INTERNAL TemporalConversion AS STRING
     INTERNAL Negated AS LOGIC
     INTERNAL UseExactMembership AS LOGIC
     INTERNAL CastSpec AS SqlCastExpressionContext
@@ -968,6 +984,16 @@ INTERNAL CLASS SqlExpressionPlan
         END SWITCH
 
     PRIVATE METHOD EvaluateFunction() AS USUAL
+        IF SELF:TemporalConversion != NULL
+            VAR argument := SELF:Items[0]:Value()
+            IF IsUnknown(argument)
+                RETURN StateValue(SqlTriState.Unknown)
+            ENDIF
+            IF SELF:TemporalConversion == "T"
+                RETURN XSharp.VFP.Functions.DToT((DATE)argument)
+            ENDIF
+            RETURN XSharp.VFP.Functions.TToD((System.DateTime)argument)
+        ENDIF
         IF SELF:FunctionToken == NULL
             THROW Error{"SQL function expression has no function token"}
         ENDIF

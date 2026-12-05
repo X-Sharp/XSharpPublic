@@ -227,6 +227,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TemporalProjections(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestTemporalProjections() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD SelectFunctionProjections(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestSelectFunctionProjections() }, disableOptimizations)
             RETURN

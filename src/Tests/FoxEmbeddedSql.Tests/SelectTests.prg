@@ -6230,3 +6230,84 @@ STATIC FUNCTION AppendCurrencyAggregateRow(groupId AS INT, amount AS USUAL) AS V
         DbSelectArea(previousArea)
     END TRY
     RETURN
+
+
+FUNCTION TestTemporalProjections() AS VOID
+    LOCAL previousArea := VoDbGetSelect() AS DWORD
+    TRY
+        CREATE CURSOR temporal_src (Id I, DayVal D NULL, Stamp T NULL, FixedDay D)
+        VAR sourceStamp := System.DateTime{2024, 1, 2, 12, 34, 56}
+        INSERT INTO temporal_src VALUES (1, {^2024-01-02}, m.sourceStamp, {^2024-01-02})
+        INSERT INTO temporal_src VALUES (2, .NULL., .NULL., SToD(""))
+        LOCAL before := System.DateTime.Now:AddSeconds(-1) AS System.DateTime
+        SELECT DATE() AS TodayVal, DATETIME() AS NowVal, dToT(DayVal) AS DayStamp, ;
+            TTOD(Stamp) AS StampDay, DTOT(FixedDay) AS FixedStamp, DTOT(.NULL.) AS NullStamp ;
+            FROM temporal_src ORDER BY Id INTO CURSOR temporal_result
+        LOCAL after := System.DateTime.Now:AddSeconds(1) AS System.DateTime
+        VerifyTemporalProjectionSchema()
+        DbGoTop()
+        VAR today := (System.DateTime)(DATE)FieldGet(1)
+        VAR nowValue := (System.DateTime)FieldGet(2)
+        Xunit.Assert.True(today >= before:Date .AND. today <= after:Date)
+        Xunit.Assert.True(nowValue >= before .AND. nowValue <= after)
+        Xunit.Assert.Equal(System.DateTime{2024, 1, 2}, (System.DateTime)FieldGet(3))
+        Xunit.Assert.True((DATE)FieldGet(4) == {^2024-01-02})
+        Xunit.Assert.True(IsNull(FieldGet(6)))
+        DbSkip()
+        Xunit.Assert.True(IsNull(FieldGet(3)) .AND. IsNull(FieldGet(4)))
+        Xunit.Assert.True(Empty(FieldGet(5)))
+
+        SELECT DATE() AS TodayVal, DATETIME() AS NowVal, DTOT(DayVal) AS DayStamp, ;
+            TTOD(Stamp) AS StampDay, DTOT(FixedDay) AS FixedStamp, DTOT(.NULL.) AS NullStamp ;
+            FROM temporal_src WHERE Id < 0 INTO CURSOR temporal_result
+        VerifyTemporalProjectionSchema()
+        Xunit.Assert.Equal(0, (INT)_TALLY)
+
+        SELECT d.Id FROM (SELECT Id, DTOT(DayVal) AS DayStamp FROM temporal_src) d ;
+            WHERE d.DayStamp = {^2024-01-02 00:00:00} INTO CURSOR temporal_result
+        VerifyTable(1, "Derived projection retains its DateTime type", FALSE, {{1}})
+
+        SELECT Id FROM temporal_src WHERE DayVal = ;
+            (SELECT TTOD(Stamp) FROM temporal_src WHERE Id = 1) INTO CURSOR temporal_result
+        VerifyTable(1, "Scalar projection retains its Date type", FALSE, {{1}})
+
+        CREATE CURSOR temporal_left (Id I)
+        INSERT INTO temporal_left VALUES (99)
+        SELECT DTOT(s.FixedDay) AS DayStamp FROM temporal_left l ;
+            LEFT JOIN temporal_src s ON l.Id = s.Id INTO CURSOR temporal_result
+        DbGoTop()
+        Xunit.Assert.True(IsNull(FieldGet(1)))
+
+        SELECT UPPER("abc") AS OtherVal FROM temporal_src WHERE Id = 1 INTO CURSOR temporal_result
+        Xunit.Assert.Equal(50, (INT)DbStruct()[1][3])
+
+        LOCAL invalidRejected := FALSE AS LOGIC
+        TRY
+            __SqlSelect("SELECT DTOT(DayVal, DayVal) AS InvalidVal FROM temporal_src WHERE Id = 1 INTO CURSOR temporal_invalid")
+        CATCH AS Exception
+            invalidRejected := TRUE
+        END TRY
+        Xunit.Assert.True(invalidRejected)
+        Xunit.Assert.False(Used("temporal_invalid"))
+    FINALLY
+        FOREACH VAR cursorName IN <STRING>{"temporal_invalid", "temporal_result", "temporal_left", "temporal_src"}
+            IF Used(cursorName)
+                DbSelectArea(cursorName)
+                DbCloseArea()
+            ENDIF
+        NEXT
+        DbSelectArea(previousArea)
+    END TRY
+    RETURN
+
+FUNCTION VerifyTemporalProjectionSchema() AS VOID
+    VAR schema := DbStruct()
+    VAR types := <STRING>{"D", "T", "T", "D", "T", "T"}
+    FOR LOCAL i := 1 AS INT TO types:Length
+        Xunit.Assert.Equal(types[i], ((STRING)schema[i][2]):Substring(0, 1))
+        Xunit.Assert.Equal(8, (INT)schema[i][3])
+        Xunit.Assert.Equal(0, (INT)schema[i][4])
+        Xunit.Assert.Equal(i == 3 .OR. i == 4 .OR. i == 6, ;
+            ((LONG)schema[i][6] & (LONG)XSharp.RDD.Enums.DBFFieldFlags.Nullable) != 0)
+    NEXT
+    RETURN

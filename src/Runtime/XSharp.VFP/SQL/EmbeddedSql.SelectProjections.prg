@@ -311,6 +311,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 NEXT
                 RETURN FALSE
             ENDIF
+            IF TemporalProjectionType(functionCall) != NULL
+                RETURN functionCall:Exprs:Count == 1 .AND. ;
+                    IsSelectProjectionNullable(functionCall:Exprs[0], selectCtx, schemaCache)
+            ENDIF
             RETURN TRUE
         ELSEIF expression IS SqlCompositeExpressionContext VAR compositeExpression
             FOREACH VAR child IN compositeExpression:Exprs
@@ -538,6 +542,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                functionCall:FunctionToken:Type == XTokenType.INLIST
                 RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
+            VAR temporalType := TemporalProjectionType(functionCall)
+            IF temporalType != NULL
+                RETURN {NULL, temporalType, 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            ENDIF
             RETURN NULL
         ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpression
             RETURN InferArithmeticFieldDefinition(binaryExpression, aliases, derivedTables, subqueryResults, schemaCache)
@@ -546,6 +554,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
         ENDIF
         RETURN NULL
+
+    PRIVATE STATIC METHOD TemporalProjectionType(callExpression AS SqlFunctionCallExpressionContext) AS STRING
+        VAR name := callExpression:FunctionToken:Text:ToUpperInvariant()
+        SWITCH callExpression:Exprs:Count
+        CASE 0
+            IF name == "DATE"
+                RETURN "D"
+            ELSEIF name == "DATETIME"
+                RETURN "T"
+            ENDIF
+        END SWITCH
+        RETURN SqlExpressionExecutor.TemporalConversionType(callExpression:FunctionToken, callExpression:Exprs:Count)
 
     PRIVATE STATIC METHOD InferCastFieldDefinition(castExpr AS SqlCastExpressionContext) AS ARRAY
         LOCAL targetType := castExpr:TargetType AS STRING

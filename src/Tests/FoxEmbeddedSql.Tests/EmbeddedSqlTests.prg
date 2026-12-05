@@ -167,6 +167,12 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD FlexibleSelectInto(disableOptimizations AS LOGIC) AS VOID
+            TestFlexibleSelectIntoSyntax()
+            RunInEmbeddedSqlScope({ => TestFlexibleSelectInto() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD SelectIntoArray(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestSelectIntoArray() }, disableOptimizations)
             RETURN

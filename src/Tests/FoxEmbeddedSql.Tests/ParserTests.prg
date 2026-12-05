@@ -1101,3 +1101,37 @@ FUNCTION ParseSqlExpressionForTest(expression AS STRING) AS SqlExpressionContext
     RETURN SQLParser.FromCommand(expression):ParseExpressionContext()
 
 
+
+FUNCTION TestFlexibleSelectIntoSyntax() AS VOID
+    FOREACH VAR sql IN <STRING>{ ;
+        "SELECT Id INTO CURSOR result FROM src", ;
+        "SELECT Id FROM src INTO CURSOR result WHERE Id > 0", ;
+        "SELECT Id FROM src WHERE Id > 0 INTO CURSOR result GROUP BY Id", ;
+        "SELECT Id FROM src GROUP BY Id INTO CURSOR result HAVING Id > 0", ;
+        "SELECT Id FROM src GROUP BY Id HAVING Id > 0 INTO CURSOR result ORDER BY Id", ;
+        "SELECT Id FROM src ORDER BY Id INTO CURSOR result" }
+        VAR parser := SQLParser{XTokenList{XSqlLexer{sql}:AllTokens()}}
+        Xunit.Assert.True(parser:ParseSelectStatement(OUT VAR query), parser:Error)
+        Xunit.Assert.Equal("result", query:TargetCursor, StringComparer.OrdinalIgnoreCase)
+    NEXT
+
+    FOREACH VAR sql IN <STRING>{ ;
+        "SELECT Id INTO CURSOR FROM src", ;
+        "SELECT Id, INTO CURSOR result FROM src", ;
+        "SELECT Id FROM src WHERE Id = INTO CURSOR result", ;
+        "SELECT Id INTO CURSOR result FROM src INTO ARRAY duplicate", ;
+        "SELECT Id FROM src UNION ALL SELECT Id INTO CURSOR result FROM src", ;
+        "SELECT Id FROM src UNION ALL SELECT Id FROM src INTO CURSOR result UNION ALL SELECT Id FROM src", ;
+        "SELECT Id FROM src UNION ALL SELECT Id FROM src INTO CURSOR result WHERE Id > 0", ;
+        "SELECT Id FROM (SELECT Id INTO CURSOR result FROM src) d", ;
+        "SELECT Id FROM src WHERE EXISTS (SELECT Id FROM src INTO CURSOR result WHERE Id > 0)" }
+        LOCAL accepted := FALSE AS LOGIC
+        TRY
+            VAR parser := SQLParser{XTokenList{XSqlLexer{sql}:AllTokens()}}
+            accepted := parser:ParseSelectStatement(OUT VAR _)
+        CATCH AS ArgumentException
+            accepted := FALSE
+        END TRY
+        Xunit.Assert.False(accepted, sql)
+    NEXT
+    RETURN

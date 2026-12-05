@@ -745,7 +745,7 @@ PARTIAL CLASS SQLParser
 
         IF !stmt:HasUnsupportedRemoteOptions
             VAR selectParser := SQLParser{XTokenList{selectTokens}}
-            IF !selectParser:ParseSelectStatement(OUT VAR selectContext)
+            IF !selectParser:ParseSelectStatementCore(OUT VAR selectContext, FALSE)
                 SELF:SetError("Invalid SELECT in CREATE VIEW: " + selectParser:Error)
                 RETURN FALSE
             ENDIF
@@ -838,10 +838,25 @@ PARTIAL CLASS SQLParser
             RETURN TRUE
 
     METHOD ParseSelectStatement(stmt OUT FoxSelectContext) AS LOGIC
-        IF !SELF:ParseSelectQueryBody(OUT stmt)
+        RETURN SELF:ParseSelectStatementCore(OUT stmt, TRUE)
+
+    PRIVATE METHOD ParseSelectStatementCore(stmt OUT FoxSelectContext, flexibleInto AS LOGIC) AS LOGIC
+        IF !SELF:ParseSelectQueryBody(OUT stmt, flexibleInto) .OR. !SELF:ParseSelectDestination(stmt)
             RETURN FALSE
         ENDIF
+        IF !SELF:Eos()
+            SELF:SetError("Unexpected token after SELECT statement")
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
 
+    PRIVATE METHOD ParseSelectDestination(stmt AS FoxSelectContext) AS LOGIC
+        IF SELF:Matches(XTokenType.INTO) .AND. ;
+           (!String.IsNullOrEmpty(stmt:TargetCursor) .OR. !String.IsNullOrEmpty(stmt:TargetArray) .OR. ;
+            !String.IsNullOrEmpty(stmt:TargetTable))
+            SELF:SetError("SELECT can specify only one INTO destination", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
         IF SELF:Expect(XTokenType.INTO)
             IF SELF:Expect(XTokenType.CURSOR)
                 IF !SELF:Matches(XTokenType.ID)
@@ -875,15 +890,11 @@ PARTIAL CLASS SQLParser
                 RETURN FALSE
             ENDIF
         ENDIF
-        IF !SELF:Eos()
-            SELF:SetError("Unexpected token after SELECT statement")
-            RETURN FALSE
-        ENDIF
         RETURN TRUE
 
-    PRIVATE METHOD ParseSelectQueryBody(stmt OUT FoxSelectContext) AS LOGIC
+    PRIVATE METHOD ParseSelectQueryBody(stmt OUT FoxSelectContext, flexibleInto := FALSE AS LOGIC) AS LOGIC
         stmt := FoxSelectContext{}
-        IF !SELF:ParseSelectBranch(OUT stmt)
+        IF !SELF:ParseSelectBranch(OUT stmt, flexibleInto)
             RETURN FALSE
         ENDIF
 
@@ -906,6 +917,10 @@ PARTIAL CLASS SQLParser
             stmt:UnionBranches:Add(branch)
         ENDDO
 
+        IF flexibleInto .AND. !SELF:ParseSelectDestination(stmt)
+            RETURN FALSE
+        ENDIF
+
         // VFP places one ORDER BY clause after the UNION chain.
         IF SELF:Expect(XTokenType.ORDER) .AND. SELF:Expect(XTokenType.BY)
             DO WHILE TRUE
@@ -924,7 +939,7 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN TRUE
 
-    PRIVATE METHOD ParseSelectBranch(stmt OUT FoxSelectContext) AS LOGIC
+    PRIVATE METHOD ParseSelectBranch(stmt OUT FoxSelectContext, flexibleInto := FALSE AS LOGIC) AS LOGIC
         /*
         SELECT [ALL | DISTINCT] [TOP nExpr [PERCENT]] select_list
            FROM [FORCE] table_list [WITH (NOLOCK)]
@@ -958,7 +973,7 @@ PARTIAL CLASS SQLParser
             ENDIF
         ENDIF
 
-        IF !SELF:ParseSelectList(stmt)
+        IF !SELF:ParseSelectList(stmt) .OR. (flexibleInto .AND. !SELF:ParseSelectDestination(stmt))
             RETURN FALSE
         ENDIF
 
@@ -973,12 +988,16 @@ PARTIAL CLASS SQLParser
         IF !SELF:ParseSelectFromClause(stmt)
             RETURN FALSE
         ENDIF
-        IF !SELF:ParseSelectPostFromClauses(stmt)
+        IF !SELF:ParseSelectPostFromClauses(stmt, flexibleInto)
             RETURN FALSE
         ENDIF
         RETURN TRUE
 
     PRIVATE METHOD ParseSelectList(stmt AS FoxSelectContext) AS LOGIC
+        IF SELF:Matches(XTokenType.INTO)
+            SELF:SetError("Expected SELECT projection before INTO", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
         DO WHILE !SELF:Eos() .AND. !SELF:Matches(XTokenType.FROM) .AND. ;
                  !SELF:Matches(XTokenType.INTO) .AND. !SELF:Matches(XTokenType.UNION) .AND. ;
                  !SELF:Matches(XTokenType.ORDER) .AND. !SELF:Matches(XTokenType.GROUP) .AND. ;
@@ -1013,6 +1032,10 @@ PARTIAL CLASS SQLParser
             stmt:FieldSelectionList:Add(SqlFieldSelectionContext{} { Expression := expression, Alias := aliasName })
             IF !SELF:Expect(XTokenType.COMMA)
                 EXIT
+            ENDIF
+            IF SELF:Matches(XTokenType.INTO)
+                SELF:SetError("Expected SELECT projection after comma", SELF:Lt1)
+                RETURN FALSE
             ENDIF
         ENDDO
         RETURN TRUE
@@ -1344,7 +1367,7 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN
 
-    PRIVATE METHOD ParseSelectPostFromClauses(stmt AS FoxSelectContext) AS LOGIC
+    PRIVATE METHOD ParseSelectPostFromClauses(stmt AS FoxSelectContext, flexibleInto AS LOGIC) AS LOGIC
         IF SELF:Expect(XTokenType.WITH)
             IF SELF:Expect(XTokenType.LPAREN)
                 SELF:ParseExpressionContext()
@@ -1354,8 +1377,14 @@ PARTIAL CLASS SQLParser
                 ENDIF
             ENDIF
         ENDIF
+        IF flexibleInto .AND. !SELF:ParseSelectDestination(stmt)
+            RETURN FALSE
+        ENDIF
         IF SELF:Expect(XTokenType.WHERE)
             stmt:WhereClause := SELF:ParseExpressionContext()
+        ENDIF
+        IF flexibleInto .AND. !SELF:ParseSelectDestination(stmt)
+            RETURN FALSE
         ENDIF
         IF SELF:Expect(XTokenType.GROUP) .AND. SELF:Expect(XTokenType.BY)
             DO WHILE TRUE
@@ -1369,10 +1398,13 @@ PARTIAL CLASS SQLParser
                 stmt:GroupByClause := stmt:GroupByItems[0]
             ENDIF
         ENDIF
+        IF flexibleInto .AND. !SELF:ParseSelectDestination(stmt)
+            RETURN FALSE
+        ENDIF
         IF SELF:Expect(XTokenType.HAVING)
             stmt:HavingClause := SELF:ParseExpressionContext()
         ENDIF
-        RETURN TRUE
+        RETURN !flexibleInto .OR. SELF:ParseSelectDestination(stmt)
 
     METHOD ParseInsertStatement(stmt out FoxInsertContext) AS LOGIC
         /*

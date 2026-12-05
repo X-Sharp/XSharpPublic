@@ -454,5 +454,15 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD SinglePassCorrelatedScalarAndInMemoryExists(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestSinglePassCorrelatedScalarAndInMemoryExists(disableOptimizations) }, disableOptimizations)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InMemoryScalarAndValueListSubqueries(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestInMemoryScalarAndValueListSubqueries(disableOptimizations) }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CorrelatedUnionSubqueryOptimization(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestCorrelatedUnionSubqueryOptimization(disableOptimizations) }, disableOptimizations)
+            RETURN
     END CLASS
 END NAMESPACE

@@ -140,6 +140,9 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
     INTERNAL STATIC IndexJoins AS INT
     INTERNAL STATIC ExistsExecutions AS INT
     INTERNAL STATIC ScalarExecutions AS INT
+    INTERNAL STATIC InMemoryExistsExecutions AS INT
+    INTERNAL STATIC InMemoryScalarExecutions AS INT
+    INTERNAL STATIC InMemoryValueListExecutions AS INT
     INTERNAL STATIC CorrelatedScalarCachePlans AS INT
     INTERNAL STATIC CorrelatedScalarCacheHits AS INT
     INTERNAL STATIC CorrelatedScalarNullKeys AS INT

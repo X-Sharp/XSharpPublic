@@ -69,7 +69,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD CanShortcutNullScalarKey(query AS FoxSelectContext) AS LOGIC
         RETURN query:GroupByItems:Count == 0 .AND. query:HavingClause == NULL .AND. ;
-               query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount)
+               query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount) .AND. ;
+               query:UnionBranches:Count == 0
 
     INTERNAL STATIC METHOD PrepareSubqueryExpression(expression AS SqlExpressionContext, ;
         outerScope := NULL AS SqlCorrelationScope, ;
@@ -182,9 +183,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL useScalarMemo := scalarMemo != NULL AS LOGIC
         LOCAL memoKeyBuffer := NULL AS USUAL[]
         LOCAL hasNullScalarKey := FALSE AS LOGIC
+        LOCAL canCacheMemoKey := FALSE AS LOGIC
         IF useScalarMemo
             memoKeyBuffer := scalarMemo:EvaluateProbeKey(OUT hasNullScalarKey)
-            IF hasNullScalarKey
+            canCacheMemoKey := !hasNullScalarKey .OR. scalarMemo:AllowNullKeyComponents
+            IF hasNullScalarKey .AND. !scalarMemo:AllowNullKeyComponents
                 // A NULL equality key cannot match an inner row. Only shortcut
                 // ungrouped/unfiltered bare COUNT (returns 0) or bare column/SUM/AVG/MIN/MAX (returns NULL);
                 // GROUP BY, HAVING, TOP, and compound expressions must execute.
@@ -205,7 +208,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         RETURN TRUE
                     ENDIF
                 ENDIF
-            ELSE
+            ELSEIF canCacheMemoKey
                 IF scalarMemo:Values:TryGetValue(memoKeyBuffer, OUT VAR memoValue)
                     result:Value := memoValue
                     result:IsPrepared := TRUE
@@ -216,10 +219,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDIF
 
-        VAR scalarExecution := SqlSubqueryCursorExecution{scalarQuery, outerScope, scalarCorrelated}
         result:IsPrepared := FALSE
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ScalarExecutions)
+        IF TryExecuteSimpleSubqueryInMemory(scalarQuery, SqlInMemorySubqueryKind.Scalar, outerScope, scalarCorrelated, result)
+            IF canCacheMemoKey
+                scalarMemo:StoreValue(memoKeyBuffer, result:Value)
+            ENDIF
+            SyncLegacySubqueryNode(expression, result, subqueryResults)
+            RETURN scalarCorrelated
+        ENDIF
+
+        VAR scalarExecution := SqlSubqueryCursorExecution{scalarQuery, outerScope, scalarCorrelated}
         TRY
-            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ScalarExecutions)
             scalarExecution:Execute()
             VAR scalarAlias := scalarExecution:Alias
             VAR scalarRdd := SqlWorkarea.TryGetRdd(scalarAlias)
@@ -238,7 +249,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
             result:IsPrepared := TRUE
-            IF useScalarMemo .AND. !hasNullScalarKey
+            IF canCacheMemoKey
                 scalarMemo:StoreValue(memoKeyBuffer, result:Value)
             ENDIF
         FINALLY
@@ -247,17 +258,26 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
         RETURN scalarCorrelated
 
-    PRIVATE STATIC METHOD PrepareExistsSubquery(expression AS SqlSubqueryExpressionContext, ;
-        outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
-        subqueryResults AS SqlSubqueryResultStore) AS LOGIC
-        VAR existsQuery := expression:Subquery
+    PRIVATE STATIC METHOD ValidateNoAggregatesInExistsQuery(existsQuery AS FoxSelectContext) AS VOID
         VAR existsAggregates := List<SqlAggregateExpressionContext>{}
         FOREACH VAR selectedExpression IN existsQuery:SelectList
             CollectAggregates(selectedExpression, existsAggregates)
         NEXT
+        FOREACH VAR branch IN existsQuery:UnionBranches
+            FOREACH VAR selectedExpression IN branch:SelectList
+                CollectAggregates(selectedExpression, existsAggregates)
+            NEXT
+        NEXT
         IF existsAggregates:Count > 0
             THROW Error{"Aggregate expressions in EXISTS subqueries are not supported"}
         ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD PrepareExistsSubquery(expression AS SqlSubqueryExpressionContext, ;
+        outerScope AS SqlCorrelationScope, mode AS SqlSubqueryPreparationMode, ;
+        subqueryResults AS SqlSubqueryResultStore) AS LOGIC
+        VAR existsQuery := expression:Subquery
+        ValidateNoAggregatesInExistsQuery(existsQuery)
 
         VAR result := GetOrCreateSubqueryResult(expression, subqueryResults)
         IF mode == SqlSubqueryPreparationMode.RefreshCorrelated .AND. result:ExistsEvaluator != NULL
@@ -279,9 +299,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         result:IsPrepared := FALSE
         System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.ExistsExecutions)
-        IF TryEvaluateSimpleExistsInMemory(existsQuery, outerScope, existsCorrelated, OUT VAR inMemoryHasRows)
-            result:HasRows := inMemoryHasRows
-            result:IsPrepared := TRUE
+        IF TryExecuteSimpleSubqueryInMemory(existsQuery, SqlInMemorySubqueryKind.Exists, outerScope, existsCorrelated, result)
             SyncLegacySubqueryNode(expression, result, subqueryResults)
             RETURN existsCorrelated
         ENDIF
@@ -328,8 +346,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN result:InEvaluator == NULL
         ENDIF
 
-        VAR execution := SqlSubqueryCursorExecution{subquery, outerScope, isCorrelated}
         result:IsPrepared := FALSE
+        IF TryExecuteSimpleSubqueryInMemory(subquery, SqlInMemorySubqueryKind.ValueList, outerScope, isCorrelated, result)
+            SyncLegacySubqueryNode(expression, result, subqueryResults)
+            RETURN isCorrelated
+        ENDIF
+
+        VAR execution := SqlSubqueryCursorExecution{subquery, outerScope, isCorrelated}
         TRY
             // Correlated names are lexical references resolved via SqlAliasScope
             // without mutating the parsed subquery AST.

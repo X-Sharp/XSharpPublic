@@ -290,6 +290,16 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD NestedDerivedSources(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestNestedDerivedSources() }, disableOptimizations)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelectProjectionNaming(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectProjectionNaming() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SelectProjectionTypeInference(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSelectProjectionTypeInference() }, disableOptimizations)
+            RETURN
     END CLASS
 
     PUBLIC CLASS OptimizerTests

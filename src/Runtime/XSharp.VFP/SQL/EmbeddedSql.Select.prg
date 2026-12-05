@@ -94,6 +94,10 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL ExistingResultArea AS DWORD
     INTERNAL FieldList AS ARRAY
     INTERNAL Projections AS List<SqlSelectProjection>
+    INTERNAL HasDynamicProjections AS LOGIC
+    INTERNAL UnresolvedDynamicCount AS INT
+    INTERNAL PendingDynamicRows AS List<USUAL[]>
+    INTERNAL CursorCreated AS LOGIC
     INTERNAL IsDistinct AS LOGIC
     INTERNAL DistinctValues AS HashSet<USUAL[]>
     INTERNAL MaxRecords AS LONG
@@ -399,9 +403,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         LOCAL selfReplacing := IsSourceTableName(tableNames, resultTable) AS LOGIC
         LOCAL writeAlias := IIF(selfReplacing, SqlTemporaryNames.NewAlias("SELF"), resultTable) AS STRING
-        LOCAL existingResultArea := 0 AS DWORD
-        LOCAL tempPath := "" AS STRING
-        LOCAL resultCreated := FALSE AS LOGIC
+        LOCAL outputPlan := NULL AS SqlSelectOutputPlan
 
         TRY
             IF existsOnly
@@ -432,26 +434,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults, nullExtendedTables)
             NEXT
 
-            // VFP replaces an INTO CURSOR target in its existing work area. Keep
-            // that area number so the new result has the same observable identity.
-            // When the target cursor is also a FROM source (SELECT ... FROM c INTO CURSOR c),
-            // stage into a temporary alias and swap only after reading completes.
-            VAR existingRdd := SqlWorkarea.TryGetRdd(resultTable)
-            IF existingRdd != NULL
-                existingResultArea := existingRdd:Area
-                IF !selfReplacing
-                    RuntimeState.Workareas:CloseArea(existingResultArea)
-                    SqlWorkarea.SelectAreaFast(existingResultArea)
-                ENDIF
-            ENDIF
-
-            tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
-            LOCAL openInNewArea := selfReplacing .OR. existingResultArea == 0 AS LOGIC
-            IF !DbCreate(tempPath, fieldList, "DBFVFP", openInNewArea, writeAlias)
-                THROW Error{"Could not create result table: " + resultTable}
-            ENDIF
-            resultCreated := TRUE
-
             VAR expressionEvaluationContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults, NULL, nullExtendedTables}
             VAR wherePlan := PrepareSelectWherePlan(selectCtx, expressionEvaluationContext)
             VAR multiTableWhereCandidates := PrepareMultiTableWhereCandidates(selectCtx, tableNames, wherePlan, ;
@@ -465,9 +447,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL aggregateMode := aggregationContext != NULL AS LOGIC
             CompileProjectionEvaluators(projections, aggregateMode, expressionEvaluationContext)
 
-            VAR outputPlan := PrepareSelectOutputPlan(selectCtx, resultTable, writeAlias, tempPath, ;
-                selfReplacing, existingResultArea, fieldList, projections, ;
+            outputPlan := PrepareSelectOutputPlan(selectCtx, resultTable, writeAlias, ;
+                selfReplacing, fieldList, projections, ;
                 aggregateMode, expressionEvaluationContext)
+            IF !outputPlan:HasDynamicProjections
+                CreateSelectOutputCursor(outputPlan)
+            ENDIF
 
             LOCAL havingCodeBlock := NULL AS SqlExpressionPlan
             LOCAL hasRowHaving := selectCtx:HavingClause != NULL .AND. !aggregateMode AS LOGIC
@@ -495,10 +480,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             MaterializeSelectRows(executionState)
             FinalizeSelectExecution(executionState)
         CATCH AS Exception
-            IF resultCreated
+            IF outputPlan != NULL .AND. outputPlan:CursorCreated
                 // VFP closes an INTO CURSOR target when execution fails after
                 // replacement has started. Also remove the partial result files.
-                SqlTableFiles.CloseAndDeleteCursor(writeAlias, tempPath)
+                SqlTableFiles.CloseAndDeleteCursor(writeAlias, outputPlan:TempPath)
                 IF selfReplacing
                     VAR targetRdd := SqlWorkarea.TryGetRdd(resultTable)
                     IF targetRdd != NULL
@@ -603,20 +588,111 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN
 
+    PRIVATE STATIC METHOD CreateSelectOutputCursor(outputPlan AS SqlSelectOutputPlan) AS VOID
+        IF outputPlan:CursorCreated
+            RETURN
+        ENDIF
+        // VFP replaces an INTO CURSOR target in its existing work area. Keep
+        // that area number so the new result has the same observable identity.
+        // When the target cursor is also a FROM source (SELECT ... FROM c INTO CURSOR c),
+        // stage into a temporary alias and swap only after reading completes.
+        VAR existingRdd := SqlWorkarea.TryGetRdd(outputPlan:ResultTable)
+        IF existingRdd != NULL
+            outputPlan:ExistingResultArea := existingRdd:Area
+            IF !outputPlan:SelfReplacing
+                RuntimeState.Workareas:CloseArea(outputPlan:ExistingResultArea)
+                SqlWorkarea.SelectAreaFast(outputPlan:ExistingResultArea)
+            ENDIF
+        ENDIF
+
+        outputPlan:TempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
+        LOCAL openInNewArea := outputPlan:SelfReplacing .OR. outputPlan:ExistingResultArea == 0 AS LOGIC
+        IF !DbCreate(outputPlan:TempPath, outputPlan:FieldList, "DBFVFP", openInNewArea, outputPlan:WriteAlias)
+            THROW Error{"Could not create result table: " + outputPlan:ResultTable}
+        ENDIF
+        outputPlan:CursorCreated := TRUE
+        outputPlan:WriteRdd := SqlWorkarea.GetRddRequired(outputPlan:WriteAlias, "SELECT output cursor")
+        outputPlan:ColumnFieldTypes := BuildColumnFieldTypes(outputPlan:FieldList)
+        RETURN
+
+    PRIVATE STATIC METHOD TryResolveDynamicProjectionValues(outputPlan AS SqlSelectOutputPlan, ;
+        rowValues AS USUAL[]) AS LOGIC
+        IF outputPlan:UnresolvedDynamicCount <= 0
+            RETURN TRUE
+        ENDIF
+        VAR projections := outputPlan:Projections
+        FOR LOCAL i := 0 AS INT TO projections:Count - 1
+            VAR projection := projections[i]
+            IF !projection:NeedsDynamicType
+                LOOP
+            ENDIF
+            VAR inferred := InferFieldDefinitionFromRuntimeValue(rowValues[i + 1])
+            IF inferred == NULL
+                LOOP
+            ENDIF
+            projection:FieldDefinition := inferred
+            projection:NeedsDynamicType := FALSE
+            outputPlan:FieldList[i + 1] := BuildProjectionOutputField(projection, inferred, projection:IsNullable)
+            outputPlan:UnresolvedDynamicCount--
+        NEXT
+        RETURN outputPlan:UnresolvedDynamicCount <= 0
+
+    PRIVATE STATIC METHOD FlushPendingDynamicRows(outputPlan AS SqlSelectOutputPlan) AS VOID
+        IF !outputPlan:CursorCreated
+            CreateSelectOutputCursor(outputPlan)
+        ENDIF
+        IF outputPlan:PendingDynamicRows != NULL .AND. outputPlan:PendingDynamicRows:Count > 0
+            FOREACH VAR pendingRow IN outputPlan:PendingDynamicRows
+                AppendSelectResult(outputPlan:WriteRdd, outputPlan:ColumnFieldTypes, pendingRow)
+                outputPlan:WrittenRowCount++
+            NEXT
+            outputPlan:PendingDynamicRows:Clear()
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD EmitStreamingSelectRow(outputPlan AS SqlSelectOutputPlan, ;
+        rowValues AS USUAL[], restoreArea AS DWORD, ;
+        writeRdd REF IRdd, columnFieldTypes REF STRING[]) AS VOID
+        IF writeRdd != NULL
+            AppendSelectResult(writeRdd, columnFieldTypes, rowValues)
+            outputPlan:WrittenRowCount++
+            RETURN
+        ENDIF
+        IF TryResolveDynamicProjectionValues(outputPlan, rowValues)
+            FlushPendingDynamicRows(outputPlan)
+            writeRdd := outputPlan:WriteRdd
+            columnFieldTypes := outputPlan:ColumnFieldTypes
+            AppendSelectResult(writeRdd, columnFieldTypes, rowValues)
+            outputPlan:WrittenRowCount++
+            IF restoreArea > 0
+                SqlWorkarea.SelectAreaFast(restoreArea)
+            ENDIF
+        ELSE
+            outputPlan:PendingDynamicRows:Add(rowValues)
+        ENDIF
+        RETURN
+
     PRIVATE STATIC METHOD PrepareSelectOutputPlan(selectCtx AS FoxSelectContext, resultTable AS STRING, ;
-        writeAlias AS STRING, tempPath AS STRING, selfReplacing AS LOGIC, existingResultArea AS DWORD, ;
+        writeAlias AS STRING, selfReplacing AS LOGIC, ;
         fieldList AS ARRAY, projections AS List<SqlSelectProjection>, aggregateMode AS LOGIC, ;
         expressionContext AS SqlExpressionEvaluationContext) AS SqlSelectOutputPlan
         VAR plan := SqlSelectOutputPlan{}
         plan:ResultTable := resultTable
         plan:WriteAlias := writeAlias
-        plan:WriteRdd := SqlWorkarea.GetRddRequired(writeAlias, "SELECT output cursor")
-        plan:ColumnFieldTypes := BuildColumnFieldTypes(fieldList)
-        plan:TempPath := tempPath
         plan:SelfReplacing := selfReplacing
-        plan:ExistingResultArea := existingResultArea
         plan:FieldList := fieldList
         plan:Projections := projections
+        LOCAL dynamicCount := 0 AS INT
+        FOREACH VAR projection IN projections
+            IF projection:NeedsDynamicType
+                dynamicCount++
+            ENDIF
+        NEXT
+        plan:UnresolvedDynamicCount := dynamicCount
+        plan:HasDynamicProjections := dynamicCount > 0
+        IF plan:HasDynamicProjections
+            plan:PendingDynamicRows := List<USUAL[]>{}
+        ENDIF
         plan:IsDistinct := selectCtx:IsDistinct
         IF plan:IsDistinct
             plan:DistinctValues := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
@@ -807,9 +883,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     NEXT
                 ENDIF
                 orderedRows:Add(SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount})
-            ELSE
+            ELSEIF writeRdd != NULL
                 AppendSelectResult(writeRdd, columnFieldTypes, sourceValues)
                 outputPlan:WrittenRowCount++
+            ELSE
+                EmitStreamingSelectRow(outputPlan, sourceValues, primarySourceArea, REF writeRdd, REF columnFieldTypes)
             ENDIF
 
             recordCount++
@@ -827,8 +905,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF bufferRows
                     orderedRows:Add(aggregateRow)
                 ELSEIF maxRecords <= 0 .OR. recordCount < maxRecords
-                    AppendSelectResult(writeRdd, columnFieldTypes, aggregateRow:Values)
-                    outputPlan:WrittenRowCount++
+                    IF writeRdd != NULL
+                        AppendSelectResult(writeRdd, columnFieldTypes, aggregateRow:Values)
+                        outputPlan:WrittenRowCount++
+                    ELSE
+                        EmitStreamingSelectRow(outputPlan, aggregateRow:Values, 0, REF writeRdd, REF columnFieldTypes)
+                    ENDIF
                 ENDIF
                 recordCount++
             NEXT
@@ -838,6 +920,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD FinalizeSelectExecution(state AS SqlSelectExecutionState) AS VOID
         VAR outputPlan := state:OutputPlan
         IF outputPlan:HasOrderBy .OR. outputPlan:TopPercent
+            IF !outputPlan:CursorCreated
+                FOREACH VAR row IN outputPlan:OrderedRows
+                    IF TryResolveDynamicProjectionValues(outputPlan, row:Values)
+                        EXIT
+                    ENDIF
+                NEXT
+                CreateSelectOutputCursor(outputPlan)
+            ENDIF
             IF outputPlan:HasOrderBy
                 outputPlan:OrderedRows:Sort(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
             ENDIF
@@ -862,6 +952,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 AppendSelectResult(outputPlan:WriteRdd, outputPlan:ColumnFieldTypes, outputPlan:OrderedRows[(INT)rowIndex]:Values)
                 outputPlan:WrittenRowCount++
             NEXT
+        ELSEIF !outputPlan:CursorCreated
+            FlushPendingDynamicRows(outputPlan)
         ENDIF
 
         state:SourceSet:CloseNewlyOpenedSources()
@@ -923,7 +1015,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL count := (INT)ALen(fieldList) AS INT
         VAR types := STRING[]{count}
         FOR LOCAL i := 1 AS INT TO count
-            types[i] := (STRING)fieldList[i][2]
+            LOCAL descriptor := ((STRING)fieldList[i][2]):ToUpperInvariant() AS STRING
+            types[i] := IIF(descriptor:Length >= 1, descriptor:Substring(0, 1), descriptor)
         NEXT
         RETURN types
 
@@ -934,8 +1027,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR val := sourceValues[i]
             IF IsNil(val) .OR. val:IsNull
                 SqlWorkarea.PutValueChecked(resultRdd, i, NULL)
-            ELSEIF columnFieldTypes[i] == "C"
+            ELSEIF columnFieldTypes[i] == "C" .OR. columnFieldTypes[i] == "V" .OR. columnFieldTypes[i] == "M"
                 SqlWorkarea.PutValueChecked(resultRdd, i, val:ToString())
+            ELSEIF columnFieldTypes[i] == "Y" .AND. UsualType(val) != __UsualType.Currency .AND. val:IsNumeric
+                SqlWorkarea.PutValueChecked(resultRdd, i, (CURRENCY)System.Convert.ToDecimal(val:Value, ;
+                    System.Globalization.CultureInfo.InvariantCulture))
+            ELSEIF columnFieldTypes[i] == "T" .AND. UsualType(val) == __UsualType.Date
+                VAR d := (DATE)val
+                SqlWorkarea.PutValueChecked(resultRdd, i, IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d))
             ELSEIF columnFieldTypes[i] == "N" .AND. UsualType(val) == __UsualType.String .AND. ;
                    Double.TryParse(val:ToString():Trim(), System.Globalization.NumberStyles.Float, ;
                        System.Globalization.CultureInfo.InvariantCulture, OUT VAR numericValue)

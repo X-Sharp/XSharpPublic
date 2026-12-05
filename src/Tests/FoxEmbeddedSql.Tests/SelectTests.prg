@@ -6298,7 +6298,7 @@ FUNCTION TestTemporalProjections() AS VOID
         Xunit.Assert.True(IsNull(FieldGet(1)))
 
         SELECT UPPER("abc") AS OtherVal FROM temporal_src WHERE Id = 1 INTO CURSOR temporal_result
-        Xunit.Assert.Equal(50, (INT)DbStruct()[1][3])
+        Xunit.Assert.Equal(3, (INT)DbStruct()[1][3])
 
         LOCAL invalidRejected := FALSE AS LOGIC
         TRY
@@ -6487,4 +6487,449 @@ FUNCTION TestNestedDerivedSources() AS VOID
     Xunit.Assert.False(Used("nested_result"))
     Xunit.Assert.Equal(callerArea, VoDbGetSelect())
     Xunit.Assert.Equal(initialCount, AUsed(areas))
+    RETURN
+
+GLOBAL SqlDynamicNullUdfCalls := 0 AS INT
+
+FUNCTION SqlDynamicIntUdf(id AS INT) AS USUAL
+    IF id == 1
+        RETURN .NULL.
+    ENDIF
+    RETURN id * 100
+
+FUNCTION SqlDynamicStringUdf(id AS INT) AS USUAL
+    IF id == 1
+        RETURN .NULL.
+    ENDIF
+    IF id >= 100
+        RETURN Replicate("X", 270)
+    ENDIF
+    RETURN "val_" + AllTrim(Str(id))
+
+FUNCTION SqlDynamicDateUdf(id AS INT) AS USUAL
+    IF id == 1
+        RETURN .NULL.
+    ENDIF
+    RETURN {^2025-06-15} + id
+
+FUNCTION SqlDynamicDateTimeUdf(id AS INT) AS USUAL
+    RETURN System.DateTime{2025, 6, 15, 9, 30, id}
+
+FUNCTION SqlDynamicCurrencyUdf(id AS INT) AS USUAL
+    RETURN (CURRENCY)(id * 12.3456m)
+
+FUNCTION SqlDynamicDecimalUdf(id AS INT) AS USUAL
+    RETURN (System.Decimal)id + 0.123456m
+
+FUNCTION SqlDynamicLogicUdf(id AS INT) AS USUAL
+    RETURN (id % 2) == 0
+
+FUNCTION SqlDynamicNullOnlyUdf(id AS INT) AS USUAL
+    SqlDynamicNullUdfCalls++
+    RETURN .NULL.
+
+FUNCTION SqlDynamicThrowUdf(id AS INT) AS USUAL
+    THROW Error{"Dynamic UDF error for id " + id:ToString()}
+
+FUNCTION VerifySchemaColumn(schema AS ARRAY, columnIndex AS INT, expectedType AS STRING, ;
+    expectedWidth AS INT, expectedDecimals AS INT, expectedNullable AS LOGIC) AS VOID
+    VAR col := (ARRAY)schema[columnIndex]
+    VAR actualType := ((STRING)col[2]):ToUpperInvariant()
+    VAR actualCode := IIF(actualType:Length >= 1, actualType:Substring(0, 1), "")
+    Xunit.Assert.Equal(expectedType, actualCode)
+    IF expectedWidth >= 0
+        Xunit.Assert.Equal(expectedWidth, (INT)col[3])
+    ENDIF
+    IF expectedDecimals >= 0
+        Xunit.Assert.Equal(expectedDecimals, (INT)col[4])
+    ENDIF
+    LOCAL actualNullable := ((LONG)col[6] & (LONG)XSharp.RDD.Enums.DBFFieldFlags.Nullable) != 0 AS LOGIC
+    Xunit.Assert.Equal(expectedNullable, actualNullable)
+    RETURN
+
+FUNCTION TestSelectProjectionNaming() AS VOID
+    LOCAL previousArea := VoDbGetSelect() AS DWORD
+    LOCAL databaseDirectory := System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), ;
+        "FoxSqlNamingView" + Guid.NewGuid():ToString("N")) AS STRING
+    LOCAL previousDatabase := XSharp.RDD.Dbc.GetCurrent() AS XSharp.RDD.DbcDatabase
+    LOCAL previousDefault := SetDefault() AS STRING
+    TRY
+        CREATE CURSOR naming_src (Id I, Name C(10), Amount N(8, 2))
+        INSERT INTO naming_src VALUES (1, "Alice", 10.50)
+        INSERT INTO naming_src VALUES (2, "Bob", 20.25)
+
+        // 1. Unnamed expressions receive sequential EXP_1, EXP_2, ... names.
+        SELECT Id + 1, UPPER(Name), 42, "hi", (Id), (SELECT MAX(Id) FROM naming_src) ;
+            FROM naming_src ORDER BY Id INTO CURSOR naming_res
+        Xunit.Assert.Equal(6, (INT)FCount())
+        Xunit.Assert.Equal("EXP_1", FieldName(1))
+        Xunit.Assert.Equal("EXP_2", FieldName(2))
+        Xunit.Assert.Equal("EXP_3", FieldName(3))
+        Xunit.Assert.Equal("EXP_4", FieldName(4))
+        Xunit.Assert.Equal("EXP_5", FieldName(5))
+        Xunit.Assert.Equal("EXP_6", FieldName(6))
+        VerifyTable(2, "Unnamed expression values should match", TRUE, ;
+            {{2, "ALICE", 42, "hi", 1, 2}, {3, "BOB", 42, "hi", 2, 2}})
+
+        // 2. Unnamed aggregates follow VFP naming: CNT, SUM_<col>, AVG_<col>, MIN_<col>, MAX_<col>, CNT_<col>, EXP_1 for expressions.
+        SELECT COUNT(*), CNT(*), SUM(Amount), AVG(Amount), MIN(Name), MAX(Name), COUNT(Id), SUM(Amount * 2) ;
+            FROM naming_src INTO CURSOR naming_res
+        Xunit.Assert.Equal(8, (INT)FCount())
+        Xunit.Assert.Equal("CNT_A", FieldName(1))
+        Xunit.Assert.Equal("CNT_B", FieldName(2))
+        Xunit.Assert.Equal("SUM_AMOUNT", FieldName(3))
+        Xunit.Assert.Equal("AVG_AMOUNT", FieldName(4))
+        Xunit.Assert.Equal("MIN_NAME", FieldName(5))
+        Xunit.Assert.Equal("MAX_NAME", FieldName(6))
+        Xunit.Assert.Equal("CNT_ID", FieldName(7))
+        Xunit.Assert.Equal("EXP_1", FieldName(8))
+        DbCloseArea("naming_res")
+
+        // 3. Single COUNT(*) gets CNT; duplicate 10-char aggregate names get truncated _A/_B suffixes.
+        SELECT COUNT(*), SUM(Amount), SUM(Amount) FROM naming_src INTO CURSOR naming_res
+        Xunit.Assert.Equal("CNT", FieldName(1))
+        Xunit.Assert.Equal("SUM_AMOU_A", FieldName(2))
+        Xunit.Assert.Equal("SUM_AMOU_B", FieldName(3))
+        DbCloseArea("naming_res")
+
+        // 4. Explicit EXP_1 alias preserves its name; unnamed expressions skip EXP_1.
+        SELECT 1 AS Exp_1, Id + 1, Id + 2 FROM naming_src ORDER BY Id INTO CURSOR naming_res
+        Xunit.Assert.Equal("EXP_1", FieldName(1))
+        Xunit.Assert.Equal("EXP_2", FieldName(2))
+        Xunit.Assert.Equal("EXP_3", FieldName(3))
+        DbCloseArea("naming_res")
+
+        // 5. Duplicate explicit EXP_1 aliases get _A/_B and unnamed expression skips EXP_1 to EXP_2.
+        SELECT 1 AS Exp_1, 2 AS Exp_1, Id + 1 FROM naming_src ORDER BY Id INTO CURSOR naming_res
+        Xunit.Assert.Equal("EXP_1_A", FieldName(1))
+        Xunit.Assert.Equal("EXP_1_B", FieldName(2))
+        Xunit.Assert.Equal("EXP_2", FieldName(3))
+        DbCloseArea("naming_res")
+
+        // 6. Long (>10 char) alias collisions + pre-existing _A collision avoid duplicate field names.
+        SELECT Id AS VeryLongName1, Id AS VeryLongName2, Id AS VeryLong_A ;
+            FROM naming_src ORDER BY Id INTO CURSOR naming_res
+        Xunit.Assert.Equal("VERYLONG_B", FieldName(1))
+        Xunit.Assert.Equal("VERYLONG_C", FieldName(2))
+        Xunit.Assert.Equal("VERYLONG_A", FieldName(3))
+        DbCloseArea("naming_res")
+
+        // 7. ORDER BY EXP_1 and derived table referencing EXP_1.
+        SELECT Id + 10 FROM naming_src ORDER BY Exp_1 DESC INTO CURSOR naming_res
+        VerifyTable(2, "ORDER BY Exp_1 should sort by unnamed expression", TRUE, {{12}, {11}})
+
+        SELECT d.Exp_1 FROM (SELECT Id + 5 FROM naming_src) d ORDER BY d.Exp_1 INTO CURSOR naming_res
+        VerifyTable(2, "Derived table should expose EXP_1", TRUE, {{6}, {7}})
+
+        // 8. CREATE VIEW reuses EXP_1/EXP_2 naming consistently.
+        System.IO.Directory.CreateDirectory(databaseDirectory)
+        SetDefault(databaseDirectory)
+        LOCAL dbPath := System.IO.Path.Combine(databaseDirectory, "NamingDbc") AS STRING
+        LOCAL dbName := System.IO.Path.GetFileName(dbPath):ToUpper() AS STRING
+        Xunit.Assert.True(XSharp.RDD.Dbc.Create(dbPath) .AND. XSharp.RDD.Dbc.Open(dbPath, FALSE, FALSE, FALSE))
+        XSharp.RDD.Dbc.Select(dbName)
+        CREATE SQL VIEW NamingView AS SELECT Id, Id + 1, UPPER(Name) FROM naming_src
+        VAR viewObj := XSharp.RDD.DbcManager.ActiveDatabase:FindView("NamingView")
+        Xunit.Assert.NotNull(viewObj)
+        Xunit.Assert.Equal(3, viewObj:Fields:Count)
+        Xunit.Assert.Equal("Id", viewObj:Fields[0]:ObjectName)
+        Xunit.Assert.Equal("EXP_1", viewObj:Fields[1]:ObjectName)
+        Xunit.Assert.Equal("EXP_2", viewObj:Fields[2]:ObjectName)
+        DROP VIEW NamingView
+    FINALLY
+        FOREACH VAR aliasName IN <STRING>{"naming_res", "naming_src"}
+            IF Used(aliasName)
+                DbCloseArea(aliasName)
+            ENDIF
+        NEXT
+        IF XSharp.RDD.Dbc.GetCurrent() != previousDatabase
+            XSharp.RDD.Dbc.Close("NAMINGDBC")
+            IF previousDatabase != NULL_OBJECT
+                XSharp.RDD.Dbc.Select(previousDatabase:Name)
+            ENDIF
+        ENDIF
+        SetDefault(previousDefault)
+        IF System.IO.Directory.Exists(databaseDirectory)
+            System.IO.Directory.Delete(databaseDirectory, TRUE)
+        ENDIF
+        DbSelectArea(previousArea)
+    END TRY
+    RETURN
+
+FUNCTION TestSelectProjectionTypeInference() AS VOID
+    LOCAL previousArea := VoDbGetSelect() AS DWORD
+    TRY
+        CREATE CURSOR infer_src (Id I, Name C(12), VarCol V(10), Price N(8, 2), ;
+            NullPrice N(8, 2) NULL, PriceY Y, OrderDate D, NullDate D NULL, ;
+            Stamp T, Active L, EmptyStr C(8) NULL)
+        VAR stamp1 := System.DateTime{2025, 1, 10, 8, 15, 0}
+        VAR stamp2 := System.DateTime{2025, 2, 20, 14, 30, 0}
+        INSERT INTO infer_src VALUES (1, "Alice", "v1", 10.50, .NULL., $25.50, {^2025-01-10}, .NULL., m.stamp1, .T., .NULL.)
+        INSERT INTO infer_src VALUES (2, "Bob", "v22", 20.25, 15.75, $40.00, {^2025-02-20}, {^2025-03-01}, m.stamp2, .F., "present")
+        INSERT INTO infer_src VALUES (3, "Charlie", "v333", 30.00, 5.00, $10.00, {^2025-04-05}, {^2025-04-06}, m.stamp2, .T., "")
+
+        // 1. Static function inference — verify identical schema on both populated AND 0-row queries.
+        FOREACH VAR whereClause IN <STRING>{"Id > 0", "Id < 0"}
+            VAR sql := "SELECT " + ;
+                "NVL(NullPrice, 0) AS NvlNum, " + ;
+                "NVL(NullDate, {^2025-01-01}) AS NvlDate, " + ;
+                "NVL(NullDate, DATETIME()) AS NvlDt, " + ;
+                "EVL(EmptyStr, 'fallback') AS EvlStr, " + ;
+                "IIF(Active, Price, 0) AS IifNum, " + ;
+                "IIF(Active, .NULL., 'abc') AS IifNullStr, " + ;
+                "ICASE(Id = 1, 'One', Id = 2, 'TwoHundred', 'Other') AS IcaseDef, " + ;
+                "ICASE(Id = 1, 'One', Id = 2, 'Two') AS IcaseNoDef, " + ;
+                "UPPER(Name) AS UpName, LOWER(Name) AS LoName, ALLTRIM(Name) AS TrimName, " + ;
+                "LEFT(Name, 4) AS LeftName, RIGHT(Name, 3) AS RightName, " + ;
+                "SUBSTR(Name, 2, 5) AS SubLen, SUBSTR(Name, 5) AS SubRest, " + ;
+                "PADR(Name, 20) AS PadName, SPACE(6) AS SpaceCol, " + ;
+                "REPLICATE('ab', 3) AS RepCol, CHR(65) AS ChrCol, VARTYPE(Name) AS VtCol, " + ;
+                "STR(Id, 5) AS StrCol, DTOS(OrderDate) AS DtosCol, DTOC(OrderDate) AS DtocCol, " + ;
+                "CTOD('2025-01-02') AS CtodCol, STOD('20250102') AS StodCol, GOMONTH(OrderDate, 1) AS GoMonCol, " + ;
+                "YEAR(OrderDate) AS YrCol, MONTH(OrderDate) AS MoCol, DAY(OrderDate) AS DyCol, " + ;
+                "LEN(Name) AS LenCol, VAL('12.5') AS ValCol, INT(Price) AS IntCol, " + ;
+                "ROUND(Price, 1) AS RndCol, ABS(Price) AS AbsCol, MOD(Id, 2) AS ModCol, " + ;
+                "RECNO() AS RecCol, EMPTY(NullPrice) AS EmpCol, DELETED() AS DelCol, " + ;
+                "BETWEEN(Id, 1, 3) AS BetCol, MAX(Id, 10) AS MaxArgCol, .NULL. AS BareNull " + ;
+                "FROM infer_src WHERE " + whereClause + " ORDER BY Id INTO CURSOR infer_res"
+            __SqlSelect(sql)
+            VAR s := DbStruct()
+            VerifySchemaColumn(s, 1, "N", 8, 2, FALSE)       // NVL(NullPrice, 0)
+            VerifySchemaColumn(s, 2, "D", 8, 0, FALSE)       // NVL(NullDate, date)
+            VerifySchemaColumn(s, 3, "T", 8, 0, FALSE)       // NVL(NullDate, DATETIME())
+            VerifySchemaColumn(s, 4, "C", 8, 0, TRUE)        // EVL(EmptyStr, 'fallback') preserves NULL from arg 1
+            VerifySchemaColumn(s, 5, "N", 8, 2, FALSE)       // IIF(Active, Price, 0)
+            VerifySchemaColumn(s, 6, "C", 3, 0, TRUE)        // IIF(Active, .NULL., 'abc')
+            VerifySchemaColumn(s, 7, "C", 10, 0, FALSE)      // ICASE with default
+            VerifySchemaColumn(s, 8, "C", 3, 0, TRUE)        // ICASE without default
+            VerifySchemaColumn(s, 9, "C", 12, 0, FALSE)      // UPPER(Name)
+            VerifySchemaColumn(s, 10, "C", 12, 0, FALSE)     // LOWER(Name)
+            VerifySchemaColumn(s, 11, "C", 12, 0, FALSE)     // ALLTRIM(Name)
+            VerifySchemaColumn(s, 12, "C", 4, 0, FALSE)      // LEFT(Name, 4)
+            VerifySchemaColumn(s, 13, "C", 3, 0, FALSE)      // RIGHT(Name, 3)
+            VerifySchemaColumn(s, 14, "C", 5, 0, FALSE)      // SUBSTR(Name, 2, 5)
+            VerifySchemaColumn(s, 15, "C", 8, 0, FALSE)      // SUBSTR(Name, 5)
+            VerifySchemaColumn(s, 16, "C", 20, 0, FALSE)     // PADR(Name, 20)
+            VerifySchemaColumn(s, 17, "C", 6, 0, FALSE)      // SPACE(6)
+            VerifySchemaColumn(s, 18, "C", 6, 0, FALSE)      // REPLICATE('ab', 3)
+            VerifySchemaColumn(s, 19, "C", 1, 0, FALSE)      // CHR(65)
+            VerifySchemaColumn(s, 20, "C", 1, 0, FALSE)      // VARTYPE(Name)
+            VerifySchemaColumn(s, 21, "C", 5, 0, FALSE)      // STR(Id, 5)
+            VerifySchemaColumn(s, 22, "C", 8, 0, FALSE)      // DTOS(OrderDate)
+            VerifySchemaColumn(s, 23, "C", 10, 0, FALSE)     // DTOC(OrderDate)
+            VerifySchemaColumn(s, 24, "D", 8, 0, FALSE)      // CTOD(...)
+            VerifySchemaColumn(s, 25, "D", 8, 0, FALSE)      // STOD(...)
+            VerifySchemaColumn(s, 26, "D", 8, 0, FALSE)      // GOMONTH(...)
+            VerifySchemaColumn(s, 27, "N", 4, 0, FALSE)      // YEAR(...)
+            VerifySchemaColumn(s, 28, "N", 2, 0, FALSE)      // MONTH(...)
+            VerifySchemaColumn(s, 29, "N", 2, 0, FALSE)      // DAY(...)
+            VerifySchemaColumn(s, 30, "N", 10, 0, FALSE)     // LEN(...)
+            VerifySchemaColumn(s, 31, "N", 20, 4, FALSE)     // VAL(...)
+            VerifySchemaColumn(s, 32, "N", 10, 0, FALSE)     // INT(...)
+            VerifySchemaColumn(s, 33, "N", 8, 1, FALSE)      // ROUND(Price, 1)
+            VerifySchemaColumn(s, 34, "N", 8, 2, FALSE)      // ABS(Price)
+            VerifySchemaColumn(s, 35, "N", 11, 0, FALSE)     // MOD(Id, 2)
+            VerifySchemaColumn(s, 36, "N", 10, 0, FALSE)     // RECNO()
+            VerifySchemaColumn(s, 37, "L", 1, 0, FALSE)      // EMPTY(NullPrice)
+            VerifySchemaColumn(s, 38, "L", 1, 0, FALSE)      // DELETED()
+            VerifySchemaColumn(s, 39, "L", 1, 0, FALSE)      // BETWEEN(Id, 1, 3)
+            VerifySchemaColumn(s, 40, "N", 11, 0, FALSE)     // MAX(Id, 10)
+            VerifySchemaColumn(s, 41, "L", 1, 0, TRUE)       // .NULL.
+            IF whereClause == "Id > 0"
+                DbGoTop()
+                Xunit.Assert.Equal(0.0, Convert.ToDouble(FieldGet(1)))
+                Xunit.Assert.True((DATE)FieldGet(2) == {^2025-01-01})
+                Xunit.Assert.True(IsNull(FieldGet(4)))
+                Xunit.Assert.True(IsNull(FieldGet(6)))
+                Xunit.Assert.Equal("One", AllTrim((STRING)FieldGet(7)))
+                Xunit.Assert.Equal("ALICE", AllTrim((STRING)FieldGet(9)))
+                Xunit.Assert.Equal("Alic", (STRING)FieldGet(12))
+                Xunit.Assert.Equal(2025, Convert.ToInt32(FieldGet(27)))
+                Xunit.Assert.Equal(1, Convert.ToInt32(FieldGet(28)))
+                Xunit.Assert.Equal(10, Convert.ToInt32(FieldGet(29)))
+                Xunit.Assert.Equal(10.5, Convert.ToDouble(FieldGet(33)))
+                Xunit.Assert.False((LOGIC)FieldGet(37))
+                Xunit.Assert.True((LOGIC)FieldGet(39))
+                Xunit.Assert.Equal(10, Convert.ToInt32(FieldGet(40)))
+                Xunit.Assert.True(IsNull(FieldGet(41)))
+                DbSkip(2)
+                Xunit.Assert.Equal("fallback", AllTrim((STRING)FieldGet(4)))
+            ELSE
+                Xunit.Assert.Equal(0, (INT)_TALLY)
+            ENDIF
+            DbCloseArea("infer_res")
+        NEXT
+
+        // 2. Non-column MIN/MAX aggregates preserve expression types (not N(20,4)).
+        SELECT MAX(UPPER(Name)) AS MaxUp, MIN(LEFT(Name, 3)) AS MinLeft, MAX(DTOT(OrderDate)) AS MaxDt ;
+            FROM infer_src INTO CURSOR infer_res
+        VAR aggSchema := DbStruct()
+        VerifySchemaColumn(aggSchema, 1, "C", 12, 0, TRUE)
+        VerifySchemaColumn(aggSchema, 2, "C", 3, 0, TRUE)
+        VerifySchemaColumn(aggSchema, 3, "T", 8, 0, TRUE)
+        DbGoTop()
+        Xunit.Assert.Equal("CHARLIE", AllTrim((STRING)FieldGet(1)))
+        Xunit.Assert.Equal("Ali", (STRING)FieldGet(2))
+        Xunit.Assert.Equal(System.DateTime{2025, 4, 5}, (System.DateTime)FieldGet(3))
+        DbCloseArea("infer_res")
+
+        // 3. Date, DateTime, Currency, VarChar, Memo, and NULL arithmetic.
+        SELECT OrderDate + 7 AS NextWeek, OrderDate - {^2025-01-01} AS DayDiff, ;
+            Stamp + 60 AS PlusMin, PriceY * 2 AS DoubleY, PriceY + PriceY AS SumY, ;
+            Name - "!" AS TrimCat, VarCol + "!" AS VarCat, ;
+            REPLICATE("x", 150) + REPLICATE("y", 150) AS LongMemo, Price + .NULL. AS NullSum ;
+            FROM infer_src WHERE Id = 1 INTO CURSOR infer_res
+        VAR arithSchema := DbStruct()
+        VerifySchemaColumn(arithSchema, 1, "D", 8, 0, FALSE)
+        VerifySchemaColumn(arithSchema, 2, "N", 10, 0, FALSE)
+        VerifySchemaColumn(arithSchema, 3, "T", 8, 0, FALSE)
+        VerifySchemaColumn(arithSchema, 4, "Y", 8, 0, FALSE)
+        VerifySchemaColumn(arithSchema, 5, "Y", 8, 0, FALSE)
+        VerifySchemaColumn(arithSchema, 6, "C", 13, 0, FALSE)
+        VerifySchemaColumn(arithSchema, 7, "V", 11, 0, FALSE)
+        VerifySchemaColumn(arithSchema, 8, "M", 4, 0, FALSE)
+        VerifySchemaColumn(arithSchema, 9, "N", 8, 2, TRUE)
+        DbGoTop()
+        Xunit.Assert.True((DATE)FieldGet(1) == {^2025-01-17})
+        Xunit.Assert.Equal(9, Convert.ToInt32(FieldGet(2)))
+        Xunit.Assert.Equal((CURRENCY)51.00m, (CURRENCY)FieldGet(4))
+        Xunit.Assert.Equal(300, ((STRING)FieldGet(8)):Length)
+        Xunit.Assert.True(IsNull(FieldGet(9)))
+        DbCloseArea("infer_res")
+
+        // 4. Memory variables (PRIVATE MemVars) and X# LOCAL variables in projections.
+        PRIVATE pnMemInt := 77
+        PRIVATE pcMemStr := "HelloMem"
+        PRIVATE pdMemDate := {^2026-03-14}
+        PRIVATE pyMemCurr := $99.50
+        PRIVATE plMemFlag := .T.
+        LOCAL localInt := 42 AS INT
+        LOCAL localStr := "LocalTxt" AS STRING
+        SELECT m.pnMemInt AS MemInt, m.pcMemStr AS MemStr, m.pdMemDate AS MemDate, ;
+            m.pyMemCurr AS MemCurr, m.plMemFlag AS MemFlag, localInt AS LocInt, localStr AS LocStr ;
+            FROM infer_src WHERE Id = 1 INTO CURSOR infer_res
+        VAR varSchema := DbStruct()
+        VerifySchemaColumn(varSchema, 1, "I", 4, 0, FALSE)
+        VerifySchemaColumn(varSchema, 2, "C", 8, 0, FALSE)
+        VerifySchemaColumn(varSchema, 3, "D", 8, 0, FALSE)
+        VerifySchemaColumn(varSchema, 4, "Y", 8, 0, FALSE)
+        VerifySchemaColumn(varSchema, 5, "L", 1, 0, FALSE)
+        VerifySchemaColumn(varSchema, 6, "I", 4, 0, TRUE)
+        VerifySchemaColumn(varSchema, 7, "C", 8, 0, TRUE)
+        VerifyTable(1, "MemVar and LOCAL values should round-trip with exact types", TRUE, ;
+            {{77, "HelloMem", {^2026-03-14}, $99.50, .T., localInt, localStr}})
+
+        // 5. Dynamic / first-row UDF inference — streaming with leading NULL row & mixed types.
+        SELECT Id, SqlDynamicIntUdf(Id) AS DynInt, SqlDynamicStringUdf(Id) AS DynStr, ;
+            SqlDynamicDateUdf(Id) AS DynDate, SqlDynamicDateTimeUdf(Id) AS DynDt, ;
+            SqlDynamicCurrencyUdf(Id) AS DynCurr, SqlDynamicDecimalUdf(Id) AS DynDec, ;
+            SqlDynamicLogicUdf(Id) AS DynLog ;
+            FROM infer_src INTO CURSOR infer_res
+        VAR dynSchema := DbStruct()
+        VerifySchemaColumn(dynSchema, 2, "I", 4, 0, TRUE)
+        VerifySchemaColumn(dynSchema, 3, "C", 5, 0, TRUE)
+        VerifySchemaColumn(dynSchema, 4, "D", 8, 0, TRUE)
+        VerifySchemaColumn(dynSchema, 5, "T", 8, 0, TRUE)
+        VerifySchemaColumn(dynSchema, 6, "Y", 8, 0, TRUE)
+        VerifySchemaColumn(dynSchema, 7, "N", 20, 6, TRUE)
+        VerifySchemaColumn(dynSchema, 8, "L", 1, 0, TRUE)
+        Xunit.Assert.Equal(3, (INT)RecCount())
+        DbGoTop()
+        Xunit.Assert.Equal(1, (INT)FieldGet(1))
+        Xunit.Assert.True(IsNull(FieldGet(2)) .AND. IsNull(FieldGet(3)) .AND. IsNull(FieldGet(4)))
+        DbSkip()
+        Xunit.Assert.Equal(2, (INT)FieldGet(1))
+        Xunit.Assert.Equal(200, (INT)FieldGet(2))
+        Xunit.Assert.Equal("val_2", (STRING)FieldGet(3))
+        Xunit.Assert.True((DATE)FieldGet(4) == {^2025-06-17})
+        Xunit.Assert.Equal((CURRENCY)24.6912m, (CURRENCY)FieldGet(6))
+        Xunit.Assert.True((LOGIC)FieldGet(8))
+        DbSkip()
+        Xunit.Assert.Equal(3, (INT)FieldGet(1))
+        Xunit.Assert.Equal(300, (INT)FieldGet(2))
+        DbCloseArea("infer_res")
+
+        // 6. Dynamic UDF returning >254-char string promotes to Memo without truncation.
+        CREATE CURSOR infer_memo_src (Id I)
+        INSERT INTO infer_memo_src VALUES (100)
+        SELECT SqlDynamicStringUdf(Id) AS LongVal FROM infer_memo_src INTO CURSOR infer_res
+        VerifySchemaColumn(DbStruct(), 1, "M", 4, 0, TRUE)
+        DbGoTop()
+        Xunit.Assert.Equal(270, ((STRING)FieldGet(1)):Length)
+        DbCloseArea("infer_res")
+
+        // 7. Buffered ORDER BY + TOP + DISTINCT + GROUP BY + MAX(UDF) with dynamic projections.
+        SELECT TOP 2 Id, SqlDynamicIntUdf(Id) AS DynInt FROM infer_src ORDER BY Id DESC INTO CURSOR infer_res
+        VerifySchemaColumn(DbStruct(), 2, "I", 4, 0, TRUE)
+        VerifyTable(2, "Buffered ORDER BY + TOP dynamic UDF should resolve types and sort", TRUE, ;
+            {{3, 300}, {2, 200}})
+
+        SELECT DISTINCT Active, MAX(SqlDynamicStringUdf(Id)) AS MaxDyn ;
+            FROM infer_src GROUP BY Active ORDER BY Active INTO CURSOR infer_res
+        VerifySchemaColumn(DbStruct(), 2, "C", 5, 0, TRUE)
+        VerifyTable(2, "Grouped MAX(UDF) should infer dynamic string type", TRUE, ;
+            {{.F., "val_2"}, {.T., "val_3"}})
+
+        // 8. Self-replacing cursor and work-area reuse with dynamic projections.
+        CREATE CURSOR infer_self (Id I)
+        INSERT INTO infer_self VALUES (1)
+        INSERT INTO infer_self VALUES (2)
+        LOCAL selfArea := (DWORD)Select("infer_self") AS DWORD
+        SELECT Id, SqlDynamicIntUdf(Id) AS DynInt FROM infer_self INTO CURSOR infer_self
+        Xunit.Assert.Equal(selfArea, (DWORD)Select("infer_self"))
+        VerifySchemaColumn(DbStruct(), 2, "I", 4, 0, TRUE)
+        VerifyTable(2, "Self-replacing dynamic projection should retain values and work area", FALSE, ;
+            {{1, .NULL.}, {2, 200}})
+
+        // 9. 0-row and all-NULL dynamic UDF queries fall back to C(50) NULL; 0-row does not invoke UDF.
+        SqlDynamicNullUdfCalls := 0
+        SELECT SqlDynamicNullOnlyUdf(Id) AS EmptyDyn FROM infer_src WHERE Id < 0 INTO CURSOR infer_res
+        VerifySchemaColumn(DbStruct(), 1, "C", 50, 0, TRUE)
+        Xunit.Assert.Equal(0, (INT)_TALLY)
+        Xunit.Assert.Equal(0, SqlDynamicNullUdfCalls)
+        DbCloseArea("infer_res")
+
+        SELECT Id, SqlDynamicNullOnlyUdf(Id) AS AllNullDyn FROM infer_src ORDER BY Id INTO CURSOR infer_res
+        VerifySchemaColumn(DbStruct(), 2, "C", 50, 0, TRUE)
+        VerifyTable(3, "All-NULL dynamic projection should keep all rows", TRUE, ;
+            {{1, .NULL.}, {2, .NULL.}, {3, .NULL.}})
+
+        // 10. Derived table and correlated scalar subquery with newly inferred functions & dynamic UDFs.
+        SELECT d.Id, d.UpName, d.DynInt FROM ;
+            (SELECT Id, UPPER(Name) AS UpName, SqlDynamicIntUdf(Id) AS DynInt FROM infer_src) d ;
+            WHERE d.Id = 2 INTO CURSOR infer_res
+        VerifySchemaColumn(DbStruct(), 2, "C", 12, 0, FALSE)
+        VerifySchemaColumn(DbStruct(), 3, "I", 4, 0, TRUE)
+        VerifyTable(1, "Derived table should carry static and dynamic types to parent SELECT", TRUE, ;
+            {{2, "BOB", 200}})
+
+        SELECT s.Id, (SELECT UPPER(i.Name) FROM infer_src i WHERE i.Id = s.Id) AS CorUp, ;
+            (SELECT NVL(i.NullPrice, 0) FROM infer_src i WHERE i.Id = s.Id) AS CorNvl ;
+            FROM infer_src s ORDER BY s.Id INTO CURSOR infer_res
+        VerifySchemaColumn(DbStruct(), 2, "C", 12, 0, TRUE)
+        VerifySchemaColumn(DbStruct(), 3, "N", 8, 2, TRUE)
+        VerifyTable(3, "Correlated scalar subqueries should infer function projection types", TRUE, ;
+            {{1, "ALICE", 0.00}, {2, "BOB", 15.75}, {3, "CHARLIE", 5.00}})
+
+        // 11. Negative case: dynamic UDF error cleans up target cursor and restores caller work area.
+        DbSelectArea("infer_src")
+        LOCAL callerArea := VoDbGetSelect() AS DWORD
+        LOCAL udfFailed := FALSE AS LOGIC
+        TRY
+            SELECT Id, SqlDynamicThrowUdf(Id) AS Boom FROM infer_src INTO CURSOR infer_boom
+        CATCH ex AS Error
+            Xunit.Assert.Contains("Dynamic UDF error", ex:Message)
+            udfFailed := TRUE
+        END TRY
+        Xunit.Assert.True(udfFailed)
+        Xunit.Assert.False(Used("infer_boom"))
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+    FINALLY
+        FOREACH VAR aliasName IN <STRING>{"infer_boom", "infer_self", "infer_memo_src", "infer_res", "infer_src"}
+            IF Used(aliasName)
+                DbCloseArea(aliasName)
+            ENDIF
+        NEXT
+        DbSelectArea(previousArea)
+    END TRY
     RETURN

@@ -177,66 +177,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FOR LOCAL fieldIndex := 1 AS DWORD TO mergedSchema:Length
             LOCAL firstField := (ARRAY)mergedSchema[fieldIndex] AS ARRAY
             LOCAL nextField := (ARRAY)nextSchema[fieldIndex] AS ARRAY
-            LOCAL firstType := ((STRING)firstField[2]):ToUpperInvariant() AS STRING
-            LOCAL nextType := ((STRING)nextField[2]):ToUpperInvariant() AS STRING
-            LOCAL firstCode := firstType:Substring(0, 1) AS STRING
-            LOCAL nextCode := nextType:Substring(0, 1) AS STRING
-
-            LOCAL firstFlags := IIF(firstField:Length >= 6, (LONG)firstField[6], 0) AS LONG
-            LOCAL nextFlags := IIF(nextField:Length >= 6, (LONG)nextField[6], 0) AS LONG
-            LOCAL mergedFlags := firstFlags | (nextFlags & (LONG)DBFFieldFlags.Nullable) AS LONG
-            firstField[6] := mergedFlags
-
-            LOCAL firstNumeric := "NIYFB":Contains(firstCode) AS LOGIC
-            LOCAL nextNumeric := "NIYFB":Contains(nextCode) AS LOGIC
-            LOCAL firstText := firstCode == "C" .OR. firstCode == "V" .OR. firstCode == "M" AS LOGIC
-            LOCAL nextText := nextCode == "C" .OR. nextCode == "V" .OR. nextCode == "M" AS LOGIC
-
-            IF firstText .AND. nextText
-                IF firstCode == "M" .OR. nextCode == "M"
-                    firstField[2] := "M"
-                    firstField[3] := 4
-                    firstField[4] := 0
-                ELSE
-                    LOCAL maxWidth := Math.Max((INT)firstField[3], (INT)nextField[3]) AS INT
-                    IF maxWidth > 254
-                        firstField[2] := "M"
-                        firstField[3] := 4
-                        firstField[4] := 0
-                    ELSE
-                        firstField[2] := IIF(firstCode == "V" .OR. nextCode == "V", "V", "C")
-                        firstField[3] := maxWidth
-                        firstField[4] := 0
-                    ENDIF
-                ENDIF
-                LOOP
-            ENDIF
-
-            IF firstNumeric .AND. nextNumeric
-                IF firstCode == nextCode .AND. firstCode == "I"
-                    LOOP
-                ENDIF
-                IF firstCode == "Y" .AND. nextCode == "Y"
-                    LOOP
-                ENDIF
-                LOCAL w1 := IIF(firstCode == "I", 11, IIF(firstCode == "Y", 16, (INT)firstField[3])) AS INT
-                LOCAL d1 := IIF(firstCode == "I", 0, IIF(firstCode == "Y", 4, (INT)firstField[4])) AS INT
-                LOCAL w2 := IIF(nextCode == "I", 11, IIF(nextCode == "Y", 16, (INT)nextField[3])) AS INT
-                LOCAL d2 := IIF(nextCode == "I", 0, IIF(nextCode == "Y", 4, (INT)nextField[4])) AS INT
-                LOCAL int1 := w1 - IIF(d1 > 0, d1 + 1, 0) AS INT
-                LOCAL int2 := w2 - IIF(d2 > 0, d2 + 1, 0) AS INT
-                LOCAL mergedDec := Math.Max(d1, d2) AS INT
-                LOCAL mergedInt := Math.Max(int1, int2) AS INT
-                LOCAL mergedWidth := Math.Min(20, mergedInt + IIF(mergedDec > 0, mergedDec + 1, 0)) AS INT
-                firstField[2] := "N"
-                firstField[3] := Math.Max(mergedWidth, mergedDec + IIF(mergedDec > 0, 2, 1))
-                firstField[4] := mergedDec
-                LOOP
-            ENDIF
-
-            IF firstCode != nextCode
+            IF !TryWidenFieldDefinitions(firstField, nextField, OUT VAR mergedField)
+                LOCAL firstType := ((STRING)firstField[2]):ToUpperInvariant() AS STRING
+                LOCAL nextType := ((STRING)nextField[2]):ToUpperInvariant() AS STRING
                 THROW Error{"UNION column " + fieldIndex:ToString() + " has incompatible types " + firstType + " and " + nextType}
             ENDIF
+            firstField[2] := mergedField[2]
+            firstField[3] := mergedField[3]
+            firstField[4] := mergedField[4]
+            firstField[6] := mergedField[6]
         NEXT
         RETURN
 

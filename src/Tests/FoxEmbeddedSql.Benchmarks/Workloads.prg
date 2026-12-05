@@ -659,3 +659,23 @@ FUNCTION TinyJoinCrossoverBenchmark(warmups AS INT, iterations AS INT) AS VOID
     Console.WriteLine("  Indexed 4 x 28")
     ReportBenchmark(query + destination, "tiny_bench_res", warmups, iterations, { => VerifyResultCount(4) }, TRUE)
     RETURN
+
+FUNCTION SmallerLeftHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR small_hash_l (K I)
+    FOR VAR i := 1 TO 32
+        INSERT INTO small_hash_l VALUES (i)
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM small_hash_l l JOIN small_hash_r r ON l.K = r.K INTO CURSOR SmallHashResult" AS STRING
+    FOR VAR dense := 0 TO 1
+        CREATE CURSOR small_hash_r (K I)
+        FOR VAR i := 1 TO 30000
+            VAR key := IIF(dense == 0, i, (i % 32) + 1)
+            INSERT INTO small_hash_r VALUES (key)
+        NEXT
+        LOCAL expected := IIF(dense == 0, 32, 30000) AS INT
+        Console.WriteLine(IIF(dense == 0, "  Sparse matches", "  Dense matches"))
+        ReportBenchmark(query, "SmallHashResult", warmups, iterations, ;
+            { => VerifyResultCount(expected) }, FALSE, { disabled => CheckOptimizerCounter("LeftBuildHashJoins") })
+        DbCloseArea("small_hash_r")
+    NEXT
+    RETURN

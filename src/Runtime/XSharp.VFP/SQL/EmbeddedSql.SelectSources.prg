@@ -516,24 +516,39 @@ END CLASS
 
 INTERNAL CLASS SqlSelectSourceSet
     INTERNAL TableNames AS ARRAY
-    PRIVATE _originalAreas AS ARRAY
+    PRIVATE _openedAreas AS List<IRdd>
 
-    INTERNAL CONSTRUCTOR(tableNames AS ARRAY, originalAreas AS ARRAY)
-        SELF:TableNames := tableNames
-        SELF:_originalAreas := originalAreas
+    INTERNAL CONSTRUCTOR()
+        SELF:TableNames := {}
+        SELF:_openedAreas := List<IRdd>{}
         RETURN
 
-    // This method is deliberately called only after successful execution.
-    // SELECT currently keeps newly opened sources open when execution fails.
-    INTERNAL METHOD CloseNewlyOpenedSources() AS VOID
-        FOR LOCAL i := 1 AS DWORD TO ALen(SELF:TableNames)
-            IF !SELF:_originalAreas[i]
-                VAR rdd := SqlWorkarea.TryGetRdd((STRING)SELF:TableNames[i])
-                IF rdd != NULL
-                    RuntimeState.Workareas:CloseArea(rdd:Area)
+    INTERNAL METHOD OpenSource(tableName AS STRING) AS VOID
+        IF Used(tableName)
+            DbSelectArea(tableName)
+        ELSE
+            TRY
+                IF !FoxEmbeddedSQL.OpenArea(tableName)
+                    THROW Error{"Could not open table: " + tableName}
                 ENDIF
+            FINALLY
+                VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+                IF rdd != NULL
+                    SELF:_openedAreas:Add(rdd)
+                ENDIF
+            END TRY
+        ENDIF
+        AAdd(SELF:TableNames, tableName)
+        RETURN
+
+    INTERNAL METHOD CloseNewlyOpenedSources() AS VOID
+        FOR LOCAL i := SELF:_openedAreas:Count - 1 AS INT DOWNTO 0
+            VAR rdd := SELF:_openedAreas[i]
+            IF rdd:Area > 0 .AND. Object.ReferenceEquals(RuntimeState.Workareas:GetRDD(rdd:Area), rdd)
+                RuntimeState.Workareas:CloseArea(rdd:Area)
             ENDIF
         NEXT
+        SELF:_openedAreas:Clear()
         RETURN
 END CLASS
 
@@ -1069,28 +1084,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN SqlSelectAccessFallbackReason.NoSelectiveCandidates
 
     PRIVATE STATIC METHOD PrepareSelectSources(tableList AS IList<STRING>) AS SqlSelectSourceSet
-        LOCAL tableNames AS ARRAY
-        LOCAL originalAreas AS ARRAY
-        tableNames := {}
-        originalAreas := {}
-
-        FOREACH VAR tableName IN tableList
-            // Selecting an already open source is observable. Keep the same
-            // source order and selection side effects as the original loop.
-            LOCAL wasAlreadyOpen := Used(tableName) AS LOGIC
-            IF wasAlreadyOpen
-                DbSelectArea(tableName)
-            ENDIF
-            AAdd(originalAreas, wasAlreadyOpen)
-
-            IF !wasAlreadyOpen .AND. !OpenArea(tableName)
-                THROW Error{"Could not open table: " + tableName}
-            ENDIF
-
-            AAdd(tableNames, tableName)
-        NEXT
-
-        RETURN SqlSelectSourceSet{tableNames, originalAreas}
+        VAR sources := SqlSelectSourceSet{}
+        TRY
+            FOREACH VAR tableName IN tableList
+                sources:OpenSource(tableName)
+            NEXT
+            RETURN sources
+        CATCH
+            sources:CloseNewlyOpenedSources()
+            THROW
+        END TRY
 END CLASS
 
 END NAMESPACE

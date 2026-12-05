@@ -53,3 +53,9 @@ An engine-mode compatibility setting and bounded sorting for ordered `TOP` are d
 ## Implicit MACHINE ordering of grouped text
 
 Grouping treats trailing spaces as padding and keeps tabs significant. With `AB` and `AB` followed by a tab stored in a `C(6)` column, Visual FoxPro 9.0.7423 placed the tab group first when `GROUP BY` had no `ORDER BY`. X# sorts the trimmed byte keys and places the shorter `AB` key first. This implicit ordering difference is deferred.
+
+## Work areas for automatically opened SELECT sources
+
+X# closes DBF work areas opened by SELECT when execution finishes or fails, including when a later source cannot be opened. Work areas already open before SELECT stay open on source acquisition failure.
+
+In a VFP 9 check, a successful SELECT into a cursor left the automatically opened DBF alias open. A SELECT with an unknown field in its WHERE clause raised error 1806, left the DBF alias open, and kept the caller's work area selected. X# releases the DBF in both cases. VFP opened a file picker when a later source was missing, so its work-area state after cancellation remains unverified.

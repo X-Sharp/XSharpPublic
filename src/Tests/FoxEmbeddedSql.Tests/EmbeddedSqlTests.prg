@@ -58,6 +58,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RunInEmbeddedSqlScope({ => TestCreate() }, FALSE)
             RETURN
 
+        [Fact];
+        PUBLIC METHOD CreateAutoIncrement() AS VOID
+            RunInEmbeddedSqlScope({ => TestCreateAutoIncrement() }, FALSE)
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD CorrelatedExists(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestCorrelatedExists() }, disableOptimizations)

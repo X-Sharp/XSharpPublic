@@ -187,32 +187,15 @@ PARTIAL CLASS SQLParser
         SELF:SetError("Unsupported table constraint in CREATE TABLE", token)
         RETURN FALSE
 
-    PRIVATE METHOD PromoteAutoIncrementStepAhead() AS VOID
-        LOCAL nLevel := 0 AS LONG
-        LOCAL nToken := 1 AS LONG
-        DO WHILE SELF:Lt(nToken) != NULL
-            SWITCH SELF:La(nToken)
-            CASE XTokenType.LPAREN
-                nLevel += 1
-            CASE XTokenType.RPAREN
-                IF nLevel == 0
-                    RETURN
-                ENDIF
-                nLevel -= 1
-            CASE XTokenType.COMMA
-                IF nLevel == 0
-                    RETURN
-                ENDIF
-            OTHERWISE
-                IF nLevel == 0 .AND. ;
-                   SELF:IdentifierTokenType(nToken, XTokenType.STEP) == XTokenType.STEP
-                    SELF:Promote(nToken, XTokenType.STEP)
-                    RETURN
-                ENDIF
-            END SWITCH
-            nToken += 1
-        ENDDO
-        RETURN
+    PRIVATE METHOD ParseAutoIncrementInteger(value OUT LONG) AS LOGIC
+        LOCAL signText := "" AS STRING
+        IF SELF:Matches(XTokenType.PLUS) .OR. SELF:Matches(XTokenType.MINUS)
+            signText := SELF:ConsumeAndGet():Text
+        ENDIF
+        value := 0
+        RETURN SELF:ExpectAndGet(XTokenType.NUMERIC_CONST, OUT VAR number) .AND. ;
+            Int32.TryParse(signText + number:Text, System.Globalization.NumberStyles.AllowLeadingSign, ;
+                System.Globalization.CultureInfo.InvariantCulture, OUT value)
 
     #region Worker Methods
     METHOD ParseAlterTable() AS FoxAlterTableContext
@@ -445,6 +428,10 @@ PARTIAL CLASS SQLParser
             ENDIF
         next
         foreach var column in table:Columns
+            IF column:IsAutoIncrement .AND. (column:FieldType != DbFieldType.Integer .OR. column:IsNullable)
+                SELF:SetError("AUTOINC requires a nonnullable integer column")
+                RETURN FALSE
+            ENDIF
             column:Table := table
         next
 
@@ -559,22 +546,23 @@ PARTIAL CLASS SQLParser
                 endif
                 LOOP
             CASE XTokenType.AUTOINC
+                IF sqlField:IsAutoIncrement
+                    SELF:SetError("Duplicate AUTOINC clause")
+                    RETURN FALSE
+                ENDIF
                 SELF:Consume()
                 sqlField:Flags |= DBFFieldFlags.AutoIncrement
                 sqlField:NextValue := 1
                 sqlField:StepValue := 1
                 IF SELF:TryPromote(OUT VAR _, XTokenType.NEXTVALUE)
-                    SELF:PromoteAutoIncrementStepAhead()
-                    var exprStr := SELF:ParseExpressionContext():ToString()
-                    IF Int32.TryParse(exprStr, out var nextval)
+                    IF SELF:ParseAutoIncrementInteger(OUT VAR nextval) .AND. nextval != Int32.MinValue
                         sqlField:NextValue := nextval
                     ELSE
                         SELF:SetError("Expected NextValue")
                         RETURN FALSE
                     endif
-                    IF SELF:Expect(XTokenType.STEP)
-                        var stepStr:= SELF:ParseExpressionContext():ToString()
-                        IF Int32.TryParse(stepStr, out var stepval)
+                    IF SELF:TryPromote(OUT VAR _, XTokenType.STEP)
+                        IF SELF:ParseAutoIncrementInteger(OUT VAR stepval) .AND. stepval >= 1 .AND. stepval <= Byte.MaxValue
                             sqlField:StepValue := stepval
                         ELSE
                             SELF:SetError("Expected StepValue")

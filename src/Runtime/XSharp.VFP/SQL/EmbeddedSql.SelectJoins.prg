@@ -39,7 +39,7 @@ INTERNAL CLASS SqlSelectJoinPlan
         RETURN
 END CLASS
 
-// Hashes the incoming source once, then probes it for each already-positioned
+// Stores incoming record numbers by equality key and probes them for each positioned
 // left row. Values stored in the buckets are physical record numbers so the
 // normal join executor can preserve the RDD's row identity and ordering.
 INTERNAL CLASS SqlJoinHashLookup
@@ -73,7 +73,7 @@ INTERNAL CLASS SqlJoinHashLookup
         RETURN EmptyMatches
 
     INTERNAL METHOD CreateCursor(outerTable AS STRING, outerCandidates := NULL AS IList<LONG>) AS SqlHashJoinCursor
-        RETURN SqlHashJoinCursor{outerTable, SELF:_outerKeyPlans, SELF:_buckets, outerCandidates}
+        RETURN SqlHashJoinCursor{outerTable, SELF, outerCandidates}
 END CLASS
 
 // Uses any eligible simple-field CDX order on the incoming source to probe one
@@ -395,7 +395,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
         innerTable AS STRING, innerRecords AS IList<LONG>, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlJoinHashLookup
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, ;
+        buildLeft := FALSE AS LOGIC, getOuterRecords := NULL AS Func<IList<LONG>>) AS SqlJoinHashLookup
         IF !SqlOptimizationsEnabled()
             RETURN NULL
         ENDIF
@@ -443,31 +444,78 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
 
         VAR buckets := Dictionary<USUAL[],List<LONG>>{SqlEqualityKeyComparer{}}
+        LOCAL leftBuilt := FALSE AS LOGIC
+        IF buildLeft
+            VAR outerRdd := SqlWorkarea.TryGetRdd(outerTables[0])
+            VAR savedArea := RuntimeState.CurrentWorkarea
+            VAR savedRecNo := (LONG)outerRdd:RecNo
+            VAR wasBof := outerRdd:BoF
+            VAR wasEof := outerRdd:EoF
+            TRY
+                VAR outerRecords := getOuterRecords()
+                IF outerRecords != NULL
+                    FOREACH VAR recNo IN outerRecords
+                        outerRdd:GoTo((DWORD)recNo)
+                        AddLeftJoinKey(outerKeyPlans, buckets)
+                    NEXT
+                ELSE
+                    outerRdd:GoTop()
+                    DO WHILE !outerRdd:EoF
+                        AddLeftJoinKey(outerKeyPlans, buckets)
+                        outerRdd:Skip(1)
+                    ENDDO
+                ENDIF
+                leftBuilt := TRUE
+            CATCH AS Exception
+                buckets:Clear()
+            FINALLY
+                RestoreRecordPosition(outerRdd, savedRecNo, wasBof, wasEof)
+                SqlWorkarea.SelectAreaFast(savedArea)
+            END TRY
+        ENDIF
+        LOCAL probeKey := IIF(leftBuilt, USUAL[]{keyPairs:Count}, NULL) AS USUAL[]
         TRY
             IF innerRecords != NULL
                 FOREACH VAR recordNumber IN innerRecords
-                    AddJoinHashRecord(innerRdd, recordNumber, innerFieldPositions, buckets, FALSE)
+                    AddJoinHashRecord(innerRdd, recordNumber, innerFieldPositions, buckets, FALSE, probeKey)
                 NEXT
             ELSE
                 innerRdd:GoTop()
                 DO WHILE !innerRdd:EoF
                     VAR recordNumber := (LONG)innerRdd:RecNo
-                    AddJoinHashRecord(innerRdd, recordNumber, innerFieldPositions, buckets, TRUE)
+                    AddJoinHashRecord(innerRdd, recordNumber, innerFieldPositions, buckets, TRUE, probeKey)
                     innerRdd:Skip(1)
                 ENDDO
+            ENDIF
+            IF leftBuilt
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.LeftBuildHashJoins)
             ENDIF
             RETURN SqlJoinHashLookup{outerKeyPlans, buckets}
         CATCH AS Exception
             RETURN NULL
         END TRY
 
+    PRIVATE STATIC METHOD AddLeftJoinKey(plans AS IList<SqlExpressionPlan>, ;
+        buckets AS Dictionary<USUAL[],List<LONG>>) AS VOID
+        VAR key := USUAL[]{plans:Count}
+        FOR LOCAL i := 1 AS INT TO plans:Count
+            key[i] := plans[i - 1]:Value()
+            IF key[i]:IsNull
+                RETURN
+            ENDIF
+        NEXT
+        IF !buckets:ContainsKey(key)
+            buckets:Add(key, List<LONG>{})
+        ENDIF
+        RETURN
+
     PRIVATE STATIC METHOD AddJoinHashRecord(innerRdd AS IRdd, recordNumber AS LONG, ;
         innerFieldPositions AS INT[], buckets AS Dictionary<USUAL[],List<LONG>>, ;
-        sourceRecordIsCurrent AS LOGIC) AS VOID
+        sourceRecordIsCurrent AS LOGIC, probeKey := NULL AS USUAL[]) AS VOID
         IF !sourceRecordIsCurrent
             innerRdd:GoTo((DWORD)recordNumber)
         ENDIF
-        VAR key := USUAL[]{innerFieldPositions:Length}
+        VAR key := IIF(probeKey != NULL, probeKey, USUAL[]{innerFieldPositions:Length})
         FOR LOCAL i := 1 AS INT TO innerFieldPositions:Length
             key[i] := USUAL{innerRdd:GetValue(innerFieldPositions[i])}
             IF key[i]:IsNull
@@ -476,7 +524,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         IF buckets:TryGetValue(key, OUT VAR bucket)
             bucket:Add(recordNumber)
-        ELSE
+        ELSEIF probeKey == NULL
             VAR newBucket := List<LONG>{}
             newBucket:Add(recordNumber)
             buckets[key] := newBucket
@@ -601,7 +649,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         innerRecords AS IList<LONG>, innerCandidateBitmap AS RecordBitmap, ;
         getHashInnerRecords AS Func<IList<LONG>>, ;
         indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS VOID
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, ;
+        getLeftBuildRecords := NULL AS Func<IList<LONG>>) AS VOID
         indexLookup := NULL
         hashLookup := NULL
         IF outerEstCount <= 0 .OR. innerEstCount <= 0
@@ -622,7 +671,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL hashInner := IIF(innerRecords != NULL, innerRecords, ;
                 IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
             hashLookup := TryCreateJoinHashLookup(onClause, whereClause, allowWhereEquiKeys, ;
-                tableAliases, outerTables, innerTable, hashInner, nullExtendedTables)
+                tableAliases, outerTables, innerTable, hashInner, nullExtendedTables, ;
+                outerEstCount < innerEstCount .AND. getLeftBuildRecords != NULL, getLeftBuildRecords)
         ELSE
             LOCAL hashInner := IIF(innerRecords != NULL, innerRecords, ;
                 IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
@@ -729,11 +779,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     multiTableWhereCandidates:TryGetBitmap(innerTable, OUT VAR candidateInnerBitmap), ;
                     candidateInnerBitmap, NULL) AS RecordBitmap
 
+                LOCAL getLeftBuildRecords := NULL AS Func<IList<LONG>>
+                IF outerEst < innerEst .AND. CanPruneCrossTableOr(selectCtx) .AND. ;
+                   !ContainsPotentiallyVolatileExpression(selectCtx:TopExpression) .AND. ;
+                   SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
+                   SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
+                    getLeftBuildRecords := { => IIF(multiTableWhereCandidates != NULL, ;
+                        multiTableWhereCandidates:GetOrMaterializeRows(outerTable), NULL) }
+                ENDIF
                 TrySelectJoinLookup(selectCtx:Joins[0]:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
                     selectCtx:TableAliases, outerTables, innerTable, outerEst, innerEst, ;
                     NULL, innerBitmap, ;
                     { => IIF(multiTableWhereCandidates != NULL, multiTableWhereCandidates:GetOrMaterializeRows(innerTable), NULL) }, ;
-                    OUT indexLookup, OUT VAR hashLookup)
+                    OUT indexLookup, OUT VAR hashLookup, NULL, getLeftBuildRecords)
 
                 IF indexLookup != NULL
                     System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)

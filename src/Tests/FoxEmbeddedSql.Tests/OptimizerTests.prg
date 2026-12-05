@@ -3010,3 +3010,66 @@ FUNCTION TestTinyJoinCrossover() AS VOID
         SetDeleted(savedDeleted)
     END TRY
     RETURN
+
+FUNCTION TestSmallerLeftHashJoin() AS VOID
+    CREATE CURSOR small_hash_l (Id I, K I NULL, Part I)
+    CREATE CURSOR small_hash_r (Id I, K I NULL, Part I)
+    INSERT INTO small_hash_l VALUES (10, 2, 8)
+    INSERT INTO small_hash_l VALUES (20, 2, 8)
+    INSERT INTO small_hash_l VALUES (30, NULL, 8)
+    INSERT INTO small_hash_r VALUES (1, 2, 8)
+    INSERT INTO small_hash_r VALUES (2, 2, 8)
+    INSERT INTO small_hash_r VALUES (3, 2, 9)
+    INSERT INTO small_hash_r VALUES (4, NULL, 8)
+    FOR VAR i := 5 TO 30
+        INSERT INTO small_hash_r VALUES (i, i, 8)
+    NEXT
+    LOCAL before := SqlOptimizationCount("LeftBuildHashJoins") AS INT
+    SELECT l.Id AS Lid, r.Id AS Rid FROM small_hash_l l JOIN small_hash_r r ;
+        ON l.K = r.K AND l.Part = r.Part INTO CURSOR SmallHashResult
+    Xunit.Assert.Equal(4, (INT)_TALLY)
+    VerifySqlOptimization("LeftBuildHashJoins", before)
+    VerifyTable(4, "Duplicate composite keys preserve left-major order", TRUE, {{10,1},{10,2},{20,1},{20,2}})
+    before := SqlOptimizationCount("LeftBuildHashJoins")
+    SELECT TOP 2 l.Id AS Lid, r.Id AS Rid FROM small_hash_l l, small_hash_r r ;
+        WHERE l.K = r.K AND l.Part = r.Part AND l.Id + r.Id > 11 INTO CURSOR SmallHashResult
+    VerifySqlOptimization("LeftBuildHashJoins", before)
+    VerifyTable(2, "Comma join preserves residual predicate and TOP order", TRUE, {{10,2},{20,1}})
+    before := SqlOptimizationCount("LeftBuildHashJoins")
+    SELECT r.Id AS Rid, l.Id AS Lid FROM small_hash_r r JOIN small_hash_l l ;
+        ON r.K = l.K AND r.Part = l.Part INTO CURSOR SmallHashResult
+    Xunit.Assert.Equal(before, SqlOptimizationCount("LeftBuildHashJoins"))
+    VerifyTable(4, "Smaller right input preserves right-build planning", TRUE, {{1,10},{1,20},{2,10},{2,20}})
+    before := SqlOptimizationCount("LeftBuildHashJoins")
+    SELECT l.Id FROM small_hash_l l JOIN small_hash_r r ON l.K = r.Part ;
+        INTO CURSOR SmallHashResult
+    VerifySqlOptimization("LeftBuildHashJoins", before)
+    VerifyTable(0, "Left build with no matching keys", TRUE)
+    DbSelectArea("small_hash_r")
+    DbGoTo(1)
+    __DbDelete()
+    SET DELETED ON
+    SELECT l.Id AS Lid, r.Id AS Rid FROM small_hash_l l JOIN small_hash_r r ;
+        ON l.K = r.K AND l.Part = r.Part INTO CURSOR SmallHashResult
+    VerifyTable(2, "Left build honors SET DELETED ON", TRUE, {{10,2},{20,2}})
+    SET DELETED OFF
+    DbSelectArea("small_hash_r")
+    INDEX ON K TAG SmallHashK
+    before := SqlOptimizationCount("LeftBuildHashJoins")
+    SELECT l.Id AS Lid, r.Id AS Rid FROM small_hash_l l JOIN small_hash_r r ;
+        ON l.K = r.K AND l.Part = r.Part INTO CURSOR SmallHashResult
+    Xunit.Assert.Equal(before, SqlOptimizationCount("LeftBuildHashJoins"))
+    VerifyTable(4, "Join includes deleted records under SET DELETED OFF", TRUE, {{10,1},{10,2},{20,1},{20,2}})
+    DbSelectArea("small_hash_r")
+    Xunit.Assert.True(DbCreateOrder("HashId",, "Id"))
+    OrdSetFocus(0)
+    FOR VAR i := 40 TO 46
+        INSERT INTO small_hash_l VALUES (i, i, 8)
+    NEXT
+    before := SqlOptimizationCount("LeftBuildHashJoins")
+    SELECT r.Id AS Rid, l.Id AS Lid FROM small_hash_r r JOIN small_hash_l l ;
+        ON r.K = l.K AND r.Part = l.Part WHERE r.Id BETWEEN 1 AND 2 INTO CURSOR SmallHashResult
+    VerifySqlOptimization("LeftBuildHashJoins", before)
+    VerifyTable(4, "Indexed WHERE candidates can make the larger source the smaller build", TRUE, ;
+        {{1, 10}, {1, 20}, {2, 10}, {2, 20}})
+    RETURN

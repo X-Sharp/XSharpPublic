@@ -346,6 +346,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD SmallerLeftHashJoin(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestSmallerLeftHashJoin() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD TinyJoinCrossover(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestTinyJoinCrossover() }, disableOptimizations)
             RETURN

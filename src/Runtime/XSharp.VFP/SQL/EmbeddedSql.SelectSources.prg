@@ -320,24 +320,20 @@ END INTERFACE
 
 INTERNAL CLASS SqlHashJoinCursor IMPLEMENTS ISqlTwoTableJoinCursor
     PRIVATE _outerRdd AS IRdd
-    PRIVATE _outerKeyPlans AS IList<SqlExpressionPlan>
-    PRIVATE _keyBuckets AS Dictionary<USUAL[],List<LONG>>
+    PRIVATE _lookup AS SqlJoinHashLookup
     PRIVATE _outerCandidates AS IList<LONG>
     PRIVATE _outerCandidateIndex AS INT
-    PRIVATE _probeKey AS USUAL[]
     PRIVATE _currentBucket AS List<LONG>
     PRIVATE _bucketIndex AS INT
     PRIVATE _currentOuterRecNo AS LONG
     PRIVATE _started AS LOGIC
 
-    INTERNAL CONSTRUCTOR(outerTable AS STRING, outerKeyPlans AS IList<SqlExpressionPlan>, ;
-        keyBuckets AS Dictionary<USUAL[],List<LONG>>, outerCandidates := NULL AS IList<LONG>)
+    INTERNAL CONSTRUCTOR(outerTable AS STRING, lookup AS SqlJoinHashLookup, ;
+         outerCandidates := NULL AS IList<LONG>)
         SELF:_outerRdd := SqlWorkarea.GetRddRequired(outerTable, "hash join outer table")
-        SELF:_outerKeyPlans := outerKeyPlans
-        SELF:_keyBuckets := keyBuckets
+        SELF:_lookup := lookup
         SELF:_outerCandidates := outerCandidates
         SELF:_outerCandidateIndex := 0
-        SELF:_probeKey := USUAL[]{outerKeyPlans:Count}
         SELF:_currentBucket := NULL
         SELF:_bucketIndex := 0
         SELF:_currentOuterRecNo := 0
@@ -375,20 +371,8 @@ INTERNAL CLASS SqlHashJoinCursor IMPLEMENTS ISqlTwoTableJoinCursor
                 SELF:_currentOuterRecNo := (LONG)SELF:_outerRdd:RecNo
             ENDIF
 
-            SELF:_currentBucket := NULL
+            SELF:_currentBucket := SELF:_lookup:FindMatches()
             SELF:_bucketIndex := 0
-            LOCAL hasNullKey := FALSE AS LOGIC
-            FOR LOCAL keyIndex := 1 AS INT TO SELF:_outerKeyPlans:Count
-                VAR keyPart := SELF:_outerKeyPlans[keyIndex - 1]:Value()
-                SELF:_probeKey[keyIndex] := keyPart
-                IF keyPart:IsNull
-                    hasNullKey := TRUE
-                    EXIT
-                ENDIF
-            NEXT
-            IF !hasNullKey
-                SELF:_keyBuckets:TryGetValue(SELF:_probeKey, OUT SELF:_currentBucket)
-            ENDIF
         ENDDO
 END CLASS
 

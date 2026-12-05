@@ -4,7 +4,6 @@
 [SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics and numeric/currency precision (Decimal accumulation in SUM/AVG).
 [SELECT] Decide whether default cursor alias without INTO should remain QUERYRESULT (X# compatibility) or switch to VFP 9 Query (read-only), and whether TOP without ORDER BY / per-branch UNION TOP remain X# extensions.
 [SELECT] Verify VFP work-area state after cancelling the missing-source file picker in a multi-source SELECT.
-[DERIVED] Verify nested and multiple derived tables with grouping, ordering, UNION, aliases, and joins; expand coverage beyond basic derived UNION + ORDER BY.
 [SUBQUERY] Extend correlation beyond immediate-parent WHERE patterns to supported SELECT, HAVING, JOIN ON, and multi-level outer scopes, plus unqualified outer column references.
 [SUBQUERY] Expand decorrelation and memoization to correlated UNION subqueries and avoid per-row on-disk temp DBFs for remaining non-decorrelated scalar/IN subqueries.
 [DDL/DML] Implement CREATE TABLE/CURSOR parsed-but-ignored features: CREATE DBF, CODEPAGE = n, FROM ARRAY, AUTOINC NEXTVALUE/STEP, PRIMARY KEY/UNIQUE/FOREIGN KEY/REFERENCES/CHECK/DEFAULT persistence, exclusive open, and failure cleanup.

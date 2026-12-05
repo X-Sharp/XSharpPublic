@@ -3859,7 +3859,7 @@ FUNCTION TestIntermediateCursorCleanup() AS VOID
 
         LOCAL derivedFailureCaught := FALSE AS LOGIC
         TRY
-            SELECT d.MissingField FROM (SELECT Id FROM cleanup_left) d ;
+            SELECT d.MissingField FROM (SELECT n.Id FROM (SELECT Id FROM cleanup_left) n) d ;
                 INTO CURSOR cleanup_derived_failure READWRITE
         CATCH AS Exception
             derivedFailureCaught := TRUE
@@ -3869,6 +3869,25 @@ FUNCTION TestIntermediateCursorCleanup() AS VOID
         ENDIF
         VerifyTemporarySqlFiles(temporaryDirectory, "", ;
             "A failing parent query should dispose its derived-table cursor")
+
+        LOCAL laterDerivedFailureCaught := FALSE AS LOGIC
+        LOCAL callerArea := VoDbGetSelect() AS DWORD
+        LOCAL openAreas := XSharp.__FoxArray{} AS ARRAY
+        LOCAL beforeFailure := AUsed(openAreas) AS DWORD
+        TRY
+            SELECT a.Id FROM (SELECT Id FROM cleanup_left) a ;
+                INNER JOIN (SELECT n.Id FROM (SELECT Id FROM cleanup_right ;
+                    WHERE Id = (SELECT Id FROM cleanup_left)) n) b ;
+                ON a.Id = b.Id INTO CURSOR cleanup_later_derived_failure
+        CATCH ex AS Error
+            Xunit.Assert.Contains("more than one record", ex:Message, StringComparison.OrdinalIgnoreCase)
+            laterDerivedFailureCaught := TRUE
+        END TRY
+        Xunit.Assert.True(laterDerivedFailureCaught)
+        Xunit.Assert.False(Used("cleanup_later_derived_failure"))
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+        Xunit.Assert.Equal(beforeFailure, AUsed(openAreas))
+        VerifyTemporarySqlFiles(temporaryDirectory, "", "A later nested source failure should dispose earlier cursors")
 
         LOCAL scalarFailureCaught := FALSE AS LOGIC
         TRY
@@ -6402,4 +6421,70 @@ FUNCTION TestFlexibleSelectInto() AS VOID
         Xunit.Assert.False(Used("flexible_second"))
         Xunit.Assert.Equal(callerArea, VoDbGetSelect())
     END TRY
+    RETURN
+
+FUNCTION TestNestedDerivedSources() AS VOID
+    CREATE CURSOR nested_sales (Id I, Qty I NULL)
+    INSERT INTO nested_sales VALUES (1, 4)
+    INSERT INTO nested_sales VALUES (1, .NULL.)
+    INSERT INTO nested_sales VALUES (2, 1)
+    INSERT INTO nested_sales VALUES (3, 5)
+    CREATE CURSOR nested_keys (Id I)
+    INSERT INTO nested_keys VALUES (1)
+    INSERT INTO nested_keys VALUES (1)
+    INSERT INTO nested_keys VALUES (2)
+
+    LOCAL areas := XSharp.__FoxArray{} AS ARRAY
+    LOCAL initialCount := AUsed(areas) AS DWORD
+    LOCAL callerArea := VoDbGetSelect() AS DWORD
+    FOREACH VAR unionOp IN <STRING>{"UNION ALL", "UNION"}
+        VAR sql := "SELECT g.KeyId, g.Total, r.RightId FROM " + ;
+            "(SELECT x.Id AS KeyId, SUM(x.Qty) AS Total FROM nested_sales x " + ;
+            "GROUP BY x.Id HAVING SUM(x.Qty) >= 4) g " + ;
+            "LEFT JOIN (SELECT x.Id AS RightId FROM " + ;
+            "(SELECT Id FROM nested_keys " + unionOp + " SELECT Id FROM nested_keys WHERE Id = 1) x) r " + ;
+            "ON g.KeyId = r.RightId ORDER BY g.KeyId INTO CURSOR nested_result"
+        VAR parser := SQLParser{XTokenList{XSqlLexer{sql}:AllTokens()}}
+        Xunit.Assert.True(parser:ParseSelectStatement(OUT VAR query), parser:Error)
+        FOR LOCAL pass := 1 AS INT TO 2
+            XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(query)
+            IF unionOp == "UNION ALL"
+                VerifyTable(5, sql, FALSE, {{1, 4, 1}, {1, 4, 1}, {1, 4, 1}, {1, 4, 1}, {3, 5, .NULL.}})
+            ELSE
+                VerifyTable(2, sql, FALSE, {{1, 4, 1}, {3, 5, .NULL.}})
+            ENDIF
+            VAR schema := DbStruct()
+            Xunit.Assert.Equal("KEYID", Upper((STRING)schema[1][1]))
+            Xunit.Assert.Equal("TOTAL", Upper((STRING)schema[2][1]))
+            Xunit.Assert.Equal("RIGHTID", Upper((STRING)schema[3][1]))
+            Xunit.Assert.Equal("I", (STRING)schema[1][2])
+            Xunit.Assert.Equal("I:0", (STRING)schema[3][2])
+            DbCloseArea("nested_result")
+            Xunit.Assert.Equal(initialCount, AUsed(areas))
+        NEXT
+    NEXT
+
+    SELECT x.Id, r.RightId FROM nested_sales x ;
+        LEFT JOIN (SELECT x.Id AS RightId FROM ;
+            (SELECT Id FROM nested_keys WHERE Id < 0 ORDER BY Id DESC) x) r ;
+        ON x.Id = r.RightId ORDER BY x.Id INTO CURSOR nested_result
+    VerifyTable(4, "An empty nested source should NULL-extend every left row", FALSE, ;
+        {{1, .NULL.}, {1, .NULL.}, {2, .NULL.}, {3, .NULL.}})
+    DbCloseArea("nested_result")
+
+    DbSelectArea(callerArea)
+    LOCAL rejected := FALSE AS LOGIC
+    TRY
+        SELECT x.Id FROM nested_sales x ;
+            INNER JOIN (SELECT d.Id FROM ;
+                (SELECT k.Id FROM nested_keys k WHERE k.Id = x.Id) d) r ;
+            ON x.Id = r.Id INTO CURSOR nested_result
+    CATCH ex AS Error
+        Xunit.Assert.Contains("cannot be correlated", ex:Message, StringComparison.OrdinalIgnoreCase)
+        rejected := TRUE
+    END TRY
+    Xunit.Assert.True(rejected)
+    Xunit.Assert.False(Used("nested_result"))
+    Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+    Xunit.Assert.Equal(initialCount, AUsed(areas))
     RETURN

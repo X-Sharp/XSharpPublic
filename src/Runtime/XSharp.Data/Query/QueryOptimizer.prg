@@ -159,8 +159,9 @@ PUBLIC CLASS QueryOptimizer
     /// The caller must evaluate the complete predicate on the candidates.
     /// </summary>
     PUBLIC STATIC METHOD OptimizeQuery(query AS SqlExpressionContext, recordCount AS LONG, ;
-        tableAliases AS Dictionary<STRING, STRING>, indexOnly := FALSE AS LOGIC) AS RecordBitmap
-        VAR candidates := TryEvaluateExpression(query, recordCount, tableAliases, indexOnly)
+        tableAliases AS IDictionary<STRING, STRING>, indexOnly := FALSE AS LOGIC, ;
+        targetTable := NULL AS STRING) AS RecordBitmap
+        VAR candidates := TryEvaluateExpression(query, recordCount, tableAliases, indexOnly, targetTable)
         IF candidates != NULL
             RETURN candidates
         ENDIF
@@ -180,14 +181,14 @@ PUBLIC CLASS QueryOptimizer
     /// The caller must still evaluate the complete expression for every remaining row combination.
     /// </summary>
     PUBLIC STATIC METHOD OptimizeMultiTableQuery(query AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, ;
+        tableAliases AS IDictionary<STRING, STRING>, ;
         tableRecordCounts AS Dictionary<STRING, LONG>, ;
         indexOnly := FALSE AS LOGIC) AS QueryOptimizationPlan
 
         RETURN OptimizeMultiTableQuery(query, tableAliases, tableRecordCounts, indexOnly, FALSE)
 
     INTERNAL STATIC METHOD OptimizeMultiTableQuery(query AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, tableRecordCounts AS Dictionary<STRING, LONG>, ;
+        tableAliases AS IDictionary<STRING, STRING>, tableRecordCounts AS Dictionary<STRING, LONG>, ;
         indexOnly AS LOGIC, allowCrossTableOr AS LOGIC) AS QueryOptimizationPlan
 
         VAR plan := QueryOptimizationPlan{}
@@ -202,7 +203,7 @@ PUBLIC CLASS QueryOptimizer
                 IF !tableRecordCounts:TryGetValue(entry:Key, OUT VAR recordCount)
                     LOOP
                 ENDIF
-                VAR candidateBitmap := TryEvaluateConjunction(entry:Value, recordCount, tableAliases, indexOnly)
+                VAR candidateBitmap := TryEvaluateConjunction(entry:Value, recordCount, tableAliases, indexOnly, entry:Key)
                 IF candidateBitmap == NULL
                     LOOP
                 ENDIF
@@ -223,7 +224,7 @@ PUBLIC CLASS QueryOptimizer
         RETURN plan
 
     INTERNAL STATIC METHOD TryBuildIndependentOrBitmaps(expression AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING, STRING>, leftTable AS STRING, rightTable AS STRING, ;
+        aliases AS IDictionary<STRING, STRING>, leftTable AS STRING, rightTable AS STRING, ;
         leftCount AS LONG, rightCount AS LONG, leftBitmap OUT RecordBitmap, rightBitmap OUT RecordBitmap) AS LOGIC
         leftBitmap := NULL
         rightBitmap := NULL
@@ -251,8 +252,8 @@ PUBLIC CLASS QueryOptimizer
             RETURN FALSE
         ENDIF
 
-        leftBitmap := TryEvaluateExpression(firstArm, leftCount, aliases, TRUE)
-        rightBitmap := TryEvaluateExpression(secondArm, rightCount, aliases, TRUE)
+        leftBitmap := TryEvaluateExpression(firstArm, leftCount, aliases, TRUE, leftTable)
+        rightBitmap := TryEvaluateExpression(secondArm, rightCount, aliases, TRUE, rightTable)
         IF leftBitmap == NULL .OR. rightBitmap == NULL
             RETURN FALSE
         ENDIF
@@ -262,7 +263,7 @@ PUBLIC CLASS QueryOptimizer
         RETURN candidatePairs * 2 <= (DECIMAL)leftCount * rightCount
 
     PRIVATE STATIC METHOD AddDisjunctionCandidates(disjunction AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, tableRecordCounts AS Dictionary<STRING, LONG>, ;
+        tableAliases AS IDictionary<STRING, STRING>, tableRecordCounts AS Dictionary<STRING, LONG>, ;
         plan AS QueryOptimizationPlan) AS LOGIC
         VAR arms := List<SqlExpressionContext>{}
         FlattenLogicalTerms(disjunction, XTokenType.OR, arms)
@@ -290,7 +291,7 @@ PUBLIC CLASS QueryOptimizer
             LOCAL unionBitmap := NULL AS RecordBitmap
             FOREACH VAR grouped IN armConjuncts
                 // Each arm needs an indexed restriction in this record domain.
-                VAR bitmap := TryEvaluateConjunction(grouped[tableName], recordCount, tableAliases, TRUE)
+                VAR bitmap := TryEvaluateConjunction(grouped[tableName], recordCount, tableAliases, TRUE, tableName)
                 IF bitmap == NULL
                     unionBitmap := NULL
                     EXIT
@@ -317,7 +318,7 @@ PUBLIC CLASS QueryOptimizer
         RETURN applied
 
     PRIVATE STATIC METHOD CollectTableConjuncts(expression AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, ;
+        tableAliases AS IDictionary<STRING, STRING>, ;
         groupedConjuncts AS Dictionary<STRING, List<SqlExpressionContext>>, ;
         disjunctions := NULL AS List<SqlExpressionContext>) AS VOID
 
@@ -359,7 +360,7 @@ PUBLIC CLASS QueryOptimizer
         list:Add(expression)
         RETURN
 
-    PRIVATE STATIC METHOD IsOptimizable(expression AS SqlExpressionContext, tableAliases AS Dictionary<STRING, STRING>) AS LOGIC
+    PRIVATE STATIC METHOD IsOptimizable(expression AS SqlExpressionContext, tableAliases AS IDictionary<STRING, STRING>) AS LOGIC
         IF expression == NULL
             RETURN FALSE
         ENDIF
@@ -474,14 +475,51 @@ PUBLIC CLASS QueryOptimizer
         // Default to not optimizable
         RETURN FALSE
 
+    PRIVATE STATIC METHOD MatchesTargetTable(expression AS SqlExpressionContext, ;
+        tableAliases AS IDictionary<STRING, STRING>, targetTable AS STRING) AS LOGIC
+        IF String.IsNullOrEmpty(targetTable)
+            RETURN TRUE
+        ENDIF
+        RETURN TryResolveConjunctTable(expression, tableAliases, OUT VAR resolvedTable) .AND. ;
+               String.Equals(resolvedTable, targetTable, StringComparison.OrdinalIgnoreCase)
+
     PRIVATE STATIC METHOD TryEvaluateExpression(expression AS SqlExpressionContext, recordCount AS LONG, ;
-        tableAliases AS Dictionary<STRING, STRING>, indexOnly AS LOGIC) AS RecordBitmap
+        tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, ;
+        targetTable := NULL AS STRING) AS RecordBitmap
         IF expression == NULL
             RETURN NULL
         ENDIF
         TRY
             IF expression IS SqlParenExpressionContext VAR parenExpr
-                RETURN TryEvaluateExpression(parenExpr:Expr, recordCount, tableAliases, indexOnly)
+                RETURN TryEvaluateExpression(parenExpr:Expr, recordCount, tableAliases, indexOnly, targetTable)
+            ENDIF
+
+            IF expression IS SqlLogicExpressionContext VAR logicExpr
+                IF logicExpr:Op:Type == XTokenType.AND
+                    VAR conjuncts := List<SqlExpressionContext>{}
+                    FlattenLogicalTerms(logicExpr, XTokenType.AND, conjuncts)
+                    RETURN TryEvaluateConjunction(conjuncts, recordCount, tableAliases, indexOnly, targetTable)
+                ELSEIF logicExpr:Op:Type == XTokenType.OR
+                    IF GetEffectiveTableDependencies(logicExpr, tableAliases):Count != 1 .OR. ;
+                       !MatchesTargetTable(logicExpr, tableAliases, targetTable)
+                        RETURN NULL
+                    ENDIF
+                    VAR leftOr := TryEvaluateExpression(logicExpr:Left, recordCount, tableAliases, indexOnly, targetTable)
+                    IF leftOr == NULL
+                        RETURN NULL
+                    ENDIF
+                    VAR rightOr := TryEvaluateExpression(logicExpr:Right, recordCount, tableAliases, indexOnly, targetTable)
+                    IF rightOr == NULL
+                        RETURN NULL
+                    ENDIF
+                    leftOr:Or(rightOr)
+                    RETURN leftOr
+                ENDIF
+                RETURN NULL
+            ENDIF
+
+            IF !MatchesTargetTable(expression, tableAliases, targetTable)
+                RETURN NULL
             ENDIF
 
             IF expression IS SqlIsNullExpressionContext VAR isNullExpr
@@ -528,29 +566,6 @@ PUBLIC CLASS QueryOptimizer
                 RETURN EvaluateLikeExpression(likeExpr, recordCount, tableAliases)
             ENDIF
 
-            IF expression IS SqlLogicExpressionContext VAR logicExpr
-                IF logicExpr:Op:Type == XTokenType.AND
-                    VAR conjuncts := List<SqlExpressionContext>{}
-                    FlattenLogicalTerms(logicExpr, XTokenType.AND, conjuncts)
-                    RETURN TryEvaluateConjunction(conjuncts, recordCount, tableAliases, indexOnly)
-                ELSEIF logicExpr:Op:Type == XTokenType.OR
-                    IF GetEffectiveTableDependencies(logicExpr, tableAliases):Count != 1
-                        RETURN NULL
-                    ENDIF
-                    VAR leftOr := TryEvaluateExpression(logicExpr:Left, recordCount, tableAliases, indexOnly)
-                    IF leftOr == NULL
-                        RETURN NULL
-                    ENDIF
-                    VAR rightOr := TryEvaluateExpression(logicExpr:Right, recordCount, tableAliases, indexOnly)
-                    IF rightOr == NULL
-                        RETURN NULL
-                    ENDIF
-                    leftOr:Or(rightOr)
-                    RETURN leftOr
-                ENDIF
-                RETURN NULL
-            ENDIF
-
             RETURN NULL
         CATCH AS Exception
             RETURN NULL
@@ -568,12 +583,13 @@ PUBLIC CLASS QueryOptimizer
         RETURN
 
     PRIVATE STATIC METHOD TryEvaluateConjunction(conjuncts AS IList<SqlExpressionContext>, ;
-        recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>, indexOnly AS LOGIC) AS RecordBitmap
+        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC, ;
+        targetTable := NULL AS STRING) AS RecordBitmap
         IF conjuncts == NULL .OR. conjuncts:Count == 0
             RETURN NULL
         ENDIF
         IF conjuncts:Count == 1
-            RETURN TryEvaluateExpression(conjuncts[0], recordCount, tableAliases, indexOnly)
+            RETURN TryEvaluateExpression(conjuncts[0], recordCount, tableAliases, indexOnly, targetTable)
         ENDIF
 
         // Group same-target range comparisons (<, <=, >, >=) so pairs like
@@ -587,7 +603,9 @@ PUBLIC CLASS QueryOptimizer
             IF unwrapped IS SqlCompareExpressionContext VAR compareExpr
                 IF TryExtractSimpleComparison(compareExpr, tableAliases, OUT VAR info) .AND. ;
                    IsRangeOperator(info:NormalizedOperator) .AND. ;
-                   info:Target != NULL .AND. !info:Target:IsDeletedExpression
+                   info:Target != NULL .AND. !info:Target:IsDeletedExpression .AND. ;
+                   (String.IsNullOrEmpty(targetTable) .OR. ;
+                    String.Equals(info:TableName, targetTable, StringComparison.OrdinalIgnoreCase))
                     IF TryEvaluateIndexInvariant(info:InvariantExpression, tableAliases, OUT VAR val, OUT VAR isNullVal) .AND. !isNullVal
                         LOCAL key := info:TableName + "|" + info:Target:CanonicalExpression AS STRING
                         IF !rangeGroups:TryGetValue(key, OUT VAR group)
@@ -641,7 +659,11 @@ PUBLIC CLASS QueryOptimizer
             IF !TryResolveConjunctTable(expr, tableAliases, OUT VAR exprTable)
                 LOOP
             ENDIF
-            VAR bitmap := TryEvaluateExpression(expr, recordCount, tableAliases, indexOnly)
+            IF !String.IsNullOrEmpty(targetTable) .AND. ;
+               !String.Equals(exprTable, targetTable, StringComparison.OrdinalIgnoreCase)
+                LOOP
+            ENDIF
+            VAR bitmap := TryEvaluateExpression(expr, recordCount, tableAliases, indexOnly, targetTable)
             IF bitmap == NULL
                 LOOP
             ENDIF
@@ -660,7 +682,7 @@ PUBLIC CLASS QueryOptimizer
         RETURN combinedBitmap
 
     PRIVATE STATIC METHOD TryResolveConjunctTable(expr AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, tableName OUT STRING) AS LOGIC
+        tableAliases AS IDictionary<STRING, STRING>, tableName OUT STRING) AS LOGIC
         tableName := NULL
         VAR deps := GetEffectiveTableDependencies(expr, tableAliases)
         IF deps:Count == 1
@@ -750,7 +772,7 @@ PUBLIC CLASS QueryOptimizer
         RETURN TRUE
 
     INTERNAL STATIC METHOD TryExtractSimpleComparison(compareExpr AS SqlCompareExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, info OUT SimpleComparisonInfo) AS LOGIC
+        tableAliases AS IDictionary<STRING, STRING>, info OUT SimpleComparisonInfo) AS LOGIC
         info := NULL
         LOCAL leftInvariant := IsInvariantExpression(compareExpr:Left, tableAliases) AS LOGIC
         LOCAL rightInvariant := IsInvariantExpression(compareExpr:Right, tableAliases) AS LOGIC
@@ -806,7 +828,7 @@ PUBLIC CLASS QueryOptimizer
         RETURN TRUE
 
     PRIVATE STATIC METHOD EvaluateCompareExpression(compareExpr AS SqlCompareExpressionContext, ;
-        recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>, indexOnly AS LOGIC) AS RecordBitmap
+        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>, indexOnly AS LOGIC) AS RecordBitmap
         IF !TryExtractSimpleComparison(compareExpr, tableAliases, OUT VAR comparison)
             RETURN NULL
         ENDIF
@@ -961,7 +983,7 @@ PUBLIC CLASS QueryOptimizer
         END TRY
 
     PRIVATE STATIC METHOD EvaluateIsNullExpression(isNullExpr AS SqlIsNullExpressionContext, ;
-        recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
+        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>) AS RecordBitmap
         IF isNullExpr == NULL .OR. isNullExpr:IsNegated .OR. isNullExpr:Expr == NULL
             RETURN NULL
         ENDIF
@@ -1013,7 +1035,7 @@ PUBLIC CLASS QueryOptimizer
         END TRY
 
     PRIVATE STATIC METHOD EvaluateWithIndex(comparison AS SimpleComparisonInfo, recordCount AS LONG, ;
-        savedOrder AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
+        savedOrder AS LONG, tableAliases AS IDictionary<STRING, STRING>) AS RecordBitmap
         LOCAL opText := comparison:NormalizedOperator AS XTokenType
         IF opText != XTokenType.EQ .AND. opText != XTokenType.EEQ .AND. ;
            opText != XTokenType.LT .AND. opText != XTokenType.LTE .AND. ;
@@ -1123,7 +1145,7 @@ PUBLIC CLASS QueryOptimizer
         RETURN result
 
     PRIVATE STATIC METHOD EvaluateBetweenExpression(betweenExpr AS SqlBetweenExpressionContext, ;
-        recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
+        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>) AS RecordBitmap
         IF betweenExpr == NULL .OR. betweenExpr:IsNegated .OR. ;
            betweenExpr:ValueExpression == NULL .OR. ;
            betweenExpr:LowerExpression == NULL .OR. betweenExpr:UpperExpression == NULL
@@ -1285,7 +1307,7 @@ PUBLIC CLASS QueryOptimizer
         END TRY
 
     PRIVATE STATIC METHOD EvaluateInListExpression(inExpr AS SqlInListExpressionContext, ;
-        recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
+        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>) AS RecordBitmap
         IF inExpr == NULL .OR. inExpr:IsNegated .OR. ;
            inExpr:ValueExpression == NULL .OR. inExpr:Items == NULL .OR. inExpr:Items:Count == 0
             RETURN NULL
@@ -1387,7 +1409,7 @@ PUBLIC CLASS QueryOptimizer
         END TRY
 
     PRIVATE STATIC METHOD EvaluateLikeExpression(likeExpr AS SqlLikeExpressionContext, ;
-        recordCount AS LONG, tableAliases AS Dictionary<STRING, STRING>) AS RecordBitmap
+        recordCount AS LONG, tableAliases AS IDictionary<STRING, STRING>) AS RecordBitmap
         IF likeExpr == NULL .OR. likeExpr:IsNegated .OR. ;
            likeExpr:ValueExpression == NULL .OR. likeExpr:PatternExpression == NULL
             RETURN NULL
@@ -1479,7 +1501,7 @@ PUBLIC CLASS QueryOptimizer
         END TRY
 
     PRIVATE STATIC METHOD TryExtractSingleTableField(expression AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, tableName OUT STRING, fieldName OUT STRING) AS LOGIC
+        tableAliases AS IDictionary<STRING, STRING>, tableName OUT STRING, fieldName OUT STRING) AS LOGIC
         tableName := NULL
         fieldName := NULL
         LOCAL unwrapped := UnwrapParentheses(expression) AS SqlExpressionContext
@@ -1495,7 +1517,7 @@ PUBLIC CLASS QueryOptimizer
         fieldName := nameExpr:Name
         RETURN TRUE
 
-    PRIVATE STATIC METHOD TryResolveSingleTableFromAliases(tableAliases AS Dictionary<STRING, STRING>, ;
+    PRIVATE STATIC METHOD TryResolveSingleTableFromAliases(tableAliases AS IDictionary<STRING, STRING>, ;
         tableName OUT STRING) AS LOGIC
         tableName := NULL
         IF tableAliases == NULL .OR. tableAliases:Count == 0
@@ -1515,7 +1537,7 @@ PUBLIC CLASS QueryOptimizer
         RETURN !String.IsNullOrEmpty(tableName)
 
     PRIVATE STATIC METHOD TryExtractDeletedTarget(expression AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, target OUT SqlOptimizableTarget) AS LOGIC
+        tableAliases AS IDictionary<STRING, STRING>, target OUT SqlOptimizableTarget) AS LOGIC
         target := NULL
         LOCAL unwrapped := UnwrapParentheses(expression) AS SqlExpressionContext
         IF !(unwrapped IS SqlFunctionCallExpressionContext VAR fnCall) .OR. fnCall:FunctionToken == NULL
@@ -1546,7 +1568,7 @@ PUBLIC CLASS QueryOptimizer
             System.Globalization.CultureInfo.InvariantCulture, OUT value) .AND. value > 0
 
     PRIVATE STATIC METHOD TryExtractOptimizableTarget(expression AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, target OUT SqlOptimizableTarget) AS LOGIC
+        tableAliases AS IDictionary<STRING, STRING>, target OUT SqlOptimizableTarget) AS LOGIC
         target := NULL
         LOCAL unwrapped := UnwrapParentheses(expression) AS SqlExpressionContext
         IF unwrapped == NULL
@@ -1928,13 +1950,13 @@ PUBLIC CLASS QueryOptimizer
         RETURN expression
 
     PRIVATE STATIC METHOD GetEffectiveTableDependencies(expression AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>) AS IList<STRING>
+        tableAliases AS IDictionary<STRING, STRING>) AS IList<STRING>
         VAR result := List<STRING>{}
         CollectEffectiveTableDependencies(expression, tableAliases, result)
         RETURN result
 
     PRIVATE STATIC METHOD CollectEffectiveTableDependencies(expression AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, result AS List<STRING>) AS VOID
+        tableAliases AS IDictionary<STRING, STRING>, result AS List<STRING>) AS VOID
         IF expression == NULL
             RETURN
         ENDIF
@@ -1959,7 +1981,7 @@ PUBLIC CLASS QueryOptimizer
         RETURN NULL
 
     INTERNAL STATIC METHOD TryEvaluateIndexInvariant(expression AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, value OUT OBJECT, isNullValue OUT LOGIC) AS LOGIC
+        tableAliases AS IDictionary<STRING, STRING>, value OUT OBJECT, isNullValue OUT LOGIC) AS LOGIC
         value := NULL
         isNullValue := FALSE
         IF !IsInvariantExpression(expression, tableAliases)
@@ -1978,7 +2000,7 @@ PUBLIC CLASS QueryOptimizer
         END TRY
 
     PRIVATE STATIC METHOD IsInvariantExpression(expression AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>) AS LOGIC
+        tableAliases AS IDictionary<STRING, STRING>) AS LOGIC
         IF expression == NULL
             RETURN FALSE
         ENDIF

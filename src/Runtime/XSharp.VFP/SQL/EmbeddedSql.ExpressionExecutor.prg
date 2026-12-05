@@ -239,7 +239,16 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         RETURN SqlExpressionAnalysis.Analyze(expression):ContainsNullSensitiveOperation
 
     PRIVATE STATIC METHOD IsSourceTableColumn(nameExpr AS SqlNameExpressionContext, ;
-        selectCtx AS FoxSelectContext) AS LOGIC
+        selectCtx AS FoxSelectContext, context AS SqlExpressionEvaluationContext) AS LOGIC
+        IF nameExpr == NULL .OR. nameExpr:IsMemoryVariable(context:TableAliases)
+            RETURN FALSE
+        ENDIF
+        IF context:TableAliases IS SqlAliasScope VAR aliasScope
+            IF aliasScope:TryResolveField(nameExpr, OUT VAR _, OUT VAR scopeDepth, FALSE)
+                RETURN scopeDepth == 0
+            ENDIF
+            RETURN !String.IsNullOrEmpty(nameExpr:Table)
+        ENDIF
         IF !String.IsNullOrEmpty(nameExpr:Table)
             RETURN TRUE
         ENDIF
@@ -252,6 +261,30 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 RETURN TRUE
             ENDIF
         NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD TryResolveNameTable(nameExpr AS SqlNameExpressionContext, ;
+        tableAliases AS IDictionary<STRING,STRING>, tableName OUT STRING) AS LOGIC
+        tableName := NULL
+        IF nameExpr == NULL .OR. nameExpr:IsMemoryVariable(tableAliases)
+            RETURN FALSE
+        ENDIF
+        IF tableAliases IS SqlAliasScope VAR aliasScope
+            RETURN aliasScope:TryResolveField(nameExpr, OUT tableName, OUT VAR _, FALSE)
+        ENDIF
+        IF !String.IsNullOrEmpty(nameExpr:Table)
+            tableName := FoxEmbeddedSQL.ResolveSourceTable(nameExpr:Table, tableAliases)
+            RETURN !String.IsNullOrEmpty(tableName)
+        ENDIF
+        IF tableAliases != NULL
+            FOREACH VAR candidate IN tableAliases:Values
+                VAR rdd := SqlWorkarea.TryGetRdd(candidate)
+                IF rdd != NULL .AND. rdd:FieldIndex(nameExpr:Name) > 0
+                    tableName := candidate
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ENDIF
         RETURN FALSE
 
     PRIVATE STATIC METHOD TryCompileGroupedOperand(expression AS SqlExpressionContext, ;
@@ -309,21 +342,29 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             ENDIF
 
             VAR groupExpressions := aggCtx:GroupExpressions
+            LOCAL hasResolvedName := TryResolveNameTable(nameExpr, context:TableAliases, OUT VAR resolvedNameTable) AS LOGIC
             FOR LOCAL i := 0 AS INT TO groupExpressions:Count - 1
                 IF groupExpressions[i] IS SqlNameExpressionContext VAR groupName
-                    IF nameExpr:Name:Equals(groupName:Name, StringComparison.OrdinalIgnoreCase) .AND. ;
-                       (String.IsNullOrEmpty(nameExpr:Table) .OR. String.IsNullOrEmpty(groupName:Table) .OR. ;
-                        nameExpr:Table:Equals(groupName:Table, StringComparison.OrdinalIgnoreCase))
-                        plan := SqlExpressionPlan{}
-                        plan:Kind := SqlExpressionPlanKind.GroupKey
-                        plan:GroupScope := groupScope
-                        plan:SlotIndex := i + 1
-                        RETURN TRUE
+                    IF nameExpr:Name:Equals(groupName:Name, StringComparison.OrdinalIgnoreCase)
+                        LOCAL sameTable AS LOGIC
+                        IF hasResolvedName .AND. TryResolveNameTable(groupName, context:TableAliases, OUT VAR resolvedGroupTable)
+                            sameTable := String.Equals(resolvedNameTable, resolvedGroupTable, StringComparison.OrdinalIgnoreCase)
+                        ELSE
+                            sameTable := String.IsNullOrEmpty(nameExpr:Table) .OR. String.IsNullOrEmpty(groupName:Table) .OR. ;
+                                nameExpr:Table:Equals(groupName:Table, StringComparison.OrdinalIgnoreCase)
+                        ENDIF
+                        IF sameTable
+                            plan := SqlExpressionPlan{}
+                            plan:Kind := SqlExpressionPlanKind.GroupKey
+                            plan:GroupScope := groupScope
+                            plan:SlotIndex := i + 1
+                            RETURN TRUE
+                        ENDIF
                     ENDIF
                 ENDIF
             NEXT
 
-            IF IsSourceTableColumn(nameExpr, selectCtx)
+            IF IsSourceTableColumn(nameExpr, selectCtx, context)
                 THROW Error{"Column '" + nameExpr:Name + "' must appear in GROUP BY or be used in an aggregate"}
             ENDIF
         ENDIF
@@ -349,6 +390,22 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         fieldPos := 0
         IF nameExpr == NULL .OR. context:NullExtendedTables == NULL .OR. ;
            context:NullExtendedTables:Count == 0 .OR. nameExpr:IsMemoryVariable(context:TableAliases)
+            RETURN FALSE
+        ENDIF
+        IF context:TableAliases IS SqlAliasScope VAR aliasScope
+            IF aliasScope:TryResolveField(nameExpr, OUT VAR scopedTable, OUT VAR _, FALSE) .AND. ;
+               context:NullExtendedTables:ContainsKey(scopedTable)
+                VAR scopedRdd := SqlWorkarea.TryGetRdd(scopedTable)
+                IF scopedRdd != NULL
+                    VAR scopedPos := scopedRdd:FieldIndex(nameExpr:Name)
+                    IF scopedPos > 0
+                        tableName := scopedTable
+                        fieldRdd := scopedRdd
+                        fieldPos := (DWORD)scopedPos
+                        RETURN TRUE
+                    ENDIF
+                ENDIF
+            ENDIF
             RETURN FALSE
         ENDIF
         IF !String.IsNullOrEmpty(nameExpr:Table)
@@ -418,7 +475,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             IF TryCompileGroupedOperand(expression, context, OUT VAR groupedPlan)
                 RETURN groupedPlan
             ENDIF
-            IF ContainsGroupSlotReference(expression, context:GroupScope)
+            IF !(expression IS SqlNameExpressionContext) .AND. ContainsGroupSlotReference(expression, context:GroupScope)
                 RETURN CompilePredicateNode(expression, context)
             ENDIF
         ENDIF

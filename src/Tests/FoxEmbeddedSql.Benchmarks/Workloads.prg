@@ -691,3 +691,17 @@ FUNCTION SmallerLeftHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
         DbCloseArea("small_hash_r")
     NEXT
     RETURN
+
+FUNCTION UnqualifiedCorrelatedExistsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR uce_parent (CustId I)
+    CREATE CURSOR uce_child (Cid I, Active L)
+    FOR VAR i := 1 TO 200
+        INSERT INTO uce_parent VALUES (i)
+        INSERT INTO uce_child VALUES (i, (i % 4) == 0)
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM uce_parent WHERE EXISTS (SELECT 1 FROM uce_child WHERE Cid = CustId AND Active) INTO CURSOR UceBenchResult" AS STRING
+    ReportBenchmark(query, "UceBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(50) }, TRUE, { disabled => CheckOptimizerCounter("CorrelatedExistsPlans") })
+    DbCloseArea("uce_child")
+    DbCloseArea("uce_parent")
+    RETURN

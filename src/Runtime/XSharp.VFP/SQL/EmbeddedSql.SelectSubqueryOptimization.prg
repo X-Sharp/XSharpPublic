@@ -173,7 +173,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD IsSafeForOuterBitmapPruning(expression AS SqlExpressionContext, ;
-        outerAliases AS Dictionary<STRING,STRING>, subqueryResults AS SqlSubqueryResultStore) AS LOGIC
+        outerScope AS SqlCorrelationScope, subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         IF expression == NULL
             RETURN TRUE
         ENDIF
@@ -189,10 +189,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             IF !result:HasDecorrelatedEvaluator .AND. ;
                ((subquery:IsIn() .AND. result:Values == NULL) .OR. ;
-                HasExternalSubqueryReference(subquery:Subquery, outerAliases))
+                HasExternalSubqueryReference(subquery:Subquery, outerScope))
                 RETURN FALSE
             ENDIF
-            RETURN IsSafeForOuterBitmapPruning(subquery:ValueExpression, outerAliases, subqueryResults)
+            RETURN IsSafeForOuterBitmapPruning(subquery:ValueExpression, outerScope, subqueryResults)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
             LOCAL isZeroArgDeleted := functionCall:FunctionToken != NULL .AND. ;
                 String.Equals(functionCall:FunctionToken:Text, "DELETED", StringComparison.OrdinalIgnoreCase) .AND. ;
@@ -204,7 +204,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN FALSE
         ENDIF
         LOCAL safe := TRUE AS LOGIC
-        expression:ForEachChild({ child => safe := safe .AND. IsSafeForOuterBitmapPruning(child, outerAliases, subqueryResults) })
+        expression:ForEachChild({ child => safe := safe .AND. IsSafeForOuterBitmapPruning(child, outerScope, subqueryResults) })
         RETURN safe
 
     PRIVATE STATIC METHOD ResolveScalarKeyFieldType(tableName AS STRING, fieldName AS STRING, ;
@@ -224,43 +224,54 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN NULL
 
     PRIVATE STATIC METHOD TryCreateCorrelatedScalarMemo(subquery AS FoxSelectContext, ;
-        outerTableAliases AS Dictionary<STRING,STRING>, ;
-        outerNullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlCorrelatedScalarMemo
-        IF subquery:SelectList:Count != 1 .OR. subquery:TableList:Count == 0 .OR. ;
+        outerScope AS SqlCorrelationScope) AS SqlCorrelatedScalarMemo
+        IF outerScope == NULL .OR. subquery:SelectList:Count != 1 .OR. subquery:TableList:Count == 0 .OR. ;
            subquery:UnionBranches:Count != 0
             RETURN NULL
         ENDIF
 
         VAR correlationKeys := List<SqlEqualityKeyFieldPair>{}
         VAR residualWhere := ExtractCorrelatedKeyEqualities(subquery:WhereClause, ;
-            subquery:TableAliases, outerTableAliases, correlationKeys)
+            subquery:TableAliases, outerScope, correlationKeys)
         IF correlationKeys:Count < 1 .OR. ;
            ContainsPotentiallyVolatileExpression(subquery:SelectList[0]) .OR. ;
+           HasExternalSubqueryDependency(subquery:SelectList[0], subquery:TableAliases, outerScope, NULL, FALSE, subquery) .OR. ;
            ContainsPotentiallyVolatileExpression(subquery:HavingClause) .OR. ;
+           HasExternalSubqueryDependency(subquery:HavingClause, subquery:TableAliases, outerScope, NULL, TRUE, subquery) .OR. ;
            ContainsPotentiallyVolatileExpression(subquery:TopExpression) .OR. ;
-           HasExternalSubqueryDependency(subquery:TopExpression, subquery:TableAliases, outerTableAliases) .OR. ;
+           HasExternalSubqueryDependency(subquery:TopExpression, subquery:TableAliases, outerScope, NULL, FALSE, subquery) .OR. ;
            (residualWhere != NULL .AND. ;
-            (HasExternalSubqueryDependency(residualWhere, subquery:TableAliases, outerTableAliases) .OR. ;
+            (HasExternalSubqueryDependency(residualWhere, subquery:TableAliases, outerScope, NULL, FALSE, subquery) .OR. ;
              ContainsInSubqueryExpression(residualWhere) .OR. ;
              ContainsPotentiallyVolatileExpression(residualWhere)))
             RETURN NULL
         ENDIF
         FOREACH VAR groupItem IN subquery:GroupByItems
-            IF ContainsPotentiallyVolatileExpression(groupItem)
+            IF ContainsPotentiallyVolatileExpression(groupItem) .OR. ;
+               HasExternalSubqueryDependency(groupItem, subquery:TableAliases, outerScope, NULL, TRUE, subquery)
+                RETURN NULL
+            ENDIF
+        NEXT
+        FOREACH VAR joinContext IN subquery:Joins
+            IF HasExternalSubqueryDependency(joinContext:OnClause, subquery:TableAliases, outerScope, NULL, FALSE, subquery)
                 RETURN NULL
             ENDIF
         NEXT
         FOREACH VAR orderItem IN subquery:OrderByClause
-            IF ContainsPotentiallyVolatileExpression(orderItem:Expression)
+            IF ContainsPotentiallyVolatileExpression(orderItem:Expression) .OR. ;
+               HasExternalSubqueryDependency(orderItem:Expression, subquery:TableAliases, outerScope, NULL, TRUE, subquery)
                 RETURN NULL
             ENDIF
         NEXT
-        VAR outerEvalContext := SqlExpressionEvaluationContext{outerTableAliases, NULL, NULL, NULL, outerNullExtendedTables}
+        VAR innerScope := SqlAliasScope{subquery:TableAliases}
+        VAR outerEvalContext := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, NULL, outerScope:NullExtendedTables}
         LOCAL outerValuePlans := List<SqlExpressionPlan>{} AS List<SqlExpressionPlan>
         FOREACH VAR keyPair IN correlationKeys
             VAR outerField := keyPair:OuterField
-            LOCAL resolvedOuterTable := ResolveSourceTable(outerField:Table, outerTableAliases) AS STRING
-            LOCAL resolvedInnerTable := ResolveSourceTable(keyPair:InnerField:Table, subquery:TableAliases) AS STRING
+            IF !outerScope:AliasScope:TryResolveField(outerField, OUT VAR resolvedOuterTable, OUT VAR _, FALSE) .OR. ;
+               !innerScope:TryResolveField(keyPair:InnerField, OUT VAR resolvedInnerTable, OUT VAR _, FALSE)
+                RETURN NULL
+            ENDIF
             IF !Used(resolvedOuterTable)
                 RETURN NULL
             ENDIF
@@ -304,25 +315,25 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     // Only a positive conjunct can safely discard rows before the full WHERE.
     PRIVATE STATIC METHOD FindMembershipCandidate(expression AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>, tableName AS STRING, ;
+        outerScope AS SqlCorrelationScope, tableName AS STRING, ;
         subqueryResults := NULL AS SqlSubqueryResultStore) AS SqlSubqueryExpressionContext
         IF expression IS SqlParenExpressionContext VAR paren
-            RETURN FindMembershipCandidate(paren:Expr, aliases, tableName, subqueryResults)
+            RETURN FindMembershipCandidate(paren:Expr, outerScope, tableName, subqueryResults)
         ELSEIF expression IS SqlLogicExpressionContext VAR logicExpression .AND. ;
                logicExpression:Op:Type == XTokenType.AND
-            VAR candidate := FindMembershipCandidate(logicExpression:Left, aliases, tableName, subqueryResults)
+            VAR candidate := FindMembershipCandidate(logicExpression:Left, outerScope, tableName, subqueryResults)
             IF candidate != NULL
                 RETURN candidate
             ENDIF
-            RETURN FindMembershipCandidate(logicExpression:Right, aliases, tableName, subqueryResults)
+            RETURN FindMembershipCandidate(logicExpression:Right, outerScope, tableName, subqueryResults)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR inExpression .AND. inExpression:IsIn()
             IF !HasPreparedSubqueryValues(inExpression, subqueryResults) .OR. ;
-               HasExternalSubqueryReference(inExpression:Subquery, aliases) .OR. ;
+               HasExternalSubqueryReference(inExpression:Subquery, outerScope) .OR. ;
                !(inExpression:ValueExpression IS SqlNameExpressionContext VAR field) .OR. ;
                String.IsNullOrEmpty(field:Table)
                 RETURN NULL
             ENDIF
-            LOCAL resolved := ResolveSourceTable(field:Table, aliases) AS STRING
+            LOCAL resolved := ResolveSourceTable(field:Table, outerScope?:AliasScope) AS STRING
             IF String.Equals(resolved, tableName, StringComparison.OrdinalIgnoreCase)
                 RETURN inExpression
             ENDIF
@@ -333,8 +344,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     // a correlated source. Only admit correlated shapes whose execution is
     // known to be single-row (COUNT) or existence-only and uses open fields.
     PRIVATE STATIC METHOD IsSafeCorrelatedCandidate(query AS FoxSelectContext, ;
-        outerAliases AS Dictionary<STRING,STRING>, scalar AS LOGIC) AS LOGIC
-        IF query:TableList:Count != 1 .OR. query:SelectList:Count != 1 .OR. ;
+        outerScope AS SqlCorrelationScope, scalar AS LOGIC) AS LOGIC
+        IF outerScope == NULL .OR. query:TableList:Count != 1 .OR. query:SelectList:Count != 1 .OR. ;
            query:Joins:Count != 0 .OR. query:GroupByItems:Count != 0 .OR. ;
            query:HavingClause != NULL .OR. query:UnionBranches:Count != 0 .OR. ;
            query:OrderByClause:Count != 0 .OR. query:IsDistinct .OR. ;
@@ -343,6 +354,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         LOCAL innerTable := (STRING)query:TableList[0] AS STRING
         IF !Used(innerTable)
+            RETURN FALSE
+        ENDIF
+        IF HasExternalSubqueryDependency(query:SelectList[0], query:TableAliases, outerScope, NULL, FALSE, query)
             RETURN FALSE
         ENDIF
         IF scalar
@@ -363,16 +377,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         VAR correlationKeys := List<SqlEqualityKeyFieldPair>{}
         VAR innerOnlyWhere := ExtractCorrelatedKeyEqualities(query:WhereClause, ;
-            query:TableAliases, outerAliases, correlationKeys)
+            query:TableAliases, outerScope, correlationKeys)
         IF correlationKeys:Count == 0 .OR. ;
            (innerOnlyWhere != NULL .AND. ;
-            (HasExternalSubqueryDependency(innerOnlyWhere, query:TableAliases) .OR. ;
+            (HasExternalSubqueryDependency(innerOnlyWhere, query:TableAliases, outerScope, NULL, FALSE, query) .OR. ;
              ContainsInSubqueryExpression(innerOnlyWhere)))
             RETURN FALSE
         ENDIF
+        VAR innerScope := SqlAliasScope{query:TableAliases}
         FOREACH VAR keyPair IN correlationKeys
-            LOCAL innerKeyTable := ResolveSourceTable(keyPair:InnerField:Table, query:TableAliases) AS STRING
-            LOCAL outerKeyTable := ResolveSourceTable(keyPair:OuterField:Table, outerAliases) AS STRING
+            IF !innerScope:TryResolveField(keyPair:InnerField, OUT VAR innerKeyTable, OUT VAR _, FALSE) .OR. ;
+               !outerScope:AliasScope:TryResolveField(keyPair:OuterField, OUT VAR outerKeyTable, OUT VAR _, FALSE)
+                RETURN FALSE
+            ENDIF
             IF !String.Equals(innerKeyTable, innerTable, StringComparison.OrdinalIgnoreCase) .OR. ;
                !Used(outerKeyTable) .OR. ;
                !SqlEqualityKeyFieldsCompatible(outerKeyTable, keyPair:OuterField:Name, ;
@@ -383,7 +400,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN TRUE
 
     PRIVATE STATIC METHOD HasUnsafeCorrelatedCandidate(expression AS SqlExpressionContext, ;
-        outerAliases AS Dictionary<STRING,STRING>) AS LOGIC
+        outerScope AS SqlCorrelationScope) AS LOGIC
         IF expression == NULL
             RETURN FALSE
         ENDIF
@@ -391,29 +408,29 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF subqueryExpression:IsQuantified()
                 RETURN TRUE
             ELSEIF subqueryExpression:IsScalar()
-                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery, outerAliases) .AND. ;
-                       !IsSafeCorrelatedCandidate(subqueryExpression:Subquery, outerAliases, TRUE)
+                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery, outerScope) .AND. ;
+                       !IsSafeCorrelatedCandidate(subqueryExpression:Subquery, outerScope, TRUE)
             ELSEIF subqueryExpression:IsExists()
-                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery, outerAliases) .AND. ;
-                       !IsSafeCorrelatedCandidate(subqueryExpression:Subquery, outerAliases, FALSE)
+                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery, outerScope) .AND. ;
+                       !IsSafeCorrelatedCandidate(subqueryExpression:Subquery, outerScope, FALSE)
             ELSEIF subqueryExpression:IsIn()
-                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery, outerAliases)
+                RETURN HasExternalSubqueryReference(subqueryExpression:Subquery, outerScope)
             ENDIF
         ENDIF
         LOCAL found := FALSE AS LOGIC
-        expression:ForEachChild({ child => found := found .OR. HasUnsafeCorrelatedCandidate(child, outerAliases) })
+        expression:ForEachChild({ child => found := found .OR. HasUnsafeCorrelatedCandidate(child, outerScope) })
         RETURN found
 
     PRIVATE STATIC METHOD IsSafeMembershipOperand(expression AS SqlExpressionContext, ;
-        outerAliases AS Dictionary<STRING,STRING>) AS LOGIC
+        outerScope AS SqlCorrelationScope) AS LOGIC
         IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
-            RETURN !HasExternalSubqueryReference(scalarExpression:Subquery, outerAliases) .OR. ;
-                   IsSafeCorrelatedCandidate(scalarExpression:Subquery, outerAliases, TRUE)
+            RETURN !HasExternalSubqueryReference(scalarExpression:Subquery, outerScope) .OR. ;
+                   IsSafeCorrelatedCandidate(scalarExpression:Subquery, outerScope, TRUE)
         ELSEIF expression IS SqlNameExpressionContext VAR field
-            IF String.IsNullOrEmpty(field:Table) .OR. !outerAliases:ContainsKey(field:Table)
+            IF outerScope == NULL .OR. String.IsNullOrEmpty(field:Table) .OR. ;
+               !outerScope:AliasScope:TryResolveQualifiedTable(field:Table, OUT VAR tableName, OUT VAR _)
                 RETURN FALSE
             ENDIF
-            VAR tableName := outerAliases[field:Table]
             VAR tableRdd := SqlWorkarea.TryGetRdd(tableName)
             RETURN tableRdd != NULL .AND. tableRdd:FieldIndex(field:Name) > 0
         ELSEIF expression IS SqlLiteralExpressionContext VAR literal
@@ -425,7 +442,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN FALSE
 
     PRIVATE STATIC METHOD IsNumericMembershipOperand(expression AS SqlExpressionContext, ;
-        outerAliases AS Dictionary<STRING,STRING>, subqueryResults := NULL AS SqlSubqueryResultStore) AS LOGIC
+        outerScope AS SqlCorrelationScope, subqueryResults := NULL AS SqlSubqueryResultStore) AS LOGIC
         IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             // Deferred correlated values have not been read yet. Eligibility
             // already restricts them to COUNT(*), which is numeric.
@@ -434,10 +451,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             RETURN IsNil(scalarValue) .OR. scalarValue:IsNull .OR. scalarValue:IsNumeric
         ELSEIF expression IS SqlNameExpressionContext VAR field
-            IF String.IsNullOrEmpty(field:Table) .OR. !outerAliases:ContainsKey(field:Table)
+            IF outerScope == NULL .OR. String.IsNullOrEmpty(field:Table) .OR. ;
+               !outerScope:AliasScope:TryResolveQualifiedTable(field:Table, OUT VAR tableName, OUT VAR _)
                 RETURN FALSE
             ENDIF
-            RETURN IsNumericSqlFieldType(HashJoinFieldType(outerAliases[field:Table], field:Name))
+            RETURN IsNumericSqlFieldType(HashJoinFieldType(tableName, field:Name))
         ELSEIF expression IS SqlLiteralExpressionContext VAR literal
             RETURN literal:Token:Type == XTokenType.NUMERIC_CONST
         ENDIF
@@ -446,31 +464,31 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     // Do not skip evaluation of volatile expressions or expressions that can
     // fail on rows rejected by the bitmap.
     PRIVATE STATIC METHOD IsSafeMembershipRemainder(expression AS SqlExpressionContext, ;
-        outerAliases AS Dictionary<STRING,STRING>, hasScalar AS LOGIC, ;
+        outerScope AS SqlCorrelationScope, hasScalar AS LOGIC, ;
         subqueryResults := NULL AS SqlSubqueryResultStore) AS LOGIC
         IF expression IS SqlParenExpressionContext VAR paren
-            RETURN IsSafeMembershipRemainder(paren:Expr, outerAliases, hasScalar, subqueryResults)
+            RETURN IsSafeMembershipRemainder(paren:Expr, outerScope, hasScalar, subqueryResults)
         ELSEIF expression IS SqlLogicExpressionContext VAR logicExpression
             RETURN logicExpression:Op:Type == XTokenType.AND .AND. ;
-                   IsSafeMembershipRemainder(logicExpression:Left, outerAliases, hasScalar, subqueryResults) .AND. ;
-                   IsSafeMembershipRemainder(logicExpression:Right, outerAliases, hasScalar, subqueryResults)
+                   IsSafeMembershipRemainder(logicExpression:Left, outerScope, hasScalar, subqueryResults) .AND. ;
+                   IsSafeMembershipRemainder(logicExpression:Right, outerScope, hasScalar, subqueryResults)
         ELSEIF expression IS SqlCompareExpressionContext VAR comparison
-            RETURN IsSafeMembershipOperand(comparison:Left, outerAliases) .AND. ;
-                   IsSafeMembershipOperand(comparison:Right, outerAliases) .AND. ;
-                   (!hasScalar .OR. (IsNumericMembershipOperand(comparison:Left, outerAliases, subqueryResults) .AND. ;
-                                     IsNumericMembershipOperand(comparison:Right, outerAliases, subqueryResults)))
+            RETURN IsSafeMembershipOperand(comparison:Left, outerScope) .AND. ;
+                   IsSafeMembershipOperand(comparison:Right, outerScope) .AND. ;
+                   (!hasScalar .OR. (IsNumericMembershipOperand(comparison:Left, outerScope, subqueryResults) .AND. ;
+                                     IsNumericMembershipOperand(comparison:Right, outerScope, subqueryResults)))
         ELSEIF expression IS SqlSubqueryExpressionContext VAR inExpression .AND. inExpression:IsIn()
             RETURN HasPreparedSubqueryValues(inExpression, subqueryResults) .AND. ;
-                   !HasExternalSubqueryReference(inExpression:Subquery, outerAliases) .AND. ;
-                   IsSafeMembershipOperand(inExpression:ValueExpression, outerAliases)
+                   !HasExternalSubqueryReference(inExpression:Subquery, outerScope) .AND. ;
+                   IsSafeMembershipOperand(inExpression:ValueExpression, outerScope)
         ELSEIF expression IS SqlSubqueryExpressionContext VAR existsExpression .AND. existsExpression:IsExists()
-            RETURN !HasExternalSubqueryReference(existsExpression:Subquery, outerAliases) .OR. ;
-                   IsSafeCorrelatedCandidate(existsExpression:Subquery, outerAliases, FALSE)
+            RETURN !HasExternalSubqueryReference(existsExpression:Subquery, outerScope) .OR. ;
+                   IsSafeCorrelatedCandidate(existsExpression:Subquery, outerScope, FALSE)
         ENDIF
         RETURN FALSE
 
     PRIVATE STATIC METHOD BuildMembershipCandidates(expression AS SqlSubqueryExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>, tableName AS STRING, ;
+        aliases AS IDictionary<STRING,STRING>, tableName AS STRING, ;
         subqueryResults := NULL AS SqlSubqueryResultStore) AS List<LONG>
         IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR areaScope, OUT VAR tableRdd)
             RETURN NULL
@@ -525,20 +543,30 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount) .AND. ;
                !query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
 
-    PRIVATE STATIC METHOD ValidateExistsProjection(query AS FoxSelectContext) AS VOID
+    PRIVATE STATIC METHOD ValidateExistsProjection(query AS FoxSelectContext, ;
+        aliasScope := NULL AS IDictionary<STRING,STRING>) AS VOID
         VAR source := (STRING)query:TableList[0]
+        LOCAL effectiveAliases := IIF(aliasScope != NULL, aliasScope, ;
+            (IDictionary<STRING,STRING>)query:TableAliases) AS IDictionary<STRING,STRING>
         FOREACH VAR item IN query:SelectList
-            ValidateExistsProjectionExpression(item, query:TableAliases, source)
+            ValidateExistsProjectionExpression(item, query:TableAliases, effectiveAliases, source)
         NEXT
         RETURN
 
     PRIVATE STATIC METHOD ValidateExistsProjectionExpression(expression AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>, source AS STRING) AS VOID
+        ownAliases AS Dictionary<STRING,STRING>, aliases AS IDictionary<STRING,STRING>, source AS STRING) AS VOID
         IF expression IS SqlNameExpressionContext VAR field .AND. !field:IsMemoryVariable(aliases)
             IF String.IsNullOrEmpty(field:Table)
-                VAR sourceRdd := SqlWorkarea.TryGetRdd(source)
-                IF (sourceRdd == NULL .OR. sourceRdd:FieldIndex(field:Name) == 0) .AND. !XSharp.MemVar.TryGet(field:Name, OUT VAR _)
-                    THROW Error{"EXISTS projection column not found: " + field:Name}
+                IF aliases IS SqlAliasScope VAR scopedAliases
+                    IF !scopedAliases:TryResolveUnqualifiedTable(field:Name, OUT VAR _, OUT VAR _, TRUE) .AND. ;
+                       !XSharp.MemVar.TryGet(field:Name, OUT VAR _)
+                        THROW Error{"EXISTS projection column not found: " + field:Name}
+                    ENDIF
+                ELSE
+                    VAR sourceRdd := SqlWorkarea.TryGetRdd(source)
+                    IF (sourceRdd == NULL .OR. sourceRdd:FieldIndex(field:Name) == 0) .AND. !XSharp.MemVar.TryGet(field:Name, OUT VAR _)
+                        THROW Error{"EXISTS projection column not found: " + field:Name}
+                    ENDIF
                 ENDIF
             ELSE
                 VAR tableName := ResolveSourceTable(field:Table, aliases)
@@ -548,10 +576,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
         ELSEIF expression IS SqlWildcardExpressionContext VAR wildcard .AND. ;
-               !String.IsNullOrEmpty(wildcard:Table) .AND. !aliases:ContainsKey(wildcard:Table)
+               !String.IsNullOrEmpty(wildcard:Table) .AND. !ownAliases:ContainsKey(wildcard:Table)
             THROW Error{"Invalid EXISTS projection alias: " + wildcard:Table}
         ENDIF
-        expression:ForEachChild({ child => ValidateExistsProjectionExpression(child, aliases, source) })
+        expression:ForEachChild({ child => ValidateExistsProjectionExpression(child, ownAliases, aliases, source) })
         RETURN
 
     PRIVATE STATIC METHOD TryCollectSimpleGroupColumns(query AS FoxSelectContext, innerTable AS STRING, ;
@@ -624,7 +652,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF remainder != NULL
                 predicate := SqlExpressionExecutor.CompilePredicate(remainder, ;
                     SqlExpressionEvaluationContext{innerAliases, NULL, NULL})
-                VAR candidateBitmap := QueryOptimizer.OptimizeQuery(remainder, recordCount, innerAliases, TRUE)
+                VAR candidateBitmap := QueryOptimizer.OptimizeQuery(remainder, recordCount, innerAliases, TRUE, innerTable)
                 IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
                     bitmap := candidateBitmap
                     IF bitmap:NextMatch(1) == 0
@@ -681,11 +709,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             positions[1] := leadingFieldPosition
         ENDIF
         FOR LOCAL i := 0 AS INT TO pairs:Count - 1
-            VAR resolved := ResolveSourceTable(pairs[i]:InnerField:Table, innerAliases)
-            IF !String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase)
-                RETURN NULL
+            LOCAL innerField := pairs[i]:InnerField AS SqlNameExpressionContext
+            IF !String.IsNullOrEmpty(innerField:Table)
+                VAR resolved := ResolveSourceTable(innerField:Table, innerAliases)
+                IF !String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase)
+                    RETURN NULL
+                ENDIF
             ENDIF
-            LOCAL pos := (INT)innerRdd:FieldIndex(pairs[i]:InnerField:Name) AS INT
+            LOCAL pos := (INT)innerRdd:FieldIndex(innerField:Name) AS INT
             IF pos <= 0
                 RETURN NULL
             ENDIF
@@ -694,13 +725,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN positions
 
     PRIVATE STATIC METHOD TryCreateCorrelatedExistsEvaluator(query AS FoxSelectContext, ;
-        aliases AS Dictionary<STRING,STRING>, ;
-        outerNullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlCorrelatedExistsEvaluator
-        IF query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. ;
+        outerScope AS SqlCorrelationScope) AS SqlCorrelatedExistsEvaluator
+        IF outerScope == NULL .OR. query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. ;
            query:Joins:Count != 0 .OR. query:HavingClause != NULL .OR. ;
            query:OrderByClause:Count != 0 .OR. query:UnionBranches:Count != 0 .OR. ;
            query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount) .OR. ;
-           query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
+           query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery .OR. ;
+               HasExternalSubqueryDependency(item, query:TableAliases, outerScope, NULL, FALSE, query) })
             RETURN NULL
         ENDIF
         VAR innerTable := (STRING)query:TableList[0]
@@ -708,6 +739,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
         IF query:GroupByItems:Count > 0
+            FOREACH VAR groupItem IN query:GroupByItems
+                IF HasExternalSubqueryDependency(groupItem, query:TableAliases, outerScope, NULL, TRUE, query)
+                    RETURN NULL
+                ENDIF
+            NEXT
             IF !TryCollectSimpleGroupColumns(query, innerTable, OUT VAR groupColumns)
                 RETURN NULL
             ENDIF
@@ -719,13 +755,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
-        VAR remainder := ExtractCorrelatedKeyEqualities(query:WhereClause, query:TableAliases, aliases, keyPairs)
-        IF keyPairs:Count == 0 .OR. HasExternalSubqueryDependency(remainder, query:TableAliases, aliases) .OR. ;
+        VAR remainder := ExtractCorrelatedKeyEqualities(query:WhereClause, query:TableAliases, outerScope, keyPairs)
+        IF keyPairs:Count == 0 .OR. HasExternalSubqueryDependency(remainder, query:TableAliases, outerScope, NULL, FALSE, query) .OR. ;
            ContainsPotentiallyVolatileExpression(remainder)
             RETURN NULL
         ENDIF
 
-        VAR keyPlans := BindCorrelatedKeyFields(keyPairs, query:TableAliases, aliases, outerNullExtendedTables)
+        VAR keyPlans := BindCorrelatedKeyFields(keyPairs, query:TableAliases, outerScope)
         IF keyPlans == NULL
             RETURN NULL
         ENDIF
@@ -759,13 +795,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD BindCorrelatedKeyFields(pairs AS IList<SqlEqualityKeyFieldPair>, ;
-        innerAliases AS IDictionary<STRING,STRING>, outerAliases AS IDictionary<STRING,STRING>, ;
-        outerNullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS List<SqlExpressionPlan>
-        VAR evalContext := SqlExpressionEvaluationContext{outerAliases, NULL, NULL, NULL, outerNullExtendedTables}
+        innerAliases AS IDictionary<STRING,STRING>, outerScope AS SqlCorrelationScope) AS List<SqlExpressionPlan>
+        VAR innerScope := SqlAliasScope{innerAliases}
+        VAR evalContext := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, NULL, NULL, outerScope:NullExtendedTables}
         VAR plans := List<SqlExpressionPlan>{pairs:Count}
         FOREACH VAR pair IN pairs
-            VAR outerTable := ResolveSourceTable(pair:OuterField:Table, outerAliases)
-            VAR innerTable := ResolveSourceTable(pair:InnerField:Table, innerAliases)
+            IF !outerScope:AliasScope:TryResolveField(pair:OuterField, OUT VAR outerTable, OUT VAR _, FALSE) .OR. ;
+               !innerScope:TryResolveField(pair:InnerField, OUT VAR innerTable, OUT VAR _, FALSE)
+                RETURN NULL
+            ENDIF
             IF !Used(outerTable) .OR. !Used(innerTable) .OR. ;
                !SqlEqualityKeyFieldsCompatible(outerTable, pair:OuterField:Name, innerTable, pair:InnerField:Name)
                 RETURN NULL
@@ -784,10 +822,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN plans
 
     PRIVATE STATIC METHOD TryCreateCorrelatedInEvaluator(inExpression AS SqlSubqueryExpressionContext, ;
-        outerTableAliases AS Dictionary<STRING,STRING>, ;
-        outerNullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlCorrelatedInEvaluator
+        outerScope AS SqlCorrelationScope) AS SqlCorrelatedInEvaluator
         VAR subquery := inExpression:Subquery
-        IF subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
+        IF outerScope == NULL .OR. subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
            subquery:DerivedTables:Count != 0 .OR. subquery:Joins:Count != 0 .OR. ;
            subquery:HavingClause != NULL .OR. subquery:OrderByClause:Count != 0 .OR. ;
            subquery:UnionBranches:Count != 0 .OR. subquery:TopExpression != NULL .OR. ;
@@ -798,22 +835,32 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR outerValueExpr := UnwrapParens(inExpression:ValueExpression)
         VAR innerValueExpr := UnwrapParens(subquery:SelectList[0])
         IF !(outerValueExpr IS SqlNameExpressionContext VAR outerValue) .OR. ;
-           !(innerValueExpr IS SqlNameExpressionContext VAR innerValue) .OR. ;
-           String.IsNullOrEmpty(outerValue:Table) .OR. String.IsNullOrEmpty(innerValue:Table)
+           !(innerValueExpr IS SqlNameExpressionContext VAR innerValue)
             RETURN NULL
         ENDIF
 
-        LOCAL resolvedOuterTable := ResolveSourceTable(outerValue:Table, outerTableAliases) AS STRING
         LOCAL innerTable := (STRING)subquery:TableList[0] AS STRING
-        LOCAL resolvedInnerTable := ResolveSourceTable(innerValue:Table, subquery:TableAliases) AS STRING
+        IF !Used(innerTable)
+            RETURN NULL
+        ENDIF
+        VAR innerScope := SqlAliasScope{subquery:TableAliases}
+        IF !outerScope:AliasScope:TryResolveField(outerValue, OUT VAR resolvedOuterTable, OUT VAR _, FALSE) .OR. ;
+           !innerScope:TryResolveField(innerValue, OUT VAR resolvedInnerTable, OUT VAR _, FALSE)
+            RETURN NULL
+        ENDIF
         IF !resolvedInnerTable:Equals(innerTable, StringComparison.OrdinalIgnoreCase) .OR. ;
-           !Used(resolvedOuterTable) .OR. !Used(innerTable)
+           !Used(resolvedOuterTable)
             RETURN NULL
         ENDIF
         IF !SqlEqualityKeyFieldsCompatible(resolvedOuterTable, outerValue:Name, innerTable, innerValue:Name)
             RETURN NULL
         ENDIF
         IF subquery:GroupByItems:Count > 0
+            FOREACH VAR groupItem IN subquery:GroupByItems
+                IF HasExternalSubqueryDependency(groupItem, subquery:TableAliases, outerScope, NULL, TRUE, subquery)
+                    RETURN NULL
+                ENDIF
+            NEXT
             IF !TryCollectSimpleGroupColumns(subquery, innerTable, OUT VAR groupColumns) .OR. ;
                !groupColumns:Contains(innerValue:Name)
                 RETURN NULL
@@ -822,16 +869,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         VAR correlationKeys := List<SqlEqualityKeyFieldPair>{}
         VAR innerOnlyWhere := ExtractCorrelatedKeyEqualities(subquery:WhereClause, ;
-            subquery:TableAliases, outerTableAliases, correlationKeys)
+            subquery:TableAliases, outerScope, correlationKeys)
         IF correlationKeys:Count < 1 .OR. ;
            (innerOnlyWhere != NULL .AND. ;
-            (HasExternalSubqueryDependency(innerOnlyWhere, subquery:TableAliases, outerTableAliases) .OR. ;
+            (HasExternalSubqueryDependency(innerOnlyWhere, subquery:TableAliases, outerScope, NULL, FALSE, subquery) .OR. ;
              ContainsPotentiallyVolatileExpression(innerOnlyWhere) .OR. ;
              ContainsInSubqueryExpression(innerOnlyWhere)))
             RETURN NULL
         ENDIF
 
-        VAR outerKeyPlans := BindCorrelatedKeyFields(correlationKeys, subquery:TableAliases, outerTableAliases, outerNullExtendedTables)
+        VAR outerKeyPlans := BindCorrelatedKeyFields(correlationKeys, subquery:TableAliases, outerScope)
         IF outerKeyPlans == NULL
             RETURN NULL
         ENDIF
@@ -879,22 +926,60 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN
 
+    PRIVATE STATIC METHOD AreAllAliasesOpen(aliases AS IDictionary<STRING,STRING>) AS LOGIC
+        IF aliases == NULL
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR tableName IN aliases:Values
+            IF !Used(tableName)
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD TryClassifyCorrelationKeyField(field AS SqlNameExpressionContext, ;
+        combinedScope AS SqlAliasScope, innerAllOpen AS LOGIC, isInner OUT LOGIC, isOuter OUT LOGIC) AS LOGIC
+        isInner := FALSE
+        isOuter := FALSE
+        IF field == NULL .OR. field:IsMemoryVariable(combinedScope)
+            RETURN FALSE
+        ENDIF
+        IF String.IsNullOrEmpty(field:Table) .AND. !innerAllOpen
+            RETURN FALSE
+        ENDIF
+        IF !combinedScope:TryResolveField(field, OUT VAR _, OUT VAR scopeDepth, FALSE)
+            RETURN FALSE
+        ENDIF
+        isInner := scopeDepth == 0
+        isOuter := scopeDepth >= 1
+        RETURN TRUE
+
     PRIVATE STATIC METHOD ExtractCorrelatedKeyEqualities(expression AS SqlExpressionContext, ;
-        innerAliases AS IDictionary<STRING,STRING>, outerAliases AS IDictionary<STRING,STRING>, ;
+        innerAliases AS IDictionary<STRING,STRING>, outerScope AS SqlCorrelationScope, ;
+        keys AS IList<SqlEqualityKeyFieldPair>) AS SqlExpressionContext
+        IF expression == NULL .OR. outerScope == NULL
+            RETURN expression
+        ENDIF
+        VAR combinedScope := SqlAliasScope{innerAliases, outerScope:AliasScope}
+        LOCAL innerAllOpen := AreAllAliasesOpen(innerAliases) AS LOGIC
+        RETURN ExtractCorrelatedKeyEqualitiesCore(expression, combinedScope, innerAllOpen, keys)
+
+    PRIVATE STATIC METHOD ExtractCorrelatedKeyEqualitiesCore(expression AS SqlExpressionContext, ;
+        combinedScope AS SqlAliasScope, innerAllOpen AS LOGIC, ;
         keys AS IList<SqlEqualityKeyFieldPair>) AS SqlExpressionContext
         IF expression == NULL
             RETURN NULL
         ENDIF
         IF expression IS SqlParenExpressionContext VAR paren
-            VAR residual := ExtractCorrelatedKeyEqualities(paren:Expr, innerAliases, outerAliases, keys)
+            VAR residual := ExtractCorrelatedKeyEqualitiesCore(paren:Expr, combinedScope, innerAllOpen, keys)
             IF residual == NULL
                 RETURN NULL
             ENDIF
             RETURN SqlParenExpressionContext{} { Open := paren:Open, Expr := residual, Close := paren:Close }
         ENDIF
         IF expression IS SqlLogicExpressionContext VAR logicExpression .AND. logicExpression:Op:Type == XTokenType.AND
-            VAR leftResidual := ExtractCorrelatedKeyEqualities(logicExpression:Left, innerAliases, outerAliases, keys)
-            VAR rightResidual := ExtractCorrelatedKeyEqualities(logicExpression:Right, innerAliases, outerAliases, keys)
+            VAR leftResidual := ExtractCorrelatedKeyEqualitiesCore(logicExpression:Left, combinedScope, innerAllOpen, keys)
+            VAR rightResidual := ExtractCorrelatedKeyEqualitiesCore(logicExpression:Right, combinedScope, innerAllOpen, keys)
             IF leftResidual == NULL
                 RETURN rightResidual
             ELSEIF rightResidual == NULL
@@ -904,16 +989,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         IF expression IS SqlCompareExpressionContext VAR compare .AND. compare:Op:Type == XTokenType.EQ .AND. ;
            compare:Left IS SqlNameExpressionContext VAR leftField .AND. ;
-           compare:Right IS SqlNameExpressionContext VAR rightField .AND. ;
-           !String.IsNullOrEmpty(leftField:Table) .AND. !String.IsNullOrEmpty(rightField:Table)
-            IF innerAliases:ContainsKey(leftField:Table) .AND. !innerAliases:ContainsKey(rightField:Table) .AND. ;
-               outerAliases:ContainsKey(rightField:Table)
-                keys:Add(SqlEqualityKeyFieldPair{rightField, leftField})
-                RETURN NULL
-            ELSEIF innerAliases:ContainsKey(rightField:Table) .AND. !innerAliases:ContainsKey(leftField:Table) .AND. ;
-                   outerAliases:ContainsKey(leftField:Table)
-                keys:Add(SqlEqualityKeyFieldPair{leftField, rightField})
-                RETURN NULL
+           compare:Right IS SqlNameExpressionContext VAR rightField
+            IF TryClassifyCorrelationKeyField(leftField, combinedScope, innerAllOpen, OUT VAR leftInner, OUT VAR leftOuter) .AND. ;
+               TryClassifyCorrelationKeyField(rightField, combinedScope, innerAllOpen, OUT VAR rightInner, OUT VAR rightOuter)
+                IF leftInner .AND. rightOuter
+                    keys:Add(SqlEqualityKeyFieldPair{rightField, leftField})
+                    RETURN NULL
+                ELSEIF rightInner .AND. leftOuter
+                    keys:Add(SqlEqualityKeyFieldPair{leftField, rightField})
+                    RETURN NULL
+                ENDIF
             ENDIF
         ENDIF
         RETURN expression
@@ -954,9 +1039,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN TRUE
 
     PRIVATE STATIC METHOD TryCreateCorrelatedScalarEvaluator(subquery AS FoxSelectContext, ;
-        outerTableAliases AS Dictionary<STRING,STRING>, ;
-        outerNullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlCorrelatedScalarEvaluator
-        IF subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
+        outerScope AS SqlCorrelationScope) AS SqlCorrelatedScalarEvaluator
+        IF outerScope == NULL .OR. subquery:SelectList:Count != 1 .OR. subquery:TableList:Count != 1 .OR. ;
            subquery:DerivedTables:Count != 0 .OR. subquery:Joins:Count != 0 .OR. ;
            subquery:GroupByItems:Count != 0 .OR. subquery:HavingClause != NULL .OR. ;
            subquery:OrderByClause:Count != 0 .OR. subquery:UnionBranches:Count != 0 .OR. ;
@@ -973,7 +1057,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         VAR projExpr := UnwrapParens(subquery:SelectList[0])
         IF projExpr == NULL .OR. ContainsPotentiallyVolatileExpression(projExpr) .OR. ;
-           ContainsInSubqueryExpression(projExpr)
+           ContainsInSubqueryExpression(projExpr) .OR. ;
+           HasExternalSubqueryDependency(projExpr, subquery:TableAliases, outerScope, NULL, FALSE, subquery)
             RETURN NULL
         ENDIF
 
@@ -1011,17 +1096,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         VAR correlationKeys := List<SqlEqualityKeyFieldPair>{}
         VAR remainder := ExtractCorrelatedKeyEqualities(subquery:WhereClause, ;
-            subquery:TableAliases, outerTableAliases, correlationKeys)
+            subquery:TableAliases, outerScope, correlationKeys)
         IF correlationKeys:Count < 1 .OR. ;
            (remainder != NULL .AND. ;
-            (HasExternalSubqueryDependency(remainder, subquery:TableAliases, outerTableAliases) .OR. ;
+            (HasExternalSubqueryDependency(remainder, subquery:TableAliases, outerScope, NULL, FALSE, subquery) .OR. ;
              ContainsInSubqueryExpression(remainder) .OR. ;
              ContainsPotentiallyVolatileExpression(remainder)))
             RETURN NULL
         ENDIF
 
-        VAR outerKeyPlans := BindCorrelatedKeyFields(correlationKeys, subquery:TableAliases, ;
-            outerTableAliases, outerNullExtendedTables)
+        VAR outerKeyPlans := BindCorrelatedKeyFields(correlationKeys, subquery:TableAliases, outerScope)
         IF outerKeyPlans == NULL
             RETURN NULL
         ENDIF
@@ -1120,8 +1204,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD TryEvaluateSimpleExistsInMemory(existsQuery AS FoxSelectContext, ;
-        outerTableAliases AS Dictionary<STRING,STRING>, correlated AS LOGIC, ;
-        outerNullExtendedTables AS Dictionary<STRING,LOGIC>, hasRows OUT LOGIC) AS LOGIC
+        outerScope AS SqlCorrelationScope, correlated AS LOGIC, hasRows OUT LOGIC) AS LOGIC
         hasRows := FALSE
         IF !SqlOptimizationsEnabled() .OR. !IsSimpleExistsQuery(existsQuery)
             RETURN FALSE
@@ -1135,35 +1218,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{existsQuery}
-        VAR addedAliases := List<STRING>{}
-        LOCAL inheritedNulls := NULL AS Dictionary<STRING,LOGIC>
         TRY
-            IF correlated
-                sourceWorkAreaScope:OpenDuplicateSources(outerTableAliases?:Values)
-                IF outerTableAliases != NULL
-                    FOREACH VAR outerAlias IN outerTableAliases
-                        IF !existsQuery:TableAliases:ContainsKey(outerAlias:Key)
-                            existsQuery:TableAliases[outerAlias:Key] := outerAlias:Value
-                            addedAliases:Add(outerAlias:Key)
-                        ENDIF
-                    NEXT
-                ENDIF
-                IF outerNullExtendedTables != NULL .AND. outerNullExtendedTables:Count > 0
-                    VAR innerTableAfterScope := (STRING)existsQuery:TableList[0]
-                    VAR copiedNulls := Dictionary<STRING,LOGIC>{StringComparer.OrdinalIgnoreCase}
-                    FOREACH VAR entry IN outerNullExtendedTables
-                        IF !String.Equals(innerTableAfterScope, entry:Key, StringComparison.OrdinalIgnoreCase)
-                            copiedNulls[entry:Key] := entry:Value
-                        ENDIF
-                    NEXT
-                    IF copiedNulls:Count > 0
-                        inheritedNulls := copiedNulls
-                    ENDIF
-                ENDIF
+            LOCAL inheritedNulls := NULL AS Dictionary<STRING,LOGIC>
+            IF correlated .AND. outerScope != NULL
+                sourceWorkAreaScope:OpenDuplicateSources(outerScope:CollectAllTableNames())
+                inheritedNulls := outerScope:BuildInheritedNullExtendedTables(existsQuery:TableList)
             ENDIF
 
             VAR innerTable := (STRING)existsQuery:TableList[0]
-            ValidateExistsProjection(existsQuery)
+            VAR aliasScope := SqlAliasScope{existsQuery:TableAliases, IIF(correlated, outerScope?:AliasScope, NULL)}
+            ValidateExistsProjection(existsQuery, aliasScope)
             IF !SqlWorkAreaScope.TryEnter(innerTable, OUT VAR areaScope, OUT VAR innerRdd)
                 RETURN FALSE
             ENDIF
@@ -1183,11 +1247,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOCAL respectDeleted := SetDeleted() AS LOGIC
                 IF existsQuery:WhereClause != NULL
                     predicate := SqlExpressionExecutor.CompilePredicate(existsQuery:WhereClause, ;
-                        SqlExpressionEvaluationContext{existsQuery:TableAliases, NULL, NULL, NULL, inheritedNulls})
+                        SqlExpressionEvaluationContext{aliasScope, NULL, NULL, NULL, inheritedNulls})
                     IF !correlated .AND. RuntimeState.Optimize .AND. ;
                        !ContainsPotentiallyVolatileExpression(existsQuery:WhereClause)
                         VAR candidateBitmap := QueryOptimizer.OptimizeQuery(existsQuery:WhereClause, ;
-                            recordCount, existsQuery:TableAliases, TRUE)
+                            recordCount, aliasScope, TRUE, innerTable)
                         IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
                             bitmap := candidateBitmap
                             IF bitmap:NextMatch(1) == 0
@@ -1229,9 +1293,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 areaScope:Restore()
             END TRY
         FINALLY
-            FOREACH VAR aliasName IN addedAliases
-                existsQuery:TableAliases:Remove(aliasName)
-            NEXT
             sourceWorkAreaScope:Dispose()
         END TRY
 

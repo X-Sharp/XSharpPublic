@@ -279,14 +279,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF groupAggregates:Count > 0
                 THROW Error{"Aggregate functions are not allowed in GROUP BY"}
             ENDIF
-            ValidateGroupByFieldType(resolvedGroupItem, selectCtx)
+            ValidateGroupByFieldType(resolvedGroupItem, evaluationContext:TableAliases)
             context:GroupExpressions:Add(resolvedGroupItem)
             context:GroupCodeBlocks:Add(SqlExpressionExecutor.CompileValue(resolvedGroupItem, evaluationContext))
         NEXT
 
         context:ResolvedGroupExpressions := STRING[]{context:GroupExpressions:Count}
         FOR LOCAL i := 0 AS INT TO context:GroupExpressions:Count - 1
-            context:ResolvedGroupExpressions[i + 1] := context:GroupExpressions[i]:ToResolvedString(selectCtx:TableAliases)
+            context:ResolvedGroupExpressions[i + 1] := context:GroupExpressions[i]:ToResolvedString(evaluationContext:TableAliases)
         NEXT
 
         FOR LOCAL i := 0 AS INT TO aggregates:Count - 1
@@ -298,7 +298,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 THROW Error{"Unsupported aggregate function: " + aggregate:FunctionToken:Text}
             ENDIF
             context:CurrencyAggregates[i + 1] := IsCurrencyAggregate(functionType, aggregate:Argument, ;
-                selectCtx:TableAliases, selectCtx:DerivedTables)
+                evaluationContext:TableAliases, selectCtx:DerivedTables)
             IF !aggregate:IsStar
                 context:AggregateEvaluators[i + 1] := SqlExpressionExecutor.CompileValue( ;
                     aggregate:Argument, evaluationContext)
@@ -316,17 +316,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN context
 
     PRIVATE STATIC METHOD ValidateGroupByFieldType(resolvedGroupItem AS SqlExpressionContext, ;
-        selectCtx AS FoxSelectContext) AS VOID
-        IF !(resolvedGroupItem IS SqlNameExpressionContext VAR groupField)
+        aliases AS IDictionary<STRING,STRING>) AS VOID
+        IF !(resolvedGroupItem IS SqlNameExpressionContext VAR groupField) .OR. ;
+           groupField:IsMemoryVariable(aliases)
             RETURN
         ENDIF
-        LOCAL sourceTable := groupField:Table AS STRING
         LOCAL sourceRdd := NULL AS IRdd
-        IF !String.IsNullOrEmpty(sourceTable)
-            sourceTable := ResolveSourceTable(sourceTable, selectCtx:TableAliases)
+        IF aliases IS SqlAliasScope VAR aliasScope
+            IF aliasScope:TryResolveField(groupField, OUT VAR scopedTable, OUT VAR _, FALSE)
+                sourceRdd := SqlWorkarea.TryGetRdd(scopedTable)
+            ENDIF
+        ELSEIF !String.IsNullOrEmpty(groupField:Table)
+            VAR sourceTable := ResolveSourceTable(groupField:Table, aliases)
             sourceRdd := SqlWorkarea.TryGetRdd(sourceTable)
-        ELSE
-            FOREACH VAR tableAlias IN selectCtx:TableAliases
+        ELSEIF aliases != NULL
+            FOREACH VAR tableAlias IN aliases
                 VAR candidateRdd := SqlWorkarea.TryGetRdd(tableAlias:Value)
                 IF candidateRdd != NULL .AND. candidateRdd:FieldIndex(groupField:Name) > 0
                     sourceRdd := candidateRdd
@@ -386,21 +390,28 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD ProjectSelectAggregationRows(context AS SqlSelectAggregationContext, ;
         selectCtx AS FoxSelectContext, subqueryResults := NULL AS SqlSubqueryResultStore, ;
-        outerJoinState := NULL AS SqlOuterJoinRuntimeState) ;
+        outerJoinState := NULL AS SqlOuterJoinRuntimeState, ;
+        childCorrelationScope := NULL AS SqlCorrelationScope) ;
         AS List<SqlSelectResultRow>
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
         LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
-        LOCAL nullExtendedTables := outerJoinState?:NullExtendedTables AS Dictionary<STRING,LOGIC>
+        LOCAL nullExtendedTables := IIF(outerJoinState?.NullExtendedTables != NULL, ;
+            outerJoinState:NullExtendedTables, childCorrelationScope?:NullExtendedTables) AS Dictionary<STRING,LOGIC>
+        LOCAL effectiveAliases := IIF(childCorrelationScope != NULL, ;
+            (IDictionary<STRING,STRING>)childCorrelationScope:AliasScope, ;
+            (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
+        LOCAL effectiveChildScope := IIF(childCorrelationScope != NULL, ;
+            childCorrelationScope, SqlCorrelationScope.Create(selectCtx:TableAliases, nullExtendedTables)) AS SqlCorrelationScope
 
         // Precompile HAVING, SELECT, and ORDER BY plans once per query using
         // group-key and aggregate-slot readers (zero per-group MCompile calls).
         VAR groupScope := SqlGroupEvaluationScope{selectCtx, context}
-        VAR evalContext := SqlExpressionEvaluationContext{selectCtx:TableAliases, NULL, subqueryResults, groupScope, nullExtendedTables}
+        VAR evalContext := SqlExpressionEvaluationContext{effectiveAliases, NULL, subqueryResults, groupScope, nullExtendedTables}
 
         LOCAL havingPlan := NULL AS SqlExpressionPlan
         LOCAL havingHasCorrelated := FALSE AS LOGIC
         IF selectCtx:HavingClause != NULL
-            havingHasCorrelated := HasCorrelatedProjectionSubquery(selectCtx:HavingClause, selectCtx:TableAliases)
+            havingHasCorrelated := HasCorrelatedProjectionSubquery(selectCtx:HavingClause, effectiveChildScope)
             havingPlan := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, evalContext)
         ENDIF
 
@@ -408,7 +419,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL selectPlans := SqlExpressionPlan[]{selectCount} AS SqlExpressionPlan[]
         FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
             VAR selExpr := selectCtx:SelectList[selectIndex]
-            correlatedFlags[selectIndex + 1] := HasCorrelatedProjectionSubquery(selExpr, selectCtx:TableAliases)
+            correlatedFlags[selectIndex + 1] := HasCorrelatedProjectionSubquery(selExpr, effectiveChildScope)
             selectPlans[selectIndex + 1] := SqlExpressionExecutor.CompileValue(selExpr, evalContext)
         NEXT
 
@@ -425,7 +436,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 orderOrdinals[orderIndex + 1] := ord
             ELSE
-                orderCorrelatedFlags[orderIndex + 1] := HasCorrelatedProjectionSubquery(orderExpr, selectCtx:TableAliases)
+                orderCorrelatedFlags[orderIndex + 1] := HasCorrelatedProjectionSubquery(orderExpr, effectiveChildScope)
                 orderPlans[orderIndex + 1] := SqlExpressionExecutor.CompileValue(orderExpr, evalContext)
             ENDIF
         NEXT
@@ -444,7 +455,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF havingHasCorrelated
                     PositionAggregateGroupSources(selectCtx, context:SourceRdds, group, outerJoinState)
                     PrepareSubqueryExpression(selectCtx:HavingClause, ;
-                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults, nullExtendedTables)
+                        effectiveChildScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
                 IF havingPlan:Evaluate() != SqlTriState.True
                     LOOP
@@ -456,7 +467,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF correlatedFlags[selectIndex + 1]
                     PositionAggregateGroupSources(selectCtx, context:SourceRdds, group, outerJoinState)
                     PrepareSubqueryExpression(selectCtx:SelectList[selectIndex], ;
-                        selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults, nullExtendedTables)
+                        effectiveChildScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
                 resultValues[selectIndex + 1] := selectPlans[selectIndex + 1]:Value()
             NEXT
@@ -472,7 +483,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     IF orderCorrelatedFlags[orderIndex + 1]
                         PositionAggregateGroupSources(selectCtx, context:SourceRdds, group, outerJoinState)
                         PrepareSubqueryExpression(selectCtx:OrderByClause[orderIndex]:Expression, ;
-                            selectCtx:TableAliases, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults, nullExtendedTables)
+                            effectiveChildScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                     ENDIF
                     sortValues[orderIndex + 1] := orderPlans[orderIndex + 1]:Value()
                 ENDIF

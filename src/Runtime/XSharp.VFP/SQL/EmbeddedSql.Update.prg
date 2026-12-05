@@ -33,10 +33,12 @@ INTERNAL CLASS SqlUpdatePlan
     INTERNAL WhereNeedsSubqueryRefresh AS LOGIC
     INTERNAL CanUseBitmap AS LOGIC
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
+    INTERNAL OuterScope AS SqlCorrelationScope
 
-    INTERNAL CONSTRUCTOR(subqueryResults AS SqlSubqueryResultStore)
+    INTERNAL CONSTRUCTOR(subqueryResults AS SqlSubqueryResultStore, outerScope AS SqlCorrelationScope)
         SELF:Assignments := List<SqlUpdateAssignment>{}
         SELF:SubqueryResults := subqueryResults
+        SELF:OuterScope := outerScope
         RETURN
 END CLASS
 
@@ -217,8 +219,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         targetArea AS STRING, aliases AS Dictionary<STRING,STRING>, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlUpdatePlan
         VAR subqueryResults := SqlSubqueryResultStore{}
-        VAR evaluationContext := SqlExpressionEvaluationContext{aliases, NULL, subqueryResults, NULL, nullExtendedTables}
-        VAR plan := SqlUpdatePlan{subqueryResults}
+        VAR outerScope := SqlCorrelationScope.Create(aliases, nullExtendedTables)
+        VAR evaluationContext := SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, subqueryResults, NULL, nullExtendedTables}
+        VAR plan := SqlUpdatePlan{subqueryResults, outerScope}
         LOCAL setSubqueryCount := 0 AS INT
         plan:CanUseBitmap := TRUE
 
@@ -235,14 +238,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 THROW Error{"UPDATE target column not found: " + assignment:ColumnName}
             ENDIF
             IF assignment:HasSubquery
+                ValidateNestedSubqueries(expression, outerScope)
                 setSubqueryCount += analysis:SubqueryCount
-                assignment:NeedsSubqueryRefresh := PrepareSubqueryExpression(expression, aliases, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults, nullExtendedTables)
+                assignment:NeedsSubqueryRefresh := PrepareSubqueryExpression(expression, outerScope, ;
+                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
             ENDIF
             IF assignment:HasSubquery .OR. analysis:ContainsBetweenFunction .OR. nullExtendedTables != NULL
                 assignment:ValuePlan := SqlExpressionExecutor.CompileValue(expression, evaluationContext)
             ELSE
-                VAR assignmentText := expression:ToResolvedString(aliases)
+                VAR assignmentText := expression:ToResolvedString(outerScope:AliasScope)
                 assignment:Evaluator := MCompile(assignmentText)
                 IF assignment:Evaluator == NULL
                     THROW Error{"Could not compile UPDATE assignment: " + assignmentText}
@@ -263,11 +267,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR whereAnalysis := SqlExpressionAnalysis.Analyze(updateContext:WhereClause)
             plan:WhereHasSubquery := whereAnalysis:ContainsSubquery
             IF plan:WhereHasSubquery
-                plan:WhereNeedsSubqueryRefresh := PrepareSubqueryExpression(updateContext:WhereClause, aliases, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults, nullExtendedTables)
+                ValidateNestedSubqueries(updateContext:WhereClause, outerScope)
+                plan:WhereNeedsSubqueryRefresh := PrepareSubqueryExpression(updateContext:WhereClause, outerScope, ;
+                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
             ENDIF
             plan:CanUseBitmap := plan:CanUseBitmap .AND. !plan:WhereNeedsSubqueryRefresh .AND. ;
-                IsSafeForOuterBitmapPruning(updateContext:WhereClause, aliases, subqueryResults)
+                IsSafeForOuterBitmapPruning(updateContext:WhereClause, outerScope, subqueryResults)
             plan:WherePlan := SqlExpressionExecutor.CompilePredicate(updateContext:WhereClause, evaluationContext)
         ENDIF
         RETURN plan
@@ -301,9 +306,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             IF PositionVisibleSqlRecord(targetRdd, recordNumber, respectDeleted)
                 SqlWorkarea.SelectAreaFast(targetRdd:Area)
-                IF EvaluateUpdateWhere(whereClause, aliases, plan)
+                IF EvaluateUpdateWhere(whereClause, plan)
                     SqlWorkarea.SelectAreaFast(targetRdd:Area)
-                    ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults)
+                    ApplyUpdateAssignments(plan)
                     updatedCount++
                     finalRecord := recordNumber
                 ENDIF
@@ -402,14 +407,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF (LONG)targetRdd:RecNo != targetRecord
             targetRdd:GoTo((DWORD)targetRecord)
         ENDIF
-        IF !EvaluateUpdateWhere(whereClause, aliases, plan, nullExtendedTables)
+        IF !EvaluateUpdateWhere(whereClause, plan)
             RETURN FALSE
         ENDIF
         SqlWorkarea.SelectAreaFast(targetRdd:Area)
         IF (LONG)targetRdd:RecNo != targetRecord
             targetRdd:GoTo((DWORD)targetRecord)
         ENDIF
-        ApplyUpdateAssignments(plan:Assignments, aliases, plan:SubqueryResults, nullExtendedTables)
+        ApplyUpdateAssignments(plan)
         RETURN TRUE
 
     PRIVATE STATIC METHOD TryCreateDmlSourceLookup(whereClause AS SqlExpressionContext, ;
@@ -437,27 +442,24 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN lookup
 
     PRIVATE STATIC METHOD EvaluateUpdateWhere(whereClause AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>, plan AS SqlUpdatePlan, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS LOGIC
+        plan AS SqlUpdatePlan) AS LOGIC
         IF whereClause == NULL
             RETURN TRUE
         ENDIF
         IF plan:WhereNeedsSubqueryRefresh
-            PrepareSubqueryExpression(whereClause, aliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
-                plan:SubqueryResults, nullExtendedTables)
+            PrepareSubqueryExpression(whereClause, plan:OuterScope, SqlSubqueryPreparationMode.RefreshCorrelated, ;
+                plan:SubqueryResults)
         ENDIF
         RETURN plan:WherePlan:Evaluate() == SqlTriState.True
 
-    PRIVATE STATIC METHOD ApplyUpdateAssignments(assignments AS IList<SqlUpdateAssignment>, ;
-        aliases AS Dictionary<STRING,STRING>, subqueryResults AS SqlSubqueryResultStore, ;
-        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS VOID
+    PRIVATE STATIC METHOD ApplyUpdateAssignments(plan AS SqlUpdatePlan) AS VOID
         DbAutoLock()
         TRY
-            FOREACH VAR assignment IN assignments
+            FOREACH VAR assignment IN plan:Assignments
                 LOCAL value AS USUAL
                 IF assignment:NeedsSubqueryRefresh
-                    PrepareSubqueryExpression(assignment:Expression, aliases, ;
-                        SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults, nullExtendedTables)
+                    PrepareSubqueryExpression(assignment:Expression, plan:OuterScope, ;
+                        SqlSubqueryPreparationMode.RefreshCorrelated, plan:SubqueryResults)
                 ENDIF
                 IF assignment:ValuePlan != NULL
                     value := assignment:ValuePlan:Value()

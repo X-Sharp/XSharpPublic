@@ -5,6 +5,7 @@
 // WorkStation   : DESKTOP-TJFSDLK
 
 USING System
+USING System.Collections
 USING System.Collections.Generic
 USING System.Text
 USING System.Diagnostics
@@ -182,6 +183,203 @@ CLASS SqlWildcardExpressionContext INHERIT SqlExpressionContext
         SELF:RenderString(sb)
 END CLASS
 
+/// Lexical alias scope chain for SQL name resolution (innermost scope first).
+/// Implements IDictionary<STRING,STRING> so existing expression walkers forward
+/// the scope chain unchanged while SqlNameExpressionContext applies shadowing.
+PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
+    PRIVATE STATIC INITONLY EmptyAliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase} AS IDictionary<STRING,STRING>
+
+    PUBLIC INITONLY TableAliases AS IDictionary<STRING,STRING>
+    PUBLIC INITONLY Parent AS SqlAliasScope
+
+    PUBLIC CONSTRUCTOR(tableAliases AS IDictionary<STRING,STRING>, parent := NULL AS SqlAliasScope)
+        SELF:TableAliases := IIF(tableAliases != NULL, tableAliases, EmptyAliases)
+        SELF:Parent := parent
+        RETURN
+
+    PUBLIC METHOD TryResolveQualifiedTable(qualifier AS STRING, tableName OUT STRING, scopeDepth OUT INT) AS LOGIC
+        tableName := NULL
+        scopeDepth := -1
+        IF String.IsNullOrEmpty(qualifier)
+            RETURN FALSE
+        ENDIF
+        LOCAL depth := 0 AS INT
+        LOCAL current := SELF AS SqlAliasScope
+        DO WHILE current != NULL
+            IF current:TableAliases:TryGetValue(qualifier, OUT tableName)
+                scopeDepth := depth
+                RETURN TRUE
+            ENDIF
+            current := current:Parent
+            depth++
+        ENDDO
+        depth := 0
+        current := SELF
+        DO WHILE current != NULL
+            FOREACH VAR candidate IN current:TableAliases:Values
+                IF candidate:Equals(qualifier, StringComparison.OrdinalIgnoreCase)
+                    tableName := candidate
+                    scopeDepth := depth
+                    RETURN TRUE
+                ENDIF
+            NEXT
+            current := current:Parent
+            depth++
+        ENDDO
+        RETURN FALSE
+
+    PUBLIC METHOD TryResolveUnqualifiedTable(fieldName AS STRING, tableName OUT STRING, scopeDepth OUT INT, ;
+        throwOnAmbiguous := TRUE AS LOGIC, matchingTablesOut := NULL AS IList<STRING>) AS LOGIC
+        tableName := NULL
+        scopeDepth := -1
+        IF String.IsNullOrEmpty(fieldName)
+            RETURN FALSE
+        ENDIF
+        LOCAL depth := 0 AS INT
+        LOCAL current := SELF AS SqlAliasScope
+        DO WHILE current != NULL
+            IF current:TableAliases:Count > 0
+                VAR matchingTables := List<STRING>{}
+                VAR seenTables := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+                FOREACH VAR candidate IN current:TableAliases:Values
+                    IF String.IsNullOrEmpty(candidate) .OR. !seenTables:Add(candidate)
+                        LOOP
+                    ENDIF
+                    VAR rdd := SqlWorkarea.TryGetRdd(candidate)
+                    IF rdd != NULL .AND. rdd:FieldIndex(fieldName) > 0
+                        matchingTables:Add(candidate)
+                    ENDIF
+                NEXT
+                IF matchingTables:Count == 1
+                    tableName := matchingTables[0]
+                    scopeDepth := depth
+                    RETURN TRUE
+                ELSEIF matchingTables:Count > 1
+                    IF throwOnAmbiguous
+                        THROW Error{ei"Ambiguous field reference '{fieldName}' exists in multiple tables: {String.Join(\", \", matchingTables)}"}
+                    ENDIF
+                    IF matchingTablesOut != NULL
+                        FOREACH VAR matchTable IN matchingTables
+                            matchingTablesOut:Add(matchTable)
+                        NEXT
+                    ENDIF
+                    scopeDepth := depth
+                    RETURN FALSE
+                ENDIF
+            ENDIF
+            current := current:Parent
+            depth++
+        ENDDO
+        RETURN FALSE
+
+    PUBLIC METHOD TryResolveField(nameExpr AS SqlNameExpressionContext, tableName OUT STRING, scopeDepth OUT INT, ;
+        throwOnAmbiguous := TRUE AS LOGIC) AS LOGIC
+        tableName := NULL
+        scopeDepth := -1
+        IF nameExpr == NULL .OR. nameExpr:IsMemoryVariable(SELF)
+            RETURN FALSE
+        ENDIF
+        IF !String.IsNullOrEmpty(nameExpr:Table)
+            RETURN SELF:TryResolveQualifiedTable(nameExpr:Table, OUT tableName, OUT scopeDepth)
+        ENDIF
+        RETURN SELF:TryResolveUnqualifiedTable(nameExpr:Name, OUT tableName, OUT scopeDepth, throwOnAmbiguous)
+
+    PUBLIC METHOD ContainsAliasKey(qualifier AS STRING) AS LOGIC
+        IF String.IsNullOrEmpty(qualifier)
+            RETURN FALSE
+        ENDIF
+        LOCAL current := SELF AS SqlAliasScope
+        DO WHILE current != NULL
+            IF current:TableAliases:ContainsKey(qualifier)
+                RETURN TRUE
+            ENDIF
+            current := current:Parent
+        ENDDO
+        RETURN FALSE
+
+    PUBLIC METHOD HasField(fieldName AS STRING) AS LOGIC
+        IF String.IsNullOrEmpty(fieldName)
+            RETURN FALSE
+        ENDIF
+        LOCAL current := SELF AS SqlAliasScope
+        DO WHILE current != NULL
+            FOREACH VAR candidate IN current:TableAliases:Values
+                VAR rdd := SqlWorkarea.TryGetRdd(candidate)
+                IF rdd != NULL .AND. rdd:FieldIndex(fieldName) > 0
+                    RETURN TRUE
+                ENDIF
+            NEXT
+            current := current:Parent
+        ENDDO
+        RETURN FALSE
+
+    PUBLIC METHOD CollectAllTableNames() AS List<STRING>
+        VAR names := List<STRING>{}
+        VAR seen := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        LOCAL current := SELF AS SqlAliasScope
+        DO WHILE current != NULL
+            FOREACH VAR candidate IN current:TableAliases:Values
+                IF !String.IsNullOrEmpty(candidate) .AND. seen:Add(candidate)
+                    names:Add(candidate)
+                ENDIF
+            NEXT
+            current := current:Parent
+        ENDDO
+        RETURN names
+
+    PUBLIC PROPERTY Count AS INT GET SELF:TableAliases:Count
+    PUBLIC PROPERTY IsReadOnly AS LOGIC GET TRUE
+    PUBLIC PROPERTY Keys AS ICollection<STRING> GET SELF:TableAliases:Keys
+    PUBLIC PROPERTY Values AS ICollection<STRING> GET SELF:TableAliases:Values
+
+    PUBLIC PROPERTY SELF[key AS STRING] AS STRING
+        GET
+            IF SELF:TryGetValue(key, OUT VAR resolved)
+                RETURN resolved
+            ENDIF
+            THROW KeyNotFoundException{"Alias not found in SQL scope: " + key}
+        END GET
+        SET
+            THROW NotSupportedException{"SqlAliasScope is read-only"}
+        END SET
+    END PROPERTY
+
+    PUBLIC METHOD ContainsKey(key AS STRING) AS LOGIC
+        RETURN SELF:ContainsAliasKey(key)
+
+    PUBLIC METHOD TryGetValue(key AS STRING, value OUT STRING) AS LOGIC
+        RETURN SELF:TryResolveQualifiedTable(key, OUT value, OUT VAR _)
+
+    PUBLIC METHOD Add(key AS STRING, value AS STRING) AS VOID
+        THROW NotSupportedException{"SqlAliasScope is read-only"}
+
+    PUBLIC METHOD Add(item AS KeyValuePair<STRING,STRING>) AS VOID
+        THROW NotSupportedException{"SqlAliasScope is read-only"}
+
+    PUBLIC METHOD Clear() AS VOID
+        THROW NotSupportedException{"SqlAliasScope is read-only"}
+
+    PUBLIC METHOD Contains(item AS KeyValuePair<STRING,STRING>) AS LOGIC
+        RETURN SELF:TryGetValue(item:Key, OUT VAR resolved) .AND. ;
+               String.Equals(resolved, item:Value, StringComparison.OrdinalIgnoreCase)
+
+    PUBLIC METHOD CopyTo(targetArray AS KeyValuePair<STRING,STRING>[], arrayIndex AS INT) AS VOID
+        SELF:TableAliases:CopyTo(targetArray, arrayIndex)
+        RETURN
+
+    PUBLIC METHOD Remove(key AS STRING) AS LOGIC
+        THROW NotSupportedException{"SqlAliasScope is read-only"}
+
+    PUBLIC METHOD Remove(item AS KeyValuePair<STRING,STRING>) AS LOGIC
+        THROW NotSupportedException{"SqlAliasScope is read-only"}
+
+    PUBLIC METHOD GetEnumerator() AS IEnumerator<KeyValuePair<STRING,STRING>>
+        RETURN SELF:TableAliases:GetEnumerator()
+
+    METHOD IEnumerable.GetEnumerator() AS IEnumerator
+        RETURN SELF:TableAliases:GetEnumerator()
+END CLASS
+
 CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
     PROPERTY Tokens AS IList<XToken> AUTO
     PROPERTY Table AS STRING AUTO
@@ -207,12 +405,25 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         ENDIF
         IF !String.IsNullOrEmpty(Table)
             // If we have a table qualifier, convert TABLE.FIELD to TABLE->FIELD
-            IF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT VAR tableName)
+            LOCAL tableName AS STRING
+            IF tableAliases IS SqlAliasScope VAR aliasScope
+                IF !aliasScope:TryResolveQualifiedTable(Table, OUT tableName, OUT VAR _)
+                    tableName := Table
+                ENDIF
+            ELSEIF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT tableName)
                 tableName := Table
             ENDIF
             sb:Append(tableName)
             sb:Append("->")
             sb:Append(Name)
+        ELSEIF tableAliases IS SqlAliasScope VAR aliasScope
+            IF aliasScope:TryResolveUnqualifiedTable(Name, OUT VAR scopedTable, OUT VAR _, TRUE)
+                sb:Append(scopedTable)
+                sb:Append("->")
+                sb:Append(Name)
+            ELSE
+                sb:Append(Name)
+            ENDIF
         ELSE
             // For unqualified fields, we need to resolve them based on available tables
             VAR matchingTables := List<STRING>{}
@@ -242,10 +453,22 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         VAR result := List<STRING>{}
         // If we have a table qualifier, add that table to dependencies
         IF !String.IsNullOrEmpty(Table)
-            IF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT VAR tableName)
+            LOCAL tableName AS STRING
+            IF tableAliases IS SqlAliasScope VAR aliasScope
+                IF !aliasScope:TryResolveQualifiedTable(Table, OUT tableName, OUT VAR _)
+                    tableName := Table
+                ENDIF
+            ELSEIF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT tableName)
                 tableName := Table
             ENDIF
             result:Add(tableName)
+        ELSEIF tableAliases IS SqlAliasScope VAR aliasScope
+            VAR ambiguousTables := List<STRING>{}
+            IF aliasScope:TryResolveUnqualifiedTable(Name, OUT VAR scopedTable, OUT VAR _, FALSE, ambiguousTables)
+                result:Add(scopedTable)
+            ELSEIF ambiguousTables:Count > 0
+                result:AddRange(ambiguousTables)
+            ENDIF
         ELSEIF tableAliases != NULL
             // For unqualified fields, find which tables contain this field
             VAR matchingTables := List<STRING>{}

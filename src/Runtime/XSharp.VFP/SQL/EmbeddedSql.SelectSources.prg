@@ -620,7 +620,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         wherePlan AS SqlSelectWherePlan, joinPlan AS SqlSelectJoinPlan, ;
         hasLeftOuterJoin AS LOGIC, subqueryResults := NULL AS SqlSubqueryResultStore, ;
         outerJoinState := NULL AS SqlOuterJoinRuntimeState, ;
-        multiTableWhereCandidates := NULL AS SqlMultiTableWhereCandidates) AS SqlSelectAccessPlan
+        multiTableWhereCandidates := NULL AS SqlMultiTableWhereCandidates, ;
+        aliasScope := NULL AS IDictionary<STRING,STRING>, ;
+        childCorrelationScope := NULL AS SqlCorrelationScope) AS SqlSelectAccessPlan
         LOCAL hasWhereClause := wherePlan:HasWhereClause AS LOGIC
         LOCAL needsPerRowSubqueryRefresh := wherePlan:NeedsPerRowSubqueryRefresh AS LOGIC
         LOCAL hasDecorrelatedSubquery := wherePlan:HasDecorrelatedSubquery AS LOGIC
@@ -634,26 +636,30 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL candidateStrategy := SqlSelectCandidateStrategy.Unfiltered AS SqlSelectCandidateStrategy
         LOCAL hasVolatilePredicate := FALSE AS LOGIC
         LOCAL hasOuterJoinRows := outerJoinState != NULL .AND. outerJoinState:OuterJoinRows != NULL AS LOGIC
+        LOCAL effectiveAliases := IIF(aliasScope != NULL, aliasScope, ;
+            (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
+        VAR effectiveChildScope := IIF(childCorrelationScope != NULL, childCorrelationScope, ;
+            SqlCorrelationScope.Create(selectCtx:TableAliases, outerJoinState?:NullExtendedTables))
 
         IF TryBuildMembershipCandidatePlan(selectCtx, tableNames, optimizationsEnabled, hasWhereClause, ;
-            subqueryResults, OUT candidateRows)
+            subqueryResults, effectiveAliases, effectiveChildScope, OUT candidateRows)
             usesMembershipCandidates := TRUE
             candidateStrategy := SqlSelectCandidateStrategy.MembershipCandidates
         ELSEIF optimizationsEnabled .AND. hasWhereClause .AND. !wherePlan:HasCorrelatedWhere .AND. ;
                tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
-               TryBuildNegatedBitmap(selectCtx, (STRING)tableNames[1], OUT predicateBitmap, OUT predicateBitmapIsExact)
+               TryBuildNegatedBitmap(selectCtx, (STRING)tableNames[1], effectiveAliases, OUT predicateBitmap, OUT predicateBitmapIsExact)
             candidateStrategy := SqlSelectCandidateStrategy.NegatedBitmap
         ELSE
             IF optimizationsEnabled .AND. tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
                wherePlan:ThreeValueWhere != NULL .AND. wherePlan:ThreeValueWhere:Kind == SqlExpressionPlanKind.OrOp
-                indexedOrSeed := TryBuildIndexedOrSeed(selectCtx, (STRING)tableNames[1])
+                indexedOrSeed := TryBuildIndexedOrSeed(selectCtx, (STRING)tableNames[1], effectiveAliases)
             ENDIF
             IF indexedOrSeed != NULL
                 candidateStrategy := SqlSelectCandidateStrategy.IndexedOr
             ELSE
                 candidateStrategy := TryBuildBitmapOrMultiTablePlan(selectCtx, tableNames, optimizationsEnabled, ;
                     hasWhereClause, needsPerRowSubqueryRefresh, safeForOuterBitmapPruning, joinPlan, hasLeftOuterJoin, ;
-                    multiTableWhereCandidates, OUT predicateBitmap, OUT candidateRows, OUT hasVolatilePredicate)
+                    multiTableWhereCandidates, effectiveAliases, OUT predicateBitmap, OUT candidateRows, OUT hasVolatilePredicate)
             ENDIF
         ENDIF
 
@@ -679,7 +685,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, FALSE, ;
                 SqlIndexJoinCursor{(STRING)tableNames[1], outerCandidates, joinPlan:IndexLookup}}
         ELSEIF optimizationsEnabled .AND. safeForOuterBitmapPruning .AND. !needsPerRowSubqueryRefresh .AND. ;
-               TryBuildIndependentOrRows(selectCtx, tableNames, OUT rowSource)
+               TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, OUT rowSource)
             candidateStrategy := SqlSelectCandidateStrategy.MultiTableCandidates
         ELSE
             rowSource := SqlSelectScanRows{tableNames, candidateRows, usesMembershipCandidates, predicateBitmap}
@@ -700,24 +706,26 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD TryBuildMembershipCandidatePlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
         optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, ;
-        subqueryResults AS SqlSubqueryResultStore, candidateRows OUT Dictionary<STRING,List<LONG>>) AS LOGIC
+        subqueryResults AS SqlSubqueryResultStore, aliases AS IDictionary<STRING,STRING>, ;
+        childCorrelationScope AS SqlCorrelationScope, ;
+        candidateRows OUT Dictionary<STRING,List<LONG>>) AS LOGIC
         candidateRows := NULL
         IF !optimizationsEnabled .OR. !hasWhereClause .OR. ;
            tableNames:Count != 1 .OR. selectCtx:Joins:Count != 0
             RETURN FALSE
         ENDIF
-        IF HasUnsafeCorrelatedCandidate(selectCtx:WhereClause, selectCtx:TableAliases) .OR. ;
-           !IsSafeMembershipRemainder(selectCtx:WhereClause, selectCtx:TableAliases, ;
+        IF HasUnsafeCorrelatedCandidate(selectCtx:WhereClause, childCorrelationScope) .OR. ;
+           !IsSafeMembershipRemainder(selectCtx:WhereClause, childCorrelationScope, ;
                ContainsScalarSubquery(selectCtx:WhereClause), subqueryResults)
             RETURN FALSE
         ENDIF
         LOCAL tableName := (STRING)tableNames[1] AS STRING
-        VAR membershipCandidate := FindMembershipCandidate(selectCtx:WhereClause, selectCtx:TableAliases, ;
+        VAR membershipCandidate := FindMembershipCandidate(selectCtx:WhereClause, childCorrelationScope, ;
             tableName, subqueryResults)
         IF membershipCandidate == NULL
             RETURN FALSE
         ENDIF
-        VAR membershipRows := BuildMembershipCandidates(membershipCandidate, selectCtx:TableAliases, ;
+        VAR membershipRows := BuildMembershipCandidates(membershipCandidate, aliases, ;
             tableName, subqueryResults)
         IF membershipRows == NULL
             RETURN FALSE
@@ -726,7 +734,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         candidateRows[tableName] := membershipRows
         RETURN TRUE
 
-    PRIVATE STATIC METHOD TryBuildIndexedOrSeed(selectCtx AS FoxSelectContext, tableName AS STRING) AS RecordBitmap
+    PRIVATE STATIC METHOD TryBuildIndexedOrSeed(selectCtx AS FoxSelectContext, tableName AS STRING, ;
+        aliases AS IDictionary<STRING,STRING>) AS RecordBitmap
         LOCAL expression := UnwrapSqlParentheses(selectCtx:WhereClause) AS SqlExpressionContext
         IF !(expression IS SqlLogicExpressionContext VAR disjunction) .OR. disjunction:Op:Type != XTokenType.OR .OR. ;
            !(UnwrapSqlParentheses(disjunction:Left) IS SqlCompareExpressionContext) .OR. ;
@@ -749,7 +758,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN NULL
             ENDIF
             VAR equalities := List<SqlFieldEquality>{}
-            IF !CollectFieldEqualities(disjunction:Left, selectCtx:TableAliases, tableName, equalities)
+            IF !CollectFieldEqualities(disjunction:Left, aliases, tableName, equalities)
                 RETURN NULL
             ENDIF
             VAR matches := TryBuildFieldEqualityBitmap(tableName, area, equalities[0])
@@ -786,7 +795,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN FALSE
 
     PRIVATE STATIC METHOD TryBuildNegatedBitmap(selectCtx AS FoxSelectContext, tableName AS STRING, ;
-        bitmap OUT RecordBitmap, isExact OUT LOGIC) AS LOGIC
+        aliases AS IDictionary<STRING,STRING>, bitmap OUT RecordBitmap, isExact OUT LOGIC) AS LOGIC
         bitmap := NULL
         isExact := FALSE
         IF selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)
@@ -810,7 +819,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             VAR equalities := List<SqlFieldEquality>{}
             IF area:RecCount == 0 .OR. ;
-               !CollectFieldEqualities(negation:Expr, selectCtx:TableAliases, tableName, equalities)
+               !CollectFieldEqualities(negation:Expr, aliases, tableName, equalities)
                 RETURN FALSE
             ENDIF
 
@@ -869,7 +878,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
 
     PRIVATE STATIC METHOD CollectFieldEqualities(expression AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING, STRING>, tableName AS STRING, equalities AS List<SqlFieldEquality>) AS LOGIC
+        tableAliases AS IDictionary<STRING, STRING>, tableName AS STRING, equalities AS List<SqlFieldEquality>) AS LOGIC
         expression := UnwrapSqlParentheses(expression)
         IF expression IS SqlLogicExpressionContext VAR conjunction .AND. conjunction:Op:Type == XTokenType.AND
             RETURN CollectFieldEqualities(conjunction:Left, tableAliases, tableName, equalities) .AND. ;
@@ -1012,7 +1021,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareMultiTableWhereCandidates(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
         wherePlan AS SqlSelectWherePlan, hasOuterJoin AS LOGIC, ;
-        outerJoinState AS SqlOuterJoinRuntimeState) AS SqlMultiTableWhereCandidates
+        outerJoinState AS SqlOuterJoinRuntimeState, ;
+        aliasScope := NULL AS IDictionary<STRING,STRING>) AS SqlMultiTableWhereCandidates
         IF !SqlOptimizationsEnabled() .OR. tableNames == NULL .OR. tableNames:Count <= 1 .OR. ;
            !wherePlan:HasWhereClause .OR. wherePlan:NeedsPerRowSubqueryRefresh .OR. hasOuterJoin .OR. ;
            (outerJoinState != NULL .AND. outerJoinState:OuterJoinRows != NULL)
@@ -1025,9 +1035,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN result
         ENDIF
 
+        LOCAL effectiveAliases := IIF(aliasScope != NULL, aliasScope, ;
+            (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
         VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(tableNames)
         VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
-            selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts, FALSE, CanPruneCrossTableOr(selectCtx))
+            selectCtx:WhereClause, effectiveAliases, tableRecordCounts, FALSE, CanPruneCrossTableOr(selectCtx))
         FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
             VAR candidateTable := (STRING)tableNames[tableIdx]
             IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT VAR candidateBitmap) .AND. ;
@@ -1038,7 +1050,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN result
 
     PRIVATE STATIC METHOD TryBuildIndependentOrRows(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
-        rowSource OUT ISqlSelectRowSource) AS LOGIC
+        aliases AS IDictionary<STRING,STRING>, rowSource OUT ISqlSelectRowSource) AS LOGIC
         rowSource := NULL
         IF tableNames:Count != 2 .OR. selectCtx:Joins:Count != 1 .OR. !selectCtx:Joins[0]:IsCommaSource .OR. ;
            !(UnwrapSqlParentheses(selectCtx:WhereClause) IS SqlLogicExpressionContext VAR disjunction) .OR. ;
@@ -1053,7 +1065,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
            !SqlWorkarea.IsWorkareaUnfilteredUnordered(leftRdd) .OR. !SqlWorkarea.IsWorkareaUnfilteredUnordered(rightRdd)
             RETURN FALSE
         ENDIF
-        IF !QueryOptimizer.TryBuildIndependentOrBitmaps(disjunction, selectCtx:TableAliases, leftName, rightName, ;
+        IF !QueryOptimizer.TryBuildIndependentOrBitmaps(disjunction, aliases, leftName, rightName, ;
             (LONG)leftRdd:RecCount, (LONG)rightRdd:RecCount, OUT VAR leftBitmap, OUT VAR rightBitmap)
             RETURN FALSE
         ENDIF
@@ -1088,6 +1100,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, needsPerRowSubqueryRefresh AS LOGIC, ;
         safeForOuterBitmapPruning AS LOGIC, joinPlan AS SqlSelectJoinPlan, hasLeftOuterJoin AS LOGIC, ;
         multiTableWhereCandidates AS SqlMultiTableWhereCandidates, ;
+        aliases AS IDictionary<STRING,STRING>, ;
         predicateBitmap OUT RecordBitmap, candidateRows OUT Dictionary<STRING,List<LONG>>, ;
         hasVolatilePredicate OUT LOGIC) AS SqlSelectCandidateStrategy
         predicateBitmap := NULL
@@ -1109,8 +1122,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             // Pass indexOnly=TRUE for single-table queries so unindexed predicates
             // avoid a redundant full-table DbSetFilter scan before row evaluation.
+            // Pass targetTable so outer-table predicates in correlated subqueries
+            // cannot seek an outer index into the inner table's bitmap.
             VAR queryBitmap := QueryOptimizer.OptimizeQuery( ;
-                selectCtx:WhereClause, recordCount, selectCtx:TableAliases, TRUE)
+                selectCtx:WhereClause, recordCount, aliases, TRUE, tableName)
             IF queryBitmap != NULL .AND. !queryBitmap:IsAllMatch()
                 predicateBitmap := queryBitmap
                 RETURN SqlSelectCandidateStrategy.SingleTableBitmap
@@ -1141,7 +1156,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(tableNames)
             VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
-                selectCtx:WhereClause, selectCtx:TableAliases, tableRecordCounts)
+                selectCtx:WhereClause, aliases, tableRecordCounts)
             candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
             FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
                 VAR candidateTable := (STRING)tableNames[tableIdx]

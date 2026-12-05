@@ -3338,15 +3338,8 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     IF !ungroupedProjectionCorrelationRejected
         THROW Exception{"Grouped correlated projection should reject outer references that are not group keys"}
     ENDIF
-    LOCAL scalarDeepRejected := FALSE AS LOGIC
-    TRY
-        SELECT p.Id FROM nested_parent p WHERE EXISTS (SELECT c.Id FROM nested_child c WHERE c.Id = (SELECT e.Id FROM nested_empty e WHERE e.Id = p.Id))
-    CATCH ex AS Exception
-        scalarDeepRejected := ex:Message:Contains("immediate outer query")
-    END TRY
-    IF !scalarDeepRejected
-        THROW Exception{"Scalar subqueries should reject grandparent correlation"}
-    ENDIF
+    SELECT p.Id FROM nested_parent p WHERE EXISTS (SELECT c.Id FROM nested_child c WHERE c.Id = (SELECT e.Id FROM nested_empty e WHERE e.Id = p.Id))
+    VerifyTable(0, "Grandparent-correlated scalar subquery against empty table should match zero rows", TRUE)
     // Reference: VFP 9 keeps UNKNOWN through NOT, AND and OR.
     SELECT p.Id FROM nested_parent p WHERE NOT (p.Id = 1 OR p.Id = (SELECT Id FROM nested_empty))
     VerifyTable(0, "NOT (true OR unknown) and NOT (false OR unknown) should not match", TRUE)
@@ -3419,15 +3412,8 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     SELECT p.Id FROM nested_parent p WHERE p.Id = (SELECT Id FROM nested_repeat)
     VerifyTable(1, "Scalar subquery should be reevaluated after data changes", TRUE, {{4}})
 
-    LOCAL deepCorrelationRejected := FALSE AS LOGIC
-    TRY
-        SELECT p.Id FROM nested_parent p WHERE EXISTS (SELECT c.Id FROM nested_child c WHERE EXISTS (SELECT e.Id FROM nested_empty e WHERE e.Id = p.Id))
-    CATCH ex AS Exception
-        deepCorrelationRejected := ex:Message:Contains("immediate outer query")
-    END TRY
-    IF !deepCorrelationRejected
-        THROW Exception{"Grandparent correlation should be rejected clearly"}
-    ENDIF
+    SELECT p.Id FROM nested_parent p WHERE EXISTS (SELECT c.Id FROM nested_child c WHERE EXISTS (SELECT e.Id FROM nested_empty e WHERE e.Id = p.Id))
+    VerifyTable(0, "Grandparent-correlated EXISTS against empty table should match zero rows", TRUE)
 
     SELECT nested_parent
     LOCAL callerArea := VoDbGetSelect() AS DWORD
@@ -3610,15 +3596,8 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
         ENDIF
     END TRY
 
-    LOCAL unsupportedCorrelationRejected := FALSE AS LOGIC
-    TRY
-        SELECT Id FROM nested_parent p WHERE Id IN (SELECT p.Id FROM nested_child c WHERE c.Id > 0)
-    CATCH ex AS Exception
-        unsupportedCorrelationRejected := ex:Message:Contains("immediate outer query")
-    END TRY
-    IF !unsupportedCorrelationRejected
-        THROW Exception{"Correlated IN references outside the subquery WHERE clause should fail clearly"}
-    ENDIF
+    SELECT p.Id FROM nested_parent p WHERE p.Id IN (SELECT p.Id FROM nested_child c WHERE c.Id > 0) ORDER BY p.Id
+    VerifyTable(4, "Correlated IN projecting an outer column should match non-NULL outer rows when inner is non-empty", TRUE, {{1}, {2}, {3}, {4}})
 
     IF Used("nested_parent")
         USE IN nested_parent
@@ -6930,6 +6909,382 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
                 DbCloseArea(aliasName)
             ENDIF
         NEXT
+        DbSelectArea(previousArea)
+    END TRY
+    RETURN
+
+FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
+    LOCAL previousArea := VoDbGetSelect() AS DWORD
+    LOCAL previousOptimize := RuntimeState.Optimize AS LOGIC
+    LOCAL optimizationsDisabled := !EmbeddedSqlRuntimeOptions.OptimizationsEnabled() AS LOGIC
+    LOCAL tempDir := System.IO.Path.Combine(System.IO.Path.GetTempPath(), "xs_ecs_" + Guid.NewGuid():ToString("N")) AS STRING
+    LOCAL oldDefault := SetDefault() AS STRING
+    TRY
+        System.IO.Directory.CreateDirectory(tempDir)
+        SET OPTIMIZE ON
+        SET DELETED OFF
+
+        CREATE CURSOR ecs_cust (CustId I, Name C(10), Grp I, Discount N(6,2), MinAmt N(8,2), Region C(4))
+        INSERT INTO ecs_cust VALUES (1, "ALICE",   10,  5.00, 100.00, "EAST")
+        INSERT INTO ecs_cust VALUES (2, "BOB",     10, 10.00, 250.00, "WEST")
+        INSERT INTO ecs_cust VALUES (3, "CHARLIE", 20,  0.00,  50.00, "EAST")
+        INSERT INTO ecs_cust VALUES (4, "DANA",    20,  2.50,  10.00, "NORTH")
+
+        CREATE CURSOR ecs_ord (OrdId I, Cid I, Amt N(8,2), Tag C(4))
+        INSERT INTO ecs_ord VALUES (101, 1,  60.00, "A")
+        INSERT INTO ecs_ord VALUES (102, 1,  80.00, "B")
+        INSERT INTO ecs_ord VALUES (103, 2, 120.00, "A")
+        INSERT INTO ecs_ord VALUES (104, 3, 200.00, "B")
+
+        CREATE CURSOR ecs_item (ItemId I, Oid I, Region C(4), Price N(8,2))
+        INSERT INTO ecs_item VALUES (1001, 101, "EAST",  60.00)
+        INSERT INTO ecs_item VALUES (1002, 103, "EAST", 120.00)
+        INSERT INTO ecs_item VALUES (1003, 104, "EAST", 200.00)
+        INSERT INTO ecs_item VALUES (1004, 102, "WEST",  80.00)
+
+        CREATE CURSOR ecs_u1 (Cid I, Code C(2))
+        INSERT INTO ecs_u1 VALUES (1, "X1")
+        INSERT INTO ecs_u1 VALUES (2, "X2")
+
+        CREATE CURSOR ecs_u2 (Cid I, Code C(2))
+        INSERT INTO ecs_u2 VALUES (3, "X3")
+        INSERT INTO ecs_u2 VALUES (1, "X1")
+
+        // 1. Unqualified outer column references + single-pass decorrelation + shadowing + memvar precedence.
+        VAR existsPlansBefore := SqlOptimizationCount("CorrelatedExistsPlans")
+        VAR existsExecBefore := SqlOptimizationCount("ExistsExecutions")
+        SELECT CustId FROM ecs_cust WHERE EXISTS (SELECT 1 FROM ecs_ord WHERE Cid = CustId) ORDER BY CustId INTO CURSOR ecs_res
+        VerifySqlOptimization("CorrelatedExistsPlans", existsPlansBefore)
+        Xunit.Assert.Equal(IIF(optimizationsDisabled, 4, 0), SqlOptimizationCount("ExistsExecutions") - existsExecBefore)
+        VerifyTable(3, "Unqualified correlated EXISTS should match and decorrelate", TRUE, {{1}, {2}, {3}})
+
+        SELECT CustId FROM ecs_cust WHERE NOT EXISTS (SELECT 1 FROM ecs_ord WHERE Cid = CustId) ORDER BY CustId INTO CURSOR ecs_res
+        VerifyTable(1, "Unqualified correlated NOT EXISTS should return unmatched outer row", TRUE, {{4}})
+
+        VAR inPlansBefore := SqlOptimizationCount("CorrelatedInPlans")
+        SELECT CustId FROM ecs_cust WHERE CustId IN (SELECT Cid FROM ecs_ord WHERE Cid = CustId AND Amt >= 120) ORDER BY CustId INTO CURSOR ecs_res
+        VerifySqlOptimization("CorrelatedInPlans", inPlansBefore)
+        VerifyTable(2, "Unqualified correlated IN should match and decorrelate", TRUE, {{2}, {3}})
+
+        SELECT CustId FROM ecs_cust WHERE CustId IN (SELECT Cid FROM ecs_ord WHERE Amt > MinAmt) ORDER BY CustId INTO CURSOR ecs_res
+        VerifyTable(1, "Unqualified correlated IN inequality should match outer MinAmt", TRUE, {{3}})
+
+        SELECT CustId FROM ecs_cust WHERE CustId = ANY (SELECT Cid FROM ecs_ord WHERE Amt > MinAmt) ORDER BY CustId INTO CURSOR ecs_res
+        VerifyTable(1, "Unqualified correlated quantified subquery should match outer MinAmt", TRUE, {{3}})
+
+        VAR scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
+        SELECT CustId, (SELECT COUNT(*) FROM ecs_ord WHERE Cid = CustId) AS OrdCnt FROM ecs_cust ORDER BY CustId INTO CURSOR ecs_res
+        VerifySqlOptimization("CorrelatedScalarPlans", scalarPlansBefore)
+        VerifyTable(4, "Unqualified correlated scalar COUNT(*) should match and decorrelate", TRUE, ;
+            {{1, 2}, {2, 1}, {3, 1}, {4, 0}})
+
+        CREATE CURSOR ecs_shadow (OrdId I, CustId I)
+        INSERT INTO ecs_shadow VALUES (101, 99)
+        SELECT CustId FROM ecs_cust WHERE EXISTS (SELECT 1 FROM ecs_shadow WHERE CustId = 99) ORDER BY CustId INTO CURSOR ecs_res
+        VerifyTable(4, "Inner column must shadow unqualified outer column of the same name", TRUE, {{1}, {2}, {3}, {4}})
+
+        // Outer table column takes precedence over memory variable unless prefixed with m.
+        PRIVATE MinAmt := 9999.00
+        SELECT CustId FROM ecs_cust WHERE EXISTS (SELECT 1 FROM ecs_ord WHERE Cid = CustId AND Amt > MinAmt) ORDER BY CustId INTO CURSOR ecs_res
+        VerifyTable(1, "Unqualified outer column should take precedence over memory variable", TRUE, {{3}})
+        SELECT CustId FROM ecs_cust WHERE EXISTS (SELECT 1 FROM ecs_ord WHERE Cid = CustId AND Amt < m.MinAmt) ORDER BY CustId INTO CURSOR ecs_res
+        VerifyTable(3, "m. qualifier should explicitly bind to memory variable", TRUE, {{1}, {2}, {3}})
+
+        // Unopened disk DBF inner table with unqualified outer reference and shadowing.
+        SET DEFAULT TO (tempDir)
+        CREATE TABLE ecs_disk_ord FREE (OrdId I, Cid I)
+        INSERT INTO ecs_disk_ord VALUES (1, 1)
+        INSERT INTO ecs_disk_ord VALUES (2, 3)
+        USE IN ecs_disk_ord
+        CREATE TABLE ecs_disk_shd FREE (OrdId I, CustId I)
+        INSERT INTO ecs_disk_shd VALUES (1, 99)
+        USE IN ecs_disk_shd
+        SELECT CustId FROM ecs_cust WHERE EXISTS (SELECT 1 FROM ecs_disk_ord WHERE Cid = CustId) ORDER BY CustId INTO CURSOR ecs_res
+        VerifyTable(2, "Unopened disk DBF inner table should resolve unqualified outer column", TRUE, {{1}, {3}})
+        Xunit.Assert.False(Used("ecs_disk_ord"))
+        SELECT CustId FROM ecs_cust WHERE EXISTS (SELECT 1 FROM ecs_disk_shd WHERE CustId = 99) ORDER BY CustId INTO CURSOR ecs_res
+        VerifyTable(4, "Unopened disk DBF inner table column should shadow outer column", TRUE, {{1}, {2}, {3}, {4}})
+        Xunit.Assert.False(Used("ecs_disk_shd"))
+        SET DEFAULT TO (oldDefault)
+
+        // UPDATE and DELETE with unqualified outer column references.
+        CREATE CURSOR ecs_dml (CustId I, Flag I)
+        INSERT INTO ecs_dml VALUES (1, 0)
+        INSERT INTO ecs_dml VALUES (2, 0)
+        INSERT INTO ecs_dml VALUES (4, 0)
+        UPDATE ecs_dml SET Flag = (SELECT COUNT(*) FROM ecs_ord WHERE Cid = CustId)
+        Xunit.Assert.Equal(3, (INT)_TALLY)
+        SELECT CustId, Flag FROM ecs_dml ORDER BY CustId INTO CURSOR ecs_res
+        VerifyTable(3, "UPDATE SET with unqualified correlated scalar should update each row", TRUE, {{1, 2}, {2, 1}, {4, 0}})
+        DELETE FROM ecs_dml WHERE NOT EXISTS (SELECT 1 FROM ecs_ord WHERE Cid = CustId)
+        Xunit.Assert.Equal(1, (INT)_TALLY)
+        SET DELETED ON
+        SELECT CustId FROM ecs_dml ORDER BY CustId INTO CURSOR ecs_res
+        VerifyTable(2, "DELETE WHERE with unqualified correlated NOT EXISTS should delete unmatched row", TRUE, {{1}, {2}})
+        SET DELETED OFF
+
+        // 2. Correlation in subquery SELECT list (and non-stale memoization guard).
+        SELECT c.CustId, (SELECT MAX(o.Amt) - c.Discount FROM ecs_ord o WHERE o.Cid = c.CustId) AS NetMax ;
+            FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(4, "Correlated subquery SELECT list should evaluate outer column expressions", TRUE, ;
+            {{1, 75.00}, {2, 110.00}, {3, 200.00}, {4, .NULL.}})
+
+        CREATE CURSOR ecs_memo_p (Id I, KeyVal I, Bonus I)
+        INSERT INTO ecs_memo_p VALUES (1, 10, 5)
+        INSERT INTO ecs_memo_p VALUES (2, 10, 20)
+        CREATE CURSOR ecs_memo_c (KeyVal I, Amt I)
+        INSERT INTO ecs_memo_c VALUES (10, 100)
+        VAR memoPlansBefore := SqlOptimizationCount("CorrelatedScalarCachePlans")
+        SELECT p.Id, (SELECT SUM(c.Amt) + p.Bonus FROM ecs_memo_c c WHERE c.KeyVal = p.KeyVal) AS Total ;
+            FROM ecs_memo_p p ORDER BY p.Id INTO CURSOR ecs_res
+        Xunit.Assert.Equal(memoPlansBefore, SqlOptimizationCount("CorrelatedScalarCachePlans"))
+        VerifyTable(2, "Subquery with SELECT-list outer reference must not return stale memoized values", TRUE, ;
+            {{1, 105}, {2, 120}})
+
+        SELECT c.CustId, (SELECT c.Name FROM ecs_ord o WHERE o.Cid = c.CustId AND o.OrdId < 0) AS OutName ;
+            FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifySchemaColumn(DbStruct(), 2, "C", 10, 0, TRUE)
+        VerifyTable(4, "Correlated scalar projecting outer column should infer schema even on empty matches", TRUE, ;
+            {{1, .NULL.}, {2, .NULL.}, {3, .NULL.}, {4, .NULL.}})
+
+        // 3. Correlation in subquery HAVING, grouped name shadowing, inner alias in HAVING, and outer row-level HAVING.
+        SELECT c.CustId FROM ecs_cust c ;
+            WHERE EXISTS (SELECT o.Cid FROM ecs_ord o GROUP BY o.Cid HAVING o.Cid = c.CustId AND SUM(o.Amt) > c.MinAmt) ;
+            ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(2, "Correlated subquery HAVING should compare group aggregate against outer column", TRUE, {{1}, {3}})
+
+        SELECT c.CustId, (SELECT SUM(o.Amt) FROM ecs_ord o GROUP BY o.Cid HAVING o.Cid = c.CustId) AS SumAmt ;
+            FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(4, "Correlated scalar subquery with correlation only in HAVING should match", TRUE, ;
+            {{1, 140.00}, {2, 120.00}, {3, 200.00}, {4, .NULL.}})
+
+        CREATE CURSOR ecs_grp_p (Id I)
+        INSERT INTO ecs_grp_p VALUES (1)
+        INSERT INTO ecs_grp_p VALUES (2)
+        CREATE CURSOR ecs_grp_c (Id I, Val I)
+        INSERT INTO ecs_grp_c VALUES (1, 10)
+        INSERT INTO ecs_grp_c VALUES (1, 20)
+        SELECT p.Id FROM ecs_grp_p p ;
+            WHERE EXISTS (SELECT Id FROM ecs_grp_c GROUP BY Id HAVING Id = p.Id AND COUNT(*) = 2) ;
+            ORDER BY p.Id INTO CURSOR ecs_res
+        VerifyTable(1, "Outer column p.Id in HAVING must not bind to inner unqualified GROUP BY Id slot", TRUE, {{1}})
+
+        SELECT c.CustId FROM ecs_cust c ;
+            WHERE (SELECT SUM(o.Amt) AS MinAmt FROM ecs_ord o WHERE o.Cid = c.CustId GROUP BY o.Cid HAVING MinAmt > 150) IS NOT NULL ;
+            ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(1, "Inner SELECT alias in HAVING must not be mistaken for outer column", TRUE, {{3}})
+
+        SELECT c.CustId FROM ecs_cust c ;
+            HAVING EXISTS (SELECT 1 FROM ecs_ord o WHERE o.Cid = c.CustId AND o.Amt >= 120) ;
+            ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(2, "Non-aggregate outer HAVING with correlated EXISTS should refresh per row", TRUE, {{2}, {3}})
+
+        // 4. Correlation in subquery JOIN ON and correlated subquery inside outer JOIN ON.
+        SELECT c.CustId FROM ecs_cust c ;
+            WHERE EXISTS (SELECT 1 FROM ecs_ord o INNER JOIN ecs_item i ON o.OrdId = i.Oid AND o.Cid = c.CustId AND i.Region = c.Region) ;
+            ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(2, "Subquery INNER JOIN ON with outer references and no WHERE should match", TRUE, {{1}, {3}})
+
+        SELECT c.CustId FROM ecs_cust c ;
+            WHERE EXISTS (SELECT 1 FROM ecs_ord o LEFT JOIN ecs_item i ON o.OrdId = i.Oid AND i.Region = c.Region WHERE o.Cid = c.CustId AND i.ItemId IS NULL) ;
+            ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(2, "Subquery LEFT JOIN ON with outer reference should preserve NULL-extended unmatched rows", TRUE, {{1}, {2}})
+
+        SELECT c.CustId, o.OrdId FROM ecs_cust c ;
+            LEFT JOIN ecs_ord o ON o.Cid = c.CustId AND EXISTS (SELECT 1 FROM ecs_item i WHERE i.Oid = o.OrdId AND i.Region = c.Region) ;
+            ORDER BY c.CustId, o.OrdId INTO CURSOR ecs_res
+        VerifyTable(4, "Outer LEFT JOIN ON containing correlated EXISTS should evaluate per candidate pair", TRUE, ;
+            {{1, 101}, {2, .NULL.}, {3, 104}, {4, .NULL.}})
+
+        SELECT c.CustId, o.OrdId FROM ecs_cust c ;
+            INNER JOIN ecs_ord o ON o.Cid = c.CustId AND EXISTS (SELECT 1 FROM ecs_item i WHERE i.Oid = o.OrdId AND i.Region = c.Region) ;
+            ORDER BY c.CustId, o.OrdId INTO CURSOR ecs_res
+        VerifyTable(2, "Outer INNER JOIN ON containing correlated EXISTS should evaluate per candidate pair", TRUE, ;
+            {{1, 101}, {3, 104}})
+
+        // 5. Correlation in subquery ORDER BY, outer ORDER BY, and correlated UNION / UNION ALL.
+        SELECT c.CustId, (SELECT TOP 1 o.OrdId FROM ecs_ord o WHERE o.Cid = c.CustId ORDER BY ABS(o.Amt - c.MinAmt), o.OrdId) AS NearestOrd ;
+            FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(4, "Subquery ORDER BY referencing outer column should rank per outer row", TRUE, ;
+            {{1, 102}, {2, 103}, {3, 104}, {4, .NULL.}})
+
+        SELECT c.CustId FROM ecs_cust c ;
+            ORDER BY (SELECT COUNT(*) FROM ecs_ord o WHERE o.Cid = c.CustId) DESC, c.CustId ASC INTO CURSOR ecs_res
+        VerifyTable(4, "Outer ORDER BY containing correlated scalar subquery should refresh per row", TRUE, ;
+            {{1}, {2}, {3}, {4}})
+
+        SELECT c.CustId FROM ecs_cust c ;
+            WHERE EXISTS (SELECT a.Code FROM ecs_u1 a WHERE a.Cid = c.CustId UNION SELECT b.Code FROM ecs_u2 b WHERE b.Cid = c.CustId) ;
+            ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(3, "Correlated UNION inside EXISTS should evaluate both branches against outer row", TRUE, {{1}, {2}, {3}})
+
+        SELECT c.CustId FROM ecs_cust c ;
+            WHERE "X1" IN (SELECT a.Code FROM ecs_u1 a WHERE a.Cid = c.CustId UNION ALL SELECT b.Code FROM ecs_u2 b WHERE b.Cid = c.CustId) ;
+            ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(1, "Correlated UNION ALL inside IN should match across branches", TRUE, {{1}})
+
+        SELECT c.CustId, (SELECT a.Code FROM ecs_u1 a WHERE a.Cid = c.CustId UNION SELECT b.Code FROM ecs_u2 b WHERE b.Cid = c.CustId) AS Code ;
+            FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifySchemaColumn(DbStruct(), 2, "C", 2, 0, TRUE)
+        VerifyTable(4, "Correlated scalar UNION should deduplicate duplicate values across branches", TRUE, ;
+            {{1, "X1"}, {2, "X2"}, {3, "X3"}, {4, .NULL.}})
+
+        LOCAL unionAllCardinalityRejected := FALSE AS LOGIC
+        TRY
+            SELECT c.CustId, (SELECT a.Code FROM ecs_u1 a WHERE a.Cid = c.CustId UNION ALL SELECT b.Code FROM ecs_u2 b WHERE b.Cid = c.CustId) AS Code ;
+                FROM ecs_cust c INTO CURSOR ecs_res
+        CATCH ex AS Exception
+            unionAllCardinalityRejected := ex:Message:Contains("more than one record")
+        END TRY
+        Xunit.Assert.True(unionAllCardinalityRejected)
+
+        SELECT c.CustId FROM ecs_cust c ;
+            WHERE EXISTS (SELECT x.CustId FROM ecs_cust x WHERE x.CustId = c.CustId AND x.Grp = 10 ;
+                          UNION SELECT y.CustId FROM ecs_cust y WHERE y.CustId = c.CustId AND y.Region = "NORTH") ;
+            ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(3, "Self-table correlated UNION should isolate duplicate work areas across branches", TRUE, {{1}, {2}, {4}})
+
+        // 6. Multi-level outer scopes (grandparent, pass-through middle, shadowing, 3-level self-table, LEFT JOIN NULL propagation).
+        SELECT c.CustId FROM ecs_cust c ;
+            WHERE EXISTS (SELECT o.OrdId FROM ecs_ord o WHERE o.Cid = c.CustId AND ;
+                          EXISTS (SELECT i.ItemId FROM ecs_item i WHERE i.Oid = o.OrdId AND i.Region = c.Region)) ;
+            ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(2, "Three-level correlated EXISTS referencing both parent and grandparent should match", TRUE, {{1}, {3}})
+
+        SELECT c.CustId FROM ecs_cust c ;
+            WHERE EXISTS (SELECT o.OrdId FROM ecs_ord o WHERE EXISTS (SELECT i.ItemId FROM ecs_item i WHERE i.Oid = o.OrdId AND i.Region = c.Region)) ;
+            ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(3, "Indirect grandparent correlation with uncorrelated middle WHERE should refresh per grandparent row", TRUE, ;
+            {{1}, {2}, {3}})
+
+        CREATE CURSOR ecs_g (Gid I, SharedVal I, GOnly I)
+        INSERT INTO ecs_g VALUES (1, 100, 7)
+        INSERT INTO ecs_g VALUES (2, 200, 9)
+        CREATE CURSOR ecs_p (Pid I, SharedVal I)
+        INSERT INTO ecs_p VALUES (10, 50)
+        CREATE CURSOR ecs_c (Cid I)
+        INSERT INTO ecs_c VALUES (7)
+        SELECT Gid FROM ecs_g ;
+            WHERE EXISTS (SELECT Pid FROM ecs_p WHERE EXISTS (SELECT Cid FROM ecs_c WHERE Cid = GOnly AND SharedVal = 50)) ;
+            ORDER BY Gid INTO CURSOR ecs_res
+        VerifyTable(1, "Multi-level unqualified resolution should bind SharedVal to parent and GOnly to grandparent", TRUE, {{1}})
+
+        SELECT e.CustId FROM ecs_cust e ;
+            WHERE EXISTS (SELECT e.OrdId FROM ecs_ord e WHERE e.Cid = 1 AND EXISTS (SELECT 1 FROM ecs_item i WHERE i.Oid = e.OrdId)) ;
+            ORDER BY e.CustId INTO CURSOR ecs_res
+        VerifyTable(4, "Intermediate alias e should shadow grandparent alias e", TRUE, {{1}, {2}, {3}, {4}})
+
+        CREATE CURSOR ecs_emp (Id I, Mgr I)
+        INSERT INTO ecs_emp VALUES (1, 0)
+        INSERT INTO ecs_emp VALUES (2, 1)
+        INSERT INTO ecs_emp VALUES (3, 2)
+        SELECT g.Id FROM ecs_emp g ;
+            WHERE EXISTS (SELECT 1 FROM ecs_emp p WHERE p.Mgr = g.Id AND EXISTS (SELECT 1 FROM ecs_emp c WHERE c.Mgr = p.Id AND c.Id > g.Id)) ;
+            ORDER BY g.Id INTO CURSOR ecs_res
+        VerifyTable(1, "Three-level self-table correlation should isolate all three work areas", TRUE, {{1}})
+
+        SELECT c.CustId FROM ecs_cust c LEFT JOIN ecs_ord o ON o.Cid = c.CustId ;
+            WHERE EXISTS (SELECT 1 FROM ecs_item i WHERE EXISTS (SELECT 1 FROM ecs_u1 u WHERE o.OrdId IS NULL AND u.Cid = 1)) ;
+            ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(1, "Grandparent LEFT JOIN NULL-extended state should propagate to nested subqueries", TRUE, {{4}})
+
+        // 7. QueryOptimizer outer-table index safety in single-table correlated subquery.
+        DbSelectArea("ecs_cust")
+        INDEX ON Grp TAG Grp
+        OrdSetFocus(0)
+        SELECT c.CustId, (SELECT MAX(o.OrdId) FROM ecs_ord o WHERE o.Cid = c.CustId AND c.Grp = 20) AS MaxOrd ;
+            FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res
+        VerifyTable(4, "Indexed outer-table predicate inside correlated subquery must not hijack inner bitmap", TRUE, ;
+            {{1, .NULL.}, {2, .NULL.}, {3, 104}, {4, .NULL.}})
+
+        // 8. Re-executing the same parsed FoxSelectContext twice should stay clean (no AST mutation).
+        VAR parsed := XSharp.VFP.FoxEmbeddedSQL.ParseSqlSelect( ;
+            "SELECT c.CustId, (SELECT MAX(o.Amt) - c.Discount FROM ecs_ord o WHERE o.Cid = c.CustId) AS NetMax " + ;
+            "FROM ecs_cust c ORDER BY c.CustId INTO CURSOR ecs_res")
+        XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(parsed)
+        VerifyTable(4, "First execution of parsed correlated query should match", TRUE, ;
+            {{1, 75.00}, {2, 110.00}, {3, 200.00}, {4, .NULL.}})
+        XSharp.VFP.FoxEmbeddedSQL.ExecuteSelect(parsed)
+        VerifyTable(4, "Second execution of same parsed correlated query should match identically", TRUE, ;
+            {{1, 75.00}, {2, 110.00}, {3, 200.00}, {4, .NULL.}})
+
+        // 9. Negative cases + work-area restoration.
+        DbSelectArea("ecs_cust")
+        LOCAL callerArea := VoDbGetSelect() AS DWORD
+
+        LOCAL unknownAliasRejected := FALSE AS LOGIC
+        TRY
+            __SqlSelect("SELECT c.CustId FROM ecs_cust c WHERE EXISTS (SELECT 1 FROM ecs_ord o WHERE ghost.Id = o.Cid) INTO CURSOR ecs_err")
+        CATCH ex AS Exception
+            unknownAliasRejected := ex:Message:Contains("Unknown table alias")
+        END TRY
+        Xunit.Assert.True(unknownAliasRejected)
+        Xunit.Assert.False(Used("ecs_err"))
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+
+        LOCAL derivedGrandparentRejected := FALSE AS LOGIC
+        TRY
+            __SqlSelect("SELECT c.CustId FROM ecs_cust c WHERE EXISTS (SELECT d.Cid FROM (SELECT o.Cid FROM ecs_ord o WHERE o.Cid = c.CustId) d) INTO CURSOR ecs_err")
+        CATCH ex AS Exception
+            derivedGrandparentRejected := ex:Message:Contains("Derived table subqueries cannot be correlated")
+        END TRY
+        Xunit.Assert.True(derivedGrandparentRejected)
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+
+        LOCAL outerWildcardRejected := FALSE AS LOGIC
+        TRY
+            __SqlSelect("SELECT c.CustId FROM ecs_cust c WHERE EXISTS (SELECT c.* FROM ecs_ord o WHERE o.Cid = c.CustId) INTO CURSOR ecs_err")
+        CATCH ex AS Exception
+            outerWildcardRejected := ex:Message:Contains("Invalid alias specification") .OR. ex:Message:Contains("Invalid EXISTS")
+        END TRY
+        Xunit.Assert.True(outerWildcardRejected)
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+
+        LOCAL ambiguousOuterRejected := FALSE AS LOGIC
+        TRY
+            __SqlSelect("SELECT a.CustId FROM ecs_cust a, ecs_shadow b WHERE EXISTS (SELECT 1 FROM ecs_ord o WHERE o.Cid = CustId) INTO CURSOR ecs_err")
+        CATCH ex AS Exception
+            ambiguousOuterRejected := ex:Message:Contains("Ambiguous field reference")
+        END TRY
+        Xunit.Assert.True(ambiguousOuterRejected)
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+
+        FOREACH VAR badGroupedSql IN <STRING>{ ;
+            "SELECT c.Grp, (SELECT MAX(o.Amt) - c.Discount FROM ecs_ord o WHERE o.Cid = c.Grp) AS BadSel FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
+            "SELECT c.Grp, (SELECT COUNT(*) FROM ecs_ord o GROUP BY o.Cid HAVING SUM(o.Amt) > c.MinAmt) AS BadHav FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
+            "SELECT c.Grp, (SELECT COUNT(*) FROM ecs_ord o INNER JOIN ecs_item i ON o.OrdId = i.Oid AND i.Region = c.Region) AS BadOn FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err", ;
+            "SELECT c.Grp, (SELECT COUNT(*) FROM ecs_ord o WHERE o.Cid = CustId) AS BadUnq FROM ecs_cust c GROUP BY c.Grp INTO CURSOR ecs_err" ;
+        }
+            LOCAL groupedRejected := FALSE AS LOGIC
+            TRY
+                __SqlSelect(badGroupedSql)
+            CATCH ex AS Exception
+                groupedRejected := ex:Message:Contains("GROUP BY")
+            END TRY
+            IF !groupedRejected
+                THROW Exception{"Expected GROUP BY rejection for: " + badGroupedSql}
+            ENDIF
+        NEXT
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+    FINALLY
+        SET DEFAULT TO (oldDefault)
+        RuntimeState.Optimize := previousOptimize
+        FOREACH VAR aliasName IN <STRING>{ ;
+            "ecs_err", "ecs_res", "ecs_emp", "ecs_c", "ecs_p", "ecs_g", ;
+            "ecs_grp_c", "ecs_grp_p", "ecs_memo_c", "ecs_memo_p", "ecs_dml", ;
+            "ecs_disk_shd", "ecs_disk_ord", "ecs_shadow", "ecs_u2", "ecs_u1", ;
+            "ecs_item", "ecs_ord", "ecs_cust"}
+            IF Used(aliasName)
+                DbCloseArea(aliasName)
+            ENDIF
+        NEXT
+        IF System.IO.Directory.Exists(tempDir)
+            TRY
+                System.IO.Directory.Delete(tempDir, TRUE)
+            CATCH
+                NOP
+            END TRY
+        ENDIF
         DbSelectArea(previousArea)
     END TRY
     RETURN

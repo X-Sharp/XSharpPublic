@@ -28,12 +28,17 @@ END CLASS
 
 INTERNAL CLASS SqlSelectJoinPlan
     INTERNAL OnPredicates AS List<SqlExpressionPlan>
+    INTERNAL OnExpressions AS List<SqlExpressionContext>
+    INTERNAL OnNeedsSubqueryRefresh AS List<LOGIC>
     INTERNAL HashCursor AS SqlHashJoinCursor
     INTERNAL IndexLookup AS SqlJoinIndexLookup
 
-    INTERNAL CONSTRUCTOR(onPredicates AS List<SqlExpressionPlan>, hashCursor AS SqlHashJoinCursor, ;
+    INTERNAL CONSTRUCTOR(onPredicates AS List<SqlExpressionPlan>, onExpressions AS List<SqlExpressionContext>, ;
+        onNeedsSubqueryRefresh AS List<LOGIC>, hashCursor AS SqlHashJoinCursor, ;
         indexLookup AS SqlJoinIndexLookup)
         SELF:OnPredicates := onPredicates
+        SELF:OnExpressions := onExpressions
+        SELF:OnNeedsSubqueryRefresh := onNeedsSubqueryRefresh
         SELF:HashCursor := hashCursor
         SELF:IndexLookup := indexLookup
         RETURN
@@ -686,14 +691,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD HasPotentialFlatHashJoin(selectCtx AS FoxSelectContext) AS LOGIC
+    INTERNAL STATIC METHOD HasPotentialFlatHashJoin(selectCtx AS FoxSelectContext, ;
+        outerScope := NULL AS SqlCorrelationScope) AS LOGIC
         IF !SqlOptimizationsEnabled() .OR. selectCtx == NULL .OR. ;
            selectCtx:HasNestedJoinGroups .OR. selectCtx:TableList:Count < 3 .OR. ;
            selectCtx:Joins:Count != selectCtx:TableList:Count - 1
             RETURN FALSE
         ENDIF
         LOCAL allowWhereEquiKeys := !HasOuterJoin(selectCtx) .AND. selectCtx:WhereClause != NULL .AND. ;
-            !HasCorrelatedInSubquery(selectCtx:WhereClause, selectCtx:TableAliases) .AND. ;
+            !HasCorrelatedInSubquery(selectCtx:WhereClause, SqlCorrelationScope.Create(selectCtx:TableAliases, NULL, outerScope)) .AND. ;
             !ContainsPotentiallyVolatileExpression(selectCtx:WhereClause) AS LOGIC
         FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
             VAR joinContext := selectCtx:Joins[joinIndex]
@@ -727,15 +733,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD PrepareSelectJoinPlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
         evaluationContext AS SqlExpressionEvaluationContext, ;
         wherePlan := NULL AS SqlSelectWherePlan, ;
-        multiTableWhereCandidates := NULL AS SqlMultiTableWhereCandidates) AS SqlSelectJoinPlan
+        multiTableWhereCandidates := NULL AS SqlMultiTableWhereCandidates, ;
+        childCorrelationScope := NULL AS SqlCorrelationScope) AS SqlSelectJoinPlan
         VAR onPredicates := List<SqlExpressionPlan>{}
+        VAR onExpressions := List<SqlExpressionContext>{}
+        VAR onNeedsRefresh := List<LOGIC>{}
+        VAR effectiveScope := IIF(childCorrelationScope != NULL, childCorrelationScope, ;
+            SqlCorrelationScope.Create(selectCtx:TableAliases, evaluationContext:NullExtendedTables))
         FOREACH VAR joinContext IN selectCtx:Joins
             IF joinContext:Kind == FoxSelectJoinKind.Inner .OR. joinContext:Kind == FoxSelectJoinKind.Left
-                PrepareSubqueryExpression(joinContext:OnClause, selectCtx:TableAliases, ;
-                    SqlSubqueryPreparationMode.ExecuteImmediately, evaluationContext:SubqueryResults)
+                VAR needsRefresh := PrepareSubqueryExpression(joinContext:OnClause, effectiveScope, ;
+                    SqlSubqueryPreparationMode.DeferCorrelated, evaluationContext:SubqueryResults)
                 VAR predicate := SqlExpressionExecutor.CompileValue( ;
                     joinContext:OnClause, evaluationContext)
                 onPredicates:Add(predicate)
+                onExpressions:Add(joinContext:OnClause)
+                onNeedsRefresh:Add(needsRefresh)
             ENDIF
         NEXT
 
@@ -771,7 +784,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                (selectCtx:WhereClause == NULL .OR. (wherePlan != NULL .AND. wherePlan:SafeForOuterBitmapPruning .AND. ;
                 !SqlExpressionAnalysis.Analyze(selectCtx:WhereClause):ContainsSubquery)) .AND. ;
                !ContainsVolatileSelectOutput(selectCtx)
-                RETURN SqlSelectJoinPlan{onPredicates, NULL, NULL}
+                RETURN SqlSelectJoinPlan{onPredicates, onExpressions, onNeedsRefresh, NULL, NULL}
             ENDIF
 
             IF outerEst > 0 .AND. innerEst > 0
@@ -809,7 +822,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
         ENDIF
-        RETURN SqlSelectJoinPlan{onPredicates, hashCursor, indexLookup}
+        RETURN SqlSelectJoinPlan{onPredicates, onExpressions, onNeedsRefresh, hashCursor, indexLookup}
 
 END CLASS
 END NAMESPACE

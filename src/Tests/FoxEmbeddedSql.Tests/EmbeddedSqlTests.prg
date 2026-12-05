@@ -300,6 +300,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD SelectProjectionTypeInference(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestSelectProjectionTypeInference() }, disableOptimizations)
             RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ExtendedCorrelatedSubqueries(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestExtendedCorrelatedSubqueries() }, disableOptimizations)
+            RETURN
     END CLASS
 
     PUBLIC CLASS OptimizerTests

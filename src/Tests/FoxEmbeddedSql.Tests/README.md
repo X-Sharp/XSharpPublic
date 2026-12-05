@@ -74,3 +74,9 @@ X# explicitly rejects the following options with runtime/parser errors rather th
 
 - `TO FILE`, `TO PRINTER`, `TO SCREEN`, `PREFERENCE`, `NOCONSOLE`, `PLAIN`, and `NOWAIT` are rejected as unsupported interactive/output options. These words remain usable as ordinary column names, table names, and explicit `AS` aliases.
 - Per-table `WITH (BUFFERING = lExpr)` is accepted on `SELECT` `FROM`/`JOIN` table sources when `lExpr` evaluates to `.F.` (matching X#'s direct unbuffered work-area reads). Expressions evaluating to `.T.` are unconditionally rejected because RDD table and row buffering (`TABLEUPDATE`/`TABLEREVERT`) are not implemented. Non-logical values, non-`BUFFERING` `WITH (...)` hints, and `WITH (BUFFERING = ...)` on derived tables, join groups, `UPDATE`, or `DELETE` are also rejected.
+
+## AUTOINC seed and step
+
+CREATE TABLE and CREATE CURSOR persist AUTOINC seeds and steps for nonnullable integer columns. NEXTVALUE accepts signed decimal integer literals, including zero and negative seeds. STEP accepts integer literals from 1 through 255. Both default to 1.
+
+VFP 9 also evaluates expressions in these clauses, including caller variables, and truncates fractional numeric values. X# requires integer literals. VFP-compatible counter exhaustion remains deferred.

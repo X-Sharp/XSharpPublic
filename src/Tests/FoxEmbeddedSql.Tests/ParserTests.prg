@@ -81,6 +81,14 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
         THROW Exception{"AUTOINC NEXTVALUE and STEP should parse and promote: " + autoIncParser:Error}
     ENDIF
 
+    VAR signedAutoIncParser := SQLParser.FromCommand(;
+        "CREATE CURSOR sample (lowid I AUTOINC NEXTVALUE - 2147483647 STEP + 255, defaultid I AUTOINC)")
+    IF !signedAutoIncParser:ParseCreateCursor(OUT VAR signedAutoInc) .OR. ;
+       signedAutoInc:Columns[0]:NextValue != -2147483647 .OR. signedAutoInc:Columns[0]:StepValue != 255 .OR. ;
+       signedAutoInc:Columns[1]:NextValue != 1 .OR. signedAutoInc:Columns[1]:StepValue != 1
+        THROW Exception{"AUTOINC should parse signed integers and defaults: " + signedAutoIncParser:Error}
+    ENDIF
+
     VAR tagTokens := XSqlLexer{"CREATE TABLE child (parent I REFERENCES parent TAG parent_idx)"}:AllTokens()
     VAR tagParser := SQLParser{XTokenList{tagTokens}}
     IF !tagParser:ParseCreateTable(OUT VAR tagContext) .OR. tagContext:Columns:Count != 1 .OR. ;

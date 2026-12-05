@@ -64,6 +64,60 @@ FUNCTION TestCreate() AS VOID
 
     RETURN
 
+FUNCTION TestCreateAutoIncrement() AS VOID
+    CREATE CURSOR autokeys (DefaultId I AUTOINC, ZeroId I AUTOINC NEXTVALUE 0, ;
+        OffsetId I AUTOINC NEXTVALUE - 4 STEP + 255, Label C(8))
+    INSERT INTO autokeys (Label) VALUES ("first")
+    INSERT INTO autokeys (Label) VALUES ("second")
+    VerifyTable(2, "AUTOINC cursor counters", FALSE, {{1, 0, -4, "first"}, {2, 1, 251, "second"}})
+
+    FOREACH VAR clause IN <STRING>{"I AUTOINC NEXTVALUE", "I AUTOINC STEP 3", ;
+            "I AUTOINC NEXTVALUE 10 STEP", "I AUTOINC AUTOINC", ;
+            "I AUTOINC NEXTVALUE 10 STEP 0", "I AUTOINC NEXTVALUE 10 STEP -1", ;
+            "I AUTOINC NEXTVALUE 10 STEP 256", "I AUTOINC NEXTVALUE 2147483648", ;
+            "I AUTOINC NEXTVALUE -2147483648", "I AUTOINC NEXTVALUE 1+2", ;
+            "I AUTOINC NEXTVALUE 2.5", "I NULL AUTOINC", "N(8) AUTOINC"}
+        VAR cursorCommand := "CREATE CURSOR autokeys (Id " + clause + ")"
+        VAR tableCommand := "CREATE TABLE AutoRejected FREE (Id " + clause + ", Note M)"
+        VerifyRejectedAutoIncrement(cursorCommand, TRUE)
+        VerifyRejectedAutoIncrement(tableCommand, FALSE)
+        XunitAssert.Equal("AUTOKEYS", Alias())
+        XunitAssert.Equal(2, (INT)RecCount())
+        FOREACH VAR extension IN <STRING>{".dbf", ".fpt", ".cdx"}
+            XunitAssert.False(System.IO.File.Exists(System.IO.Path.Combine(SetDefault(), "AutoRejected" + extension)))
+        NEXT
+    NEXT
+
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "AutoSchema.dbc")
+    XunitAssert.True(XSharp.RDD.Dbc.Create(databasePath))
+    XunitAssert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("AutoSchema")
+    CREATE TABLE PersistKeys (Id I AUTOINC NEXTVALUE 10 STEP 3, PlainId I AUTOINC, Label C(8))
+    XunitAssert.NotNull(XSharp.RDD.DbcManager.ActiveDatabase:FindTable("PersistKeys"))
+    INSERT INTO PersistKeys (Label) VALUES ("first")
+    LOCAL persistedPath := DbInfo(DBI_FULLPATH) AS STRING
+    VAR invalidOverwrite := "CREATE TABLE PersistKeys (Id I AUTOINC NEXTVALUE 1 STEP 0)"
+    VerifyRejectedAutoIncrement(invalidOverwrite, FALSE)
+    XunitAssert.Equal("PERSISTKEYS", Alias())
+    XunitAssert.Equal(1, (INT)RecCount())
+    DbCloseArea("PersistKeys")
+    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", persistedPath, "PersistKeys", TRUE, FALSE))
+    INSERT INTO PersistKeys (Label) VALUES ("second")
+    VerifyTable(2, "AUTOINC counters persist after reopen", TRUE, {{10, 1, "first"}, {13, 2, "second"}})
+    RETURN
+
+STATIC FUNCTION VerifyRejectedAutoIncrement(command AS STRING, isCursor AS LOGIC) AS VOID
+    TRY
+        IF isCursor
+            __SqlCreateCursor(command)
+        ELSE
+            __SqlCreateTable(command)
+        ENDIF
+    CATCH AS Error
+        RETURN
+    END TRY
+    THROW Exception{"Expected CREATE to reject " + command}
+
 FUNCTION CleanupSalesmanTable() AS VOID
     IF Used("SALESMAN")
         DbCloseArea("SALESMAN")

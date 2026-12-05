@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -642,15 +642,33 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 cTable := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
                 cAlias := oTable:Name
             ENDIF
-            IF RuntimeState.Workareas:FindAlias(cAlias) != 0
-                DbCloseArea(cAlias)
-            ENDIF
-            DbCreate(cTable, aStruct, "DBFVFP", TRUE, cAlias)
-            // Compute the full absolute path from the SQL-parsed name and SET DEFAULT.
-            // We cannot rely on FPathName() here because subsequent internal opens
-            // (AddTable, Reload) shift the current work area before DbUseArea is called.
+            VAR areaScope := SqlWorkAreaScope.Capture()
             LOCAL cFullPath := SqlTableFiles.ResolveTablePath(cTable) AS STRING
-            DbCloseArea(cAlias)
+            LOCAL existed := File.Exists(cFullPath) AS LOGIC
+            LOCAL initialized := FALSE AS LOGIC
+            TRY
+                IF RuntimeState.Workareas:FindAlias(cAlias) != 0
+                    DbCloseArea(cAlias)
+                ENDIF
+                IF !DbCreate(cTable, aStruct, "DBFVFP", TRUE, cAlias)
+                    THROW Error{"Could not create " + cTable}
+                ENDIF
+                InitializeAutoIncrementColumns(oTable, cAlias)
+                DbCloseArea(cAlias)
+                initialized := TRUE
+            FINALLY
+                IF !initialized
+                    TRY
+                        IF !existed
+                            SqlTableFiles.CloseAndDeleteCursor(cAlias, cFullPath)
+                        ELSEIF Used(cAlias)
+                            DbCloseArea(cAlias)
+                        ENDIF
+                    FINALLY
+                        areaScope:Restore()
+                    END TRY
+                ENDIF
+            END TRY
 
             // Register the newly created table in the active DBC when it is a persistent
             // (non-cursor, non-FREE) table and a database is currently active.
@@ -665,7 +683,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             // Use the resolved absolute path and shared mode so the open succeeds
             // even when an exclusively-locked DBC is active in DbcDataSession.
-            DbUseArea(TRUE, "DBFVFP", cFullPath, cAlias, TRUE, FALSE)
+            IF !DbUseArea(TRUE, "DBFVFP", cFullPath, cAlias, TRUE, FALSE)
+                IF oTable:IsCursor
+                    SqlTableFiles.CloseAndDeleteCursor(cAlias, cFullPath)
+                ENDIF
+                areaScope:Restore()
+                THROW Error{"Could not reopen " + cTable}
+            ENDIF
             FOR VAR nI := 1 TO oTable:Columns:Count
                 VAR oCol := oTable:Columns[nI - 1]
                 DbFieldInfo(DBS_CAPTION, nI, oCol:Caption)
@@ -676,6 +700,26 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN TRUE
         ENDIF
         RETURN FALSE
+
+    PRIVATE STATIC METHOD InitializeAutoIncrementColumns(table AS FoxCreateTableContext, aliasName AS STRING) AS VOID
+        FOR VAR index := 0 TO table:Columns:Count - 1
+            VAR column := table:Columns[index]
+            IF column:IsAutoIncrement .AND. (column:NextValue != 1 .OR. column:StepValue != 1)
+                VAR rdd := SqlWorkarea.GetRddRequired(aliasName, "CREATE AUTOINC")
+                LOCAL fieldPosition := index + 1 AS LONG
+                IF column:NextValue != 1
+                    rdd:FieldInfo(fieldPosition, DBS_COUNTER, column:NextValue)
+                ENDIF
+                IF column:StepValue != 1
+                    rdd:FieldInfo(fieldPosition, DBS_STEP, column:StepValue)
+                ENDIF
+                IF System.Convert.ToInt32(rdd:FieldInfo(fieldPosition, DBS_COUNTER, NULL)) != column:NextValue .OR. ;
+                    System.Convert.ToInt32(rdd:FieldInfo(fieldPosition, DBS_STEP, NULL)) != column:StepValue
+                    THROW Error{"Could not initialize AUTOINC for " + column:Name}
+                ENDIF
+            ENDIF
+        NEXT
+        RETURN
 
     STATIC METHOD ParseSqlCreate(sCommand AS STRING, lCursor AS LOGIC) AS FoxCreateTableContext
         VAR parser := SQLParser.FromCommand(sCommand)

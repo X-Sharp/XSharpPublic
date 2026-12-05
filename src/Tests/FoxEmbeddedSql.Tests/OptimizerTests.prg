@@ -511,10 +511,10 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
     ENDIF
     VerifyTable(10, "Test 5b failed", FALSE)
 
-    // Test 5c: A comma-join equi-join activates HashJoin.
+    // Test 5c: A tiny comma equi-join uses the nested-loop path.
     LOCAL commaHashBefore := SqlOptimizationCount("HashJoins") AS INT
     SELECT * FROM TableA, TableB WHERE TableA.ID = TableB.SKU
-    VerifySqlOptimization("HashJoins", commaHashBefore)
+    Xunit.Assert.Equal(commaHashBefore, SqlOptimizationCount("HashJoins"))
     VerifyTable(2, "Test 5c failed", FALSE)
 
     // Test 5d: A genuinely volatile function (UDF / RECNO) still uses the safe volatile fallback.
@@ -1201,6 +1201,9 @@ FUNCTION TestRushmoreAndPerfUpgrades() AS VOID
         INSERT INTO rm_auto_parent(Name, Tag) VALUES ("P2", "B")
         INSERT INTO rm_auto_child VALUES (1, 100)
         INSERT INTO rm_auto_child VALUES (2, 200)
+        FOR VAR extra := 10 TO 16
+            INSERT INTO rm_auto_child VALUES (extra, 0)
+        NEXT
         LOCAL hashBefore := SqlOptimizationCount("HashJoins") AS INT
         SELECT p.Name, c.Val FROM rm_auto_parent p INNER JOIN rm_auto_child c ON p.Id = c.ParentId ORDER BY p.Id INTO CURSOR rm_auto_join
         VerifySqlOptimization("HashJoins", hashBefore)
@@ -2058,6 +2061,9 @@ FUNCTION TestMultiTagAndCostBasedIndexJoin() AS VOID
         ENDIF
         DbOrderInfo(DBOI_CUSTOM, "", 1, TRUE)
         INSERT INTO mc_custom_inner VALUES (3, 30)
+        FOR VAR extra := 40 TO 42
+            INSERT INTO mc_custom_inner VALUES (extra, extra)
+        NEXT
         OrdSetFocus(0)
         idxBefore := SqlOptimizationCount("IndexJoins")
         hashBefore := SqlOptimizationCount("HashJoins")
@@ -2929,5 +2935,78 @@ FUNCTION TestOuterAndGroupedJoinOptimization(disableOptimizations AS LOGIC) AS V
                 DbCloseArea(aliasName)
             ENDIF
         NEXT
+    END TRY
+    RETURN
+
+
+FUNCTION TestTinyJoinCrossover() AS VOID
+    LOCAL savedDeleted := SetDeleted() AS LOGIC
+    CREATE CURSOR tiny_join_l (Id I, K I NULL)
+    CREATE CURSOR tiny_join_r (Id I, K I NULL)
+    TRY
+        INSERT INTO tiny_join_l VALUES (1, 7)
+        INSERT INTO tiny_join_l VALUES (2, 7)
+        INSERT INTO tiny_join_l VALUES (3, .NULL.)
+        INSERT INTO tiny_join_l VALUES (4, 9)
+        VAR hashes := SqlOptimizationCount("HashJoins")
+        VAR indexes := SqlOptimizationCount("IndexJoins")
+        SELECT l.Id FROM tiny_join_l l JOIN tiny_join_r r ON l.K = r.K INTO CURSOR tiny_join_res
+        VerifyTable(0, "Empty inner source", TRUE)
+        INSERT INTO tiny_join_r VALUES (11, 7)
+        INSERT INTO tiny_join_r VALUES (12, 7)
+        INSERT INTO tiny_join_r VALUES (13, .NULL.)
+        INSERT INTO tiny_join_r VALUES (14, 8)
+        DbSelectArea("tiny_join_r")
+        IF !DbCreateOrder("TinyKey",, "K")
+            THROW Exception{"Could not create tiny join index"}
+        ENDIF
+        OrdSetFocus(0)
+
+        SELECT l.Id, r.Id FROM tiny_join_l l JOIN tiny_join_r r ON l.K = r.K AND r.Id < 12 ;
+            WHERE l.Id >= 2 ORDER BY l.Id INTO CURSOR tiny_join_res
+        VerifyTable(1, "Tiny join applies residual predicates", TRUE, {{2, 11}})
+        SELECT l.Id, r.Id FROM tiny_join_l l, tiny_join_r r WHERE l.K = r.K ;
+            ORDER BY l.Id, r.Id INTO CURSOR tiny_join_res
+        Xunit.Assert.Equal(4, (INT)_TALLY)
+        VerifyTable(4, "Tiny comma join preserves duplicate matches and excludes NULLs", TRUE, ;
+            {{1, 11}, {1, 12}, {2, 11}, {2, 12}})
+        SELECT TOP 1 l.Id, r.Id FROM tiny_join_l l JOIN tiny_join_r r ON l.K = r.K INTO CURSOR tiny_join_res
+        VerifyTable(1, "Tiny join preserves traversal order", TRUE, {{1, 11}})
+        Xunit.Assert.Equal(hashes, SqlOptimizationCount("HashJoins"))
+        Xunit.Assert.Equal(indexes, SqlOptimizationCount("IndexJoins"))
+
+        DbSelectArea("tiny_join_r")
+        OrdSetFocus("TinyKey")
+        SELECT l.Id FROM tiny_join_l l JOIN tiny_join_r r ON l.K = r.K INTO CURSOR tiny_join_res
+        VerifyTable(4, "Active order retains index lookup", TRUE)
+        VerifySqlOptimization("IndexJoins", indexes)
+        DbSelectArea("tiny_join_r")
+        Xunit.Assert.True(OrdSetFocus() == "TINYKEY")
+        OrdSetFocus(0)
+
+        indexes := SqlOptimizationCount("IndexJoins")
+        INSERT INTO tiny_join_r VALUES (15, 9)
+        SELECT l.Id, r.Id FROM tiny_join_l l JOIN tiny_join_r r ON l.K = r.K ;
+            ORDER BY l.Id, r.Id INTO CURSOR tiny_join_res
+        VerifyTable(5, "Larger join preserves matching pairs", TRUE, {{1, 11}, {1, 12}, {2, 11}, {2, 12}, {4, 15}})
+        VerifySqlOptimization("IndexJoins", indexes)
+
+        DbSelectArea("tiny_join_r")
+        DbGoTo(5)
+        Xunit.Assert.True(RLock())
+        DbDelete()
+        DbUnlock()
+        FOREACH VAR deletedOn IN <LOGIC>{FALSE, TRUE}
+            SetDeleted(deletedOn)
+            SELECT l.Id, r.Id FROM tiny_join_l l JOIN tiny_join_r r ON l.K = r.K WHERE r.Id >= 12 ;
+                ORDER BY l.Id, r.Id INTO CURSOR tiny_join_res
+            IF deletedOn
+                VerifyTable(2, "Tiny join honors SET DELETED ON", TRUE, {{1, 12}, {2, 12}})
+            ELSE
+                VerifyTable(3, "Tiny join honors SET DELETED OFF", TRUE, {{1, 12}, {2, 12}, {4, 15}})
+            ENDIF
+        NEXT
+    FINALLY
+        SetDeleted(savedDeleted)
     END TRY
     RETURN

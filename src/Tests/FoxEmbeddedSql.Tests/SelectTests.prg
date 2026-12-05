@@ -2891,7 +2891,7 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
         ORDER BY p.Id, d.Label
     VerifyTable(3, "INNER JOIN should resolve fields from a derived right source", TRUE, ;
         {{2, "duplicate"}, {2, "first"}, {4, "four"}})
-    VerifySqlOptimization("HashJoins", hashJoinBeforeDerived)
+    Xunit.Assert.Equal(hashJoinBeforeDerived, SqlOptimizationCount("HashJoins"))
     IF AUsed(openAreas) != workAreaCountBeforeDerived
         THROW Exception{"Joined derived table cursor should close after execution"}
     ENDIF
@@ -2947,7 +2947,7 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
         ORDER BY a.Id, b.Label
     VerifyTable(5, "Two derived inputs should preserve duplicate INNER JOIN matches", TRUE, ;
         {{2, "duplicate"}, {2, "duplicate"}, {2, "first"}, {2, "first"}, {4, "four"}})
-    VerifySqlOptimization("HashJoins", twoDerivedHashBefore)
+    Xunit.Assert.Equal(twoDerivedHashBefore, SqlOptimizationCount("HashJoins"))
     IF SqlOptimizationCount("DerivedTableExecutions") - twoDerivedExecutionsBefore != 2 .OR. ;
        AUsed(openAreas) != workAreaCountBeforeDerived
         THROW Exception{"Each derived source should materialize once and close after the joined SELECT"}
@@ -4047,6 +4047,9 @@ FUNCTION TestHashJoin() AS VOID
     INSERT INTO hash_fraction_left VALUES (-2.50, "two")
     INSERT INTO hash_fraction_right VALUES (1.25, "one")
     INSERT INTO hash_fraction_right VALUES (-2.50, "two")
+    FOR VAR extra := 10 TO 16
+        INSERT INTO hash_fraction_right VALUES (extra, "none")
+    NEXT
     hashJoinsBefore := SqlOptimizationCount("HashJoins")
     SELECT a.Id FROM hash_fraction_left a JOIN hash_fraction_right b ON a.Id = b.Id
     VerifySqlOptimization("HashJoins", hashJoinsBefore)
@@ -4120,6 +4123,9 @@ FUNCTION TestHashJoin() AS VOID
     INSERT INTO hash_binary_right VALUES (1.25, 1.25)
     INSERT INTO hash_binary_right VALUES (-2.5, -2.5)
     INSERT INTO hash_binary_right VALUES (4.0, 4.0)
+    FOR VAR extra := 10 TO 12
+        INSERT INTO hash_binary_right VALUES (extra, extra)
+    NEXT
     hashJoinsBefore := SqlOptimizationCount("HashJoins")
     SELECT a.DoubleKey, a.FloatKey FROM hash_binary_left a JOIN hash_binary_right b ;
         ON a.DoubleKey = b.DoubleKey AND a.FloatKey = b.FloatKey ORDER BY a.DoubleKey
@@ -4140,6 +4146,9 @@ FUNCTION TestHashJoin() AS VOID
         INSERT INTO hash_numeric_cross_left VALUES (8, 9, 10.5, NULL, 11.5)
         INSERT INTO hash_numeric_cross_right VALUES (1, 2, 3.25, 4.5, 5.25)
         INSERT INTO hash_numeric_cross_right VALUES (8, 9, 10.5, NULL, 11.5)
+        FOR VAR extra := 20 TO 26
+            INSERT INTO hash_numeric_cross_right VALUES (extra, 0, 0, 0, 0)
+        NEXT
         hashJoinsBefore := SqlOptimizationCount("HashJoins")
         SELECT a.NKey, a.IKey, a.BKey, a.FKey, a.YKey FROM hash_numeric_cross_left a ;
             JOIN hash_numeric_cross_right b ON a.NKey = b.NKey AND a.IKey = b.IKey AND ;
@@ -4152,6 +4161,9 @@ FUNCTION TestHashJoin() AS VOID
         CREATE CURSOR hash_numeric_cross2_right (NKey F(12,3), IKey Y, BKey Y, FKey I, YKey B)
         INSERT INTO hash_numeric_cross2_left VALUES (1.25, 2, 3.5, 4, 5)
         INSERT INTO hash_numeric_cross2_right VALUES (1.25, 2, 3.5, 4, 5)
+        FOR VAR extra := 20 TO 35
+            INSERT INTO hash_numeric_cross2_right VALUES (extra, 0, 0, 0, 0)
+        NEXT
         hashJoinsBefore := SqlOptimizationCount("HashJoins")
         SELECT a.NKey, a.IKey, a.BKey, a.FKey, a.YKey FROM hash_numeric_cross2_left a ;
             JOIN hash_numeric_cross2_right b ON a.NKey = b.NKey AND a.IKey = b.IKey AND ;

@@ -630,3 +630,32 @@ FUNCTION PureFunctionPrefilteredJoinBenchmark(warmups AS INT, iterations AS INT)
         ENDIF
     END TRY
     RETURN
+
+
+FUNCTION TinyJoinCrossoverBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR tiny_bench_l (Id I)
+    CREATE CURSOR tiny_bench_r (Id I)
+    FOR VAR key := 1 TO 4
+        INSERT INTO tiny_bench_l VALUES (key)
+        INSERT INTO tiny_bench_r VALUES (key)
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM tiny_bench_l l JOIN tiny_bench_r r ON l.Id = r.Id" AS STRING
+    LOCAL destination := " INTO CURSOR tiny_bench_res" AS STRING
+    Console.WriteLine("  Unindexed 4 x 4")
+    ReportBenchmark(query + destination, "tiny_bench_res", warmups, iterations, { => VerifyResultCount(4) }, TRUE)
+    DbSelectArea("tiny_bench_r")
+    IF !DbCreateOrder("IdTag",, "Id")
+        THROW Exception{"Could not create tiny join benchmark index"}
+    ENDIF
+    OrdSetFocus(0)
+    Console.WriteLine("  Indexed 4 x 4")
+    ReportBenchmark(query + destination, "tiny_bench_res", warmups, iterations, { => VerifyResultCount(4) }, TRUE)
+    FOR VAR key := 5 TO 28
+        INSERT INTO tiny_bench_r VALUES (key)
+    NEXT
+    Console.WriteLine("  Bitmap-prefiltered 4 x 4")
+    ReportBenchmark(query + " WHERE r.Id <= 4" + destination, "tiny_bench_res", warmups, iterations, ;
+        { => VerifyResultCount(4) }, TRUE)
+    Console.WriteLine("  Indexed 4 x 28")
+    ReportBenchmark(query + destination, "tiny_bench_res", warmups, iterations, { => VerifyResultCount(4) }, TRUE)
+    RETURN

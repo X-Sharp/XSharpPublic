@@ -713,6 +713,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL innerEst := IIF(multiTableWhereCandidates != NULL, ;
                 multiTableWhereCandidates:GetEstimatedRowCount(innerTable), IIF(innerRdd != NULL, (LONG)innerRdd:RecCount, 0)) AS LONG
 
+            // For tiny inputs the scan can evaluate every pair before a lookup pays for itself.
+            LOCAL maxNestedLoopPairs := 16 AS LONG
+            IF outerEst > 0 .AND. innerEst > 0 .AND. outerEst <= maxNestedLoopPairs / innerEst .AND. ;
+               SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
+               SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) .AND. ;
+               (selectCtx:WhereClause == NULL .OR. (wherePlan != NULL .AND. wherePlan:SafeForOuterBitmapPruning .AND. ;
+                !SqlExpressionAnalysis.Analyze(selectCtx:WhereClause):ContainsSubquery)) .AND. ;
+               !ContainsVolatileSelectOutput(selectCtx)
+                RETURN SqlSelectJoinPlan{onPredicates, NULL, NULL}
+            ENDIF
+
             IF outerEst > 0 .AND. innerEst > 0
                 LOCAL innerBitmap := IIF(multiTableWhereCandidates != NULL .AND. ;
                     multiTableWhereCandidates:TryGetBitmap(innerTable, OUT VAR candidateInnerBitmap), ;

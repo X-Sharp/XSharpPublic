@@ -346,6 +346,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TinyJoinCrossover(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestTinyJoinCrossover() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD JoinWhereBitmapIntegration(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestJoinWhereBitmapIntegration() }, disableOptimizations)
             RETURN

@@ -23,6 +23,7 @@ INTERNAL CLASS SqlSelectProjection
     INTERNAL Expression AS SqlExpressionContext
     INTERNAL Alias AS STRING
     INTERNAL OutputName AS STRING
+    INTERNAL LongOutputName AS STRING
     INTERNAL FieldDefinition AS ARRAY
     INTERNAL ResolvedExpression AS STRING
     INTERNAL Evaluator AS SqlExpressionPlan
@@ -70,17 +71,30 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         LOCAL expressions := List<SqlExpressionContext>{projections:Count} AS List<SqlExpressionContext>
         LOCAL aliases := List<STRING>{projections:Count} AS List<STRING>
+        LOCAL preserveLongNames := !String.IsNullOrEmpty(selectCtx:TargetDatabase) AS LOGIC
+        LOCAL longAliases := IIF(preserveLongNames, List<STRING>{projections:Count}, NULL) AS List<STRING>
         FOREACH VAR projection IN projections
             expressions:Add(projection:Expression)
             aliases:Add(projection:Alias)
+            IF preserveLongNames
+                LOCAL longAlias := projection:Alias AS STRING
+                IF String.IsNullOrWhiteSpace(longAlias) .AND. projection:FieldDefinition != NULL .AND. ;
+                   projection:FieldDefinition:Length >= 5 .AND. projection:FieldDefinition[5] IS STRING VAR fieldAlias .AND. ;
+                   !String.IsNullOrWhiteSpace(fieldAlias)
+                    longAlias := fieldAlias
+                ENDIF
+                longAliases:Add(longAlias)
+            ENDIF
         NEXT
         VAR outputNames := ResolveSelectProjectionNames(expressions, aliases)
+        LOCAL longOutputNames := IIF(preserveLongNames, ResolveSelectProjectionNames(expressions, longAliases, 0), NULL) AS List<STRING>
         fieldList := {}
 
         FOR LOCAL projectionIndex := 0 AS INT TO projections:Count - 1
             VAR projection := projections[projectionIndex]
             VAR expression := projection:Expression
             projection:OutputName := outputNames[projectionIndex]
+            projection:LongOutputName := IIF(longOutputNames != NULL, longOutputNames[projectionIndex], outputNames[projectionIndex])
             VAR expressionFacts := SqlExpressionAnalysis.Analyze(expression)
             IF !expressionFacts:ContainsSubquery
                 projection:ResolvedExpression := expression:ToResolvedString(effectiveAliases)
@@ -251,13 +265,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD BuildProjectionOutputField(projection AS SqlSelectProjection, ;
         fieldInfo AS ARRAY, projectionNullable AS LOGIC) AS ARRAY
+        LOCAL outputAlias := IIF(!String.IsNullOrEmpty(projection:LongOutputName), ;
+            projection:LongOutputName, projection:OutputName) AS STRING
         IF fieldInfo != NULL
             LOCAL outputFlags := ((LONG)fieldInfo[6]) & _NOT((LONG)DBFFieldFlags.Nullable) AS LONG
             IF projectionNullable
                 outputFlags := outputFlags | (LONG)DBFFieldFlags.Nullable
             ENDIF
             RETURN {projection:OutputName, fieldInfo[2], fieldInfo[3], fieldInfo[4], ;
-                projection:OutputName, outputFlags}
+                outputAlias, outputFlags}
         ENDIF
 
         LOCAL defaultFlags := IIF(projectionNullable, (LONG)DBFFieldFlags.Nullable, 0) AS LONG
@@ -265,12 +281,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF unwrapped IS SqlAggregateExpressionContext VAR topAggregate
             VAR aggregateType := topAggregate:FunctionToken:Type
             IF aggregateType == XTokenType.COUNT .OR. aggregateType == XTokenType.CNT
-                RETURN {projection:OutputName, "N", 10, 0, projection:OutputName, defaultFlags}
+                RETURN {projection:OutputName, "N", 10, 0, outputAlias, defaultFlags}
             ELSEIF aggregateType == XTokenType.SUM .OR. aggregateType == XTokenType.AVG
-                RETURN {projection:OutputName, "N", 20, 4, projection:OutputName, defaultFlags}
+                RETURN {projection:OutputName, "N", 20, 4, outputAlias, defaultFlags}
             ENDIF
         ENDIF
-        RETURN {projection:OutputName, "C", 50, 0, projection:OutputName, defaultFlags}
+        RETURN {projection:OutputName, "C", 50, 0, outputAlias, defaultFlags}
 
     PRIVATE STATIC METHOD CompileProjectionEvaluators(projections AS IList<SqlSelectProjection>, ;
         aggregateMode AS LOGIC, context AS SqlExpressionEvaluationContext) AS VOID
@@ -1513,10 +1529,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     LOCAL opened := FALSE AS LOGIC
                     IF activeDbc != NULL_OBJECT
                         VAR dbcTable := activeDbc:FindTable(tableName)
-                        IF dbcTable != NULL_OBJECT .AND. !String.IsNullOrEmpty(dbcTable:Path) .AND. ;
-                           File.Exists(dbcTable:Path)
-                            opened := DbUseArea(TRUE, "DBFVFP", dbcTable:Path, tableName, TRUE, TRUE) .AND. ;
-                                      Used(tableName)
+                        IF dbcTable != NULL_OBJECT .AND. !String.IsNullOrEmpty(dbcTable:Path)
+                            LOCAL dbcTablePath := SqlTableFiles.ResolveDbcTablePath(activeDbc, dbcTable, tableName) AS STRING
+                            IF File.Exists(dbcTablePath)
+                                opened := DbUseArea(TRUE, "DBFVFP", dbcTablePath, tableName, TRUE, TRUE) .AND. ;
+                                          Used(tableName)
+                            ENDIF
                         ENDIF
                     ENDIF
                     IF !opened .AND. !OpenArea(tableName)

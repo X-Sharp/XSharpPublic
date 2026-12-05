@@ -143,6 +143,7 @@ CLASS FoxSelectContext
     // Alias for each table-list entry, retained separately because joined
     // groups do not have a one-to-one relationship with Joins entries.
     PROPERTY SourceAliases AS List<STRING> AUTO
+    PROPERTY SourceBufferingExpressions AS List<SqlExpressionContext> AUTO
     PROPERTY TableAliases AS Dictionary<STRING,STRING> AUTO
     PROPERTY DerivedTables AS Dictionary<STRING,FoxSelectContext> AUTO
     PROPERTY JoinList    AS List<STRING> AUTO
@@ -154,6 +155,8 @@ CLASS FoxSelectContext
     PROPERTY TargetCursorNoFilter AS LOGIC AUTO
     PROPERTY TargetArray AS STRING AUTO   // Target variable name for INTO ARRAY
     PROPERTY TargetTable AS STRING AUTO   // Persistent table target for INTO TABLE
+    PROPERTY TargetDatabase AS STRING AUTO
+    PROPERTY TargetTableLongName AS STRING AUTO
     PROPERTY WhereClause AS SqlExpressionContext AUTO
     PROPERTY GroupByClause AS SqlExpressionContext AUTO
     // GroupByClause remains the first item for callers compiled against the
@@ -168,6 +171,7 @@ CLASS FoxSelectContext
         FieldSelectionList := List<SqlFieldSelectionContext>{}  // Initialize the new property
         TableList := List<String>{}
         SourceAliases := List<String>{}
+        SourceBufferingExpressions := List<SqlExpressionContext>{}
         TableAliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
         DerivedTables := Dictionary<STRING,FoxSelectContext>{StringComparer.OrdinalIgnoreCase}
         JoinList := List<String>{}

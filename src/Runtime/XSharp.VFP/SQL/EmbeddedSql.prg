@@ -361,9 +361,11 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
                     "SELECT INTO ARRAY did not produce a result cursor", TRUE, areaScope, ;
                     { cursorAlias => FoxEmbeddedSQL.CopySelectCursorToArray(cursorAlias, oContext:TargetArray) })
             ELSEIF !String.IsNullOrEmpty(oContext:TargetTable)
+                LOCAL longFieldNames := IIF(!String.IsNullOrEmpty(oContext:TargetDatabase), List<STRING>{}, NULL) AS List<STRING>
                 FoxEmbeddedSQL.ExecuteSelectIntoTemporaryCursor(oContext, "SQLTABLE", ;
                     "SELECT INTO TABLE did not produce a result cursor", FALSE, areaScope, ;
-                    { cursorAlias => FoxEmbeddedSQL.CopySelectCursorToTable(cursorAlias, oContext:TargetTable) })
+                    { cursorAlias => FoxEmbeddedSQL.CopySelectCursorToTable(cursorAlias, oContext, longFieldNames) }, ;
+                    longFieldNames)
             ELSE
                 FoxEmbeddedSQL.ExecuteSelect(oContext)
                 LOCAL finalAlias := IIF(String.IsNullOrEmpty(oContext:TargetCursor), ;
@@ -511,10 +513,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR activeDbc := XSharp.RDD.DbcManager.ActiveDatabase
             LOCAL dbcTable := IIF(activeDbc != NULL_OBJECT, activeDbc:FindTable(trimmed), NULL_OBJECT) AS XSharp.RDD.DbcTable
             IF dbcTable != NULL_OBJECT
-                LOCAL dbcPath := dbcTable:Path AS STRING
-                IF String.IsNullOrEmpty(dbcPath)
-                    dbcPath := Path.Combine(Path.GetDirectoryName(activeDbc:FileName), trimmed + ".DBF")
-                ENDIF
+                LOCAL dbcPath := SqlTableFiles.ResolveDbcTablePath(activeDbc, dbcTable, trimmed) AS STRING
                 SqlTableFiles.CloseWorkAreasForPath(dbcPath)
                 IF Used(tableAlias)
                     DbCloseArea(tableAlias)
@@ -583,13 +582,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     INTERNAL STATIC METHOD ExecuteSelectIntoTemporaryCursor(selectCtx AS FoxSelectContext, ;
         aliasPrefix AS STRING, missingCursorError AS STRING, restoreWorkArea AS LOGIC, ;
-        areaScope AS SqlWorkAreaScope, consumer AS Action<STRING>) AS VOID
+        areaScope AS SqlWorkAreaScope, consumer AS Action<STRING>, ;
+        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
         LOCAL originalTargetCursor := selectCtx:TargetCursor AS STRING
         LOCAL tempCursor := SqlTemporaryNames.NewAlias(aliasPrefix) AS STRING
         LOCAL cursorPath := "" AS STRING
         TRY
             selectCtx:TargetCursor := tempCursor
-            FoxEmbeddedSQL.ExecuteSelect(selectCtx)
+            FoxEmbeddedSQL.ExecuteSelect(selectCtx, NULL, FALSE, NULL, resolvedLongFieldNames)
             VAR cursorRdd := SqlWorkarea.TryGetRdd(tempCursor)
             IF cursorRdd == NULL
                 THROW Error{missingCursorError}

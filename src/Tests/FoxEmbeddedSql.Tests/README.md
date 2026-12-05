@@ -65,3 +65,12 @@ In a VFP 9 check, a successful SELECT into a cursor left the automatically opene
 When a `SELECT` omits an `INTO` clause, X# writes results to a read-write cursor named `QUERYRESULT` instead of opening VFP 9's interactive browse/read-only `Query` cursor. This behavior is retained for X# compatibility.
 
 X# also allows `TOP n` / `TOP n PERCENT` without an `ORDER BY` clause (taking rows in scan order) and allows per-branch `TOP` clauses inside `UNION` queries as intentional extensions beyond VFP 9's stricter syntax rules.
+
+## Unsupported SELECT output, display, and buffering options
+
+In Visual FoxPro 9, `SELECT` supports interactive console/print output clauses (`TO FILE ... [ADDITIVE]`, `TO PRINTER [PROMPT]`, `TO SCREEN`), interactive display options (`PREFERENCE`, `NOCONSOLE`, `PLAIN`, `NOWAIT`), and per-table `WITH (BUFFERING = lExpr)` to read uncommitted buffered changes.
+
+X# explicitly rejects the following options with runtime/parser errors rather than ignoring them:
+
+- `TO FILE`, `TO PRINTER`, `TO SCREEN`, `PREFERENCE`, `NOCONSOLE`, `PLAIN`, and `NOWAIT` are rejected as unsupported interactive/output options. These words remain usable as ordinary column names, table names, and explicit `AS` aliases.
+- Per-table `WITH (BUFFERING = lExpr)` is accepted on `SELECT` `FROM`/`JOIN` table sources when `lExpr` evaluates to `.F.` (matching X#'s direct unbuffered work-area reads). Expressions evaluating to `.T.` are unconditionally rejected because RDD table and row buffering (`TABLEUPDATE`/`TABLEREVERT`) are not implemented. Non-logical values, non-`BUFFERING` `WITH (...)` hints, and `WITH (BUFFERING = ...)` on derived tables, join groups, `UPDATE`, or `DELETE` are also rejected.

@@ -324,6 +324,18 @@ FUNCTION JoinWhereBitmapIndexJoinBenchmark(warmups AS INT, iterations AS INT) AS
             "OR (o.Score BETWEEN 300 AND 310 AND c.Id BETWEEN 300 AND 310) INTO CURSOR JwBenchResult" AS STRING
         ReportBenchmark(orQuery, "JwBenchResult", warmups, iterations, ;
             { => VerifyResultCount(22) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "CrossTableOrCandidatePlans", 1) })
+
+        Console.WriteLine("  Independent indexed OR arms")
+        LOCAL independentQuery := "SELECT COUNT(*) AS MatchCount FROM jw_bench_orders o, jw_bench_customers c " + ;
+            "WHERE o.Score = 200 OR c.Id = 300 INTO CURSOR JwBenchResult" AS STRING
+        ReportBenchmark(independentQuery, "JwBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(1199) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "IndependentCrossTableOrPlans", 1) })
+
+        Console.WriteLine("  Dense independent OR arms")
+        LOCAL denseQuery := "SELECT COUNT(*) AS MatchCount FROM jw_bench_orders o, jw_bench_customers c " + ;
+            "WHERE o.Score <= 200 OR c.Id <= 400 INTO CURSOR JwBenchResult" AS STRING
+        ReportBenchmark(denseQuery, "JwBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(240000) }, TRUE, { disabled => CheckQueryDiagnostic(TRUE, "IndependentCrossTableOrPlans", 1) })
     FINALLY
         IF Used("jw_bench_orders")
             USE IN jw_bench_orders

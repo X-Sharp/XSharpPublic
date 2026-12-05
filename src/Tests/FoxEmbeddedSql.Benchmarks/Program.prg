@@ -75,6 +75,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DeleteMultiSourceHash", { warmup, runs => DeleteMultiSourceHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedDelete", { warmup, runs => CorrelatedDeleteBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedExists", { warmup, runs => CorrelatedExistsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"UnqualifiedCorrelatedExists", { warmup, runs => UnqualifiedCorrelatedExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CompoundCorrelatedExists", { warmup, runs => CompoundCorrelatedExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GeneralCorrelatedIn", { warmup, runs => GeneralCorrelatedInBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedScalarWhere", { warmup, runs => CorrelatedScalarWhereBenchmark(warmup, runs) }})

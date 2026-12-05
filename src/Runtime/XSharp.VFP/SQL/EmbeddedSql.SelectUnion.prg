@@ -16,7 +16,8 @@ BEGIN NAMESPACE XSharp.VFP
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
-    PRIVATE STATIC METHOD ExecuteUnionSelect(selectCtx AS FoxSelectContext) AS VOID
+    PRIVATE STATIC METHOD ExecuteUnionSelect(selectCtx AS FoxSelectContext, ;
+        outerScope := NULL AS SqlCorrelationScope) AS VOID
         LOCAL branchContexts := List<FoxSelectContext>{selectCtx:UnionBranches:Count + 1} AS List<FoxSelectContext>
         branchContexts:Add(selectCtx)
         branchContexts:AddRange(selectCtx:UnionBranches)
@@ -39,7 +40,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 // Branch 0's derived tables were already materialized by the
                 // outer ExecuteSelect scope; branches 1..N materialize here.
                 VAR branch := CopySelectBranch(branchContexts[branchIndex], branchAlias, FALSE, branchIndex > 0)
-                ExecuteSelect(branch)
+                ExecuteSelect(branch, NULL, FALSE, outerScope)
                 VAR branchRdd := SqlWorkarea.GetRddRequired(branchAlias, "UNION branch cursor")
                 branchPaths[branchIndex] := (STRING)branchRdd:Info(DBI_FULLPATH, NULL)
                 SqlWorkarea.SelectAreaFast(branchRdd:Area)

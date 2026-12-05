@@ -14,36 +14,25 @@ BEGIN NAMESPACE XSharp.VFP
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD HasCorrelatedInSubquery(expression AS SqlExpressionContext, ;
-        tableAliases AS Dictionary<STRING,STRING>) AS LOGIC
+        outerScope AS SqlCorrelationScope) AS LOGIC
         IF expression == NULL
             RETURN FALSE
         ENDIF
         IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression
-            IF HasExternalSubqueryReference(subqueryExpression:Subquery, tableAliases)
-                IF HasUnsupportedSubqueryCorrelation(subqueryExpression:Subquery, tableAliases)
-                    LOCAL subqueryKind := DescribeSubqueryKind(subqueryExpression) AS STRING
-                    THROW Error{"Only references to the immediate outer query in a " + subqueryKind + " WHERE clause are supported"}
-                ENDIF
+            IF HasCorrelatedInSubquery(subqueryExpression:ValueExpression, outerScope)
                 RETURN TRUE
             ENDIF
+            IF HasExternalSubqueryReference(subqueryExpression:Subquery, outerScope)
+                ValidateSubqueryReferences(subqueryExpression:Subquery, outerScope)
+                RETURN TRUE
+            ENDIF
+            RETURN FALSE
         ENDIF
         LOCAL found := FALSE AS LOGIC
-        expression:ForEachChild({ child => found := found .OR. HasCorrelatedInSubquery(child, tableAliases) })
+        expression:ForEachChild({ child => found := found .OR. HasCorrelatedInSubquery(child, outerScope) })
         RETURN found
 
-    PRIVATE STATIC METHOD DescribeSubqueryKind(subqueryExpression AS SqlSubqueryExpressionContext) AS STRING
-        IF subqueryExpression:IsScalar()
-            RETURN "scalar subquery"
-        ELSEIF subqueryExpression:IsExists()
-            RETURN "EXISTS subquery"
-        ELSEIF subqueryExpression:IsIn()
-            RETURN "IN subquery"
-        ELSEIF subqueryExpression:IsQuantified()
-            RETURN "quantified subquery"
-        ENDIF
-        RETURN "subquery"
-
-    PRIVATE STATIC METHOD ContainsTableValue(aliases AS Dictionary<STRING,STRING>, tableName AS STRING) AS LOGIC
+    PRIVATE STATIC METHOD ContainsTableValue(aliases AS IDictionary<STRING,STRING>, tableName AS STRING) AS LOGIC
         IF aliases == NULL .OR. String.IsNullOrEmpty(tableName)
             RETURN FALSE
         ENDIF
@@ -54,9 +43,47 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN FALSE
 
+    PRIVATE STATIC METHOD ContainsTableValueInScope(scope AS SqlAliasScope, tableName AS STRING) AS LOGIC
+        IF scope == NULL .OR. String.IsNullOrEmpty(tableName)
+            RETURN FALSE
+        ENDIF
+        LOCAL current := scope AS SqlAliasScope
+        DO WHILE current != NULL
+            IF ContainsTableValue(current:TableAliases, tableName)
+                RETURN TRUE
+            ENDIF
+            current := current:Parent
+        ENDDO
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD FieldExistsInAliases(aliases AS IDictionary<STRING,STRING>, fieldName AS STRING) AS LOGIC
+        IF aliases == NULL .OR. String.IsNullOrEmpty(fieldName)
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR candidate IN aliases:Values
+            VAR rdd := SqlWorkarea.TryGetRdd(candidate)
+            IF rdd != NULL .AND. rdd:FieldIndex(fieldName) > 0
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD IsInnerSelectAlias(fieldName AS STRING, query AS FoxSelectContext) AS LOGIC
+        IF query == NULL .OR. query:FieldSelectionList == NULL .OR. String.IsNullOrEmpty(fieldName)
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR item IN query:FieldSelectionList
+            IF !String.IsNullOrEmpty(item:Alias) .AND. ;
+               fieldName:Equals(item:Alias, StringComparison.OrdinalIgnoreCase)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
     PRIVATE STATIC METHOD IsUnboundMemoryVariableDependency(dependency AS STRING, ;
-        innerAliases AS Dictionary<STRING,STRING>, ;
-        outerAliases := NULL AS Dictionary<STRING,STRING>) AS LOGIC
+        innerAliases AS IDictionary<STRING,STRING>, ;
+        localShadow := NULL AS SqlAliasScope, ;
+        outerScope := NULL AS SqlCorrelationScope) AS LOGIC
         IF !String.Equals(dependency, "m", StringComparison.OrdinalIgnoreCase)
             RETURN FALSE
         ENDIF
@@ -64,73 +91,83 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
            (innerAliases:ContainsKey(dependency) .OR. ContainsTableValue(innerAliases, dependency))
             RETURN FALSE
         ENDIF
-        IF outerAliases != NULL .AND. ;
-           (outerAliases:ContainsKey(dependency) .OR. ContainsTableValue(outerAliases, dependency))
+        IF localShadow != NULL .AND. ;
+           (localShadow:ContainsAliasKey(dependency) .OR. ContainsTableValueInScope(localShadow, dependency))
+            RETURN FALSE
+        ENDIF
+        IF outerScope != NULL .AND. ;
+           (outerScope:AliasScope:ContainsAliasKey(dependency) .OR. ContainsTableValueInScope(outerScope:AliasScope, dependency))
             RETURN FALSE
         ENDIF
         RETURN !Used(dependency)
 
-    PRIVATE STATIC METHOD HasUnsupportedSubqueryCorrelation(subquery AS FoxSelectContext, ;
-        outerTableAliases AS Dictionary<STRING,STRING>) AS LOGIC
-        // This incremental implementation supports correlation only from the
-        // subquery WHERE clause to aliases in its immediate parent SELECT.
-        FOREACH VAR expression IN subquery:SelectList
-            IF HasExternalSubqueryDependency(expression, subquery:TableAliases, outerTableAliases)
-                RETURN TRUE
-            ENDIF
-        NEXT
-        IF HasExternalSubqueryDependency(subquery:HavingClause, subquery:TableAliases, outerTableAliases)
-            RETURN TRUE
+    PRIVATE STATIC METHOD IsOuterScopeQualifier(qualifier AS STRING, outerScope AS SqlCorrelationScope) AS LOGIC
+        RETURN outerScope != NULL .AND. ;
+               (outerScope:AliasScope:ContainsAliasKey(qualifier) .OR. ;
+                ContainsTableValueInScope(outerScope:AliasScope, qualifier))
+
+    PRIVATE STATIC METHOD ValidateSubqueryReferences(subquery AS FoxSelectContext, ;
+        outerScope AS SqlCorrelationScope) AS VOID
+        IF subquery == NULL
+            RETURN
         ENDIF
-        FOREACH VAR expression IN subquery:GroupByItems
-            IF HasExternalSubqueryDependency(expression, subquery:TableAliases, outerTableAliases)
-                RETURN TRUE
-            ENDIF
+        FOREACH VAR expression IN subquery:SelectList
+            ValidateSubqueryExpressionQualifiers(expression, subquery:TableAliases, outerScope)
         NEXT
-        FOREACH VAR join IN subquery:Joins
-            IF HasExternalSubqueryDependency(join:OnClause, subquery:TableAliases, outerTableAliases)
-                RETURN TRUE
-            ENDIF
+        ValidateSubqueryExpressionQualifiers(subquery:WhereClause, subquery:TableAliases, outerScope)
+        ValidateSubqueryExpressionQualifiers(subquery:HavingClause, subquery:TableAliases, outerScope)
+        ValidateSubqueryExpressionQualifiers(subquery:TopExpression, subquery:TableAliases, outerScope)
+        FOREACH VAR groupItem IN subquery:GroupByItems
+            ValidateSubqueryExpressionQualifiers(groupItem, subquery:TableAliases, outerScope)
+        NEXT
+        FOREACH VAR joinContext IN subquery:Joins
+            ValidateSubqueryExpressionQualifiers(joinContext:OnClause, subquery:TableAliases, outerScope)
         NEXT
         FOREACH VAR orderItem IN subquery:OrderByClause
-            IF HasExternalSubqueryDependency(orderItem:Expression, subquery:TableAliases, outerTableAliases)
-                RETURN TRUE
-            ENDIF
+            ValidateSubqueryExpressionQualifiers(orderItem:Expression, subquery:TableAliases, outerScope)
         NEXT
-        IF subquery:UnionBranches:Count > 0 .OR. subquery:WhereClause == NULL
-            RETURN TRUE
-        ENDIF
-        VAR qualifiers := List<STRING>{}
-        CollectQualifiedTableReferences(subquery:WhereClause, qualifiers)
-        FOREACH VAR qualifier IN qualifiers
-            IF IsLocalSubqueryQualifier(qualifier, subquery:TableAliases, outerTableAliases)
-                LOOP
-            ENDIF
-            IF !outerTableAliases:ContainsKey(qualifier) .AND. ;
-               !ContainsTableValue(outerTableAliases, qualifier)
-                RETURN TRUE
-            ENDIF
+        FOREACH VAR branch IN subquery:UnionBranches
+            ValidateSubqueryReferences(branch, outerScope)
         NEXT
-        RETURN FALSE
+        RETURN
 
-    // Validate lexical scopes before correlation aliases are temporarily added
-    // to a subquery. Otherwise a grandparent can appear to be its parent.
+    PRIVATE STATIC METHOD ValidateSubqueryExpressionQualifiers(expression AS SqlExpressionContext, ;
+        innerAliases AS Dictionary<STRING,STRING>, outerScope AS SqlCorrelationScope) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
+        IF expression IS SqlWildcardExpressionContext VAR wildcard
+            IF !String.IsNullOrEmpty(wildcard:Table) .AND. ;
+               !innerAliases:ContainsKey(wildcard:Table) .AND. ;
+               !ContainsTableValue(innerAliases, wildcard:Table)
+                THROW Error{"Invalid alias specification: " + wildcard:Table}
+            ENDIF
+            RETURN
+        ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
+            IF !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
+               !IsLocalSubqueryQualifier(nameExpression:Table, innerAliases, NULL, outerScope) .AND. ;
+               !IsOuterScopeQualifier(nameExpression:Table, outerScope)
+                THROW Error{"Unknown table alias in subquery: " + nameExpression:Table}
+            ENDIF
+            RETURN
+        ENDIF
+        expression:ForEachChild({ child => ValidateSubqueryExpressionQualifiers(child, innerAliases, outerScope) })
+        RETURN
+
     PRIVATE STATIC METHOD ContainsScalarSubquery(expression AS SqlExpressionContext) AS LOGIC
         RETURN SqlExpressionAnalysis.Analyze(expression):ContainsScalarOrQuantifiedSubquery
 
     PRIVATE STATIC METHOD ValidateNestedSubqueries(expression AS SqlExpressionContext, ;
-        parentAliases AS Dictionary<STRING,STRING>) AS VOID
+        parentScope AS SqlCorrelationScope) AS VOID
         IF expression == NULL
             RETURN
         ENDIF
-        expression:ForEachChild({ child => ValidateNestedSubqueries(child, parentAliases) })
+        expression:ForEachChild({ child => ValidateNestedSubqueries(child, parentScope) })
         IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. ;
            subqueryExpression:Subquery != NULL
             VAR child := subqueryExpression:Subquery
-            IF HasExternalSubqueryReference(child, parentAliases) .AND. HasUnsupportedSubqueryCorrelation(child, parentAliases)
-                THROW Error{"Only references to the immediate outer query in a subquery WHERE clause are supported"}
-            ENDIF
-            ValidateSelectSubqueries(child)
+            ValidateSubqueryReferences(child, parentScope)
+            ValidateSelectSubqueries(child, parentScope)
         ENDIF
         RETURN
 
@@ -195,45 +232,54 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD ValidateSelectSubqueries(query AS FoxSelectContext) AS VOID
-        ValidateSpecialFunctionArithmetic(query)
+    PRIVATE STATIC METHOD ValidateSelectSubqueries(query AS FoxSelectContext, ;
+        outerScope := NULL AS SqlCorrelationScope) AS VOID
+        IF outerScope == NULL
+            ValidateSpecialFunctionArithmetic(query)
+        ENDIF
+        VAR nextScope := SqlCorrelationScope.Create(query:TableAliases, NULL, outerScope)
         FOREACH VAR derivedEntry IN query:DerivedTables
-            IF HasExternalSubqueryReference(derivedEntry:Value)
+            IF HasExternalSubqueryReference(derivedEntry:Value, nextScope)
                 THROW Error{"Derived table subqueries cannot be correlated"}
             ENDIF
-            ValidateSelectSubqueries(derivedEntry:Value)
+            ValidateSelectSubqueries(derivedEntry:Value, NULL)
         NEXT
         FOREACH VAR expression IN query:SelectList
-            IF HasCorrelatedProjectionSubquery(expression, query:TableAliases) .AND. IsAggregateSelect(query)
-                ValidateCorrelatedProjectionGrouping(expression, query)
+            IF HasCorrelatedProjectionSubquery(expression, nextScope) .AND. IsAggregateSelect(query)
+                ValidateCorrelatedProjectionGrouping(expression, query, nextScope)
             ENDIF
-            ValidateNestedSubqueries(expression, query:TableAliases)
+            ValidateNestedSubqueries(expression, nextScope)
         NEXT
-        ValidateNestedSubqueries(query:WhereClause, query:TableAliases)
-        ValidateNestedSubqueries(query:HavingClause, query:TableAliases)
+        ValidateNestedSubqueries(query:WhereClause, nextScope)
+        ValidateNestedSubqueries(query:HavingClause, nextScope)
+        FOREACH VAR groupItem IN query:GroupByItems
+            ValidateNestedSubqueries(groupItem, nextScope)
+        NEXT
         FOREACH VAR orderItem IN query:OrderByClause
-            ValidateNestedSubqueries(orderItem:Expression, query:TableAliases)
+            ValidateNestedSubqueries(orderItem:Expression, nextScope)
         NEXT
         FOREACH VAR joinContext IN query:Joins
-            ValidateNestedSubqueries(joinContext:OnClause, query:TableAliases)
+            ValidateNestedSubqueries(joinContext:OnClause, nextScope)
         NEXT
         FOREACH VAR branch IN query:UnionBranches
-            ValidateSelectSubqueries(branch)
+            ValidateSelectSubqueries(branch, outerScope)
         NEXT
         RETURN
 
     PRIVATE STATIC METHOD HasCorrelatedProjectionSubquery(expression AS SqlExpressionContext, ;
-        outerAliases := NULL AS Dictionary<STRING,STRING>) AS LOGIC
+        outerScope := NULL AS SqlCorrelationScope) AS LOGIC
         IF expression == NULL
             RETURN FALSE
         ENDIF
         IF expression IS SqlSubqueryExpressionContext VAR subqueryExpression .AND. subqueryExpression:Subquery != NULL
-            IF HasExternalSubqueryReference(subqueryExpression:Subquery, outerAliases)
+            IF HasCorrelatedProjectionSubquery(subqueryExpression:ValueExpression, outerScope) .OR. ;
+               HasExternalSubqueryReference(subqueryExpression:Subquery, outerScope)
                 RETURN TRUE
             ENDIF
+            RETURN FALSE
         ENDIF
         LOCAL found := FALSE AS LOGIC
-        expression:ForEachChild({ child => found := found .OR. HasCorrelatedProjectionSubquery(child, outerAliases) })
+        expression:ForEachChild({ child => found := found .OR. HasCorrelatedProjectionSubquery(child, outerScope) })
         RETURN found
 
     PRIVATE STATIC METHOD IsAggregateSelect(query AS FoxSelectContext) AS LOGIC
@@ -251,30 +297,90 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN aggregates:Count > 0
 
     PRIVATE STATIC METHOD ValidateCorrelatedProjectionGrouping(expression AS SqlExpressionContext, ;
-            parentQuery AS FoxSelectContext) AS VOID
+            parentQuery AS FoxSelectContext, parentScope AS SqlCorrelationScope) AS VOID
         IF expression == NULL
             RETURN
         ENDIF
         IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             VAR subquery := scalarExpression:Subquery
-            IF HasExternalSubqueryReference(subquery, parentQuery:TableAliases) .AND. ;
-               HasUngroupedOuterReference(subquery:WhereClause, subquery:TableAliases, parentQuery)
+            IF HasExternalSubqueryReference(subquery, parentScope) .AND. ;
+               HasUngroupedOuterReferenceInQuery(subquery, parentQuery, parentScope, NULL)
                 THROW Error{"Correlated scalar projection references must appear in GROUP BY"}
             ENDIF
         ENDIF
-        expression:ForEachChild({ child => ValidateCorrelatedProjectionGrouping(child, parentQuery) })
+        expression:ForEachChild({ child => ValidateCorrelatedProjectionGrouping(child, parentQuery, parentScope) })
         RETURN
 
+    PRIVATE STATIC METHOD HasUngroupedOuterReferenceInQuery(subquery AS FoxSelectContext, ;
+            parentQuery AS FoxSelectContext, parentScope AS SqlCorrelationScope, ;
+            localShadow AS SqlAliasScope) AS LOGIC
+        IF subquery == NULL
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR expr IN subquery:SelectList
+            IF HasUngroupedOuterReference(expr, subquery:TableAliases, parentQuery, parentScope, localShadow, FALSE, subquery)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        IF HasUngroupedOuterReference(subquery:WhereClause, subquery:TableAliases, parentQuery, parentScope, localShadow, FALSE, subquery) .OR. ;
+           HasUngroupedOuterReference(subquery:HavingClause, subquery:TableAliases, parentQuery, parentScope, localShadow, TRUE, subquery) .OR. ;
+           HasUngroupedOuterReference(subquery:TopExpression, subquery:TableAliases, parentQuery, parentScope, localShadow, FALSE, subquery)
+            RETURN TRUE
+        ENDIF
+        FOREACH VAR groupItem IN subquery:GroupByItems
+            IF HasUngroupedOuterReference(groupItem, subquery:TableAliases, parentQuery, parentScope, localShadow, TRUE, subquery)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        FOREACH VAR joinContext IN subquery:Joins
+            IF HasUngroupedOuterReference(joinContext:OnClause, subquery:TableAliases, parentQuery, parentScope, localShadow, FALSE, subquery)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        FOREACH VAR orderItem IN subquery:OrderByClause
+            IF HasUngroupedOuterReference(orderItem:Expression, subquery:TableAliases, parentQuery, parentScope, localShadow, TRUE, subquery)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        FOREACH VAR branch IN subquery:UnionBranches
+            IF HasUngroupedOuterReferenceInQuery(branch, parentQuery, parentScope, localShadow)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
     PRIVATE STATIC METHOD HasUngroupedOuterReference(expression AS SqlExpressionContext, ;
-            innerAliases AS Dictionary<STRING,STRING>, parentQuery AS FoxSelectContext) AS LOGIC
+            innerAliases AS Dictionary<STRING,STRING>, parentQuery AS FoxSelectContext, ;
+            parentScope AS SqlCorrelationScope, localShadow AS SqlAliasScope, ;
+            allowInnerSelectAliases AS LOGIC, innerQuery AS FoxSelectContext) AS LOGIC
         IF expression == NULL
             RETURN FALSE
         ENDIF
+        IF expression IS SqlSubqueryExpressionContext VAR nestedSubquery
+            IF HasUngroupedOuterReference(nestedSubquery:ValueExpression, innerAliases, parentQuery, parentScope, localShadow, allowInnerSelectAliases, innerQuery)
+                RETURN TRUE
+            ENDIF
+            VAR extendedShadow := SqlAliasScope{innerAliases, localShadow}
+            RETURN HasUngroupedOuterReferenceInQuery(nestedSubquery:Subquery, parentQuery, parentScope, extendedShadow)
+        ENDIF
         IF expression IS SqlNameExpressionContext VAR nameExpression
-            IF !String.IsNullOrEmpty(nameExpression:Table) .AND. ;
-               !innerAliases:ContainsKey(nameExpression:Table) .AND. ;
-               parentQuery:TableAliases:ContainsKey(nameExpression:Table)
-                VAR resolvedReference := nameExpression:ToResolvedString(parentQuery:TableAliases)
+            IF nameExpression:IsMemoryVariable(parentScope?:AliasScope)
+                RETURN FALSE
+            ENDIF
+            LOCAL resolvedReference := NULL AS STRING
+            IF !String.IsNullOrEmpty(nameExpression:Table)
+                IF !innerAliases:ContainsKey(nameExpression:Table) .AND. ;
+                   (localShadow == NULL .OR. !localShadow:ContainsAliasKey(nameExpression:Table)) .AND. ;
+                   parentQuery:TableAliases:ContainsKey(nameExpression:Table)
+                    resolvedReference := nameExpression:ToResolvedString(parentQuery:TableAliases)
+                ENDIF
+            ELSEIF (!allowInnerSelectAliases .OR. !IsInnerSelectAlias(nameExpression:Name, innerQuery)) .AND. ;
+                   !FieldExistsInAliases(innerAliases, nameExpression:Name) .AND. ;
+                   (localShadow == NULL .OR. !localShadow:HasField(nameExpression:Name)) .AND. ;
+                   FieldExistsInAliases(parentQuery:TableAliases, nameExpression:Name)
+                resolvedReference := nameExpression:ToResolvedString(parentQuery:TableAliases)
+            ENDIF
+            IF resolvedReference != NULL
                 FOREACH VAR groupItem IN parentQuery:GroupByItems
                     VAR resolvedGroupExpression := ResolveGroupItem(groupItem, parentQuery)
                     VAR resolvedGroup := resolvedGroupExpression:ToResolvedString(parentQuery:TableAliases)
@@ -287,92 +393,111 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN FALSE
         ENDIF
         LOCAL found := FALSE AS LOGIC
-        expression:ForEachChild({ child => found := found .OR. HasUngroupedOuterReference(child, innerAliases, parentQuery) })
+        expression:ForEachChild({ child => found := found .OR. ;
+            HasUngroupedOuterReference(child, innerAliases, parentQuery, parentScope, localShadow, allowInnerSelectAliases, innerQuery) })
         RETURN found
 
     PRIVATE STATIC METHOD HasExternalSubqueryReference(selectCtx AS FoxSelectContext, ;
-        outerAliases := NULL AS Dictionary<STRING,STRING>) AS LOGIC
+        outerScope := NULL AS SqlCorrelationScope, localShadow := NULL AS SqlAliasScope) AS LOGIC
+        IF selectCtx == NULL
+            RETURN FALSE
+        ENDIF
         FOREACH VAR expression IN selectCtx:SelectList
-            IF HasExternalSubqueryDependency(expression, selectCtx:TableAliases, outerAliases)
+            IF HasExternalSubqueryDependency(expression, selectCtx:TableAliases, outerScope, localShadow, FALSE, selectCtx)
                 RETURN TRUE
             ENDIF
         NEXT
-        IF HasExternalSubqueryDependency(selectCtx:WhereClause, selectCtx:TableAliases, outerAliases) .OR. ;
-           HasExternalSubqueryDependency(selectCtx:HavingClause, selectCtx:TableAliases, outerAliases)
+        IF HasExternalSubqueryDependency(selectCtx:WhereClause, selectCtx:TableAliases, outerScope, localShadow, FALSE, selectCtx) .OR. ;
+           HasExternalSubqueryDependency(selectCtx:HavingClause, selectCtx:TableAliases, outerScope, localShadow, TRUE, selectCtx) .OR. ;
+           HasExternalSubqueryDependency(selectCtx:TopExpression, selectCtx:TableAliases, outerScope, localShadow, FALSE, selectCtx)
             RETURN TRUE
         ENDIF
         FOREACH VAR expression IN selectCtx:GroupByItems
-            IF HasExternalSubqueryDependency(expression, selectCtx:TableAliases, outerAliases)
+            IF HasExternalSubqueryDependency(expression, selectCtx:TableAliases, outerScope, localShadow, TRUE, selectCtx)
                 RETURN TRUE
             ENDIF
         NEXT
-        FOREACH VAR join IN selectCtx:Joins
-            IF HasExternalSubqueryDependency(join:OnClause, selectCtx:TableAliases, outerAliases)
+        FOREACH VAR joinContext IN selectCtx:Joins
+            IF HasExternalSubqueryDependency(joinContext:OnClause, selectCtx:TableAliases, outerScope, localShadow, FALSE, selectCtx)
                 RETURN TRUE
             ENDIF
         NEXT
         FOREACH VAR orderItem IN selectCtx:OrderByClause
-            IF HasExternalSubqueryDependency(orderItem:Expression, selectCtx:TableAliases, outerAliases)
+            IF HasExternalSubqueryDependency(orderItem:Expression, selectCtx:TableAliases, outerScope, localShadow, TRUE, selectCtx)
                 RETURN TRUE
             ENDIF
         NEXT
         FOREACH VAR branch IN selectCtx:UnionBranches
-            IF HasExternalSubqueryReference(branch, outerAliases)
+            IF HasExternalSubqueryReference(branch, outerScope, localShadow)
                 RETURN TRUE
             ENDIF
         NEXT
         RETURN FALSE
 
     PRIVATE STATIC METHOD IsLocalSubqueryQualifier(qualifier AS STRING, ;
-            innerAliases AS Dictionary<STRING,STRING>, ;
-            outerAliases AS Dictionary<STRING,STRING>) AS LOGIC
+            innerAliases AS IDictionary<STRING,STRING>, ;
+            localShadow AS SqlAliasScope, ;
+            outerScope AS SqlCorrelationScope) AS LOGIC
         IF innerAliases != NULL .AND. innerAliases:ContainsKey(qualifier)
             RETURN TRUE
         ENDIF
-        IF IsUnboundMemoryVariableDependency(qualifier, innerAliases, outerAliases)
+        IF localShadow != NULL .AND. localShadow:ContainsAliasKey(qualifier)
             RETURN TRUE
         ENDIF
-        // When an outer query explicitly owns the qualifier (e.g., outer FROM emp
+        IF IsUnboundMemoryVariableDependency(qualifier, innerAliases, localShadow, outerScope)
+            RETURN TRUE
+        ENDIF
+        // When an enclosing query explicitly owns the qualifier (e.g., outer FROM emp
         // vs inner FROM emp m referencing emp.Id), treat it as correlated rather
         // than matching the inner table's backing name.
-        IF outerAliases != NULL .AND. outerAliases:ContainsKey(qualifier)
+        IF outerScope != NULL .AND. outerScope:AliasScope:ContainsAliasKey(qualifier)
             RETURN FALSE
         ENDIF
-        RETURN ContainsTableValue(innerAliases, qualifier)
-
-    PRIVATE STATIC METHOD CollectQualifiedTableReferences(expression AS SqlExpressionContext, ;
-            qualifiers AS IList<STRING>) AS VOID
-        IF expression == NULL
-            RETURN
+        IF ContainsTableValue(innerAliases, qualifier)
+            RETURN TRUE
         ENDIF
-        IF expression IS SqlNameExpressionContext VAR nameExpression
-            IF !String.IsNullOrEmpty(nameExpression:Table)
-                qualifiers:Add(nameExpression:Table)
-            ENDIF
-            RETURN
-        ELSEIF expression IS SqlWildcardExpressionContext VAR wildcardExpression
-            IF !String.IsNullOrEmpty(wildcardExpression:Table)
-                qualifiers:Add(wildcardExpression:Table)
-            ENDIF
-            RETURN
-        ENDIF
-        expression:ForEachChild({ child => CollectQualifiedTableReferences(child, qualifiers) })
-        RETURN
+        RETURN localShadow != NULL .AND. ContainsTableValueInScope(localShadow, qualifier)
 
     PRIVATE STATIC METHOD HasExternalSubqueryDependency(expression AS SqlExpressionContext, ;
-            aliases AS Dictionary<STRING,STRING>, ;
-            outerAliases := NULL AS Dictionary<STRING,STRING>) AS LOGIC
+            aliases AS IDictionary<STRING,STRING>, ;
+            outerScope := NULL AS SqlCorrelationScope, ;
+            localShadow := NULL AS SqlAliasScope, ;
+            allowInnerSelectAliases := FALSE AS LOGIC, ;
+            innerQuery := NULL AS FoxSelectContext) AS LOGIC
         IF expression == NULL
             RETURN FALSE
         ENDIF
-        VAR qualifiers := List<STRING>{}
-        CollectQualifiedTableReferences(expression, qualifiers)
-        FOREACH VAR qualifier IN qualifiers
-            IF !IsLocalSubqueryQualifier(qualifier, aliases, outerAliases)
+        IF expression IS SqlSubqueryExpressionContext VAR nestedSubquery
+            IF HasExternalSubqueryDependency(nestedSubquery:ValueExpression, aliases, outerScope, localShadow, allowInnerSelectAliases, innerQuery)
                 RETURN TRUE
             ENDIF
-        NEXT
-        RETURN FALSE
+            VAR extendedShadow := SqlAliasScope{aliases, localShadow}
+            RETURN HasExternalSubqueryReference(nestedSubquery:Subquery, outerScope, extendedShadow)
+        ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
+            IF !String.IsNullOrEmpty(nameExpression:Table)
+                RETURN !IsLocalSubqueryQualifier(nameExpression:Table, aliases, localShadow, outerScope)
+            ENDIF
+            IF outerScope == NULL .OR. String.IsNullOrEmpty(nameExpression:Name)
+                RETURN FALSE
+            ENDIF
+            IF allowInnerSelectAliases .AND. IsInnerSelectAlias(nameExpression:Name, innerQuery)
+                RETURN FALSE
+            ENDIF
+            IF FieldExistsInAliases(aliases, nameExpression:Name) .OR. ;
+               (localShadow != NULL .AND. localShadow:HasField(nameExpression:Name))
+                RETURN FALSE
+            ENDIF
+            RETURN outerScope:AliasScope:HasField(nameExpression:Name)
+        ELSEIF expression IS SqlWildcardExpressionContext VAR wildcardExpression
+            IF !String.IsNullOrEmpty(wildcardExpression:Table)
+                RETURN !IsLocalSubqueryQualifier(wildcardExpression:Table, aliases, localShadow, outerScope)
+            ENDIF
+            RETURN FALSE
+        ENDIF
+        LOCAL found := FALSE AS LOGIC
+        expression:ForEachChild({ child => found := found .OR. ;
+            HasExternalSubqueryDependency(child, aliases, outerScope, localShadow, allowInnerSelectAliases, innerQuery) })
+        RETURN found
 
 END CLASS
 END NAMESPACE

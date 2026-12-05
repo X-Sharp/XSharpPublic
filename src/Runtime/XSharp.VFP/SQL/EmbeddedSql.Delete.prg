@@ -21,9 +21,11 @@ INTERNAL CLASS SqlDeletePlan
     INTERNAL HasCorrelatedSubquery AS LOGIC
     INTERNAL CanUseBitmap AS LOGIC
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
+    INTERNAL OuterScope AS SqlCorrelationScope
 
-    INTERNAL CONSTRUCTOR(subqueryResults AS SqlSubqueryResultStore)
+    INTERNAL CONSTRUCTOR(subqueryResults AS SqlSubqueryResultStore, outerScope AS SqlCorrelationScope)
         SELF:SubqueryResults := subqueryResults
+        SELF:OuterScope := outerScope
         RETURN
 END CLASS
 
@@ -67,24 +69,25 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD PrepareDeletePlan(whereClause AS SqlExpressionContext, ;
         aliases AS Dictionary<STRING,STRING>) AS SqlDeletePlan
         VAR subqueryResults := SqlSubqueryResultStore{}
-        VAR plan := SqlDeletePlan{subqueryResults}
+        VAR outerScope := SqlCorrelationScope.Create(aliases)
+        VAR plan := SqlDeletePlan{subqueryResults, outerScope}
         plan:CanUseBitmap := TRUE
 
         IF whereClause != NULL
             VAR analysis := SqlExpressionAnalysis.Analyze(whereClause)
             plan:WhereHasSubquery := analysis:ContainsSubquery
             IF plan:WhereHasSubquery
-                ValidateNestedSubqueries(whereClause, aliases)
-                plan:HasCorrelatedSubquery := HasCorrelatedInSubquery(whereClause, aliases)
+                ValidateNestedSubqueries(whereClause, outerScope)
+                plan:HasCorrelatedSubquery := HasCorrelatedInSubquery(whereClause, outerScope)
                 VAR preparationMode := IIF(plan:HasCorrelatedSubquery, SqlSubqueryPreparationMode.DeferCorrelated, ;
                     SqlSubqueryPreparationMode.ExecuteImmediately)
-                plan:WhereNeedsSubqueryRefresh := PrepareSubqueryExpression(whereClause, aliases, ;
+                plan:WhereNeedsSubqueryRefresh := PrepareSubqueryExpression(whereClause, outerScope, ;
                     preparationMode, subqueryResults)
             ENDIF
             plan:CanUseBitmap := !plan:WhereNeedsSubqueryRefresh .AND. ;
-                IsSafeForOuterBitmapPruning(whereClause, aliases, subqueryResults)
+                IsSafeForOuterBitmapPruning(whereClause, outerScope, subqueryResults)
             plan:WherePlan := SqlExpressionExecutor.CompilePredicate(whereClause, ;
-                SqlExpressionEvaluationContext{aliases, NULL, subqueryResults})
+                SqlExpressionEvaluationContext{outerScope:AliasScope, NULL, subqueryResults})
         ENDIF
         RETURN plan
 
@@ -233,7 +236,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             targetRdd:GoTo((DWORD)targetRecord)
         ENDIF
         IF plan:WhereNeedsSubqueryRefresh
-            PrepareSubqueryExpression(whereClause, aliases, SqlSubqueryPreparationMode.RefreshCorrelated, ;
+            PrepareSubqueryExpression(whereClause, plan:OuterScope, SqlSubqueryPreparationMode.RefreshCorrelated, ;
                 plan:SubqueryResults)
         ENDIF
         RETURN plan:WherePlan:Evaluate() == SqlTriState.True

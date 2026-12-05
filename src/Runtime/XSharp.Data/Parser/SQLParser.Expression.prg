@@ -212,7 +212,7 @@ PARTIAL CLASS SQLParser
             THROW ArgumentException{"Unclosed " + predicateName + " subquery", "SQLParser"}
         ENDIF
         VAR subParser := SQLParser{XTokenList{subqueryTokens}}
-        IF !subParser:ParseSelectStatement(OUT VAR subquery) .OR. !subParser:Eoi()
+        IF !subParser:ParseSelectStatementCore(OUT VAR subquery, FALSE) .OR. !subParser:Eoi()
             THROW ArgumentException{"Invalid " + predicateName + " subquery: " + subParser:Error, "SQLParser"}
         ENDIF
         RETURN subquery

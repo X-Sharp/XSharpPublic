@@ -596,7 +596,7 @@ FUNCTION TestSelectIntoArray() AS VOID
 
     LOCAL arrayResult AS __FoxArray
     arrayResult := __FoxArray{1, 1}
-    SELECT TOP 2 Id, Label FROM sql_array_source ORDER BY Id DESC INTO ARRAY arrayResult
+    SELECT TOP 2 Id, Label INTO ARRAY arrayResult FROM sql_array_source ORDER BY Id DESC
     IF ALen(arrayResult, 1) != 2 .OR. ALen(arrayResult, 2) != 2 .OR. ;
        arrayResult[1, 1] != 3 .OR. arrayResult[1, 2] != "Three" .OR. ;
        arrayResult[2, 1] != 2 .OR. !IsNull(arrayResult[2, 2])
@@ -696,7 +696,7 @@ FUNCTION TestSelectIntoTable() AS VOID
         INSERT INTO FoxSqlIntoTableTest VALUES (99)
         USE IN FoxSqlIntoTableTest
 
-        SELECT Id, Label FROM sql_table_source ORDER BY Id DESC INTO TABLE (tablePath)
+        SELECT Id, Label FROM sql_table_source INTO TABLE (tablePath) ORDER BY Id DESC
         IF !Used("FoxSqlIntoTableTest") .OR. Alias() != "FOXSQLINTOTABLETEST" .OR. ;
            RecCount() != 3 .OR. FCount() != 2 .OR. FieldName(1) != "ID" .OR. FieldName(2) != "LABEL"
             THROW Exception{"SELECT INTO TABLE should replace the existing table and select the new DBF"}
@@ -6371,5 +6371,35 @@ FUNCTION TestSelectSourceAcquisitionCleanup() AS VOID
         IF System.IO.Directory.Exists(directory)
             System.IO.Directory.Delete(directory, TRUE)
         ENDIF
+    END TRY
+    RETURN
+
+FUNCTION TestFlexibleSelectInto() AS VOID
+    CREATE CURSOR flexible_src (Id I)
+    INSERT INTO flexible_src VALUES (1)
+    INSERT INTO flexible_src VALUES (2)
+
+    SELECT Id, COUNT(*) AS Total FROM flexible_src WHERE Id > 0 INTO CURSOR flexible_group READWRITE NOFILTER ;
+        GROUP BY Id HAVING COUNT(*) = 1 ORDER BY Id DESC
+    VerifyTable(2, "Early INTO should preserve grouping and ordering", TRUE, {{2, 1}, {1, 1}})
+    Xunit.Assert.Equal(2, (INT)_TALLY)
+
+    SELECT Id INTO CURSOR flexible_union FROM flexible_src WHERE Id = 1 ;
+        UNION ALL SELECT Id FROM flexible_src ORDER BY Id DESC
+    VerifyTable(3, "The first branch destination should receive the whole UNION ALL", TRUE, {{2}, {1}, {1}})
+    Xunit.Assert.Equal(3, (INT)_TALLY)
+
+    SELECT Id FROM flexible_src WHERE Id = 1 UNION SELECT Id FROM flexible_src ;
+        INTO CURSOR flexible_distinct ORDER BY Id DESC
+    VerifyTable(2, "The final branch destination should receive the deduplicated UNION", TRUE, {{2}, {1}})
+
+    LOCAL callerArea := VoDbGetSelect() AS DWORD
+    TRY
+        SELECT Id INTO CURSOR flexible_invalid FROM flexible_src INTO CURSOR flexible_second
+        THROW InvalidOperationException{"Duplicate INTO should fail"}
+    CATCH error AS Exception WHEN error:Message:Contains("only one INTO destination")
+        Xunit.Assert.False(Used("flexible_invalid"))
+        Xunit.Assert.False(Used("flexible_second"))
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
     END TRY
     RETURN

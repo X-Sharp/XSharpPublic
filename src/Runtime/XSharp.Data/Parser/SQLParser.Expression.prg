@@ -334,19 +334,20 @@ PARTIAL CLASS SQLParser
         expression:ForEachChild({ child => SELF:AddExpressionNames(child, names) })
         RETURN
 
-    PRIVATE METHOD TryParseAggregateCall(aggregate OUT SqlAggregateExpressionContext) AS LOGIC
+    PRIVATE METHOD TryParseAggregateCall(result OUT SqlExpressionContext) AS LOGIC
         IF !SELF:TryConsumeFunction(OUT VAR functionToken, aggregateFunctions)
-            aggregate := NULL
+            result := NULL
             RETURN FALSE
         ENDIF
 
         SELF:Consume() // opening parenthesis
-        aggregate := SqlAggregateExpressionContext{} { ;
+        VAR aggregate := SqlAggregateExpressionContext{} { ;
             FunctionToken := functionToken }
+        LOCAL hasAllModifier := FALSE AS LOGIC
         IF SELF:Expect(XTokenType.DISTINCT)
             aggregate:IsDistinct := TRUE
-        ELSE
-            SELF:TryPromote(OUT VAR _, XTokenType.ALL)
+        ELSEIF SELF:TryPromote(OUT VAR _, XTokenType.ALL)
+            hasAllModifier := TRUE
         ENDIF
         IF SELF:Matches(XTokenType.MULT)
             IF aggregate:IsDistinct
@@ -357,9 +358,24 @@ PARTIAL CLASS SQLParser
         ELSE
             aggregate:Argument := SELF:ParseExpressionContext()
         ENDIF
+        // VFP allows multi-argument scalar MIN(a, b, ...) and MAX(a, b, ...) calls.
+        IF !aggregate:IsDistinct .AND. !hasAllModifier .AND. !aggregate:IsStar .AND. ;
+           (functionToken:Type == XTokenType.MIN .OR. functionToken:Type == XTokenType.MAX) .AND. ;
+           SELF:Expect(XTokenType.COMMA)
+            VAR scalarCall := SqlFunctionCallExpressionContext{} { ;
+                FunctionToken := functionToken }
+            IF aggregate:Argument != NULL
+                scalarCall:Exprs:Add(aggregate:Argument)
+                SELF:AddExpressionNames(aggregate:Argument, scalarCall:Names)
+            ENDIF
+            SELF:ParseRemainingFunctionArguments(scalarCall)
+            result := scalarCall
+            RETURN TRUE
+        ENDIF
         IF !SELF:Expect(XTokenType.RPAREN)
             THROW ArgumentException{"Expected closing parenthesis for aggregate " + functionToken:Text,"SQLParser"}
         ENDIF
+        result := aggregate
         RETURN TRUE
 
     PRIVATE METHOD TryParseSpecialFunctionCall(functionCall OUT SqlFunctionCallExpressionContext) AS LOGIC
@@ -379,23 +395,8 @@ PARTIAL CLASS SQLParser
         VAR functionCall := SqlFunctionCallExpressionContext{} { ;
             FunctionToken := functionToken }
         IF !SELF:Matches(XTokenType.RPAREN)
-            DO WHILE TRUE
-                VAR argument := SELF:ParseExpressionContext()
-                IF argument == NULL
-                    THROW ArgumentException{"Expected function argument", "SQLParser"}
-                ENDIF
-                functionCall:Exprs:Add(argument)
-                SELF:AddExpressionNames(argument, functionCall:Names)
-                IF SELF:Expect(XTokenType.COMMA)
-                    IF SELF:Matches(XTokenType.RPAREN) .OR. SELF:Eos()
-                        THROW ArgumentException{"Expected function argument after comma", "SQLParser"}
-                    ENDIF
-                    LOOP
-                ENDIF
-                EXIT
-            ENDDO
-        ENDIF
-        IF !SELF:Expect(XTokenType.RPAREN)
+            SELF:ParseRemainingFunctionArguments(functionCall)
+        ELSEIF !SELF:Expect(XTokenType.RPAREN)
             THROW ArgumentException{"Expected closing parenthesis for function " + ;
                 functionToken:Text, "SQLParser"}
         ENDIF
@@ -405,6 +406,31 @@ PARTIAL CLASS SQLParser
             THROW ArgumentException{"INLIST requires a value and at least one list item", "SQLParser"}
         ENDIF
         RETURN functionCall
+
+    PRIVATE METHOD ParseRemainingFunctionArguments(functionCall AS SqlFunctionCallExpressionContext) AS VOID
+        IF SELF:Matches(XTokenType.RPAREN) .OR. SELF:Eos()
+            THROW ArgumentException{"Expected function argument after comma", "SQLParser"}
+        ENDIF
+        DO WHILE TRUE
+            VAR argument := SELF:ParseExpressionContext()
+            IF argument == NULL
+                THROW ArgumentException{"Expected function argument", "SQLParser"}
+            ENDIF
+            functionCall:Exprs:Add(argument)
+            SELF:AddExpressionNames(argument, functionCall:Names)
+            IF SELF:Expect(XTokenType.COMMA)
+                IF SELF:Matches(XTokenType.RPAREN) .OR. SELF:Eos()
+                    THROW ArgumentException{"Expected function argument after comma", "SQLParser"}
+                ENDIF
+                LOOP
+            ENDIF
+            EXIT
+        ENDDO
+        IF !SELF:Expect(XTokenType.RPAREN)
+            THROW ArgumentException{"Expected closing parenthesis for function " + ;
+                functionCall:FunctionToken:Text, "SQLParser"}
+        ENDIF
+        RETURN
 
     PRIVATE METHOD ParseArithmeticExpression() AS SqlExpressionContext
         VAR expression := SELF:ParseMultiplicativeExpression()

@@ -58,4 +58,10 @@ Grouping treats trailing spaces as padding and keeps tabs significant. With `AB`
 
 X# closes DBF work areas opened by SELECT when execution finishes or fails, including when a later source cannot be opened. Work areas already open before SELECT stay open on source acquisition failure.
 
-In a VFP 9 check, a successful SELECT into a cursor left the automatically opened DBF alias open. A SELECT with an unknown field in its WHERE clause raised error 1806, left the DBF alias open, and kept the caller's work area selected. X# releases the DBF in both cases. VFP opened a file picker when a later source was missing, so its work-area state after cancellation remains unverified.
+In a VFP 9 check, a successful SELECT into a cursor left the automatically opened DBF alias open. A SELECT with an unknown field in its WHERE clause raised error 1806, left the DBF alias open, and kept the caller's work area selected. X# releases the DBF in both cases. When a source is missing, X# intentionally throws a runtime error and cleans up previously opened sources rather than displaying an interactive file picker dialog.
+
+## Default SELECT cursor alias and TOP extensions
+
+When a `SELECT` omits an `INTO` clause, X# writes results to a read-write cursor named `QUERYRESULT` instead of opening VFP 9's interactive browse/read-only `Query` cursor. This behavior is retained for X# compatibility.
+
+X# also allows `TOP n` / `TOP n PERCENT` without an `ORDER BY` clause (taking rows in scan order) and allows per-branch `TOP` clauses inside `UNION` queries as intentional extensions beyond VFP 9's stricter syntax rules.

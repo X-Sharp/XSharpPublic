@@ -25,7 +25,7 @@
   </metadata>
   <files>
     <file src="icon\Xsharp.png"                 target= "icon\Xsharp.png" />
-    <file src="Readme.VOSDK.md"                 target="Readme.md" />
-    <file src="$SourceFolder\XSharp.VO*.dll"  	exclude="$SourceFolder\XSharp.VO.DLL" 	target= "lib\$TFM" />
+    <file src="Readme.VOSDKTyped.md"            target="Readme.md" />
+    <file src="$SourceFolder\XSharp.VO*.dll"  	exclude="$SourceFolder\XSharp.VO.dll;$SourceFolder\*Test*.dll" 	target= "lib\$TFM" />
   </files>
 </package>

@@ -227,7 +227,11 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
 
         static readonly object kwlock = new();
         static IDictionary<XSharpDialect, XSharpKeywords> _kwids = null;       // for each dialect its own _kwids
-        static XSharpKeywords _symPPIds = null;
+        // the preprocessor keywords per dialect and lexer kind: the table depends on both (four-letter abbreviations in VO,
+        // Harbour and FoxPro, #XTRANS in XPP, none for the macro lexer), and one process (the compiler server, the IDE) lexes several dialects
+        static IDictionary<(XSharpDialect, bool), XSharpKeywords> _symPPIds = null;
+        XSharpKeywords _symPPIdsOwn = null;                                    // SymPPIds of _symPPIdsOwnKey, for this lexer
+        (XSharpDialect, bool) _symPPIdsOwnKey;
 
         #endregion
 
@@ -2724,15 +2728,22 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         {
             get
             {
-                if (_symPPIds == null)
+                var key = (Dialect, IsMacroLexer);
+                if (_symPPIdsOwn != null && _symPPIdsOwnKey == key)
+                    return _symPPIdsOwn;
+                lock (kwlock)
                 {
-
-                    lock (kwlock)
+                    if (_symPPIds == null)
+                        _symPPIds = new Dictionary<(XSharpDialect, bool), XSharpKeywords>();
+                    if (!_symPPIds.TryGetValue(key, out var ids))
                     {
-                        _symPPIds = _getppIds();
+                        ids = _getppIds();
+                        _symPPIds[key] = ids;
                     }
+                    _symPPIdsOwn = ids;
+                    _symPPIdsOwnKey = key;
+                    return ids;
                 }
-                return _symPPIds;
             }
         }
 

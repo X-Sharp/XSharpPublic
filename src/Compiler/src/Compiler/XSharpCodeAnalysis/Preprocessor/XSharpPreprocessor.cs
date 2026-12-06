@@ -69,8 +69,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             static readonly ConcurrentDictionary<String, PPIncludeFile> cache = new(StringComparer.OrdinalIgnoreCase);
 
+            /// <summary>When <see cref="ClearOldIncludes"/> walked the cache last (<see cref="DateTime.UtcNow"/> ticks).</summary>
+            static long lastClear;
+
             internal static void ClearOldIncludes()
             {
+                // Every preprocessor calls this, and the walk copies the whole cache: walk at most every 5 seconds
+                var now = DateTime.UtcNow.Ticks;
+                var last = Interlocked.Read(ref lastClear);
+                var age = now - last;   // negative after the clock was set back: walk
+                if ((age >= 0 && age < 5 * TimeSpan.TicksPerSecond) || Interlocked.CompareExchange(ref lastClear, now, last) != last)
+                {
+                    return;
+                }
                 // Remove old includes that have not been used in the last 1 minutes
                 var oldkeys = new List<string>();
                 var compare = DateTime.Now.Subtract(new TimeSpan(0, 1, 0));
@@ -89,30 +100,39 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
             internal static PPIncludeFile Get(string fileName)
             {
-                PPIncludeFile file = null;
-                if (cache.ContainsKey(fileName))
+                if (cache.TryGetValue(fileName, out var file))
                 {
-                    if (cache.TryGetValue(fileName, out file))
+                    if (file.LastWritten != lastWriteTime(fileName))
                     {
-                        DateTime timeStamp;
-                        if (System.IO.File.Exists(fileName))
-                            timeStamp = File.GetLastWriteTime(fileName);
-                        else
-                            timeStamp = DateTime.MinValue;
-                        if (file.LastWritten != timeStamp)
-                        {
-                            cache.TryRemove(fileName, out _);
-                            file = null;
-                        }
-                        else
-                        {
-                            file.LastUsed = DateTime.Now;
-                            // Now clone the file so the tokens may be manipulated
-                            file = file.Clone();
-                        }
+                        cache.TryRemove(fileName, out _);
+                        file = null;
+                    }
+                    else
+                    {
+                        file.LastUsed = DateTime.Now;
+                        // Now clone the file so the tokens may be manipulated
+                        file = file.Clone();
                     }
                 }
                 return file;
+            }
+
+            /// <summary>
+            /// The last write time (local) of <paramref name="fileName"/>, <see cref="DateTime.MinValue"/> when it is no file or no valid
+            /// path: what File.Exists and File.GetLastWriteTime give, with one file-system query instead of two.
+            /// </summary>
+            static DateTime lastWriteTime(string fileName)
+            {
+                FileInfo info;
+                try
+                {
+                    info = new FileInfo(fileName);
+                }
+                catch (Exception)
+                {
+                    return DateTime.MinValue;
+                }
+                return info.Exists ? info.LastWriteTime : DateTime.MinValue;
             }
             internal static PPIncludeFile Add(string fileName, IList<IToken> tokens, SourceText text, bool mustBeProcessed, ref bool newFile)
             {
@@ -144,25 +164,24 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             internal bool MustBeProcessed { get; set; }
 
             internal PPIncludeFile(string name, IList<IToken> tokens, SourceText text, bool mustBeProcessed)
+                : this(name, tokens, text, mustBeProcessed, lastWriteTime(name))
+            {
+            }
+
+            PPIncludeFile(string name, IList<IToken> tokens, SourceText text, bool mustBeProcessed, DateTime lastWritten)
             {
                 this.FileName = name;
                 this.Text = text;
                 this.LastUsed = DateTime.Now;
-                if (File.Exists(this.FileName))
-                {
-                    this.LastWritten = File.GetLastWriteTime(this.FileName);
-                }
-                else
-                {
-                    this.LastWritten = DateTime.MinValue;
-                }
+                this.LastWritten = lastWritten;
                 this.Tokens = tokens.ToArray();
                 this.MustBeProcessed = mustBeProcessed;
 
             }
+            /// <summary>A copy with its own token list; the write time is the cached entry's, which <see cref="Get"/> has just compared with the file's.</summary>
             internal PPIncludeFile Clone()
             {
-                return new PPIncludeFile(FileName, Tokens, Text, MustBeProcessed);
+                return new PPIncludeFile(FileName, Tokens, Text, MustBeProcessed, LastWritten);
             }
         }
 

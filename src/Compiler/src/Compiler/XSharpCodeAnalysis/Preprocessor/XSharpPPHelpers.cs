@@ -92,7 +92,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
     /// New rules are inserted at the top of the list, so they get preference over existing
     /// rules.
     /// </summary>
-    internal class PPRuleDictionary
+    internal partial class PPRuleDictionary
     {
         Dictionary<string, PPRules> _rules;
         internal PPRuleDictionary()
@@ -149,7 +149,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         internal PPRule FindMatchingRule(IList<XSharpToken> tokens, out PPMatchRange[] matchInfo)
         {
+            return FindMatchingRule(tokens, out matchInfo, out _, int.MaxValue);
+        }
+
+        /// <summary>
+        /// The newest rule whose key fits the first token and that matches <paramref name="tokens"/>, leaving out the rules with an
+        /// <see cref="PPRule.Ordinal"/> above <paramref name="maxOrdinal"/>; null when none matches. <paramref name="matchedTokens"/>
+        /// are the tokens the rule matched (<see cref="PPRule.Matches(IList{XSharpToken}, out PPMatchRange[], out List{XSharpToken})"/>).
+        /// </summary>
+        internal PPRule FindMatchingRule(IList<XSharpToken> tokens, out PPMatchRange[] matchInfo, out List<XSharpToken> matchedTokens, int maxOrdinal)
+        {
             matchInfo = null;
+            matchedTokens = null;
             if (tokens?.Count > 0)
             {
                 var firsttoken = tokens[0];
@@ -162,7 +173,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         var rules = _rules[key];
                         foreach (var rule in rules)
                         {
-                            if (rule.Matches(tokens, out matchInfo))
+                            if (rule.Ordinal > maxOrdinal)
+                            {
+                                continue;
+                            }
+                            if (rule.Matches(tokens, out matchInfo, out matchedTokens))
                             {
                                 return rule;
                             }

@@ -29,15 +29,135 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {
     using TokenType = System.Int32;
 
-    internal class XSharpPreprocessor
+    /// <summary>
+    /// What <see cref="XSharpPreprocessor"/> takes from the lexer of its input: a caller without an <see cref="XSharpLexer"/> (the
+    /// IDE's native lexer) supplies it through the constructors that take these services. The constructors that take a lexer wrap it,
+    /// and the preprocessor behaves exactly as before.
+    /// </summary>
+    internal interface IPPLexerServices
     {
+        /// <summary>Whether the input has #if / #ifdef / #ifndef lines (<see cref="XSharpLexer.HasPPIfdefs"/>): outside
+        /// <see cref="ParseLevel.Complete"/> it decides whether include files without directives of their own are processed.</summary>
+        bool HasPPIfdefs { get; }
+
+        /// <summary>
+        /// The include cache partition of these services: the include files they lex (<see cref="LexInclude"/>) and the
+        /// conditionals-only results built on them are cached apart from those of the lexer's own include path and of every other
+        /// partition, so a run never reuses include tokens another kind of lexer produced. Must not be null or empty.
+        /// </summary>
+        string IncludeCachePartition { get; }
+
+        /// <summary>
+        /// The token source the preprocessor reads an include file's tokens from (<paramref name="tokens"/>, a clone of the cached
+        /// tokens; <paramref name="sourceName"/>, the resolved file name). The lexer's own path uses
+        /// <see cref="XSharpListTokenSource"/> with the lexer's token factory.
+        /// </summary>
+        ITokenSource IncludeTokenSource(IList<IToken> tokens, string sourceName);
+
+        /// <summary>Turns identifiers of a rule result into keywords (<see cref="XSharpLexer.ReclassifyTokens(IList{XSharpToken})"/>).</summary>
+        IList<XSharpToken> ReclassifyTokens(IList<XSharpToken> tokens);
+
+        /// <summary>
+        /// Lexes the text of an include file that is not in the include cache (of <see cref="IncludeCachePartition"/>) yet: its
+        /// tokens (EOF included, as a filled <see cref="CommonTokenStream"/> returns them), whether it must be processed
+        /// (<see cref="XSharpLexer.MustBeProcessed"/>) and its lexer errors. The preprocessor marks the tokens as include tokens and
+        /// caches them.
+        /// </summary>
+        PPIncludeLex LexInclude(string text, string resolvedFileName, CSharpParseOptions options);
+    }
+
+    /// <summary>The lexed include file of <see cref="IPPLexerServices.LexInclude"/>; the lists are never null (empty when there is nothing).</summary>
+    internal sealed class PPIncludeLex
+    {
+        internal PPIncludeLex(IList<IToken> tokens, bool mustBeProcessed, IList<ParseErrorData> errors)
+        {
+            Tokens = tokens ?? throw new ArgumentNullException(nameof(tokens));
+            MustBeProcessed = mustBeProcessed;
+            Errors = errors ?? throw new ArgumentNullException(nameof(errors));
+        }
+
+        /// <summary>The tokens of the include file, EOF included; never null.</summary>
+        internal IList<IToken> Tokens { get; }
+
+        /// <summary>Whether the include file must be processed outside <see cref="ParseLevel.Complete"/> (<see cref="XSharpLexer.MustBeProcessed"/>).</summary>
+        internal bool MustBeProcessed { get; }
+
+        /// <summary>The lexer errors of the include file; never null.</summary>
+        internal IList<ParseErrorData> Errors { get; }
+    }
+
+    internal partial class XSharpPreprocessor
+    {
+        /// <summary>The services of an <see cref="XSharpLexer"/>: what the preprocessor read from its lexer before the services existed.</summary>
+        private sealed class XSharpLexerServices : IPPLexerServices
+        {
+            internal XSharpLexerServices(XSharpLexer lexer)
+            {
+                Lexer = lexer;
+            }
+
+            internal XSharpLexer Lexer { get; }
+
+            public bool HasPPIfdefs => Lexer.HasPPIfdefs;
+
+            /// <summary>Not used: the lexer's own include path keeps the plain cache keys (<see cref="includeCachePartition"/>).</summary>
+            public string IncludeCachePartition => null;
+
+            public ITokenSource IncludeTokenSource(IList<IToken> tokens, string sourceName) => new XSharpListTokenSource(Lexer, tokens, sourceName);
+
+            public IList<XSharpToken> ReclassifyTokens(IList<XSharpToken> tokens) => Lexer.ReclassifyTokens(tokens);
+
+            public PPIncludeLex LexInclude(string text, string resolvedFileName, CSharpParseOptions options)
+            {
+                var stream = new AntlrInputStream(text) { name = resolvedFileName };
+                var lexer = new XSharpLexer(stream)
+                {
+                    TokenFactory = XSharpTokenFactory.Instance,
+                    Options = options
+                };
+                var ct = new CommonTokenStream(lexer);
+                ct.Fill();
+                return new PPIncludeLex(ct.GetTokens(), lexer.MustBeProcessed, lexer.LexErrors);
+            }
+        }
+
+        /// <summary>
+        /// The include cache partition of <paramref name="services"/>: null (the plain keys of today) for the lexer's own services,
+        /// otherwise <see cref="IPPLexerServices.IncludeCachePartition"/>, which must not be null or empty.
+        /// </summary>
+        static string includeCachePartition(IPPLexerServices services)
+        {
+            if (services == null)
+            {
+                throw new ArgumentNullException(nameof(services));
+            }
+            if (services is XSharpLexerServices)
+            {
+                return null;
+            }
+            var partition = services.IncludeCachePartition;
+            if (string.IsNullOrEmpty(partition))
+            {
+                throw new ArgumentException("The services need an include cache partition", nameof(services));
+            }
+            return partition;
+        }
+
+        /// <summary>The include cache partition of this run (<see cref="includeCachePartition"/>); null on the lexer's own path.</summary>
+        readonly string _includePartition;
+
         static Dictionary<string, string> embeddedHeaders = null;
 
-        static void loadResources()
+        /// <summary>
+        /// Returns the embedded standard headers, loading them on first use. The table is filled before it is published, so a
+        /// parallel first use never sees it empty or half filled (at worst two threads load it, the first one published wins).
+        /// </summary>
+        static Dictionary<string, string> loadResources()
         {
-            if (embeddedHeaders == null)
+            var headers = Volatile.Read(ref embeddedHeaders);
+            if (headers == null)
             {
-                embeddedHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 var asm = typeof(XSharpPreprocessor).GetTypeInfo().Assembly;
                 string nameSpace;
 #if VSPARSER
@@ -56,11 +176,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     var rdr = new System.Resources.ResourceReader(strm);
                     foreach (DictionaryEntry item in rdr)
                     {
-                        embeddedHeaders.Add((string)item.Key, (string)item.Value);
+                        headers.Add((string)item.Key, (string)item.Value);
                     }
                 }
+                headers = Interlocked.CompareExchange(ref embeddedHeaders, headers, null) ?? headers;
             }
+            return headers;
         }
+
+        /// <summary>Tests: forgets the loaded embedded headers, so the next use loads them again.</summary>
+        internal static void ResetEmbeddedHeaders() => Volatile.Write(ref embeddedHeaders, null);
+
+        /// <summary>Tests: the text of an embedded standard header (base name without extension), or null.</summary>
+        internal static string GetEmbeddedHeader(string baseName)
+            => loadResources().TryGetValue(baseName, out var source) ? source : null;
 
         const string PPOPrefix = "//PP ";
 
@@ -89,7 +218,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     if (include.LastUsed < compare)
                     {
-                        oldkeys.Add(include.FileName);
+                        oldkeys.Add(include.CacheKey);
                     }
                 }
                 foreach (var key in oldkeys)
@@ -98,13 +227,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
             }
 
-            internal static PPIncludeFile Get(string fileName)
+            /// <summary>
+            /// The cache key of <paramref name="fileName"/> in <paramref name="partition"/>: the file name itself for the lexer's own
+            /// include path (null), otherwise the partition and the name (<see cref="IPPLexerServices.IncludeCachePartition"/>).
+            /// </summary>
+            internal static string KeyOf(string fileName, string partition)
+                => partition == null ? fileName : partition + "\u0001" + fileName;
+
+            /// <param name="partition">The include cache partition (<see cref="IPPLexerServices.IncludeCachePartition"/>); null for the lexer's own include path.</param>
+            internal static PPIncludeFile Get(string fileName, string partition = null)
             {
-                if (cache.TryGetValue(fileName, out var file))
+                var key = KeyOf(fileName, partition);
+                if (cache.TryGetValue(key, out var file))
                 {
                     if (file.LastWritten != lastWriteTime(fileName))
                     {
-                        cache.TryRemove(fileName, out _);
+                        cache.TryRemove(key, out _);
                         file = null;
                     }
                     else
@@ -134,16 +272,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 return info.Exists ? info.LastWriteTime : DateTime.MinValue;
             }
-            internal static PPIncludeFile Add(string fileName, IList<IToken> tokens, SourceText text, bool mustBeProcessed, ref bool newFile)
+            /// <param name="partition">The include cache partition (<see cref="IPPLexerServices.IncludeCachePartition"/>); null for the lexer's own include path.</param>
+            internal static PPIncludeFile Add(string fileName, IList<IToken> tokens, SourceText text, bool mustBeProcessed, ref bool newFile, string partition = null)
             {
-                cache.TryGetValue(fileName, out PPIncludeFile file);
+                var key = KeyOf(fileName, partition);
+                cache.TryGetValue(key, out PPIncludeFile file);
                 if (file == null)
                 {
                     newFile = true;
-                    file = new PPIncludeFile(fileName, tokens, text, mustBeProcessed);
-                    if (!cache.TryAdd(fileName, file))
+                    file = new PPIncludeFile(fileName, tokens, text, mustBeProcessed, key);
+                    if (!cache.TryAdd(key, file))
                     {
-                        if (cache.TryGetValue(fileName, out PPIncludeFile oldFile))
+                        if (cache.TryGetValue(key, out PPIncludeFile oldFile))
                         {
                             file = oldFile;
                             newFile = false;
@@ -158,19 +298,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             internal DateTime LastWritten { get; private set; }
             internal string FileName { get; private set; }
+            /// <summary>The key of the entry in the cache (<see cref="KeyOf"/>); <see cref="FileName"/> on the lexer's own include path.</summary>
+            internal string CacheKey { get; private set; }
             internal IList<IToken> Tokens { get; private set; }
             internal SourceText Text { get; private set; }
             internal DateTime LastUsed { get; set; }
             internal bool MustBeProcessed { get; set; }
 
-            internal PPIncludeFile(string name, IList<IToken> tokens, SourceText text, bool mustBeProcessed)
-                : this(name, tokens, text, mustBeProcessed, lastWriteTime(name))
+            internal PPIncludeFile(string name, IList<IToken> tokens, SourceText text, bool mustBeProcessed, string cacheKey = null)
+                : this(name, tokens, text, mustBeProcessed, cacheKey, lastWriteTime(name))
             {
             }
 
-            PPIncludeFile(string name, IList<IToken> tokens, SourceText text, bool mustBeProcessed, DateTime lastWritten)
+            PPIncludeFile(string name, IList<IToken> tokens, SourceText text, bool mustBeProcessed, string cacheKey, DateTime lastWritten)
             {
                 this.FileName = name;
+                this.CacheKey = cacheKey ?? name;
                 this.Text = text;
                 this.LastUsed = DateTime.Now;
                 this.LastWritten = lastWritten;
@@ -181,7 +324,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             /// <summary>A copy with its own token list; the write time is the cached entry's, which <see cref="Get"/> has just compared with the file's.</summary>
             internal PPIncludeFile Clone()
             {
-                return new PPIncludeFile(FileName, Tokens, Text, MustBeProcessed, LastWritten);
+                return new PPIncludeFile(FileName, Tokens, Text, MustBeProcessed, CacheKey, LastWritten);
             }
         }
 
@@ -193,6 +336,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             internal ITokenStream Tokens;
             internal int Index;
             internal string SourceFileName;
+            /// <summary>Conditionals-only mode: records the define state this include produces, for the include cache.</summary>
+            internal LightIncludeRecording Recording;
 
             internal InputState(ITokenStream tokens, string fileName)
             {
@@ -225,7 +370,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
-        readonly XSharpLexer _lexer;
+        readonly IPPLexerServices _services;
         readonly ITokenStream _lexerStream;
         readonly CSharpParseOptions _options;
 
@@ -240,7 +385,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         readonly IList<string> _includeDirs;
 
-        readonly Dictionary<string, IList<XSharpToken>> _symbolDefines;
+        /// <summary>
+        /// The #define symbols. The old constructor and a <see cref="PPMode.RulesOnly"/> run own a <see cref="Dictionary{TKey, TValue}"/>
+        /// with the comparer of <see cref="DefineComparer"/>; a <see cref="PPMode.Match"/> run reads the start state's dictionary as given.
+        /// </summary>
+        readonly IDictionary<string, IList<XSharpToken>> _symbolDefines;
 
         readonly Dictionary<string, Func<XSharpToken, XSharpToken>> _macroDefines = new(StringComparer.OrdinalIgnoreCase);
 
@@ -251,6 +400,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         InputState inputs;
         readonly Stack<InputState> _files = new Stack<InputState>();
         IToken lastToken;
+        // the constructor for a rules-only or match run replaces both with the start state's dictionaries (or their clones)
         readonly PPRuleDictionary _cmdRules = new();
         readonly PPRuleDictionary _transRules = new();
         bool _hasCommandrules = false;
@@ -283,7 +433,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _macroDefines.Add(macro, (token) => new XSharpPPToken(type, value, token));
         }
 
-        private void initStdDefines(string fileName)
+        /// <summary>
+        /// The macros that give the value of a compiler option (TRUE or FALSE, <c>HasOption</c> of the name without underscores);
+        /// the IDE rule set's header key reads the same list.
+        /// </summary>
+        internal static readonly string[] OptionMacros = new string[] { "__VO1__", "__VO2__", "__VO3__", "__VO4__", "__VO5__", "__VO6__", "__VO7__", "__VO8__", "__VO9__", "__VO10__",
+                                        "__VO11__","__VO12__","__VO13__","__VO14__","__VO15__","__VO16__","__VO17__","__XPP1__", "__FOX1__","__FOX2__",
+                                        "__FOX3__","__MEMVAR__","__UNDECLARED__"};
+
+        /// <param name="includeStandardHeader">
+        /// False for a run that starts from a rule set (<see cref="PPMode.RulesOnly"/> / <see cref="PPMode.Match"/> with a start state):
+        /// the start state already holds the standard header's rules and defines.
+        /// </param>
+        private void initStdDefines(string fileName, bool includeStandardHeader = true)
         {
             // Note Macros such as __ENTITY__ and  __SIG__ are handled in the transformation phase
             // Make sure you also update the MACROs in XSharpLexerCode.cs !
@@ -370,15 +532,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             addMacro("__SYSDIR__", XSharpLexer.STRING_CONST, XSharpSpecificCompilationOptions.SystemDir);
             addMacro("__WINDIR__", XSharpLexer.STRING_CONST, XSharpSpecificCompilationOptions.WindowsDir);
             addMacro("__WINDRIVE__", XSharpLexer.STRING_CONST, XSharpSpecificCompilationOptions.WindowsDir?.Substring(0, 2));
-            var options = new string[] { "__VO1__", "__VO2__", "__VO3__", "__VO4__", "__VO5__", "__VO6__", "__VO7__", "__VO8__", "__VO9__", "__VO10__",
-                                        "__VO11__","__VO12__","__VO13__","__VO14__","__VO15__","__VO16__","__VO17__","__XPP1__", "__FOX1__","__FOX2__",
-                                        "__FOX3__","__MEMVAR__","__UNDECLARED__"};
-            foreach (var option in options)
+            foreach (var option in OptionMacros)
             {
                 _macroDefines.Add(option, (token) => new XSharpPPToken(_options.HasOption(option.Replace("_", ""), token, null) ? XSharpLexer.TRUE_CONST : XSharpLexer.FALSE_CONST, option, token));
             }
 
-            if (!_options.NoStdDef || !String.IsNullOrEmpty(_options.StdDefs))
+            if (includeStandardHeader && (!_options.NoStdDef || !String.IsNullOrEmpty(_options.StdDefs)))
             {
                 // when the compiler option nostddefs is not set:
                 // read XSharpDefs.xh from the XSharp Include folder,
@@ -534,25 +693,45 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 #endif
         }
 #endif
-        internal XSharpPreprocessor(XSharpLexer lexer, ITokenStream lexerStream, CSharpParseOptions options, string fileName, Encoding encoding, SourceHashAlgorithm checksumAlgorithm, IList<ParseErrorData> parseErrors)
+        /// <summary>
+        /// When true the tokens of lines that the preprocessor excludes (inactive #if/#ifdef regions) are moved to the DefOut channel.
+        /// The VSParser build always does this (to grey out the code in the editor); the compiler build only on request. Default false.
+        /// </summary>
+        internal bool MarkInactiveCode { get; set; }
+
+        /// <param name="markInactiveCode">
+        /// Sets <see cref="MarkInactiveCode"/> before the constructor touches the file system: an IDE parse that only wants the
+        /// marking neither writes nor deletes the .ppo file of <paramref name="fileName"/>. Default false (compiler behaviour).
+        /// </param>
+        /// <param name="conditionalsOnly">Sets <see cref="ConditionalsOnly"/>; only effective with <paramref name="markInactiveCode"/>. Default false.</param>
+        /// <param name="noPpoFile">
+        /// The full (compiler) preprocessor run without its file side effect: the .ppo file of <paramref name="fileName"/> is
+        /// neither written nor deleted, everything else is unchanged (the parser oracle reads the output of a corpus file).
+        /// Default false (compiler behaviour).
+        /// </param>
+        internal XSharpPreprocessor(XSharpLexer lexer, ITokenStream lexerStream, CSharpParseOptions options, string fileName, Encoding encoding, SourceHashAlgorithm checksumAlgorithm, IList<ParseErrorData> parseErrors, bool markInactiveCode = false, bool conditionalsOnly = false, bool noPpoFile = false)
+            : this(new XSharpLexerServices(lexer), lexerStream, options, fileName, encoding, checksumAlgorithm, parseErrors, markInactiveCode, conditionalsOnly, noPpoFile)
         {
+        }
+
+        /// <summary>
+        /// The constructor above with the lexer's services supplied by the caller (<see cref="IPPLexerServices"/>): the include files,
+        /// <see cref="XSharpLexer.HasPPIfdefs"/>, the reclassification of rule results and the token factory of the include token
+        /// sources come from <paramref name="services"/>.
+        /// </summary>
+        internal XSharpPreprocessor(IPPLexerServices services, ITokenStream lexerStream, CSharpParseOptions options, string fileName, Encoding encoding, SourceHashAlgorithm checksumAlgorithm, IList<ParseErrorData> parseErrors, bool markInactiveCode = false, bool conditionalsOnly = false, bool noPpoFile = false)
+        {
+            MarkInactiveCode = markInactiveCode;
+            ConditionalsOnly = conditionalsOnly && markInactiveCode;
             PPIncludeFile.ClearOldIncludes();
             Pragmas = new List<PragmaBase>();
 
-            _lexer = lexer;
+            _services = services;
+            _includePartition = includeCachePartition(services);
             _lexerStream = lexerStream;
             _options = options;
             _fileName = fileName;
-            if (_options.VOPreprocessorBehaviour)
-            {
-                // with /vo8 or /vo8+  the comparison rules for defines will match the /cs rules!
-                _symbolDefines = new Dictionary<string, IList<XSharpToken>>(XSharpString.Comparer);
-            }
-            else
-            {
-                // without /vo8 or with /vo8- the defines are always case sensitive
-                _symbolDefines = new Dictionary<string, IList<XSharpToken>>(/* case sensitive */);
-            }
+            _symbolDefines = new Dictionary<string, IList<XSharpToken>>(DefineComparer(_options));
             _encoding = encoding;
             _checksumAlgorithm = checksumAlgorithm;
             _parseErrors = parseErrors;
@@ -565,7 +744,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 try
                 {
                     _ppoWriter = null;
-                    _preprocessorOutput = _options.PreprocessorOutput;
+                    _preprocessorOutput = _options.PreprocessorOutput && !MarkInactiveCode && !noPpoFile;
                     if (FileNameUtilities.GetExtension(fileName).ToLowerInvariant() == ".ppo")
                     {
                         _preprocessorOutput = false;
@@ -578,7 +757,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             _ppoWriter = new StreamWriter(ppoStream, this._encoding);
                         }
 #if !VSPARSER
-                        else if (File.Exists(ppoFile))
+                        else if (!MarkInactiveCode && !noPpoFile && File.Exists(ppoFile))
                         {
                             File.Delete(ppoFile);
                         }
@@ -617,6 +796,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             initStdDefines(fileName);
         }
 
+        /// <summary>
+        /// The comparer of the #define symbols (null: the default, case-sensitive one): with /vo8 or /vo8+ the comparison rules for
+        /// defines match the /cs rules, without /vo8 or with /vo8- the defines are always case sensitive.
+        /// </summary>
+        internal static IEqualityComparer<string> DefineComparer(CSharpParseOptions options)
+            => options.VOPreprocessorBehaviour ? XSharpString.Comparer : null;
+
         internal void DebugOutput(string format, params object[] objects)
         {
 #if FULLCOMPILER
@@ -646,6 +832,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var result = new List<IToken>();
             XSharpToken t = Lt();
             List<XSharpToken> omitted = new List<XSharpToken>();
+            bool rulesOnly = Mode == PPMode.RulesOnly;
             while (t.Type != XSharpLexer.EOF)
             {
                 // read until the next EOS
@@ -654,7 +841,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 Consume();
                 if (line.Count > 0)
                 {
+                    if (rulesOnly && isMainFileDirectiveLine(line))
+                    {
+                        DirectiveOrdinal++;
+                    }
                     line = ProcessLine(line, this._preprocessorOutput);
+                    if (ConditionalsOnly || rulesOnly)
+                    {
+                        // no output: the caller only wants the tokens of the inactive lines on the DefOut channel
+                        continue;
+                    }
                     if (line != null && line.Count > 0)
                     {
                         result.AddRange(line.Where(t => !t.FromInclude || !t.IsComment()));
@@ -692,6 +888,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         IList<XSharpToken> ProcessLine(IList<XSharpToken> line, bool write2ppo)
         {
             Debug.Assert(line.Count > 0);
+            if (Mode == PPMode.Match && isDirectiveLine(line))
+            {
+                // a directive (also one that a rule produced, such as #error or #text): never run, the rule set is not changed
+                return null;
+            }
             var nextType = getFirstTokenType(line);
             switch (nextType)
             {
@@ -890,6 +1091,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 while (inputs.Eof() && _files.Count > 0)
                 {
+                    if (inputs.Recording != null)
+                    {
+                        finishRecording(inputs.Recording);
+                    }
                     inputs = _files.Pop();
                     var token = inputs.Lt();
                     _writeToPPO($"#line {token.Line} \"{token.SourceName}\"", true);
@@ -940,6 +1145,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 if (string.Compare(x.SourceFileName, filename, true) == 0 || string.Compare(this._fileName, filename, true) == 0)
                 {
+                    if (ConditionalsOnly)
+                    {
+                        // the result depends on the include stack, which is not part of the cache key
+                        markRecordingsUncacheable();
+                    }
                     Error(symbol, ErrorCode.ERR_PreProcessorError, "Recursive include file (" + filename + ") detected", filename);
                     return;
                 }
@@ -1037,6 +1247,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                 }
                 _symbolDefines[def.Text] = line;
+                if (Mode == PPMode.RulesOnly)
+                {
+                    DefineObserver?.Invoke(def.Text, line);
+                }
 #if FULLCOMPILER
                 if (_options.ShowDefs)
                 {
@@ -1064,7 +1278,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (def.IsIdentifier() || def.IsKeyword())
             {
                 if (_symbolDefines.ContainsKey(def.Text))
+                {
                     _symbolDefines.Remove(def.Text);
+                    if (Mode == PPMode.RulesOnly)
+                    {
+                        DefineObserver?.Invoke(def.Text, null);
+                    }
+                }
             }
             else
             {
@@ -1080,6 +1300,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         void doUDCDirective(IList<XSharpToken> udc, bool mustWrite)
         {
             Debug.Assert(udc?.Count > 0);
+            if (ConditionalsOnly)
+            {
+                // no UDC substitution, so no rules (#command, #translate and pseudo function #defines)
+                return;
+            }
             if (!IsActive())
             {
                 writeToPPO("");
@@ -1111,6 +1336,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             else
             {
+                if (Mode == PPMode.RulesOnly)
+                {
+                    // only a rule built by this run is stamped: the rules of the start state are shared (PPRuleDictionary.Clone)
+                    rule.Ordinal = DirectiveOrdinal;
+                    rule.InMainFile = !ProcessingIncludeFile;
+                }
                 if (cmd.Type == XSharpLexer.PP_COMMAND)
                 {
                     // COMMAND and XCOMMAND can only match from beginning of line
@@ -1235,9 +1466,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             SourceText text = null;
             Exception fileReadException = null;
             PPIncludeFile includeFile = null;
+            // conditionals-only mode: the include cache key on a miss, and how the include was found
+            string lightKey = null;
+            bool lightOnDisk = true;
+            DateTime lightWritten = default;
             if (isObsoleteIncludeFile(includeFileName, fileNameToken))
             {
                 return true;
+            }
+            if (Mode == PPMode.RulesOnly)
+            {
+                IncludeObserver?.Invoke(includeFileName, fileNameToken?.SourceName);
             }
             List<string> dirs = new List<string>() { Path.GetDirectoryName(_fileName) };
             foreach (var p in _includeDirs)
@@ -1278,8 +1517,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         DebugOutput("Found include file on disk: {0}", fullPath);
                     }
 #endif
+                    if (ConditionalsOnly && tryApplyCachedInclude(fullPath, true, out lightKey, out lightWritten))
+                    {
+                        return true;
+                    }
                     // get it from the cache, maybe we have read it before.
-                    includeFile = PPIncludeFile.Get(fullPath);
+                    includeFile = PPIncludeFile.Get(fullPath, _includePartition);
                     if (includeFile != null)
                     {
                         resolvedIncludeFileName = fullPath;
@@ -1321,16 +1564,25 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             if (resolvedIncludeFileName == null)
             {
-                loadResources();
                 var baseName = Path.GetFileNameWithoutExtension(includeFileName).ToLowerInvariant();
-                if (embeddedHeaders.TryGetValue(baseName, out var source))
+                if (loadResources().TryGetValue(baseName, out var source))
                 {
+                    lightOnDisk = false;
+                    if (ConditionalsOnly && tryApplyCachedInclude(includeFileName, false, out lightKey, out lightWritten))
+                    {
+                        return true;
+                    }
                     text = SourceText.From(source);
                     resolvedIncludeFileName = includeFileName;
                 }
             }
             if (resolvedIncludeFileName == null)
             {
+                if (ConditionalsOnly)
+                {
+                    // the result of the including includes depends on a file that may appear (or become readable) later
+                    markRecordingsUncacheable();
+                }
                 if (fileReadException != null)
                 {
                     Error(fileNameToken, ErrorCode.ERR_PreProcessorError, "Error Reading include file '" + includeFileName + "': " + fileReadException.Message);
@@ -1345,10 +1597,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             else
             {
                 _writeToPPO("#line 1 \"" + resolvedIncludeFileName + "\"", true);
-                if (!IncludedFiles.ContainsKey(resolvedIncludeFileName))
-                {
-                    IncludedFiles.Add(resolvedIncludeFileName, text);
-                }
+                addIncludedFile(resolvedIncludeFileName, text, lightOnDisk, lightWritten);
             }
 #if FULLCOMPILER
             if (_options.ShowIncludes)
@@ -1373,15 +1622,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // now parse the stuff and insert in the cache
                 var startTime = DateTime.Now;
 
-                var stream = new AntlrInputStream(text.ToString()) { name = resolvedIncludeFileName };
-                var lexer = new XSharpLexer(stream)
-                {
-                    TokenFactory = XSharpTokenFactory.Instance,
-                    Options = _options
-                };
-                var ct = new CommonTokenStream(lexer);
-                ct.Fill();
-                foreach (var e in lexer.LexErrors)
+                var lexed = _services.LexInclude(text.ToString(), resolvedIncludeFileName, _options);
+                foreach (var e in lexed.Errors)
                 {
                     addParseError(e);
                 }
@@ -1393,12 +1635,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
 #endif
                 bool newFile = false;
-                var tokens = ct.GetTokens();
+                var tokens = lexed.Tokens;
                 foreach (XSharpToken token in tokens)
                 {
                     token.FromInclude = true;
                 }
-                includeFile = PPIncludeFile.Add(resolvedIncludeFileName, tokens, text, lexer.MustBeProcessed, ref newFile);
+                includeFile = PPIncludeFile.Add(resolvedIncludeFileName, tokens, text, lexed.MustBeProcessed, ref newFile, _includePartition);
 #if FULLCOMPILER
                 if (_options.Verbose)
                 {
@@ -1414,15 +1656,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 #endif
             }
             resolvedIncludeFileName = includeFile.FileName;
-            if (_options.ParseLevel == ParseLevel.Complete || includeFile.MustBeProcessed || _lexer.HasPPIfdefs)
+            if (_options.ParseLevel == ParseLevel.Complete || includeFile.MustBeProcessed || _services.HasPPIfdefs)
             {
                 // Clone the array because we may be changing things, changing the channel for example
                 // This does not only clone the array but also clones every token.
                 var clone = includeFile.Tokens.CloneArray();
-                var tokenSource = new XSharpListTokenSource(_lexer, clone, resolvedIncludeFileName);
+                var tokenSource = _services.IncludeTokenSource(clone, resolvedIncludeFileName);
                 var tokenStream = new BufferedTokenStream(tokenSource);
                 tokenStream.Fill();
+                int depth = _files.Count;
                 InsertStream(resolvedIncludeFileName, tokenStream, fileNameToken);
+                if (lightKey != null && _files.Count == depth + 1 && endsWithCompleteLine(clone))
+                {
+                    inputs.Recording = new LightIncludeRecording(lightKey, text, _defStates.ToArray(), _regions.Count);
+                }
             }
 #if FULLCOMPILER
             else
@@ -1937,6 +2184,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 if (include)
                 {
+                    if (ConditionalsOnly && s_volatileMacros.Contains(token.Text))
+                    {
+                        // the result depends on the position or the time: do not cache the includes being processed
+                        markRecordingsUncacheable();
+                    }
                     if (token.IsIdentifier() || token.IsKeyword())
                     {
                         var id = token.Text;
@@ -2476,6 +2728,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // 3) look for and replace (x)translates
             // 4) look for and replace (x)commands
             var orgline = line;
+            if ((ConditionalsOnly || Mode == PPMode.RulesOnly) && IsActive())
+            {
+                // conditionals-only and rules-only mode: an active line is not substituted and there is no output (nor a .ppo file)
+                return line;
+            }
             if (IsActive())
             {
                 Debug.Assert(line?.Count > 0);
@@ -2484,6 +2741,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // repeat this loop as long as there are matches
                 while (changed)
                 {
+                    if (Mode == PPMode.Match && ++_matchPasses > MaxMatchPasses)
+                    {
+                        // match mode only: the marks are made, the expansion is never used
+                        break;
+                    }
                     changed = false;
                     if (line.Count > 0)
                     {
@@ -2513,7 +2775,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     {
                         // Adjust positions of the tokens to improve error reports
 #if !VSPARSER
-                        var source = orgline.Where(t => t.Channel == XSharpLexer.DefaultTokenChannel).FirstOrDefault();
+                        // not in match mode: it keeps the token objects as the VSParser build does, which skips this block
+                        var source = Mode == PPMode.Match ? null : orgline.Where(t => t.Channel == XSharpLexer.DefaultTokenChannel).FirstOrDefault();
                         if (source != null)
                         {
                             var start = source.StartIndex;
@@ -2537,20 +2800,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             }
                         }
 #endif
-                        result = _lexer.ReclassifyTokens(result);
+                        result = _services.ReclassifyTokens(result);
                     }
                 }
             }
             else
             {
-#if VSPARSER
-                // Set the channel so the text will appear "greyed out" in the editor
-                for (int i = 0; i < line.Count; i++)
-                {
-                    var t = line[i];
-                    t.Original.Channel = Channel.DefOut;
-                }
+#if !VSPARSER
+                if (MarkInactiveCode)
 #endif
+                {
+                    // Set the channel so the text will appear "greyed out" in the editor
+                    for (int i = 0; i < line.Count; i++)
+                    {
+                        var t = line[i];
+                        t.Original.Channel = Channel.DefOut;
+                    }
+                }
                 line.Clear();
             }
             if (write2PPO)
@@ -2676,9 +2942,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var usedRules = new PPUsedRules(this, MaxUDCDepth);
             while (temp.Count > 0)
             {
-                var rule = _transRules.FindMatchingRule(temp, out var matchInfo);
+                var rule = _transRules.FindMatchingRule(temp, out var matchInfo, out var matchedTokens, MaxRuleOrdinal);
                 if (rule != null)
                 {
+                    MatchObserver?.Invoke(rule, matchedTokens);
                     var prevTemp = temp;
                     temp = doReplace(temp, rule, matchInfo);
                     if (isResultUnchanged(prevTemp, temp))
@@ -2749,12 +3016,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var usedRules = new PPUsedRules(this, MaxUDCDepth);
             while (true)
             {
-                var rule = _cmdRules.FindMatchingRule(result, out var matchInfo);
+                var rule = _cmdRules.FindMatchingRule(result, out var matchInfo, out var matchedTokens, MaxRuleOrdinal);
                 if (rule == null)
                 {
                     // nothing to do, so exit. Leave changed the way it is. This does not have to be the first iteration
                     break;
                 }
+                MatchObserver?.Invoke(rule, matchedTokens);
                 var prevResult = result;
                 result = doReplace(result, rule, matchInfo);
                 if (isResultUnchanged(prevResult, result))

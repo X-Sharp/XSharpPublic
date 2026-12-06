@@ -31,6 +31,29 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         }
     }
 
+    /// <summary>
+    /// The keyword and preprocessor keyword tables of a lexer and the options they were taken for, without a lexer object
+    /// (<see cref="XSharpLexer.KeywordTables"/>, <see cref="XSharpLexer.ReclassifyTokens(IList{XSharpToken}, XSharpKeywordTables)"/>).
+    /// </summary>
+    internal sealed class XSharpKeywordTables
+    {
+        internal XSharpKeywordTables(XSharpKeywords kwIds, XSharpKeywords symPPIds, CSharpParseOptions options)
+        {
+            KwIds = kwIds;
+            SymPPIds = symPPIds;
+            Options = options;
+        }
+
+        /// <summary>The table of <see cref="XSharpLexer.KwIds"/>.</summary>
+        internal XSharpKeywords KwIds { get; }
+
+        /// <summary>The table of <see cref="XSharpLexer.SymPPIds"/>.</summary>
+        internal XSharpKeywords SymPPIds { get; }
+
+        /// <summary>The options the tables were taken for (the reclassification reads the dialect and the dot option).</summary>
+        internal CSharpParseOptions Options { get; }
+    }
+
     public partial class XSharpLexer
     {
 
@@ -232,6 +255,8 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         static IDictionary<(XSharpDialect, bool), XSharpKeywords> _symPPIds = null;
         XSharpKeywords _symPPIdsOwn = null;                                    // SymPPIds of _symPPIdsOwnKey, for this lexer
         (XSharpDialect, bool) _symPPIdsOwnKey;
+        XSharpKeywords _kwidsOwn = null;                                       // KwIds of _kwidsOwnDialect, for this lexer
+        XSharpDialect _kwidsOwnDialect;
 
         #endregion
 
@@ -1731,7 +1756,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         }
 
         #region Keywords and Preprocessor Lookup
-        private int fixPositionalKeyword(int keyword, int lastToken, string text)
+        private static int fixPositionalKeyword(int keyword, int lastToken, string text, XSharpDialect dialect)
         {
             // after the following tokens we treat everything as ID
             if (IsMemberOperator(lastToken))
@@ -1863,7 +1888,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                     }
                     break;
                 case PARAMETERS:
-                    if (!AllowXBaseVariables)
+                    if (!dialect.SupportsMemvars())
                         return ID;
                     if (!(StartOfLine(lastToken)))
                     {
@@ -1915,19 +1940,19 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             switch (lastToken)
             {
                 case CLASS:
-                    if (Dialect == XSharpDialect.XPP)   // XPP uses CLASS instead of STATIC
+                    if (dialect == XSharpDialect.XPP)   // XPP uses CLASS instead of STATIC
                         return keyword;
                     else
                         return ID;
                 case ACCESS:
                 case ASSIGN:
-                    if (Dialect == XSharpDialect.XPP)   // XPP allows ACCESS ASSIGN or ASSIGN ACCESS in class definition
+                    if (dialect == XSharpDialect.XPP)   // XPP allows ACCESS ASSIGN or ASSIGN ACCESS in class definition
                         return keyword;
                     else
                         return ID;
 
                 case DEFINE:
-                    if (Dialect == XSharpDialect.FoxPro && keyword == CLASS)   // FoxPro uses DEFINE CLASS
+                    if (dialect == XSharpDialect.FoxPro && keyword == CLASS)   // FoxPro uses DEFINE CLASS
                         return keyword;
                     else
                         return ID;
@@ -1982,7 +2007,29 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         {
             if (token.Type == ID && token.Channel == Lexer.DefaultTokenChannel)
             {
-                if (KwIds.TryGetValue(token.Text, out var kwtype))
+                bool macro = false;
+                if (findKeyWord(token, lastToken, KwIds, Dialect, ref macro))
+                {
+                    if (macro)
+                    {
+                        HasPPMacros = true;
+                        HasPreprocessorTokens = true;
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// <see cref="findKeyWord(XSharpToken, int)"/> on the given table and dialect; sets <paramref name="macro"/> when the token
+        /// became a <see cref="MACRO"/> (the lexer then sets its <see cref="HasPPMacros"/> and <see cref="HasPreprocessorTokens"/>).
+        /// </summary>
+        private static bool findKeyWord(XSharpToken token, int lastToken, XSharpKeywords kwIds, XSharpDialect dialect, ref bool macro)
+        {
+            if (token.Type == ID && token.Channel == Lexer.DefaultTokenChannel)
+            {
+                if (kwIds.TryGetValue(token.Text, out var kwtype))
                 {
                     if (IsPositionalKeyword(kwtype) && (lastToken == COLON || lastToken == DOT))
                     {
@@ -1990,12 +2037,11 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                     }
                     else
                     {
-                        kwtype = fixPositionalKeyword(kwtype, lastToken, token.Text);
+                        kwtype = fixPositionalKeyword(kwtype, lastToken, token.Text, dialect);
                         token.Type = kwtype;
                         if (kwtype == MACRO)
                         {
-                            HasPPMacros = true;
-                            HasPreprocessorTokens = true;
+                            macro = true;
                         }
                         return true;
                     }
@@ -2003,8 +2049,33 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             }
             return false;
         }
+
         internal IList<XSharpToken> ReclassifyTokens(IList<XSharpToken> tokens)
         {
+            bool macro = false;
+            reclassifyTokens(tokens, KwIds, Options, ref macro);
+            if (macro)
+            {
+                HasPPMacros = true;
+                HasPreprocessorTokens = true;
+            }
+            return tokens;
+        }
+
+        /// <summary>
+        /// <see cref="ReclassifyTokens(IList{XSharpToken})"/> without a lexer object, on the tables of
+        /// <see cref="KeywordTables"/>; it sets no lexer flags.
+        /// </summary>
+        internal static IList<XSharpToken> ReclassifyTokens(IList<XSharpToken> tokens, XSharpKeywordTables tables)
+        {
+            bool macro = false;
+            reclassifyTokens(tokens, tables.KwIds, tables.Options, ref macro);
+            return tokens;
+        }
+
+        private static void reclassifyTokens(IList<XSharpToken> tokens, XSharpKeywords kwIds, CSharpParseOptions options, ref bool macro)
+        {
+            var dialect = options.Dialect;
             int lastType = EOS;
             XSharpToken last = null;
             foreach (XSharpToken token in tokens)
@@ -2014,10 +2085,10 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 // of a line or command
                 if (token.Channel == Lexer.DefaultTokenChannel)
                 {
-                    findKeyWord(token, lastType);
+                    findKeyWord(token, lastType, kwIds, dialect, ref macro);
                 }
                 // Identifier tokens before a DOT are never Keyword but always a type or field/property
-                if (token.Type == DOT && !Options.AllowDotForInstanceMembers)
+                if (token.Type == DOT && !options.AllowDotForInstanceMembers)
                 {
                     if (last != null && _isValidIdentifier(last) && last.Type != SELF)
                     {
@@ -2030,7 +2101,6 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                     lastType = token.Type;
                 }
             }
-            return tokens;
         }
         private static bool _isValidIdentifier(IToken t)
         {
@@ -2051,12 +2121,12 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             }
         }
 
-        private XSharpKeywords _getIds(XSharpDialect dialect)
+        private static XSharpKeywords _getIds(XSharpDialect dialect, bool macroLexer)
         {
             var ids = new XSharpKeywords();
 
             XSharpKeywords voKeywords;
-            if (IsMacroLexer)
+            if (macroLexer)
             {
                 // short list of keywords used in Macro Expressions
                 // keywords for statements and entities are not included
@@ -2268,7 +2338,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             if (!dialect.AllowFourLetterAbbreviations())
             {
                 // These are predefined abbreviations of some keywords that are also valid in Vulcan
-                if (!IsMacroLexer)
+                if (!macroLexer)
                 {
                     voKeywords.Add("PROC", PROCEDURE);
                     voKeywords.Add("FUNC", FUNCTION);
@@ -2412,7 +2482,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             }
 
             XSharpKeywords keywords;
-            if (IsMacroLexer)
+            if (macroLexer)
             {
                 keywords = new XSharpKeywords
                 {
@@ -2639,27 +2709,73 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         {
             get
             {
-                XSharpKeywords ids = null;
+                // findKeyWord asks for the table once per identifier; keep the shared table of the current dialect
+                // in the lexer, so the lock and the dialect lookup run once per lexer (Options can change the dialect)
+                var dialect = Dialect;
+                if (_kwidsOwn != null && _kwidsOwnDialect == dialect)
+                    return _kwidsOwn;
+                var ids = sharedKwIds(dialect, IsMacroLexer);
+                _kwidsOwn = ids;
+                _kwidsOwnDialect = dialect;
+                return ids;
+            }
+        }
+
+        /// <summary>
+        /// The shared keyword table of <paramref name="dialect"/>: cached per dialect only, so the first lexer of the dialect (macro
+        /// lexer or not) fixes the table.
+        /// </summary>
+        private static XSharpKeywords sharedKwIds(XSharpDialect dialect, bool macroLexer)
+        {
+            XSharpKeywords ids = null;
+            lock (kwlock)
+            {
+                if (_kwids == null)
+                    _kwids = new Dictionary<XSharpDialect, XSharpKeywords>();
+                if (_kwids.ContainsKey(dialect))
+                    ids = _kwids[dialect];
+            }
+            if (ids == null)
+            {
+                ids = _getIds(dialect, macroLexer);
                 lock (kwlock)
                 {
-                    if (_kwids == null)
-                        _kwids = new Dictionary<XSharpDialect, XSharpKeywords>();
-                    if (_kwids.ContainsKey(Dialect))
-                        ids = _kwids[Dialect];
+                    _kwids[dialect] = ids;
                 }
-                if (ids == null)
+            }
+            return ids;
+        }
+
+        /// <summary>The shared preprocessor keyword table of <paramref name="dialect"/> and the lexer kind.</summary>
+        private static XSharpKeywords sharedSymPPIds(XSharpDialect dialect, bool macroLexer)
+        {
+            var key = (dialect, macroLexer);
+            lock (kwlock)
+            {
+                if (_symPPIds == null)
+                    _symPPIds = new Dictionary<(XSharpDialect, bool), XSharpKeywords>();
+                if (!_symPPIds.TryGetValue(key, out var ids))
                 {
-                    ids = _getIds(Dialect);
-                    lock (kwlock)
-                    {
-                        _kwids[Dialect] = ids;
-                    }
+                    ids = _getppIds(dialect, macroLexer);
+                    _symPPIds[key] = ids;
                 }
                 return ids;
             }
         }
 
-        private XSharpKeywords _getppIds()
+        /// <summary>
+        /// The keyword tables (<see cref="KwIds"/>, <see cref="SymPPIds"/>) of the lexer that <see cref="Create"/> returns for
+        /// <paramref name="options"/>, from the same shared tables, without creating a lexer. Like a lexer, the first call for a
+        /// dialect fixes its <see cref="KwIds"/> table (<see cref="sharedKwIds"/>): calling it first with macro script options
+        /// gives every later lexer of that dialect in the process the macro keyword table.
+        /// </summary>
+        internal static XSharpKeywordTables KeywordTables(CSharpParseOptions options)
+        {
+            var macroLexer = options.MacroScript;
+            return new XSharpKeywordTables(sharedKwIds(options.Dialect, macroLexer), sharedSymPPIds(options.Dialect, macroLexer), options);
+        }
+
+        private static XSharpKeywords _getppIds(XSharpDialect dialect, bool macroLexer)
         {
             // Macro lexer has no preprocessor keywords
             var symIds = new XSharpKeywords()
@@ -2689,18 +2805,18 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 {"#ENDTEXT",  PP_ENDTEXT },      // #endtext
                 {"#NULLABLE",  PP_NULLABLE},      // #nullable
             };
-            if (Dialect == XSharpDialect.XPP)
+            if (dialect == XSharpDialect.XPP)
             {
                 symIds.Add("#XTRANS", PP_TRANSLATE);
                 symIds.Add("#TRANS", PP_TRANSLATE);
             }
-            if (IsMacroLexer)
+            if (macroLexer)
             {
                 symIds.Clear();
             }
             else
             {
-                if (AllowFourLetterAbbreviations)
+                if (dialect.AllowFourLetterAbbreviations())
                 {
                     var symFour = new XSharpKeywords();
                     foreach (var entry in symIds)
@@ -2731,19 +2847,10 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 var key = (Dialect, IsMacroLexer);
                 if (_symPPIdsOwn != null && _symPPIdsOwnKey == key)
                     return _symPPIdsOwn;
-                lock (kwlock)
-                {
-                    if (_symPPIds == null)
-                        _symPPIds = new Dictionary<(XSharpDialect, bool), XSharpKeywords>();
-                    if (!_symPPIds.TryGetValue(key, out var ids))
-                    {
-                        ids = _getppIds();
-                        _symPPIds[key] = ids;
-                    }
-                    _symPPIdsOwn = ids;
-                    _symPPIdsOwnKey = key;
-                    return ids;
-                }
+                var ids = sharedSymPPIds(key.Item1, key.Item2);
+                _symPPIdsOwn = ids;
+                _symPPIdsOwnKey = key;
+                return ids;
             }
         }
 

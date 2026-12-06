@@ -2053,7 +2053,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         internal IList<XSharpToken> ReclassifyTokens(IList<XSharpToken> tokens)
         {
             bool macro = false;
-            reclassifyTokens(tokens, KwIds, Options, ref macro);
+            ReclassifyTokensCore(tokens, KwIds, Options, ref macro);
             if (macro)
             {
                 HasPPMacros = true;
@@ -2069,11 +2069,11 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         internal static IList<XSharpToken> ReclassifyTokens(IList<XSharpToken> tokens, XSharpKeywordTables tables)
         {
             bool macro = false;
-            reclassifyTokens(tokens, tables.KwIds, tables.Options, ref macro);
+            ReclassifyTokensCore(tokens, tables.KwIds, tables.Options, ref macro);
             return tokens;
         }
 
-        private static void reclassifyTokens(IList<XSharpToken> tokens, XSharpKeywords kwIds, CSharpParseOptions options, ref bool macro)
+        private static void ReclassifyTokensCore(IList<XSharpToken> tokens, XSharpKeywords kwIds, CSharpParseOptions options, ref bool macro)
         {
             var dialect = options.Dialect;
             int lastType = EOS;
@@ -2714,7 +2714,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 var dialect = Dialect;
                 if (_kwidsOwn != null && _kwidsOwnDialect == dialect)
                     return _kwidsOwn;
-                var ids = sharedKwIds(dialect, IsMacroLexer);
+                var ids = SharedKwIds(dialect, IsMacroLexer);
                 _kwidsOwn = ids;
                 _kwidsOwnDialect = dialect;
                 return ids;
@@ -2725,7 +2725,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         /// The shared keyword table of <paramref name="dialect"/>: cached per dialect only, so the first lexer of the dialect (macro
         /// lexer or not) fixes the table.
         /// </summary>
-        private static XSharpKeywords sharedKwIds(XSharpDialect dialect, bool macroLexer)
+        private static XSharpKeywords SharedKwIds(XSharpDialect dialect, bool macroLexer)
         {
             XSharpKeywords ids = null;
             lock (kwlock)
@@ -2747,7 +2747,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         }
 
         /// <summary>The shared preprocessor keyword table of <paramref name="dialect"/> and the lexer kind.</summary>
-        private static XSharpKeywords sharedSymPPIds(XSharpDialect dialect, bool macroLexer)
+        private static XSharpKeywords SharedSymPPIds(XSharpDialect dialect, bool macroLexer)
         {
             var key = (dialect, macroLexer);
             lock (kwlock)
@@ -2766,13 +2766,13 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         /// <summary>
         /// The keyword tables (<see cref="KwIds"/>, <see cref="SymPPIds"/>) of the lexer that <see cref="Create"/> returns for
         /// <paramref name="options"/>, from the same shared tables, without creating a lexer. Like a lexer, the first call for a
-        /// dialect fixes its <see cref="KwIds"/> table (<see cref="sharedKwIds"/>): calling it first with macro script options
+        /// dialect fixes its <see cref="KwIds"/> table (<see cref="SharedKwIds"/>): calling it first with macro script options
         /// gives every later lexer of that dialect in the process the macro keyword table.
         /// </summary>
         internal static XSharpKeywordTables KeywordTables(CSharpParseOptions options)
         {
             var macroLexer = options.MacroScript;
-            return new XSharpKeywordTables(sharedKwIds(options.Dialect, macroLexer), sharedSymPPIds(options.Dialect, macroLexer), options);
+            return new XSharpKeywordTables(SharedKwIds(options.Dialect, macroLexer), SharedSymPPIds(options.Dialect, macroLexer), options);
         }
 
         private static XSharpKeywords _getppIds(XSharpDialect dialect, bool macroLexer)
@@ -2847,7 +2847,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 var key = (Dialect, IsMacroLexer);
                 if (_symPPIdsOwn != null && _symPPIdsOwnKey == key)
                     return _symPPIdsOwn;
-                var ids = sharedSymPPIds(key.Item1, key.Item2);
+                var ids = SharedSymPPIds(key.Item1, key.Item2);
                 _symPPIdsOwn = ids;
                 _symPPIdsOwnKey = key;
                 return ids;

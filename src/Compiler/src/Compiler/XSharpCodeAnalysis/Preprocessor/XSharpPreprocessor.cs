@@ -100,7 +100,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
             public bool HasPPIfdefs => Lexer.HasPPIfdefs;
 
-            /// <summary>Not used: the lexer's own include path keeps the plain cache keys (<see cref="includeCachePartition"/>).</summary>
+            /// <summary>Not used: the lexer's own include path keeps the plain cache keys (<see cref="GetIncludeCachePartition"/>).</summary>
             public string IncludeCachePartition => null;
 
             public ITokenSource IncludeTokenSource(IList<IToken> tokens, string sourceName) => new XSharpListTokenSource(Lexer, tokens, sourceName);
@@ -125,7 +125,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// The include cache partition of <paramref name="services"/>: null (the plain keys of today) for the lexer's own services,
         /// otherwise <see cref="IPPLexerServices.IncludeCachePartition"/>, which must not be null or empty.
         /// </summary>
-        static string includeCachePartition(IPPLexerServices services)
+        static string GetIncludeCachePartition(IPPLexerServices services)
         {
             if (services == null)
             {
@@ -143,7 +143,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return partition;
         }
 
-        /// <summary>The include cache partition of this run (<see cref="includeCachePartition"/>); null on the lexer's own path.</summary>
+        /// <summary>The include cache partition of this run (<see cref="GetIncludeCachePartition"/>); null on the lexer's own path.</summary>
         readonly string _includePartition;
 
         static Dictionary<string, string> embeddedHeaders = null;
@@ -727,7 +727,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             Pragmas = new List<PragmaBase>();
 
             _services = services;
-            _includePartition = includeCachePartition(services);
+            _includePartition = GetIncludeCachePartition(services);
             _lexerStream = lexerStream;
             _options = options;
             _fileName = fileName;
@@ -841,7 +841,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 Consume();
                 if (line.Count > 0)
                 {
-                    if (rulesOnly && isMainFileDirectiveLine(line))
+                    if (rulesOnly && IsMainFileDirectiveLine(line))
                     {
                         DirectiveOrdinal++;
                     }
@@ -888,7 +888,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         IList<XSharpToken> ProcessLine(IList<XSharpToken> line, bool write2ppo)
         {
             Debug.Assert(line.Count > 0);
-            if (Mode == PPMode.Match && isDirectiveLine(line))
+            if (Mode == PPMode.Match && IsDirectiveLine(line))
             {
                 // a directive (also one that a rule produced, such as #error or #text): never run, the rule set is not changed
                 return null;
@@ -1093,7 +1093,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     if (inputs.Recording != null)
                     {
-                        finishRecording(inputs.Recording);
+                        FinishRecording(inputs.Recording);
                     }
                     inputs = _files.Pop();
                     var token = inputs.Lt();
@@ -1148,7 +1148,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     if (ConditionalsOnly)
                     {
                         // the result depends on the include stack, which is not part of the cache key
-                        markRecordingsUncacheable();
+                        MarkRecordingsUncacheable();
                     }
                     Error(symbol, ErrorCode.ERR_PreProcessorError, "Recursive include file (" + filename + ") detected", filename);
                     return;
@@ -1517,7 +1517,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         DebugOutput("Found include file on disk: {0}", fullPath);
                     }
 #endif
-                    if (ConditionalsOnly && tryApplyCachedInclude(fullPath, true, out lightKey, out lightWritten))
+                    if (ConditionalsOnly && TryApplyCachedInclude(fullPath, true, out lightKey, out lightWritten))
                     {
                         return true;
                     }
@@ -1568,7 +1568,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 if (loadResources().TryGetValue(baseName, out var source))
                 {
                     lightOnDisk = false;
-                    if (ConditionalsOnly && tryApplyCachedInclude(includeFileName, false, out lightKey, out lightWritten))
+                    if (ConditionalsOnly && TryApplyCachedInclude(includeFileName, false, out lightKey, out lightWritten))
                     {
                         return true;
                     }
@@ -1581,7 +1581,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 if (ConditionalsOnly)
                 {
                     // the result of the including includes depends on a file that may appear (or become readable) later
-                    markRecordingsUncacheable();
+                    MarkRecordingsUncacheable();
                 }
                 if (fileReadException != null)
                 {
@@ -1597,7 +1597,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             else
             {
                 _writeToPPO("#line 1 \"" + resolvedIncludeFileName + "\"", true);
-                addIncludedFile(resolvedIncludeFileName, text, lightOnDisk, lightWritten);
+                AddIncludedFile(resolvedIncludeFileName, text, lightOnDisk, lightWritten);
             }
 #if FULLCOMPILER
             if (_options.ShowIncludes)
@@ -1666,7 +1666,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 tokenStream.Fill();
                 int depth = _files.Count;
                 InsertStream(resolvedIncludeFileName, tokenStream, fileNameToken);
-                if (lightKey != null && _files.Count == depth + 1 && endsWithCompleteLine(clone))
+                if (lightKey != null && _files.Count == depth + 1 && EndsWithCompleteLine(clone))
                 {
                     inputs.Recording = new LightIncludeRecording(lightKey, text, _defStates.ToArray(), _regions.Count);
                 }
@@ -2187,7 +2187,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     if (ConditionalsOnly && s_volatileMacros.Contains(token.Text))
                     {
                         // the result depends on the position or the time: do not cache the includes being processed
-                        markRecordingsUncacheable();
+                        MarkRecordingsUncacheable();
                     }
                     if (token.IsIdentifier() || token.IsKeyword())
                     {

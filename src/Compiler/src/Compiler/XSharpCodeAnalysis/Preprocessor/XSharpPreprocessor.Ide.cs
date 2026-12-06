@@ -114,7 +114,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             Pragmas = new List<PragmaBase>();
 
             _services = services;
-            _includePartition = includeCachePartition(services);
+            _includePartition = GetIncludeCachePartition(services);
             _lexerStream = lexerStream;
             _options = options;
             _fileName = fileName;
@@ -177,7 +177,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// The first token of <paramref name="line"/> that is not hidden (on the default or the preprocessor channel, as
         /// <see cref="getFirstTokenType"/> reads it) is on the preprocessor channel: a directive line.
         /// </summary>
-        static bool isDirectiveLine(IList<XSharpToken> line)
+        static bool IsDirectiveLine(IList<XSharpToken> line)
         {
             for (int i = 0; i < line.Count; i++)
             {
@@ -195,11 +195,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         /// <summary>
-        /// <see cref="isDirectiveLine"/>, and that first token comes from the main file, not from an include file. The file of the
+        /// <see cref="IsDirectiveLine"/>, and that first token comes from the main file, not from an include file. The file of the
         /// line's first token decides: an include file whose last line holds only blanks (no line break behind them) is read
         /// together with the next line of the main file, which then starts with the include's blanks.
         /// </summary>
-        static bool isMainFileDirectiveLine(IList<XSharpToken> line)
+        static bool IsMainFileDirectiveLine(IList<XSharpToken> line)
         {
             for (int i = 0; i < line.Count; i++)
             {
@@ -331,9 +331,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         internal int IncludeCacheHits { get; private set; }
 
         /// <summary>The includes being recorded must not be cached (their result depends on more than the key).</summary>
-        void markRecordingsUncacheable()
+        void MarkRecordingsUncacheable()
         {
-            foreach (var recording in activeRecordings())
+            foreach (var recording in ActiveRecordings())
             {
                 recording.Uncacheable = true;
             }
@@ -344,7 +344,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// source that only knows the file name (#if evaluation and the duplicate-define check need no more). A cache entry
         /// lives as long as the IDE, the original tokens would keep their file's char stream and token list alive.
         /// </summary>
-        static IList<XSharpToken> detachDefine(IList<XSharpToken> tokens, Dictionary<string, ITokenSource> sources)
+        static IList<XSharpToken> DetachDefine(IList<XSharpToken> tokens, Dictionary<string, ITokenSource> sources)
         {
             if (tokens == null)
             {
@@ -371,14 +371,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return result;
         }
 
-        KeyValuePair<string, IList<XSharpToken>>[] detachedDefines()
+        KeyValuePair<string, IList<XSharpToken>>[] DetachedDefines()
         {
             var sources = new Dictionary<string, ITokenSource>(StringComparer.Ordinal);
             var result = new KeyValuePair<string, IList<XSharpToken>>[_symbolDefines.Count];
             int i = 0;
             foreach (var define in _symbolDefines)
             {
-                result[i++] = new KeyValuePair<string, IList<XSharpToken>>(define.Key, detachDefine(define.Value, sources));
+                result[i++] = new KeyValuePair<string, IList<XSharpToken>>(define.Key, DetachDefine(define.Value, sources));
             }
             return result;
         }
@@ -404,7 +404,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         string _lightFolders;
 
         /// <summary>The id of the options that affect #if evaluation and include handling (option macros included).</summary>
-        int lightOptionsId()
+        int LightOptionsId()
         {
             var sb = new StringBuilder();
             sb.Append(_options.VOPreprocessorBehaviour).Append('\u0001');
@@ -437,7 +437,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         /// <summary>The folders include files are searched in, in search order (the folder of the including file first).</summary>
-        string lightFolders()
+        string LightFolders()
         {
             var sb = new StringBuilder();
             sb.Append(Path.GetDirectoryName(_fileName)).Append('\u0002');
@@ -448,12 +448,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return sb.ToString();
         }
 
-        /// <summary>The cache key without the include folders (see <see cref="s_lightResults"/>); the full key appends <see cref="lightFolders"/>.</summary>
-        string lightIncludeKey(string name, DateTime written)
+        /// <summary>The cache key without the include folders (see <see cref="s_lightResults"/>); the full key appends <see cref="LightFolders"/>.</summary>
+        string LightIncludeKey(string name, DateTime written)
         {
             if (_lightOptionsId == 0)
             {
-                _lightOptionsId = lightOptionsId();
+                _lightOptionsId = LightOptionsId();
             }
             var sb = new StringBuilder(256);
             sb.Append(name).Append('\u0001').Append(written.Ticks).Append('\u0001').Append(_files.Count).Append('\u0001');
@@ -476,7 +476,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return sb.ToString();
         }
 
-        IEnumerable<LightIncludeRecording> activeRecordings()
+        IEnumerable<LightIncludeRecording> ActiveRecordings()
         {
             if (inputs?.Recording != null)
             {
@@ -491,7 +491,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
-        bool isOnInputStack(string name)
+        bool IsOnInputStack(string name)
         {
             if (string.Equals(name, _fileName, StringComparison.OrdinalIgnoreCase) || string.Equals(name, inputs?.SourceFileName, StringComparison.OrdinalIgnoreCase))
             {
@@ -508,7 +508,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         /// <summary>Adds a file to <see cref="IncludedFiles"/> and, in conditionals-only mode, to the recordings of the includes being processed.</summary>
-        void addIncludedFile(string name, SourceText text, bool onDisk, DateTime written)
+        void AddIncludedFile(string name, SourceText text, bool onDisk, DateTime written)
         {
             if (!IncludedFiles.ContainsKey(name))
             {
@@ -516,7 +516,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             if (ConditionalsOnly)
             {
-                foreach (var recording in activeRecordings())
+                foreach (var recording in ActiveRecordings())
                 {
                     recording.Nested.Add(new LightIncludedFile(name, text, onDisk, written));
                 }
@@ -529,10 +529,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// </summary>
         /// <param name="path">The include file as found (the folder combined with the name from the #include line).</param>
         /// <param name="onDisk">False for an embedded standard header.</param>
-        bool tryApplyCachedInclude(string path, bool onDisk, out string key, out DateTime written)
+        bool TryApplyCachedInclude(string path, bool onDisk, out string key, out DateTime written)
         {
             written = onDisk ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
-            key = lightIncludeKey(path, written);
+            key = LightIncludeKey(path, written);
             // the name the uncached path puts into IncludedFiles: the PPIncludeFile cache is keyed by the full path that
             // FileStream.Name returns, so a path like "folder\Headers/x.xh" never hits it and is always reported in full form
             var name = path;
@@ -544,13 +544,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     name = full;
                 }
             }
-            if (!s_lightIncludes.TryGetValue(fullLightKey(key), out var entry) || isOnInputStack(name))
+            if (!s_lightIncludes.TryGetValue(FullLightKey(key), out var entry) || IsOnInputStack(name))
             {
                 return false;
             }
             foreach (var nested in entry.Nested)
             {
-                if (isOnInputStack(nested.Name) || (nested.OnDisk && File.GetLastWriteTimeUtc(nested.Name) != nested.Written))
+                if (IsOnInputStack(nested.Name) || (nested.OnDisk && File.GetLastWriteTimeUtc(nested.Name) != nested.Written))
                 {
                     return false;
                 }
@@ -560,10 +560,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 _symbolDefines[define.Key] = define.Value;
             }
-            addIncludedFile(name, entry.Text, onDisk, written);
+            AddIncludedFile(name, entry.Text, onDisk, written);
             foreach (var nested in entry.Nested)
             {
-                addIncludedFile(nested.Name, nested.Text, nested.OnDisk, nested.Written);
+                AddIncludedFile(nested.Name, nested.Text, nested.OnDisk, nested.Written);
             }
             IncludeCacheHits++;
             return true;
@@ -574,7 +574,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// preprocessor reads the rest of the last line together with the next line of the including file, and the include
         /// cannot be cached on its own.
         /// </summary>
-        static bool endsWithCompleteLine(IList<IToken> tokens)
+        static bool EndsWithCompleteLine(IList<IToken> tokens)
         {
             for (int i = tokens.Count - 1; i >= 0; i--)
             {
@@ -589,7 +589,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         /// <summary>Stores the result of a recorded include when it left the #if/#region state as it found it.</summary>
-        void finishRecording(LightIncludeRecording recording)
+        void FinishRecording(LightIncludeRecording recording)
         {
             if (recording.Uncacheable || _textProps != null || _regions.Count != recording.Regions || !_defStates.ToArray().SequenceEqual(recording.DefStates))
             {
@@ -609,7 +609,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             LightIncludeEntry entry;
             while (!s_lightResults.TryGetValue(resultKeyText, out entry))
             {
-                var created = new LightIncludeEntry(detachedDefines(), recording.Text, nested);
+                var created = new LightIncludeEntry(DetachedDefines(), recording.Text, nested);
                 if (s_lightResults.TryAdd(resultKeyText, created))
                 {
                     Interlocked.Increment(ref s_lightResultCount);
@@ -617,7 +617,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     break;
                 }
             }
-            var includeKey = fullLightKey(recording.Key);
+            var includeKey = FullLightKey(recording.Key);
             while (!s_lightIncludes.TryAdd(includeKey, entry))
             {
                 if (s_lightIncludes.TryGetValue(includeKey, out var old) && s_lightIncludes.TryUpdate(includeKey, entry, old))
@@ -628,8 +628,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             Interlocked.Increment(ref s_lightIncludeCount);
         }
 
-        /// <param name="key">The key from <see cref="lightIncludeKey"/>.</param>
-        string fullLightKey(string key) => key + "\u0004" + (_lightFolders ??= lightFolders());
+        /// <param name="key">The key from <see cref="LightIncludeKey"/>.</param>
+        string FullLightKey(string key) => key + "\u0004" + (_lightFolders ??= LightFolders());
         #endregion
     }
 }

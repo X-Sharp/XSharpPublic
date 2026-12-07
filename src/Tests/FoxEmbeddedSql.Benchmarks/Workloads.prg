@@ -3,6 +3,26 @@ USING XSharp.VFP
 
 #include "FoxProSql.xh"
 
+FUNCTION StreamingProjectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR stream_bench (Id I, Label C(16))
+    FOR LOCAL rowIndex := 1 AS INT TO 20000
+        INSERT INTO stream_bench VALUES (rowIndex, "projection")
+    NEXT
+
+    ReportBenchmark("SELECT Id, Label FROM stream_bench INTO CURSOR StreamResult", ;
+        "StreamResult", warmups, iterations, { => VerifyStreamingProjection() }, FALSE)
+    RETURN
+
+STATIC FUNCTION VerifyStreamingProjection() AS VOID
+    IF _TALLY != 20000 .OR. RecCount() != 20000 .OR. (INT)FieldGet(1) != 1
+        THROW Exception{"Unexpected streaming projection result"}
+    ENDIF
+    DbGoBottom()
+    IF (INT)FieldGet(1) != 20000
+        THROW Exception{"Unexpected final streaming projection row"}
+    ENDIF
+    RETURN
+
 FUNCTION SparseOptimizationBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR sparse_left (Id N(5), MatchFlag N(1))
     CREATE CURSOR sparse_right (Id N(5), MatchFlag N(1))

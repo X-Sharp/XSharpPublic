@@ -71,6 +71,14 @@ FUNCTION TestCreateAutoIncrement() AS VOID
     INSERT INTO autokeys (Label) VALUES ("second")
     VerifyTable(2, "AUTOINC cursor counters", FALSE, {{1, 0, -4, "first"}, {2, 1, 251, "second"}})
 
+    SELECT DefaultId, ZeroId, OffsetId FROM autokeys ORDER BY DefaultId INTO CURSOR copiedkeys READWRITE
+    VerifyTable(2, "AUTOINC projections preserve stored values", FALSE, {{1, 0, -4}, {2, 1, 251}})
+    INSERT INTO copiedkeys VALUES (40, 50, 60)
+    SELECT * FROM autokeys ORDER BY DefaultId INTO CURSOR wildcardkeys
+    VerifyTable(2, "Wildcard AUTOINC projections preserve stored values", FALSE, ;
+        {{1, 0, -4, "first"}, {2, 1, 251, "second"}})
+    DbSelectArea("autokeys")
+
     FOREACH VAR clause IN <STRING>{"I AUTOINC NEXTVALUE", "I AUTOINC STEP 3", ;
             "I AUTOINC NEXTVALUE 10 STEP", "I AUTOINC AUTOINC", ;
             "I AUTOINC NEXTVALUE 10 STEP 0", "I AUTOINC NEXTVALUE 10 STEP -1", ;
@@ -139,6 +147,50 @@ FUNCTION CleanupSalesmanTable() AS VOID
     RETURN
 
 FUNCTION TestCreateTables() AS VOID
+    CREATE CURSOR schema_ints (Id I)
+    CREATE CURSOR schema_doubles (Id B)
+    INSERT INTO schema_ints VALUES (1)
+    INSERT INTO schema_doubles VALUES (2)
+    VAR previousDelta := RuntimeState.FloatDelta
+    TRY
+        RuntimeState.FloatDelta := 0.01
+        SELECT Id FROM schema_ints UNION ALL SELECT Id FROM schema_doubles ;
+            ORDER BY Id INTO CURSOR merged_schema
+        VerifyTable(2, "FLOATDELTA must not affect UNION schema compatibility", FALSE, {{1}, {2}})
+    FINALLY
+        RuntimeState.FloatDelta := previousDelta
+    END TRY
+
+    CREATE TABLE AlterDeleted FREE (Id I, Label C(8))
+    INSERT INTO AlterDeleted VALUES (3, "third")
+    INSERT INTO AlterDeleted VALUES (1, "first")
+    INSERT INTO AlterDeleted VALUES (2, "second")
+    INDEX ON Id TAG IdTag
+    DELETE FROM AlterDeleted WHERE Id >= 2
+    VAR previousDeleted := SetDeleted()
+    VAR previousAutoOrder := RuntimeState.AutoOrder
+    TRY
+        SetDeleted(TRUE)
+        RuntimeState.AutoOrder := 1
+        ALTER TABLE AlterDeleted ADD COLUMN Extra I
+        ALTER TABLE AlterDeleted ALTER COLUMN Label C(5)
+        ALTER TABLE AlterDeleted DROP COLUMN Extra
+        XunitAssert.True(SetDeleted())
+        XunitAssert.Equal(1, RuntimeState.AutoOrder)
+        DbSelectArea("AlterDeleted")
+        XunitAssert.Equal(3, (INT)RecCount())
+        FOR LOCAL recordNumber := 1 AS INT TO 3
+            DbGoTo(recordNumber)
+            XunitAssert.Equal(recordNumber != 2, Deleted())
+            XunitAssert.Equal(IIF(recordNumber == 1, 3, recordNumber - 1), (INT)FieldGet(1))
+        NEXT
+        SELECT Id FROM AlterDeleted INTO CURSOR visible_alter
+        VerifyTable(1, "SQL visibility after ALTER preserves deleted rows", FALSE, {{1}})
+    FINALLY
+        SetDeleted(previousDeleted)
+        RuntimeState.AutoOrder := previousAutoOrder
+    END TRY
+
     CREATE TABLE Customers (CustId I PRIMARY KEY, CustName C(20))
     INSERT INTO Customers VALUES (1, "Microsoft")
     INSERT INTO Customers VALUES (2, "Google")

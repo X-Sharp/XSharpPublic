@@ -1,11 +1,26 @@
-[VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
-[SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics and numeric/currency precision (Decimal accumulation in SUM/AVG).
-[DDL/DML] Implement CREATE TABLE/CURSOR parsed-but-ignored features: CREATE DBF, CODEPAGE = n, FROM ARRAY, PRIMARY KEY/UNIQUE/FOREIGN KEY/REFERENCES/CHECK/DEFAULT persistence, exclusive open, and failure cleanup.
-[DDL/DML] Verify AUTOINC counter exhaustion and extend NEXTVALUE/STEP beyond signed integer literals.
-[DDL/DML] Extend ALTER TABLE beyond single-column ADD/ALTER/DROP to VFP Mode 2 (SET/DROP DEFAULT/CHECK/NULL), table rules/indexes/relations, RENAME COLUMN, SET DELETED record preservation, cursor DBI_ISTEMPORARY, and atomic DBC+DBF rollback.
-[OPTIMIZER] Explore independent indexed OR arms beyond two-source comma joins with a top-level two-arm disjunction.
-[OPTIMIZER] Verify indexed Currency and DateTime fields and remaining nullable cases against RDD seek and duplicate-key semantics.
-[OPTIMIZER] Add SYS(3054)-style optimization-level reporting and rule-level explanations for rejected plans.
-[TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects, plus randomized optimized-versus-baseline tests.
-[TESTS] Add comprehensive DDL/DML negative, cleanup, and dual-mode tests once the DDL/DML parity milestone lands.
-[DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
+[P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
+[P2][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics and numeric/currency precision (Decimal accumulation in SUM/AVG).
+[P1][DDL/DML] Implement CREATE PRIMARY KEY/UNIQUE/FOREIGN KEY/REFERENCES/CHECK/DEFAULT persistence and enforcement.
+[P1][DDL/DML] Implement CREATE exclusive open and failure cleanup.
+[P2][DDL/DML] Implement CREATE TABLE/CURSOR CODEPAGE = n and FROM ARRAY.
+[P3][DDL/DML] Decide whether to support the CREATE DBF synonym or document the limitation.
+[P1][DDL/DML] Verify AUTOINC counter exhaustion.
+[P2][DDL/DML] Extend AUTOINC NEXTVALUE/STEP beyond signed integer literals.
+[P1][DDL/DML] Make ALTER TABLE safe for temporary cursors and preserve DBI_ISTEMPORARY.
+[P1][DDL/DML] Make ALTER TABLE roll back DBC and DBF changes together on failure.
+[P2][DDL/DML] Extend ALTER TABLE to VFP Mode 2 (SET/DROP DEFAULT/CHECK/NULL), table rules/indexes/relations, and RENAME COLUMN.
+[P2][OPTIMIZER] Explore independent indexed OR arms beyond two-source comma joins with a top-level two-arm disjunction.
+[P1][OPTIMIZER] Verify indexed Currency and DateTime fields and remaining nullable cases against RDD seek and duplicate-key semantics.
+[P2][OPTIMIZER] Add optimization-level reporting and rule-level explanations for rejected plans.
+[P3][OPTIMIZER] Decide whether to match the SYS(3054) interface or document the reporting difference.
+[P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects, plus randomized optimized-versus-baseline tests.
+[P1][TESTS] Add DDL/DML negative, cleanup, and dual-mode tests as the parity fixes land.
+[P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
+[P1][OPTIMIZER] Make SQL duplicate keys and optimized lookups use consistent equality and hashing.
+[P1][SELECT] Preserve existing DBF and DBC destinations when SELECT INTO TABLE replacement fails.
+[P1][COMPILER] Restore published caller locals after exceptions from decorated SQL calls.
+[P2][SELECT] Make predicate errors consistent across WHERE, HAVING, and JOIN evaluation paths.
+[P2][RUNTIME] Verify and narrow caller-local write-back in UPDATE, DELETE, and INSERT SELECT.
+[P2][RUNTIME] Use typed source lists and consolidate work-area helpers.
+[P2][RUNTIME] Replace positional SQL schema arrays with typed field metadata.
+[P2][SELECT] Verify and preserve fractional Double values when UNION widens mixed Integer and Double columns.

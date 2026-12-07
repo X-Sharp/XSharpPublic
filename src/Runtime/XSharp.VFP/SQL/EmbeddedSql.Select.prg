@@ -825,6 +825,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL primaryRdd := IIF(ALen(tableNames) >= 1, SqlWorkarea.TryGetRdd((STRING)tableNames[1]), NULL) AS IRdd
         LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
         LOCAL continueProcessing := TRUE AS LOGIC
+        LOCAL streamingValues := NULL AS USUAL[]
 
         DO WHILE continueProcessing .AND. rowSource:MoveNext()
             SqlWorkarea.SelectAreaFast(primarySourceArea)
@@ -894,7 +895,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOOP
             ENDIF
 
-            LOCAL sourceValues := USUAL[]{projections:Count} AS USUAL[]
+            LOCAL sourceValues AS USUAL[]
+            IF !isDistinct .AND. !bufferRows .AND. writeRdd != NULL
+                IF streamingValues == NULL
+                    streamingValues := USUAL[]{projections:Count}
+                ENDIF
+                sourceValues := streamingValues
+            ELSE
+                sourceValues := USUAL[]{projections:Count}
+            ENDIF
             FOR LOCAL i := 1 AS DWORD TO projections:Count
                 VAR projection := projections[(INT)i - 1]
                 IF projection:HasCorrelatedSubquery

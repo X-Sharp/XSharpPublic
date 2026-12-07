@@ -16,7 +16,6 @@ USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
-[NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlDropTable(sTable AS STRING, lRecycle := FALSE AS LOGIC) AS LOGIC
     RETURN FoxEmbeddedSQL.DropTable(sTable, lRecycle)
 
@@ -36,7 +35,6 @@ FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
     ENDIF
     RETURN TRUE
 
-[NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlDropView(sView AS STRING) AS LOGIC
     VAR areaScope := SqlWorkAreaScope.Capture()
     LOCAL viewAlias := AllTrim(sView) AS STRING
@@ -206,43 +204,21 @@ FUNCTION __SqlInsertValues(sTable AS STRING, aFields AS ARRAY, aValues AS ARRAY)
     VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT VALUES target")
     LOCAL explicitColumnCount := (LONG)ALen(aFields) AS LONG
     LOCAL valueCount := (LONG)ALen(aValues) AS LONG
-    LOCAL targetPositions AS LONG[]
-    LOCAL targetFields AS RddFieldInfo[]
-
     IF explicitColumnCount > 0
         IF valueCount != explicitColumnCount
             THROW Error{"The number of VALUES does not match the number of INSERT columns"}
         ENDIF
-        targetPositions := LONG[]{explicitColumnCount}
-        targetFields := RddFieldInfo[]{explicitColumnCount}
-        FOR LOCAL i := 1 AS LONG TO explicitColumnCount
-            VAR fieldName := (STRING)aFields[(DWORD)i]
-            VAR pos := targetRdd:FieldIndex(fieldName)
-            IF pos == 0
-                THROW Error{"INSERT target column not found: " + fieldName}
-            ENDIF
-            targetPositions[i] := pos
-            targetFields[i] := targetRdd:GetField(pos)
-        NEXT
-    ELSE
-        LOCAL fieldCount := targetRdd:FieldCount AS LONG
-        IF valueCount > fieldCount
-            THROW Error{"Too many values specified for INSERT INTO " + sTable}
-        ELSEIF valueCount < fieldCount
-            THROW Error{"Not enough values specified for INSERT INTO " + sTable}
-        ENDIF
-        targetPositions := LONG[]{valueCount}
-        targetFields := RddFieldInfo[]{valueCount}
-        FOR LOCAL i := 1 AS LONG TO valueCount
-            targetPositions[i] := i
-            targetFields[i] := targetRdd:GetField(i)
-        NEXT
+    ELSEIF valueCount > targetRdd:FieldCount
+        THROW Error{"Too many values specified for INSERT INTO " + sTable}
+    ELSEIF valueCount < targetRdd:FieldCount
+        THROW Error{"Not enough values specified for INSERT INTO " + sTable}
     ENDIF
+    VAR columns := FoxEmbeddedSQL.BindInsertColumns(targetRdd, aFields, valueCount)
 
     SqlWorkarea.AppendChecked(targetRdd, TRUE)
     TRY
         FOR LOCAL i := 1 AS LONG TO valueCount
-            FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, targetPositions[i], targetFields[i], ;
+            FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, columns[i]:Key, columns[i]:Value, ;
                 aValues[(DWORD)i], TRUE)
         NEXT
     FINALLY
@@ -282,16 +258,7 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
             THROW Error{"The number of SELECT values doesn't match the number of INSERT columns"}
         ENDIF
 
-        LOCAL targetPositions := LONG[]{targetColumnCount} AS LONG[]
-        LOCAL targetFields := RddFieldInfo[]{targetColumnCount} AS RddFieldInfo[]
-        FOR LOCAL columnIndex := 1 AS LONG TO targetColumnCount
-            LOCAL fieldName := IIF(ALen(aFields) > 0, (STRING)aFields[(DWORD)columnIndex], targetRdd:FieldName(columnIndex)) AS STRING
-            targetPositions[columnIndex] := targetRdd:FieldIndex(fieldName)
-            IF targetPositions[columnIndex] == 0
-                THROW Error{"INSERT target column not found: " + fieldName}
-            ENDIF
-            targetFields[columnIndex] := targetRdd:GetField(targetPositions[columnIndex])
-        NEXT
+        VAR columns := FoxEmbeddedSQL.BindInsertColumns(targetRdd, aFields, targetColumnCount)
 
         LOCAL rowCount := (LONG)resultRdd:RecCount AS LONG
         IF rowCount > 0
@@ -305,8 +272,8 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
                 SqlWorkarea.AppendChecked(targetRdd, TRUE)
                 TRY
                     FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
-                        FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, targetPositions[columnIndex], ;
-                            targetFields[columnIndex], values[columnIndex], TRUE)
+                        FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, columns[columnIndex]:Key, ;
+                            columns[columnIndex]:Value, values[columnIndex], TRUE)
                     NEXT
                 FINALLY
                     targetRdd:UnLock(0)
@@ -325,7 +292,6 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         areaScope:Restore()
     END TRY
 
-[NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlAlterTable(sCommand as STRING) AS LOGIC
     var oContext := FoxEmbeddedSQL.ParseSqlAlter(sCommand)
     if (oContext != NULL)
@@ -545,6 +511,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FINALLY
             areaScope:Restore()
         END TRY
+
+    INTERNAL STATIC METHOD BindInsertColumns(targetRdd AS IRdd, fields AS ARRAY, count AS INT) AS KeyValuePair<INT,RddFieldInfo>[]
+        VAR columns := KeyValuePair<INT,RddFieldInfo>[]{count}
+        LOCAL hasExplicitColumns := ALen(fields) > 0 AS LOGIC
+        FOR LOCAL i := 1 AS INT TO count
+            LOCAL position := i AS INT
+            IF hasExplicitColumns
+                LOCAL name := (STRING)fields[(DWORD)i] AS STRING
+                position := targetRdd:FieldIndex(name)
+                IF position == 0
+                    THROW Error{"INSERT target column not found: " + name}
+                ENDIF
+            ENDIF
+            columns[i] := KeyValuePair<INT,RddFieldInfo>{position, targetRdd:GetField(position)}
+        NEXT
+        RETURN columns
 
     INTERNAL STATIC METHOD WriteInsertFieldValue(targetRdd AS IRdd, fieldPos AS INT, ;
         fieldInfo AS RddFieldInfo, rawValue AS USUAL, preserveNullConstraint := FALSE AS LOGIC) AS VOID
@@ -1044,9 +1026,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF !DbUseArea(TRUE, "DBFVFP", fileSwap:NewFile, tempAlias, FALSE, FALSE)
             THROW Error{"Could not open staged table for ALTER TABLE: " + fileSwap:NewFile}
         ENDIF
-        IF !DbApp(fileSwap:OldFile)
-            THROW Error{"Could not copy records while altering table: " + tableName}
-        ENDIF
+        LOCAL savedDeleted := SetDeleted() AS LOGIC
+        LOCAL savedAutoOrder := RuntimeState.AutoOrder AS LONG
+        TRY
+            SetDeleted(FALSE)
+            RuntimeState.AutoOrder := 0
+            IF !DbApp(fileSwap:OldFile)
+                THROW Error{"Could not copy records while altering table: " + tableName}
+            ENDIF
+        FINALLY
+            RuntimeState.AutoOrder := savedAutoOrder
+            SetDeleted(savedDeleted)
+        END TRY
         DbCloseArea(tempAlias)
 
         // The DBF record numbers are unchanged by DbApp, so an unaffected structural

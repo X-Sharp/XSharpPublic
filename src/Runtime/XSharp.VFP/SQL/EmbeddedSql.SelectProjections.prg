@@ -268,7 +268,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL outputAlias := IIF(!String.IsNullOrEmpty(projection:LongOutputName), ;
             projection:LongOutputName, projection:OutputName) AS STRING
         IF fieldInfo != NULL
-            LOCAL outputFlags := ((LONG)fieldInfo[6]) & _NOT((LONG)DBFFieldFlags.Nullable) AS LONG
+            LOCAL outputFlags := ((LONG)fieldInfo[6]) & _NOT((LONG)(DBFFieldFlags.Nullable | DBFFieldFlags.AutoIncrement)) AS LONG
             IF projectionNullable
                 outputFlags := outputFlags | (LONG)DBFFieldFlags.Nullable
             ENDIF

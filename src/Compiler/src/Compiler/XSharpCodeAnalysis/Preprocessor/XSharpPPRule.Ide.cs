@@ -6,7 +6,9 @@
 #nullable disable
 using System;
 using System.Collections.Generic;
+#if !MACROCOMPILER
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+#endif
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {

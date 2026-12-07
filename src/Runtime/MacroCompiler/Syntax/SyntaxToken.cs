@@ -12,6 +12,7 @@ namespace XSharp.MacroCompiler.Syntax
         XmlDoc,
         PreProcessor,
         Hidden,
+        DefOut,
     };
 
     internal enum TokenType
@@ -256,10 +257,19 @@ namespace XSharp.MacroCompiler.Syntax
         internal Token(TokenType type, string value, Token o) : this(o) { this.Type = type; this.Value = value; }
         internal static readonly Token None = new Token(TokenType.UNRECOGNIZED, TokenType.UNRECOGNIZED, -1, 0, null, Channel.Default);
         internal int End => Start + Length;
+        // the names the shared preprocessor uses for the token (those of the compiler's XSharpToken)
+        internal TokenSource TokenSource => Source;
+        internal string SourceName => Source?.SourceName;
+        internal int StartIndex => Start;
+        internal int StopIndex => End - 1;
+        internal int Position => Start;
+        internal bool FromInclude;
+        internal Token Original;
+        internal string TextWithTrivia => (LeadingWhitespace ?? string.Empty) + Text;
         public override string ToString() => ( !string.IsNullOrEmpty(Value) ? Value : TokenAttr.TokenText(Type) ) ;
         internal CompilationError Error(ErrorCode e, params object[] args) => Compilation.Error(this, e, args);
         internal string SourceText => Source?.SourceText.Substring(Start, Length);
-        internal string Text => Value ?? SourceText;
+        internal string Text { get => Value ?? SourceText; set => Value = value; }
         internal Token Prev => Index == 0 ? null : Index < 0 ? Source.Tokens.Last() : Source.Tokens[Index - 1];
         internal Token Next => Index >= Source.Tokens.Count-1 ? null : Index < 0 ? null : Source.Tokens[Index + 1];
         internal bool HasTrivia => Source?.HasTextBefore(Index) ?? false;

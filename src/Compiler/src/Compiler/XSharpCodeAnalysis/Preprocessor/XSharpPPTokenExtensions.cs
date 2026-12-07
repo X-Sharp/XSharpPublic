@@ -5,13 +5,17 @@
 //
 #nullable disable
 using System.Collections.Generic;
+#if !MACROCOMPILER
 using Antlr4.Runtime;
 using Antlr4.Runtime.Misc;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using Roslyn.Utilities;
+#endif
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {
+#if !MACROCOMPILER
     using TokenType = System.Int32;
+#endif
     internal static class XSharpPPTokenExtensions
     {
         internal static void AddRange<T>(this IList<T> tokens, IList<T> toadd)
@@ -98,6 +102,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return sb.ToString();
         }
 
+#if !MACROCOMPILER
         internal static string TrailingWs(this IToken token)
         {
             if (token == null || token.TokenSource == null)
@@ -123,6 +128,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             return result;
         }
+#endif
         public static bool isWhiteSpace(char ch)
         {
             // this is surprisingly faster than the equivalent if statement
@@ -278,7 +284,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 case XSharpLexer.INTERPOLATED_STRING_CONST:
                 case XSharpLexer.INCOMPLETE_STRING_CONST:
                 case XSharpLexer.TEXT_STRING_CONST:
+#if !MACROCOMPILER
                 case XSharpLexer.BRACKETED_STRING_CONST:
+#endif
                     return true;
             }
             return false;
@@ -316,7 +324,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 case XSharpLexer.COLON:
                 case XSharpLexer.DOT:
                 case XSharpLexer.COLONCOLON:
+#if !MACROCOMPILER
                 case XSharpLexer.DOTCOLON:
+#endif
                     return true;
             }
             return false;
@@ -370,9 +380,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 case XSharpLexer.LOGIC_AND:
                 case XSharpLexer.LOGIC_XOR:
                 case XSharpLexer.LOGIC_OR:
+#if !MACROCOMPILER
                 case XSharpLexer.FOX_AND:
                 case XSharpLexer.FOX_OR:
                 case XSharpLexer.FOX_XOR:
+#endif
                     return true;
                 case XSharpLexer.COLON:
                 case XSharpLexer.DOT:
@@ -394,7 +406,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 case XSharpLexer.DEC:
                 case XSharpLexer.INC:
                 case XSharpLexer.LOGIC_NOT:
+#if !MACROCOMPILER
                 case XSharpLexer.FOX_NOT:
+#endif
                 case XSharpLexer.NOT:
                 case XSharpLexer.AMP:               // see xsharp.g4 macroName
                 case XSharpLexer.DOT:               // inside a WITH construct

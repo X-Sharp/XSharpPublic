@@ -6,10 +6,19 @@
     <AssemblyName>XSharp.MacroCompiler</AssemblyName>
     <TargetFrameworks>net47;net8.0</TargetFrameworks>
     <LangVersion>Preview</LangVersion>
+    <DefineConstants>$(DefineConstants);MACROCOMPILER</DefineConstants>
+    <SharedPreprocessorDir>$(Solutiondir)Compiler\src\Compiler\XSharpCodeAnalysis\Preprocessor\</SharedPreprocessorDir>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(Solutiondir)Common\Constants.cs">
       <Link>Properties\Constants.cs</Link>
+    </Compile>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- the preprocessor of the compiler, compiled with MACROCOMPILER (the macro compiler's side is in Preprocessor\) -->
+    <!-- #if expressions are not evaluated in the macro compiler, so it does not need the expression evaluator -->
+    <Compile Include="$(SharedPreprocessorDir)*.cs" Exclude="$(SharedPreprocessorDir)XSharpPPExpressionEvaluator.cs">
+      <Link>Preprocessor\Shared\%(Filename)%(Extension)</Link>
     </Compile>
   </ItemGroup>
   <ItemGroup>

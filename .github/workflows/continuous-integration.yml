@@ -35,10 +35,11 @@ jobs:
       - name: BuildCompiler
         shell: cmd
         run: |
-          echo "RoslynDir=./src/Roslyn" >> $GITHUB_ENV
-          echo "XSharpDir=./src/Compiler" >> $GITHUB_ENV
-          echo "VsVersion=2026" >> $GITHUB_ENV
-          echo "VSEDITION=Enterprise" >> $GITHUB_ENV
+          env:
+            RoslynDir: ./src/Roslyn
+            XSharpDir: ./src/Compiler
+            VsVersion: 18
+            VSEDITION: Enterprise
           call ContinuousIntegrationBuild.cmd
 
       - name: Upload Results

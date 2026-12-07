@@ -2836,6 +2836,17 @@ FUNCTION TestUnionFunctionality() AS VOID
     INSERT INTO union_right VALUES (4, "four")
     INSERT INTO union_integer VALUES (5, "five")
 
+    CREATE CURSOR union_dates (Moment D NULL)
+    CREATE CURSOR union_times (Moment T NULL)
+    INSERT INTO union_dates VALUES (DATE(2024, 1, 2))
+    INSERT INTO union_dates VALUES (NULL)
+    INSERT INTO union_times VALUES (DATETIME(2024, 1, 2, 0, 0, 0))
+    INSERT INTO union_times VALUES (DATETIME(2024, 1, 2, 12, 0, 0))
+    INSERT INTO union_times VALUES (NULL)
+    SELECT Moment FROM union_dates UNION SELECT Moment FROM union_times INTO CURSOR union_temporal_keys
+    VerifyTable(3, "Temporal UNION groups midnight with Date while preserving time and NULL", TRUE, ;
+        {{DateTime{2024, 1, 2}}, {NULL}, {DateTime{2024, 1, 2, 12, 0, 0}}})
+
     CREATE CURSOR union_double (Id B NULL)
     INSERT INTO union_double VALUES (0.125)
     INSERT INTO union_double VALUES (5.0)
@@ -3712,19 +3723,15 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     SELECT p.Id FROM nested_numeric_parent p WHERE p.Id IN ;
         (SELECT c.OutVal FROM nested_numeric_child c WHERE c.OutVal = p.Id AND ;
             c.BKey = p.NKey AND c.FKey = p.YKey)
-    VerifySqlOptimization("CorrelatedInPlans", correlatedPlansBefore)
-    VerifyTable(3, "Correlated IN should use composite keys across numeric DBF types", TRUE, {{1}, {1}, {2}})
+    Xunit.Assert.Equal(correlatedPlansBefore, SqlOptimizationCount("CorrelatedInPlans"))
+    VerifyTable(3, "Correlated IN should preserve mixed Currency and Float matches", TRUE, {{1}, {1}, {2}})
 
     scalarPlansBefore := SqlOptimizationCount("CorrelatedScalarPlans")
-    scalarBefore := SqlOptimizationCount("ScalarExecutions")
     SELECT p.Id, (SELECT COUNT(*) FROM nested_numeric_child c ;
         WHERE c.BKey = p.NKey AND c.FKey = p.YKey) AS Matches FROM nested_numeric_parent p
-    VerifyTable(3, "Scalar precomputation should reuse cross-type numeric composite keys", TRUE, ;
+    VerifyTable(3, "Correlated scalar counts preserve mixed Currency and Float matches", TRUE, ;
         {{1, 2}, {1, 2}, {2, 2}})
-    IF SqlOptimizationCount("ScalarExecutions") - scalarBefore != IIF(optimizationsDisabled, 3, 0) .OR. ;
-       SqlOptimizationCount("CorrelatedScalarPlans") - scalarPlansBefore != IIF(optimizationsDisabled, 0, 1)
-        THROW Exception{"Cross-type scalar precomputation should avoid per-key executions when enabled"}
-    ENDIF
+    Xunit.Assert.Equal(scalarPlansBefore, SqlOptimizationCount("CorrelatedScalarPlans"))
 
     CREATE CURSOR nested_floatdelta_parent (FloatValue F(10,3))
     CREATE CURSOR nested_floatdelta_child (FloatValue F(10,3))
@@ -4307,8 +4314,8 @@ FUNCTION TestHashJoin() AS VOID
         SELECT a.NKey, a.IKey, a.BKey, a.FKey, a.YKey FROM hash_numeric_cross_left a ;
             JOIN hash_numeric_cross_right b ON a.NKey = b.NKey AND a.IKey = b.IKey AND ;
                 a.BKey = b.BKey AND a.FKey = b.FKey AND a.YKey = b.YKey
-        VerifySqlOptimization("HashJoins", hashJoinsBefore)
-        VerifyTable(1, "Composite hash joins should match across every supported numeric DBF type", TRUE, ;
+        Xunit.Assert.Equal(hashJoinsBefore, SqlOptimizationCount("HashJoins"))
+        VerifyTable(1, "Joins with mixed Currency and Float preserve matches", TRUE, ;
             {{1, 2, 3.25, 4.5, 5.25}})
 
         CREATE CURSOR hash_numeric_cross2_left (NKey N(10,4), IKey I, BKey B, FKey F(10,4), YKey Y)
@@ -4322,8 +4329,8 @@ FUNCTION TestHashJoin() AS VOID
         SELECT a.NKey, a.IKey, a.BKey, a.FKey, a.YKey FROM hash_numeric_cross2_left a ;
             JOIN hash_numeric_cross2_right b ON a.NKey = b.NKey AND a.IKey = b.IKey AND ;
                 a.BKey = b.BKey AND a.FKey = b.FKey AND a.YKey = b.YKey
-        VerifySqlOptimization("HashJoins", hashJoinsBefore)
-        VerifyTable(1, "Composite hash joins should cover the remaining cross-type numeric pairs", TRUE, ;
+        Xunit.Assert.Equal(hashJoinsBefore, SqlOptimizationCount("HashJoins"))
+        VerifyTable(1, "Joins with mixed Currency and Float preserve matches", TRUE, ;
             {{1.25, 2, 3.5, 4, 5}})
     FINALLY
         RuntimeState.FloatDelta := savedFloatDelta

@@ -732,7 +732,19 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
            (rightType == __UsualType.String .OR. rightType == __UsualType.Memo)
             RETURN ExactStringHelpers.EqualsIgnoringTrailingBlanks(left:ToString(), right:ToString())
         ENDIF
-        RETURN EqualityComparer<USUAL>.Default:Equals(left, right)
+        IF left:IsNumeric .AND. right:IsNumeric
+            VAR leftIsDecimal := TryGetDecimalKey(left, OUT VAR leftDecimal)
+            VAR rightIsDecimal := TryGetDecimalKey(right, OUT VAR rightDecimal)
+            IF leftIsDecimal .AND. rightIsDecimal
+                RETURN leftDecimal == rightDecimal
+            ENDIF
+            RETURN !leftIsDecimal .AND. !rightIsDecimal .AND. ((REAL8)left):Equals((REAL8)right)
+        ENDIF
+        IF (leftType == __UsualType.Date .OR. leftType == __UsualType.DateTime) .AND. ;
+           (rightType == __UsualType.Date .OR. rightType == __UsualType.DateTime)
+            RETURN TemporalKey(left) == TemporalKey(right)
+        ENDIF
+        RETURN leftType == rightType .AND. EqualityComparer<USUAL>.Default:Equals(left, right)
 
     PUBLIC METHOD GetHashCode(value AS USUAL) AS INT
         IF IsNil(value) .OR. value:IsNull
@@ -743,9 +755,36 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
             RETURN HashTextKey(value:ToString())
         ENDIF
         IF value:IsNumeric
-            RETURN Convert.ToDouble(value:Value):GetHashCode()
+            IF TryGetDecimalKey(value, OUT VAR decimalKey)
+                RETURN decimalKey:GetHashCode()
+            ENDIF
+            RETURN ((REAL8)value):GetHashCode()
+        ENDIF
+        IF valueType == __UsualType.Date .OR. valueType == __UsualType.DateTime
+            RETURN TemporalKey(value):GetHashCode()
         ENDIF
         RETURN EqualityComparer<USUAL>.Default:GetHashCode(value)
+
+    PRIVATE STATIC METHOD TryGetDecimalKey(value AS USUAL, key OUT System.Decimal) AS LOGIC
+        IF UsualType(value) != __UsualType.Float
+            key := Convert.ToDecimal(value:Value)
+            RETURN TRUE
+        ENDIF
+
+        LOCAL number := (REAL8)value AS REAL8
+        IF !(Math.Abs(number) < (REAL8)System.Decimal.MaxValue)
+            key := 0
+            RETURN FALSE
+        ENDIF
+        key := Convert.ToDecimal(number)
+        RETURN Convert.ToDouble(key) == number
+
+    PRIVATE STATIC METHOD TemporalKey(value AS USUAL) AS DateTime
+        IF UsualType(value) == __UsualType.DateTime
+            RETURN (DateTime)value
+        ENDIF
+        LOCAL day := (DATE)value AS DATE
+        RETURN IIF(day:IsEmpty, DateTime.MinValue, (DateTime)day)
 
     PRIVATE STATIC METHOD HashTextKey(text AS STRING) AS INT
         VAR length := ExactStringHelpers.LengthWithoutTrailingBlanks(text)

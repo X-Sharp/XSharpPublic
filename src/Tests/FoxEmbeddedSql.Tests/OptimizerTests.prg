@@ -1312,6 +1312,25 @@ FUNCTION TestRushmoreAndPerfUpgrades() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestIndexedCurrencyAndDateTimeKeys() AS VOID
+    CREATE CURSOR SqlTypedKeys (Id I, Amount Y NULL, Moment T NULL)
+    INSERT INTO SqlTypedKeys VALUES (1, 1.125, DATETIME(2024, 1, 2, 0, 0, 0))
+    INSERT INTO SqlTypedKeys VALUES (2, 1.125, DATETIME(2024, 1, 2, 12, 0, 0))
+    INSERT INTO SqlTypedKeys VALUES (3, 1.125, DATETIME(2024, 1, 2, 12, 0, 0))
+    INSERT INTO SqlTypedKeys VALUES (4, NULL, NULL)
+    INSERT INTO SqlTypedKeys VALUES (5, 1.1251, DATETIME(2024, 1, 2, 12, 0, 1))
+    SELECT SqlTypedKeys
+    INDEX ON IIF(ISNULL(Amount), "", STR(Amount, 20, 4)) TAG SqlAmount
+    INDEX ON IIF(ISNULL(Moment), "", TTOC(Moment, 1)) TAG SqlMoment
+
+    SELECT Id FROM SqlTypedKeys WHERE Amount = 1.125 ORDER BY Id
+    VerifyTable(3, "Currency index candidates preserve duplicates and exact fractions", TRUE, {{1}, {2}, {3}})
+    SELECT Id FROM SqlTypedKeys WHERE Moment = DATETIME(2024, 1, 2, 12, 0, 0) ORDER BY Id
+    VerifyTable(2, "DateTime index candidates preserve duplicate timestamps and time of day", TRUE, {{2}, {3}})
+    SELECT Id FROM SqlTypedKeys WHERE Amount IS NULL AND Moment IS NULL ORDER BY Id
+    VerifyTable(1, "Nullable index keys preserve the SQL NULL row", TRUE, {{4}})
+    RETURN
+
 FUNCTION TestDateIndexWithDateTimeBounds() AS VOID
     VAR enabled := EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
     VAR savedDeleted := SetDeleted()

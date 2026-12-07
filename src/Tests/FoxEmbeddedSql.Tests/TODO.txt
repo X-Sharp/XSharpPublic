@@ -9,12 +9,10 @@
 [P1][DDL/DML] Make ALTER TABLE roll back DBC and DBF changes together on failure.
 [P2][DDL/DML] Extend ALTER TABLE to VFP Mode 2 (SET/DROP DEFAULT/CHECK/NULL), table rules/indexes/relations, and RENAME COLUMN.
 [P2][OPTIMIZER] Explore independent indexed OR arms beyond two-source comma joins with a top-level two-arm disjunction.
-[P1][OPTIMIZER] Verify indexed Currency and DateTime fields and remaining nullable cases against RDD seek and duplicate-key semantics.
+[P1][OPTIMIZER] Fix direct CDX tag creation for Currency and DateTime fields and verify nullable seek and duplicate-key semantics.
 [P2][OPTIMIZER] Add optimization-level reporting and rule-level explanations for rejected plans.
 [P3][OPTIMIZER] Decide whether to match the SYS(3054) interface or document the reporting difference.
 [P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects, plus randomized optimized-versus-baseline tests.
 [P1][TESTS] Add DDL/DML negative, cleanup, and dual-mode tests as the parity fixes land.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
-[P1][OPTIMIZER] Make SQL duplicate keys and optimized lookups use consistent equality and hashing.
-[P1][COMPILER] Restore published caller locals after exceptions from decorated SQL calls.
 [P2][SELECT] Make predicate errors consistent across WHERE, HAVING, and JOIN evaluation paths.

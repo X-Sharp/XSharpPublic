@@ -303,7 +303,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN FALSE
         ENDIF
         IF IsNumericSqlFieldType(leftType) .AND. IsNumericSqlFieldType(rightType)
-            RETURN TRUE
+            // Currency-to-float predicate conversion can match distinct exact keys.
+            RETURN !(leftType == "Y" .AND. IsFloatBackedSqlFieldType(rightType)) .AND. ;
+                   !(rightType == "Y" .AND. IsFloatBackedSqlFieldType(leftType))
         ENDIF
         IF !String.Equals(leftType, rightType, StringComparison.OrdinalIgnoreCase)
             RETURN FALSE

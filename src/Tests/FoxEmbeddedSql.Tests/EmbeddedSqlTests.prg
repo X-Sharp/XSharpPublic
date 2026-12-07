@@ -53,6 +53,35 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
     END CLASS
 
     PUBLIC CLASS DdlDmlTests
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD IndexedCurrencyAndDateTimeKeys(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestIndexedCurrencyAndDateTimeKeys() }, disableOptimizations)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD SqlErrorClearsCallerLocals() AS VOID
+            LOCAL expected := 42 AS INT
+            LOCAL caught := FALSE AS LOGIC
+            CREATE CURSOR SqlLocalCleanup (Id I)
+            TRY
+                INSERT INTO SqlLocalCleanup VALUES (expected)
+                TRY
+                    SELECT MissingField FROM SqlLocalCleanup WHERE Id = m.expected
+                CATCH
+                    caught := TRUE
+                    Xunit.Assert.False(__HasLocals())
+                END TRY
+                Xunit.Assert.True(caught)
+                SELECT Id FROM SqlLocalCleanup WHERE Id = m.expected INTO CURSOR SqlLocalResult
+                VerifyTable(1, "Caller local is available after a caught SQL error", TRUE, {{42}})
+            FINALLY
+                USE IN SqlLocalCleanup
+                IF Used("SqlLocalResult")
+                    USE IN SqlLocalResult
+                ENDIF
+            END TRY
+            RETURN
+
         [Fact];
         PUBLIC METHOD Create() AS VOID
             RunInEmbeddedSqlScope({ => TestCreate() }, FALSE)

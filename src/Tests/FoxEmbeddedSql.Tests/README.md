@@ -79,10 +79,6 @@ CREATE TABLE and CREATE CURSOR persist AUTOINC seeds and steps for nonnullable i
 
 VFP 9 also evaluates expressions in these clauses, including caller variables, and truncates fractional numeric values. X# requires integer literals. VFP-compatible counter exhaustion remains deferred.
 
-## Caller-local cleanup after SQL errors
-
-The X# compiler emits cleanup of published caller locals after a call decorated with `NeedsAccessToLocals`, outside a `FINALLY` block. A thrown exception can skip cleanup even when the caller catches it. This applies to both read-only access and access with write-back.
-
 ## Dynamic SQL names and macro text
 
 Embedded SQL expands `&variable` once the command reaches the SQL runtime. Character variables can supply names or SQL fragments, with an optional dot marking the end of the variable name. Name positions such as `FROM` and `INTO CURSOR` can also evaluate a parenthesized character expression as a single name.

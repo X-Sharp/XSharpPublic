@@ -1039,7 +1039,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
         VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(tableNames)
         VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
-            selectCtx:WhereClause, effectiveAliases, tableRecordCounts, FALSE, CanPruneCrossTableOr(selectCtx))
+            selectCtx:WhereClause, effectiveAliases, tableRecordCounts, TRUE, CanPruneCrossTableOr(selectCtx))
         FOR LOCAL tableIdx := 1 AS DWORD TO tableNames:Count
             VAR candidateTable := tableNames[(INT)tableIdx - 1]
             IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT VAR candidateBitmap) .AND. ;
@@ -1156,7 +1156,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(tableNames)
             VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
-                selectCtx:WhereClause, aliases, tableRecordCounts)
+                selectCtx:WhereClause, aliases, tableRecordCounts, TRUE)
             candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
             FOR LOCAL tableIdx := 1 AS DWORD TO tableNames:Count
                 VAR candidateTable := tableNames[(INT)tableIdx - 1]

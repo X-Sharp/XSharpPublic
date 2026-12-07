@@ -68,6 +68,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreExpressionIndex", { warmup, runs => RushmoreExpressionIndexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreCompositePrefix", { warmup, runs => RushmoreCompositePrefixBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreIsNullIndex", { warmup, runs => RushmoreIsNullIndexBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"UnindexedAnsiJoin", { warmup, runs => UnindexedAnsiJoinBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"PureFunctionPrefilteredJoin", { warmup, runs => PureFunctionPrefilteredJoinBenchmark(warmup, runs) }})
 
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseUpdate", { warmup, runs => SparseUpdateBenchmark(warmup, runs) }})

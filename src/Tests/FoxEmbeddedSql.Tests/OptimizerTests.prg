@@ -539,11 +539,11 @@ FUNCTION TestMultiTableOptimizer() AS VOID STRICT
     SELECT * FROM TableA WHERE ID = 2
     VerifyTable(1, "Test 1 failed", FALSE)
 
-    // Test 2: AND of independent single-table conditions (KEY TEST FOR PHASE 1)
+    // Test 2: Unindexed SQL predicates must fall back to residual evaluation.
     LOCAL multiTablePlansBefore := SqlOptimizationCount("MultiTableCandidatePlans") AS INT
     LOCAL disabledFallbacksBefore := SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") AS INT
     SELECT * FROM TableA, TableB WHERE TableA.ID = 2 .AND. TableB.SKU = 103
-    VerifySqlOptimization("MultiTableCandidatePlans", multiTablePlansBefore)
+    Xunit.Assert.Equal(multiTablePlansBefore, SqlOptimizationCount("MultiTableCandidatePlans"))
     AppContext.TryGetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, OUT VAR optimizationsDisabled)
     IF (SqlOptimizationCount("AccessPlanFallbackOptimizationsDisabled") > disabledFallbacksBefore) != optimizationsDisabled
         THROW Exception{"Unexpected optimization-disabled fallback classification"}

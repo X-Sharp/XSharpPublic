@@ -1301,6 +1301,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 merged := SqlFieldDefinition{firstField:Name, "Y", 8, 4, firstField:Name, mergedFlags}
                 RETURN TRUE
             ENDIF
+            IF (firstCode == "B" .AND. (secondCode == "I" .OR. secondCode == "B")) .OR. ;
+               (firstCode == "I" .AND. secondCode == "B")
+                merged := SqlFieldDefinition{firstField:Name, "B", 8, Math.Max(firstField:Decimals, secondField:Decimals), firstField:Name, mergedFlags}
+                RETURN TRUE
+            ENDIF
             LOCAL w1 := IIF(firstCode == "I", 11, IIF(firstCode == "Y", 16, (INT)firstField:Width)) AS INT
             LOCAL d1 := IIF(firstCode == "I", 0, IIF(firstCode == "Y", 4, (INT)firstField:Decimals)) AS INT
             LOCAL w2 := IIF(secondCode == "I", 11, IIF(secondCode == "Y", 16, (INT)secondField:Width)) AS INT

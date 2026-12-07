@@ -413,7 +413,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             (IDictionary<STRING,STRING>)childScope:AliasScope, ;
             (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
         VAR plan := QueryOptimizer.OptimizeMultiTableQuery( ;
-            selectCtx:WhereClause, effectiveAliases, tableRecordCounts, physicalRecordOrder, ;
+            selectCtx:WhereClause, effectiveAliases, tableRecordCounts, TRUE, ;
             !physicalRecordOrder .AND. CanPruneCrossTableOr(selectCtx))
         IF plan != NULL .AND. plan:CandidateBitmaps:Count > 0
             RETURN plan:CandidateBitmaps

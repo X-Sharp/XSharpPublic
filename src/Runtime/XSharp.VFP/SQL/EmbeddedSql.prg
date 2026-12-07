@@ -643,57 +643,53 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL cFullPath := SqlTableFiles.ResolveTablePath(cTable) AS STRING
             LOCAL existed := File.Exists(cFullPath) AS LOGIC
             LOCAL initialized := FALSE AS LOGIC
+            LOCAL ownsAlias := FALSE AS LOGIC
             TRY
                 IF RuntimeState.Workareas:FindAlias(cAlias) != 0
                     DbCloseArea(cAlias)
                 ENDIF
+                ownsAlias := TRUE
                 IF !DbCreate(cTable, ToLegacySchema(fields), "DBFVFP", TRUE, cAlias)
                     THROW Error{"Could not create " + cTable}
                 ENDIF
                 InitializeAutoIncrementColumns(oTable, cAlias)
                 DbCloseArea(cAlias)
+
+                IF !oTable:IsCursor .AND. !oTable:Free .AND. XSharp.RDD.DbcManager.ActiveDatabase != NULL_OBJECT
+                    VAR cTableLong := IIF(String.IsNullOrEmpty(oTable:LongName), ;
+                        Path.GetFileNameWithoutExtension(cFullPath), oTable:LongName)
+                    IF !XSharp.RDD.DbcManager.AddTable(cFullPath, cTableLong, aLongNames)
+                        THROW Error{"Could not register " + cTable + " in the active database"}
+                    ENDIF
+                    // A registered table must remain available until DBC rollback is supported.
+                    existed := TRUE
+                ENDIF
+
+                IF !DbUseArea(TRUE, "DBFVFP", cFullPath, cAlias, FALSE, FALSE)
+                    THROW Error{"Could not reopen " + cTable}
+                ENDIF
+                FOR VAR nI := 1 TO oTable:Columns:Count
+                    DbFieldInfo(DBS_CAPTION, nI, oTable:Columns[nI - 1]:Caption)
+                NEXT
+                IF oTable:IsCursor
+                    DbInfo(DBI_ISTEMPORARY, TRUE)
+                ENDIF
                 initialized := TRUE
             FINALLY
                 IF !initialized
                     TRY
-                        IF !existed
-                            SqlTableFiles.CloseAndDeleteCursor(cAlias, cFullPath)
-                        ELSEIF Used(cAlias)
-                            DbCloseArea(cAlias)
+                        IF ownsAlias
+                            IF !existed
+                                SqlTableFiles.CloseAndDeleteCursor(cAlias, cFullPath)
+                            ELSEIF Used(cAlias)
+                                DbCloseArea(cAlias)
+                            ENDIF
                         ENDIF
                     FINALLY
                         areaScope:Restore()
                     END TRY
                 ENDIF
             END TRY
-
-            // Register the newly created table in the active DBC when it is a persistent
-            // (non-cursor, non-FREE) table and a database is currently active.
-            IF !oTable:IsCursor .AND. !oTable:Free
-                VAR oActiveDbc := XSharp.RDD.DbcManager.ActiveDatabase
-                IF oActiveDbc != NULL_OBJECT
-                    VAR cTableLong := IIF(String.IsNullOrEmpty(oTable:LongName), ;
-                        Path.GetFileNameWithoutExtension(cFullPath), oTable:LongName)
-                    XSharp.RDD.DbcManager.AddTable(cFullPath, cTableLong, aLongNames)
-                ENDIF
-            ENDIF
-
-            // Use the resolved absolute path and shared mode so the open succeeds
-            // even when an exclusively-locked DBC is active in DbcDataSession.
-            IF !DbUseArea(TRUE, "DBFVFP", cFullPath, cAlias, TRUE, FALSE)
-                IF oTable:IsCursor
-                    SqlTableFiles.CloseAndDeleteCursor(cAlias, cFullPath)
-                ENDIF
-                areaScope:Restore()
-                THROW Error{"Could not reopen " + cTable}
-            ENDIF
-            FOR VAR nI := 1 TO oTable:Columns:Count
-                VAR oCol := oTable:Columns[nI - 1]
-                DbFieldInfo(DBS_CAPTION, nI, oCol:Caption)
-            NEXT
-            IF oTable:IsCursor
-                DbInfo(DBI_ISTEMPORARY, TRUE)
-            ENDIF
             RETURN TRUE
         ENDIF
         RETURN FALSE
@@ -927,6 +923,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL tempAlias := "" AS STRING
         LOCAL fileSwap := NULL AS SqlTableFileSwap
         LOCAL tableWasClosed := FALSE AS LOGIC
+        LOCAL wasTemporary := FALSE AS LOGIC
 
         TRY
             IF table == NULL
@@ -959,6 +956,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             tempAlias := SqlTemporaryNames.NewAliasWithToken("SQLALT", uniquePart)
             fileSwap := SqlTableFileSwap{oldFile, memoExt, uniquePart}
 
+            LOCAL temporary := oRdd:Info(DBI_ISTEMPORARY, NULL) AS OBJECT
+            wasTemporary := temporary IS LOGIC VAR deleteOnClose .AND. deleteOnClose
+            IF wasTemporary
+                oRdd:Info(DBI_ISTEMPORARY, FALSE)
+            ENDIF
             DbCloseArea(table:Name)
             tableWasClosed := TRUE
 
@@ -986,6 +988,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             fileSwap?:CleanupStagedFiles()
             IF tableWasClosed .AND. File.Exists(oldFile) .AND. !Used(table:Name)
                 DbUseArea(TRUE, "DBFVFP", oldFile, table:Name, FALSE, FALSE)
+            ENDIF
+            IF wasTemporary
+                VAR restoredRdd := SqlWorkarea.TryGetRdd(table:Name)
+                restoredRdd?:Info(DBI_ISTEMPORARY, TRUE)
             ENDIF
             areaScope:Restore()
         END TRY

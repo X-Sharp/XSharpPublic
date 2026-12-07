@@ -32,9 +32,7 @@ SELECT lhs
 COUNT FOR txt = "AB" TO lnCount
 ```
 
-In VFP, the SQL query returns IDs 1 and 2 with optimization enabled or disabled, and `lnCount` is 1. In X#, the unindexed multi-table optimizer can use an xBase `DbSetFilter` to build its candidate set. Under these settings, that filter can drop the `ABC` row before the final SQL `WHERE` runs.
-
-The optimizer change and any additional compatibility option are deferred.
+VFP and X# return IDs 1 and 2 with optimization enabled or disabled. In VFP, the xBase count is 1. Embedded SELECT uses index-based candidate pruning and evaluates remaining predicates with SQL comparison rules.
 
 ## Ties at the ordered TOP cutoff
 

@@ -1281,7 +1281,19 @@ FUNCTION TestAlterTableColumns() AS VOID
         ENDIF
         XSharp.RDD.Dbc.Select(databaseName)
 
+        CREATE CURSOR AlterTemporary (Id I, Notes M)
+        VAR temporaryPath := (STRING)DbInfo(DBI_FULLPATH)
+        INSERT INTO AlterTemporary VALUES (1, "kept memo")
+        ALTER TABLE AlterTemporary ADD COLUMN Extra I
+        SELECT AlterTemporary
+        Xunit.Assert.True((LOGIC)DbInfo(DBI_ISTEMPORARY))
+        SELECT Id, Notes FROM AlterTemporary INTO CURSOR AlterTemporaryResult
+        VerifyTable(1, "ALTER should preserve a temporary cursor and its memo values", TRUE, {{1, "kept memo"}})
+        USE IN AlterTemporary
+        Xunit.Assert.False(System.IO.File.Exists(temporaryPath))
+
         CREATE TABLE AlterTarget (Id I, Label C(12), Notes M)
+        Xunit.Assert.False((LOGIC)DbInfo(DBI_SHARED))
         linkedTablePath := ("AlterTarget")->DbInfo(DBI_FULLPATH)
         INDEX ON Id TAG IdTag
         INDEX ON Label TAG LabelTag
@@ -2823,6 +2835,19 @@ FUNCTION TestUnionFunctionality() AS VOID
     INSERT INTO union_right VALUES (1, "one")
     INSERT INTO union_right VALUES (4, "four")
     INSERT INTO union_integer VALUES (5, "five")
+
+    CREATE CURSOR union_double (Id B NULL)
+    INSERT INTO union_double VALUES (0.125)
+    INSERT INTO union_double VALUES (5.0)
+    INSERT INTO union_double VALUES (NULL)
+
+    SELECT Id FROM union_integer UNION SELECT Id FROM union_double INTO CURSOR union_double_distinct
+    VerifyTable(3, "Mixed Integer and Double UNION preserves fractions and removes duplicates", TRUE, ;
+        {{5}, {0.125}, {NULL}})
+
+    SELECT Id FROM union_double UNION ALL SELECT Id FROM union_integer INTO CURSOR union_double_all
+    VerifyTable(4, "Mixed Double and Integer UNION ALL preserves fractions and duplicates", TRUE, ;
+        {{0.125}, {5}, {NULL}, {5}})
 
     SELECT Id, Label FROM union_left UNION ALL SELECT Id, Label FROM union_middle INTO CURSOR UnionAllResult
     VerifyTable(5, "UNION ALL should preserve duplicates and branch order", TRUE, ;
@@ -5209,6 +5234,19 @@ FUNCTION TestVfp9SelectCoreAndClauses() AS VOID
         RuntimeState.SetValue(Set.SqlAnsi, FALSE)
         SELECT Id FROM v9_ansi WHERE Code = 'AB' ORDER BY Id INTO CURSOR v9_ansi_off
         VerifyTable(2, "SET ANSI OFF should match prefix 'AB' against 'AB   ' and 'ABC  '", TRUE, {{1}, {2}})
+
+        CREATE CURSOR v9_ansi_rhs (Rid I)
+        INSERT INTO v9_ansi_rhs VALUES (9)
+        VAR previousExact := Set(_SET_EXACT)
+        TRY
+            Set(_SET_EXACT, TRUE)
+            SELECT v9_ansi.Id FROM v9_ansi, v9_ansi_rhs ;
+                WHERE v9_ansi.Code = 'AB' AND v9_ansi_rhs.Rid = 9 ;
+                ORDER BY v9_ansi.Id INTO CURSOR v9_ansi_join
+            VerifyTable(2, "SQL join pruning must use SQL ANSI semantics even with SET EXACT ON", TRUE, {{1}, {2}})
+        FINALLY
+            Set(_SET_EXACT, previousExact)
+        END TRY
 
         RuntimeState.SetValue(Set.SqlAnsi, TRUE)
         SELECT Id FROM v9_ansi WHERE Code = 'AB' ORDER BY Id INTO CURSOR v9_ansi_on

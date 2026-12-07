@@ -646,6 +646,29 @@ FUNCTION RushmoreIsNullIndexBenchmark(warmups AS INT, iterations AS INT) AS VOID
     END TRY
     RETURN
 
+FUNCTION UnindexedAnsiJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR bench_ansi_left (Id I, Code C(6))
+    CREATE CURSOR bench_ansi_right (Id I)
+    VAR previousAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+    VAR previousExact := Set(_SET_EXACT)
+    TRY
+        FOR LOCAL i := 1 AS INT TO 200
+            INSERT INTO bench_ansi_left VALUES (i, IIF(i % 2 == 0, "ABC", "AB"))
+            INSERT INTO bench_ansi_right VALUES (i)
+        NEXT
+        RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+        Set(_SET_EXACT, TRUE)
+        ReportBenchmark("SELECT COUNT(*) AS MatchCount FROM bench_ansi_left l, bench_ansi_right r " + ;
+            "WHERE l.Code = 'AB' AND r.Id = 1 INTO CURSOR bench_ansi_result", ;
+            "bench_ansi_result", warmups, iterations, { => VerifyResultCount(200) }, TRUE)
+    FINALLY
+        Set(_SET_EXACT, previousExact)
+        RuntimeState.SetValue(Set.SqlAnsi, previousAnsi)
+        USE IN bench_ansi_right
+        USE IN bench_ansi_left
+    END TRY
+    RETURN
+
 FUNCTION PureFunctionPrefilteredJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR rm_pf_left (Id I, Region C(4))
     CREATE CURSOR rm_pf_right (Id I, LeftId I, Note C(12))

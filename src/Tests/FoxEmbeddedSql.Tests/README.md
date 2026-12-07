@@ -79,6 +79,12 @@ CREATE TABLE and CREATE CURSOR persist AUTOINC seeds and steps for nonnullable i
 
 VFP 9 also evaluates expressions in these clauses, including caller variables, and truncates fractional numeric values. X# requires integer literals. VFP-compatible counter exhaustion remains deferred.
 
+## Direct CDX tags on Currency and DateTime fields
+
+Direct DBFVFP tags use signed scaled Currency keys and DateTime keys that include the time of day. X# opened tags written by Visual FoxPro 9.0.7423 and matched the reference results for signed Currency seeks, a soft-seek miss, NULL ordering, and duplicate DateTime keys on the same day. Visual FoxPro also opened X#-generated tags and found the expected Currency and DateTime records.
+
+Rebuild direct Currency or DateTime tags created by older X# versions with REINDEX before relying on their ordering or seeks. Embedded SQL continues to evaluate these predicates without direct Currency or DateTime seek pruning.
+
 ## Dynamic SQL names and macro text
 
 Embedded SQL expands `&variable` once the command reaches the SQL runtime. Character variables can supply names or SQL fragments, with an optional dot marking the end of the variable name. Name positions such as `FROM` and `INTO CURSOR` can also evaluate a parenthesized character expression as a single name.

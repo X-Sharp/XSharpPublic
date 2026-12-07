@@ -1314,14 +1314,57 @@ FUNCTION TestRushmoreAndPerfUpgrades() AS VOID
 
 FUNCTION TestIndexedCurrencyAndDateTimeKeys() AS VOID
     CREATE CURSOR SqlTypedKeys (Id I, Amount Y NULL, Moment T NULL)
+    INDEX ON Amount TAG SqlAmount
     INSERT INTO SqlTypedKeys VALUES (1, 1.125, DATETIME(2024, 1, 2, 0, 0, 0))
     INSERT INTO SqlTypedKeys VALUES (2, 1.125, DATETIME(2024, 1, 2, 12, 0, 0))
     INSERT INTO SqlTypedKeys VALUES (3, 1.125, DATETIME(2024, 1, 2, 12, 0, 0))
     INSERT INTO SqlTypedKeys VALUES (4, NULL, NULL)
     INSERT INTO SqlTypedKeys VALUES (5, 1.1251, DATETIME(2024, 1, 2, 12, 0, 1))
     SELECT SqlTypedKeys
-    INDEX ON IIF(ISNULL(Amount), "", STR(Amount, 20, 4)) TAG SqlAmount
-    INDEX ON IIF(ISNULL(Moment), "", TTOC(Moment, 1)) TAG SqlMoment
+    INDEX ON Moment TAG SqlMoment
+    INSERT INTO SqlTypedKeys VALUES (6, -1.125, DATETIME(2024, 1, 1, 23, 59, 59))
+    SELECT SqlTypedKeys
+    REINDEX
+
+    VAR tablePath := (STRING)DbInfo(DBI_FULLPATH)
+    DbInfo(DBI_ISTEMPORARY, FALSE)
+    USE IN SqlTypedKeys
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "SqlTypedKeys", FALSE, FALSE))
+    DbInfo(DBI_ISTEMPORARY, TRUE)
+
+    SET ORDER TO TAG SqlAmount
+    DbGoTop()
+    Xunit.Assert.Equal(4, (INT)FieldGet(1))
+    DbSkip()
+    Xunit.Assert.Equal(6, (INT)FieldGet(1))
+    Xunit.Assert.Equal(-1.125m, (System.Decimal)FieldGet(2))
+    Xunit.Assert.True(DbSeek(-1.125m))
+    Xunit.Assert.Equal(6, (INT)FieldGet(1))
+    Xunit.Assert.True(DbSeek(1.125m))
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    DbSkip()
+    Xunit.Assert.Equal(2, (INT)FieldGet(1))
+    Xunit.Assert.False(DbSeek(1.0m, TRUE))
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+
+    SET ORDER TO TAG SqlMoment
+    Xunit.Assert.True(DbSeek(DateTime{2024, 1, 2, 12, 0, 0}))
+    Xunit.Assert.Equal(2, (INT)FieldGet(1))
+    DbSkip()
+    Xunit.Assert.Equal(3, (INT)FieldGet(1))
+    Xunit.Assert.False(DbSeek(DateTime{2024, 1, 2, 11, 59, 59}, TRUE))
+    Xunit.Assert.Equal(2, (INT)FieldGet(1))
+
+    DbGoTo(6)
+    FieldPut(2, -1.1251m)
+    FieldPut(3, DateTime{2024, 1, 1, 23, 59, 58})
+    SET ORDER TO TAG SqlAmount
+    Xunit.Assert.False(DbSeek(-1.125m))
+    Xunit.Assert.True(DbSeek(-1.1251m))
+    Xunit.Assert.Equal(6, (INT)FieldGet(1))
+    SET ORDER TO TAG SqlMoment
+    Xunit.Assert.True(DbSeek(DateTime{2024, 1, 1, 23, 59, 58}))
+    Xunit.Assert.Equal(6, (INT)FieldGet(1))
 
     SELECT Id FROM SqlTypedKeys WHERE Amount = 1.125 ORDER BY Id
     VerifyTable(3, "Currency index candidates preserve duplicates and exact fractions", TRUE, {{1}, {2}, {3}})

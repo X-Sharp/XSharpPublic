@@ -34,6 +34,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         PRIVATE _Custom       AS LOGIC
         /// <include file="XSharp.RDD.Docs.xml" path="doc/CdxTag._SingleField/*" />
         PRIVATE _SingleField  AS LONG
+        PRIVATE _typedFieldKey AS DbFieldType
         /// <include file="XSharp.RDD.Docs.xml" path="doc/CdxTag._SourceIndex/*" />
         PRIVATE _SourceIndex  AS LONG
         PRIVATE _KeyCodeBlock AS ICodeblock
@@ -273,12 +274,19 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:_SingleField := SELF:_oRdd:FieldIndex(SELF:_KeyExpr) -1
             ENDIF
             SELF:_SourceIndex := 0
+            SELF:_typedFieldKey := DbFieldType.Unknown
             LOCAL isOk AS LOGIC
             IF SELF:_SingleField >= 0
                 VAR fld := SELF:_oRdd:_Fields[_SingleField]
                 SELF:_SourceIndex   := fld:Offset
                 VAR fType           := fld:FieldType
                 SWITCH fType
+                CASE DbFieldType.Currency
+                CASE DbFieldType.DateTime
+                    nKeySize := 8
+                    SELF:_typedFieldKey := fType
+                    SELF:getKeyValue := _getTypedFieldValue
+                    SELF:Binary := TRUE
                 CASE DbFieldType.Number
                     nKeySize := 8
                     SELF:getKeyValue := _getNumFieldValue
@@ -526,6 +534,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         PRIVATE METHOD _ToString( toConvert AS OBJECT , sLen AS LONG ,  buffer AS BYTE[] ,  resultLength REF LONG ) AS LOGIC
             LOCAL text AS STRING
             local typeCde as TypeCode
+            IF SELF:_typedFieldKey != DbFieldType.Unknown
+                resultLength := SELF:_keySize
+                RETURN SELF:_encodeTypedFieldKey(toConvert, buffer)
+            ENDIF
             text := null
             IF toConvert IS IFloat // Float Value ?
                 typeCde   := TypeCode.Double
@@ -964,6 +976,67 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
             NEXT
             RETURN isNull
+        PRIVATE METHOD _getTypedFieldValue(sourceIndex AS LONG, byteArray AS BYTE[]) AS LOGIC
+            IF SELF:_NullableKey .AND. SELF:_getNullKey(byteArray)
+                RETURN TRUE
+            ENDIF
+            RETURN SELF:_encodeTypedFieldKey(SELF:_oRdd:GetValue(SELF:_SingleField + 1), byteArray)
+
+        PRIVATE METHOD _encodeTypedFieldKey(value AS OBJECT, buffer AS BYTE[]) AS LOGIC
+            IF value == NULL .OR. value == DBNull.Value
+                IF !SELF:_NullableKey
+                    RETURN FALSE
+                ENDIF
+                Array.Clear(buffer, 0, buffer:Length)
+                RETURN TRUE
+            ENDIF
+            LOCAL offset := 0 AS INT
+            IF SELF:_NullableKey
+                buffer[0] := 128
+                offset := 1
+            ENDIF
+            IF SELF:_typedFieldKey == DbFieldType.DateTime
+                IF !(value IS DateTime VAR timestamp)
+                    RETURN FALSE
+                ENDIF
+                LOCAL julian := 0.0 AS REAL8
+                IF timestamp != DateTime.MinValue
+                    julian := (REAL8)_toJulian(timestamp:Date) + timestamp:TimeOfDay:TotalDays
+                ENDIF
+                DoubleToFoxOrder(julian, SELF:_keyBuffer)
+            ELSE
+                LOCAL amount AS System.Decimal
+                IF value IS ICurrency VAR currencyValue
+                    amount := currencyValue:Value
+                ELSEIF value IS IFloat .OR. value IS System.Decimal .OR. value IS INT .OR. ;
+                       value IS INT64 .OR. value IS REAL8 .OR. value IS REAL4
+                    TRY
+                        amount := Convert.ToDecimal(value)
+                    CATCH AS OverflowException
+                        RETURN FALSE
+                    END TRY
+                ELSE
+                    RETURN FALSE
+                ENDIF
+                IF amount < -922337203685477.5808m .OR. amount > 922337203685477.5807m
+                    RETURN FALSE
+                ENDIF
+                LOCAL scaled := Convert.ToInt64(amount * 10000) AS INT64
+                // Currency keys store the signed scaled integer in big-endian order.
+                BEGIN UNCHECKED
+                    FOR LOCAL i := 0 AS INT TO 7
+                        SELF:_keyBuffer[i] := (BYTE)(scaled >> ((7 - i) * 8))
+                    NEXT
+                END UNCHECKED
+                IF scaled >= 0
+                    SELF:_keyBuffer[0] |= 0x80
+                ELSE
+                    SELF:_keyBuffer[0] := (BYTE)_AND(SELF:_keyBuffer[0], 0x7f)
+                ENDIF
+            ENDIF
+            Array.Copy(SELF:_keyBuffer, 0, buffer, offset, 8)
+            RETURN TRUE
+
         PRIVATE METHOD _getNumFieldValue(sourceIndex AS LONG, byteArray AS BYTE[]) AS LOGIC
             LOCAL oValue := SELF:_oRdd:GetValue(_SingleField+1) AS OBJECT
             LOCAL offSet := 0 AS LONG

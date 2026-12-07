@@ -363,7 +363,7 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
     RETURN
 
 
-INTERNAL CLASS SqlAlterFileSwapState
+INTERNAL CLASS SqlTableFileSwap
     INTERNAL OldFile AS STRING
     INTERNAL OldMemo AS STRING
     INTERNAL OldCdx AS STRING
@@ -377,12 +377,14 @@ INTERNAL CLASS SqlAlterFileSwapState
     INTERNAL MemoMoved AS LOGIC
     INTERNAL CdxMoved AS LOGIC
     INTERNAL ReplacementInstalled AS LOGIC
+    INTERNAL ReplacementMemoInstalled AS LOGIC
+    INTERNAL ReplacementCdxInstalled AS LOGIC
     INTERNAL Committed AS LOGIC
 
-    INTERNAL CONSTRUCTOR(oldFile AS STRING, memoExt AS STRING, uniqueToken AS STRING)
+    INTERNAL CONSTRUCTOR(oldFile AS STRING, memoExt AS STRING, uniqueToken AS STRING, stagedPrefix := "_SQLALT" AS STRING)
         LOCAL directory := Path.GetDirectoryName(oldFile) AS STRING
         LOCAL dataExt := Path.GetExtension(oldFile) AS STRING
-        LOCAL tempBase := Path.Combine(directory, "_SQLALT" + uniqueToken) AS STRING
+        LOCAL tempBase := Path.Combine(directory, stagedPrefix + uniqueToken) AS STRING
         LOCAL backupBase := Path.Combine(directory, "_SQLBAK" + uniqueToken) AS STRING
 
         SELF:OldFile := oldFile
@@ -397,8 +399,10 @@ INTERNAL CLASS SqlAlterFileSwapState
         RETURN
 
     INTERNAL METHOD InstallStagedFiles() AS VOID
-        File.Move(SELF:OldFile, SELF:BackupFile)
-        SELF:OriginalMoved := TRUE
+        IF File.Exists(SELF:OldFile)
+            File.Move(SELF:OldFile, SELF:BackupFile)
+            SELF:OriginalMoved := TRUE
+        ENDIF
         IF File.Exists(SELF:OldMemo)
             File.Move(SELF:OldMemo, SELF:BackupMemo)
             SELF:MemoMoved := TRUE
@@ -411,9 +415,11 @@ INTERNAL CLASS SqlAlterFileSwapState
         SELF:ReplacementInstalled := TRUE
         IF File.Exists(SELF:NewMemo)
             File.Move(SELF:NewMemo, SELF:OldMemo)
+            SELF:ReplacementMemoInstalled := TRUE
         ENDIF
         IF File.Exists(SELF:NewCdx)
             File.Move(SELF:NewCdx, SELF:OldCdx)
+            SELF:ReplacementCdxInstalled := TRUE
         ENDIF
         RETURN
 
@@ -431,7 +437,11 @@ INTERNAL CLASS SqlAlterFileSwapState
     INTERNAL METHOD Rollback() AS VOID
         IF SELF:ReplacementInstalled
             DeleteIfExists(SELF:OldFile)
+        ENDIF
+        IF SELF:ReplacementMemoInstalled
             DeleteIfExists(SELF:OldMemo)
+        ENDIF
+        IF SELF:ReplacementCdxInstalled
             DeleteIfExists(SELF:OldCdx)
         ENDIF
         IF SELF:OriginalMoved .AND. File.Exists(SELF:BackupFile)
@@ -905,7 +915,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL oldFile := "" AS STRING
         LOCAL tempAlias := "" AS STRING
-        LOCAL fileSwap := NULL AS SqlAlterFileSwapState
+        LOCAL fileSwap := NULL AS SqlTableFileSwap
         LOCAL tableWasClosed := FALSE AS LOGIC
 
         TRY
@@ -937,7 +947,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL memoExt := (STRING)oRdd:Info(DBI_MEMOEXT, NULL) AS STRING
             LOCAL uniquePart := SqlTemporaryNames.NewToken() AS STRING
             tempAlias := SqlTemporaryNames.NewAliasWithToken("SQLALT", uniquePart)
-            fileSwap := SqlAlterFileSwapState{oldFile, memoExt, uniquePart}
+            fileSwap := SqlTableFileSwap{oldFile, memoExt, uniquePart}
 
             DbCloseArea(table:Name)
             tableWasClosed := TRUE
@@ -1012,7 +1022,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN linkedDbc
 
-    PRIVATE STATIC METHOD StageAlteredTable(fileSwap AS SqlAlterFileSwapState, ;
+    PRIVATE STATIC METHOD StageAlteredTable(fileSwap AS SqlTableFileSwap, ;
         newStruct AS List<SqlFieldDefinition>, tempAlias AS STRING, tableName AS STRING) AS VOID
         IF !DbCreate(fileSwap:NewFile, ToLegacySchema(newStruct))
             THROW Error{"Could not create staged table for ALTER TABLE: " + fileSwap:NewFile}

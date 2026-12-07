@@ -185,6 +185,10 @@ BEGIN NAMESPACE XSharp.RDD
         /// </param>
         /// <returns><c>.T.</c> on success; <c>.F.</c> otherwise.</returns>
         STATIC METHOD AddTable(cFileName AS STRING, cLongName AS STRING, aLongFieldNames AS List<STRING>) AS LOGIC
+            RETURN AddTable(cFileName, cLongName, aLongFieldNames, FALSE)
+
+        PRIVATE STATIC METHOD AddTable(cFileName AS STRING, cLongName AS STRING, aLongFieldNames AS List<STRING>, ;
+            preserveLocks AS LOGIC) AS LOGIC
             // ── Validate pre-conditions ────────────────────────────────────────
             LOCAL oActiveDbc := DbcManager.ActiveDatabase AS DbcDatabase
             IF oActiveDbc == NULL_OBJECT
@@ -237,26 +241,109 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
 
             // ── Register Table + Field records in the DBC, then write the backlink
-            lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName)
+            TRY
+                lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, preserveLocks)
 
-            IF lOk
-                // Back in the user session with area = the DBF.
-                CoreDb.Select(nArea, OUT NULL)
-                LOCAL cRelative AS STRING
-                cRelative := _MakeRelativePath(cFileName, oActiveDbc:FileName)
-                oVfp:WriteBacklink(cRelative)
-                // Flush via IRdd — WriteBacklink wrote directly to the stream;
-                // this ensures any pending record buffer is also committed.
-                IF oVfp IS IRdd VAR oRddFlush
-                    oRddFlush:Flush()
+                IF lOk
+                    // Back in the user session with area = the DBF.
+                    CoreDb.Select(nArea, OUT NULL)
+                    LOCAL cRelative AS STRING
+                    cRelative := _MakeRelativePath(cFileName, oActiveDbc:FileName)
+                    oVfp:WriteBacklink(cRelative)
+                    // Flush via IRdd — WriteBacklink wrote directly to the stream;
+                    // this ensures any pending record buffer is also committed.
+                    IF oVfp IS IRdd VAR oRddFlush .AND. !oRddFlush:Flush()
+                        THROW Error{"Could not flush the database backlink for " + cFileName}
+                    ENDIF
+                    // Reload the DBC in-memory cache so the new table is immediately visible
+                    oActiveDbc:Reload()
                 ENDIF
-                // Reload the DBC in-memory cache so the new table is immediately visible
-                oActiveDbc:Reload()
-            ENDIF
 
-            CoreDb.Select(nArea, OUT NULL)
-            CoreDb.CloseArea()
-            RETURN lOk
+                RETURN lOk
+            FINALLY
+                CoreDb.Select(nArea, OUT NULL)
+                CoreDb.CloseArea()
+            END TRY
+
+        /// <summary>Replaces a table registration and rolls back catalog updates on failure.</summary>
+        PUBLIC STATIC METHOD ReplaceTableRegistration(database AS DbcDatabase, previous AS DbcTable, ;
+            fileName AS STRING, name AS STRING, fields AS List<STRING>, openResult AS System.Action) AS VOID
+            VAR callerSession := RuntimeState.Workareas
+            VAR catalog := DbcDataSession:GetRDD(database:Area)
+            VAR retired := List<DWORD>{}
+            VAR originalRecord := catalog:RecNo
+            VAR lockInfo := DbLockInfo{}
+            lockInfo:Method := DbLockInfo.LockMethod.File
+            LOCAL locked := FALSE AS LOGIC
+            LOCAL started := FALSE AS LOGIC
+            LOCAL initialCount := 0u AS DWORD
+            TRY
+                RuntimeState.SetDataSession(DbcDataSession)
+                IF catalog:Shared
+                    locked := catalog:Lock(REF lockInfo)
+                    IF !locked
+                        THROW Error{"Could not lock the SELECT destination database"}
+                    ENDIF
+                ENDIF
+                initialCount := catalog:RecCount
+                started := TRUE
+                IF previous != NULL
+                    FOR LOCAL recno := 1u AS DWORD TO initialCount
+                        IF !catalog:GoTo(recno)
+                            THROW Error{"Could not read the SELECT destination catalog"}
+                        ENDIF
+                        IF !catalog:Deleted .AND. ((INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) == previous:ObjectID .OR. ;
+                            (INT)catalog:GetValue((INT)DbcObject.POS_PARENTID) == previous:ObjectID)
+                            retired:Add(recno)
+                            IF !catalog:Delete()
+                                THROW Error{"Could not retire the SELECT destination catalog record"}
+                            ENDIF
+                        ENDIF
+                    NEXT
+                    IF !catalog:Flush()
+                        THROW Error{"Could not flush the SELECT destination catalog"}
+                    ENDIF
+                ENDIF
+                RuntimeState.SetDataSession(callerSession)
+                IF !AddTable(fileName, name, fields, TRUE)
+                    THROW Error{"Could not register the SELECT destination " + name}
+                ENDIF
+                openResult()
+            CATCH failure AS Exception
+                IF started
+                    TRY
+                        RuntimeState.SetDataSession(DbcDataSession)
+                        FOR LOCAL recno := initialCount + 1u AS DWORD TO catalog:RecCount
+                            IF !catalog:GoTo(recno) .OR. (!catalog:Deleted .AND. !catalog:Delete())
+                                THROW Error{"Could not remove a partial SELECT catalog record"}
+                            ENDIF
+                        NEXT
+                        FOREACH VAR recno IN retired
+                            IF !catalog:GoTo(recno) .OR. (catalog:Deleted .AND. !catalog:Recall())
+                                THROW Error{"Could not restore a SELECT catalog record"}
+                            ENDIF
+                        NEXT
+                        IF !catalog:Flush()
+                            THROW Error{"Could not flush the restored SELECT catalog"}
+                        ENDIF
+                        database:Reload()
+                    CATCH recovery AS Exception
+                        THROW AggregateException{"SELECT catalog recovery failed", failure, recovery}
+                    END TRY
+                ENDIF
+                THROW
+            FINALLY
+                TRY
+                    RuntimeState.SetDataSession(DbcDataSession)
+                    catalog:GoTo(originalRecord)
+                    IF locked
+                        catalog:UnLock(NULL)
+                    ENDIF
+                FINALLY
+                    RuntimeState.SetDataSession(callerSession)
+                END TRY
+            END TRY
+            RETURN
 
         /// <summary>
         /// Core DBC registration logic: appends a Table record and one Field record per
@@ -264,39 +351,40 @@ BEGIN NAMESPACE XSharp.RDD
         /// Called from both <c>AddTable</c> overloads so the write logic is not duplicated.
         /// </summary>
         PRIVATE STATIC METHOD _RegisterTableInDbc(oActiveDbc AS DbcDatabase, ;
-                cLongName AS STRING, aFieldNames AS List<STRING>, cFileName := "" AS STRING) AS LOGIC
+                cLongName AS STRING, aFieldNames AS List<STRING>, cFileName AS STRING, preserveLocks AS LOGIC) AS LOGIC
             RETURN DbcManager.DoForDatabase({ =>
                 LOCAL nOld AS DWORD
                 CoreDb.Select(oActiveDbc:Area, OUT nOld)
 
-                // Determine the next free OBJECTID from the last record.
-                // A valid DBC always has at least the built-in Database records.
-                CoreDb.GoBottom()
-                LOCAL nNextId AS INT
-                IF CoreDb.Eof()
-                    nNextId := 1
-                ELSE
-                    LOCAL oIdVal := NULL AS OBJECT
-                    CoreDb.FieldGet(DbcObject.POS_OBJECTID, REF oIdVal)
-                    nNextId := ((INT) oIdVal) + 1
-                ENDIF
+                VAR catalog := RuntimeState.Workareas:CurrentWorkarea
+                LOCAL nNextId := 1 AS INT
+                FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
+                    IF !catalog:GoTo(recno)
+                        THROW Error{"Could not read database object IDs"}
+                    ENDIF
+                    nNextId := Math.Max(nNextId, (INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) + 1)
+                NEXT
                 LOCAL nTableId := nNextId AS INT
 
                 // ── Table record ───────────────────────────────────────────────
-                _writeRecord(<OBJECT>{ nTableId, 1, DbcObject.NAME_TABLE, cLongName })
+                _writeRecord(<OBJECT>{ nTableId, 1, DbcObject.NAME_TABLE, cLongName }, preserveLocks)
                 IF !String.IsNullOrEmpty(cFileName)
                     LOCAL props := DatabasePropertyCollection{} AS DatabasePropertyCollection
                     props:Add(DatabasePropertyType.Path, _MakeRelativePath(oActiveDbc:FileName, cFileName))
-                    CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, props:SaveToMemo())
+                    IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, props:SaveToMemo())
+                        THROW Error{"Could not write database catalog properties"}
+                    ENDIF
                 ENDIF
 
                 // ── Field records — one per column in DBF position order ────────
                 FOREACH VAR cFldName IN aFieldNames
                     nNextId += 1
-                    _writeRecord(<OBJECT>{ nNextId, nTableId, DbcObject.NAME_FIELD, cFldName })
+                    _writeRecord(<OBJECT>{ nNextId, nTableId, DbcObject.NAME_FIELD, cFldName }, preserveLocks)
                 NEXT
 
-                CoreDb.Commit()
+                IF !CoreDb.Commit()
+                    THROW Error{"Could not commit the database catalog"}
+                ENDIF
                 CoreDb.Select(nOld, OUT NULL)
                 RETURN TRUE
                 })
@@ -690,10 +778,14 @@ BEGIN NAMESPACE XSharp.RDD
                 })
 
 
-        PRIVATE STATIC METHOD _writeRecord(data as OBJECT[]) as void
-            CoreDb.Append(TRUE)
+        PRIVATE STATIC METHOD _writeRecord(data AS OBJECT[], preserveLocks := FALSE AS LOGIC) AS VOID
+            IF !CoreDb.Append(!preserveLocks)
+                THROW Error{"Could not append database catalog record"}
+            ENDIF
             FOR var nField := 0 to data:Length-1
-                CoreDb.FieldPut((DWORD) nField+1, data[nField])
+                IF !CoreDb.FieldPut((DWORD)nField + 1, data[nField])
+                    THROW Error{"Could not write database catalog record"}
+                ENDIF
             NEXT
             RETURN
         PRIVATE STATIC _dbcFields as RddFieldInfo[]

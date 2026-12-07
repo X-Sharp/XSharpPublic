@@ -17,7 +17,6 @@
 [P1][TESTS] Add DDL/DML negative, cleanup, and dual-mode tests as the parity fixes land.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [P1][OPTIMIZER] Make SQL duplicate keys and optimized lookups use consistent equality and hashing.
-[P1][SELECT] Preserve existing DBF and DBC destinations when SELECT INTO TABLE replacement fails.
 [P1][COMPILER] Restore published caller locals after exceptions from decorated SQL calls.
 [P2][SELECT] Make predicate errors consistent across WHERE, HAVING, and JOIN evaluation paths.
 [P2][SELECT] Verify and preserve fractional Double values when UNION widens mixed Integer and Double columns.

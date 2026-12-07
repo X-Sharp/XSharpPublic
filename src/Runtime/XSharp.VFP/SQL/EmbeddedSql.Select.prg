@@ -1211,13 +1211,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     STATIC METHOD CopySelectCursorToTable(cursorName AS STRING, selectCtx AS FoxSelectContext, ;
         resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
-        LOCAL tablePath := SqlTableFiles.ResolveTablePath(selectCtx:TargetTable) AS STRING
+        LOCAL tablePath := Path.GetFullPath(SqlTableFiles.ResolveTablePath(selectCtx:TargetTable)) AS STRING
         LOCAL hasTargetDatabase := !String.IsNullOrEmpty(selectCtx:TargetDatabase) AS LOGIC
         LOCAL targetDbc := NULL_OBJECT AS XSharp.RDD.DbcDatabase
         LOCAL openedTargetDbc := FALSE AS LOGIC
         LOCAL previousDbc := XSharp.RDD.DbcManager.ActiveDatabase AS XSharp.RDD.DbcDatabase
         LOCAL switchedDbc := FALSE AS LOGIC
-        LOCAL createdTargetFile := FALSE AS LOGIC
+        VAR areaScope := SqlWorkAreaScope.Capture()
+        LOCAL swap := NULL AS SqlTableFileSwap
+        LOCAL stageAlias := "" AS STRING
+        LOCAL targetOpening := FALSE AS LOGIC
+        LOCAL alternatePath := "" AS STRING
+        VAR closedAreas := List<Tuple<DWORD,STRING,STRING,DWORD,LOGIC,LOGIC,STRING>>{}
         LOCAL succeeded := FALSE AS LOGIC
         LOCAL longTableName := Path.GetFileNameWithoutExtension(tablePath) AS STRING
         LOCAL openAlias := longTableName AS STRING
@@ -1241,25 +1246,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
 
-            VAR existingTargetRdd := SqlWorkarea.TryGetRdd(openAlias)
-            IF existingTargetRdd != NULL
-                RuntimeState.Workareas:CloseArea(existingTargetRdd:Area)
-            ENDIF
-            SqlTableFiles.CloseWorkAreasForPath(tablePath)
-
             IF existingDbcTable != NULL_OBJECT
-                IF !String.IsNullOrEmpty(existingDbcTable:Path)
-                    SqlTableFiles.CloseWorkAreasForPath(SqlTableFiles.ResolveDbcTablePath(targetDbc, existingDbcTable, longTableName))
-                ENDIF
-                XSharp.RDD.DbcManager.Activate(targetDbc)
-                switchedDbc := TRUE
-                IF !XSharp.RDD.DbcManager.RemoveTable(existingDbcTable:ObjectName, FALSE, FALSE)
-                    THROW Error{"Could not replace existing table '" + longTableName + "' in database " + targetDbc:Name}
+                VAR registeredPath := Path.GetFullPath(SqlTableFiles.ResolveDbcTablePath(targetDbc, existingDbcTable, longTableName))
+                IF !String.Equals(registeredPath, Path.GetFullPath(tablePath), StringComparison.OrdinalIgnoreCase)
+                    alternatePath := registeredPath
                 ENDIF
             ENDIF
-
-            IF File.Exists(tablePath)
-                SqlTableFiles.DeleteTableFiles(tablePath)
+            IF targetDbc != NULL_OBJECT
+                FOREACH VAR registered IN targetDbc:Tables
+                    IF registered != existingDbcTable
+                        VAR registeredPath := SqlTableFiles.ResolveDbcTablePath(targetDbc, registered, registered:ObjectName)
+                        IF String.Equals(Path.GetFullPath(registeredPath), Path.GetFullPath(tablePath), StringComparison.OrdinalIgnoreCase)
+                            THROW Error{"SELECT destination belongs to another database table: " + registered:ObjectName}
+                        ENDIF
+                    ENDIF
+                NEXT
             ENDIF
 
             VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
@@ -1283,12 +1284,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
 
-            IF !DbCreate(tablePath, ToLegacySchema(fieldList), "DBFVFP", TRUE, openAlias)
-                THROW Error{"Could not create SELECT INTO TABLE target: " + tablePath}
+            VAR token := SqlTemporaryNames.NewToken()
+            swap := SqlTableFileSwap{tablePath, ".FPT", token, "_SQLSEL"}
+            stageAlias := SqlTemporaryNames.NewAliasWithToken("SQLSEL", token)
+            IF !DbCreate(swap:NewFile, ToLegacySchema(fieldList), "DBFVFP", TRUE, stageAlias)
+                THROW Error{"Could not stage SELECT INTO TABLE target: " + tablePath}
             ENDIF
-            createdTargetFile := TRUE
 
-            VAR targetRdd := SqlWorkarea.GetRddRequired(openAlias, "SELECT INTO TABLE target")
+            VAR targetRdd := SqlWorkarea.GetRddRequired(stageAlias, "SELECT INTO TABLE stage")
             VAR columnTypes := BuildColumnFieldTypes(fieldList)
             LOCAL rowValues := USUAL[]{colCount} AS USUAL[]
             cursorRdd:GoTop()
@@ -1302,37 +1305,70 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             NEXT
 
+            IF !targetRdd:Flush()
+                THROW Error{"Could not flush SELECT INTO TABLE stage: " + tablePath}
+            ENDIF
+            IF !RuntimeState.Workareas:CloseArea(targetRdd:Area)
+                THROW Error{"Could not close the staged SELECT destination"}
+            ENDIF
+            FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
+                VAR rdd := RuntimeState.Workareas:GetRDD(area)
+                IF rdd == NULL
+                    LOOP
+                ENDIF
+                VAR path := (STRING)rdd:Info(DBI_FULLPATH, NULL)
+                IF !String.Equals(rdd:Alias, openAlias, StringComparison.OrdinalIgnoreCase) .AND. ;
+                    !String.Equals(path, tablePath, StringComparison.OrdinalIgnoreCase) .AND. ;
+                    (String.IsNullOrEmpty(alternatePath) .OR. !String.Equals(path, alternatePath, StringComparison.OrdinalIgnoreCase))
+                    LOOP
+                ENDIF
+                closedAreas:Add(Tuple.Create(area, rdd:Alias, path, rdd:RecNo, rdd:Shared, (LOGIC)rdd:Info(DBI_READONLY, NULL), rdd:Driver))
+                IF !RuntimeState.Workareas:CloseArea(area)
+                    THROW Error{"Could not close a SELECT destination work area: " + rdd:Alias}
+                ENDIF
+            NEXT
+            swap:InstallStagedFiles()
+            targetOpening := TRUE
             IF targetDbc != NULL_OBJECT
-                RuntimeState.Workareas:CloseArea(targetRdd:Area)
                 XSharp.RDD.DbcManager.Activate(targetDbc)
                 switchedDbc := TRUE
-                IF !XSharp.RDD.DbcManager.AddTable(tablePath, longTableName, longFieldNames)
-                    THROW Error{"Could not add table '" + longTableName + "' to database " + targetDbc:Name}
-                ENDIF
-                IF !DbUseArea(TRUE, "DBFVFP", tablePath, openAlias, TRUE, FALSE)
-                    THROW Error{"Could not reopen SELECT INTO TABLE target: " + openAlias}
-                ENDIF
-                targetRdd := SqlWorkarea.GetRddRequired(openAlias, "SELECT INTO TABLE target")
+                XSharp.RDD.DbcManager.ReplaceTableRegistration(targetDbc, existingDbcTable, tablePath, longTableName, longFieldNames, ;
+                    { => OpenSelectTableDestination(tablePath, openAlias, alternatePath) })
+            ELSE
+                OpenSelectTableDestination(tablePath, openAlias, "")
             ENDIF
-
-            SqlWorkarea.SelectAreaFast(targetRdd:Area)
-            targetRdd:GoTop()
+            swap:CommitBackups()
             SetSqlTally(rowCount)
             succeeded := TRUE
-        CATCH
-            IF createdTargetFile
-                VAR failedRdd := SqlWorkarea.TryGetRdd(openAlias)
-                IF failedRdd != NULL
-                    RuntimeState.Workareas:CloseArea(failedRdd:Area)
+        CATCH failure AS Exception
+            TRY
+                IF targetOpening
+                    VAR failedRdd := SqlWorkarea.TryGetRdd(openAlias)
+                    IF failedRdd != NULL
+                        RuntimeState.Workareas:CloseArea(failedRdd:Area)
+                    ENDIF
                 ENDIF
-                SqlTableFiles.CloseWorkAreasForPath(tablePath)
-                SqlTableFiles.DeleteTableFiles(tablePath)
-            ENDIF
-            IF openedTargetDbc .AND. targetDbc != NULL_OBJECT
-                XSharp.RDD.DbcManager.Close(targetDbc:Name)
-            ENDIF
+                swap?:Rollback()
+                FOREACH VAR closed IN closedAreas
+                    SqlWorkarea.SelectAreaFast(closed:Item1)
+                    IF !DbUseArea(FALSE, closed:Item7, closed:Item3, closed:Item2, closed:Item5, closed:Item6)
+                        THROW Error{"Could not restore SELECT destination work area: " + closed:Item2}
+                    ENDIF
+                    SqlWorkarea.GetRddRequired(closed:Item2, "restored SELECT destination"):GoTo(closed:Item4)
+                NEXT
+            CATCH recovery AS Exception
+                THROW AggregateException{"SELECT INTO TABLE recovery failed", failure, recovery}
+            FINALLY
+                areaScope:Restore()
+                IF openedTargetDbc .AND. targetDbc != NULL_OBJECT
+                    XSharp.RDD.DbcManager.Close(targetDbc:Name)
+                ENDIF
+            END TRY
             THROW
         FINALLY
+            IF swap != NULL
+                SqlTableFiles.CloseAndDeleteCursor(stageAlias, swap:NewFile)
+            ENDIF
             IF switchedDbc
                 IF !succeeded .OR. previousDbc != NULL_OBJECT .OR. !openedTargetDbc
                     XSharp.RDD.DbcManager.Activate(previousDbc)
@@ -1341,6 +1377,43 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 XSharp.RDD.DbcManager.Activate(targetDbc)
             ENDIF
         END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD OpenSelectTableDestination(tablePath AS STRING, openAlias AS STRING, alternatePath AS STRING) AS VOID
+        IF !DbUseArea(TRUE, "DBFVFP", tablePath, openAlias, TRUE, FALSE)
+            THROW Error{"Could not reopen SELECT INTO TABLE target: " + openAlias}
+        ENDIF
+        VAR result := SqlWorkarea.GetRddRequired(openAlias, "SELECT INTO TABLE destination")
+        IF !result:GoTop()
+            THROW Error{"Could not position SELECT INTO TABLE target: " + openAlias}
+        ENDIF
+        IF !String.IsNullOrEmpty(alternatePath) .AND. File.Exists(alternatePath)
+            VAR alternateAlias := SqlTemporaryNames.NewAlias("SQLOLD")
+            VAR scope := SqlWorkAreaScope.Capture()
+            TRY
+                IF !DbUseArea(TRUE, "DBFVFP", alternatePath, alternateAlias, FALSE, FALSE)
+                    THROW Error{"Could not detach the previous SELECT destination: " + alternatePath}
+                ENDIF
+                VAR alternate := SqlWorkarea.GetRddRequired(alternateAlias, "previous SELECT destination")
+                IF !(alternate IS IVfpLinked VAR linked)
+                    THROW Error{"Could not detach the previous SELECT destination: " + alternatePath}
+                ENDIF
+                VAR previousLink := linked:DbcName
+                TRY
+                    linked:WriteBacklink("")
+                    IF !alternate:Flush()
+                        THROW Error{"Could not flush the previous SELECT destination: " + alternatePath}
+                    ENDIF
+                CATCH
+                    linked:WriteBacklink(previousLink)
+                    alternate:Flush()
+                    THROW
+                END TRY
+            FINALLY
+                DbCloseArea(alternateAlias)
+                scope:Restore()
+            END TRY
+        ENDIF
         RETURN
 
 END CLASS

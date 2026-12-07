@@ -710,9 +710,23 @@ FUNCTION TestSelectIntoTable() AS VOID
         INSERT INTO sql_table_source VALUES (1, "One")
         INSERT INTO sql_table_source VALUES (2, NULL)
         INSERT INTO sql_table_source VALUES (3, "Three")
-        CREATE TABLE (tablePath) (OldValue I)
-        INSERT INTO FoxSqlIntoTableTest VALUES (99)
+        CREATE TABLE (tablePath) (OldValue I, OldMemo M)
+        INSERT INTO FoxSqlIntoTableTest VALUES (99, "original memo")
         USE IN FoxSqlIntoTableTest
+
+        LOCAL blockedSwap := FALSE AS LOGIC
+        VAR lockedTable := System.IO.File.Open(System.IO.Path.ChangeExtension(tablePath, ".FPT"), System.IO.FileMode.Open, ;
+            System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite)
+        TRY
+            SELECT Id, Label FROM sql_table_source INTO TABLE (tablePath)
+        CATCH AS System.IO.IOException
+            blockedSwap := TRUE
+        FINALLY
+            lockedTable:Dispose()
+        END TRY
+        Xunit.Assert.True(blockedSwap)
+        Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "FoxSqlIntoTableTest", TRUE, FALSE))
+        VerifyTable(1, "A blocked SELECT destination swap must preserve original rows", TRUE, {{99, "original memo"}})
 
         SELECT Id, Label FROM sql_table_source INTO TABLE (tablePath) ORDER BY Id DESC
         IF !Used("FoxSqlIntoTableTest") .OR. Alias() != "FOXSQLINTOTABLETEST" .OR. ;
@@ -726,6 +740,24 @@ FUNCTION TestSelectIntoTable() AS VOID
         IF !Used("sql_table_source")
             THROW Exception{"SELECT INTO TABLE should leave its source cursor open"}
         ENDIF
+
+        LOCAL stageFailed := FALSE AS LOGIC
+        LOCAL failStage := { sender, args =>
+            IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate .AND. ;
+                sender:Alias:StartsWith("SQLSEL", StringComparison.OrdinalIgnoreCase)
+                THROW InvalidOperationException{"Injected SELECT destination stage failure"}
+            ENDIF
+        } AS XSharp.DbNotifyEventHandler
+        CoreDb.Notify += failStage
+        TRY
+            SELECT Id FROM sql_table_source INTO TABLE (emptyTablePath)
+        CATCH AS Exception
+            stageFailed := TRUE
+        FINALLY
+            CoreDb.Notify -= failStage
+        END TRY
+        Xunit.Assert.True(stageFailed)
+        Xunit.Assert.False(System.IO.File.Exists(emptyTablePath))
 
         SELECT Id, Label FROM sql_table_source WHERE Id < 0 INTO TABLE (emptyTablePath)
         IF Alias() != "FOXSQLINTOTABLEEMPTYTEST" .OR. RecCount() != 0 .OR. ;
@@ -8021,6 +8053,34 @@ FUNCTION TestSelectOptionsParity() AS VOID
         SELECT Id FROM opt_src WHERE Id = 2 INTO TABLE tbl_active DATABASE OptDbOne
         VerifyTable(1, "SET SAFETY OFF should replace existing DBC table cleanly", TRUE, {{2}})
         Xunit.Assert.NotNull(XSharp.RDD.DbcManager.ActiveDatabase:FindTable("tbl_active"))
+
+        VAR originalTable := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("tbl_active")
+        Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", System.IO.Path.Combine(testDir, "tbl_active.DBF"), "tbl_active", TRUE, FALSE))
+        VAR savedArea := VoDbGetSelect()
+        LOCAL reopenFailed := FALSE AS LOGIC
+        LOCAL injectReopenFailure := TRUE AS LOGIC
+        LOCAL failReopen := { sender, args =>
+            IF injectReopenFailure .AND. args:Type == XSharp.RDD.Enums.DbNotificationType.FileOpen .AND. ;
+                String.Equals(sender:Alias, "tbl_active", StringComparison.OrdinalIgnoreCase)
+                injectReopenFailure := FALSE
+                THROW InvalidOperationException{"Injected SELECT destination reopen failure"}
+            ENDIF
+        } AS XSharp.DbNotifyEventHandler
+        CoreDb.Notify += failReopen
+        TRY
+            SELECT Id FROM opt_src WHERE Id = 1 INTO TABLE tbl_active DATABASE OptDbOne
+        CATCH AS Exception
+            reopenFailed := TRUE
+        FINALLY
+            CoreDb.Notify -= failReopen
+        END TRY
+        Xunit.Assert.True(reopenFailed)
+        Xunit.Assert.False(injectReopenFailure)
+        VAR restoredTable := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("tbl_active")
+        Xunit.Assert.Equal(originalTable:ObjectID, restoredTable:ObjectID)
+        Xunit.Assert.Equal(savedArea, VoDbGetSelect())
+        Xunit.Assert.Equal("TBL_ACTIVE", Alias())
+        VerifyTable(1, "Failed SELECT INTO TABLE must restore original rows", TRUE, {{2}})
 
         // 9. Failure cleanup: missing DBC leaves no orphaned DBF and restores work area and active DBC.
         DbSelectArea("opt_src")

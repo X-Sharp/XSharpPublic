@@ -26,7 +26,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL branchAliases := List<STRING>{branchContexts:Count} AS List<STRING>
         LOCAL branchPaths := List<STRING>{branchContexts:Count} AS List<STRING>
         LOCAL unionRows := NULL AS List<USUAL[]>
-        LOCAL mergedStruct := NULL AS ARRAY
+        LOCAL mergedStruct := NULL AS SqlFieldDefinition[]
         LOCAL resultAlias := "QUERYRESULT" AS STRING
         IF !String.IsNullOrEmpty(AllTrim(selectCtx:TargetCursor))
             resultAlias := AllTrim(selectCtx:TargetCursor)
@@ -48,10 +48,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 VAR branchRdd := SqlWorkarea.GetRddRequired(branchAlias, "UNION branch cursor")
                 branchPaths[branchIndex] := (STRING)branchRdd:Info(DBI_FULLPATH, NULL)
                 SqlWorkarea.SelectAreaFast(branchRdd:Area)
-                VAR branchStruct := DbStruct()
+                VAR branchStruct := ReadSqlSchema(branchRdd)
 
                 IF branchIndex == 0
-                    mergedStruct := CloneUnionSchema(branchStruct)
+                    mergedStruct := branchStruct
                     unionRows := ReadUnionRows(branchRdd, mergedStruct)
                 ELSE
                     MergeUnionSchemas(mergedStruct, branchStruct)
@@ -79,7 +79,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             LOCAL tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf") AS STRING
             TRY
-                IF !DbCreate(tempPath, mergedStruct, "DBFVFP", existingResultArea == 0, resultAlias)
+                IF !DbCreate(tempPath, ToLegacySchema(mergedStruct), "DBFVFP", existingResultArea == 0, resultAlias)
                     THROW Error{"Could not create UNION result table: " + resultAlias}
                 ENDIF
 
@@ -123,7 +123,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN uniqueRows
 
-    PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, firstStruct AS ARRAY, ;
+    PRIVATE STATIC METHOD WriteOrderedUnionRows(resultRdd AS IRdd, firstStruct AS SqlFieldDefinition[], ;
         columnTypes AS STRING[], unionRows AS List<USUAL[]>, orderByClause AS IList<FoxOrderByItem>, ;
         longFieldNames := NULL AS List<STRING>) AS VOID
         LOCAL orderCount := orderByClause:Count AS INT
@@ -147,9 +147,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD ReadUnionRows(branchRdd AS IRdd, schema AS ARRAY) AS List<USUAL[]>
+    PRIVATE STATIC METHOD ReadUnionRows(branchRdd AS IRdd, schema AS SqlFieldDefinition[]) AS List<USUAL[]>
         LOCAL rows := List<USUAL[]>{} AS List<USUAL[]>
-        LOCAL fieldCount := (INT)ALen(schema) AS INT
+        LOCAL fieldCount := schema:Length AS INT
         branchRdd:GoTop()
         DO WHILE !branchRdd:EoF
             LOCAL values := USUAL[]{fieldCount} AS USUAL[]
@@ -166,40 +166,28 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDDO
         RETURN rows
 
-    PRIVATE STATIC METHOD CloneUnionSchema(sourceSchema AS ARRAY) AS ARRAY
-        LOCAL cloned := {} AS ARRAY
-        FOR LOCAL i := 1 AS DWORD TO sourceSchema:Length
-            LOCAL field := (ARRAY)sourceSchema[i] AS ARRAY
-            LOCAL flags := IIF(field:Length >= 6, (LONG)field[6], 0) AS LONG
-            LOCAL caption := IIF(field:Length >= 5, field[5], field[1]) AS USUAL
-            AAdd(cloned, {field[1], field[2], field[3], field[4], caption, flags})
-        NEXT
-        RETURN cloned
-
-    PRIVATE STATIC METHOD MergeUnionSchemas(mergedSchema AS ARRAY, nextSchema AS ARRAY) AS VOID
+    PRIVATE STATIC METHOD MergeUnionSchemas(mergedSchema AS SqlFieldDefinition[], nextSchema AS SqlFieldDefinition[]) AS VOID
         IF mergedSchema:Length != nextSchema:Length
             THROW Error{"UNION branches must return the same number of columns"}
         ENDIF
         FOR LOCAL fieldIndex := 1 AS DWORD TO mergedSchema:Length
-            LOCAL firstField := (ARRAY)mergedSchema[fieldIndex] AS ARRAY
-            LOCAL nextField := (ARRAY)nextSchema[fieldIndex] AS ARRAY
+            LOCAL firstField := mergedSchema[fieldIndex] AS SqlFieldDefinition
+            LOCAL nextField := nextSchema[fieldIndex] AS SqlFieldDefinition
             IF !TryWidenFieldDefinitions(firstField, nextField, OUT VAR mergedField)
-                LOCAL firstType := ((STRING)firstField[2]):ToUpperInvariant() AS STRING
-                LOCAL nextType := ((STRING)nextField[2]):ToUpperInvariant() AS STRING
+                LOCAL firstType := firstField:TypeCode AS STRING
+                LOCAL nextType := nextField:TypeCode AS STRING
                 THROW Error{"UNION column " + fieldIndex:ToString() + " has incompatible types " + firstType + " and " + nextType}
             ENDIF
-            firstField[2] := mergedField[2]
-            firstField[3] := mergedField[3]
-            firstField[4] := mergedField[4]
-            firstField[6] := mergedField[6]
+            mergedSchema[fieldIndex] := SqlFieldDefinition{firstField:Name, mergedField:Descriptor, ;
+                mergedField:Width, mergedField:Decimals, firstField:Alias, (LONG)mergedField:Flags}
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD ResolveUnionOrderField(expression AS SqlExpressionContext, schema AS ARRAY, ;
+    PRIVATE STATIC METHOD ResolveUnionOrderField(expression AS SqlExpressionContext, schema AS SqlFieldDefinition[], ;
         longFieldNames := NULL AS List<STRING>) AS INT
         LOCAL requestedName := AllTrim(expression:ToString()) AS STRING
         IF Int32.TryParse(requestedName, OUT VAR ordinal)
-            IF ordinal >= 1 .AND. ordinal <= ALen(schema)
+            IF ordinal >= 1 .AND. ordinal <= schema:Length
                 RETURN ordinal
             ENDIF
             THROW Error{"UNION ORDER BY ordinal is outside the result column range"}
@@ -208,10 +196,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             requestedName := nameExpression:Name
         ENDIF
         FOR LOCAL fieldIndex := 1 AS INT TO (INT)schema:Length
-            LOCAL field := (ARRAY)schema[fieldIndex] AS ARRAY
-            IF String.Equals((STRING)field[1], requestedName, StringComparison.OrdinalIgnoreCase) .OR. ;
-               (field:Length >= 5 .AND. field[5] IS STRING VAR fieldAlias .AND. ;
-                String.Equals(fieldAlias, requestedName, StringComparison.OrdinalIgnoreCase)) .OR. ;
+            LOCAL field := schema[fieldIndex] AS SqlFieldDefinition
+            IF String.Equals(field:Name, requestedName, StringComparison.OrdinalIgnoreCase) .OR. ;
+               (String.Equals(field:Alias, requestedName, StringComparison.OrdinalIgnoreCase)) .OR. ;
                (longFieldNames != NULL .AND. fieldIndex <= longFieldNames:Count .AND. ;
                 String.Equals(longFieldNames[fieldIndex - 1], requestedName, StringComparison.OrdinalIgnoreCase))
                 RETURN fieldIndex

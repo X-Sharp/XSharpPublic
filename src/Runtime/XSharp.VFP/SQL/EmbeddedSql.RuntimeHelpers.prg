@@ -11,8 +11,77 @@ USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Support
+USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.VFP
+
+INTERNAL SEALED CLASS SqlFieldDefinition
+    INTERNAL INITONLY Name AS STRING
+    INTERNAL INITONLY Descriptor AS STRING
+    INTERNAL INITONLY Width AS INT
+    INTERNAL INITONLY Decimals AS INT
+    INTERNAL INITONLY Alias AS STRING
+    INTERNAL INITONLY Flags AS DBFFieldFlags
+    INTERNAL PROPERTY TypeCode AS STRING GET IIF(String.IsNullOrEmpty(SELF:Descriptor), "", SELF:Descriptor:Substring(0, 1):ToUpperInvariant())
+    INTERNAL PROPERTY FieldType AS DbFieldType GET IIF(String.IsNullOrEmpty(SELF:TypeCode), DbFieldType.Unknown, (DbFieldType)(BYTE)SELF:TypeCode[0])
+
+    INTERNAL CONSTRUCTOR(name AS STRING, descriptor AS STRING, width AS INT, decimals AS INT, alias AS STRING, flags AS LONG)
+        SELF:Name := name
+        SELF:Descriptor := descriptor
+        SELF:Width := width
+        SELF:Decimals := decimals
+        SELF:Alias := alias
+        SELF:Flags := (DBFFieldFlags)flags
+        RETURN
+
+    INTERNAL STATIC METHOD FromLegacy(field AS ARRAY) AS SqlFieldDefinition
+        IF field == NULL
+            RETURN NULL
+        ENDIF
+        RETURN SqlFieldDefinition{(STRING)field[1], (STRING)field[2], (INT)field[3], (INT)field[4], ;
+            IIF(field:Length >= 5, (STRING)field[5], (STRING)field[1]), ;
+            IIF(field:Length >= 6, (LONG)field[6], 0)}
+
+    INTERNAL METHOD ToLegacy() AS ARRAY
+        RETURN {SELF:Name, SELF:Descriptor, SELF:Width, SELF:Decimals, SELF:Alias, (LONG)SELF:Flags}
+END CLASS
+
+PARTIAL STATIC CLASS FoxEmbeddedSQL
+    PRIVATE STATIC METHOD ReadSqlField(rdd AS IRdd, position AS INT) AS SqlFieldDefinition
+        VAR field := rdd:GetField(position)
+        IF field != NULL
+            RETURN SqlFieldDefinition{field:Name, field:FieldTypeStr, field:Length, field:Decimals, ;
+                field:Alias ?? field:Name, (LONG)field:Flags}
+        ENDIF
+        VAR scope := SqlWorkAreaScope.Capture()
+        TRY
+            SqlWorkarea.SelectAreaFast(rdd:Area)
+            RETURN SqlFieldDefinition.FromLegacy(DbStruct()[position])
+        FINALLY
+            scope:Restore()
+        END TRY
+
+    INTERNAL STATIC METHOD ReadSqlSchema(rdd AS IRdd) AS SqlFieldDefinition[]
+        VAR fields := SqlFieldDefinition[]{rdd:FieldCount}
+        FOR LOCAL position := 1 AS INT TO fields:Length
+            fields[position] := ReadSqlField(rdd, position)
+        NEXT
+        RETURN fields
+
+    PRIVATE STATIC METHOD ReadLegacySchema(schema AS ARRAY) AS SqlFieldDefinition[]
+        VAR fields := SqlFieldDefinition[]{ALen(schema)}
+        FOR LOCAL position := 1 AS INT TO fields:Length
+            fields[position] := SqlFieldDefinition.FromLegacy(schema[position])
+        NEXT
+        RETURN fields
+
+    INTERNAL STATIC METHOD ToLegacySchema(fields AS IEnumerable<SqlFieldDefinition>) AS ARRAY
+        LOCAL schema := {} AS ARRAY
+        FOREACH VAR field IN fields
+            AAdd(schema, field:ToLegacy())
+        NEXT
+        RETURN schema
+END CLASS
 
 /// <summary>
 /// Centralized file resolution and temporary DBF/FPT/CDX cleanup helpers
@@ -477,8 +546,8 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         LOCAL wasEof := baseRdd:EoF AS LOGIC
         TRY
             SqlWorkarea.SelectAreaFast(baseRdd:Area)
-            VAR sourceStruct := DbStruct()
-            IF !DbCreate(tempPath, sourceStruct, "DBFVFP", TRUE, cloneAlias)
+            VAR sourceStruct := FoxEmbeddedSQL.ReadSqlSchema(baseRdd)
+            IF !DbCreate(tempPath, FoxEmbeddedSQL.ToLegacySchema(sourceStruct), "DBFVFP", TRUE, cloneAlias)
                 THROW Error{"Could not create temporary snapshot for source: " + baseRdd:Alias}
             ENDIF
             VAR cloneRdd := SqlWorkarea.GetRddRequired(cloneAlias, "source snapshot")

@@ -92,7 +92,7 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL TempPath AS STRING
     INTERNAL SelfReplacing AS LOGIC
     INTERNAL ExistingResultArea AS DWORD
-    INTERNAL FieldList AS ARRAY
+    INTERNAL FieldList AS SqlFieldDefinition[]
     INTERNAL Projections AS List<SqlSelectProjection>
     INTERNAL HasDynamicProjections AS LOGIC
     INTERNAL UnresolvedDynamicCount AS INT
@@ -118,7 +118,7 @@ INTERNAL CLASS SqlSelectExecutionState
     INTERNAL ChildCorrelationScope AS SqlCorrelationScope
     INTERNAL SourceSet AS SqlSelectSourceSet
     INTERNAL SourceWorkAreaScope AS SqlSourceWorkAreaScope
-    INTERNAL TableNames AS ARRAY
+    INTERNAL TableNames AS IList<STRING>
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL WherePlan AS SqlSelectWherePlan
     INTERNAL JoinPlan AS SqlSelectJoinPlan
@@ -370,9 +370,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD IsSourceTableName(tableNames AS ARRAY, candidate AS STRING) AS LOGIC
-        FOR LOCAL i := 1 AS DWORD TO ALen(tableNames)
-            IF String.Equals((STRING)tableNames[i], candidate, StringComparison.OrdinalIgnoreCase)
+    PRIVATE STATIC METHOD IsSourceTableName(tableNames AS IList<STRING>, candidate AS STRING) AS LOGIC
+        FOR LOCAL i := 1 AS DWORD TO tableNames:Count
+            IF String.Equals(tableNames[(INT)i - 1], candidate, StringComparison.OrdinalIgnoreCase)
                 RETURN TRUE
             ENDIF
         NEXT
@@ -408,7 +408,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         LOCAL hasStarSelection := ContainsWildcardSelection(selectCtx:SelectList) AS LOGIC
         LOCAL sourceSet := PrepareSelectSources(selectCtx:TableList) AS SqlSelectSourceSet
-        LOCAL tableNames := sourceSet:TableNames AS ARRAY
+        LOCAL tableNames := sourceSet:TableNames AS IList<STRING>
 
         LOCAL resultTable := "QUERYRESULT" AS STRING
         IF !String.IsNullOrEmpty(AllTrim(selectCtx:TargetCursor))
@@ -636,7 +636,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         outputPlan:TempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
         LOCAL openInNewArea := outputPlan:SelfReplacing .OR. outputPlan:ExistingResultArea == 0 AS LOGIC
-        IF !DbCreate(outputPlan:TempPath, outputPlan:FieldList, "DBFVFP", openInNewArea, outputPlan:WriteAlias)
+        IF !DbCreate(outputPlan:TempPath, ToLegacySchema(outputPlan:FieldList), "DBFVFP", openInNewArea, outputPlan:WriteAlias)
             THROW Error{"Could not create result table: " + outputPlan:ResultTable}
         ENDIF
         outputPlan:CursorCreated := TRUE
@@ -703,7 +703,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD PrepareSelectOutputPlan(selectCtx AS FoxSelectContext, resultTable AS STRING, ;
         writeAlias AS STRING, selfReplacing AS LOGIC, ;
-        fieldList AS ARRAY, projections AS List<SqlSelectProjection>, aggregateMode AS LOGIC, ;
+        fieldList AS SqlFieldDefinition[], projections AS List<SqlSelectProjection>, aggregateMode AS LOGIC, ;
         expressionContext AS SqlExpressionEvaluationContext, ;
         orderNeedsRefresh := NULL AS LOGIC[]) AS SqlSelectOutputPlan
         VAR plan := SqlSelectOutputPlan{}
@@ -785,7 +785,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState) AS VOID
         // Hoist hot-path references to locals once outside the candidate scan loop.
         LOCAL selectCtx := state:SelectContext AS FoxSelectContext
-        LOCAL tableNames := state:TableNames AS ARRAY
+        LOCAL tableNames := state:TableNames AS IList<STRING>
         LOCAL outerJoinState := state:OuterJoinState AS SqlOuterJoinRuntimeState
         LOCAL childCorrelationScope := state:ChildCorrelationScope AS SqlCorrelationScope
         LOCAL subqueryResults := state:SubqueryResults AS SqlSubqueryResultStore
@@ -805,7 +805,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL hasOuterJoinRows := state:OuterJoinState != NULL .AND. state:OuterJoinState:OuterJoinRows != NULL AS LOGIC
         LOCAL checkJoinOn := !hasOuterJoinRows .AND. onPredicates:Count > 0 AS LOGIC
         LOCAL predicateBitmap := state:AccessPlan:PredicateBitmap AS RecordBitmap
-        LOCAL useSingleTableBitmap := predicateBitmap != NULL .AND. ALen(tableNames) == 1 AS LOGIC
+        LOCAL useSingleTableBitmap := predicateBitmap != NULL .AND. tableNames:Count == 1 AS LOGIC
         LOCAL isDistinct := outputPlan:IsDistinct AS LOGIC
         LOCAL distinctValues := outputPlan:DistinctValues AS HashSet<USUAL[]>
         LOCAL maxRecords := outputPlan:MaxRecords AS LONG
@@ -822,7 +822,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL havingCodeBlock := state:HavingCodeBlock AS SqlExpressionPlan
         LOCAL recordCount := 0 AS DWORD
         LOCAL rowSource := state:AccessPlan:RowSource AS ISqlSelectRowSource
-        LOCAL primaryRdd := IIF(ALen(tableNames) >= 1, SqlWorkarea.TryGetRdd((STRING)tableNames[1]), NULL) AS IRdd
+        LOCAL primaryRdd := IIF(tableNames:Count >= 1, SqlWorkarea.TryGetRdd(tableNames[0]), NULL) AS IRdd
         LOCAL primarySourceArea := IIF(primaryRdd != NULL, primaryRdd:Area, 0) AS DWORD
         LOCAL continueProcessing := TRUE AS LOGIC
         LOCAL streamingValues := NULL AS USUAL[]
@@ -1068,12 +1068,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN branch
 
-    INTERNAL STATIC METHOD BuildColumnFieldTypes(fieldList AS ARRAY) AS STRING[]
-        LOCAL count := (INT)ALen(fieldList) AS INT
+    INTERNAL STATIC METHOD BuildColumnFieldTypes(fieldList AS SqlFieldDefinition[]) AS STRING[]
+        LOCAL count := fieldList:Length AS INT
         VAR types := STRING[]{count}
         FOR LOCAL i := 1 AS INT TO count
-            LOCAL descriptor := ((STRING)fieldList[i][2]):ToUpperInvariant() AS STRING
-            types[i] := IIF(descriptor:Length >= 1, descriptor:Substring(0, 1), descriptor)
+            types[i] := fieldList[i]:TypeCode
         NEXT
         RETURN types
 
@@ -1104,7 +1103,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     STATIC METHOD AppendSelectResult(resultTable AS STRING, fieldList AS ARRAY, sourceValues AS USUAL[]) AS VOID
         VAR resultRdd := SqlWorkarea.GetRddRequired(resultTable, "SELECT result cursor")
-        AppendSelectResult(resultRdd, BuildColumnFieldTypes(fieldList), sourceValues)
+        AppendSelectResult(resultRdd, BuildColumnFieldTypes(ReadLegacySchema(fieldList)), sourceValues)
         RETURN
 
     STATIC METHOD CopySelectCursorToArray(cursorName AS STRING, arrayName AS STRING) AS VOID
@@ -1265,9 +1264,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
             SqlWorkarea.SelectAreaFast(cursorRdd:Area)
-            VAR fieldList := DbStruct()
+            VAR fieldList := ReadSqlSchema(cursorRdd)
             LOCAL rowCount := (LONG)cursorRdd:RecCount AS LONG
-            LOCAL colCount := (INT)ALen(fieldList) AS INT
+            LOCAL colCount := fieldList:Length AS INT
 
             LOCAL longFieldNames := NULL AS List<STRING>
             IF targetDbc != NULL_OBJECT
@@ -1284,7 +1283,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
 
-            IF !DbCreate(tablePath, fieldList, "DBFVFP", TRUE, openAlias)
+            IF !DbCreate(tablePath, ToLegacySchema(fieldList), "DBFVFP", TRUE, openAlias)
                 THROW Error{"Could not create SELECT INTO TABLE target: " + tablePath}
             ENDIF
             createdTargetFile := TRUE

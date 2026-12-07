@@ -41,6 +41,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
 
     // A list keeps the display and execution order the same.
     LOCAL benchmarks := List<KeyValuePair<STRING, Action<INT, INT>>>{} AS List<KeyValuePair<STRING, Action<INT, INT>>>
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SourceAndSchemaSetup", { warmup, runs => SourceAndSchemaSetupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StreamingProjection", { warmup, runs => StreamingProjectionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseOptimization", { warmup, runs => SparseOptimizationBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedInOptimization", { warmup, runs => CorrelatedInOptimizationBenchmark(warmup, runs) }})

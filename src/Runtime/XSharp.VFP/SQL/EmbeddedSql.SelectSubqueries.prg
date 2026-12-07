@@ -108,7 +108,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR legacy := SqlSubqueryResult{}
         legacy:HasRows := expression:HasRows
         legacy:Value := expression:Value
-        legacy:ResultFieldDefinition := expression:ResultFieldDefinition
+        legacy:ResultFieldDefinition := SqlFieldDefinition.FromLegacy(expression:ResultFieldDefinition)
         legacy:Values := expression:Values
         legacy:IsPrepared := expression:IsPrepared
         RETURN legacy
@@ -120,7 +120,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         expression:HasRows := result:HasRows
         expression:Value := result:Value
-        expression:ResultFieldDefinition := result:ResultFieldDefinition
+        expression:ResultFieldDefinition := result:ResultFieldDefinition?:ToLegacy()
         expression:Values := result:Values
         expression:IsPrepared := result:IsPrepared
         RETURN
@@ -238,7 +238,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 THROW Error{"Scalar subquery must return exactly one column"}
             ENDIF
             SqlWorkarea.SelectAreaFast(scalarRdd:Area)
-            result:ResultFieldDefinition := DbStruct()[1]
+            result:ResultFieldDefinition := ReadSqlField(scalarRdd, 1)
             scalarRdd:GoTop()
             result:Value := NULL
             IF !scalarRdd:EoF
@@ -383,7 +383,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     /// temporary source copies already mark NULL-extended fields nullable, so
     /// this uses the same metadata path for preserved and optional sides.
     PRIVATE STATIC METHOD InferCorrelatedScalarResultFieldDefinition(query AS FoxSelectContext, ;
-        outerScope AS SqlCorrelationScope) AS ARRAY
+        outerScope AS SqlCorrelationScope) AS SqlFieldDefinition
         IF query:SelectList:Count != 1
             RETURN NULL
         ENDIF

@@ -729,7 +729,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN NULL
 
-    PRIVATE STATIC METHOD PrepareSelectJoinPlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
+    PRIVATE STATIC METHOD PrepareSelectJoinPlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         evaluationContext AS SqlExpressionEvaluationContext, ;
         wherePlan := NULL AS SqlSelectWherePlan, ;
         multiTableWhereCandidates := NULL AS SqlMultiTableWhereCandidates, ;
@@ -758,8 +758,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
            (selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Inner .OR. ;
             selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Cross) .AND. ;
            (selectCtx:Joins[0]:OnClause == NULL .OR. !ContainsPotentiallyVolatileExpression(selectCtx:Joins[0]:OnClause))
-            VAR outerTable := (STRING)tableNames[1]
-            VAR innerTable := (STRING)tableNames[2]
+            VAR outerTable := tableNames[0]
+            VAR innerTable := tableNames[1]
             VAR outerTables := List<STRING>{1}
             outerTables:Add(outerTable)
 

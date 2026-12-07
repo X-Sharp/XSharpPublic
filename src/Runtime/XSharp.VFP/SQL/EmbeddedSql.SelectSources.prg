@@ -119,14 +119,14 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _started AS LOGIC
     PRIVATE _finished AS LOGIC
 
-    INTERNAL CONSTRUCTOR(tables AS ARRAY, candidates AS Dictionary<STRING,List<LONG>>, ;
+    INTERNAL CONSTRUCTOR(tables AS IList<STRING>, candidates AS Dictionary<STRING,List<LONG>>, ;
         membership AS LOGIC, predicateBitmap AS RecordBitmap)
-        LOCAL tableCount := (INT)ALen(tables) AS INT
+        LOCAL tableCount := tables:Count AS INT
         SELF:_tableRdds := IRdd[]{tableCount}
         SELF:_tableCandidates := List<LONG>[]{tableCount}
         SELF:_positions := INT[]{tableCount}
         FOR LOCAL i := 1 AS INT TO tableCount
-            VAR tableName := (STRING)tables[i]
+            VAR tableName := tables[(INT)i - 1]
             SELF:_tableRdds[i] := SqlWorkarea.GetRddRequired(tableName, "SELECT scan source")
             IF candidates != NULL .AND. candidates:TryGetValue(tableName, OUT VAR tableCandidateList)
                 SELF:_tableCandidates[i] := tableCandidateList
@@ -364,10 +364,10 @@ INTERNAL CLASS SqlMultiTableWhereCandidates
         SELF:_materializedRows[tableName] := rows
         RETURN rows
 
-    INTERNAL METHOD MaterializeAllRows(tableNames AS ARRAY) AS Dictionary<STRING, List<LONG>>
+    INTERNAL METHOD MaterializeAllRows(tableNames AS IList<STRING>) AS Dictionary<STRING, List<LONG>>
         VAR result := Dictionary<STRING, List<LONG>>{StringComparer.OrdinalIgnoreCase}
-        FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
-            VAR tableName := (STRING)tableNames[tableIdx]
+        FOR LOCAL tableIdx := 1 AS DWORD TO tableNames:Count
+            VAR tableName := tableNames[(INT)tableIdx - 1]
             VAR rows := SELF:GetOrMaterializeRows(tableName)
             IF rows != NULL
                 result[tableName] := rows
@@ -512,10 +512,10 @@ INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _started AS LOGIC
     PRIVATE _finished AS LOGIC
 
-    INTERNAL CONSTRUCTOR(tables AS ARRAY, candidates AS Dictionary<STRING,List<LONG>>, ;
+    INTERNAL CONSTRUCTOR(tables AS IList<STRING>, candidates AS Dictionary<STRING,List<LONG>>, ;
         membership AS LOGIC, cursor AS ISqlTwoTableJoinCursor)
-        SELF:_outerRdd := SqlWorkarea.GetRddRequired((STRING)tables[1], "two-table join outer source")
-        SELF:_innerRdd := SqlWorkarea.GetRddRequired((STRING)tables[2], "two-table join inner source")
+        SELF:_outerRdd := SqlWorkarea.GetRddRequired(tables[0], "two-table join outer source")
+        SELF:_innerRdd := SqlWorkarea.GetRddRequired(tables[1], "two-table join inner source")
         SELF:_initialScan := SqlSelectScanRows{tables, candidates, membership, NULL}
         SELF:_cursor := cursor
         RETURN
@@ -554,12 +554,12 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
     PRIVATE _outerJoinState AS SqlOuterJoinRuntimeState
     PRIVATE _index := 0 AS INT
 
-    INTERNAL CONSTRUCTOR(tables AS ARRAY, outerJoinState AS SqlOuterJoinRuntimeState)
-        LOCAL tableCount := (INT)ALen(tables) AS INT
+    INTERNAL CONSTRUCTOR(tables AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState)
+        LOCAL tableCount := tables:Count AS INT
         SELF:_tables := STRING[]{tableCount}
         SELF:_tableRdds := IRdd[]{tableCount}
         FOR LOCAL i := 1 AS INT TO tableCount
-            VAR tableName := (STRING)tables[i]
+            VAR tableName := tables[(INT)i - 1]
             SELF:_tables[i] := tableName
             SELF:_tableRdds[i] := SqlWorkarea.TryGetRdd(tableName)
         NEXT
@@ -577,11 +577,11 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
 END CLASS
 
 INTERNAL CLASS SqlSelectSourceSet
-    INTERNAL TableNames AS ARRAY
+    INTERNAL TableNames AS IList<STRING>
     PRIVATE _openedAreas AS List<IRdd>
 
     INTERNAL CONSTRUCTOR()
-        SELF:TableNames := {}
+        SELF:TableNames := List<STRING>{}
         SELF:_openedAreas := List<IRdd>{}
         RETURN
 
@@ -600,7 +600,7 @@ INTERNAL CLASS SqlSelectSourceSet
                 ENDIF
             END TRY
         ENDIF
-        AAdd(SELF:TableNames, tableName)
+        SELF:TableNames:Add(tableName)
         RETURN
 
     INTERNAL METHOD CloseNewlyOpenedSources() AS VOID
@@ -616,7 +616,7 @@ END CLASS
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
-    PRIVATE STATIC METHOD PrepareSelectAccessPlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
+    PRIVATE STATIC METHOD PrepareSelectAccessPlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         wherePlan AS SqlSelectWherePlan, joinPlan AS SqlSelectJoinPlan, ;
         hasLeftOuterJoin AS LOGIC, subqueryResults := NULL AS SqlSubqueryResultStore, ;
         outerJoinState := NULL AS SqlOuterJoinRuntimeState, ;
@@ -647,12 +647,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             candidateStrategy := SqlSelectCandidateStrategy.MembershipCandidates
         ELSEIF optimizationsEnabled .AND. hasWhereClause .AND. !wherePlan:HasCorrelatedWhere .AND. ;
                tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
-               TryBuildNegatedBitmap(selectCtx, (STRING)tableNames[1], effectiveAliases, OUT predicateBitmap, OUT predicateBitmapIsExact)
+               TryBuildNegatedBitmap(selectCtx, tableNames[0], effectiveAliases, OUT predicateBitmap, OUT predicateBitmapIsExact)
             candidateStrategy := SqlSelectCandidateStrategy.NegatedBitmap
         ELSE
             IF optimizationsEnabled .AND. tableNames:Count == 1 .AND. selectCtx:Joins:Count == 0 .AND. ;
                wherePlan:ThreeValueWhere != NULL .AND. wherePlan:ThreeValueWhere:Kind == SqlExpressionPlanKind.OrOp
-                indexedOrSeed := TryBuildIndexedOrSeed(selectCtx, (STRING)tableNames[1], effectiveAliases)
+                indexedOrSeed := TryBuildIndexedOrSeed(selectCtx, tableNames[0], effectiveAliases)
             ENDIF
             IF indexedOrSeed != NULL
                 candidateStrategy := SqlSelectCandidateStrategy.IndexedOr
@@ -665,7 +665,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         IF !hasOuterJoinRows .AND. (joinPlan:HashCursor != NULL .OR. joinPlan:IndexLookup != NULL) .AND. ;
            multiTableWhereCandidates != NULL .AND. tableNames:Count >= 1
-            LOCAL outerTable := (STRING)tableNames[1] AS STRING
+            LOCAL outerTable := tableNames[0] AS STRING
             VAR outerCandidates := multiTableWhereCandidates:GetOrMaterializeRows(outerTable)
             IF outerCandidates != NULL
                 candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
@@ -680,10 +680,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, usesMembershipCandidates, joinPlan:HashCursor}
         ELSEIF joinPlan:IndexLookup != NULL
             LOCAL outerCandidates := IIF(candidateRows != NULL .AND. ;
-                candidateRows:TryGetValue((STRING)tableNames[1], OUT VAR foundOuterCandidates), ;
+                candidateRows:TryGetValue(tableNames[0], OUT VAR foundOuterCandidates), ;
                 foundOuterCandidates, NULL) AS List<LONG>
             rowSource := SqlSelectTwoTableJoinRows{tableNames, candidateRows, FALSE, ;
-                SqlIndexJoinCursor{(STRING)tableNames[1], outerCandidates, joinPlan:IndexLookup}}
+                SqlIndexJoinCursor{tableNames[0], outerCandidates, joinPlan:IndexLookup}}
         ELSEIF optimizationsEnabled .AND. safeForOuterBitmapPruning .AND. !needsPerRowSubqueryRefresh .AND. ;
                TryBuildIndependentOrRows(selectCtx, tableNames, effectiveAliases, OUT rowSource)
             candidateStrategy := SqlSelectCandidateStrategy.MultiTableCandidates
@@ -692,7 +692,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         IF indexedOrSeed != NULL
-            rowSource := SqlSelectOrRows{rowSource, (STRING)tableNames[1], indexedOrSeed, wherePlan:ThreeValueWhere:Right}
+            rowSource := SqlSelectOrRows{rowSource, tableNames[0], indexedOrSeed, wherePlan:ThreeValueWhere:Right}
         ENDIF
 
         LOCAL fallbackReason := DetermineAccessFallbackReason(candidateStrategy, optimizationsEnabled, ;
@@ -704,7 +704,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         SqlOptimizationDiagnostics.RecordSelectAccessPlan(accessPlan)
         RETURN accessPlan
 
-    PRIVATE STATIC METHOD TryBuildMembershipCandidatePlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
+    PRIVATE STATIC METHOD TryBuildMembershipCandidatePlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, ;
         subqueryResults AS SqlSubqueryResultStore, aliases AS IDictionary<STRING,STRING>, ;
         childCorrelationScope AS SqlCorrelationScope, ;
@@ -719,7 +719,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                ContainsScalarSubquery(selectCtx:WhereClause), subqueryResults)
             RETURN FALSE
         ENDIF
-        LOCAL tableName := (STRING)tableNames[1] AS STRING
+        LOCAL tableName := tableNames[0] AS STRING
         VAR membershipCandidate := FindMembershipCandidate(selectCtx:WhereClause, childCorrelationScope, ;
             tableName, subqueryResults)
         IF membershipCandidate == NULL
@@ -1019,7 +1019,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN candidateRecNos
 
-    PRIVATE STATIC METHOD PrepareMultiTableWhereCandidates(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
+    PRIVATE STATIC METHOD PrepareMultiTableWhereCandidates(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         wherePlan AS SqlSelectWherePlan, hasOuterJoin AS LOGIC, ;
         outerJoinState AS SqlOuterJoinRuntimeState, ;
         aliasScope := NULL AS IDictionary<STRING,STRING>) AS SqlMultiTableWhereCandidates
@@ -1040,8 +1040,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR tableRecordCounts := SqlWorkarea.CollectTableRecordCounts(tableNames)
         VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
             selectCtx:WhereClause, effectiveAliases, tableRecordCounts, FALSE, CanPruneCrossTableOr(selectCtx))
-        FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
-            VAR candidateTable := (STRING)tableNames[tableIdx]
+        FOR LOCAL tableIdx := 1 AS DWORD TO tableNames:Count
+            VAR candidateTable := tableNames[(INT)tableIdx - 1]
             IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT VAR candidateBitmap) .AND. ;
                !candidateBitmap:IsAllMatch()
                 result:CandidateBitmaps[candidateTable] := candidateBitmap
@@ -1049,7 +1049,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN result
 
-    PRIVATE STATIC METHOD TryBuildIndependentOrRows(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
+    PRIVATE STATIC METHOD TryBuildIndependentOrRows(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         aliases AS IDictionary<STRING,STRING>, rowSource OUT ISqlSelectRowSource) AS LOGIC
         rowSource := NULL
         IF tableNames:Count != 2 .OR. selectCtx:Joins:Count != 1 .OR. !selectCtx:Joins[0]:IsCommaSource .OR. ;
@@ -1057,8 +1057,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
            disjunction:Op:Type != XTokenType.OR .OR. !CanPruneCrossTableOr(selectCtx)
             RETURN FALSE
         ENDIF
-        VAR leftName := (STRING)tableNames[1]
-        VAR rightName := (STRING)tableNames[2]
+        VAR leftName := tableNames[0]
+        VAR rightName := tableNames[1]
         VAR leftRdd := SqlWorkarea.GetRddRequired(leftName, "SELECT outer source")
         VAR rightRdd := SqlWorkarea.GetRddRequired(rightName, "SELECT inner source")
         IF Object.ReferenceEquals(leftRdd, rightRdd) .OR. ;
@@ -1096,7 +1096,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN !ContainsVolatileSelectOutput(selectCtx)
 
-    PRIVATE STATIC METHOD TryBuildBitmapOrMultiTablePlan(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
+    PRIVATE STATIC METHOD TryBuildBitmapOrMultiTablePlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         optimizationsEnabled AS LOGIC, hasWhereClause AS LOGIC, needsPerRowSubqueryRefresh AS LOGIC, ;
         safeForOuterBitmapPruning AS LOGIC, joinPlan AS SqlSelectJoinPlan, hasLeftOuterJoin AS LOGIC, ;
         multiTableWhereCandidates AS SqlMultiTableWhereCandidates, ;
@@ -1116,7 +1116,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 hasVolatilePredicate := TRUE
                 RETURN SqlSelectCandidateStrategy.Unfiltered
             ENDIF
-            LOCAL tableName := (STRING)tableNames[1] AS STRING
+            LOCAL tableName := tableNames[0] AS STRING
             VAR tableRdd := SqlWorkarea.TryGetRdd(tableName)
             LOCAL recordCount := IIF(tableRdd != NULL, (LONG)tableRdd:RecCount, 0) AS LONG
 
@@ -1158,8 +1158,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR multiTablePlan := QueryOptimizer.OptimizeMultiTableQuery( ;
                 selectCtx:WhereClause, aliases, tableRecordCounts)
             candidateRows := Dictionary<STRING,List<LONG>>{StringComparer.OrdinalIgnoreCase}
-            FOR LOCAL tableIdx := 1 AS DWORD TO ALen(tableNames)
-                VAR candidateTable := (STRING)tableNames[tableIdx]
+            FOR LOCAL tableIdx := 1 AS DWORD TO tableNames:Count
+                VAR candidateTable := tableNames[(INT)tableIdx - 1]
                 IF multiTablePlan:CandidateBitmaps:TryGetValue(candidateTable, OUT VAR candidateBitmap) .AND. ;
                    !candidateBitmap:IsAllMatch()
                     candidateRows[candidateTable] := MaterializeCandidateRecordList(candidateTable, candidateBitmap, 0)

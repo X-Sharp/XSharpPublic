@@ -68,7 +68,7 @@ INTERNAL CLASS SqlInMemorySubqueryPlan
     INTERNAL ValuePlan AS SqlExpressionPlan
     INTERNAL AggregationContext AS SqlSelectAggregationContext
     INTERNAL GroupScope AS SqlGroupEvaluationScope
-    INTERNAL InferredFieldDefinition AS ARRAY
+    INTERNAL InferredFieldDefinition AS SqlFieldDefinition
     INTERNAL IsDistinct AS LOGIC
     INTERNAL InnerBitmap AS RecordBitmap
 END CLASS
@@ -77,7 +77,7 @@ END CLASS
 INTERNAL CLASS SqlSubqueryResult
     INTERNAL HasRows AS LOGIC
     INTERNAL Value AS USUAL
-    INTERNAL ResultFieldDefinition AS ARRAY
+    INTERNAL ResultFieldDefinition AS SqlFieldDefinition
     INTERNAL Values AS IList<USUAL>
     INTERNAL IsPrepared AS LOGIC
     INTERNAL ExistsEvaluator AS SqlCorrelatedExistsEvaluator

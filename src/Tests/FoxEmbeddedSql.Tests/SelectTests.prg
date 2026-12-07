@@ -547,6 +547,14 @@ FUNCTION TestMixedWildcardProjection() AS VOID
         VerifyTable(2, "Joined wildcard projection should retain both sources", TRUE, ;
             {{1, "one", 1, "first"}, {2, "two", 2, "second"}})
 
+        SELECT b.*, a.* FROM wildcard_projection_source a ;
+            INNER JOIN (SELECT Id, Detail FROM wildcard_projection_details) b ON a.Id = b.Id ;
+            ORDER BY a.Id INTO CURSOR reversed_wildcards
+        Xunit.Assert.Equal("DETAIL", FieldName(2))
+        Xunit.Assert.Equal("LABEL", FieldName(4))
+        VerifyTable(2, "Qualified wildcards should follow projection order across a derived join", TRUE, ;
+            {{1, "first", 1, "one"}, {2, "second", 2, "two"}})
+
         SELECT d.Id + 10 AS PlusTen, d.Decorated FROM ;
             (SELECT *, Label + '!' AS Decorated FROM wildcard_projection_source) d ;
             INTO CURSOR DerivedWildcardCursor

@@ -886,9 +886,13 @@ internal static class OOPHelpers
         return 0U
 
     static method IVarList( t as Type ) as array
-        if t == null
-            return null_array
-        endif
+        VAR names := IVarNames(t)
+        RETURN IIF(names == NULL, NULL_ARRAY, names:ToVoSymArray())
+
+    STATIC METHOD IVarNames(t AS Type) AS List<STRING>
+        IF t == NULL
+            RETURN NULL
+        ENDIF
         // Note that VO only returns PUBLIC properties and fields
         var aFields := t:GetFields( BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
         // the list keeps the order in which the members were found, the set is there to detect the
@@ -912,7 +916,7 @@ internal static class OOPHelpers
                 list:Add(name)
             endif
         next
-        return list:ToVoSymArray()
+        RETURN list
 
 
     static method MethodList(t as Type) as array

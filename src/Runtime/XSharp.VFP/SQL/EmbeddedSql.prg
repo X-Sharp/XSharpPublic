@@ -541,23 +541,20 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     INTERNAL STATIC METHOD CollectObjectPropertyNames(oValues AS OBJECT) AS List<STRING>
         VAR names := List<STRING>{}
         VAR seen := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
-        AddObjectMemberNames(IvarList(oValues), seen, names)
-        IF oValues IS XSharp.IDynamicProperties
-            AddObjectMemberNames(OOPHelpers.IVarList(oValues:GetType()), seen, names)
+        IF oValues IS XSharp.IDynamicProperties VAR dynamicProperties
+            AddObjectMemberNames(dynamicProperties:GetPropertyNames():Select({name => name:ToUpper()}), seen, names)
         ENDIF
+        AddObjectMemberNames(OOPHelpers.IVarNames(oValues:GetType()), seen, names)
         RETURN names
 
-    PRIVATE STATIC METHOD AddObjectMemberNames(members AS ARRAY, seen AS HashSet<STRING>, ;
+    PRIVATE STATIC METHOD AddObjectMemberNames(members AS IEnumerable<STRING>, seen AS HashSet<STRING>, ;
         names AS List<STRING>) AS VOID
-        IF members == NULL_ARRAY
+        IF members == NULL
             RETURN
         ENDIF
-        FOREACH VAR item IN members
-            IF item != NIL
-                VAR name := item:ToString()
-                IF !String.IsNullOrEmpty(name) .AND. seen:Add(name)
-                    names:Add(name)
-                ENDIF
+        FOREACH VAR name IN members
+            IF !String.IsNullOrEmpty(name) .AND. seen:Add(name)
+                names:Add(name)
             ENDIF
         NEXT
         RETURN
@@ -605,16 +602,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     STATIC METHOD CreateTableCursor(oTable AS FoxCreateTableContext) AS LOGIC
         IF oTable != NULL
-            LOCAL aStruct AS ARRAY
-            aStruct := {}
+            VAR fields := List<SqlFieldDefinition>{oTable:Columns:Count}
             // Build long-name list for DBC registration alongside the struct array
             VAR aLongNames := List<STRING>{}
             FOREACH col AS FoxColumnContext IN oTable:Columns
                 // Position 5 = DBS_ALIAS: prefer the long field name from the SQL parser;
                 // fall back to the (possibly truncated) physical name when no alias set.
                 VAR cFieldAlias := IIF(String.IsNullOrEmpty(col:Alias), col:Name, col:Alias)
-                VAR aField := {col:Name, ((Char)col:FieldType):ToString(), col:Length, col:Decimals, cFieldAlias, col:Flags}
-                AAdd(aStruct, aField)
+                fields:Add(SqlFieldDefinition{col:Name, ((Char)col:FieldType):ToString(), col:Length, col:Decimals, cFieldAlias, (LONG)col:Flags})
                 aLongNames:Add(cFieldAlias)
             NEXT
 
@@ -632,7 +627,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF RuntimeState.Workareas:FindAlias(cAlias) != 0
                     DbCloseArea(cAlias)
                 ENDIF
-                IF !DbCreate(cTable, aStruct, "DBFVFP", TRUE, cAlias)
+                IF !DbCreate(cTable, ToLegacySchema(fields), "DBFVFP", TRUE, cAlias)
                     THROW Error{"Could not create " + cTable}
                 ENDIF
                 InitializeAutoIncrementColumns(oTable, cAlias)
@@ -935,7 +930,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 oldFields := oldWorkarea:_Fields
             ENDIF
 
-            LOCAL newStruct := BuildAlteredTableStructure(table, DbStruct(), index) AS ARRAY
+            LOCAL newStruct := BuildAlteredTableStructure(table, ReadSqlSchema(oRdd), index) AS List<SqlFieldDefinition>
             LOCAL linkedDbc := ValidateAlterTableLinkedDbc(oRdd) AS STRING
 
             oldFile := (STRING)oRdd:Info(DBI_FULLPATH, NULL)
@@ -976,15 +971,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
 
     PRIVATE STATIC METHOD BuildAlteredTableStructure(table AS FoxAlterTableContext, ;
-        oldStruct AS ARRAY, index AS LONG) AS ARRAY
+        oldStruct AS SqlFieldDefinition[], index AS LONG) AS List<SqlFieldDefinition>
         LOCAL column := table:ColumnInfo AS FoxColumnContext
-        LOCAL newStruct := AClone(oldStruct) AS ARRAY
+        VAR newStruct := List<SqlFieldDefinition>{oldStruct}
         SWITCH table:Mode
         CASE FoxAlterMode.AddColumn
             IF index > 0
                 THROW Error{"Column " + column:Name + " already exists"}
             ENDIF
-            AAdd(newStruct, {column:Name, column:FieldTypeStr, column:Length, column:Decimals, column:Alias, column:Flags})
+            newStruct:Add(SqlFieldDefinition{column:Name, column:FieldTypeStr, column:Length, column:Decimals, column:Alias, (LONG)column:Flags})
         CASE FoxAlterMode.DropColumn
             IF index == 0
                 THROW Error{"Column " + column:Name + " does not exist"}
@@ -992,13 +987,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF FoxEmbeddedSQL.IndexReferencesField(column:Name, column:Alias)
                 THROW Error{"The table changes cannot be performed because an index or filter expression uses column " + column:Name}
             ENDIF
-            ADel(newStruct, (DWORD)index)
-            ASize(newStruct, ALen(newStruct) - 1)
+            newStruct:RemoveAt((INT)index - 1)
         CASE FoxAlterMode.AlterColumn
             IF index == 0
                 THROW Error{"Column " + column:Name + " does not exist"}
             ENDIF
-            newStruct[index] := {column:Name, column:FieldTypeStr, column:Length, column:Decimals, column:Alias, column:Flags}
+            newStruct[(INT)index - 1] := SqlFieldDefinition{column:Name, column:FieldTypeStr, column:Length, column:Decimals, column:Alias, (LONG)column:Flags}
         OTHERWISE
             THROW Error{"Unsupported ALTER TABLE operation"}
         END SWITCH
@@ -1019,8 +1013,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN linkedDbc
 
     PRIVATE STATIC METHOD StageAlteredTable(fileSwap AS SqlAlterFileSwapState, ;
-        newStruct AS ARRAY, tempAlias AS STRING, tableName AS STRING) AS VOID
-        IF !DbCreate(fileSwap:NewFile, newStruct)
+        newStruct AS List<SqlFieldDefinition>, tempAlias AS STRING, tableName AS STRING) AS VOID
+        IF !DbCreate(fileSwap:NewFile, ToLegacySchema(newStruct))
             THROW Error{"Could not create staged table for ALTER TABLE: " + fileSwap:NewFile}
         ENDIF
         IF !DbUseArea(TRUE, "DBFVFP", fileSwap:NewFile, tempAlias, FALSE, FALSE)

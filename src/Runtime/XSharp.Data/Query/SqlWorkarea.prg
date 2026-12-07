@@ -91,17 +91,6 @@ INTERNAL STATIC CLASS SqlWorkarea
         NEXT
         RETURN rdds
 
-    INTERNAL STATIC METHOD ResolveRdds(tableNames AS ARRAY) AS IRdd[]
-        IF tableNames == NULL .OR. ALen(tableNames) == 0
-            RETURN IRdd[]{0}
-        ENDIF
-        LOCAL count := (INT)ALen(tableNames) AS INT
-        VAR rdds := IRdd[]{count}
-        FOR LOCAL i := 1 AS INT TO count
-            rdds[i] := TryGetRdd((STRING)tableNames[i])
-        NEXT
-        RETURN rdds
-
     INTERNAL STATIC METHOD SelectAreaFast(area AS DWORD) AS VOID
         IF area > 0 .AND. RuntimeState.CurrentWorkarea != area
             RuntimeState.CurrentWorkarea := area
@@ -124,20 +113,6 @@ INTERNAL STATIC CLASS SqlWorkarea
             ENDIF
             VAR rdd := TryGetRdd(tableName)
             counts[tableName] := IIF(rdd != NULL, (LONG)rdd:RecCount, 0)
-        NEXT
-        RETURN counts
-
-    INTERNAL STATIC METHOD CollectTableRecordCounts(tableNames AS ARRAY) AS Dictionary<STRING, LONG>
-        VAR counts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
-        IF tableNames == NULL
-            RETURN counts
-        ENDIF
-        FOR LOCAL i := 1 AS DWORD TO ALen(tableNames)
-            VAR tableName := (STRING)tableNames[i]
-            IF !counts:ContainsKey(tableName)
-                VAR rdd := TryGetRdd(tableName)
-                counts[tableName] := IIF(rdd != NULL, (LONG)rdd:RecCount, 0)
-            ENDIF
         NEXT
         RETURN counts
 

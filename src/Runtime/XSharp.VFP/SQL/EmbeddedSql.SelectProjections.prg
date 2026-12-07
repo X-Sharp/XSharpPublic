@@ -24,14 +24,14 @@ INTERNAL CLASS SqlSelectProjection
     INTERNAL Alias AS STRING
     INTERNAL OutputName AS STRING
     INTERNAL LongOutputName AS STRING
-    INTERNAL FieldDefinition AS ARRAY
+    INTERNAL FieldDefinition AS SqlFieldDefinition
     INTERNAL ResolvedExpression AS STRING
     INTERNAL Evaluator AS SqlExpressionPlan
     INTERNAL HasCorrelatedSubquery AS LOGIC
     INTERNAL NeedsDynamicType AS LOGIC
     INTERNAL IsNullable AS LOGIC
 
-    INTERNAL CONSTRUCTOR(expression AS SqlExpressionContext, alias AS STRING, fieldDefinition AS ARRAY)
+    INTERNAL CONSTRUCTOR(expression AS SqlExpressionContext, alias AS STRING, fieldDefinition AS SqlFieldDefinition)
         SELF:Expression := expression
         SELF:Alias := alias
         SELF:FieldDefinition := fieldDefinition
@@ -41,22 +41,15 @@ END CLASS
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD GetCachedTableStruct(tableName AS STRING, ;
-        schemaCache AS Dictionary<STRING, ARRAY>) AS ARRAY
+        schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition[]
         IF !schemaCache:TryGetValue(tableName, OUT VAR structure)
-            IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR scope, OUT VAR _)
-                THROW Error{"Work area is not open for schema inspection: " + tableName}
-            ENDIF
-            TRY
-                structure := DbStruct()
-            FINALLY
-                scope:Restore()
-            END TRY
+            structure := ReadSqlSchema(SqlWorkarea.GetRddRequired(tableName, "schema inspection"))
             schemaCache[tableName] := structure
         ENDIF
         RETURN structure
 
-    PRIVATE STATIC METHOD PrepareSelectProjections(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
-        fieldList OUT ARRAY, subqueryResults := NULL AS SqlSubqueryResultStore, ;
+    PRIVATE STATIC METHOD PrepareSelectProjections(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
+        fieldList OUT SqlFieldDefinition[], subqueryResults := NULL AS SqlSubqueryResultStore, ;
         aliasScope := NULL AS IDictionary<STRING,STRING>, ;
         childCorrelationScope := NULL AS SqlCorrelationScope, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS List<SqlSelectProjection>
@@ -66,7 +59,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         LOCAL effectiveAliases := IIF(aliasScope != NULL, aliasScope, ;
             (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
-        VAR schemaCache := Dictionary<STRING, ARRAY>{StringComparer.OrdinalIgnoreCase}
+        VAR schemaCache := Dictionary<STRING, SqlFieldDefinition[]>{StringComparer.OrdinalIgnoreCase}
         VAR projections := ExpandSelectWildcards(selectCtx, tableNames, schemaCache)
 
         LOCAL expressions := List<SqlExpressionContext>{projections:Count} AS List<SqlExpressionContext>
@@ -79,16 +72,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF preserveLongNames
                 LOCAL longAlias := projection:Alias AS STRING
                 IF String.IsNullOrWhiteSpace(longAlias) .AND. projection:FieldDefinition != NULL .AND. ;
-                   projection:FieldDefinition:Length >= 5 .AND. projection:FieldDefinition[5] IS STRING VAR fieldAlias .AND. ;
-                   !String.IsNullOrWhiteSpace(fieldAlias)
-                    longAlias := fieldAlias
+                   !String.IsNullOrWhiteSpace(projection:FieldDefinition:Alias)
+                    longAlias := projection:FieldDefinition:Alias
                 ENDIF
                 longAliases:Add(longAlias)
             ENDIF
         NEXT
         VAR outputNames := ResolveSelectProjectionNames(expressions, aliases)
         LOCAL longOutputNames := IIF(preserveLongNames, ResolveSelectProjectionNames(expressions, longAliases, 0), NULL) AS List<STRING>
-        fieldList := {}
+        fieldList := SqlFieldDefinition[]{projections:Count}
 
         FOR LOCAL projectionIndex := 0 AS INT TO projections:Count - 1
             VAR projection := projections[projectionIndex]
@@ -102,7 +94,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 projection:HasCorrelatedSubquery := ExpressionNeedsSubqueryRefresh(expression, childCorrelationScope, subqueryResults)
             ENDIF
 
-            LOCAL fieldInfo := projection:FieldDefinition AS ARRAY
+            LOCAL fieldInfo := projection:FieldDefinition AS SqlFieldDefinition
             IF fieldInfo == NULL
                 fieldInfo := ResolveSourceFieldDefinition(expression, selectCtx, tableNames, schemaCache, effectiveAliases)
             ENDIF
@@ -123,7 +115,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     projection:NeedsDynamicType := TRUE
                 ENDIF
             ENDIF
-            AAdd(fieldList, BuildProjectionOutputField(projection, fieldInfo, projectionNullable))
+            fieldList[projectionIndex + 1] := BuildProjectionOutputField(projection, fieldInfo, projectionNullable)
         NEXT
         RETURN projections
 
@@ -150,22 +142,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         expression:ForEachChild({ child => needs := needs .OR. ExpressionNeedsSubqueryRefresh(child, outerScope, subqueryResults) })
         RETURN needs
 
-    PRIVATE STATIC METHOD ExpandSelectWildcards(selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
-        schemaCache AS Dictionary<STRING, ARRAY>) AS List<SqlSelectProjection>
+    PRIVATE STATIC METHOD ExpandSelectWildcards(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
+        schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS List<SqlSelectProjection>
         VAR projections := List<SqlSelectProjection>{}
         // Expand wildcards in place so output ordering matches the SELECT list.
         FOR LOCAL itemIndex := 0 AS INT TO selectCtx:SelectList:Count - 1
             VAR selection := selectCtx:SelectList[itemIndex]
             IF selection IS SqlWildcardExpressionContext VAR wildcard
                 LOCAL firstSource := 1 AS DWORD
-                LOCAL lastSource := ALen(tableNames) AS DWORD
+                LOCAL lastSource := (DWORD)tableNames:Count AS DWORD
                 IF !String.IsNullOrWhiteSpace(wildcard:Table)
                     IF !selectCtx:TableAliases:TryGetValue(wildcard:Table, OUT VAR wildcardSource)
                         THROW Error{"Invalid alias specification: " + wildcard:Table}
                     ENDIF
                     LOCAL foundSource := FALSE AS LOGIC
-                    FOR LOCAL sourceIndex := 1 AS DWORD TO ALen(tableNames)
-                        IF ((STRING)tableNames[sourceIndex]):Equals(wildcardSource, StringComparison.OrdinalIgnoreCase)
+                    FOR LOCAL sourceIndex := 1 AS DWORD TO tableNames:Count
+                        IF (tableNames[(INT)sourceIndex - 1]):Equals(wildcardSource, StringComparison.OrdinalIgnoreCase)
                             firstSource := sourceIndex
                             lastSource := sourceIndex
                             foundSource := TRUE
@@ -177,11 +169,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     ENDIF
                 ENDIF
                 FOR LOCAL sourceIndex := firstSource AS DWORD TO lastSource
-                    LOCAL currentTable := (STRING)tableNames[sourceIndex] AS STRING
+                    LOCAL currentTable := tableNames[(INT)sourceIndex - 1] AS STRING
                     VAR sourceStruct := GetCachedTableStruct(currentTable, schemaCache)
-                    FOR LOCAL fieldIndex := 1 AS DWORD TO ALen(sourceStruct)
-                        LOCAL fieldInfo := sourceStruct[fieldIndex] AS ARRAY
-                        LOCAL fieldName := (STRING)fieldInfo[1] AS STRING
+                    FOR LOCAL fieldIndex := 1 AS DWORD TO sourceStruct:Length
+                        LOCAL fieldInfo := sourceStruct[fieldIndex] AS SqlFieldDefinition
+                        LOCAL fieldName := (STRING)fieldInfo:Name AS STRING
                         LOCAL fieldExpression := SqlNameExpressionContext{} AS SqlNameExpressionContext
                         fieldExpression:Table := currentTable
                         fieldExpression:Name := fieldName
@@ -200,8 +192,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN projections
 
     PRIVATE STATIC METHOD ResolveSourceFieldDefinition(expression AS SqlExpressionContext, ;
-        selectCtx AS FoxSelectContext, tableNames AS ARRAY, ;
-        schemaCache AS Dictionary<STRING, ARRAY>, aliases AS IDictionary<STRING,STRING>) AS ARRAY
+        selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
+        schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, aliases AS IDictionary<STRING,STRING>) AS SqlFieldDefinition
         // Prefer physical source metadata for direct fields and MIN/MAX fields.
         LOCAL targetName := NULL AS SqlNameExpressionContext
         IF expression IS SqlNameExpressionContext VAR nameExpression
@@ -244,8 +236,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         IF !String.IsNullOrEmpty(targetName:Name)
-            FOR LOCAL tableIndex := 1 AS DWORD TO ALen(tableNames)
-                LOCAL currentTable := (STRING)tableNames[tableIndex] AS STRING
+            FOR LOCAL tableIndex := 1 AS DWORD TO tableNames:Count
+                LOCAL currentTable := tableNames[(INT)tableIndex - 1] AS STRING
                 VAR currentRdd := SqlWorkarea.TryGetRdd(currentTable)
                 IF currentRdd != NULL
                     VAR fieldPosition := currentRdd:FieldIndex(targetName:Name)
@@ -264,15 +256,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN expression
 
     PRIVATE STATIC METHOD BuildProjectionOutputField(projection AS SqlSelectProjection, ;
-        fieldInfo AS ARRAY, projectionNullable AS LOGIC) AS ARRAY
+        fieldInfo AS SqlFieldDefinition, projectionNullable AS LOGIC) AS SqlFieldDefinition
         LOCAL outputAlias := IIF(!String.IsNullOrEmpty(projection:LongOutputName), ;
             projection:LongOutputName, projection:OutputName) AS STRING
         IF fieldInfo != NULL
-            LOCAL outputFlags := ((LONG)fieldInfo[6]) & _NOT((LONG)(DBFFieldFlags.Nullable | DBFFieldFlags.AutoIncrement)) AS LONG
+            LOCAL outputFlags := ((LONG)fieldInfo:Flags) & _NOT((LONG)(DBFFieldFlags.Nullable | DBFFieldFlags.AutoIncrement)) AS LONG
             IF projectionNullable
                 outputFlags := outputFlags | (LONG)DBFFieldFlags.Nullable
             ENDIF
-            RETURN {projection:OutputName, fieldInfo[2], fieldInfo[3], fieldInfo[4], ;
+            RETURN SqlFieldDefinition{projection:OutputName, fieldInfo:Descriptor, fieldInfo:Width, fieldInfo:Decimals, ;
                 outputAlias, outputFlags}
         ENDIF
 
@@ -281,12 +273,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF unwrapped IS SqlAggregateExpressionContext VAR topAggregate
             VAR aggregateType := topAggregate:FunctionToken:Type
             IF aggregateType == XTokenType.COUNT .OR. aggregateType == XTokenType.CNT
-                RETURN {projection:OutputName, "N", 10, 0, outputAlias, defaultFlags}
+                RETURN SqlFieldDefinition{projection:OutputName, "N", 10, 0, outputAlias, defaultFlags}
             ELSEIF aggregateType == XTokenType.SUM .OR. aggregateType == XTokenType.AVG
-                RETURN {projection:OutputName, "N", 20, 4, outputAlias, defaultFlags}
+                RETURN SqlFieldDefinition{projection:OutputName, "N", 20, 4, outputAlias, defaultFlags}
             ENDIF
         ENDIF
-        RETURN {projection:OutputName, "C", 50, 0, outputAlias, defaultFlags}
+        RETURN SqlFieldDefinition{projection:OutputName, "C", 50, 0, outputAlias, defaultFlags}
 
     PRIVATE STATIC METHOD CompileProjectionEvaluators(projections AS IList<SqlSelectProjection>, ;
         aggregateMode AS LOGIC, context AS SqlExpressionEvaluationContext) AS VOID
@@ -299,7 +291,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD IsSelectProjectionNullable(expression AS SqlExpressionContext, ;
-        selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, ARRAY>, ;
+        selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, ;
         aliases := NULL AS IDictionary<STRING,STRING>, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS LOGIC
         IF expression == NULL
@@ -378,7 +370,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN FALSE
 
     PRIVATE STATIC METHOD IsSelectFieldNullable(expression AS SqlNameExpressionContext, ;
-        selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, ARRAY>, ;
+        selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, ;
         aliases := NULL AS IDictionary<STRING,STRING>, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS LOGIC
         LOCAL effectiveAliases := IIF(aliases != NULL, aliases, ;
@@ -450,39 +442,36 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN IIF(foundField, nullable, TRUE)
 
     PRIVATE STATIC METHOD GetTableStructField(tableName AS STRING, fieldPosition AS LONG, ;
-        schemaCache AS Dictionary<STRING, ARRAY>) AS ARRAY
+        schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
         IF schemaCache != NULL
             RETURN GetCachedTableStruct(tableName, schemaCache)[fieldPosition]
         ENDIF
-        IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR scope, OUT VAR _)
+        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+        IF rdd == NULL
             RETURN NULL
         ENDIF
-        TRY
-            RETURN DbStruct()[fieldPosition]
-        FINALLY
-            scope:Restore()
-        END TRY
+        RETURN ReadSqlField(rdd, fieldPosition)
 
     PRIVATE STATIC METHOD IsCurrencyAggregate(functionType AS XTokenType, argument AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
-        schemaCache := NULL AS Dictionary<STRING,ARRAY>) AS LOGIC
+        schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>) AS LOGIC
         IF (functionType != XTokenType.SUM .AND. functionType != XTokenType.AVG) .OR. ;
            !(UnwrapParens(argument) IS SqlNameExpressionContext)
             RETURN FALSE
         ENDIF
         VAR definition := InferScalarProjectionFieldDefinition(argument, aliases, derivedTables, NULL, schemaCache)
-        RETURN definition != NULL .AND. ((STRING)definition[2]):StartsWith("Y", StringComparison.Ordinal)
+        RETURN definition != NULL .AND. definition:FieldType == DbFieldType.Currency
 
     PRIVATE STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, ;
         derivedTables := NULL AS Dictionary<STRING,FoxSelectContext>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
-        schemaCache := NULL AS Dictionary<STRING, ARRAY>) AS ARRAY
+        schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
         IF expression IS SqlSubqueryExpressionContext VAR scalarExpression .AND. scalarExpression:IsScalar()
             IF subqueryResults != NULL .AND. subqueryResults:TryGet(scalarExpression, OUT VAR scalarResult)
                 RETURN scalarResult:ResultFieldDefinition
             ENDIF
-            RETURN scalarExpression:ResultFieldDefinition
+            RETURN SqlFieldDefinition.FromLegacy(scalarExpression:ResultFieldDefinition)
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpression
             RETURN InferScalarProjectionFieldDefinition(parenExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache)
         ELSEIF expression IS SqlNameExpressionContext VAR nameExpression
@@ -548,7 +537,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF decimalPoint >= 0
                     numericDecimals := numberText:Length - decimalPoint - 1
                 ENDIF
-                RETURN {NULL, "N", Math.Min(20, Math.Max(1, numericWidth)), numericDecimals, NULL, ;
+                RETURN SqlFieldDefinition{NULL, "N", Math.Min(20, Math.Max(1, numericWidth)), numericDecimals, NULL, ;
                     (LONG)DBFFieldFlags.Nullable}
             CASE XTokenType.STRING_CONST
                 VAR stringText := token:Text
@@ -558,53 +547,53 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     stringText := stringText:Substring(1, stringText:Length - 2)
                 ENDIF
                 stringText := stringText:Replace("''", "'"):Replace(Chr(34) + Chr(34), Chr(34))
-                RETURN {NULL, "C", Math.Min(254, Math.Max(1, stringText:Length)), 0, NULL, ;
+                RETURN SqlFieldDefinition{NULL, "C", Math.Min(254, Math.Max(1, stringText:Length)), 0, NULL, ;
                     (LONG)DBFFieldFlags.Nullable}
             CASE XTokenType.TRUE_CONST
             CASE XTokenType.FALSE_CONST
-                RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             CASE XTokenType.DATE_CONST
-                RETURN {NULL, "D", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "D", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             CASE XTokenType.DATETIME_CONST
-                RETURN {NULL, "T", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "T", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             CASE XTokenType.NULL
-                RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             OTHERWISE
                 RETURN NULL
             END SWITCH
         ELSEIF expression IS SqlAggregateExpressionContext VAR aggregateExpression
             IF aggregateExpression:FunctionToken:Type == XTokenType.COUNT .OR. ;
                aggregateExpression:FunctionToken:Type == XTokenType.CNT
-                RETURN {NULL, "N", 10, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "N", 10, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ELSEIF aggregateExpression:FunctionToken:Type == XTokenType.MIN .OR. ;
                    aggregateExpression:FunctionToken:Type == XTokenType.MAX
                 RETURN InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, derivedTables, subqueryResults, schemaCache)
             ELSEIF IsCurrencyAggregate(aggregateExpression:FunctionToken:Type, aggregateExpression:Argument, ;
                 aliases, derivedTables, schemaCache)
-                RETURN {NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ELSE
-                RETURN {NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
         ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext .OR. ;
                expression IS SqlIsNullExpressionContext .OR. expression IS SqlLikeExpressionContext .OR. ;
                expression IS SqlBetweenExpressionContext
-            RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF expression IS SqlCastExpressionContext VAR castExpression
             RETURN InferCastFieldDefinition(castExpression)
         ELSEIF expression IS SqlInListExpressionContext .OR. ;
                (expression IS SqlSubqueryExpressionContext VAR membershipSchemaExpression .AND. ;
                 (membershipSchemaExpression:IsIn() .OR. membershipSchemaExpression:IsQuantified()))
-            RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpression
             IF prefixExpression:Op:Type == XTokenType.NOT
-                RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             VAR innerDef := InferScalarProjectionFieldDefinition(prefixExpression:Expr, aliases, derivedTables, subqueryResults, schemaCache)
             IF innerDef != NULL .AND. prefixExpression:Op:Type == XTokenType.MINUS
                 VAR innerType := FieldTypeCode(innerDef)
                 IF innerType == "N"
-                    LOCAL w := Math.Min(20, (INT)innerDef[3] + 1) AS INT
-                    RETURN {NULL, "N", w, innerDef[4], NULL, (LONG)DBFFieldFlags.Nullable}
+                    LOCAL w := Math.Min(20, (INT)innerDef:Width + 1) AS INT
+                    RETURN SqlFieldDefinition{NULL, "N", w, innerDef:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
                 ENDIF
             ENDIF
             RETURN innerDef
@@ -614,7 +603,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN InferArithmeticFieldDefinition(binaryExpression, aliases, derivedTables, subqueryResults, schemaCache)
         ELSEIF expression IS SqlCompositeExpressionContext
             // Chained comparison syntax is retained as a composite node.
-            RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
         ENDIF
         RETURN NULL
 
@@ -651,7 +640,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN TRUE
 
     PRIVATE STATIC METHOD AnyArgumentNullable(args AS IList<SqlExpressionContext>, ;
-        selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, ARRAY>, ;
+        selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, ;
         aliases AS IDictionary<STRING,STRING>, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         IF args == NULL
             RETURN FALSE
@@ -664,7 +653,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN FALSE
 
     PRIVATE STATIC METHOD IsFunctionCallNullable(functionCall AS SqlFunctionCallExpressionContext, ;
-        selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, ARRAY>, ;
+        selectCtx AS FoxSelectContext, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>, ;
         aliases AS IDictionary<STRING,STRING>, nullExtendedTables AS Dictionary<STRING,LOGIC>) AS LOGIC
         IF functionCall:FunctionToken == NULL
             RETURN TRUE
@@ -787,8 +776,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD InferWidenedBranchExpressions(branches AS IList<SqlExpressionContext>, ;
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
-        subqueryResults AS SqlSubqueryResultStore, schemaCache AS Dictionary<STRING, ARRAY>) AS ARRAY
-        LOCAL merged := NULL AS ARRAY
+        subqueryResults AS SqlSubqueryResultStore, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
+        LOCAL merged := NULL AS SqlFieldDefinition
         LOCAL sawNull := FALSE AS LOGIC
         FOREACH VAR branch IN branches
             IF IsNullLiteralExpression(branch)
@@ -800,29 +789,29 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN NULL
             ENDIF
             IF merged == NULL
-                merged := {NULL, FieldTypeCode(branchDef), branchDef[3], branchDef[4], NULL, (LONG)DBFFieldFlags.Nullable}
+                merged := SqlFieldDefinition{NULL, FieldTypeCode(branchDef), branchDef:Width, branchDef:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
             ELSEIF !TryWidenFieldDefinitions(merged, branchDef, OUT merged)
                 RETURN NULL
             ENDIF
         NEXT
         IF merged == NULL
-            RETURN IIF(sawNull, {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}, NULL)
+            RETURN IIF(sawNull, SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}, NULL)
         ENDIF
         RETURN merged
 
     PRIVATE STATIC METHOD InferFunctionFieldDefinition(functionCall AS SqlFunctionCallExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
-        subqueryResults AS SqlSubqueryResultStore, schemaCache AS Dictionary<STRING, ARRAY>) AS ARRAY
+        subqueryResults AS SqlSubqueryResultStore, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
         IF functionCall:FunctionToken == NULL
             RETURN NULL
         ENDIF
         IF functionCall:FunctionToken:Type == XTokenType.ISNULL .OR. ;
            functionCall:FunctionToken:Type == XTokenType.INLIST
-            RETURN {NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
         ENDIF
         VAR temporalType := TemporalProjectionType(functionCall)
         IF temporalType != NULL
-            RETURN {NULL, temporalType, 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN SqlFieldDefinition{NULL, temporalType, 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
         ENDIF
 
         VAR name := functionCall:FunctionToken:Text:ToUpperInvariant()
@@ -844,23 +833,23 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         CASE "ISUPPER"
         CASE "ISBLANK"
         CASE "LIKE"
-            RETURN {NULL, "L", 1, 0, NULL, defaultFlags}
+            RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, defaultFlags}
 
         // Additional temporal functions
         CASE "CTOD"
         CASE "STOD"
             IF argCount == 1
-                RETURN {NULL, "D", 8, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "D", 8, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "CTOT"
             IF argCount == 1
-                RETURN {NULL, "T", 8, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "T", 8, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "GOMONTH"
             IF argCount == 2
-                RETURN {NULL, "D", 8, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "D", 8, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
 
@@ -877,7 +866,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF argDef != NULL
                     VAR argCode := FieldTypeCode(argDef)
                     IF argCode == "C" .OR. argCode == "V" .OR. argCode == "M"
-                        RETURN {NULL, argCode, argDef[3], 0, NULL, defaultFlags}
+                        RETURN SqlFieldDefinition{NULL, argCode, argDef:Width, 0, NULL, defaultFlags}
                     ENDIF
                 ENDIF
             ENDIF
@@ -890,9 +879,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                sliceWidth > 0 .AND. sliceWidth <= 254
                 VAR srcDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
                 IF srcDef != NULL .AND. FieldTypeCode(srcDef) == "C"
-                    sliceWidth := Math.Min(sliceWidth, Math.Max(1, (INT)srcDef[3]))
+                    sliceWidth := Math.Min(sliceWidth, Math.Max(1, (INT)srcDef:Width))
                 ENDIF
-                RETURN {NULL, "C", sliceWidth, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "C", sliceWidth, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "PADR"
@@ -900,24 +889,24 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         CASE "PADC"
             IF (argCount == 2 .OR. argCount == 3) .AND. TryExtractIntLiteral(args[1], OUT VAR padWidth) .AND. ;
                padWidth > 0 .AND. padWidth <= 254
-                RETURN {NULL, "C", padWidth, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "C", padWidth, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "SPACE"
             IF argCount == 1 .AND. TryExtractIntLiteral(args[0], OUT VAR spaceWidth) .AND. ;
                spaceWidth > 0 .AND. spaceWidth <= 254
-                RETURN {NULL, "C", spaceWidth, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "C", spaceWidth, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "SUBSTR"
             IF argCount == 3 .AND. TryExtractIntLiteral(args[2], OUT VAR subWidth) .AND. ;
                subWidth > 0 .AND. subWidth <= 254
-                RETURN {NULL, "C", subWidth, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "C", subWidth, 0, NULL, defaultFlags}
             ELSEIF argCount == 2 .AND. TryExtractIntLiteral(args[1], OUT VAR startPos) .AND. startPos >= 1
                 VAR srcDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
                 IF srcDef != NULL .AND. FieldTypeCode(srcDef) == "C"
-                    LOCAL remain := Math.Max(1, (INT)srcDef[3] - startPos + 1) AS INT
-                    RETURN {NULL, "C", Math.Min(254, remain), 0, NULL, defaultFlags}
+                    LOCAL remain := Math.Max(1, (INT)srcDef:Width - startPos + 1) AS INT
+                    RETURN SqlFieldDefinition{NULL, "C", Math.Min(254, remain), 0, NULL, defaultFlags}
                 ENDIF
             ENDIF
             RETURN NULL
@@ -925,11 +914,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF argCount == 2 .AND. TryExtractIntLiteral(args[1], OUT VAR repCount) .AND. repCount > 0
                 VAR srcDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
                 IF srcDef != NULL .AND. FieldTypeCode(srcDef) == "C"
-                    LOCAL totalWidth := (INT)srcDef[3] * repCount AS INT
+                    LOCAL totalWidth := (INT)srcDef:Width * repCount AS INT
                     IF totalWidth > 254
-                        RETURN {NULL, "M", 4, 0, NULL, defaultFlags}
+                        RETURN SqlFieldDefinition{NULL, "M", 4, 0, NULL, defaultFlags}
                     ENDIF
-                    RETURN {NULL, "C", Math.Max(1, totalWidth), 0, NULL, defaultFlags}
+                    RETURN SqlFieldDefinition{NULL, "C", Math.Max(1, totalWidth), 0, NULL, defaultFlags}
                 ENDIF
             ENDIF
             RETURN NULL
@@ -937,34 +926,34 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         CASE "VARTYPE"
         CASE "TYPE"
             IF argCount >= 1
-                RETURN {NULL, "C", 1, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "C", 1, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "DTOS"
             IF argCount == 1
-                RETURN {NULL, "C", 8, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "C", 8, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "DTOC"
             IF argCount == 1
-                RETURN {NULL, "C", 10, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "C", 10, 0, NULL, defaultFlags}
             ELSEIF argCount == 2 .AND. TryExtractIntLiteral(args[1], OUT VAR dtocMode) .AND. dtocMode == 1
-                RETURN {NULL, "C", 8, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "C", 8, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "STR"
             IF argCount == 1
-                RETURN {NULL, "C", 10, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "C", 10, 0, NULL, defaultFlags}
             ELSEIF (argCount == 2 .OR. argCount == 3) .AND. TryExtractIntLiteral(args[1], OUT VAR strWidth) .AND. ;
                    strWidth > 0 .AND. strWidth <= 254
-                RETURN {NULL, "C", strWidth, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "C", strWidth, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
 
         // Numeric functions
         CASE "YEAR"
             IF argCount == 1
-                RETURN {NULL, "N", 4, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "N", 4, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "MONTH"
@@ -975,7 +964,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         CASE "MINUTE"
         CASE "SEC"
             IF argCount >= 1
-                RETURN {NULL, "N", 2, 0, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "N", 2, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "LEN"
@@ -990,40 +979,40 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         CASE "INT"
         CASE "FLOOR"
         CASE "CEILING"
-            RETURN {NULL, "N", 10, 0, NULL, defaultFlags}
+            RETURN SqlFieldDefinition{NULL, "N", 10, 0, NULL, defaultFlags}
         CASE "VAL"
             IF argCount == 1
-                RETURN {NULL, "N", 20, 4, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "ABS"
             IF argCount == 1
                 VAR numDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
                 IF numDef != NULL .AND. IsNumericSqlFieldType(FieldTypeCode(numDef))
-                    RETURN {NULL, FieldTypeCode(numDef), numDef[3], numDef[4], NULL, defaultFlags}
+                    RETURN SqlFieldDefinition{NULL, FieldTypeCode(numDef), numDef:Width, numDef:Decimals, NULL, defaultFlags}
                 ENDIF
-                RETURN {NULL, "N", 20, 4, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "ROUND"
             IF argCount == 2
                 VAR numDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
                 IF numDef != NULL .AND. FieldTypeCode(numDef) == "Y"
-                    RETURN {NULL, "Y", 8, 4, NULL, defaultFlags}
+                    RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, defaultFlags}
                 ENDIF
                 LOCAL decimals := 4 AS INT
                 IF TryExtractIntLiteral(args[1], OUT VAR roundDec)
                     decimals := Math.Min(10, Math.Max(0, roundDec))
                 ENDIF
-                LOCAL width := IIF(numDef != NULL .AND. FieldTypeCode(numDef) == "N", (INT)numDef[3], 20) AS INT
+                LOCAL width := IIF(numDef != NULL .AND. FieldTypeCode(numDef) == "N", (INT)numDef:Width, 20) AS INT
                 width := Math.Min(20, Math.Max(width, decimals + IIF(decimals > 0, 2, 1)))
-                RETURN {NULL, "N", width, decimals, NULL, defaultFlags}
+                RETURN SqlFieldDefinition{NULL, "N", width, decimals, NULL, defaultFlags}
             ENDIF
             RETURN NULL
         CASE "MOD"
             IF argCount == 2
                 VAR widened := InferWidenedBranchExpressions(args, aliases, derivedTables, subqueryResults, schemaCache)
-                RETURN widened ?? {NULL, "N", 20, 4, NULL, defaultFlags}
+                RETURN widened ?? SqlFieldDefinition{NULL, "N", 20, 4, NULL, defaultFlags}
             ENDIF
             RETURN NULL
 
@@ -1062,7 +1051,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN NULL
 
     INTERNAL STATIC METHOD InferFieldDefinitionFromRuntimeValue(val AS USUAL, ;
-        flags := (LONG)DBFFieldFlags.Nullable AS LONG) AS ARRAY
+        flags := (LONG)DBFFieldFlags.Nullable AS LONG) AS SqlFieldDefinition
         IF IsNil(val) .OR. val:IsNull
             RETURN NULL
         ENDIF
@@ -1071,43 +1060,43 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         CASE __UsualType.ShortInt
         CASE __UsualType.Word
         CASE __UsualType.Long
-            RETURN {NULL, "I", 4, 0, NULL, flags}
+            RETURN SqlFieldDefinition{NULL, "I", 4, 0, NULL, flags}
         CASE __UsualType.DWord
-            RETURN {NULL, "N", 10, 0, NULL, flags}
+            RETURN SqlFieldDefinition{NULL, "N", 10, 0, NULL, flags}
         CASE __UsualType.Int64
         CASE __UsualType.UInt64
-            RETURN {NULL, "N", 20, 0, NULL, flags}
+            RETURN SqlFieldDefinition{NULL, "N", 20, 0, NULL, flags}
         CASE __UsualType.Float
         CASE __UsualType.Real4
         CASE __UsualType.Real8
-            RETURN {NULL, "N", 20, 4, NULL, flags}
+            RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, flags}
         CASE __UsualType.Decimal
             VAR bits := System.Decimal.GetBits((System.Decimal)val)
             LOCAL scale := (bits[4] >> 16) & 0xFF AS INT
             LOCAL decimals := Math.Min(10, Math.Max(4, scale)) AS INT
-            RETURN {NULL, "N", 20, decimals, NULL, flags}
+            RETURN SqlFieldDefinition{NULL, "N", 20, decimals, NULL, flags}
         CASE __UsualType.Currency
-            RETURN {NULL, "Y", 8, 4, NULL, flags}
+            RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, flags}
         CASE __UsualType.Logic
-            RETURN {NULL, "L", 1, 0, NULL, flags}
+            RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, flags}
         CASE __UsualType.Date
-            RETURN {NULL, "D", 8, 0, NULL, flags}
+            RETURN SqlFieldDefinition{NULL, "D", 8, 0, NULL, flags}
         CASE __UsualType.DateTime
-            RETURN {NULL, "T", 8, 0, NULL, flags}
+            RETURN SqlFieldDefinition{NULL, "T", 8, 0, NULL, flags}
         CASE __UsualType.String
         CASE __UsualType.Memo
             LOCAL textLen := val:ToString():Length AS INT
             IF textLen > 254
-                RETURN {NULL, "M", 4, 0, NULL, flags}
+                RETURN SqlFieldDefinition{NULL, "M", 4, 0, NULL, flags}
             ENDIF
-            RETURN {NULL, "C", Math.Max(1, textLen), 0, NULL, flags}
+            RETURN SqlFieldDefinition{NULL, "C", Math.Max(1, textLen), 0, NULL, flags}
         CASE __UsualType.Binary
             VAR binVal := (BINARY)val
             LOCAL binLen := IIF(binVal:Value != NULL, binVal:Value:Length, 0) AS INT
             IF binLen > 254
-                RETURN {NULL, "W", 4, 0, NULL, flags}
+                RETURN SqlFieldDefinition{NULL, "W", 4, 0, NULL, flags}
             ENDIF
-            RETURN {NULL, "Q", Math.Max(1, binLen), 0, NULL, flags}
+            RETURN SqlFieldDefinition{NULL, "Q", Math.Max(1, binLen), 0, NULL, flags}
         END SWITCH
         RETURN NULL
 
@@ -1121,7 +1110,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN SqlExpressionExecutor.TemporalConversionType(callExpression:FunctionToken, argCount)
 
-    PRIVATE STATIC METHOD InferCastFieldDefinition(castExpr AS SqlCastExpressionContext) AS ARRAY
+    PRIVATE STATIC METHOD InferCastFieldDefinition(castExpr AS SqlCastExpressionContext) AS SqlFieldDefinition
         LOCAL targetType := castExpr:TargetType AS STRING
         LOCAL width := 0 AS INT
         LOCAL precision := 0 AS INT
@@ -1153,20 +1142,20 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END SWITCH
         LOCAL flags := IIF(!castExpr:Nullable:HasValue .OR. castExpr:Nullable:Value, ;
             (LONG)DBFFieldFlags.Nullable, 0) AS LONG
-        RETURN {NULL, targetType, width, precision, NULL, flags}
+        RETURN SqlFieldDefinition{NULL, targetType, width, precision, NULL, flags}
 
     PRIVATE STATIC METHOD InferArithmeticFieldDefinition(expression AS SqlBinaryExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
-        schemaCache := NULL AS Dictionary<STRING, ARRAY>) AS ARRAY
+        schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
         LOCAL leftIsNull := IsNullLiteralExpression(expression:Left) AS LOGIC
         LOCAL rightIsNull := IsNullLiteralExpression(expression:Right) AS LOGIC
         VAR leftDefinition := IIF(leftIsNull, NULL, InferScalarProjectionFieldDefinition(expression:Left, aliases, derivedTables, subqueryResults, schemaCache))
         VAR rightDefinition := IIF(rightIsNull, NULL, InferScalarProjectionFieldDefinition(expression:Right, aliases, derivedTables, subqueryResults, schemaCache))
         IF leftIsNull .AND. rightDefinition != NULL
-            RETURN {NULL, FieldTypeCode(rightDefinition), rightDefinition[3], rightDefinition[4], NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN SqlFieldDefinition{NULL, FieldTypeCode(rightDefinition), rightDefinition:Width, rightDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF rightIsNull .AND. leftDefinition != NULL
-            RETURN {NULL, FieldTypeCode(leftDefinition), leftDefinition[3], leftDefinition[4], NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN SqlFieldDefinition{NULL, FieldTypeCode(leftDefinition), leftDefinition:Width, leftDefinition:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF leftDefinition == NULL .OR. rightDefinition == NULL
             RETURN NULL
         ENDIF
@@ -1179,12 +1168,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF (leftType == "Y" .AND. rightType == "Y" .AND. (opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS)) .OR. ;
                ((leftType == "Y" .OR. rightType == "Y") .AND. opType == XTokenType.MULT) .OR. ;
                (leftType == "Y" .AND. rightType != "Y" .AND. opType == XTokenType.DIV)
-                RETURN {NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
-            LOCAL leftWidth := (INT)leftDefinition[3] AS INT
-            LOCAL rightWidth := (INT)rightDefinition[3] AS INT
-            LOCAL leftDecimals := (INT)leftDefinition[4] AS INT
-            LOCAL rightDecimals := (INT)rightDefinition[4] AS INT
+            LOCAL leftWidth := (INT)leftDefinition:Width AS INT
+            LOCAL rightWidth := (INT)rightDefinition:Width AS INT
+            LOCAL leftDecimals := (INT)leftDefinition:Decimals AS INT
+            LOCAL rightDecimals := (INT)rightDefinition:Decimals AS INT
             IF leftType == "I"
                 leftWidth := 11
             ENDIF
@@ -1195,7 +1184,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL numericDecimals := Math.Max(leftDecimals, rightDecimals) AS INT
             IF (leftType != "N" .AND. leftType != "I") .OR. ;
                (rightType != "N" .AND. rightType != "I")
-                RETURN {NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             IF opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS
                 numericWidth++
@@ -1207,38 +1196,38 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 numericWidth := Math.Max(numericWidth, leftWidth + numericDecimals + 1)
             ENDIF
             numericWidth := Math.Min(20, Math.Max(numericDecimals + IIF(numericDecimals > 0, 2, 1), numericWidth))
-            RETURN {NULL, "N", numericWidth, numericDecimals, NULL, (LONG)DBFFieldFlags.Nullable}
+            RETURN SqlFieldDefinition{NULL, "N", numericWidth, numericDecimals, NULL, (LONG)DBFFieldFlags.Nullable}
         ENDIF
         IF (opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS)
             IF (leftType == "D" .AND. rightNumeric) .OR. (leftNumeric .AND. rightType == "D" .AND. opType == XTokenType.PLUS)
-                RETURN {NULL, "D", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "D", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ELSEIF leftType == "D" .AND. rightType == "D" .AND. opType == XTokenType.MINUS
-                RETURN {NULL, "N", 10, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "N", 10, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ELSEIF (leftType == "T" .AND. rightNumeric) .OR. (leftNumeric .AND. rightType == "T" .AND. opType == XTokenType.PLUS)
-                RETURN {NULL, "T", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "T", 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ELSEIF (leftType == "T" .OR. rightType == "T") .AND. (leftType == "D" .OR. leftType == "T") .AND. ;
                    (rightType == "D" .OR. rightType == "T") .AND. opType == XTokenType.MINUS
-                RETURN {NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             LOCAL leftText := leftType == "C" .OR. leftType == "V" .OR. leftType == "M" AS LOGIC
             LOCAL rightText := rightType == "C" .OR. rightType == "V" .OR. rightType == "M" AS LOGIC
             IF leftText .AND. rightText
                 IF leftType == "M" .OR. rightType == "M"
-                    RETURN {NULL, "M", 4, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                    RETURN SqlFieldDefinition{NULL, "M", 4, 0, NULL, (LONG)DBFFieldFlags.Nullable}
                 ENDIF
-                VAR characterLength := (INT)leftDefinition[3] + (INT)rightDefinition[3]
+                VAR characterLength := (INT)leftDefinition:Width + (INT)rightDefinition:Width
                 IF characterLength > 254
-                    RETURN {NULL, "M", 4, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                    RETURN SqlFieldDefinition{NULL, "M", 4, 0, NULL, (LONG)DBFFieldFlags.Nullable}
                 ENDIF
                 LOCAL textType := IIF(leftType == "V" .OR. rightType == "V", "V", "C") AS STRING
-                RETURN {NULL, textType, Math.Max(1, characterLength), 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                RETURN SqlFieldDefinition{NULL, textType, Math.Max(1, characterLength), 0, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
         ENDIF
         RETURN NULL
 
     PRIVATE STATIC METHOD InferDerivedTableFieldDefinition(query AS FoxSelectContext, fieldName AS STRING, ;
         subqueryResults := NULL AS SqlSubqueryResultStore, ;
-        schemaCache := NULL AS Dictionary<STRING, ARRAY>) AS ARRAY
+        schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
         IF query == NULL .OR. query:SelectList == NULL .OR. query:SelectList:Count == 0
             RETURN NULL
         ENDIF
@@ -1268,8 +1257,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN NULL
 
-    INTERNAL STATIC METHOD TryWidenFieldDefinitions(firstField AS ARRAY, secondField AS ARRAY, ;
-        merged OUT ARRAY) AS LOGIC
+    INTERNAL STATIC METHOD TryWidenFieldDefinitions(firstField AS SqlFieldDefinition, secondField AS SqlFieldDefinition, ;
+        merged OUT SqlFieldDefinition) AS LOGIC
         merged := NULL
         IF firstField == NULL .OR. secondField == NULL
             RETURN FALSE
@@ -1280,23 +1269,23 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN FALSE
         ENDIF
 
-        LOCAL firstFlags := IIF(firstField:Length >= 6, (LONG)firstField[6], 0) AS LONG
-        LOCAL secondFlags := IIF(secondField:Length >= 6, (LONG)secondField[6], 0) AS LONG
+        LOCAL firstFlags := (LONG)firstField:Flags AS LONG
+        LOCAL secondFlags := (LONG)secondField:Flags AS LONG
         LOCAL mergedFlags := firstFlags | (secondFlags & (LONG)DBFFieldFlags.Nullable) AS LONG
 
         LOCAL firstText := firstCode == "C" .OR. firstCode == "V" .OR. firstCode == "M" AS LOGIC
         LOCAL secondText := secondCode == "C" .OR. secondCode == "V" .OR. secondCode == "M" AS LOGIC
         IF firstText .AND. secondText
             IF firstCode == "M" .OR. secondCode == "M"
-                merged := {firstField[1], "M", 4, 0, firstField[1], mergedFlags}
+                merged := SqlFieldDefinition{firstField:Name, "M", 4, 0, firstField:Name, mergedFlags}
                 RETURN TRUE
             ENDIF
-            LOCAL maxWidth := Math.Max((INT)firstField[3], (INT)secondField[3]) AS INT
+            LOCAL maxWidth := Math.Max((INT)firstField:Width, (INT)secondField:Width) AS INT
             IF maxWidth > 254
-                merged := {firstField[1], "M", 4, 0, firstField[1], mergedFlags}
+                merged := SqlFieldDefinition{firstField:Name, "M", 4, 0, firstField:Name, mergedFlags}
             ELSE
                 LOCAL textType := IIF(firstCode == "V" .OR. secondCode == "V", "V", "C") AS STRING
-                merged := {firstField[1], textType, Math.Max(1, maxWidth), 0, firstField[1], mergedFlags}
+                merged := SqlFieldDefinition{firstField:Name, textType, Math.Max(1, maxWidth), 0, firstField:Name, mergedFlags}
             ENDIF
             RETURN TRUE
         ENDIF
@@ -1305,59 +1294,55 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL secondNumeric := IsNumericSqlFieldType(secondCode) AS LOGIC
         IF firstNumeric .AND. secondNumeric
             IF firstCode == "I" .AND. secondCode == "I"
-                merged := {firstField[1], "I", 4, 0, firstField[1], mergedFlags}
+                merged := SqlFieldDefinition{firstField:Name, "I", 4, 0, firstField:Name, mergedFlags}
                 RETURN TRUE
             ENDIF
             IF firstCode == "Y" .AND. secondCode == "Y"
-                merged := {firstField[1], "Y", 8, 4, firstField[1], mergedFlags}
+                merged := SqlFieldDefinition{firstField:Name, "Y", 8, 4, firstField:Name, mergedFlags}
                 RETURN TRUE
             ENDIF
-            LOCAL w1 := IIF(firstCode == "I", 11, IIF(firstCode == "Y", 16, (INT)firstField[3])) AS INT
-            LOCAL d1 := IIF(firstCode == "I", 0, IIF(firstCode == "Y", 4, (INT)firstField[4])) AS INT
-            LOCAL w2 := IIF(secondCode == "I", 11, IIF(secondCode == "Y", 16, (INT)secondField[3])) AS INT
-            LOCAL d2 := IIF(secondCode == "I", 0, IIF(secondCode == "Y", 4, (INT)secondField[4])) AS INT
+            LOCAL w1 := IIF(firstCode == "I", 11, IIF(firstCode == "Y", 16, (INT)firstField:Width)) AS INT
+            LOCAL d1 := IIF(firstCode == "I", 0, IIF(firstCode == "Y", 4, (INT)firstField:Decimals)) AS INT
+            LOCAL w2 := IIF(secondCode == "I", 11, IIF(secondCode == "Y", 16, (INT)secondField:Width)) AS INT
+            LOCAL d2 := IIF(secondCode == "I", 0, IIF(secondCode == "Y", 4, (INT)secondField:Decimals)) AS INT
             LOCAL int1 := w1 - IIF(d1 > 0, d1 + 1, 0) AS INT
             LOCAL int2 := w2 - IIF(d2 > 0, d2 + 1, 0) AS INT
             LOCAL mergedDec := Math.Max(d1, d2) AS INT
             LOCAL mergedInt := Math.Max(int1, int2) AS INT
             LOCAL mergedWidth := Math.Min(20, mergedInt + IIF(mergedDec > 0, mergedDec + 1, 0)) AS INT
             mergedWidth := Math.Max(mergedWidth, mergedDec + IIF(mergedDec > 0, 2, 1))
-            merged := {firstField[1], "N", mergedWidth, mergedDec, firstField[1], mergedFlags}
+            merged := SqlFieldDefinition{firstField:Name, "N", mergedWidth, mergedDec, firstField:Name, mergedFlags}
             RETURN TRUE
         ENDIF
 
         IF (firstCode == "D" .OR. firstCode == "T") .AND. (secondCode == "D" .OR. secondCode == "T")
             LOCAL temporalType := IIF(firstCode == "T" .OR. secondCode == "T", "T", "D") AS STRING
-            merged := {firstField[1], temporalType, 8, 0, firstField[1], mergedFlags}
+            merged := SqlFieldDefinition{firstField:Name, temporalType, 8, 0, firstField:Name, mergedFlags}
             RETURN TRUE
         ENDIF
 
         IF (firstCode == "Q" .OR. firstCode == "W") .AND. (secondCode == "Q" .OR. secondCode == "W")
             IF firstCode == "W" .OR. secondCode == "W"
-                merged := {firstField[1], "W", 4, 0, firstField[1], mergedFlags}
+                merged := SqlFieldDefinition{firstField:Name, "W", 4, 0, firstField:Name, mergedFlags}
             ELSE
-                LOCAL maxBin := Math.Max((INT)firstField[3], (INT)secondField[3]) AS INT
+                LOCAL maxBin := Math.Max((INT)firstField:Width, (INT)secondField:Width) AS INT
                 IF maxBin > 254
-                    merged := {firstField[1], "W", 4, 0, firstField[1], mergedFlags}
+                    merged := SqlFieldDefinition{firstField:Name, "W", 4, 0, firstField:Name, mergedFlags}
                 ELSE
-                    merged := {firstField[1], "Q", Math.Max(1, maxBin), 0, firstField[1], mergedFlags}
+                    merged := SqlFieldDefinition{firstField:Name, "Q", Math.Max(1, maxBin), 0, firstField:Name, mergedFlags}
                 ENDIF
             ENDIF
             RETURN TRUE
         ENDIF
 
         IF firstCode == secondCode
-            merged := {firstField[1], firstCode, firstField[3], firstField[4], firstField[1], mergedFlags}
+            merged := SqlFieldDefinition{firstField:Name, firstCode, firstField:Width, firstField:Decimals, firstField:Name, mergedFlags}
             RETURN TRUE
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD FieldTypeCode(fieldInfo AS ARRAY) AS STRING
-        IF fieldInfo == NULL .OR. fieldInfo:Length < 2 .OR. fieldInfo[2] == NULL
-            RETURN ""
-        ENDIF
-        VAR descriptor := ((STRING)fieldInfo[2]):ToUpperInvariant()
-        RETURN IIF(descriptor:Length >= 1, descriptor:Substring(0, 1), "")
+    PRIVATE STATIC METHOD FieldTypeCode(fieldInfo AS SqlFieldDefinition) AS STRING
+        RETURN IIF(fieldInfo != NULL, fieldInfo:TypeCode, "")
 
     PRIVATE STATIC METHOD SanitizeProjectionName(rawName AS STRING, maxNameLength AS INT) AS STRING
         LOCAL result := Regex.Replace(rawName, "[^a-zA-Z0-9_]", "_") AS STRING
@@ -1522,7 +1507,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         TRY
             derivedScope:Materialize("CVDT", TRUE)
             sourceWorkAreaScope:OpenDuplicateSources()
-            LOCAL tableNames := {} AS ARRAY
+            VAR tableNames := List<STRING>{context:TableList:Count}
             VAR activeDbc := XSharp.RDD.DbcManager.ActiveDatabase
             FOREACH VAR tableName IN context:TableList
                 IF !Used(tableName)
@@ -1542,10 +1527,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     ENDIF
                     openedTables:Add(tableName)
                 ENDIF
-                AAdd(tableNames, tableName)
+                tableNames:Add(tableName)
             NEXT
 
-            VAR schemaCache := Dictionary<STRING, ARRAY>{StringComparer.OrdinalIgnoreCase}
+            VAR schemaCache := Dictionary<STRING, SqlFieldDefinition[]>{StringComparer.OrdinalIgnoreCase}
             VAR projections := ExpandSelectWildcards(context, tableNames, schemaCache)
             VAR expressions := List<SqlExpressionContext>{projections:Count}
             VAR aliases := List<STRING>{projections:Count}

@@ -390,8 +390,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         IF derivedTables != NULL .AND. derivedTables:TryGetValue(tableName, OUT VAR derivedQuery)
             VAR derivedField := InferDerivedTableFieldDefinition(derivedQuery, fieldName)
-            IF derivedField != NULL .AND. derivedField:Length >= 2 .AND. derivedField[2] != NULL
-                LOCAL descriptor := ((STRING)derivedField[2]):ToUpperInvariant() AS STRING
+            IF derivedField != NULL .AND. !String.IsNullOrEmpty(derivedField:TypeCode)
+                LOCAL descriptor := derivedField:TypeCode AS STRING
                 IF descriptor:Length >= 1
                     RETURN descriptor:Substring(0, 1)
                 ENDIF
@@ -925,8 +925,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN positions
 
     PRIVATE STATIC METHOD TryCollectBranchColumnFieldDefs(branch AS FoxSelectContext, ;
-        outerScope AS SqlCorrelationScope, defs OUT List<ARRAY>) AS LOGIC
-        defs := List<ARRAY>{}
+        outerScope AS SqlCorrelationScope, defs OUT List<SqlFieldDefinition>) AS LOGIC
+        defs := List<SqlFieldDefinition>{}
         IF branch == NULL .OR. branch:TableList:Count != 1
             RETURN FALSE
         ENDIF
@@ -940,13 +940,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF !String.IsNullOrEmpty(wildcard:Table) .AND. !branch:TableAliases:ContainsKey(wildcard:Table)
                     RETURN FALSE
                 ENDIF
-                IF !SqlWorkAreaScope.TryEnter(branchTable, OUT VAR areaScope, OUT VAR _)
+                IF !SqlWorkAreaScope.TryEnter(branchTable, OUT VAR areaScope, OUT VAR rdd)
                     RETURN FALSE
                 ENDIF
                 TRY
-                    VAR tableStruct := DbStruct()
-                    FOR LOCAL col := 1 AS INT TO ALen(tableStruct)
-                        defs:Add((ARRAY)tableStruct[col])
+                    VAR tableStruct := ReadSqlSchema(rdd)
+                    FOR LOCAL col := 1 AS INT TO tableStruct:Length
+                        defs:Add(tableStruct[col])
                     NEXT
                 FINALLY
                     areaScope:Restore()
@@ -962,7 +962,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN defs:Count > 0
 
     PRIVATE STATIC METHOD AreUnionBranchSchemasCompatible(query AS FoxSelectContext, ;
-        outerScope AS SqlCorrelationScope, requireSingleColumn AS LOGIC, mergedSingleField OUT ARRAY) AS LOGIC
+        outerScope AS SqlCorrelationScope, requireSingleColumn AS LOGIC, mergedSingleField OUT SqlFieldDefinition) AS LOGIC
         mergedSingleField := NULL
         IF !TryCollectBranchColumnFieldDefs(query, outerScope, OUT VAR mergedDefs)
             RETURN FALSE
@@ -1525,9 +1525,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         LOCAL padCharWidth := 0 AS INT
-        IF mergedField != NULL .AND. mergedField:Length >= 3 .AND. ;
-           String.Equals((STRING)mergedField[2], "C", StringComparison.OrdinalIgnoreCase)
-            padCharWidth := (INT)mergedField[3]
+        IF mergedField != NULL .AND. ;
+           String.Equals(mergedField:TypeCode, "C", StringComparison.OrdinalIgnoreCase)
+            padCharWidth := mergedField:Width
         ENDIF
 
         VAR allBranches := List<FoxSelectContext>{subquery:UnionBranches:Count + 1}
@@ -1783,7 +1783,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD TryBuildInMemorySubqueryPlan(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
         aliasScope AS SqlAliasScope, innerTable AS STRING, innerRdd AS IRdd, ;
-        inheritedNulls AS Dictionary<STRING,LOGIC>, existingFieldDef AS ARRAY, ;
+        inheritedNulls AS Dictionary<STRING,LOGIC>, existingFieldDef AS SqlFieldDefinition, ;
         plan OUT SqlInMemorySubqueryPlan) AS LOGIC
         plan := NULL
         IF kind == SqlInMemorySubqueryKind.Exists
@@ -1794,7 +1794,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL valuePlan := NULL AS SqlExpressionPlan
         LOCAL aggContext := NULL AS SqlSelectAggregationContext
         LOCAL groupScope := NULL AS SqlGroupEvaluationScope
-        LOCAL inferredFieldDef := existingFieldDef AS ARRAY
+        LOCAL inferredFieldDef := existingFieldDef AS SqlFieldDefinition
 
         IF kind != SqlInMemorySubqueryKind.Exists
             VAR projExpr := query:SelectList[0]

@@ -3,6 +3,23 @@ USING XSharp.VFP
 
 #include "FoxProSql.xh"
 
+FUNCTION SourceAndSchemaSetupBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR setup_left (Id I, A C(4), B C(4), C1 C(4), D1 C(4), E C(4), F1 C(4), G C(4))
+    CREATE CURSOR setup_right (Id I, A C(4), B C(4), C1 C(4), D1 C(4), E C(4), F1 C(4), G C(4))
+    INSERT INTO setup_left VALUES (1, "a", "b", "c", "d", "e", "f", "g")
+    INSERT INTO setup_right VALUES (1, "a", "b", "c", "d", "e", "f", "g")
+
+    ReportBenchmark("SELECT l.*, r.* FROM setup_left l JOIN setup_right r ON l.Id = r.Id INTO CURSOR SetupResult", ;
+        "SetupResult", warmups, iterations, { => VerifySourceAndSchemaSetup() }, FALSE)
+    RETURN
+
+STATIC FUNCTION VerifySourceAndSchemaSetup() AS VOID
+    VerifyResultCount(1)
+    IF FCount() != 16
+        THROW Exception{"Unexpected wildcard field count"}
+    ENDIF
+    RETURN
+
 FUNCTION StreamingProjectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE CURSOR stream_bench (Id I, Label C(16))
     FOR LOCAL rowIndex := 1 AS INT TO 20000

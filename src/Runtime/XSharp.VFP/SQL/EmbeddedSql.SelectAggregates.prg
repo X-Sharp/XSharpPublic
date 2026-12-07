@@ -353,7 +353,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD AccumulateSelectAggregationRow(context AS SqlSelectAggregationContext, ;
-        tableNames AS ARRAY, outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS VOID
+        tableNames AS IList<STRING>, outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS VOID
         IF context:LookupKey == NULL
             AccumulateGroupRow(context:Groups[0], context, tableNames, outerJoinState)
             RETURN
@@ -372,12 +372,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD AccumulateGroupRow(group AS SqlAggregateGroup, context AS SqlSelectAggregationContext, ;
-        tableNames AS ARRAY, outerJoinState AS SqlOuterJoinRuntimeState) AS VOID
+        tableNames AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState) AS VOID
         IF group:InputCount == 0
-            LOCAL tableCount := (INT)ALen(tableNames) AS INT
+            LOCAL tableCount := tableNames:Count AS INT
             group:SourceRecordNumbers := LONG[]{tableCount}
             FOR LOCAL sourceIndex := 1 AS INT TO tableCount
-                VAR tableName := (STRING)tableNames[sourceIndex]
+                VAR tableName := tableNames[(INT)sourceIndex - 1]
                 IF outerJoinState != NULL .AND. outerJoinState:IsNullExtended(tableName)
                     group:SourceRecordNumbers[sourceIndex] := 0
                 ELSE

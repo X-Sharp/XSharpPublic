@@ -64,8 +64,104 @@ PARTIAL CLASS SQLParser
         RETURN
 
     PUBLIC STATIC METHOD FromCommand(command AS STRING) AS SQLParser
-        RETURN SQLParser{XTokenList{XSqlLexer{command}:AllTokens()}}
+        RETURN SQLParser{XTokenList{XSqlLexer{ExpandCommandMacros(command)}:AllTokens()}}
 
+
+    PRIVATE STATIC METHOD ExpandCommandMacros(command AS STRING) AS STRING
+        IF String.IsNullOrEmpty(command) .OR. command:IndexOf(c'&') < 0
+            RETURN command
+        ENDIF
+        VAR seen := HashSet<STRING>{StringComparer.Ordinal}
+        FOR LOCAL pass := 1 AS INT TO 64
+            IF !seen:Add(command)
+                EXIT
+            ENDIF
+            VAR expanded := StringBuilder{command:Length}
+            LOCAL quotedBy := c'\0' AS CHAR
+            LOCAL changed := FALSE AS LOGIC
+            LOCAL index := 0 AS INT
+            DO WHILE index < command:Length
+                VAR ch := command[index]
+                VAR nextChar := IIF(index + 1 < command:Length, command[index + 1], c'\0')
+                IF quotedBy == c'\0'
+                    IF (ch == c'-' .AND. nextChar == c'-') .OR. (ch == c'/' .AND. nextChar == c'/')
+                        VAR endLine := command:IndexOfAny(<CHAR>{c'\r', c'\n'}, index)
+                        VAR endComment := IIF(endLine < 0, command:Length, endLine)
+                        expanded:Append(command, index, endComment - index)
+                        index := endComment
+                        LOOP
+                    ELSEIF ch == c'/' .AND. nextChar == c'*'
+                        VAR endBlock := command:IndexOf("*/", index + 2, StringComparison.Ordinal)
+                        VAR endComment := IIF(endBlock < 0, command:Length, endBlock + 2)
+                        expanded:Append(command, index, endComment - index)
+                        index := endComment
+                        LOOP
+                    ELSEIF ch == c'"' .OR. ch == c'\'' .OR. ch == c'['
+                        quotedBy := IIF(ch == c'[', c']', ch)
+                    ENDIF
+                ELSEIF ch == quotedBy
+                    IF nextChar == quotedBy
+                        expanded:Append(ch):Append(nextChar)
+                        index += 2
+                        LOOP
+                    ENDIF
+                    quotedBy := c'\0'
+                ENDIF
+
+                IF ch == c'&' .AND. nextChar == c'&'
+                    expanded:Append("&&")
+                    index += 2
+                    LOOP
+                ENDIF
+                IF ch == c'&' .AND. (Char.IsLetter(nextChar) .OR. nextChar == c'_')
+                    LOCAL endName := index + 2 AS INT
+                    DO WHILE endName < command:Length .AND. (Char.IsLetterOrDigit(command[endName]) .OR. command[endName] == c'_')
+                        endName++
+                    ENDDO
+                    VAR name := command:Substring(index + 1, endName - index - 1)
+                    IF XSharp.MemVar.TryGet(name, OUT VAR value) .AND. IsString(value)
+                        expanded:Append((STRING)value)
+                        index := endName
+                        IF index < command:Length .AND. command[index] == c'.'
+                            index++
+                        ENDIF
+                        changed := TRUE
+                        LOOP
+                    ELSEIF quotedBy == c'\0'
+                        THROW Error{"SQL macro '&" + name + "' requires a character variable"}
+                    ENDIF
+                ENDIF
+                expanded:Append(ch)
+                index++
+            ENDDO
+            IF !changed
+                RETURN command
+            ENDIF
+            IF expanded:Length > 1048576
+                THROW Error{"SQL macro expansion is too large"}
+            ENDIF
+            command := expanded:ToString()
+        NEXT
+        THROW Error{"Recursive SQL macro expansion"}
+
+    INTERNAL METHOD ParseCommandName(name OUT STRING) AS LOGIC
+        RETURN SELF:ParseTableName(OUT name) .AND. SELF:Eos()
+
+    PRIVATE METHOD ParseIdentifierName(name OUT STRING) AS LOGIC
+        IF SELF:Matches(XTokenType.ID)
+            name := SELF:ConsumeAndGetText()
+            RETURN TRUE
+        ENDIF
+        IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:ParseTableName(OUT name)
+            VAR tokens := XSqlLexer{name}:AllTokens()
+            IF tokens:Count == 1 .AND. tokens[0]:Type == XTokenType.ID .AND. tokens[0]:Text == name
+                RETURN TRUE
+            ENDIF
+        ELSE
+            name := NULL
+        ENDIF
+        SELF:SetError("Expected a single SQL identifier")
+        RETURN FALSE
 
     PRIVATE METHOD TokensAsString(tokens AS IList<XToken>, lAddTrivia := TRUE AS LOGIC) AS STRING
         LOCAL sb AS StringBuilder
@@ -235,11 +331,11 @@ PARTIAL CLASS SQLParser
             return null
         endif
         var table := FoxAlterTableContext{}
-        if !SELF:ExpectAndGet(XTokenType.ID, out var id)
-            SELF:SetError("Expected ID", SELF:Lt1 )
+        IF !SELF:ParseTableName(OUT VAR alterName)
+            SELF:SetError("Expected table name", SELF:Lt1 )
             RETURN null
         ENDIF
-        table:Name := id:Text
+        table:Name := alterName
         IF SELF:TryPromote(OUT VAR _, XTokenType.ADD)
             IF !SELF:ParseAlterColumn(table, FoxAlterMode.AddColumn)
                 table := NULL
@@ -331,10 +427,8 @@ PARTIAL CLASS SQLParser
         ENDIF
         table:Name := tableName
         if lTable .and. SELF:TryPromote(OUT VAR _, XTokenType.NAME)
-            LOCAL cLongName := SELF:ConsumeAndGet():Text AS STRING
-            IF (cLongName:StartsWith(e"\"") .AND. cLongName:EndsWith(e"\"")) .OR. ;
-               (cLongName:StartsWith("'") .AND. cLongName:EndsWith("'"))
-                cLongName := cLongName:Substring(1, cLongName:Length - 2)
+            IF !SELF:ParseTableName(OUT VAR cLongName)
+                RETURN FALSE
             ENDIF
             table:LongName := cLongName
         ENDIF
@@ -453,26 +547,34 @@ PARTIAL CLASS SQLParser
             ENDIF
             RETURN TRUE
         ENDIF
-        IF SELF:ExpectAndGet(XTokenType.LPAREN, out var LParen)
-            IF SELF:ParseTableName(out name)
-                IF SELF:Expect(XTokenType.RPAREN)
-                    // name is now the name of a local or memvar
-                    VAR uName := __VarGetSafe(name)
-                    if IsString(uName)
-                        name := (STRING) uName
-                        RETURN TRUE
-                    else
-                        SELF:SetError("Variable "+name+" does not contain a string value", LParen)
+        IF SELF:ExpectAndGet(XTokenType.LPAREN, OUT VAR opening)
+            VAR tokens := List<XToken>{}
+            LOCAL depth := 1 AS INT
+            DO WHILE !SELF:Eos()
+                VAR token := SELF:ConsumeAndGet()
+                IF token:Type == XTokenType.LPAREN
+                    depth++
+                ELSEIF token:Type == XTokenType.RPAREN
+                    depth--
+                    IF depth == 0
+                        IF tokens:Count > 0
+                            VAR expression := MCompile(SELF:TokensAsString(tokens, TRUE))
+                            IF expression != NULL
+                                VAR value := expression:Eval()
+                                IF IsString(value) .AND. !String.IsNullOrWhiteSpace((STRING)value)
+                                    name := (STRING)value
+                                    RETURN TRUE
+                                ENDIF
+                            ENDIF
+                        ENDIF
+                        SELF:SetError("SQL name requires a character expression", opening)
                         RETURN FALSE
                     ENDIF
-                ELSE
-                    SELF:SetError("Expected ')'", SELF:Lt1)
-                    RETURN FALSE
                 ENDIF
-            ELSE
-                // error should already be set by recursive call
-                RETURN FALSE
-            ENDIF
+                tokens:Add(token)
+            ENDDO
+            SELF:SetError("Expected ')' after SQL name expression", opening)
+            RETURN FALSE
         ENDIF
         SELF:SetError("Expected TableName", SELF:Lt1 )
         RETURN FALSE
@@ -617,7 +719,7 @@ PARTIAL CLASS SQLParser
         IF !SELF:Expect(XTokenType.DELETE)
             RETURN FALSE
         ENDIF
-        IF SELF:Matches(XTokenType.ID)
+        IF SELF:Matches(XTokenType.ID, XTokenType.STRING_CONST, XTokenType.LPAREN)
             IF SELF:ParseTableName(OUT VAR sName)
                 stmt:TableList:Add(sName)
             ELSE
@@ -703,11 +805,11 @@ PARTIAL CLASS SQLParser
             SELF:SetError("Expected VIEW", SELF:Lt1)
             RETURN FALSE
         ENDIF
-        IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR viewNameToken)
+        IF !SELF:ParseIdentifierName(OUT VAR viewName)
             SELF:SetError("Expected view name", SELF:Lt1)
             RETURN FALSE
         ENDIF
-        stmt:Name := viewNameToken:Text
+        stmt:Name := viewName
 
         DO WHILE !SELF:Eoi() .AND. !SELF:Eos() .AND. !SELF:Matches(XTokenType.AS)
             VAR optionToken := SELF:ConsumeAndGet()
@@ -853,11 +955,10 @@ PARTIAL CLASS SQLParser
         ENDIF
         IF SELF:Expect(XTokenType.INTO)
             IF SELF:Expect(XTokenType.CURSOR)
-                IF !SELF:Matches(XTokenType.ID)
-                    SELF:SetError("Expected cursor name after INTO CURSOR")
+                IF !SELF:ParseIdentifierName(OUT VAR cursorName)
                     RETURN FALSE
                 ENDIF
-                stmt:TargetCursor := SELF:ConsumeAndGetText()
+                stmt:TargetCursor := cursorName
                 DO WHILE TRUE
                     IF SELF:TryPromote(OUT VAR _, XTokenType.NOFILTER)
                         stmt:TargetCursorNoFilter := TRUE
@@ -868,11 +969,10 @@ PARTIAL CLASS SQLParser
                     ENDIF
                 ENDDO
             ELSEIF SELF:TryPromote(OUT VAR _, XTokenType.ARRAY)
-                IF !SELF:Matches(XTokenType.ID)
-                    SELF:SetError("Expected array name after INTO ARRAY")
+                IF !SELF:ParseIdentifierName(OUT VAR arrayName)
                     RETURN FALSE
                 ENDIF
-                stmt:TargetArray := SELF:ConsumeAndGetText()
+                stmt:TargetArray := arrayName
             ELSEIF SELF:Expect(XTokenType.TABLE) .OR. SELF:TryPromote(OUT VAR _, XTokenType.DBF)
                 IF !SELF:ParseTableName(OUT VAR targetTable)
                     SELF:SetError("Expected table name after INTO TABLE/DBF")
@@ -1075,11 +1175,10 @@ PARTIAL CLASS SQLParser
             ENDIF
 
             IF SELF:Expect(XTokenType.AS)
-                IF !SELF:Matches(XTokenType.ID)
+                IF !SELF:ParseIdentifierName(OUT aliasName)
                     SELF:SetError("Expected column alias after AS", SELF:Lt1)
                     RETURN FALSE
                 ENDIF
-                aliasName := SELF:ConsumeAndGetText()
             ELSEIF !isWildcard .AND. SELF:Matches(XTokenType.ID) .AND. !SELF:Matches(XTokenType.COMMA) .AND. ;
                    !SELF:Matches(XTokenType.FROM) .AND. !SELF:IsUnsupportedSelectDisplayOptionToken(SELF:Lt1)
                 aliasName := SELF:ConsumeAndGetText()
@@ -1202,10 +1301,39 @@ PARTIAL CLASS SQLParser
         ENDDO
         RETURN TRUE
 
+    PRIVATE METHOD StartsJoinGroup() AS LOGIC
+        IF !SELF:Matches(XTokenType.LPAREN) .OR. SELF:La2 == XTokenType.SELECT
+            RETURN FALSE
+        ENDIF
+        LOCAL depth := 1 AS INT
+        FOR LOCAL offset := 2 AS INT UPTO Int32.MaxValue
+            VAR kind := SELF:_list:La(offset)
+            SWITCH kind
+            CASE XTokenType.EOF
+            CASE XTokenType.EOS
+                RETURN FALSE
+            CASE XTokenType.LPAREN
+                depth++
+            CASE XTokenType.RPAREN
+                depth--
+                IF depth == 0
+                    RETURN FALSE
+                ENDIF
+            CASE XTokenType.JOIN
+            CASE XTokenType.SELECT
+                RETURN TRUE
+            CASE XTokenType.COMMA
+                IF depth == 1
+                    RETURN TRUE
+                ENDIF
+            END SWITCH
+        NEXT
+        RETURN FALSE
+
     PRIVATE METHOD ParseSelectFromSource(stmt AS FoxSelectContext, sourcePosition AS STRING, ;
         requireAliasAfterAs AS LOGIC, allowSelectOptions AS LOGIC, sourceNode OUT FoxSelectFromNode) AS LOGIC
         sourceNode := NULL
-        IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 != XTokenType.SELECT
+        IF SELF:StartsJoinGroup()
             SELF:Consume()
             LOCAL group AS FoxSelectContext
             group := FoxSelectContext{}
@@ -1365,11 +1493,10 @@ PARTIAL CLASS SQLParser
                 RETURN FALSE
             ENDIF
             IF SELF:Expect(XTokenType.AS)
-                IF !SELF:Matches(XTokenType.ID)
+                IF !SELF:ParseIdentifierName(OUT tableAlias)
                     SELF:SetError("Expected alias after derived table")
                     RETURN FALSE
                 ENDIF
-                tableAlias := SELF:ConsumeAndGetText()
             ELSEIF SELF:Matches(XTokenType.ID) .AND. ;
                    (!allowSelectOptions .OR. !SELF:IsUnsupportedSelectDisplayOptionToken(SELF:Lt1))
                 tableAlias := SELF:ConsumeAndGetText()
@@ -1393,8 +1520,10 @@ PARTIAL CLASS SQLParser
         LOCAL hasAs AS LOGIC
         hasAs := SELF:Expect(XTokenType.AS)
         IF hasAs
-            IF SELF:Matches(XTokenType.ID)
-                tableAlias := SELF:ConsumeAndGetText()
+            IF SELF:Matches(XTokenType.ID, XTokenType.LPAREN)
+                IF !SELF:ParseIdentifierName(OUT tableAlias)
+                    RETURN FALSE
+                ENDIF
             ELSEIF requireAliasAfterAs
                 SELF:SetError("Expected table alias after AS")
                 RETURN FALSE
@@ -1538,7 +1667,7 @@ PARTIAL CLASS SQLParser
         ENDIF
 
         // Parse table name
-        IF SELF:Matches(XTokenType.ID)
+        IF SELF:Matches(XTokenType.ID, XTokenType.STRING_CONST, XTokenType.LPAREN)
             IF !SELF:ParseTableName(OUT VAR name)
                 SELF:SetError("Expected table name after INTO")
                 RETURN FALSE

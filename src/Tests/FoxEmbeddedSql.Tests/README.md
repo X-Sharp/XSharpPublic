@@ -84,3 +84,9 @@ VFP 9 also evaluates expressions in these clauses, including caller variables, a
 ## Caller-local cleanup after SQL errors
 
 The X# compiler emits cleanup of published caller locals after a call decorated with `NeedsAccessToLocals`, outside a `FINALLY` block. A thrown exception can skip cleanup even when the caller catches it. This applies to both read-only access and access with write-back.
+
+## Dynamic SQL names and macro text
+
+Embedded SQL expands `&variable` once the command reaches the SQL runtime. Character variables can supply names or SQL fragments, with an optional dot marking the end of the variable name. Name positions such as `FROM` and `INTO CURSOR` can also evaluate a parenthesized character expression as a single name.
+
+Keep the command-routing keywords visible in source. For example, `SELECT &columns FROM (tableName) &tail` reaches the SQL parser, but a macro that supplies the initial `FROM` keyword may be handled by the ordinary FoxPro command rules. INSERT VALUES still passes its compiled value expressions directly.

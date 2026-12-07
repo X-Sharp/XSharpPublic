@@ -16,6 +16,14 @@ USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlResolveName(nameSource AS STRING) AS STRING
+    VAR parser := SQLParser.FromCommand(nameSource)
+    IF !parser:ParseCommandName(OUT VAR name)
+        THROW Error{"Invalid SQL name: " + nameSource + ". " + parser:Error}
+    ENDIF
+    RETURN name
+
 FUNCTION __SqlDropTable(sTable AS STRING, lRecycle := FALSE AS LOGIC) AS LOGIC
     RETURN FoxEmbeddedSQL.DropTable(sTable, lRecycle)
 
@@ -28,7 +36,8 @@ FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
     IF viewContext:HasUnsupportedRemoteOptions
         THROW Error{"CREATE VIEW currently supports local views without REMOTE, CONNECTION, or SHARE options"}
     ENDIF
-    VAR context := FoxEmbeddedSQL.ParseSqlSelect(viewContext:SelectSql)
+    VAR context := viewContext:SelectContext
+    FoxEmbeddedSQL.ExpandDatabaseViews(context, HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
     VAR fields := FoxEmbeddedSQL.ResolveCreateViewFieldNames(context)
     IF !XSharp.RDD.DbcManager.AddView(viewContext:Name, viewContext:SelectSql, fields)
         THROW Error{"Could not create view: " + viewContext:Name}
@@ -292,6 +301,7 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         areaScope:Restore()
     END TRY
 
+[NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlAlterTable(sCommand as STRING) AS LOGIC
     var oContext := FoxEmbeddedSQL.ParseSqlAlter(sCommand)
     if (oContext != NULL)

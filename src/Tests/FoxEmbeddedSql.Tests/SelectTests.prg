@@ -596,6 +596,71 @@ FUNCTION TestMixedWildcardProjection() AS VOID
     END TRY
     RETURN
 
+FUNCTION TestDynamicSqlNames() AS VOID
+    LOCAL tableName := "dynamic_names" AS STRING
+    LOCAL cursorName := "dynamic_result" AS STRING
+    LOCAL columnList := "Id, Label" AS STRING
+    LOCAL filterClause := "WHERE Id >= 2" AS STRING
+    LOCAL nestedName := Chr(38) + "cursorName" AS STRING
+    LOCAL arrayName := "dynamicValues" AS STRING
+    LOCAL dynamicValues := __FoxArray{1, 1} AS __FoxArray
+    CREATE CURSOR (tableName) (Id I, Label C(8))
+    INSERT INTO &tableName VALUES (1, "one")
+    INSERT INTO (tableName) (Id, Label) VALUES (2, "two")
+    UPDATE (tableName) SET Label = "updated" WHERE Id = 2
+    SELECT &columnList FROM (m.tableName) &filterClause INTO CURSOR &nestedName.
+    Xunit.Assert.Equal(cursorName:ToUpperInvariant(), Alias())
+    VerifyTable(1, "Macros should expand names and SQL fragments", TRUE, {{2, "updated"}})
+    SELECT Id FROM &tableName ORDER BY Id INTO ARRAY (arrayName)
+    Xunit.Assert.Equal(2, dynamicValues:Rows)
+    Xunit.Assert.Equal(2, (INT)dynamicValues[2, 1])
+    DELETE FROM (tableName) WHERE Id = 1
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+
+    LOCAL prefix := "dynamic_" AS STRING
+    SELECT Id FROM (tableName) WHERE Id = 2 INTO CURSOR (prefix + "computed")
+    Xunit.Assert.Equal("DYNAMIC_COMPUTED", Alias())
+    Xunit.Assert.Equal("dynamic_", prefix)
+    Xunit.Assert.Equal("Id, Label", columnList)
+    Xunit.Assert.Equal("WHERE Id >= 2", filterClause)
+    Xunit.Assert.Equal(Chr(38) + "cursorName", nestedName)
+    Xunit.Assert.Equal("dynamicValues", arrayName)
+    Xunit.Assert.Equal("dynamic_names", tableName)
+
+    VAR amp := Chr(38)
+    VAR cycle := amp + "cycle"
+    FOREACH VAR invalid IN <STRING>{"SELECT Id FROM dynamic_names INTO CURSOR " + amp + "missingSqlMacro", ;
+        "SELECT Id FROM dynamic_names INTO CURSOR " + amp + "cycle", ;
+        "SELECT Id FROM dynamic_names INTO CURSOR (42)"}
+        LOCAL rejected := FALSE AS LOGIC
+        TRY
+            __SqlSelect(invalid)
+        CATCH AS Exception
+            rejected := TRUE
+        END TRY
+        Xunit.Assert.True(rejected)
+        Xunit.Assert.Equal("DYNAMIC_COMPUTED", Alias())
+    NEXT
+    Xunit.Assert.Equal(amp + "cycle", cycle)
+    LOCAL fileName := "dynamic_ddl" AS STRING
+    LOCAL projectionName := "MacroText" AS STRING
+    CREATE TABLE &fileName FREE (Id I)
+    ALTER TABLE (fileName) ADD COLUMN Label C(8)
+    VAR sourceArray := {3, "three"}
+    INSERT INTO (fileName) FROM ARRAY sourceArray
+    LOCAL Id := 4 AS INT
+    LOCAL Label := "four" AS STRING
+    INSERT INTO &fileName FROM MEMVAR
+    SELECT '&prefix.done' AS (projectionName), f.Id FROM (fileName) AS f ;
+        WHERE f.Id = 4 INTO CURSOR &cursorName.
+    Xunit.Assert.Equal(projectionName:ToUpperInvariant(), FieldName(1))
+    VerifyTable(1, "Quoted macro expansion should consume the terminating dot", TRUE, {{ "dynamic_done", 4 }})
+    DROP TABLE (fileName)
+    Xunit.Assert.False(Used(fileName))
+    Xunit.Assert.Equal(4, Id)
+    Xunit.Assert.Equal("four", Label)
+    RETURN
+
 FUNCTION TestSelectIntoArray() AS VOID
     CREATE CURSOR sql_array_source (Id I NULL, Label C(10) NULL)
     INSERT INTO sql_array_source VALUES (1, "One")
@@ -1390,6 +1455,22 @@ FUNCTION TestViewLifecycle() AS VOID
         INSERT INTO ViewSource VALUES (1, "hidden")
         INSERT INTO ViewSource VALUES (2, "visible")
         INSERT INTO ViewSource VALUES (3, "also visible")
+
+        LOCAL dynamicView := "MacroView" AS STRING
+        LOCAL dynamicSource := "ViewSource" AS STRING
+        LOCAL dynamicFields := "Id, Label" AS STRING
+        CREATE SQL VIEW (dynamicView) AS SELECT &dynamicFields FROM (dynamicSource)
+        VAR macroView := XSharp.RDD.DbcManager.ActiveDatabase:FindView(dynamicView)
+        Xunit.Assert.Equal("SELECT Id, Label FROM (dynamicSource)", ;
+            macroView:Properties:GetValue<STRING>(XSharp.RDD.DatabasePropertyType.SQL))
+        CREATE CURSOR alternate_view_source (Id I, Label C(20))
+        INSERT INTO alternate_view_source VALUES (99, "alternate")
+        dynamicSource := "alternate_view_source"
+        SELECT Id, Label FROM &dynamicView INTO CURSOR macro_view_result
+        VerifyTable(1, "A stored parenthesized name should resolve when the view is used", TRUE, {{99, "alternate"}})
+        DROP VIEW (dynamicView)
+        Xunit.Assert.Equal("Id, Label", dynamicFields)
+        Xunit.Assert.Equal("alternate_view_source", dynamicSource)
 
         CREATE SQL VIEW LocalView AS SELECT Id, Label AS DispLabel FROM ViewSource WHERE Id > 1
         LOCAL createdView := XSharp.RDD.DbcManager.ActiveDatabase:FindView("LocalView") AS XSharp.RDD.DbcView

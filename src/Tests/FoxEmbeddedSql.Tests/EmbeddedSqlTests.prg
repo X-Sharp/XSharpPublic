@@ -193,6 +193,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DynamicSqlNames(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestDynamicSqlNames() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD SelectCursorOptions(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestSelectCursorOptions() }, disableOptimizations)
             RETURN

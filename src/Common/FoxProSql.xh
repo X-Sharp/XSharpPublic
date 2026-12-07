@@ -29,9 +29,9 @@
 
 // SQL Drop Commands
 // Precedence: most-specific forms defined last = tried first.
-#command DROP TABLE <(table)>                               => __SqlDropTable(<"table">)
-#command DROP TABLE <(table)> RECYCLE                       => __SqlDropTable(<"table">, .T.)
-#command DROP VIEW <(view)>                                 => __SqlDropView(<"view">)
+#command DROP TABLE <(table)>                               => __SqlDropTable(__SqlResolveName(<"table">))
+#command DROP TABLE <(table)> RECYCLE                       => __SqlDropTable(__SqlResolveName(<"table">), .T.)
+#command DROP VIEW <(view)>                                 => __SqlDropView(__SqlResolveName(<"view">))
 
 
 // DML Commands
@@ -42,25 +42,42 @@
 #command INSERT [INTO] [<*any*>] => #error <(udc)> : Missing FROM or VALUES clause
 
 #command INSERT INTO <(table)> FROM MEMVAR => ;
-    __SqlInsertMemVar(<"table"> )
+    __SqlInsertMemVar(__SqlResolveName(<"table">) )
 
 #command INSERT INTO <(table)> VALUES ( <(v1)> [, <(vn)> ] ) => ;
-    __SqlInsertValues(<"table"> , {}, { <v1> [, <vn> ] } )
+    __SqlInsertValues(__SqlResolveName(<"table">) , {}, { <v1> [, <vn> ] } )
 
 #command INSERT INTO <(table)> ( <(f1)> [, <(fn)> ] ) VALUES ( <(v1)> [, <(vn)> ] ) => ;
-    __SqlInsertValues(<"table"> , { <"f1"> [, <"fn"> ] }, { <v1> [, <vn> ] } )
+    __SqlInsertValues(__SqlResolveName(<"table">) , { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, { <v1> [, <vn> ] } )
 
 #command INSERT INTO <(table)>  FROM ARRAY <ArrayName>   => ;
-    __SqlInsertFromArray( <"table">,  <ArrayName>)
+    __SqlInsertFromArray( __SqlResolveName(<"table">),  <ArrayName>)
 
 #command INSERT INTO <(table)> FROM NAME <ObjectName>   => ;
-    __SqlInsertFromObject(<"table"> , <ObjectName> )
+    __SqlInsertFromObject(__SqlResolveName(<"table">) , <ObjectName> )
 
 #command INSERT INTO <(table)> <s:SELECT> <*moreclauses*> => ;
-    __SqlInsertFromSQL(<"udc">, <"table"> , {}, <"s">+" "+<"moreclauses"> )
+    __SqlInsertFromSQL(<"udc">, __SqlResolveName(<"table">) , {}, <"s">+" "+<"moreclauses"> )
 
 #command INSERT INTO <(table)> ( <(f1)> [, <(fn)> ] ) <s:SELECT> <*moreclauses*> => ;
-    __SqlInsertFromSQL(<"udc">, <"table"> , { <"f1"> [, <"fn"> ] }, <"s">+" "+<"moreclauses"> )
+    __SqlInsertFromSQL(<"udc">, __SqlResolveName(<"table">) , { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, <"s">+" "+<"moreclauses"> )
+
+// A parenthesized target followed by a column list needs distinct match markers.
+#command INSERT INTO ( <nameExpr> ) ( <(f1)> [, <(fn)> ] ) VALUES ( <(v1)> [, <(vn)> ] ) => ;
+    __SqlInsertValues(__SqlResolveName("(" + <"nameExpr"> + ")"), ;
+        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, { <v1> [, <vn> ] })
+
+#command INSERT INTO ( <nameExpr> ) ( <(f1)> [, <(fn)> ] ) <s:SELECT> <*moreclauses*> => ;
+    __SqlInsertFromSQL(<"udc">, __SqlResolveName("(" + <"nameExpr"> + ")"), ;
+        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, <"s">+" "+<"moreclauses">)
+
+#command INSERT INTO & <nameVar> [.] ( <(f1)> [, <(fn)> ] ) VALUES ( <(v1)> [, <(vn)> ] ) => ;
+    __SqlInsertValues(__SqlResolveName("&" + <"nameVar">), ;
+        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, { <v1> [, <vn> ] })
+
+#command INSERT INTO & <nameVar> [.] ( <(f1)> [, <(fn)> ] ) <s:SELECT> <*moreclauses*> => ;
+    __SqlInsertFromSQL(<"udc">, __SqlResolveName("&" + <"nameVar">), ;
+        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, <"s">+" "+<"moreclauses">)
 
 // Preserve the X# procedural DELETE WHERE spelling.
 #command DELETE WHERE <*predicate*> => DELETE FOR <predicate>

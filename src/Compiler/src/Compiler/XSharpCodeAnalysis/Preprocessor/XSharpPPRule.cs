@@ -24,7 +24,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         VOPreprocessorBehaviour = 1 << 3
     }
     [DebuggerDisplay("{GetDebuggerDisplay(), nq}")]
-    internal class PPRule
+    internal partial class PPRule
     {
         private readonly PPUDCType _type;
         private PPMatchToken[] _matchtokens;
@@ -1588,6 +1588,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         internal bool Matches(IList<XSharpToken> tokens, out PPMatchRange[] matchInfo)
         {
+            return Matches(tokens, out matchInfo, out _);
+        }
+
+        /// <summary>
+        /// Matches the rule against <paramref name="tokens"/>. On success <paramref name="matchedTokens"/> holds the source tokens
+        /// that were matched by a token of the rule (literal and restricted match markers), in match order; null when the rule does
+        /// not match. In the VSParser build these tokens are marked as UDC keywords (<see cref="MarkUdcKeywords"/>).
+        /// </summary>
+        internal bool Matches(IList<XSharpToken> tokens, out PPMatchRange[] matchInfo, out List<XSharpToken> matchedTokens)
+        {
+            matchedTokens = null;
             int iRule = 0;
             int iSource = 0;
             matchInfo = new PPMatchRange[_tokenCount];
@@ -1662,25 +1673,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
             }
             matchInfo[wholeUdc.Index].SetPos(0, last);
+            matchedTokens = matchedWithToken;
 
-            // Now mark the tokens that were matched with tokens in the UDC with the keyword color
-            // Since our token may be a clone, we change the Type of the source token
 #if VSPARSER
-            foreach (var token in matchedWithToken)
-            {
-                if (!token.IsOperator())
-                {
-                    var original = new XSharpToken(token);
-                    token.Type = XSharpLexer.UDC_KEYWORD;
-                    token.UDCLocation = this._matchtokens[0].Token;
-                    token.UDCType = (byte)this.Type;
-                    token.Original = original;
-                }
-            }
+            MarkUdcKeywords(matchedTokens);
 #endif
             return true;
 
         }
+
+        /// <summary>
+        /// The directive ordinal of the rule: 0 unless a rules-only preprocessor run stamps it. A match with a maximum ordinal
+        /// leaves out the rules above it (<see cref="PPRuleDictionary.FindMatchingRule(IList{XSharpToken}, out PPMatchRange[], out List{XSharpToken}, int)"/>).
+        /// </summary>
+        internal int Ordinal { get; set; }
+
+        /// <summary>The rule is defined in the main file (not in the standard header or an include file).</summary>
+        internal bool InMainFile { get; set; }
         internal IList<XSharpToken> Replace(IList<XSharpToken> tokens, PPMatchRange[] matchInfo)
         {
             Debug.Assert(matchInfo.Length == _tokenCount);

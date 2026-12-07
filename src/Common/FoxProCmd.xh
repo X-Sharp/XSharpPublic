@@ -311,7 +311,7 @@
          IN <(a)>                                                       ;
                                                                         ;
       => (<(a)>)->(DbEval(                                              ;
-                 {||DbAutoLock(), __FieldSet(<(f1)>,<x1>) [, __FieldSet(<(fn)>, <xn>)], DbAutoUnLock()},    ;
+                 {||DbAutoLock(), __VfpFieldSet(<(f1)>,<x1>) [, __VfpFieldSet(<(fn)>, <xn>)], DbAutoUnLock()}, ;
                  <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>;
                )); _TALLY := RuntimeState.Tally
 
@@ -332,8 +332,8 @@
            [<REST:REST>] [<noopt:NOOPTIMIZE>] [all]                           ;
         => DbEval(                                                             ;
                {|| DbAutoLock(),                                               ;
-                   __FieldSet(<(f1)>, <x1>)                                   ;
-                   [, __FieldSet(<(fn)>, <xn>)],                              ;
+                   __VfpFieldSet(<(f1)>, <x1>)                                ;
+                   [, __VfpFieldSet(<(fn)>, <xn>)],                           ;
                    DbAutoUnLock() },                                          ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              ); _TALLY := RuntimeState.Tally
@@ -344,7 +344,7 @@
            [<REST:REST>] [<noopt:NOOPTIMIZE>] [ALL]                           ;
         => DbEval(                                                             ;
                {|| DbAutoLock(),                                               ;
-                   __FieldSetAdd(<(f1)>, <x1>, .T.),                          ;
+                   __VfpFieldSetAdd(<(f1)>, <x1>),                            ;
                    DbAutoUnLock() },                                          ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              ); _TALLY := RuntimeState.Tally
@@ -353,12 +353,12 @@
 // Note: no nested optional ADDITIVE inside the repeated clause: the preprocessor
 // drops the whole output repetition when the nested marker has no matches
 #command REPLACE <(f1)> WITH <v1> [, <(fn)> WITH <vN>]                     ;
-      => DbAutoLock(); __FieldSet(<(f1)>, <v1>)                            ;
-         [; __FieldSet(<(fn)>, <vN>)]; DbAutoUnLock(); _TALLY := 1
+      => DbAutoLock(); __VfpFieldSet(<(f1)>, <v1>)                         ;
+         [; __VfpFieldSet(<(fn)>, <vN>)]; DbAutoUnLock(); _TALLY := 1
 
 // Single record, single field with ADDITIVE — current record only
 #command REPLACE <(f1)> WITH <v1> ADDITIVE                                 ;
-      => DbAutoLock(); __FieldSetAdd(<(f1)>, <v1>, .T.); DbAutoUnLock(); _TALLY := 1
+      => DbAutoLock(); __VfpFieldSetAdd(<(f1)>, <v1>); DbAutoUnLock(); _TALLY := 1
 
 // Scoped REPLACE IN workarea
 #command REPLACE <(f1)> WITH <x1> [, <(fn)> WITH <xn>]                        ;
@@ -366,8 +366,8 @@
            [<REST:REST>] IN <(a)> [<noopt:NOOPTIMIZE>] [ALL]                ;
         => (<(a)>)->(DbEval(                                              ;
                {|| DbAutoLock(),                                               ;
-                   __FieldSet(<(f1)>, <x1>)                                   ;
-                   [, __FieldSet(<(fn)>, <xn>)],                              ;
+                   __VfpFieldSet(<(f1)>, <x1>)                                ;
+                   [, __VfpFieldSet(<(fn)>, <xn>)],                           ;
                    DbAutoUnLock() },                                          ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              )); _TALLY := RuntimeState.Tally
@@ -378,7 +378,7 @@
            [<REST:REST>] IN <(a)> [<noopt:NOOPTIMIZE>] [all]                ;
         => (<(a)>)->(DbEval(                                              ;
                {|| DbAutoLock(),                                               ;
-                   __FieldSetAdd(<(f1)>, <x1>, .T.),                          ;
+                   __VfpFieldSetAdd(<(f1)>, <x1>),                            ;
                    DbAutoUnLock() },                                          ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              )); _TALLY := RuntimeState.Tally
@@ -478,13 +478,13 @@
 // Single record REPLACE IN workarea — current record only (VFP default)
 #command REPLACE <(f1)> WITH <v1> [, <(fn)> WITH <vN>] IN <(a)>            ;
       => DbAutoLockArea(<(a)>),                                            ;
-         (<(a)>)->(__FieldSet(<(f1)>, <v1>) [, __FieldSet(<(fn)>, <vN>)]), ;
+         (<(a)>)->(__VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]), ;
          DbAutoUnLockArea(<(a)>); _TALLY := 1
 
 // Single record, single field with ADDITIVE, IN workarea — current record only
 #command REPLACE <(f1)> WITH <v1> ADDITIVE IN <(a)>                        ;
       => DbAutoLockArea(<(a)>),                                            ;
-         (<(a)>)->(__FieldSetAdd(<(f1)>, <v1>, .T.)),                      ;
+         (<(a)>)->(__VfpFieldSetAdd(<(f1)>, <v1>)),                        ;
          DbAutoUnLockArea(<(a)>); _TALLY := 1
 
 #command DELETE IN <(a)> => (<(a)>)->(__VfpDeleteRecord())

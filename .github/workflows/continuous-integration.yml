@@ -34,12 +34,12 @@ jobs:
 
       - name: BuildCompiler
         shell: cmd
-        run: |
-          env:
+        env:
             RoslynDir: ./src/Roslyn
             XSharpDir: ./src/Compiler
             VsVersion: 18
             VSEDITION: Enterprise
+        run: 
           call ContinuousIntegrationBuild.cmd
 
       - name: Upload Results

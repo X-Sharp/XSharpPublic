@@ -269,6 +269,72 @@ BEGIN NAMESPACE XSharp.RDD
         PUBLIC STATIC METHOD ReplaceTableRegistration(database AS DbcDatabase, previous AS DbcTable, ;
             fileName AS STRING, name AS STRING, fields AS List<STRING>, openResult AS System.Action) AS VOID
             VAR callerSession := RuntimeState.Workareas
+            RunCatalogChange(database, { catalog, retired =>
+                IF previous != NULL
+                    RetireCatalogRecords(catalog, previous:ObjectID, retired)
+                ENDIF
+                RuntimeState.SetDataSession(callerSession)
+                IF !AddTable(fileName, name, fields, TRUE)
+                    THROW Error{"Could not register database table " + name}
+                ENDIF
+                openResult()
+            })
+            RETURN
+
+        /// <summary>Changes one field registration and validates the reopened table before committing.</summary>
+        PUBLIC STATIC METHOD ChangeTableFieldRegistration(database AS DbcDatabase, tableName AS STRING, ;
+            fieldName AS STRING, dropPosition AS INT, openResult AS System.Action) AS VOID
+            VAR callerSession := RuntimeState.Workareas
+            RunCatalogChange(database, { catalog, retired =>
+                VAR table := database:FindTable(tableName)
+                IF table == NULL
+                    THROW Error{"Could not find database table " + tableName}
+                ENDIF
+                IF dropPosition > 0
+                    IF dropPosition > table:Fields:Count
+                        THROW Error{"Invalid database field position for " + tableName}
+                    ENDIF
+                    RetireCatalogRecords(catalog, table:Fields[dropPosition - 1]:ObjectID, retired)
+                ELSE
+                    LOCAL nextId := 1 AS INT
+                    FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
+                        IF !catalog:GoTo(recno)
+                            THROW Error{"Could not read database object IDs"}
+                        ENDIF
+                        nextId := Math.Max(nextId, (INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) + 1)
+                    NEXT
+                    CoreDb.Select(database:Area, OUT NULL)
+                    _writeRecord(<OBJECT>{nextId, (INT)table:ObjectID, DbcObject.NAME_FIELD, fieldName}, TRUE)
+                    IF !catalog:Flush()
+                        THROW Error{"Could not flush the changed database catalog"}
+                    ENDIF
+                ENDIF
+                database:Reload()
+                RuntimeState.SetDataSession(callerSession)
+                openResult()
+            })
+            RETURN
+
+        PRIVATE STATIC METHOD RetireCatalogRecords(catalog AS IRdd, objectId AS INT, retired AS List<DWORD>) AS VOID
+            FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
+                IF !catalog:GoTo(recno)
+                    THROW Error{"Could not read the database catalog"}
+                ENDIF
+                IF !catalog:Deleted .AND. ((INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) == objectId .OR. ;
+                    (INT)catalog:GetValue((INT)DbcObject.POS_PARENTID) == objectId)
+                    retired:Add(recno)
+                    IF !catalog:Delete()
+                        THROW Error{"Could not retire a database catalog record"}
+                    ENDIF
+                ENDIF
+            NEXT
+            IF !catalog:Flush()
+                THROW Error{"Could not flush the database catalog"}
+            ENDIF
+            RETURN
+
+        PRIVATE STATIC METHOD RunCatalogChange(database AS DbcDatabase, change AS System.Action<IRdd,List<DWORD>>) AS VOID
+            VAR callerSession := RuntimeState.Workareas
             VAR catalog := DbcDataSession:GetRDD(database:Area)
             VAR retired := List<DWORD>{}
             VAR originalRecord := catalog:RecNo
@@ -279,48 +345,27 @@ BEGIN NAMESPACE XSharp.RDD
             LOCAL initialCount := 0u AS DWORD
             TRY
                 RuntimeState.SetDataSession(DbcDataSession)
-                IF catalog:Shared
+                IF catalog:Shared .AND. !(LOGIC)catalog:Info(DBI_ISFLOCK, NULL)
                     locked := catalog:Lock(REF lockInfo)
                     IF !locked
-                        THROW Error{"Could not lock the SELECT destination database"}
+                        THROW Error{"Could not lock the database catalog"}
                     ENDIF
                 ENDIF
                 initialCount := catalog:RecCount
                 started := TRUE
-                IF previous != NULL
-                    FOR LOCAL recno := 1u AS DWORD TO initialCount
-                        IF !catalog:GoTo(recno)
-                            THROW Error{"Could not read the SELECT destination catalog"}
-                        ENDIF
-                        IF !catalog:Deleted .AND. ((INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) == previous:ObjectID .OR. ;
-                            (INT)catalog:GetValue((INT)DbcObject.POS_PARENTID) == previous:ObjectID)
-                            retired:Add(recno)
-                            IF !catalog:Delete()
-                                THROW Error{"Could not retire the SELECT destination catalog record"}
-                            ENDIF
-                        ENDIF
-                    NEXT
-                    IF !catalog:Flush()
-                        THROW Error{"Could not flush the SELECT destination catalog"}
-                    ENDIF
-                ENDIF
-                RuntimeState.SetDataSession(callerSession)
-                IF !AddTable(fileName, name, fields, TRUE)
-                    THROW Error{"Could not register the SELECT destination " + name}
-                ENDIF
-                openResult()
+                change(catalog, retired)
             CATCH failure AS Exception
                 IF started
                     TRY
                         RuntimeState.SetDataSession(DbcDataSession)
                         FOR LOCAL recno := initialCount + 1u AS DWORD TO catalog:RecCount
                             IF !catalog:GoTo(recno) .OR. (!catalog:Deleted .AND. !catalog:Delete())
-                                THROW Error{"Could not remove a partial SELECT catalog record"}
+                                THROW Error{"Could not remove a partial database catalog record"}
                             ENDIF
                         NEXT
                         FOREACH VAR recno IN retired
                             IF !catalog:GoTo(recno) .OR. (catalog:Deleted .AND. !catalog:Recall())
-                                THROW Error{"Could not restore a SELECT catalog record"}
+                                THROW Error{"Could not restore a database catalog record"}
                             ENDIF
                         NEXT
                         IF !catalog:Flush()
@@ -328,17 +373,20 @@ BEGIN NAMESPACE XSharp.RDD
                         ENDIF
                         database:Reload()
                     CATCH recovery AS Exception
-                        THROW AggregateException{"SELECT catalog recovery failed", failure, recovery}
+                        THROW AggregateException{"Database catalog recovery failed", failure, recovery}
                     END TRY
                 ENDIF
                 THROW
             FINALLY
                 TRY
                     RuntimeState.SetDataSession(DbcDataSession)
-                    catalog:GoTo(originalRecord)
-                    IF locked
-                        catalog:UnLock(NULL)
-                    ENDIF
+                    TRY
+                        catalog:GoTo(originalRecord)
+                    FINALLY
+                        IF locked
+                            catalog:UnLock(NULL)
+                        ENDIF
+                    END TRY
                 FINALLY
                     RuntimeState.SetDataSession(callerSession)
                 END TRY

@@ -633,12 +633,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 aLongNames:Add(cFieldAlias)
             NEXT
 
-            VAR cTable := oTable:Name
-            VAR cAlias := Path.GetFileNameWithoutExtension(oTable:Name)
-            IF oTable:IsCursor
-                cTable := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
-                cAlias := oTable:Name
+            IF !oTable:IsCursor
+                CreatePersistentTable(oTable, fields, aLongNames)
+                RETURN TRUE
             ENDIF
+            VAR cTable := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
+            VAR cAlias := oTable:Name
             VAR areaScope := SqlWorkAreaScope.Capture()
             LOCAL cFullPath := SqlTableFiles.ResolveTablePath(cTable) AS STRING
             LOCAL existed := File.Exists(cFullPath) AS LOGIC
@@ -654,16 +654,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 InitializeAutoIncrementColumns(oTable, cAlias)
                 DbCloseArea(cAlias)
-
-                IF !oTable:IsCursor .AND. !oTable:Free .AND. XSharp.RDD.DbcManager.ActiveDatabase != NULL_OBJECT
-                    VAR cTableLong := IIF(String.IsNullOrEmpty(oTable:LongName), ;
-                        Path.GetFileNameWithoutExtension(cFullPath), oTable:LongName)
-                    IF !XSharp.RDD.DbcManager.AddTable(cFullPath, cTableLong, aLongNames)
-                        THROW Error{"Could not register " + cTable + " in the active database"}
-                    ENDIF
-                    // A registered table must remain available until DBC rollback is supported.
-                    existed := TRUE
-                ENDIF
 
                 IF !DbUseArea(TRUE, "DBFVFP", cFullPath, cAlias, FALSE, FALSE)
                     THROW Error{"Could not reopen " + cTable}
@@ -693,6 +683,125 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN TRUE
         ENDIF
         RETURN FALSE
+
+    PRIVATE STATIC METHOD CreatePersistentTable(table AS FoxCreateTableContext, ;
+        fields AS List<SqlFieldDefinition>, longNames AS List<STRING>) AS VOID
+        VAR path := SqlTableFiles.ResolveTablePath(table:Name)
+        VAR aliasName := Path.GetFileNameWithoutExtension(table:Name)
+        VAR tableName := IIF(String.IsNullOrEmpty(table:LongName), aliasName, table:LongName)
+        VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+        IF database != NULL .AND. ((!table:Free .AND. database:FindTable(tableName) != NULL) .OR. ;
+            FindRegistrationByPath(database, path) != NULL)
+            THROW Error{"A database table already uses the name or path " + tableName}
+        ENDIF
+        VAR areaScope := SqlWorkAreaScope.Capture()
+        VAR token := SqlTemporaryNames.NewToken()
+        VAR swap := SqlTableFileSwap{path, ".fpt", token, "_SQLCREATE"}
+        VAR stageAlias := SqlTemporaryNames.NewAliasWithToken("SQLCREATE", token)
+        LOCAL restorePrevious := NULL AS System.Action
+        LOCAL oldTemporaryPath := "" AS STRING
+        LOCAL opening := FALSE AS LOGIC
+        TRY
+            IF !DbCreate(swap:NewFile, ToLegacySchema(fields), "DBFVFP", TRUE, stageAlias)
+                THROW Error{"Could not stage " + table:Name}
+            ENDIF
+            InitializeAutoIncrementColumns(table, stageAlias)
+            CloseMutationArea(stageAlias)
+
+            VAR previous := SqlWorkarea.TryGetRdd(aliasName)
+            IF previous != NULL
+                restorePrevious := CaptureMutationArea(previous)
+                IF previous:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR isTemporary .AND. isTemporary
+                    oldTemporaryPath := (STRING)previous:Info(DBI_FULLPATH, NULL)
+                    previous:Info(DBI_ISTEMPORARY, FALSE)
+                ENDIF
+                CloseMutationArea(aliasName)
+            ENDIF
+            swap:InstallStagedFiles()
+            opening := TRUE
+            LOCAL openResult := { => OpenCreatedTable(table, path, aliasName) } AS System.Action
+            IF database != NULL .AND. !table:Free
+                XSharp.RDD.DbcManager.ReplaceTableRegistration(database, NULL, path, tableName, longNames, openResult)
+            ELSE
+                openResult()
+            ENDIF
+            swap:CommitBackups()
+            IF !String.IsNullOrEmpty(oldTemporaryPath) .AND. ;
+                !String.Equals(path, oldTemporaryPath, StringComparison.OrdinalIgnoreCase)
+                SqlTableFiles.CloseAndDeleteCursor("", oldTemporaryPath)
+            ENDIF
+        CATCH failure AS Exception
+            VAR errors := List<Exception>{}
+            TryMutationRecovery({ => CloseMutationArea(stageAlias) }, errors)
+            IF opening
+                TryMutationRecovery({ => CloseMutationArea(aliasName) }, errors)
+            ENDIF
+            TryMutationRecovery({ => swap:Rollback() }, errors)
+            TryMutationRecovery(restorePrevious, errors)
+            TryMutationRecovery({ => swap:CleanupStagedFiles() }, errors)
+            TryMutationRecovery({ => areaScope:Restore() }, errors)
+            IF errors:Count != 0
+                errors:Insert(0, failure)
+                THROW AggregateException{"CREATE TABLE recovery failed", errors}
+            ENDIF
+            THROW
+        END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD FindRegistrationByPath(database AS DbcDatabase, path AS STRING) AS DbcTable
+        RETURN database:Tables:FirstOrDefault({entry => ;
+            String.Equals(Path.GetFullPath(SqlTableFiles.ResolveDbcTablePath(database, entry, entry:ObjectName)), ;
+                path, StringComparison.OrdinalIgnoreCase)})
+
+    PRIVATE STATIC METHOD OpenCreatedTable(table AS FoxCreateTableContext, path AS STRING, aliasName AS STRING) AS VOID
+        IF !DbUseArea(TRUE, "DBFVFP", path, aliasName, FALSE, FALSE)
+            THROW Error{"Could not reopen " + table:Name}
+        ENDIF
+        FOR VAR index := 1 TO table:Columns:Count
+            DbFieldInfo(DBS_CAPTION, index, table:Columns[index - 1]:Caption)
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD CaptureMutationArea(rdd AS IRdd) AS System.Action
+        VAR area := rdd:Area
+        VAR aliasName := rdd:Alias
+        VAR path := (STRING)rdd:Info(DBI_FULLPATH, NULL)
+        VAR driver := rdd:Driver
+        VAR record := rdd:RecNo
+        VAR shared := rdd:Shared
+        VAR readOnly := (LOGIC)rdd:Info(DBI_READONLY, NULL)
+        VAR temporary := rdd:Info(DBI_ISTEMPORARY, NULL)
+        RETURN { =>
+            VAR restored := SqlWorkarea.TryGetRdd(aliasName)
+            IF restored == NULL
+                SqlWorkarea.SelectAreaFast(area)
+                IF !DbUseArea(FALSE, driver, path, aliasName, shared, readOnly)
+                    THROW Error{"Could not restore table " + aliasName}
+                ENDIF
+                restored := SqlWorkarea.GetRddRequired(aliasName, "restored table")
+            ENDIF
+            IF temporary IS LOGIC VAR wasTemporary .AND. wasTemporary
+                restored:Info(DBI_ISTEMPORARY, TRUE)
+            ENDIF
+            restored:GoTo(record)
+        }
+
+    PRIVATE STATIC METHOD CloseMutationArea(aliasName AS STRING) AS VOID
+        VAR rdd := SqlWorkarea.TryGetRdd(aliasName)
+        IF rdd != NULL .AND. !RuntimeState.Workareas:CloseArea(rdd:Area)
+            THROW Error{"Could not close table " + aliasName}
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD TryMutationRecovery(action AS System.Action, errors AS List<Exception>) AS VOID
+        IF action != NULL
+            TRY
+                action()
+            CATCH failure AS Exception
+                errors:Add(failure)
+            END TRY
+        ENDIF
+        RETURN
 
     PRIVATE STATIC METHOD InitializeAutoIncrementColumns(table AS FoxCreateTableContext, aliasName AS STRING) AS VOID
         FOR VAR index := 0 TO table:Columns:Count - 1
@@ -922,7 +1031,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL oldFile := "" AS STRING
         LOCAL tempAlias := "" AS STRING
         LOCAL fileSwap := NULL AS SqlTableFileSwap
-        LOCAL tableWasClosed := FALSE AS LOGIC
+        LOCAL restorePrevious := NULL AS System.Action
+        LOCAL opening := FALSE AS LOGIC
         LOCAL wasTemporary := FALSE AS LOGIC
 
         TRY
@@ -956,44 +1066,43 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             tempAlias := SqlTemporaryNames.NewAliasWithToken("SQLALT", uniquePart)
             fileSwap := SqlTableFileSwap{oldFile, memoExt, uniquePart}
 
+            restorePrevious := CaptureMutationArea(oRdd)
             LOCAL temporary := oRdd:Info(DBI_ISTEMPORARY, NULL) AS OBJECT
             wasTemporary := temporary IS LOGIC VAR deleteOnClose .AND. deleteOnClose
             IF wasTemporary
                 oRdd:Info(DBI_ISTEMPORARY, FALSE)
             ENDIF
-            DbCloseArea(table:Name)
-            tableWasClosed := TRUE
+            CloseMutationArea(table:Name)
 
             StageAlteredTable(fileSwap, newStruct, tempAlias, table:Name)
             fileSwap:InstallStagedFiles()
-            SyncAlteredTableMetadata(table, oldFile, linkedDbc, index, oldFields)
-
+            opening := TRUE
+            SyncAlteredTableMetadata(table, oldFile, linkedDbc, index, oldFields, wasTemporary)
             fileSwap:CommitBackups()
+            areaScope:Restore()
             RETURN TRUE
-        CATCH
+        CATCH failure AS Exception
             IF fileSwap != NULL .AND. fileSwap:Committed
                 THROW
             ENDIF
-            IF !String.IsNullOrEmpty(tempAlias) .AND. Used(tempAlias)
-                DbCloseArea(tempAlias)
+            VAR errors := List<Exception>{}
+            TryMutationRecovery({ => CloseMutationArea(tempAlias) }, errors)
+            IF opening
+                TryMutationRecovery({ => CloseMutationArea(table:Name) }, errors)
             ENDIF
-            IF table != NULL .AND. !String.IsNullOrEmpty(table:Name) .AND. Used(table:Name)
-                IF tableWasClosed
-                    DbCloseArea(table:Name)
-                ENDIF
+            IF fileSwap != NULL
+                TryMutationRecovery({ => fileSwap:Rollback() }, errors)
             ENDIF
-            fileSwap?:Rollback()
+            TryMutationRecovery(restorePrevious, errors)
+            IF fileSwap != NULL
+                TryMutationRecovery({ => fileSwap:CleanupStagedFiles() }, errors)
+            ENDIF
+            TryMutationRecovery({ => areaScope:Restore() }, errors)
+            IF errors:Count != 0
+                errors:Insert(0, failure)
+                THROW AggregateException{"ALTER TABLE recovery failed", errors}
+            ENDIF
             THROW
-        FINALLY
-            fileSwap?:CleanupStagedFiles()
-            IF tableWasClosed .AND. File.Exists(oldFile) .AND. !Used(table:Name)
-                DbUseArea(TRUE, "DBFVFP", oldFile, table:Name, FALSE, FALSE)
-            ENDIF
-            IF wasTemporary
-                VAR restoredRdd := SqlWorkarea.TryGetRdd(table:Name)
-                restoredRdd?:Info(DBI_ISTEMPORARY, TRUE)
-            ENDIF
-            areaScope:Restore()
         END TRY
 
     PRIVATE STATIC METHOD BuildAlteredTableStructure(table AS FoxAlterTableContext, ;
@@ -1075,30 +1184,39 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD SyncAlteredTableMetadata(table AS FoxAlterTableContext, ;
-        oldFile AS STRING, linkedDbc AS STRING, index AS LONG, oldFields AS RddFieldInfo[]) AS VOID
-        LOCAL column := table:ColumnInfo AS FoxColumnContext
-        IF !DbUseArea(TRUE, "DBFVFP", oldFile, table:Name, FALSE, FALSE)
-            THROW Error{"Could not reopen altered table: " + table:Name}
-        ENDIF
+        oldFile AS STRING, linkedDbc AS STRING, index AS LONG, oldFields AS RddFieldInfo[], wasTemporary AS LOGIC) AS VOID
         IF !String.IsNullOrEmpty(linkedDbc)
-            LOCAL reopenedArea := RuntimeState.Workareas:FindAlias(table:Name) AS DWORD
-            LOCAL reopenedRdd := RuntimeState.Workareas:GetRDD(reopenedArea) AS IRdd
-            IF !(reopenedRdd IS XSharp.RDD.IVfpLinked VAR newLinkedTable)
+            IF !DbUseArea(TRUE, "DBFVFP", oldFile, table:Name, FALSE, FALSE)
+                THROW Error{"Could not reopen altered table: " + table:Name}
+            ENDIF
+            VAR reopened := SqlWorkarea.GetRddRequired(table:Name, "altered table")
+            IF !(reopened IS XSharp.RDD.IVfpLinked VAR linkedTable)
                 THROW Error{"The altered table driver cannot restore its DBC backlink"}
             ENDIF
-            newLinkedTable:WriteBacklink(linkedDbc)
-            reopenedRdd:Flush()
+            linkedTable:WriteBacklink(linkedDbc)
+            IF !reopened:Flush()
+                THROW Error{"Could not flush the altered table backlink"}
+            ENDIF
+            CloseMutationArea(table:Name)
 
-            IF table:Mode == FoxAlterMode.AddColumn .AND. ;
-               !XSharp.RDD.DbcManager.AddTableField(table:Name, column:Alias)
-                THROW Error{"Could not update DBC metadata for added field " + column:Alias}
-            ELSEIF table:Mode == FoxAlterMode.DropColumn .AND. ;
-                   !XSharp.RDD.DbcManager.RemoveTableField(table:Name, (INT)index)
-                THROW Error{"Could not update DBC metadata for dropped field " + column:Name}
+            IF table:Mode == FoxAlterMode.AddColumn .OR. table:Mode == FoxAlterMode.DropColumn
+                VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+                VAR registered := FindRegistrationByPath(database, oldFile)
+                IF registered == NULL
+                    THROW Error{"Could not find registration for altered table " + table:Name}
+                ENDIF
+                XSharp.RDD.DbcManager.ChangeTableFieldRegistration(database, registered:ObjectName, table:ColumnInfo:Alias, ;
+                    IIF(table:Mode == FoxAlterMode.DropColumn, (INT)index, 0), ;
+                    { => OpenAlteredTable(table, oldFile, oldFields, wasTemporary) })
+                RETURN
             ENDIF
         ENDIF
+        OpenAlteredTable(table, oldFile, oldFields, wasTemporary)
+        RETURN
 
-        DbCloseArea(table:Name)
+    PRIVATE STATIC METHOD OpenAlteredTable(table AS FoxAlterTableContext, oldFile AS STRING, ;
+        oldFields AS RddFieldInfo[], wasTemporary AS LOGIC) AS VOID
+        LOCAL column := table:ColumnInfo AS FoxColumnContext
         IF !DbUseArea(TRUE, "DBFVFP", oldFile, table:Name, FALSE, FALSE)
             THROW Error{"Could not reopen altered table with updated metadata: " + table:Name}
         ENDIF
@@ -1113,6 +1231,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     field:Caption := column:Caption
                 ENDIF
             NEXT
+        ENDIF
+        IF wasTemporary
+            oRdd:Info(DBI_ISTEMPORARY, TRUE)
         ENDIF
         RETURN
 

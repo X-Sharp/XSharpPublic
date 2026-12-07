@@ -1262,6 +1262,30 @@ FUNCTION TestDropTable() AS VOID
     END TRY
     RETURN
 
+STATIC FUNCTION VerifyFailedDdlReopen(aliasName AS STRING, openNumber AS INT, command AS System.Action) AS VOID
+    LOCAL remaining := openNumber AS INT
+    LOCAL failed := FALSE AS LOGIC
+    LOCAL failReopen := { sender, args =>
+        IF remaining > 0 .AND. args:Type == XSharp.RDD.Enums.DbNotificationType.FileOpen .AND. ;
+            String.Equals(sender:Alias, aliasName, StringComparison.OrdinalIgnoreCase)
+            remaining--
+            IF remaining == 0
+                THROW InvalidOperationException{"Injected DDL reopen failure"}
+            ENDIF
+        ENDIF
+    } AS XSharp.DbNotifyEventHandler
+    CoreDb.Notify += failReopen
+    TRY
+        command()
+    CATCH AS Exception
+        failed := TRUE
+    FINALLY
+        CoreDb.Notify -= failReopen
+    END TRY
+    Xunit.Assert.True(failed)
+    Xunit.Assert.Equal(0, remaining)
+    RETURN
+
 FUNCTION TestAlterTableColumns() AS VOID
     LOCAL databaseDirectory := System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "FoxSqlAlter" + Guid.NewGuid():ToString("N")) AS STRING
     LOCAL databasePath := System.IO.Path.Combine(databaseDirectory, "AlterTest") AS STRING
@@ -1292,6 +1316,45 @@ FUNCTION TestAlterTableColumns() AS VOID
         USE IN AlterTemporary
         Xunit.Assert.False(System.IO.File.Exists(temporaryPath))
 
+        VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+        VAR callerArea := VoDbGetSelect()
+        VerifyFailedDdlReopen("CreateRollback", 1, { => __SqlCreateTable("CREATE TABLE CreateRollback (Id I, Notes M)") })
+        Xunit.Assert.Null(database:FindTable("CreateRollback"))
+        Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.Combine(databaseDirectory, "CreateRollback.dbf")))
+        Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.Combine(databaseDirectory, "CreateRollback.fpt")))
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+        CREATE TABLE CreateRollback (Id I, Notes M)
+        Xunit.Assert.NotNull(database:FindTable("CreateRollback"))
+        USE IN CreateRollback
+
+        CREATE TABLE RestoreFree FREE (Id I, Notes M)
+        INDEX ON Id TAG RestoreId
+        INSERT INTO RestoreFree VALUES (7, "original")
+        DbGoTop()
+        callerArea := VoDbGetSelect()
+        VerifyFailedDdlReopen("RestoreFree", 1, { => __SqlCreateTable("CREATE TABLE RestoreFree (Id I)") })
+        Xunit.Assert.Null(database:FindTable("RestoreFree"))
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+        Xunit.Assert.Equal(1, (INT)OrdCount())
+        VerifyTable(1, "Failed CREATE preserves the original rows and memo", TRUE, {{7, "original"}})
+        VAR lockedTablePath := System.IO.Path.Combine(databaseDirectory, "RestoreFree.dbf")
+        LOCAL lockedCreateFailed := FALSE AS LOGIC
+        VAR lockedFile := System.IO.File.Open(lockedTablePath, System.IO.FileMode.Open, ;
+            System.IO.FileAccess.ReadWrite, System.IO.FileShare.None)
+        TRY
+            TRY
+                CREATE TABLE RestoreFree (Id I)
+            CATCH AS System.IO.IOException
+                lockedCreateFailed := TRUE
+            END TRY
+        FINALLY
+            lockedFile:Dispose()
+        END TRY
+        Xunit.Assert.True(lockedCreateFailed)
+        Xunit.Assert.Null(database:FindTable("RestoreFree"))
+        Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", lockedTablePath, "RestoreFree", FALSE, FALSE))
+        VerifyTable(1, "CREATE lock conflict preserves the original table", TRUE, {{7, "original"}})
+
         CREATE TABLE AlterTarget (Id I, Label C(12), Notes M)
         Xunit.Assert.False((LOGIC)DbInfo(DBI_SHARED))
         linkedTablePath := ("AlterTarget")->DbInfo(DBI_FULLPATH)
@@ -1299,6 +1362,21 @@ FUNCTION TestAlterTableColumns() AS VOID
         INDEX ON Label TAG LabelTag
         INSERT INTO AlterTarget VALUES (1, "first", "memo one")
         INSERT INTO AlterTarget VALUES (2, "second", "memo two")
+
+        VAR originalRegistration := database:FindTable("AlterTarget")
+        VAR originalFieldId := originalRegistration:Fields[1]:ObjectID
+        callerArea := VoDbGetSelect()
+        VerifyFailedDdlReopen("AlterTarget", 2, { => __SqlAlterTable("ALTER TABLE AlterTarget ADD COLUMN FailedColumn C(8)") })
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+        Xunit.Assert.Equal(0, (INT)FieldPos("FailedColumn"))
+        Xunit.Assert.Equal(3, database:FindTable("AlterTarget"):Fields:Count)
+        VerifyFailedDdlReopen("AlterTarget", 2, { => __SqlAlterTable("ALTER TABLE AlterTarget DROP COLUMN Notes") })
+        Xunit.Assert.Equal(callerArea, VoDbGetSelect())
+        Xunit.Assert.Equal(originalRegistration:ObjectID, database:FindTable("AlterTarget"):ObjectID)
+        Xunit.Assert.Equal(originalFieldId, database:FindTable("AlterTarget"):Fields[1]:ObjectID)
+        Xunit.Assert.Equal(2, (INT)OrdCount())
+        VerifyTable(2, "Failed ALTER preserves rows and memo values", FALSE, ;
+            {{1, "first", "memo one"}, {2, "second", "memo two"}})
 
         ALTER TABLE AlterTarget ADD COLUMN AddedColumnName C(8)
         IF FieldPos("AddedColumnName") == 0 .OR. RecCount() != 2 .OR. OrdCount() != 2

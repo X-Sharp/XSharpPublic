@@ -1,11 +1,9 @@
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
 [P2][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics and numeric/currency precision (Decimal accumulation in SUM/AVG).
 [P1][DDL/DML] Implement CREATE PRIMARY KEY/UNIQUE/FOREIGN KEY/REFERENCES/CHECK/DEFAULT persistence and enforcement.
-[P1][DDL/DML] Roll back CREATE registration failures across DBC metadata and DBF files.
 [P2][DDL/DML] Implement CREATE TABLE/CURSOR CODEPAGE = n and FROM ARRAY.
 [P3][DDL/DML] Decide whether to support the CREATE DBF synonym or document the limitation.
 [P2][DDL/DML] Extend AUTOINC NEXTVALUE/STEP beyond signed integer literals.
-[P1][DDL/DML] Make ALTER TABLE roll back DBC and DBF changes together on failure.
 [P2][DDL/DML] Extend ALTER TABLE to VFP Mode 2 (SET/DROP DEFAULT/CHECK/NULL), table rules/indexes/relations, and RENAME COLUMN.
 [P2][OPTIMIZER] Explore independent indexed OR arms beyond two-source comma joins with a top-level two-arm disjunction.
 [P2][OPTIMIZER] Add optimization-level reporting and rule-level explanations for rejected plans.

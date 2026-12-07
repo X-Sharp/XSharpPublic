@@ -1,0 +1,22 @@
+name: Commit email
+on:
+  push:
+    branches: ['**']
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_SERVER }}
+          server_port: 465
+          secure: true
+          username: ${{ secrets.SMTP_USER }}
+          password: ${{ secrets.SMTP_PASS }}
+          subject: "Push to ${{ github.repository }} (${{ github.ref_name }}) by ${{ github.actor }}"
+          to: ${{ secrets.COMMIT_MAIL_TO }}
+          from: GitHub <${{ secrets.SMTP_USER }}>
+          body: |
+            ${{ github.event.head_commit.message }}
+
+            ${{ github.event.compare }}

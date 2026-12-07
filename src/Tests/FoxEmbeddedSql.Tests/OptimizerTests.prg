@@ -1017,8 +1017,7 @@ FUNCTION TestTypedEqualityBitmaps() AS VOID
 
         FOREACH VAR predicate IN <STRING>{"Qty = 1.25", "DayVal = {^2024-01-02}", "Label = 'AB'"}
             LOCAL plans := SqlOptimizationCount("IndexedOrPlans") AS INT
-            __SqlSelect("SELECT Id FROM typed_bitmap_rows WHERE " + predicate + ;
-                " OR Units = 1 ORDER BY Id INTO CURSOR typed_bitmap_result")
+            SELECT Id FROM typed_bitmap_rows WHERE &predicate OR Units = 1 ORDER BY Id INTO CURSOR typed_bitmap_result
             VerifyTable(3, predicate + " OR residual", TRUE, {{1}, {2}, {3}})
             IF (SqlOptimizationCount("IndexedOrPlans") > plans) != enabled
                 THROW Exception{"Unexpected indexed OR selection for " + predicate}
@@ -1403,7 +1402,7 @@ FUNCTION TestDateIndexWithDateTimeBounds() AS VOID
                 "DayVal <= {^2024-01-02} AND DayVal < {^2024-01-02 12:00:00}", ;
                 "DayVal < {^2024-01-02 12:00:00} AND DayVal <= {^2024-01-02}"}
                 VAR before := QueryOptimizerDiagnostic("IndexEqualitySeeks")
-                __SqlSelect("SELECT Id FROM date_bounds WHERE " + predicate + " ORDER BY Id INTO CURSOR date_bounds_res")
+                SELECT Id FROM date_bounds WHERE &predicate ORDER BY Id INTO CURSOR date_bounds_res
                 VerifyTable(4, predicate, TRUE, {{1}, {2}, {3}, {5}})
                 VerifyIndexEqualitySeek(before, enabled)
             NEXT
@@ -1551,7 +1550,7 @@ FUNCTION TestBetweenAndBoundedRangeOptimization() AS VOID
         FOREACH VAR invalidPredicate IN <STRING>{"BETWEEN(1, '0', '2')", "1 BETWEEN '0' AND '2'"}
             LOCAL rejected := FALSE AS LOGIC
             TRY
-                __SqlSelect("SELECT Id FROM rm_between WHERE " + invalidPredicate + " INTO CURSOR rm_bt_res")
+                SELECT Id FROM rm_between WHERE &invalidPredicate INTO CURSOR rm_bt_res
             CATCH
                 rejected := TRUE
             END TRY
@@ -2857,7 +2856,7 @@ FUNCTION TestSingleTableUpdate(disableOptimizations AS LOGIC) AS VOID
         DbGoto(3)
         LOCAL rejected := FALSE AS LOGIC
         TRY
-            __SqlUpdate("UPDATE upd_one SET Qty = 0 WHERE Id = 2 unexpected")
+            UPDATE upd_one SET Qty = 0 WHERE Id = 2 unexpected
         CATCH
             rejected := TRUE
         END TRY
@@ -2919,7 +2918,8 @@ FUNCTION TestSingleTableDelete(disableOptimizations AS LOGIC) AS VOID
             "DELETE FROM del_one WHERE Id = 2 unexpected"}
             LOCAL rejected := FALSE AS LOGIC
             TRY
-                __SqlDelete(malformed)
+                PRIVATE sources := malformed:Substring(11):Trim()
+                DELETE FROM &sources
             CATCH
                 rejected := TRUE
             END TRY

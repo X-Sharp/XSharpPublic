@@ -173,9 +173,11 @@ STATIC FUNCTION VerifyAutoIncrementAppendError() AS VOID
 STATIC FUNCTION VerifyRejectedAutoIncrement(command AS STRING, isCursor AS LOGIC) AS VOID
     TRY
         IF isCursor
-            __SqlCreateCursor(command)
+            PRIVATE cursorSpec := command:Substring(14)
+            CREATE CURSOR &cursorSpec
         ELSE
-            __SqlCreateTable(command)
+            PRIVATE tableSpec := command:Substring(13)
+            CREATE TABLE &tableSpec
         ENDIF
     CATCH AS Error
         RETURN

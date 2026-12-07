@@ -410,18 +410,16 @@ FUNCTION TestTrailingTabKeys() AS VOID
         FOR LOCAL ansiMode := 0 AS INT TO 1
             RuntimeState.SetValue(Set.SqlAnsi, ansiMode == 1)
             FOREACH VAR fieldName IN <STRING>{"FixedKey", "VarKey"}
-                __SqlSelect("SELECT COUNT(*) AS Hits FROM sql_text_keys GROUP BY " + fieldName + ;
-                    " ORDER BY Hits INTO CURSOR sql_text_result")
+                SELECT COUNT(*) AS Hits FROM sql_text_keys GROUP BY &fieldName ORDER BY Hits INTO CURSOR sql_text_result
                 VerifyTable(3, fieldName + " GROUP BY keeps tab, space-padded, and NULL keys separate", TRUE, {{1}, {2}, {2}})
 
-                __SqlSelect("SELECT DISTINCT " + fieldName + " FROM sql_text_keys INTO CURSOR sql_text_result")
+                SELECT DISTINCT &fieldName FROM sql_text_keys INTO CURSOR sql_text_result
                 VerifyTable(3, "DISTINCT retains the tab and NULL keys", TRUE)
 
-                __SqlSelect("SELECT COUNT(DISTINCT " + fieldName + ") AS Hits FROM sql_text_keys INTO CURSOR sql_text_result")
+                SELECT COUNT(DISTINCT &fieldName) AS Hits FROM sql_text_keys INTO CURSOR sql_text_result
                 VerifyTable(1, "COUNT(DISTINCT) retains the tab key and skips NULL", TRUE, {{2}})
 
-                __SqlSelect("SELECT " + fieldName + " FROM sql_text_keys WHERE Id <= 2 UNION SELECT " + ;
-                    fieldName + " FROM sql_text_keys WHERE Id > 2 INTO CURSOR sql_text_result")
+                SELECT &fieldName FROM sql_text_keys WHERE Id <= 2 UNION SELECT &fieldName FROM sql_text_keys WHERE Id > 2 INTO CURSOR sql_text_result
                 VerifyTable(3, "UNION deduplicates blank padding and retains the tab and NULL keys", TRUE)
             NEXT
 
@@ -629,12 +627,17 @@ FUNCTION TestDynamicSqlNames() AS VOID
 
     VAR amp := Chr(38)
     VAR cycle := amp + "cycle"
-    FOREACH VAR invalid IN <STRING>{"SELECT Id FROM dynamic_names INTO CURSOR " + amp + "missingSqlMacro", ;
-        "SELECT Id FROM dynamic_names INTO CURSOR " + amp + "cycle", ;
-        "SELECT Id FROM dynamic_names INTO CURSOR (42)"}
+    FOR VAR invalidCase := 1 TO 3
         LOCAL rejected := FALSE AS LOGIC
         TRY
-            __SqlSelect(invalid)
+            DO CASE
+            CASE invalidCase == 1
+                SELECT Id FROM dynamic_names INTO CURSOR &missingSqlMacro
+            CASE invalidCase == 2
+                SELECT Id FROM dynamic_names INTO CURSOR &cycle
+            OTHERWISE
+                SELECT Id FROM dynamic_names INTO CURSOR (42)
+            ENDCASE
         CATCH AS Exception
             rejected := TRUE
         END TRY
@@ -1318,7 +1321,9 @@ FUNCTION TestAlterTableColumns() AS VOID
 
         VAR database := XSharp.RDD.DbcManager.ActiveDatabase
         VAR callerArea := VoDbGetSelect()
-        VerifyFailedDdlReopen("CreateRollback", 1, { => __SqlCreateTable("CREATE TABLE CreateRollback (Id I, Notes M)") })
+        VerifyFailedDdlReopen("CreateRollback", 1, { =>
+            CREATE TABLE CreateRollback (Id I, Notes M)
+        })
         Xunit.Assert.Null(database:FindTable("CreateRollback"))
         Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.Combine(databaseDirectory, "CreateRollback.dbf")))
         Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.Combine(databaseDirectory, "CreateRollback.fpt")))
@@ -1332,7 +1337,9 @@ FUNCTION TestAlterTableColumns() AS VOID
         INSERT INTO RestoreFree VALUES (7, "original")
         DbGoTop()
         callerArea := VoDbGetSelect()
-        VerifyFailedDdlReopen("RestoreFree", 1, { => __SqlCreateTable("CREATE TABLE RestoreFree (Id I)") })
+        VerifyFailedDdlReopen("RestoreFree", 1, { =>
+            CREATE TABLE RestoreFree (Id I)
+        })
         Xunit.Assert.Null(database:FindTable("RestoreFree"))
         Xunit.Assert.Equal(callerArea, VoDbGetSelect())
         Xunit.Assert.Equal(1, (INT)OrdCount())
@@ -1366,11 +1373,15 @@ FUNCTION TestAlterTableColumns() AS VOID
         VAR originalRegistration := database:FindTable("AlterTarget")
         VAR originalFieldId := originalRegistration:Fields[1]:ObjectID
         callerArea := VoDbGetSelect()
-        VerifyFailedDdlReopen("AlterTarget", 2, { => __SqlAlterTable("ALTER TABLE AlterTarget ADD COLUMN FailedColumn C(8)") })
+        VerifyFailedDdlReopen("AlterTarget", 2, { =>
+            ALTER TABLE AlterTarget ADD COLUMN FailedColumn C(8)
+        })
         Xunit.Assert.Equal(callerArea, VoDbGetSelect())
         Xunit.Assert.Equal(0, (INT)FieldPos("FailedColumn"))
         Xunit.Assert.Equal(3, database:FindTable("AlterTarget"):Fields:Count)
-        VerifyFailedDdlReopen("AlterTarget", 2, { => __SqlAlterTable("ALTER TABLE AlterTarget DROP COLUMN Notes") })
+        VerifyFailedDdlReopen("AlterTarget", 2, { =>
+            ALTER TABLE AlterTarget DROP COLUMN Notes
+        })
         Xunit.Assert.Equal(callerArea, VoDbGetSelect())
         Xunit.Assert.Equal(originalRegistration:ObjectID, database:FindTable("AlterTarget"):ObjectID)
         Xunit.Assert.Equal(originalFieldId, database:FindTable("AlterTarget"):Fields[1]:ObjectID)
@@ -2274,8 +2285,7 @@ FUNCTION TestCorrelatedExists() AS VOID
     FOREACH VAR columnName IN <STRING>{"s.NoSuchColumn", "NoSuchColumn"}
         LOCAL rejected := FALSE AS LOGIC
         TRY
-            __SqlSelect("SELECT t.Id FROM ex_target t WHERE EXISTS (SELECT " + columnName + ;
-                " FROM ex_source s WHERE s.Grp = t.Grp) INTO CURSOR ex_result")
+            SELECT t.Id FROM ex_target t WHERE EXISTS (SELECT &columnName FROM ex_source s WHERE s.Grp = t.Grp) INTO CURSOR ex_result
         CATCH error AS Exception
             rejected := error:Message:IndexOf("NoSuchColumn", StringComparison.OrdinalIgnoreCase) >= 0
         END TRY
@@ -2389,7 +2399,7 @@ FUNCTION TestExpandedCorrelatedSubqueries() AS VOID
         // Invalid column in grouped EXISTS must still fail clearly (not silently bypassed).
         LOCAL invalidGroupedRejected := FALSE AS LOGIC
         TRY
-            __SqlSelect("SELECT o.RowId FROM gci_orders o WHERE EXISTS (SELECT l.Qty FROM gci_lines l WHERE l.CustId = o.CustId GROUP BY l.CustId) INTO CURSOR gci_res")
+            SELECT o.RowId FROM gci_orders o WHERE EXISTS (SELECT l.Qty FROM gci_lines l WHERE l.CustId = o.CustId GROUP BY l.CustId) INTO CURSOR gci_res
         CATCH AS Exception
             invalidGroupedRejected := TRUE
         END TRY
@@ -5296,15 +5306,19 @@ FUNCTION TestVfp9SelectCoreAndClauses() AS VOID
         SELECT Id FROM v9_pred WHERE Name LIKE "O'B%" INTO CURSOR v9_like_quote_inline
         VerifyTable(1, "Double-quoted LIKE pattern with apostrophe should match", TRUE, {{1}})
 
-        __SqlSelect("SELECT Id FROM v9_pred WHERE Name LIKE 'O''B%' INTO CURSOR v9_like_quote")
+        PRIVATE quotedPattern := "'O''B%'"
+        SELECT Id FROM v9_pred WHERE Name LIKE &quotedPattern INTO CURSOR v9_like_quote
         VerifyTable(1, "Doubled SQL single quotes should match apostrophes", TRUE, {{1}})
 
         SELECT Id FROM v9_pred WHERE Name NOT LIKE 'Alp%' ORDER BY Id INTO CURSOR v9_not_like
         VerifyTable(1, "NOT LIKE should exclude NULLs (3VL)", TRUE, {{1}})
 
-        __SqlSelect("SELECT Id, CAST(Amt AS I NULL) AS IntAmt, CAST(Name AS V(5) NULL) AS ShortName, " + ;
-                    "1.5 AS DecLit, -5 AS NegLit, 'O''Brien' AS QuoteLit " + ;
-                    "FROM v9_pred WHERE Id = 1 INTO CURSOR v9_cast")
+        PRIVATE quotedLiteral := "'O''Brien'"
+        // Pass type clauses to SQL before the FoxPro CAST translation can rewrite them.
+        PRIVATE integerType := "I NULL"
+        PRIVATE varcharType := "V(5) NULL"
+        SELECT Id, CAST(Amt AS &integerType) AS IntAmt, CAST(Name AS &varcharType) AS ShortName, ;
+            1.5 AS DecLit, -5 AS NegLit, &quotedLiteral AS QuoteLit FROM v9_pred WHERE Id = 1 INTO CURSOR v9_cast
         VerifyFieldType("v9_cast", "IntAmt", "I:0", "CAST AS I NULL should create nullable Integer field")
         VerifyFieldType("v9_cast", "ShortName", "V:0", "CAST AS V(5) NULL should create nullable Varchar field")
         VerifyTable(1, "CAST and literal/negative projections should produce exact values", TRUE, ;
@@ -5648,15 +5662,13 @@ FUNCTION TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC)
 
         // 7. Closed on-disk DBF, exclusive table, READWRITE cursor, and self-replacing cursor self-joins.
         DbCreate(diskPath, { {"Id", "I", 4, 0}, {"MgrId", "I", 4, 0}, {"Name", "C", 12, 0} }, "DBFVFP", TRUE, diskAlias)
-        __SqlInsertValues(diskAlias, {}, {1, 0, "CEO"})
-        __SqlInsertValues(diskAlias, {}, {2, 1, "VP"})
-        __SqlInsertValues(diskAlias, {}, {3, 2, "Lead"})
+        INSERT INTO (diskAlias) VALUES (1, 0, "CEO")
+        INSERT INTO (diskAlias) VALUES (2, 1, "VP")
+        INSERT INTO (diskAlias) VALUES (3, 2, "Lead")
         DbCloseArea(diskAlias)
         Xunit.Assert.False(Used(diskAlias))
 
-        LOCAL closedSql := "SELECT e.Id, m.Name AS MgrName FROM " + diskAlias + " e INNER JOIN " + diskAlias + ;
-            " m ON e.MgrId = m.Id ORDER BY e.Id INTO CURSOR sj_res" AS STRING
-        __SqlSelect(closedSql)
+        SELECT e.Id, m.Name AS MgrName FROM (diskAlias) e INNER JOIN (diskAlias) m ON e.MgrId = m.Id ORDER BY e.Id INTO CURSOR sj_res
         Xunit.Assert.False(Used(diskAlias))
         VerifyTable(2, "Self-join on closed on-disk DBF should open and clean up both handles", FALSE, ;
             { {2, "CEO"}, {3, "VP"} })
@@ -5665,9 +5677,7 @@ FUNCTION TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC)
         Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", diskPath, diskAlias, FALSE, FALSE))
         DbSelectArea(diskAlias)
         DbGoto(2)
-        LOCAL exclSql := "SELECT e.Id, m.Name AS MgrName FROM " + diskAlias + " e LEFT JOIN " + diskAlias + ;
-            " m ON e.MgrId = m.Id ORDER BY e.Id INTO CURSOR sj_res" AS STRING
-        __SqlSelect(exclSql)
+        SELECT e.Id, m.Name AS MgrName FROM (diskAlias) e LEFT JOIN (diskAlias) m ON e.MgrId = m.Id ORDER BY e.Id INTO CURSOR sj_res
         VerifyTable(3, "Self-join on exclusively-opened table should use snapshot fallback", FALSE, ;
             { {1, NULL}, {2, "CEO"}, {3, "VP"} })
 
@@ -5775,9 +5785,8 @@ FUNCTION TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC)
         Xunit.Assert.True(updOuterRejected)
 
         // Exclusive-table UPDATE self-join.
-        LOCAL updExclSql := "UPDATE " + diskAlias + " SET Name = m.Name FROM " + diskAlias + ;
-            " m WHERE " + diskAlias + ".MgrId = m.Id AND " + diskAlias + ".Id = 3" AS STRING
-        __SqlUpdate(updExclSql)
+        UPDATE (diskAlias) SET Name = m.Name FROM (diskAlias) m ;
+            WHERE &diskAlias..MgrId = m.Id AND &diskAlias..Id = 3
         Xunit.Assert.Equal(1, (INT)_TALLY)
         DbSelectArea(diskAlias)
         DbGoto(3)
@@ -6417,7 +6426,10 @@ FUNCTION TestDeleteMultiSourceAndSubqueryParity() AS VOID
             "DELETE d FROM (SELECT Id FROM del_m_s1) d", ;
             "DELETE del_m_t FROM no_such_delete_src_99 WHERE del_m_t.Id = no_such_delete_src_99.Id" }
             TRY
-                __SqlDelete(invalidSql)
+                VAR fromAt := invalidSql:IndexOf(" FROM ", StringComparison.Ordinal)
+                PRIVATE deleteTarget := invalidSql:Substring(6, fromAt - 6):Trim()
+                PRIVATE deleteSources := invalidSql:Substring(fromAt + 6)
+                DELETE &deleteTarget FROM &deleteSources
             CATCH AS Exception
                 rejectedCount++
             END TRY
@@ -6563,7 +6575,7 @@ FUNCTION TestTemporalProjections() AS VOID
 
         LOCAL invalidRejected := FALSE AS LOGIC
         TRY
-            __SqlSelect("SELECT DTOT(DayVal, DayVal) AS InvalidVal FROM temporal_src WHERE Id = 1 INTO CURSOR temporal_invalid")
+            SELECT DTOT(DayVal, DayVal) AS InvalidVal FROM temporal_src WHERE Id = 1 INTO CURSOR temporal_invalid
         CATCH AS Exception
             invalidRejected := TRUE
         END TRY
@@ -6929,31 +6941,32 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         INSERT INTO infer_src VALUES (2, "Bob", "v22", 20.25, 15.75, $40.00, {^2025-02-20}, {^2025-03-01}, m.stamp2, .F., "present")
         INSERT INTO infer_src VALUES (3, "Charlie", "v333", 30.00, 5.00, $10.00, {^2025-04-05}, {^2025-04-06}, m.stamp2, .T., "")
 
+        // Preserve the SQL VARTYPE call through the FoxPro preprocessor.
+        PRIVATE varTypeExpression := "VARTYPE(Name)"
         // 1. Static function inference — verify identical schema on both populated AND 0-row queries.
         FOREACH VAR whereClause IN <STRING>{"Id > 0", "Id < 0"}
-            VAR sql := "SELECT " + ;
-                "NVL(NullPrice, 0) AS NvlNum, " + ;
-                "NVL(NullDate, {^2025-01-01}) AS NvlDate, " + ;
-                "NVL(NullDate, DATETIME()) AS NvlDt, " + ;
-                "EVL(EmptyStr, 'fallback') AS EvlStr, " + ;
-                "IIF(Active, Price, 0) AS IifNum, " + ;
-                "IIF(Active, .NULL., 'abc') AS IifNullStr, " + ;
-                "ICASE(Id = 1, 'One', Id = 2, 'TwoHundred', 'Other') AS IcaseDef, " + ;
-                "ICASE(Id = 1, 'One', Id = 2, 'Two') AS IcaseNoDef, " + ;
-                "UPPER(Name) AS UpName, LOWER(Name) AS LoName, ALLTRIM(Name) AS TrimName, " + ;
-                "LEFT(Name, 4) AS LeftName, RIGHT(Name, 3) AS RightName, " + ;
-                "SUBSTR(Name, 2, 5) AS SubLen, SUBSTR(Name, 5) AS SubRest, " + ;
-                "PADR(Name, 20) AS PadName, SPACE(6) AS SpaceCol, " + ;
-                "REPLICATE('ab', 3) AS RepCol, CHR(65) AS ChrCol, VARTYPE(Name) AS VtCol, " + ;
-                "STR(Id, 5) AS StrCol, DTOS(OrderDate) AS DtosCol, DTOC(OrderDate) AS DtocCol, " + ;
-                "CTOD('2025-01-02') AS CtodCol, STOD('20250102') AS StodCol, GOMONTH(OrderDate, 1) AS GoMonCol, " + ;
-                "YEAR(OrderDate) AS YrCol, MONTH(OrderDate) AS MoCol, DAY(OrderDate) AS DyCol, " + ;
-                "LEN(Name) AS LenCol, VAL('12.5') AS ValCol, INT(Price) AS IntCol, " + ;
-                "ROUND(Price, 1) AS RndCol, ABS(Price) AS AbsCol, MOD(Id, 2) AS ModCol, " + ;
-                "RECNO() AS RecCol, EMPTY(NullPrice) AS EmpCol, DELETED() AS DelCol, " + ;
-                "BETWEEN(Id, 1, 3) AS BetCol, MAX(Id, 10) AS MaxArgCol, .NULL. AS BareNull " + ;
-                "FROM infer_src WHERE " + whereClause + " ORDER BY Id INTO CURSOR infer_res"
-            __SqlSelect(sql)
+            SELECT ;
+                NVL(NullPrice, 0) AS NvlNum, ;
+                NVL(NullDate, {^2025-01-01}) AS NvlDate, ;
+                NVL(NullDate, DATETIME()) AS NvlDt, ;
+                EVL(EmptyStr, 'fallback') AS EvlStr, ;
+                IIF(Active, Price, 0) AS IifNum, ;
+                IIF(Active, .NULL., 'abc') AS IifNullStr, ;
+                ICASE(Id = 1, 'One', Id = 2, 'TwoHundred', 'Other') AS IcaseDef, ;
+                ICASE(Id = 1, 'One', Id = 2, 'Two') AS IcaseNoDef, ;
+                UPPER(Name) AS UpName, LOWER(Name) AS LoName, ALLTRIM(Name) AS TrimName, ;
+                LEFT(Name, 4) AS LeftName, RIGHT(Name, 3) AS RightName, ;
+                SUBSTR(Name, 2, 5) AS SubLen, SUBSTR(Name, 5) AS SubRest, ;
+                PADR(Name, 20) AS PadName, SPACE(6) AS SpaceCol, ;
+                REPLICATE('ab', 3) AS RepCol, CHR(65) AS ChrCol, &varTypeExpression AS VtCol, ;
+                STR(Id, 5) AS StrCol, DTOS(OrderDate) AS DtosCol, DTOC(OrderDate) AS DtocCol, ;
+                CTOD('2025-01-02') AS CtodCol, STOD('20250102') AS StodCol, GOMONTH(OrderDate, 1) AS GoMonCol, ;
+                YEAR(OrderDate) AS YrCol, MONTH(OrderDate) AS MoCol, DAY(OrderDate) AS DyCol, ;
+                LEN(Name) AS LenCol, VAL('12.5') AS ValCol, INT(Price) AS IntCol, ;
+                ROUND(Price, 1) AS RndCol, ABS(Price) AS AbsCol, MOD(Id, 2) AS ModCol, ;
+                RECNO() AS RecCol, EMPTY(NullPrice) AS EmpCol, DELETED() AS DelCol, ;
+                BETWEEN(Id, 1, 3) AS BetCol, MAX(Id, 10) AS MaxArgCol, .NULL. AS BareNull ;
+                FROM infer_src WHERE &whereClause ORDER BY Id INTO CURSOR infer_res
             VAR s := DbStruct()
             VerifySchemaColumn(s, 1, "N", 8, 2, FALSE)       // NVL(NullPrice, 0)
             VerifySchemaColumn(s, 2, "D", 8, 0, FALSE)       // NVL(NullDate, date)
@@ -7496,7 +7509,7 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
 
         LOCAL unknownAliasRejected := FALSE AS LOGIC
         TRY
-            __SqlSelect("SELECT c.CustId FROM ecs_cust c WHERE EXISTS (SELECT 1 FROM ecs_ord o WHERE ghost.Id = o.Cid) INTO CURSOR ecs_err")
+            SELECT c.CustId FROM ecs_cust c WHERE EXISTS (SELECT 1 FROM ecs_ord o WHERE ghost.Id = o.Cid) INTO CURSOR ecs_err
         CATCH ex AS Exception
             unknownAliasRejected := ex:Message:Contains("Unknown table alias")
         END TRY
@@ -7506,7 +7519,7 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
 
         LOCAL derivedGrandparentRejected := FALSE AS LOGIC
         TRY
-            __SqlSelect("SELECT c.CustId FROM ecs_cust c WHERE EXISTS (SELECT d.Cid FROM (SELECT o.Cid FROM ecs_ord o WHERE o.Cid = c.CustId) d) INTO CURSOR ecs_err")
+            SELECT c.CustId FROM ecs_cust c WHERE EXISTS (SELECT d.Cid FROM (SELECT o.Cid FROM ecs_ord o WHERE o.Cid = c.CustId) d) INTO CURSOR ecs_err
         CATCH ex AS Exception
             derivedGrandparentRejected := ex:Message:Contains("Derived table subqueries cannot be correlated")
         END TRY
@@ -7515,7 +7528,7 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
 
         LOCAL outerWildcardRejected := FALSE AS LOGIC
         TRY
-            __SqlSelect("SELECT c.CustId FROM ecs_cust c WHERE EXISTS (SELECT c.* FROM ecs_ord o WHERE o.Cid = c.CustId) INTO CURSOR ecs_err")
+            SELECT c.CustId FROM ecs_cust c WHERE EXISTS (SELECT c.* FROM ecs_ord o WHERE o.Cid = c.CustId) INTO CURSOR ecs_err
         CATCH ex AS Exception
             outerWildcardRejected := ex:Message:Contains("Invalid alias specification") .OR. ex:Message:Contains("Invalid EXISTS")
         END TRY
@@ -7524,7 +7537,7 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
 
         LOCAL ambiguousOuterRejected := FALSE AS LOGIC
         TRY
-            __SqlSelect("SELECT a.CustId FROM ecs_cust a, ecs_shadow b WHERE EXISTS (SELECT 1 FROM ecs_ord o WHERE o.Cid = CustId) INTO CURSOR ecs_err")
+            SELECT a.CustId FROM ecs_cust a, ecs_shadow b WHERE EXISTS (SELECT 1 FROM ecs_ord o WHERE o.Cid = CustId) INTO CURSOR ecs_err
         CATCH ex AS Exception
             ambiguousOuterRejected := ex:Message:Contains("Ambiguous field reference")
         END TRY
@@ -7539,7 +7552,10 @@ FUNCTION TestExtendedCorrelatedSubqueries() AS VOID
         }
             LOCAL groupedRejected := FALSE AS LOGIC
             TRY
-                __SqlSelect(badGroupedSql)
+                VAR fromAt := badGroupedSql:IndexOf(" FROM ", StringComparison.Ordinal)
+                PRIVATE projection := badGroupedSql:Substring(7, fromAt - 7)
+                PRIVATE sources := badGroupedSql:Substring(fromAt + 6)
+                SELECT &projection FROM &sources
             CATCH ex AS Exception
                 groupedRejected := ex:Message:Contains("GROUP BY")
             END TRY
@@ -8084,7 +8100,10 @@ FUNCTION TestCorrelatedUnionSubqueryOptimization(disableOptimizations AS LOGIC) 
         }
             LOCAL threw := FALSE AS LOGIC
             TRY
-                __SqlSelect(badUnionSql)
+                VAR fromAt := badUnionSql:IndexOf(" FROM ", StringComparison.Ordinal)
+                PRIVATE projection := badUnionSql:Substring(7, fromAt - 7)
+                PRIVATE sources := badUnionSql:Substring(fromAt + 6)
+                SELECT &projection FROM &sources
             CATCH AS Exception
                 threw := TRUE
             END TRY
@@ -8376,7 +8395,10 @@ FUNCTION TestSelectOptionsParity() AS VOID
         FOREACH VAR badCase IN badSelectCases
             LOCAL threw := FALSE AS LOGIC
             TRY
-                __SqlSelect(badCase:Key)
+                VAR fromAt := badCase:Key:IndexOf(" FROM ", StringComparison.Ordinal)
+                PRIVATE projection := badCase:Key:Substring(7, fromAt - 7)
+                PRIVATE sources := badCase:Key:Substring(fromAt + 6)
+                SELECT &projection FROM &sources
             CATCH ex AS Exception
                 threw := TRUE
                 Xunit.Assert.Contains(badCase:Value, ex:Message, StringComparison.OrdinalIgnoreCase)

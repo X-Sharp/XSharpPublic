@@ -92,13 +92,14 @@ InfoMessage( "Source Folder : " + SourceFolders )
 InfoMessage( "Output Folder : " + OutputFolder )
 InfoMessage( "Version : " + Version )
 // Check if Nuget is installed
+/*
 var result := CheckNuGet()
 IF ( ! result )
     ErrorMessage( "The application 'Microsoft.NuGet' is NOT installed." )
     InfoMessage( "Please run : winget install Microsoft.NuGet" )
     RETURN
 ENDIF
-
+*/
 CreateNuSpec( TFM, SourceFolders, Tool, Version, XmlFolder, XmlCnFolder )
 
 IF !RunNuget( Tool, Version, OutputFolder )
@@ -127,7 +128,7 @@ FUNCTION GetBuildNumber( versionFile AS STRING ) AS String
 		version := version:SubString( 0, version:Length - 2 )
 	ENDIF
 RETURN version
-
+/*
 FUNCTION CheckNuGet() AS LOGIC
 	VAR result := FALSE
 	//
@@ -145,7 +146,7 @@ FUNCTION CheckNuGet() AS LOGIC
 		END USING
 	END USING
 RETURN result 
-
+*/
 PROCEDURE CreateNuSpec( tfm AS STRING, sourceFolders AS STRING, tool AS String, version AS STRING, xmlFolder AS STRING, xmlcnFolder AS STRING)
 	VAR source := "XSharp." + tool + ".nuspec.xml"
 	VAR destination := "XSharp." + tool + "." + version +".nuspec"

@@ -278,6 +278,64 @@ FUNCTION __VfpRecallRecord() AS LOGIC
     RETURN __DbRecall()
 
 /// <exclude/>
+FUNCTION __VfpFieldSet(cField AS STRING, uValue AS USUAL) AS USUAL
+    RETURN ReplaceHelpers.FieldSet(cField, uValue, FALSE)
+
+/// <exclude/>
+FUNCTION __VfpFieldSetAdd(cField AS STRING, uValue AS USUAL) AS USUAL
+    RETURN ReplaceHelpers.FieldSet(cField, uValue, TRUE)
+
+// REPLACE accepts a field with an alias (alias.field or alias->field).
+// The scope is checked in the selected work area, and the value goes to the
+// current record of the work area of the alias, like in VFP
+INTERNAL STATIC CLASS ReplaceHelpers
+    INTERNAL STATIC METHOD FieldSet(cField AS STRING, uValue AS USUAL, lAdditive AS LOGIC) AS USUAL
+        LOCAL nPos := cField:IndexOf("->") AS INT
+        LOCAL nLen := 2 AS INT
+        IF nPos < 0
+            nPos := cField:IndexOf(c'.')
+            nLen := 1
+        ENDIF
+        IF nPos < 0
+            RETURN Write(cField, uValue, lAdditive)
+        ENDIF
+        VAR cAlias := cField:Substring(0, nPos):Trim()
+        VAR cName  := cField:Substring(nPos + nLen):Trim()
+        VAR nArea  := RuntimeState.Workareas:FindAlias(cAlias)
+        IF nArea == 0
+            THROW Error.VoDbError(EG_ARG, EDB_BADALIAS, "REPLACE", nameof(cField), 1, <OBJECT>{cAlias})
+        ENDIF
+        IF nArea == RuntimeState.CurrentWorkarea
+            RETURN Write(cName, uValue, lAdditive)
+        ENDIF
+        // With the selected work area at EOF there is no record in the scope,
+        // and VFP does not write anything
+        IF Eof()
+            RETURN uValue
+        ENDIF
+        // The rule only locks the record of the selected work area
+        RETURN (nArea)->(WriteLocked(cName, uValue, lAdditive))
+    END METHOD
+
+    PRIVATE STATIC METHOD WriteLocked(cName AS STRING, uValue AS USUAL, lAdditive AS LOGIC) AS USUAL
+        DbAutoLock()
+        TRY
+            RETURN Write(cName, uValue, lAdditive)
+        FINALLY
+            DbAutoUnLock()
+        END TRY
+    END METHOD
+
+    PRIVATE STATIC METHOD Write(cName AS STRING, uValue AS USUAL, lAdditive AS LOGIC) AS USUAL
+        IF lAdditive .AND. FieldPos(cName) != 0
+            RETURN __FieldSetAdd(cName, uValue, TRUE)
+        ENDIF
+        // __FieldSet raises the error when the field does not exist
+        RETURN __FieldSet(cName, uValue)
+    END METHOD
+END CLASS
+
+/// <exclude/>
 /// <summary>
 /// Runtime implementation of SET PATH TO expr ADDITIVE
 /// Adds the folders that are not in the path yet. The path that was there

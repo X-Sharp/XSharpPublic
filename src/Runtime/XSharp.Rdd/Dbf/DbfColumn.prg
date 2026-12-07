@@ -792,28 +792,34 @@ BEGIN NAMESPACE XSharp.RDD
             // when shared then read the header again to get the current values of the counter and incrstep
             // increment the counter and write to the header
             // then write the current value to the buffer
-            LOCAL nCurrent as LONG
-            local mustLock as LOGIC
-
-            mustLock := SELF:RDD:Shared .and. ! SELF:RDD:_HeaderLocked
-            IF mustLock
-                DO WHILE ! SELF:RDD:HeaderLock(DbLockMode.Lock)
+            LOCAL ownsLock := SELF:RDD:Shared .AND. !SELF:RDD:_HeaderLocked AS LOGIC
+            IF ownsLock
+                DO WHILE !SELF:RDD:HeaderLock(DbLockMode.Lock)
                     NOP
                 ENDDO
             ENDIF
-            SELF:Read()
-            nCurrent := SELF:Counter
-            SELF:Counter += SELF:IncrStep
-            SELF:Write()
-            IF mustLock
-                SELF:RDD:HeaderLock( DbLockMode.UnLock )
-            endif
-
-	    // Call SUPER:PutValue because we have overwritten PutValue to not allow to write,
-	    // but this of course is the exception, since we HAVE to write the new autonumber field.
-            SUPER:PutValue(nCurrent, buffer)
+            TRY
+                IF !SELF:ReserveValue(buffer)
+                    SELF:RDD:_dbfError(Subcodes.ERDD_DATAWIDTH, EG_NUMOVERFLOW, "NewRecord", ;
+                        i"Auto-increment counter for '{SELF:Name}' is exhausted")
+                ENDIF
+            FINALLY
+                IF ownsLock
+                    SELF:RDD:HeaderLock(DbLockMode.UnLock)
+                ENDIF
+            END TRY
             RETURN
 
+        INTERNAL METHOD ReserveValue(buffer AS BYTE[]) AS LOGIC
+            SELF:Read()
+            LOCAL nextValue := (INT64)SELF:Counter + SELF:IncrStep AS INT64
+            IF nextValue > Int32.MaxValue .OR. nextValue < Int32.MinValue
+                RETURN FALSE
+            ENDIF
+            LOCAL current := SELF:Counter AS LONG
+            SELF:Counter := (LONG)nextValue
+            SELF:Write()
+            RETURN SUPER:PutValue(current, buffer)
 
     END CLASS
 

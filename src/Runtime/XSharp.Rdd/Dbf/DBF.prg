@@ -34,6 +34,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     PROTECT _HeaderLength	AS LONG  	// Size of header
     PROTECT _BufferValid	AS LOGIC	// Current Record is Valid
     PROTECT _BlankBuffer    AS BYTE[]
+    PRIVATE _autoIncrementAppendBuffer AS BYTE[]
+    PRIVATE _autoIncrementColumns AS List<DbfAutoIncrementColumn>
     INTERNAL _isValid        AS LOGIC    // Current Position is Valid
     PROTECT _HasMemo		AS LOGIC
     PROTECT _wasChanged     AS LOGIC
@@ -120,12 +122,20 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     PRIVATE METHOD _AllocateBuffers() AS VOID
         SELF:_RecordBuffer  := BYTE[]{ SELF:_RecordLength}
         SELF:_BlankBuffer   := BYTE[]{ SELF:_RecordLength}
+        SELF:_autoIncrementColumns := NULL
+        SELF:_autoIncrementAppendBuffer := NULL
         FOR VAR  i := 0 TO SELF:_RecordLength - 1
             SELF:_BlankBuffer[i] := 0x20 // space
         NEXT
         FOREACH oFld AS RddFieldInfo IN _Fields
             IF oFld IS DbfColumn VAR column
                 column:InitValue(SELF:_BlankBuffer)
+                IF column IS DbfAutoIncrementColumn VAR autoColumn
+                    IF SELF:_autoIncrementColumns == NULL
+                        SELF:_autoIncrementColumns := List<DbfAutoIncrementColumn>{}
+                    ENDIF
+                    SELF:_autoIncrementColumns:Add(autoColumn)
+                ENDIF
             ENDIF
         NEXT
 #ifdef INPUTBUFFER
@@ -327,6 +337,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 RETURN FALSE
             ENDIF
             BEGIN LOCK SELF
+                LOCAL ownsRecordLock := FALSE AS LOGIC
                 // Validate
                 isOK := SELF:GoCold()
                 IF isOK
@@ -334,18 +345,43 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                         IF  SELF:_Locks:Count > 0  .AND. lReleaseLock
                             SELF:UnLock( 0 ) // Unlock All Records
                         ENDIF
-                        isOK := SELF:AppendLock( DbLockMode.Lock )  // Locks Header and then future new record. Sets _HeaderLocked to TRUE
+                        isOK := SELF:_AppendLock(DbLockMode.Lock, OUT ownsRecordLock)  // Locks Header and then future new record. Sets _HeaderLocked to TRUE
                     ELSE
                         SELF:_HeaderLocked := FALSE
                     ENDIF
                     IF isOK
                         VAR nCount := SELF:_calculateRecCount()+1
+                        LOCAL stagedBuffer AS BYTE[]
+                        LOCAL exhaustedField AS DbfAutoIncrementColumn
+                        LOCAL prepared := FALSE AS LOGIC
+                        TRY
+                            stagedBuffer := SELF:_PrepareAutoIncrementRecord(OUT exhaustedField)
+                            prepared := exhaustedField == NULL
+                        FINALLY
+                            IF !prepared
+                                TRY
+                                    IF ownsRecordLock
+                                        SELF:_unlockRecord(nCount)
+                                    ENDIF
+                                FINALLY
+                                    IF SELF:_HeaderLocked
+                                        SELF:AppendLock(DbLockMode.UnLock)
+                                    ENDIF
+                                END TRY
+                            ENDIF
+                        END TRY
+                        IF exhaustedField != NULL
+                            SELF:GoTo(0)
+                            SELF:_dbfError(Subcodes.ERDD_DATAWIDTH, EG_NUMOVERFLOW, "Append", ;
+                                i"Auto-increment counter for '{exhaustedField:Name}' is exhausted")
+                            RETURN FALSE
+                        ENDIF
                         isOK := SELF:_UpdateRecCount(nCount) // writes the reccount to the header as well
                         IF isOK
                             SELF:_RecNo         := nCount
-                            Array.Copy(SELF:_BlankBuffer, SELF:_RecordBuffer, SELF:_RecordLength)
+                            Array.Copy(stagedBuffer, SELF:_RecordBuffer, SELF:_RecordLength)
                             FOREACH oFld AS RddFieldInfo IN _Fields
-                                IF oFld IS DbfColumn VAR column
+                                IF oFld IS DbfColumn VAR column .AND. !(column IS DbfAutoIncrementColumn)
                                     column:NewRecord(SELF:_RecordBuffer)
                                 ENDIF
                             NEXT
@@ -381,6 +417,24 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         //
         RETURN isOK
 
+    PRIVATE METHOD _PrepareAutoIncrementRecord(exhaustedField OUT DbfAutoIncrementColumn) AS BYTE[]
+        exhaustedField := NULL
+        IF SELF:_autoIncrementColumns == NULL
+            RETURN SELF:_BlankBuffer
+        ENDIF
+        IF SELF:_autoIncrementAppendBuffer == NULL
+            SELF:_autoIncrementAppendBuffer := BYTE[]{SELF:_RecordLength}
+        ENDIF
+        VAR buffer := SELF:_autoIncrementAppendBuffer
+        Array.Copy(SELF:_BlankBuffer, buffer, SELF:_RecordLength)
+        FOREACH VAR column IN SELF:_autoIncrementColumns
+            IF !column:ReserveValue(buffer)
+                exhaustedField := column
+                EXIT
+            ENDIF
+        NEXT
+        RETURN buffer
+
     PRIVATE METHOD _UpdateRecCount(nCount AS DWORD) AS LOGIC
         IF !SELF:_CheckReadOnlyWrite()
             RETURN FALSE
@@ -393,6 +447,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
     /// <inheritdoc />
     OVERRIDE METHOD AppendLock( lockMode AS DbLockMode ) AS LOGIC
+        RETURN SELF:_AppendLock(lockMode, OUT VAR _)
+
+    PRIVATE METHOD _AppendLock(lockMode AS DbLockMode, ownsRecordLock OUT LOGIC) AS LOGIC
+        ownsRecordLock := FALSE
         LOCAL isOK := FALSE AS LOGIC
         BEGIN LOCK SELF
             IF lockMode == DbLockMode.Lock
@@ -402,6 +460,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                     VAR newRecno := SELF:_calculateRecCount() +1
                     IF !SELF:_Locks:Contains( newRecno ) .AND. !SELF:_fLocked
                         isOK := SELF:_lockRecord( newRecno )
+                        ownsRecordLock := isOK
                     ENDIF
                     IF !isOK
                         // when we fail to lock the record then also unlock the header

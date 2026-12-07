@@ -77,7 +77,9 @@ X# explicitly rejects the following options with runtime/parser errors rather th
 
 CREATE TABLE and CREATE CURSOR persist AUTOINC seeds and steps for nonnullable integer columns. NEXTVALUE accepts signed decimal integer literals, including zero and negative seeds. STEP accepts integer literals from 1 through 255. Both default to 1.
 
-VFP 9 also evaluates expressions in these clauses, including caller variables, and truncates fractional numeric values. X# requires integer literals. VFP-compatible counter exhaustion remains deferred.
+VFP 9 also evaluates expressions in these clauses, including caller variables, and truncates fractional numeric values. X# requires integer literals.
+
+An append fails with numeric overflow if advancing a 32-bit AUTOINC counter would exceed its representable range. As observed in VFP 9.0.0000.7423, the failed append adds no row and leaves the work area at EOF. Counters reserved before the exhausted column advance in field order. The exhausted counter and later counters retain their values.
 
 ## Direct CDX tags on Currency and DateTime fields
 

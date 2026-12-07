@@ -114,6 +114,62 @@ FUNCTION TestCreateAutoIncrement() AS VOID
     VerifyTable(2, "AUTOINC counters persist after reopen", TRUE, {{10, 1, "first"}, {13, 2, "second"}})
     RETURN
 
+FUNCTION TestAutoIncrementExhaustion() AS VOID
+    CREATE TABLE AutoLimit FREE (FirstId I AUTOINC NEXTVALUE 10, ;
+        LimitId I AUTOINC NEXTVALUE 2147483646, LastId I AUTOINC NEXTVALUE 20, Label C(8))
+    VAR tablePath := (STRING)DbInfo(DBI_FULLPATH)
+    INSERT INTO AutoLimit (Label) VALUES ("last")
+    LOCAL previousTally := _TALLY AS INT
+    LOCAL insertFailed := FALSE AS LOGIC
+    TRY
+        INSERT INTO AutoLimit (Label) VALUES ("overflow")
+    CATCH error AS XSharp.Error
+        XunitAssert.Equal((DWORD)EG_NUMOVERFLOW, error:Gencode)
+        insertFailed := TRUE
+    END TRY
+    XunitAssert.True(insertFailed)
+    XunitAssert.True(Eof())
+    XunitAssert.Equal(2, (INT)RecNo())
+    XunitAssert.Equal(previousTally, (INT)_TALLY)
+    XunitAssert.Equal(1, (INT)RecCount())
+    XunitAssert.Equal(12, (INT)DbFieldInfo(DBS_COUNTER, 1))
+    XunitAssert.Equal(Int32.MaxValue, (INT)DbFieldInfo(DBS_COUNTER, 2))
+    XunitAssert.Equal(21, (INT)DbFieldInfo(DBS_COUNTER, 3))
+
+    USE IN AutoLimit
+    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "AutoLimit", TRUE, FALSE))
+    APPEND BLANK
+    VerifyAutoIncrementAppendError()
+    XunitAssert.True(Eof())
+    XunitAssert.Equal(1, (INT)RecCount())
+    XunitAssert.Equal(13, (INT)DbFieldInfo(DBS_COUNTER, 1))
+    XunitAssert.Equal(Int32.MaxValue, (INT)DbFieldInfo(DBS_COUNTER, 2))
+    XunitAssert.Equal(21, (INT)DbFieldInfo(DBS_COUNTER, 3))
+    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "AutoLimitPeer", TRUE, FALSE))
+    DbFieldInfo(DBS_COUNTER, 2, 100)
+    APPEND BLANK
+    XunitAssert.Equal(2, (INT)RecCount())
+    XunitAssert.Equal(13, (INT)FieldGet(1))
+    XunitAssert.Equal(100, (INT)FieldGet(2))
+    XunitAssert.Equal(21, (INT)FieldGet(3))
+
+    CREATE CURSOR AutoStepLimit (Id I AUTOINC NEXTVALUE 2147483646 STEP 2)
+    APPEND BLANK
+    VerifyAutoIncrementAppendError()
+    XunitAssert.True(Eof())
+    XunitAssert.Equal(0, (INT)RecCount())
+    XunitAssert.Equal(2147483646, (INT)DbFieldInfo(DBS_COUNTER, 1))
+    RETURN
+
+STATIC FUNCTION VerifyAutoIncrementAppendError() AS VOID
+    LOCAL appendError := RuntimeState.LastRddError AS Exception
+    XunitAssert.True(NetErr())
+    IF !(appendError IS XSharp.Error VAR rddError)
+        THROW Exception{"APPEND BLANK did not record an RDD error"}
+    ENDIF
+    XunitAssert.Equal((DWORD)EG_NUMOVERFLOW, rddError:Gencode)
+    RETURN
+
 STATIC FUNCTION VerifyRejectedAutoIncrement(command AS STRING, isCursor AS LOGIC) AS VOID
     TRY
         IF isCursor

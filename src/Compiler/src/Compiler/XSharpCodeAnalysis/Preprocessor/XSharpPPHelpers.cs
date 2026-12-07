@@ -7,14 +7,17 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+#if !MACROCOMPILER
 using Antlr4.Runtime;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+#endif
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {
 
     // These constants make synchronizing with the macro compiler easier
     // (Channel is an Enum there)
+#if !MACROCOMPILER
     internal class Channel
     {
         internal const int PreProcessor = XSharpLexer.PREPROCESSORCHANNEL;
@@ -23,6 +26,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         internal const int XmlDoc = XSharpLexer.XMLDOCCHANNEL;
         internal const int DefOut = XSharpLexer.DEFOUTCHANNEL;
     }
+#endif
     enum PPUDCType : byte
     {
         None,

@@ -4,30 +4,42 @@
 // See License.txt in the project root for license information.
 //
 #nullable disable
+#if !MACROCOMPILER
 #define FULLCOMPILER
+#endif
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+#if !MACROCOMPILER
 using System.Collections.Immutable;
+#endif
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Threading;
+#if !MACROCOMPILER
 using Antlr4.Runtime;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+#endif
 using Microsoft.CodeAnalysis;
+#if !MACROCOMPILER
 using Microsoft.CodeAnalysis.Text;
+#endif
 using Microsoft.CodeAnalysis.CSharp;
+#if !MACROCOMPILER
 using Roslyn.Utilities;
-#if !VSPARSER
+#endif
+#if !VSPARSER && !MACROCOMPILER
 using static Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax.XSharpLanguageParser;
 #endif
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {
+#if !MACROCOMPILER
     using TokenType = System.Int32;
+#endif
 
     /// <summary>
     /// What <see cref="XSharpPreprocessor"/> takes from the lexer of its input: a caller without an <see cref="XSharpLexer"/> (the
@@ -88,6 +100,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
     internal partial class XSharpPreprocessor
     {
+#if !MACROCOMPILER
         /// <summary>The services of an <see cref="XSharpLexer"/>: what the preprocessor read from its lexer before the services existed.</summary>
         private sealed class XSharpLexerServices : IPPLexerServices
         {
@@ -120,6 +133,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 return new PPIncludeLex(ct.GetTokens(), lexer.MustBeProcessed, lexer.LexErrors);
             }
         }
+#endif
 
         /// <summary>
         /// The include cache partition of <paramref name="services"/>: null (the plain keys of today) for the lexer's own services,
@@ -131,10 +145,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 throw new ArgumentNullException(nameof(services));
             }
+#if !MACROCOMPILER
             if (services is XSharpLexerServices)
             {
                 return null;
             }
+#endif
             var partition = services.IncludeCachePartition;
             if (string.IsNullOrEmpty(partition))
             {
@@ -410,6 +426,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         readonly int _defsApplied = 0;
         readonly bool _preprocessorOutput = false;
         StreamWriter _ppoWriter;
+#else
+        const bool _preprocessorOutput = false;
 #endif
         internal Dictionary<string, SourceText> IncludedFiles = new(CaseInsensitiveComparison.Comparer);
 
@@ -524,6 +542,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
 #if MACROCOMPILER
             addMacro("__XSHARP_RT__", XSharpLexer.TRUE_CONST);
+            if (includeStandardHeader)
+            {
+                ProcessIncludeFile("XsharpDefs.xh", null);
+            }
 #else
             if (_options.XSharpRuntime)
             {
@@ -556,6 +578,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 #if MACROCOMPILER
         partial void writeToPPO(string text, bool addCRLF = false);
         partial void writeToPPO(IList<XSharpToken> tokens, bool addCRLF = false, bool ignore = false);
+        partial void _writeToPPO(string text, bool addCRLF);
+        // the macro lexer throws its errors itself (MacroLexerServices.LexInclude returns none)
+        partial void addParseError(ParseErrorData error);
 
         internal void Error(string fileName, ErrorCode code, params object[] args)
         {
@@ -699,6 +724,24 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// </summary>
         internal bool MarkInactiveCode { get; set; }
 
+        /// <summary>
+        /// Whether every include file is processed, also one without directives of its own (the compiler's complete parse); the
+        /// macro compiler only processes includes that the lexer marks or that may hold #ifdef-relevant defines.
+        /// </summary>
+#if MACROCOMPILER
+        bool ProcessesAllIncludes => false;
+#else
+        bool ProcessesAllIncludes => _options.ParseLevel == ParseLevel.Complete;
+#endif
+
+        /// <summary>The default include folders, separated by semicolons.</summary>
+#if MACROCOMPILER
+        string DefaultIncludeDir => _options.DefaultIncludeDir;
+#else
+        static string DefaultIncludeDir => XSharpSpecificCompilationOptions.DefaultIncludeDir;
+#endif
+
+#if !MACROCOMPILER
         /// <param name="markInactiveCode">
         /// Sets <see cref="MarkInactiveCode"/> before the constructor touches the file system: an IDE parse that only wants the
         /// marking neither writes nor deletes the .ppo file of <paramref name="fileName"/>. Default false (compiler behaviour).
@@ -713,6 +756,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             : this(new XSharpLexerServices(lexer), lexerStream, options, fileName, encoding, checksumAlgorithm, parseErrors, markInactiveCode, conditionalsOnly, noPpoFile)
         {
         }
+#endif
 
         /// <summary>
         /// The constructor above with the lexer's services supplied by the caller (<see cref="IPPLexerServices"/>): the include files,
@@ -735,7 +779,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _encoding = encoding;
             _checksumAlgorithm = checksumAlgorithm;
             _parseErrors = parseErrors;
-            _includeDirs = new List<string>(options.IncludePaths);
+            _includeDirs = options.IncludePaths != null ? new List<string>(options.IncludePaths) : new List<string>();
             if (!string.IsNullOrEmpty(fileName) && File.Exists(fileName))
             {
                 _includeDirs.Add(Path.GetDirectoryName(fileName));
@@ -773,9 +817,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 #endif
             }
             // Add default IncludeDirs;
-            if (!string.IsNullOrEmpty(XSharpSpecificCompilationOptions.DefaultIncludeDir))
+            if (!string.IsNullOrEmpty(DefaultIncludeDir))
             {
-                string[] paths = XSharpSpecificCompilationOptions.DefaultIncludeDir.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+                string[] paths = DefaultIncludeDir.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
                 foreach (var path in paths)
                 {
                     _includeDirs.Add(path);
@@ -845,7 +889,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     {
                         DirectiveOrdinal++;
                     }
-                    line = ProcessLine(line, this._preprocessorOutput);
+                    line = ProcessLine(line, _preprocessorOutput);
                     if (ConditionalsOnly || rulesOnly)
                     {
                         // no output: the caller only wants the tokens of the inactive lines on the DefOut channel
@@ -965,10 +1009,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     doPragmaDirective(line, write2ppo);
                     line = null;
                     break;
+#if !MACROCOMPILER
                 case XSharpLexer.PP_NULLABLE:
                     doNullableDirective(line, write2ppo);
                     line = null;
                     break;
+#endif
                 default:
                     if (_textProps != null && line.Count > 0)
                     {
@@ -1367,7 +1413,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 #endif
             }
         }
-#if !VSPARSER
+#if !VSPARSER && !MACROCOMPILER
         private Exception readFileContents(string fp, out string nfp, out SourceText text)
         {
             Exception ex = null;
@@ -1537,7 +1583,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                     else
                     {
-#if !VSPARSER
+#if !VSPARSER && !MACROCOMPILER
                         var ex = readFileContents(fullPath, out resolvedIncludeFileName, out text);
                         if (ex != null && fileReadException == null)
                         {
@@ -1656,14 +1702,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 #endif
             }
             resolvedIncludeFileName = includeFile.FileName;
-            if (_options.ParseLevel == ParseLevel.Complete || includeFile.MustBeProcessed || _services.HasPPIfdefs)
+            if (ProcessesAllIncludes || includeFile.MustBeProcessed || _services.HasPPIfdefs)
             {
                 // Clone the array because we may be changing things, changing the channel for example
                 // This does not only clone the array but also clones every token.
                 var clone = includeFile.Tokens.CloneArray();
                 var tokenSource = _services.IncludeTokenSource(clone, resolvedIncludeFileName);
+#if MACROCOMPILER
+                var tokenStream = tokenSource;
+#else
                 var tokenStream = new BufferedTokenStream(tokenSource);
                 tokenStream.Fill();
+#endif
                 int depth = _files.Count;
                 InsertStream(resolvedIncludeFileName, tokenStream, fileNameToken);
                 if (lightKey != null && _files.Count == depth + 1 && EndsWithCompleteLine(clone))
@@ -1924,7 +1974,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 Start = token;
                 LParen = new XSharpPPToken(XSharpLexer.LPAREN, "(", token, true);
                 RParen = new XSharpPPToken(XSharpLexer.RPAREN, ")", token, true);
-                Ws = new XSharpPPToken(XSharpLexer.WS, " ", token, false) { Channel = XSharpLexer.Hidden };
+                Ws = new XSharpPPToken(XSharpLexer.WS, " ", token, false) { Channel = Channel.Hidden };
                 Colon = new XSharpPPToken(XSharpLexer.COLON, ":", token, true);
                 Dot = new XSharpPPToken(XSharpLexer.DOT, ".", token, true);
                 var name = XSharpSpecialNames.LocalPrefix + Start.Position.ToString();
@@ -1989,7 +2039,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var sym = original[0].SourceSymbol;
                 if (sym == null)
                     sym = original[0];
+#if MACROCOMPILER
+                Error(sym, ErrorCode.Unexpected, sym.Text);
+#else
                 Error(sym, ErrorCode.ERR_UnexpectedToken, sym.Text);
+#endif
                 return result;
             }
             var temp = new List<XSharpToken>();
@@ -2032,7 +2086,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 if (_textProps.textVarName?.Count == 0)
                 {
+#if MACROCOMPILER
+                    Error(original[0], ErrorCode.ERR_PreProcessorError, "Identifier expected");
+#else
                     Error(original[0], ErrorCode.ERR_IdentifierExpected);
+#endif
                 }
                 else
                 {
@@ -2116,7 +2174,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var sym = original[0].SourceSymbol;
                 if (sym == null)
                     sym = original[0];
+#if MACROCOMPILER
+                Error(sym, ErrorCode.Unexpected, sym.Text);
+#else
                 Error(sym, ErrorCode.ERR_UnexpectedToken, sym.Text);
+#endif
             }
             else
             {
@@ -2242,6 +2304,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         bool EvaluateTokens(List<IToken> tokens, XSharpToken ifToken)
         {
+#if MACROCOMPILER
+            // the macro compiler has no expression parser for #if; the condition is false
+            return false;
+#else
             var source = new ListTokenSource(tokens);
             var stream = new CommonTokenStream(source);
             stream.Fill();
@@ -2273,6 +2339,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 result = false;
             }
             return result;
+#endif
         }
 
         private void doIfDefDirective(IList<XSharpToken> original, bool isIfDef)
@@ -2360,6 +2427,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             checkForUnexpectedPPInput(line, 1);
         }
+#if MACROCOMPILER
+        private void doPragmaDirective(IList<XSharpToken> originalTokens, bool isIfDef)
+        {
+            Error(originalTokens[0], ErrorCode.ERR_PragmaNotSupported);
+        }
+#else
         private void doNullableDirective(IList<XSharpToken> originalTokens, bool isIfDef)
         {
             Debug.Assert(originalTokens.Count > 0);
@@ -2638,6 +2711,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (pragma != null)
                 Pragmas.Add(pragma);
         }
+#endif
 
         private void doIncludeDirective(IList<XSharpToken> original)
         {
@@ -2695,13 +2769,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         }
                         else
                         {
+#if MACROCOMPILER
+                            Error(ln, ErrorCode.ERR_PreProcessorError, "String literal expected");
+#else
                             Error(ln, ErrorCode.ERR_ExpectedPPFile);
+#endif
                         }
                     }
                 }
                 else
                 {
+#if MACROCOMPILER
+                    Error(ln, ErrorCode.ERR_PreProcessorError, "Integer literal expected");
+#else
                     Error(ln, ErrorCode.ERR_LineSpanDirectiveInvalidValue);
+#endif
                 }
             }
             else
@@ -2774,7 +2856,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     if (changed && result != null && result.Count > 0)
                     {
                         // Adjust positions of the tokens to improve error reports
-#if !VSPARSER
+#if !VSPARSER && !MACROCOMPILER
                         // not in match mode: it keeps the token objects as the VSParser build does, which skips this block
                         var source = Mode == PPMode.Match ? null : orgline.Where(t => t.Channel == XSharpLexer.DefaultTokenChannel).FirstOrDefault();
                         if (source != null)
@@ -2952,8 +3034,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     {
                         // the replacement did not change the tokens, so stop to prevent an endless loop
                         result.AddRange(temp);
-                        var errdata = new ParseErrorData(temp[0], ErrorCode.ERR_PreProcessorError, "Recursive Preprocessor command");
-                        _parseErrors.Add(errdata);
+                        Error(temp[0], ErrorCode.ERR_PreProcessorError, "Recursive Preprocessor command");
                         temp.Clear();
                         break;
                     }
@@ -3028,8 +3109,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 if (isResultUnchanged(prevResult, result))
                 {
                     // the replacement did not change the tokens, so stop to prevent an endless loop
-                    var errdata = new ParseErrorData(result[0], ErrorCode.ERR_PreProcessorError, "Recursive Preprocessor command");
-                    _parseErrors.Add(errdata);
+                    Error(result[0], ErrorCode.ERR_PreProcessorError, "Recursive Preprocessor command");
                     break;
                 }
                 if (usedRules.HasRecursion(rule, result))
@@ -3144,8 +3224,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         private static bool isResultUnchanged(IList<XSharpToken> input, IList<XSharpToken> output)
         {
-            input = input.Where(t => t.Channel == XSharpLexer.DefaultTokenChannel).ToList();
-            output = output.Where(t => t.Channel == XSharpLexer.DefaultTokenChannel).ToList();
+            input = input.Where(t => t.Channel == Channel.Default).ToList();
+            output = output.Where(t => t.Channel == Channel.Default).ToList();
             if (input.Count != output.Count)
                 return false;
             for (int i = 0; i < input.Count; i++)

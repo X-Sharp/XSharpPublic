@@ -12,9 +12,11 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+#if !MACROCOMPILER
 using Antlr4.Runtime;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using Microsoft.CodeAnalysis.Text;
+#endif
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {
     /// <summary>
@@ -84,6 +86,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// <summary><see cref="PPMode.Match"/>: the run stopped at <see cref="MaxMatchPasses"/> (counted by the UDC matcher).</summary>
         internal bool MatchPassLimitReached => _matchPasses > MaxMatchPasses;
 
+#if !MACROCOMPILER
         /// <summary>
         /// An IDE run of the shared preprocessor in <paramref name="mode"/> (<see cref="PPMode.RulesOnly"/> or <see cref="PPMode.Match"/>):
         /// <see cref="MarkInactiveCode"/> is on, no .ppo file is read, written or deleted. The compiler and the VSParser build keep the
@@ -99,6 +102,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             : this(new XSharpLexerServices(lexer), lexerStream, options, fileName, mode, start, parseErrors)
         {
         }
+#endif
 
         /// <summary>The constructor above with the lexer's services supplied by the caller (<see cref="IPPLexerServices"/>).</summary>
         internal XSharpPreprocessor(IPPLexerServices services, ITokenStream lexerStream, CSharpParseOptions options, string fileName, PPMode mode, PPState start, IList<ParseErrorData> parseErrors)
@@ -126,15 +130,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _checksumAlgorithm = SourceHashAlgorithm.Sha1;
 #endif
             _parseErrors = parseErrors;
-            _includeDirs = new List<string>(options.IncludePaths);
+            _includeDirs = options.IncludePaths != null ? new List<string>(options.IncludePaths) : new List<string>();
             if (!string.IsNullOrEmpty(fileName) && File.Exists(fileName))
             {
                 _includeDirs.Add(Path.GetDirectoryName(fileName));
             }
             // Add default IncludeDirs;
-            if (!string.IsNullOrEmpty(XSharpSpecificCompilationOptions.DefaultIncludeDir))
+            if (!string.IsNullOrEmpty(DefaultIncludeDir))
             {
-                string[] paths = XSharpSpecificCompilationOptions.DefaultIncludeDir.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+                string[] paths = DefaultIncludeDir.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
                 foreach (var path in paths)
                 {
                     _includeDirs.Add(path);
@@ -344,6 +348,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// source that only knows the file name (#if evaluation and the duplicate-define check need no more). A cache entry
         /// lives as long as the IDE, the original tokens would keep their file's char stream and token list alive.
         /// </summary>
+#if !MACROCOMPILER
         static IList<XSharpToken> DetachDefine(IList<XSharpToken> tokens, Dictionary<string, ITokenSource> sources)
         {
             if (tokens == null)
@@ -370,6 +375,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             return result;
         }
+#endif
 
         KeyValuePair<string, IList<XSharpToken>>[] DetachedDefines()
         {
@@ -410,7 +416,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             sb.Append(_options.VOPreprocessorBehaviour).Append('\u0001');
             sb.Append(_options.RuntimeAssemblies).Append('\u0001');
             // whether includes without their own directives are processed at all
-            sb.Append(_options.ParseLevel == ParseLevel.Complete || _services.HasPPIfdefs).Append('\u0001');
+            sb.Append(ProcessesAllIncludes || _services.HasPPIfdefs).Append('\u0001');
             if (_includePartition != null)
             {
                 // the conditionals-only results are built on the include tokens of the partition (IPPLexerServices.IncludeCachePartition)

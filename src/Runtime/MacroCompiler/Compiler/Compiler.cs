@@ -197,8 +197,9 @@ namespace XSharp.MacroCompiler
             IList<Token> tokens = lexer.AllTokens();
             if (options.PreProcessor && options.ParseStatements)
             {
-                var pp = new Preprocessor.XSharpPreprocessor(lexer, options, "Macro", Encoding.Default);
-                tokens = pp.PreProcess();
+                var pp = new Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax.XSharpPreprocessor(lexer, options, "Macro", Encoding.Default);
+                // the shared preprocessor keeps whitespace on the hidden channel (for the .ppo file); the macro parser reads the default channel only
+                tokens = pp.PreProcess().Where(t => t.Channel != Channel.Hidden).ToList();
             }
             var parser = new Parser(tokens, options);
             return options.ParseStatements ? parser.ParseScript() : parser.ParseMacro();

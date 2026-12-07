@@ -8,12 +8,16 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+#if !MACROCOMPILER
 using Antlr4.Runtime;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+#endif
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {
+#if !MACROCOMPILER
     using TokenType = System.Int32;
+#endif
     [Flags]
     internal enum PPRuleFlags : byte
     {
@@ -836,11 +840,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             for (int i = 0; i < resultTokens.Length; i++)
             {
                 var token = resultTokens[i];
+#if !MACROCOMPILER
                 if (token.HasTrivia)
                 {
                     // Add trivia tokens to result
                     result.AddRange(token.Trivia.Select(x => new PPResultToken(x, PPTokenType.Token)));
                 }
+#endif
                 switch (token.Type)
                 {
                     case XSharpLexer.NEQ2:
@@ -1768,6 +1774,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             //result.TrimLeadingSpaces();
             // after certain tokens (->, and . for example) keywords must be changed to identifiers
             adjustKeywordsToIdentifiers(result);
+#if !MACROCOMPILER
             bool doc;
 #if VSPARSER
             doc = true;
@@ -1780,6 +1787,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 if (first != null)
                     first.Trivia = tokens[0].Trivia;
             }
+#endif
             return result;
         }
         void adjustKeywordsToIdentifiers(IList<XSharpToken> result)
@@ -1792,7 +1800,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     bool self = token != null && token.Type == XSharpLexer.SELF;
                     if (token.IsKeyword() && !self)
                     {
+#if MACROCOMPILER
+                        if (lasttoken.IsMemberOperator())
+#else
                         if (XSharpLexer.IsMemberOperator(lasttoken.type))
+#endif
                         {
                             token.Type = XSharpLexer.ID;
                             // This makes sure that the token in the editor has the ID color
@@ -1807,7 +1819,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         {
                             case XSharpLexer.SELF:
                             case XSharpLexer.SUPER:
+#if !MACROCOMPILER
                             case XSharpLexer.FOX_M:
+#endif
                                 // leave alone
                                 break;
                             default:
@@ -2119,7 +2133,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     current += 1;
                 }
             }
-            else if ((t1.Type == XSharpLexer.DOT || t1.Type == XSharpLexer.DOTDOT)
+            else if ((t1.Type == XSharpLexer.DOT
+#if !MACROCOMPILER
+                || t1.Type == XSharpLexer.DOTDOT
+#endif
+                )
                 && t2.Type == XSharpLexer.BACKSLASH && t2.Start == t1.Start + t1.Text.Length)    // .\ .... or ..\.....
             {
                 current = start + 2;
@@ -2231,10 +2249,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 for (int i = s; i <= e; i++)
                 {
                     var token = toks[i];
+#if !MACROCOMPILER
                     if (i > start + 1 && token.HasTrivia)
                     {
                         res.AddRange(token.Trivia);
                     }
+#endif
                     res.Add(token);
                 }
             }

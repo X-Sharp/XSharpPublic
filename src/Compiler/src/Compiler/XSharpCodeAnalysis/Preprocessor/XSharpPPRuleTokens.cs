@@ -6,9 +6,11 @@
 #nullable disable
 using System;
 using System.Collections.Generic;
+#if !MACROCOMPILER
 using Antlr4.Runtime;
 using Antlr4.Runtime.Misc;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+#endif
 using System.Diagnostics;
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax

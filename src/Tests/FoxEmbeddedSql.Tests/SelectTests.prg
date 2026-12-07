@@ -606,6 +606,16 @@ FUNCTION TestSelectIntoArray() AS VOID
         THROW Exception{"SELECT INTO ARRAY should restore the source work area"}
     ENDIF
 
+    LOCAL plainResult := __Array{1u, TRUE} AS ARRAY
+    Xunit.Assert.False(plainResult IS __FoxArray)
+    SELECT Id, Label FROM sql_array_source WHERE Id = 3 INTO ARRAY plainResult
+    Xunit.Assert.True(plainResult IS __FoxArray)
+    VAR replacement := (__FoxArray)plainResult
+    Xunit.Assert.Equal(1, replacement:Rows)
+    Xunit.Assert.Equal(2, replacement:Columns)
+    Xunit.Assert.Equal(3, (INT)replacement[1, 1])
+    Xunit.Assert.Equal("Three", ((STRING)replacement[1, 2]):TrimEnd())
+
     LOCAL singleColumnResult AS __FoxArray
     singleColumnResult := __FoxArray{1}
     SELECT Id FROM sql_array_source WHERE Id = 1 INTO ARRAY singleColumnResult
@@ -5744,12 +5754,40 @@ CLASS SqlInsertTestCustom INHERIT XSharp.VFP.Custom
         RETURN
 END CLASS
 
+STATIC FUNCTION TestSqlCallerLocalReads(minimum AS INT) AS VOID
+    CREATE CURSOR local_input (Id I, Amount I)
+    CREATE CURSOR local_output (Id I, Amount I)
+    INSERT INTO local_input VALUES (1, 10)
+    INSERT INTO local_input VALUES (2, 20)
+    LOCAL adjustment := 5 AS INT
+
+    UPDATE local_input SET Amount = Amount + m.adjustment WHERE Id >= m.minimum
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    INSERT INTO local_output SELECT Id, Amount + m.adjustment FROM local_input WHERE Id >= m.minimum
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    DbSelectArea("local_output")
+    VerifyTable(1, "INSERT SELECT reads locals and parameters", FALSE, {{2, 30}})
+    DELETE FROM local_input WHERE Amount < m.minimum * m.adjustment + 1
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    VAR previousDeleted := SetDeleted(TRUE)
+    TRY
+        SELECT Id, Amount FROM local_input INTO CURSOR local_remaining
+        VerifyTable(1, "UPDATE and DELETE read locals and parameters", TRUE, {{2, 25}})
+    FINALLY
+        SetDeleted(previousDeleted)
+    END TRY
+    Xunit.Assert.Equal(5, adjustment)
+    Xunit.Assert.Equal(2, minimum)
+    RETURN
+
 FUNCTION TestDmlAndCatalogParity() AS VOID
     LOCAL previousDefault := SetDefault() AS STRING
     LOCAL dbDir := System.IO.Path.Combine(System.IO.Path.GetTempPath(), ;
         "xs_dml_parity_" + System.Guid.NewGuid():ToString("N"):Substring(0, 8)) AS STRING
     LOCAL dbName := "DmlParityDb" AS STRING
     LOCAL dbPath := System.IO.Path.Combine(dbDir, dbName + ".dbc") AS STRING
+    TestSqlCallerLocalReads(2)
+
     TRY
         System.IO.Directory.CreateDirectory(dbDir)
         SetDefault(dbDir)

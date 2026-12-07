@@ -50,7 +50,7 @@ FUNCTION __SqlDropView(sView AS STRING) AS LOGIC
         areaScope:Restore()
     END TRY
 
-[NeedsAccessToLocals(TRUE)];
+[NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlUpdate(sCommand AS STRING) AS LOGIC
     VAR parser := SQLParser.FromCommand(sCommand)
     IF !parser:ParseUpdateStatement(OUT VAR updateContext)
@@ -58,7 +58,7 @@ FUNCTION __SqlUpdate(sCommand AS STRING) AS LOGIC
     ENDIF
     RETURN FoxEmbeddedSQL.ExecuteUpdate(updateContext)
 
-[NeedsAccessToLocals(TRUE)];
+[NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlDelete(sCommand AS STRING) AS LOGIC
     VAR parser := SQLParser.FromCommand(sCommand)
     IF !parser:ParseDeleteStatement(OUT VAR deleteContext)
@@ -227,7 +227,7 @@ FUNCTION __SqlInsertValues(sTable AS STRING, aFields AS ARRAY, aValues AS ARRAY)
     FoxEmbeddedSQL.SetSqlTally(1)
     RETURN TRUE
 
-[NeedsAccessToLocals(TRUE)];
+[NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, sSelect AS STRING) AS LOGIC
     VAR areaScope := SqlWorkAreaScope.Capture()
     LOCAL resultAlias := SqlTemporaryNames.NewAlias("SQLINSERT") AS STRING

@@ -80,3 +80,7 @@ X# explicitly rejects the following options with runtime/parser errors rather th
 CREATE TABLE and CREATE CURSOR persist AUTOINC seeds and steps for nonnullable integer columns. NEXTVALUE accepts signed decimal integer literals, including zero and negative seeds. STEP accepts integer literals from 1 through 255. Both default to 1.
 
 VFP 9 also evaluates expressions in these clauses, including caller variables, and truncates fractional numeric values. X# requires integer literals. VFP-compatible counter exhaustion remains deferred.
+
+## Caller-local cleanup after SQL errors
+
+The X# compiler emits cleanup of published caller locals after a call decorated with `NeedsAccessToLocals`, outside a `FINALLY` block. A thrown exception can skip cleanup even when the caller catches it. This applies to both read-only access and access with write-back.

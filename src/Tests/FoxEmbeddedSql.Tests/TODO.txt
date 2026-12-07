@@ -20,7 +20,6 @@
 [P1][SELECT] Preserve existing DBF and DBC destinations when SELECT INTO TABLE replacement fails.
 [P1][COMPILER] Restore published caller locals after exceptions from decorated SQL calls.
 [P2][SELECT] Make predicate errors consistent across WHERE, HAVING, and JOIN evaluation paths.
-[P2][RUNTIME] Verify and narrow caller-local write-back in UPDATE, DELETE, and INSERT SELECT.
 [P2][RUNTIME] Use typed source lists and consolidate work-area helpers.
 [P2][RUNTIME] Replace positional SQL schema arrays with typed field metadata.
 [P2][SELECT] Verify and preserve fractional Double values when UNION widens mixed Integer and Double columns.

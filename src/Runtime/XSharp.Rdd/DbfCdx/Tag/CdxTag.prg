@@ -222,6 +222,28 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             NEXT
             RETURN
 
+        INTERNAL METHOD HasLiveCandidate(value AS OBJECT) AS LOGIC
+            VAR key := BYTE[]{SELF:_keySize}
+            SELF:EncodeCandidateValue(value, key)
+            VAR previous := RddKeyData{SELF:_keySize}
+            SELF:_currentvalue:CopyTo(previous)
+            IF !SELF:_bag:TryReadLock()
+                THROW Error{"Referential integrity parent index is busy: " + SELF:OrderName}
+            ENDIF
+            TRY
+                SELF:Header:UpdateWhenNeeded()
+                SELF:ClearStack()
+                VAR record := SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0)
+                IF record == 0
+                    RETURN FALSE
+                ENDIF
+                RETURN SELF:_oRdd:IsLiveRecord(record)
+            FINALLY
+                previous:CopyTo(SELF:_currentvalue)
+                SELF:ClearStack()
+                SELF:UnLock()
+            END TRY
+
         PRIVATE METHOD EncodeCandidate(buffer AS BYTE[]) AS LOGIC
             LOCAL value AS OBJECT
             IF SELF:_SingleField >= 0
@@ -229,6 +251,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ELSE
                 value := SELF:_oRdd:EvalBlock(SELF:_KeyCodeBlock)
             ENDIF
+            RETURN SELF:EncodeCandidateValue(value, buffer)
+
+        PRIVATE METHOD EncodeCandidateValue(value AS OBJECT, buffer AS BYTE[]) AS LOGIC
             IF value == NULL .OR. value == DBNull.Value
                 SELF:RejectCandidate(1886u, "Index does not accept NULL.")
             ENDIF

@@ -1492,6 +1492,16 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     INTERNAL METHOD _getRecordPos (recNo as INT64) as INT64
         return SELF:_HeaderLength + ( recNo -1) * SELF:_RecordLength
 
+    INTERNAL METHOD IsLiveRecord(record AS DWORD) AS LOGIC
+        IF SELF:_Hot .AND. SELF:_RecNo == record
+            RETURN !SELF:_Deleted
+        ENDIF
+        VAR marker := BYTE[]{1}
+        IF !SELF:_oStream:SafeReadAt(SELF:_getRecordPos(record), marker, marker:Length)
+            THROW Error{"Could not read referential integrity parent record"}
+        ENDIF
+        RETURN marker[0] != (BYTE)c'*'
+
         // Move to the current record, then read the raw Data into the internal RecordBuffer; Set the DELETED Flag
     VIRTUAL PROTECTED METHOD _readRecord() AS LOGIC
         LOCAL isOK AS LOGIC

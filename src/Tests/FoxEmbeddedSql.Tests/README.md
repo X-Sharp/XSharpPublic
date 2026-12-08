@@ -23,13 +23,29 @@ Persistent SQL UNIQUE constraints require a DBC in X#. A legacy custom tag and a
 CREATE TABLE stores FOREIGN KEY and REFERENCES relationships in the DBC and
 creates structural CDX tags. NODUP makes the child tag a candidate tag.
 Like VFP, defining a relationship alone does not enforce parent existence or
-restrict parent updates and deletes. RI Builder triggers and stored procedures
-are outside this support. Removing a referenced parent raises error 1577.
+restrict parent updates and deletes. Removing a referenced parent table raises error 1577.
 Remove the referencing child table first.
 
 Visual FoxPro 9 opened the X# database and reported the expected child table,
 parent table, and tags through ADBOBJECTS. X# read the same relationship from
 a database created by Visual FoxPro 9.
+
+### VFP Restrict Insert
+
+DBFVFP enforces Restrict Insert automatically for existing DBC relations with
+an insert Restrict policy and the corresponding stock VFP RI Builder trigger.
+It checks staged child appends and edits that change a child key, using the
+matching trigger for each operation. Raw record writes and bulk transfers are
+outside this support. Tables without that metadata, including databases created by
+X# with plain REFERENCES declarations, keep their previous write behavior.
+X# reads the rule as catalog metadata and leaves the DBC and its stored code intact.
+
+This support covers direct Integer and fixed Character keys on separate
+tables. Missing or deleted parents and NULL child keys raise error 1539.
+A blank Character child key can match a blank parent key. Parent update and
+delete rules, cascades, custom triggers, and stored procedure execution are
+outside this support. The parent lookup checks existence at the time of the
+child write.
 
 ## String equality with SET ANSI and SET EXACT
 

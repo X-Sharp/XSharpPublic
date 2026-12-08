@@ -20,6 +20,9 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
     PRIVATE CONST VFP_BACKLINKSIZE := 262 AS LONG
     PRIVATE oDbcTable       as DbcTable
     PRIVATE _hasWriteRules AS Nullable<LOGIC>
+    PRIVATE _restrictInsert AS DbcRelation[]
+    PRIVATE _riInsertTrigger AS LOGIC
+    PRIVATE _riUpdateTrigger AS LOGIC
     PRIVATE _recordRuleProperties AS DatabasePropertyCollection
     PRIVATE _ruleBuffer AS BYTE[]
     PRIVATE _appendValues AS Dictionary<INT,OBJECT>
@@ -226,6 +229,9 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         SELF:_ruleBlocks := NULL
         SELF:_predicates := NULL
         SELF:oDbcTable := NULL
+        SELF:_restrictInsert := NULL
+        SELF:_riInsertTrigger := FALSE
+        SELF:_riUpdateTrigger := FALSE
         SELF:_defaultBlocks := NULL
         lOk := SUPER:Open(info)
         SELF:_lockScheme:Initialize( DbfLockingModel.FoxPro )
@@ -346,6 +352,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             IF oTable != NULL
                 SELF:oDbcTable := oTable
                 SELF:RecordRuleProperties := oTable:Properties
+                SELF:LoadRestrictInsert(oTable)
                 // assign aliases
                 IF SELF:FieldCount == oTable:Fields:Count
                     LOCAL nPos AS LONG
@@ -499,7 +506,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                 SELF:_hasWriteRules := !String.IsNullOrWhiteSpace(SELF:RecordRuleProperties?:GetValue<STRING>(DatabasePropertyType.RuleExpression)) .OR. ;
                     (SELF:_Fields != NULL .AND. SELF:_Fields:Any({ field => field != NULL .AND. !String.IsNullOrWhiteSpace(field:RuleExpression) }))
             ENDIF
-            RETURN SELF:_hasWriteRules:Value .OR. SELF:CandidateBag() != NULL
+            RETURN SELF:_hasWriteRules:Value .OR. SELF:_riInsertTrigger .OR. SELF:_riUpdateTrigger .OR. SELF:CandidateBag() != NULL
         END GET
     END PROPERTY
 
@@ -535,6 +542,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             NEXT
             SELF:CheckRecordRule()
             SELF:ValidateCandidateKeys(0)
+            SELF:ValidateRestrictInsert(FALSE)
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_ruleBuffer)
             ENDIF
@@ -739,6 +747,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             SELF:CheckRecordRule()
             indexWrite := SELF:_BeginAppendIndexWrite()
             SELF:ValidateCandidateKeys(SELF:RecNo)
+            SELF:ValidateRestrictInsert(TRUE)
             VAR candidate := SELF:_ruleBuffer
             SELF:_ruleBuffer := NULL
             IF SELF:_NullColumn != NULL
@@ -765,6 +774,121 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             ENDIF
             SELF:_newMemoBlocks := NULL
             SELF:_oldMemoBlocks := NULL
+        END TRY
+
+    PRIVATE METHOD LoadRestrictInsert(table AS DbcTable) AS VOID
+        IF !table:Relations:Any({ relation => relation:RIInfo:Length >= 3 .AND. relation:RIInfo:Substring(2, 1) == "R" })
+            RETURN
+        ENDIF
+        SELF:_riInsertTrigger := SELF:IsBuilderTrigger(table, DatabasePropertyType.InsertTrigger, "insert")
+        SELF:_riUpdateTrigger := SELF:IsBuilderTrigger(table, DatabasePropertyType.UpdateTrigger, "update")
+        IF SELF:_riInsertTrigger .OR. SELF:_riUpdateTrigger
+            SELF:_restrictInsert := table:Relations:Where({ relation => ;
+                relation:RIInfo:Length >= 3 .AND. relation:RIInfo:Substring(2, 1) == "R" }):ToArray()
+        ENDIF
+        RETURN
+
+    PRIVATE METHOD IsBuilderTrigger(table AS DbcTable, propertyId AS DatabasePropertyType, operation AS STRING) AS LOGIC
+        VAR trigger := table:Properties:GetValue<STRING>(propertyId)
+        RETURN String.Equals(trigger?:Trim(), "__ri_" + operation + "_" + table:ObjectName + "()", StringComparison.OrdinalIgnoreCase)
+
+    PRIVATE METHOD ValidateRestrictInsert(editing AS LOGIC) AS VOID
+        IF !IIF(editing, SELF:_riUpdateTrigger, SELF:_riInsertTrigger)
+            RETURN
+        ENDIF
+        FOREACH VAR relation IN SELF:_restrictInsert
+            IF relation:RIInfo:Length != 3
+                THROW Error{"Invalid referential integrity metadata for " + SELF:oDbcTable:ObjectName}
+            ENDIF
+            VAR childTag := SELF:RequireRiTag(relation:ChildTag)
+            VAR childColumn := SELF:RequireRiColumn(childTag)
+            VAR value := SELF:GetValue(childColumn:Ordinal)
+            IF editing
+                IF SELF:_NullColumn != NULL
+                    SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+                ENDIF
+                VAR oldValue := childColumn:GetValue(SELF:_RecordBuffer)
+                IF Object.Equals(value, oldValue)
+                    LOOP
+                ENDIF
+            ENDIF
+            IF value == NULL .OR. value == DBNull.Value .OR. !SELF:HasRiParent(relation, childColumn, value)
+                VAR failure := Error{"Insert restrict rule violated for " + SELF:oDbcTable:ObjectName + "."}
+                failure:SubCode := 1539u
+                THROW failure
+            ENDIF
+        NEXT
+        RETURN
+
+    PRIVATE METHOD RequireRiTag(name AS STRING) AS CdxTag
+        IF !SELF:_indexList:Bags:Any({ bag => bag:Structural })
+            VAR previous := SELF:_indexList:CurrentOrder
+            TRY
+                SELF:OpenStructuralIndex()
+            FINALLY
+                SELF:_indexList:CurrentOrder := previous
+            END TRY
+        ENDIF
+        FOREACH VAR bag IN SELF:_indexList:Bags
+            IF bag:Structural
+                VAR tag := bag:Tags:FirstOrDefault({ item => String.Equals(item:OrderName, name, StringComparison.OrdinalIgnoreCase) })
+                IF tag != NULL
+                    RETURN tag
+                ENDIF
+            ENDIF
+        NEXT
+        THROW Error{"Missing structural tag for referential integrity: " + name}
+
+    PRIVATE METHOD RequireRiColumn(tag AS CdxTag) AS DbfColumn
+        VAR column := SELF:_GetColumn(SELF:FieldIndex(tag:Expression:Trim())) ASTYPE DbfColumn
+        IF column == NULL .OR. (column:FieldType != DbFieldType.Integer .AND. column:FieldType != DbFieldType.Character)
+            THROW Error{"Unsupported referential integrity key: " + tag:Expression}
+        ENDIF
+        RETURN column
+
+    PRIVATE METHOD HasRiParent(relation AS DbcRelation, childColumn AS DbfColumn, value AS OBJECT) AS LOGIC
+        VAR database := SELF:oDbcTable:Database
+        VAR parent := database:FindTable(relation:ParentTable)
+        IF parent == NULL .OR. parent:ObjectID == SELF:oDbcTable:ObjectID
+            THROW Error{"Unsupported referential integrity parent: " + relation:ParentTable}
+        ENDIF
+        VAR path := Path.GetFullPath(Path.Combine(Path.GetDirectoryName(database:FileName), parent:Path))
+        VAR areas := RuntimeState.DataSession
+        VAR previous := areas:CurrentWorkareaNO
+        LOCAL opened := FALSE AS LOGIC
+        TRY
+            LOCAL target := NULL AS DBFVFP
+            FOREACH VAR number IN areas:OpenAliases:Values
+                IF areas:GetRDD(number) IS DBFVFP VAR fox .AND. ;
+                    String.Equals(fox:FileName, path, StringComparison.OrdinalIgnoreCase)
+                    target := fox
+                    EXIT
+                ENDIF
+            NEXT
+            IF target == NULL
+                opened := CoreDb.UseArea(TRUE, "DBFVFP", path, "_RI" + Guid.NewGuid():ToString("N"):Substring(0, 7), TRUE, TRUE)
+                IF !opened
+                    THROW Error{"Could not open referential integrity parent: " + path}
+                ENDIF
+                target := (DBFVFP)areas:CurrentWorkarea
+            ENDIF
+            VAR tag := target:RequireRiTag(relation:ParentTag)
+            VAR column := target:RequireRiColumn(tag)
+            IF !tag:Candidate .OR. column:FieldType != childColumn:FieldType
+                THROW Error{"Incompatible referential integrity tag: " + relation:ParentTag}
+            ENDIF
+            IF value IS STRING VAR text .AND. text:TrimEnd(c' '):Length > column:Length
+                RETURN FALSE
+            ENDIF
+            RETURN tag:HasLiveCandidate(value)
+        FINALLY
+            TRY
+                IF opened
+                    CoreDb.CloseArea()
+                ENDIF
+            FINALLY
+                areas:CurrentWorkareaNO := previous
+            END TRY
         END TRY
 
     INTERNAL METHOD IsPrimaryTag(tag AS STRING) AS LOGIC
@@ -795,6 +919,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             SELF:_indexList:Bags:Any({bag => bag:Structural})
             RETURN
         ENDIF
+        SELF:OpenStructuralIndex()
+        RETURN
+
+    PRIVATE METHOD OpenStructuralIndex() AS VOID
         LOCAL extension := CdxOrderBag.GetIndexExtFromDbfExt(SELF:FileName) AS STRING
         VAR path := Path.ChangeExtension(SELF:FileName, extension)
         VAR orderInfo := DbOrderInfo{}

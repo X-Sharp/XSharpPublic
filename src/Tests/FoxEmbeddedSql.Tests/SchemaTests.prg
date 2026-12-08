@@ -290,6 +290,87 @@ FUNCTION TestCreateRelationships() AS VOID
     Xunit.Assert.Null(database:FindTable("rel_child"))
     RETURN
 
+FUNCTION TestRestrictInsert() AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "ri_catalog.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("ri_catalog")
+    CREATE TABLE ri_parent (id I PRIMARY KEY)
+    INSERT INTO ri_parent VALUES (7)
+    INSERT INTO ri_parent VALUES (8)
+    DELETE FROM ri_parent WHERE id = 8
+    CREATE TABLE ri_child (pid I NULL DEFAULT 7 REFERENCES ri_parent, score I)
+    INSERT INTO ri_child VALUES (90, 1)
+    VAR childPath := (STRING)DbInfo(DBI_FULLPATH)
+    VAR entry := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("ri_child")
+    entry:Relations[0]:RIInfo := "IIR"
+    USE IN ri_child
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", childPath, "ri_child", FALSE, FALSE))
+    INSERT INTO ri_child VALUES (91, 2)
+    Xunit.Assert.Equal(2, (INT)RecCount())
+    USE IN ri_child
+    entry:Properties:Add(XSharp.RDD.DatabasePropertyType.InsertTrigger, "__ri_insert_ri_child()")
+    entry:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_ri_child()")
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", childPath, "ri_child", FALSE, FALSE))
+    Xunit.Assert.True(((XSharp.RDD.IVfpWriteRules)RuntimeState.Workareas:CurrentWorkarea):HasWriteRules, "Expected the DBC rule to activate")
+    INSERT INTO ri_child (score) VALUES (3)
+    INSERT INTO ri_child VALUES (7, 4)
+    FOREACH VAR key IN <INT>{8, 99}
+        TRY
+            INSERT INTO ri_child VALUES (key, 5)
+            Xunit.Assert.True(FALSE, "Expected Restrict Insert rejection for " + key:ToString())
+        CATCH ex AS Error
+            Xunit.Assert.Equal(1539u, ex:SubCode)
+        END TRY
+    NEXT
+    TRY
+        INSERT INTO ri_child VALUES (NULL, 5)
+        Xunit.Assert.True(FALSE, "Expected a NULL key rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    UPDATE ri_child SET score = 10 WHERE pid = 90
+    TRY
+        UPDATE ri_child SET pid = 99, score = 11 WHERE pid = 90
+        Xunit.Assert.True(FALSE, "Expected the child-key change to fail")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    SELECT ri_child
+    GO 1
+    Xunit.Assert.Equal(90, (INT)FieldGet(1))
+    Xunit.Assert.Equal(10, (INT)FieldGet(2))
+    Xunit.Assert.Equal(4, (INT)RecCount())
+    FieldPut(1, 7)
+    Xunit.Assert.Equal(7, (INT)FieldGet(1))
+    USE IN ri_parent
+    INSERT INTO ri_child VALUES (7, 6)
+    Xunit.Assert.False(Used("ri_parent"))
+    Xunit.Assert.Equal("ri_child", Alias(), StringComparer.OrdinalIgnoreCase)
+    APPEND BLANK
+    Xunit.Assert.Equal(7, (INT)FieldGet(1))
+
+    CREATE TABLE ri_text (id C(4) UNIQUE COLLATE "GENERAL")
+    INSERT INTO ri_text VALUES ("ABCD")
+    INSERT INTO ri_text VALUES ("")
+    CREATE TABLE ri_textref (pid C(4) REFERENCES ri_text TAG id)
+    VAR textPath := (STRING)DbInfo(DBI_FULLPATH)
+    VAR textEntry := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("ri_textref")
+    textEntry:Relations[0]:RIInfo := "IIR"
+    textEntry:Properties:Add(XSharp.RDD.DatabasePropertyType.InsertTrigger, "__ri_insert_ri_textref()")
+    USE IN ri_textref
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", textPath, "ri_textref", FALSE, FALSE))
+    INSERT INTO ri_textref VALUES ("abcd")
+    INSERT INTO ri_textref VALUES ("")
+    TRY
+        INSERT INTO ri_textref VALUES ("AB")
+        Xunit.Assert.True(FALSE, "Expected a padded prefix to fail")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(2, (INT)RecCount())
+    RETURN
+
 FUNCTION TestCreateChecks() AS VOID
     // VFP stores inclusive comparisons in its catalog with the equals sign first.
     CREATE CURSOR stored_rule (qty I CHECK qty >= 0)

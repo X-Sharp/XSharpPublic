@@ -612,6 +612,44 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN TRUE
 
 
+        // RI can probe a parent while the child holds its own write lock.
+        // Do not wait on a lock that may in turn depend on that child lock.
+        INTERNAL METHOD TryReadLock() AS LOGIC
+            IF !SELF:Shared
+                SELF:_needsLock := FALSE
+                RETURN TRUE
+            ENDIF
+            IF !System.Threading.Monitor.TryEnter(SELF)
+                RETURN FALSE
+            ENDIF
+            TRY
+                IF SELF:_sharedLocks != 0 .OR. SELF:_exclusiveLocks != 0
+                    SELF:_sharedLocks += 1
+                    RETURN TRUE
+                ENDIF
+                IF SELF:_useFoxLock
+                    IF !SELF:_stream:SafeLock(FoxSLockOfs, FoxSLockLen)
+                        RETURN FALSE
+                    ENDIF
+                ELSE
+                    SELF:_sLockOffSet := SELF:randNum()
+                    IF !SELF:_stream:SafeLock(_OR(ComixSLockOfs, SELF:_sLockOffSet), 1)
+                        RETURN FALSE
+                    ENDIF
+                ENDIF
+                SELF:_sharedLocks := 1
+                SELF:_needsLock := FALSE
+                TRY
+                    SELF:CheckForChangedBag()
+                CATCH
+                    SELF:UnLock()
+                    THROW
+                END TRY
+                RETURN TRUE
+            FINALLY
+                System.Threading.Monitor.Exit(SELF)
+            END TRY
+
         INTERNAL METHOD XLock() AS LOGIC
             SELF:_needsLock := FALSE
             IF !SELF:Shared

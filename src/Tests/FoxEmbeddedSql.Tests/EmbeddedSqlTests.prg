@@ -103,6 +103,12 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [InlineData(TRUE)];
         PUBLIC METHOD CreateRelationships(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestCreateRelationships() }, disableOptimizations)
+
+        [Theory];
+        [InlineData(FALSE)];
+        [InlineData(TRUE)];
+        PUBLIC METHOD RestrictInsert(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestRestrictInsert() }, disableOptimizations)
             RETURN
 
         [Fact];

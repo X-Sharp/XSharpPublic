@@ -444,6 +444,8 @@ BEGIN NAMESPACE XSharp.RDD
                     // VFP stores the class marker before the path and other table properties.
                     IF tableProperties != NULL .AND. tableProperties:TryGetValue(DatabasePropertyType.Class, OUT VAR classValue)
                         props:Add(DatabasePropertyType.Class, classValue)
+                    ELSE
+                        props:Add(DatabasePropertyType.Class, (BYTE)1)
                     ENDIF
                     props:Add(DatabasePropertyType.Path, _MakeRelativePath(oActiveDbc:FileName, cFileName))
                     IF tableProperties != NULL

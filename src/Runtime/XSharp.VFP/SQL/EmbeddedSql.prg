@@ -532,9 +532,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN columns
 
     INTERNAL STATIC METHOD CompileCheckPredicate(source AS STRING) AS Func<OBJECT>
-        VAR parser := SQLParser.FromCommand(source)
-        VAR expression := parser:ParseExpressionContext()
-        IF expression == NULL .OR. !String.IsNullOrEmpty(parser:Error)
+        VAR expression := SQLParser.ParseStoredRule(source)
+        IF expression == NULL
             THROW Error{"Invalid CHECK expression: " + source}
         ENDIF
         VAR rdd := RuntimeState.Workareas:CurrentWorkarea

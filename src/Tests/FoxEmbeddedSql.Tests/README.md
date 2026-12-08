@@ -1,5 +1,19 @@
 # Embedded SQL compatibility notes
 
+## DEFAULT and CHECK in exchanged databases
+
+Visual FoxPro 9.0.7423 stores inclusive comparisons in CHECK expressions as
+`=>` and `=<`. X# accepts both spellings when loading stored rules. In a
+database created by VFP, X# applied numeric and memo defaults and raised 1582
+for a field rule and 1583 for a record rule, with the original error text. VFP
+also applied defaults and enforced both rules when it opened the X# database
+in the equivalent test with a character field in place of the memo.
+
+VFP rejected the X# table containing a memo field with error 1748. In that
+file, X# wrote a 10-byte memo pointer while the VFP-created table used 4 bytes.
+This DBF layout difference affects file exchange independently of DEFAULT
+and CHECK support.
+
 ## UNIQUE constraints on free tables
 
 Persistent SQL UNIQUE constraints require a DBC in X#. A legacy custom tag and a candidate tag can share the same CDX flag, and a free table has no catalog entry to distinguish them. X# treats ambiguous existing tags as custom. To enforce a unique key after reopening, recreate the constraint on a DBC table. CREATE CURSOR with UNIQUE continues to enforce uniqueness while the cursor is open.

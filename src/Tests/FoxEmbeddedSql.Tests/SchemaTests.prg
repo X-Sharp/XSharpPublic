@@ -218,6 +218,19 @@ FUNCTION TestCreateKeys() AS VOID
     RETURN
 
 FUNCTION TestCreateChecks() AS VOID
+    // VFP stores inclusive comparisons in its catalog with the equals sign first.
+    CREATE CURSOR stored_rule (qty I CHECK qty >= 0)
+    VAR storedRdd := RuntimeState.Workareas:CurrentWorkarea
+    storedRdd:GetField(1):Properties:Add(XSharp.RDD.DatabasePropertyType.RuleExpression, 'qty=>0 AND qty=<5 AND "=>" == "=>"')
+    INSERT INTO stored_rule VALUES (2)
+    TRY
+        INSERT INTO stored_rule VALUES (6)
+        Xunit.Assert.True(FALSE, "Expected the stored upper bound to reject the row")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1582u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(1, (INT)RecCount())
+
     CREATE CURSOR checkedrows (cap I DEFAULT 5, qty I NULL CHECK qty < cap ERROR "quantity", ;
         note M, CHECK qty >= 0 ERROR "record")
     INSERT INTO checkedrows (qty, cap, note) VALUES (2, 5, "original")

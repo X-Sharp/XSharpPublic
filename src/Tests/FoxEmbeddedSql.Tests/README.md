@@ -18,6 +18,19 @@ and CHECK support.
 
 Persistent SQL UNIQUE constraints require a DBC in X#. A legacy custom tag and a candidate tag can share the same CDX flag, and a free table has no catalog entry to distinguish them. X# treats ambiguous existing tags as custom. To enforce a unique key after reopening, recreate the constraint on a DBC table. CREATE CURSOR with UNIQUE continues to enforce uniqueness while the cursor is open.
 
+## Persistent relationships and referential integrity
+
+CREATE TABLE stores FOREIGN KEY and REFERENCES relationships in the DBC and
+creates structural CDX tags. NODUP makes the child tag a candidate tag.
+Like VFP, defining a relationship alone does not enforce parent existence or
+restrict parent updates and deletes. RI Builder triggers and stored procedures
+are outside this support. Removing a referenced parent raises error 1577.
+Remove the referencing child table first.
+
+Visual FoxPro 9 opened the X# database and reported the expected child table,
+parent table, and tags through ADBOBJECTS. X# read the same relationship from
+a database created by Visual FoxPro 9.
+
 ## String equality with SET ANSI and SET EXACT
 
 Visual FoxPro 9.0.7423 defaults to `SET ANSI OFF` and `SET EXACT OFF`. For SQL `=`, `SET ANSI OFF` compares through the length of the shorter string, so `AB` matches `ABC` in either operand order. `SET ANSI ON` compares after padding the shorter string with blanks, so `AB` matches `AB` stored in a wider character field. xBase expressions such as `COUNT FOR` and `SET FILTER` use `SET EXACT` for this comparison.

@@ -188,7 +188,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN AddTable(cFileName, cLongName, aLongFieldNames, FALSE)
 
         PRIVATE STATIC METHOD AddTable(cFileName AS STRING, cLongName AS STRING, aLongFieldNames AS List<STRING>, ;
-            preserveLocks AS LOGIC, fieldProperties := NULL AS DatabasePropertyCollection[], tableProperties := NULL AS DatabasePropertyCollection, candidateTags := NULL AS List<STRING>) AS LOGIC
+            preserveLocks AS LOGIC, fieldProperties := NULL AS DatabasePropertyCollection[], tableProperties := NULL AS DatabasePropertyCollection, candidateTags := NULL AS List<STRING>, relations := NULL AS List<DatabasePropertyCollection>) AS LOGIC
             // ── Validate pre-conditions ────────────────────────────────────────
             LOCAL oActiveDbc := DbcManager.ActiveDatabase AS DbcDatabase
             IF oActiveDbc == NULL_OBJECT
@@ -242,7 +242,7 @@ BEGIN NAMESPACE XSharp.RDD
 
             // ── Register Table + Field records in the DBC, then write the backlink
             TRY
-                lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, preserveLocks, fieldProperties, tableProperties, candidateTags)
+                lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, preserveLocks, fieldProperties, tableProperties, candidateTags, relations)
 
                 IF lOk
                     // Back in the user session with area = the DBF.
@@ -290,13 +290,19 @@ BEGIN NAMESPACE XSharp.RDD
             fileName AS STRING, name AS STRING, fields AS List<STRING>, openResult AS System.Action, ;
             fieldProperties AS DatabasePropertyCollection[], tableProperties AS DatabasePropertyCollection, ;
             candidateTags := NULL AS List<STRING>) AS VOID
+            ReplaceTableRegistration(database, previous, fileName, name, fields, openResult, fieldProperties, tableProperties, candidateTags, NULL)
+
+        PUBLIC STATIC METHOD ReplaceTableRegistration(database AS DbcDatabase, previous AS DbcTable, ;
+            fileName AS STRING, name AS STRING, fields AS List<STRING>, openResult AS System.Action, ;
+            fieldProperties AS DatabasePropertyCollection[], tableProperties AS DatabasePropertyCollection, ;
+            candidateTags AS List<STRING>, relations AS List<DatabasePropertyCollection>) AS VOID
             VAR callerSession := RuntimeState.Workareas
             RunCatalogChange(database, { catalog, retired =>
                 IF previous != NULL
                     RetireCatalogRecords(catalog, previous:ObjectID, retired)
                 ENDIF
                 RuntimeState.SetDataSession(callerSession)
-                IF !AddTable(fileName, name, fields, TRUE, fieldProperties, tableProperties, candidateTags)
+                IF !AddTable(fileName, name, fields, TRUE, fieldProperties, tableProperties, candidateTags, relations)
                     THROW Error{"Could not register database table " + name}
                 ENDIF
                 openResult()
@@ -422,7 +428,7 @@ BEGIN NAMESPACE XSharp.RDD
         /// </summary>
         PRIVATE STATIC METHOD _RegisterTableInDbc(oActiveDbc AS DbcDatabase, ;
                 cLongName AS STRING, aFieldNames AS List<STRING>, cFileName AS STRING, preserveLocks AS LOGIC, fieldProperties AS DatabasePropertyCollection[], ;
-                tableProperties AS DatabasePropertyCollection, candidateTags AS List<STRING>) AS LOGIC
+                tableProperties AS DatabasePropertyCollection, candidateTags AS List<STRING>, relations AS List<DatabasePropertyCollection>) AS LOGIC
             RETURN DbcManager.DoForDatabase({ =>
                 LOCAL nOld AS DWORD
                 CoreDb.Select(oActiveDbc:Area, OUT nOld)
@@ -482,6 +488,18 @@ BEGIN NAMESPACE XSharp.RDD
                         _writeRecord(<OBJECT>{nNextId, nTableId, DbcObject.NAME_INDEX, tag}, preserveLocks)
                         IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, indexMemo)
                             THROW Error{"Could not write index properties for " + tag}
+                        ENDIF
+                    NEXT
+                ENDIF
+
+                IF relations != NULL
+                    LOCAL relationNumber := 0 AS INT
+                    FOREACH VAR properties IN relations
+                        relationNumber++
+                        nNextId++
+                        _writeRecord(<OBJECT>{nNextId, nTableId, DbcObject.NAME_RELATION, "Relation " + relationNumber:ToString()}, preserveLocks)
+                        IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, properties:SaveToMemo())
+                            THROW Error{"Could not write database relationship"}
                         ENDIF
                     NEXT
                 ENDIF
@@ -666,6 +684,14 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN FALSE
             ENDIF
             LOCAL nTableId := (INT) oTable:ObjectID AS INT
+
+            VAR child := oActiveDbc:FindReferencingTable(oTable)
+            IF child != NULL
+                VAR failure := Error{"Table " + oTable:ObjectName + " is referenced in a relation."}
+                failure:SubCode := 1577u
+                Fail(failure)
+                RETURN FALSE
+            ENDIF
 
             // Determine physical .DBF path (needed for backlink zeroing and optional deletion)
             LOCAL cDbfPath := oTable:Path AS STRING
@@ -973,6 +999,20 @@ BEGIN NAMESPACE XSharp.RDD
         PUBLIC METHOD FindConnection(cConnection as STRING) AS DbcConnection
             RETURN SELF:FindObject(SELF:_connections, cConnection)
 
+        /// <summary>Finds another table whose persistent relationship references the given table.</summary>
+        PUBLIC METHOD FindReferencingTable(parent AS DbcTable) AS DbcTable
+            FOREACH VAR child IN SELF:Tables
+                IF child:ObjectID == parent:ObjectID
+                    LOOP
+                ENDIF
+                child:GetData()
+                IF child:Relations:Exists({ relation => ;
+                    String.Equals(relation:ParentTable, parent:ObjectName, StringComparison.OrdinalIgnoreCase) })
+                    RETURN child
+                ENDIF
+            NEXT
+            RETURN NULL
+
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcDatabase.FindTable/*" />
         PUBLIC METHOD FindTable(cTable as STRING) AS DbcTable
             // Primary lookup by OBJECTNAME (logical alias)
@@ -1185,6 +1225,9 @@ BEGIN NAMESPACE XSharp.RDD
     CLASS DbcRelation INHERIT DbcObject
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcRelation.RIInfo/*" />
         PROPERTY RIInfo AS STRING AUTO
+        PROPERTY ChildTag AS STRING GET SELF:Properties:GetValue<STRING>(DatabasePropertyType.RelatedChild)
+        PROPERTY ParentTable AS STRING GET SELF:Properties:GetValue<STRING>(DatabasePropertyType.RelatedTable)
+        PROPERTY ParentTag AS STRING GET SELF:Properties:GetValue<STRING>(DatabasePropertyType.RelatedTag)
         CONSTRUCTOR
             SUPER()
         OVERRIDE METHOD Read() AS LOGIC

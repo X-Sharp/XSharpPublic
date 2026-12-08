@@ -482,6 +482,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR activeDbc := XSharp.RDD.DbcManager.ActiveDatabase
             LOCAL dbcTable := IIF(activeDbc != NULL_OBJECT, activeDbc:FindTable(trimmed), NULL_OBJECT) AS XSharp.RDD.DbcTable
             IF dbcTable != NULL_OBJECT
+                VAR child := activeDbc:FindReferencingTable(dbcTable)
+                IF child != NULL
+                    THROW CreateKeyError(1577u, "Table " + dbcTable:ObjectName + " is referenced in a relation.")
+                ENDIF
                 LOCAL dbcPath := SqlTableFiles.ResolveDbcTablePath(activeDbc, dbcTable, trimmed) AS STRING
                 SqlTableFiles.CloseWorkAreasForPath(dbcPath)
                 IF Used(tableAlias)
@@ -710,7 +714,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     NEXT
                     ApplyCursorFieldNames(rdd, fields)
                     DbInfo(DBI_ISTEMPORARY, TRUE)
-                    CreateCandidateTags(rdd, cFullPath, keys)
+                    CreateSqlTags(rdd, cFullPath, keys)
                     IF rdd IS IVfpWriteRules VAR rules
                         rules:RecordRuleProperties := recordProperties
                     ENDIF
@@ -753,12 +757,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD BuildCreateKeys(table AS FoxCreateTableContext) AS List<FoxKeyContext>
         VAR keys := List<FoxKeyContext>{}
         FOREACH VAR column IN table:Columns
-            IF column:PrimaryKey .OR. column:IsUnique
+            IF column:PrimaryKey .OR. column:IsUnique .OR. !String.IsNullOrEmpty(column:Foreign)
                 VAR key := FoxKeyContext{}
                 key:Tag := column:Alias
                 key:Expression := column:Alias
                 key:Primary := column:PrimaryKey
                 key:Collation := column:KeyCollation
+                key:NoDup := column:IsUnique
+                key:ParentTable := column:Foreign
+                key:ParentTag := column:ForeignTag
                 keys:Add(key)
             ENDIF
         NEXT
@@ -766,6 +773,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR names := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
         LOCAL hasPrimary := FALSE AS LOGIC
         FOREACH VAR key IN keys
+            IF table:IsCursor .AND. !String.IsNullOrEmpty(key:ParentTable)
+                THROW CreateKeyError(1580u, "REFERENCES requires a database table")
+            ENDIF
             IF key:Primary
                 IF table:IsCursor
                     THROW CreateKeyError(1580u, "PRIMARY KEY requires a database table")
@@ -800,7 +810,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         failure:SubCode := code
         RETURN failure
 
-    PRIVATE STATIC METHOD CreateCandidateTags(rdd AS IRdd, path AS STRING, keys AS List<FoxKeyContext>) AS VOID
+    PRIVATE STATIC METHOD CreateSqlTags(rdd AS IRdd, path AS STRING, keys AS List<FoxKeyContext>) AS VOID
         IF keys:Count == 0
             RETURN
         ENDIF
@@ -809,7 +819,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             info:BagName := Path.ChangeExtension(path, ".cdx")
             info:Order := key:Tag
             info:Expression := key:Expression
-            info:Candidate := TRUE
+            info:Candidate := key:Candidate
             info:Collation := key:Collation
             RuntimeState.LastRddError := NULL
             IF !rdd:OrderCreate(info)
@@ -846,6 +856,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR database := XSharp.RDD.DbcManager.ActiveDatabase
         VAR primary := keys:FirstOrDefault({key => key:Primary})
         IF (database == NULL .OR. table:Free)
+            IF keys:Any({key => !String.IsNullOrEmpty(key:ParentTable)})
+                THROW CreateKeyError(1580u, "REFERENCES requires a database table")
+            ENDIF
             IF primary != NULL
                 THROW CreateKeyError(1580u, "PRIMARY KEY requires a database table")
             ENDIF
@@ -873,6 +886,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             recordProperties:Add(DatabasePropertyType.Class, (BYTE)1)
             recordProperties:Add(DatabasePropertyType.PrimaryKey, primary:Tag)
         ENDIF
+        VAR relations := ResolveCreateRelations(database, keys)
         VAR areaScope := SqlWorkAreaScope.Capture()
         VAR token := SqlTemporaryNames.NewToken()
         VAR swap := SqlTableFileSwap{path, ".fpt", token, "_SQLCREATE"}
@@ -903,11 +917,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF database != NULL .AND. !table:Free .AND. keys:Count != 0
                     // The linked work area can resolve DBC field names in key expressions.
                     swap:ReplacementCdxInstalled := TRUE
-                    CreateCandidateTags(SqlWorkarea.GetRddRequired(aliasName, "created database table"), path, keys)
+                    CreateSqlTags(SqlWorkarea.GetRddRequired(aliasName, "created database table"), path, keys)
                 ENDIF
             } AS System.Action
             IF database != NULL .AND. !table:Free
-                XSharp.RDD.DbcManager.ReplaceTableRegistration(database, NULL, path, tableName, longNames, openResult, fieldProperties, recordProperties, keys:Select({key => key:Tag}):ToList())
+                XSharp.RDD.DbcManager.ReplaceTableRegistration(database, NULL, path, tableName, longNames, openResult, fieldProperties, recordProperties, keys:Where({key => key:Candidate}):Select({key => key:Tag}):ToList(), relations)
             ELSE
                 openResult()
             ENDIF
@@ -933,6 +947,72 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             THROW
         END TRY
         RETURN
+
+    PRIVATE STATIC METHOD ResolveCreateRelations(database AS DbcDatabase, keys AS List<FoxKeyContext>) AS List<DatabasePropertyCollection>
+        VAR relations := List<DatabasePropertyCollection>{}
+        FOREACH VAR key IN keys
+            IF String.IsNullOrEmpty(key:ParentTable)
+                LOOP
+            ENDIF
+            VAR parent := database:FindTable(key:ParentTable)
+            IF parent == NULL
+                THROW Error{"Referenced table is not in the active database: " + key:ParentTable}
+            ENDIF
+            VAR tag := key:ParentTag
+            IF String.IsNullOrEmpty(tag)
+                tag := parent:Properties:GetValue<STRING>(DatabasePropertyType.PrimaryKey)
+                IF String.IsNullOrEmpty(tag)
+                    THROW Error{"Referenced table has no primary key: " + key:ParentTable}
+                ENDIF
+            ENDIF
+            VAR path := SqlTableFiles.ResolveDbcTablePath(database, parent, parent:ObjectName)
+            tag := ResolveParentTag(path, tag)
+            VAR properties := DatabasePropertyCollection{}
+            properties:Add(DatabasePropertyType.RelatedChild, key:Tag:ToLowerInvariant())
+            properties:Add(DatabasePropertyType.RelatedTable, parent:ObjectName:ToLowerInvariant())
+            properties:Add(DatabasePropertyType.RelatedTag, tag:ToLowerInvariant())
+            relations:Add(properties)
+        NEXT
+        RETURN relations
+
+    PRIVATE STATIC METHOD ResolveParentTag(path AS STRING, tag AS STRING) AS STRING
+        VAR scope := SqlWorkAreaScope.Capture()
+        VAR aliasName := SqlTemporaryNames.NewAliasWithToken("SQLPARENT", SqlTemporaryNames.NewToken())
+        LOCAL opened := FALSE AS LOGIC
+        TRY
+            LOCAL rdd := NULL AS IRdd
+            path := Path.GetFullPath(path)
+            FOREACH VAR number IN RuntimeState.Workareas:OpenAliases:Values
+                VAR area := RuntimeState.Workareas:GetRDD(number)
+                IF area != NULL .AND. String.Equals((STRING)area:Info(DBI_FULLPATH, NULL), path, StringComparison.OrdinalIgnoreCase)
+                    rdd := area
+                    EXIT
+                ENDIF
+            NEXT
+            IF rdd == NULL
+                opened := DbUseArea(TRUE, "DBFVFP", path, aliasName, TRUE, TRUE)
+                IF !opened
+                    THROW Error{"Could not open referenced table: " + path}
+                ENDIF
+                rdd := SqlWorkarea.GetRddRequired(aliasName, "referenced table")
+            ENDIF
+            VAR order := DbOrderInfo{}
+            order:Order := tag
+            order:BagName := Path.ChangeExtension(path, ".cdx")
+            VAR actual := rdd:OrderInfo(DBOI_NAME, order)
+            IF actual IS STRING VAR name .AND. String.Equals(name, tag, StringComparison.OrdinalIgnoreCase)
+                RETURN name
+            ENDIF
+            THROW Error{"Referenced structural tag does not exist: " + tag}
+        FINALLY
+            TRY
+                IF opened
+                    CloseMutationArea(aliasName)
+                ENDIF
+            FINALLY
+                scope:Restore()
+            END TRY
+        END TRY
 
     PRIVATE STATIC METHOD FindRegistrationByPath(database AS DbcDatabase, path AS STRING) AS DbcTable
         RETURN database:Tables:FirstOrDefault({entry => ;
@@ -1269,6 +1349,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 THROW Error{"Table " + table:Name + " not found"}
             ENDIF
             LOCAL column := table:ColumnInfo AS FoxColumnContext
+            IF !String.IsNullOrEmpty(column:Foreign)
+                THROW Error{"ALTER TABLE REFERENCES is not supported"}
+            ENDIF
             LOCAL index := oRdd:FieldIndex(column:Name) AS LONG
             LOCAL recordRules := NULL AS DatabasePropertyCollection
             IF wasTemporary .AND. oRdd IS IVfpWriteRules VAR originalRules

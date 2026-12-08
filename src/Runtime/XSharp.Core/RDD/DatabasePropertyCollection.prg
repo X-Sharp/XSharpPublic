@@ -222,6 +222,9 @@ INTERNAL STATIC METHOD DatabasePropertyValType(nType as LONG) AS STRING
     CASE DatabasePropertyType.InsertTrigger
     CASE DatabasePropertyType.UpdateTrigger
     CASE DatabasePropertyType.DeleteTrigger
+    CASE DatabasePropertyType.RelatedChild
+    CASE DatabasePropertyType.RelatedTable
+    CASE DatabasePropertyType.RelatedTag
     CASE DatabasePropertyType.PrimaryKey
     CASE DatabasePropertyType.ConnectName
     CASE DatabasePropertyType.ParameterList

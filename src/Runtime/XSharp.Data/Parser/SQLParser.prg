@@ -227,48 +227,38 @@ PARTIAL CLASS SQLParser
                 SELF:SetError("Expected key expression after FOREIGN KEY", SELF:Lt1)
                 RETURN FALSE
             ENDIF
-            IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
-                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR _)
-                    SELF:SetError("Expected tag name after TAG", SELF:Lt1)
-                    RETURN FALSE
-                ENDIF
+            IF !SELF:TryPromote(OUT VAR _, XTokenType.TAG) .OR. !SELF:ExpectAndGet(XTokenType.ID, OUT VAR childTag)
+                SELF:SetError("Expected child TAG in FOREIGN KEY", SELF:Lt1)
+                RETURN FALSE
             ENDIF
+            VAR key := FoxKeyContext{}
+            key:Expression := fkExpr:ToString():Trim()
+            key:Tag := childTag:Text
             IF SELF:Matches(XTokenType.ID) .AND. SELF:Lt1:Text:Equals("NODUP", StringComparison.OrdinalIgnoreCase)
                 SELF:Consume()
+                key:NoDup := TRUE
             ENDIF
-            IF SELF:Expect(XTokenType.COLLATE)
-                IF SELF:Eoi() .OR. SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.RPAREN)
-                    SELF:SetError("Expected collation name after COLLATE", SELF:Lt1)
-                    RETURN FALSE
-                ENDIF
-                SELF:Consume()
+            IF !SELF:ParseKeyCollation(OUT VAR collation)
+                RETURN FALSE
             ENDIF
+            key:Collation := collation
             IF !SELF:Expect(XTokenType.REFERENCES)
                 SELF:SetError("Expected REFERENCES in FOREIGN KEY constraint", SELF:Lt1)
                 RETURN FALSE
             ENDIF
-            IF !SELF:ParseTableName(OUT VAR _)
+            IF !SELF:ParseTableName(OUT VAR parent)
                 SELF:SetError("Expected referenced table name after REFERENCES", SELF:Lt1)
                 RETURN FALSE
             ENDIF
+            key:ParentTable := parent
             IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
-                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR _)
+                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR parentTag)
                     SELF:SetError("Expected tag name after REFERENCES TAG", SELF:Lt1)
                     RETURN FALSE
                 ENDIF
+                key:ParentTag := parentTag:Text
             ENDIF
-            RETURN TRUE
-        ELSEIF SELF:Expect(XTokenType.REFERENCES)
-            IF !SELF:ParseTableName(OUT VAR _)
-                SELF:SetError("Expected referenced table name after REFERENCES", SELF:Lt1)
-                RETURN FALSE
-            ENDIF
-            IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
-                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR _)
-                    SELF:SetError("Expected tag name after REFERENCES TAG", SELF:Lt1)
-                    RETURN FALSE
-                ENDIF
-            ENDIF
+            table:Keys:Add(key)
             RETURN TRUE
         ENDIF
         SELF:SetError("Unsupported table constraint in CREATE TABLE", token)

@@ -217,6 +217,79 @@ FUNCTION TestCreateKeys() AS VOID
     Xunit.Assert.Equal(2, (INT)RecCount())
     RETURN
 
+FUNCTION TestCreateRelationships() AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "rel_catalog.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("rel_catalog")
+    CREATE TABLE rel_parent (id I PRIMARY KEY, code I UNIQUE)
+    CREATE TABLE rel_child (pid I REFERENCES rel_parent, otherid I, ;
+        FOREIGN KEY otherid TAG otherkey NODUP REFERENCES rel_parent TAG code)
+    VAR childPath := (STRING)DbInfo(DBI_FULLPATH)
+    CLOSE DATABASES
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("rel_catalog")
+    VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+    VAR child := database:FindTable("rel_child")
+    Xunit.Assert.Equal(2, child:Relations:Count)
+    VAR relation := child:Relations:Find({item => item:ChildTag == "pid"})
+    Xunit.Assert.NotNull(relation)
+    Xunit.Assert.Equal("rel_parent", relation:ParentTable)
+    Xunit.Assert.Equal("id", relation:ParentTag)
+    Xunit.Assert.Equal("", relation:RIInfo)
+    Xunit.Assert.Equal("code", child:Relations:Find({item => item:ChildTag == "otherkey"}):ParentTag)
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", childPath, "rel_child", FALSE, FALSE))
+    INSERT INTO rel_child VALUES (99, 1)
+    INSERT INTO rel_child VALUES (99, 2)
+    TRY
+        INSERT INTO rel_child VALUES (100, 2)
+        Xunit.Assert.True(FALSE, "Expected NODUP to reject the duplicate child key")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    XUnit.Assert.Equal(2, (INT)RecCount())
+    TRY
+        CREATE TABLE rel_bad (pid I REFERENCES rel_parent TAG nonexistent)
+        Xunit.Assert.True(FALSE, "Expected missing parent tag rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Contains("nonexistent", ex:Message)
+    END TRY
+    Xunit.Assert.Null(database:FindTable("rel_bad"))
+    VAR folder := System.IO.Path.GetDirectoryName(childPath)
+    Xunit.Assert.Empty(System.IO.Directory.GetFiles(folder, "rel_bad.*"))
+    TRY
+        CREATE TABLE rel_bad (pid I, FOREIGN KEY absent TAG missingkey REFERENCES rel_parent)
+        Xunit.Assert.True(FALSE, "Expected invalid child expression rejection")
+    CATCH ex AS Error
+        Xunit.Assert.NotNull(ex)
+    END TRY
+    Xunit.Assert.Null(database:FindTable("rel_bad"))
+    Xunit.Assert.Empty(System.IO.Directory.GetFiles(folder, "rel_bad.*"))
+    TRY
+        CREATE TABLE rel_bad FREE (pid I REFERENCES rel_parent)
+        Xunit.Assert.True(FALSE, "Expected FREE relationship rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1580u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal("REL_CHILD", Alias(), StringComparer.OrdinalIgnoreCase)
+    INSERT INTO rel_parent VALUES (99, 1)
+    UPDATE rel_parent SET id = 100 WHERE id = 99
+    DELETE FROM rel_parent WHERE id = 100
+    SELECT rel_child
+    GO TOP
+    Xunit.Assert.Equal(99, (INT)FieldGet(1))
+    TRY
+        DROP TABLE rel_parent
+        Xunit.Assert.True(FALSE, "Expected referenced parent removal rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1577u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal("REL_CHILD", Alias(), StringComparer.OrdinalIgnoreCase)
+    USE IN rel_child
+    DROP TABLE rel_child
+    Xunit.Assert.Null(database:FindTable("rel_child"))
+    RETURN
+
 FUNCTION TestCreateChecks() AS VOID
     // VFP stores inclusive comparisons in its catalog with the equals sign first.
     CREATE CURSOR stored_rule (qty I CHECK qty >= 0)

@@ -1046,6 +1046,18 @@ FUNCTION TestVfp9SqlSyntaxParsing() AS VOID
         THROW Exception{"CREATE TABLE with table-level constraints should parse cleanly without hanging: " + parser:Error}
     ENDIF
 
+    VAR foreignKey := createCtx:Keys[2]
+    Xunit.Assert.Equal("CustId", foreignKey:Expression)
+    Xunit.Assert.Equal("CustId", foreignKey:Tag)
+    Xunit.Assert.Equal("Customers", foreignKey:ParentTable)
+    Xunit.Assert.Equal("CustId", foreignKey:ParentTag)
+    Xunit.Assert.False(foreignKey:Candidate)
+    FOREACH VAR clause IN <STRING>{"FOREIGN KEY id REFERENCES parent", "FOREIGN KEY id TAG fk", ;
+        "FOREIGN KEY id TAG fk REFERENCES parent TAG", "REFERENCES parent"}
+        parser := SQLParser.FromCommand("CREATE TABLE child (id I, " + clause + ")")
+        Xunit.Assert.False(parser:ParseCreateTable(OUT VAR _), clause)
+    NEXT
+
     // Duplicate short column names must not throw ArgumentOutOfRangeException.
     parser := SQLParser.FromCommand("CREATE TABLE DupShort (Id I, Id I)")
     IF !parser:ParseCreateTable(OUT VAR dupCreateCtx) .OR. dupCreateCtx:Columns:Count != 2 .OR. ;

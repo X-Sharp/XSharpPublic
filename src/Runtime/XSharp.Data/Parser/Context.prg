@@ -54,6 +54,10 @@ CLASS FoxKeyContext
     PROPERTY Tag AS STRING AUTO
     PROPERTY Collation AS STRING AUTO
     PROPERTY Primary AS LOGIC AUTO
+    PROPERTY ParentTable AS STRING AUTO
+    PROPERTY ParentTag AS STRING AUTO
+    PROPERTY NoDup AS LOGIC AUTO
+    PROPERTY Candidate AS LOGIC GET String.IsNullOrEmpty(SELF:ParentTable) .OR. SELF:Primary .OR. SELF:NoDup
 END CLASS
 
 [DebuggerDisplay("{Name,nq} {FieldType}")];

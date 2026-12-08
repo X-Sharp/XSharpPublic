@@ -45,6 +45,9 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_RecordLength := 2 // 1 byte "pseudo" data + deleted flag
             RETURN lResult
 
+        OVERRIDE METHOD AppendWithSuppliedFields(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+            RETURN SELF:Append(lReleaseLock)
+
 		/// <inheritdoc />
         OVERRIDE METHOD Append(lReleaseLock AS LOGIC) AS LOGIC
             VAR lResult := SUPER:Append(lReleaseLock)

@@ -18,6 +18,9 @@ BEGIN NAMESPACE XSharp.RDD
 CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked
     PRIVATE CONST VFP_BACKLINKSIZE := 262 AS LONG
     PRIVATE oDbcTable       as DbcTable
+    PRIVATE _defaultColumns AS DbfColumn[]
+    PRIVATE _defaultBlocks AS ICodeblock[]
+
     PROTECT _NullColumn     AS DbfNullColumn            // Column definition for _NullFlags, used in DBFVFP driver
     PROTECT _NullCount      AS LONG   // to count the NULL and Length bits for DBFVFP
     CONSTRUCTOR()
@@ -198,6 +201,8 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked
         lOld := XSharp.RuntimeState.AutoOpen
         XSharp.RuntimeState.AutoOpen := FALSE
         SELF:_NullCount := 0
+        SELF:_defaultColumns := NULL
+        SELF:_defaultBlocks := NULL
         lOk := SUPER:Open(info)
         SELF:_lockScheme:Initialize( DbfLockingModel.FoxPro )
         XSharp.RuntimeState.AutoOpen := lOld
@@ -377,6 +382,87 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked
             SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
         ENDIF
         RETURN lOk
+
+    OVERRIDE METHOD AppendWithSuppliedFields(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+        RETURN SELF:_AppendRecord(lReleaseLock, supplied)
+
+    PROTECTED OVERRIDE METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
+        IF SELF:_defaultColumns == NULL
+            SELF:_defaultColumns := SELF:_Fields:OfType<DbfColumn>():Where({ column => ;
+                !(column IS DbfAutoIncrementColumn) .AND. !String.IsNullOrEmpty(column:DefaultValue) }):ToArray()
+            IF SELF:_defaultColumns:Length != 0
+                SELF:_defaultBlocks := ICodeblock[]{SELF:_defaultColumns:Length}
+            ENDIF
+        ENDIF
+        IF SELF:_defaultColumns:Length == 0
+            RETURN buffer
+        ENDIF
+        LOCAL result := buffer AS BYTE[]
+        LOCAL memoBlocks := NULL AS List<INT>
+        VAR workareas := RuntimeState.DataSession
+        VAR previousArea := workareas:CurrentWorkareaNO
+        TRY
+            FOR LOCAL index := 0 AS INT TO SELF:_defaultColumns:Length - 1
+                VAR column := SELF:_defaultColumns[index]
+                IF supplied != NULL .AND. supplied:Invoke(column:Ordinal)
+                    LOOP
+                ENDIF
+                VAR block := SELF:_defaultBlocks[index]
+                IF block == NULL
+                    block := SELF:Compile(column:DefaultValue)
+                    IF block == NULL
+                        THROW Error{"Invalid default expression for " + column:Name}
+                    ENDIF
+                    SELF:_defaultBlocks[index] := block
+                ENDIF
+                VAR value := SELF:EvalBlock(block)
+                IF Object.ReferenceEquals(result, buffer)
+                    result := (BYTE[])buffer:Clone()
+                ENDIF
+                IF SELF:_NullColumn != NULL
+                    SELF:_NullColumn:GetValue(result)
+                ENDIF
+                IF column:IsMemo .AND. value != NULL .AND. value != DBNull.Value
+                    IF !(SELF:_Memo IS FPTMemo VAR memo) .OR. !memo:IsOpen
+                        THROW Error{"Could not apply default to " + column:Name}
+                    ENDIF
+                    VAR bytes := IIF(column:IsBinary, (BYTE[])value, memo:EncodeValue(value))
+                    // A staged row has no old block. Never reuse the current row's block.
+                    VAR blockNumber := memo:_area:PutBlock(0, bytes)
+                    IF blockNumber <= 0
+                        THROW Error{"Could not apply default to " + column:Name}
+                    ENDIF
+                    IF memoBlocks == NULL
+                        memoBlocks := List<INT>{}
+                    ENDIF
+                    memoBlocks:Add(blockNumber)
+                    value := blockNumber
+                ENDIF
+                IF !column:PutValue(value, result)
+                    THROW Error{"Could not apply default to " + column:Name}
+                ENDIF
+                IF SELF:_NullColumn != NULL
+                    SELF:_NullColumn:PutValue(0, result)
+                    SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+                ENDIF
+            NEXT
+            IF SELF:_NullColumn != NULL .AND. !Object.ReferenceEquals(result, buffer)
+                SELF:_NullColumn:GetValue(result)
+            ENDIF
+            RETURN result
+        CATCH
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+            ENDIF
+            IF memoBlocks != NULL .AND. SELF:_Memo IS FPTMemo VAR memo
+                FOREACH VAR blockNumber IN memoBlocks
+                    memo:DeleteBlock(blockNumber)
+                NEXT
+            ENDIF
+            THROW
+        FINALLY
+            workareas:CurrentWorkareaNO := previousArea
+        END TRY
 
     OVERRIDE PROTECTED METHOD _writeRecord() AS LOGIC
         // Write VFP Null flags, if any

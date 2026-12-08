@@ -83,19 +83,13 @@ FUNCTION __SqlInsertMemVar(sTable AS STRING) AS LOGIC
         RETURN FALSE
     ENDIF
     VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT FROM MEMVAR target")
-    SqlWorkarea.AppendChecked(targetRdd, TRUE)
+    SqlWorkarea.AppendChecked(targetRdd, TRUE, { position => FoxEmbeddedSQL.TryGetInsertMemVar(targetRdd:GetField(position), OUT VAR _) })
     TRY
         LOCAL nMax := targetRdd:FieldCount AS LONG
         FOR LOCAL nFld := 1 AS LONG TO nMax
             VAR fieldInfo := targetRdd:GetField(nFld)
-            IF !String.IsNullOrEmpty(fieldInfo:Alias) .AND. XSharp.MemVar.TryGet(fieldInfo:Alias, OUT VAR aliasValue)
-                IF !IsNil(aliasValue)
-                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, fieldInfo, aliasValue, FALSE)
-                ENDIF
-            ELSEIF XSharp.MemVar.TryGet(fieldInfo:Name, OUT VAR nameValue)
-                IF !IsNil(nameValue)
-                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, fieldInfo, nameValue, FALSE)
-                ENDIF
+            IF FoxEmbeddedSQL.TryGetInsertMemVar(fieldInfo, OUT VAR value)
+                FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, fieldInfo, value, FALSE)
             ENDIF
         NEXT
     FINALLY
@@ -116,17 +110,25 @@ FUNCTION __SqlInsertFromObject(sTable AS STRING, oValues AS OBJECT) AS LOGIC
         RETURN FALSE
     ENDIF
     VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT FROM NAME target")
-    SqlWorkarea.AppendChecked(targetRdd, TRUE)
+    LOCAL propertyNames := NULL AS List<STRING>
+    IF oValues IS XSharp.VFP.Empty VAR eValue
+        SqlWorkarea.AppendChecked(targetRdd, TRUE, ;
+            { position => eValue:Properties:Any({ prop => targetRdd:FieldIndex(prop:Name) == position }) })
+    ELSE
+        propertyNames := FoxEmbeddedSQL.CollectObjectPropertyNames(oValues)
+        SqlWorkarea.AppendChecked(targetRdd, TRUE, ;
+            { position => propertyNames:Any({ name => targetRdd:FieldIndex(name) == position }) })
+    ENDIF
     TRY
-        IF oValues IS XSharp.VFP.Empty VAR eValue
-            FOREACH VAR prop IN eValue:Properties
+        IF oValues IS XSharp.VFP.Empty VAR emptyValue
+            FOREACH VAR prop IN emptyValue:Properties
                 VAR pos := targetRdd:FieldIndex(prop:Name)
                 IF pos > 0
                     FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, pos, targetRdd:GetField(pos), prop:Value, FALSE)
                 ENDIF
             NEXT
         ELSE
-            FOREACH VAR propName IN FoxEmbeddedSQL.CollectObjectPropertyNames(oValues)
+            FOREACH VAR propName IN propertyNames
                 VAR pos := targetRdd:FieldIndex(propName)
                 IF pos > 0
                     VAR propValue := IVarGet(oValues, propName)
@@ -157,7 +159,7 @@ FUNCTION __SqlInsertFromArray(sTable AS STRING, aValues AS ARRAY) AS LOGIC
         LOCAL rowCount := foxArr:Rows AS LONG
         LOCAL colCount := Math.Min(fieldCount, foxArr:Columns) AS LONG
         FOR LOCAL row := 1 AS LONG TO rowCount
-            SqlWorkarea.AppendChecked(targetRdd, TRUE)
+            SqlWorkarea.AppendChecked(targetRdd, TRUE, { position => position <= colCount })
             TRY
                 FOR LOCAL col := 1 AS LONG TO colCount
                     FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, col, targetRdd:GetField(col), ;
@@ -177,7 +179,7 @@ FUNCTION __SqlInsertFromArray(sTable AS STRING, aValues AS ARRAY) AS LOGIC
             ENDIF
             LOCAL rowValues := (ARRAY)rowElement AS ARRAY
             LOCAL colCount := (LONG)Math.Min((DWORD)fieldCount, ALen(rowValues)) AS LONG
-            SqlWorkarea.AppendChecked(targetRdd, TRUE)
+            SqlWorkarea.AppendChecked(targetRdd, TRUE, { position => position <= colCount })
             TRY
                 FOR LOCAL col := 1 AS LONG TO colCount
                     FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, col, targetRdd:GetField(col), ;
@@ -189,9 +191,9 @@ FUNCTION __SqlInsertFromArray(sTable AS STRING, aValues AS ARRAY) AS LOGIC
             insertedCount++
         NEXT
     ELSE
-        SqlWorkarea.AppendChecked(targetRdd, TRUE)
+        LOCAL nMax := (LONG)Math.Min((DWORD)fieldCount, ALen(aValues)) AS LONG
+        SqlWorkarea.AppendChecked(targetRdd, TRUE, { position => position <= nMax })
         TRY
-            LOCAL nMax := (LONG)Math.Min((DWORD)fieldCount, ALen(aValues)) AS LONG
             FOR LOCAL nFld := 1 AS LONG TO nMax
                 FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, targetRdd:GetField(nFld), ;
                     aValues[(DWORD)nFld], FALSE)
@@ -224,7 +226,7 @@ FUNCTION __SqlInsertValues(sTable AS STRING, aFields AS ARRAY, aValues AS ARRAY)
     ENDIF
     VAR columns := FoxEmbeddedSQL.BindInsertColumns(targetRdd, aFields, valueCount)
 
-    SqlWorkarea.AppendChecked(targetRdd, TRUE)
+    SqlWorkarea.AppendChecked(targetRdd, TRUE, { position => columns:Any({ col => col:Key == position }) })
     TRY
         FOR LOCAL i := 1 AS LONG TO valueCount
             FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, columns[i]:Key, columns[i]:Value, ;
@@ -278,7 +280,7 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
                     values[columnIndex] := USUAL{resultRdd:GetValue(columnIndex)}
                 NEXT
 
-                SqlWorkarea.AppendChecked(targetRdd, TRUE)
+                SqlWorkarea.AppendChecked(targetRdd, TRUE, { position => columns:Any({ col => col:Key == position }) })
                 TRY
                     FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
                         FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, columns[columnIndex]:Key, ;
@@ -622,6 +624,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN records
 
+    STATIC METHOD TryGetInsertMemVar(field AS RddFieldInfo, value OUT USUAL) AS LOGIC
+        IF !String.IsNullOrEmpty(field:Alias) .AND. XSharp.MemVar.TryGet(field:Alias, OUT value)
+            RETURN !IsNil(value)
+        ENDIF
+        RETURN XSharp.MemVar.TryGet(field:Name, OUT value) .AND. !IsNil(value)
+
     STATIC METHOD CreateTableCursor(oTable AS FoxCreateTableContext) AS LOGIC
         IF oTable != NULL
             VAR fields := List<SqlFieldDefinition>{oTable:Columns:Count}
@@ -664,7 +672,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     DbFieldInfo(DBS_CAPTION, nI, oTable:Columns[nI - 1]:Caption)
                 NEXT
                 IF oTable:IsCursor
-                    ApplyCursorFieldNames(SqlWorkarea.GetRddRequired(cAlias, "created cursor"), fields)
+                    VAR rdd := SqlWorkarea.GetRddRequired(cAlias, "created cursor")
+                    FOR LOCAL index := 1 AS INT TO fields:Count
+                        VAR expression := oTable:Columns[index - 1]:DefaultValue
+                        IF !String.IsNullOrEmpty(expression)
+                            rdd:GetField(index):DefaultValue := expression
+                        ENDIF
+                    NEXT
+                    ApplyCursorFieldNames(rdd, fields)
                     DbInfo(DBI_ISTEMPORARY, TRUE)
                 ENDIF
                 initialized := TRUE
@@ -693,6 +708,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR aliasName := Path.GetFileNameWithoutExtension(table:Name)
         VAR tableName := IIF(String.IsNullOrEmpty(table:LongName), aliasName, table:LongName)
         VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+        VAR defaults := table:Columns:Select({col => col:DefaultValue}):ToArray()
+        IF (database == NULL .OR. table:Free) .AND. defaults:Any({expression => !String.IsNullOrEmpty(expression)})
+            THROW Error{"DEFAULT requires a database table or cursor"}
+        ENDIF
         IF database != NULL .AND. ((!table:Free .AND. database:FindTable(tableName) != NULL) .OR. ;
             FindRegistrationByPath(database, path) != NULL)
             THROW Error{"A database table already uses the name or path " + tableName}
@@ -724,7 +743,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             opening := TRUE
             LOCAL openResult := { => OpenCreatedTable(table, path, aliasName) } AS System.Action
             IF database != NULL .AND. !table:Free
-                XSharp.RDD.DbcManager.ReplaceTableRegistration(database, NULL, path, tableName, longNames, openResult)
+                XSharp.RDD.DbcManager.ReplaceTableRegistration(database, NULL, path, tableName, longNames, openResult, defaults)
             ELSE
                 openResult()
             ENDIF
@@ -775,6 +794,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR readOnly := (LOGIC)rdd:Info(DBI_READONLY, NULL)
         VAR temporary := rdd:Info(DBI_ISTEMPORARY, NULL)
         VAR originalSchema := ReadSqlSchema(rdd)
+        LOCAL defaults := NULL AS STRING[]
+        IF temporary IS LOGIC VAR isTemporary .AND. isTemporary
+            defaults := Enumerable.Range(1, rdd:FieldCount):Select({ position => rdd:GetField(position):DefaultValue }):ToArray()
+        ENDIF
         RETURN { =>
             VAR restored := SqlWorkarea.TryGetRdd(aliasName)
             IF restored == NULL
@@ -786,6 +809,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             IF temporary IS LOGIC VAR wasTemporary .AND. wasTemporary
                 ApplyCursorFieldNames(restored, originalSchema)
+                FOR LOCAL position := 1 AS INT TO defaults:Length
+                    IF !String.IsNullOrEmpty(defaults[position])
+                        restored:GetField(position):DefaultValue := defaults[position]
+                    ENDIF
+                NEXT
                 restored:Info(DBI_ISTEMPORARY, TRUE)
             ENDIF
             restored:GoTo(record)
@@ -1232,6 +1260,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOCAL oldField := oldFields:FirstOrDefault({f => String.Equals(f:Name, field:Name, StringComparison.OrdinalIgnoreCase)}) AS RddFieldInfo
                 IF oldField != NULL
                     field:Caption := oldField:Caption
+                    IF wasTemporary .AND. !String.IsNullOrEmpty(oldField:DefaultValue)
+                        field:DefaultValue := oldField:DefaultValue
+                    ENDIF
                 ELSEIF table:Mode == FoxAlterMode.AddColumn
                     field:Caption := column:Caption
                 ENDIF

@@ -413,6 +413,10 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_Found := lFound .AND. ! SELF:EoF
             RETURN result
 
+        /// <summary>Appends a row, allowing drivers to skip defaults for fields supplied by the caller.</summary>
+        VIRTUAL METHOD AppendWithSuppliedFields(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+            RETURN SELF:Append(lReleaseLock)
+
             /// <inheritdoc />
         VIRTUAL METHOD Append(lReleaseLock AS LOGIC) AS LOGIC
             THROW NotImplementedException{__ENTITY__}

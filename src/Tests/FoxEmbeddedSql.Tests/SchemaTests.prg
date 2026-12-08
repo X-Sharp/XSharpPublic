@@ -64,6 +64,88 @@ FUNCTION TestCreate() AS VOID
 
     RETURN
 
+FUNCTION TestCreateDefaults() AS VOID
+    CREATE CURSOR default_rows (id I, qty I NULL DEFAULT (3 + 4), label C(10) DEFAULT "new")
+    INSERT INTO default_rows (id) VALUES (10)
+    Xunit.Assert.Equal(7, (INT)FieldGet(2))
+    Xunit.Assert.Equal("new", AllTrim((STRING)FieldGet(3)))
+    INSERT INTO default_rows VALUES (11, NULL, "given")
+    Xunit.Assert.True(IsNull(FieldGet(2)))
+    Xunit.Assert.Equal("given", AllTrim((STRING)FieldGet(3)))
+    APPEND BLANK
+    Xunit.Assert.Equal(7, (INT)FieldGet(2))
+    LOCAL values := {12} AS ARRAY
+    INSERT INTO default_rows FROM ARRAY values
+    Xunit.Assert.Equal(7, (INT)FieldGet(2))
+    CREATE CURSOR default_src (id I)
+    INSERT INTO default_src VALUES (13)
+    INSERT INTO default_rows (id) SELECT id FROM default_src
+    SELECT default_rows
+    GO BOTTOM
+    Xunit.Assert.Equal(7, (INT)FieldGet(2))
+
+    LOCAL id := 14 AS INT
+    INSERT INTO default_rows FROM MEMVAR
+    Xunit.Assert.Equal(id, (INT)FieldGet(1))
+    Xunit.Assert.Equal(7, (INT)FieldGet(2))
+    VAR obj := XSharp.VFP.Empty{}
+    AddProperty(obj, "id", 15)
+    AddProperty(obj, "label", "object")
+    INSERT INTO default_rows FROM NAME obj
+    Xunit.Assert.Equal(7, (INT)FieldGet(2))
+    Xunit.Assert.Equal("object", AllTrim((STRING)FieldGet(3)))
+
+    PRIVATE sqlDefaultSeed
+    sqlDefaultSeed := 17
+    CREATE CURSOR default_expr (id I, note M DEFAULT "default memo", qty I DEFAULT m.sqlDefaultSeed)
+    APPEND BLANK
+    Xunit.Assert.Equal(17, (INT)FieldGet(3))
+    Xunit.Assert.Equal("default memo", (STRING)FieldGet(2))
+    REPLACE note WITH "original"
+    sqlDefaultSeed := 19
+    APPEND BLANK
+    Xunit.Assert.Equal(19, (INT)FieldGet(3))
+    GO TOP
+    Xunit.Assert.Equal("original", (STRING)FieldGet(2))
+    sqlDefaultSeed := "invalid"
+    INSERT INTO default_expr (id, qty) VALUES (16, 5)
+    LOCAL appendFailed := FALSE AS LOGIC
+    TRY
+        INSERT INTO default_expr (id) VALUES (17)
+    CATCH
+        appendFailed := TRUE
+    END TRY
+    Xunit.Assert.True(appendFailed)
+    Xunit.Assert.Equal(3, (INT)RecCount())
+    Xunit.Assert.Equal("DEFAULT_EXPR", Alias())
+    sqlDefaultSeed := 21
+    APPEND BLANK
+    Xunit.Assert.Equal(21, (INT)FieldGet(3))
+
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "DefaultSchema.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("DefaultSchema")
+    CREATE TABLE DefaultTable NAME LongDefaultTable (id I AUTOINC DEFAULT 99, qty I DEFAULT 8)
+    VAR registered := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("LongDefaultTable")
+    Xunit.Assert.Equal("8", registered:Fields[1]:Properties:GetValue<STRING>(XSharp.RDD.DatabasePropertyType.DefaultValue):Trim())
+    VAR tablePath := (STRING)DbInfo(DBI_FULLPATH)
+    USE IN DefaultTable
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "DefaultTable", TRUE, FALSE))
+    APPEND BLANK
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    Xunit.Assert.Equal(8, (INT)FieldGet(2))
+    LOCAL rejected := FALSE AS LOGIC
+    TRY
+        CREATE TABLE DefaultFree FREE (qty I DEFAULT 8)
+    CATCH
+        rejected := TRUE
+    END TRY
+    Xunit.Assert.True(rejected)
+    Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.Combine(SetDefault(), "DefaultFree.dbf")))
+    Xunit.Assert.Equal("DEFAULTTABLE", Alias())
+    RETURN
+
 FUNCTION TestCreateAutoIncrement() AS VOID
     CREATE CURSOR autokeys (DefaultId I AUTOINC, ZeroId I AUTOINC NEXTVALUE 0, ;
         OffsetId I AUTOINC NEXTVALUE - 4 STEP + 255, Label C(8))

@@ -93,6 +93,12 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD CreateDefaults() AS VOID
+            RunInEmbeddedSqlScope({ => TestCreateDefaults() }, FALSE)
+            RunInEmbeddedSqlScope({ => TestCreateDefaults() }, TRUE)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD CreateAutoIncrement() AS VOID
             RunInEmbeddedSqlScope({ => TestCreateAutoIncrement() }, FALSE)
             RETURN

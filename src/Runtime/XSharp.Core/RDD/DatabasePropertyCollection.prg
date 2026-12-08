@@ -56,15 +56,18 @@ CLASS XSharp.RDD.DatabasePropertyCollection INHERIT Dictionary<DatabasePropertyT
         TRY
             SELF:Clear()
             VAR pos := 8
-            DO WHILE pos < bProps:Length-10 // 4 for length, 4 for type, 2 for prop#
+            DO WHILE pos <= bProps:Length - 7
                 VAR len     := BitConverter.ToInt32(bProps, pos)
+                IF len < 7 .OR. len > bProps:Length - pos
+                    EXIT
+                ENDIF
                 //VAR type := (Int) bProps[4]
                 VAR prop    := BuffToShortFox(bProps, pos+5)
                 var dbProp  := (DatabasePropertyType) prop
                 var expectedType := DatabasePropertyValType(prop)
                 SWITCH expectedType
                 CASE "L"
-                    var lValue   := bProps[pos+7] != 0
+                    var lValue   := len > 7 .AND. bProps[pos+7] != 0
                     SELF:Add(dbProp, lValue)
                 CASE "N"
                     local nValue as LONG
@@ -120,11 +123,12 @@ CLASS XSharp.RDD.DatabasePropertyCollection INHERIT Dictionary<DatabasePropertyT
                 LOCAL nLen  := 7 AS LONG
                 LOCAL oData := SELF[key] AS OBJECT
                 IF oData IS STRING var sData
-                    nLen  += sData:Length
+                    VAR bytes := RuntimeState.WinEncoding:GetBytes(sData)
+                    nLen += bytes:Length
                     oWriter:Write(nLen)
                     oWriter:Write(bTrue)
                     oWriter:Write(SwapBytes(nType))
-                    oWriter:Write(RuntimeState.WinEncoding:GetBytes(sData))
+                    oWriter:Write(bytes)
 
                 ELSEIF oData IS LONG VAR liValue
                     nLen    += 4

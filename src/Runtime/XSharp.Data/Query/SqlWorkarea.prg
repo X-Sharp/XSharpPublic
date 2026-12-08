@@ -137,9 +137,16 @@ INTERNAL STATIC CLASS SqlWorkarea
         info:Last := last
         RETURN rdd:Seek(info)
 
-    INTERNAL STATIC METHOD AppendChecked(rdd AS IRdd, releaseLocks := TRUE AS LOGIC) AS VOID
+    INTERNAL STATIC METHOD AppendChecked(rdd AS IRdd, releaseLocks := TRUE AS LOGIC, ;
+        supplied := NULL AS System.Predicate<INT>) AS VOID
         RuntimeState.LastRddError := NULL
-        IF !rdd:Append(releaseLocks)
+        LOCAL appended AS LOGIC
+        IF supplied != NULL .AND. rdd IS Workarea VAR area
+            appended := area:AppendWithSuppliedFields(releaseLocks, supplied)
+        ELSE
+            appended := rdd:Append(releaseLocks)
+        ENDIF
+        IF !appended
             ThrowRddError("DbAppend", rdd:Alias)
         ENDIF
         RETURN

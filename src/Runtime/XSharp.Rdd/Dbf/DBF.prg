@@ -331,6 +331,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         // Append and Delete
     /// <inheritdoc />
     OVERRIDE METHOD Append(lReleaseLock AS LOGIC) AS LOGIC
+        RETURN SELF:_AppendRecord(lReleaseLock, NULL)
+
+    PROTECTED METHOD _AppendRecord(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
         LOCAL isOK := FALSE AS LOGIC
         IF SELF:IsOpen
             IF !SELF:_CheckReadOnlyWrite()
@@ -356,7 +359,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                         LOCAL prepared := FALSE AS LOGIC
                         TRY
                             stagedBuffer := SELF:_PrepareAutoIncrementRecord(OUT exhaustedField)
-                            prepared := exhaustedField == NULL
+                            IF exhaustedField == NULL
+                                stagedBuffer := SELF:_ApplyAppendDefaults(stagedBuffer, supplied)
+                                prepared := TRUE
+                            ENDIF
                         FINALLY
                             IF !prepared
                                 TRY
@@ -416,6 +422,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ENDIF
         //
         RETURN isOK
+
+    PROTECTED VIRTUAL METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
+        RETURN buffer
 
     PRIVATE METHOD _PrepareAutoIncrementRecord(exhaustedField OUT DbfAutoIncrementColumn) AS BYTE[]
         exhaustedField := NULL

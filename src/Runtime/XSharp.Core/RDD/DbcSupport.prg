@@ -188,7 +188,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN AddTable(cFileName, cLongName, aLongFieldNames, FALSE)
 
         PRIVATE STATIC METHOD AddTable(cFileName AS STRING, cLongName AS STRING, aLongFieldNames AS List<STRING>, ;
-            preserveLocks AS LOGIC) AS LOGIC
+            preserveLocks AS LOGIC, defaults := NULL AS STRING[]) AS LOGIC
             // ── Validate pre-conditions ────────────────────────────────────────
             LOCAL oActiveDbc := DbcManager.ActiveDatabase AS DbcDatabase
             IF oActiveDbc == NULL_OBJECT
@@ -242,7 +242,7 @@ BEGIN NAMESPACE XSharp.RDD
 
             // ── Register Table + Field records in the DBC, then write the backlink
             TRY
-                lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, preserveLocks)
+                lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, preserveLocks, defaults)
 
                 IF lOk
                     // Back in the user session with area = the DBF.
@@ -268,13 +268,18 @@ BEGIN NAMESPACE XSharp.RDD
         /// <summary>Replaces a table registration and rolls back catalog updates on failure.</summary>
         PUBLIC STATIC METHOD ReplaceTableRegistration(database AS DbcDatabase, previous AS DbcTable, ;
             fileName AS STRING, name AS STRING, fields AS List<STRING>, openResult AS System.Action) AS VOID
+            ReplaceTableRegistration(database, previous, fileName, name, fields, openResult, NULL)
+            RETURN
+
+        PUBLIC STATIC METHOD ReplaceTableRegistration(database AS DbcDatabase, previous AS DbcTable, ;
+            fileName AS STRING, name AS STRING, fields AS List<STRING>, openResult AS System.Action, defaults AS STRING[]) AS VOID
             VAR callerSession := RuntimeState.Workareas
             RunCatalogChange(database, { catalog, retired =>
                 IF previous != NULL
                     RetireCatalogRecords(catalog, previous:ObjectID, retired)
                 ENDIF
                 RuntimeState.SetDataSession(callerSession)
-                IF !AddTable(fileName, name, fields, TRUE)
+                IF !AddTable(fileName, name, fields, TRUE, defaults)
                     THROW Error{"Could not register database table " + name}
                 ENDIF
                 openResult()
@@ -399,7 +404,7 @@ BEGIN NAMESPACE XSharp.RDD
         /// Called from both <c>AddTable</c> overloads so the write logic is not duplicated.
         /// </summary>
         PRIVATE STATIC METHOD _RegisterTableInDbc(oActiveDbc AS DbcDatabase, ;
-                cLongName AS STRING, aFieldNames AS List<STRING>, cFileName AS STRING, preserveLocks AS LOGIC) AS LOGIC
+                cLongName AS STRING, aFieldNames AS List<STRING>, cFileName AS STRING, preserveLocks AS LOGIC, defaults AS STRING[]) AS LOGIC
             RETURN DbcManager.DoForDatabase({ =>
                 LOCAL nOld AS DWORD
                 CoreDb.Select(oActiveDbc:Area, OUT nOld)
@@ -425,9 +430,18 @@ BEGIN NAMESPACE XSharp.RDD
                 ENDIF
 
                 // ── Field records — one per column in DBF position order ────────
+                LOCAL fieldIndex := 0 AS INT
                 FOREACH VAR cFldName IN aFieldNames
                     nNextId += 1
                     _writeRecord(<OBJECT>{ nNextId, nTableId, DbcObject.NAME_FIELD, cFldName }, preserveLocks)
+                    IF defaults != NULL .AND. !String.IsNullOrEmpty(defaults[fieldIndex])
+                        VAR fieldProps := DatabasePropertyCollection{}
+                        fieldProps:Add(DatabasePropertyType.DefaultValue, defaults[fieldIndex])
+                        IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, fieldProps:SaveToMemo())
+                            THROW Error{"Could not write default for " + cFldName}
+                        ENDIF
+                    ENDIF
+                    fieldIndex++
                 NEXT
 
                 IF !CoreDb.Commit()

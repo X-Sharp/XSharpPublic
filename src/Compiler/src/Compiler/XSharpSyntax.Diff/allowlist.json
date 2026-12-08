@@ -1,0 +1,912 @@
+[
+  {
+    "files": "**",
+    "area": "Locals",
+    "field": "span.start",
+    "rule": "Value",
+    "delta": 1,
+    "reason": "Q10: SourceWalker.ParseLocals shifts the character offsets (TextInterval) of the locals by the member's Interval.Start + 1 (SourceWalker.prg:107), so XsParser's span.start is exactly one more than the offset of the local's first token; line and column are not shifted. The adapter writes the token offset. delta 1 keeps every other offset difference a mismatch."
+  },
+  {
+    "files": "**",
+    "area": "Locals",
+    "field": "span.stop",
+    "rule": "Value",
+    "delta": 1,
+    "reason": "Q10: SourceWalker.ParseLocals shifts the character offsets (TextInterval) of the locals by the member's Interval.Start + 1 (SourceWalker.prg:107), so XsParser's span.stop is exactly one more than the offset of the local's last character. The adapter writes the token offset. delta 1 keeps every other offset difference a mismatch."
+  },
+  {
+    "files": "**",
+    "area": "Locals",
+    "field": "span.startLine",
+    "rule": "Value",
+    "delta": 1,
+    "reason": "Q17: SourceWalker.ParseLocals prefixes the member source with the SourceCode of every preprocessor/attribute entity before it and, for a class member, the class header, and subtracts one line per prefix (SourceWalker.prg:114-117, 125-128, 140); a prefix whose SourceCode spans several lines (an attribute with ';' continuation before CLASS, a multi-line #command) leaves the local's line too high by the extra lines. Run 1: 1,427 of 1,430 line shifts equal the newlines in those SourceCode texts (the other 3 are local mismatches of another cause). The adapter writes the token line."
+  },
+  {
+    "files": "**",
+    "area": "Locals",
+    "field": "span.endLine",
+    "rule": "Value",
+    "delta": 1,
+    "reason": "Q17: SourceWalker.ParseLocals subtracts one line per prefixed SourceCode (SourceWalker.prg:114-117, 125-128, 140) although a multi-line prefix (attribute with ';' before CLASS, multi-line #command) has more; the local's line is too high by the extra lines. See the span.startLine entry. The adapter writes the token line."
+  },
+  {
+    "files": "**",
+    "area": "Locals",
+    "field": "span.startLine",
+    "rule": "Value",
+    "delta": 2,
+    "reason": "Q17 with a prefix of three lines (e.g. two attribute lines continued with ';' before CLASS): SourceWalker.ParseLocals counts it as one line (SourceWalker.prg:125-128). See the delta 1 entry."
+  },
+  {
+    "files": "**",
+    "area": "Locals",
+    "field": "span.endLine",
+    "rule": "Value",
+    "delta": 2,
+    "reason": "Q17 with a prefix of three lines (e.g. two attribute lines continued with ';' before CLASS): SourceWalker.ParseLocals counts it as one line (SourceWalker.prg:125-128). See the delta 1 entry."
+  },
+  {
+    "files": "**",
+    "area": "Locals",
+    "field": "localKind",
+    "rule": "Value",
+    "old": "As",
+    "new": "Is",
+    "reason": "Q2: XsParser.ParseLocalVar accepts LOCAL y IS Foo but never sets LocalType.Is, so the local is As; the adapter writes Is."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "rule": "Value",
+    "old": "0",
+    "new": "As",
+    "reason": "Q1: XsParser leaves ParamType 0 for a parameter without AS/REF/OUT/IN/PARAMS (XsParser.prg ParseParameterList), also under the Clipper calling convention of a constructor (Q18); the adapter writes As. Only the paramKind fields of parameters have the values 0 and As."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Constructor",
+    "field": "callingConvention",
+    "rule": "Value",
+    "old": "",
+    "new": ".+",
+    "reason": "Q18: XsParser.ParseConstructor reads the calling convention (XsParser.prg:2065, VAR callconv := SELF:ParseCallingConvention()) but never assigns it to the member and does not apply the Clipper parameter rule; the adapter writes the written convention (STRICT, CLIPPER, ...)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Include",
+    "field": "span.stop",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): XsParser does not end a preprocessor pseudo-entity on its own line; the next real entity ends it at the last default-channel token before that entity (XsParser.prg:258-268, often stop < start, or the first token of the file when none precedes it), the last entity of a file is extended to EOF (XsParser.prg:432). Run 1: all 244 span diffs of pseudo-entities are of these two kinds. The adapter writes the directive's own range."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Include",
+    "field": "span.endLine",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Include span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Include",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Include span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Define",
+    "field": "span.stop",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#define) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Include span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Define",
+    "field": "span.endLine",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#define) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Include span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Define",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#define) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Include span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Undefine",
+    "field": "span.stop",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#undef) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Include span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Undefine",
+    "field": "span.endLine",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#undef) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Include span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Undefine",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#undef) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Include span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Command",
+    "field": "span.stop",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#command) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432); for a #command continued over several lines the last default-channel token before the next entity can lie inside or before the directive. See the Include span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Command",
+    "field": "span.endLine",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#command) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Command span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Command",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#command) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Command span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "XCommand",
+    "field": "span.stop",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#xcommand) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Command span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "XCommand",
+    "field": "span.endLine",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#xcommand) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Command span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "XCommand",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#xcommand) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Command span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Translate",
+    "field": "span.stop",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#translate) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Command span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Translate",
+    "field": "span.endLine",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#translate) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Command span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Translate",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#translate) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Command span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "XTranslate",
+    "field": "span.stop",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#xtranslate) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Command span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "XTranslate",
+    "field": "span.endLine",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#xtranslate) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Command span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "XTranslate",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "reason": "Q6/Q14(b): end of a preprocessor pseudo-entity (#xtranslate) taken from the next entity or EOF in XsParser (XsParser.prg:258-268, 432). See the Command span.stop entry."
+  },
+  {
+    "files": "src/Runtime/**",
+    "area": "Entities",
+    "field": "span.stop",
+    "rule": "Value",
+    "delta": -2,
+    "reason": "Q19/Q14(a): XsParser ends an entity at its last token instead of the EOS (CRLF) after it when the next entity has an XML doc comment (Parse keeps tokenBefore = LastToken, the token before the EOS after a statement or one-line declaration, because no trivia of the next entity lies before its doc comment line: XsParser.prg:173, 220-224), or when a pseudo-entity follows (ParsePPLine adds to the EntityList without WithEnd, Q14(a)). Every other entity followed by an entity ends at the EOS (XsParser.prg:258-268), which the adapter mirrors. Narrowed to src/Runtime/** where the documented code is: diff run 1 had 673 of its 676 delta -2 stop diffs there (Q19 656, Q14(a) 19, 1 other in total); the 3 CompilerTests ones stay mismatches. The delta cannot tell Q19 from another end at the last token, see report-1 section 8."
+  },
+  {
+    "files": "src/Runtime/**",
+    "area": "Entities",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "delta": -2,
+    "reason": "Q19/Q14(a): the end column of the same diffs as the span.stop delta -2 entry (end at the last token, not after the CRLF EOS), narrowed to src/Runtime/**. Diff run 1: of the 685 delta -2 endColumn diffs, 657 belong to elements with a delta -2 stop diff; 28 are Q3/Q4 ends (XsParser bugs as well) whose column happens to differ by 2 - 17 of these are in src/Runtime and still match this entry (report-1 section 8)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Class",
+    "field": "namespace",
+    "rule": "Value",
+    "old": "[^.]+",
+    "new": ".+\\..+",
+    "reason": "Q13: with nested BEGIN NAMESPACE blocks XsParser keeps only the innermost name (BEGIN NAMESPACE ns.One / BEGIN NAMESPACE Two gives Two); the adapter writes the full dotted namespace."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Function",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldNextIsPseudo" ],
+    "reason": "Q14(a): an entity followed by a pseudo-entity (#include, #define, #command, ...) keeps its header range: ParsePPLine adds the pseudo-entity to the EntityList without WithEnd on the entity before it (XsParser.prg:176-178). Condition: the next old entity is a pseudo-entity. Narrowed to Function (members with a body): a single-line Field or Property followed by a pseudo-entity only ends at its last token instead of the EOS (stop delta -2, endColumn delta -3: entry 30 and the two single-line entries below), which is not the header-range formula (task 11 triage)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Method",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldNextIsPseudo" ],
+    "reason": "Q14(a): an entity followed by a pseudo-entity (#include, #define, #command, ...) keeps its header range: ParsePPLine adds the pseudo-entity to the EntityList without WithEnd on the entity before it (XsParser.prg:176-178). Condition: the next old entity is a pseudo-entity. Narrowed to Method (members with a body): a single-line Field or Property followed by a pseudo-entity only ends at its last token instead of the EOS (stop delta -2, endColumn delta -3: entry 30 and the two single-line entries below), which is not the header-range formula (task 11 triage). Known exception: XSharp.VFP.UI/OptionGroup.prg Method Button (last member before '#include' and END CLASS) ends at the end of the #include line, not on its header line; it also has oldIsLastEntity and oldNextHasOtherParent, so no entry can leave it out (its stop, endLine and endColumn match the Method entries and the kindless endLine entry)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Constructor",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldNextIsPseudo" ],
+    "reason": "Q14(a): an entity followed by a pseudo-entity (#include, #define, #command, ...) keeps its header range: ParsePPLine adds the pseudo-entity to the EntityList without WithEnd on the entity before it (XsParser.prg:176-178). Condition: the next old entity is a pseudo-entity. Narrowed to Constructor (members with a body): a single-line Field or Property followed by a pseudo-entity only ends at its last token instead of the EOS (stop delta -2, endColumn delta -3: entry 30 and the two single-line entries below), which is not the header-range formula (task 11 triage)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldNextIsPseudo" ],
+    "reason": "Q14(a): the end line of an entity followed by a pseudo-entity stays on its header line (XsParser.prg:176-178). See the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Function",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldNextIsPseudo" ],
+    "reason": "Q14(a): the end column of an entity followed by a pseudo-entity stays on its header line (XsParser.prg:176-178). Narrowed to Function, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Method",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldNextIsPseudo" ],
+    "reason": "Q14(a): the end column of an entity followed by a pseudo-entity stays on its header line (XsParser.prg:176-178). Narrowed to Method, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Constructor",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldNextIsPseudo" ],
+    "reason": "Q14(a): the end column of an entity followed by a pseudo-entity stays on its header line (XsParser.prg:176-178). Narrowed to Constructor, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Locals",
+    "rule": "ExtraInNew",
+    "when": [ "oldNextIsPseudo" ],
+    "reason": "Q14(a) for locals: the owner is followed by a pseudo-entity, so XsParser keeps its header range (XsParser.prg:176-178), SourceWalker.ParseLocals sees no body and XsParser has none of its locals. Condition evaluated on the owner entity."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.stop",
+    "rule": "Value",
+    "delta": -2,
+    "when": [ "oldNextIsPseudo" ],
+    "reason": "Q14(a) for a single-line entity (Field, one-line Property): followed by a pseudo-entity it keeps its header range (XsParser.prg:176-178), i.e. it ends at its last token and not at the CRLF EOS after it, so Old - New = -2. Entry 30 covers the same end in src/Runtime/** without a condition; this entry covers the other files. Must stay before the Q3/Q12 and Q4 entries: a last entity can be followed by pseudo-entities, and oldNextHasOtherParent is also true when the next entity is a pseudo-entity."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "delta": -3,
+    "when": [ "oldNextIsPseudo" ],
+    "reason": "Q14(a) for a single-line entity followed by a pseudo-entity: the end column of the end at the last token instead of the EOS (XsParser.prg:176-178); the span.stop of the same elements differs by -2 (the entry above, entry 30 in src/Runtime/**). Must stay before the Q3/Q12 and Q4 entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Access",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: XsParser extends the last entity of the file (the last single-line class member, or a FUNCTION with END FUNCTION) to EOF, past END CLASS / END NAMESPACE (XsParser.prg:420-434). Condition: the old entity is the last non-pseudo entity of the file. Narrowed to Access and placed after the Q14(a) entries (a last entity followed only by pseudo-entities is Q14(a), not Q3): Method, Assign and Procedure are left out because the last Method/Assign of 8 Runtime files ends at a trailing #endregion/#endif before END CLASS, not at EOF, and the only Procedure (C968) is followed by a #xcommand (task 11 triage)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Constructor",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: XsParser extends the last entity of the file (the last single-line class member, or a FUNCTION with END FUNCTION) to EOF, past END CLASS / END NAMESPACE (XsParser.prg:420-434). Condition: the old entity is the last non-pseudo entity of the file. Narrowed to Constructor and placed after the Q14(a) entries (a last entity followed only by pseudo-entities is Q14(a), not Q3): Method, Assign and Procedure are left out because the last Method/Assign of 8 Runtime files ends at a trailing #endregion/#endif before END CLASS, not at EOF, and the only Procedure (C968) is followed by a #xcommand (task 11 triage)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Field",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: XsParser extends the last entity of the file (the last single-line class member, or a FUNCTION with END FUNCTION) to EOF, past END CLASS / END NAMESPACE (XsParser.prg:420-434). Condition: the old entity is the last non-pseudo entity of the file. Narrowed to Field and placed after the Q14(a) entries (a last entity followed only by pseudo-entities is Q14(a), not Q3): Method, Assign and Procedure are left out because the last Method/Assign of 8 Runtime files ends at a trailing #endregion/#endif before END CLASS, not at EOF, and the only Procedure (C968) is followed by a #xcommand (task 11 triage)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Function",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: XsParser extends the last entity of the file (the last single-line class member, or a FUNCTION with END FUNCTION) to EOF, past END CLASS / END NAMESPACE (XsParser.prg:420-434). Condition: the old entity is the last non-pseudo entity of the file. Narrowed to Function and placed after the Q14(a) entries (a last entity followed only by pseudo-entities is Q14(a), not Q3): Method, Assign and Procedure are left out because the last Method/Assign of 8 Runtime files ends at a trailing #endregion/#endif before END CLASS, not at EOF, and the only Procedure (C968) is followed by a #xcommand (task 11 triage)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Property",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: XsParser extends the last entity of the file (the last single-line class member, or a FUNCTION with END FUNCTION) to EOF, past END CLASS / END NAMESPACE (XsParser.prg:420-434). Condition: the old entity is the last non-pseudo entity of the file. Narrowed to Property and placed after the Q14(a) entries (a last entity followed only by pseudo-entities is Q14(a), not Q3): Method, Assign and Procedure are left out because the last Method/Assign of 8 Runtime files ends at a trailing #endregion/#endif before END CLASS, not at EOF, and the only Procedure (C968) is followed by a #xcommand (task 11 triage)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Access",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: the end line of the last entity of the file, extended to EOF (XsParser.prg:420-434). Narrowed to Access, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Constructor",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: the end line of the last entity of the file, extended to EOF (XsParser.prg:420-434). Narrowed to Constructor, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Field",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: the end line of the last entity of the file, extended to EOF (XsParser.prg:420-434). Narrowed to Field, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Function",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: the end line of the last entity of the file, extended to EOF (XsParser.prg:420-434). Narrowed to Function, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Property",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: the end line of the last entity of the file, extended to EOF (XsParser.prg:420-434). Narrowed to Property, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Access",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: the end column of the last entity of the file, extended to EOF (XsParser.prg:420-434). Narrowed to Access, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Constructor",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: the end column of the last entity of the file, extended to EOF (XsParser.prg:420-434). Narrowed to Constructor, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Field",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: the end column of the last entity of the file, extended to EOF (XsParser.prg:420-434). Narrowed to Field, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Function",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: the end column of the last entity of the file, extended to EOF (XsParser.prg:420-434). Narrowed to Function, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Property",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12: the end column of the last entity of the file, extended to EOF (XsParser.prg:420-434). Narrowed to Property, see the span.stop entries."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldNextHasOtherParent" ],
+    "reason": "Q4: the last member of a type that another entity follows ends at the EOS after END CLASS: the next entity applies WithEnd(tokenBefore) to the last entity of the EntityList, across the END line (XsParser.prg:250-268). Condition: the old entity has a parent type and the next old entity has another parentPath."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldNextHasOtherParent" ],
+    "reason": "Q4: the end line of the last member of a type, moved past the END line by the next entity's WithEnd (XsParser.prg:250-268). See the span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldNextHasOtherParent" ],
+    "reason": "Q4: the end column of the last member of a type, moved past the END line by the next entity's WithEnd (XsParser.prg:250-268). See the span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Field",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldStopBeforeStart" ],
+    "reason": "Q13 (1): with several field declarators in one statement the first field ends before it starts (XsParser ParseClassVars; fixtures C803, C806). Condition: the old span.stop is lower than span.start."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Field",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldStopBeforeStart" ],
+    "reason": "Q13 (1): the end line of the first of several field declarators, which ends before it starts (C803, C806). See the span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Field",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldStopBeforeStart" ],
+    "reason": "Q13 (1): the end column of the first of several field declarators, which ends before it starts (C803, C806). See the span.stop entry."
+  },
+  {
+    "files": "**",
+    "area": "Locals",
+    "rule": "MissingInNew",
+    "when": [ "oldLocalUnnamed" ],
+    "reason": "Unnamed local: XsParser emits a local without a name (e.g. FoxPro LOCAL ARRAY a(3), C837); the old key ends in |local||n. Condition: the old local has an empty name."
+  },
+  {
+    "files": "**",
+    "area": "Blocks",
+    "rule": "MissingInNew",
+    "when": [ "oldSetCallBlock" ],
+    "reason": "Set(: a statement Set(Set.Path, x) starts a SET accessor block, because ParseBlock starts a block for any line whose first keyword starts a formatting rule (ParseBlock XsParser.prg:1144-1158). Condition: the old block's keyword is SET followed by '('."
+  },
+  {
+    "files": "**",
+    "area": "Locals",
+    "rule": "MissingInNew",
+    "when": [ "oldSetCallValueLocal" ],
+    "reason": "Set(: the Set( call block (ParseBlock XsParser.prg:1144-1158) makes XsParser add the implicit Value local of a SET accessor (XsParser.prg:1029-1041). Condition: the old local is Value and a Set( call block lies in the owner."
+  },
+  {
+    "files": "**",
+    "area": "Locals",
+    "field": "span.startLine",
+    "rule": "Value",
+    "when": [ "lineShiftIsPrefixNewlines" ],
+    "reason": "Q17 with a prefix of 3 lines or more (long #command prefixes): SourceWalker.ParseLocals counts each prefixed SourceCode as one line (SourceWalker.prg:114-140); the shift (deltas 1 and 2 are entries 2-5) equals the newlines in the PP/attribute SourceCode before the member plus the class header. Condition: Old - New is exactly that number."
+  },
+  {
+    "files": "**",
+    "area": "Locals",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "lineShiftIsPrefixNewlines" ],
+    "reason": "Q17 with a prefix of 3 lines or more: the end line of the local, shifted by the newlines of the prefixes (SourceWalker.prg:114-140). See the span.startLine entry."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Namespace",
+    "field": "blockTokens[2]",
+    "rule": "Value",
+    "when": [ "oldNamespaceWithoutEnd" ],
+    "reason": "Q26: XsParser pops a BEGIN NAMESPACE off its entity stack at a FUNCTION/PROCEDURE or another non-member entity (Kind.Namespace has no members, mustPop, XsParser.prg:274-322), so its END NAMESPACE no longer closes it: the namespace keeps no END tokens and the types loop gives it the Q5 end (line before the next type) or, as the last type, the end of the file (XsParser.prg:372-410). Condition: the old Namespace has BEGIN and no END token."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Namespace",
+    "field": "blockTokens[3]",
+    "rule": "Value",
+    "when": [ "oldNamespaceWithoutEnd" ],
+    "reason": "Q26: XsParser pops a BEGIN NAMESPACE off its entity stack at a FUNCTION/PROCEDURE or another non-member entity (Kind.Namespace has no members, mustPop, XsParser.prg:274-322), so its END NAMESPACE no longer closes it: the namespace keeps no END tokens and the types loop gives it the Q5 end (line before the next type) or, as the last type, the end of the file (XsParser.prg:372-410). Condition: the old Namespace has BEGIN and no END token."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Namespace",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldNamespaceWithoutEnd" ],
+    "reason": "Q26: XsParser pops a BEGIN NAMESPACE off its entity stack at a FUNCTION/PROCEDURE or another non-member entity (Kind.Namespace has no members, mustPop, XsParser.prg:274-322), so its END NAMESPACE no longer closes it: the namespace keeps no END tokens and the types loop gives it the Q5 end (line before the next type) or, as the last type, the end of the file (XsParser.prg:372-410). Condition: the old Namespace has BEGIN and no END token. Here: the end of the popped namespace."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Namespace",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldNamespaceWithoutEnd" ],
+    "reason": "Q26: XsParser pops a BEGIN NAMESPACE off its entity stack at a FUNCTION/PROCEDURE or another non-member entity (Kind.Namespace has no members, mustPop, XsParser.prg:274-322), so its END NAMESPACE no longer closes it: the namespace keeps no END tokens and the types loop gives it the Q5 end (line before the next type) or, as the last type, the end of the file (XsParser.prg:372-410). Condition: the old Namespace has BEGIN and no END token. Here: the end of the popped namespace."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Namespace",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldNamespaceWithoutEnd" ],
+    "reason": "Q26: XsParser pops a BEGIN NAMESPACE off its entity stack at a FUNCTION/PROCEDURE or another non-member entity (Kind.Namespace has no members, mustPop, XsParser.prg:274-322), so its END NAMESPACE no longer closes it: the namespace keeps no END tokens and the types loop gives it the Q5 end (line before the next type) or, as the last type, the end of the file (XsParser.prg:372-410). Condition: the old Namespace has BEGIN and no END token. Here: the end of the popped namespace."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldEndsBeforeNextType" ],
+    "reason": "Q5: a type whose range is still one line (single-line DELEGATE, END-less VO class or interface, popped namespace) is extended by XsParser's types loop to column 0 of the line before the next type (XsParser.prg:372-380). Condition: old span.stop is the next type's start - 1, endColumn 0, endLine the next type's start line - 1."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldEndsBeforeNextType" ],
+    "reason": "Q5: a type whose range is still one line (single-line DELEGATE, END-less VO class or interface, popped namespace) is extended by XsParser's types loop to column 0 of the line before the next type (XsParser.prg:372-380). Condition: old span.stop is the next type's start - 1, endColumn 0, endLine the next type's start line - 1."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldEndsBeforeNextType" ],
+    "reason": "Q5: a type whose range is still one line (single-line DELEGATE, END-less VO class or interface, popped namespace) is extended by XsParser's types loop to column 0 of the line before the next type (XsParser.prg:372-380). Condition: old span.stop is the next type's start - 1, endColumn 0, endLine the next type's start line - 1."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "lineEndBeforeNextXmlDoc" ],
+    "reason": "Q19 (generalised):an entity followed by an entity with an XML doc comment ends at its last token, not at the EOS (XsParser.prg:173, 220-224); with a trailing comment on the line the delta is not -2 (entries 30/31). Condition: the next old entity has XML doc, only blanks and comments follow the old stop on its line, and New - Old is the distance to the last character of the line break."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "lineEndBeforeNextXmlDoc" ],
+    "reason": "Q19 (generalised):an entity followed by an entity with an XML doc comment ends at its last token, not at the EOS (XsParser.prg:173, 220-224); with a trailing comment on the line the delta is not -2 (entries 30/31). Condition: the next old entity has XML doc, only blanks and comments follow the old stop on its line, and New - Old is the distance to the last character of the line break."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "EnumMember",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 for enum members:the last enum member of the file is a class member on one line, so XsParser extends it to the last token of the file (XsParser.prg:420-430)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "EnumMember",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 for enum members:the last enum member of the file is a class member on one line, so XsParser extends it to the last token of the file (XsParser.prg:420-430)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "EnumMember",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 for enum members:the last enum member of the file is a class member on one line, so XsParser extends it to the last token of the file (XsParser.prg:420-430)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "customAttributes",
+    "rule": "Value",
+    "old": "^(\\s|//|/\\*|#)[\\s\\S]*\\]\\z",
+    "new": "^\\[[\\s\\S]*\\]\\z",
+    "when": [ "oldCustomAttributesWithTrivia" ],
+    "reason": "Q34 (extends Q7):XsParser writes CustomAttributes as TokensAsString(aAttribs), which includes the leading trivia of the first [ (doc comments, comments, #region lines); the new side writes the attribute lists only. Condition: the old customAttributes does not start with [ (the trivia is in front); the old value starts with white space, a comment or a # line and ends with ], and the new value is attribute lists only ([...]); the new value is frozen by the A line."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Attribute",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 (Q14b) for the Attribute pseudo-entity:a standalone attribute line that is the last entity of the file (an [assembly: ...] line at the end of AssemblyInfo.prg) is extended to the last token of the file by XsParser's post loop (XsParser.prg:420-434); the new side ends it at its ]."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Attribute",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 (Q14b) for the Attribute pseudo-entity:a standalone attribute line that is the last entity of the file (an [assembly: ...] line at the end of AssemblyInfo.prg) is extended to the last token of the file by XsParser's post loop (XsParser.prg:420-434); the new side ends it at its ]."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Attribute",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 (Q14b) for the Attribute pseudo-entity:a standalone attribute line that is the last entity of the file (an [assembly: ...] line at the end of AssemblyInfo.prg) is extended to the last token of the file by XsParser's post loop (XsParser.prg:420-434); the new side ends it at its ]."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Event",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 for events:the last single-line event of the file is a class member on one line, so XsParser extends it to the last token of the file (XsParser.prg:420-430)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Event",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 for events:the last single-line event of the file is a class member on one line, so XsParser extends it to the last token of the file (XsParser.prg:420-430)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Event",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 for events:the last single-line event of the file is a class member on one line, so XsParser extends it to the last token of the file (XsParser.prg:420-430)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "VOStruct",
+    "field": "interfaces",
+    "rule": "Value",
+    "old": "",
+    "new": "",
+    "reason": "Q45: XsParser.ParseVoStruct adds an empty interface to a VOSTRUCT without ALIGN (IF String.IsNullOrEmpty(sAlign) xType:AddInterface(sAlign), an inverted test); the adapter gives a VOSTRUCT no interfaces. The comparer joins the lists with \", \", so XsParser's [\"\"] and the adapter's [] both print as an empty value: a VOStruct interfaces diff whose old and new values are both empty is exactly this pair."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "VODefine",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 for DEFINE:a DEFINE that is the last entity of the file has no END keyword, so XsParser extends it to the last token of the file (XsParser.prg:432-434, !HasEndKeyword)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "VODefine",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 for DEFINE:a DEFINE that is the last entity of the file has no END keyword, so XsParser extends it to the last token of the file (XsParser.prg:432-434, !HasEndKeyword)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "VODefine",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 for DEFINE:a DEFINE that is the last entity of the file has no END keyword, so XsParser extends it to the last token of the file (XsParser.prg:432-434, !HasEndKeyword)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "VOGlobal",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 for GLOBAL:a GLOBAL that is the last entity of the file has no END keyword, so XsParser extends it to the last token of the file (XsParser.prg:432-434, !HasEndKeyword)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "VOGlobal",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 for GLOBAL:a GLOBAL that is the last entity of the file has no END keyword, so XsParser extends it to the last token of the file (XsParser.prg:432-434, !HasEndKeyword)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "VOGlobal",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity" ],
+    "reason": "Q3/Q12 for GLOBAL:a GLOBAL that is the last entity of the file has no END keyword, so XsParser extends it to the last token of the file (XsParser.prg:432-434, !HasEndKeyword)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "entityKind": "Procedure",
+    "field": "blockTokens[0].type",
+    "rule": "Value",
+    "old": "INIT|EXIT",
+    "new": "PROCEDURE",
+    "reason": "Q47: for INIT PROCEDURE / EXIT PROCEDURE XsParser.ParseFuncProc puts the INIT/EXIT token instead of PROCEDURE into BlockTokens; the adapter writes the PROCEDURE keyword. The token's start (blockTokens[0].start) cannot be expressed by old/new or delta alone and keeps the cause rule Q47."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity", "oldStopAtEof" ],
+    "reason": "Q3/Q12 at the end of the file:XsParser extends the last entity of the file to the last token of the file (XsParser.prg:420-434); the old end is at or after the last non-blank character, which is not on an #endregion/#endif/#include line. Covers the kinds entries 43-57, 79-81 and 83-95 do not name (Method, Assign, Destructor, Procedure, ...)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity", "oldStopAtEof" ],
+    "reason": "Q3/Q12 at the end of the file:XsParser extends the last entity of the file to the last token of the file (XsParser.prg:420-434); the old end is at or after the last non-blank character, which is not on an #endregion/#endif/#include line. Covers the kinds entries 43-57, 79-81 and 83-95 do not name (Method, Assign, Destructor, Procedure, ...)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldIsLastEntity", "oldStopAtEof" ],
+    "reason": "Q3/Q12 at the end of the file:XsParser extends the last entity of the file to the last token of the file (XsParser.prg:420-434); the old end is at or after the last non-blank character, which is not on an #endregion/#endif/#include line. Covers the kinds entries 43-57, 79-81 and 83-95 do not name (Method, Assign, Destructor, Procedure, ...)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldStopPastParentEnd" ],
+    "reason": "Q4 past the END line of the type:XsParser ends a member at the token in front of the next entity (WithEnd(tokenBefore), XsParser.prg:250-268), across the END line of its type; the old end is at or after the first token of the parent type's END line. Independent of the next entity (entries 58-60 need one with another parent; R890: the member's next entity is its local procedure)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldStopPastParentEnd" ],
+    "reason": "Q4 past the END line of the type:XsParser ends a member at the token in front of the next entity (WithEnd(tokenBefore), XsParser.prg:250-268), across the END line of its type; the old end is at or after the first token of the parent type's END line. Independent of the next entity (entries 58-60 need one with another parent; R890: the member's next entity is its local procedure)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldStopPastParentEnd" ],
+    "reason": "Q4 past the END line of the type:XsParser ends a member at the token in front of the next entity (WithEnd(tokenBefore), XsParser.prg:250-268), across the END line of its type; the old end is at or after the first token of the parent type's END line. Independent of the next entity (entries 58-60 need one with another parent; R890: the member's next entity is its local procedure)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.stop",
+    "rule": "Value",
+    "when": [ "oldStopInExcludedCode" ],
+    "reason": "Q20: XsParser ends an entity at the last default-channel token in front of the next entity; the EOS of an excluded #if line stays on the default channel, so an excluded region behind the entity's last active token becomes part of it (its last excluded line or the #endif). The new side ends the entity at its last active token. Excluded is the preprocessor's verdict (as XsParser runs it)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endLine",
+    "rule": "Value",
+    "when": [ "oldStopInExcludedCode" ],
+    "reason": "Q20: XsParser ends an entity at the last default-channel token in front of the next entity; the EOS of an excluded #if line stays on the default channel, so an excluded region behind the entity's last active token becomes part of it (its last excluded line or the #endif). The new side ends the entity at its last active token. Excluded is the preprocessor's verdict (as XsParser runs it)."
+  },
+  {
+    "files": "**",
+    "area": "Entities",
+    "field": "span.endColumn",
+    "rule": "Value",
+    "when": [ "oldStopInExcludedCode" ],
+    "reason": "Q20: XsParser ends an entity at the last default-channel token in front of the next entity; the EOS of an excluded #if line stays on the default channel, so an excluded region behind the entity's last active token becomes part of it (its last excluded line or the #endif). The new side ends the entity at its last active token. Excluded is the preprocessor's verdict (as XsParser runs it)."
+  },
+  {
+    "files": "**",
+    "area": "Blocks",
+    "field": "children[2].token.type",
+    "rule": "Value",
+    "old": "UDC_KEYWORD",
+    "new": "ENDSEQUENCE",
+    "reason": "Q100 (C968):the standard headers of XBase++ and Harbour (XbasePPCmd.xh, HarbourCmd.xh) hold #xcommand ENDSEQUENCE [<*any*>] => END SEQUENCE; XsParser's VS preprocessor marks the first match word of a standard-header #command as UDC_KEYWORD and ParseBlock files that token type for the END child of BEGIN SEQUENCE ... RECOVER ... ENDSEQUENCE; the adapter keeps the keyword's own type. Other children indexes and command words keep the cause rule Q100."
+  }
+]

@@ -1,0 +1,316 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_arrays_typed.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "VOGlobal",
+      "name": "t",
+      "modifiers": [
+        "Internal"
+      ],
+      "typeName": "CHAR[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "<CHAR>{ ' ' }",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERNAL  GLOBAL t := <CHAR>{ ' ' } AS CHAR[]",
+      "blockTokens": [
+        {
+          "type": "INTERNAL",
+          "start": 148,
+          "line": 2
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 16,
+        "endLine": 2,
+        "endColumn": 45,
+        "start": 164,
+        "stop": 192
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "g",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL DIM g[2][3] AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 7,
+        "endLine": 3,
+        "endColumn": 26,
+        "start": 200,
+        "stop": 218
+      }
+    },
+    {
+      "kind": "VODefine",
+      "name": "Ones",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "<INT>{1, 1}",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DEFINE Ones := <INT>{1, 1}",
+      "blockTokens": [],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 27,
+        "start": 219,
+        "stop": 245
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Typed",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Typed()",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 247,
+          "line": 6
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 13,
+        "endColumn": 28,
+        "start": 247,
+        "stop": 454
+      }
+    },
+    {
+      "kind": "VOStruct",
+      "name": "Pair",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [
+        "4"
+      ],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "VOSTRUCT Pair ALIGN 4",
+      "blockTokens": [
+        {
+          "type": "END",
+          "start": 574,
+          "line": 19
+        },
+        {
+          "type": "VOSTRUCT",
+          "start": 578,
+          "line": 19
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 0,
+        "endLine": 19,
+        "endColumn": 12,
+        "start": 456,
+        "stop": 585
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "a",
+      "parentPath": "Pair",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER DIM a[2][3] AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 16,
+        "startColumn": 4,
+        "endLine": 16,
+        "endColumn": 30,
+        "start": 482,
+        "stop": 507
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "b",
+      "parentPath": "Pair",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "WORD[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER DIM b[2, 3] AS WORD",
+      "blockTokens": [],
+      "span": {
+        "startLine": 17,
+        "startColumn": 4,
+        "endLine": 17,
+        "endColumn": 31,
+        "start": 512,
+        "stop": 538
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "c",
+      "parentPath": "Pair",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "BYTE[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER DIM c[2] [3][4] AS BYTE",
+      "blockTokens": [],
+      "span": {
+        "startLine": 18,
+        "startColumn": 4,
+        "endLine": 20,
+        "endColumn": 0,
+        "start": 543,
+        "stop": 586
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 363,
+        "line": 10
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 421,
+            "line": 12
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "|Function|Typed|0": [
+      {
+        "name": "x",
+        "typeName": "INT[]",
+        "localKind": "As",
+        "isArray": true,
+        "expression": "<INT>{1, 2}",
+        "span": {
+          "startLine": 7,
+          "startColumn": 10,
+          "endLine": 7,
+          "endColumn": 34,
+          "start": 275,
+          "stop": 299
+        }
+      },
+      {
+        "name": "l",
+        "typeName": "USUAL",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "List<INT>[]{2}",
+        "span": {
+          "startLine": 8,
+          "startColumn": 10,
+          "endLine": 8,
+          "endColumn": 28,
+          "start": 311,
+          "stop": 329
+        }
+      },
+      {
+        "name": "m",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": true,
+        "span": {
+          "startLine": 9,
+          "startColumn": 10,
+          "endLine": 9,
+          "endColumn": 27,
+          "start": 341,
+          "stop": 358
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

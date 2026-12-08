@@ -1,0 +1,270 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/casts_tuples_q69.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Tuples",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "t2",
+          "typeName": "Tuple",
+          "paramKind": "As",
+          "span": {
+            "startLine": 5,
+            "startColumn": 16,
+            "endLine": 5,
+            "endColumn": 26,
+            "start": 402,
+            "stop": 412
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Tuples(t2 AS Tuple",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 386,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 10,
+        "endColumn": 40,
+        "start": 386,
+        "stop": 622
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Holder",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 624,
+          "line": 12
+        },
+        {
+          "type": "END",
+          "start": 817,
+          "line": 18
+        },
+        {
+          "type": "CLASS",
+          "start": 821,
+          "line": 18
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 0,
+        "endLine": 18,
+        "endColumn": 9,
+        "start": 624,
+        "stop": 825
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Pair",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Pair AS (INT, STRING) AUTO",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 641,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 13,
+        "startColumn": 4,
+        "endLine": 13,
+        "endColumn": 40,
+        "start": 641,
+        "stop": 676
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Named",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "TUPLE",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Named AS TUPLE",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 681,
+          "line": 14
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 11,
+        "endLine": 14,
+        "endColumn": 46,
+        "start": 688,
+        "stop": 722
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Swap",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "t",
+          "typeName": "USUAL",
+          "paramKind": "Ref",
+          "span": {
+            "startLine": 16,
+            "startColumn": 16,
+            "endLine": 16,
+            "endColumn": 20,
+            "start": 740,
+            "stop": 744
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Swap(t REF",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 728,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 4,
+        "endLine": 17,
+        "endColumn": 38,
+        "start": 728,
+        "stop": 815
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Holder|Method|Swap|0": [],
+    "Holder|Property|Pair|0": [],
+    "|Function|Tuples|0": [
+      {
+        "name": "t",
+        "typeName": "OBJECT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 6,
+          "startColumn": 10,
+          "endLine": 6,
+          "endColumn": 13,
+          "start": 460,
+          "stop": 463
+        }
+      },
+      {
+        "name": "named",
+        "typeName": "OBJECT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 7,
+          "startColumn": 10,
+          "endLine": 7,
+          "endColumn": 17,
+          "start": 489,
+          "stop": 496
+        }
+      },
+      {
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 8,
+          "startColumn": 8,
+          "endLine": 8,
+          "endColumn": 6,
+          "start": 531,
+          "stop": 529
+        }
+      },
+      {
+        "typeName": "OBJECT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 9,
+          "startColumn": 10,
+          "endLine": 9,
+          "endColumn": 8,
+          "start": 554,
+          "stop": 552
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

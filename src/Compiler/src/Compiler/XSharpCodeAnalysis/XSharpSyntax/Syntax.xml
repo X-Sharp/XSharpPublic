@@ -1,0 +1,2658 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ Copyright (c) XSharp B.V.  All Rights Reserved.
+ Licensed under the Apache License, Version 2.0.
+ See License.txt in the project root for license information.
+
+ Node definitions of the Roslyn-style X# syntax tree (Core and VO dialects).
+ Same format as Roslyn's CSharp Syntax.xml. To regenerate Generated\XsSyntax.Generated.cs, see
+ src\Compiler\src\Tools\XsSyntaxGenerator\FORK-NOTES.md.
+
+ Conventions:
+ - Token fields have no <Kind> restriction (except EndOfFileToken): X# allows many keywords as identifiers and
+   several spellings for the same construct (ENDIF / END IF / END), so the parser decides.
+ - "Eos" is the end-of-statement token (XsSyntaxKind.EOS: line break or ';').
+ - Node kinds are declared by hand in XsSyntaxKind.cs (they start after FirstNodeKind = 1000).
+-->
+<Tree Root="SyntaxNode">
+  <PredefinedNode Name="XsSyntaxNode" Base="SyntaxNode"/>
+  <PredefinedNode Name="SyntaxToken" Base="XsSyntaxNode"/>
+
+  <AbstractNode Name="MemberDeclarationSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>Base class of entities: FUNCTION, PROCEDURE, CLASS, RECORD, STRUCTURE, INTERFACE, ENUM (and its members), DELEGATE, METHOD, ACCESS, ASSIGN, CONSTRUCTOR, PROPERTY, NAMESPACE, USING, DEFINE, GLOBAL, global attribute lines and skipped entities.</summary>
+    </TypeComment>
+  </AbstractNode>
+  <AbstractNode Name="StatementSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>Base class of statements.</summary>
+    </TypeComment>
+  </AbstractNode>
+  <AbstractNode Name="ExpressionSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>Base class of expressions.</summary>
+    </TypeComment>
+  </AbstractNode>
+  <AbstractNode Name="TypeSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>Base class of type references (XSharp.g4 datatype): AS clauses, INHERIT, casts, IS/ASTYPE and generic arguments.</summary>
+    </TypeComment>
+  </AbstractNode>
+  <AbstractNode Name="NameSyntax" Base="TypeSyntax">
+    <TypeComment>
+      <summary>Base class of names in type positions (XSharp.g4 name / aliasedName / simpleName).</summary>
+    </TypeComment>
+  </AbstractNode>
+
+  <!-- ===================== Compilation unit and entities ===================== -->
+
+  <Node Name="CompilationUnitSyntax" Base="XsSyntaxNode">
+    <Kind Name="CompilationUnit"/>
+    <Field Name="Members" Type="SyntaxList&lt;MemberDeclarationSyntax&gt;"/>
+    <Field Name="EndOfFileToken" Type="SyntaxToken">
+      <Kind Name="EndOfFileToken"/>
+    </Field>
+  </Node>
+
+  <Node Name="FunctionDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        FUNCTION or PROCEDURE (the kind tells which): [attributes] [modifiers] [INIT|EXIT] FUNCTION|PROCEDURE name [&lt;T, ...&gt;]
+        [(parameters)] [AS type] {WHERE ...} [calling convention] [=&gt; expression] [INIT1|INIT2|INIT3|EXIT] eos body [END ...]
+        (XSharp.g4 funcproc, signature). InitExitPrefix is the XPP style INIT or EXIT in front of the keyword, InitExitClause the
+        VO style INIT1, INIT2, INIT3 (lexed from _INIT1 as well) or EXIT behind the signature. ExportKeyword/LocalKeyword and
+        DllExportKeyword/DllExportName are the VO clauses EXPORT LOCAL and DLLEXPORT "name" that X# ignores (XSharp.g4 103
+        vodummyclauses).
+      </summary>
+    </TypeComment>
+    <Kind Name="FunctionDeclaration"/>
+    <Kind Name="ProcedureDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="InitExitPrefix" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="TypeParameterList" Type="TypeParameterListSyntax" Optional="true"/>
+    <Field Name="ParameterList" Type="ParameterListSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ReturnType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="ConstraintClauses" Type="SyntaxList&lt;TypeParameterConstraintClauseSyntax&gt;"/>
+    <Field Name="CallingConvention" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ExpressionBody" Type="ArrowExpressionClauseSyntax" Optional="true"/>
+    <Field Name="InitExitClause" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ExportKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="LocalKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="DllExportKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="DllExportName" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Body" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="TypeDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        A type with members (XSharp.g4 class_, structure_, interface_): [modifiers] CLASS | RECORD [CLASS] | [RECORD]
+        STRUCTURE | INTERFACE [prefix.]name [&lt;T, ...&gt;] [(primary constructor parameters)] [INHERIT|: base {, base}]
+        [IMPLEMENTS type {, type}] {WHERE ...} eos members END CLASS|RECORD|STRUCTURE|INTERFACE (ENDCLASS for classes).
+        Kinds: ClassDeclaration, RecordDeclaration (RECORD [CLASS]), StructureDeclaration ([RECORD] STRUCTURE),
+        InterfaceDeclaration. Keyword is absent for a plain RECORD. BaseTypes has at most one type for a class (INHERIT)
+        and the parents of an interface (INHERIT or ':'); structures have none. A VO class has no END line: its End is
+        a missing END CLASS.
+      </summary>
+    </TypeComment>
+    <Kind Name="ClassDeclaration"/>
+    <Kind Name="RecordDeclaration"/>
+    <Kind Name="StructureDeclaration"/>
+    <Kind Name="InterfaceDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="RecordKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Keyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="NamePrefix" Type="NameSyntax" Optional="true"/>
+    <Field Name="NamePrefixDot" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="TypeParameterList" Type="TypeParameterListSyntax" Optional="true"/>
+    <Field Name="ParameterList" Type="ParameterListSyntax" Optional="true"/>
+    <Field Name="InheritKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="BaseTypes" Type="SeparatedSyntaxList&lt;TypeSyntax&gt;"/>
+    <Field Name="ImplementsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Interfaces" Type="SeparatedSyntaxList&lt;TypeSyntax&gt;"/>
+    <Field Name="ConstraintClauses" Type="SyntaxList&lt;TypeParameterConstraintClauseSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Members" Type="SyntaxList&lt;MemberDeclarationSyntax&gt;"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="XppClassDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        The XBase++ class (XSharp.g4 xppclass, xppclassModifiers): [attributes] [STATIC|FREEZE|FINAL|SEALED|ABSTRACT] CLASS
+        [prefix.]name [&lt;T, ...&gt;] [FROM|SHARING type {, type}] [IMPLEMENTS type {, type}] {WHERE ...} eos members ENDCLASS eos.
+        XPP dialect only, and only for a CLASS whose forward scan meets ENDCLASS, INLINE or a visibility section before END CLASS
+        (XsLanguageParser.IsXppClassAt, after XsParser.HasXppEndClass); any other CLASS is a TypeDeclarationSyntax. The visibility
+        words are those of XSharp.g4 xppvisibility, narrower than XsParser's any modifier followed by ':' (a known divergence, no
+        corpus case).
+        FromKeyword is FROM or SHARING. The members are visibility sections (XppVisibilitySectionSyntax), class variable lines
+        (XppClassVarsSyntax) and other members. EndKeyword/EndEos are absent when the ENDCLASS line is missing.
+      </summary>
+    </TypeComment>
+    <Kind Name="XppClassDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="NamePrefix" Type="NameSyntax" Optional="true"/>
+    <Field Name="NamePrefixDot" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="TypeParameterList" Type="TypeParameterListSyntax" Optional="true"/>
+    <Field Name="FromKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="BaseTypes" Type="SeparatedSyntaxList&lt;TypeSyntax&gt;"/>
+    <Field Name="ImplementsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Interfaces" Type="SeparatedSyntaxList&lt;TypeSyntax&gt;"/>
+    <Field Name="ConstraintClauses" Type="SyntaxList&lt;TypeParameterConstraintClauseSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Members" Type="SyntaxList&lt;MemberDeclarationSyntax&gt;"/>
+    <Field Name="EndKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="EndEos" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
+  <Node Name="XppVisibilitySectionSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        A visibility section line of an XBase++ class (XSharp.g4 xppmethodvis, xppvisibility): HIDDEN|PROTECTED|EXPORTED|INTERNAL|
+        PUBLIC|PRIVATE ':' eos (the first three are XBase++, the others X# synonyms). It sets the visibility of the members below it.
+      </summary>
+    </TypeComment>
+    <Kind Name="XppVisibilitySection"/>
+    <Field Name="Visibility" Type="SyntaxToken"/>
+    <Field Name="ColonToken" Type="SyntaxToken"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="XppClassVarsSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        A class variable line of an XBase++ class (XSharp.g4 xppclassvars, xppmemberModifiers, xppisin, xppvarassignment):
+        [modifiers] VAR name (IS name [IN name] | IN name | {, name} [AS type]) [SHARED] [READONLY] [ASSIGNMENT
+        HIDDEN|PROTECTED|EXPORTED] [NOSAVE] eos. Modifiers are the XBase++ member modifiers (CLASS, STATIC, ...); IsName and
+        InName are the XBase++ IS/IN clause, which the compiler ignores. The names are IdentifierNameSyntax nodes (a separated
+        list holds nodes only, as FieldStatementSyntax.Fields); a missing name behind a ',' is a missing identifier.
+      </summary>
+    </TypeComment>
+    <Kind Name="XppClassVars"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="VarKeyword" Type="SyntaxToken"/>
+    <Field Name="Identifiers" Type="SeparatedSyntaxList&lt;IdentifierNameSyntax&gt;"/>
+    <Field Name="IsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="IsName" Type="SyntaxToken" Optional="true"/>
+    <Field Name="InKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="InName" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="SharedKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ReadOnlyKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AssignmentKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AssignmentVisibility" Type="SyntaxToken" Optional="true"/>
+    <Field Name="NoSaveKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="XppMethodDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        A method declaration line of an XBase++ class (XSharp.g4 xppdeclareMethod, xppmemberModifiers, xppdeclmethodparams,
+        xppisin): [attributes] [modifiers] METHOD name [(name {, name})] (IS name [IN name] | IN name | {, name [(...)]}) eos.
+        Modifiers are the XBase++ member modifiers (DEFERRED, FINAL, INTRODUCE, OVERRIDE, CLASS, SYNC, STATIC and the X# ABSTRACT,
+        NEW, ASYNC, UNSAFE, EXTERN, VIRTUAL). The line has no body: the implementation is a separate METHOD entity. IsName and
+        InName are the XBase++ IS/IN clause, which the compiler ignores.
+      </summary>
+    </TypeComment>
+    <Kind Name="XppMethodDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Names" Type="SeparatedSyntaxList&lt;XppDeclaredNameSyntax&gt;"/>
+    <Field Name="IsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="IsName" Type="SyntaxToken" Optional="true"/>
+    <Field Name="InKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="InName" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="XppDeclaredNameSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        One name of an XBase++ method declaration line (XppMethodDeclarationSyntax; XSharp.g4 identifier xppdeclmethodparams?):
+        name [(name {, name})]. The parameter names are IdentifierNameSyntax nodes (a separated list holds nodes only); the
+        compiler ignores them.
+      </summary>
+    </TypeComment>
+    <Kind Name="XppDeclaredName"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="OpenParen" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Parameters" Type="SeparatedSyntaxList&lt;IdentifierNameSyntax&gt;"/>
+    <Field Name="CloseParen" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
+  <Node Name="XppPropertyDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        A property declaration line of an XBase++ class (XSharp.g4 xppdeclareproperty, xppaccessors): [attributes] ACCESS|ASSIGN
+        {ACCESS|ASSIGN} [modifiers] METHOD name [VAR name] [AS type] eos. Accessors are the ACCESS and ASSIGN tokens; VarName is the
+        class variable behind the property. The line has no body.
+      </summary>
+    </TypeComment>
+    <Kind Name="XppPropertyDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Accessors" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="VarKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="VarName" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="XppInlineMethodSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        An inline method of an XBase++ class (XSharp.g4 xppinlineMethod): [attributes] INLINE {ACCESS|ASSIGN} [modifiers] METHOD
+        name [(parameters)] [AS type] eos body [END METHOD]. The body ends at ENDCLASS, a visibility section line, the next XBase++
+        member line (VAR, [modifiers] METHOD, ACCESS|ASSIGN ... METHOD, INLINE) or any other member boundary. A [STATIC] VAR line
+        whose first name is followed by ':=' or '=' is a local declaration statement of the body (XSharp.g4 localdecl, impliedvar),
+        not a member line; XsParser starts an entity at every VAR in an XPP class (a possible quirk, no corpus case).
+      </summary>
+    </TypeComment>
+    <Kind Name="XppInlineMethod"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="InlineKeyword" Type="SyntaxToken"/>
+    <Field Name="Accessors" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="ParameterList" Type="ParameterListSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ReturnType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Body" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="XppMethodSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        A file-level XBase++ method implementation (XSharp.g4 xppmethod, signature; XPP dialect only, entity {IsXPP}? xppmethod):
+        [attributes] {ACCESS|ASSIGN} [modifiers] METHOD [ClassName:]name [&lt;T, ...&gt;] [(parameters)] [AS type] {WHERE ...}
+        [calling convention] [=&gt; expression] eos body [END METHOD]. ClassName/ClassColon hold the optional class prefix; without
+        it the method belongs to the last XBase++ class (XsParser.FindXPPClass). Accessors are the ACCESS and ASSIGN tokens,
+        Modifiers the xppmemberModifiers (CLASS, SYNC, STATIC, ...). In the XPP dialect the VO form METHOD name CLASS Foo does not
+        exist: its CLASS clause is left over on the Eos.
+      </summary>
+    </TypeComment>
+    <Kind Name="XppMethod"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Accessors" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="ClassName" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ClassColon" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="TypeParameterList" Type="TypeParameterListSyntax" Optional="true"/>
+    <Field Name="ParameterList" Type="ParameterListSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ReturnType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="ConstraintClauses" Type="SyntaxList&lt;TypeParameterConstraintClauseSyntax&gt;"/>
+    <Field Name="CallingConvention" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ExpressionBody" Type="ArrowExpressionClauseSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Body" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="FoxClassDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        The FoxPro class (XSharp.g4 foxclass, foxclasslib): [attributes] DEFINE [classModifiers] CLASS [prefix.]name [&lt;T, ...&gt;]
+        [AS type] [OF classlib] {WHERE ...} [OLEPUBLIC] eos members ENDDEFINE|END DEFINE eos. FoxPro dialect only
+        (XsLanguageParser.IsFoxClassAt: DEFINE [modifiers] CLASS at the start of an entity); outside FoxPro the lexer makes CLASS behind
+        DEFINE an ID and the line stays what it was. ClassLib is the identifier of the OF clause (the compiler ignores it). The members
+        are class variable lines (FoxClassVarsSyntax), field lines (FoxFieldSyntax), DIMENSION / array element lines
+        (FoxPemComAttribSyntax), methods (FoxMethodSyntax), IMPLEMENTS lines (FoxImplementsSyntax), ADD OBJECT lines (FoxAddObjectSyntax),
+        constructors and destructors (the existing nodes) and skipped lines. EndKeyword is ENDDEFINE or END, EndDefineKeyword the DEFINE behind END; EndKeyword,
+        EndDefineKeyword and EndEos are absent when the end line is missing (Ide mode; a missing ENDDEFINE in Compiler mode).
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxClassDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="DefineKeyword" Type="SyntaxToken"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="ClassKeyword" Type="SyntaxToken"/>
+    <Field Name="NamePrefix" Type="NameSyntax" Optional="true"/>
+    <Field Name="NamePrefixDot" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="TypeParameterList" Type="TypeParameterListSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="BaseType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="OfKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ClassLib" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ConstraintClauses" Type="SyntaxList&lt;TypeParameterConstraintClauseSyntax&gt;"/>
+    <Field Name="OlePublicKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Members" Type="SyntaxList&lt;MemberDeclarationSyntax&gt;"/>
+    <Field Name="EndKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="EndDefineKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="EndEos" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
+  <Node Name="FoxClassVarsSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        A class variable line of a FoxPro class (XSharp.g4 foxclassvars, classvarModifiers): [attributes] [modifiers] [FIELD] name {, name}
+        [AS type] eos. The names are IdentifierNameSyntax nodes (a separated list holds nodes only, as XppClassVarsSyntax.Identifiers); a
+        missing name behind a ',' is a missing identifier.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxClassVars"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="FieldKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifiers" Type="SeparatedSyntaxList&lt;IdentifierNameSyntax&gt;"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FoxFieldSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        An initialised field line of a FoxPro class (XSharp.g4 foxfield): [attributes] [modifiers] [FIELD] name (:= | =) expression
+        [AS type] eos, with the name, operator and value in Initializer (FoxFieldInitializerSyntax, as the grammar's Initializer).
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxField"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="FieldKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Initializer" Type="FoxFieldInitializerSyntax"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FoxFieldInitializerSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        name (:= | =) expression (XSharp.g4 foxfieldinitializer, assignoperator), in a FoxPro field line (FoxFieldSyntax) and in the WITH
+        list of ADD OBJECT (FoxAddObjectSyntax). Name is XSharp.g4 name, so a dotted name (oChild.Name = "x", the property of a contained
+        object) is a QualifiedNameSyntax. A missing value is a missing name expression.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxFieldInitializer"/>
+    <Field Name="Name" Type="NameSyntax"/>
+    <Field Name="Operator" Type="SyntaxToken"/>
+    <Field Name="Value" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="FoxMethodSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        A method of a FoxPro class (XSharp.g4 foxmethod, funcproctype, signature): [attributes] [memberModifiers] FUNCTION|PROCEDURE name
+        [&lt;T, ...&gt;] [(parameters)] [AS type] {WHERE ...} [calling convention] [=&gt; expression] [HELPSTRING expression]
+        [THIS_ACCESS(name)] eos body [ENDFUNC|ENDPROC|END FUNCTION|END PROCEDURE eos]. The lexer word of ThisAccessKeyword is THIS_ACCESS
+        (token kind THISACCESS). The body ends at the FoxPro member boundary (XsLanguageParser.IsAtFoxMemberBoundary). EndKeyword is
+        ENDFUNC, ENDPROC or END, EndKind the FUNCTION or PROCEDURE behind END; the end line is optional, and either end word closes
+        either kind, as in the grammar. A name ending in _ACCESS or _ASSIGN is no property here: the adapter turns it into one.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxMethod"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="TypeParameterList" Type="TypeParameterListSyntax" Optional="true"/>
+    <Field Name="ParameterList" Type="ParameterListSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ReturnType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="ConstraintClauses" Type="SyntaxList&lt;TypeParameterConstraintClauseSyntax&gt;"/>
+    <Field Name="CallingConvention" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ExpressionBody" Type="ArrowExpressionClauseSyntax" Optional="true"/>
+    <Field Name="HelpStringKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="HelpText" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="ThisAccessKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ThisAccessOpen" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ThisAccessId" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ThisAccessClose" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Body" Type="StatementBlockSyntax"/>
+    <Field Name="EndKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="EndKind" Type="SyntaxToken" Optional="true"/>
+    <Field Name="EndEos" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
+  <Node Name="FoxImplementsSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        An IMPLEMENTS line of a FoxPro class (XSharp.g4 foximplementsclause): IMPLEMENTS type [EXCLUDE] [IN expression] eos. The grammar
+        takes no attributes: attribute groups in front of it are skipped-tokens trivia on IMPLEMENTS.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxImplements"/>
+    <Field Name="ImplementsKeyword" Type="SyntaxToken"/>
+    <Field Name="Type" Type="TypeSyntax"/>
+    <Field Name="ExcludeKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="InKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Library" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FoxAddObjectSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        An ADD OBJECT line of a FoxPro class (XSharp.g4 foxaddobjectclause, classvarModifiers): [attributes] ADD OBJECT [modifiers] name AS
+        type [NOINIT] [WITH name (:= | =) expression {, name (:= | =) expression}] eos. A missing name is a missing identifier, a missing AS
+        or type a missing token and a missing name; tokens of the line that the clause does not use are skipped tokens on its Eos.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxAddObject"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="AddKeyword" Type="SyntaxToken"/>
+    <Field Name="ObjectKeyword" Type="SyntaxToken"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="AsKeyword" Type="SyntaxToken"/>
+    <Field Name="Type" Type="TypeSyntax"/>
+    <Field Name="NoInitKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="WithKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Initializers" Type="SeparatedSyntaxList&lt;FoxFieldInitializerSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FoxPemComAttribSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        A DIMENSION or array element line of a FoxPro class (XSharp.g4 foxpemcomattrib): DIMENSION name '[' expression [, expression] ']'
+        eos, DIMENSION name '(' expression [, expression] ')' eos, or name '[' expression ']' (:= | =) expression eos (the last form has
+        no DimensionKeyword; Operator and Value are absent in the DIMENSION forms). Open and Close are the brackets or parentheses.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxPemComAttrib"/>
+    <Field Name="DimensionKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="Open" Type="SyntaxToken"/>
+    <Field Name="Expressions" Type="SeparatedSyntaxList&lt;ExpressionSyntax&gt;"/>
+    <Field Name="Close" Type="SyntaxToken"/>
+    <Field Name="Operator" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Value" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FoxMainProgramSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        The FoxPro main program (XSharp.g4 foxsource: filewidevar*, then a statement block, then the entities), in the FoxPro
+        dialect only: the statements in front of the first entity of the file, behind its file-wide PUBLIC lines. At most one, the first
+        member that is not a file-wide variable. The compiler compiles it as a FUNCTION named after the file (XSharpTreeTransformationFox
+        CreateDefaultEntity); it has no header tokens here.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxMainProgram"/>
+    <Field Name="Body" Type="StatementBlockSyntax"/>
+  </Node>
+
+  <Node Name="FoxMemvarSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        One variable of a FoxPro memvar declaration (XSharp.g4 foxmemvar): [&amp;] [M.] name [(:= | =) expression] [AS type [OF lib]]; also
+        one parameter of LPARAMETERS (XSharp.g4 foxlparameter: [M.] name [AS type [OF lib]], no '&amp;' and no initializer). MKeyword and
+        MDotToken are the M. prefix of XSharp.g4 varidentifierName (the lexer makes M in front of a '.' a keyword in FoxPro only); the
+        compiler drops it from the name. TypeDecl is the grammar's foxtypedecl, which the compiler ignores except on LPARAMETERS.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxMemvar"/>
+    <Field Name="AmpToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MDotToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="AssignToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Initializer" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="TypeDecl" Type="FoxTypeDeclSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="FoxDimVarSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        One array of a FoxPro DIMENSION / DECLARE / PUBLIC [ARRAY] / LOCAL ARRAY statement (XSharp.g4 foxdimvar): [&amp;] [M.] name or an
+        expression (DIMENSION this.aRows(10): the array is a member), then '[' dims ']' or '(' dims ')', then [AS type [OF lib]]. Exactly one
+        of Identifier and Expression is present; AmpToken, MKeyword and MDotToken belong to the name form. OpenToken and CloseToken are the
+        brackets or parentheses, the dimensions are arguments as in a memvar's [dims] (MemvarDeclaratorSyntax).
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxDimVar"/>
+    <Field Name="AmpToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MDotToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Expression" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="OpenToken" Type="SyntaxToken"/>
+    <Field Name="Dimensions" Type="SeparatedSyntaxList&lt;ArgumentSyntax&gt;"/>
+    <Field Name="CloseToken" Type="SyntaxToken"/>
+    <Field Name="TypeDecl" Type="FoxTypeDeclSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="FoxTypeDeclSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        AS type [OF classlib] behind a FoxPro memvar, array or LPARAMETERS parameter (XSharp.g4 foxtypedecl, foxclasslib). ClassLib is the
+        identifier of the OF clause, as in FoxClassDeclarationSyntax.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxTypeDecl"/>
+    <Field Name="AsKeyword" Type="SyntaxToken"/>
+    <Field Name="Type" Type="TypeSyntax"/>
+    <Field Name="OfKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ClassLib" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
+  <Node Name="FoxFileWideVariableDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        The FoxPro form of a file-wide PUBLIC (XSharp.g4 filewidevar, {IsFox}? PUBLIC foxmemvar {, foxmemvar} eos), with or without the
+        memvar option: PUBLIC [&amp;] [M.] name [(:= | =) expression] [AS type [OF lib]] {, ...}. FoxPro dialect only; the other dialects
+        have FileWideVariableDeclarationSyntax. XsParser builds no entity for it.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxFileWideVariableDeclaration"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Variables" Type="SeparatedSyntaxList&lt;FoxMemvarSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FoxDllDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        A FoxPro function in an external DLL (XSharp.g4 entity {IsFox}? foxdll): [attributes] [modifiers] DECLARE [type] name IN dll
+        [. extension] [AS alias] [parameter {, parameter}] eos, a single logical line at file or namespace level, FoxPro dialect only
+        (XsLanguageParser.IsFoxDllAt). With an alias the function is declared under the alias and Identifier is the entry point (the
+        compiler's foxdll). ReturnType is absent when no type stands in front of the name (the compiler then declares VOID). DllName is an
+        identifier; Extension (behind ExtensionDot) an identifier, a string or a keyword (identifierString).
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxDllDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="DeclareKeyword" Type="SyntaxToken"/>
+    <Field Name="ReturnType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="InKeyword" Type="SyntaxToken"/>
+    <Field Name="DllName" Type="SyntaxToken"/>
+    <Field Name="ExtensionDot" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Extension" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Alias" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Parameters" Type="SeparatedSyntaxList&lt;FoxDllParameterSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FoxDllParameterSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        One parameter of a FoxPro DLL declaration (XSharp.g4 foxdllparam): [attributes] type ['@'] [name]. AddressToken is the '@' of a
+        parameter passed by reference; without a name the compiler names the parameter $param1, $param2, ... by position.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxDllParameter"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Type" Type="TypeSyntax"/>
+    <Field Name="AddressToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
+  <Node Name="TypeParameterListSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>&lt;T, IN U, OUT V&gt; (XSharp.g4 typeparameters).</summary>
+    </TypeComment>
+    <Kind Name="TypeParameterList"/>
+    <Field Name="LessThanToken" Type="SyntaxToken"/>
+    <Field Name="Parameters" Type="SeparatedSyntaxList&lt;TypeParameterSyntax&gt;"/>
+    <Field Name="GreaterThanToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="TypeParameterSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>[attributes] [IN|OUT] name (XSharp.g4 typeparameter).</summary>
+    </TypeComment>
+    <Kind Name="TypeParameter"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="VarianceKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="TypeParameterConstraintClauseSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>WHERE name IS constraint {, constraint} (XSharp.g4 typeparameterconstraintsclause).</summary>
+    </TypeComment>
+    <Kind Name="TypeParameterConstraintClause"/>
+    <Field Name="WhereKeyword" Type="SyntaxToken"/>
+    <Field Name="Name" Type="IdentifierNameSyntax"/>
+    <Field Name="IsKeyword" Type="SyntaxToken"/>
+    <Field Name="Constraints" Type="SeparatedSyntaxList&lt;TypeParameterConstraintSyntax&gt;"/>
+  </Node>
+
+  <AbstractNode Name="TypeParameterConstraintSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>One constraint of a WHERE clause (XSharp.g4 typeparameterconstraint).</summary>
+    </TypeComment>
+  </AbstractNode>
+
+  <Node Name="ClassOrStructConstraintSyntax" Base="TypeParameterConstraintSyntax">
+    <TypeComment>
+      <summary>CLASS or STRUCTURE (XSharp.g4 typeparameterconstraint #classOrStructConstraint).</summary>
+    </TypeComment>
+    <Kind Name="ClassOrStructConstraint"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="ConstructorConstraintSyntax" Base="TypeParameterConstraintSyntax">
+    <TypeComment>
+      <summary>NEW() (XSharp.g4 typeparameterconstraint #constructorConstraint).</summary>
+    </TypeComment>
+    <Kind Name="ConstructorConstraint"/>
+    <Field Name="NewKeyword" Type="SyntaxToken"/>
+    <Field Name="OpenParenToken" Type="SyntaxToken"/>
+    <Field Name="CloseParenToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="TypeConstraintSyntax" Base="TypeParameterConstraintSyntax">
+    <TypeComment>
+      <summary>A type name (XSharp.g4 typeparameterconstraint #typeConstraint).</summary>
+    </TypeComment>
+    <Kind Name="TypeConstraint"/>
+    <Field Name="Type" Type="TypeSyntax"/>
+  </Node>
+
+  <Node Name="EnumDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        [modifiers] ENUM [prefix.]name [AS|INHERIT type] eos members END [ENUM] (XSharp.g4 enum_). BaseKeyword is AS or
+        INHERIT. An enum without END line ends at the next line that cannot be a member (its End is a missing END).
+      </summary>
+    </TypeComment>
+    <Kind Name="EnumDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="EnumKeyword" Type="SyntaxToken"/>
+    <Field Name="NamePrefix" Type="NameSyntax" Optional="true"/>
+    <Field Name="NamePrefixDot" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="BaseKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="BaseType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Members" Type="SyntaxList&lt;EnumMemberDeclarationSyntax&gt;"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="EnumMemberDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        [attributes] [MEMBER] name [:= value] eos (XSharp.g4 enummember). Attribute lines of their own (without ';') in front
+        of a member are skipped tokens; tokens of a member line that do not parse are skipped tokens on its Eos.
+      </summary>
+    </TypeComment>
+    <Kind Name="EnumMemberDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="MemberKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="AssignToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Value" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="DelegateDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        [modifiers] DELEGATE [prefix.]name [&lt;T, ...&gt;] [(parameters)] [AS type] {WHERE ...} [calling convention] eos
+        (XSharp.g4 delegate_; a single line).
+      </summary>
+    </TypeComment>
+    <Kind Name="DelegateDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="DelegateKeyword" Type="SyntaxToken"/>
+    <Field Name="NamePrefix" Type="NameSyntax" Optional="true"/>
+    <Field Name="NamePrefixDot" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="TypeParameterList" Type="TypeParameterListSyntax" Optional="true"/>
+    <Field Name="ParameterList" Type="ParameterListSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ReturnType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="ConstraintClauses" Type="SyntaxList&lt;TypeParameterConstraintClauseSyntax&gt;"/>
+    <Field Name="CallingConvention" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="MethodDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        METHOD, ACCESS or ASSIGN (the kind tells which): [attributes] [modifiers] METHOD|ACCESS|ASSIGN [interface.]name
+        [&lt;T, ...&gt;] [(parameters)] [AS type] {WHERE ...} [calling convention] [=&gt; expression] [CLASS name] eos body
+        [END METHOD|ACCESS|ASSIGN] (XSharp.g4 method, signature). ClassKeyword/ClassName hold the VO "CLASS Foo" clause, which
+        follows the expression body as in the grammar; behind it the ignored VO clauses EXPORT LOCAL and DLLEXPORT "name"
+        (ExportKeyword/LocalKeyword, DllExportKeyword/DllExportName; XSharp.g4 103 vodummyclauses).
+      </summary>
+    </TypeComment>
+    <Kind Name="MethodDeclaration"/>
+    <Kind Name="AccessDeclaration"/>
+    <Kind Name="AssignDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="ExplicitInterface" Type="ExplicitInterfaceSpecifierSyntax" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="TypeParameterList" Type="TypeParameterListSyntax" Optional="true"/>
+    <Field Name="ParameterList" Type="ParameterListSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ReturnType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="ConstraintClauses" Type="SyntaxList&lt;TypeParameterConstraintClauseSyntax&gt;"/>
+    <Field Name="CallingConvention" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ExpressionBody" Type="ArrowExpressionClauseSyntax" Optional="true"/>
+    <Field Name="ClassKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ClassName" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ExportKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="LocalKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="DllExportKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="DllExportName" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Body" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="ConstructorDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        [attributes] [modifiers] CONSTRUCTOR [(parameters)] [AS VOID] [calling convention] [CLASS name] [=&gt; expression] eos
+        body [END CONSTRUCTOR] (XSharp.g4 constructor; AS VOID is allowed and ignored).
+      </summary>
+    </TypeComment>
+    <Kind Name="ConstructorDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="ConstructorKeyword" Type="SyntaxToken"/>
+    <Field Name="ParameterList" Type="ParameterListSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="VoidKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="CallingConvention" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ClassKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ClassName" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ExpressionBody" Type="ArrowExpressionClauseSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Body" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="PropertyDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        [attributes] [modifiers] PROPERTY [interface.](name | SELF) [[parameters] | (parameters)] [AS type] followed by one of
+        (XSharp.g4 property): AUTO {auto accessor} [:= initializer] eos (AutoKeyword, LineAccessors without expressions,
+        AssignToken/Initializer); line accessors GET [expr] | =&gt; expr | SET|INIT [expr {, expr}] eos (LineAccessors); or eos
+        accessors [END [PROPERTY] eos] (multi-line: Accessors and End). A multi-line property is one whose header has neither
+        AUTO nor line accessors. End is absent for a VO-style property that the next member or the type's END line closes.
+      </summary>
+    </TypeComment>
+    <Kind Name="PropertyDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="PropertyKeyword" Type="SyntaxToken"/>
+    <Field Name="ExplicitInterface" Type="ExplicitInterfaceSpecifierSyntax" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="ParameterList" Type="BaseParameterListSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="AutoKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="LineAccessors" Type="SyntaxList&lt;AccessorDeclarationSyntax&gt;"/>
+    <Field Name="AssignToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Initializer" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Accessors" Type="SyntaxList&lt;AccessorDeclarationSyntax&gt;"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="AccessorDeclarationSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        A property or event accessor (XSharp.g4 propertyAutoAccessor, propertyLineAccessor, propertyAccessor, eventLineAccessor,
+        eventAccessor): [attributes] [accessor modifiers] Keyword, then on the property line the expressions of a line accessor
+        (GET or '=&gt;' at most one, SET/INIT/ADD/REMOVE an expression list; none for an auto accessor), or on a line of its own
+        either '=&gt;' expression eos (ExpressionBody, Eos) or eos statements [END [GET|SET|INIT|ADD|REMOVE] eos] (Eos, Body, End).
+        Kinds: GetAccessorDeclaration (GET, or '=&gt;' as a line accessor, whose Keyword is the UDCSEP token),
+        SetAccessorDeclaration, InitAccessorDeclaration, AddAccessorDeclaration, RemoveAccessorDeclaration.
+      </summary>
+    </TypeComment>
+    <Kind Name="GetAccessorDeclaration"/>
+    <Kind Name="SetAccessorDeclaration"/>
+    <Kind Name="InitAccessorDeclaration"/>
+    <Kind Name="AddAccessorDeclaration"/>
+    <Kind Name="RemoveAccessorDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Expressions" Type="SeparatedSyntaxList&lt;ExpressionSyntax&gt;"/>
+    <Field Name="ExpressionBody" Type="ArrowExpressionClauseSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Body" Type="StatementBlockSyntax" Optional="true"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="EventDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        [attributes] [modifiers] EVENT [interface.]name [AS type] followed by one of (XSharp.g4 event_): eos (a single-line
+        event without accessors); line accessors ADD|REMOVE [expr {, expr}] eos (LineAccessors); or eos accessors
+        [END [EVENT] eos] (multi-line: Accessors and End, when a line of its own with ADD or REMOVE follows the header). End
+        is absent for a multi-line event that the next member or the type's END line closes.
+      </summary>
+    </TypeComment>
+    <Kind Name="EventDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="EventKeyword" Type="SyntaxToken"/>
+    <Field Name="ExplicitInterface" Type="ExplicitInterfaceSpecifierSyntax" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="LineAccessors" Type="SyntaxList&lt;AccessorDeclarationSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Accessors" Type="SyntaxList&lt;AccessorDeclarationSyntax&gt;"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="OperatorDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        [attributes] [modifiers] OPERATOR operator [&gt;] (parameters) [AS type] [=&gt; expression] eos body [END OPERATOR]
+        (XSharp.g4 operator_, overloadedOps, conversionOps). Kinds: OperatorDeclaration (an overloadable operator token) and
+        ConversionOperatorDeclaration (IMPLICIT or EXPLICIT). The lexer emits '&gt;&gt;' as two GT tokens: the first is the
+        OperatorToken, the second the SecondGreaterThanToken. OperatorToken is a missing token when the operator is absent.
+      </summary>
+    </TypeComment>
+    <Kind Name="OperatorDeclaration"/>
+    <Kind Name="ConversionOperatorDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="OperatorKeyword" Type="SyntaxToken"/>
+    <Field Name="OperatorToken" Type="SyntaxToken"/>
+    <Field Name="SecondGreaterThanToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ParameterList" Type="ParameterListSyntax"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ReturnType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="ExpressionBody" Type="ArrowExpressionClauseSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Body" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="DestructorDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        [attributes] [modifiers] DESTRUCTOR [()] [CLASS name] [=&gt; expression] eos body [END DESTRUCTOR] (XSharp.g4
+        destructor).
+      </summary>
+    </TypeComment>
+    <Kind Name="DestructorDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="DestructorKeyword" Type="SyntaxToken"/>
+    <Field Name="OpenParenToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="CloseParenToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ClassKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ClassName" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ExpressionBody" Type="ArrowExpressionClauseSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Body" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="FieldDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>Class variables: modifiers (EXPORT, PROTECT, HIDDEN, INSTANCE, PRIVATE, STATIC, ...) followed by declarators; the AS clause belongs to the last declarator before it.</summary>
+    </TypeComment>
+    <Kind Name="FieldDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Declarators" Type="SeparatedSyntaxList&lt;VariableDeclaratorSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="DefineDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        [modifiers] DEFINE name (:= | =) value [AS type] eos (XSharp.g4 vodefine; a single line at file or namespace level).
+        The grammar has no attributes: lists in front of DEFINE are skipped tokens. A missing value is a missing name
+        expression.
+      </summary>
+    </TypeComment>
+    <Kind Name="DefineDeclaration"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="DefineKeyword" Type="SyntaxToken"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="AssignToken" Type="SyntaxToken"/>
+    <Field Name="Value" Type="ExpressionSyntax"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="GlobalDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        VO global variables at file or namespace level (XSharp.g4 voglobal): [attributes] [modifiers] GLOBAL [CONST]
+        declarators eos, or the file-wide [attributes] STATIC [CONST] declarators eos without GLOBAL (Modifiers is the
+        STATIC token, GlobalKeyword is absent). The declarators are those of class variables (XSharp.g4 classvar); the AS
+        clause belongs to the last declarator before it. Inside a type, STATIC name is a field (FieldDeclarationSyntax).
+      </summary>
+    </TypeComment>
+    <Kind Name="GlobalDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="GlobalKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ConstKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Declarators" Type="SeparatedSyntaxList&lt;VariableDeclaratorSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="DllDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        [attributes] [modifiers] _DLL FUNCTION|PROCEDURE name [(parameters)] [AS type] [calling convention] : target eos
+        (XSharp.g4 vodll; a single logical line at file or namespace level, no body). Keyword is FUNCTION or PROCEDURE. Without
+        the ':' the ColonToken is missing and Target is absent when nothing follows it.
+      </summary>
+    </TypeComment>
+    <Kind Name="DllDeclaration"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="DllKeyword" Type="SyntaxToken"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="ParameterList" Type="ParameterListSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ReturnType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="CallingConvention" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ColonToken" Type="SyntaxToken"/>
+    <Field Name="Target" Type="DllTargetSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="DllTargetSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        The part of a _DLL declaration behind its ':' (XSharp.g4 vodll): dll [. extension] ( .ordinal | . entry [@] [number]
+        [# hint] ) [AUTO | charset]. DllName is an identifier, a string or a keyword that is an identifier (identifierString).
+        Extension is present only when a second '.' (or the ordinal) follows it: KERNEL32.GetTickCount has no extension, my.dll.Entry
+        has. Ordinal is the REAL_CONST of the .123 form (the lexer reads '.123' as one token). A target with neither ordinal nor
+        entry point has one missing token (EntryDot, or EntryPoint behind a '.'); Number and HintNumber are INT_CONST.
+      </summary>
+    </TypeComment>
+    <Kind Name="DllTarget"/>
+    <Field Name="DllName" Type="SyntaxToken"/>
+    <Field Name="ExtensionDot" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Extension" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Ordinal" Type="SyntaxToken" Optional="true"/>
+    <Field Name="EntryDot" Type="SyntaxToken" Optional="true"/>
+    <Field Name="EntryPoint" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AddressToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Number" Type="SyntaxToken" Optional="true"/>
+    <Field Name="HintToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="HintNumber" Type="SyntaxToken" Optional="true"/>
+    <Field Name="CharSet" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
+  <Node Name="VoStructDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        [modifiers] VOSTRUCT [prefix.]name [ALIGN n] eos members [END VOSTRUCT eos] (kind VoStructDeclaration, XSharp.g4
+        vostruct) or [modifiers] UNION [prefix.]name eos members [END UNION eos] (kind VoUnionDeclaration, XSharp.g4 vounion),
+        at file or namespace level. The grammar has no attributes: lists in front are skipped tokens. The members are the MEMBER
+        lines that follow the header; the first other line ends them. A header without members has one placeholder member
+        whose MemberKeyword is missing (one diagnostic: the grammar wants at least one member). End is absent without an
+        END line.
+      </summary>
+    </TypeComment>
+    <Kind Name="VoStructDeclaration"/>
+    <Kind Name="VoUnionDeclaration"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="NamespacePrefix" Type="NameSyntax" Optional="true"/>
+    <Field Name="NamespaceDot" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="AlignKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Alignment" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Members" Type="SyntaxList&lt;VoStructMemberDeclarationSyntax&gt;"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="VoStructMemberDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        MEMBER [DIM] name ['[' dims ']'] [AS|IS type] eos (XSharp.g4 vostructmember). The brackets belong to the DIM form (a
+        DIM without them has a missing '['); the dimensions are separated by ',' (arraysub x,y) or by one RBRKT token with the text
+        "][" and any trivia between the two brackets (arraysub x][y, as in every dims list). Identifier is absent only in
+        the placeholder member of a VOSTRUCT or UNION without members, whose MemberKeyword is missing.
+      </summary>
+    </TypeComment>
+    <Kind Name="VoStructMemberDeclaration"/>
+    <Field Name="MemberKeyword" Type="SyntaxToken"/>
+    <Field Name="DimKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken" Optional="true"/>
+    <Field Name="OpenBracketToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Dimensions" Type="SeparatedSyntaxList&lt;ArgumentSyntax&gt;"/>
+    <Field Name="CloseBracketToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FileWideVariableDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        A memvar or field declared at file level (XSharp.g4 filewidevar; Core and VO form): MEMVAR name {, name} eos,
+        FIELD name {, name} [IN alias] eos, or PUBLIC name [dims] [:= value] {, ...} eos. Keyword is MEMVAR, FIELD or PUBLIC;
+        InKeyword and Alias belong to FIELD. The grammar has no attributes or modifiers: lists in front of PUBLIC are skipped
+        tokens. Inside a type, PUBLIC name is a field (FieldDeclarationSyntax), while MEMVAR and FIELD lines are this node among the
+        type's members (they end nothing, XsParser has no entity for them). The PUBLIC form is not taken in FoxPro, which has its own
+        foxmemvar form (XSharp.g4 {!IsFox}?; FoxFileWideVariableDeclarationSyntax).
+      </summary>
+    </TypeComment>
+    <Kind Name="FileWideVariableDeclaration"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Variables" Type="SeparatedSyntaxList&lt;MemvarDeclaratorSyntax&gt;"/>
+    <Field Name="InKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Alias" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="MemvarDeclaratorSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        One variable of a memvar declaration (XSharp.g4 memvar): [&amp;] name ['[' dims ']'] [(:= | =) expression]. MEMVAR and FIELD
+        take plain names. The grammar has no AS clause. Used by the file-wide declarations and by the PRIVATE, PUBLIC, MEMVAR and
+        PARAMETERS statements.
+      </summary>
+    </TypeComment>
+    <Kind Name="MemvarDeclarator"/>
+    <Field Name="AmpToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="OpenBracketToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Dimensions" Type="SeparatedSyntaxList&lt;ArgumentSyntax&gt;"/>
+    <Field Name="CloseBracketToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AssignToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Initializer" Type="ExpressionSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="NamespaceDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        BEGIN NAMESPACE name ... [END NAMESPACE] (kind NamespaceDeclaration; END NAMESPACE is optional, a namespace without
+        it runs to the end of the file) or the file-wide NAMESPACE name with members up to the end of the file (kind
+        FileScopedNamespaceDeclaration: no BeginKeyword, no End). XSharp.g4 namespace_.
+      </summary>
+    </TypeComment>
+    <Kind Name="NamespaceDeclaration"/>
+    <Kind Name="FileScopedNamespaceDeclaration"/>
+    <Field Name="BeginKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="NamespaceKeyword" Type="SyntaxToken"/>
+    <Field Name="Name" Type="NameSyntax"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Members" Type="SyntaxList&lt;MemberDeclarationSyntax&gt;"/>
+    <Field Name="End" Type="EndClauseSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="UsingDirectiveSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>[GLOBAL] USING [STATIC] [UNSAFE] [alias :=] name (XSharp.g4 using_); #using is lexed as USING and gives the same node.</summary>
+    </TypeComment>
+    <Kind Name="UsingDirective"/>
+    <Field Name="GlobalKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="UsingKeyword" Type="SyntaxToken"/>
+    <Field Name="StaticKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="UnsafeKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Alias" Type="IdentifierNameSyntax" Optional="true"/>
+    <Field Name="AliasAssignToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Name" Type="NameSyntax"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="SkippedEntitySyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>Tokens the parser could not (or does not yet) parse at entity level, kept so the tree stays lossless.</summary>
+    </TypeComment>
+    <Kind Name="SkippedEntity"/>
+    <Field Name="Tokens" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+  </Node>
+
+  <Node Name="VoDeclareDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        DECLARE ACCESS|ASSIGN|METHOD tokens eos (XSharp.g4 vodeclare, classmember #clsdeclare): the obsolete VO forward declaration
+        of a class's accesses, assigns or methods, which the compiler ignores. Keyword is ACCESS, ASSIGN or METHOD (also as a VO
+        abbreviation: declare acces cA); Tokens holds everything up to the end of the line (the names and their commas, ANTLR's
+        (~EOS)+; a missing name when the line ends behind the keyword). A member of a type only; no entity.
+      </summary>
+    </TypeComment>
+    <Kind Name="VoDeclareDeclaration"/>
+    <Field Name="DeclareKeyword" Type="SyntaxToken"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Tokens" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="UdcMemberDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        Ide mode: a line at entity or member level that a user-defined command rule accounts for (its first token
+        is a command word, or it holds a translate word, and it does not parse as a member): the opaque UDC line as a member, no
+        entity (C431 PROPERTY x AS INT GETSET _n under its #command PROPERTY). No grammar rule (the preprocessor rewrites the line).
+      </summary>
+    </TypeComment>
+    <Kind Name="UdcMemberDeclaration"/>
+    <Field Name="Statement" Type="UdcStatementSyntax"/>
+  </Node>
+
+  <Node Name="EndClauseSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>The closing line of a block: END [FUNCTION|CLASS|IF|...], ENDIF, ENDDO, ENDCASE, NEXT [i], ENDCLASS ... followed by its Eos.</summary>
+    </TypeComment>
+    <Kind Name="EndClause"/>
+    <Field Name="EndKeyword" Type="SyntaxToken"/>
+    <Field Name="TrailingToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <AbstractNode Name="BaseParameterListSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>Base class of parameter lists: '(' parameters ')' (ParameterListSyntax) and the parameters of an indexed property (BracketedParameterListSyntax).</summary>
+    </TypeComment>
+    <Field Name="Parameters" Type="SeparatedSyntaxList&lt;ParameterSyntax&gt;"/>
+  </AbstractNode>
+
+  <Node Name="ParameterListSyntax" Base="BaseParameterListSyntax">
+    <Kind Name="ParameterList"/>
+    <Field Name="OpenParenToken" Type="SyntaxToken"/>
+    <Field Name="Parameters" Type="SeparatedSyntaxList&lt;ParameterSyntax&gt;" Override="true"/>
+    <Field Name="CloseParenToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="BracketedParameterListSyntax" Base="BaseParameterListSyntax">
+    <TypeComment>
+      <summary>
+        The parameters of an indexed property (XSharp.g4 propertyParameterList): '[' [parameter {, parameter}] ']', or the same in
+        parentheses (OpenBracketToken and CloseBracketToken are then LPAREN and RPAREN).
+      </summary>
+    </TypeComment>
+    <Kind Name="BracketedParameterList"/>
+    <Field Name="OpenBracketToken" Type="SyntaxToken"/>
+    <Field Name="Parameters" Type="SeparatedSyntaxList&lt;ParameterSyntax&gt;" Override="true"/>
+    <Field Name="CloseBracketToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="ParameterSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        [attributes] [SELF] name [:= default] [AS|REF|OUT|IS|IN|PARAMS [CONST] Type] (XSharp.g4 parameter, parameterDeclMods).
+        The varargs parameter '...' (XSharp.g4 parameter: Ellipsis=ELLIPSIS) has the ELLIPSIS token as Identifier and no other parts.
+      </summary>
+    </TypeComment>
+    <Kind Name="Parameter"/>
+    <Field Name="AttributeLists" Type="SyntaxList&lt;AttributeListSyntax&gt;"/>
+    <Field Name="SelfKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="AssignToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="DefaultValue" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ConstKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="ExplicitInterfaceSpecifierSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        The dotted, possibly generic interface name in front of a member name, without the member name and with its last dot as
+        DotToken (XSharp.g4 nameDot in method, property, event_): METHOD IEnumerable&lt;T&gt;.GetEnumerator gives the Name
+        IEnumerable&lt;T&gt; and the '.'.
+      </summary>
+    </TypeComment>
+    <Kind Name="ExplicitInterfaceSpecifier"/>
+    <Field Name="Name" Type="NameSyntax"/>
+    <Field Name="DotToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="ArrowExpressionClauseSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        '=&gt;' expression: the expression body of a member (XSharp.g4 signature, constructor, destructor, operator_:
+        UDCSEP ExpressionBody=expression). ArrowToken is the UDCSEP token.
+      </summary>
+    </TypeComment>
+    <Kind Name="ArrowExpressionClause"/>
+    <Field Name="ArrowToken" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+  </Node>
+
+  <!-- ===================== Attributes (XSharp.g4 attributes, globalAttributes) ===================== -->
+
+  <Node Name="AttributeListSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        '[' [target ':'] attribute {',' attribute} ']' (XSharp.g4 attributeBlock). Tokens of the group that do not parse are
+        skipped tokens on CloseBracketToken. The second alternative, String=BRACKETED_STRING_CONST: VO lexes '[' behind most
+        tokens other than a name, ')', '}' and ']' as the start of a bracketed string, so [ParamArray] behind the '(' of a
+        parameter list is one token (C677). OpenBracketToken is then that BRACKETED_STRING_CONST token, Target is null,
+        Attributes is empty and CloseBracketToken is null (the compiler parses the string's text as an attribute block later).
+      </summary>
+    </TypeComment>
+    <Kind Name="AttributeList"/>
+    <Field Name="OpenBracketToken" Type="SyntaxToken"/>
+    <Field Name="Target" Type="AttributeTargetSpecifierSyntax" Optional="true"/>
+    <Field Name="Attributes" Type="SeparatedSyntaxList&lt;AttributeSyntax&gt;"/>
+    <Field Name="CloseBracketToken" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
+  <Node Name="AttributeTargetSpecifierSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        target ':' (XSharp.g4 attributeTarget, globalAttributeTarget): ID (assembly, module, ...) or one of CLASS CONSTRUCTOR
+        DELEGATE ENUM EVENT FIELD INTERFACE METHOD PROPERTY RETURN STRUCTURE.
+      </summary>
+    </TypeComment>
+    <Kind Name="AttributeTargetSpecifier"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="ColonToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="AttributeSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>name ['(' [attributeParam {',' attributeParam}] ')'] (XSharp.g4 attribute).</summary>
+    </TypeComment>
+    <Kind Name="Attribute"/>
+    <Field Name="Name" Type="NameSyntax"/>
+    <Field Name="ArgumentList" Type="AttributeArgumentListSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="AttributeArgumentListSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>'(' [attributeParam {',' attributeParam}] ')' of an attribute (XSharp.g4 attribute).</summary>
+    </TypeComment>
+    <Kind Name="AttributeArgumentList"/>
+    <Field Name="OpenParenToken" Type="SyntaxToken"/>
+    <Field Name="Arguments" Type="SeparatedSyntaxList&lt;AttributeArgumentSyntax&gt;"/>
+    <Field Name="CloseParenToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="AttributeArgumentSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        [name (:= | =)] expression (XSharp.g4 attributeParam: #propertyAttributeParam with Name and AssignToken,
+        #exprAttributeParam without).
+      </summary>
+    </TypeComment>
+    <Kind Name="AttributeArgument"/>
+    <Field Name="Name" Type="IdentifierNameSyntax" Optional="true"/>
+    <Field Name="AssignToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="GlobalAttributeDeclarationSyntax" Base="MemberDeclarationSyntax">
+    <TypeComment>
+      <summary>
+        '[' ID ':' attribute {',' attribute} ']' eos at file or namespace level (XSharp.g4 globalAttributes; the target is
+        assembly or module). On the last line of a file without a line break Eos has zero width.
+      </summary>
+    </TypeComment>
+    <Kind Name="GlobalAttributeDeclaration"/>
+    <Field Name="AttributeList" Type="AttributeListSyntax"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <!-- ===================== Statements ===================== -->
+
+  <Node Name="StatementBlockSyntax" Base="XsSyntaxNode">
+    <Kind Name="StatementBlock"/>
+    <Field Name="Statements" Type="SyntaxList&lt;StatementSyntax&gt;"/>
+  </Node>
+
+  <Node Name="LocalDeclarationStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        LOCAL / STATIC LOCAL / VAR / LOCAL IMPLIED declarators; with UsingKeyword the using declaration USING [STATIC] VAR | USING
+        [STATIC] [LOCAL] IMPLIED name := expr {, name := expr} (XSharp.g4 localdecl #varLocalDecl with Using=USING).
+      </summary>
+    </TypeComment>
+    <Kind Name="LocalDeclarationStatement"/>
+    <Field Name="UsingKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Keywords" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Declarators" Type="SeparatedSyntaxList&lt;VariableDeclaratorSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="VariableDeclaratorSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        [CONST] [DIM] name [ '[' dims ']' ] [:= initializer] [AS|IS Type]. The dims (XSharp.g4 arraysub) are separated by ',' or, in
+        the x][y form, by one RBRKT token with the text of both brackets ("][", "] ["). FoxPro: MKeyword and MDotToken are the M. prefix of
+        XSharp.g4 varidentifier (LOCAL M.name), and the dims of LOCAL name(dims) (localvar {IsFox}?) are in parentheses: OpenBracketToken and
+        CloseBracketToken are then '(' and ')'.
+      </summary>
+    </TypeComment>
+    <Kind Name="VariableDeclarator"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="MKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MDotToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="OpenBracketToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Dimensions" Type="SeparatedSyntaxList&lt;ArgumentSyntax&gt;"/>
+    <Field Name="CloseBracketToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AssignToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Initializer" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="ExpressionStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        An expression statement: expression {, expression} eos (XSharp.g4 699 expressionStmt, Exprs+=expression (COMMA
+        Exprs+=expression)*). Almost every statement has one expression; a comma list comes from a user-defined
+        command's result (R902 REPLACE ... IN x: DbAutoLock(x), __FieldSetWa(...), DbAutoUnLock(x)) or is written as such.
+      </summary>
+    </TypeComment>
+    <Kind Name="ExpressionStatement"/>
+    <Field Name="Expressions" Type="SeparatedSyntaxList&lt;ExpressionSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="ReturnStatementSyntax" Base="StatementSyntax">
+    <Kind Name="ReturnStatement"/>
+    <Field Name="ReturnKeyword" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="IfStatementSyntax" Base="StatementSyntax">
+    <Kind Name="IfStatement"/>
+    <Field Name="IfKeyword" Type="SyntaxToken"/>
+    <Field Name="Condition" Type="ExpressionSyntax"/>
+    <Field Name="ThenKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Statements" Type="StatementBlockSyntax"/>
+    <Field Name="ElseIfClauses" Type="SyntaxList&lt;ElseIfClauseSyntax&gt;"/>
+    <Field Name="ElseClause" Type="ElseClauseSyntax" Optional="true"/>
+    <Field Name="End" Type="EndClauseSyntax"/>
+  </Node>
+
+  <Node Name="ElseIfClauseSyntax" Base="XsSyntaxNode">
+    <Kind Name="ElseIfClause"/>
+    <Field Name="ElseIfKeyword" Type="SyntaxToken"/>
+    <Field Name="Condition" Type="ExpressionSyntax"/>
+    <Field Name="ThenKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Statements" Type="StatementBlockSyntax"/>
+  </Node>
+
+  <Node Name="ElseClauseSyntax" Base="XsSyntaxNode">
+    <Kind Name="ElseClause"/>
+    <Field Name="ElseKeyword" Type="SyntaxToken"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Statements" Type="StatementBlockSyntax"/>
+  </Node>
+
+  <Node Name="DoWhileStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>[DO] WHILE condition ... ENDDO | END [DO|WHILE].</summary>
+    </TypeComment>
+    <Kind Name="DoWhileStatement"/>
+    <Field Name="DoKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="WhileKeyword" Type="SyntaxToken"/>
+    <Field Name="Condition" Type="ExpressionSyntax"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Statements" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax"/>
+  </Node>
+
+  <Node Name="ForStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        FOR i := start | FOR ([LOCAL] IMPLIED | VAR) i := start | FOR LOCAL i := start [AS Type], then TO|UPTO|DOWNTO stop [STEP
+        step] eos block NEXT [i] | ENDFOR | END FOR (XSharp.g4 statement #forStmt). In the plain form Variable is any term and
+        LocalKeyword, VarKeyword, AsKeyword and Type are null; in the declaration forms Variable is the NameExpression of the
+        declared name (LocalKeyword and/or VarKeyword present), AS Type only after LOCAL.
+      </summary>
+    </TypeComment>
+    <Kind Name="ForStatement"/>
+    <Field Name="ForKeyword" Type="SyntaxToken"/>
+    <Field Name="LocalKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="VarKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Variable" Type="ExpressionSyntax"/>
+    <Field Name="AssignToken" Type="SyntaxToken"/>
+    <Field Name="InitialValue" Type="ExpressionSyntax"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="ToKeyword" Type="SyntaxToken"/>
+    <Field Name="FinalValue" Type="ExpressionSyntax"/>
+    <Field Name="StepKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="StepValue" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Statements" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax"/>
+  </Node>
+
+  <Node Name="ForeachStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        (FOREACH | FOR EACH) [AWAIT] (IMPLIED x | VAR x | x [AS Type]) IN container eos block NEXT | ENDFOR | END FOR (XSharp.g4
+        statement #foreachStmt; EACH is a keyword in FoxPro only). ForeachKeyword is null for FOR EACH, ForKeyword and
+        EachKeyword are null for FOREACH. MKeyword and MDotToken are the FoxPro M. prefix of the variable (XSharp.g4 varidentifier).
+      </summary>
+    </TypeComment>
+    <Kind Name="ForeachStatement"/>
+    <Field Name="ForeachKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ForKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="EachKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AwaitKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="VarKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MDotToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="InKeyword" Type="SyntaxToken"/>
+    <Field Name="Container" Type="ExpressionSyntax"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Statements" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax"/>
+  </Node>
+
+  <Node Name="DoCaseStatementSyntax" Base="StatementSyntax">
+    <Kind Name="DoCaseStatement"/>
+    <Field Name="DoKeyword" Type="SyntaxToken"/>
+    <Field Name="CaseKeyword" Type="SyntaxToken"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="CaseClauses" Type="SyntaxList&lt;CaseClauseSyntax&gt;"/>
+    <Field Name="OtherwiseClause" Type="OtherwiseClauseSyntax" Optional="true"/>
+    <Field Name="End" Type="EndClauseSyntax"/>
+  </Node>
+
+  <Node Name="CaseClauseSyntax" Base="XsSyntaxNode">
+    <Kind Name="CaseClause"/>
+    <Field Name="CaseKeyword" Type="SyntaxToken"/>
+    <Field Name="Condition" Type="ExpressionSyntax"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Statements" Type="StatementBlockSyntax"/>
+  </Node>
+
+  <Node Name="OtherwiseClauseSyntax" Base="XsSyntaxNode">
+    <Kind Name="OtherwiseClause"/>
+    <Field Name="OtherwiseKeyword" Type="SyntaxToken"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Statements" Type="StatementBlockSyntax"/>
+  </Node>
+
+  <Node Name="UdcStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>A statement that starts with a user-defined command (#command / #translate); kept opaque.</summary>
+    </TypeComment>
+    <Kind Name="UdcStatement"/>
+    <Field Name="Tokens" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="UnparsedStatementsSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>The statements of an entity body the walker parse did not parse (skim mode): its tokens as they are, so the tree stays lossless.</summary>
+    </TypeComment>
+    <Kind Name="UnparsedStatements"/>
+    <Field Name="Tokens" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+  </Node>
+
+  <Node Name="QoutStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>? expr, expr / ?? expr (XSharp.g4 qoutStmt, both parse modes).</summary>
+    </TypeComment>
+    <Kind Name="QoutStatement"/>
+    <Field Name="QuestionToken" Type="SyntaxToken"/>
+    <Field Name="Expressions" Type="SeparatedSyntaxList&lt;ExpressionSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="JumpStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>EXIT, LOOP or BREAK [expression] (XSharp.g4 jumpStmt). The expression is only present for BREAK.</summary>
+    </TypeComment>
+    <Kind Name="ExitStatement"/>
+    <Kind Name="LoopStatement"/>
+    <Kind Name="BreakStatement"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="ThrowStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>THROW [expression] (XSharp.g4 jumpStmt with Key=THROW).</summary>
+    </TypeComment>
+    <Kind Name="ThrowStatement"/>
+    <Field Name="ThrowKeyword" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="NopStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>NOP [()] (XSharp.g4 nopStmt).</summary>
+    </TypeComment>
+    <Kind Name="NopStatement"/>
+    <Field Name="NopKeyword" Type="SyntaxToken"/>
+    <Field Name="OpenParenToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="CloseParenToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="YieldStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        YIELD RETURN [VOID | expression] (YieldReturnStatement) or YIELD BREAK | YIELD EXIT (YieldBreakStatement; the keyword
+        after YIELD is BreakKeyword, BREAK or EXIT). XSharp.g4 yieldStmt.
+      </summary>
+    </TypeComment>
+    <Kind Name="YieldReturnStatement"/>
+    <Kind Name="YieldBreakStatement"/>
+    <Field Name="YieldKeyword" Type="SyntaxToken"/>
+    <Field Name="ReturnKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="VoidKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Expression" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="BreakKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="TryStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        TRY eos block {CATCH ...} [FINALLY eos block] (END [TRY] | ENDTRY) eos (XSharp.g4 tryStmt). A missing end line is a
+        missing END keyword.
+      </summary>
+    </TypeComment>
+    <Kind Name="TryStatement"/>
+    <Field Name="TryKeyword" Type="SyntaxToken"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Block" Type="StatementBlockSyntax"/>
+    <Field Name="Catches" Type="SyntaxList&lt;CatchClauseSyntax&gt;"/>
+    <Field Name="Finally" Type="FinallyClauseSyntax" Optional="true"/>
+    <Field Name="End" Type="EndClauseSyntax"/>
+  </Node>
+
+  <Node Name="CatchClauseSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        CATCH [TO] [name] [AS Type] [WHEN filter] eos block (XSharp.g4 catchBlock; TO is the old form). MKeyword and MDotToken are the
+        FoxPro M. prefix of the name (XSharp.g4 varidentifier).
+      </summary>
+    </TypeComment>
+    <Kind Name="CatchClause"/>
+    <Field Name="CatchKeyword" Type="SyntaxToken"/>
+    <Field Name="ToKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MDotToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="WhenKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Filter" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Block" Type="StatementBlockSyntax"/>
+  </Node>
+
+  <Node Name="FinallyClauseSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>FINALLY eos block, of a TRY or a BEGIN SEQUENCE statement.</summary>
+    </TypeComment>
+    <Kind Name="FinallyClause"/>
+    <Field Name="FinallyKeyword" Type="SyntaxToken"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Block" Type="StatementBlockSyntax"/>
+  </Node>
+
+  <Node Name="SequenceStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        BEGIN SEQUENCE eos block [RECOVER ...] [FINALLY eos block] (END [SEQUENCE] | ENDSEQUENCE) eos (XSharp.g4 seqStmt).
+      </summary>
+    </TypeComment>
+    <Kind Name="SequenceStatement"/>
+    <Field Name="BeginKeyword" Type="SyntaxToken"/>
+    <Field Name="SequenceKeyword" Type="SyntaxToken"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Block" Type="StatementBlockSyntax"/>
+    <Field Name="Recover" Type="RecoverClauseSyntax" Optional="true"/>
+    <Field Name="Finally" Type="FinallyClauseSyntax" Optional="true"/>
+    <Field Name="End" Type="EndClauseSyntax"/>
+  </Node>
+
+  <Node Name="RecoverClauseSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>RECOVER [USING name] eos block (XSharp.g4 recoverBlock).</summary>
+    </TypeComment>
+    <Kind Name="RecoverClause"/>
+    <Field Name="RecoverKeyword" Type="SyntaxToken"/>
+    <Field Name="UsingKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Block" Type="StatementBlockSyntax"/>
+  </Node>
+
+  <Node Name="RepeatStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        REPEAT eos block UNTIL condition eos (XSharp.g4 repeatStmt). Without its UNTIL line UntilKeyword is missing, Condition
+        a missing name and UntilEos a missing EOS.
+      </summary>
+    </TypeComment>
+    <Kind Name="RepeatStatement"/>
+    <Field Name="RepeatKeyword" Type="SyntaxToken"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Block" Type="StatementBlockSyntax"/>
+    <Field Name="UntilKeyword" Type="SyntaxToken"/>
+    <Field Name="Condition" Type="ExpressionSyntax"/>
+    <Field Name="UntilEos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="SwitchStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        [BEGIN | DO] SWITCH expression eos {section} END [SWITCH] eos (XSharp.g4 switchStmt). BeginKeyword is the BEGIN or DO
+        token. A missing end line is a missing END keyword.
+      </summary>
+    </TypeComment>
+    <Kind Name="SwitchStatement"/>
+    <Field Name="BeginKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="SwitchKeyword" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Sections" Type="SyntaxList&lt;SwitchSectionSyntax&gt;"/>
+    <Field Name="End" Type="EndClauseSyntax"/>
+  </Node>
+
+  <Node Name="SwitchSectionSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        A section of a SWITCH statement (XSharp.g4 switchBlock), one node with three kinds; the fields another kind uses are
+        absent. CaseSwitchSection: CASE value [WHEN filter] eos block. TypeCaseSwitchSection: CASE name AS Type [WHEN filter]
+        eos block. OtherwiseSwitchSection: OTHERWISE eos block.
+      </summary>
+    </TypeComment>
+    <Kind Name="CaseSwitchSection"/>
+    <Kind Name="TypeCaseSwitchSection"/>
+    <Kind Name="OtherwiseSwitchSection"/>
+    <Field Name="CaseKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="OtherwiseKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Value" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="WhenKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Filter" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Block" Type="StatementBlockSyntax"/>
+  </Node>
+
+  <Node Name="BlockStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        BEGIN Keyword ... eos block END [Keyword] eos (XSharp.g4 blockStmt). Kinds: LockStatement (BEGIN LOCK expression),
+        UsingStatement (BEGIN USING [AWAIT] (expression | declaration)), FixedStatement (BEGIN FIXED declaration), and
+        ScopeStatement, CheckedStatement, UncheckedStatement, UnsafeStatement (BEGIN SCOPE | CHECKED | UNCHECKED | UNSAFE,
+        whose END may name any of these four). A missing end line is a missing END keyword.
+      </summary>
+    </TypeComment>
+    <Kind Name="LockStatement"/>
+    <Kind Name="UsingStatement"/>
+    <Kind Name="FixedStatement"/>
+    <Kind Name="ScopeStatement"/>
+    <Kind Name="CheckedStatement"/>
+    <Kind Name="UncheckedStatement"/>
+    <Kind Name="UnsafeStatement"/>
+    <Field Name="BeginKeyword" Type="SyntaxToken"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="AwaitKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Expression" Type="ExpressionSyntax" Optional="true"/>
+    <Field Name="Declaration" Type="VariableDeclarationSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Block" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax"/>
+  </Node>
+
+  <Node Name="LocalFunctionStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        A local function or procedure: [UNSAFE | ASYNC ...] LOCAL FUNCTION | PROCEDURE name [&lt;T, ...&gt;] [(parameters)] [AS type]
+        {WHERE ...} [calling convention] [=&gt; expression] eos body (END FUNCTION | END PROCEDURE | ENDFUNC | ENDPROC) eos (XSharp.g4
+        localfuncproc, signature). The signature is that of a FUNCTION (FunctionDeclarationSyntax). The END line is required: a
+        missing one is a missing END keyword, the body then ends at the enclosing member's boundary. ENDFUNC and ENDPROC are
+        keywords where the lexer makes them one (FoxPro).
+      </summary>
+    </TypeComment>
+    <Kind Name="LocalFunctionStatement"/>
+    <Field Name="Modifiers" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="LocalKeyword" Type="SyntaxToken"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="TypeParameterList" Type="TypeParameterListSyntax" Optional="true"/>
+    <Field Name="ParameterList" Type="ParameterListSyntax" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ReturnType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="ConstraintClauses" Type="SyntaxList&lt;TypeParameterConstraintClauseSyntax&gt;"/>
+    <Field Name="CallingConvention" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ExpressionBody" Type="ArrowExpressionClauseSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Body" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax"/>
+  </Node>
+
+  <Node Name="MemvarDeclarationStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        A memvar statement (XSharp.g4 statement #memvardeclStmt, memvardecl): MEMVAR name {, name} eos, PARAMETERS name {, name}
+        eos, PRIVATE memvar {, memvar} eos or PUBLIC memvar {, memvar} eos; memvar is [&amp;] name ['[' dims ']'] [(:= | =)
+        expression] (MemvarDeclaratorSyntax; MEMVAR and PARAMETERS take plain names). Keyword is MEMVAR, PARAMETERS, PRIVATE or
+        PUBLIC. The grammar has no AS clause: a type behind a variable is skipped tokens. The statement is built with and
+        without the memvar option (XSharpParseOptions.SupportsMemvars, the compiler's HasMemVars); without it a
+        Compiler mode parse reports one diagnostic on the keyword (ANTLR has no memvardecl then), an Ide mode parse none, and
+        inside the body of a type member a PRIVATE or PUBLIC name line is a class variable that ends the body.
+      </summary>
+    </TypeComment>
+    <Kind Name="MemvarDeclarationStatement"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Variables" Type="SeparatedSyntaxList&lt;MemvarDeclaratorSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FoxLParametersStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        LPARAMETERS [M.] name [AS type [OF lib]] {, ...} eos (XSharp.g4 statement #foxlparametersStmt, foxlparameters, foxlparameter). The
+        lexer makes LPARAMETERS a keyword in FoxPro only; the statement needs no memvar option. A parameter is a FoxMemvarSyntax without
+        '&amp;' and initializer.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxLParametersStatement"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Parameters" Type="SeparatedSyntaxList&lt;FoxMemvarSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FoxMemvarDeclarationStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        The FoxPro memvar statement (XSharp.g4 statement #foxmemvardeclStmt, foxmemvardecl): (MEMVAR | PARAMETERS | PRIVATE | PUBLIC)
+        foxmemvar {, foxmemvar} eos, in the FoxPro dialect instead of MemvarDeclarationStatementSyntax. As that node it is
+        built with and without the memvar option; without it a Compiler mode parse reports one diagnostic on the keyword (ANTLR has no
+        foxmemvardecl then), an Ide mode parse none. PUBLIC with an array (PUBLIC [ARRAY] name(dims)) is FoxDimensionStatementSyntax.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxMemvarDeclarationStatement"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="Variables" Type="SeparatedSyntaxList&lt;FoxMemvarSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FoxDimensionStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        The FoxPro array statement (XSharp.g4 statement #foxdimvardeclStmt, foxdimvardecl): (DIMENSION | DECLARE) foxdimvar {, foxdimvar}
+        eos, PUBLIC [ARRAY] foxdimvar {, foxdimvar} eos, or LOCAL ARRAY foxdimvar {, foxdimvar} eos. FoxPro dialect only, with or without
+        the memvar option. Keyword is DIMENSION, DECLARE, PUBLIC or LOCAL; ArrayKeyword the ARRAY behind PUBLIC or LOCAL.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxDimensionStatement"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+    <Field Name="ArrayKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Variables" Type="SeparatedSyntaxList&lt;FoxDimVarSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FoxExpressionStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        = expression eos (XSharp.g4 statement #foxexpressionStmt): FoxPro evaluates the expression and discards its value. FoxPro dialect
+        only (the other dialects keep their reading of a line that starts with '=').
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxExpressionStatement"/>
+    <Field Name="EqualsToken" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FoxTextOutStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        \ text or \\ text (XSharp.g4 statement #foxtextoutStmt): a text output line. The FoxPro lexer makes a '\' (BACKSLASH) or '\\'
+        (BACKBACKSLASH) at the start of a line the BackslashToken and the rest of the line one TEXT_STRING_CONST token (Text, missing when
+        the line holds nothing else); FoxPro dialect only.
+      </summary>
+    </TypeComment>
+    <Kind Name="FoxTextOutStatement"/>
+    <Field Name="BackslashToken" Type="SyntaxToken"/>
+    <Field Name="Text" Type="SyntaxToken"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="DoStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        DO ['&amp;'] [M.] name [WITH argument {, argument}] eos (XSharp.g4 statement #doStmt, varidentifierName, argumentList), in every
+        dialect as the grammar has it. AmpToken is the macro of DO &amp;cName; MKeyword and MDotToken the FoxPro M. prefix. In Ide mode a DO
+        line of another shape (DO FORM x NAME y, a user-defined command) stays an opaque UdcStatementSyntax.
+      </summary>
+    </TypeComment>
+    <Kind Name="DoStatement"/>
+    <Field Name="DoKeyword" Type="SyntaxToken"/>
+    <Field Name="AmpToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="MDotToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="WithKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Arguments" Type="SeparatedSyntaxList&lt;ArgumentSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="FieldStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        FIELD name {, name} [IN alias] eos (XSharp.g4 statement #fieldStmt, fielddecl): database fields declared inside a body,
+        in every dialect and with or without the memvar option. InKeyword and Alias are both present or both absent; a
+        missing name behind a ',' or IN is a missing identifier.
+      </summary>
+    </TypeComment>
+    <Kind Name="FieldStatement"/>
+    <Field Name="FieldKeyword" Type="SyntaxToken"/>
+    <Field Name="Fields" Type="SeparatedSyntaxList&lt;IdentifierNameSyntax&gt;"/>
+    <Field Name="InKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Alias" Type="IdentifierNameSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="VariableDeclarationSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        The declaration of BEGIN USING and BEGIN FIXED (XSharp.g4 variableDeclaration): ([LOCAL] IMPLIED | VAR) name := expr
+        {, name := expr}, or LOCAL name := expr {, name := expr} [AS Type]. The declarators have no type of their own; the
+        type of the LOCAL form is the declaration's.
+      </summary>
+    </TypeComment>
+    <Kind Name="VariableDeclaration"/>
+    <Field Name="LocalKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="VarKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Declarators" Type="SeparatedSyntaxList&lt;VariableDeclaratorSyntax&gt;"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="WithStatementSyntax" Base="StatementSyntax">
+    <TypeComment>
+      <summary>
+        WITH expression [AS Type] eos block (END [WITH] | ENDWITH) eos (XSharp.g4 withBlock; ENDWITH is a keyword in FoxPro
+        only). Inside the block a member access may start with ':' or '.' (ImplicitMemberAccessExpressionSyntax). A missing
+        end line is a missing END keyword.
+      </summary>
+    </TypeComment>
+    <Kind Name="WithStatement"/>
+    <Field Name="WithKeyword" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="Eos" Type="SyntaxToken"/>
+    <Field Name="Block" Type="StatementBlockSyntax"/>
+    <Field Name="End" Type="EndClauseSyntax"/>
+  </Node>
+
+  <!-- ===================== Expressions ===================== -->
+
+  <Node Name="LiteralExpressionSyntax" Base="ExpressionSyntax">
+    <Kind Name="LiteralExpression"/>
+    <Field Name="Token" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="ParserLiteralExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>A date literal the preprocessor builds from a UDC result (XSharp.g4 parserLiteralValue): Year . Month . Day, or
+      '{' '^' Year '-' Month '-' Day [Hours [':' Minutes [':' Seconds]]] ... '}'. All tokens, braces included.</summary>
+    </TypeComment>
+    <Kind Name="ParserLiteralExpression"/>
+    <Field Name="Tokens" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+  </Node>
+
+  <Node Name="NameExpressionSyntax" Base="ExpressionSyntax">
+    <Kind Name="NameExpression"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="BinaryExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>Binary operator expression; the operator is told apart by OperatorToken.Kind().</summary>
+    </TypeComment>
+    <Kind Name="BinaryExpression"/>
+    <Field Name="Left" Type="ExpressionSyntax"/>
+    <Field Name="OperatorToken" Type="SyntaxToken"/>
+    <Field Name="Right" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="UnaryExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>Prefix unary operator: - + ! .NOT. ~ ++ -- @.</summary>
+    </TypeComment>
+    <Kind Name="UnaryExpression"/>
+    <Field Name="OperatorToken" Type="SyntaxToken"/>
+    <Field Name="Operand" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="PostfixUnaryExpressionSyntax" Base="ExpressionSyntax">
+    <Kind Name="PostfixUnaryExpression"/>
+    <Field Name="Operand" Type="ExpressionSyntax"/>
+    <Field Name="OperatorToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="AssignmentExpressionSyntax" Base="ExpressionSyntax">
+    <Kind Name="AssignmentExpression"/>
+    <Field Name="Left" Type="ExpressionSyntax"/>
+    <Field Name="OperatorToken" Type="SyntaxToken"/>
+    <Field Name="Right" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="InvocationExpressionSyntax" Base="ExpressionSyntax">
+    <Kind Name="InvocationExpression"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+    <Field Name="OpenParenToken" Type="SyntaxToken"/>
+    <Field Name="Arguments" Type="SeparatedSyntaxList&lt;ArgumentSyntax&gt;"/>
+    <Field Name="CloseParenToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="ArgumentSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        An argument (XSharp.g4 namedArgument): [REF | OUT] [expr], OUT VAR name (VarKeyword, Identifier), OUT name AS Type
+        (Identifier, AsKeyword, Type) and OUT NULL (Expression the NULL literal). Expression is null in the two declaration
+        forms; all fields are null for an omitted argument as in Foo(1,,3).
+      </summary>
+    </TypeComment>
+    <Kind Name="Argument"/>
+    <Field Name="RefKindKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="VarKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Identifier" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="Expression" Type="ExpressionSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="MemberAccessExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        expr.Name (DotMemberAccessExpression; also the static Type.:Name, whose OperatorToken is DOTCOLON) or expr:Name
+        (ColonMemberAccessExpression), XSharp.g4 expression #accessMember and
+        #accessMemberLate. Name is a NameExpressionSyntax, a GenericNameSyntax for a generic method name (o:OfType&lt;STRING&gt;()) or,
+        for a late-bound member, the macro UnaryExpressionSyntax with the '&amp;' operator (o:&amp;cName, o.&amp;cProp, o:&amp;(cExpr)).
+        Also a member of a conditional access chain (XSharp.g4 boundExpression #boundAccessMember).
+      </summary>
+    </TypeComment>
+    <Kind Name="DotMemberAccessExpression"/>
+    <Kind Name="ColonMemberAccessExpression"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+    <Field Name="OperatorToken" Type="SyntaxToken"/>
+    <Field Name="Name" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="ConditionalAccessExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        expr?:Name, expr?.Name, expr?[i] (XSharp.g4 expression #condAccessExpr: Left=expression QMARK Right=boundExpression).
+        WhenNotNull starts with a MemberBindingExpressionSyntax or an ElementBindingExpressionSyntax and holds the member
+        accesses, calls and element accesses behind it; a further '?' nests another ConditionalAccessExpressionSyntax inside
+        WhenNotNull (#boundCondAccessExpr is right associative): a?:B?:C is CondAccess(a, CondAccess(Bind(B), Bind(C))).
+      </summary>
+    </TypeComment>
+    <Kind Name="ConditionalAccessExpression"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+    <Field Name="QuestionToken" Type="SyntaxToken"/>
+    <Field Name="WhenNotNull" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="MemberBindingExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        :Name or .Name at the start of the WhenNotNull part of a conditional access (XSharp.g4 boundExpression #bindMemberAccess);
+        Name is a NameExpressionSyntax or a GenericNameSyntax (simpleName).
+      </summary>
+    </TypeComment>
+    <Kind Name="MemberBindingExpression"/>
+    <Field Name="OperatorToken" Type="SyntaxToken"/>
+    <Field Name="Name" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="ElementBindingExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>[args] at the start of the WhenNotNull part of a conditional access (XSharp.g4 boundExpression #bindArrayAccess).</summary>
+    </TypeComment>
+    <Kind Name="ElementBindingExpression"/>
+    <Field Name="OpenBracketToken" Type="SyntaxToken"/>
+    <Field Name="Arguments" Type="SeparatedSyntaxList&lt;ArgumentSyntax&gt;"/>
+    <Field Name="CloseBracketToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="ElementAccessExpressionSyntax" Base="ExpressionSyntax">
+    <Kind Name="ElementAccessExpression"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+    <Field Name="OpenBracketToken" Type="SyntaxToken"/>
+    <Field Name="Arguments" Type="SeparatedSyntaxList&lt;ArgumentSyntax&gt;"/>
+    <Field Name="CloseBracketToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="LiteralArrayExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        [&lt;type&gt;] {e, e, e} (XSharp.g4 literalArray); elements are optional ({1,,3}) and use ArgumentSyntax (both fields null for
+        an omitted element). LessThanToken, ElementType and GreaterThanToken are present together for a typed literal array
+        (&lt;INT&gt;{1, 2}) and null for an untyped one.
+      </summary>
+    </TypeComment>
+    <Kind Name="LiteralArrayExpression"/>
+    <Field Name="LessThanToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ElementType" Type="TypeSyntax" Optional="true"/>
+    <Field Name="GreaterThanToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="OpenBraceToken" Type="SyntaxToken"/>
+    <Field Name="Elements" Type="SeparatedSyntaxList&lt;ArgumentSyntax&gt;"/>
+    <Field Name="CloseBraceToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="ObjectCreationExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        Constructor call Type{args} with an optional object or collection initializer behind the argument braces on the same line
+        (XSharp.g4 primary #ctorCall: datatype '{' argumentList '}' objectOrCollectioninitializer?). Type is a name expression or
+        name for a class, an ArrayTypeSyntax for an array creation (DWORD[]{10}, List&lt;INT&gt;[]{2}) and an ArrayOfTypeSyntax for
+        ARRAY OF T {n}.
+      </summary>
+    </TypeComment>
+    <Kind Name="ObjectCreationExpression"/>
+    <Field Name="Type" Type="ExpressionSyntax"/>
+    <Field Name="OpenBraceToken" Type="SyntaxToken"/>
+    <Field Name="Arguments" Type="SeparatedSyntaxList&lt;ArgumentSyntax&gt;"/>
+    <Field Name="CloseBraceToken" Type="SyntaxToken"/>
+    <Field Name="Initializer" Type="InitializerExpressionSyntax" Optional="true"/>
+  </Node>
+
+  <AbstractNode Name="InitializerExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        Base class of the initializers behind a constructor call (XSharp.g4 objectOrCollectioninitializer): '{' ... '}'. An
+        initializer is an expression so that it can be an element of a collection initializer and the value of a member initializer.
+      </summary>
+    </TypeComment>
+    <Field Name="OpenBraceToken" Type="SyntaxToken"/>
+    <Field Name="CloseBraceToken" Type="SyntaxToken"/>
+  </AbstractNode>
+
+  <Node Name="ObjectInitializerExpressionSyntax" Base="InitializerExpressionSyntax">
+    <TypeComment>
+      <summary>{ [Name := value {, Name := value}] } (XSharp.g4 objectinitializer); also the empty initializer {}.</summary>
+    </TypeComment>
+    <Kind Name="ObjectInitializerExpression"/>
+    <Field Name="OpenBraceToken" Type="SyntaxToken" Override="true"/>
+    <Field Name="Members" Type="SeparatedSyntaxList&lt;MemberInitializerSyntax&gt;"/>
+    <Field Name="CloseBraceToken" Type="SyntaxToken" Override="true"/>
+  </Node>
+
+  <Node Name="CollectionInitializerExpressionSyntax" Base="InitializerExpressionSyntax">
+    <TypeComment>
+      <summary>
+        { element {, element} } (XSharp.g4 collectioninitializer and complexInitExpr): an element is an expression or a nested
+        collection initializer { ... } (initializerMember).
+      </summary>
+    </TypeComment>
+    <Kind Name="CollectionInitializerExpression"/>
+    <Field Name="OpenBraceToken" Type="SyntaxToken" Override="true"/>
+    <Field Name="Elements" Type="SeparatedSyntaxList&lt;ExpressionSyntax&gt;"/>
+    <Field Name="CloseBraceToken" Type="SyntaxToken" Override="true"/>
+  </Node>
+
+  <Node Name="MemberInitializerSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>Name := value in an object initializer (XSharp.g4 memberinitializer); the value is an expression or an initializer (initializervalue).</summary>
+    </TypeComment>
+    <Kind Name="MemberInitializer"/>
+    <Field Name="Name" Type="IdentifierNameSyntax"/>
+    <Field Name="AssignToken" Type="SyntaxToken"/>
+    <Field Name="Value" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="AnonymousObjectCreationExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>CLASS { [member {, member}] } (XSharp.g4 primary #anonTypeExpression, anonType).</summary>
+    </TypeComment>
+    <Kind Name="AnonymousObjectCreationExpression"/>
+    <Field Name="ClassKeyword" Type="SyntaxToken"/>
+    <Field Name="OpenBraceToken" Type="SyntaxToken"/>
+    <Field Name="Members" Type="SeparatedSyntaxList&lt;AnonymousMemberSyntax&gt;"/>
+    <Field Name="CloseBraceToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="AnonymousMemberSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>A member of an anonymous type (XSharp.g4 anonMember): Name := expr, or expr alone (Name and AssignToken null).</summary>
+    </TypeComment>
+    <Kind Name="AnonymousMember"/>
+    <Field Name="Name" Type="IdentifierNameSyntax" Optional="true"/>
+    <Field Name="AssignToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="StackAllocExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        STACKALLOC expr (XSharp.g4 expression #stackAllocExpression, not when '(' follows): the operand is usually a typed literal
+        array (STACKALLOC &lt;DWORD&gt;{1, 2}) or an array creation (STACKALLOC DWORD[]{10}).
+      </summary>
+    </TypeComment>
+    <Kind Name="StackAllocExpression"/>
+    <Field Name="StackAllocKeyword" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="CastExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        (Type) expr (XSharp.g4 expression #typeCast). The operand is parsed at the level of the alternative: member accesses, calls,
+        element accesses and conditional accesses belong to it, a postfix ++/-- applies to the cast ((INT) n++ is ((INT) n)++).
+      </summary>
+    </TypeComment>
+    <Kind Name="CastExpression"/>
+    <Field Name="OpenParenToken" Type="SyntaxToken"/>
+    <Field Name="Type" Type="TypeSyntax"/>
+    <Field Name="CloseParenToken" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="ParenthesizedExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        ( expr {, expr} ) (XSharp.g4 primary #parenExpression): one expression, or a list whose value is the last one
+        ((a := b, c)); a list on the left of := is a deconstruction ((n, c) := t).
+      </summary>
+    </TypeComment>
+    <Kind Name="ParenthesizedExpression"/>
+    <Field Name="OpenParenToken" Type="SyntaxToken"/>
+    <Field Name="Expressions" Type="SeparatedSyntaxList&lt;ExpressionSyntax&gt;"/>
+    <Field Name="CloseParenToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="TupleExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        TUPLE { [name :=] expr {, [name :=] expr} } or TUPLE ( ... ) (XSharp.g4 primary #tupleExpression, tupleExpr). TUPLE is a soft
+        keyword: Tuple{1, "a"} is a tuple expression as in ANTLR, Tuple{} (no element) a constructor call and Tuple(1) a tuple
+        expression, Tuple() a call. The elements are tupleExprArgument (name := expr or expr), the shape of an anonymous type member;
+        for the paren form OpenBraceToken and CloseBraceToken hold '(' and ')'.
+      </summary>
+    </TypeComment>
+    <Kind Name="TupleExpression"/>
+    <Field Name="TupleKeyword" Type="SyntaxToken"/>
+    <Field Name="OpenBraceToken" Type="SyntaxToken"/>
+    <Field Name="Arguments" Type="SeparatedSyntaxList&lt;AnonymousMemberSyntax&gt;"/>
+    <Field Name="CloseBraceToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="DeclarationExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        The designation on the left of a deconstruction (XSharp.g4 localdecl #varLocalDesignation: (VAR | IMPLIED) designationExpr,
+        designationExpr: ( name {, name} ); #typeLocalDesignation: LOCAL designationTypeExpr, localDesignation: name AS Type). The
+        statement is an ExpressionStatement whose AssignmentExpression has this node as its left side: VAR (a, b) := f(),
+        LOCAL (a AS INT, b AS STRING) := f(). Keywords holds VAR, IMPLIED or LOCAL; each variable is a VariableDeclaratorSyntax with
+        only its Identifier (and in the LOCAL form AsKeyword and Type).
+      </summary>
+    </TypeComment>
+    <Kind Name="DeclarationExpression"/>
+    <Field Name="Keywords" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="OpenParenToken" Type="SyntaxToken"/>
+    <Field Name="Variables" Type="SeparatedSyntaxList&lt;VariableDeclaratorSyntax&gt;"/>
+    <Field Name="CloseParenToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="CodeblockExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        {|a, b| expr, expr} and {|a| => expr} (XSharp.g4 codeblock alternatives 1 and 2). For {|| expr} the lexer produces
+        one OR token: it is OpenPipeToken and ClosePipeToken is null. ArrowToken is the optional '=>' (UDCSEP) after the
+        parameters, also in {|| => expr}. The parameters are lambdaParameterList: names ({|a, b|}) or typed parameters
+        ({|a AS INT, b REF STRING|}). A multi-line codeblock (the line ends after the pipe or the '=>', codeblockCode: eos
+        statementBlock) has no expressions; Eos and Block hold its statements, the closing '}' at the start of a line ends them.
+      </summary>
+    </TypeComment>
+    <Kind Name="CodeblockExpression"/>
+    <Field Name="OpenBraceToken" Type="SyntaxToken"/>
+    <Field Name="OpenPipeToken" Type="SyntaxToken"/>
+    <Field Name="Parameters" Type="SeparatedSyntaxList&lt;LambdaParameterSyntax&gt;"/>
+    <Field Name="ClosePipeToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ArrowToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Expressions" Type="SeparatedSyntaxList&lt;ExpressionSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Block" Type="StatementBlockSyntax" Optional="true"/>
+    <Field Name="CloseBraceToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="LambdaExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        { [params] => expression {, expression} } (XSharp.g4 codeblock alternative 3). Expressions holds the body: one expression
+        (codeblockCode: Expr=expression?), none for an empty body ({ => }) and for a block lambda, or a comma list whose value is
+        the last one (codeblockCode: ExprList=codeblockExprList, { a => f(a), g(a) }). A block lambda has '=>' at the end of the
+        line (codeblockCode: eos statementBlock), Eos and Block hold its statements; the closing '}' at the start of a line ends them.
+      </summary>
+    </TypeComment>
+    <Kind Name="LambdaExpression"/>
+    <Field Name="OpenBraceToken" Type="SyntaxToken"/>
+    <Field Name="Parameters" Type="SeparatedSyntaxList&lt;LambdaParameterSyntax&gt;"/>
+    <Field Name="ArrowToken" Type="SyntaxToken"/>
+    <Field Name="Expressions" Type="SeparatedSyntaxList&lt;ExpressionSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Block" Type="StatementBlockSyntax" Optional="true"/>
+    <Field Name="CloseBraceToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="LambdaParameterSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        A parameter of a lambda or codeblock (XSharp.g4 codeblockParamList: name; explicitAnonymousFunctionParameter: name
+        parameterDeclMods Type, parameterDeclMods: (AS | REF | OUT | IS | PARAMS | IN) [CONST]): name, name AS Type, or name REF Type
+        (and OUT, IN, PARAMS, IS), where the token other than AS is the Modifier and AsKeyword is null. A list that mixes the two
+        forms is an error (ANTLR: lambdaParameterList is all names or all typed): an untyped parameter behind a typed one gets a
+        missing AsKeyword and no Type, a typed one behind an untyped one keeps an AsKeyword marked unexpected.
+      </summary>
+    </TypeComment>
+    <Kind Name="LambdaParameter"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Modifier" Type="SyntaxToken" Optional="true"/>
+    <Field Name="ConstKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="AnonymousMethodExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        [ASYNC] DELEGATE [( [parameter {, parameter}] )] { body } (XSharp.g4 anonymousMethodExpression, primary #codeblockExpression).
+        The parameters are explicitAnonymousFunctionParameter (name AS Type, or name REF / OUT / IN / PARAMS / IS Type), the body is
+        codeblockCode as in a lambda: Expressions holds one expression, none, or a comma list whose value is the last one; when the
+        line ends behind the '{', Eos and Block hold the statements and the closing '}' at the start of a line ends them.
+      </summary>
+    </TypeComment>
+    <Kind Name="AnonymousMethodExpression"/>
+    <Field Name="AsyncKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="DelegateKeyword" Type="SyntaxToken"/>
+    <Field Name="OpenParenToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Parameters" Type="SeparatedSyntaxList&lt;LambdaParameterSyntax&gt;"/>
+    <Field Name="CloseParenToken" Type="SyntaxToken" Optional="true"/>
+    <Field Name="OpenBraceToken" Type="SyntaxToken"/>
+    <Field Name="Expressions" Type="SeparatedSyntaxList&lt;ExpressionSyntax&gt;"/>
+    <Field Name="Eos" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Block" Type="StatementBlockSyntax" Optional="true"/>
+    <Field Name="CloseBraceToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="OmittedExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        An element left out of the comma body of a codeblock or lambda (XSharp.g4 codeblockExprList: (expression? ',')+ expression):
+        {|x|, x[1] == 1}. Zero width: its one token is a zero-width token that is not missing (OmittedExpressionToken, as Roslyn's
+        OmittedArraySizeExpressionToken), so the node is not IsMissing and reports nothing; only the last element of the list
+        cannot be omitted (it is a missing name then, as ANTLR reports it).
+      </summary>
+    </TypeComment>
+    <Kind Name="OmittedExpression"/>
+    <Field Name="OmittedExpressionToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="AwaitExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        AWAIT expr (XSharp.g4 expression #awaitExpression): the operand binds at the level of the alternative, between the postfix
+        ++/-- and the prefix operators: member accesses, calls and a postfix ++ belong to it, a binary operator applies to the await
+        (AWAIT t + 1 is (AWAIT t) + 1). AWAIT is a soft keyword: followed by a token that continues an expression (:=, an operator,
+        ':', '.', '[') or by none it is a name.
+      </summary>
+    </TypeComment>
+    <Kind Name="AwaitExpression"/>
+    <Field Name="AwaitKeyword" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+  </Node>
+
+  <!-- ===================== LINQ queries (XSharp.g4 linqQuery, primary #queryExpression) ===================== -->
+
+  <AbstractNode Name="QueryClauseSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>Base class of the body clauses of a query (XSharp.g4 queryBodyClause): FROM, LET, WHERE, JOIN, ORDERBY.</summary>
+    </TypeComment>
+  </AbstractNode>
+  <AbstractNode Name="SelectOrGroupClauseSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>Base class of the final clause of a query body (XSharp.g4 selectOrGroupclause): SELECT or GROUP ... BY.</summary>
+    </TypeComment>
+  </AbstractNode>
+
+  <Node Name="QueryExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        FROM id [AS type] IN expr body (XSharp.g4 primary #queryExpression, linqQuery: fromClause queryBody). A query starts only at
+        FROM followed by an identifier and IN (or AS typeName IN); any other FROM is a name. Inside the clause expressions the clause
+        keywords end the expression and are never the operand of a cast (WHERE (c) SELECT (a) keeps the parenthesized value).
+      </summary>
+    </TypeComment>
+    <Kind Name="QueryExpression"/>
+    <Field Name="FromClause" Type="FromClauseSyntax"/>
+    <Field Name="Body" Type="QueryBodySyntax"/>
+  </Node>
+
+  <Node Name="FromClauseSyntax" Base="QueryClauseSyntax">
+    <TypeComment>
+      <summary>FROM id [AS typeName] IN expr (XSharp.g4 fromClause): the first clause of a query and a body clause (#fromBodyClause).</summary>
+    </TypeComment>
+    <Kind Name="FromClause"/>
+    <Field Name="FromKeyword" Type="SyntaxToken"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="InKeyword" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="QueryBodySyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        {clause} SELECT expr | GROUP expr BY expr [INTO id body] (XSharp.g4 queryBody). A body without its SELECT or GROUP gets a
+        SelectClause with a missing SELECT keyword and a missing expression.
+      </summary>
+    </TypeComment>
+    <Kind Name="QueryBody"/>
+    <Field Name="Clauses" Type="SyntaxList&lt;QueryClauseSyntax&gt;"/>
+    <Field Name="SelectOrGroup" Type="SelectOrGroupClauseSyntax"/>
+    <Field Name="Continuation" Type="QueryContinuationSyntax" Optional="true"/>
+  </Node>
+
+  <Node Name="LetClauseSyntax" Base="QueryClauseSyntax">
+    <TypeComment>
+      <summary>LET id := expr (XSharp.g4 queryBodyClause #letClause; also LET id = expr).</summary>
+    </TypeComment>
+    <Kind Name="LetClause"/>
+    <Field Name="LetKeyword" Type="SyntaxToken"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="AssignToken" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="WhereClauseSyntax" Base="QueryClauseSyntax">
+    <TypeComment>
+      <summary>WHERE expr (XSharp.g4 queryBodyClause #whereClause).</summary>
+    </TypeComment>
+    <Kind Name="WhereClause"/>
+    <Field Name="WhereKeyword" Type="SyntaxToken"/>
+    <Field Name="Condition" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="JoinClauseSyntax" Base="QueryClauseSyntax">
+    <TypeComment>
+      <summary>
+        JOIN id [AS typeName] IN expr ON expr EQUALS expr [INTO id] (XSharp.g4 queryBodyClause #joinClause with joinIntoClause; the
+        INTO part is IntoKeyword and IntoIdentifier).
+      </summary>
+    </TypeComment>
+    <Kind Name="JoinClause"/>
+    <Field Name="JoinKeyword" Type="SyntaxToken"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="InKeyword" Type="SyntaxToken"/>
+    <Field Name="InExpression" Type="ExpressionSyntax"/>
+    <Field Name="OnKeyword" Type="SyntaxToken"/>
+    <Field Name="LeftExpression" Type="ExpressionSyntax"/>
+    <Field Name="EqualsKeyword" Type="SyntaxToken"/>
+    <Field Name="RightExpression" Type="ExpressionSyntax"/>
+    <Field Name="IntoKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="IntoIdentifier" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
+  <Node Name="OrderByClauseSyntax" Base="QueryClauseSyntax">
+    <TypeComment>
+      <summary>ORDERBY ordering {, ordering} (XSharp.g4 queryBodyClause #orderbyClause).</summary>
+    </TypeComment>
+    <Kind Name="OrderByClause"/>
+    <Field Name="OrderByKeyword" Type="SyntaxToken"/>
+    <Field Name="Orderings" Type="SeparatedSyntaxList&lt;OrderingSyntax&gt;"/>
+  </Node>
+
+  <Node Name="OrderingSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>expr [ASCENDING | DESCENDING] (XSharp.g4 ordering).</summary>
+    </TypeComment>
+    <Kind Name="Ordering"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+    <Field Name="AscendingOrDescendingKeyword" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
+  <Node Name="SelectClauseSyntax" Base="SelectOrGroupClauseSyntax">
+    <TypeComment>
+      <summary>SELECT expr (XSharp.g4 selectOrGroupclause #selectClause).</summary>
+    </TypeComment>
+    <Kind Name="SelectClause"/>
+    <Field Name="SelectKeyword" Type="SyntaxToken"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="GroupClauseSyntax" Base="SelectOrGroupClauseSyntax">
+    <TypeComment>
+      <summary>GROUP expr BY expr (XSharp.g4 selectOrGroupclause #groupClause).</summary>
+    </TypeComment>
+    <Kind Name="GroupClause"/>
+    <Field Name="GroupKeyword" Type="SyntaxToken"/>
+    <Field Name="GroupExpression" Type="ExpressionSyntax"/>
+    <Field Name="ByKeyword" Type="SyntaxToken"/>
+    <Field Name="ByExpression" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="QueryContinuationSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>INTO id body (XSharp.g4 queryContinuation), behind the SELECT or GROUP clause of a query body.</summary>
+    </TypeComment>
+    <Kind Name="QueryContinuation"/>
+    <Field Name="IntoKeyword" Type="SyntaxToken"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="Body" Type="QueryBodySyntax"/>
+  </Node>
+
+  <Node Name="ImplicitMemberAccessExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        :Name, .Name or ::Name at the start of a primary expression, without an expression in front (XSharp.g4 expression
+        #accessMember, second alternative): the member of the WITH expression inside a WITH block, ::Name the XPP / Harbour SELF
+        member. Name is a NameExpressionSyntax, a GenericNameSyntax (simpleName) or, for the late-bound form (.&amp;Name, :&amp;Name,
+        ::&amp;Name, XSharp.g4 #accessMemberLate), the macro UnaryExpressionSyntax with the '&amp;' operator.
+      </summary>
+    </TypeComment>
+    <Kind Name="ImplicitMemberAccessExpression"/>
+    <Field Name="OperatorToken" Type="SyntaxToken"/>
+    <Field Name="Name" Type="ExpressionSyntax"/>
+  </Node>
+
+  <Node Name="IsPatternExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>
+        expr IS [NOT] NULL | expr IS [NOT] Type [VAR name] (XSharp.g4 expression #typeCheckExpression, alternatives 1 and 2; NOT is
+        the FOX_NOT token). Exactly one of Type and NullKeyword is set; VarKeyword and Designation only with Type.
+      </summary>
+    </TypeComment>
+    <Kind Name="IsPatternExpression"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+    <Field Name="IsKeyword" Type="SyntaxToken"/>
+    <Field Name="NotKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax" Optional="true"/>
+    <Field Name="NullKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="VarKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Designation" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
+  <Node Name="AsTypeExpressionSyntax" Base="ExpressionSyntax">
+    <TypeComment>
+      <summary>expr ASTYPE Type (XSharp.g4 expression #typeCheckExpression, alternative 3).</summary>
+    </TypeComment>
+    <Kind Name="AsTypeExpression"/>
+    <Field Name="Expression" Type="ExpressionSyntax"/>
+    <Field Name="AsTypeKeyword" Type="SyntaxToken"/>
+    <Field Name="Type" Type="TypeSyntax"/>
+  </Node>
+
+  <!-- ===================== Types (XSharp.g4 datatype, typeName, name) ===================== -->
+
+  <Node Name="PredefinedTypeSyntax" Base="TypeSyntax">
+    <TypeComment>
+      <summary>A native or xBase type keyword: INT, STRING, ARRAY, USUAL, PTR, ... (XSharp.g4 nativeType / xbaseType).</summary>
+    </TypeComment>
+    <Kind Name="PredefinedType"/>
+    <Field Name="Keyword" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="IdentifierNameSyntax" Base="NameSyntax">
+    <TypeComment>
+      <summary>A simple name without generic arguments (XSharp.g4 simpleName).</summary>
+    </TypeComment>
+    <Kind Name="IdentifierName"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="GenericNameSyntax" Base="NameSyntax">
+    <TypeComment>
+      <summary>A simple name with generic arguments: List&lt;STRING&gt; (XSharp.g4 simpleName with genericArgumentList).</summary>
+    </TypeComment>
+    <Kind Name="GenericName"/>
+    <Field Name="Identifier" Type="SyntaxToken"/>
+    <Field Name="TypeArgumentList" Type="TypeArgumentListSyntax"/>
+  </Node>
+
+  <Node Name="TypeArgumentListSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>&lt;type, type&gt; (XSharp.g4 genericArgumentList). A '&gt;&gt;' is two GT tokens here, never a shift.</summary>
+    </TypeComment>
+    <Kind Name="TypeArgumentList"/>
+    <Field Name="LessThanToken" Type="SyntaxToken"/>
+    <Field Name="Arguments" Type="SeparatedSyntaxList&lt;TypeSyntax&gt;"/>
+    <Field Name="GreaterThanToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="QualifiedNameSyntax" Base="NameSyntax">
+    <TypeComment>
+      <summary>Left.Right (XSharp.g4 name: Left=name DOT Right=simpleName).</summary>
+    </TypeComment>
+    <Kind Name="QualifiedName"/>
+    <Field Name="Left" Type="NameSyntax"/>
+    <Field Name="DotToken" Type="SyntaxToken"/>
+    <Field Name="Right" Type="NameSyntax"/>
+  </Node>
+
+  <Node Name="AliasQualifiedNameSyntax" Base="NameSyntax">
+    <TypeComment>
+      <summary>
+        GLOBAL::Name or alias::Name (XSharp.g4 aliasedName); Alias is the GLOBAL keyword token or an identifier, Name is one simple
+        name. In a type a following .Name makes a QualifiedName around it; in an expression (XSharp.g4 primary #typeExpression) it
+        is the primary and a following .Name is a member access: GLOBAL::System.Console.WriteLine().
+      </summary>
+    </TypeComment>
+    <Kind Name="AliasQualifiedName"/>
+    <Field Name="Alias" Type="SyntaxToken"/>
+    <Field Name="ColonColonToken" Type="SyntaxToken"/>
+    <Field Name="Name" Type="NameSyntax"/>
+  </Node>
+
+  <Node Name="ArrayOfTypeSyntax" Base="TypeSyntax">
+    <TypeComment>
+      <summary>ARRAY OF typeName (XSharp.g4 datatype #arrayOfType).</summary>
+    </TypeComment>
+    <Kind Name="ArrayOfType"/>
+    <Field Name="ArrayKeyword" Type="SyntaxToken"/>
+    <Field Name="OfKeyword" Type="SyntaxToken"/>
+    <Field Name="ElementType" Type="TypeSyntax"/>
+  </Node>
+
+  <Node Name="ArrayTypeSyntax" Base="TypeSyntax">
+    <TypeComment>
+      <summary>typeName followed by one or more ranks: INT[], INT[,], INT[][] (XSharp.g4 datatype #arrayDatatype).</summary>
+    </TypeComment>
+    <Kind Name="ArrayType"/>
+    <Field Name="ElementType" Type="TypeSyntax"/>
+    <Field Name="RankSpecifiers" Type="SyntaxList&lt;ArrayRankSpecifierSyntax&gt;"/>
+  </Node>
+
+  <Node Name="ArrayRankSpecifierSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>
+        '[' {','} ']' (XSharp.g4 arrayRank). The VO lexer makes '[]' and '[,]' behind '&gt;' (List&lt;INT&gt;[]) one bracketed
+        string (arrayRank: String=BRACKETED_STRING_CONST): OpenBracketToken is then that BRACKETED_STRING_CONST token, Commas is
+        empty and CloseBracketToken is null.
+      </summary>
+    </TypeComment>
+    <Kind Name="ArrayRankSpecifier"/>
+    <Field Name="OpenBracketToken" Type="SyntaxToken"/>
+    <Field Name="Commas" Type="SyntaxList&lt;SyntaxToken&gt;"/>
+    <Field Name="CloseBracketToken" Type="SyntaxToken" Optional="true"/>
+  </Node>
+
+  <Node Name="NullableTypeSyntax" Base="TypeSyntax">
+    <TypeComment>
+      <summary>typeName? (XSharp.g4 datatype #nullableDatatype).</summary>
+    </TypeComment>
+    <Kind Name="NullableType"/>
+    <Field Name="ElementType" Type="TypeSyntax"/>
+    <Field Name="QuestionToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="PointerTypeSyntax" Base="TypeSyntax">
+    <TypeComment>
+      <summary>typeName PTR (XSharp.g4 datatype #ptrDatatype).</summary>
+    </TypeComment>
+    <Kind Name="PointerType"/>
+    <Field Name="ElementType" Type="TypeSyntax"/>
+    <Field Name="PtrKeyword" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="TupleTypeSyntax" Base="TypeSyntax">
+    <TypeComment>
+      <summary>
+        A tuple type (XSharp.g4 datatype #tupleDatatype, tupleType): TUPLE ( element {, element} ), TUPLE { element {, element} } or,
+        without the keyword, ( element , element {, element} ) with at least two elements (a single one is an error, as in ANTLR).
+        For the brace form OpenParenToken and CloseParenToken hold '{' and '}'. A tuple type takes no suffix (PTR, ranks, ?).
+      </summary>
+    </TypeComment>
+    <Kind Name="TupleType"/>
+    <Field Name="TupleKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="OpenParenToken" Type="SyntaxToken"/>
+    <Field Name="Elements" Type="SeparatedSyntaxList&lt;TupleTypeElementSyntax&gt;"/>
+    <Field Name="CloseParenToken" Type="SyntaxToken"/>
+  </Node>
+
+  <Node Name="TupleTypeElementSyntax" Base="XsSyntaxNode">
+    <TypeComment>
+      <summary>An element of a tuple type (XSharp.g4 tupleTypeElement): [name AS] Type.</summary>
+    </TypeComment>
+    <Kind Name="TupleTypeElement"/>
+    <Field Name="Identifier" Type="SyntaxToken" Optional="true"/>
+    <Field Name="AsKeyword" Type="SyntaxToken" Optional="true"/>
+    <Field Name="Type" Type="TypeSyntax"/>
+  </Node>
+</Tree>

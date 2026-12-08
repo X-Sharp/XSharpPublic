@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Neutral, Roslyn-free outline model for the parser differential runner, with its JSON format.
+    The JSON contract is documented in ide-schema.md. Build with msbuild, Platform=AnyCPU and SolutionDir (see XSharpSyntax.Tests.csproj).
+  -->
+  <PropertyGroup>
+    <UseXSharpKey>true</UseXSharpKey>
+  </PropertyGroup>
+  <Import Project="..\..\Compiler\CompilerCommon.props" />
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFrameworks>netstandard2.0;net9.0</TargetFrameworks>
+    <AssemblyName>XSharp.Syntax.Ide</AssemblyName>
+    <RootNamespace>XSharp.Syntax.Ide</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <NoWarn>$(NoWarn);1591;1573;NU1507;NU1603;CS0436</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\XSharpCodeAnalysis\XSharpCodeAnalysis.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- XSharp.Constants (PublicKeyLong) is internal; compiled in for the InternalsVisibleTo attributes, as XSharpCodeAnalysis does -->
+    <Compile Include="$(CommonDir)Constants.cs">
+      <Link>Properties\Constants.cs</Link>
+    </Compile>
+    <None Include="ide-schema.md" />
+  </ItemGroup>
+  <!--
+    The VS code model (CodeModel.xsproj, net472) references the netstandard2.0 build from $(VsExternalDir)
+    (Artifacts\Shared\<Configuration>\), as it does XSharp.VSParser.
+  -->
+  <Target Name="CopyToVsExternalDir" AfterTargets="Build" Condition="'$(TargetFramework)' == 'netstandard2.0'">
+    <MakeDir Directories="$(VsExternalDir)" />
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(VsExternalDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

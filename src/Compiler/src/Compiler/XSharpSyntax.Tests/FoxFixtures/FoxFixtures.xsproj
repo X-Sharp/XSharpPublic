@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Never built: the differential runner (--corpus-root) reads only the Dialect, the MemVar option and the Compile items of this project. -->
+<Project DefaultTargets="Build" ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Dialect>FoxPro</Dialect>
+    <MemVar>true</MemVar>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="doStmt.prg" />
+    <Compile Include="filewidevar-public.prg" />
+    <Compile Include="for-each.prg" />
+    <Compile Include="foxaddobjectclause.prg" />
+    <Compile Include="foxclass-ctor-dtor.prg" />
+    <Compile Include="foxclass.prg" />
+    <Compile Include="foxclassvars.prg" />
+    <Compile Include="foxdimvardecl.prg" />
+    <Compile Include="foxdll.prg" />
+    <Compile Include="foxexpressionStmt.prg" />
+    <Compile Include="foxfield.prg" />
+    <Compile Include="foximplementsclause.prg" />
+    <Compile Include="foxlparameters.prg" />
+    <Compile Include="foxmemvardecl.prg" />
+    <Compile Include="foxmethod.prg" />
+    <Compile Include="foxpemcomattrib.prg" />
+    <Compile Include="foxsource.prg" />
+    <Compile Include="foxtextoutStmt.prg" />
+    <Compile Include="m-dot-name.prg" />
+    <Compile Include="text-endtext.prg" />
+    <Compile Include="try-endtry.prg" />
+    <Compile Include="with-endwith.prg" />
+  </ItemGroup>
+</Project>

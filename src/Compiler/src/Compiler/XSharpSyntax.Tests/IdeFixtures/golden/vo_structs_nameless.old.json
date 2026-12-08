@@ -1,0 +1,121 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_structs_nameless.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Field",
+      "name": "x",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER x AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 4,
+        "endLine": 2,
+        "endColumn": 20,
+        "start": 28,
+        "stop": 43
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "y",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER y AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 4,
+        "endLine": 5,
+        "endColumn": 6,
+        "start": 48,
+        "stop": 70
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "n",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER n AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 6,
+        "startColumn": 4,
+        "endLine": 6,
+        "endColumn": 20,
+        "start": 75,
+        "stop": 90
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Start",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Start() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 92,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 10,
+        "endColumn": 0,
+        "start": 92,
+        "stop": 127
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "|Function|Start|0": []
+  },
+  "unsupported": []
+}

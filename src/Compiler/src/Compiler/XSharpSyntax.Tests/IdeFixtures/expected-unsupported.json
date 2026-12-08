@@ -1,0 +1,396 @@
+{
+  "arrays_typed": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "attributes": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "block_forms": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "blocks": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "casts_tuples": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "casts_tuples_q69": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "comments_only": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "crlf_umlaut": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "directives": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "empty": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "end_lines": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "entities": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "enums_delegates": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "events_operators": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "field_lines": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "if_regions": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "include_only": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "initializers_lambdas": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "initializers_lambdas_q64": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "local_functions": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "local_functions_q59_q62": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "local_functions_q61": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "local_functions_q76_q77": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "locals": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "member_access": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "member_signatures": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "member_signatures_q38": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "namespace_filewide": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "namespaces": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "nested_types": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oi130_entity_texts": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oi130_if_region": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oi130_localfunc_in_block": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oi130_locals_else_branch": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oi130_locals_shift": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oi130_names": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oi130_span_end_gap": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oi130_statements": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oi130_type_texts": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oi145_pp_messages": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oi145_pragma_options": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oi238_broken_directives": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "oracle_gap": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "params": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "partial": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "primary_constructors": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "properties": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "preprocessor": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "queries_await": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "queries_await_q70": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "statements_declarations": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "statements_declarations_q14_q57": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "statements_jump": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "statements_switch": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "statements_switch_q55_q56": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "statements_try": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "statements_try_q52_q53": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "type_declarations": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "types": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "udc_lines": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_arrays_typed": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_attributes": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_classes": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_classes_q29": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_defines_globals": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_dll": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_dll_nocolon": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_entities": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_init_filewide": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_local_functions": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_memvars": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_primary_constructors": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_statements_sequence": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_structs": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_structs_nameless": {
+    "Entities": [
+      "|Field|n|0 MissingInNew",
+      "|Field|x|0 MissingInNew",
+      "|Field|y|0 MissingInNew"
+    ],
+    "Blocks": [],
+    "Locals": []
+  },
+  "vo_types": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "xmldoc": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  },
+  "xmldoc_attributes": {
+    "Entities": [],
+    "Blocks": [],
+    "Locals": []
+  }
+}

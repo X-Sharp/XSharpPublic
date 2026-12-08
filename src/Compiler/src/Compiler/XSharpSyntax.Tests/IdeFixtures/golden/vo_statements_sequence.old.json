@@ -1,0 +1,555 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_statements_sequence.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Guarded",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "cFile",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 1,
+            "startColumn": 17,
+            "endLine": 1,
+            "endColumn": 31,
+            "start": 32,
+            "stop": 46
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Guarded(cFile AS STRING) AS LOGIC",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 15,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 17,
+        "endColumn": 15,
+        "start": 15,
+        "stop": 355
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Looping",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 19,
+            "startColumn": 17,
+            "endLine": 19,
+            "endColumn": 24,
+            "start": 374,
+            "stop": 381
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Looping(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 357,
+          "line": 19
+        }
+      ],
+      "span": {
+        "startLine": 19,
+        "startColumn": 0,
+        "endLine": 34,
+        "endColumn": 17,
+        "start": 357,
+        "stop": 655
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "Work",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "x",
+          "typeName": "USUAL",
+          "paramKind": "As",
+          "span": {
+            "startLine": 36,
+            "startColumn": 15,
+            "endLine": 36,
+            "endColumn": 24,
+            "start": 672,
+            "stop": 681
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROCEDURE Work(x AS USUAL)",
+      "blockTokens": [
+        {
+          "type": "PROCEDURE",
+          "start": 657,
+          "line": 36
+        }
+      ],
+      "span": {
+        "startLine": 36,
+        "startColumn": 0,
+        "endLine": 51,
+        "endColumn": 0,
+        "start": 657,
+        "stop": 911
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "Begin Sequence",
+      "token": {
+        "type": "BEGIN",
+        "start": 109,
+        "line": 4
+      },
+      "children": [
+        {
+          "keyword": "Begin Sequence",
+          "token": {
+            "type": "SEQUENCE",
+            "start": 115,
+            "line": 4
+          }
+        },
+        {
+          "keyword": "Recover",
+          "token": {
+            "type": "RECOVER",
+            "start": 155,
+            "line": 6
+          }
+        },
+        {
+          "keyword": "End Sequence",
+          "token": {
+            "type": "END",
+            "start": 199,
+            "line": 8
+          }
+        },
+        {
+          "keyword": "End Sequence",
+          "token": {
+            "type": "SEQUENCE",
+            "start": 203,
+            "line": 8
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Sequence",
+      "token": {
+        "type": "BEGIN",
+        "start": 216,
+        "line": 9
+      },
+      "children": [
+        {
+          "keyword": "Begin Sequence",
+          "token": {
+            "type": "SEQUENCE",
+            "start": 222,
+            "line": 9
+          }
+        },
+        {
+          "keyword": "Finally",
+          "token": {
+            "type": "FINALLY",
+            "start": 255,
+            "line": 11
+          }
+        },
+        {
+          "keyword": "End",
+          "token": {
+            "type": "END",
+            "start": 287,
+            "line": 13
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Sequence",
+      "token": {
+        "type": "BEGIN",
+        "start": 295,
+        "line": 14
+      },
+      "children": [
+        {
+          "keyword": "Begin Sequence",
+          "token": {
+            "type": "SEQUENCE",
+            "start": 301,
+            "line": 14
+          }
+        },
+        {
+          "keyword": "End Sequence",
+          "token": {
+            "type": "END",
+            "start": 328,
+            "line": 16
+          }
+        },
+        {
+          "keyword": "End Sequence",
+          "token": {
+            "type": "SEQUENCE",
+            "start": 332,
+            "line": 16
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "For",
+      "token": {
+        "type": "FOR",
+        "start": 421,
+        "line": 21
+      },
+      "children": [
+        {
+          "keyword": "Exit",
+          "token": {
+            "type": "EXIT",
+            "start": 511,
+            "line": 25
+          }
+        },
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 532,
+            "line": 27
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Begin Sequence",
+      "token": {
+        "type": "BEGIN",
+        "start": 445,
+        "line": 22
+      },
+      "children": [
+        {
+          "keyword": "Begin Sequence",
+          "token": {
+            "type": "SEQUENCE",
+            "start": 451,
+            "line": 22
+          }
+        },
+        {
+          "keyword": "Recover",
+          "token": {
+            "type": "RECOVER",
+            "start": 491,
+            "line": 24
+          }
+        },
+        {
+          "keyword": "End",
+          "token": {
+            "type": "END",
+            "start": 524,
+            "line": 26
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Repeat",
+      "token": {
+        "type": "REPEAT",
+        "start": 541,
+        "line": 28
+      },
+      "children": [
+        {
+          "keyword": "Loop",
+          "token": {
+            "type": "LOOP",
+            "start": 599,
+            "line": 31
+          }
+        },
+        {
+          "keyword": "Until",
+          "token": {
+            "type": "UNTIL",
+            "start": 622,
+            "line": 33
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 572,
+        "line": 30
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 612,
+            "line": 32
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Sequence",
+      "token": {
+        "type": "BEGIN",
+        "start": 709,
+        "line": 38
+      },
+      "children": [
+        {
+          "keyword": "Begin Sequence",
+          "token": {
+            "type": "SEQUENCE",
+            "start": 715,
+            "line": 38
+          }
+        },
+        {
+          "keyword": "Recover",
+          "token": {
+            "type": "RECOVER",
+            "start": 747,
+            "line": 40
+          }
+        },
+        {
+          "keyword": "Finally",
+          "token": {
+            "type": "FINALLY",
+            "start": 784,
+            "line": 42
+          }
+        },
+        {
+          "keyword": "End Sequence",
+          "token": {
+            "type": "END",
+            "start": 811,
+            "line": 44
+          }
+        },
+        {
+          "keyword": "End Sequence",
+          "token": {
+            "type": "SEQUENCE",
+            "start": 815,
+            "line": 44
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Try",
+      "token": {
+        "type": "TRY",
+        "start": 828,
+        "line": 45
+      },
+      "children": [
+        {
+          "keyword": "Catch",
+          "token": {
+            "type": "CATCH",
+            "start": 851,
+            "line": 47
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "END",
+            "start": 893,
+            "line": 49
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "TRY",
+            "start": 897,
+            "line": 49
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "|Function|Guarded|0": [
+      {
+        "name": "lOk",
+        "typeName": "LOGIC",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 2,
+          "startColumn": 10,
+          "endLine": 2,
+          "endColumn": 21,
+          "start": 69,
+          "stop": 80
+        }
+      },
+      {
+        "name": "oErr",
+        "typeName": "USUAL",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 3,
+          "startColumn": 10,
+          "endLine": 3,
+          "endColumn": 22,
+          "start": 92,
+          "stop": 104
+        }
+      }
+    ],
+    "|Function|Looping|0": [
+      {
+        "name": "i",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 20,
+          "startColumn": 10,
+          "endLine": 20,
+          "endColumn": 10,
+          "start": 402,
+          "stop": 402
+        }
+      },
+      {
+        "name": "total",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 20,
+          "startColumn": 13,
+          "endLine": 20,
+          "endColumn": 24,
+          "start": 405,
+          "stop": 416
+        }
+      }
+    ],
+    "|Procedure|Work|0": [
+      {
+        "name": "e",
+        "typeName": "USUAL",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 37,
+          "startColumn": 10,
+          "endLine": 37,
+          "endColumn": 19,
+          "start": 695,
+          "stop": 704
+        }
+      },
+      {
+        "name": "ex",
+        "typeName": "Exception",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 47,
+          "startColumn": 10,
+          "endLine": 47,
+          "endColumn": 24,
+          "start": 858,
+          "stop": 872
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

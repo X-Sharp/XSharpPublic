@@ -1,0 +1,1117 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/statements_switch.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System.IO",
+      "modifiers": [],
+      "typeName": "System.IO",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.IO\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 15,
+        "start": 17,
+        "stop": 32
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Text",
+      "modifiers": [],
+      "typeName": "System.Text",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Text\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 18,
+        "start": 33,
+        "stop": 50
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Pick",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 4,
+            "startColumn": 14,
+            "endLine": 4,
+            "endColumn": 21,
+            "start": 66,
+            "stop": 73
+          }
+        },
+        {
+          "name": "o",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 4,
+            "startColumn": 24,
+            "endLine": 4,
+            "endColumn": 34,
+            "start": 76,
+            "stop": 86
+          }
+        },
+        {
+          "name": "lFlag",
+          "typeName": "LOGIC",
+          "paramKind": "As",
+          "span": {
+            "startLine": 4,
+            "startColumn": 37,
+            "endLine": 4,
+            "endColumn": 50,
+            "start": 89,
+            "stop": 102
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Pick(n AS INT, o AS OBJECT, lFlag AS LOGIC) AS STRING",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 52,
+          "line": 4
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 37,
+        "endColumn": 18,
+        "start": 52,
+        "stop": 778
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Blocks",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Blocks",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 780,
+          "line": 39
+        },
+        {
+          "type": "END",
+          "start": 1871,
+          "line": 92
+        },
+        {
+          "type": "CLASS",
+          "start": 1875,
+          "line": 92
+        }
+      ],
+      "span": {
+        "startLine": 39,
+        "startColumn": 0,
+        "endLine": 92,
+        "endColumn": 9,
+        "start": 780,
+        "stop": 1879
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_n",
+      "parentPath": "Blocks",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _n AS INT",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 797,
+          "line": 40
+        }
+      ],
+      "span": {
+        "startLine": 40,
+        "startColumn": 12,
+        "endLine": 40,
+        "endColumn": 22,
+        "start": 805,
+        "stop": 814
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Run",
+      "parentPath": "Blocks",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "o",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 42,
+            "startColumn": 15,
+            "endLine": 42,
+            "endColumn": 25,
+            "start": 831,
+            "stop": 841
+          }
+        },
+        {
+          "name": "a",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 42,
+            "startColumn": 28,
+            "endLine": 42,
+            "endColumn": 35,
+            "start": 844,
+            "stop": 851
+          }
+        },
+        {
+          "name": "oStream",
+          "typeName": "Stream",
+          "paramKind": "As",
+          "span": {
+            "startLine": 42,
+            "startColumn": 38,
+            "endLine": 42,
+            "endColumn": 54,
+            "start": 854,
+            "stop": 870
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Run(o AS OBJECT, a AS INT, oStream AS Stream) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 820,
+          "line": 42
+        }
+      ],
+      "span": {
+        "startLine": 42,
+        "startColumn": 4,
+        "endLine": 62,
+        "endColumn": 15,
+        "start": 820,
+        "stop": 1302
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Pin",
+      "parentPath": "Blocks",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 64,
+            "startColumn": 15,
+            "endLine": 64,
+            "endColumn": 22,
+            "start": 1319,
+            "stop": 1326
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Pin(a AS INT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1308,
+          "line": 64
+        }
+      ],
+      "span": {
+        "startLine": 64,
+        "startColumn": 4,
+        "endLine": 70,
+        "endColumn": 15,
+        "start": 1308,
+        "stop": 1453
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Fill",
+      "parentPath": "Blocks",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "sb",
+          "typeName": "StringBuilder",
+          "paramKind": "As",
+          "span": {
+            "startLine": 72,
+            "startColumn": 16,
+            "endLine": 72,
+            "endColumn": 34,
+            "start": 1471,
+            "stop": 1489
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Fill(sb AS StringBuilder) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1459,
+          "line": 72
+        }
+      ],
+      "span": {
+        "startLine": 72,
+        "startColumn": 4,
+        "endLine": 78,
+        "endColumn": 15,
+        "start": 1459,
+        "stop": 1619
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Kind",
+      "parentPath": "Blocks",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Kind AS STRING",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1625,
+          "line": 80
+        },
+        {
+          "type": "END",
+          "start": 1858,
+          "line": 91
+        },
+        {
+          "type": "PROPERTY",
+          "start": 1862,
+          "line": 91
+        }
+      ],
+      "span": {
+        "startLine": 80,
+        "startColumn": 4,
+        "endLine": 91,
+        "endColumn": 16,
+        "start": 1625,
+        "stop": 1869
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "Switch",
+      "token": {
+        "type": "SWITCH",
+        "start": 152,
+        "line": 6
+      },
+      "children": [
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 165,
+            "line": 7
+          }
+        },
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 200,
+            "line": 9
+          }
+        },
+        {
+          "keyword": "Otherwise",
+          "token": {
+            "type": "OTHERWISE",
+            "start": 246,
+            "line": 11
+          }
+        },
+        {
+          "keyword": "End Switch",
+          "token": {
+            "type": "END",
+            "start": 285,
+            "line": 13
+          }
+        },
+        {
+          "keyword": "End Switch",
+          "token": {
+            "type": "SWITCH",
+            "start": 289,
+            "line": 13
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Switch",
+      "token": {
+        "type": "BEGIN",
+        "start": 300,
+        "line": 14
+      },
+      "children": [
+        {
+          "keyword": "Begin Switch",
+          "token": {
+            "type": "SWITCH",
+            "start": 306,
+            "line": 14
+          }
+        },
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 319,
+            "line": 15
+          }
+        },
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 360,
+            "line": 17
+          }
+        },
+        {
+          "keyword": "Otherwise",
+          "token": {
+            "type": "OTHERWISE",
+            "start": 420,
+            "line": 19
+          }
+        },
+        {
+          "keyword": "End",
+          "token": {
+            "type": "END",
+            "start": 446,
+            "line": 21
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "For",
+      "token": {
+        "type": "FOR",
+        "start": 454,
+        "line": 22
+      },
+      "children": [
+        {
+          "keyword": "Exit",
+          "token": {
+            "type": "EXIT",
+            "start": 621,
+            "line": 29
+          }
+        },
+        {
+          "keyword": "Loop",
+          "token": {
+            "type": "LOOP",
+            "start": 728,
+            "line": 34
+          }
+        },
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 756,
+            "line": 36
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Do Switch",
+      "token": {
+        "type": "DO",
+        "start": 482,
+        "line": 23
+      },
+      "children": [
+        {
+          "keyword": "Do Switch",
+          "token": {
+            "type": "SWITCH",
+            "start": 485,
+            "line": 23
+          }
+        },
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 502,
+            "line": 24
+          }
+        },
+        {
+          "keyword": "Otherwise",
+          "token": {
+            "type": "OTHERWISE",
+            "start": 706,
+            "line": 33
+          }
+        },
+        {
+          "keyword": "End Switch",
+          "token": {
+            "type": "END",
+            "start": 741,
+            "line": 35
+          }
+        },
+        {
+          "keyword": "End Switch",
+          "token": {
+            "type": "SWITCH",
+            "start": 745,
+            "line": 35
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Do Case",
+      "token": {
+        "type": "DO",
+        "start": 521,
+        "line": 25
+      },
+      "children": [
+        {
+          "keyword": "Do Case",
+          "token": {
+            "type": "CASE",
+            "start": 524,
+            "line": 25
+          }
+        },
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 541,
+            "line": 26
+          }
+        },
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 594,
+            "line": 28
+          }
+        },
+        {
+          "keyword": "Otherwise",
+          "token": {
+            "type": "OTHERWISE",
+            "start": 638,
+            "line": 30
+          }
+        },
+        {
+          "keyword": "Endcase",
+          "token": {
+            "type": "ENDCASE",
+            "start": 690,
+            "line": 32
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Lock",
+      "token": {
+        "type": "BEGIN",
+        "start": 889,
+        "line": 43
+      },
+      "children": [
+        {
+          "keyword": "Begin Lock",
+          "token": {
+            "type": "LOCK",
+            "start": 895,
+            "line": 43
+          }
+        },
+        {
+          "keyword": "End Lock",
+          "token": {
+            "type": "END",
+            "start": 926,
+            "line": 45
+          }
+        },
+        {
+          "keyword": "End Lock",
+          "token": {
+            "type": "LOCK",
+            "start": 930,
+            "line": 45
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Using",
+      "token": {
+        "type": "BEGIN",
+        "start": 943,
+        "line": 46
+      },
+      "children": [
+        {
+          "keyword": "Begin Using",
+          "token": {
+            "type": "USING",
+            "start": 949,
+            "line": 46
+          }
+        },
+        {
+          "keyword": "End Using",
+          "token": {
+            "type": "END",
+            "start": 999,
+            "line": 48
+          }
+        },
+        {
+          "keyword": "End Using",
+          "token": {
+            "type": "USING",
+            "start": 1003,
+            "line": 48
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Using",
+      "token": {
+        "type": "BEGIN",
+        "start": 1017,
+        "line": 49
+      },
+      "children": [
+        {
+          "keyword": "Begin Using",
+          "token": {
+            "type": "USING",
+            "start": 1023,
+            "line": 49
+          }
+        },
+        {
+          "keyword": "End",
+          "token": {
+            "type": "END",
+            "start": 1071,
+            "line": 51
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Scope",
+      "token": {
+        "type": "BEGIN",
+        "start": 1083,
+        "line": 52
+      },
+      "children": [
+        {
+          "keyword": "Begin Scope",
+          "token": {
+            "type": "SCOPE",
+            "start": 1089,
+            "line": 52
+          }
+        },
+        {
+          "keyword": "End Scope",
+          "token": {
+            "type": "END",
+            "start": 1154,
+            "line": 55
+          }
+        },
+        {
+          "keyword": "End Scope",
+          "token": {
+            "type": "SCOPE",
+            "start": 1158,
+            "line": 55
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Checked",
+      "token": {
+        "type": "BEGIN",
+        "start": 1172,
+        "line": 56
+      },
+      "children": [
+        {
+          "keyword": "Begin Checked",
+          "token": {
+            "type": "CHECKED",
+            "start": 1178,
+            "line": 56
+          }
+        },
+        {
+          "keyword": "End Checked",
+          "token": {
+            "type": "END",
+            "start": 1217,
+            "line": 58
+          }
+        },
+        {
+          "keyword": "End Checked",
+          "token": {
+            "type": "CHECKED",
+            "start": 1221,
+            "line": 58
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Unchecked",
+      "token": {
+        "type": "BEGIN",
+        "start": 1237,
+        "line": 59
+      },
+      "children": [
+        {
+          "keyword": "Begin Unchecked",
+          "token": {
+            "type": "UNCHECKED",
+            "start": 1243,
+            "line": 59
+          }
+        },
+        {
+          "keyword": "End",
+          "token": {
+            "type": "END",
+            "start": 1284,
+            "line": 61
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Unsafe",
+      "token": {
+        "type": "BEGIN",
+        "start": 1345,
+        "line": 65
+      },
+      "children": [
+        {
+          "keyword": "Begin Unsafe",
+          "token": {
+            "type": "UNSAFE",
+            "start": 1351,
+            "line": 65
+          }
+        },
+        {
+          "keyword": "End Unsafe",
+          "token": {
+            "type": "END",
+            "start": 1428,
+            "line": 69
+          }
+        },
+        {
+          "keyword": "End Unsafe",
+          "token": {
+            "type": "UNSAFE",
+            "start": 1432,
+            "line": 69
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Checked",
+      "token": {
+        "type": "BEGIN",
+        "start": 1370,
+        "line": 66
+      },
+      "children": [
+        {
+          "keyword": "Begin Checked",
+          "token": {
+            "type": "CHECKED",
+            "start": 1376,
+            "line": 66
+          }
+        },
+        {
+          "keyword": "End",
+          "token": {
+            "type": "END",
+            "start": 1416,
+            "line": 68
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "With",
+      "token": {
+        "type": "WITH",
+        "start": 1508,
+        "line": 73
+      },
+      "children": [
+        {
+          "keyword": "End With",
+          "token": {
+            "type": "END",
+            "start": 1596,
+            "line": 77
+          }
+        },
+        {
+          "keyword": "End With",
+          "token": {
+            "type": "WITH",
+            "start": 1600,
+            "line": 77
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 1657,
+        "line": 81
+      },
+      "children": [
+        {
+          "keyword": "End Get",
+          "token": {
+            "type": "END",
+            "start": 1846,
+            "line": 90
+          }
+        },
+        {
+          "keyword": "End Get",
+          "token": {
+            "type": "GET",
+            "start": 1850,
+            "line": 90
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Switch",
+      "token": {
+        "type": "SWITCH",
+        "start": 1673,
+        "line": 82
+      },
+      "children": [
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 1695,
+            "line": 83
+          }
+        },
+        {
+          "keyword": "End",
+          "token": {
+            "type": "END",
+            "start": 1743,
+            "line": 85
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Begin Lock",
+      "token": {
+        "type": "BEGIN",
+        "start": 1759,
+        "line": 86
+      },
+      "children": [
+        {
+          "keyword": "Begin Lock",
+          "token": {
+            "type": "LOCK",
+            "start": 1765,
+            "line": 86
+          }
+        },
+        {
+          "keyword": "End",
+          "token": {
+            "type": "END",
+            "start": 1807,
+            "line": 88
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Blocks|Method|Fill|0": [],
+    "Blocks|Method|Pin|0": [],
+    "Blocks|Method|Run|0": [
+      {
+        "name": "x",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 53,
+          "startColumn": 18,
+          "endLine": 53,
+          "endColumn": 30,
+          "start": 1114,
+          "stop": 1126
+        }
+      }
+    ],
+    "Blocks|Property|Kind|0": [],
+    "|Function|Pick|0": [
+      {
+        "name": "result",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "\"\"",
+        "span": {
+          "startLine": 5,
+          "startColumn": 10,
+          "endLine": 5,
+          "endColumn": 31,
+          "start": 126,
+          "stop": 147
+        }
+      },
+      {
+        "name": "s",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 15,
+          "startColumn": 9,
+          "endLine": 15,
+          "endColumn": 19,
+          "start": 325,
+          "stop": 335
+        }
+      },
+      {
+        "name": "i",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 17,
+          "startColumn": 9,
+          "endLine": 17,
+          "endColumn": 16,
+          "start": 366,
+          "stop": 373
+        }
+      },
+      {
+        "name": "k",
+        "typeName": "1 TO n",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "1 TO n",
+        "span": {
+          "startLine": 22,
+          "startColumn": 12,
+          "endLine": 22,
+          "endColumn": 22,
+          "start": 463,
+          "stop": 473
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

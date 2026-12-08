@@ -1,0 +1,694 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/oi130_names.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 33,
+        "start": 353,
+        "stop": 385
+      }
+    },
+    {
+      "kind": "Enum",
+      "name": "Kinds",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ENUM Kinds",
+      "blockTokens": [
+        {
+          "type": "ENUM",
+          "start": 387,
+          "line": 6
+        },
+        {
+          "type": "END",
+          "start": 446,
+          "line": 10
+        },
+        {
+          "type": "ENUM",
+          "start": 450,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 10,
+        "endColumn": 8,
+        "start": 387,
+        "stop": 453
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "Plain",
+      "parentPath": "Kinds",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Kinds",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "Plain := 1",
+      "blockTokens": [],
+      "span": {
+        "startLine": 7,
+        "startColumn": 4,
+        "endLine": 10,
+        "endColumn": 9,
+        "start": 402,
+        "stop": 454
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Names",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Names",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 456,
+          "line": 12
+        },
+        {
+          "type": "END",
+          "start": 1470,
+          "line": 48
+        },
+        {
+          "type": "CLASS",
+          "start": 1474,
+          "line": 48
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 0,
+        "endLine": 48,
+        "endColumn": 9,
+        "start": 456,
+        "stop": 1478
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "default",
+      "parentPath": "Names",
+      "modifiers": [
+        "InitOnly",
+        "Public",
+        "Static"
+      ],
+      "typeName": "Names",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "Names{}",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  STATIC  INITONLY  default := Names{} AS Names",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 472,
+          "line": 13
+        },
+        {
+          "type": "STATIC",
+          "start": 479,
+          "line": 13
+        },
+        {
+          "type": "INITONLY",
+          "start": 486,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 13,
+        "startColumn": 27,
+        "endLine": 14,
+        "endColumn": 56,
+        "start": 495,
+        "stop": 578
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Third",
+      "parentPath": "Names",
+      "modifiers": [
+        "InitOnly",
+        "Public",
+        "Static"
+      ],
+      "typeName": "Names",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "Names{}",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  STATIC  INITONLY  Third := Names{} AS Names",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 583,
+          "line": 15
+        },
+        {
+          "type": "STATIC",
+          "start": 590,
+          "line": 15
+        },
+        {
+          "type": "INITONLY",
+          "start": 597,
+          "line": 15
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 27,
+        "endLine": 15,
+        "endColumn": 53,
+        "start": 606,
+        "stop": 631
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Split",
+      "parentPath": "Names",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "cText",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 17,
+            "startColumn": 17,
+            "endLine": 17,
+            "endColumn": 31,
+            "start": 650,
+            "stop": 664
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Split(cText AS STRING) AS STRING",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 637,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 17,
+        "startColumn": 4,
+        "endLine": 19,
+        "endColumn": 30,
+        "start": 637,
+        "stop": 749
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Fields",
+      "parentPath": "Names",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "aNames",
+          "typeName": "List<STRING>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 21,
+            "startColumn": 18,
+            "endLine": 21,
+            "endColumn": 39,
+            "start": 769,
+            "stop": 790
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Fields(aNames AS List<STRING>) AS INT",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 755,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 4,
+        "endLine": 26,
+        "endColumn": 22,
+        "start": 755,
+        "stop": 943
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Handle",
+      "parentPath": "Names",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "event",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 28,
+            "startColumn": 18,
+            "endLine": 28,
+            "endColumn": 32,
+            "start": 963,
+            "stop": 977
+          }
+        },
+        {
+          "name": "lFirst",
+          "typeName": "LOGIC",
+          "paramKind": "As",
+          "span": {
+            "startLine": 28,
+            "startColumn": 35,
+            "endLine": 28,
+            "endColumn": 49,
+            "start": 980,
+            "stop": 994
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Handle(event AS OBJECT, lFirst AS LOGIC) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 949,
+          "line": 28
+        }
+      ],
+      "span": {
+        "startLine": 28,
+        "startColumn": 4,
+        "endLine": 34,
+        "endColumn": 15,
+        "start": 949,
+        "stop": 1133
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Show",
+      "parentPath": "Names",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "oWin",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 36,
+            "startColumn": 16,
+            "endLine": 36,
+            "endColumn": 29,
+            "start": 1151,
+            "stop": 1164
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Show(oWin AS OBJECT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1139,
+          "line": 36
+        }
+      ],
+      "span": {
+        "startLine": 36,
+        "startColumn": 4,
+        "endLine": 41,
+        "endColumn": 15,
+        "start": 1139,
+        "stop": 1283
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Pair",
+      "parentPath": "Names",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "ValueTuple<STRING,STRING>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "c",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 43,
+            "startColumn": 16,
+            "endLine": 43,
+            "endColumn": 26,
+            "start": 1301,
+            "stop": 1311
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Pair(c AS STRING) AS ValueTuple<STRING, STRING>",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1289,
+          "line": 43
+        }
+      ],
+      "span": {
+        "startLine": 43,
+        "startColumn": 4,
+        "endLine": 44,
+        "endColumn": 48,
+        "start": 1289,
+        "stop": 1391
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Notify",
+      "parentPath": "Names",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 46,
+            "startColumn": 18,
+            "endLine": 46,
+            "endColumn": 25,
+            "start": 1411,
+            "stop": 1418
+          }
+        },
+        {
+          "name": "o",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 46,
+            "startColumn": 28,
+            "endLine": 46,
+            "endColumn": 38,
+            "start": 1421,
+            "stop": 1431
+          }
+        },
+        {
+          "name": "c",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 46,
+            "startColumn": 41,
+            "endLine": 46,
+            "endColumn": 51,
+            "start": 1434,
+            "stop": 1444
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Notify(n AS INT, o AS OBJECT, c AS STRING) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1397,
+          "line": 46
+        }
+      ],
+      "span": {
+        "startLine": 46,
+        "startColumn": 4,
+        "endLine": 47,
+        "endColumn": 14,
+        "start": 1397,
+        "stop": 1468
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 841,
+        "line": 23
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 917,
+            "line": 25
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 1013,
+        "line": 29
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "Event",
+      "token": {
+        "type": "EVENT",
+        "start": 1035,
+        "line": 30
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "Event",
+      "token": {
+        "type": "EVENT",
+        "start": 1082,
+        "line": 32
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Names|Method|Fields|0": [
+      {
+        "name": "nCount",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "0",
+        "span": {
+          "startLine": 22,
+          "startColumn": 14,
+          "endLine": 22,
+          "endColumn": 31,
+          "start": 815,
+          "stop": 832
+        }
+      }
+    ],
+    "Names|Method|Handle|0": [],
+    "Names|Method|Notify|0": [],
+    "Names|Method|Pair|0": [],
+    "Names|Method|Show|0": [
+      {
+        "name": "oCond",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "Names{;\n            {|n| n > 0}",
+        "span": {
+          "startLine": 37,
+          "startColumn": 12,
+          "endLine": 38,
+          "endColumn": 22,
+          "start": 1188,
+          "stop": 1227
+        }
+      },
+      {
+        "name": "oWin",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 39,
+          "startColumn": 12,
+          "endLine": 39,
+          "endColumn": 15,
+          "start": 1243,
+          "stop": 1246
+        }
+      },
+      {
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 40,
+          "startColumn": 12,
+          "endLine": 39,
+          "endColumn": 16,
+          "start": 1262,
+          "stop": 1247
+        }
+      }
+    ],
+    "Names|Method|Split|0": [
+      {
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 18,
+          "startColumn": 12,
+          "endLine": 18,
+          "endColumn": 10,
+          "start": 690,
+          "stop": 688
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

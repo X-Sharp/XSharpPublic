@@ -1,0 +1,330 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/member_signatures_q38.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System",
+      "modifiers": [],
+      "typeName": "System",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 12,
+        "start": 17,
+        "stop": 29
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Collections",
+      "modifiers": [],
+      "typeName": "System.Collections",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 24,
+        "start": 30,
+        "stop": 54
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 33,
+        "start": 55,
+        "stop": 87
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Fixture.SignaturesQ38",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.SignaturesQ38",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 275,
+          "line": 7
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 281,
+          "line": 7
+        },
+        {
+          "type": "END",
+          "start": 689,
+          "line": 24
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 693,
+          "line": 24
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 0,
+        "endLine": 24,
+        "endColumn": 13,
+        "start": 275,
+        "stop": 701
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Store`1",
+      "namespace": "Fixture.SignaturesQ38",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [
+        "IEnumerable<T>"
+      ],
+      "typeParameters": [
+        "T"
+      ],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Store<T> IMPLEMENTS IEnumerable<T>",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 318,
+          "line": 9
+        },
+        {
+          "type": "END",
+          "start": 560,
+          "line": 17
+        },
+        {
+          "type": "CLASS",
+          "start": 564,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 9,
+        "startColumn": 4,
+        "endLine": 17,
+        "endColumn": 13,
+        "start": 318,
+        "stop": 568
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "items",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "List<T>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  items AS List<T>",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 367,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 10,
+        "startColumn": 16,
+        "endLine": 10,
+        "endColumn": 33,
+        "start": 375,
+        "stop": 391
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "IEnumerable",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [
+        "T"
+      ],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD IEnumerable<T>",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 401,
+          "line": 12
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 8,
+        "endLine": 17,
+        "endColumn": 14,
+        "start": 401,
+        "stop": 569
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "VoStore",
+      "namespace": "Fixture.SignaturesQ38",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS VoStore",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 575,
+          "line": 19
+        }
+      ],
+      "span": {
+        "startLine": 19,
+        "startColumn": 4,
+        "endLine": 22,
+        "endColumn": 19,
+        "start": 575,
+        "stop": 686
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "IEnumerable",
+      "parentPath": "VoStore",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD IEnumerable<",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 594,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 4,
+        "endLine": 22,
+        "endColumn": 19,
+        "start": 594,
+        "stop": 686
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Store`1|Method|IEnumerable|0": [
+      {
+        "name": "e",
+        "typeName": "IEnumerator<T>",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 13,
+          "startColumn": 18,
+          "endLine": 13,
+          "endColumn": 36,
+          "start": 476,
+          "stop": 494
+        }
+      }
+    ],
+    "VoStore|Method|IEnumerable|0": []
+  },
+  "unsupported": []
+}

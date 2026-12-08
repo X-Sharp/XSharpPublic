@@ -1,0 +1,966 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/type_declarations.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System",
+      "modifiers": [],
+      "typeName": "System",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 12,
+        "start": 17,
+        "stop": 29
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 33,
+        "start": 30,
+        "stop": 62
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Fixture.Types",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.Types",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 64,
+          "line": 4
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 70,
+          "line": 4
+        },
+        {
+          "type": "END",
+          "start": 1159,
+          "line": 48
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 1163,
+          "line": 48
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 48,
+        "endColumn": 13,
+        "start": 64,
+        "stop": 1171
+      }
+    },
+    {
+      "kind": "Interface",
+      "name": "IShape",
+      "namespace": "Fixture.Types",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "baseTypeName": "IDisposable",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERFACE IShape INHERIT IDisposable",
+      "blockTokens": [
+        {
+          "type": "INTERFACE",
+          "start": 99,
+          "line": 6
+        },
+        {
+          "type": "END",
+          "start": 219,
+          "line": 9
+        },
+        {
+          "type": "INTERFACE",
+          "start": 223,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 4,
+        "endLine": 9,
+        "endColumn": 17,
+        "start": 99,
+        "stop": 231
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Area",
+      "parentPath": "IShape",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "REAL8",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Area() AS REAL8",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 156,
+          "line": 7
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 8,
+        "endLine": 7,
+        "endColumn": 31,
+        "start": 156,
+        "stop": 178
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Name",
+      "parentPath": "IShape",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Name AS STRING GET",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 187,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 8,
+        "endLine": 9,
+        "endColumn": 18,
+        "start": 187,
+        "stop": 232
+      }
+    },
+    {
+      "kind": "Interface",
+      "name": "IConverter`2",
+      "namespace": "Fixture.Types",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [
+        "IN TIn",
+        "OUT TOut"
+      ],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC INTERFACE IConverter<IN TIn, OUT TOut>",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 238,
+          "line": 11
+        },
+        {
+          "type": "INTERFACE",
+          "start": 245,
+          "line": 11
+        },
+        {
+          "type": "END",
+          "start": 333,
+          "line": 13
+        },
+        {
+          "type": "INTERFACE",
+          "start": 337,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 4,
+        "endLine": 13,
+        "endColumn": 17,
+        "start": 238,
+        "stop": 345
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Convert",
+      "parentPath": "IConverter`2",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "TOut",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "input",
+          "typeName": "TIn",
+          "paramKind": "As",
+          "span": {
+            "startLine": 12,
+            "startColumn": 23,
+            "endLine": 12,
+            "endColumn": 34,
+            "start": 307,
+            "stop": 318
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Convert(input AS TIn) AS TOut",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 292,
+          "line": 12
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 8,
+        "endLine": 13,
+        "endColumn": 18,
+        "start": 292,
+        "stop": 346
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Shape",
+      "namespace": "Fixture.Types",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "baseTypeName": "Object",
+      "interfaces": [
+        "IShape",
+        "IComparable<Shape>"
+      ],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Shape INHERIT Object IMPLEMENTS IShape, IComparable<Shape>",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 352,
+          "line": 15
+        },
+        {
+          "type": "END",
+          "start": 507,
+          "line": 19
+        },
+        {
+          "type": "CLASS",
+          "start": 511,
+          "line": 19
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 4,
+        "endLine": 19,
+        "endColumn": 13,
+        "start": 352,
+        "stop": 515
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Width",
+      "parentPath": "Shape",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "REAL8",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Width AS REAL8",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 425,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 15,
+        "endLine": 16,
+        "endColumn": 30,
+        "start": 432,
+        "stop": 446
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Area",
+      "parentPath": "Shape",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "REAL8",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Area() AS REAL8",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 455,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 17,
+        "startColumn": 8,
+        "endLine": 19,
+        "endColumn": 14,
+        "start": 455,
+        "stop": 516
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Repository`2",
+      "namespace": "Fixture.Types",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [
+        "T",
+        "U"
+      ],
+      "constraints": [
+        "WHERE T IS CLASS , NEW()"
+      ],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC CLASS Repository<T, U> WHERE T IS CLASS,",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 522,
+          "line": 21
+        },
+        {
+          "type": "CLASS",
+          "start": 529,
+          "line": 21
+        },
+        {
+          "type": "END",
+          "start": 662,
+          "line": 24
+        },
+        {
+          "type": "CLASS",
+          "start": 666,
+          "line": 24
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 4,
+        "endLine": 24,
+        "endColumn": 13,
+        "start": 522,
+        "stop": 670
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Find",
+      "parentPath": "Repository`2",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "T",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "key",
+          "typeName": "U",
+          "paramKind": "As",
+          "span": {
+            "startLine": 22,
+            "startColumn": 20,
+            "endLine": 22,
+            "endColumn": 27,
+            "start": 619,
+            "stop": 626
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Find(key AS U) AS T",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 607,
+          "line": 22
+        }
+      ],
+      "span": {
+        "startLine": 22,
+        "startColumn": 8,
+        "endLine": 24,
+        "endColumn": 14,
+        "start": 607,
+        "stop": 671
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Circle",
+      "namespace": "Fixture.Types.Geometry.Shapes",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "baseTypeName": "Shape",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Geometry.Shapes.Circle INHERIT Shape",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 677,
+          "line": 26
+        },
+        {
+          "type": "END",
+          "start": 755,
+          "line": 28
+        },
+        {
+          "type": "CLASS",
+          "start": 759,
+          "line": 28
+        }
+      ],
+      "span": {
+        "startLine": 26,
+        "startColumn": 4,
+        "endLine": 28,
+        "endColumn": 13,
+        "start": 677,
+        "stop": 763
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Radius",
+      "parentPath": "Circle",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "REAL8",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Radius AS REAL8",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 728,
+          "line": 27
+        }
+      ],
+      "span": {
+        "startLine": 27,
+        "startColumn": 15,
+        "endLine": 28,
+        "endColumn": 14,
+        "start": 735,
+        "stop": 764
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Point",
+      "namespace": "Fixture.Types",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Point(X AS INT, Y AS INT)",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 770,
+          "line": 30
+        },
+        {
+          "type": "END",
+          "start": 806,
+          "line": 31
+        },
+        {
+          "type": "CLASS",
+          "start": 810,
+          "line": 31
+        }
+      ],
+      "span": {
+        "startLine": 30,
+        "startColumn": 4,
+        "endLine": 31,
+        "endColumn": 14,
+        "start": 770,
+        "stop": 815
+      }
+    },
+    {
+      "kind": "Structure",
+      "name": "Pair",
+      "namespace": "Fixture.Types",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [
+        "IEquatable<Pair>"
+      ],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "STRUCTURE Pair IMPLEMENTS IEquatable<Pair>",
+      "blockTokens": [
+        {
+          "type": "STRUCTURE",
+          "start": 821,
+          "line": 33
+        },
+        {
+          "type": "END",
+          "start": 962,
+          "line": 37
+        },
+        {
+          "type": "STRUCTURE",
+          "start": 966,
+          "line": 37
+        }
+      ],
+      "span": {
+        "startLine": 33,
+        "startColumn": 4,
+        "endLine": 37,
+        "endColumn": 17,
+        "start": 821,
+        "stop": 974
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "A",
+      "parentPath": "Pair",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  A AS INT",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 872,
+          "line": 34
+        }
+      ],
+      "span": {
+        "startLine": 34,
+        "startColumn": 15,
+        "endLine": 34,
+        "endColumn": 24,
+        "start": 879,
+        "stop": 887
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Equals",
+      "parentPath": "Pair",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "other",
+          "typeName": "Pair",
+          "paramKind": "As",
+          "span": {
+            "startLine": 35,
+            "startColumn": 22,
+            "endLine": 35,
+            "endColumn": 34,
+            "start": 910,
+            "stop": 922
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Equals(other AS Pair) AS LOGIC",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 896,
+          "line": 35
+        }
+      ],
+      "span": {
+        "startLine": 35,
+        "startColumn": 8,
+        "endLine": 37,
+        "endColumn": 18,
+        "start": 896,
+        "stop": 975
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Person",
+      "namespace": "Fixture.Types",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "RECORD CLASS Person(Name AS STRING)",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 988,
+          "line": 39
+        },
+        {
+          "type": "END",
+          "start": 1021,
+          "line": 40
+        },
+        {
+          "type": "RECORD",
+          "start": 1025,
+          "line": 40
+        }
+      ],
+      "span": {
+        "startLine": 39,
+        "startColumn": 4,
+        "endLine": 40,
+        "endColumn": 15,
+        "start": 981,
+        "stop": 1031
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Money",
+      "namespace": "Fixture.Types",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "RECORD Money(Amount AS DECIMAL)",
+      "blockTokens": [
+        {
+          "type": "RECORD",
+          "start": 1037,
+          "line": 42
+        },
+        {
+          "type": "END",
+          "start": 1073,
+          "line": 43
+        },
+        {
+          "type": "RECORD",
+          "start": 1077,
+          "line": 43
+        }
+      ],
+      "span": {
+        "startLine": 42,
+        "startColumn": 4,
+        "endLine": 43,
+        "endColumn": 15,
+        "start": 1037,
+        "stop": 1083
+      }
+    },
+    {
+      "kind": "Structure",
+      "name": "Coord",
+      "namespace": "Fixture.Types",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "RECORD STRUCTURE Coord(Lat AS REAL8, Lon AS REAL8)",
+      "blockTokens": [
+        {
+          "type": "STRUCTURE",
+          "start": 1096,
+          "line": 45
+        },
+        {
+          "type": "END",
+          "start": 1144,
+          "line": 46
+        },
+        {
+          "type": "STRUCTURE",
+          "start": 1148,
+          "line": 46
+        }
+      ],
+      "span": {
+        "startLine": 45,
+        "startColumn": 4,
+        "endLine": 48,
+        "endColumn": 14,
+        "start": 1089,
+        "stop": 1172
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Thing`1",
+      "namespace": "Top.Level",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "baseTypeName": "List<T>",
+      "interfaces": [],
+      "typeParameters": [
+        "T"
+      ],
+      "constraints": [
+        "WHERE T IS STRUCTURE"
+      ],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Top.Level.Thing<T> INHERIT List<T> WHERE T IS STRUCTURE",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 1174,
+          "line": 50
+        },
+        {
+          "type": "END",
+          "start": 1236,
+          "line": 51
+        },
+        {
+          "type": "CLASS",
+          "start": 1240,
+          "line": 51
+        }
+      ],
+      "span": {
+        "startLine": 50,
+        "startColumn": 0,
+        "endLine": 51,
+        "endColumn": 9,
+        "start": 1174,
+        "stop": 1244
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "IConverter`2|Method|Convert|0": [],
+    "IShape|Method|Area|0": [],
+    "IShape|Property|Name|0": [],
+    "Pair|Method|Equals|0": [],
+    "Repository`2|Method|Find|0": [],
+    "Shape|Method|Area|0": []
+  },
+  "unsupported": []
+}

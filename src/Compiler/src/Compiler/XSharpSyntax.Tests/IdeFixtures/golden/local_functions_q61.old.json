@@ -1,0 +1,350 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/local_functions_q61.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Pump",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 1,
+            "startColumn": 14,
+            "endLine": 1,
+            "endColumn": 21,
+            "start": 31,
+            "stop": 38
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Pump(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 17,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 13,
+        "endColumn": 17,
+        "start": 17,
+        "stop": 307
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Step",
+      "namespace": "Pump",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "m",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 4,
+            "startColumn": 28,
+            "endLine": 4,
+            "endColumn": 35,
+            "start": 124,
+            "stop": 131
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Step(m AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 104,
+          "line": 4
+        },
+        {
+          "type": "FUNCTION",
+          "start": 110,
+          "line": 4
+        },
+        {
+          "type": "END",
+          "start": 174,
+          "line": 6
+        },
+        {
+          "type": "FUNCTION",
+          "start": 178,
+          "line": 6
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 8,
+        "endLine": 6,
+        "endColumn": 20,
+        "start": 104,
+        "stop": 185
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Holder",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 309,
+          "line": 15
+        },
+        {
+          "type": "END",
+          "start": 553,
+          "line": 27
+        },
+        {
+          "type": "CLASS",
+          "start": 557,
+          "line": 27
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 0,
+        "endLine": 27,
+        "endColumn": 9,
+        "start": 309,
+        "stop": 561
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Amount",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Amount AS INT",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 326,
+          "line": 16
+        },
+        {
+          "type": "END",
+          "start": 498,
+          "line": 23
+        },
+        {
+          "type": "PROPERTY",
+          "start": 502,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 4,
+        "endLine": 23,
+        "endColumn": 17,
+        "start": 326,
+        "stop": 510
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Seed",
+      "parentPath": "Holder",
+      "namespace": "Holder.Amount",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Seed() AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 373,
+          "line": 18
+        },
+        {
+          "type": "FUNCTION",
+          "start": 379,
+          "line": 18
+        },
+        {
+          "type": "END",
+          "start": 439,
+          "line": 20
+        },
+        {
+          "type": "FUNCTION",
+          "start": 443,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 18,
+        "startColumn": 12,
+        "endLine": 20,
+        "endColumn": 24,
+        "start": 373,
+        "stop": 450
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Stop",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Stop() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 516,
+          "line": 25
+        }
+      ],
+      "span": {
+        "startLine": 25,
+        "startColumn": 4,
+        "endLine": 26,
+        "endColumn": 14,
+        "start": 516,
+        "stop": 551
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "While",
+      "token": {
+        "type": "WHILE",
+        "start": 80,
+        "line": 3
+      },
+      "children": [],
+      "closed": false,
+      "canJump": true
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 224,
+        "line": 8
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 262,
+            "line": 10
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 357,
+        "line": 17
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Holder|LocalFunc|Seed|0": [],
+    "Holder|Method|Stop|0": [],
+    "Holder|Property|Amount|0": [],
+    "|Function|Pump|0": [
+      {
+        "name": "total",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "0",
+        "span": {
+          "startLine": 2,
+          "startColumn": 10,
+          "endLine": 2,
+          "endColumn": 26,
+          "start": 59,
+          "stop": 75
+        }
+      }
+    ],
+    "|LocalFunc|Step|0": []
+  },
+  "unsupported": []
+}

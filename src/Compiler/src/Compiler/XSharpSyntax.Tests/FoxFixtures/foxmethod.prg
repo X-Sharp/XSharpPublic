@@ -1,0 +1,44 @@
+﻿* FoxPro class members: methods with every end form, HELPSTRING and THIS_ACCESS
+DEFINE CLASS Methods AS Custom
+	FUNCTION Plain
+		RETURN 1
+	ENDFUNC
+
+	PROCEDURE WithEndProc(a, b)
+		RETURN
+	ENDPROC
+
+	PROTECTED FUNCTION Guarded(x AS Integer) AS Integer
+		RETURN x
+	END FUNCTION
+
+	HIDDEN PROCEDURE Hid()
+		LOCAL n
+		n = 1
+	END PROCEDURE
+
+	FUNCTION Helped() HELPSTRING "documented"
+		RETURN .T.
+	ENDFUNC
+
+	FUNCTION Value_Access() THIS_ACCESS(nValue)
+		RETURN This.nValue
+	ENDFUNC
+
+	FUNCTION Both() HELPSTRING "both" THIS_ACCESS(nOther)
+		RETURN 0
+	ENDFUNC
+
+	[Obsolete] PROTECTED FUNCTION Attributed
+		RETURN 3
+	ENDFUNC
+
+	FUNCTION NoEnd
+		RETURN 2
+
+	PROCEDURE LastNoEnd
+		LOCAL k
+		k = 3
+	cAfter AS STRING
+	FIELD nAfter = 4
+ENDDEFINE

@@ -1,0 +1,221 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/oi130_if_region.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Class",
+      "name": "Wrapped",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Wrapped",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 164,
+          "line": 3
+        },
+        {
+          "type": "END",
+          "start": 450,
+          "line": 20
+        },
+        {
+          "type": "CLASS",
+          "start": 454,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 20,
+        "endColumn": 9,
+        "start": 164,
+        "stop": 458
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_n",
+      "parentPath": "Wrapped",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _n AS INT",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 182,
+          "line": 4
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 12,
+        "endLine": 4,
+        "endColumn": 22,
+        "start": 190,
+        "stop": 199
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Count",
+      "parentPath": "Wrapped",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Count AS INT",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 205,
+          "line": 6
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 4,
+        "endLine": 13,
+        "endColumn": 8,
+        "start": 205,
+        "stop": 345
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Reset",
+      "parentPath": "Wrapped",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Reset() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 351,
+          "line": 15
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 4,
+        "endLine": 19,
+        "endColumn": 14,
+        "start": 351,
+        "stop": 448
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "PP_ifndef",
+      "token": {
+        "type": "PP_IFNDEF",
+        "start": 140,
+        "line": 2
+      },
+      "children": [
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 460,
+            "line": 21
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 235,
+        "line": 7
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 251,
+        "line": 8
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 299,
+            "line": 10
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Wrapped|Method|Reset|0": [
+      {
+        "name": "nOld",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 16,
+          "startColumn": 14,
+          "endLine": 16,
+          "endColumn": 24,
+          "start": 389,
+          "stop": 399
+        }
+      }
+    ],
+    "Wrapped|Property|Count|0": []
+  },
+  "unsupported": []
+}

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The color seam: the VS-free colorizer core of the LanguageService
+    (src\VisualStudio\LanguageService\Colorizer\*.cs, linked) and ColorSeam.cs, which compares the old path (VSParser tokens,
+    LexerTokenSource) with the new path (IdeTokenView, TreeTokenSource) through the same core. net472 because the old side is
+    XSharp.VSParser, which defines the same type names as XSharp.CodeAnalysis: this project references XSharp.VSParser and the
+    netstandard2.0 XSharp.Syntax.Ide from $(VsExternalDir) (Artifacts\Shared\<Configuration>), never XSharp.CodeAnalysis.
+    The build copies the assembly to $(VsExternalDir), where XsParserBaseline (command colorseam) references it.
+    XSharpSyntax.Bench.csproj builds it before XsParserBaseline. Build with msbuild, Platform=AnyCPU and SolutionDir.
+  -->
+  <Import Project="..\CompilerCommon.props" />
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>XSharp.Syntax.Color</AssemblyName>
+    <RootNamespace>XSharp.Syntax.Color</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <NoWarn>$(NoWarn);1591;1573;NU1507;NU1603</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- TokenBridge.cs reads the code model (XFile, XSettings), which this project does not reference -->
+    <Compile Include="..\..\..\..\VisualStudio\LanguageService\Colorizer\*.cs" Exclude="..\..\..\..\VisualStudio\LanguageService\Colorizer\TokenBridge.cs" Link="Colorizer\%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="XSharp.VSParser">
+      <HintPath>$(VsExternalDir)\XSharp.VSParser.dll</HintPath>
+      <Private>false</Private>
+      <SpecificVersion>false</SpecificVersion>
+    </Reference>
+    <Reference Include="XSharp.Syntax.Ide">
+      <HintPath>$(VsExternalDir)\XSharp.Syntax.Ide.dll</HintPath>
+      <Private>false</Private>
+      <SpecificVersion>false</SpecificVersion>
+    </Reference>
+  </ItemGroup>
+  <Target Name="CopyToVsExternalDir" AfterTargets="Build">
+    <MakeDir Directories="$(VsExternalDir)" />
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(VsExternalDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

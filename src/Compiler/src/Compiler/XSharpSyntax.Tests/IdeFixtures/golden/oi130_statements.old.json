@@ -1,0 +1,857 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/oi130_statements.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 5,
+        "endColumn": 33,
+        "start": 421,
+        "stop": 453
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Statements",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Statements",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 455,
+          "line": 7
+        },
+        {
+          "type": "END",
+          "start": 1809,
+          "line": 55
+        },
+        {
+          "type": "CLASS",
+          "start": 1813,
+          "line": 55
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 0,
+        "endLine": 55,
+        "endColumn": 9,
+        "start": 455,
+        "stop": 1817
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Lines",
+      "parentPath": "Statements",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "o",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 8,
+            "startColumn": 17,
+            "endLine": 8,
+            "endColumn": 27,
+            "start": 489,
+            "stop": 499
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Lines(o AS OBJECT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 476,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 4,
+        "endLine": 16,
+        "endColumn": 15,
+        "start": 476,
+        "stop": 736
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "IsText",
+      "parentPath": "Statements",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "o",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 18,
+            "startColumn": 18,
+            "endLine": 18,
+            "endColumn": 28,
+            "start": 756,
+            "stop": 766
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD IsText(o AS OBJECT) AS LOGIC => o",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 742,
+          "line": 18
+        }
+      ],
+      "span": {
+        "startLine": 18,
+        "startColumn": 4,
+        "endLine": 18,
+        "endColumn": 55,
+        "start": 742,
+        "stop": 792
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Outer",
+      "parentPath": "Statements",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Outer() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 798,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 20,
+        "startColumn": 4,
+        "endLine": 31,
+        "endColumn": 15,
+        "start": 798,
+        "stop": 1159
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Middle",
+      "parentPath": "Statements",
+      "namespace": "Statements.Outer",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 21,
+            "startColumn": 30,
+            "endLine": 21,
+            "endColumn": 37,
+            "start": 851,
+            "stop": 858
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Middle(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 829,
+          "line": 21
+        },
+        {
+          "type": "FUNCTION",
+          "start": 835,
+          "line": 21
+        },
+        {
+          "type": "END",
+          "start": 1112,
+          "line": 29
+        },
+        {
+          "type": "FUNCTION",
+          "start": 1116,
+          "line": 29
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 8,
+        "endLine": 29,
+        "endColumn": 20,
+        "start": 829,
+        "stop": 1123
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Inner",
+      "parentPath": "Statements",
+      "namespace": "Statements.Outer.Middle",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "x",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 22,
+            "startColumn": 33,
+            "endLine": 22,
+            "endColumn": 40,
+            "start": 901,
+            "stop": 908
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Inner(x AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 880,
+          "line": 22
+        },
+        {
+          "type": "FUNCTION",
+          "start": 886,
+          "line": 22
+        },
+        {
+          "type": "END",
+          "start": 1028,
+          "line": 26
+        },
+        {
+          "type": "FUNCTION",
+          "start": 1032,
+          "line": 26
+        }
+      ],
+      "span": {
+        "startLine": 22,
+        "startColumn": 12,
+        "endLine": 26,
+        "endColumn": 24,
+        "start": 880,
+        "stop": 1039
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Handler",
+      "parentPath": "Statements",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Handler() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1165,
+          "line": 33
+        }
+      ],
+      "span": {
+        "startLine": 33,
+        "startColumn": 4,
+        "endLine": 38,
+        "endColumn": 15,
+        "start": 1165,
+        "stop": 1336
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Calls",
+      "parentPath": "Statements",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "aList",
+          "typeName": "List<OBJECT>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 40,
+            "startColumn": 17,
+            "endLine": 40,
+            "endColumn": 37,
+            "start": 1355,
+            "stop": 1375
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Calls(aList AS List<OBJECT>) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1342,
+          "line": 40
+        }
+      ],
+      "span": {
+        "startLine": 40,
+        "startColumn": 4,
+        "endLine": 47,
+        "endColumn": 15,
+        "start": 1342,
+        "stop": 1617
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Add",
+      "parentPath": "Statements",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "USUAL",
+          "paramKind": "As",
+          "span": {
+            "startLine": 49,
+            "startColumn": 15,
+            "endLine": 49,
+            "endColumn": 24,
+            "start": 1634,
+            "stop": 1643
+          }
+        },
+        {
+          "name": "b",
+          "typeName": "USUAL",
+          "paramKind": "As",
+          "defaultValue": "NIL",
+          "span": {
+            "startLine": 49,
+            "startColumn": 27,
+            "endLine": 49,
+            "endColumn": 43,
+            "start": 1646,
+            "stop": 1662
+          }
+        },
+        {
+          "name": "c",
+          "typeName": "USUAL",
+          "paramKind": "As",
+          "defaultValue": "NIL",
+          "span": {
+            "startLine": 49,
+            "startColumn": 46,
+            "endLine": 49,
+            "endColumn": 62,
+            "start": 1665,
+            "stop": 1681
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Add(a AS USUAL, b := NIL AS USUAL, c := NIL AS USUAL) AS USUAL",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1623,
+          "line": 49
+        }
+      ],
+      "span": {
+        "startLine": 49,
+        "startColumn": 4,
+        "endLine": 50,
+        "endColumn": 17,
+        "start": 1623,
+        "stop": 1709
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "TryRead",
+      "parentPath": "Statements",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 52,
+            "startColumn": 19,
+            "endLine": 52,
+            "endColumn": 26,
+            "start": 1730,
+            "stop": 1737
+          }
+        },
+        {
+          "name": "b",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 52,
+            "startColumn": 29,
+            "endLine": 52,
+            "endColumn": 36,
+            "start": 1740,
+            "stop": 1747
+          }
+        },
+        {
+          "name": "c",
+          "typeName": "STRING",
+          "paramKind": "Out",
+          "span": {
+            "startLine": 52,
+            "startColumn": 39,
+            "endLine": 52,
+            "endColumn": 50,
+            "start": 1750,
+            "stop": 1761
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD TryRead(a AS INT, b AS INT, c OUT STRING) AS LOGIC",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1715,
+          "line": 52
+        }
+      ],
+      "span": {
+        "startLine": 52,
+        "startColumn": 4,
+        "endLine": 55,
+        "endColumn": 10,
+        "start": 1715,
+        "stop": 1818
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Start",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Start AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 1820,
+          "line": 57
+        }
+      ],
+      "span": {
+        "startLine": 57,
+        "startColumn": 0,
+        "endLine": 57,
+        "endColumn": 21,
+        "start": 1820,
+        "stop": 1841
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Helper",
+      "namespace": "Start",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Helper() AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 1893,
+          "line": 60
+        },
+        {
+          "type": "FUNCTION",
+          "start": 1899,
+          "line": 60
+        },
+        {
+          "type": "END",
+          "start": 1950,
+          "line": 62
+        },
+        {
+          "type": "FUNCTION",
+          "start": 1954,
+          "line": 62
+        }
+      ],
+      "span": {
+        "startLine": 60,
+        "startColumn": 4,
+        "endLine": 62,
+        "endColumn": 16,
+        "start": 1893,
+        "stop": 1961
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Statements|LocalFunc|Inner|0": [
+      {
+        "name": "nInner",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 23,
+          "startColumn": 22,
+          "endLine": 23,
+          "endColumn": 34,
+          "start": 941,
+          "stop": 953
+        }
+      }
+    ],
+    "Statements|LocalFunc|Middle|0": [
+      {
+        "name": "nInner",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 23,
+          "startColumn": 22,
+          "endLine": 23,
+          "endColumn": 34,
+          "start": 941,
+          "stop": 953
+        }
+      },
+      {
+        "name": "nMiddle",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "Inner(n)",
+        "span": {
+          "startLine": 27,
+          "startColumn": 16,
+          "endLine": 27,
+          "endColumn": 34,
+          "start": 1058,
+          "stop": 1076
+        }
+      }
+    ],
+    "Statements|Method|Add|0": [],
+    "Statements|Method|Calls|0": [
+      {
+        "name": "cOut",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 41,
+          "startColumn": 14,
+          "endLine": 41,
+          "endColumn": 27,
+          "start": 1401,
+          "stop": 1414
+        }
+      },
+      {
+        "name": "oFirst",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "aList:Find({ q => q IS STRING VAR cText .and. cText:Length > 0 })",
+        "span": {
+          "startLine": 45,
+          "startColumn": 12,
+          "endLine": 45,
+          "endColumn": 86,
+          "start": 1506,
+          "stop": 1580
+        }
+      }
+    ],
+    "Statements|Method|Handler|0": [
+      {
+        "name": "hDone",
+        "typeName": "USUAL",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "DELEGATE (sender AS OBJECT, e AS EventArgs) {",
+        "span": {
+          "startLine": 34,
+          "startColumn": 14,
+          "endLine": 34,
+          "endColumn": 67,
+          "start": 1205,
+          "stop": 1258
+        }
+      }
+    ],
+    "Statements|Method|IsText|0": [],
+    "Statements|Method|Lines|0": [
+      {
+        "name": "n",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 9,
+          "startColumn": 14,
+          "endLine": 9,
+          "endColumn": 26,
+          "start": 525,
+          "stop": 537
+        }
+      },
+      {
+        "name": "det",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "SELF:Add(1;\n            , IIF(n>0, n, 1)",
+        "span": {
+          "startLine": 10,
+          "startColumn": 12,
+          "endLine": 11,
+          "endColumn": 27,
+          "start": 551,
+          "stop": 597
+        }
+      },
+      {
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 12,
+          "startColumn": 14,
+          "endLine": 12,
+          "endColumn": 12,
+          "start": 614,
+          "stop": 612
+        }
+      },
+      {
+        "name": "cp",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "SELF:Add(1, IIF(n>0, n, 1)",
+        "span": {
+          "startLine": 13,
+          "startColumn": 12,
+          "endLine": 13,
+          "endColumn": 43,
+          "start": 629,
+          "stop": 660
+        }
+      },
+      {
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 14,
+          "startColumn": 12,
+          "endLine": 13,
+          "endColumn": 54,
+          "start": 687,
+          "stop": 671
+        }
+      },
+      {
+        "name": "lOk",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "o",
+        "span": {
+          "startLine": 15,
+          "startColumn": 12,
+          "endLine": 15,
+          "endColumn": 19,
+          "start": 702,
+          "stop": 709
+        }
+      }
+    ],
+    "Statements|Method|Outer|0": [
+      {
+        "name": "nInner",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 23,
+          "startColumn": 22,
+          "endLine": 23,
+          "endColumn": 34,
+          "start": 941,
+          "stop": 953
+        }
+      },
+      {
+        "name": "nMiddle",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "Inner(n)",
+        "span": {
+          "startLine": 27,
+          "startColumn": 16,
+          "endLine": 27,
+          "endColumn": 34,
+          "start": 1058,
+          "stop": 1076
+        }
+      }
+    ],
+    "Statements|Method|TryRead|0": [],
+    "|Function|Start|0": [],
+    "|LocalFunc|Helper|0": []
+  },
+  "unsupported": []
+}

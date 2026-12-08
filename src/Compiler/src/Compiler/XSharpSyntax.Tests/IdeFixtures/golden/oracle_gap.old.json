@@ -1,0 +1,76 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/oracle_gap.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Gap",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Gap() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 184,
+          "line": 2
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 13,
+        "start": 184,
+        "stop": 218
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Gap2",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Gap2() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 220,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 8,
+        "endColumn": 0,
+        "start": 220,
+        "stop": 267
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "|Function|Gap2|0": [],
+    "|Function|Gap|0": []
+  },
+  "unsupported": []
+}

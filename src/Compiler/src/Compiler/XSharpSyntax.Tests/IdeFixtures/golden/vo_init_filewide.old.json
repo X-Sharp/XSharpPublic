@@ -1,0 +1,681 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_init_filewide.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Start",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Start() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 111,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 9,
+        "endColumn": 11,
+        "start": 111,
+        "stop": 146
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "InitA",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROCEDURE InitA() _INIT1",
+      "blockTokens": [
+        {
+          "type": "PROCEDURE",
+          "start": 148,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 0,
+        "endLine": 12,
+        "endColumn": 11,
+        "start": 148,
+        "stop": 183
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "InitB",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROC InitB _INIT3",
+      "blockTokens": [
+        {
+          "type": "PROCEDURE",
+          "start": 184,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 13,
+        "startColumn": 0,
+        "endLine": 14,
+        "endColumn": 11,
+        "start": 184,
+        "stop": 212
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "InitC",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "STATIC PROCEDURE InitC() _INIT3",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 213,
+          "line": 15
+        },
+        {
+          "type": "PROCEDURE",
+          "start": 220,
+          "line": 15
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 0,
+        "endLine": 16,
+        "endColumn": 11,
+        "start": 213,
+        "stop": 255
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "InitD",
+      "modifiers": [
+        "Internal"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERNAL PROCEDURE InitD() AS VOID _INIT3",
+      "blockTokens": [
+        {
+          "type": "INTERNAL",
+          "start": 256,
+          "line": 17
+        },
+        {
+          "type": "PROCEDURE",
+          "start": 265,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 17,
+        "startColumn": 0,
+        "endLine": 18,
+        "endColumn": 11,
+        "start": 256,
+        "stop": 308
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "InitE",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROCEDURE InitE AS VOID INIT3",
+      "blockTokens": [
+        {
+          "type": "PROCEDURE",
+          "start": 309,
+          "line": 19
+        }
+      ],
+      "span": {
+        "startLine": 19,
+        "startColumn": 0,
+        "endLine": 20,
+        "endColumn": 11,
+        "start": 309,
+        "stop": 349
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "initf",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "procedure initf init2",
+      "blockTokens": [
+        {
+          "type": "PROCEDURE",
+          "start": 350,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 0,
+        "endLine": 22,
+        "endColumn": 11,
+        "start": 350,
+        "stop": 382
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "ExitG",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROCEDURE ExitG() EXIT",
+      "blockTokens": [
+        {
+          "type": "PROCEDURE",
+          "start": 383,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 23,
+        "startColumn": 0,
+        "endLine": 24,
+        "endColumn": 11,
+        "start": 383,
+        "stop": 416
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "InitH",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION InitH() AS INT INIT1",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 417,
+          "line": 25
+        }
+      ],
+      "span": {
+        "startLine": 25,
+        "startColumn": 0,
+        "endLine": 26,
+        "endColumn": 13,
+        "start": 417,
+        "stop": 459
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "Input",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "init procedure Input()",
+      "blockTokens": [
+        {
+          "type": "INIT",
+          "start": 461,
+          "line": 28
+        }
+      ],
+      "span": {
+        "startLine": 28,
+        "startColumn": 0,
+        "endLine": 30,
+        "endColumn": 11,
+        "start": 461,
+        "stop": 518
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "Output",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "exit procedure Output()",
+      "blockTokens": [
+        {
+          "type": "EXIT",
+          "start": 519,
+          "line": 31
+        }
+      ],
+      "span": {
+        "startLine": 31,
+        "startColumn": 0,
+        "endLine": 33,
+        "endColumn": 11,
+        "start": 519,
+        "stop": 577
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "p",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "STATIC init procedure p()",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 578,
+          "line": 34
+        },
+        {
+          "type": "INIT",
+          "start": 585,
+          "line": 34
+        }
+      ],
+      "span": {
+        "startLine": 34,
+        "startColumn": 0,
+        "endLine": 35,
+        "endColumn": 11,
+        "start": 578,
+        "stop": 614
+      }
+    },
+    {
+      "kind": "VODefine",
+      "name": "D1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DEFINE D1 := 1",
+      "blockTokens": [],
+      "span": {
+        "startLine": 37,
+        "startColumn": 0,
+        "endLine": 40,
+        "endColumn": 29,
+        "start": 616,
+        "stop": 698
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "VoC",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS VoC",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 700,
+          "line": 42
+        }
+      ],
+      "span": {
+        "startLine": 42,
+        "startColumn": 0,
+        "endLine": 54,
+        "endColumn": 0,
+        "start": 700,
+        "stop": 851
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "x",
+      "parentPath": "VoC",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  x AS INT",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 710,
+          "line": 43
+        }
+      ],
+      "span": {
+        "startLine": 43,
+        "startColumn": 7,
+        "endLine": 43,
+        "endColumn": 16,
+        "start": 717,
+        "stop": 725
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "y",
+      "parentPath": "VoC",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  y",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 726,
+          "line": 44
+        }
+      ],
+      "span": {
+        "startLine": 44,
+        "startColumn": 7,
+        "endLine": 46,
+        "endColumn": 15,
+        "start": 733,
+        "stop": 764
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "z",
+      "parentPath": "VoC",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  z AS INT",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 765,
+          "line": 47
+        }
+      ],
+      "span": {
+        "startLine": 47,
+        "startColumn": 7,
+        "endLine": 47,
+        "endColumn": 16,
+        "start": 772,
+        "stop": 780
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M",
+      "parentPath": "VoC",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M() CLASS VoC",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 782,
+          "line": 49
+        }
+      ],
+      "span": {
+        "startLine": 49,
+        "startColumn": 0,
+        "endLine": 50,
+        "endColumn": 11,
+        "start": 782,
+        "stop": 813
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "LastInit",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "init procedure LastInit()",
+      "blockTokens": [
+        {
+          "type": "INIT",
+          "start": 815,
+          "line": 52
+        }
+      ],
+      "span": {
+        "startLine": 52,
+        "startColumn": 0,
+        "endLine": 54,
+        "endColumn": 0,
+        "start": 815,
+        "stop": 851
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "VoC|Method|M|0": [],
+    "|Function|InitH|0": [],
+    "|Function|Start|0": [],
+    "|Procedure|ExitG|0": [],
+    "|Procedure|InitA|0": [],
+    "|Procedure|InitB|0": [],
+    "|Procedure|InitC|0": [],
+    "|Procedure|InitD|0": [],
+    "|Procedure|InitE|0": [],
+    "|Procedure|Input|0": [
+      {
+        "name": "n",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 29,
+          "startColumn": 10,
+          "endLine": 29,
+          "endColumn": 22,
+          "start": 495,
+          "stop": 507
+        }
+      }
+    ],
+    "|Procedure|LastInit|0": [],
+    "|Procedure|Output|0": [
+      {
+        "name": "m",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "2",
+        "span": {
+          "startLine": 32,
+          "startColumn": 10,
+          "endLine": 32,
+          "endColumn": 22,
+          "start": 554,
+          "stop": 566
+        }
+      }
+    ],
+    "|Procedure|initf|0": [],
+    "|Procedure|p|0": []
+  },
+  "unsupported": []
+}

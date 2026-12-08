@@ -1,0 +1,20 @@
+// dialect: VO
+CLASS VoHolder
+    EXPORT names AS ARRAY OF STRING
+    EXPORT grid AS INT[,]
+    EXPORT buffer AS BYTE PTR
+
+METHOD Values(x AS List<INT>) AS INT[,] CLASS VoHolder
+    LOCAL r AS ARRAY OF INT
+    LOCAL s AS Dictionary<STRING, List<INT>>
+    RETURN NULL
+
+ACCESS Pointer AS BYTE PTR CLASS VoHolder
+    RETURN NULL
+
+FUNCTION UseArrays(a AS ARRAY OF STRING, n AS INT?, p AS BYTE PTR) AS ARRAY OF INT
+    LOCAL b AS ARRAY OF STRING
+    LOCAL c AS INT[]
+    LOCAL d AS STRING[,]
+    LOCAL e AS List<STRING>
+    RETURN NULL_ARRAY

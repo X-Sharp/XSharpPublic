@@ -1,0 +1,235 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/oi145_pragma_options.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "PragmaOn",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION PragmaOn() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 265,
+          "line": 3
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 11,
+        "endColumn": 11,
+        "start": 265,
+        "stop": 461
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "PragmaPop",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION PragmaPop() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 463,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 13,
+        "startColumn": 0,
+        "endLine": 23,
+        "endColumn": 11,
+        "start": 463,
+        "stop": 684
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "PragmaInactive",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION PragmaInactive() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 686,
+          "line": 25
+        }
+      ],
+      "span": {
+        "startLine": 25,
+        "startColumn": 0,
+        "endLine": 35,
+        "endColumn": 11,
+        "start": 686,
+        "stop": 890
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "PragmaOther",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION PragmaOther() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 892,
+          "line": 37
+        }
+      ],
+      "span": {
+        "startLine": 37,
+        "startColumn": 0,
+        "endLine": 50,
+        "endColumn": 0,
+        "start": 892,
+        "stop": 1196
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "PP_ifdef",
+      "token": {
+        "type": "PP_IFDEF",
+        "start": 744,
+        "line": 27
+      },
+      "children": [
+        {
+          "keyword": "PP_else",
+          "token": {
+            "type": "PP_ELSE",
+            "start": 812,
+            "line": 30
+          }
+        },
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 862,
+            "line": 33
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "|Function|PragmaInactive|0": [
+      {
+        "name": "z",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 26,
+          "startColumn": 10,
+          "endLine": 26,
+          "endColumn": 22,
+          "start": 731,
+          "stop": 743
+        }
+      }
+    ],
+    "|Function|PragmaOn|0": [
+      {
+        "name": "x",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 4,
+          "startColumn": 10,
+          "endLine": 4,
+          "endColumn": 22,
+          "start": 304,
+          "stop": 316
+        }
+      }
+    ],
+    "|Function|PragmaOther|0": [
+      {
+        "name": "w",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 38,
+          "startColumn": 10,
+          "endLine": 38,
+          "endColumn": 22,
+          "start": 934,
+          "stop": 946
+        }
+      }
+    ],
+    "|Function|PragmaPop|0": [
+      {
+        "name": "y",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 14,
+          "startColumn": 10,
+          "endLine": 14,
+          "endColumn": 22,
+          "start": 503,
+          "stop": 515
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

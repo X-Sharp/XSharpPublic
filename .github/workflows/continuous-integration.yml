@@ -33,6 +33,7 @@ jobs:
         run: echo "Run ID (use as compiler_run_id in RuntimeBuild) - ${{ github.run_id }} (run number ${{ github.run_number }})" >> $GITHUB_STEP_SUMMARY
 
       - name: BuildCompiler
+        id: buildcompiler
         shell: cmd
         run: |
           echo "RoslynDir=./src/Roslyn" >> $GITHUB_ENV
@@ -85,4 +86,33 @@ jobs:
           name: TestLogs
           path: ./Artifacts/Tests/*.Log
 
-     
+      # The XSharp.Syntax tests (XSharpSyntax.Tests, not in compiler.slnx). They need the bootstrap csc of BuildCompiler but
+      # not the compiler tests, so they also run when RunTests failed. They come after "Upload Shared Files" because their
+      # build rewrites XSharp.CodeAnalysis.dll and XSharp.Syntax.Ide.dll in Artifacts\Shared\Release.
+      # XsParserBaseline (needs an installed X#) is not built; its tests skip with the reason in the TRX.
+      # XSharpSyntax.Ide is built on its own for its netstandard2.0 DLL (PackagingTests).
+      # They include the lex parity gate of the native lexer (LexParityTests): the fixtures and the repo corpus in every
+      # dialect, with and without the standard header, compared with the ANTLR lexer token by token (0 differences).
+      - name: RunSyntaxTests
+        if: ${{ !cancelled() && steps.buildcompiler.outcome == 'success' }}
+        shell: cmd
+        run: |
+          set XSROOT=%CD%
+          if "%VSEDITION%" == "" set VSEDITION=Enterprise
+          call "C:\Program Files\Microsoft Visual Studio\2022\%VSEDITION%\Common7\Tools\VsDevCmd.bat"
+          cd /d "%XSROOT%"
+          if not exist Artifacts\Tests mkdir Artifacts\Tests
+          msbuild src\Compiler\src\Compiler\XSharpSyntax.Ide\XSharpSyntax.Ide.csproj -restore -p:Configuration=Release -p:Platform=AnyCPU -p:SolutionDir=%XSROOT%\src\ -v:m -nologo
+          if errorlevel 1 exit /b 1
+          msbuild src\Compiler\src\Compiler\XSharpSyntax.Tests\XSharpSyntax.Tests.csproj -restore -p:Configuration=Release -p:Platform=AnyCPU -p:SolutionDir=%XSROOT%\src\ -p:SkipXsParserBaseline=true -v:m -nologo
+          if errorlevel 1 exit /b 1
+          dotnet test Artifacts\bin\XSharpSyntax.Tests\Release\net9.0\XSharp.Syntax.Tests.dll --logger "trx;LogFileName=XSharpSyntax.Tests.trx" --results-directory Artifacts\Tests
+
+      - name: Upload SyntaxTestLogs
+        if: ${{ !cancelled() && steps.buildcompiler.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: SyntaxTestLogs
+          path: ./Artifacts/Tests/*.trx
+
+

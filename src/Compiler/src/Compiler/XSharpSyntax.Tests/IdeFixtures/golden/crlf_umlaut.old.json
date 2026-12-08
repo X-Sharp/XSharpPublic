@@ -1,0 +1,92 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/crlf_umlaut.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Greet",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Greet() AS STRING",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 47,
+          "line": 2
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 14,
+        "start": 47,
+        "stop": 124
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "After",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION After() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 127,
+          "line": 6
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 8,
+        "endColumn": 0,
+        "start": 127,
+        "stop": 165
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "|Function|After|0": [],
+    "|Function|Greet|0": [
+      {
+        "name": "s",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "\"Hällo ä\"",
+        "span": {
+          "startLine": 3,
+          "startColumn": 10,
+          "endLine": 3,
+          "endColumn": 33,
+          "start": 86,
+          "stop": 109
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

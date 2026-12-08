@@ -1,0 +1,677 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/local_functions_q59_q62.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Load",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "cName",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 1,
+            "startColumn": 14,
+            "endLine": 1,
+            "endColumn": 28,
+            "start": 31,
+            "stop": 45
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Load(cName AS STRING) AS STRING",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 17,
+          "line": 1
+        },
+        {
+          "type": "END",
+          "start": 322,
+          "line": 12
+        },
+        {
+          "type": "FUNCTION",
+          "start": 326,
+          "line": 12
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 12,
+        "endColumn": 13,
+        "start": 17,
+        "stop": 334
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Clean",
+      "namespace": "Load",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "c",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 3,
+            "startColumn": 25,
+            "endLine": 3,
+            "endColumn": 35,
+            "start": 111,
+            "stop": 121
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Clean(c AS STRING) AS STRING",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 90,
+          "line": 3
+        },
+        {
+          "type": "FUNCTION",
+          "start": 96,
+          "line": 3
+        },
+        {
+          "type": "END",
+          "start": 262,
+          "line": 9
+        },
+        {
+          "type": "FUNCTION",
+          "start": 266,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 4,
+        "endLine": 9,
+        "endColumn": 16,
+        "start": 90,
+        "stop": 273
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Make",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "OBJECT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Make() AS OBJECT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 336,
+          "line": 14
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 0,
+        "endLine": 18,
+        "endColumn": 21,
+        "start": 336,
+        "stop": 475
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Create",
+      "namespace": "Make",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "T",
+      "interfaces": [],
+      "typeParameters": [
+        "T"
+      ],
+      "constraints": [
+        "WHERE T IS NEW() "
+      ],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "x",
+          "typeName": "T",
+          "paramKind": "As",
+          "span": {
+            "startLine": 15,
+            "startColumn": 29,
+            "endLine": 15,
+            "endColumn": 34,
+            "start": 391,
+            "stop": 396
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Create<T>(x AS T) AS T WHERE T IS",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 366,
+          "line": 15
+        },
+        {
+          "type": "FUNCTION",
+          "start": 372,
+          "line": 15
+        },
+        {
+          "type": "END",
+          "start": 442,
+          "line": 17
+        },
+        {
+          "type": "FUNCTION",
+          "start": 446,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 4,
+        "endLine": 17,
+        "endColumn": 16,
+        "start": 366,
+        "stop": 453
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Fixture.Locals",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.Locals",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 477,
+          "line": 20
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 483,
+          "line": 20
+        },
+        {
+          "type": "END",
+          "start": 748,
+          "line": 30
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 752,
+          "line": 30
+        }
+      ],
+      "span": {
+        "startLine": 20,
+        "startColumn": 0,
+        "endLine": 30,
+        "endColumn": 13,
+        "start": 477,
+        "stop": 760
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Holder",
+      "namespace": "Fixture.Locals",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Holder",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 512,
+          "line": 21
+        },
+        {
+          "type": "END",
+          "start": 738,
+          "line": 29
+        },
+        {
+          "type": "CLASS",
+          "start": 742,
+          "line": 29
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 4,
+        "endLine": 29,
+        "endColumn": 13,
+        "start": 512,
+        "stop": 746
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Run",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Run() AS INT",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 533,
+          "line": 22
+        }
+      ],
+      "span": {
+        "startLine": 22,
+        "startColumn": 8,
+        "endLine": 26,
+        "endColumn": 28,
+        "start": 533,
+        "stop": 684
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Twice",
+      "parentPath": "Holder",
+      "namespace": "Holder.Run",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 23,
+            "startColumn": 33,
+            "endLine": 23,
+            "endColumn": 40,
+            "start": 586,
+            "stop": 593
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Twice(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 565,
+          "line": 23
+        },
+        {
+          "type": "FUNCTION",
+          "start": 571,
+          "line": 23
+        },
+        {
+          "type": "END",
+          "start": 644,
+          "line": 25
+        },
+        {
+          "type": "FUNCTION",
+          "start": 648,
+          "line": 25
+        }
+      ],
+      "span": {
+        "startLine": 23,
+        "startColumn": 12,
+        "endLine": 25,
+        "endColumn": 24,
+        "start": 565,
+        "stop": 655
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Stop",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Stop() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 693,
+          "line": 27
+        }
+      ],
+      "span": {
+        "startLine": 27,
+        "startColumn": 8,
+        "endLine": 30,
+        "endColumn": 14,
+        "start": 693,
+        "stop": 761
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Tail",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 32,
+            "startColumn": 14,
+            "endLine": 32,
+            "endColumn": 21,
+            "start": 777,
+            "stop": 784
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Tail(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 763,
+          "line": 32
+        }
+      ],
+      "span": {
+        "startLine": 32,
+        "startColumn": 0,
+        "endLine": 32,
+        "endColumn": 29,
+        "start": 763,
+        "stop": 792
+      }
+    },
+    {
+      "kind": "LocalProc",
+      "name": "Accumulate",
+      "namespace": "Tail",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "m",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 34,
+            "startColumn": 31,
+            "endLine": 34,
+            "endColumn": 38,
+            "start": 854,
+            "stop": 861
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL PROCEDURE Accumulate(m AS INT)",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 827,
+          "line": 34
+        },
+        {
+          "type": "PROCEDURE",
+          "start": 833,
+          "line": 34
+        },
+        {
+          "type": "END",
+          "start": 924,
+          "line": 37
+        },
+        {
+          "type": "PROCEDURE",
+          "start": 928,
+          "line": 37
+        }
+      ],
+      "span": {
+        "startLine": 34,
+        "startColumn": 4,
+        "endLine": 37,
+        "endColumn": 17,
+        "start": 827,
+        "stop": 936
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 184,
+        "line": 5
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 232,
+            "line": 7
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    }
+  ],
+  "localsByEntity": {
+    "Holder|LocalFunc|Twice|0": [],
+    "Holder|Method|Run|0": [],
+    "Holder|Method|Stop|0": [],
+    "|Function|Load|0": [
+      {
+        "name": "cResult",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 2,
+          "startColumn": 10,
+          "endLine": 2,
+          "endColumn": 26,
+          "start": 69,
+          "stop": 85
+        }
+      },
+      {
+        "name": "cTrim",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "c:Trim()",
+        "span": {
+          "startLine": 4,
+          "startColumn": 14,
+          "endLine": 4,
+          "endColumn": 40,
+          "start": 149,
+          "stop": 175
+        }
+      },
+      {
+        "name": "ch",
+        "typeName": "cTrim",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "cTrim",
+        "span": {
+          "startLine": 5,
+          "startColumn": 20,
+          "endLine": 5,
+          "endColumn": 30,
+          "start": 197,
+          "stop": 207
+        }
+      }
+    ],
+    "|Function|Make|0": [],
+    "|Function|Tail|0": [],
+    "|LocalFunc|Clean|0": [
+      {
+        "name": "cTrim",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "c:Trim()",
+        "span": {
+          "startLine": 4,
+          "startColumn": 14,
+          "endLine": 4,
+          "endColumn": 40,
+          "start": 149,
+          "stop": 175
+        }
+      },
+      {
+        "name": "ch",
+        "typeName": "cTrim",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "cTrim",
+        "span": {
+          "startLine": 5,
+          "startColumn": 20,
+          "endLine": 5,
+          "endColumn": 30,
+          "start": 197,
+          "stop": 207
+        }
+      }
+    ],
+    "|LocalFunc|Create|0": [],
+    "|LocalProc|Accumulate|0": [
+      {
+        "name": "nStep",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "m",
+        "span": {
+          "startLine": 35,
+          "startColumn": 14,
+          "endLine": 35,
+          "endColumn": 30,
+          "start": 879,
+          "stop": 895
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

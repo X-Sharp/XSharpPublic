@@ -1,0 +1,718 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/local_functions_q76_q77.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Class",
+      "name": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Holder",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 17,
+          "line": 1
+        },
+        {
+          "type": "END",
+          "start": 515,
+          "line": 21
+        },
+        {
+          "type": "CLASS",
+          "start": 519,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 21,
+        "endColumn": 9,
+        "start": 17,
+        "stop": 523
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Plain",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Plain() AS INT",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 34,
+          "line": 2
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 4,
+        "endLine": 6,
+        "endColumn": 22,
+        "start": 34,
+        "stop": 156
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Once",
+      "parentPath": "Holder",
+      "namespace": "Holder.Plain",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Once() AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 64,
+          "line": 3
+        },
+        {
+          "type": "FUNCTION",
+          "start": 70,
+          "line": 3
+        },
+        {
+          "type": "END",
+          "start": 122,
+          "line": 5
+        },
+        {
+          "type": "FUNCTION",
+          "start": 126,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 8,
+        "endLine": 5,
+        "endColumn": 20,
+        "start": 64,
+        "stop": 133
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Exit",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD @@Exit() AS INT",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 161,
+          "line": 7
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 4,
+        "endLine": 11,
+        "endColumn": 24,
+        "start": 161,
+        "stop": 299
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Twice",
+      "parentPath": "Holder",
+      "namespace": "Holder.@@Exit",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 8,
+            "startColumn": 29,
+            "endLine": 8,
+            "endColumn": 36,
+            "start": 213,
+            "stop": 220
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Twice(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 192,
+          "line": 8
+        },
+        {
+          "type": "FUNCTION",
+          "start": 198,
+          "line": 8
+        },
+        {
+          "type": "END",
+          "start": 263,
+          "line": 10
+        },
+        {
+          "type": "FUNCTION",
+          "start": 267,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 8,
+        "endLine": 10,
+        "endColumn": 20,
+        "start": 192,
+        "stop": 274
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Value",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Value AS INT",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 304,
+          "line": 12
+        },
+        {
+          "type": "END",
+          "start": 475,
+          "line": 19
+        },
+        {
+          "type": "PROPERTY",
+          "start": 479,
+          "line": 19
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 4,
+        "endLine": 19,
+        "endColumn": 17,
+        "start": 304,
+        "stop": 487
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Seed",
+      "parentPath": "Holder",
+      "namespace": "Holder.@@Value",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Seed() AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 350,
+          "line": 14
+        },
+        {
+          "type": "FUNCTION",
+          "start": 356,
+          "line": 14
+        },
+        {
+          "type": "END",
+          "start": 416,
+          "line": 16
+        },
+        {
+          "type": "FUNCTION",
+          "start": 420,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 12,
+        "endLine": 16,
+        "endColumn": 24,
+        "start": 350,
+        "stop": 427
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "cName",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  cName AS STRING",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 492,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 20,
+        "startColumn": 11,
+        "endLine": 21,
+        "endColumn": 10,
+        "start": 499,
+        "stop": 524
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Deep",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Deep() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 526,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 23,
+        "startColumn": 0,
+        "endLine": 23,
+        "endColumn": 21,
+        "start": 526,
+        "stop": 547
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "One",
+      "namespace": "Deep",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION One() AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 553,
+          "line": 24
+        },
+        {
+          "type": "FUNCTION",
+          "start": 559,
+          "line": 24
+        },
+        {
+          "type": "END",
+          "start": 782,
+          "line": 32
+        },
+        {
+          "type": "FUNCTION",
+          "start": 786,
+          "line": 32
+        }
+      ],
+      "span": {
+        "startLine": 24,
+        "startColumn": 4,
+        "endLine": 33,
+        "endColumn": 17,
+        "start": 553,
+        "stop": 811
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Two",
+      "namespace": "Deep.One",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Two() AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 589,
+          "line": 25
+        },
+        {
+          "type": "FUNCTION",
+          "start": 595,
+          "line": 25
+        },
+        {
+          "type": "END",
+          "start": 744,
+          "line": 30
+        },
+        {
+          "type": "FUNCTION",
+          "start": 748,
+          "line": 30
+        }
+      ],
+      "span": {
+        "startLine": 25,
+        "startColumn": 8,
+        "endLine": 30,
+        "endColumn": 20,
+        "start": 589,
+        "stop": 755
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Three",
+      "namespace": "Deep.One.Two",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Three() AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 629,
+          "line": 26
+        },
+        {
+          "type": "FUNCTION",
+          "start": 635,
+          "line": 26
+        },
+        {
+          "type": "END",
+          "start": 696,
+          "line": 28
+        },
+        {
+          "type": "FUNCTION",
+          "start": 700,
+          "line": 28
+        }
+      ],
+      "span": {
+        "startLine": 26,
+        "startColumn": 12,
+        "endLine": 28,
+        "endColumn": 24,
+        "start": 629,
+        "stop": 707
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Shallow",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Shallow() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 813,
+          "line": 35
+        }
+      ],
+      "span": {
+        "startLine": 35,
+        "startColumn": 0,
+        "endLine": 42,
+        "endColumn": 19,
+        "start": 813,
+        "stop": 1013
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "First",
+      "namespace": "Shallow",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION First() AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 843,
+          "line": 36
+        },
+        {
+          "type": "FUNCTION",
+          "start": 849,
+          "line": 36
+        },
+        {
+          "type": "END",
+          "start": 982,
+          "line": 41
+        },
+        {
+          "type": "FUNCTION",
+          "start": 986,
+          "line": 41
+        }
+      ],
+      "span": {
+        "startLine": 36,
+        "startColumn": 4,
+        "endLine": 41,
+        "endColumn": 16,
+        "start": 843,
+        "stop": 993
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Second",
+      "namespace": "Shallow.First",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Second() AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 881,
+          "line": 37
+        },
+        {
+          "type": "FUNCTION",
+          "start": 887,
+          "line": 37
+        },
+        {
+          "type": "END",
+          "start": 941,
+          "line": 39
+        },
+        {
+          "type": "FUNCTION",
+          "start": 945,
+          "line": 39
+        }
+      ],
+      "span": {
+        "startLine": 37,
+        "startColumn": 8,
+        "endLine": 39,
+        "endColumn": 20,
+        "start": 881,
+        "stop": 952
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "After",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION After() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 1015,
+          "line": 44
+        }
+      ],
+      "span": {
+        "startLine": 44,
+        "startColumn": 0,
+        "endLine": 46,
+        "endColumn": 0,
+        "start": 1015,
+        "stop": 1050
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 334,
+        "line": 13
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Holder|LocalFunc|Once|0": [],
+    "Holder|LocalFunc|Seed|0": [],
+    "Holder|LocalFunc|Twice|0": [],
+    "Holder|Method|Exit|0": [],
+    "Holder|Method|Plain|0": [],
+    "Holder|Property|Value|0": [],
+    "|Function|After|0": [],
+    "|Function|Deep|0": [],
+    "|Function|Shallow|0": [],
+    "|LocalFunc|First|0": [],
+    "|LocalFunc|One|0": [],
+    "|LocalFunc|Second|0": [],
+    "|LocalFunc|Three|0": [],
+    "|LocalFunc|Two|0": []
+  },
+  "unsupported": []
+}

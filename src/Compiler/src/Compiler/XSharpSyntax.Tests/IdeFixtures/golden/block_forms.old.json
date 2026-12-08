@@ -1,0 +1,404 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/block_forms.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "BlockForms",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 2,
+            "startColumn": 20,
+            "endLine": 2,
+            "endColumn": 27,
+            "start": 51,
+            "stop": 58
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION BlockForms(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 31,
+          "line": 2
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 44,
+        "endColumn": 0,
+        "start": 31,
+        "stop": 708
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "PP_region",
+      "token": {
+        "type": "PP_REGION",
+        "start": 17,
+        "line": 1
+      },
+      "children": [
+        {
+          "keyword": "PP_endregion",
+          "token": {
+            "type": "PP_ENDREGION",
+            "start": 698,
+            "line": 43
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 100,
+        "line": 4
+      },
+      "children": [
+        {
+          "keyword": "End If",
+          "token": {
+            "type": "END",
+            "start": 132,
+            "line": 6
+          }
+        },
+        {
+          "keyword": "End If",
+          "token": {
+            "type": "IF",
+            "start": 136,
+            "line": 6
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 143,
+        "line": 7
+      },
+      "children": [
+        {
+          "keyword": "Else",
+          "token": {
+            "type": "ELSE",
+            "start": 175,
+            "line": 9
+          }
+        },
+        {
+          "keyword": "End",
+          "token": {
+            "type": "END",
+            "start": 203,
+            "line": 11
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Do While",
+      "token": {
+        "type": "DO",
+        "start": 211,
+        "line": 12
+      },
+      "children": [
+        {
+          "keyword": "Do While",
+          "token": {
+            "type": "WHILE",
+            "start": 214,
+            "line": 12
+          }
+        },
+        {
+          "keyword": "Exit",
+          "token": {
+            "type": "EXIT",
+            "start": 266,
+            "line": 14
+          }
+        },
+        {
+          "keyword": "Loop",
+          "token": {
+            "type": "LOOP",
+            "start": 312,
+            "line": 17
+          }
+        },
+        {
+          "keyword": "End Do",
+          "token": {
+            "type": "END",
+            "start": 321,
+            "line": 18
+          }
+        },
+        {
+          "keyword": "End Do",
+          "token": {
+            "type": "DO",
+            "start": 325,
+            "line": 18
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 240,
+        "line": 13
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 279,
+            "line": 15
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "While",
+      "token": {
+        "type": "WHILE",
+        "start": 332,
+        "line": 19
+      },
+      "children": [
+        {
+          "keyword": "End While",
+          "token": {
+            "type": "END",
+            "start": 373,
+            "line": 21
+          }
+        },
+        {
+          "keyword": "End While",
+          "token": {
+            "type": "WHILE",
+            "start": 377,
+            "line": 21
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "For",
+      "token": {
+        "type": "FOR",
+        "start": 387,
+        "line": 22
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "UDC_KEYWORD",
+            "start": 426,
+            "line": 24
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 437,
+        "line": 25
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 493,
+            "line": 27
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Do Case",
+      "token": {
+        "type": "DO",
+        "start": 502,
+        "line": 28
+      },
+      "children": [
+        {
+          "keyword": "Do Case",
+          "token": {
+            "type": "CASE",
+            "start": 505,
+            "line": 28
+          }
+        },
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 514,
+            "line": 29
+          }
+        },
+        {
+          "keyword": "Otherwise",
+          "token": {
+            "type": "OTHERWISE",
+            "start": 549,
+            "line": 31
+          }
+        },
+        {
+          "keyword": "End Case",
+          "token": {
+            "type": "END",
+            "start": 582,
+            "line": 33
+          }
+        },
+        {
+          "keyword": "End Case",
+          "token": {
+            "type": "CASE",
+            "start": 586,
+            "line": 33
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "PP_ifndef",
+      "token": {
+        "type": "PP_IFNDEF",
+        "start": 591,
+        "line": 34
+      },
+      "children": [
+        {
+          "keyword": "PP_else",
+          "token": {
+            "type": "PP_ELSE",
+            "start": 625,
+            "line": 36
+          }
+        },
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 646,
+            "line": 38
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "PP_if",
+      "token": {
+        "type": "PP_IF",
+        "start": 653,
+        "line": 39
+      },
+      "children": [
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 674,
+            "line": 41
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "|Function|BlockForms|0": [
+      {
+        "name": "total",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "0",
+        "span": {
+          "startLine": 3,
+          "startColumn": 10,
+          "endLine": 3,
+          "endColumn": 26,
+          "start": 79,
+          "stop": 95
+        }
+      },
+      {
+        "name": "c",
+        "typeName": "CHAR",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 25,
+          "startColumn": 12,
+          "endLine": 25,
+          "endColumn": 20,
+          "start": 446,
+          "stop": 454
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

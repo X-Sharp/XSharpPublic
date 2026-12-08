@@ -1,0 +1,653 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_classes_q29.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Class",
+      "name": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Customer",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 15,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 0,
+        "start": 15,
+        "stop": 56
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Name",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Name AS STRING",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 34,
+          "line": 2
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 11,
+        "endLine": 2,
+        "endColumn": 26,
+        "start": 41,
+        "stop": 55
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Order",
+      "parentPath": "Customer",
+      "namespace": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "baseTypeName": "Customer",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Order INHERIT Customer",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 57,
+          "line": 4
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 10,
+        "endColumn": 0,
+        "start": 57,
+        "stop": 186
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Total",
+      "parentPath": "Customer/Order",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "FLOAT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Total AS FLOAT",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 90,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 11,
+        "endLine": 5,
+        "endColumn": 26,
+        "start": 97,
+        "stop": 111
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Add",
+      "parentPath": "Customer/Order",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "nAmount",
+          "typeName": "USUAL",
+          "paramKind": "0",
+          "span": {
+            "startLine": 7,
+            "startColumn": 11,
+            "endLine": 7,
+            "endColumn": 17,
+            "start": 124,
+            "stop": 130
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Add(nAmount) CLASS Order",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 113,
+          "line": 7
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 0,
+        "endLine": 9,
+        "endColumn": 15,
+        "start": 113,
+        "stop": 185
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Empty",
+      "parentPath": "Customer/Order",
+      "namespace": "Customer.Order",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Empty",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 187,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 0,
+        "endLine": 15,
+        "endColumn": 0,
+        "start": 187,
+        "stop": 237
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Report",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Report() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 200,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 13,
+        "startColumn": 0,
+        "endLine": 14,
+        "endColumn": 11,
+        "start": 200,
+        "stop": 236
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "AfterFunction",
+      "parentPath": "Customer/Order/Empty",
+      "namespace": "Customer.Order.Empty",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS AfterFunction",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 238,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 0,
+        "endLine": 18,
+        "endColumn": 0,
+        "start": 238,
+        "stop": 283
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Flag",
+      "parentPath": "Customer/Order/Empty/AfterFunction",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Flag AS LOGIC",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 262,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 17,
+        "startColumn": 11,
+        "endLine": 17,
+        "endColumn": 25,
+        "start": 269,
+        "stop": 282
+      }
+    },
+    {
+      "kind": "Structure",
+      "name": "Position",
+      "parentPath": "Customer/Order/Empty/AfterFunction",
+      "namespace": "Customer.Order.Empty.AfterFunction",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "STRUCTURE Position",
+      "blockTokens": [
+        {
+          "type": "STRUCTURE",
+          "start": 284,
+          "line": 19
+        },
+        {
+          "type": "END",
+          "start": 325,
+          "line": 21
+        },
+        {
+          "type": "STRUCTURE",
+          "start": 329,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 19,
+        "startColumn": 0,
+        "endLine": 21,
+        "endColumn": 13,
+        "start": 284,
+        "stop": 337
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Row",
+      "parentPath": "Customer/Order/Empty/AfterFunction/Position",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Row AS INT",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 307,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 20,
+        "startColumn": 11,
+        "endLine": 21,
+        "endColumn": 14,
+        "start": 314,
+        "stop": 338
+      }
+    },
+    {
+      "kind": "Interface",
+      "name": "IPrintable",
+      "parentPath": "Customer/Order/Empty/AfterFunction",
+      "namespace": "Customer.Order.Empty.AfterFunction",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERFACE IPrintable",
+      "blockTokens": [
+        {
+          "type": "INTERFACE",
+          "start": 340,
+          "line": 23
+        },
+        {
+          "type": "END",
+          "start": 388,
+          "line": 25
+        },
+        {
+          "type": "INTERFACE",
+          "start": 392,
+          "line": 25
+        }
+      ],
+      "span": {
+        "startLine": 23,
+        "startColumn": 0,
+        "endLine": 25,
+        "endColumn": 13,
+        "start": 340,
+        "stop": 400
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Print",
+      "parentPath": "Customer/Order/Empty/AfterFunction/IPrintable",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Print() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 365,
+          "line": 24
+        }
+      ],
+      "span": {
+        "startLine": 24,
+        "startColumn": 4,
+        "endLine": 25,
+        "endColumn": 14,
+        "start": 365,
+        "stop": 401
+      }
+    },
+    {
+      "kind": "Enum",
+      "name": "Level",
+      "parentPath": "Customer/Order/Empty/AfterFunction",
+      "namespace": "Customer.Order.Empty.AfterFunction",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ENUM Level",
+      "blockTokens": [
+        {
+          "type": "ENUM",
+          "start": 403,
+          "line": 27
+        },
+        {
+          "type": "END",
+          "start": 431,
+          "line": 30
+        },
+        {
+          "type": "ENUM",
+          "start": 435,
+          "line": 30
+        }
+      ],
+      "span": {
+        "startLine": 27,
+        "startColumn": 0,
+        "endLine": 30,
+        "endColumn": 8,
+        "start": 403,
+        "stop": 438
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "Low",
+      "parentPath": "Customer/Order/Empty/AfterFunction/Level",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Level",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "Low",
+      "blockTokens": [],
+      "span": {
+        "startLine": 28,
+        "startColumn": 4,
+        "endLine": 28,
+        "endColumn": 8,
+        "start": 418,
+        "stop": 421
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "High",
+      "parentPath": "Customer/Order/Empty/AfterFunction/Level",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Level",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "High",
+      "blockTokens": [],
+      "span": {
+        "startLine": 29,
+        "startColumn": 4,
+        "endLine": 30,
+        "endColumn": 9,
+        "start": 426,
+        "stop": 439
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Last",
+      "parentPath": "Customer/Order/Empty/AfterFunction",
+      "namespace": "Customer.Order.Empty.AfterFunction",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Last",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 441,
+          "line": 32
+        }
+      ],
+      "span": {
+        "startLine": 32,
+        "startColumn": 0,
+        "endLine": 34,
+        "endColumn": 0,
+        "start": 441,
+        "stop": 476
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Done",
+      "parentPath": "Customer/Order/Empty/AfterFunction/Last",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Done AS LOGIC",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 456,
+          "line": 33
+        }
+      ],
+      "span": {
+        "startLine": 33,
+        "startColumn": 11,
+        "endLine": 34,
+        "endColumn": 0,
+        "start": 463,
+        "stop": 476
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Customer/Order/Empty/AfterFunction/IPrintable|Method|Print|0": [],
+    "Customer/Order|Method|Add|0": [],
+    "|Function|Report|0": []
+  },
+  "unsupported": []
+}

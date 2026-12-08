@@ -1,0 +1,234 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/xmldoc_attributes.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System",
+      "modifiers": [],
+      "typeName": "System",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 12,
+        "start": 17,
+        "stop": 29
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Reflection",
+      "modifiers": [],
+      "typeName": "System.Reflection",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Reflection\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 23,
+        "start": 30,
+        "stop": 53
+      }
+    },
+    {
+      "kind": "Attribute",
+      "name": "[assembly:AssemblyTitle(\"Fixture\")]",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "[assembly: AssemblyTitle(\"Fixture\")]",
+      "blockTokens": [],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 37,
+        "start": 55,
+        "stop": 91
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Documented",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "xmlComments": "<doc> <summary>A documented class.</summary>  </doc>",
+      "startOfXmlComments": 6,
+      "sourceCode": "CLASS Documented",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 136,
+          "line": 7
+        },
+        {
+          "type": "END",
+          "start": 362,
+          "line": 17
+        },
+        {
+          "type": "CLASS",
+          "start": 366,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 0,
+        "endLine": 17,
+        "endColumn": 9,
+        "start": 136,
+        "stop": 370
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "DoIt",
+      "parentPath": "Documented",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "x",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 11,
+            "startColumn": 16,
+            "endLine": 11,
+            "endColumn": 23,
+            "start": 271,
+            "stop": 278
+          }
+        }
+      ],
+      "customAttributes": "/// <summary>Does it.</summary>\n    /// <param name=\"x\">The value.</param>\n    [Obsolete(\"old\")]",
+      "singleLine": false,
+      "xmlComments": "<doc> <summary>Does it.</summary>   <param name=\"x\">The value.</param>  </doc>",
+      "startOfXmlComments": 8,
+      "sourceCode": "[Obsolete(\"old\")];\n    METHOD DoIt(x AS INT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 259,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 10,
+        "startColumn": 4,
+        "endLine": 11,
+        "endColumn": 32,
+        "start": 236,
+        "stop": 287
+      }
+    },
+    {
+      "kind": "Attribute",
+      "name": "[Obsolete]",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "[Obsolete]",
+      "blockTokens": [],
+      "span": {
+        "startLine": 14,
+        "startColumn": 4,
+        "endLine": 14,
+        "endColumn": 15,
+        "start": 309,
+        "stop": 319
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Other",
+      "parentPath": "Documented",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Other() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 324,
+          "line": 15
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 4,
+        "endLine": 16,
+        "endColumn": 14,
+        "start": 324,
+        "stop": 360
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Documented|Method|DoIt|0": [],
+    "Documented|Method|Other|0": []
+  },
+  "unsupported": []
+}

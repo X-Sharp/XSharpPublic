@@ -1,0 +1,13 @@
+// dialect: Core
+FUNCTION Kinds(a AS INT, b REF STRING, c OUT LOGIC, d PARAMS INT[], e IN DATETIME) AS VOID
+    c := TRUE
+    RETURN
+
+FUNCTION Defaults(x := 1 AS INT, y := "two" AS STRING) AS VOID
+    RETURN
+
+FUNCTION Untyped(u, v AS INT) AS VOID
+    RETURN
+
+FUNCTION Clip(a AS INT, b) AS USUAL CLIPPER
+    RETURN NIL

@@ -1,0 +1,609 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/arrays_typed.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 33,
+        "start": 140,
+        "stop": 172
+      }
+    },
+    {
+      "kind": "VODefine",
+      "name": "Primes",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "<INT>{2, 3, 5, 7}",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DEFINE Primes := <INT>{2, 3, 5, 7}",
+      "blockTokens": [],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 35,
+        "start": 174,
+        "stop": 208
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "Blanks",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "CHAR[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "<CHAR>{ ' ' }",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL Blanks := <CHAR>{ ' ' } AS CHAR[]",
+      "blockTokens": [],
+      "span": {
+        "startLine": 5,
+        "startColumn": 7,
+        "endLine": 5,
+        "endColumn": 41,
+        "start": 216,
+        "stop": 249
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "Grid",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL DIM Grid[2][3] AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 6,
+        "startColumn": 7,
+        "endLine": 6,
+        "endColumn": 29,
+        "start": 257,
+        "stop": 278
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Arrays",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "x",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 8,
+            "startColumn": 16,
+            "endLine": 8,
+            "endColumn": 23,
+            "start": 296,
+            "stop": 303
+          }
+        },
+        {
+          "name": "y",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 8,
+            "startColumn": 26,
+            "endLine": 8,
+            "endColumn": 33,
+            "start": 306,
+            "stop": 313
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Arrays(x AS INT, y AS INT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 280,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 16,
+        "endColumn": 24,
+        "start": 280,
+        "stop": 523
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "VoStyle",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION VoStyle()",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 525,
+          "line": 18
+        }
+      ],
+      "span": {
+        "startLine": 18,
+        "startColumn": 0,
+        "endLine": 22,
+        "endColumn": 28,
+        "start": 525,
+        "stop": 651
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Stack",
+      "modifiers": [
+        "Public",
+        "Unsafe"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "UNSAFE FUNCTION Stack() AS VOID",
+      "blockTokens": [
+        {
+          "type": "UNSAFE",
+          "start": 653,
+          "line": 24
+        },
+        {
+          "type": "FUNCTION",
+          "start": 660,
+          "line": 24
+        }
+      ],
+      "span": {
+        "startLine": 24,
+        "startColumn": 0,
+        "endLine": 29,
+        "endColumn": 11,
+        "start": 653,
+        "stop": 823
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Holder",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 825,
+          "line": 31
+        },
+        {
+          "type": "END",
+          "start": 1182,
+          "line": 42
+        },
+        {
+          "type": "CLASS",
+          "start": 1186,
+          "line": 42
+        }
+      ],
+      "span": {
+        "startLine": 31,
+        "startColumn": 0,
+        "endLine": 42,
+        "endColumn": 9,
+        "start": 825,
+        "stop": 1190
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "m",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  DIM m[2][3] AS INT",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 842,
+          "line": 32
+        }
+      ],
+      "span": {
+        "startLine": 32,
+        "startColumn": 11,
+        "endLine": 32,
+        "endColumn": 30,
+        "start": 849,
+        "stop": 867
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "items",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "STRING[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "<STRING>{ \"a\", \"b\" }",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  items := <STRING>{ \"a\", \"b\" } AS STRING[]",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 872,
+          "line": 33
+        }
+      ],
+      "span": {
+        "startLine": 33,
+        "startColumn": 12,
+        "endLine": 33,
+        "endColumn": 54,
+        "start": 880,
+        "stop": 921
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Make",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "OBJECT[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Make() AS OBJECT[]",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 927,
+          "line": 35
+        }
+      ],
+      "span": {
+        "startLine": 35,
+        "startColumn": 4,
+        "endLine": 41,
+        "endColumn": 31,
+        "start": 927,
+        "stop": 1180
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 431,
+        "line": 12
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 472,
+            "line": 14
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Holder|Method|Make|0": [
+      {
+        "name": "a",
+        "typeName": "INT[]",
+        "localKind": "As",
+        "isArray": true,
+        "expression": "<INT>{1, 2}",
+        "span": {
+          "startLine": 36,
+          "startColumn": 14,
+          "endLine": 36,
+          "endColumn": 38,
+          "start": 968,
+          "stop": 992
+        }
+      },
+      {
+        "name": "l",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "<List<INT>>{ List<INT>{} }",
+        "span": {
+          "startLine": 37,
+          "startColumn": 12,
+          "endLine": 37,
+          "endColumn": 42,
+          "start": 1006,
+          "stop": 1036
+        }
+      },
+      {
+        "name": "d",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "DWORD[]{10}",
+        "span": {
+          "startLine": 38,
+          "startColumn": 12,
+          "endLine": 38,
+          "endColumn": 27,
+          "start": 1050,
+          "stop": 1065
+        }
+      },
+      {
+        "name": "g",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "List<INT>[]{2}",
+        "span": {
+          "startLine": 39,
+          "startColumn": 12,
+          "endLine": 39,
+          "endColumn": 30,
+          "start": 1079,
+          "stop": 1097
+        }
+      },
+      {
+        "name": "o",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "ARRAY OF INT {5} { 1, 2, 3, 4, 5 }",
+        "span": {
+          "startLine": 40,
+          "startColumn": 12,
+          "endLine": 40,
+          "endColumn": 50,
+          "start": 1111,
+          "stop": 1149
+        }
+      }
+    ],
+    "|Function|Arrays|0": [
+      {
+        "name": "e",
+        "typeName": "STRING[]",
+        "localKind": "As",
+        "isArray": true,
+        "expression": "<STRING>{}",
+        "span": {
+          "startLine": 9,
+          "startColumn": 10,
+          "endLine": 9,
+          "endColumn": 36,
+          "start": 335,
+          "stop": 361
+        }
+      },
+      {
+        "name": "z",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": true,
+        "span": {
+          "startLine": 10,
+          "startColumn": 10,
+          "endLine": 10,
+          "endColumn": 27,
+          "start": 373,
+          "stop": 390
+        }
+      }
+    ],
+    "|Function|Stack|0": [
+      {
+        "name": "p",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "STACKALLOC <DWORD>{1, 2}",
+        "span": {
+          "startLine": 25,
+          "startColumn": 8,
+          "endLine": 25,
+          "endColumn": 36,
+          "start": 694,
+          "stop": 722
+        }
+      },
+      {
+        "name": "q",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "STACKALLOC DWORD[]{10}",
+        "span": {
+          "startLine": 26,
+          "startColumn": 8,
+          "endLine": 26,
+          "endColumn": 34,
+          "start": 732,
+          "stop": 758
+        }
+      },
+      {
+        "name": "stackalloc",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 27,
+          "startColumn": 10,
+          "endLine": 27,
+          "endColumn": 31,
+          "start": 770,
+          "stop": 791
+        }
+      }
+    ],
+    "|Function|VoStyle|0": [
+      {
+        "name": "t",
+        "typeName": "OBJECT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "<INT>{ 1, 2 }",
+        "span": {
+          "startLine": 19,
+          "startColumn": 10,
+          "endLine": 19,
+          "endColumn": 27,
+          "start": 555,
+          "stop": 572
+        }
+      },
+      {
+        "name": "u",
+        "typeName": "OBJECT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "INT[]{2}",
+        "span": {
+          "startLine": 20,
+          "startColumn": 10,
+          "endLine": 20,
+          "endColumn": 22,
+          "start": 584,
+          "stop": 596
+        }
+      },
+      {
+        "name": "w",
+        "typeName": "OBJECT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "t[1] < u[1]",
+        "span": {
+          "startLine": 21,
+          "startColumn": 10,
+          "endLine": 21,
+          "endColumn": 25,
+          "start": 608,
+          "stop": 623
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

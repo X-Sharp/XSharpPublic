@@ -1,0 +1,260 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/blocks.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Blocks",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 1,
+            "startColumn": 16,
+            "endLine": 1,
+            "endColumn": 23,
+            "start": 33,
+            "stop": 40
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Blocks(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 17,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 28,
+        "endColumn": 0,
+        "start": 17,
+        "stop": 495
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 82,
+        "line": 3
+      },
+      "children": [
+        {
+          "keyword": "Elseif",
+          "token": {
+            "type": "ELSEIF",
+            "start": 115,
+            "line": 5
+          }
+        },
+        {
+          "keyword": "Else",
+          "token": {
+            "type": "ELSE",
+            "start": 151,
+            "line": 7
+          }
+        },
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 179,
+            "line": 9
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Do While",
+      "token": {
+        "type": "DO",
+        "start": 189,
+        "line": 10
+      },
+      "children": [
+        {
+          "keyword": "Do While",
+          "token": {
+            "type": "WHILE",
+            "start": 192,
+            "line": 10
+          }
+        },
+        {
+          "keyword": "Enddo",
+          "token": {
+            "type": "ENDDO",
+            "start": 233,
+            "line": 12
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "For",
+      "token": {
+        "type": "FOR",
+        "start": 243,
+        "line": 13
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 286,
+            "line": 15
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 295,
+        "line": 16
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 347,
+            "line": 18
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Do Case",
+      "token": {
+        "type": "DO",
+        "start": 356,
+        "line": 19
+      },
+      "children": [
+        {
+          "keyword": "Do Case",
+          "token": {
+            "type": "CASE",
+            "start": 359,
+            "line": 19
+          }
+        },
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 368,
+            "line": 20
+          }
+        },
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 403,
+            "line": 22
+          }
+        },
+        {
+          "keyword": "Otherwise",
+          "token": {
+            "type": "OTHERWISE",
+            "start": 438,
+            "line": 24
+          }
+        },
+        {
+          "keyword": "Endcase",
+          "token": {
+            "type": "ENDCASE",
+            "start": 471,
+            "line": 26
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "|Function|Blocks|0": [
+      {
+        "name": "total",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "0",
+        "span": {
+          "startLine": 2,
+          "startColumn": 10,
+          "endLine": 2,
+          "endColumn": 26,
+          "start": 61,
+          "stop": 77
+        }
+      },
+      {
+        "name": "i",
+        "typeName": "1 TO n",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "1 TO n",
+        "span": {
+          "startLine": 13,
+          "startColumn": 12,
+          "endLine": 13,
+          "endColumn": 22,
+          "start": 252,
+          "stop": 262
+        }
+      },
+      {
+        "name": "c",
+        "typeName": "\"abc\"",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "\"abc\"",
+        "span": {
+          "startLine": 16,
+          "startColumn": 16,
+          "endLine": 16,
+          "endColumn": 25,
+          "start": 308,
+          "stop": 317
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

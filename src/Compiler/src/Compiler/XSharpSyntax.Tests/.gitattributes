@@ -1,0 +1,2 @@
+# Golden/fixture JSON is compared byte for byte: LF in the working copy on every machine
+IdeFixtures/**/*.json text eol=lf

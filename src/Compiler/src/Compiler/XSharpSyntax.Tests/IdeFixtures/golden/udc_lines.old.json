@@ -1,0 +1,444 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/udc_lines.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Command",
+      "name": "GETSTATE",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#command GETSTATE <t> <s> => RETURN RuntimeState.GetValue<<t>>(<s>)",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 66,
+        "start": 131,
+        "stop": 197
+      }
+    },
+    {
+      "kind": "Command",
+      "name": "PROPERTY",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#command PROPERTY <n> AS <t> GETSET <v> => PRIVATE <v> AS <t>",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 60,
+        "start": 200,
+        "stop": 260
+      }
+    },
+    {
+      "kind": "XTranslate",
+      "name": "expr",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#xtranslate WITH <expr> {<v1>[, <vN>]} => {<expr>:<v1> [, <expr>:<vN>]}",
+      "blockTokens": [],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 0,
+        "endColumn": 16,
+        "start": 263,
+        "stop": 15
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Start",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Start() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 338,
+          "line": 6
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 16,
+        "endColumn": 12,
+        "start": 338,
+        "stop": 567
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "GetCpu",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "DWORD",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION GetCpu() AS DWORD",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 570,
+          "line": 18
+        }
+      ],
+      "span": {
+        "startLine": 18,
+        "startColumn": 0,
+        "endLine": 19,
+        "endColumn": 28,
+        "start": 570,
+        "stop": 625
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Unknown",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Unknown() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 628,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 0,
+        "endLine": 25,
+        "endColumn": 12,
+        "start": 628,
+        "stop": 715
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS TestClass",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 718,
+          "line": 27
+        },
+        {
+          "type": "END",
+          "start": 812,
+          "line": 31
+        },
+        {
+          "type": "CLASS",
+          "start": 816,
+          "line": 31
+        }
+      ],
+      "span": {
+        "startLine": 27,
+        "startColumn": 0,
+        "endLine": 31,
+        "endColumn": 9,
+        "start": 718,
+        "stop": 820
+      }
+    },
+    {
+      "kind": "Constructor",
+      "name": ".ctor",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CONSTRUCTOR()",
+      "blockTokens": [
+        {
+          "type": "CONSTRUCTOR",
+          "start": 781,
+          "line": 29
+        }
+      ],
+      "span": {
+        "startLine": 29,
+        "startColumn": 4,
+        "endLine": 31,
+        "endColumn": 11,
+        "start": 781,
+        "stop": 822
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Example",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "TestClass",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Example() AS TestClass",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 825,
+          "line": 33
+        }
+      ],
+      "span": {
+        "startLine": 33,
+        "startColumn": 0,
+        "endLine": 34,
+        "endColumn": 24,
+        "start": 825,
+        "stop": 881
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "CopyStructure",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROCEDURE CopyStructure()",
+      "blockTokens": [
+        {
+          "type": "PROCEDURE",
+          "start": 884,
+          "line": 36
+        }
+      ],
+      "span": {
+        "startLine": 36,
+        "startColumn": 0,
+        "endLine": 36,
+        "endColumn": 27,
+        "start": 884,
+        "stop": 910
+      }
+    },
+    {
+      "kind": "Structure",
+      "name": "TO",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "COPY STRUCTURE TO",
+      "blockTokens": [
+        {
+          "type": "STRUCTURE",
+          "start": 920,
+          "line": 37
+        }
+      ],
+      "span": {
+        "startLine": 37,
+        "startColumn": 4,
+        "endLine": 39,
+        "endColumn": 0,
+        "start": 915,
+        "stop": 956
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "Set",
+      "token": {
+        "type": "UDC_KEYWORD",
+        "start": 418,
+        "line": 9
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "PP_text",
+      "token": {
+        "type": "PP_TEXT",
+        "start": 466,
+        "line": 11
+      },
+      "children": [
+        {
+          "keyword": "PP_endtext",
+          "token": {
+            "type": "PP_ENDTEXT",
+            "start": 501,
+            "line": 13
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Property",
+      "token": {
+        "type": "UDC_KEYWORD",
+        "start": 739,
+        "line": 28
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "TestClass|Constructor|.ctor|0": [],
+    "|Function|Example|0": [],
+    "|Function|GetCpu|0": [],
+    "|Function|Start|0": [
+      {
+        "name": "cVar",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 7,
+          "startColumn": 10,
+          "endLine": 7,
+          "endColumn": 23,
+          "start": 375,
+          "stop": 388
+        }
+      },
+      {
+        "name": "arr",
+        "typeName": "ARRAY",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 8,
+          "startColumn": 10,
+          "endLine": 8,
+          "endColumn": 21,
+          "start": 401,
+          "stop": 412
+        }
+      }
+    ],
+    "|Function|Unknown|0": [
+      {
+        "name": "n",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 22,
+          "startColumn": 10,
+          "endLine": 22,
+          "endColumn": 17,
+          "start": 667,
+          "stop": 674
+        }
+      }
+    ],
+    "|Procedure|CopyStructure|0": []
+  },
+  "unsupported": []
+}

@@ -12,3 +12,6 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("xsi,PublicKey=" + XSharp.Constants.PublicKeyLong)]
 [assembly: InternalsVisibleTo("XSharp.Evaluator,PublicKey=" + XSharp.Constants.PublicKeyLong)]
 [assembly: InternalsVisibleTo("XSharp.VSParser,PublicKey=" + XSharp.Constants.PublicKeyLong)]
+[assembly: InternalsVisibleTo("XSharp.Syntax.Tests,PublicKey=" + XSharp.Constants.PublicKeyLong)]
+[assembly: InternalsVisibleTo("XSharp.Syntax.Bench,PublicKey=" + XSharp.Constants.PublicKeyLong)]
+[assembly: InternalsVisibleTo("XSharp.Syntax.Ide,PublicKey=" + XSharp.Constants.PublicKeyLong)]

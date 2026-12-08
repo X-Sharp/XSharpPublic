@@ -1,0 +1,1182 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/local_functions.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System",
+      "modifiers": [],
+      "typeName": "System",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 12,
+        "start": 17,
+        "stop": 29
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Threading.Tasks",
+      "modifiers": [],
+      "typeName": "System.Threading.Tasks",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Threading.Tasks\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 29,
+        "start": 30,
+        "stop": 58
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Outer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 4,
+            "startColumn": 15,
+            "endLine": 4,
+            "endColumn": 22,
+            "start": 75,
+            "stop": 82
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Outer(a AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 60,
+          "line": 4
+        },
+        {
+          "type": "END",
+          "start": 432,
+          "line": 18
+        },
+        {
+          "type": "FUNCTION",
+          "start": 436,
+          "line": 18
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 18,
+        "endColumn": 13,
+        "start": 60,
+        "stop": 444
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Inner",
+      "namespace": "Outer",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "b",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 6,
+            "startColumn": 25,
+            "endLine": 6,
+            "endColumn": 32,
+            "start": 141,
+            "stop": 148
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Inner(b AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 120,
+          "line": 6
+        },
+        {
+          "type": "FUNCTION",
+          "start": 126,
+          "line": 6
+        },
+        {
+          "type": "END",
+          "start": 286,
+          "line": 11
+        },
+        {
+          "type": "FUNCTION",
+          "start": 290,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 4,
+        "endLine": 11,
+        "endColumn": 16,
+        "start": 120,
+        "stop": 297
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Deepest",
+      "namespace": "Outer.Inner",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "c",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 7,
+            "startColumn": 31,
+            "endLine": 7,
+            "endColumn": 38,
+            "start": 189,
+            "stop": 196
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Deepest(c AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 166,
+          "line": 7
+        },
+        {
+          "type": "FUNCTION",
+          "start": 172,
+          "line": 7
+        },
+        {
+          "type": "END",
+          "start": 239,
+          "line": 9
+        },
+        {
+          "type": "FUNCTION",
+          "start": 243,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 8,
+        "endLine": 9,
+        "endColumn": 20,
+        "start": 166,
+        "stop": 250
+      }
+    },
+    {
+      "kind": "LocalProc",
+      "name": "Note",
+      "namespace": "Outer",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Strict",
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "s",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 12,
+            "startColumn": 25,
+            "endLine": 12,
+            "endColumn": 35,
+            "start": 324,
+            "stop": 334
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL PROCEDURE Note(s AS STRING) STRICT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 303,
+          "line": 12
+        },
+        {
+          "type": "PROCEDURE",
+          "start": 309,
+          "line": 12
+        },
+        {
+          "type": "END",
+          "start": 360,
+          "line": 14
+        },
+        {
+          "type": "PROCEDURE",
+          "start": 364,
+          "line": 14
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 4,
+        "endLine": 14,
+        "endColumn": 17,
+        "start": 303,
+        "stop": 372
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "Middle",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 20,
+            "startColumn": 17,
+            "endLine": 20,
+            "endColumn": 24,
+            "start": 463,
+            "stop": 470
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROCEDURE Middle(n AS INT)",
+      "blockTokens": [
+        {
+          "type": "PROCEDURE",
+          "start": 446,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 20,
+        "startColumn": 0,
+        "endLine": 24,
+        "endColumn": 15,
+        "start": 446,
+        "stop": 567
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "lower",
+      "namespace": "Middle",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "int",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "x",
+          "typeName": "int",
+          "paramKind": "As",
+          "span": {
+            "startLine": 21,
+            "startColumn": 25,
+            "endLine": 21,
+            "endColumn": 32,
+            "start": 498,
+            "stop": 505
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "local function lower(x as int) as int",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 477,
+          "line": 21
+        },
+        {
+          "type": "FUNCTION",
+          "start": 483,
+          "line": 21
+        },
+        {
+          "type": "END",
+          "start": 540,
+          "line": 23
+        },
+        {
+          "type": "FUNCTION",
+          "start": 544,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 4,
+        "endLine": 23,
+        "endColumn": 16,
+        "start": 477,
+        "stop": 551
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Calculator",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Calculator",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 569,
+          "line": 26
+        },
+        {
+          "type": "END",
+          "start": 1711,
+          "line": 72
+        },
+        {
+          "type": "CLASS",
+          "start": 1715,
+          "line": 72
+        }
+      ],
+      "span": {
+        "startLine": 26,
+        "startColumn": 0,
+        "endLine": 72,
+        "endColumn": 9,
+        "start": 569,
+        "stop": 1719
+      }
+    },
+    {
+      "kind": "Constructor",
+      "name": ".ctor",
+      "parentPath": "Calculator",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CONSTRUCTOR()",
+      "blockTokens": [
+        {
+          "type": "CONSTRUCTOR",
+          "start": 590,
+          "line": 27
+        }
+      ],
+      "span": {
+        "startLine": 27,
+        "startColumn": 4,
+        "endLine": 31,
+        "endColumn": 16,
+        "start": 590,
+        "stop": 695
+      }
+    },
+    {
+      "kind": "LocalProc",
+      "name": "Setup",
+      "parentPath": "Calculator",
+      "namespace": "Calculator..ctor",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL PROCEDURE Setup()",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 612,
+          "line": 28
+        },
+        {
+          "type": "PROCEDURE",
+          "start": 618,
+          "line": 28
+        },
+        {
+          "type": "END",
+          "start": 666,
+          "line": 30
+        },
+        {
+          "type": "PROCEDURE",
+          "start": 670,
+          "line": 30
+        }
+      ],
+      "span": {
+        "startLine": 28,
+        "startColumn": 8,
+        "endLine": 30,
+        "endColumn": 21,
+        "start": 612,
+        "stop": 678
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Compute",
+      "parentPath": "Calculator",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "x",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 33,
+            "startColumn": 19,
+            "endLine": 33,
+            "endColumn": 26,
+            "start": 716,
+            "stop": 723
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Compute(x AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 701,
+          "line": 33
+        }
+      ],
+      "span": {
+        "startLine": 33,
+        "startColumn": 4,
+        "endLine": 45,
+        "endColumn": 21,
+        "start": 701,
+        "stop": 1030
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Twice",
+      "parentPath": "Calculator",
+      "namespace": "Calculator.Compute",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 35,
+            "startColumn": 29,
+            "endLine": 35,
+            "endColumn": 36,
+            "start": 794,
+            "stop": 801
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Twice(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 773,
+          "line": 35
+        },
+        {
+          "type": "FUNCTION",
+          "start": 779,
+          "line": 35
+        },
+        {
+          "type": "END",
+          "start": 912,
+          "line": 40
+        },
+        {
+          "type": "FUNCTION",
+          "start": 916,
+          "line": 40
+        }
+      ],
+      "span": {
+        "startLine": 35,
+        "startColumn": 8,
+        "endLine": 40,
+        "endColumn": 20,
+        "start": 773,
+        "stop": 923
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Report",
+      "parentPath": "Calculator",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "cText",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 47,
+            "startColumn": 18,
+            "endLine": 47,
+            "endColumn": 32,
+            "start": 1050,
+            "stop": 1064
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Report(cText AS STRING) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1036,
+          "line": 47
+        }
+      ],
+      "span": {
+        "startLine": 47,
+        "startColumn": 4,
+        "endLine": 52,
+        "endColumn": 15,
+        "start": 1036,
+        "stop": 1206
+      }
+    },
+    {
+      "kind": "LocalProc",
+      "name": "Show",
+      "parentPath": "Calculator",
+      "namespace": "Calculator.Report",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "s",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 48,
+            "startColumn": 29,
+            "endLine": 48,
+            "endColumn": 39,
+            "start": 1104,
+            "stop": 1114
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL PROCEDURE Show(s AS STRING)",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 1083,
+          "line": 48
+        },
+        {
+          "type": "PROCEDURE",
+          "start": 1089,
+          "line": 48
+        },
+        {
+          "type": "END",
+          "start": 1158,
+          "line": 50
+        },
+        {
+          "type": "PROCEDURE",
+          "start": 1162,
+          "line": 50
+        }
+      ],
+      "span": {
+        "startLine": 48,
+        "startColumn": 8,
+        "endLine": 50,
+        "endColumn": 21,
+        "start": 1083,
+        "stop": 1170
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "RunAsync",
+      "parentPath": "Calculator",
+      "modifiers": [
+        "Async",
+        "Public"
+      ],
+      "typeName": "Task",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ASYNC METHOD RunAsync() AS Task",
+      "blockTokens": [
+        {
+          "type": "ASYNC",
+          "start": 1212,
+          "line": 54
+        },
+        {
+          "type": "METHOD",
+          "start": 1218,
+          "line": 54
+        }
+      ],
+      "span": {
+        "startLine": 54,
+        "startColumn": 4,
+        "endLine": 59,
+        "endColumn": 15,
+        "start": 1212,
+        "stop": 1391
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Pause",
+      "parentPath": "Calculator",
+      "namespace": "Calculator.RunAsync",
+      "modifiers": [
+        "Async",
+        "Private"
+      ],
+      "typeName": "Task",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "ms",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 55,
+            "startColumn": 35,
+            "endLine": 55,
+            "endColumn": 43,
+            "start": 1279,
+            "stop": 1287
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ASYNC LOCAL FUNCTION Pause(ms AS INT) AS Task",
+      "blockTokens": [
+        {
+          "type": "ASYNC",
+          "start": 1252,
+          "line": 55
+        },
+        {
+          "type": "LOCAL",
+          "start": 1258,
+          "line": 55
+        },
+        {
+          "type": "FUNCTION",
+          "start": 1264,
+          "line": 55
+        },
+        {
+          "type": "END",
+          "start": 1340,
+          "line": 57
+        },
+        {
+          "type": "FUNCTION",
+          "start": 1344,
+          "line": 57
+        }
+      ],
+      "span": {
+        "startLine": 55,
+        "startColumn": 8,
+        "endLine": 57,
+        "endColumn": 20,
+        "start": 1252,
+        "stop": 1351
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Make",
+      "parentPath": "Calculator",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Make() AS STRING",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1397,
+          "line": 61
+        }
+      ],
+      "span": {
+        "startLine": 61,
+        "startColumn": 4,
+        "endLine": 70,
+        "endColumn": 26,
+        "start": 1397,
+        "stop": 1708
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Create",
+      "parentPath": "Calculator",
+      "namespace": "Calculator.Make",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "T",
+      "interfaces": [],
+      "typeParameters": [
+        "T"
+      ],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "x",
+          "typeName": "T",
+          "paramKind": "As",
+          "span": {
+            "startLine": 62,
+            "startColumn": 33,
+            "endLine": 62,
+            "endColumn": 38,
+            "start": 1454,
+            "stop": 1459
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Create<T>(x AS T) AS T",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 1429,
+          "line": 62
+        },
+        {
+          "type": "FUNCTION",
+          "start": 1435,
+          "line": 62
+        },
+        {
+          "type": "END",
+          "start": 1496,
+          "line": 64
+        },
+        {
+          "type": "FUNCTION",
+          "start": 1500,
+          "line": 64
+        }
+      ],
+      "span": {
+        "startLine": 62,
+        "startColumn": 8,
+        "endLine": 64,
+        "endColumn": 20,
+        "start": 1429,
+        "stop": 1507
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Raw",
+      "parentPath": "Calculator",
+      "namespace": "Calculator.Make",
+      "modifiers": [
+        "Private",
+        "Unsafe"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "p",
+          "typeName": "INT PTR",
+          "paramKind": "As",
+          "span": {
+            "startLine": 65,
+            "startColumn": 34,
+            "endLine": 65,
+            "endColumn": 45,
+            "start": 1543,
+            "stop": 1554
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "UNSAFE LOCAL FUNCTION Raw(p AS INT PTR) AS INT",
+      "blockTokens": [
+        {
+          "type": "UNSAFE",
+          "start": 1517,
+          "line": 65
+        },
+        {
+          "type": "LOCAL",
+          "start": 1524,
+          "line": 65
+        },
+        {
+          "type": "FUNCTION",
+          "start": 1530,
+          "line": 65
+        },
+        {
+          "type": "END",
+          "start": 1596,
+          "line": 67
+        },
+        {
+          "type": "FUNCTION",
+          "start": 1600,
+          "line": 67
+        }
+      ],
+      "span": {
+        "startLine": 65,
+        "startColumn": 8,
+        "endLine": 67,
+        "endColumn": 20,
+        "start": 1517,
+        "stop": 1607
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Inc",
+      "parentPath": "Calculator",
+      "namespace": "Calculator.Make",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 68,
+            "startColumn": 27,
+            "endLine": 68,
+            "endColumn": 34,
+            "start": 1636,
+            "stop": 1643
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Inc(n AS INT) AS INT => n + 1",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 1617,
+          "line": 68
+        },
+        {
+          "type": "FUNCTION",
+          "start": 1623,
+          "line": 68
+        },
+        {
+          "type": "END",
+          "start": 1670,
+          "line": 69
+        },
+        {
+          "type": "FUNCTION",
+          "start": 1674,
+          "line": 69
+        }
+      ],
+      "span": {
+        "startLine": 68,
+        "startColumn": 8,
+        "endLine": 69,
+        "endColumn": 20,
+        "start": 1617,
+        "stop": 1681
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 823,
+        "line": 36
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 873,
+            "line": 38
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 959,
+        "line": 42
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 1004,
+            "line": 44
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Calculator|Constructor|.ctor|0": [],
+    "Calculator|LocalFunc|Create|0": [],
+    "Calculator|LocalFunc|Inc|0": [],
+    "Calculator|LocalFunc|Pause|0": [],
+    "Calculator|LocalFunc|Raw|0": [],
+    "Calculator|LocalFunc|Twice|0": [],
+    "Calculator|LocalProc|Setup|0": [],
+    "Calculator|LocalProc|Show|0": [],
+    "Calculator|Method|Compute|0": [
+      {
+        "name": "total",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "0",
+        "span": {
+          "startLine": 34,
+          "startColumn": 14,
+          "endLine": 34,
+          "endColumn": 30,
+          "start": 748,
+          "stop": 764
+        }
+      }
+    ],
+    "Calculator|Method|Make|0": [],
+    "Calculator|Method|Report|0": [],
+    "Calculator|Method|RunAsync|0": [],
+    "|Function|Outer|0": [
+      {
+        "name": "result",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 5,
+          "startColumn": 10,
+          "endLine": 5,
+          "endColumn": 22,
+          "start": 103,
+          "stop": 115
+        }
+      }
+    ],
+    "|LocalFunc|Deepest|0": [],
+    "|LocalFunc|Inner|0": [],
+    "|LocalFunc|lower|0": [],
+    "|LocalProc|Note|0": [],
+    "|Procedure|Middle|0": []
+  },
+  "unsupported": []
+}

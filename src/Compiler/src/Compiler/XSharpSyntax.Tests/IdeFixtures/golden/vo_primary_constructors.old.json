@@ -1,0 +1,222 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_primary_constructors.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Class",
+      "name": "VoPoint",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS VoPoint(X AS INT, Y AS INT)",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 106,
+          "line": 2
+        },
+        {
+          "type": "END",
+          "start": 140,
+          "line": 3
+        },
+        {
+          "type": "CLASS",
+          "start": 144,
+          "line": 3
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 10,
+        "start": 106,
+        "stop": 149
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "VoNamed",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "baseTypeName": "VoPoint",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS VoNamed(cName AS STRING, nAge := 0 AS LONG) INHERIT VoPoint",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 151,
+          "line": 5
+        },
+        {
+          "type": "END",
+          "start": 243,
+          "line": 7
+        },
+        {
+          "type": "CLASS",
+          "start": 247,
+          "line": 7
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 7,
+        "endColumn": 9,
+        "start": 151,
+        "stop": 251
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Note",
+      "parentPath": "VoNamed",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Note AS STRING",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 221,
+          "line": 6
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 11,
+        "endLine": 7,
+        "endColumn": 10,
+        "start": 228,
+        "stop": 252
+      }
+    },
+    {
+      "kind": "Structure",
+      "name": "VoPair",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "STRUCTURE VoPair(A AS INT, B AS INT)",
+      "blockTokens": [
+        {
+          "type": "STRUCTURE",
+          "start": 254,
+          "line": 9
+        },
+        {
+          "type": "END",
+          "start": 291,
+          "line": 10
+        },
+        {
+          "type": "STRUCTURE",
+          "start": 295,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 9,
+        "startColumn": 0,
+        "endLine": 10,
+        "endColumn": 14,
+        "start": 254,
+        "stop": 304
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Start",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Start() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 306,
+          "line": 12
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 0,
+        "endLine": 15,
+        "endColumn": 0,
+        "start": 306,
+        "stop": 381
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "|Function|Start|0": [
+      {
+        "name": "o",
+        "typeName": "VoPoint",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "VoPoint{1, 2}",
+        "span": {
+          "startLine": 13,
+          "startColumn": 10,
+          "endLine": 13,
+          "endColumn": 38,
+          "start": 342,
+          "stop": 370
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

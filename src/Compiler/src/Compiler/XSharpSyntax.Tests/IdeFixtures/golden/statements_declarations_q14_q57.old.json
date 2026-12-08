@@ -1,0 +1,327 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/statements_declarations_q14_q57.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Counters",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 1,
+            "startColumn": 18,
+            "endLine": 1,
+            "endColumn": 25,
+            "start": 35,
+            "stop": 42
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Counters(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 17,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 15,
+        "endColumn": 17,
+        "start": 17,
+        "stop": 343
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Negated",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "o",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 17,
+            "startColumn": 17,
+            "endLine": 17,
+            "endColumn": 27,
+            "start": 362,
+            "stop": 372
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Negated(o AS OBJECT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 345,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 17,
+        "startColumn": 0,
+        "endLine": 21,
+        "endColumn": 20,
+        "start": 345,
+        "stop": 473
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Counter",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Counter",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 475,
+          "line": 23
+        },
+        {
+          "type": "END",
+          "start": 624,
+          "line": 31
+        },
+        {
+          "type": "CLASS",
+          "start": 628,
+          "line": 31
+        }
+      ],
+      "span": {
+        "startLine": 23,
+        "startColumn": 0,
+        "endLine": 31,
+        "endColumn": 9,
+        "start": 475,
+        "stop": 632
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_n",
+      "parentPath": "Counter",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _n AS INT",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 493,
+          "line": 24
+        }
+      ],
+      "span": {
+        "startLine": 24,
+        "startColumn": 12,
+        "endLine": 24,
+        "endColumn": 22,
+        "start": 501,
+        "stop": 510
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Run",
+      "parentPath": "Counter",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Run() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 516,
+          "line": 26
+        }
+      ],
+      "span": {
+        "startLine": 26,
+        "startColumn": 4,
+        "endLine": 30,
+        "endColumn": 14,
+        "start": 516,
+        "stop": 622
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 386,
+        "line": 18
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 448,
+            "line": 20
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Counter|Method|Run|0": [
+      {
+        "name": "p",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "0",
+        "span": {
+          "startLine": 27,
+          "startColumn": 12,
+          "endLine": 27,
+          "endColumn": 30,
+          "start": 550,
+          "stop": 568
+        }
+      }
+    ],
+    "|Function|Counters|0": [
+      {
+        "name": "total",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "0",
+        "span": {
+          "startLine": 2,
+          "startColumn": 10,
+          "endLine": 2,
+          "endColumn": 26,
+          "start": 63,
+          "stop": 79
+        }
+      },
+      {
+        "name": "a",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 3,
+          "startColumn": 8,
+          "endLine": 3,
+          "endColumn": 26,
+          "start": 89,
+          "stop": 107
+        }
+      },
+      {
+        "name": "d",
+        "typeName": "1 TO n STEP 2",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "1 TO n STEP 2",
+        "span": {
+          "startLine": 6,
+          "startColumn": 16,
+          "endLine": 6,
+          "endColumn": 33,
+          "start": 161,
+          "stop": 178
+        }
+      },
+      {
+        "name": "e",
+        "typeName": "OBJECT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "n DOWNTO 1",
+        "span": {
+          "startLine": 9,
+          "startColumn": 8,
+          "endLine": 9,
+          "endColumn": 28,
+          "start": 216,
+          "stop": 236
+        }
+      },
+      {
+        "name": "h",
+        "typeName": "1 TO n",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "1 TO n",
+        "span": {
+          "startLine": 12,
+          "startColumn": 22,
+          "endLine": 12,
+          "endColumn": 32,
+          "start": 288,
+          "stop": 298
+        }
+      }
+    ],
+    "|Function|Negated|0": []
+  },
+  "unsupported": []
+}

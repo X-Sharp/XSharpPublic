@@ -1,0 +1,117 @@
+{
+  "path": "C:\\src\\Sample.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Method",
+      "name": "Foo",
+      "parentPath": "Outer/Inner",
+      "namespace": "Demo",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "INT",
+      "baseTypeName": "Base",
+      "interfaces": [
+        "IFoo"
+      ],
+      "typeParameters": [
+        "T"
+      ],
+      "constraints": [
+        "WHERE T IS Bar"
+      ],
+      "callingConvention": "Clipper",
+      "isExtension": false,
+      "isPartial": true,
+      "classType": "Class",
+      "subType": "Sub",
+      "value": "42",
+      "parameters": [
+        {
+          "name": "x",
+          "typeName": "STRING",
+          "paramKind": "Ref",
+          "defaultValue": "\"a\\tb\"",
+          "span": {
+            "startLine": 3,
+            "startColumn": 14,
+            "endLine": 3,
+            "endColumn": 26,
+            "start": 70,
+            "stop": 81
+          }
+        }
+      ],
+      "customAttributes": "[Obsolete]",
+      "singleLine": false,
+      "xmlComments": "/// <summary>Foo ä</summary>",
+      "startOfXmlComments": 12,
+      "sourceCode": "METHOD Foo(x)\nRETURN 1",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 60,
+          "line": 3
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 4,
+        "endLine": 5,
+        "endColumn": 10,
+        "start": 60,
+        "stop": 120
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "IF",
+      "token": {
+        "type": "IF",
+        "start": 80,
+        "line": 4
+      },
+      "children": [
+        {
+          "keyword": "ELSE",
+          "token": {
+            "type": "ELSE",
+            "start": 90,
+            "line": 5
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Outer/Inner|Method|Foo|0": [
+      {
+        "name": "n",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 4,
+          "startColumn": 8,
+          "endLine": 4,
+          "endColumn": 9,
+          "start": 75,
+          "stop": 75
+        }
+      }
+    ]
+  },
+  "unsupported": [
+    {
+      "construct": "LinqQuery",
+      "start": 100,
+      "stop": 110
+    }
+  ]
+}

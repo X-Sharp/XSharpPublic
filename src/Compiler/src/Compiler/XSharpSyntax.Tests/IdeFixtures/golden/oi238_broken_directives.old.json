@@ -1,0 +1,215 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/oi238_broken_directives.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Define",
+      "name": "OI238_A",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#define OI238_A",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 14,
+        "start": 272,
+        "stop": 286
+      }
+    },
+    {
+      "kind": "Include",
+      "name": "oi238_broken_include.vh",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#include \"oi238_broken_include.vh\"",
+      "blockTokens": [],
+      "span": {
+        "startLine": 7,
+        "startColumn": 0,
+        "endLine": 7,
+        "endColumn": 33,
+        "start": 343,
+        "stop": 376
+      }
+    },
+    {
+      "kind": "Include",
+      "name": "oi238_not_there.vh",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#include \"oi238_not_there.vh\"",
+      "blockTokens": [],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 0,
+        "endColumn": 15,
+        "start": 378,
+        "stop": 14
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "BrokenDirectives",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION BrokenDirectives() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 468,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 13,
+        "startColumn": 0,
+        "endLine": 23,
+        "endColumn": 0,
+        "start": 468,
+        "stop": 636
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "PP_ifdef",
+      "token": {
+        "type": "PP_IFDEF",
+        "start": 408,
+        "line": 9
+      },
+      "children": [
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 461,
+            "line": 12
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "PP_ifdef",
+      "token": {
+        "type": "PP_IFDEF",
+        "start": 503,
+        "line": 14
+      },
+      "children": [
+        {
+          "keyword": "PP_else",
+          "token": {
+            "type": "PP_ELSE",
+            "start": 542,
+            "line": 16
+          }
+        },
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 572,
+            "line": 18
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "PP_ifdef",
+      "token": {
+        "type": "PP_IFDEF",
+        "start": 579,
+        "line": 19
+      },
+      "children": [
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 617,
+            "line": 21
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "|Function|BrokenDirectives|0": [
+      {
+        "name": "x",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 15,
+          "startColumn": 10,
+          "endLine": 15,
+          "endColumn": 22,
+          "start": 529,
+          "stop": 541
+        }
+      },
+      {
+        "name": "x",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "2",
+        "span": {
+          "startLine": 17,
+          "startColumn": 10,
+          "endLine": 17,
+          "endColumn": 22,
+          "start": 559,
+          "stop": 571
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

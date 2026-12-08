@@ -1,0 +1,751 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_structs.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "VOStruct",
+      "name": "Point",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "VOSTRUCT Point",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 0,
+        "start": 15,
+        "stop": 70
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "x",
+      "parentPath": "Point",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER x AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 4,
+        "endLine": 2,
+        "endColumn": 20,
+        "start": 34,
+        "stop": 49
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "y",
+      "parentPath": "Point",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER y AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 4,
+        "endLine": 3,
+        "endColumn": 20,
+        "start": 54,
+        "stop": 69
+      }
+    },
+    {
+      "kind": "VOStruct",
+      "name": "_winRect",
+      "modifiers": [
+        "Internal"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [
+        "1"
+      ],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERNAL VOSTRUCT _winRect ALIGN 1",
+      "blockTokens": [
+        {
+          "type": "INTERNAL",
+          "start": 71,
+          "line": 5
+        },
+        {
+          "type": "END",
+          "start": 229,
+          "line": 10
+        },
+        {
+          "type": "VOSTRUCT",
+          "start": 233,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 10,
+        "endColumn": 12,
+        "start": 71,
+        "stop": 240
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "a",
+      "parentPath": "_winRect",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "DWORD[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER DIM a[10] AS DWORD",
+      "blockTokens": [],
+      "span": {
+        "startLine": 6,
+        "startColumn": 4,
+        "endLine": 6,
+        "endColumn": 30,
+        "start": 110,
+        "stop": 135
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "b",
+      "parentPath": "_winRect",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "BYTE[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER DIM b[ MAX_LEN + 1 ] AS BYTE",
+      "blockTokens": [],
+      "span": {
+        "startLine": 7,
+        "startColumn": 4,
+        "endLine": 7,
+        "endColumn": 40,
+        "start": 140,
+        "stop": 175
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "m",
+      "parentPath": "_winRect",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "WORD[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER DIM m[2, 3] AS WORD",
+      "blockTokens": [],
+      "span": {
+        "startLine": 8,
+        "startColumn": 4,
+        "endLine": 8,
+        "endColumn": 31,
+        "start": 180,
+        "stop": 206
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "p",
+      "parentPath": "_winRect",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Point",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER p IS Point",
+      "blockTokens": [],
+      "span": {
+        "startLine": 9,
+        "startColumn": 4,
+        "endLine": 10,
+        "endColumn": 13,
+        "start": 211,
+        "stop": 241
+      }
+    },
+    {
+      "kind": "Union",
+      "name": "Value",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "STATIC UNION Value",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 243,
+          "line": 12
+        },
+        {
+          "type": "END",
+          "start": 310,
+          "line": 15
+        },
+        {
+          "type": "UNION",
+          "start": 314,
+          "line": 15
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 0,
+        "endLine": 15,
+        "endColumn": 9,
+        "start": 243,
+        "stop": 318
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "n",
+      "parentPath": "Value",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER n AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 13,
+        "startColumn": 4,
+        "endLine": 13,
+        "endColumn": 20,
+        "start": 266,
+        "stop": 281
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "s",
+      "parentPath": "Value",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "BYTE[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER DIM s[8] AS BYTE",
+      "blockTokens": [],
+      "span": {
+        "startLine": 14,
+        "startColumn": 4,
+        "endLine": 15,
+        "endColumn": 10,
+        "start": 286,
+        "stop": 319
+      }
+    },
+    {
+      "kind": "VOStruct",
+      "name": "Inner",
+      "namespace": "Ns.Sub",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "VOSTRUCT Ns.Sub.Inner",
+      "blockTokens": [],
+      "span": {
+        "startLine": 17,
+        "startColumn": 0,
+        "endLine": 18,
+        "endColumn": 0,
+        "start": 321,
+        "stop": 362
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "v",
+      "parentPath": "Inner",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "PTR",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER v AS PTR",
+      "blockTokens": [],
+      "span": {
+        "startLine": 18,
+        "startColumn": 4,
+        "endLine": 18,
+        "endColumn": 20,
+        "start": 347,
+        "stop": 362
+      }
+    },
+    {
+      "kind": "VOStruct",
+      "name": "Next",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [
+        "4"
+      ],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "VOSTRUCT Next ALIGN 4",
+      "blockTokens": [],
+      "span": {
+        "startLine": 19,
+        "startColumn": 0,
+        "endLine": 21,
+        "endColumn": 0,
+        "start": 363,
+        "stop": 406
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "w",
+      "parentPath": "Next",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "WORD",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER w AS WORD",
+      "blockTokens": [],
+      "span": {
+        "startLine": 20,
+        "startColumn": 4,
+        "endLine": 20,
+        "endColumn": 21,
+        "start": 389,
+        "stop": 405
+      }
+    },
+    {
+      "kind": "Union",
+      "name": "Plain",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "UNION Plain",
+      "blockTokens": [],
+      "span": {
+        "startLine": 22,
+        "startColumn": 0,
+        "endLine": 26,
+        "endColumn": 0,
+        "start": 407,
+        "stop": 477
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "r",
+      "parentPath": "Plain",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "REAL8",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER r AS REAL8",
+      "blockTokens": [],
+      "span": {
+        "startLine": 23,
+        "startColumn": 4,
+        "endLine": 23,
+        "endColumn": 22,
+        "start": 423,
+        "stop": 440
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Start",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Start() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 441,
+          "line": 24
+        }
+      ],
+      "span": {
+        "startLine": 24,
+        "startColumn": 0,
+        "endLine": 25,
+        "endColumn": 11,
+        "start": 441,
+        "stop": 476
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Fixture.Structs",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.Structs",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 478,
+          "line": 27
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 484,
+          "line": 27
+        },
+        {
+          "type": "END",
+          "start": 580,
+          "line": 32
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 584,
+          "line": 32
+        }
+      ],
+      "span": {
+        "startLine": 27,
+        "startColumn": 0,
+        "endLine": 32,
+        "endColumn": 13,
+        "start": 478,
+        "stop": 592
+      }
+    },
+    {
+      "kind": "VOStruct",
+      "name": "InNs1",
+      "namespace": "Fixture.Structs",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "VOSTRUCT InNs1",
+      "blockTokens": [],
+      "span": {
+        "startLine": 28,
+        "startColumn": 0,
+        "endLine": 29,
+        "endColumn": 0,
+        "start": 510,
+        "stop": 544
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "a",
+      "parentPath": "InNs1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER a AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 29,
+        "startColumn": 4,
+        "endLine": 29,
+        "endColumn": 20,
+        "start": 529,
+        "stop": 544
+      }
+    },
+    {
+      "kind": "VOStruct",
+      "name": "InNs2",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "VOSTRUCT InNs2",
+      "blockTokens": [],
+      "span": {
+        "startLine": 30,
+        "startColumn": 0,
+        "endLine": 31,
+        "endColumn": 19,
+        "start": 545,
+        "stop": 578
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "b",
+      "parentPath": "InNs2",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER b AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 31,
+        "startColumn": 4,
+        "endLine": 32,
+        "endColumn": 14,
+        "start": 564,
+        "stop": 593
+      }
+    },
+    {
+      "kind": "VOStruct",
+      "name": "Last",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "VOSTRUCT Last",
+      "blockTokens": [],
+      "span": {
+        "startLine": 34,
+        "startColumn": 0,
+        "endLine": 36,
+        "endColumn": 0,
+        "start": 595,
+        "stop": 630
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "z",
+      "parentPath": "Last",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER z AS LOGIC",
+      "blockTokens": [],
+      "span": {
+        "startLine": 35,
+        "startColumn": 4,
+        "endLine": 36,
+        "endColumn": 0,
+        "start": 613,
+        "stop": 630
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "|Function|Start|0": []
+  },
+  "unsupported": []
+}

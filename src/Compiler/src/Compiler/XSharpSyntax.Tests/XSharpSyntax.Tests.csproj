@@ -1,0 +1,69 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Parser tests (8,687 tests at the time of writing). IsTestProject is false on purpose: with it set to true, the dotnet CLI build fails
+    because sn.exe (SignWithXSharpKey, UseXSharpKey) is not on its PATH. As a consequence, "dotnet test" on THIS csproj
+    finds no tests and exits 0 silently. Build with msbuild and pass the DLL to dotnet test, from the repo root:
+      msbuild src\Compiler\src\Compiler\XSharpSyntax.Tests\XSharpSyntax.Tests.csproj -restore -p:Configuration=Debug -p:Platform=AnyCPU "-p:SolutionDir=<repo>\src\"
+      dotnet test <repo>\Artifacts\bin\XSharpSyntax.Tests\Debug\net9.0\XSharp.Syntax.Tests.dll
+    (optionally with the filter option, e.g. filter IncrementalTests). SolutionDir needs the trailing backslash.
+    Building this project requires an installed X#: the ProjectReference to XSharpSyntax.Bench builds
+    XsParserBaseline\XsParserBaseline.xsproj with the installed X# MSBuild targets ($(XSharpMsBuildDir)); pass
+    -p:SkipXsParserBaseline=true to skip that (the tests that run XsParserBaseline.exe, [BaselineExeFact], are then skipped
+    unless an earlier build left one in Artifacts\bin\XsParserBaseline). PackagingTests reads the netstandard2.0
+    XSharp.Syntax.Ide.dll, which this project's reference does not build: build XSharpSyntax.Ide.csproj itself first.
+    The CI step (.github/workflows/continuous-integration.yml, RunSyntaxTests) does exactly this in Release.
+    The build also rebuilds XSharp.CodeAnalysis and refreshes Artifacts\Shared\<Configuration>\XSharp.CodeAnalysis.dll.
+  -->
+  <PropertyGroup>
+    <UseXSharpKey>true</UseXSharpKey>
+  </PropertyGroup>
+  <Import Project="..\..\Compiler\CompilerCommon.props" />
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <AssemblyName>XSharp.Syntax.Tests</AssemblyName>
+    <RootNamespace>XSharp.Syntax.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <IsUnitTestProject>false</IsUnitTestProject>
+    <!-- BenchmarkDotNet 0.15.8 (via XSharpSyntax.Bench) needs newer transitive packages than the central versions (NU1109) -->
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+    <!-- the parallel stress test (ConcurrencyTests) allocates ~18.6 GB per round; with workstation GC more than half of each round was GC pause (report 2, follow-up 4) -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);1591;1573;CS8632;NU1507</NoWarn>
+    <!-- The linked classifier files (OncePerGeneration.cs and the others below) compile in this namespace (see the file) -->
+    <DefineConstants>$(DefineConstants);ONCEPERGENERATION_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\XSharpCodeAnalysis\XSharpCodeAnalysis.csproj" />
+    <!-- MeasurementsTests: smoke test of the benchmark driver -->
+    <ProjectReference Include="..\XSharpSyntax.Bench\XSharpSyntax.Bench.csproj" />
+    <ProjectReference Include="..\XSharpSyntax.Ide\XSharpSyntax.Ide.csproj" />
+    <ProjectReference Include="..\XSharpSyntax.Diff\XSharpSyntax.Diff.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\XSharpSyntax.Shared\CorpusFiles.cs" Link="Shared\CorpusFiles.cs" />
+    <Compile Include="..\XSharpSyntax.Shared\IdeJsonReader.cs" Link="Shared\IdeJsonReader.cs" />
+    <Compile Include="..\XSharpSyntax.Shared\ExternalCorpus.cs" Link="Shared\ExternalCorpus.cs" />
+    <Compile Include="..\XSharpSyntax.Shared\LexParity.cs" Link="Shared\LexParity.cs" />
+    <Compile Include="..\XSharpSyntax.Shared\UdcParity.cs" Link="Shared\UdcParity.cs" />
+    <Compile Include="..\XSharpSyntax.Shared\TokenParity.cs" Link="Shared\TokenParity.cs" />
+    <!-- The VS-free parse-once mechanism of the classifier (OncePerGenerationTests) -->
+    <Compile Include="..\..\..\..\VisualStudio\LanguageService\Classifier\OncePerGeneration.cs" Link="LanguageService\OncePerGeneration.cs" />
+    <!-- When the classifier starts a new new-parser document (ParseOptionsKeyTests) -->
+    <Compile Include="..\..\..\..\VisualStudio\LanguageService\Classifier\ParseOptionsKey.cs" Link="LanguageService\ParseOptionsKey.cs" />
+    <!-- The new path's wait for the parse of a handed-over version (HandedOverParseTests) -->
+    <Compile Include="..\..\..\..\VisualStudio\LanguageService\Classifier\HandedOverParse.cs" Link="LanguageService\HandedOverParse.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="IdeFixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

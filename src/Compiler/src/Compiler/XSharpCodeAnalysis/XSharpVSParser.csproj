@@ -64,6 +64,7 @@
     <Compile Remove="Lowering\*.*" />
     <Compile Remove="Symbols\*.*" />
     <Compile Remove="Syntax\*.*" />
+    <Compile Remove="XSharpSyntax\**" />
     <EmbeddedResource Remove="Compilation\**" />
   </ItemGroup>
   <ItemGroup>

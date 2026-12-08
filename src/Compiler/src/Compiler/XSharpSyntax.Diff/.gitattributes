@@ -1,0 +1,2 @@
+# The baseline is written by the runner with LF and diffed line by line: LF in the working copy on every machine
+baseline.tsv text eol=lf

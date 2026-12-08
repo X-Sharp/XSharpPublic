@@ -1,0 +1,3 @@
+# Fixture sources are parsed as they are: keep their line endings (LF, or CRLF in crlf_umlaut.prg) exactly as written
+*.prg -text
+*.vh -text

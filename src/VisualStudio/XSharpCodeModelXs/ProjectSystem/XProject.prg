@@ -1018,7 +1018,16 @@ CLASS XProject
             NEXT
             VAR walker := SourceWalker{File, FALSE}
             walker:Parse(source)
+            // with the new parser a failed parse leaves the walker without entities (no old-lexer fallback);
+            // the guards apply to the new parser only, so the option-off path is unchanged
+            VAR newParser := walker:UsesNewParser()
+            IF newParser .AND. (walker:EntityList == NULL .OR. walker:EntityList:Count == 0)
+                RETURN NULL
+            ENDIF
             VAR first := (XSourceMemberSymbol) walker:EntityList:First()
+            IF newParser .AND. (first == NULL .OR. first:ParentType == NULL)
+                RETURN NULL
+            ENDIF
             VAR parentType := (XSourceTypeSymbol) first:ParentType
             VAR entities := List<XSourceMemberSymbol>{}
             FOR VAR i := 0 TO walker:EntityList:Count -1
@@ -1302,6 +1311,11 @@ CLASS XProject
         endif
         RETURN result
 
+    /// <summary>Types built from the database by GetType (source text + parse), process wide; diagnostic of Find All References.</summary>
+    STATIC PUBLIC DbTypeBuilds AS INT
+    /// <summary>Stopwatch ticks spent in those builds (see <see cref="DbTypeBuilds"/>).</summary>
+    STATIC PUBLIC DbTypeBuildTicks AS INT64
+
     PRIVATE METHOD GetType(found AS IList<XDbResult>) AS XSourceTypeSymbol
         if found:Count == 0
             RETURN NULL
@@ -1311,11 +1325,17 @@ CLASS XProject
         IF key != NULL .AND. XTypeCacheScope.TryGet(key, OUT VAR cached)
             RETURN cached
         ENDIF
-        VAR built := SELF:BuildTypeFromDatabase(found)
-        IF key != NULL
-            XTypeCacheScope.Add(key, built)
-        ENDIF
-        RETURN built
+        VAR start := System.Diagnostics.Stopwatch.GetTimestamp()
+        TRY
+            VAR built := SELF:BuildTypeFromDatabase(found)
+            IF key != NULL
+                XTypeCacheScope.Add(key, built)
+            ENDIF
+            RETURN built
+        FINALLY
+            System.Threading.Interlocked.Increment(REF DbTypeBuilds)
+            System.Threading.Interlocked.Add(REF DbTypeBuildTicks, System.Diagnostics.Stopwatch.GetTimestamp() - start)
+        END TRY
 
     PRIVATE METHOD BuildTypeFromDatabase(found AS IList<XDbResult>) AS XSourceTypeSymbol
         LOCAL idProject := -1 AS INT64

@@ -26,6 +26,7 @@ NAMESPACE XSharpModel
     public static nextId := 0 as Int64
     #endif
         private _options AS XSharpParseOptions
+        private _vsValues AS IList<string>
         public static PROPERTY Default AS XParseOptions GET XParseOptions{XSharpParseOptions.Default}
 
         PRIVATE CONSTRUCTOR(options as XSharpParseOptions)
@@ -33,12 +34,17 @@ NAMESPACE XSharpModel
             Id := ++nextId
             #endif
             _options := options
+            _vsValues := List<string>{}
             RETURN
 
     STATIC METHOD FromVsValues(opt AS IList<string>) AS XParseOptions
         var options  := XSharpParseOptions.FromVsValues(opt)
+        var result := XParseOptions{options}
+        result:_vsValues := List<string>{opt}
+        RETURN result
 
-        RETURN XParseOptions{options}
+    /// <summary>The option values these options were built from (FromVsValues); empty otherwise. The new parser maps them itself.</summary>
+    PROPERTY VsValues AS IList<string> GET _vsValues
 
     OPERATOR EXPLICIT(options AS XSharpParseOptions) AS XParseOptions
         RETURN XParseOptions{options}

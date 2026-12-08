@@ -110,6 +110,20 @@ namespace XSharp.LanguageService
                 return Snapshot.TextBuffer.GetDocument();
             return null;
         }
+        private Colorizer.IXsTokenSource _tokens;
+        /// <summary>
+        /// The token source of <see cref="Snapshot"/> from the document (<see cref="GetDocument"/>), fetched
+        /// on first use; null without a document. A location lives for one call, so the source is never kept across calls.
+        /// </summary>
+        internal Colorizer.IXsTokenSource Tokens
+        {
+            get
+            {
+                if (_tokens == null)
+                    _tokens = GetDocument()?.GetTokenSource(Snapshot);
+                return _tokens;
+            }
+        }
         private List<string> GetUsings()
         {
             IXSymbol scope;

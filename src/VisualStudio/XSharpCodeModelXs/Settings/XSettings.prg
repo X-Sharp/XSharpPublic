@@ -33,6 +33,78 @@ STATIC CLASS XSettings
     PUBLIC STATIC PROPERTY DisableClassViewObjectView         AS LOGIC AUTO
     PUBLIC STATIC PROPERTY DisableEditorDropDowns             AS LOGIC AUTO
     PUBLIC STATIC PROPERTY DisableEntityParsing               AS LOGIC AUTO
+    /// <summary>The Roslyn-style parser (XSharp.Syntax.Ide) instead of XsParser for Core and VO files; fixed at package start (IDE integration).</summary>
+    PUBLIC STATIC PROPERTY UseNewParser                       AS LOGIC AUTO
+    /// <summary>
+    /// The new parser lexes with its native lexer instead of today's lexer; effective only with
+    /// <see cref="UseNewParser"/> on, fixed per session like it (FixUseNativeLexer).
+    /// </summary>
+    PUBLIC STATIC PROPERTY UseNativeLexer                     AS LOGIC AUTO := TRUE
+    /// <summary>The number of parses this session that fell back from the new parser to XsParser.</summary>
+    PUBLIC STATIC PROPERTY NewParserFallbacks                 AS LONG AUTO
+    /// <summary>
+    /// Test hook: with the parse log on, the new parser fails for every file whose name contains ".forcefail.".
+    /// Set by the tools, or in VS by the environment variable XSHARP_FORCE_NEW_PARSER_FAILURE=1 (read in FixUseNewParser).
+    /// </summary>
+    PUBLIC STATIC PROPERTY ForceNewParserFailure              AS LOGIC AUTO
+    /// <summary>
+    /// Test hook for the cold-walk measurement: the walker writes its "walk old" / "walk new" timing lines with the
+    /// parse log off, so that the walker's cold parse still skims entity bodies (the parse log turns skimming off).
+    /// Set in VS by the environment variable XSHARP_WALK_TIMING=1 (read in FixUseNewParser).
+    /// </summary>
+    PUBLIC STATIC PROPERTY EnableWalkTimingLog                AS LOGIC AUTO
+    PRIVATE STATIC _useNewParserFixed AS LOGIC
+    PRIVATE STATIC _useNativeLexerFixed AS LOGIC
+
+    /// <summary>Sets <see cref="UseNativeLexer"/> the first time per session; later calls change nothing (a change needs a restart).</summary>
+    PUBLIC STATIC METHOD FixUseNativeLexer(value AS LOGIC) AS VOID
+        IF ! _useNativeLexerFixed
+            UseNativeLexer := value
+            _useNativeLexerFixed := TRUE
+        ENDIF
+
+    /// <summary>IntellisenseOptions.UseNativeLexer in the text of EditorSettings.json; TRUE (the default) when it is absent.</summary>
+    PUBLIC STATIC METHOD NativeLexerFromJson(json AS STRING) AS LOGIC
+        VAR m := System.Text.RegularExpressions.Regex.Match(IIF(json == NULL, "", json), e"\"UseNativeLexer\"\\s*:\\s*(true|false)", ;
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+        RETURN ! m:Success .OR. String.Equals(m:Groups[1]:Value, "true", StringComparison.OrdinalIgnoreCase)
+
+    /// <summary>Sets <see cref="UseNewParser"/> the first time per session; later calls change nothing (a change needs a restart).</summary>
+    PUBLIC STATIC METHOD FixUseNewParser(value AS LOGIC) AS VOID
+        IF ! _useNewParserFixed
+            UseNewParser := value
+            _useNewParserFixed := TRUE
+            // the manual fallback check in the experimental instance, like XSHARP_REPLAY_EDITS for the replay
+            IF String.Equals(Environment.GetEnvironmentVariable("XSHARP_FORCE_NEW_PARSER_FAILURE"), "1")
+                ForceNewParserFailure := TRUE
+            ENDIF
+            // the walker's timing lines without the parse log (cold-walk measurement)
+            IF String.Equals(Environment.GetEnvironmentVariable("XSHARP_WALK_TIMING"), "1")
+                EnableWalkTimingLog := TRUE
+            ENDIF
+        ENDIF
+
+    /// <summary>
+    /// Fixes <see cref="UseNewParser"/> and <see cref="UseNativeLexer"/> from IntellisenseOptions.UseNewParser and
+    /// UseNativeLexer in EditorSettings.json. The code model calls it before it opens a solution's database: the language
+    /// package, which reads the options too, may load after that.
+    /// </summary>
+    PUBLIC STATIC METHOD FixUseNewParserFromSettingsFile() AS VOID
+        IF _useNewParserFixed .AND. _useNativeLexerFixed
+            RETURN
+        ENDIF
+        TRY
+            VAR file := System.IO.Path.Combine(OptionsBase.GetPath(), "EditorSettings.json")
+            IF System.IO.File.Exists(file)
+                VAR json := System.IO.File.ReadAllText(file)
+                VAR m := System.Text.RegularExpressions.Regex.Match(json, e"\"UseNewParser\"\\s*:\\s*(true|false)", ;
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+                FixUseNewParser(m:Success .AND. String.Equals(m:Groups[1]:Value, "true", StringComparison.OrdinalIgnoreCase))
+                FixUseNativeLexer(NativeLexerFromJson(json))
+            ENDIF
+        CATCH e AS Exception
+            Exception(e)
+        END TRY
     PUBLIC STATIC PROPERTY DisableForeignProjectReferences    AS LOGIC AUTO
     PUBLIC STATIC PROPERTY DisableXSharpProjectReferences     AS LOGIC AUTO
 
@@ -65,12 +137,16 @@ STATIC CLASS XSettings
         ENDIF
         RETURN
 
+    /// <summary>
+    /// The logger's start (file or debug logging) turns the per-area logs on until the language package applies the options.
+    /// Not the parse log: it also changes how the walker parses (no skim, unsupported constructs), and a solution
+    /// opened at VS start is walked before the options come; EditorSettings.json (EnableParserLog) still switches it on.
+    /// </summary>
     PUBLIC STATIC METHOD EnableAll() AS VOID
         EnableBraceMatchLog           := TRUE
         EnableCodeCompletionLog       := TRUE
         EnableDatabaseLog             := TRUE
         EnableParameterLog            := TRUE
-        EnableParseLog                := TRUE
         EnableQuickInfoLog            := TRUE
         EnableReferenceInfoLog        := TRUE
         EnableTypelookupLog           := TRUE

@@ -70,7 +70,7 @@ namespace XSharp.LanguageService
             {
                 line = line.Snapshot.GetLineFromLineNumber(lineNo);
             }
-            tokens = _document.GetTokensInSingleLine(line, true);
+            tokens = LineTokens(line.Snapshot, line.LineNumber, false);
             if (tokens.Count > 0)
             {
                 keyword = XSharpLineKeywords.Tokens2Keyword(tokens);
@@ -83,6 +83,17 @@ namespace XSharp.LanguageService
             return keyword;
         }
 
+        /// <summary>
+        /// The tokens that start on <paramref name="lineNo"/> of <paramref name="snapshot"/>, with the continued lines
+        /// that follow when <paramref name="withContinuation"/> (what XDocument.TokensInSingleLine per line and
+        /// GetTokensInLineAndFollowing returned), from the token source of the snapshot, fetched per call.
+        /// </summary>
+        private IList<IToken> LineTokens(ITextSnapshot snapshot, int lineNo, bool withContinuation)
+        {
+            var source = _buffer.GetTokenSource(snapshot);
+            return source != null ? source.LineTokens(lineNo, withContinuation) : new List<IToken>();
+        }
+
         internal bool CanChangeLine(ITextSnapshotLine line)
         {
             if (line.Length == 0)
@@ -91,19 +102,7 @@ namespace XSharp.LanguageService
             {
                 return false;
             }
-            var tokens = _document.GetTokensInSingleLine(line, true);
-            if (tokens.Count > 0)
-            {
-                var token = tokens.Where((t) => t.Type != XSharpLexer.WS).FirstOrDefault();
-                if (token == null)
-                    return true;  // should not happen
-                if (XSharpLexer.IsComment(token.Type))
-                    return false;
-                if (token.Type == XSharpLexer.TEXT_STRING_CONST)
-                    return false;
-                return true;
-            }
-            return false;
+            return LineTokenConsumers.CanChangeLine(LineTokens(line.Snapshot, line.LineNumber, false));
         }
         #region Formatting
         internal void FormatLine(ITextEdit editSession, ITextSnapshotLine line)
@@ -155,12 +154,17 @@ namespace XSharp.LanguageService
                 return;
             if (_document.HasLineState(line.LineNumber, LineFlags.TextBlock))
                 return;
-            var tokens = _document.GetTokensInSingleLine(line, false);
-            IToken lastToken = null;
-            foreach (var token in tokens)
+            // the line lexed alone; null on the new path for a line that is not code (e.g. in an excluded #ifdef
+            // branch, also a line just typed there): left alone. The old path lexes every line as today.
+            var tokens = _buffer.GetTokenSource(line.Snapshot)?.LexLine(line.LineNumber);
+            if (tokens == null)
+                return;
+            var settings = Settings;
+            var edits = LineTokenConsumers.CaseEdits(tokens, keyword => XLiterals.FormatKeyword(keyword, settings.KeywordCase),
+                SyncKeywordCase, XEditorSettings.UDCKeywordCase, XEditorSettings.IdentifierCase, IdentifierCaseOf);
+            foreach (var edit in edits)
             {
-                FormatToken(editSession, token, lastToken);
-                lastToken = token;
+                editSession.Replace(edit.Start, edit.Length, edit.Text);
             }
         }
 
@@ -222,92 +226,9 @@ namespace XSharp.LanguageService
         }
 
         private bool SyncKeywordCase => Settings.KeywordCase != KeywordCase.None;
-        private void FormatToken(ITextEdit editSession,  IToken token, IToken lastToken)
-        {
-            if (token.Channel == XSharpLexer.Hidden ||
-                token.Channel == XSharpLexer.PREPROCESSORCHANNEL ||
-                token.Type == XSharpLexer.TEXT_STRING_CONST)
-                return;
-            bool syncKeyword = false;
-            bool syncID = false;
-            switch (token.Type)
-            {
-                case XSharpLexer.ID:
-                    if (lastToken != null)
-                    {
-                        switch (lastToken.Type)
-                        {
-                            // do not sync case in Fields, Methods, Namespaces
-                            // These require a lookup in the Database.
-                            // We can do that later if we want.
-                            case XSharpLexer.COLON:
-                            case XSharpLexer.DOT:
-                                syncID = false;
-                                break;
-                            case XSharpLexer.WS:
-                            default:
-                                syncID = XEditorSettings.IdentifierCase;
-                                break;
-                        }
-                    }
-                    else
-                    {
-                        syncID = XEditorSettings.IdentifierCase;
-                    }
-                    break;
-                case XSharpLexer.UDC_KEYWORD:                   // This is a keyword but we handle
-                    syncKeyword = XEditorSettings.UDCKeywordCase;
-                    break;
-                //case XSharpLexer.NAMEOF:
-                //case XSharpLexer.SIZEOF:
-                //case XSharpLexer.TYPEOF:
-                //    // these are keywords but should be excluded I think
-                //    syncKeyword = false;
-                //    break;
-
-                case XSharpLexer.TRUE_CONST:        // Constant
-                case XSharpLexer.FALSE_CONST:       // Constant
-                case XSharpLexer.MACRO:             // __TERM__
-                    syncKeyword = SyncKeywordCase;
-                    break;
-                default:
-                    if (token.Type >= XSharpLexer.FIRST_NULL && token.Type <= XSharpLexer.LAST_NULL)
-                    {
-                        syncKeyword = SyncKeywordCase;
-                    }
-                    else if (XSharpLexer.IsPPKeyword(token.Type))
-                    {
-                        syncKeyword = false;
-                    }
-                    else if (XSharpLexer.IsKeyword(token.Type) || XSharpLexer.IsWordOperator(token.Type))
-                    {
-                        syncKeyword = SyncKeywordCase;
-                    }
-                    break;
-            }
-            if (syncKeyword)
-            {
-                var keyword = token.Text;
-                var transform = XLiterals.FormatKeyword(keyword, Settings.KeywordCase);
-                if (string.Compare(transform, keyword) != 0)
-                {
-                    editSession.Replace(token.StartIndex, transform.Length, transform);
-                }
-            }
-            if (syncID)
-            {
-                var id = token.Text;
-                var transform = id;
-                if (_document.Identifiers.TryGetValue(id, out var list))
-                {
-                    transform = list.First().Text;
-                }
-                if (string.Compare(transform, id) != 0)
-                {
-                    editSession.Replace(token.StartIndex, transform.Length, transform);
-                }
-            }
-        }
+        /// <summary>The identifier case of the format (LineTokenConsumers.CaseEdits): the first spelling of the identifier in
+        /// the document, else the identifier as it is (XDocument.IdentifierSpelling).</summary>
+        private string IdentifierCaseOf(string id) => _document.IdentifierSpelling(id);
 
         #endregion
         #region Calculate Indention
@@ -547,7 +468,7 @@ namespace XSharp.LanguageService
             int indent = 0;
             if (_lineIndent.ContainsKey(line))
                 return _lineIndent[line];
-            var tokens = _document.GetTokensInLineAndFollowing(line);
+            var tokens = LineTokens(_buffer.CurrentSnapshot, line, true);
             if (tokens.Count > 0 && tokens[0].Type == XSharpLexer.WS)
             {
                 indent = GetIndentTokenLength(tokens[0]);
@@ -668,7 +589,7 @@ namespace XSharp.LanguageService
                         }
                         else if (kw.IsType())
                         {
-                            tokens = _document.GetTokensInLineAndFollowing(tempLineNo);
+                            tokens = LineTokens(_buffer.CurrentSnapshot, tempLineNo, true);
                             if (tokens.Count > 0)
                             {
                                 prevIndentation = GetLineIndent(tempLineNo);

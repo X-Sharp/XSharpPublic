@@ -15,6 +15,8 @@ using Microsoft.VisualStudio.Text.Editor;
 using System.Diagnostics;
 using XSharp.Settings;
 using XSharp.Support;
+using LanguageService.SyntaxTree;
+using XSharp.LanguageService.Colorizer;
 namespace XSharp.LanguageService
 {
     internal class XSharpSignatureProperties
@@ -104,8 +106,34 @@ namespace XSharp.LanguageService
         {
             if (string.IsNullOrEmpty(sigText))
                 return 0;
-            var doc = buffer.GetDocument();
-            var tokens = doc.GetTokens(sigText.Substring(1)); // remove starting ( or {
+            return CalculateCommaPosition(sigText, lastPos, buffer.GetFile(), arguments => buffer.GetDocument()?.GetTokens(arguments) ?? new List<IToken>());
+        }
+
+        /// <summary><see cref="CalculateCommaPosition(string, int, ITextBuffer)"/> for <paramref name="file"/> (the buffer's file),
+        /// with <paramref name="oldLex"/> the old lex of the arguments (XDocument.GetTokens) when the token bridge does not apply.
+        /// Where it applies: the bridge (a parse), with a brake set (TokenBridge.BrakeSet) the lexer-only tokens (no parse).</summary>
+        internal static int CalculateCommaPosition(string sigText, int lastPos, XFile file, Func<string, IList<IToken>> oldLex)
+        {
+            if (string.IsNullOrEmpty(sigText))
+                return 0;
+            var arguments = sigText.Substring(1); // remove starting ( or {
+            // On the new path the token bridge (on the UI thread without a UDC rule build), else the old lex. A
+            // crashed parse gives the lexer-only tokens there, no exception. A brake never parses: the new lexer's
+            // lexer-only tokens then
+            IList<IToken> tokens;
+            if (!TokenBridge.AppliesTo(file))
+                tokens = oldLex(arguments);
+            else if (TokenBridge.BrakeSet())
+                tokens = TokenBridge.LexOnly(file, arguments);
+            else
+                tokens = TokenBridge.Lex(file, arguments);
+            return CalculateCommaPosition(tokens, lastPos);
+        }
+
+        /// <summary>The number of commas before <paramref name="lastPos"/> in <paramref name="tokens"/> (the arguments behind the
+        /// opening parenthesis or brace) outside nested parentheses, braces and brackets: the index of the current parameter.</summary>
+        internal static int CalculateCommaPosition(IList<IToken> tokens, int lastPos)
+        {
             int commaCount = 0;
             int inSub = 0;
             foreach (XSharpToken token in tokens)

@@ -22,7 +22,7 @@ namespace XSharp.LanguageService
         {
             return dict.ContainsKey(line);
         }
-        internal bool Get(int line, out T value)
+        internal virtual bool Get(int line, out T value)
         {
             return dict.TryGetValue(line, out value);
         }

@@ -23,6 +23,24 @@ namespace XSharp.LanguageService.Tests.InlayHints
             Assert.Equal((first, last), InlayHintRange.Lines(firstVisible, lastVisible, lineCount));
         }
 
+        /// <summary>
+        /// Parses of two versions can complete out of order; the older one's ParseCompleted must not replace the request of
+        /// the newer one (InlayHintQueue keeps one request per document).
+        /// </summary>
+        [Fact]
+        public void ParsedVersion_OnlyNewerOrEqualAdvances()
+        {
+            int newest = -1;
+            Assert.True(InlayHintRange.AdvanceParsedVersion(ref newest, 2));
+            Assert.True(InlayHintRange.AdvanceParsedVersion(ref newest, 5));
+            Assert.False(InlayHintRange.AdvanceParsedVersion(ref newest, 3));
+            Assert.Equal(5, newest);
+            // the same version again (a forced parse of the current version) is requested again
+            Assert.True(InlayHintRange.AdvanceParsedVersion(ref newest, 5));
+            Assert.True(InlayHintRange.AdvanceParsedVersion(ref newest, 6));
+            Assert.Equal(6, newest);
+        }
+
         [Fact]
         public void RangeInsideACoveredSpanIsCovered()
         {

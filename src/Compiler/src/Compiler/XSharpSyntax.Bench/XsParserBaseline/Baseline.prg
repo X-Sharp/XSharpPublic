@@ -44,6 +44,11 @@
 //       The breakdown members of the newkeystroke JSON over the rows of a keystroke-new.csv (a test of the counts).
 //   XsParserBaseline dump <listfile> <outdir>
 //       Differential runner, old side: writes what XsParser produces per file as JSON (BaselineDump.prg).
+//   XsParserBaseline colorseam <listfile> <outdir> [probe-dir | -] [notext] [pieces] [scope=<file>] [chain=<edit list>]
+//       Color seam: colors, line flags and lexer regions of the old lexer and of the new tree's token view through
+//       the same colorizer core (XSharp.Syntax.Color.ColorSeam); writes colorseam.tsv and colorseam-causes.txt (BaselineDump.prg).
+//       First the region chain: incremental lexer regions equal the whole-file walk (built-in document; chain= adds the
+//       documents and edits of a keystroke edit list).
 //
 // XsParserBaseline.exe.config (App.config) switches on developmentMode, so that the dev-built XSharp.VSParser is
 // loaded instead of the GAC copy with the same identity. Every command must therefore be started with the environment
@@ -86,9 +91,15 @@ FUNCTION Start(args AS STRING[]) AS INT
                 RETURN XsParserBaseline.Keystroke.RunBreakdown(args)
             ELSEIF command == "dump" .AND. args:Length >= 3
                 RETURN XsParserBaseline.BaselineDump.Run(args)
+            ELSEIF command == "roundtrip" .AND. args:Length >= 3
+                RETURN XsParserBaseline.BaselineDump.RunRoundtrip(args)
+            ELSEIF command == "seam" .AND. args:Length >= 3
+                RETURN XsParserBaseline.BaselineDump.RunSeam(args)
+            ELSEIF command == "colorseam" .AND. args:Length >= 3
+                RETURN XsParserBaseline.BaselineDump.RunColorSeam(args)
             ENDIF
         ENDIF
-        Console.Error:WriteLine("usage: XsParserBaseline parse <corpus-list> [warmups] [runs] | udc <position-list> | load <XSharp.CodeAnalysis.dll> <probe-dir> | newparse <XSharp.CodeAnalysis.dll> <probe-dir> <corpus-list> [warmups] [runs] | facadewalk <probe-dir> <list-file> <csv> | dump <listfile> <outdir>")
+        Console.Error:WriteLine("usage: XsParserBaseline parse <corpus-list> [warmups] [runs] | udc <position-list> | load <XSharp.CodeAnalysis.dll> <probe-dir> | newparse <XSharp.CodeAnalysis.dll> <probe-dir> <corpus-list> [warmups] [runs] | facadewalk <probe-dir> <list-file> <csv> | dump <listfile> <outdir> | colorseam <listfile> <outdir> [probe-dir | -] [notext] [pieces] [scope=<file>] [chain=<edit list>]")
         RETURN 2
     CATCH e AS Exception
         Console.Error:WriteLine(e:ToString())

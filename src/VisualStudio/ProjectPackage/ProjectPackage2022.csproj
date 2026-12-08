@@ -100,6 +100,12 @@
       <IncludeInVSIX>true</IncludeInVSIX>
       <HintPath>$(VsExternalDir)XSharp.Vsparser.dll</HintPath>
     </Reference>
+    <!-- the new parser's facade for the code model (IDE integration); it needs XSharp.CodeAnalysis from the same build -->
+    <Reference Include="XSharp.Syntax.Ide">
+      <SpecificVersion>False</SpecificVersion>
+      <IncludeInVSIX>true</IncludeInVSIX>
+      <HintPath>$(VsExternalDir)XSharp.Syntax.Ide.dll</HintPath>
+    </Reference>
   </ItemGroup>
   <ItemGroup>
     <Compile Include="$(CommonDir)CommonAssemblyInfo.cs">

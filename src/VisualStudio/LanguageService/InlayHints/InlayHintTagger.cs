@@ -89,7 +89,15 @@ namespace XSharp.LanguageService.InlayHints
                 Request(snapshot);
         }
 
-        private void OnParseCompleted(ITextSnapshot snapshot) => Request(snapshot);
+        // the newest version a parse was completed for (InlayHintRange.AdvanceParsedVersion)
+        private int _newestParsed = -1;
+
+        private void OnParseCompleted(object sender, ITextSnapshot snapshot)
+        {
+            // a parse of an older version that completes after a newer one would replace the newer one's request
+            if (InlayHintRange.AdvanceParsedVersion(ref _newestParsed, snapshot.Version.VersionNumber))
+                Request(snapshot);
+        }
 
         private void OnSettingsChanged() => RequestDebounced();
 

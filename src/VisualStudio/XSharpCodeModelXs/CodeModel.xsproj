@@ -73,6 +73,13 @@
       <Private>True</Private>
       <HintPath>$(VsExternalDir)XSharp.VSParser.dll</HintPath>
     </Reference>
+    <Reference Include="XSharp.Syntax.Ide">
+      <Name>XSharp.Syntax.Ide</Name>
+      <AssemblyName>XSharp.Syntax.Ide.dll</AssemblyName>
+      <SpecificVersion>False</SpecificVersion>
+      <Private>True</Private>
+      <HintPath>$(VsExternalDir)XSharp.Syntax.Ide.dll</HintPath>
+    </Reference>
   </ItemGroup>
   <ItemGroup>
     <Compile Include="$(CommonDir)commonAssemblyInfo.prg">
@@ -155,6 +162,7 @@
     <Compile Include="Parser\ModelWalker.prg" />
     <Compile Include="Parser\XsParser.prg" />
     <Compile Include="Parser\SourceWalker.prg" />
+    <Compile Include="Parser\IdeModelConverter.prg" />
     <Compile Include="XLiterals.prg" />
   </ItemGroup>
   <ItemGroup>

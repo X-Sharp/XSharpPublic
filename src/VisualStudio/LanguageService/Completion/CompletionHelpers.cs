@@ -477,6 +477,32 @@ namespace XSharp.LanguageService
             }
         }
 
+        /// <summary>
+        /// The parent type whose members a source type's member list adds: the named base type, else System.Enum, System.Delegate or
+        /// System.Object by kind. A class whose named base type is not found (a FoxPro <c>AS Custom</c> without XSharp.VFP, a
+        /// VO <c>INHERIT</c> of a missing class) gets the System.Object members, as C# lists them on an error base type.
+        /// <paramref name="baseType"/> is the name that was looked up first.
+        /// </summary>
+        internal static IXTypeSymbol ParentTypeOf(Kind kind, string baseTypeName, Func<string, IXTypeSymbol> findType, out string baseType)
+        {
+            baseType = baseTypeName;
+            if (string.IsNullOrWhiteSpace(baseType))
+            {
+                if (kind == Kind.Enum)
+                    baseType = "System.Enum";
+                else if (kind == Kind.Delegate)
+                    baseType = "System.Delegate";
+                else
+                    baseType = KnownTypes.SystemObject;
+            }
+            var parentType = findType(baseType);
+            if (parentType == null && kind == Kind.Class && !string.Equals(baseType, KnownTypes.SystemObject, StringComparison.OrdinalIgnoreCase))
+            {
+                parentType = findType(KnownTypes.SystemObject);
+            }
+            return parentType;
+        }
+
         internal void BuildCompletionListMembers(XSharpSearchLocation location, XCompletionList compList, IXTypeSymbol type, Modifiers minVisibility, bool staticOnly, string startWith)
         {
             if (type == null)
@@ -492,17 +518,7 @@ namespace XSharp.LanguageService
             if (type is XSourceTypeSymbol sourceType)
             {
                 sourceType.ForceComplete();
-                var baseType = sourceType.BaseTypeName;
-                if (string.IsNullOrWhiteSpace(baseType))
-                {
-                    if (type.Kind == Kind.Enum)
-                        baseType = "System.Enum";
-                    else if (type.Kind == Kind.Delegate)
-                        baseType = "System.Delegate";
-                    else
-                        baseType = "System.Object";
-                }
-               var parentType = sourceType.File.FindType(baseType, sourceType.Namespace);
+                var parentType = ParentTypeOf(type.Kind, sourceType.BaseTypeName, name => sourceType.File.FindType(name, sourceType.Namespace), out var baseType);
                if (parentType != null && parentType.FullName == sourceType.FullName)
                 {
                     ; // recursion !

@@ -18,6 +18,12 @@
     <!-- same version as LanguageService2022, otherwise MSB3277 against the 7.0 that Roslyn 4.8 brings -->
     <PackageReference Include="System.Collections.Immutable" Version="10.0.5" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.4.5" />
+    <!-- the runtime dependencies of XSharp.Syntax.Ide's XSharp.CodeAnalysis (netstandard2.0) that net48 lacks; at least the
+         version System.Collections.Immutable 10.0.5 needs (NU1605) -->
+    <PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="6.1.2" />
+    <!-- XSharpSpecificCompilationOptions (XSharp.VSParser, XSharp.CodeAnalysis) reads the include folder from the registry;
+         Visual Studio brings this assembly, the net48 test host does not -->
+    <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="WindowsBase" />
@@ -30,6 +36,16 @@
     </Reference>
     <Reference Include="XSharp.VsParser">
       <HintPath>$(XSharpArtifactsDir)Shared\$(Configuration)\XSharp.VSParser.dll</HintPath>
+    </Reference>
+    <Reference Include="XSharp.Syntax.Ide">
+      <HintPath>$(XSharpArtifactsDir)Shared\$(Configuration)\XSharp.Syntax.Ide.dll</HintPath>
+    </Reference>
+    <!-- a fake ITextSnapshot (NewPathFallbackTests: IdeDocumentState.UpdateTo) -->
+    <Reference Include="Microsoft.VisualStudio.Text.Data">
+      <HintPath>$(XSharpArtifactsDir)2022\$(Configuration)\Microsoft.VisualStudio.Text.Data.dll</HintPath>
+    </Reference>
+    <Reference Include="Microsoft.VisualStudio.CoreUtility">
+      <HintPath>$(XSharpArtifactsDir)2022\$(Configuration)\Microsoft.VisualStudio.CoreUtility.dll</HintPath>
     </Reference>
   </ItemGroup>
 </Project>

@@ -48,6 +48,10 @@ namespace XSharp.LanguageService
             ITextView textView = AdapterService.GetWpfTextView(textViewAdapter);
             if (textView == null)
                 return;
+            // a buffer without a document (Disable Syntax Colorization ticked) has no parameter info; the handler reads the
+            // document's line states and sessions
+            if (textView.TextBuffer.GetDocument() == null)
+                return;
 
             textView.Properties.GetOrCreateSingletonProperty(
                  () => new XSharpSignatureHelpCommandHandler(textViewAdapter,

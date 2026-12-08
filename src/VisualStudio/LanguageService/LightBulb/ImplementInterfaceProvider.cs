@@ -231,45 +231,19 @@ namespace XSharp.LanguageService.Editors.LightBulb
                 return false;
             }
             var linesState = xDocument.LineState;
+            // The lines of the document's version from its token source, fetched once per call (background thread)
+            var source = m_textBuffer.GetTokenSource(xDocument.SnapShot);
             //
-            var xLines = xDocument.TokensPerLine;
-            //
-            var fulllineTokens = new List<IToken>();
             var lineNumber = SearchRealStartLine();
             linesState.Get(lineNumber, out var lineState);
             // It must be a EntityStart
             if (lineState != LineFlags.EntityStart)
                 return false;
-            if (!xLines.TryGetValue(lineNumber, out var lineTokens))
-                return false;
-            //
-            fulllineTokens.AddRange(lineTokens);
-            // Check if the following line is continuing this one
-            do
+            return LineTokenConsumers.EntityImplements(source, lineNumber, l =>
             {
-                lineNumber++;
-                linesState.Get(lineNumber, out lineState);
-                if (lineState.HasFlag(LineFlags.IsContinued))
-                {
-                    xLines.TryGetValue(lineNumber, out lineTokens);
-                    if (lineTokens != null)
-                    {
-                        fulllineTokens.AddRange(lineTokens);
-                        continue;
-                    }
-                }
-            } while (lineState.HasFlag(LineFlags.IsContinued));
-            // Now, search for IMPLEMENT
-            bool found = false;
-            foreach (var token in fulllineTokens)
-            {
-                if (token.Type == XSharpLexer.IMPLEMENTS)
-                {
-                    found = true;
-                    break;
-                }
-            }
-            return found;
+                linesState.Get(l, out var flags);
+                return flags;
+            });
         }
 
         private string GetModVis(IXMemberSymbol mbr)

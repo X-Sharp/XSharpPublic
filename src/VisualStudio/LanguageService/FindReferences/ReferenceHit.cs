@@ -81,6 +81,28 @@ namespace XSharp.LanguageService.FindReferences
         /// <summary>Files (or other items) that could not be searched</summary>
         internal int Failed { get; set; }
         internal TimeSpan Elapsed { get; set; }
+        /// <summary>Stopwatch ticks per phase of the search (the phase names of <see cref="PhaseNames"/>)</summary>
+        internal readonly long[] PhaseTicks = new long[PhaseNames.Length];
+        /// <summary>document: the scratch document of a lexed file</summary>
+        internal static readonly string[] PhaseNames = { "scope", "read", "lex", "scan", "entities", "resolve", "overload", "document" };
+        internal const int Scope = 0, Read = 1, Lex = 2, Scan = 3, Entities = 4, Resolve = 5, Overload = 6, Document = 7;
+
+        /// <summary>Adds the ticks since <paramref name="start"/> to <paramref name="phase"/> and returns the current timestamp.</summary>
+        internal long AddPhase(int phase, long start)
+        {
+            var now = System.Diagnostics.Stopwatch.GetTimestamp();
+            PhaseTicks[phase] += now - start;
+            return now;
+        }
+
+        /// <summary>The phase times as "scope=1.2 read=..." in milliseconds</summary>
+        internal string Phases()
+        {
+            var parts = new string[PhaseNames.Length];
+            for (int i = 0; i < parts.Length; i++)
+                parts[i] = FormattableString.Invariant($"{PhaseNames[i]}={PhaseTicks[i] * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1}");
+            return string.Join(" ", parts);
+        }
 
         public override string ToString()
         {

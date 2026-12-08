@@ -11,6 +11,7 @@ using LanguageService.CodeAnalysis.XSharp;
 using LanguageService.SyntaxTree;
 using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Utilities;
+using XSharp.LanguageService.Colorizer;
 using XSharpModel;
 
 namespace XSharp.LanguageService.FindReferences
@@ -51,6 +52,15 @@ namespace XSharp.LanguageService.FindReferences
         }
 
         /// <summary>
+        /// <see cref="CreateDocument(XFile, string)"/> that also returns the parse behind its tokens (<see cref="Lex(XFile, string, out object)"/>):
+        /// null on the old path.
+        /// </summary>
+        internal XDocument CreateDocument(XFile file, string text, out object parse)
+        {
+            return CreateDocument(file, text, Lex(file, text, out parse));
+        }
+
+        /// <summary>
         /// A private document for <paramref name="text"/> with the given tokens, e.g. with an interpolated string
         /// replaced by the tokens of one of its expressions. The lookup finds a document through its buffer, so
         /// every document gets a buffer of its own.
@@ -69,7 +79,28 @@ namespace XSharp.LanguageService.FindReferences
             return document;
         }
 
+        /// <summary>
+        /// The whole-file tokens of <paramref name="text"/> (a file, or the expression of an interpolated string): the
+        /// token bridge of the new path when it applies to the file (<see cref="TokenBridge.AppliesTo"/>), else the old VSParser lex.
+        /// </summary>
         internal static IList<IToken> Lex(XFile file, string text)
+            => TokenBridge.AppliesTo(file) ? TokenBridge.Lex(file, text) : LexOld(file, text);
+
+        /// <summary>
+        /// <see cref="Lex(XFile, string)"/> of a whole file that also returns the parse behind the tokens: on the new
+        /// path the token bridge's parse (comments collected), which SourceWalker.Parse(text, FALSE, parse) takes over instead of
+        /// parsing the file again; on the old path null (the walker lexes and parses as before).
+        /// </summary>
+        internal static IList<IToken> Lex(XFile file, string text, out object parse)
+        {
+            if (TokenBridge.AppliesTo(file))
+                return TokenBridge.Lex(file, text, out parse);
+            parse = null;
+            return LexOld(file, text);
+        }
+
+        /// <summary>The old whole-file lex (VSParser): the option-off path.</summary>
+        private static IList<IToken> LexOld(XFile file, string text)
         {
             var options = file.Project?.ParseOptions ?? XParseOptions.Default;
             XSharp.Parser.VsParser.Lex(text, file.FullPath, (XSharpParseOptions)options, new NullErrorListener(), out ITokenStream stream, out _);

@@ -94,11 +94,14 @@ namespace XSharp.LanguageService
             TabOptions.WriteToSettings();
             LogOptions.WriteToSettings();
         }
+        /// <summary>The text <see cref="Save"/> writes to EditorSettings.json.</summary>
+        public string ToJson() => JsonConvert.SerializeObject(this, Formatting.Indented);
+
         public bool Save()
         {
             try
             {
-                var str = JsonConvert.SerializeObject(this, Formatting.Indented);
+                var str = ToJson();
                 CreatePath();
                 var sFile = System.IO.Path.Combine(GetPath(), SETTINGS);
                 System.IO.File.WriteAllText(sFile, str);

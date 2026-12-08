@@ -48,9 +48,16 @@ namespace XSharp.LanguageService
             IWpfTextView textView = EditorAdaptersFactoryService.GetWpfTextView(textViewAdapter);
             if (textView == null)
                 return;
-            // Create command handler for Formatting (case sync and indenting)
-            textView.Properties.GetOrCreateSingletonProperty(() => new XSharpFormattingCommandHandler(textViewAdapter,
-                                                                 textView));
+            // a saved file is parsed again in the open documents that include it
+            IncludeSaveReparse.EnsureStarted();
+            // Create command handler for Formatting (case sync and indenting); not for a buffer without a document (Disable
+            // Syntax Colorization ticked): it formats from the document's line states, and its constructor threw, which ended this
+            // method before the drop-downs below
+            if (textView.TextBuffer.GetDocument() != null)
+            {
+                textView.Properties.GetOrCreateSingletonProperty(() => new XSharpFormattingCommandHandler(textViewAdapter,
+                                                                     textView));
+            }
             IVsTextBuffer textBuffer = EditorAdaptersFactoryService.GetBufferAdapter(textView.TextBuffer);
             textView.TextBuffer.Properties.TryGetProperty(typeof(ITextDocument), out ITextDocument document);
             textViewAdapter.GetBuffer(out var textLines);
@@ -98,6 +105,8 @@ namespace XSharp.LanguageService
                         }
                         file.Interactive = true;
                         textView.Properties.AddProperty(typeof(XFile), file);
+                        // A keystroke replay for the keystroke timing, only when requested
+                        KeystrokeReplay.StartIfRequested(textView.TextBuffer, file.FullPath);
                     }
                 }
                 // For VS 2017 we look for Microsoft.VisualStudio.Editor.Implementation.VsCodeWindowAdapter

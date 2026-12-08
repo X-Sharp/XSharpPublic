@@ -71,7 +71,8 @@ namespace XSharp.LanguageService
                 yield break;
             }
 
-            if (_document == null || _document.Identifiers == null)
+            // Identifiers is never null; reading it here would lex a new-path version in full on every call
+            if (_document == null)
             {
                 yield break;
             }
@@ -103,34 +104,33 @@ namespace XSharp.LanguageService
             {
                 // get all the blocks that surround the current position
                 // find the current token
-                var lineTokens = _document.GetTokensInLineAndFollowing(currentLine);
-                foreach (var token in lineTokens)
+                // the caret line with its continued lines of the current snapshot, from its token source (fetched per call)
+                var lineTokens = _buffer.GetTokenSource(_buffer.CurrentSnapshot).LineTokens(currentLine, true);
+                var token = LineTokenConsumers.IdentifierAt(lineTokens, point.Position);
+                if (token != null)
                 {
-                    if (token.Type == XSharpLexer.ID && matchesPosition(token, point))
-                    {
-                        // find all matching identifiers
-                        // when the classifier is "behind" then we may not find the token yet
-                        if (!_document.Identifiers.ContainsKey(token.Text))
-                            yield break;
-                        var matchingTokens = _document.Identifiers[token.Text];
-                        if (matchingTokens.Count == 1)
-                            yield break;
-                        var snapshot = _buffer.CurrentSnapshot;
+                    // find all matching identifiers
+                    // when the classifier is "behind" then we may not find the token yet
+                    if (!_document.Identifiers.ContainsKey(token.Text))
+                        yield break;
+                    var matchingTokens = _document.Identifiers[token.Text];
+                    if (matchingTokens.Count == 1)
+                        yield break;
+                    var snapshot = _buffer.CurrentSnapshot;
 
-                        foreach (var token2 in matchingTokens)
+                    foreach (var token2 in matchingTokens)
+                    {
+                        // Only match when text is identical. So do NOT ignore case
+                        if (!caseSensitive || token2.Text == token.Text)
                         {
-                            // Only match when text is identical. So do NOT ignore case
-                            if (!caseSensitive || token2.Text == token.Text)
-                            {
-                                var span = MakeSnapshotSpan(token2, snapshot);
-                                var tagspan = new TagSpan<TextMarkerTag>(span, _tag);
-                                result.Add(tagspan);
-                            }
+                            var span = MakeSnapshotSpan(token2, snapshot);
+                            var tagspan = new TagSpan<TextMarkerTag>(span, _tag);
+                            result.Add(tagspan);
                         }
-                        if (result.Count == 1)
-                        {
-                           yield break;
-                        }
+                    }
+                    if (result.Count == 1)
+                    {
+                       yield break;
                     }
                 }
             }

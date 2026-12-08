@@ -113,7 +113,8 @@ namespace XSharp.LanguageService
         }
         internal static protected bool matchesPosition(IToken token, SnapshotPoint? point)
         {
-            return token.StartIndex <= point && token.StopIndex >= point;
+            // the rule lives in LineTokenConsumers.MatchesPosition (no position: no match)
+            return point.HasValue && LineTokenConsumers.MatchesPosition(token, point.Value.Position);
         }
 
         public abstract IEnumerable<ITagSpan<TextMarkerTag>> GetTags(NormalizedSnapshotSpanCollection spans);

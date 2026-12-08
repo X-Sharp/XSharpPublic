@@ -13,6 +13,7 @@ using Microsoft.VisualStudio.Text.Classification;
 using Microsoft.VisualStudio.Text.Adornments;
 using Microsoft.VisualStudio.Text.Tagging;
 using Microsoft.VisualStudio.Utilities;
+using XSharp.Support;
 using XSharpModel;
 using LanguageService.SyntaxTree;
 
@@ -97,6 +98,12 @@ namespace XSharp.LanguageService
                 yield break;
             }
 
+            // The broken directive lines of the new parser's tree, besides the project's intellisense errors
+            foreach (var directiveTag in DirectiveTags(spans))
+            {
+                yield return directiveTag;
+            }
+
             _file = _file ?? _buffer.GetFile();
             if (_file?.Project?.ProjectNode == null)
             {
@@ -124,6 +131,66 @@ namespace XSharp.LanguageService
             }
         }
 
+        /// <summary>
+        /// The error tags of the broken directive lines of the classifier's installed tree (new parser path
+        /// only; the old path and a lexer-only version have none), each with the diagnostic message as its tooltip. The tree belongs
+        /// to its own snapshot: the spans are translated to the requested one (EdgeExclusive) and skipped when that cannot be done.
+        /// Never throws: a failure here must not take the project's error tags down.
+        /// </summary>
+        private IList<ITagSpan<IErrorTag>> DirectiveTags(NormalizedSnapshotSpanCollection spans)
+        {
+            var result = new List<ITagSpan<IErrorTag>>();
+            try
+            {
+                var classifier = _classifier ?? _buffer.GetClassifier();
+                if (classifier == null)
+                {
+                    return result;
+                }
+
+                var tags = classifier.GetDirectiveTags(out var treeSnapshot);
+                if (treeSnapshot == null || tags.Count == 0)
+                {
+                    return result;
+                }
+
+                var snapshot = spans[0].Snapshot;
+                foreach (var tag in tags)
+                {
+                    if (!TryTranslate(treeSnapshot, tag.Start, tag.Length, snapshot, out var span))
+                    {
+                        continue;
+                    }
+
+                    if (spans.Any(requestedSpan => requestedSpan.IntersectsWith(span)))
+                    {
+                        result.Add(new TagSpan<IErrorTag>(span, new ErrorTag(PredefinedErrorTypeNames.SyntaxError, tag.Message)));
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Exception(e, "XSharpErrorTagger.DirectiveTags");
+            }
+
+            return result;
+        }
+
+        private static bool TryTranslate(ITextSnapshot treeSnapshot, int start, int length, ITextSnapshot snapshot, out SnapshotSpan span)
+        {
+            span = default;
+            if (treeSnapshot.TextBuffer != snapshot.TextBuffer || start < 0 || length <= 0 || start + length > treeSnapshot.Length)
+            {
+                return false;
+            }
+
+            var treeSpan = new SnapshotSpan(treeSnapshot, start, length);
+            span = treeSnapshot.Version.VersionNumber == snapshot.Version.VersionNumber
+                ? treeSpan
+                : treeSpan.TranslateTo(snapshot, SpanTrackingMode.EdgeExclusive);
+            return span.Length > 0;
+        }
+
         private static bool TryCreateErrorSpan(ITextSnapshot snapshot, IXErrorPosition error, out SnapshotSpan span)
         {
             span = default;
@@ -148,8 +215,8 @@ namespace XSharp.LanguageService
                 start = line.End.Position - 1;
             }
 
-            var doc = snapshot.TextBuffer.GetDocument();
-            var tokens = doc?.GetTokensInSingleLine(line, true);
+            // the line's tokens from the buffer's token source (no old one-line lex; both paths have one)
+            var tokens = snapshot.TextBuffer.GetTokenSource(snapshot)?.LineTokens(lineNumber, false);
 
             // find token for line & column number
             IToken token = null;

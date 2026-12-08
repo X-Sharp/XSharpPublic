@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using LanguageService.SyntaxTree;
 using XSharp.LanguageService.FindReferences;
 using XSharpModel;
 using Xunit;
@@ -323,6 +324,65 @@ namespace XSharp.LanguageService.Tests
             var group = FindReferencesEngine.LateBoundGroup(close);
             Assert.Contains("Close", group);
             Assert.NotEqual(FindReferencesEngine.GroupOf(close), group);
+        }
+
+        /// <summary>
+        /// The candidates of Find All References are the same over the bridge's whole-file token list
+        /// (TreeTokenSource.WholeFile, what ReferenceDocumentSource.Lex returns on the new path) and over the old whole-file lex:
+        /// identifiers, constructor calls, names in the expressions of interpolated strings (each expression lexed with the same
+        /// lexer) and symbol literals, for a method, a property, a class, a local, a name in an interpolated string and a
+        /// late-bound name.
+        /// </summary>
+        [Fact]
+        public void Candidates_BridgeEqualsOld()
+        {
+            var values = new[] { "dialect:VO" };
+            var text = string.Join("\r\n",
+                "CLASS Foo",
+                "    PROPERTY Baz AS INT AUTO",
+                "    METHOD Bar(n AS INT) AS STRING",
+                "        LOCAL loc AS INT",
+                "        LOCAL o AS USUAL",
+                "        loc := SELF:Baz + n   // Bar in a comment",
+                "        o := Foo{}",
+                "        o:Late(loc)",
+                "        Send(o, #Late)",
+                "        RETURN i\"{loc} and {SELF:Bar(loc)} {Baz} {Interp}\"",
+                "END CLASS",
+                "");
+            IList<IToken> OldLex(string s) => SeamFixtures.LexWhole(s, values);
+            IList<IToken> BridgeLex(string s) => Colorizer.TreeTokenSource.WholeFile(s, SeamFixtures.DocumentPath, "VO", values);
+            var old = OldLex(text);
+            var bridge = BridgeLex(text);
+            string Spans(IEnumerable<IToken> tokens) => string.Join(" ", tokens.Select(t => t.StartIndex + ".." + t.StopIndex));
+
+            foreach (var (name, identifiers, interpolated, symbols) in new[]
+            {
+                ("Bar", 1, 1, 0),       // method: the declaration, and the call in the string (the comment is no candidate)
+                ("Baz", 2, 1, 0),       // property
+                ("Foo", 2, 0, 0),       // class: the declaration and Foo{}
+                ("loc", 3, 2, 0),       // local
+                ("Interp", 0, 1, 0),    // a name only in an interpolated string
+                ("Late", 1, 0, 1),      // late bound: the send and the symbol literal
+            })
+            {
+                var oldIds = ReferenceCandidateScanner.FindIdentifierTokens(old, name);
+                Assert.Equal(Spans(oldIds), Spans(ReferenceCandidateScanner.FindIdentifierTokens(bridge, name)));
+                Assert.Equal(identifiers, oldIds.Count);
+
+                var oldInterpolated = ReferenceCandidateScanner.FindInterpolatedTokens(old, name, OldLex, false).Select(c => c.Token).ToList();
+                var bridgeInterpolated = ReferenceCandidateScanner.FindInterpolatedTokens(bridge, name, BridgeLex, false).Select(c => c.Token).ToList();
+                Assert.Equal(Spans(oldInterpolated), Spans(bridgeInterpolated));
+                Assert.Equal(interpolated, oldInterpolated.Count);
+
+                var oldSymbols = ReferenceCandidateScanner.FindSymbolTokens(old, name);
+                Assert.Equal(Spans(oldSymbols), Spans(ReferenceCandidateScanner.FindSymbolTokens(bridge, name)));
+                Assert.Equal(symbols, oldSymbols.Count);
+            }
+
+            var oldConstructors = ReferenceCandidateScanner.FindConstructorTokens(old, "Foo");
+            Assert.Single(oldConstructors);
+            Assert.Equal(Spans(oldConstructors), Spans(ReferenceCandidateScanner.FindConstructorTokens(bridge, "Foo")));
         }
     }
 }

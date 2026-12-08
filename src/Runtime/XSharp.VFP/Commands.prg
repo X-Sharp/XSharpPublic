@@ -278,6 +278,38 @@ FUNCTION __VfpRecallRecord() AS LOGIC
     RETURN __DbRecall()
 
 /// <exclude/>
+FUNCTION __VfpEditRow(assignments AS System.Action) AS VOID
+    VAR rdd := RuntimeState.Workareas:CurrentWorkarea
+    IF rdd IS XSharp.RDD.IVfpWriteRules VAR rules .AND. rules:HasWriteRules
+        LOCAL ownsLock := rdd:Shared .AND. !(LOGIC)rdd:RecInfo(DBRI_LOCKED, NULL, NULL) AS LOGIC
+        IF ownsLock
+            DbAutoLock()
+        ENDIF
+        TRY
+            IF !rules:EditRecord(assignments)
+                THROW RuntimeState.LastRddError ?? Error{"Could not update " + rdd:Alias}
+            ENDIF
+        FINALLY
+            IF ownsLock
+                rdd:UnLock(rdd:RecNo)
+            ENDIF
+        END TRY
+    ELSE
+        DbAutoLock()
+        TRY
+            assignments()
+        FINALLY
+            DbAutoUnLock()
+        END TRY
+    ENDIF
+    RETURN
+
+FUNCTION __VfpReplaceRow(assignments AS CODEBLOCK) AS LOGIC
+    __VfpEditRow({ =>
+        assignments:Eval()
+    })
+    RETURN TRUE
+
 FUNCTION __VfpFieldSet(cField AS STRING, uValue AS USUAL) AS USUAL
     RETURN ReplaceHelpers.FieldSet(cField, uValue, FALSE)
 

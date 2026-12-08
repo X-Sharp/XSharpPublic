@@ -64,6 +64,17 @@ INTERFACE XSharp.RDD.IVfpLinked
 
 END INTERFACE
 
+STATIC CLASS XSharp.RDD.VfpRuleEvaluation
+    STATIC PROPERTY CompilePredicate AS System.Func<STRING,System.Func<OBJECT>> AUTO
+END CLASS
+
+INTERFACE XSharp.RDD.IVfpWriteRules
+    PROPERTY RecordRuleProperties AS DatabasePropertyCollection GET SET
+    PROPERTY HasWriteRules AS LOGIC GET
+    METHOD AppendValues(assignments AS System.Action) AS LOGIC
+    METHOD EditRecord(assignments AS System.Action) AS LOGIC
+END INTERFACE
+
 /// <include file="XSharp.Core.Docs.xml" path="doc/IBlobData/*" />
 INTERFACE XSharp.RDD.IBlobData
     /// <include file="XSharp.Core.Docs.xml" path="doc/IBlobData.Pointer/*" />

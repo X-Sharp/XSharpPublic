@@ -188,7 +188,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN AddTable(cFileName, cLongName, aLongFieldNames, FALSE)
 
         PRIVATE STATIC METHOD AddTable(cFileName AS STRING, cLongName AS STRING, aLongFieldNames AS List<STRING>, ;
-            preserveLocks AS LOGIC, defaults := NULL AS STRING[]) AS LOGIC
+            preserveLocks AS LOGIC, fieldProperties := NULL AS DatabasePropertyCollection[], tableProperties := NULL AS DatabasePropertyCollection) AS LOGIC
             // ── Validate pre-conditions ────────────────────────────────────────
             LOCAL oActiveDbc := DbcManager.ActiveDatabase AS DbcDatabase
             IF oActiveDbc == NULL_OBJECT
@@ -242,7 +242,7 @@ BEGIN NAMESPACE XSharp.RDD
 
             // ── Register Table + Field records in the DBC, then write the backlink
             TRY
-                lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, preserveLocks, defaults)
+                lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, preserveLocks, fieldProperties, tableProperties)
 
                 IF lOk
                     // Back in the user session with area = the DBF.
@@ -273,13 +273,29 @@ BEGIN NAMESPACE XSharp.RDD
 
         PUBLIC STATIC METHOD ReplaceTableRegistration(database AS DbcDatabase, previous AS DbcTable, ;
             fileName AS STRING, name AS STRING, fields AS List<STRING>, openResult AS System.Action, defaults AS STRING[]) AS VOID
+            LOCAL properties := NULL AS DatabasePropertyCollection[]
+            IF defaults != NULL
+                properties := DatabasePropertyCollection[]{defaults:Length}
+                FOR LOCAL index := 0 AS INT TO defaults:Length - 1
+                    IF !String.IsNullOrEmpty(defaults[index])
+                        properties[index] := DatabasePropertyCollection{}
+                        properties[index]:Add(DatabasePropertyType.DefaultValue, defaults[index])
+                    ENDIF
+                NEXT
+            ENDIF
+            ReplaceTableRegistration(database, previous, fileName, name, fields, openResult, properties, NULL)
+            RETURN
+
+        PUBLIC STATIC METHOD ReplaceTableRegistration(database AS DbcDatabase, previous AS DbcTable, ;
+            fileName AS STRING, name AS STRING, fields AS List<STRING>, openResult AS System.Action, ;
+            fieldProperties AS DatabasePropertyCollection[], tableProperties AS DatabasePropertyCollection) AS VOID
             VAR callerSession := RuntimeState.Workareas
             RunCatalogChange(database, { catalog, retired =>
                 IF previous != NULL
                     RetireCatalogRecords(catalog, previous:ObjectID, retired)
                 ENDIF
                 RuntimeState.SetDataSession(callerSession)
-                IF !AddTable(fileName, name, fields, TRUE, defaults)
+                IF !AddTable(fileName, name, fields, TRUE, fieldProperties, tableProperties)
                     THROW Error{"Could not register database table " + name}
                 ENDIF
                 openResult()
@@ -404,7 +420,8 @@ BEGIN NAMESPACE XSharp.RDD
         /// Called from both <c>AddTable</c> overloads so the write logic is not duplicated.
         /// </summary>
         PRIVATE STATIC METHOD _RegisterTableInDbc(oActiveDbc AS DbcDatabase, ;
-                cLongName AS STRING, aFieldNames AS List<STRING>, cFileName AS STRING, preserveLocks AS LOGIC, defaults AS STRING[]) AS LOGIC
+                cLongName AS STRING, aFieldNames AS List<STRING>, cFileName AS STRING, preserveLocks AS LOGIC, fieldProperties AS DatabasePropertyCollection[], ;
+                tableProperties AS DatabasePropertyCollection) AS LOGIC
             RETURN DbcManager.DoForDatabase({ =>
                 LOCAL nOld AS DWORD
                 CoreDb.Select(oActiveDbc:Area, OUT nOld)
@@ -423,6 +440,11 @@ BEGIN NAMESPACE XSharp.RDD
                 _writeRecord(<OBJECT>{ nTableId, 1, DbcObject.NAME_TABLE, cLongName }, preserveLocks)
                 IF !String.IsNullOrEmpty(cFileName)
                     LOCAL props := DatabasePropertyCollection{} AS DatabasePropertyCollection
+                    IF tableProperties != NULL
+                        FOREACH VAR entry IN tableProperties
+                            props:Add(entry:Key, entry:Value)
+                        NEXT
+                    ENDIF
                     props:Add(DatabasePropertyType.Path, _MakeRelativePath(oActiveDbc:FileName, cFileName))
                     IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, props:SaveToMemo())
                         THROW Error{"Could not write database catalog properties"}
@@ -434,11 +456,10 @@ BEGIN NAMESPACE XSharp.RDD
                 FOREACH VAR cFldName IN aFieldNames
                     nNextId += 1
                     _writeRecord(<OBJECT>{ nNextId, nTableId, DbcObject.NAME_FIELD, cFldName }, preserveLocks)
-                    IF defaults != NULL .AND. !String.IsNullOrEmpty(defaults[fieldIndex])
-                        VAR fieldProps := DatabasePropertyCollection{}
-                        fieldProps:Add(DatabasePropertyType.DefaultValue, defaults[fieldIndex])
+                    IF fieldProperties != NULL .AND. fieldProperties[fieldIndex] != NULL
+                        VAR fieldProps := fieldProperties[fieldIndex]
                         IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, fieldProps:SaveToMemo())
-                            THROW Error{"Could not write default for " + cFldName}
+                            THROW Error{"Could not write properties for " + cFldName}
                         ENDIF
                     ENDIF
                     fieldIndex++

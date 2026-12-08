@@ -1,4 +1,4 @@
-// Copyright (c) XSharp B.V. All Rights Reserved.
+﻿// Copyright (c) XSharp B.V. All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
 
@@ -453,8 +453,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN plan:WherePlan:Evaluate() == SqlTriState.True
 
     PRIVATE STATIC METHOD ApplyUpdateAssignments(plan AS SqlUpdatePlan) AS VOID
-        DbAutoLock()
-        TRY
+        __VfpEditRow({ =>
             FOREACH VAR assignment IN plan:Assignments
                 LOCAL value AS USUAL
                 IF assignment:NeedsSubqueryRefresh
@@ -468,9 +467,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 __FieldSet(assignment:ColumnName, value)
             NEXT
-        FINALLY
-            DbAutoUnLock()
-        END TRY
+        })
         RETURN
 
     PRIVATE STATIC METHOD IsUnmatchedRightJoinTarget(source AS FoxSelectContext, targetSourceIndex AS INT, ;

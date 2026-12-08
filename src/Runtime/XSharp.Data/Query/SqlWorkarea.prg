@@ -158,7 +158,7 @@ INTERNAL STATIC CLASS SqlWorkarea
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD ThrowRddError(operation AS STRING, aliasName AS STRING) AS VOID
+    INTERNAL STATIC METHOD ThrowRddError(operation AS STRING, aliasName AS STRING) AS VOID
         IF RuntimeState.LastRddError IS Exception VAR ex
             THROW ex
         ENDIF

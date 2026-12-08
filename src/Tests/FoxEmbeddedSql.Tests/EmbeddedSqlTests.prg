@@ -93,6 +93,12 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD CreateChecks() AS VOID
+            RunInEmbeddedSqlScope({ => TestCreateChecks() }, FALSE)
+            RunInEmbeddedSqlScope({ => TestCreateChecks() }, TRUE)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD CreateDefaults() AS VOID
             RunInEmbeddedSqlScope({ => TestCreateDefaults() }, FALSE)
             RunInEmbeddedSqlScope({ => TestCreateDefaults() }, TRUE)

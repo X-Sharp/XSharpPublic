@@ -64,6 +64,105 @@ FUNCTION TestCreate() AS VOID
 
     RETURN
 
+FUNCTION TestCreateChecks() AS VOID
+    CREATE CURSOR checkedrows (cap I DEFAULT 5, qty I NULL CHECK qty < cap ERROR "quantity", ;
+        note M, CHECK qty >= 0 ERROR "record")
+    INSERT INTO checkedrows (qty, cap, note) VALUES (2, 5, "original")
+    INSERT INTO checkedrows (qty) VALUES (NULL)
+    TRY
+        INSERT INTO checkedrows (qty) VALUES (8)
+        Xunit.Assert.True(FALSE, "Expected field CHECK failure")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1582u, ex:SubCode)
+        Xunit.Assert.Contains("quantity", ex:Message)
+    END TRY
+    Xunit.Assert.Equal(2, (INT)RecCount())
+    INDEX ON cap TAG CheckedCap
+    SET ORDER TO 0
+    GO TOP
+    TRY
+        UPDATE checkedrows SET note = "changed", qty = -1 WHERE qty == 2
+        Xunit.Assert.True(FALSE, "Expected record CHECK failure")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1583u, ex:SubCode)
+    END TRY
+    GO TOP
+    Xunit.Assert.Equal(2, (INT)FieldGet(2))
+    Xunit.Assert.Equal("original", (STRING)FieldGet(3))
+    TRY
+        REPLACE cap WITH 1, qty WITH 3
+        Xunit.Assert.True(FALSE, "Expected REPLACE CHECK failure")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1582u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(5, (INT)FieldGet(1))
+    UPDATE checkedrows SET cap = 9, qty = 8 WHERE qty == 2
+    GO TOP
+    Xunit.Assert.Equal(8, (INT)FieldGet(2))
+    OrdSetFocus("CheckedCap")
+    Xunit.Assert.True(DbSeek(9))
+    Xunit.Assert.Equal(8, (INT)FieldGet(2))
+    SET ORDER TO 0
+    TRY
+        UPDATE checkedrows SET qty = IIF(cap == 9, 6, -1)
+        Xunit.Assert.True(FALSE, "Expected second row CHECK failure")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1583u, ex:SubCode)
+    END TRY
+    GO TOP
+    Xunit.Assert.Equal(6, (INT)FieldGet(2))
+    GO BOTTOM
+    Xunit.Assert.True(IsNull(FieldGet(2)))
+
+    CREATE CURSOR blankcheck (n I CHECK n > 0)
+    TRY
+        APPEND BLANK
+        Xunit.Assert.True(FALSE, "Expected blank CHECK failure")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1582u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(0, (INT)RecCount())
+    LOCAL values := {3} AS ARRAY
+    INSERT INTO blankcheck FROM ARRAY values
+    LOCAL n := 4 AS INT
+    INSERT INTO blankcheck FROM MEMVAR
+    Xunit.Assert.Equal(n, (INT)FieldGet(1))
+    VAR obj := XSharp.VFP.Empty{}
+    AddProperty(obj, "n", 5)
+    INSERT INTO blankcheck FROM NAME obj
+    CREATE CURSOR checksource (n I)
+    INSERT INTO checksource VALUES (6)
+    INSERT INTO blankcheck SELECT n FROM checksource
+    SELECT blankcheck
+    Xunit.Assert.Equal(4, (INT)RecCount())
+
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "Checks.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("Checks")
+    CREATE TABLE checkedtable (id I AUTOINC CHECK id > 0, long_quantity I CHECK long_quantity >= 0, ;
+        cap I DEFAULT 5, CHECK long_quantity < cap)
+    VAR tablePath := (STRING)DbInfo(DBI_FULLPATH)
+    USE IN checkedtable
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "checkedtable", TRUE, FALSE))
+    INSERT INTO checkedtable (long_quantity) VALUES (1)
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    TRY
+        INSERT INTO checkedtable (long_quantity) VALUES (8)
+        Xunit.Assert.True(FALSE, "Expected reopened table CHECK failure")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1583u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(1, (INT)RecCount())
+    TRY
+        CREATE TABLE checkedfree FREE (n I CHECK n > 0)
+        Xunit.Assert.True(FALSE, "Expected free table rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1580u, ex:SubCode)
+    END TRY
+    Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.Combine(SetDefault(), "checkedfree.dbf")))
+    RETURN
+
 FUNCTION TestCreateDefaults() AS VOID
     CREATE CURSOR default_rows (id I, qty I NULL DEFAULT (3 + 4), label C(10) DEFAULT "new")
     INSERT INTO default_rows (id) VALUES (10)

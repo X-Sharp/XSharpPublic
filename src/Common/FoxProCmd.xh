@@ -1,4 +1,4 @@
-///////////////////////////////////////////////////////////////////////////
+﻿///////////////////////////////////////////////////////////////////////////
 // FoxProCmd.xh
 //
 // XSharp FoxPro Preprocessor Directives
@@ -311,7 +311,7 @@
          IN <(a)>                                                       ;
                                                                         ;
       => (<(a)>)->(DbEval(                                              ;
-                 {||DbAutoLock(), __VfpFieldSet(<(f1)>,<x1>) [, __VfpFieldSet(<(fn)>, <xn>)], DbAutoUnLock()}, ;
+                 {|| __VfpReplaceRow({|| __VfpFieldSet(<(f1)>,<x1>) [, __VfpFieldSet(<(fn)>, <xn>)] }) }, ;
                  <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>;
                )); _TALLY := RuntimeState.Tally
 
@@ -331,10 +331,7 @@
            [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
            [<REST:REST>] [<noopt:NOOPTIMIZE>] [all]                           ;
         => DbEval(                                                             ;
-               {|| DbAutoLock(),                                               ;
-                   __VfpFieldSet(<(f1)>, <x1>)                                ;
-                   [, __VfpFieldSet(<(fn)>, <xn>)],                           ;
-                   DbAutoUnLock() },                                          ;
+               {|| __VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <x1>) [, __VfpFieldSet(<(fn)>, <xn>)] }) }, ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              ); _TALLY := RuntimeState.Tally
 
@@ -343,9 +340,7 @@
            [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
            [<REST:REST>] [<noopt:NOOPTIMIZE>] [ALL]                           ;
         => DbEval(                                                             ;
-               {|| DbAutoLock(),                                               ;
-                   __VfpFieldSetAdd(<(f1)>, <x1>),                            ;
-                   DbAutoUnLock() },                                          ;
+               {|| __VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <x1>) }) }, ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              ); _TALLY := RuntimeState.Tally
 
@@ -353,22 +348,18 @@
 // Note: no nested optional ADDITIVE inside the repeated clause: the preprocessor
 // drops the whole output repetition when the nested marker has no matches
 #command REPLACE <(f1)> WITH <v1> [, <(fn)> WITH <vN>]                     ;
-      => DbAutoLock(); __VfpFieldSet(<(f1)>, <v1>)                         ;
-         [; __VfpFieldSet(<(fn)>, <vN>)]; DbAutoUnLock(); _TALLY := 1
+      => __VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]}); _TALLY := 1
 
 // Single record, single field with ADDITIVE — current record only
 #command REPLACE <(f1)> WITH <v1> ADDITIVE                                 ;
-      => DbAutoLock(); __VfpFieldSetAdd(<(f1)>, <v1>); DbAutoUnLock(); _TALLY := 1
+      => __VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <v1>)}); _TALLY := 1
 
 // Scoped REPLACE IN workarea
 #command REPLACE <(f1)> WITH <x1> [, <(fn)> WITH <xn>]                        ;
            [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
            [<REST:REST>] IN <(a)> [<noopt:NOOPTIMIZE>] [ALL]                ;
         => (<(a)>)->(DbEval(                                              ;
-               {|| DbAutoLock(),                                               ;
-                   __VfpFieldSet(<(f1)>, <x1>)                                ;
-                   [, __VfpFieldSet(<(fn)>, <xn>)],                           ;
-                   DbAutoUnLock() },                                          ;
+               {|| __VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <x1>) [, __VfpFieldSet(<(fn)>, <xn>)] }) }, ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              )); _TALLY := RuntimeState.Tally
 
@@ -377,9 +368,7 @@
            [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
            [<REST:REST>] IN <(a)> [<noopt:NOOPTIMIZE>] [all]                ;
         => (<(a)>)->(DbEval(                                              ;
-               {|| DbAutoLock(),                                               ;
-                   __VfpFieldSetAdd(<(f1)>, <x1>),                            ;
-                   DbAutoUnLock() },                                          ;
+               {|| __VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <x1>) }) }, ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              )); _TALLY := RuntimeState.Tally
 
@@ -473,19 +462,15 @@
 // Single record operations with IN Clause
 #command REPLACE <(f1)> WITH <v1> [, <(fN)> WITH <vN> ]                 ;
           IN  <(a)>                                             ;
-         => DbAutoLockArea(<(a)>), __FieldSetWa(<(a)>, <(f1)>,<v1>) [,__FieldSetWa(<(a)>,<(fn)>,<vN>)], DbAutoUnLockArea(<(a)>); _TALLY := 1
+         => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>,<v1>) [, __VfpFieldSet(<(fn)>,<vN>)]})); _TALLY := 1
 
 // Single record REPLACE IN workarea — current record only (VFP default)
 #command REPLACE <(f1)> WITH <v1> [, <(fn)> WITH <vN>] IN <(a)>            ;
-      => DbAutoLockArea(<(a)>),                                            ;
-         (<(a)>)->(__VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]), ;
-         DbAutoUnLockArea(<(a)>); _TALLY := 1
+      => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]})); _TALLY := 1
 
 // Single record, single field with ADDITIVE, IN workarea — current record only
 #command REPLACE <(f1)> WITH <v1> ADDITIVE IN <(a)>                        ;
-      => DbAutoLockArea(<(a)>),                                            ;
-         (<(a)>)->(__VfpFieldSetAdd(<(f1)>, <v1>)),                        ;
-         DbAutoUnLockArea(<(a)>); _TALLY := 1
+      => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <v1>)})); _TALLY := 1
 
 #command DELETE IN <(a)> => (<(a)>)->(__VfpDeleteRecord())
 #command DELETE => __VfpDeleteRecord()

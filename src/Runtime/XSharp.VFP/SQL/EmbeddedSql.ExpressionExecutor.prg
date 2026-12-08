@@ -210,6 +210,8 @@ END CLASS
 /// Supplies expression rendering details and per-execution subquery results to
 /// the SQL expression executor.
 INTERNAL CLASS SqlExpressionEvaluationContext
+    INTERNAL CheckTarget AS IRdd
+    INTERNAL UseSqlComparison := TRUE AS LOGIC
     INTERNAL TableAliases AS IDictionary<STRING,STRING>
     INTERNAL GroupExpressionSourceResolver AS Func<SqlExpressionContext,STRING>
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
@@ -404,11 +406,22 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         expression:ForEachChild({ child => found := found .OR. ContainsGroupSlotReference(child, groupScope) })
         RETURN found
 
-    PRIVATE STATIC METHOD TryResolveNullExtendedField(nameExpr AS SqlNameExpressionContext, ;
+    PRIVATE STATIC METHOD TryResolveDirectField(nameExpr AS SqlNameExpressionContext, ;
         context AS SqlExpressionEvaluationContext, tableName OUT STRING, fieldRdd OUT IRdd, fieldPos OUT DWORD) AS LOGIC
         tableName := NULL
         fieldRdd := NULL
         fieldPos := 0
+        IF context:CheckTarget != NULL .AND. nameExpr != NULL .AND. !nameExpr:IsMemoryVariable(context:TableAliases)
+            VAR target := context:CheckTarget
+            IF String.IsNullOrEmpty(nameExpr:Table) .OR. String.Equals(nameExpr:Table, target:Alias, StringComparison.OrdinalIgnoreCase)
+                fieldPos := (DWORD)target:FieldIndex(nameExpr:Name)
+                IF fieldPos > 0
+                    fieldRdd := target
+                    tableName := target:Alias
+                    RETURN TRUE
+                ENDIF
+            ENDIF
+        ENDIF
         IF nameExpr == NULL .OR. context:NullExtendedTables == NULL .OR. ;
            context:NullExtendedTables:Count == 0 .OR. nameExpr:IsMemoryVariable(context:TableAliases)
             RETURN FALSE
@@ -477,7 +490,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             RETURN FALSE
         ENDIF
         IF expression IS SqlNameExpressionContext VAR nameExpr
-            RETURN TryResolveNullExtendedField(nameExpr, context, OUT VAR _, OUT VAR _, OUT VAR _)
+            RETURN TryResolveDirectField(nameExpr, context, OUT VAR _, OUT VAR _, OUT VAR _)
         ENDIF
         LOCAL found := FALSE AS LOGIC
         expression:ForEachChild({ child => found := found .OR. ExpressionReferencesNullExtendedTable(child, context) })
@@ -500,9 +513,9 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 RETURN CompilePredicateNode(expression, context)
             ENDIF
         ENDIF
-        IF context:NullExtendedTables != NULL .AND. context:NullExtendedTables:Count > 0
+        IF !context:UseSqlComparison .OR. (context:NullExtendedTables != NULL .AND. context:NullExtendedTables:Count > 0)
             IF expression IS SqlNameExpressionContext VAR nameExpr
-                IF TryResolveNullExtendedField(nameExpr, context, OUT VAR fieldTable, OUT VAR fieldRdd, OUT VAR fieldPos)
+                IF TryResolveDirectField(nameExpr, context, OUT VAR fieldTable, OUT VAR fieldRdd, OUT VAR fieldPos)
                     VAR fieldNode := SqlExpressionPlan{}
                     fieldNode:Kind := SqlExpressionPlanKind.FieldRef
                     fieldNode:FieldTable := fieldTable
@@ -511,7 +524,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                     fieldNode:NullExtendedTables := context:NullExtendedTables
                     RETURN fieldNode
                 ENDIF
-            ELSEIF !(expression IS SqlLiteralExpressionContext) .AND. ;
+            ELSEIF context:NullExtendedTables != NULL .AND. !(expression IS SqlLiteralExpressionContext) .AND. ;
                    !(expression IS SqlSimpleExpressionContext) .AND. ;
                    ExpressionReferencesNullExtendedTable(expression, context)
                 RETURN CompilePredicateNode(expression, context)
@@ -586,6 +599,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
         VAR node := SqlExpressionPlan{}
         node:SubqueryResults := context:SubqueryResults
+        node:UseSqlComparison := context:UseSqlComparison
         IF expression IS SqlParenExpressionContext VAR paren
             RETURN CompilePredicateNode(paren:Expr, context)
         ENDIF
@@ -741,6 +755,8 @@ INTERNAL CLASS SqlExpressionPlan
         SELF:_argBuffer := USUAL[]{size}
         RETURN
 
+    INTERNAL UseSqlComparison := TRUE AS LOGIC
+
     INTERNAL METHOD Value() AS USUAL
         IF SELF:Kind == SqlExpressionPlanKind.FieldRef
             IF SELF:NullExtendedTables != NULL .AND. ;
@@ -880,13 +896,13 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         RETURN (DateTime)value
 
-    INTERNAL STATIC METHOD CompareValues(leftValue AS USUAL, rightValue AS USUAL, op AS XTokenType) AS SqlTriState
+    INTERNAL STATIC METHOD CompareValues(leftValue AS USUAL, rightValue AS USUAL, op AS XTokenType, useSqlComparison := TRUE AS LOGIC) AS SqlTriState
         IF IsUnknown(leftValue) .OR. IsUnknown(rightValue)
             RETURN SqlTriState.Unknown
         ENDIF
         VAR leftType := UsualType(leftValue)
         VAR rightType := UsualType(rightValue)
-        IF (leftType == __UsualType.String .OR. leftType == __UsualType.Memo) .AND. ;
+        IF useSqlComparison .AND. (leftType == __UsualType.String .OR. leftType == __UsualType.Memo) .AND. ;
            (rightType == __UsualType.String .OR. rightType == __UsualType.Memo)
             RETURN IIF(CompareStringsSql(leftValue:ToString(), rightValue:ToString(), op), ;
                 SqlTriState.True, SqlTriState.False)
@@ -1163,7 +1179,7 @@ INTERNAL CLASS SqlExpressionPlan
         CASE SqlExpressionPlanKind.Exists
             RETURN IIF(SELF:GetExistsHasRows(), SqlTriState.True, SqlTriState.False)
         CASE SqlExpressionPlanKind.Compare
-            RETURN CompareValues(SELF:Left:Value(), SELF:Right:Value(), SELF:Op)
+            RETURN CompareValues(SELF:Left:Value(), SELF:Right:Value(), SELF:Op, SELF:UseSqlComparison)
         CASE SqlExpressionPlanKind.InOp
             VAR candidate := SELF:Left:Value()
             IF SELF:Subquery != NULL

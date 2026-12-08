@@ -15,9 +15,28 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD
 /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFVFP/*" />
 [DebuggerDisplay("DBFVFP ({Alias,nq})")];
-CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked
+CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
     PRIVATE CONST VFP_BACKLINKSIZE := 262 AS LONG
     PRIVATE oDbcTable       as DbcTable
+    PRIVATE _hasWriteRules AS Nullable<LOGIC>
+    PRIVATE _recordRuleProperties AS DatabasePropertyCollection
+    PRIVATE _ruleBuffer AS BYTE[]
+    PRIVATE _appendValues AS Dictionary<INT,OBJECT>
+    PRIVATE _newMemoBlocks AS List<INT>
+    PRIVATE _oldMemoBlocks AS HashSet<INT>
+    PRIVATE _validatingRule AS LOGIC
+    PRIVATE _ruleBlocks AS Dictionary<STRING,ICodeblock>
+    PRIVATE _predicates AS Dictionary<STRING,Func<OBJECT>>
+    PUBLIC PROPERTY RecordRuleProperties AS DatabasePropertyCollection
+        GET
+            RETURN SELF:_recordRuleProperties
+        END GET
+        SET
+            SELF:_recordRuleProperties := value
+            SELF:_hasWriteRules := NULL
+        END SET
+    END PROPERTY
+
     PRIVATE _defaultColumns AS DbfColumn[]
     PRIVATE _defaultBlocks AS ICodeblock[]
 
@@ -202,6 +221,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked
         XSharp.RuntimeState.AutoOpen := FALSE
         SELF:_NullCount := 0
         SELF:_defaultColumns := NULL
+        SELF:RecordRuleProperties := NULL
+        SELF:_ruleBlocks := NULL
+        SELF:_predicates := NULL
+        SELF:oDbcTable := NULL
         SELF:_defaultBlocks := NULL
         lOk := SUPER:Open(info)
         SELF:_lockScheme:Initialize( DbfLockingModel.FoxPro )
@@ -311,6 +334,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked
             ENDIF
             IF oTable != NULL
                 SELF:oDbcTable := oTable
+                SELF:RecordRuleProperties := oTable:Properties
                 // assign aliases
                 IF SELF:FieldCount == oTable:Fields:Count
                     LOCAL nPos AS LONG
@@ -384,9 +408,15 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked
         RETURN lOk
 
     OVERRIDE METHOD AppendWithSuppliedFields(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+        IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
+            THROW Error{"Recursive append in a CHECK rule"}
+        ENDIF
         RETURN SELF:_AppendRecord(lReleaseLock, supplied)
 
     PROTECTED OVERRIDE METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
+        IF SELF:HasWriteRules
+            RETURN SELF:PrepareCheckedAppend(buffer)
+        ENDIF
         IF SELF:_defaultColumns == NULL
             SELF:_defaultColumns := SELF:_Fields:OfType<DbfColumn>():Where({ column => ;
                 !(column IS DbfAutoIncrementColumn) .AND. !String.IsNullOrEmpty(column:DefaultValue) }):ToArray()
@@ -423,20 +453,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked
                     SELF:_NullColumn:GetValue(result)
                 ENDIF
                 IF column:IsMemo .AND. value != NULL .AND. value != DBNull.Value
-                    IF !(SELF:_Memo IS FPTMemo VAR memo) .OR. !memo:IsOpen
-                        THROW Error{"Could not apply default to " + column:Name}
-                    ENDIF
-                    VAR bytes := IIF(column:IsBinary, (BYTE[])value, memo:EncodeValue(value))
-                    // A staged row has no old block. Never reuse the current row's block.
-                    VAR blockNumber := memo:_area:PutBlock(0, bytes)
-                    IF blockNumber <= 0
-                        THROW Error{"Could not apply default to " + column:Name}
-                    ENDIF
-                    IF memoBlocks == NULL
-                        memoBlocks := List<INT>{}
-                    ENDIF
-                    memoBlocks:Add(blockNumber)
-                    value := blockNumber
+                    value := SELF:AllocateStagedMemo(column, value, REF memoBlocks)
                 ENDIF
                 IF !column:PutValue(value, result)
                     THROW Error{"Could not apply default to " + column:Name}
@@ -463,6 +480,281 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked
         FINALLY
             workareas:CurrentWorkareaNO := previousArea
         END TRY
+
+    PUBLIC PROPERTY HasWriteRules AS LOGIC
+        GET
+            IF !SELF:_hasWriteRules:HasValue
+                SELF:_hasWriteRules := !String.IsNullOrWhiteSpace(SELF:RecordRuleProperties?:GetValue<STRING>(DatabasePropertyType.RuleExpression)) .OR. ;
+                    (SELF:_Fields != NULL .AND. SELF:_Fields:Any({ field => field != NULL .AND. !String.IsNullOrWhiteSpace(field:RuleExpression) }))
+            ENDIF
+            RETURN SELF:_hasWriteRules:Value
+        END GET
+    END PROPERTY
+
+    OVERRIDE METHOD Append(lReleaseLock AS LOGIC) AS LOGIC
+        IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
+            THROW Error{"Recursive append in a CHECK rule"}
+        ENDIF
+        RETURN SUPER:Append(lReleaseLock)
+
+    PUBLIC METHOD AppendValues(assignments AS System.Action) AS LOGIC
+        IF SELF:_ruleBuffer != NULL .OR. SELF:_appendValues != NULL
+            THROW Error{"Recursive append in a CHECK rule"}
+        ENDIF
+        SELF:_appendValues := Dictionary<INT,OBJECT>{}
+        TRY
+            assignments()
+            RETURN SELF:_AppendRecord(TRUE, NULL)
+        FINALLY
+            SELF:_appendValues := NULL
+        END TRY
+
+    PRIVATE METHOD PrepareCheckedAppend(buffer AS BYTE[]) AS BYTE[]
+        SELF:_ruleBuffer := (BYTE[])buffer:Clone()
+        TRY
+            FOR LOCAL index := 1 AS INT TO SELF:FieldCount
+                VAR column := (DbfColumn)SELF:_Fields[index - 1]
+                IF SELF:_appendValues != NULL .AND. SELF:_appendValues:TryGetValue(index, OUT VAR value)
+                    SELF:StageRuleValue(column, value)
+                ELSEIF !(column IS DbfAutoIncrementColumn) .AND. !String.IsNullOrWhiteSpace(column:DefaultValue)
+                    SELF:StageRuleValue(column, SELF:EvalRuleExpression(column:DefaultValue))
+                ENDIF
+                SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
+            NEXT
+            SELF:CheckRecordRule()
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(SELF:_ruleBuffer)
+            ENDIF
+            RETURN SELF:_ruleBuffer
+        CATCH
+            SELF:ReleaseRuleMemoBlocks(FALSE)
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+            ENDIF
+            THROW
+        FINALLY
+            SELF:_ruleBuffer := NULL
+            SELF:_newMemoBlocks := NULL
+            SELF:_oldMemoBlocks := NULL
+        END TRY
+
+    PRIVATE METHOD EvalRuleExpression(expression AS STRING) AS OBJECT
+        IF SELF:_ruleBlocks == NULL
+            SELF:_ruleBlocks := Dictionary<STRING,ICodeblock>{StringComparer.Ordinal}
+        ENDIF
+        IF !SELF:_ruleBlocks:TryGetValue(expression, OUT VAR block)
+            block := SELF:Compile(expression)
+            IF block == NULL
+                THROW Error{"Invalid CHECK or DEFAULT expression: " + expression}
+            ENDIF
+            SELF:_ruleBlocks:Add(expression, block)
+        ENDIF
+        VAR areas := RuntimeState.DataSession
+        VAR previous := areas:CurrentWorkareaNO
+        SELF:_validatingRule := TRUE
+        TRY
+            RETURN SELF:EvalBlock(block)
+        FINALLY
+            SELF:_validatingRule := FALSE
+            areas:CurrentWorkareaNO := previous
+        END TRY
+
+    PRIVATE METHOD CheckRule(expression AS STRING, errorExpression AS STRING, name AS STRING, code AS DWORD) AS VOID
+        IF String.IsNullOrWhiteSpace(expression)
+            RETURN
+        ENDIF
+        VAR result := SELF:EvaluateCheckPredicate(expression)
+        IF result == DBNull.Value .OR. (result IS LOGIC VAR passed .AND. passed)
+            RETURN
+        ENDIF
+        LOCAL message := "CHECK rule failed for " + name AS STRING
+        IF !String.IsNullOrWhiteSpace(errorExpression) .AND. SELF:EvalRuleExpression(errorExpression) IS STRING VAR customMessage
+            message := customMessage
+        ENDIF
+        VAR failure := Error{message}
+        failure:SubCode := code
+        THROW failure
+
+    PRIVATE METHOD EvaluateCheckPredicate(expression AS STRING) AS OBJECT
+        IF VfpRuleEvaluation.CompilePredicate == NULL
+            RETURN SELF:EvalRuleExpression(expression)
+        ENDIF
+        VAR areas := RuntimeState.DataSession
+        VAR previous := areas:CurrentWorkareaNO
+        SELF:_validatingRule := TRUE
+        TRY
+            areas:CurrentWorkareaNO := SELF:Area
+            IF SELF:_predicates == NULL
+                SELF:_predicates := Dictionary<STRING,Func<OBJECT>>{StringComparer.Ordinal}
+            ENDIF
+            IF !SELF:_predicates:TryGetValue(expression, OUT VAR predicate)
+                predicate := VfpRuleEvaluation.CompilePredicate:Invoke(expression)
+                SELF:_predicates:Add(expression, predicate)
+            ENDIF
+            RETURN predicate:Invoke()
+        FINALLY
+            SELF:_validatingRule := FALSE
+            areas:CurrentWorkareaNO := previous
+        END TRY
+
+    PRIVATE METHOD CheckRecordRule() AS VOID
+        VAR properties := SELF:RecordRuleProperties
+        IF properties != NULL
+            SELF:CheckRule(properties:GetValue<STRING>(DatabasePropertyType.RuleExpression), ;
+                properties:GetValue<STRING>(DatabasePropertyType.RuleText), SELF:Alias, 1583u)
+        ENDIF
+        RETURN
+
+    OVERRIDE METHOD GetValue(nFldPos AS LONG) AS OBJECT
+        IF SELF:_ruleBuffer == NULL
+            RETURN SUPER:GetValue(nFldPos)
+        ENDIF
+        VAR column := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
+        IF column == NULL
+            RETURN NULL
+        ENDIF
+        IF SELF:_NullColumn != NULL
+            SELF:_NullColumn:GetValue(SELF:_ruleBuffer)
+        ENDIF
+        VAR value := column:GetValue(SELF:_ruleBuffer)
+        IF column:IsMemo .AND. value IS LONG VAR block
+            IF block > 0 .AND. SELF:_Memo IS FPTMemo VAR memo
+                RETURN memo:DecodeValue(memo:_area:GetBlock(block))
+            ENDIF
+            RETURN column:BlankValue()
+        ENDIF
+        RETURN value
+
+    PRIVATE METHOD StageRuleValue(column AS DbfColumn, value AS OBJECT) AS VOID
+        IF SELF:_NullColumn != NULL
+            SELF:_NullColumn:GetValue(SELF:_ruleBuffer)
+        ENDIF
+        IF column:IsMemo
+            IF column:GetValue(SELF:_ruleBuffer) IS LONG VAR previous .AND. previous > 0
+                IF SELF:_oldMemoBlocks == NULL
+                    SELF:_oldMemoBlocks := HashSet<INT>{}
+                ENDIF
+                SELF:_oldMemoBlocks:Add(previous)
+            ENDIF
+            IF value != NULL .AND. value != DBNull.Value
+                value := SELF:AllocateStagedMemo(column, value, REF SELF:_newMemoBlocks)
+            ENDIF
+        ENDIF
+        IF !column:PutValue(value, SELF:_ruleBuffer)
+            THROW Error{"Could not write " + column:Name}
+        ENDIF
+        IF SELF:_NullColumn != NULL
+            SELF:_NullColumn:PutValue(0, SELF:_ruleBuffer)
+        ENDIF
+        RETURN
+
+    PRIVATE METHOD AllocateStagedMemo(column AS DbfColumn, value AS OBJECT, blocks REF List<INT>) AS INT
+        IF !(SELF:_Memo IS FPTMemo VAR memo) .OR. !memo:IsOpen
+            THROW Error{"Could not write memo " + column:Name}
+        ENDIF
+        VAR bytes := IIF(column:IsBinary, (BYTE[])value, memo:EncodeValue(value))
+        // Preserve the published row's memo until this write passes validation.
+        VAR block := memo:_area:PutBlock(0, bytes)
+        IF block <= 0
+            THROW Error{"Could not write memo " + column:Name}
+        ENDIF
+        IF blocks == NULL
+            blocks := List<INT>{}
+        ENDIF
+        blocks:Add(block)
+        RETURN block
+
+    PRIVATE METHOD ReleaseRuleMemoBlocks(committed AS LOGIC) AS VOID
+        IF SELF:_Memo IS FPTMemo VAR memo
+            IF committed .AND. SELF:_oldMemoBlocks != NULL
+                FOREACH VAR block IN SELF:_oldMemoBlocks
+                    memo:DeleteBlock(block)
+                NEXT
+            ELSEIF !committed .AND. SELF:_newMemoBlocks != NULL
+                FOREACH VAR block IN SELF:_newMemoBlocks
+                    memo:DeleteBlock(block)
+                NEXT
+            ENDIF
+        ENDIF
+        RETURN
+
+    OVERRIDE METHOD PutValue(nFldPos AS LONG, value AS OBJECT) AS LOGIC
+        IF SELF:_validatingRule
+            THROW Error{"A CHECK rule cannot write its own record"}
+        ENDIF
+        IF SELF:_ruleBuffer == NULL
+            IF SELF:_appendValues != NULL
+                SELF:_appendValues[(INT)nFldPos] := value
+                RETURN TRUE
+            ENDIF
+            IF SELF:HasWriteRules .AND. !SELF:EoF
+                RETURN SELF:EditRecord({ => SELF:PutValue(nFldPos, value) })
+            ENDIF
+            RETURN SUPER:PutValue(nFldPos, value)
+        ENDIF
+        VAR column := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
+        IF column == NULL
+            RETURN FALSE
+        ENDIF
+        VAR previous := SELF:GetValue(nFldPos)
+        SELF:StageRuleValue(column, value)
+        IF !Object.Equals(previous, SELF:GetValue(nFldPos))
+            SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
+        ENDIF
+        RETURN TRUE
+
+    PUBLIC METHOD EditRecord(assignments AS System.Action) AS LOGIC
+        IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
+            THROW Error{"Recursive record edit in a CHECK rule"}
+        ENDIF
+        IF SELF:EoF
+            assignments()
+            RETURN TRUE
+        ENDIF
+        IF !SELF:GoCold() .OR. !SELF:_readRecord()
+            RETURN FALSE
+        ENDIF
+        SELF:_ruleBuffer := (BYTE[])SELF:_RecordBuffer:Clone()
+        LOCAL committed := FALSE AS LOGIC
+        LOCAL publishing := FALSE AS LOGIC
+        TRY
+            assignments()
+            IF Enumerable.SequenceEqual<BYTE>(SELF:_RecordBuffer, SELF:_ruleBuffer)
+                RETURN TRUE
+            ENDIF
+            SELF:CheckRecordRule()
+            VAR candidate := SELF:_ruleBuffer
+            SELF:_ruleBuffer := NULL
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+            ENDIF
+            IF !SELF:GoHot()
+                RETURN FALSE
+            ENDIF
+            publishing := TRUE
+            Array.Copy(candidate, SELF:_RecordBuffer, candidate:Length)
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(candidate)
+            ENDIF
+            committed := SELF:GoCold()
+            RETURN committed
+        FINALLY
+            SELF:_ruleBuffer := NULL
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+            ENDIF
+            IF committed .OR. !publishing
+                SELF:ReleaseRuleMemoBlocks(committed)
+            ENDIF
+            SELF:_newMemoBlocks := NULL
+            SELF:_oldMemoBlocks := NULL
+        END TRY
+
+    OVERRIDE METHOD GoCold() AS LOGIC
+        IF SELF:_validatingRule
+            THROW Error{"A CHECK rule cannot move or flush its own record"}
+        ENDIF
+        RETURN SUPER:GoCold()
 
     OVERRIDE PROTECTED METHOD _writeRecord() AS LOGIC
         // Write VFP Null flags, if any

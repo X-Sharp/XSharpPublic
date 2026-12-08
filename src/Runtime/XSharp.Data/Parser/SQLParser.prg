@@ -445,6 +445,19 @@ PARTIAL CLASS SQLParser
             // read fields
             var done := FALSE
             DO WHILE ! SELF:Matches(XTokenType.RPAREN) .and. ! SELF:Eoi() .and. ! done
+                IF SELF:Matches(XTokenType.CHECK)
+                    IF table:RuleExpression != NULL
+                        SELF:SetError("Only one record CHECK rule is allowed", SELF:Lt1)
+                        RETURN FALSE
+                    ENDIF
+                    SELF:Consume()
+                    table:RuleExpression := SELF:ParseExpressionContext()
+                    IF SELF:Expect(XTokenType.ERROR)
+                        table:RuleText := SELF:ParseExpressionContext():ToString()
+                    ENDIF
+                    SELF:Expect(XTokenType.COMMA)
+                    LOOP
+                ENDIF
                 if lTable
                     var Lt := SELF:Lt1
                     switch La1
@@ -456,13 +469,6 @@ PARTIAL CLASS SQLParser
                             RETURN FALSE
                         ENDIF
                         SELF:Expect(XTokenType.COMMA)
-                    case XTokenType.CHECK
-                        SELF:Consume()
-                        table:RuleExpression := SELF:ParseExpressionContext()
-                        IF SELF:Expect(XTokenType.ERROR)
-                            table:RuleText := SELF:ParseExpressionContext():ToString()
-                        endif
-
                     case XTokenType.ID
                         IF ! SELF:ParseColumn(table:Columns,  lTable)
                             RETURN FALSE

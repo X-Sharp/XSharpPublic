@@ -5314,15 +5314,24 @@ FUNCTION TestVfp9SelectCoreAndClauses() AS VOID
         VerifyTable(1, "NOT LIKE should exclude NULLs (3VL)", TRUE, {{1}})
 
         PRIVATE quotedLiteral := "'O''Brien'"
-        // Pass type clauses to SQL before the FoxPro CAST translation can rewrite them.
-        PRIVATE integerType := "I NULL"
-        PRIVATE varcharType := "V(5) NULL"
-        SELECT Id, CAST(Amt AS &integerType) AS IntAmt, CAST(Name AS &varcharType) AS ShortName, ;
+        SELECT Id, CAST(Amt AS I NULL) AS IntAmt, CAST(Name AS V(5) NULL) AS ShortName, ;
             1.5 AS DecLit, -5 AS NegLit, &quotedLiteral AS QuoteLit FROM v9_pred WHERE Id = 1 INTO CURSOR v9_cast
-        VerifyFieldType("v9_cast", "IntAmt", "I:0", "CAST AS I NULL should create nullable Integer field")
-        VerifyFieldType("v9_cast", "ShortName", "V:0", "CAST AS V(5) NULL should create nullable Varchar field")
+        VAR castSchema := DbStruct()
+        VerifySchemaColumn(castSchema, 2, "I", 4, 0, TRUE)
+        VerifySchemaColumn(castSchema, 3, "V", 5, 0, TRUE)
         VerifyTable(1, "CAST and literal/negative projections should produce exact values", TRUE, ;
             {{1, 16, "O'Bri", 1.5, -5, "O'Brien"}})
+
+        CREATE CURSOR v9_cast_insert (Amount I, Kind C(1))
+        INSERT INTO v9_cast_insert SELECT CAST(Amt AS I NULL), VARTYPE(Name) FROM ;
+            (SELECT Id, Amt, Name FROM v9_pred WHERE Id = 1) typed
+        INSERT INTO v9_cast_insert VALUES (CAST(15.75 AS I), VARTYPE(15.75))
+        SELECT Amount, Kind FROM v9_cast_insert ORDER BY Amount INTO CURSOR v9_cast_insert_result
+        VerifyTable(2, "SQL and FoxPro casts use their respective conversion rules", TRUE, {{15, "N"}, {16, "C"}})
+        SELECT v9_pred
+        Xunit.Assert.Equal("V9_PRED", Alias())
+        Xunit.Assert.Equal(15, (INT)CAST(15.75 AS I))
+        Xunit.Assert.Equal("N", VARTYPE(15.75))
 
         // 4. SET ANSI ON vs OFF string comparison in SQL = and IN.
         CREATE CURSOR v9_ansi (Id I, Code C(5))
@@ -6941,8 +6950,6 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         INSERT INTO infer_src VALUES (2, "Bob", "v22", 20.25, 15.75, $40.00, {^2025-02-20}, {^2025-03-01}, m.stamp2, .F., "present")
         INSERT INTO infer_src VALUES (3, "Charlie", "v333", 30.00, 5.00, $10.00, {^2025-04-05}, {^2025-04-06}, m.stamp2, .T., "")
 
-        // Preserve the SQL VARTYPE call through the FoxPro preprocessor.
-        PRIVATE varTypeExpression := "VARTYPE(Name)"
         // 1. Static function inference — verify identical schema on both populated AND 0-row queries.
         FOREACH VAR whereClause IN <STRING>{"Id > 0", "Id < 0"}
             SELECT ;
@@ -6958,7 +6965,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
                 LEFT(Name, 4) AS LeftName, RIGHT(Name, 3) AS RightName, ;
                 SUBSTR(Name, 2, 5) AS SubLen, SUBSTR(Name, 5) AS SubRest, ;
                 PADR(Name, 20) AS PadName, SPACE(6) AS SpaceCol, ;
-                REPLICATE('ab', 3) AS RepCol, CHR(65) AS ChrCol, &varTypeExpression AS VtCol, ;
+                REPLICATE('ab', 3) AS RepCol, CHR(65) AS ChrCol, VARTYPE(Name) AS VtCol, ;
                 STR(Id, 5) AS StrCol, DTOS(OrderDate) AS DtosCol, DTOC(OrderDate) AS DtocCol, ;
                 CTOD('2025-01-02') AS CtodCol, STOD('20250102') AS StodCol, GOMONTH(OrderDate, 1) AS GoMonCol, ;
                 YEAR(OrderDate) AS YrCol, MONTH(OrderDate) AS MoCol, DAY(OrderDate) AS DyCol, ;
@@ -8455,4 +8462,13 @@ FUNCTION TestSelectOptionsParity() AS VOID
         ENDIF
         DbSelectArea(previousArea)
     END TRY
+    RETURN
+
+#command SELECT ProbeValue FROM UdcPrecedenceSource INTO CURSOR UdcPrecedenceResult => CREATE CURSOR UdcPrecedenceResult (ProbeValue I)
+
+FUNCTION TestSqlUdcCommandPrecedence() AS VOID
+    SELECT ProbeValue FROM UdcPrecedenceSource INTO CURSOR UdcPrecedenceResult
+    Xunit.Assert.True(Used("UdcPrecedenceResult"))
+    Xunit.Assert.Equal(1, (INT)FieldPos("ProbeValue"))
+    USE IN UdcPrecedenceResult
     RETURN

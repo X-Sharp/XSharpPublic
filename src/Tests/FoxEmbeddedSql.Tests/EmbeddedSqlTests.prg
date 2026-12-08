@@ -321,6 +321,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RunInEmbeddedSqlScope({ => TestRefactoringRegressions() }, disableOptimizations)
             RETURN
 
+        [Fact];
+        PUBLIC METHOD SqlUdcCommandPrecedence() AS VOID
+            RunInEmbeddedSqlScope({ => TestSqlUdcCommandPrecedence() }, FALSE)
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD Vfp9SelectCoreAndClauses(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestVfp9SelectCoreAndClauses() }, disableOptimizations)

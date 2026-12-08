@@ -1,0 +1,43 @@
+name: Commit email
+on:
+  push:
+    branches: ['**']
+jobs:
+  notify:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Build mail body
+        env:
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+          COMPARE: ${{ github.event.compare }}
+        run: |
+          # List every commit in the push, including the commits brought in by a merge
+          {
+            echo "Repository: $REPO"
+            echo "Branch:     $BRANCH"
+            echo "Pushed by:  $ACTOR"
+            echo "Compare:    $COMPARE"
+            echo
+            jq -r '
+              (.commits // []) as $c
+              | "Commits in this push: \($c | length)"
+                + (if ($c | length) >= 20 then " (GitHub lists at most 20, see the compare link for the rest)" else "" end),
+                "",
+                ($c[] | "* \(.id[0:8]) \(.author.name) <\(.author.email)>\n  \(.message | gsub("\n"; "\n  "))\n  \(.url)\n")
+            ' "$GITHUB_EVENT_PATH"
+          } > "$RUNNER_TEMP/mail-body.txt"
+          cat "$RUNNER_TEMP/mail-body.txt"
+      - uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_SERVER }}
+          server_port: 465
+          secure: true
+          username: ${{ secrets.SMTP_USER }}
+          password: ${{ secrets.SMTP_PASS }}
+          subject: "Push to ${{ github.repository }} (${{ github.ref_name }}) by ${{ github.actor }}"
+          to: ${{ secrets.COMMIT_MAIL_TO }}
+          from: GitHub <${{ secrets.SMTP_USER }}>
+          body: file://${{ runner.temp }}/mail-body.txt

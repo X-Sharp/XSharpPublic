@@ -5,6 +5,7 @@
 //
 
 USING XSharp.RDD.Enums
+USING XSharp.RDD.CDX
 USING XSharp.RDD.Support
 USING System.IO
 USING System.Collections.Generic
@@ -233,7 +234,9 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             IF SELF:_Header:Version:IsVfp()
                 SELF:_ReadDbcInfo()
             ENDIF
-            IF XSharp.RuntimeState.AutoOpen
+            IF SELF:Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)
+                SELF:EnsureStructuralIndex()
+            ELSEIF XSharp.RuntimeState.AutoOpen
                 SELF:OpenProductionIndex(info)
                 IF RuntimeState.LastRddError != NULL
                     lOk := FALSE
@@ -483,11 +486,12 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
 
     PUBLIC PROPERTY HasWriteRules AS LOGIC
         GET
+            SELF:EnsureStructuralIndex()
             IF !SELF:_hasWriteRules:HasValue
                 SELF:_hasWriteRules := !String.IsNullOrWhiteSpace(SELF:RecordRuleProperties?:GetValue<STRING>(DatabasePropertyType.RuleExpression)) .OR. ;
                     (SELF:_Fields != NULL .AND. SELF:_Fields:Any({ field => field != NULL .AND. !String.IsNullOrWhiteSpace(field:RuleExpression) }))
             ENDIF
-            RETURN SELF:_hasWriteRules:Value
+            RETURN SELF:_hasWriteRules:Value .OR. SELF:CandidateBag() != NULL
         END GET
     END PROPERTY
 
@@ -522,6 +526,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                 SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
             NEXT
             SELF:CheckRecordRule()
+            SELF:ValidateCandidateKeys(0)
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_ruleBuffer)
             ENDIF
@@ -717,12 +722,15 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         SELF:_ruleBuffer := (BYTE[])SELF:_RecordBuffer:Clone()
         LOCAL committed := FALSE AS LOGIC
         LOCAL publishing := FALSE AS LOGIC
+        LOCAL indexWrite := NULL AS IDisposable
         TRY
             assignments()
             IF Enumerable.SequenceEqual<BYTE>(SELF:_RecordBuffer, SELF:_ruleBuffer)
                 RETURN TRUE
             ENDIF
             SELF:CheckRecordRule()
+            indexWrite := SELF:_BeginAppendIndexWrite()
+            SELF:ValidateCandidateKeys(SELF:RecNo)
             VAR candidate := SELF:_ruleBuffer
             SELF:_ruleBuffer := NULL
             IF SELF:_NullColumn != NULL
@@ -739,6 +747,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             committed := SELF:GoCold()
             RETURN committed
         FINALLY
+            indexWrite?:Dispose()
             SELF:_ruleBuffer := NULL
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
@@ -749,6 +758,65 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             SELF:_newMemoBlocks := NULL
             SELF:_oldMemoBlocks := NULL
         END TRY
+
+    INTERNAL METHOD IsPrimaryTag(tag AS STRING) AS LOGIC
+        RETURN String.Equals(SELF:oDbcTable?:Properties:GetValue<STRING>(DatabasePropertyType.PrimaryKey), tag, StringComparison.OrdinalIgnoreCase)
+
+    PRIVATE METHOD EnsureStructuralIndex() AS VOID
+        IF !SELF:IsOpen .OR. !SELF:Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX) .OR. ;
+            SELF:_indexList:Bags:Any({bag => bag:Structural})
+            RETURN
+        ENDIF
+        LOCAL extension := CdxOrderBag.GetIndexExtFromDbfExt(SELF:FileName) AS STRING
+        VAR path := Path.ChangeExtension(SELF:FileName, extension)
+        VAR orderInfo := DbOrderInfo{}
+        orderInfo:BagName := path
+        IF !System.IO.File.Exists(path) .OR. !SELF:_indexList:Add(orderInfo, TRUE)
+            THROW Error{"Could not load structural index " + path}
+        ENDIF
+        RETURN
+
+    OVERRIDE METHOD OrderDestroy(orderInfo AS DbOrderInfo) AS LOGIC
+        IF SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .AND. tag:Candidate
+            THROW Error{"Cannot remove a key constraint with an index command"}
+        ENDIF
+        RETURN SUPER:OrderDestroy(orderInfo)
+
+    PRIVATE METHOD CandidateBag() AS CdxOrderBag
+        FOREACH VAR bag IN SELF:_indexList:Bags
+            IF bag:Structural .AND. bag:Tags:Any({tag => tag:Candidate})
+                RETURN bag
+            ENDIF
+        NEXT
+        RETURN NULL
+
+    PROTECTED OVERRIDE METHOD _BeginAppendIndexWrite() AS IDisposable
+        SELF:EnsureStructuralIndex()
+        VAR bag := SELF:CandidateBag()
+        IF bag == NULL
+            RETURN NULL
+        ENDIF
+        RETURN CandidateWriteLock{bag}
+
+    PRIVATE METHOD ValidateCandidateKeys(recordNumber AS DWORD) AS VOID
+        VAR bag := SELF:CandidateBag()
+        IF bag != NULL
+            VAR areas := RuntimeState.DataSession
+            VAR previous := areas:CurrentWorkareaNO
+            SELF:_validatingRule := TRUE
+            TRY
+                areas:CurrentWorkareaNO := SELF:Area
+                FOREACH VAR tag IN bag:Tags
+                    IF tag:Candidate
+                        tag:ValidateCandidate(recordNumber)
+                    ENDIF
+                NEXT
+            FINALLY
+                SELF:_validatingRule := FALSE
+                areas:CurrentWorkareaNO := previous
+            END TRY
+        ENDIF
+        RETURN
 
     OVERRIDE METHOD GoCold() AS LOGIC
         IF SELF:_validatingRule
@@ -762,6 +830,17 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             SELF:_NullColumn:PutValue(0, SELF:_RecordBuffer)
         ENDIF
         RETURN SUPER:_writeRecord()
+END CLASS
+
+INTERNAL SEALED CLASS CandidateWriteLock IMPLEMENTS IDisposable
+    PRIVATE _bag AS CdxOrderBag
+    INTERNAL CONSTRUCTOR(bag AS CdxOrderBag)
+        SELF:_bag := bag
+        bag:XLock()
+        RETURN
+    PUBLIC METHOD Dispose() AS VOID
+        SELF:_bag:UnLock()
+        RETURN
 END CLASS
 
 END NAMESPACE

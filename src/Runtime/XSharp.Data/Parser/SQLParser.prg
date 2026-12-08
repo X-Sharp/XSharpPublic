@@ -182,8 +182,9 @@ PARTIAL CLASS SQLParser
     METHOD ParseConstraints(token AS XToken, table AS FoxCreateTableContext) AS LOGIC
         // Consume table-level PRIMARY KEY / UNIQUE / FOREIGN KEY / REFERENCES
         // constraints cleanly so ParseCreateCursorTable always advances.
-        IF SELF:Expect(XTokenType.PRIMARY)
-            IF !SELF:Expect(XTokenType.KEY)
+        LOCAL primary := SELF:Expect(XTokenType.PRIMARY) AS LOGIC
+        IF primary .OR. SELF:Expect(XTokenType.UNIQUE)
+            IF primary .AND. !SELF:Expect(XTokenType.KEY)
                 SELF:SetError("Expected KEY after PRIMARY", SELF:Lt1)
                 RETURN FALSE
             ENDIF
@@ -192,39 +193,21 @@ PARTIAL CLASS SQLParser
                 SELF:SetError("Expected key expression after PRIMARY KEY", SELF:Lt1)
                 RETURN FALSE
             ENDIF
+            VAR key := FoxKeyContext{}
+            key:Expression := keyExpr:ToString():Trim()
+            key:Primary := primary
             IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
-                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR _)
+                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR tag)
                     SELF:SetError("Expected tag name after TAG", SELF:Lt1)
                     RETURN FALSE
                 ENDIF
+                key:Tag := tag:Text
             ENDIF
-            IF SELF:Expect(XTokenType.COLLATE)
-                IF SELF:Eoi() .OR. SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.RPAREN)
-                    SELF:SetError("Expected collation name after COLLATE", SELF:Lt1)
-                    RETURN FALSE
-                ENDIF
-                SELF:Consume()
-            ENDIF
-            RETURN TRUE
-        ELSEIF SELF:Expect(XTokenType.UNIQUE)
-            VAR uniqueExpr := SELF:ParseExpressionContext()
-            IF uniqueExpr == NULL
-                SELF:SetError("Expected key expression after UNIQUE", SELF:Lt1)
+            IF !SELF:ParseKeyCollation(OUT VAR collation)
                 RETURN FALSE
             ENDIF
-            IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
-                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR _)
-                    SELF:SetError("Expected tag name after TAG", SELF:Lt1)
-                    RETURN FALSE
-                ENDIF
-            ENDIF
-            IF SELF:Expect(XTokenType.COLLATE)
-                IF SELF:Eoi() .OR. SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.RPAREN)
-                    SELF:SetError("Expected collation name after COLLATE", SELF:Lt1)
-                    RETURN FALSE
-                ENDIF
-                SELF:Consume()
-            ENDIF
+            key:Collation := collation
+            table:Keys:Add(key)
             RETURN TRUE
         ELSEIF SELF:Expect(XTokenType.FOREIGN)
             IF !SELF:Expect(XTokenType.KEY)
@@ -282,6 +265,17 @@ PARTIAL CLASS SQLParser
         ENDIF
         SELF:SetError("Unsupported table constraint in CREATE TABLE", token)
         RETURN FALSE
+
+    PRIVATE METHOD ParseKeyCollation(collation OUT STRING) AS LOGIC
+        collation := NULL
+        IF SELF:Expect(XTokenType.COLLATE)
+            IF SELF:Eoi() .OR. SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.RPAREN)
+                SELF:SetError("Expected collation name after COLLATE", SELF:Lt1)
+                RETURN FALSE
+            ENDIF
+            collation := SELF:ConsumeAndGet():Text:Trim(e"\"'":ToCharArray())
+        ENDIF
+        RETURN TRUE
 
     PRIVATE METHOD ParseAutoIncrementInteger(value OUT LONG) AS LOGIC
         LOCAL signText := "" AS STRING
@@ -454,6 +448,13 @@ PARTIAL CLASS SQLParser
                     table:RuleExpression := SELF:ParseExpressionContext()
                     IF SELF:Expect(XTokenType.ERROR)
                         table:RuleText := SELF:ParseExpressionContext():ToString()
+                    ENDIF
+                    SELF:Expect(XTokenType.COMMA)
+                    LOOP
+                ENDIF
+                IF SELF:Matches(XTokenType.PRIMARY) .OR. SELF:Matches(XTokenType.UNIQUE)
+                    IF !SELF:ParseConstraints(SELF:Lt1, table)
+                        RETURN FALSE
                     ENDIF
                     SELF:Expect(XTokenType.COMMA)
                     LOOP
@@ -638,6 +639,10 @@ PARTIAL CLASS SQLParser
                 SELF:Consume()
                 SELF:Consume()
                 sqlField:PrimaryKey := TRUE
+                IF !SELF:ParseKeyCollation(OUT VAR primaryCollation)
+                    RETURN FALSE
+                ENDIF
+                sqlField:KeyCollation := primaryCollation
             CASE XTokenType.NOT WHEN SELF:La2 == XTokenType.NULL
                 SELF:Consume()
                 SELF:Consume()
@@ -685,6 +690,10 @@ PARTIAL CLASS SQLParser
                 // This should create a unique index on the column
                 SELF:Consume()
                 sqlField:IsUnique := TRUE
+                IF !SELF:ParseKeyCollation(OUT VAR uniqueCollation)
+                    RETURN FALSE
+                ENDIF
+                sqlField:KeyCollation := uniqueCollation
             CASE XTokenType.REFERENCES WHEN lTable
                 SELF:Consume()
                 if SELF:ExpectAndGet(XTokenType.ID, out var foreignTable)

@@ -30,6 +30,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         PRIVATE _Hot AS LOGIC
         PRIVATE _Conditional  AS LOGIC
         PRIVATE _Descending   AS LOGIC
+        INTERNAL PROPERTY Candidate AS LOGIC AUTO
         PRIVATE _Unique       AS LOGIC
         PRIVATE _Custom       AS LOGIC
         /// <include file="XSharp.RDD.Docs.xml" path="doc/CdxTag._SingleField/*" />
@@ -158,7 +159,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_KeyExpr       := SELF:_Header:KeyExpression
             SELF:_ForExpr       := SELF:_Header:ForExpression
             SELF:_Unique        := SELF:Options:HasFlag(CdxOptions.Unique)
-            SELF:_Custom        := SELF:Options:HasFlag(CdxOptions.Custom)
+            SELF:Candidate      := SELF:_oRdd IS DBFVFP .AND. SELF:OrderBag:Structural .AND. SELF:Options:HasFlag(CdxOptions.Custom)
+            SELF:_Custom        := SELF:Options:HasFlag(CdxOptions.Custom) .AND. !SELF:Candidate
             SELF:_Conditional   := SELF:Options:HasFlag(CdxOptions.HasFor)
             SELF:_NullableKey   := SELF:Options:HasFlag(CdxOptions.VFP_Nullable)
             RETURN
@@ -184,6 +186,66 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:GoTop()
             RETURN TRUE
 
+        INTERNAL METHOD ValidateCandidate(recordNumber AS DWORD) AS VOID
+            VAR key := BYTE[]{SELF:_keySize}
+            SELF:EncodeCandidate(key)
+            VAR previous := RddKeyData{SELF:_keySize}
+            SELF:_currentvalue:CopyTo(previous)
+            SELF:ClearStack()
+            TRY
+                VAR found := SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0)
+                IF found != 0 .AND. found != recordNumber
+                    SELF:RejectCandidate(1884u, "Uniqueness of index " + SELF:OrderName + " is violated.")
+                ENDIF
+            FINALLY
+                previous:CopyTo(SELF:_currentvalue)
+                SELF:ClearStack()
+            END TRY
+            RETURN
+
+        INTERNAL METHOD ValidateCandidateRecords() AS VOID
+            VAR comparer := Comparer<BYTE[]>.Create({left, right => SELF:__Compare(left, right, SELF:_keySize, 0, 0)})
+            VAR keys := SortedSet<BYTE[]>{comparer}
+            FOR LOCAL recordNumber := 1u AS DWORD TO SELF:_oRdd:RecCount
+                IF !SELF:_oRdd:GoTo(recordNumber)
+                    THROW Error{"Could not read record for candidate tag " + SELF:OrderName}
+                ENDIF
+                VAR key := BYTE[]{SELF:_keySize}
+                SELF:EncodeCandidate(key)
+                IF !keys:Add(key)
+                    SELF:RejectCandidate(1884u, "Uniqueness of index " + SELF:OrderName + " is violated.")
+                ENDIF
+            NEXT
+            RETURN
+
+        PRIVATE METHOD EncodeCandidate(buffer AS BYTE[]) AS LOGIC
+            LOCAL value AS OBJECT
+            IF SELF:_SingleField >= 0
+                value := SELF:_oRdd:GetValue(SELF:_SingleField + 1)
+            ELSE
+                value := SELF:_oRdd:EvalBlock(SELF:_KeyCodeBlock)
+            ENDIF
+            IF value == NULL .OR. value == DBNull.Value
+                SELF:RejectCandidate(1886u, "Index does not accept NULL.")
+            ENDIF
+            IF SELF:_Collation != NULL .AND. value IS STRING VAR textKey
+                Array.Copy(SELF:aClear, buffer, buffer:Length)
+                VAR text := textKey:TrimEnd(c' ')
+                VAR textLength := Math.Min(text:Length, buffer:Length / 2)
+                SELF:_oRdd:_GetBytes(text, buffer, 0, textLength)
+                SELF:_Collation:TranslateCandidate(buffer)
+                RETURN TRUE
+            ENDIF
+            IF !SELF:_ToString(value, SELF:_keySize, buffer)
+                THROW Error{"Invalid candidate key for tag " + SELF:OrderName}
+            ENDIF
+            RETURN TRUE
+
+        INTERNAL METHOD RejectCandidate(code AS DWORD, message AS STRING) AS VOID
+            VAR failure := Error{message}
+            failure:SubCode := code
+            THROW failure
+
         INTERNAL METHOD AllocateBuffers() AS VOID
             SELF:_keyBuffer         := BYTE[]{_keySize}
             SELF:_newvalue          := RddKeyData{_keySize}
@@ -191,7 +253,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_Scopes[0]:SetBuffer(_keySize)
             SELF:_Scopes[1]:SetBuffer(_keySize)
             SELF:aClear := BYTE[]{_keySize}
-            var trailchar :=  (BYTE) IIF (KeyType == __UsualType.String, 32, 0)
+            var trailchar :=  (BYTE) IIF (KeyType == __UsualType.String .AND. SELF:_Collation == NULL, 32, 0)
             IF trailchar != 0
                 FOR VAR i := 0 to SELF:KeyLength -1
                     aClear[i] := trailchar
@@ -259,6 +321,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 endif
             ENDIF
             SELF:_KeyExprType := SELF:_oRdd:_getUsualType(oKey)
+            IF SELF:Candidate .AND. SELF:_KeyExprType != __UsualType.String
+                SELF:_Collation := NULL
+            ENDIF
 
             // Is this a real DBF (the SQL subclasses are not)
             var oIsDbf := SELF:_oRdd:Info(DbInfo.DBI_ISDBF, NULL)
@@ -305,11 +370,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:getKeyValue := _getFieldValue
                     SELF:Binary      := FALSE
                     IF SELF:_Collation != NULL
-                        SELF:_keySize := SELF:Header:KeySize
+                        IF SELF:Header != NULL
+                            SELF:_keySize := SELF:Header:KeySize
+                        ENDIF
                         SELF:getKeyValue := _getFieldValueWithCollation
                     ENDIF
                 END SWITCH
-                SELF:_NullableKey := fld:Flags:HasFlag(DBFFieldFlags.Nullable)
+                SELF:_NullableKey := !SELF:Candidate .AND. fld:Flags:HasFlag(DBFFieldFlags.Nullable)
                 IF SELF:_NullableKey
                     nKeySize += 1
                 ENDIF
@@ -317,7 +384,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ELSE
                 FOREACH var nFld in fields
                     var fld := SELF:_oRdd:_Fields[nFld-1]
-                    IF fld:Flags:HasFlag(DBFFieldFlags.Nullable)
+                    IF !SELF:Candidate .AND. fld:Flags:HasFlag(DBFFieldFlags.Nullable)
                         SELF:_NullableKey := TRUE
                         EXIT
                     ENDIF
@@ -338,11 +405,16 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ENDIF
                 ENDIF
              ENDIF
+            IF SELF:Candidate .AND. SELF:_Collation != NULL .AND. lCalculateKeySize
+                nKeySize *= 2
+            ENDIF
             IF lCalculateKeySize
                 SELF:_keySize := (WORD) nKeySize
             ENDIF
             IF SELF:_KeyExprType == __UsualType.String
-                IF SELF:_Collation != NULL
+                IF SELF:Candidate
+                    SELF:__Compare := _compareBin
+                ELSEIF SELF:_Collation != NULL
                     IF SELF:_NullableKey
                         SELF:__Compare := _compareCollationNull
                     ELSE

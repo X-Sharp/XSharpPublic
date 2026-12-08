@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -42,6 +42,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:_ForCodeBlock := _ordCondInfo :ForBlock
             ELSE
                 hasForCond := FALSE
+            ENDIF
+            SELF:Candidate := createInfo:Candidate
+            IF SELF:Candidate .AND. !String.IsNullOrEmpty(createInfo:Collation) .AND. createInfo:Collation != "MACHINE"
+                SELF:_Collation := VfpCollation{createInfo:Collation, SELF:_oRdd:Header:CodePage:ToCodePage()}
             ENDIF
             SELF:_KeyExpr := createInfo:Expression
             IF _ordCondInfo  != NULL .AND. _ordCondInfo :ForExpression != NULL
@@ -123,7 +127,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             #ifdef SHOWTIMES
             ? DateTime.Now, "Read"
             #endif
-            IF !SELF:_Unique .AND. !SELF:_Conditional .AND. !_ordCondInfo:Scoped .AND. ! _ordCondInfo:Custom
+            IF !SELF:Candidate .AND. !SELF:_Unique .AND. !SELF:_Conditional .AND. !_ordCondInfo:Scoped .AND. ! _ordCondInfo:Custom
                 isOk := SELF:_CreateNormalIndex()
             ELSE
                 isOk := SELF:_CreateUnique(_ordCondInfo )
@@ -132,7 +136,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ? DateTime.Now, "Sort, # of keys", _sorter:_dataBuffer:Count
             #endif
             IF isOk
-                IF _sorter:Ascii
+                IF SELF:Candidate .OR. _sorter:Ascii
                     ic := CdxSortCompareAscii{SELF:_oRdd, _sorter}
                 ELSE
                     ic := CdxSortCompareDefault{SELF:_oRdd, _sorter}
@@ -171,7 +175,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         PRIVATE METHOD _sortGetRecord() AS LOGIC
             // Get Key Values
             SELF:_oRdd:ReadRecord()
-            VAR result := SELF:getKeyValue(_sorter:SourceIndex, _newvalue:Key)
+            VAR result := IIF(SELF:Candidate, SELF:EncodeCandidate(_newvalue:Key), SELF:getKeyValue(_sorter:SourceIndex, _newvalue:Key))
             IF result
                 _sorter:Add(SortRecord{_newvalue:Key, SELF:_RecNo})
             ENDIF
@@ -191,7 +195,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF SELF:_Unique
                 options |= CdxOptions.Unique
             ENDIF
-            IF SELF:_Custom
+            IF SELF:_Custom .OR. SELF:Candidate
                 options |= CdxOptions.Custom
             ENDIF
             IF SELF:_NullableKey
@@ -203,6 +207,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 options |= CdxOptions.HasFor
             ELSE
                 SELF:_Header:ForExprLen    := 1
+            ENDIF
+            IF SELF:_Collation != NULL
+                SELF:_Header:VFPCollation := SELF:_Collation:Name
+                SELF:_Header:Signature := 2
             ENDIF
             SELF:_Header.Options := options
             RETURN SELF:_Header:Write()
@@ -488,6 +496,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL METHOD AddRecord(nRecno AS DWORD, data AS BYTE[], duplicate AS LOGIC) AS LOGIC
             // place item on current leaf node.
             // the code inside Doaction takes care of adding extra leaf pages etc.
+            IF duplicate .AND. SELF:_tag:Candidate
+                SELF:_tag:RejectCandidate(1884u, "Uniqueness of index " + SELF:_tag:OrderName + " is violated.")
+            ENDIF
             IF SELF:Unique .AND. duplicate
                 // Do not write
                 RETURN TRUE

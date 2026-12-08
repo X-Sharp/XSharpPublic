@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -167,6 +167,18 @@ BEGIN NAMESPACE XSharp.RDD
                     ENDIF
 
                     SELF:GoCold()
+                    VAR previousRecord := SELF:RecNo
+                    TRY
+                        FOREACH VAR bag IN SELF:_indexList:Bags
+                            FOREACH VAR tag IN bag:Tags
+                                IF tag:Candidate
+                                    tag:ValidateCandidateRecords()
+                                ENDIF
+                            NEXT
+                        NEXT
+                    FINALLY
+                        SELF:GoTo(previousRecord)
+                    END TRY
                     // because of caching mechanisms we have to close the indexes and reopen them after rebuilding
                     // therefor we save the names of the orderbags that are open, so we can reopen them later
                     // we also save the active order
@@ -418,6 +430,11 @@ BEGIN NAMESPACE XSharp.RDD
                     ELSE
                         info:Result := FALSE
                     ENDIF
+                CASE DbOrder_Info.DBOI_CANDIDATE
+                    info:Result := workOrder != NULL .AND. workOrder:Candidate
+                CASE DbOrder_Info.DBOI_PRIMARY
+                    info:Result := workOrder != NULL .AND. workOrder:Candidate .AND. ;
+                        SELF IS DBFVFP VAR fox .AND. fox:IsPrimaryTag(workOrder:OrderName)
                 CASE DBOI_CUSTOM
                     IF workOrder != NULL
                         LOCAL lOld AS LOGIC

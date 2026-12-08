@@ -6,7 +6,7 @@ USING XunitAssert := Xunit.Assert
 FUNCTION TestCreate() AS VOID
     TRY
     CREATE TABLE Salesman ;
-        (SalesID c(6) PRIMARY KEY, ;
+        (SalesID c(6), ;
         SaleName Character(20) )
 
     IF Used()
@@ -62,6 +62,98 @@ FUNCTION TestCreate() AS VOID
         CleanupSalesmanTable()
     END TRY
 
+    RETURN
+
+FUNCTION TestCreateKeys() AS VOID
+    TRY
+        CREATE CURSOR primary_cursor (id I PRIMARY KEY)
+        Xunit.Assert.True(FALSE, "Expected cursor PRIMARY KEY rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1580u, ex:SubCode)
+    END TRY
+    CREATE CURSOR keyrows (id I NULL UNIQUE, qty I DEFAULT 5, UNIQUE STR(qty, 8) TAG qtykey)
+    INSERT INTO keyrows VALUES (1, 7)
+    INSERT INTO keyrows (id) VALUES (2)
+    TRY
+        INSERT INTO keyrows VALUES (1, 8)
+        Xunit.Assert.True(FALSE, "Expected duplicate rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    TRY
+        INSERT INTO keyrows VALUES (NULL, 8)
+        Xunit.Assert.True(FALSE, "Expected NULL key rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1886u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(2, (INT)RecCount())
+    TRY
+        UPDATE keyrows SET id = 3, qty = 7 WHERE id == 2
+        Xunit.Assert.True(FALSE, "Expected duplicate expression key rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    GO 2
+    Xunit.Assert.Equal(2, (INT)FieldGet(1))
+    Xunit.Assert.Equal(5, (INT)FieldGet(2))
+    UPDATE keyrows SET qty = 5 WHERE id == 2
+    GO 1
+    DELETE
+    SetDeleted(TRUE)
+    TRY
+        INSERT INTO keyrows VALUES (1, 8)
+        Xunit.Assert.True(FALSE, "Expected deleted row to retain its key")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    SetDeleted(FALSE)
+    Xunit.Assert.True(OrdListRebuild())
+    TRY
+        CREATE CURSOR keyrows (id I, UNIQUE missing_key TAG badkey)
+        Xunit.Assert.True(FALSE, "Expected invalid key expression")
+    CATCH AS Error
+        Xunit.Assert.True(Used("keyrows"))
+        Xunit.Assert.Equal(2, (INT)RecCount("keyrows"))
+    END TRY
+
+    CREATE TABLE keyfree FREE (id I UNIQUE)
+    INSERT INTO keyfree VALUES (1)
+    VAR freePath := (STRING)DbInfo(DBI_FULLPATH)
+    USE IN keyfree
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", freePath, "keyfree", TRUE, FALSE))
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", freePath, "keypeer", TRUE, FALSE))
+    INSERT INTO keyfree VALUES (2)
+    TRY
+        INSERT INTO keypeer VALUES (2)
+        Xunit.Assert.True(FALSE, "Expected candidate tag enforcement after reopen")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(2, (INT)RecCount())
+
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "KeySchema.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("KeySchema")
+    CREATE TABLE keytable (id I PRIMARY KEY, long_code_value C(8), ;
+        UNIQUE long_code_value TAG code COLLATE "GENERAL")
+    VAR entry := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("keytable")
+    Xunit.Assert.Equal("id", entry:Properties:GetValue<STRING>(XSharp.RDD.DatabasePropertyType.PrimaryKey), StringComparer.OrdinalIgnoreCase)
+    Xunit.Assert.Equal(2, entry:Indexes:Count)
+    INSERT INTO keytable VALUES (1, "abc")
+    TRY
+        INSERT INTO keytable VALUES (1, "different")
+        Xunit.Assert.True(FALSE, "Expected duplicate primary key rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    TRY
+        INSERT INTO keytable VALUES (2, "ABC")
+        Xunit.Assert.True(FALSE, "Expected collation equivalent key rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(1, (INT)RecCount())
     RETURN
 
 FUNCTION TestCreateChecks() AS VOID
@@ -430,11 +522,11 @@ FUNCTION TestCreateTables() AS VOID
         RuntimeState.AutoOrder := previousAutoOrder
     END TRY
 
-    CREATE TABLE Customers (CustId I PRIMARY KEY, CustName C(20))
+    CREATE TABLE Customers FREE (CustId I, CustName C(20))
     INSERT INTO Customers VALUES (1, "Microsoft")
     INSERT INTO Customers VALUES (2, "Google")
 
-    CREATE TABLE Orders (OrderId I PRIMARY KEY, CustId I, OrderAmt Y, OrderQty I, OrderCode C(8))
+    CREATE TABLE Orders FREE (OrderId I, CustId I, OrderAmt Y, OrderQty I, OrderCode C(8))
     INSERT INTO Orders VALUES (1, 1, 100, 10, "19010101")
     INSERT INTO Orders VALUES (2, 1, 200, 20, "19010202")
     INSERT INTO Orders VALUES (3, 2, 200, 20, "19010202")

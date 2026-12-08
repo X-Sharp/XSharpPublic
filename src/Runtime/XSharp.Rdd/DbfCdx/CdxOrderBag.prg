@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -102,6 +102,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             VAR oTag := SELF:_FindTagByName(cTag)
             VAR lOk := TRUE
             IF oTag != NULL_OBJECT
+                IF oTag:Candidate
+                    THROW Error{"Cannot replace key constraint tag " + cTag}
+                ENDIF
                 VAR last := SELF:_tagList:Tags:Count == 1
                 SELF:Destroy(oTag)
                 IF last

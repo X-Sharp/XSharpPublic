@@ -662,10 +662,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 aLongNames:Add(cFieldAlias)
             NEXT
 
+            VAR keys := BuildCreateKeys(oTable)
             VAR fieldProperties := oTable:Columns:Select({col => BuildWriteProperties(col:DefaultValue, col:RuleExpression, col:RuleText)}):ToArray()
             VAR recordProperties := BuildWriteProperties(NULL, oTable:RuleExpression?:ToString(), oTable:RuleText)
             IF !oTable:IsCursor
-                CreatePersistentTable(oTable, fields, aLongNames, fieldProperties, recordProperties)
+                CreatePersistentTable(oTable, fields, aLongNames, fieldProperties, recordProperties, keys)
                 RETURN TRUE
             ENDIF
             VAR cTable := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
@@ -675,9 +676,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL existed := File.Exists(cFullPath) AS LOGIC
             LOCAL initialized := FALSE AS LOGIC
             LOCAL ownsAlias := FALSE AS LOGIC
+            LOCAL restorePrevious := NULL AS System.Action
+            LOCAL oldTemporaryPath := "" AS STRING
             TRY
-                IF RuntimeState.Workareas:FindAlias(cAlias) != 0
-                    DbCloseArea(cAlias)
+                VAR previous := SqlWorkarea.TryGetRdd(cAlias)
+                IF previous != NULL
+                    restorePrevious := CaptureMutationArea(previous)
+                    IF previous:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR temporary .AND. temporary
+                        oldTemporaryPath := (STRING)previous:Info(DBI_FULLPATH, NULL)
+                        previous:Info(DBI_ISTEMPORARY, FALSE)
+                    ENDIF
+                    CloseMutationArea(cAlias)
                 ENDIF
                 ownsAlias := TRUE
                 IF !DbCreate(cTable, ToLegacySchema(fields), "DBFVFP", TRUE, cAlias)
@@ -700,12 +709,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         ENDIF
                     NEXT
                     ApplyCursorFieldNames(rdd, fields)
+                    CreateCandidateTags(rdd, cFullPath, keys)
                     IF rdd IS IVfpWriteRules VAR rules
                         rules:RecordRuleProperties := recordProperties
                     ENDIF
                     DbInfo(DBI_ISTEMPORARY, TRUE)
                 ENDIF
                 initialized := TRUE
+                IF !String.IsNullOrEmpty(oldTemporaryPath)
+                    SqlTableFiles.CloseAndDeleteCursor("", oldTemporaryPath)
+                ENDIF
             FINALLY
                 IF !initialized
                     TRY
@@ -717,13 +730,88 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                             ENDIF
                         ENDIF
                     FINALLY
-                        areaScope:Restore()
+                        TRY
+                            restorePrevious?:Invoke()
+                        FINALLY
+                            areaScope:Restore()
+                        END TRY
                     END TRY
                 ENDIF
             END TRY
             RETURN TRUE
         ENDIF
         RETURN FALSE
+
+    PRIVATE STATIC METHOD BuildCreateKeys(table AS FoxCreateTableContext) AS List<FoxKeyContext>
+        VAR keys := List<FoxKeyContext>{}
+        FOREACH VAR column IN table:Columns
+            IF column:PrimaryKey .OR. column:IsUnique
+                VAR key := FoxKeyContext{}
+                key:Tag := column:Alias
+                key:Expression := column:Alias
+                key:Primary := column:PrimaryKey
+                key:Collation := column:KeyCollation
+                keys:Add(key)
+            ENDIF
+        NEXT
+        keys:AddRange(table:Keys)
+        VAR names := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        LOCAL hasPrimary := FALSE AS LOGIC
+        FOREACH VAR key IN keys
+            IF key:Primary
+                IF table:IsCursor
+                    THROW CreateKeyError(1580u, "PRIMARY KEY requires a database table")
+                ENDIF
+                IF hasPrimary
+                    THROW Error{"Only one PRIMARY KEY is allowed"}
+                ENDIF
+                hasPrimary := TRUE
+            ENDIF
+            IF String.IsNullOrEmpty(key:Tag)
+                VAR column := table:Columns:FirstOrDefault({col => String.Equals(col:Alias, key:Expression, StringComparison.OrdinalIgnoreCase)})
+                IF column == NULL
+                    THROW Error{"A computed key requires a TAG name"}
+                ENDIF
+                key:Tag := column:Alias
+            ENDIF
+            IF key:Tag:Length > 10
+                THROW CreateKeyError(1888u, "Tag name is too long: " + key:Tag)
+            ENDIF
+            IF !names:Add(key:Tag)
+                THROW Error{"Duplicate key tag: " + key:Tag}
+            ENDIF
+            IF String.IsNullOrWhiteSpace(key:Collation)
+                key:Collation := RuntimeState.GetValue<STRING>(Set.CollateFox)
+            ENDIF
+            key:Collation := key:Collation?:ToUpperInvariant()
+        NEXT
+        RETURN keys
+
+    PRIVATE STATIC METHOD CreateKeyError(code AS DWORD, message AS STRING) AS Error
+        VAR failure := Error{message}
+        failure:SubCode := code
+        RETURN failure
+
+    PRIVATE STATIC METHOD CreateCandidateTags(rdd AS IRdd, path AS STRING, keys AS List<FoxKeyContext>) AS VOID
+        IF keys:Count == 0
+            RETURN
+        ENDIF
+        FOREACH VAR key IN keys
+            VAR info := DbOrderCreateInfo{}
+            info:BagName := Path.ChangeExtension(path, ".cdx")
+            info:Order := key:Tag
+            info:Expression := key:Expression
+            info:Candidate := TRUE
+            info:Collation := key:Collation
+            RuntimeState.LastRddError := NULL
+            IF !rdd:OrderCreate(info)
+                SqlWorkarea.ThrowRddError("CREATE key", rdd:Alias)
+            ENDIF
+        NEXT
+        VAR noOrder := DbOrderInfo{}
+        noOrder:Order := 0
+        rdd:OrderListFocus(noOrder)
+        RETURN
 
     PRIVATE STATIC METHOD BuildWriteProperties(defaultValue AS STRING, rule AS STRING, ruleText AS STRING) AS DatabasePropertyCollection
         IF String.IsNullOrWhiteSpace(defaultValue) .AND. String.IsNullOrWhiteSpace(rule)
@@ -743,12 +831,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD CreatePersistentTable(table AS FoxCreateTableContext, ;
         fields AS List<SqlFieldDefinition>, longNames AS List<STRING>, fieldProperties AS DatabasePropertyCollection[], ;
-        recordProperties AS DatabasePropertyCollection) AS VOID
+        recordProperties AS DatabasePropertyCollection, keys AS List<FoxKeyContext>) AS VOID
         VAR path := SqlTableFiles.ResolveTablePath(table:Name)
         VAR aliasName := Path.GetFileNameWithoutExtension(table:Name)
         VAR tableName := IIF(String.IsNullOrEmpty(table:LongName), aliasName, table:LongName)
         VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+        VAR primary := keys:FirstOrDefault({key => key:Primary})
         IF (database == NULL .OR. table:Free)
+            IF primary != NULL
+                THROW CreateKeyError(1580u, "PRIMARY KEY requires a database table")
+            ENDIF
             IF recordProperties != NULL .OR. table:Columns:Any({col => !String.IsNullOrEmpty(col:RuleExpression)})
                 VAR failure := Error{"CHECK requires a database table or cursor"}
                 failure:SubCode := 1580u
@@ -762,6 +854,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             FindRegistrationByPath(database, path) != NULL)
             THROW Error{"A database table already uses the name or path " + tableName}
         ENDIF
+        IF primary != NULL
+            IF recordProperties == NULL
+                recordProperties := DatabasePropertyCollection{}
+            ENDIF
+            // VFP requires this marker for primary-key tables in the DBC.
+            recordProperties:Add(DatabasePropertyType.Class, (BYTE)1)
+            recordProperties:Add(DatabasePropertyType.PrimaryKey, primary:Tag)
+        ENDIF
         VAR areaScope := SqlWorkAreaScope.Capture()
         VAR token := SqlTemporaryNames.NewToken()
         VAR swap := SqlTableFileSwap{path, ".fpt", token, "_SQLCREATE"}
@@ -774,6 +874,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 THROW Error{"Could not stage " + table:Name}
             ENDIF
             InitializeAutoIncrementColumns(table, stageAlias)
+            IF database == NULL .OR. table:Free
+                CreateCandidateTags(SqlWorkarea.GetRddRequired(stageAlias, "staged table"), swap:NewFile, keys)
+            ENDIF
             CloseMutationArea(stageAlias)
 
             VAR previous := SqlWorkarea.TryGetRdd(aliasName)
@@ -787,9 +890,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             swap:InstallStagedFiles()
             opening := TRUE
-            LOCAL openResult := { => OpenCreatedTable(table, path, aliasName) } AS System.Action
+            LOCAL openResult := { =>
+                OpenCreatedTable(table, path, aliasName)
+                IF database != NULL .AND. !table:Free .AND. keys:Count != 0
+                    // The linked work area can resolve DBC field names in key expressions.
+                    swap:ReplacementCdxInstalled := TRUE
+                    CreateCandidateTags(SqlWorkarea.GetRddRequired(aliasName, "created database table"), path, keys)
+                ENDIF
+            } AS System.Action
             IF database != NULL .AND. !table:Free
-                XSharp.RDD.DbcManager.ReplaceTableRegistration(database, NULL, path, tableName, longNames, openResult, fieldProperties, recordProperties)
+                XSharp.RDD.DbcManager.ReplaceTableRegistration(database, NULL, path, tableName, longNames, openResult, fieldProperties, recordProperties, keys:Select({key => key:Tag}):ToList())
             ELSE
                 openResult()
             ENDIF

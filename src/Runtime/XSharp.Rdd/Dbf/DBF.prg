@@ -354,74 +354,86 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                     ENDIF
                     IF isOK
                         VAR nCount := SELF:_calculateRecCount()+1
-                        LOCAL stagedBuffer AS BYTE[]
-                        LOCAL exhaustedField AS DbfAutoIncrementColumn
-                        LOCAL prepared := FALSE AS LOGIC
+                        LOCAL indexWrite := NULL AS IDisposable
                         TRY
-                            stagedBuffer := SELF:_PrepareAutoIncrementRecord(OUT exhaustedField)
-                            IF exhaustedField == NULL
-                                stagedBuffer := SELF:_ApplyAppendDefaults(stagedBuffer, supplied)
-                                prepared := TRUE
-                            ENDIF
-                        FINALLY
-                            IF !prepared
-                                TRY
-                                    IF ownsRecordLock
-                                        SELF:_unlockRecord(nCount)
-                                    ENDIF
-                                FINALLY
-                                    IF SELF:_HeaderLocked
-                                        SELF:AppendLock(DbLockMode.UnLock)
-                                    ENDIF
-                                END TRY
-                            ENDIF
-                        END TRY
-                        IF exhaustedField != NULL
-                            SELF:GoTo(0)
-                            SELF:_dbfError(Subcodes.ERDD_DATAWIDTH, EG_NUMOVERFLOW, "Append", ;
-                                i"Auto-increment counter for '{exhaustedField:Name}' is exhausted")
-                            RETURN FALSE
-                        ENDIF
-                        isOK := SELF:_UpdateRecCount(nCount) // writes the reccount to the header as well
-                        IF isOK
-                            SELF:_RecNo         := nCount
-                            Array.Copy(stagedBuffer, SELF:_RecordBuffer, SELF:_RecordLength)
-                            FOREACH oFld AS RddFieldInfo IN _Fields
-                                IF oFld IS DbfColumn VAR column .AND. !(column IS DbfAutoIncrementColumn)
-                                    column:NewRecord(SELF:_RecordBuffer)
+                            LOCAL stagedBuffer AS BYTE[]
+                            LOCAL exhaustedField AS DbfAutoIncrementColumn
+                            LOCAL prepared := FALSE AS LOGIC
+                            TRY
+                                indexWrite := SELF:_BeginAppendIndexWrite()
+                                stagedBuffer := SELF:_PrepareAutoIncrementRecord(OUT exhaustedField)
+                                IF exhaustedField == NULL
+                                    stagedBuffer := SELF:_ApplyAppendDefaults(stagedBuffer, supplied)
+                                    prepared := TRUE
                                 ENDIF
-                            NEXT
-                            isOK := SELF:_writeRecord()
-                        ENDIF
-                        IF isOK .AND. SELF:_Shared
-                            isOK := SELF:_putEndOfFileMarker()
-                        ENDIF
-                        IF isOK
-                            // Now, update state
-                            SELF:_SetEOF(FALSE)
-                            SELF:BoF            := FALSE
-                            SELF:_Deleted       := FALSE
-                            SELF:_BufferValid   := TRUE
-                            SELF:_isValid       := TRUE
-                            SELF:_NewRecord     := TRUE
-                            SELF:_wasChanged    := TRUE
-                            // Mark RecordBuffer as Hot
-                            SELF:_Hot           := TRUE
-                        ENDIF
-                        // Release the header lock even if a write failed.
-                        IF SELF:_HeaderLocked
+                            FINALLY
+                                IF !prepared
+                                    TRY
+                                        IF ownsRecordLock
+                                            SELF:_unlockRecord(nCount)
+                                        ENDIF
+                                    FINALLY
+                                        IF SELF:_HeaderLocked
+                                            SELF:AppendLock(DbLockMode.UnLock)
+                                        ENDIF
+                                    END TRY
+                                ENDIF
+                            END TRY
+                            IF exhaustedField != NULL
+                                SELF:GoTo(0)
+                                SELF:_dbfError(Subcodes.ERDD_DATAWIDTH, EG_NUMOVERFLOW, "Append", ;
+                                    i"Auto-increment counter for '{exhaustedField:Name}' is exhausted")
+                                RETURN FALSE
+                            ENDIF
+                            isOK := SELF:_UpdateRecCount(nCount) // writes the reccount to the header as well
                             IF isOK
+                                SELF:_RecNo         := nCount
+                                Array.Copy(stagedBuffer, SELF:_RecordBuffer, SELF:_RecordLength)
+                                FOREACH oFld AS RddFieldInfo IN _Fields
+                                    IF oFld IS DbfColumn VAR column .AND. !(column IS DbfAutoIncrementColumn)
+                                        column:NewRecord(SELF:_RecordBuffer)
+                                    ENDIF
+                                NEXT
+                                isOK := SELF:_writeRecord()
+                            ENDIF
+                            IF isOK .AND. SELF:_Shared
+                                isOK := SELF:_putEndOfFileMarker()
+                            ENDIF
+                            IF isOK
+                                // Now, update state
+                                SELF:_SetEOF(FALSE)
+                                SELF:BoF            := FALSE
+                                SELF:_Deleted       := FALSE
+                                SELF:_BufferValid   := TRUE
+                                SELF:_isValid       := TRUE
+                                SELF:_NewRecord     := TRUE
+                                SELF:_wasChanged    := TRUE
+                                // Mark RecordBuffer as Hot
+                                SELF:_Hot           := TRUE
+                            ENDIF
+                            // Release the header lock even if a write failed.
+                            IF isOK .AND. (SELF:_HeaderLocked .OR. indexWrite != NULL)
                                 isOK := SELF:GoCold()
                             ENDIF
-                            VAR unlockOk := SELF:AppendLock( DbLockMode.UnLock )
-                            isOK := isOK .AND. unlockOk
-                        ENDIF
+                        FINALLY
+                            TRY
+                                indexWrite?:Dispose()
+                            FINALLY
+                                IF SELF:_HeaderLocked
+                                    VAR unlockOk := SELF:AppendLock(DbLockMode.UnLock)
+                                    isOK := isOK .AND. unlockOk
+                                ENDIF
+                            END TRY
+                        END TRY
                     ENDIF
                 ENDIF
             END LOCK
         ENDIF
         //
         RETURN isOK
+
+    PROTECTED VIRTUAL METHOD _BeginAppendIndexWrite() AS IDisposable
+        RETURN NULL
 
     PROTECTED VIRTUAL METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
         RETURN buffer

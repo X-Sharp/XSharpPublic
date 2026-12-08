@@ -84,12 +84,12 @@ CLASS XSharp.RDD.DatabasePropertyCollection INHERIT Dictionary<DatabasePropertyT
                     SELF:Add(dbProp, nValue)
                 CASE "C"
                     if pos+len <= bProps:Length
-                    VAR strValue := RuntimeState.WinEncoding:GetString(bProps, pos+7, len-7)
+                    VAR strValue := RuntimeState.WinEncoding:GetString(bProps, pos+7, len-7):TrimEnd((CHAR)0)
                         SELF:Add(dbProp, strValue)
                     endif
                 OTHERWISE
                     if pos+len <= bProps:Length
-                        VAR strValue := RuntimeState.WinEncoding:GetString(bProps, pos+7, len-7)
+                        VAR strValue := RuntimeState.WinEncoding:GetString(bProps, pos+7, len-7):TrimEnd((CHAR)0)
                         SELF:Add(dbProp, strValue)
                     endif
                 END SWITCH
@@ -124,11 +124,12 @@ CLASS XSharp.RDD.DatabasePropertyCollection INHERIT Dictionary<DatabasePropertyT
                 LOCAL oData := SELF[key] AS OBJECT
                 IF oData IS STRING var sData
                     VAR bytes := RuntimeState.WinEncoding:GetBytes(sData)
-                    nLen += bytes:Length
+                    nLen += bytes:Length + 1
                     oWriter:Write(nLen)
                     oWriter:Write(bTrue)
                     oWriter:Write(SwapBytes(nType))
                     oWriter:Write(bytes)
+                    oWriter:Write((BYTE)0)
 
                 ELSEIF oData IS LONG VAR liValue
                     nLen    += 4

@@ -238,6 +238,8 @@ END CLASS
 
 /// <include file="XSharp.Core.Docs.xml" path="doc/DbOrderCreateInfo/*" />
 CLASS DbOrderCreateInfo
+    PUBLIC Candidate AS LOGIC
+    PUBLIC Collation AS STRING
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbOrderCreateInfo.BagName/*" />
 	PUBLIC BagName		AS STRING
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbOrderCreateInfo.Order/*" />

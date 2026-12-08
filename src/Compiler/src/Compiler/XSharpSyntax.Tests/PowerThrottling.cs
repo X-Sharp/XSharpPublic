@@ -32,6 +32,28 @@ namespace XSharp.Syntax.Tests
         /// <summary>True when the opt-out succeeded (always false outside Windows).</summary>
         public static bool OptedOut { get; private set; }
 
+        /// <summary>
+        /// True when the system reports the power throttling state of a process. Windows Server 2022 (the build server)
+        /// accepts the opt-out but does not report it: GetProcessInformation(ProcessPowerThrottling) fails before Windows 11
+        /// (build 22000). From build 22000 on this is true even when the query fails, so that a failure there is seen.
+        /// </summary>
+        public static bool CanQuery
+        {
+            get
+            {
+                if (!OperatingSystem.IsWindows())
+                {
+                    return false;
+                }
+                if (Environment.OSVersion.Version.Build >= 22000)
+                {
+                    return true;
+                }
+                var state = new PowerThrottlingState { Version = PowerThrottlingCurrentVersion };
+                return GetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, ref state, (uint)Marshal.SizeOf<PowerThrottlingState>());
+            }
+        }
+
         [ModuleInitializer]
         internal static void OptOut()
         {
@@ -64,6 +86,10 @@ namespace XSharp.Syntax.Tests
                 return;
             }
             Assert.True(PowerThrottling.OptedOut, "SetProcessInformation(ProcessPowerThrottling) failed");
+            if (!PowerThrottling.CanQuery)
+            {
+                return;
+            }
             var state = new PowerThrottling.PowerThrottlingState { Version = 1 };
             Assert.True(PowerThrottling.GetProcessInformation(PowerThrottling.GetCurrentProcess(), 4, ref state, (uint)Marshal.SizeOf<PowerThrottling.PowerThrottlingState>()));
             Assert.Equal(1u, state.ControlMask & 1u);

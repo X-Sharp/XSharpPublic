@@ -12,14 +12,19 @@
     <Project Path="Compiler/src/Compiler/XSharpSyntax.Diff/XSharpSyntax.Diff.csproj">
       <BuildDependency Project="Compiler/src/Compiler/XSharpSyntax.Ide/XSharpSyntax.Ide.csproj" />
     </Project>
+    <Project Path="Compiler/src/Compiler/XSharpSyntax.Color/XSharpSyntax.Color.csproj">
+      <BuildDependency Project="Compiler/src/Compiler/XSharpSyntax.Ide/XSharpSyntax.Ide.csproj" />
+    </Project>
     <Project Path="Compiler/src/Compiler/XSharpSyntax.Bench/XSharpSyntax.Bench.csproj">
       <BuildDependency Project="Compiler/src/Compiler/XSharpCodeAnalysis/XSharpCodeAnalysis.csproj" />
+      <BuildDependency Project="Compiler/src/Compiler/XSharpSyntax.Color/XSharpSyntax.Color.csproj" />
     </Project>
     <Project Path="Compiler/src/Compiler/XSharpSyntax.Tests/XSharpSyntax.Tests.csproj">
       <BuildDependency Project="Compiler/src/Compiler/XSharpSyntax.Ide/XSharpSyntax.Ide.csproj" />
       <BuildDependency Project="Compiler/src/Compiler/XSharpSyntax.Bench/XSharpSyntax.Bench.csproj" />
     </Project>
   </Folder>
+  <Folder Name="/XSharp/" />
   <Folder Name="/XSharp/Compiler/">
     <Project Path="Compiler/src/Compiler/XSharpCodeAnalysis/XSharpCodeAnalysis.csproj" />
   </Folder>

@@ -990,7 +990,7 @@ CLASS XProject
                 endif
             next
         endif
-        SELF:LogTypeMessage(ie"FindFunction {name}, result {iif (xmembers != NULL, xmembers[0].FullName, \"not found\")} ")
+        SELF:LogTypeMessage(ie"FindFunction {name}, result {iif (xmembers.Count > 0, xmembers[0].FullName, \"not found\")} ")
         RETURN xmembers
 
     METHOD FindGlobalOrDefine(name AS STRING, lRecursive := TRUE AS LOGIC) AS IXMemberSymbol

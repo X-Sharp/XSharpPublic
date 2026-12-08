@@ -567,8 +567,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             NEXT
             FOR LOCAL i := 0 AS INT TO projections:Count - 1
-                IF !String.IsNullOrEmpty(projections[i]:OutputName) .AND. ;
-                   nameExpression:Name:Equals(projections[i]:OutputName, StringComparison.OrdinalIgnoreCase)
+                IF !String.IsNullOrEmpty(projections[i]:LongOutputName) .AND. ;
+                   nameExpression:Name:Equals(projections[i]:LongOutputName, StringComparison.OrdinalIgnoreCase)
                     RETURN i + 1
                 ENDIF
             NEXT
@@ -1032,6 +1032,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         // Set the result table as the current work area, positioned at record 1.
         VAR resultRdd := SqlWorkarea.GetRddRequired(outputPlan:ResultTable, "SELECT result cursor")
+        ApplyCursorFieldNames(resultRdd, outputPlan:FieldList)
         SqlWorkarea.SelectAreaFast(resultRdd:Area)
         resultRdd:GoTop()
         SetSqlTally(outputPlan:WrittenRowCount)

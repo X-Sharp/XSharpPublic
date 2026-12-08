@@ -64,29 +64,26 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         LOCAL expressions := List<SqlExpressionContext>{projections:Count} AS List<SqlExpressionContext>
         LOCAL aliases := List<STRING>{projections:Count} AS List<STRING>
-        LOCAL preserveLongNames := !String.IsNullOrEmpty(selectCtx:TargetDatabase) AS LOGIC
-        LOCAL longAliases := IIF(preserveLongNames, List<STRING>{projections:Count}, NULL) AS List<STRING>
+        VAR longAliases := List<STRING>{projections:Count}
         FOREACH VAR projection IN projections
             expressions:Add(projection:Expression)
             aliases:Add(projection:Alias)
-            IF preserveLongNames
-                LOCAL longAlias := projection:Alias AS STRING
-                IF String.IsNullOrWhiteSpace(longAlias) .AND. projection:FieldDefinition != NULL .AND. ;
-                   !String.IsNullOrWhiteSpace(projection:FieldDefinition:Alias)
-                    longAlias := projection:FieldDefinition:Alias
-                ENDIF
-                longAliases:Add(longAlias)
+            LOCAL longAlias := projection:Alias AS STRING
+            IF String.IsNullOrWhiteSpace(longAlias) .AND. projection:FieldDefinition != NULL .AND. ;
+               !String.IsNullOrWhiteSpace(projection:FieldDefinition:Alias)
+                longAlias := projection:FieldDefinition:Alias
             ENDIF
+            longAliases:Add(longAlias)
         NEXT
         VAR outputNames := ResolveSelectProjectionNames(expressions, aliases)
-        LOCAL longOutputNames := IIF(preserveLongNames, ResolveSelectProjectionNames(expressions, longAliases, 0), NULL) AS List<STRING>
+        VAR longOutputNames := ResolveSelectProjectionNames(expressions, longAliases, 0)
         fieldList := SqlFieldDefinition[]{projections:Count}
 
         FOR LOCAL projectionIndex := 0 AS INT TO projections:Count - 1
             VAR projection := projections[projectionIndex]
             VAR expression := projection:Expression
             projection:OutputName := outputNames[projectionIndex]
-            projection:LongOutputName := IIF(longOutputNames != NULL, longOutputNames[projectionIndex], outputNames[projectionIndex])
+            projection:LongOutputName := longOutputNames[projectionIndex]
             VAR expressionFacts := SqlExpressionAnalysis.Analyze(expression)
             IF !expressionFacts:ContainsSubquery
                 projection:ResolvedExpression := expression:ToResolvedString(effectiveAliases)
@@ -173,7 +170,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     VAR sourceStruct := GetCachedTableStruct(currentTable, schemaCache)
                     FOR LOCAL fieldIndex := 1 AS DWORD TO sourceStruct:Length
                         LOCAL fieldInfo := sourceStruct[fieldIndex] AS SqlFieldDefinition
-                        LOCAL fieldName := (STRING)fieldInfo:Name AS STRING
+                        LOCAL fieldName := IIF(String.IsNullOrEmpty(fieldInfo:Alias), fieldInfo:Name, fieldInfo:Alias) AS STRING
                         LOCAL fieldExpression := SqlNameExpressionContext{} AS SqlNameExpressionContext
                         fieldExpression:Table := currentTable
                         fieldExpression:Name := fieldName
@@ -1247,7 +1244,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 projectionAliases:Add(NULL)
             ENDIF
         NEXT
-        VAR outputNames := ResolveSelectProjectionNames(query:SelectList, projectionAliases)
+        VAR outputNames := ResolveSelectProjectionNames(query:SelectList, projectionAliases, 0)
         FOR LOCAL i := 0 AS INT TO query:SelectList:Count - 1
             VAR outputName := outputNames[i]
             IF outputName:Equals(fieldName, StringComparison.OrdinalIgnoreCase)

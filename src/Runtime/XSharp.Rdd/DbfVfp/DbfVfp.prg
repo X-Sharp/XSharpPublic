@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -215,9 +215,18 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked
         ENDIF
         RETURN lOk
 
+    OVERRIDE METHOD FieldName(nFldPos AS INT) AS STRING
+        IF SELF:_FieldIndexValidate(nFldPos)
+            VAR field := SELF:_Fields[nFldPos - 1]
+            RETURN IIF(String.IsNullOrEmpty(field:Alias), field:Name, field:Alias)
+        ENDIF
+        RETURN String.Empty
+
     OVERRIDE METHOD FieldInfo(nFldPos AS LONG, nOrdinal AS LONG, oNewValue AS OBJECT) AS OBJECT
         IF nOrdinal == DbFieldInfo.DBS_PROPERTIES
             RETURN DbFieldInfo.DBS_FLAGS
+        ELSEIF nOrdinal == DbFieldInfo.DBS_NAME
+            RETURN SELF:FieldName((INT)nFldPos)
         ENDIF
         RETURN SUPER:FieldInfo(nFldPos, nOrdinal, oNewValue)
 

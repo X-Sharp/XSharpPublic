@@ -321,6 +321,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RunInEmbeddedSqlScope({ => TestRefactoringRegressions() }, disableOptimizations)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD LongCursorFieldNames(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestLongCursorFieldNames() }, disableOptimizations)
+            RETURN
+
         [Fact];
         PUBLIC METHOD SqlUdcCommandPrecedence() AS VOID
             RunInEmbeddedSqlScope({ => TestSqlUdcCommandPrecedence() }, FALSE)

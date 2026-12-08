@@ -84,6 +84,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
 
                 VAR resultRdd := SqlWorkarea.GetRddRequired(resultAlias, "UNION result cursor")
+                ApplyCursorFieldNames(resultRdd, mergedStruct)
                 VAR columnTypes := BuildColumnFieldTypes(mergedStruct)
                 IF selectCtx:OrderByClause:Count > 0
                     WriteOrderedUnionRows(resultRdd, mergedStruct, columnTypes, unionRows, selectCtx:OrderByClause, resolvedLongFieldNames)

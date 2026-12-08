@@ -75,6 +75,44 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN fields
 
+    INTERNAL STATIC METHOD CopyCursorFieldNames(source AS IRdd, target AS IRdd) AS VOID
+        IF target IS Workarea VAR area
+            LOCAL names := NULL AS STRING[]
+            FOR LOCAL index := 1 AS INT TO source:FieldCount
+                VAR physicalName := source:GetField(index)?:Name
+                IF !String.IsNullOrEmpty(physicalName) .AND. source:FieldIndex(physicalName) != index
+                    names := STRING[]{source:FieldCount}
+                    EXIT
+                ENDIF
+            NEXT
+            IF names != NULL
+                FOR LOCAL index := 1 AS INT TO source:FieldCount
+                    names[index] := source:FieldName(index)
+                NEXT
+                FOR LOCAL index := 1 AS INT TO names:Length
+                    area:FieldInfo(index, DbFieldInfo.DBS_ALIAS, names[index])
+                NEXT
+            ENDIF
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD ApplyCursorFieldNames(rdd AS IRdd, fields AS IEnumerable<SqlFieldDefinition>) AS VOID
+        IF rdd IS Workarea VAR area
+            VAR names := List<STRING>{rdd:FieldCount}
+            LOCAL needsMapping := FALSE AS LOGIC
+            FOREACH VAR field IN fields
+                VAR name := IIF(String.IsNullOrEmpty(field:Alias), field:Name, field:Alias)
+                needsMapping := needsMapping .OR. !String.Equals(name, field:Name, StringComparison.OrdinalIgnoreCase)
+                names:Add(name)
+            NEXT
+            IF needsMapping
+                FOR LOCAL index := 1 AS INT TO names:Count
+                    area:FieldInfo(index, DbFieldInfo.DBS_ALIAS, names[index - 1])
+                NEXT
+            ENDIF
+        ENDIF
+        RETURN
+
     INTERNAL STATIC METHOD ToLegacySchema(fields AS IEnumerable<SqlFieldDefinition>) AS ARRAY
         LOCAL schema := {} AS ARRAY
         FOREACH VAR field IN fields
@@ -514,6 +552,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                         opened := FALSE
                     END TRY
                     IF opened
+                        FoxEmbeddedSQL.CopyCursorFieldNames(baseRdd, SqlWorkarea.GetRddRequired(cloneAlias, "SQL source clone"))
                         IF !String.IsNullOrWhiteSpace(filterText)
                             VAR cloneRdd := SqlWorkarea.TryGetRdd(cloneAlias)
                             SqlWorkarea.SelectAreaFast(cloneRdd:Area)
@@ -551,6 +590,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 THROW Error{"Could not create temporary snapshot for source: " + baseRdd:Alias}
             ENDIF
             VAR cloneRdd := SqlWorkarea.GetRddRequired(cloneAlias, "source snapshot")
+            FoxEmbeddedSQL.CopyCursorFieldNames(baseRdd, cloneRdd)
             LOCAL fieldCount := baseRdd:FieldCount AS INT
             baseRdd:GoTop()
             DO WHILE !baseRdd:EoF

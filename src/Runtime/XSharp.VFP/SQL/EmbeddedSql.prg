@@ -348,6 +348,7 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
                     "QUERYRESULT", AllTrim(oContext:TargetCursor)) AS STRING
                 IF !String.IsNullOrEmpty(oContext:TargetCursor) .AND. !oContext:TargetCursorReadWrite
                     VAR cursorRdd := SqlWorkarea.GetRddRequired(finalAlias, "SELECT read-only cursor")
+                    VAR cursorSchema := FoxEmbeddedSQL.ReadSqlSchema(cursorRdd)
                     LOCAL cursorArea := cursorRdd:Area AS DWORD
                     LOCAL cursorPath := (STRING)cursorRdd:Info(DBI_FULLPATH, NULL) AS STRING
                     RuntimeState.Workareas:CloseArea(cursorArea)
@@ -357,6 +358,7 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
                     IF !DbUseArea(cursorArea == 0, "DBFVFP", cursorPath, finalAlias, TRUE, TRUE)
                         THROW Error{"Could not reopen SELECT cursor as read-only: " + finalAlias}
                     ENDIF
+                    FoxEmbeddedSQL.ApplyCursorFieldNames(SqlWorkarea.GetRddRequired(finalAlias, "reopened SELECT cursor"), cursorSchema)
                 ENDIF
                 VAR finalRdd := SqlWorkarea.TryGetRdd(finalAlias)
                 IF finalRdd != NULL
@@ -662,6 +664,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     DbFieldInfo(DBS_CAPTION, nI, oTable:Columns[nI - 1]:Caption)
                 NEXT
                 IF oTable:IsCursor
+                    ApplyCursorFieldNames(SqlWorkarea.GetRddRequired(cAlias, "created cursor"), fields)
                     DbInfo(DBI_ISTEMPORARY, TRUE)
                 ENDIF
                 initialized := TRUE
@@ -771,6 +774,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR shared := rdd:Shared
         VAR readOnly := (LOGIC)rdd:Info(DBI_READONLY, NULL)
         VAR temporary := rdd:Info(DBI_ISTEMPORARY, NULL)
+        VAR originalSchema := ReadSqlSchema(rdd)
         RETURN { =>
             VAR restored := SqlWorkarea.TryGetRdd(aliasName)
             IF restored == NULL
@@ -781,6 +785,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 restored := SqlWorkarea.GetRddRequired(aliasName, "restored table")
             ENDIF
             IF temporary IS LOGIC VAR wasTemporary .AND. wasTemporary
+                ApplyCursorFieldNames(restored, originalSchema)
                 restored:Info(DBI_ISTEMPORARY, TRUE)
             ENDIF
             restored:GoTo(record)
@@ -1077,7 +1082,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             StageAlteredTable(fileSwap, newStruct, tempAlias, table:Name)
             fileSwap:InstallStagedFiles()
             opening := TRUE
-            SyncAlteredTableMetadata(table, oldFile, linkedDbc, index, oldFields, wasTemporary)
+            SyncAlteredTableMetadata(table, oldFile, linkedDbc, index, oldFields, wasTemporary, newStruct)
             fileSwap:CommitBackups()
             areaScope:Restore()
             RETURN TRUE
@@ -1184,7 +1189,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD SyncAlteredTableMetadata(table AS FoxAlterTableContext, ;
-        oldFile AS STRING, linkedDbc AS STRING, index AS LONG, oldFields AS RddFieldInfo[], wasTemporary AS LOGIC) AS VOID
+        oldFile AS STRING, linkedDbc AS STRING, index AS LONG, oldFields AS RddFieldInfo[], wasTemporary AS LOGIC, newStruct AS List<SqlFieldDefinition>) AS VOID
         IF !String.IsNullOrEmpty(linkedDbc)
             IF !DbUseArea(TRUE, "DBFVFP", oldFile, table:Name, FALSE, FALSE)
                 THROW Error{"Could not reopen altered table: " + table:Name}
@@ -1207,15 +1212,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 XSharp.RDD.DbcManager.ChangeTableFieldRegistration(database, registered:ObjectName, table:ColumnInfo:Alias, ;
                     IIF(table:Mode == FoxAlterMode.DropColumn, (INT)index, 0), ;
-                    { => OpenAlteredTable(table, oldFile, oldFields, wasTemporary) })
+                    { => OpenAlteredTable(table, oldFile, oldFields, wasTemporary, newStruct) })
                 RETURN
             ENDIF
         ENDIF
-        OpenAlteredTable(table, oldFile, oldFields, wasTemporary)
+        OpenAlteredTable(table, oldFile, oldFields, wasTemporary, newStruct)
         RETURN
 
     PRIVATE STATIC METHOD OpenAlteredTable(table AS FoxAlterTableContext, oldFile AS STRING, ;
-        oldFields AS RddFieldInfo[], wasTemporary AS LOGIC) AS VOID
+        oldFields AS RddFieldInfo[], wasTemporary AS LOGIC, newStruct AS List<SqlFieldDefinition>) AS VOID
         LOCAL column := table:ColumnInfo AS FoxColumnContext
         IF !DbUseArea(TRUE, "DBFVFP", oldFile, table:Name, FALSE, FALSE)
             THROW Error{"Could not reopen altered table with updated metadata: " + table:Name}
@@ -1233,6 +1238,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             NEXT
         ENDIF
         IF wasTemporary
+            ApplyCursorFieldNames(oRdd, newStruct)
             oRdd:Info(DBI_ISTEMPORARY, TRUE)
         ENDIF
         RETURN

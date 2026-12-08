@@ -6867,11 +6867,11 @@ FUNCTION TestSelectProjectionNaming() AS VOID
         Xunit.Assert.Equal("EXP_1", FieldName(8))
         DbCloseArea("naming_res")
 
-        // 3. Single COUNT(*) gets CNT; duplicate 10-char aggregate names get truncated _A/_B suffixes.
+        // 3. Single COUNT(*) gets CNT; duplicate aggregate names keep the full name with _A/_B suffixes.
         SELECT COUNT(*), SUM(Amount), SUM(Amount) FROM naming_src INTO CURSOR naming_res
         Xunit.Assert.Equal("CNT", FieldName(1))
-        Xunit.Assert.Equal("SUM_AMOU_A", FieldName(2))
-        Xunit.Assert.Equal("SUM_AMOU_B", FieldName(3))
+        Xunit.Assert.Equal("SUM_AMOUNT_A", FieldName(2))
+        Xunit.Assert.Equal("SUM_AMOUNT_B", FieldName(3))
         DbCloseArea("naming_res")
 
         // 4. Explicit EXP_1 alias preserves its name; unnamed expressions skip EXP_1.
@@ -6888,11 +6888,11 @@ FUNCTION TestSelectProjectionNaming() AS VOID
         Xunit.Assert.Equal("EXP_2", FieldName(3))
         DbCloseArea("naming_res")
 
-        // 6. Long (>10 char) alias collisions + pre-existing _A collision avoid duplicate field names.
+        // 6. Distinct long aliases can share a physical prefix.
         SELECT Id AS VeryLongName1, Id AS VeryLongName2, Id AS VeryLong_A ;
             FROM naming_src ORDER BY Id INTO CURSOR naming_res
-        Xunit.Assert.Equal("VERYLONG_B", FieldName(1))
-        Xunit.Assert.Equal("VERYLONG_C", FieldName(2))
+        Xunit.Assert.Equal("VERYLONGNAME1", FieldName(1))
+        Xunit.Assert.Equal("VERYLONGNAME2", FieldName(2))
         Xunit.Assert.Equal("VERYLONG_A", FieldName(3))
         DbCloseArea("naming_res")
 
@@ -8202,6 +8202,9 @@ FUNCTION TestSelectOptionsParity() AS VOID
         Xunit.Assert.Equal(2, rptTbl:Fields:Count)
         Xunit.Assert.Equal("VeryLongDisplayName", rptTbl:Fields[1]:ObjectName, StringComparer.OrdinalIgnoreCase)
 
+        Xunit.Assert.Equal("VeryLongDisplayName", FieldName(2), StringComparer.OrdinalIgnoreCase)
+        Xunit.Assert.Equal(2, (INT)FieldPos("VeryLongDisplayName"))
+
         // 3. Wildcard expansion from a DBC table preserves long column names into the new DBC table.
         SELECT * FROM LongReportName ORDER BY Id INTO TABLE wild_out DATABASE OptDbTwo NAME WildLongReport
         Xunit.Assert.Equal("WILDLONGREPORT", Alias():ToUpperInvariant())
@@ -8462,6 +8465,44 @@ FUNCTION TestSelectOptionsParity() AS VOID
         ENDIF
         DbSelectArea(previousArea)
     END TRY
+    RETURN
+
+FUNCTION TestLongCursorFieldNames() AS VOID
+    CREATE CURSOR long_source (customer_name C(10), customer_nickname C(10))
+    INSERT INTO long_source (customer_name, customer_nickname) VALUES ("Alice", "Al")
+    Xunit.Assert.Equal("CUSTOMER_NAME", FieldName(1))
+    Xunit.Assert.Equal("CUSTOMER_NICKNAME", FieldName(2))
+
+    SELECT customer_name, customer_nickname FROM long_source INTO CURSOR long_result
+    Xunit.Assert.Equal("CUSTOMER_NAME", FieldName(1))
+    Xunit.Assert.Equal("CUSTOMER_NICKNAME", FieldName(2))
+    Xunit.Assert.Equal(1, (INT)FieldPos("Customer_Name"))
+    Xunit.Assert.Equal(0, (INT)FieldPos("CUSTOMER_N"))
+    VAR schema := DbStruct()
+    Xunit.Assert.Equal("CUSTOMER_NAME", (STRING)schema[1, 1])
+    Xunit.Assert.Equal("CUSTOMER_NICKNAME", (STRING)schema[2, 1])
+    Xunit.Assert.Equal("Alice", AllTrim((STRING)long_result->customer_name))
+
+    SELECT *, customer_name AS customer_n FROM long_result INTO CURSOR long_result READWRITE
+    Xunit.Assert.Equal(3, (INT)FieldPos("customer_n"))
+    SELECT r.customer_name, r.customer_nickname FROM long_result r ;
+        UNION ALL SELECT customer_name, customer_nickname FROM long_source ;
+        ORDER BY customer_name INTO CURSOR long_union
+    Xunit.Assert.Equal("CUSTOMER_NAME", FieldName(1))
+    Xunit.Assert.Equal("CUSTOMER_NICKNAME", FieldName(2))
+    VerifyTable(2, "UNION preserves logical names and values", TRUE, {{"Alice", "Al"}, {"Alice", "Al"}})
+
+    SELECT * FROM long_result
+    Xunit.Assert.Equal("CUSTOMER_NAME", FieldName(1))
+    SELECT customer_name, customer_nickname FROM long_result INTO TABLE long_free
+    Xunit.Assert.Equal(0, (INT)FieldPos("customer_name"))
+    Xunit.Assert.True(FieldName(1):Length <= 10)
+    VerifyTable(1, "Free DBF preserves both values with physical names", TRUE, {{"Alice", "Al"}})
+
+    SELECT customer_name AS customer_n FROM long_result INTO CURSOR long_result READWRITE
+    Xunit.Assert.Equal("CUSTOMER_N", FieldName(1))
+    Xunit.Assert.Equal(1, (INT)FieldPos("customer_n"))
+    Xunit.Assert.Equal(0, (INT)FieldPos("customer_name"))
     RETURN
 
 #command SELECT ProbeValue FROM UdcPrecedenceSource INTO CURSOR UdcPrecedenceResult => CREATE CURSOR UdcPrecedenceResult (ProbeValue I)

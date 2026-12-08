@@ -139,10 +139,11 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 
         // Constructor for Opening of tags
-        INTERNAL CONSTRUCTOR (oBag AS CdxOrderBag, nPage AS DWORD, cName AS STRING)
+        INTERNAL CONSTRUCTOR (oBag AS CdxOrderBag, nPage AS DWORD, cName AS STRING, candidate := FALSE AS LOGIC)
             SUPER()
             SELF:_InitFields(oBag)
             SELF:_orderName := cName
+            SELF:Candidate := candidate
             SELF:Page := nPage
             SELF:_Header := CdxTagHeader{oBag, nPage,SELF:OrderName, SELF}
             SELF:_bag:SetPage(SELF:_Header)
@@ -159,7 +160,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_KeyExpr       := SELF:_Header:KeyExpression
             SELF:_ForExpr       := SELF:_Header:ForExpression
             SELF:_Unique        := SELF:Options:HasFlag(CdxOptions.Unique)
-            SELF:Candidate      := SELF:_oRdd IS DBFVFP .AND. SELF:OrderBag:Structural .AND. SELF:Options:HasFlag(CdxOptions.Custom)
+            // Both legacy custom tags and VFP candidate tags use this bit.
+            SELF:Candidate      := SELF:_oRdd IS DBFVFP VAR fox .AND. SELF:OrderBag:Structural .AND. ;
+                SELF:Options:HasFlag(CdxOptions.Custom) .AND. (SELF:Candidate .OR. fox.IsCatalogCandidateTag(SELF:OrderName))
             SELF:_Custom        := SELF:Options:HasFlag(CdxOptions.Custom) .AND. !SELF:Candidate
             SELF:_Conditional   := SELF:Options:HasFlag(CdxOptions.HasFor)
             SELF:_NullableKey   := SELF:Options:HasFlag(CdxOptions.VFP_Nullable)
@@ -253,7 +256,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_Scopes[0]:SetBuffer(_keySize)
             SELF:_Scopes[1]:SetBuffer(_keySize)
             SELF:aClear := BYTE[]{_keySize}
-            var trailchar :=  (BYTE) IIF (KeyType == __UsualType.String .AND. SELF:_Collation == NULL, 32, 0)
+            var trailchar :=  (BYTE) IIF (KeyType == __UsualType.String .AND. (!SELF:Candidate .OR. SELF:_Collation == NULL), 32, 0)
             IF trailchar != 0
                 FOR VAR i := 0 to SELF:KeyLength -1
                     aClear[i] := trailchar
@@ -376,7 +379,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         SELF:getKeyValue := _getFieldValueWithCollation
                     ENDIF
                 END SWITCH
-                SELF:_NullableKey := !SELF:Candidate .AND. fld:Flags:HasFlag(DBFFieldFlags.Nullable)
+                IF lCalculateKeySize
+                    SELF:_NullableKey := !SELF:Candidate .AND. fld:Flags:HasFlag(DBFFieldFlags.Nullable)
+                ENDIF
                 IF SELF:_NullableKey
                     nKeySize += 1
                 ENDIF
@@ -384,7 +389,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ELSE
                 FOREACH var nFld in fields
                     var fld := SELF:_oRdd:_Fields[nFld-1]
-                    IF !SELF:Candidate .AND. fld:Flags:HasFlag(DBFFieldFlags.Nullable)
+                    IF lCalculateKeySize .AND. !SELF:Candidate .AND. fld:Flags:HasFlag(DBFFieldFlags.Nullable)
                         SELF:_NullableKey := TRUE
                         EXIT
                     ENDIF

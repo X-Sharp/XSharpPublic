@@ -116,7 +116,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             lOk := oTag:Create(info)
             IF lOk
                 // Read the tag from disk to get all the normal stuff
-                oTag  := CdxTag{SELF,oTag:Header:PageNo, oTag:OrderName}
+                oTag  := CdxTag{SELF,oTag:Header:PageNo, oTag:OrderName, oTag:Candidate}
                 SELF:AddTag(oTag)
             ELSE
                 IF SELF:Tags:Count == 0
@@ -619,19 +619,24 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             //DebOut32( System.Threading.Thread.CurrentThread:Name+__ENTITY__ )
             BEGIN LOCK SELF
-                SELF:_exclusiveLocks += 1
-                IF SELF:_exclusiveLocks == 1
+                IF SELF:_exclusiveLocks == 0
                     IF _useFoxLock
                         SELF:_xLockFox()
                     ELSE
                         SELF:_xLockComix()
                     ENDIF
-                    IF SELF:CheckForChangedBag()
+                ENDIF
+                SELF:_exclusiveLocks += 1
+                TRY
+                    IF SELF:_exclusiveLocks == 1 .AND. SELF:CheckForChangedBag()
                         FOREACH VAR oTag IN SELF:Tags
                             oTag:Stack:Clear()
                         NEXT
                     ENDIF
-                ENDIF
+                CATCH
+                    SELF:UnLock()
+                    THROW
+                END TRY
             END LOCK
             RETURN TRUE
 
@@ -723,7 +728,12 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF ! SELF:_stream:SafeLock(ComixXLockOfs, ComixXLockLen+1)
                 SELF:_xLockedInOne := FALSE
                 SELF:_LockRetry(ComixXLockOfs, 1,"X")
-                SELF:_LockRetry(ComixSLockOfs, ComixXLockLen,"X")
+                TRY
+                    SELF:_LockRetry(ComixSLockOfs, ComixXLockLen,"X")
+                CATCH
+                    SELF:_Unlock(ComixXLockOfs, 1)
+                    THROW
+                END TRY
             ELSE
                 SELF:_xLockedInOne := TRUE
             ENDIF

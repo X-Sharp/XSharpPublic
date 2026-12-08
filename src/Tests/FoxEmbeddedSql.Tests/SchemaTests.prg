@@ -65,6 +65,22 @@ FUNCTION TestCreate() AS VOID
     RETURN
 
 FUNCTION TestCreateKeys() AS VOID
+    VAR cdxPath := System.IO.Path.Combine(SetDefault(), "legacycdx.dbf")
+    Xunit.Assert.True(DbCreate(cdxPath, {{"id", "N", 8, 0}}, "DBFCDX", TRUE, "legacycdx"))
+    INDEX ON id TAG ordinary
+    INDEX ON id TAG uniqueid UNIQUE
+    INDEX ON id TAG manualid CUSTOM
+    USE IN legacycdx
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFCDX", cdxPath, "legacycdx", TRUE, FALSE))
+    Xunit.Assert.True((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CUSTOM, NIL, "manualid"))
+    Xunit.Assert.False((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CANDIDATE, NIL, "manualid"))
+    INSERT INTO legacycdx VALUES (7)
+    INSERT INTO legacycdx VALUES (7)
+    OrdSetFocus("ordinary")
+    Xunit.Assert.True(DbSeek(7))
+    Xunit.Assert.Equal(2, (INT)RecCount())
+    USE IN legacycdx
+
     TRY
         CREATE CURSOR primary_cursor (id I PRIMARY KEY)
         Xunit.Assert.True(FALSE, "Expected cursor PRIMARY KEY rejection")
@@ -116,7 +132,19 @@ FUNCTION TestCreateKeys() AS VOID
         Xunit.Assert.Equal(2, (INT)RecCount("keyrows"))
     END TRY
 
-    CREATE TABLE keyfree FREE (id I UNIQUE)
+    TRY
+        CREATE TABLE ambiguous_key FREE (id I UNIQUE)
+        Xunit.Assert.True(FALSE, "Expected free-table UNIQUE rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Contains("require a database table", ex:Message)
+        Xunit.Assert.False(Used("ambiguous_key"))
+    END TRY
+
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "KeySchema.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("KeySchema")
+    CREATE TABLE keyfree (id I UNIQUE)
     INSERT INTO keyfree VALUES (1)
     VAR freePath := (STRING)DbInfo(DBI_FULLPATH)
     USE IN keyfree
@@ -131,10 +159,6 @@ FUNCTION TestCreateKeys() AS VOID
     END TRY
     Xunit.Assert.Equal(2, (INT)RecCount())
 
-    VAR databasePath := System.IO.Path.Combine(SetDefault(), "KeySchema.dbc")
-    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
-    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
-    XSharp.RDD.Dbc.Select("KeySchema")
     CREATE TABLE keytable (id I PRIMARY KEY, long_code_value C(8), ;
         UNIQUE long_code_value TAG code COLLATE "GENERAL")
     VAR entry := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("keytable")
@@ -154,6 +178,14 @@ FUNCTION TestCreateKeys() AS VOID
         Xunit.Assert.Equal(1884u, ex:SubCode)
     END TRY
     Xunit.Assert.Equal(1, (INT)RecCount())
+    INDEX ON long_code_value TAG manualkey CUSTOM
+    VAR keyedPath := (STRING)DbInfo(DBI_FULLPATH)
+    USE IN keytable
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", keyedPath, "keytable", FALSE, FALSE))
+    Xunit.Assert.True((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CUSTOM, NIL, "manualkey"))
+    Xunit.Assert.False((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CANDIDATE, NIL, "manualkey"))
+    INSERT INTO keytable VALUES (2, "xyz")
+    Xunit.Assert.Equal(2, (INT)RecCount())
     RETURN
 
 FUNCTION TestCreateChecks() AS VOID

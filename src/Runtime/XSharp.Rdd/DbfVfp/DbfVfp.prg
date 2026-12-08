@@ -234,9 +234,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             IF SELF:_Header:Version:IsVfp()
                 SELF:_ReadDbcInfo()
             ENDIF
-            IF SELF:Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)
-                SELF:EnsureStructuralIndex()
-            ELSEIF XSharp.RuntimeState.AutoOpen
+            IF XSharp.RuntimeState.AutoOpen
                 SELF:OpenProductionIndex(info)
                 IF RuntimeState.LastRddError != NULL
                     lOk := FALSE
@@ -762,8 +760,15 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
     INTERNAL METHOD IsPrimaryTag(tag AS STRING) AS LOGIC
         RETURN String.Equals(SELF:oDbcTable?:Properties:GetValue<STRING>(DatabasePropertyType.PrimaryKey), tag, StringComparison.OrdinalIgnoreCase)
 
+    INTERNAL METHOD IsCatalogCandidateTag(tag AS STRING) AS LOGIC
+        RETURN SELF:IsPrimaryTag(tag) .OR. (SELF:oDbcTable != NULL .AND. ;
+            SELF:oDbcTable:Indexes:Any({entry => String.Equals(entry:ObjectName, tag, StringComparison.OrdinalIgnoreCase) .AND. ;
+                entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)}))
+
     PRIVATE METHOD EnsureStructuralIndex() AS VOID
-        IF !SELF:IsOpen .OR. !SELF:Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX) .OR. ;
+        IF !SELF:IsOpen .OR. SELF:oDbcTable == NULL .OR. ;
+            (String.IsNullOrEmpty(SELF:oDbcTable:Properties:GetValue<STRING>(DatabasePropertyType.PrimaryKey)) .AND. ;
+                !SELF:oDbcTable:Indexes:Any({entry => entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)})) .OR. ;
             SELF:_indexList:Bags:Any({bag => bag:Structural})
             RETURN
         ENDIF
@@ -835,8 +840,10 @@ END CLASS
 INTERNAL SEALED CLASS CandidateWriteLock IMPLEMENTS IDisposable
     PRIVATE _bag AS CdxOrderBag
     INTERNAL CONSTRUCTOR(bag AS CdxOrderBag)
+        IF !bag:XLock()
+            THROW Error{"Could not lock structural index " + bag:FullPath}
+        ENDIF
         SELF:_bag := bag
-        bag:XLock()
         RETURN
     PUBLIC METHOD Dispose() AS VOID
         SELF:_bag:UnLock()

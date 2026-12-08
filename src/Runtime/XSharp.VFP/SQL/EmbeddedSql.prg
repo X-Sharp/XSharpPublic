@@ -841,6 +841,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF primary != NULL
                 THROW CreateKeyError(1580u, "PRIMARY KEY requires a database table")
             ENDIF
+            IF keys:Count != 0
+                THROW Error{"Persistent UNIQUE constraints require a database table"}
+            ENDIF
             IF recordProperties != NULL .OR. table:Columns:Any({col => !String.IsNullOrEmpty(col:RuleExpression)})
                 VAR failure := Error{"CHECK requires a database table or cursor"}
                 failure:SubCode := 1580u
@@ -874,9 +877,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 THROW Error{"Could not stage " + table:Name}
             ENDIF
             InitializeAutoIncrementColumns(table, stageAlias)
-            IF database == NULL .OR. table:Free
-                CreateCandidateTags(SqlWorkarea.GetRddRequired(stageAlias, "staged table"), swap:NewFile, keys)
-            ENDIF
             CloseMutationArea(stageAlias)
 
             VAR previous := SqlWorkarea.TryGetRdd(aliasName)

@@ -766,6 +766,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN TRUE
 
         INTERNAL METHOD SetCustom() AS LOGIC
+            IF SELF:Candidate
+                THROW Error{"Cannot convert a key constraint to a custom tag"}
+            ENDIF
             LOCAL lOld := SELF:_Custom AS LOGIC
             SELF:Header:Options |= CdxOptions.Custom
             SELF:_Custom := TRUE

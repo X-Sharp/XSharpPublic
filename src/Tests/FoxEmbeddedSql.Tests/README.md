@@ -1,5 +1,9 @@
 # Embedded SQL compatibility notes
 
+## UNIQUE constraints on free tables
+
+Persistent SQL UNIQUE constraints require a DBC in X#. A legacy custom tag and a candidate tag can share the same CDX flag, and a free table has no catalog entry to distinguish them. X# treats ambiguous existing tags as custom. To enforce a unique key after reopening, recreate the constraint on a DBC table. CREATE CURSOR with UNIQUE continues to enforce uniqueness while the cursor is open.
+
 ## String equality with SET ANSI and SET EXACT
 
 Visual FoxPro 9.0.7423 defaults to `SET ANSI OFF` and `SET EXACT OFF`. For SQL `=`, `SET ANSI OFF` compares through the length of the shorter string, so `AB` matches `ABC` in either operand order. `SET ANSI ON` compares after padding the shorter string with blanks, so `AB` matches `AB` stored in a wider character field. xBase expressions such as `COUNT FOR` and `SET FILTER` use `SET EXACT` for this comparison.

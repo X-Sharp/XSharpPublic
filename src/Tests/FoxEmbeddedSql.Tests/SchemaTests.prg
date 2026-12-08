@@ -329,6 +329,15 @@ FUNCTION TestRestrictInsert() AS VOID
     CATCH ex AS Error
         Xunit.Assert.Equal(1539u, ex:SubCode)
     END TRY
+    VAR writeRules := (XSharp.RDD.IVfpWriteRules)RuntimeState.Workareas:CurrentWorkarea
+    RuntimeState.LastRddError := NULL
+    Xunit.Assert.False(writeRules:AppendValues({ => FieldPut(1, 99)}))
+    Xunit.Assert.Equal(1539u, ((Error)RuntimeState.LastRddError):SubCode)
+    RuntimeState.LastRddError := NULL
+    GO 1
+    Xunit.Assert.False(writeRules:EditRecord({ => FieldPut(1, 99)}))
+    Xunit.Assert.Equal(1539u, ((Error)RuntimeState.LastRddError):SubCode)
+    RuntimeState.LastRddError := NULL
     UPDATE ri_child SET score = 10 WHERE pid = 90
     TRY
         UPDATE ri_child SET pid = 99, score = 11 WHERE pid = 90

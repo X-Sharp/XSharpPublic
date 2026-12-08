@@ -356,8 +356,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                         VAR nCount := SELF:_calculateRecCount()+1
                         LOCAL indexWrite := NULL AS IDisposable
                         TRY
-                            LOCAL stagedBuffer AS BYTE[]
-                            LOCAL exhaustedField AS DbfAutoIncrementColumn
+                            LOCAL stagedBuffer := NULL AS BYTE[]
+                            LOCAL exhaustedField := NULL AS DbfAutoIncrementColumn
                             LOCAL prepared := FALSE AS LOGIC
                             TRY
                                 indexWrite := SELF:_BeginAppendIndexWrite()
@@ -365,6 +365,12 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                                 IF exhaustedField == NULL
                                     stagedBuffer := SELF:_ApplyAppendDefaults(stagedBuffer, supplied)
                                     prepared := TRUE
+                                ENDIF
+                            CATCH ex AS Exception
+                                IF ex IS Error VAR error .AND. error:SubCode != 0
+                                    SELF:_dbfError(ex, error:SubCode, Gencode.EG_DATATYPE, "DBF.Append", FALSE)
+                                ELSE
+                                    SELF:_dbfError(ex, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, "DBF.Append", FALSE)
                                 ENDIF
                             FINALLY
                                 IF !prepared
@@ -379,6 +385,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                                     END TRY
                                 ENDIF
                             END TRY
+                            IF !prepared .AND. exhaustedField == NULL
+                                RETURN FALSE
+                            ENDIF
                             IF exhaustedField != NULL
                                 SELF:GoTo(0)
                                 SELF:_dbfError(Subcodes.ERDD_DATAWIDTH, EG_NUMOVERFLOW, "Append", ;

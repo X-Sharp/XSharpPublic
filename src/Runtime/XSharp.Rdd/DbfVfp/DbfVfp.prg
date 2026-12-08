@@ -763,6 +763,13 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             ENDIF
             committed := SELF:GoCold()
             RETURN committed
+        CATCH ex AS Exception
+            IF ex IS Error VAR error .AND. error:SubCode != 0
+                SELF:_dbfError(ex, error:SubCode, Gencode.EG_DATATYPE, "DBFVFP.EditRecord", FALSE)
+            ELSE
+                SELF:_dbfError(ex, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, "DBFVFP.EditRecord", FALSE)
+            ENDIF
+            RETURN FALSE
         FINALLY
             indexWrite?:Dispose()
             SELF:_ruleBuffer := NULL

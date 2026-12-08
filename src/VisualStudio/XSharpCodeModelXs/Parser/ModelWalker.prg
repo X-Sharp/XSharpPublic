@@ -36,6 +36,8 @@ STATIC PRIVATE iProcessed AS LONG
 STATIC PRIVATE iTotal     AS LONG
 STATIC PRIVATE cProject   AS STRING
 STATIC PRIVATE _state     AS WalkerthreadState
+// Resolves the references of the walked projects while the walker thread walks the next project (at most one; under _gate)
+STATIC PRIVATE _referenceTask AS Task
 /// <summary>Raised on the walker thread when it has walked everything that was queued (not when it was stopped or suspended).</summary>
 STATIC PUBLIC EVENT WalkCompleted AS System.EventHandler
 
@@ -211,6 +213,10 @@ PRIVATE STATIC METHOD WalkSource(generation AS LONG) AS VOID
                 parallelOptions:MaxDegreeOfParallelism := (System.Environment.ProcessorCount*3)  /4
             ENDIF
             XSolution.SetStatusBarAnimation(TRUE, 3)
+            IF XSettings.EnableWalkTimingLog
+                XDatabase.StartLockSampling()
+                XDatabase.TakeSectionTimes()   // The counts of this project only
+            ENDIF
             VAR walk := ProjectWalk{project, generation}
             VAR lFailed := FALSE
             TRY
@@ -219,6 +225,10 @@ PRIVATE STATIC METHOD WalkSource(generation AS LONG) AS VOID
                 XSettings.Exception(e)
                 lFailed := TRUE     // do not walk it again and again: finish it as before
             END TRY
+            IF XSettings.EnableWalkTimingLog
+                // Where the database lock was held for the files of this project
+                SourceWalker.WriteWalkTiming("walk project db " + XDatabase.TakeSectionTimes() + " project=" + project:Name)
+            ENDIF
             IF walk:Walked < aFiles:Length .AND. ! lFailed
                 // walkOneFile skipped files: Stop() (the solution closes) or Suspend() (completion, quick info
                 // and so on while the walk runs). Do not finish the project as if it was walked completely.
@@ -240,6 +250,7 @@ PRIVATE STATIC METHOD WalkSource(generation AS LONG) AS VOID
                 ENDIF
                 _projectsForTypeResolution:Enqueue(project)
             END LOCK
+            StartReferenceWalk(generation)
             XDatabase.Read(project)
             WriteOutputMessage("<<-- Walker("+project.Name+")")
             aFiles := project:OtherFiles:ToArray()
@@ -265,6 +276,35 @@ PRIVATE STATIC METHOD WalkSource(generation AS LONG) AS VOID
         ENDDO
     ENDIF
     RETURN
+/// <summary>
+/// Resolves the references of the projects queued for type resolution on a task of its own, so that the walker thread
+/// walks the next project in the meantime (a cold walk of a large VO solution waited 7 to 11 s for them before). One task at a time: a project
+/// queued while the task runs is taken by it, one queued just after it ended by the walker thread's own WalkReferences
+/// (<see cref="WaitForReferenceWalk"/>).
+/// </summary>
+PRIVATE STATIC METHOD StartReferenceWalk(generation AS LONG) AS VOID
+    BEGIN LOCK _gate
+        IF _referenceTask == NULL .OR. _referenceTask:IsCompleted
+            _referenceTask := Task.Run({ => WalkReferences(generation) })
+        ENDIF
+    END LOCK
+    RETURN
+
+/// <summary>Waits until the reference task (<see cref="StartReferenceWalk"/>) has ended.</summary>
+PRIVATE STATIC METHOD WaitForReferenceWalk() AS VOID
+    LOCAL task AS Task
+    BEGIN LOCK _gate
+        task := _referenceTask
+    END LOCK
+    IF task != NULL
+        TRY
+            task:Wait()
+        CATCH e AS Exception
+            XSettings.Exception(e)
+        END TRY
+    ENDIF
+    RETURN
+
 PRIVATE STATIC METHOD WalkReferences(generation AS LONG) AS VOID
     IF _projectsForTypeResolution:Count != 0 .AND. ! XSettings.IsVsBuilding
         DO WHILE _projectsForTypeResolution:Count > 0
@@ -290,6 +330,8 @@ PRIVATE STATIC METHOD Walker(oGeneration AS OBJECT) AS VOID
             RETURN
         ENDIF
         WalkSource(generation)
+        // The reference task first (it resolves while WalkSource walks), then what it left in the queue
+        WaitForReferenceWalk()
         if IsAborted(generation) .or. IsSuspended
             RETURN
         ENDIF

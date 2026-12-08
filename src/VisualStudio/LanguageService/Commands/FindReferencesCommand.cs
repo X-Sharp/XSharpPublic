@@ -9,6 +9,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows.Media;
 using Community.VisualStudio.Toolkit;
+using LanguageService.SyntaxTree;
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.ComponentModelHost;
 using Microsoft.VisualStudio.Editor;
@@ -20,6 +21,7 @@ using Microsoft.VisualStudio.Text.Editor;
 using Microsoft.VisualStudio.TextManager.Interop;
 using Microsoft.VisualStudio.Threading;
 using Microsoft.VisualStudio.Utilities;
+using XSharp.LanguageService.Colorizer;
 using XSharp.LanguageService.FindReferences;
 using XSharp.Support;
 using XSharpModel;
@@ -92,6 +94,8 @@ namespace XSharp.LanguageService.Commands
                 var family = selection.Family;
                 var location = selection.Location;
                 var candidates = selection.Candidates;
+                // The cursor tokens came from the bridge on the new path (TargetUnderCursor.CursorTokens)
+                bool bridge = TokenBridge.AppliesTo(location.File);
                 var title = target.Kind == Kind.Constructor ? FindReferencesEngine.SearchName(target) + "{}" : target.Name;
                 var documents = await CreateDocumentSourceAsync();
                 var (source, token) = await ReferencesWindow.OpenAsync($"'{title}' references", target, await CreateTextFormatAsync());
@@ -111,9 +115,13 @@ namespace XSharp.LanguageService.Commands
                     var shutdown = package == null ? null : CancellationTokenSource.CreateLinkedTokenSource(token, package.DisposalToken);
                     try
                     {
+                        // The bridge lexes of the call (the counter is process wide: a concurrent bridge lex counts too)
+                        int bridgeLexBefore = TokenSeamCounters.BridgeLex;
                         var stats = await FindReferencesEngine.FindAsync(target, family,
                             ReferenceSearchOptions.ForFindReferences(FindReferencesEngine.IncludeLateBound),
                             location, documents, source, shutdown?.Token ?? token);
+                        Logger.Information(FormattableString.Invariant(
+                            $"XSharp.FindReferences lex={(bridge ? "bridge" : "old")} files={stats.FilesLexed} bridgelex={TokenSeamCounters.BridgeLex - bridgeLexBefore} ms={stats.Elapsed.TotalMilliseconds:F3}"));
                         if (stats.Failed > 0)
                             await VS.StatusBar.ShowMessageAsync($"Find References: {stats.Failed} file(s) could not be searched, see the X# log");
                     }

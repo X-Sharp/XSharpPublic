@@ -41,6 +41,10 @@ namespace XSharp.LanguageService
         public bool ShowParameterHints { get; set; }
         public bool ShowTypeHints { get; set; }
         public bool ShowHintsWhileAltF1 { get; set; }
+        /// <summary>The new X# parser for Core and VO files (IDE integration, preview); read once per session.</summary>
+        public bool UseNewParser { get; set; }
+        /// <summary>The new parser's native lexer; effective only with <see cref="UseNewParser"/>, read once per session.</summary>
+        public bool UseNativeLexer { get; set; }
 
         #endregion
         public IntellisenseOptions()
@@ -74,6 +78,7 @@ namespace XSharp.LanguageService
             ShowParameterHints = InlayHints.InlayHintSettings.DefaultParameters;
             ShowTypeHints = InlayHints.InlayHintSettings.DefaultTypes;
             ShowHintsWhileAltF1 = InlayHints.InlayHintSettings.DefaultAllWhileHeld;
+            UseNativeLexer = true;
          }
 
         public override void WriteToSettings()
@@ -88,6 +93,9 @@ namespace XSharp.LanguageService
             XSettings.EnableReferenceInfoLog = EnableReferenceInfoLog;
             XSettings.EnableTypelookupLog = EnableTypelookupLog;
             XSettings.UseMicrosoftSQLite = UseMicrosoftSQLite;
+            // once per session (the code model may have fixed it already from EditorSettings.json); a change needs a restart
+            XSettings.FixUseNewParser(UseNewParser);
+            XSettings.FixUseNativeLexer(UseNativeLexer);
 
             XSettings.DisableAssemblyReferences = DisableAssemblyReferences;
             XSettings.DisableClassViewObjectView = DisableClassViewObjectView;

@@ -45,6 +45,8 @@
             this.chkShowTypeHints = new System.Windows.Forms.CheckBox();
             this.chkShowHintsWhileAltF1 = new System.Windows.Forms.CheckBox();
             this.grpInlayHints = new System.Windows.Forms.GroupBox();
+            this.chkUseNewParser = new System.Windows.Forms.CheckBox();
+            this.chkUseNativeLexer = new System.Windows.Forms.CheckBox();
             this.panel1 = new System.Windows.Forms.Panel();
             this.btnShowMeTheMagic = new System.Windows.Forms.Button();
             this.grpNavigationBars = new System.Windows.Forms.GroupBox();
@@ -222,16 +224,44 @@
             this.grpInlayHints.TabStop = false;
             this.grpInlayHints.Text = "Inlay Hints";
             //
+            // chkUseNewParser
+            //
+            this.chkUseNewParser.AutoSize = true;
+            this.chkUseNewParser.Location = new System.Drawing.Point(8, 392);
+            this.chkUseNewParser.Name = "chkUseNewParser";
+            this.chkUseNewParser.Size = new System.Drawing.Size(245, 17);
+            this.chkUseNewParser.TabIndex = 3;
+            this.chkUseNewParser.Text = "Use the new X# parser (preview, after restart)";
+            this.toolTip1.SetToolTip(this.chkUseNewParser, "Parse Core and VO files with the new incremental parser instead of the current one. " +
+        "Takes effect after you restart Visual Studio; the intellisense database is then rebuilt once.");
+            this.chkUseNewParser.UseVisualStyleBackColor = true;
+            this.chkUseNewParser.CheckedChanged += new System.EventHandler(this.chkUseNewParser_CheckedChanged);
+            //
+            // chkUseNativeLexer
+            //
+            this.chkUseNativeLexer.AutoSize = true;
+            this.chkUseNativeLexer.Enabled = false;
+            this.chkUseNativeLexer.Location = new System.Drawing.Point(24, 415);
+            this.chkUseNativeLexer.Name = "chkUseNativeLexer";
+            this.chkUseNativeLexer.Size = new System.Drawing.Size(281, 17);
+            this.chkUseNativeLexer.TabIndex = 4;
+            this.chkUseNativeLexer.Text = "Use the native lexer (new parser only, after restart)";
+            this.toolTip1.SetToolTip(this.chkUseNativeLexer, "The new parser reads the source with its own lexer instead of the compiler's lexer. " +
+        "Only with the new X# parser; takes effect after you restart Visual Studio.");
+            this.chkUseNativeLexer.UseVisualStyleBackColor = true;
+            //
             // panel1
             //
             this.panel1.Controls.Add(this.grpInlayHints);
             this.panel1.Controls.Add(this.grpFindReferences);
+            this.panel1.Controls.Add(this.chkUseNewParser);
+            this.panel1.Controls.Add(this.chkUseNativeLexer);
             this.panel1.Controls.Add(this.btnShowMeTheMagic);
             this.panel1.Controls.Add(this.grpNavigationBars);
             this.panel1.Controls.Add(this.grpCompletionListTabs);
             this.panel1.Location = new System.Drawing.Point(0, 0);
             this.panel1.Name = "panel1";
-            this.panel1.Size = new System.Drawing.Size(381, 424);
+            this.panel1.Size = new System.Drawing.Size(381, 447);
             this.panel1.TabIndex = 0;
             //
             // btnShowMeTheMagic
@@ -296,7 +326,7 @@
             this.AutoScroll = true;
             this.Controls.Add(this.panel1);
             this.Name = "IntellisenseOptionsControl";
-            this.Size = new System.Drawing.Size(388, 435);
+            this.Size = new System.Drawing.Size(388, 458);
             this.panel1.ResumeLayout(false);
             this.grpNavigationBars.ResumeLayout(false);
             this.grpNavigationBars.PerformLayout();
@@ -331,5 +361,7 @@
         private System.Windows.Forms.CheckBox chkShowParameterHints;
         private System.Windows.Forms.CheckBox chkShowTypeHints;
         private System.Windows.Forms.CheckBox chkShowHintsWhileAltF1;
+        private System.Windows.Forms.CheckBox chkUseNewParser;
+        private System.Windows.Forms.CheckBox chkUseNativeLexer;
     }
 }

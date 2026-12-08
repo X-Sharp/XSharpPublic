@@ -41,6 +41,8 @@ namespace XSharp.LanguageService.FindReferences
         {
             var stats = new FindReferencesStats();
             var watch = Stopwatch.StartNew();
+            var dbTypesBefore = XProject.DbTypeBuilds;
+            var dbTypeTicksBefore = XProject.DbTypeBuildTicks;
             ModelWalker.Suspend();
             // each database type is built once per search (on this thread, dropped at the end)
             var typeCache = XTypeCacheScope.Begin();
@@ -63,7 +65,9 @@ namespace XSharp.LanguageService.FindReferences
                 {
                     // an override family is searched from its topmost member: its callers may live in any project
                     // that sees the base class
+                    var scopeStart = Stopwatch.GetTimestamp();
                     files = FilesInScope(family.TargetRoot ?? target, options.TransitiveProjects);
+                    stats.AddPhase(FindReferencesStats.Scope, scopeStart);
                 }
                 Action<XFile> failed = null;
                 if (options.IncludeUncertain)
@@ -83,7 +87,7 @@ namespace XSharp.LanguageService.FindReferences
                 SearchEach(files.Where(f => f != null), file =>
                 {
                     stats.FilesInScope++;
-                    var hits = SearchFile(target, family, options, name, file, limit, documents, stats, ct);
+                    var hits = SearchFile(target, family, options, name, file, Prepare(file, name, documents), limit, documents, stats, ct);
                     if (hits.Count > 0)
                     {
                         stats.Hits += hits.Count;
@@ -105,8 +109,41 @@ namespace XSharp.LanguageService.FindReferences
                 ModelWalker.Resume();
                 stats.Elapsed = watch.Elapsed;
                 Logger.Information($"FindReferences {target.Kind} '{target.Name}' ({target.FullName}): {stats}");
+                // where the time goes: the search phases, and the types the lookup rebuilt from the database (process wide)
+                Logger.Information(FormattableString.Invariant(
+                    $"FindReferences phases {stats.Phases()} dbtypes={XProject.DbTypeBuilds - dbTypesBefore} dbtypems={(XProject.DbTypeBuildTicks - dbTypeTicksBefore) * 1000.0 / Stopwatch.Frequency:F1}"));
             }
             return stats;
+        }
+
+        /// <summary>A file read, filtered and (when it may contain the name) lexed.</summary>
+        internal sealed class PreparedFile
+        {
+            internal string Text;
+            internal bool MayContain;
+            internal IList<IToken> Tokens;
+            internal object Parse;
+            internal long ReadTicks;
+            internal long LexTicks;
+        }
+
+        /// <summary>The first part of a file search: read, name filter, lex (no editor or lookup state).</summary>
+        internal static PreparedFile Prepare(XFile file, string name, ReferenceDocumentSource documents)
+        {
+            var result = new PreparedFile();
+            var start = Stopwatch.GetTimestamp();
+            // one text for filter, tokens and entities: an open buffer can change while we search
+            result.Text = documents.ReadText(file);
+            result.MayContain = ReferenceCandidateScanner.MayContain(result.Text, name);
+            var lexStart = Stopwatch.GetTimestamp();
+            result.ReadTicks = lexStart - start;
+            if (result.MayContain)
+            {
+                // on the new path the parse behind the tokens is kept for the entities (one parse per file)
+                result.Tokens = ReferenceDocumentSource.Lex(file, result.Text, out result.Parse);
+                result.LexTicks = Stopwatch.GetTimestamp() - lexStart;
+            }
+            return result;
         }
 
         /// <summary>
@@ -229,16 +266,20 @@ namespace XSharp.LanguageService.FindReferences
         }
 
         private static List<ReferenceHit> SearchFile(IXSymbol target, OverrideFamily family, ReferenceSearchOptions options, string name, XFile file,
-            TextInterval? limit, ReferenceDocumentSource documents, FindReferencesStats stats, CancellationToken ct)
+            PreparedFile prepared, TextInterval? limit, ReferenceDocumentSource documents, FindReferencesStats stats, CancellationToken ct)
         {
             var lateBound = (options.IncludeLateBound || options.IncludeUncertain) && CanBeLateBound(target);
             var uncertain = options.IncludeUncertain;
             var hits = new List<ReferenceHit>();
-            // one text for filter, tokens and entities: an open buffer can change while we search
-            var text = documents.ReadText(file);
-            if (!ReferenceCandidateScanner.MayContain(text, name))
+            stats.PhaseTicks[FindReferencesStats.Read] += prepared.ReadTicks;
+            stats.PhaseTicks[FindReferencesStats.Lex] += prepared.LexTicks;
+            if (!prepared.MayContain)
                 return hits;
-            var document = documents.CreateDocument(file, text);
+            var text = prepared.Text;
+            var parse = prepared.Parse;
+            var phase = Stopwatch.GetTimestamp();
+            var document = documents.CreateDocument(file, text, prepared.Tokens);
+            phase = stats.AddPhase(FindReferencesStats.Document, phase);
             stats.FilesLexed++;
             var candidates = target.Kind == Kind.Constructor
                 ? ReferenceCandidateScanner.FindConstructorTokens(document.Tokens, name)
@@ -251,11 +292,13 @@ namespace XSharp.LanguageService.FindReferences
                 ? ReferenceCandidateScanner.FindSymbolTokens(document.Tokens, name) : Array.Empty<IToken>();
             var textKinds = options.IncludeText | (uncertain ? TextTokenKinds.InactiveCode : TextTokenKinds.None);
             var inText = ReferenceCandidateScanner.FindWordInText(document.Tokens, name, textKinds);
+            phase = stats.AddPhase(FindReferencesStats.Scan, phase);
             // the name only in a comment, a string or a longer word: no need to parse the file
             if (candidates.Count == 0 && interpolated.Count == 0 && symbolLiterals.Count == 0 && inText.Count == 0)
                 return hits;
             if (candidates.Count > 0 || interpolated.Count > 0)
-                ParseEntities(file, text);
+                ParseEntities(file, text, parse);
+            stats.AddPhase(FindReferencesStats.Entities, phase);
             var snapshot = document.SnapShot;
             var declarationLines = new HashSet<int>();
             var lateBoundGroup = LateBoundGroup(target);
@@ -314,9 +357,12 @@ namespace XSharp.LanguageService.FindReferences
                     var ns = XSharpTokenTools.FindNamespace(token.StartIndex, file);
                     var location = new XSharpSearchLocation(searchDocument, file, member, searchDocument.SnapShot, line, token.StartIndex, ns?.FullName ?? "");
                     var context = location;
+                    var resolveStart = Stopwatch.GetTimestamp();
                     var resolved = SymbolResolver.ForCreation(SymbolResolver.ResolveAt(ref location, out _, out _), tokens, token);
+                    resolveStart = stats.AddPhase(FindReferencesStats.Resolve, resolveStart);
                     var symbols = OverloadFilter.Filter(resolved, OverloadFilter.Arguments(tokens, token),
                         id => SymbolResolver.TypeOf(context, id));
+                    stats.AddPhase(FindReferencesStats.Overload, resolveStart);
                     if (symbols.Count == 0)
                     {
                         stats.Unresolved++;
@@ -484,13 +530,15 @@ namespace XSharp.LanguageService.FindReferences
 
         /// <summary>
         /// XProject.FindXFile returns a fresh XFile without entities. XFile.Parse() would write the database and
-        /// then clear the entities of a file that is not open, so parse without saving.
+        /// then clear the entities of a file that is not open, so parse without saving. S2: <paramref name="parse"/> is
+        /// the parse behind the file's tokens (ReferenceDocumentSource.Lex: the token bridge's on the new path, null on the old
+        /// one); the walker takes it over instead of parsing the text a second time.
         /// </summary>
-        private static void ParseEntities(XFile file, string text)
+        internal static void ParseEntities(XFile file, string text, object parse)
         {
             using (var walker = new SourceWalker(file, false))
             {
-                walker.Parse(text, false);
+                walker.Parse(text, false, parse);
             }
         }
     }

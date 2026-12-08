@@ -101,6 +101,11 @@ namespace XSharp.LanguageService
             {
                 //
                 ITextSnapshot snapshot = xsClassifier.Snapshot;
+                // a classifier that never classified (Disable Syntax Colorization ticked) has no snapshot and no regions
+                if (snapshot == null)
+                {
+                    yield break;
+                }
                 SnapshotSpan Span = new SnapshotSpan(snapshot, 0, snapshot.Length);
                 var classifications = xsClassifier.GetRegionTags();
 

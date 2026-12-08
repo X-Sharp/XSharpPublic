@@ -36,6 +36,10 @@ namespace XSharp.LanguageService
             ITextView textView = AdapterService.GetWpfTextView(textViewAdapter);
             if (textView == null)
                 return;
+            // a buffer without a document (Disable Syntax Colorization ticked) has no completion; the handler needs the
+            // document (its sessions live there), and creating it would throw
+            if (textView.TextBuffer.GetDocument() == null)
+                return;
             textView.Properties.GetOrCreateSingletonProperty(
                  () => new XSharpCompletionCommandHandler(textViewAdapter,
                     textView,

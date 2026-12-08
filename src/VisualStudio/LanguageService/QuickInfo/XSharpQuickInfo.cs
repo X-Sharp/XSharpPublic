@@ -55,7 +55,6 @@ namespace XSharp.LanguageService
             var triggerPoint = session.GetTriggerPoint(_textBuffer.CurrentSnapshot);
             if (triggerPoint == null)
             {
-                await session.DismissAsync();
                 return null;
             }
             try
@@ -79,7 +78,6 @@ namespace XSharp.LanguageService
                 }
                 if (abort)
                 {
-                    await session.DismissAsync();
                     return null;
                 }
                 if (cancellationToken.IsCancellationRequested)
@@ -102,7 +100,7 @@ namespace XSharp.LanguageService
                         if (location.LineNumber == location.Member.FirstSourceLine(location.Document))
                             element = location.Member;
                     }
-                    var lineTokens = document.GetTokensInLineAndFollowing(lastToken.Line - 1);
+                    var lineTokens = location.Tokens.LineTokens(lastToken.Line - 1, true);
                     if (element is XSourceUndeclaredVariableSymbol ||
                         lineTokens.First()?.Type == XSharpLexer.UDC_KEYWORD)
                     {
@@ -183,7 +181,6 @@ namespace XSharp.LanguageService
             {
                 ModelWalker.Resume();
             }
-            await session.DismissAsync();
             return null;
         }
 

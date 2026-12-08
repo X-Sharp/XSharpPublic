@@ -15,6 +15,24 @@ namespace XSharp.LanguageService.InlayHints
     /// </summary>
     internal static class InlayHintRange
     {
+        /// <summary>
+        /// True when <paramref name="version"/> is not older than <paramref name="newest"/>, the newest version a parse was
+        /// completed for, which then becomes <paramref name="version"/>. Parses of two versions can complete out of order (the
+        /// later ParseCompleted carries the older snapshot); a request for that one would replace the newer one's in the queue and
+        /// compute nothing (the document is at the newer version). Thread safe.
+        /// </summary>
+        internal static bool AdvanceParsedVersion(ref int newest, int version)
+        {
+            while (true)
+            {
+                int current = System.Threading.Volatile.Read(ref newest);
+                if (version < current)
+                    return false;
+                if (System.Threading.Interlocked.CompareExchange(ref newest, version, current) == current)
+                    return true;
+            }
+        }
+
         internal static (int First, int Last) Lines(int firstVisible, int lastVisible, int lineCount)
         {
             var screen = lastVisible - firstVisible + 1;

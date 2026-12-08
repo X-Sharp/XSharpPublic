@@ -754,6 +754,86 @@ namespace XSharp.LanguageService
 
 
         /// <summary>
+        /// True when <paramref name="token"/> is the first default channel token of its line (with the continued lines)
+        /// in <paramref name="s"/>: by reference on a source that hands out shared tokens (the old path, as today), by
+        /// StartIndex and StopIndex on a source that copies them (the new path: fresh objects per call).
+        /// </summary>
+        internal static bool IsFirstTokenOfStatement(Colorizer.IXsTokenSource s, IToken token)
+        {
+            var first = s.LineTokens(token.Line - 1, true).Where(t => t.Channel == XSharpLexer.DefaultTokenChannel).FirstOrDefault();
+            if (!s.CopiesTokens)
+                return first == token;
+            return first != null && first.StartIndex == token.StartIndex && first.StopIndex == token.StopIndex;
+        }
+
+        /// <summary>
+        /// The symbol of a UDC keyword from the rule location in the token (#define, #command, #translate ...).
+        /// Null when the token has no rule location (the new path's synthetic tokens): nothing is offered.
+        /// </summary>
+        internal static IXSymbol UdcSymbol(XSharpToken token)
+        {
+            if (token.UDCLocation == null)
+                return null;
+            // the UDC location is in the token
+            var xToken = token;
+            var udcLoc = xToken.UDCLocation;
+            var range = new TextRange(udcLoc, udcLoc);
+            var interval = new TextInterval(udcLoc, udcLoc);
+            Kind kind;
+            switch (xToken.UDCType)
+            {
+                /*
+                 enum PPUDCType : byte
+                    {
+                        None,
+                        Define = 1,                 // #define
+                        Command = 2,                 // #command
+                        Translate = 3,               // #translate
+                        XCommand = 4,                // #xcommand
+                        XTranslate = 5,              // #xtranslate
+                        YCommand = 6,                // #ycommand
+                        YTranslate = 7,              // #ytranslate
+                    }
+                 * */
+                case 1:
+                    kind = Kind.VODefine;
+                    break;
+                case 2:
+                    kind = Kind.Command;
+                    break;
+                case 3:
+                    kind = Kind.Translate;
+                    break;
+                case 4:
+                    kind = Kind.XCommand;
+                    break;
+                case 5:
+                    kind = Kind.XTranslate;
+                    break;
+                case 6:
+                    kind = Kind.YCommand;
+                    break;
+                case 7:
+                    kind = Kind.YTranslate;
+                    break;
+                default:
+                    kind = Kind.Unknown;
+                    break;
+            }
+            var ent = new XSourceMemberSymbol(udcLoc.Text, kind, Modifiers.None, range, interval, "", null, false);
+            var sourceFile = udcLoc.SourceName;
+
+            var file = XSolution.FindFile(sourceFile);
+            if (file == null)
+            {
+                file = new XFile(sourceFile, XSolution.OrphanedFilesProject);
+            }
+            ent.File = file;
+            ent.Parent = file.GlobalType;
+            return ent;
+        }
+
+        /// <summary>
         /// Retrieve the CompletionType based on :
         ///  The Token list returned by GetTokenList()
         ///  The Token that stops the building of the Token List.
@@ -991,64 +1071,13 @@ namespace XSharp.LanguageService
                         state = CompletionState.General;
                         break;
                     case XSharpLexer.UDC_KEYWORD:
-                        // the UDC location is in the token
-                        var xToken = ((XSharpToken)currentToken);
-                        var udcLoc = xToken.UDCLocation;
-                        var range = new TextRange(udcLoc, udcLoc);
-                        var interval = new TextInterval(udcLoc, udcLoc);
-                        Kind kind;
-                        switch (xToken.UDCType)
+                        // the UDC location is in the token; the new path's synthetic token has none: nothing offered
+                        var ent = UdcSymbol((XSharpToken)currentToken);
+                        if (ent != null)
                         {
-                            /*
-                             enum PPUDCType : byte
-                                {
-                                    None,
-                                    Define = 1,                 // #define
-                                    Command = 2,                 // #command
-                                    Translate = 3,               // #translate
-                                    XCommand = 4,                // #xcommand
-                                    XTranslate = 5,              // #xtranslate
-                                    YCommand = 6,                // #ycommand
-                                    YTranslate = 7,              // #ytranslate
-                                }
-                             * */
-                            case 1:
-                                kind = Kind.VODefine;
-                                break;
-                            case 2:
-                                kind = Kind.Command;
-                                break;
-                            case 3:
-                                kind = Kind.Translate;
-                                break;
-                            case 4:
-                                kind = Kind.XCommand;
-                                break;
-                            case 5:
-                                kind = Kind.XTranslate;
-                                break;
-                            case 6:
-                                kind = Kind.YCommand;
-                                break;
-                            case 7:
-                                kind = Kind.YTranslate;
-                                break;
-                            default:
-                                kind = Kind.Unknown;
-                                break;
+                            symbols.Push(ent);
+                            result.Add(ent);
                         }
-                        var ent = new XSourceMemberSymbol(udcLoc.Text, kind, Modifiers.None, range, interval, "", null, false);
-                        var sourceFile = udcLoc.SourceName;
-
-                        var file = XSolution.FindFile(sourceFile);
-                        if (file == null)
-                        {
-                            file = new XFile(sourceFile, XSolution.OrphanedFilesProject);
-                        }
-                        ent.File = file;
-                        ent.Parent = file.GlobalType;
-                        symbols.Push(ent);
-                        result.Add(ent);
                         continue;
 
                     default:
@@ -1135,8 +1164,10 @@ namespace XSharp.LanguageService
                     findConstructor = list.La1 == XSharpLexer.LCURLY;
                     if (isPseudo)
                     {
-                        var line = location.Document.GetTokensInLineAndFollowing(currentToken.Line - 1).Where(t => t.Channel == XSharpLexer.DefaultTokenChannel);
-                        if (line.FirstOrDefault() == currentToken)
+                        // the token source of the location on both paths (null only without a document)
+                        var tokens = location.Tokens;
+                        bool first = tokens != null && IsFirstTokenOfStatement(tokens, currentToken);
+                        if (first)
                         {
                             canbeMethod = false;
                             findMethod = false;

@@ -267,14 +267,12 @@ namespace XSharp.LanguageService
                                     locals.Add(p.Name, p);
                             }
                         }
-                        var tokens = new List<IToken>();
                         //iLine is 1 based here...
                         iLine -= 1;
-                        for (int i = iLine; i < iLine+cLines;  i++)
-                        {
-                            tokens.AddRange(xDocument.GetTokensInLineAndFollowing(i));
-                        }
-                        addtokens(buffer, tokens, list, file, locals);
+                        // the lines of the current snapshot from its token source, fetched per call
+                        var source = buffer.GetTokenSource(buffer.CurrentSnapshot);
+                        LineTokenConsumers.AddProximityExpressions(source, iLine, cLines, name =>
+                            locals != null && locals.TryGetValue(name, out var local) ? local.Name : name, list);
                     }
                 }
             }
@@ -284,57 +282,6 @@ namespace XSharp.LanguageService
             }
             ppEnum = new VsEnumBSTR(list);
             return VSConstants.S_OK;
-        }
-
-        private void addtokens(ITextBuffer buffer, List<IToken> tokens, IList<string> list, XFile file, IDictionary<string, IXVariableSymbol> locals)
-        {
-            try
-            {
-                string expression = "";
-                foreach (var token in tokens)
-                {
-                    var type = token.Type;
-                    switch (type)
-                    {
-                        case XSharpLexer.ID:
-                            if (expression.Length == 0)
-                            {
-                                expression = token.Text;
-                                if (locals != null && locals.TryGetValue(expression, out var local))
-                                {
-                                    expression = local.Name;
-                                }
-                            }
-                            else
-                            {
-                                expression += token.Text;
-                            }
-                            if (!list.Contains(expression))
-                            {
-
-                                list.Add(expression);
-                            }
-                            break;
-                        case XSharpLexer.COLON:
-                        case XSharpLexer.DOT:
-                        case XSharpLexer.SELF:
-                        case XSharpLexer.SUPER:
-                            expression += token.Text;
-                            break;
-                        default:
-                            if (XSharpLexer.IsLiteral(token.Type))
-                            {
-                                list.Add(token.Text);
-                            }
-                            expression = "";
-                            break;
-                    }
-                }
-            }
-            catch (Exception e)
-            {
-                Logger.Exception(e, "Add Auto Tokens");
-            }
         }
 
         int IVsLanguageDebugInfo.IsMappedLocation(IVsTextBuffer pBuffer, int iLine, int iCol)

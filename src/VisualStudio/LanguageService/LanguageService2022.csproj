@@ -98,6 +98,24 @@
     <Compile Include="Classifier\LineKeywords.cs" />
     <Compile Include="Classifier\LineState.cs" />
     <Compile Include="Classifier\XSharpClassifier.cs" />
+    <Compile Include="Classifier\IdeDocumentState.cs" />
+    <Compile Include="Classifier\NewPathSources.cs" />
+    <Compile Include="Classifier\OncePerGeneration.cs" />
+    <Compile Include="Classifier\IncludeSaveReparse.cs" />
+    <Compile Include="Classifier\ParseOptionsKey.cs" />
+    <Compile Include="Classifier\SnapshotLines.cs" />
+    <Compile Include="Classifier\HandedOverParse.cs" />
+    <Compile Include="Classifier\KeystrokeReplay.cs" />
+    <Compile Include="Colorizer\ColorCore.cs" />
+    <Compile Include="Colorizer\IXsTokenSource.cs" />
+    <Compile Include="Colorizer\LexerTokenSource.cs" />
+    <Compile Include="Colorizer\LineFlags.cs" />
+    <Compile Include="Colorizer\SnapshotTokenSource.cs" />
+    <Compile Include="Colorizer\SyntheticTokens.cs" />
+    <Compile Include="Colorizer\TokenBridge.cs" />
+    <Compile Include="Colorizer\TreeTokenSource.cs" />
+    <Compile Include="Colorizer\XsToken.cs" />
+    <Compile Include="Colorizer\XsTokenExtensions.cs" />
     <Compile Include="Classifier\XSharpClassifierProvider.cs" />
     <Compile Include="Completion\CompletionHelpers.cs" />
     <Compile Include="Completion\CompletionProvider.cs" />
@@ -115,6 +133,8 @@
     <Compile Include="Completion\XSharpGlyphTools.cs" />
     <Compile Include="Formatting\FormattingCommandHandler.cs" />
     <Compile Include="Formatting\LineFormatter.cs" />
+    <Compile Include="TokenSeam\LineTokenConsumers.cs" />
+    <Compile Include="TokenSeam\TokenListCore.cs" />
     <Compile Include="LightBulb\CommonAction.cs" />
     <Compile Include="LightBulb\CommonActionProvider.cs" />
     <Compile Include="LightBulb\ConstructorAction.cs" />
@@ -137,6 +157,7 @@
     <Compile Include="Lookup\AnalysisClasses.cs" />
     <Compile Include="Completion\XAMLCompletionSource.cs" />
     <Compile Include="Completion\XSharpCompletionSource.cs" />
+    <Compile Include="Errors\DirectiveErrorTags.cs" />
     <Compile Include="Errors\XSharpErrorColorizer.cs" />
     <Compile Include="Extensions.cs" />
     <Compile Include="FindReferences\ReferenceCandidateScanner.cs" />
@@ -329,6 +350,10 @@
     <Reference Include="XSharp.Vsparser, Version=2.0.0.8, Culture=neutral, PublicKeyToken=ed555a0467764586, processorArchitecture=MSIL">
       <SpecificVersion>False</SpecificVersion>
       <HintPath>$(VSExternalDir)XSharp.Vsparser.dll</HintPath>
+    </Reference>
+    <Reference Include="XSharp.Syntax.Ide">
+      <SpecificVersion>False</SpecificVersion>
+      <HintPath>$(VSExternalDir)XSharp.Syntax.Ide.dll</HintPath>
     </Reference>
   </ItemGroup>
   <ItemGroup>

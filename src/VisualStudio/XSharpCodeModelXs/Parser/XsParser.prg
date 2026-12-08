@@ -67,6 +67,12 @@ CLASS XsParser IMPLEMENTS VsParser.IErrorListener
     PROPERTY BlockList  AS IList<XSourceBlock>   GET _BlockList
     PROPERTY Locals     AS IList<XSourceVariableSymbol> GET _locals
     PROPERTY SaveToDisk AS LOGIC AUTO
+    /// <summary>The side effects (ApplyParseResult) of the last Parse, in milliseconds (the walker's per-file timing).</summary>
+    PROPERTY ApplyMs AS REAL8 AUTO
+    /// <summary>The parts of ApplyMs: SetTypes, SaveToDatabase and NotifyClients of the last Parse, in milliseconds.</summary>
+    PROPERTY SetTypesMs AS REAL8 AUTO
+    PROPERTY SaveMs     AS REAL8 AUTO
+    PROPERTY NotifyMs   AS REAL8 AUTO
     PROPERTY SupportsMemVars as LOGIC GET _file:Project:ParseOptions:SupportsMemvars
 
     CONSTRUCTOR(oFile AS XFile, dialect AS XDialect)
@@ -166,7 +172,6 @@ CLASS XsParser IMPLEMENTS VsParser.IErrorListener
                 NOP
             END SWITCH
         NEXT
-        _file:CommentTasks := _commentTasks
         _list :=XSharpTokenList{_input}
 
         DO WHILE ! SELF:Eoi()
@@ -445,12 +450,38 @@ CLASS XsParser IMPLEMENTS VsParser.IErrorListener
             SELF:_EntityList:Add(xmember)
             SELF:_globalType:AddMember(xmember)
         ENDIF
+        VAR applyWatch := System.Diagnostics.Stopwatch.StartNew()
+        ApplyParseResult(_file, typelist, _usings, SELF:_EntityList, _commentTasks, lLocals, SELF:SaveToDisk, OUT VAR setTypesMs, OUT VAR saveMs, OUT VAR notifyMs)
+        SELF:ApplyMs    := applyWatch:Elapsed:TotalMilliseconds
+        SELF:SetTypesMs := setTypesMs
+        SELF:SaveMs     := saveMs
+        SELF:NotifyMs   := notifyMs
+
+    /// <summary>
+    /// What a parse hands to the code model, shared by XsParser and the new parser (SourceWalker, IDE integration): the comment
+    /// tasks always; without locals also the types, usings and entities of the file, the database (when saving) and the
+    /// ContentsChanged clients.
+    /// </summary>
+    /// <remarks>The out parameters are the milliseconds of SetTypes, SaveToDatabase and NotifyClients (0 for a part that does not run).</remarks>
+    INTERNAL STATIC METHOD ApplyParseResult(file AS XFile, types AS IDictionary<STRING, XSourceTypeSymbol>, usings AS IList<XSourceUsing>, ;
+            entities AS IList<XSourceEntity>, commentTasks AS IList<XCommentTask>, lLocals AS LOGIC, lSaveToDisk AS LOGIC, ;
+            setTypesMs OUT REAL8, saveMs OUT REAL8, notifyMs OUT REAL8) AS VOID
+        setTypesMs := 0
+        saveMs     := 0
+        notifyMs   := 0
+        file:CommentTasks := commentTasks
         IF ! lLocals
-            _file:SetTypes(typelist, _usings, SELF:_EntityList)
-            IF SELF:SaveToDisk
-                _file:SaveToDatabase()
+            VAR watch := System.Diagnostics.Stopwatch.StartNew()
+            file:SetTypes(types, usings, entities)
+            setTypesMs := watch:Elapsed:TotalMilliseconds
+            IF lSaveToDisk
+                watch:Restart()
+                file:SaveToDatabase()
+                saveMs := watch:Elapsed:TotalMilliseconds
             ENDIF
-            _file:NotifyClients()
+            watch:Restart()
+            file:NotifyClients()
+            notifyMs := watch:Elapsed:TotalMilliseconds
         ENDIF
     PRIVATE METHOD AddNameSpaceToUsing(name as STRING) AS VOID
         var pos  := name:LastIndexOf(".")

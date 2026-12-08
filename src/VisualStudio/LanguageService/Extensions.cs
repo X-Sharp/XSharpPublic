@@ -131,6 +131,9 @@ namespace XSharp.LanguageService
             {
                 ModelWalker.Suspend();
                 location = TextView.FindLocation();
+                // without a document (Disable Syntax Colorization ticked) nothing can be resolved: no symbol, no error per caret move
+                if (location?.Document == null)
+                    return result;
                 result.AddRange(FindReferences.SymbolResolver.ResolveAt(ref location, out state, out tokenList));
                 return result;
             }
@@ -154,6 +157,22 @@ namespace XSharp.LanguageService
                 return classifier;
             }
             return null;
+        }
+
+        /// <summary>
+        /// The token source of <paramref name="snapshot"/> of the buffer (its current snapshot for null), from
+        /// the buffer's classifier, else from its document (old path); null without both. Read it per call, never keep it.
+        /// </summary>
+        internal static Colorizer.IXsTokenSource GetTokenSource(this ITextBuffer buffer, ITextSnapshot snapshot = null)
+        {
+            if (buffer == null)
+                return null;
+            if (snapshot == null)
+                snapshot = buffer.CurrentSnapshot;
+            var classifier = buffer.GetClassifier();
+            if (classifier != null)
+                return classifier.GetTokenSource(snapshot);
+            return buffer.GetDocument()?.OldPathTokenSource(snapshot);
         }
         public static SourceCodeEditorSettings GetSettings(this ITextBuffer buffer)
         {

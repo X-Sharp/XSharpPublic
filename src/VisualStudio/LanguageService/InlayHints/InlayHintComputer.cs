@@ -43,12 +43,25 @@ namespace XSharp.LanguageService.InlayHints
                 return null;
             IList<IToken> tokens;
             XSharpLineState lineState;
+            // on the new path the whole-file list of the tree installed for this snapshot (no lex); XDocument.Tokens
+            // there would lex the lazy version again. The document's list on the old path, or when no tree of this
+            // version is installed.
+            var treeTokens = doc.Buffer?.GetClassifier()?.InstalledWholeFileTokens(snapshot);
             // the classifier clears and refills the document in place on every lex
             lock (doc)
             {
-                if (doc.SnapShot != snapshot || doc.Tokens == null)
+                if (doc.SnapShot != snapshot)
                     return null;
-                tokens = doc.Tokens.ToList();
+                if (treeTokens != null)
+                {
+                    tokens = treeTokens;
+                }
+                else
+                {
+                    if (doc.Tokens == null)
+                        return null;
+                    tokens = doc.Tokens.ToList();
+                }
                 lineState = doc.LineState;
             }
             var watch = Stopwatch.StartNew();

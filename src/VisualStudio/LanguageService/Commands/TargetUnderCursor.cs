@@ -3,8 +3,11 @@
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
 //
+using System.Collections.Generic;
 using System.Linq;
+using LanguageService.SyntaxTree;
 using Microsoft.VisualStudio.Text.Editor;
+using XSharp.LanguageService.Colorizer;
 using XSharp.LanguageService.FindReferences;
 using XSharpModel;
 
@@ -23,13 +26,14 @@ namespace XSharp.LanguageService.Commands
             candidates = 0;
             var symbols = textView.GetSymbolUnderCursor(out state, out location, out _);
             // on a declaration: the declared overload; on a call site: the overload that takes these arguments
-            var name = location == null ? null : OverloadFilter.NameAt(location.Document?.Tokens, location.Position);
+            var tokens = location == null ? null : CursorTokens(location);
+            var name = location == null ? null : OverloadFilter.NameAt(tokens, location.Position);
             IXSymbol target = name == null ? null : FindReferencesEngine.DeclaredEntity(location.File?.EntityList, name);
             if (target == null && location != null)
             {
                 var searchLocation = location;
-                var matches = OverloadFilter.Filter(SymbolResolver.ForCreation(symbols, location.Document?.Tokens, name),
-                    OverloadFilter.ArgumentsAt(location.Document?.Tokens, location.Position),
+                var matches = OverloadFilter.Filter(SymbolResolver.ForCreation(symbols, tokens, name),
+                    OverloadFilter.ArgumentsAt(tokens, location.Position),
                     id => SymbolResolver.TypeOf(searchLocation, id));
                 target = matches.FirstOrDefault();
                 candidates = matches.Count;
@@ -41,6 +45,19 @@ namespace XSharp.LanguageService.Commands
                 target = ctor.ParentType;
             }
             return target;
+        }
+
+        /// <summary>
+        /// The tokens the symbol under the cursor is read from (name, arguments, ForCreation). On the new path
+        /// (TokenBridge.AppliesTo) the tokens of the statement around the cursor from the location's token source
+        /// (TokenBridge.StatementTokens, no lex); else the document's whole-file tokens, as before.
+        /// </summary>
+        internal static IList<IToken> CursorTokens(XSharpSearchLocation location)
+        {
+            if (!TokenBridge.AppliesTo(location.File))
+                return location.Document?.Tokens;
+            var source = location.Tokens;
+            return source == null ? null : TokenBridge.StatementTokens(source, location.Position);
         }
     }
 }

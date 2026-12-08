@@ -94,7 +94,11 @@ namespace XSharp.LanguageService.Commands
                 foreach (var selection in sel.SelectedSpans)
                 {
                     var (start, end) = SortLowHigh(selection.Start.Position, selection.End.Position);
-                    if (OnMultiLineComment(doc, snapshot, start, out var token))
+                    if (SameLine(snapshot, start, end) && UnCommentInlineBlock(snapshot, editsession, start))
+                    {
+                        // the pair on the line itself
+                    }
+                    else if (OnMultiLineComment(doc, snapshot, start, out var token))
                     {
                         UnCommentBlock(doc, editsession, token);
                     }
@@ -108,39 +112,53 @@ namespace XSharp.LanguageService.Commands
 
         }
 
+        /// <summary>
+        /// The /* */ pair on <paramref name="lineText"/> around <paramref name="column"/> (from its /* through its */): the
+        /// last "/*" at or before the column and the first "*/" behind it on the same line, when the column is not behind that "*/";
+        /// null when there is none. Inside a multi-line block comment Comment adds such a pair, and the lexer ends the outer block
+        /// at its "*/", so the outer comment token is not the one to remove.
+        /// </summary>
+        internal static (int Open, int Close)? InlineBlockComment(string lineText, int column)
+        {
+            if (string.IsNullOrEmpty(lineText))
+                return null;
+            int from = System.Math.Min(System.Math.Max(column, 0) + 1, lineText.Length - 1);
+            int open = lineText.LastIndexOf("/*", from, System.StringComparison.Ordinal);
+            if (open < 0)
+                return null;
+            int close = lineText.IndexOf("*/", open + 2, System.StringComparison.Ordinal);
+            if (close < 0 || column > close + 2)
+                return null;
+            return (open, close);
+        }
+
+        /// <summary>The selection starts and ends on one line (the inline pair applies only there; a multi-line selection keeps its
+        /// line or block handling).</summary>
+        private static bool SameLine(ITextSnapshot snapshot, int start, int end)
+            => snapshot.GetLineNumberFromPosition(start) == snapshot.GetLineNumberFromPosition(end);
+
+        /// <summary>Removes the /* */ pair of the line around <paramref name="start"/>; false when the line has none.</summary>
+        private static bool UnCommentInlineBlock(ITextSnapshot snapshot, ITextEdit editsession, int start)
+        {
+            var line = snapshot.GetLineFromPosition(start);
+            var pair = InlineBlockComment(line.GetText(), start - line.Start.Position);
+            if (pair == null)
+                return false;
+            // both edits are positions of the snapshot the edit was created on
+            editsession.Delete(line.Start.Position + pair.Value.Close, 2);
+            editsession.Delete(line.Start.Position + pair.Value.Open, 2);
+            return true;
+        }
+
         private static bool OnMultiLineComment(DocumentView doc, ITextSnapshot snapshot, int start, out IToken token)
         {
             var xdoc = doc.TextBuffer.GetDocument();
-            token = null;
             var line = snapshot.GetLineFromPosition(start);
-            if (xdoc.LineState.Get(line.LineNumber, out var state))
-            {
-                if (state.HasFlag(LineFlags.MultiLineComments))
-                {
-                    do
-                    {
-                        // Find token that starts the ML comment
-                        var tokens = xdoc.GetTokensInSingleLine(line, true);
-                        foreach (XSharpToken t in tokens)
-                        {
-                            if (t.Type == XSharpLexer.ML_COMMENT)
-                            {
-                                token = t;
-                                return true;
-                            }
-                        }
-                        if (line.LineNumber > 0)
-                        {
-                            line = snapshot.GetLineFromLineNumber(line.LineNumber - 1);
-                        }
-                        else
-                        {
-                            break;
-                        }
-                    } while (true);
-                }
-            }
-            return false;
+            // the tokens of the snapshot's lines from its token source, fetched per call
+            var source = doc.TextBuffer.GetTokenSource(snapshot);
+            token = LineTokenConsumers.MultiLineCommentStart(source, line.LineNumber,
+                l => xdoc.LineState.Get(l, out var state) && state.HasFlag(LineFlags.MultiLineComments));
+            return token != null;
         }
 
         private static void ToggleLineComment(DocumentView doc)
@@ -235,7 +253,11 @@ namespace XSharp.LanguageService.Commands
                 foreach (var selection in sel.SelectedSpans)
                 {
                     var (start, end) = SortLowHigh(selection.Start.Position, selection.End.Position);
-                    if (OnMultiLineComment(doc, snapshot, start, out var token))
+                    if (SameLine(snapshot, start, end) && UnCommentInlineBlock(snapshot, editsession, start))
+                    {
+                        // the pair on the line itself (also inside a multi-line block comment)
+                    }
+                    else if (OnMultiLineComment(doc, snapshot, start, out var token))
                     {
                         UnCommentBlock(doc, editsession, token);
                     }

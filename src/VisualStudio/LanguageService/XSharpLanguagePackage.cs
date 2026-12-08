@@ -201,6 +201,9 @@ namespace XSharp.LanguageService
             return options;
 
         }
+        // the EditorSettings.json text of the last load or save
+        private string _savedOptionsJson;
+
         public void GetIntellisenseSettings(bool load)
         {
             LanguageServiceOptions options = GetOptions();
@@ -220,12 +223,19 @@ namespace XSharp.LanguageService
                     _intellisensePage.SetOptions(options.IntellisenseOptions);
                     _otherOptionsPage.SetOptions(options.OtherOptions);
                     _txtManager.SetSettings(options.TabOptions);
-
+                    // the file's options (a missing file is written at the first close of a modal dialog, as before)
+                    _savedOptionsJson = options.ToJson();
                 }
             }
             else
             {
-                options.Save();
+                // called whenever a modal dialog closes (OK, Cancel, or any other dialog): the file is written only when
+                // the options differ from what was last loaded or saved, so Cancel and unrelated dialogs leave it alone
+                var json = options.ToJson();
+                if (!string.Equals(json, _savedOptionsJson, StringComparison.Ordinal) && options.Save())
+                {
+                    _savedOptionsJson = json;
+                }
             }
             options.WriteToSettings();
             options.WriteToRegistry();

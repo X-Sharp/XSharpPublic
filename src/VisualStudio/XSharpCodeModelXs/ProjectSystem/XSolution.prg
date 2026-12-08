@@ -139,6 +139,8 @@ BEGIN NAMESPACE XSharpModel
         ENDIF
         CreateBuiltInFunctions(folder)
         _sqldb    := Path.Combine(folder, "X#Model.xsdb")
+        // the database records the parser that filled it (Db_Parser): fix the parser before it opens
+        XSettings.FixUseNewParserFromSettingsFile()
         XDatabase.CreateOrOpenDatabase(_sqldb)
 	END METHOD
 

@@ -248,12 +248,30 @@ namespace XSharp.LanguageService
 
         private void _file_ContentsChanged()
         {
-            ThreadHelper.JoinableTaskFactory.Run(async () =>
+            // This runs on the parse thread (XFile.NotifyClients). Do not block it until the UI thread is free:
+            // queue one refresh on the UI thread. While one is queued and has not started, later changes skip queueing;
+            // the queued refresh reads the file's newest contents when it runs.
+            if (System.Threading.Interlocked.Exchange(ref _refreshQueued, 1) == 1)
+                return;
+            var watch = Stopwatch.StartNew();
+            ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
             {
-                await RefreshDropDownAsync(needsUI: true);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                System.Threading.Interlocked.Exchange(ref _refreshQueued, 0);
+                var wait = watch.Elapsed.TotalMilliseconds;
+                // On the UI thread already: load, refresh and select without a further switch
+                await RefreshDropDownAsync(needsUI: false);
                 LineChanged();
-            });
+                if (XSettings.EnableParseLog)
+                {
+                    Logger.Information(FormattableString.Invariant(
+                        $"DropDownClient.ContentsChanged wait={wait:F3} work={watch.Elapsed.TotalMilliseconds - wait:F3} tid={XSharpClassifier.GetCurrentThreadId()} qpc={Stopwatch.GetTimestamp()}"));
+                }
+            }).Task.FireAndForget();
         }
+
+        // 1 while a refresh from ContentsChanged is queued on the UI thread and has not started
+        private int _refreshQueued;
 
         private void LineChanged()
         {

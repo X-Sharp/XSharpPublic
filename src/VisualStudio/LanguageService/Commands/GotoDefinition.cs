@@ -84,7 +84,16 @@ namespace XSharp.LanguageService
                 ThreadHelper.ThrowIfNotOnUIThread();
                 result = Targets(result);
                 if (location != null)
-                    result = Overloads(result, location.Document?.Tokens, location.Position, id => SymbolResolver.TypeOf(location, id));
+                {
+                    // the statement's tokens from the token source on the new path (no lex of the lazy version), as Find All
+                    // References; the time of the token list and the overload pick is logged
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    var tokens = Commands.TargetUnderCursor.CursorTokens(location);
+                    double tokensMs = watch.Elapsed.TotalMilliseconds;
+                    result = Overloads(result, tokens, location.Position, id => SymbolResolver.TypeOf(location, id));
+                    Logger.Information(FormattableString.Invariant(
+                        $"GotoDefinition overloads pos={location.Position} tokens={tokens?.Count ?? -1} tokensms={tokensMs:F3} ms={watch.Elapsed.TotalMilliseconds:F3} targets={result.Count}"));
+                }
                 if (result.Count == 1)
                 {
                     Goto(result[0], TextView, state);

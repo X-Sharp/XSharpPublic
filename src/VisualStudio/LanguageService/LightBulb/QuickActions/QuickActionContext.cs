@@ -12,6 +12,7 @@ using LanguageService.SyntaxTree;
 using Microsoft.VisualStudio.Text;
 using XSharp.LanguageService.FindReferences;
 using XSharp.Settings;
+using XSharp.Support;
 using XSharpModel;
 
 namespace XSharp.LanguageService.Editors.LightBulb.QuickActions
@@ -60,11 +61,38 @@ namespace XSharp.LanguageService.Editors.LightBulb.QuickActions
         /// </summary>
         internal static QuickActionContext Compute(ITextBuffer buffer, ITextSnapshot snapshot, int position, CancellationToken ct)
         {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var result = Compute(buffer, snapshot, position, ct, out var source, out var tokensMs);
+            if (source != null)
+            {
+                // The cost of the context per caret stop, and of its token list (tree: the installed tree's list; document:
+                // XDocument.Tokens, a lazy whole-file lex on the new path)
+                Logger.Information(System.FormattableString.Invariant(
+                    $"QuickActions context v={snapshot.Version.VersionNumber} pos={position} tokens={source} tokensms={tokensMs:F3} ms={watch.Elapsed.TotalMilliseconds:F3}"));
+            }
+            return result;
+        }
+
+        private static QuickActionContext Compute(ITextBuffer buffer, ITextSnapshot snapshot, int position, CancellationToken ct,
+            out string source, out double tokensMs)
+        {
+            source = null;
+            tokensMs = 0;
             var file = buffer.GetFile();
             var document = buffer.GetDocument();
             if (file == null || file.Project == null || document?.SnapShot == null || document.SnapShot.Version != snapshot.Version)
                 return null;
-            var tokens = document.Tokens;
+            // On the new path the whole-file list of the tree installed for this snapshot (no lex); XDocument.Tokens
+            // there would lex the lazy version again. The document's list on the old path, or without such a tree.
+            var tokenWatch = System.Diagnostics.Stopwatch.StartNew();
+            var tokens = buffer.GetClassifier()?.InstalledWholeFileTokens(snapshot);
+            source = "tree";
+            if (tokens == null)
+            {
+                tokens = document.Tokens;
+                source = "document";
+            }
+            tokensMs = tokenWatch.Elapsed.TotalMilliseconds;
             if (tokens == null)
                 return null;
             var result = new QuickActionContext { Version = snapshot.Version.VersionNumber, Position = position, Snapshot = snapshot, File = file };

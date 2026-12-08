@@ -29,6 +29,36 @@ STATIC CLASS XDatabase
     // Ids of the projects that an XProject has read since the database was opened. Under dbLock.
     STATIC PRIVATE projectsInSession := HashSet<INT64>{} AS HashSet<INT64>
 
+    // the wait for dbLock and the time it was held by the last UpdateFileContents of this thread (the walker's timing line)
+    [ThreadStatic];
+    STATIC PRIVATE lastLockWaitMs AS REAL8
+    [ThreadStatic];
+    STATIC PRIVATE lastLockHoldMs AS REAL8
+    STATIC PROPERTY LastLockWaitMs AS REAL8 GET lastLockWaitMs
+    STATIC PROPERTY LastLockHoldMs AS REAL8 GET lastLockHoldMs
+    // the other parts of the last Update of this thread: the extension parameter resolve in front of the lock, UpdateFileData
+    // (lock wait included) and CommitWhenNeeded
+    [ThreadStatic];
+    STATIC PRIVATE lastExtMs AS REAL8
+    [ThreadStatic];
+    STATIC PRIVATE lastFileDataMs AS REAL8
+    [ThreadStatic];
+    STATIC PRIVATE lastCommitMs AS REAL8
+    [ThreadStatic];
+    STATIC PRIVATE lastFileDataHoldMs AS REAL8
+    STATIC PROPERTY LastFileDataHoldMs AS REAL8 GET lastFileDataHoldMs
+    // Stopwatch ticks per section of UpdateFileContents inside dbLock (select, deletes, types and members, local functions
+    // and comment tasks, include files, stamp and commit), summed until TakeSectionTimes; written only under dbLock
+    STATIC PRIVATE sectionTicks := INT64[]{6} AS INT64[]
+    STATIC PRIVATE sectionFiles := 0 AS INT64
+    // a sampler thread (walk timing only) that counts how often dbLock is taken by somebody else
+    STATIC PRIVATE lockSamples := 0 AS INT64
+    STATIC PRIVATE lockBusySamples := 0 AS INT64
+    STATIC PRIVATE lockSampler AS System.Threading.Thread
+    STATIC PROPERTY LastExtMs AS REAL8 GET lastExtMs
+    STATIC PROPERTY LastFileDataMs AS REAL8 GET lastFileDataMs
+    STATIC PROPERTY LastCommitMs AS REAL8 GET lastCommitMs
+
     STATIC PRIVATE lastWritten := DateTime.MinValue AS DateTime
     STATIC PRIVATE backupRunning := 0 AS LONG          // guards against overlapping backups
     STATIC PRIVATE currentFile AS STRING
@@ -99,6 +129,9 @@ STATIC METHOD Log(cMessage AS STRING, [CallerMemberName] strMethod := "" as STRI
     RETURN
 
 
+
+/// <summary>The parser that fills the code model: "XsSyntax" (XSettings.UseNewParser) or "XsParser"; stored in Db_Parser.</summary>
+STATIC PROPERTY ActiveParserName AS STRING GET IIF(XSettings.UseNewParser, "XsSyntax", "XsParser")
 
 STATIC METHOD CreateOrOpenDatabase(cFileName AS STRING) AS VOID
     LOCAL lValid := FALSE AS LOGIC
@@ -341,6 +374,7 @@ STATIC METHOD CreateSchema(Connection AS DbConnection) AS VOID
                 " DROP TABLE IF EXISTS AssembliesPerProject ;"+;
                 " DROP TABLE IF EXISTS CommentTasks ;"+;
                 " DROP TABLE IF EXISTS Db_Version ;"+;
+                " DROP TABLE IF EXISTS Db_Parser ;"+;
                 " DROP TABLE IF EXISTS ExtensionMethods ;"+;
                 " DROP TABLE IF EXISTS Files ;"+;
                 " DROP TABLE IF EXISTS FilesPerProject ;"+;
@@ -641,6 +675,18 @@ STATIC METHOD CreateSchema(Connection AS DbConnection) AS VOID
             cmd:Parameters:AddWithValue("$mssqlite",iif(UseMicrosoftSQLite, 1,0))
             cmd:ExecuteNonQuery()
 #endregion
+
+#region Table DB_Parser
+            // the parser that fills the database (IDE integration): a different one at the next open rebuilds it
+            stmt  	:= 	"CREATE TABLE Db_Parser (Id integer NOT NULL PRIMARY KEY, Parser TEXT)"
+            cmd:CommandText := stmt
+            cmd:Parameters:Clear()
+            cmd:ExecuteNonQuery()
+            cmd:CommandText := "INSERT INTO Db_Parser(Parser) values ($parser)"
+            cmd:Parameters:Clear()
+            cmd:Parameters:AddWithValue("$parser", ActiveParserName)
+            cmd:ExecuteNonQuery()
+#endregion
         CATCH e as Exception
             Log("Error creating database schema")
             XSettings.Exception(e)
@@ -692,6 +738,23 @@ STATIC METHOD ValidateSchema( Connection AS DbConnection) AS LOGIC
                     endif
                 ENDIF
             ENDIF
+            IF lOk
+                // A database written by the other parser is rebuilt; a database without Db_Parser is XsParser's
+                cmd:CommandText := "SELECT count(name) from Sqlite_master WHERE type='table' AND name='Db_Parser'"
+                cmd:Parameters:Clear()
+                VAR stored := "XsParser"
+                IF (INT64) cmd:ExecuteScalar() == 1
+                    cmd:CommandText := "SELECT Parser from Db_Parser"
+                    VAR value := cmd:ExecuteScalar()
+                    IF value IS STRING VAR parser
+                        stored := parser
+                    ENDIF
+                ENDIF
+                IF ! String.Equals(stored, ActiveParserName, StringComparison.OrdinalIgnoreCase)
+                    Log(i"Database written by {stored}, the active parser is {ActiveParserName}: rebuild")
+                    lOk := FALSE
+                ENDIF
+            ENDIF
             EXIT
         ENDDO
     END LOCK
@@ -709,7 +772,7 @@ STATIC METHOD DeleteOrphanIncludeFiles() AS VOID
     // Drop IncludeFiles rows that no longer belong to any file.
     // This used to run inside UpdateFileContents, once for every file written: a full anti
     // join over IncludeFilesPerFile, while holding the lock that serializes the whole code
-    // model. A cold walk of RadixWf.sln does that 39387 times. Orphan rows are harmless
+    // model. A cold walk of a large VO solution does that 39387 times. Orphan rows are harmless
     // until they are cleaned up - nothing reads them, and UpdateIncludeFiles reuses a row
     // when the include comes back - so once per project walk is enough.
     CHECKIFOPEN
@@ -1239,27 +1302,82 @@ STATIC METHOD Read(oFile AS XFile) AS VOID
 STATIC PRIVATE METHOD UpdateFileData(oFile AS XFile) AS VOID
     CHECKIFOPEN
     Log(i"Update File info for file {oFile.FullPath}")
-
+    lastFileDataHoldMs := 0
+    // the file system is asked in front of the lock, not while every other walker thread waits for it
+    IF ! ReadFileStamp(oFile)
+        RETURN
+    ENDIF
     BEGIN LOCK dbLock
+        VAR holdWatch := System.Diagnostics.Stopwatch.StartNew()
         CHECKIFOPEN
         TRY
-            IF File.Exists(oFile:FullPath)  // for files from SCC the physical file does not always exist
-                USING VAR oCmd := CreateCommand("SELECT 1", oConn)
-                oCmd:CommandText := "UPDATE Files SET LastChanged = $last, Size = $size WHERE id = "+oFile:Id:ToString()
-                VAR fi            := FileInfo{oFile:FullPath}
-                oFile:LastChanged := fi:LastWriteTime
-                oFile:Size        := fi:Length
-                oCmd:Parameters:Clear()
-                oCmd:Parameters:AddWithValue("$last", oFile:LastChanged)
-                oCmd:Parameters:AddWithValue("$size", oFile:Size)
-                oCmd:ExecuteNonQuery()
-
-            ENDIF
+            WriteFileStamp(oFile)
         CATCH e AS Exception
             Log("Error updating File data : "+oFile:FullPath+" "+oFile:Id:ToString())
             XSettings.Exception(e)
         END TRY
+        lastFileDataHoldMs := holdWatch:Elapsed:TotalMilliseconds
     END LOCK
+    RETURN
+
+/// <summary>Adds the ticks since the last call to section <paramref name="section"/> (1 to 6) and restarts the watch. Under dbLock.</summary>
+STATIC PRIVATE METHOD AddSectionTicks(section AS INT, watch AS System.Diagnostics.Stopwatch) AS VOID
+    sectionTicks[section] += watch:ElapsedTicks
+    watch:Restart()
+    RETURN
+
+/// <summary>Starts the dbLock sampler once (a background thread that tries the lock about every millisecond and counts how
+/// often it is held by another thread); TakeSectionTimes reports and resets the share. Diagnostic of the walk timing only.</summary>
+STATIC METHOD StartLockSampling() AS VOID
+    IF lockSampler != NULL
+        RETURN
+    ENDIF
+    lockSampler := System.Threading.Thread{{ =>
+        DO WHILE TRUE
+            IF System.Threading.Monitor.TryEnter(dbLock)
+                System.Threading.Monitor.Exit(dbLock)
+            ELSE
+                System.Threading.Interlocked.Increment(REF lockBusySamples)
+            ENDIF
+            System.Threading.Interlocked.Increment(REF lockSamples)
+            System.Threading.Thread.Sleep(1)
+        ENDDO
+    }}
+    lockSampler:IsBackground := TRUE
+    lockSampler:Name := "X# CodeModel dbLock sampler"
+    lockSampler:Start()
+    RETURN
+
+/// <summary>The summed section times of UpdateFileContents since the last call, as "files=n select= delete= types= locals=
+/// includes= commit=" in milliseconds, and resets them (the walker writes them per project with the walk timing).</summary>
+STATIC METHOD TakeSectionTimes() AS STRING
+    BEGIN LOCK dbLock
+        VAR f := System.Diagnostics.Stopwatch.Frequency / 1000.0
+        VAR result := String.Format(System.Globalization.CultureInfo.InvariantCulture, "files={0} select={1:F1} delete={2:F1} types={3:F1} locals={4:F1} includes={5:F1} commit={6:F1} lockbusy={7}/{8}", ;
+            sectionFiles, sectionTicks[1] / f, sectionTicks[2] / f, sectionTicks[3] / f, sectionTicks[4] / f, sectionTicks[5] / f, sectionTicks[6] / f, ;
+            System.Threading.Interlocked.Exchange(REF lockBusySamples, 0), System.Threading.Interlocked.Exchange(REF lockSamples, 0))
+        System.Array.Clear(sectionTicks, 0, sectionTicks:Length)
+        sectionFiles := 0
+        RETURN result
+    END LOCK
+
+/// <summary>LastChanged and Size of <paramref name="oFile"/> from the disk; FALSE when the file does not exist (files from
+/// SCC do not always exist), then nothing is to be written. No lock: it reads the file system only.</summary>
+STATIC PRIVATE METHOD ReadFileStamp(oFile AS XFile) AS LOGIC
+    IF ! File.Exists(oFile:FullPath)
+        RETURN FALSE
+    ENDIF
+    VAR fi            := FileInfo{oFile:FullPath}
+    oFile:LastChanged := fi:LastWriteTime
+    oFile:Size        := fi:Length
+    RETURN TRUE
+
+/// <summary>Writes LastChanged and Size of <paramref name="oFile"/> (<see cref="ReadFileStamp"/>) to its Files row. The caller holds dbLock.</summary>
+STATIC PRIVATE METHOD WriteFileStamp(oFile AS XFile) AS VOID
+    USING VAR oCmd := CreateCommand("UPDATE Files SET LastChanged = $last, Size = $size WHERE id = "+oFile:Id:ToString(), oConn)
+    oCmd:Parameters:AddWithValue("$last", oFile:LastChanged)
+    oCmd:Parameters:AddWithValue("$size", oFile:Size)
+    oCmd:ExecuteNonQuery()
     RETURN
 
 STATIC METHOD Update(oFile AS XFile) AS VOID
@@ -1270,20 +1388,34 @@ STATIC METHOD Update(oFile AS XFile) AS VOID
     IF oFile:Id == -1
         XDatabase.Read(oFile)
     ENDIF
+    lastLockWaitMs := 0
+    lastLockHoldMs := 0
+    lastExtMs := 0
+    lastFileDataHoldMs := 0
     IF oFile:HasCode
         // Before the lock: this may wait for a lock that another thread holds while it waits for dbLock
         ResolveExtensionMethodParameters(oFile)
     ENDIF
+    // The file system is asked in front of the lock
+    VAR lStamp := oFile:HasCode .AND. ReadFileStamp(oFile)
+    VAR watch := System.Diagnostics.Stopwatch.StartNew()
     // One lock for both: Read(XFile) may add the file to another project in between. It then marks the file as
     // not parsed, because UpdateFileContents wrote no types for that project, and UpdateFileData must not undo that.
+    // A code file's LastChanged and Size are written in the transaction of its contents; UpdateFileData only when
+    // that did not write them.
     BEGIN LOCK dbLock
-        IF oFile:HasCode
-            UpdateFileContents(oFile)
+        lastLockWaitMs := watch:Elapsed:TotalMilliseconds
+        VAR stampWritten := oFile:HasCode .AND. UpdateFileContents(oFile, lStamp)
+        watch:Restart()
+        IF ! stampWritten
+            UpdateFileData(oFile)
         ENDIF
-        UpdateFileData(oFile)
+        lastFileDataMs := watch:Elapsed:TotalMilliseconds
     END LOCK
     MarkChanged()
+    watch:Restart()
     CommitWhenNeeded()
+    lastCommitMs := watch:Elapsed:TotalMilliseconds
     RETURN
 
 STATIC PRIVATE METHOD AddMembers(typedef as XSourceTypeSymbol, oFile as XFile) AS VOID
@@ -1526,7 +1658,9 @@ static private method UpdateIncludeFiles(oFile as XFile) AS VOID
                 include:Id := Id
             endif
         endif
-        oCmd:CommandText := "INSERT INTO IncludeFilesPerFile (IdInclude, IdFile, IdProject) " +;
+        // OR IGNORE, the list can name an include twice (two applies of one buffer filled it at the same time); the
+        // unique index (IdInclude, IdFile) then rejected the second row and the update of the file was logged as an error
+        oCmd:CommandText := "INSERT OR IGNORE INTO IncludeFilesPerFile (IdInclude, IdFile, IdProject) " +;
             " VALUES ($idInclude, $idFile, $idProject) "
         oCmd:Parameters:Clear()
         oCmd:Parameters:AddWithValue("$idInclude", include:Id)
@@ -1541,6 +1675,7 @@ STATIC PRIVATE METHOD ResolveExtensionMethodParameters(oFile AS XFile) AS VOID
         RETURN
     ENDIF
     Log(i"Look for extension methods in file {oFile.FullPath}")
+    VAR extWatch := System.Diagnostics.Stopwatch.StartNew()
     // update parameters for extension methods before we lock the database
     // This may also trigger another lock from another thread!
     VAR xtypes := oFile:TypeList:Values:Where({ t=> t.Kind != Kind.Namespace })
@@ -1548,23 +1683,40 @@ STATIC PRIVATE METHOD ResolveExtensionMethodParameters(oFile AS XFile) AS VOID
         FOREACH VAR xmember IN typedef:XMembers
             if xmember:Signature:IsExtension .and. xmember:Parameters:Count > 0
                 local parameter := (XSourceParameterSymbol) xmember:Parameters[0] as XSourceParameterSymbol
-                if parameter:ResolvedType == null
+                // a built-in type (INT64, System.Int64, STRING, ...) gets its system name directly. Resolve looks it up with
+                // FindSystemType, which first resolves the project's references: the first such extension method of a project paid that
+                // on its walker thread (0.9 to 2.4 s on base A), and the project's walk waited for it. The stored key is the same name.
+                VAR systemName := parameter:TypeName:GetSystemTypeName(oFile:Project:ParseOptions:XSharpRuntime)
+                if parameter:ResolvedType == null .and. TypeExtensions.SystemToXSharp:ContainsKey(systemName)
+                    parameter:TypeName := systemName
+                elseif parameter:ResolvedType == null
+                    VAR resolveWatch := System.Diagnostics.Stopwatch.StartNew()
                     parameter:Resolve()
+                    // a slow extension parameter resolve, with its type, for the walk timing
+                    IF resolveWatch:ElapsedMilliseconds > 100
+                        SourceWalker.WriteWalkTiming(i"walk slow extension resolve type={parameter.TypeName} resolved={parameter.ResolvedType != NULL} ms={resolveWatch.ElapsedMilliseconds} method={xmember.Name} file={oFile.FullPath}")
+                    ENDIF
                 endif
             endif
         NEXT
     NEXT
+    lastExtMs := extWatch:Elapsed:TotalMilliseconds
 
-STATIC PRIVATE METHOD UpdateFileContents(oFile AS XFile) AS VOID
-    CHECKIFOPEN
+/// <summary>Writes the types, members, local functions, comment tasks and include files of <paramref name="oFile"/>, and when
+/// <paramref name="lStamp"/> is TRUE its LastChanged and Size (<see cref="ReadFileStamp"/>) in the same transaction; TRUE when that
+/// transaction was committed with them. Update calls it under dbLock.</summary>
+STATIC PRIVATE METHOD UpdateFileContents(oFile AS XFile, lStamp AS LOGIC) AS LOGIC
+    CHECKIFOPEN FALSE
     IF oFile:TypeList == null
         Log("Empty typelist")
-        RETURN
+        RETURN FALSE
     ENDIF
     Log(i"Start Updating File contents for file {oFile.FullPath} : # of Entities {oFile.EntityList.Count}")
     LOCAL lInTransaction := FALSE AS LOGIC
+    LOCAL lStampWritten := FALSE AS LOGIC
     BEGIN LOCK dbLock
-        CHECKIFOPEN
+        VAR lockWatch := System.Diagnostics.Stopwatch.StartNew()
+        CHECKIFOPEN FALSE
         TRY
             // One transaction for the whole file. Without it every statement below is its
             // own implicit transaction, and AddTypes/AddMembers issue one INSERT per type
@@ -1572,6 +1724,7 @@ STATIC PRIVATE METHOD UpdateFileContents(oFile AS XFile) AS VOID
             // BEGIN/COMMIT are sent as plain SQL on purpose. Handing out a DbTransaction
             // would mean assigning it to every command created further down the call chain,
             // and Microsoft.Data.Sqlite throws when a command misses it.
+            VAR sectionWatch := System.Diagnostics.Stopwatch.StartNew()
             ExecuteSimpleSql("BEGIN IMMEDIATE")
             lInTransaction := TRUE
 
@@ -1585,6 +1738,7 @@ STATIC PRIVATE METHOD UpdateFileContents(oFile AS XFile) AS VOID
                     listProjects:Add(rdr:GetInt64(0))
                 ENDDO
             END USING
+            AddSectionTicks(1, sectionWatch)
             USING VAR oCmd := CreateCommand("DELETE FROM Members WHERE IdFile = "+oFile:Id:ToString(), oConn)
             oCmd:ExecuteNonQuery()
 
@@ -1596,25 +1750,36 @@ STATIC PRIVATE METHOD UpdateFileContents(oFile AS XFile) AS VOID
 
             oCmd:CommandText  := "DELETE FROM IncludeFilesPerFile WHERE IdFile = "+oFile:Id:ToString()
             oCmd:ExecuteNonQuery()
+            AddSectionTicks(2, sectionWatch)
 
             VAR types := oFile:TypeList:Values:Where({ t=> t.Kind != Kind.Namespace })
             foreach var idProject in listProjects
                 AddTypes(types, oFile, idProject)
             NEXT // IdProject
+            AddSectionTicks(3, sectionWatch)
 
-            WriteLocalFunctions(oFile:EntityList:Where ( {m => m.Kind.IsLocal() } ), oFile)
+            // a snapshot taken under the list's lock (a parse may replace the entities at the same time)
+            WriteLocalFunctions(oFile:EntitiesSnapshot():Where ( {m => m != NULL .AND. m.Kind.IsLocal() } ), oFile)
             if oFile:CommentTasks != NULL
                 WriteCommentTasks(oFile)
             endif
+            AddSectionTicks(4, sectionWatch)
             if !oFile:IsBuiltInFunctions
                 // Update Includefile IDs and write to disk
                 UpdateIncludeFiles(oFile)
             endif
+            AddSectionTicks(5, sectionWatch)
             // Orphans in the IncludeFiles table are collected once per project walk, see
             // DeleteOrphanIncludeFiles(). Doing it here meant a full anti join per file.
 
+            IF lStamp
+                WriteFileStamp(oFile)
+            ENDIF
             ExecuteSimpleSql("COMMIT")
             lInTransaction := FALSE
+            lStampWritten := lStamp
+            AddSectionTicks(6, sectionWatch)
+            sectionFiles++
 
         CATCH e AS Exception
             Log("File   : "+oFile:FullPath+" "+oFile:Id:ToString())
@@ -1631,11 +1796,11 @@ STATIC PRIVATE METHOD UpdateFileContents(oFile AS XFile) AS VOID
                 END TRY
             ENDIF
         END TRY
-
+        lastLockHoldMs := lockWatch:Elapsed:TotalMilliseconds
     END LOCK
     Log(i"End Updating File contents for file {oFile.FullPath} : # of Entities {oFile.EntityList.Count}")
 
-    RETURN
+    RETURN lStampWritten
 
 
 

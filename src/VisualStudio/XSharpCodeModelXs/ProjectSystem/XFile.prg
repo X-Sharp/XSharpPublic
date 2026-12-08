@@ -55,6 +55,20 @@ NAMESPACE XSharpModel
             RETURN List<XSourceEntity>{}
         END GET
     END PROPERTY
+    /// <summary>
+    /// A copy of the entities taken under the list's lock: never a half refilled list while SetTypes replaces them on
+    /// another thread (an enumeration of EntityList itself is not synchronized).
+    /// </summary>
+    METHOD EntitiesSnapshot() AS XSourceEntity[]
+        IF _entityList == NULL
+            RETURN XSourceEntity[]{0}
+        ENDIF
+        BEGIN LOCK _entityList:SyncRoot
+            VAR result := XSourceEntity[]{_entityList:Count}
+            _entityList:CopyTo(result, 0)
+            RETURN result
+        END LOCK
+
     PROPERTY Dialect AS XDialect GET _project:Dialect
     PROPERTY Virtual AS LOGIC AUTO
 
@@ -145,9 +159,12 @@ NAMESPACE XSharpModel
             SELF:WriteOutputMessage("-->> SetTypes() "+ SELF:SourcePath)
             LOCAL globalType 	  AS XSourceTypeSymbol
             globalType := types:Values:Where( { x => XSourceTypeSymbol.IsGlobalType(x)} ).FirstOrDefault()
-            SELF:Clear()
-            SELF:_usings:AddRange(usings)
-            SELF:_entityList:AddRange(aEntities)
+            // the entities are cleared and refilled under the list's lock, so EntitiesSnapshot sees them before or after
+            BEGIN LOCK SELF:_entityList:SyncRoot
+                SELF:Clear()
+                SELF:_usings:AddRange(usings)
+                SELF:_entityList:AddRange(aEntities)
+            END LOCK
             SELF:_typeList:Append(types)
             IF globalType != NULL
                 SELF:_globalType := globalType

@@ -210,12 +210,20 @@ namespace XSharp.LanguageService
         // -----------------------------------------------------------------------
         private void OnFileContentsChanged()
         {
-            ThreadHelper.JoinableTaskFactory.Run(async () =>
+            // This runs on the parse thread (XFile.NotifyClients). Do not block it until the UI thread is free:
+            // queue one rebuild on the UI thread; while it is queued and has not started, later changes skip queueing.
+            if (System.Threading.Interlocked.Exchange(ref _refreshQueued, 1) == 1)
+                return;
+            ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
             {
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                System.Threading.Interlocked.Exchange(ref _refreshQueued, 0);
                 RefreshTree();
-            });
+            }).Task.FireAndForget();
         }
+
+        // 1 while a rebuild from ContentsChanged is queued on the UI thread and has not started
+        private int _refreshQueued;
 
         private void OnNodeSelected(object sender, RoutedPropertyChangedEventArgs<object> e)
         {

@@ -1,0 +1,720 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/queries_await.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 32,
+        "start": 211,
+        "stop": 243
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.IO",
+      "modifiers": [],
+      "typeName": "System.IO",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.IO\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 15,
+        "start": 244,
+        "stop": 259
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Linq",
+      "modifiers": [],
+      "typeName": "System.Linq",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Linq\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 5,
+        "endColumn": 17,
+        "start": 260,
+        "stop": 277
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Threading.Tasks",
+      "modifiers": [],
+      "typeName": "System.Threading.Tasks",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Threading.Tasks\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 6,
+        "endColumn": 29,
+        "start": 278,
+        "stop": 306
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Queries",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "dirs",
+          "typeName": "DirectoryInfo[]",
+          "paramKind": "As",
+          "span": {
+            "startLine": 8,
+            "startColumn": 17,
+            "endLine": 8,
+            "endColumn": 39,
+            "start": 325,
+            "stop": 347
+          }
+        },
+        {
+          "name": "list",
+          "typeName": "List<Customer>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 8,
+            "startColumn": 42,
+            "endLine": 8,
+            "endColumn": 63,
+            "start": 350,
+            "stop": 371
+          }
+        },
+        {
+          "name": "x",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 8,
+            "startColumn": 66,
+            "endLine": 8,
+            "endColumn": 73,
+            "start": 374,
+            "stop": 381
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Queries(dirs AS DirectoryInfo[], list AS List<Customer>, x AS INT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 308,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 19,
+        "endColumn": 11,
+        "start": 308,
+        "stop": 1062
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Lambdas",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Lambdas() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 1064,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 0,
+        "endLine": 30,
+        "endColumn": 11,
+        "start": 1064,
+        "stop": 1395
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Use",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "o",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 32,
+            "startColumn": 13,
+            "endLine": 32,
+            "endColumn": 23,
+            "start": 1410,
+            "stop": 1420
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Use(o AS OBJECT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 1397,
+          "line": 32
+        }
+      ],
+      "span": {
+        "startLine": 32,
+        "startColumn": 0,
+        "endLine": 33,
+        "endColumn": 11,
+        "start": 1397,
+        "stop": 1441
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Scanner",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Scanner",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 1443,
+          "line": 35
+        },
+        {
+          "type": "END",
+          "start": 1849,
+          "line": 50
+        },
+        {
+          "type": "CLASS",
+          "start": 1853,
+          "line": 50
+        }
+      ],
+      "span": {
+        "startLine": 35,
+        "startColumn": 0,
+        "endLine": 50,
+        "endColumn": 9,
+        "start": 1443,
+        "stop": 1857
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Id",
+      "parentPath": "Scanner",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Id AS INT AUTO",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1461,
+          "line": 36
+        }
+      ],
+      "span": {
+        "startLine": 36,
+        "startColumn": 4,
+        "endLine": 36,
+        "endColumn": 28,
+        "start": 1461,
+        "stop": 1484
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Scan",
+      "parentPath": "Scanner",
+      "modifiers": [
+        "Async",
+        "Public"
+      ],
+      "typeName": "Task",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 38,
+            "startColumn": 22,
+            "endLine": 38,
+            "endColumn": 29,
+            "start": 1508,
+            "stop": 1515
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ASYNC METHOD Scan(n AS INT) AS Task",
+      "blockTokens": [
+        {
+          "type": "ASYNC",
+          "start": 1490,
+          "line": 38
+        },
+        {
+          "type": "METHOD",
+          "start": 1496,
+          "line": 38
+        }
+      ],
+      "span": {
+        "startLine": 38,
+        "startColumn": 4,
+        "endLine": 43,
+        "endColumn": 15,
+        "start": 1490,
+        "stop": 1702
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Twice",
+      "parentPath": "Scanner",
+      "modifiers": [
+        "Async",
+        "Public"
+      ],
+      "typeName": "Task<INT>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 45,
+            "startColumn": 23,
+            "endLine": 45,
+            "endColumn": 30,
+            "start": 1727,
+            "stop": 1734
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ASYNC METHOD Twice(n AS INT) AS Task<INT>",
+      "blockTokens": [
+        {
+          "type": "ASYNC",
+          "start": 1708,
+          "line": 45
+        },
+        {
+          "type": "METHOD",
+          "start": 1714,
+          "line": 45
+        }
+      ],
+      "span": {
+        "startLine": 45,
+        "startColumn": 4,
+        "endLine": 46,
+        "endColumn": 44,
+        "start": 1708,
+        "stop": 1793
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Work",
+      "parentPath": "Scanner",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 48,
+            "startColumn": 16,
+            "endLine": 48,
+            "endColumn": 23,
+            "start": 1811,
+            "stop": 1818
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Work(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1799,
+          "line": 48
+        }
+      ],
+      "span": {
+        "startLine": 48,
+        "startColumn": 4,
+        "endLine": 49,
+        "endColumn": 20,
+        "start": 1799,
+        "stop": 1847
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Scanner|Method|Scan|0": [
+      {
+        "name": "result",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "AWAIT Task.Run({=> SELF:Work(n)})",
+        "span": {
+          "startLine": 39,
+          "startColumn": 12,
+          "endLine": 39,
+          "endColumn": 54,
+          "start": 1539,
+          "stop": 1581
+        }
+      },
+      {
+        "name": "await",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "2",
+        "span": {
+          "startLine": 40,
+          "startColumn": 14,
+          "endLine": 40,
+          "endColumn": 30,
+          "start": 1597,
+          "stop": 1613
+        }
+      }
+    ],
+    "Scanner|Method|Twice|0": [],
+    "Scanner|Method|Work|0": [],
+    "Scanner|Property|Id|0": [],
+    "|Function|Lambdas|0": [
+      {
+        "name": "f",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "{ a => Use(a), a + 1 }",
+        "span": {
+          "startLine": 22,
+          "startColumn": 8,
+          "endLine": 22,
+          "endColumn": 34,
+          "start": 1100,
+          "stop": 1126
+        }
+      },
+      {
+        "name": "cb",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "{|n AS INT| n++, n++, n}",
+        "span": {
+          "startLine": 23,
+          "startColumn": 8,
+          "endLine": 23,
+          "endColumn": 37,
+          "start": 1136,
+          "stop": 1165
+        }
+      },
+      {
+        "name": "cmp",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "{|x AS ARRAY , y AS ARRAY| (STRING) x[1] <= (STRING) y[1] }",
+        "span": {
+          "startLine": 24,
+          "startColumn": 8,
+          "endLine": 24,
+          "endColumn": 73,
+          "start": 1175,
+          "stop": 1240
+        }
+      },
+      {
+        "name": "omitted",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "{ |x|, x[1] == 1 }",
+        "span": {
+          "startLine": 25,
+          "startColumn": 8,
+          "endLine": 25,
+          "endColumn": 36,
+          "start": 1250,
+          "stop": 1278
+        }
+      },
+      {
+        "name": "byRef",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "{ a REF INT, b IN INT => a + b }",
+        "span": {
+          "startLine": 26,
+          "startColumn": 8,
+          "endLine": 26,
+          "endColumn": 48,
+          "start": 1288,
+          "stop": 1328
+        }
+      },
+      {
+        "name": "multi",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "{|n AS INT|",
+        "span": {
+          "startLine": 27,
+          "startColumn": 8,
+          "endLine": 27,
+          "endColumn": 27,
+          "start": 1338,
+          "stop": 1357
+        }
+      }
+    ],
+    "|Function|Queries|0": [
+      {
+        "name": "selectedDirs",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "FROM d IN dirs WHERE (d:Attributes & FileAttributes.Hidden) != 0 SELECT d",
+        "span": {
+          "startLine": 9,
+          "startColumn": 8,
+          "endLine": 9,
+          "endColumn": 96,
+          "start": 401,
+          "stop": 489
+        }
+      },
+      {
+        "name": "joined",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "FROM a IN list JOIN b IN list ON a:Id EQUALS b:Id INTO g SELECT g",
+        "span": {
+          "startLine": 10,
+          "startColumn": 8,
+          "endLine": 10,
+          "endColumn": 82,
+          "start": 499,
+          "stop": 573
+        }
+      },
+      {
+        "name": "doubled",
+        "typeName": "IEnumerable<INT>",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "FROM c IN list LET n := c:Id * 2 WHERE n != x SELECT n",
+        "span": {
+          "startLine": 11,
+          "startColumn": 10,
+          "endLine": 11,
+          "endColumn": 94,
+          "start": 585,
+          "stop": 669
+        }
+      },
+      {
+        "name": "byCity",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "FROM c IN list GROUP c BY c:City INTO grp SELECT grp",
+        "span": {
+          "startLine": 12,
+          "startColumn": 8,
+          "endLine": 12,
+          "endColumn": 69,
+          "start": 679,
+          "stop": 740
+        }
+      },
+      {
+        "name": "paren",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "FROM c IN (list) WHERE (c:Id == 1) SELECT (c:Name)",
+        "span": {
+          "startLine": 13,
+          "startColumn": 8,
+          "endLine": 13,
+          "endColumn": 66,
+          "start": 750,
+          "stop": 808
+        }
+      },
+      {
+        "name": "sorted",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "FROM c IN list ORDERBY (c:Name) DESCENDING SELECT c",
+        "span": {
+          "startLine": 14,
+          "startColumn": 8,
+          "endLine": 14,
+          "endColumn": 68,
+          "start": 818,
+          "stop": 878
+        }
+      },
+      {
+        "name": "from",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 17,
+          "startColumn": 10,
+          "endLine": 17,
+          "endColumn": 25,
+          "start": 1015,
+          "stop": 1030
+        }
+      }
+    ],
+    "|Function|Use|0": []
+  },
+  "unsupported": []
+}

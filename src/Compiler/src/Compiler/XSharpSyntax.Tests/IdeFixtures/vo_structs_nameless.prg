@@ -1,0 +1,10 @@
+// dialect: VO
+VOSTRUCT
+    MEMBER x AS INT
+    MEMBER y AS INT
+
+UNION
+    MEMBER n AS INT
+
+FUNCTION Start() AS VOID
+    RETURN

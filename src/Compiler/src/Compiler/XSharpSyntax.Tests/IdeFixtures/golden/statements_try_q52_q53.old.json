@@ -1,0 +1,330 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/statements_try_q52_q53.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Lost",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 1,
+            "startColumn": 14,
+            "endLine": 1,
+            "endColumn": 21,
+            "start": 31,
+            "stop": 38
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Lost(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 17,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 18,
+        "endColumn": 13,
+        "start": 17,
+        "stop": 329
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "OldCatch",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS OldCatch",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 331,
+          "line": 20
+        },
+        {
+          "type": "END",
+          "start": 504,
+          "line": 30
+        },
+        {
+          "type": "CLASS",
+          "start": 508,
+          "line": 30
+        }
+      ],
+      "span": {
+        "startLine": 20,
+        "startColumn": 0,
+        "endLine": 30,
+        "endColumn": 9,
+        "start": 331,
+        "stop": 512
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Bare",
+      "parentPath": "OldCatch",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Bare() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 350,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 4,
+        "endLine": 29,
+        "endColumn": 14,
+        "start": 350,
+        "stop": 502
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 52,
+        "line": 2
+      },
+      "children": [
+        {
+          "keyword": "Else",
+          "token": {
+            "type": "ELSE",
+            "start": 77,
+            "line": 4
+          }
+        },
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 181,
+            "line": 10
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Try",
+      "token": {
+        "type": "TRY",
+        "start": 90,
+        "line": 5
+      },
+      "children": [
+        {
+          "keyword": "Catch",
+          "token": {
+            "type": "CATCH",
+            "start": 121,
+            "line": 7
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "END",
+            "start": 169,
+            "line": 9
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "TRY",
+            "start": 173,
+            "line": 9
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 191,
+        "line": 11
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 312,
+            "line": 17
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Try",
+      "token": {
+        "type": "TRY",
+        "start": 221,
+        "line": 12
+      },
+      "children": [
+        {
+          "keyword": "Catch",
+          "token": {
+            "type": "CATCH",
+            "start": 252,
+            "line": 14
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "END",
+            "start": 300,
+            "line": 16
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "TRY",
+            "start": 304,
+            "line": 16
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Try",
+      "token": {
+        "type": "TRY",
+        "start": 380,
+        "line": 22
+      },
+      "children": [
+        {
+          "keyword": "Catch",
+          "token": {
+            "type": "CATCH",
+            "start": 408,
+            "line": 24
+          }
+        },
+        {
+          "keyword": "Finally",
+          "token": {
+            "type": "FINALLY",
+            "start": 449,
+            "line": 26
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "END",
+            "start": 481,
+            "line": 28
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "TRY",
+            "start": 485,
+            "line": 28
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "OldCatch|Method|Bare|0": [
+      {
+        "name": "TO",
+        "typeName": "System.Exception",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 24,
+          "startColumn": 14,
+          "endLine": 24,
+          "endColumn": 15,
+          "start": 415,
+          "stop": 416
+        }
+      }
+    ],
+    "|Function|Lost|0": [
+      {
+        "name": "c",
+        "typeName": "\"ab\"",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "\"ab\"",
+        "span": {
+          "startLine": 11,
+          "startColumn": 16,
+          "endLine": 11,
+          "endColumn": 24,
+          "start": 204,
+          "stop": 212
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

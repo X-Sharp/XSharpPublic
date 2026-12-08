@@ -1,0 +1,509 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_memvars.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Start",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Start() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 15,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 10,
+        "endColumn": 11,
+        "start": 15,
+        "stop": 223
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Last",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Last() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 225,
+          "line": 12
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 0,
+        "endLine": 14,
+        "endColumn": 11,
+        "start": 225,
+        "stop": 282
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Customer",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 284,
+          "line": 16
+        },
+        {
+          "type": "END",
+          "start": 658,
+          "line": 33
+        },
+        {
+          "type": "CLASS",
+          "start": 662,
+          "line": 33
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 0,
+        "endLine": 33,
+        "endColumn": 9,
+        "start": 284,
+        "stop": 666
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "cName",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  cName AS STRING",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 303,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 17,
+        "startColumn": 11,
+        "endLine": 17,
+        "endColumn": 27,
+        "start": 310,
+        "stop": 325
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Load",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Load() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 330,
+          "line": 18
+        }
+      ],
+      "span": {
+        "startLine": 18,
+        "startColumn": 4,
+        "endLine": 22,
+        "endColumn": 15,
+        "start": 330,
+        "stop": 450
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "pOne",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  pOne",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 455,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 23,
+        "startColumn": 12,
+        "endLine": 23,
+        "endColumn": 17,
+        "start": 463,
+        "stop": 467
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "pTwo",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "2",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  pTwo := 2",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 472,
+          "line": 24
+        }
+      ],
+      "span": {
+        "startLine": 24,
+        "startColumn": 11,
+        "endLine": 24,
+        "endColumn": 21,
+        "start": 479,
+        "stop": 488
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Save",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Save() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 493,
+          "line": 25
+        }
+      ],
+      "span": {
+        "startLine": 25,
+        "startColumn": 4,
+        "endLine": 25,
+        "endColumn": 26,
+        "start": 493,
+        "stop": 514
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "pThree",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  pThree",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 523,
+          "line": 26
+        }
+      ],
+      "span": {
+        "startLine": 26,
+        "startColumn": 16,
+        "endLine": 26,
+        "endColumn": 23,
+        "start": 531,
+        "stop": 537
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Name",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Name AS STRING",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 542,
+          "line": 27
+        },
+        {
+          "type": "END",
+          "start": 645,
+          "line": 32
+        },
+        {
+          "type": "PROPERTY",
+          "start": 649,
+          "line": 32
+        }
+      ],
+      "span": {
+        "startLine": 27,
+        "startColumn": 4,
+        "endLine": 32,
+        "endColumn": 16,
+        "start": 542,
+        "stop": 656
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 574,
+        "line": 28
+      },
+      "children": [
+        {
+          "keyword": "End Get",
+          "token": {
+            "type": "END",
+            "start": 633,
+            "line": 31
+          }
+        },
+        {
+          "keyword": "End Get",
+          "token": {
+            "type": "GET",
+            "start": 637,
+            "line": 31
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Customer|Method|Load|0": [
+      {
+        "name": "CUSTNO",
+        "typeName": "USUAL",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 19,
+          "startColumn": 8,
+          "endLine": 19,
+          "endColumn": 37,
+          "start": 361,
+          "stop": 390
+        }
+      },
+      {
+        "name": "NAME",
+        "typeName": "USUAL",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 19,
+          "startColumn": 8,
+          "endLine": 19,
+          "endColumn": 37,
+          "start": 361,
+          "stop": 390
+        }
+      },
+      {
+        "name": "lOk",
+        "typeName": "LOGIC",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 21,
+          "startColumn": 14,
+          "endLine": 21,
+          "endColumn": 25,
+          "start": 424,
+          "stop": 435
+        }
+      }
+    ],
+    "Customer|Method|Save|0": [],
+    "Customer|Property|Name|0": [
+      {
+        "name": "NAME",
+        "typeName": "USUAL",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 29,
+          "startColumn": 12,
+          "endLine": 29,
+          "endColumn": 21,
+          "start": 591,
+          "stop": 600
+        }
+      }
+    ],
+    "|Function|Last|0": [],
+    "|Function|Start|0": [
+      {
+        "name": "f1",
+        "typeName": "USUAL",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 6,
+          "startColumn": 4,
+          "endLine": 6,
+          "endColumn": 27,
+          "start": 141,
+          "stop": 164
+        }
+      },
+      {
+        "name": "f2",
+        "typeName": "USUAL",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 6,
+          "startColumn": 4,
+          "endLine": 6,
+          "endColumn": 27,
+          "start": 141,
+          "stop": 164
+        }
+      },
+      {
+        "name": "f3",
+        "typeName": "USUAL",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 7,
+          "startColumn": 4,
+          "endLine": 7,
+          "endColumn": 11,
+          "start": 170,
+          "stop": 177
+        }
+      },
+      {
+        "name": "n",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 8,
+          "startColumn": 10,
+          "endLine": 8,
+          "endColumn": 22,
+          "start": 189,
+          "stop": 201
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

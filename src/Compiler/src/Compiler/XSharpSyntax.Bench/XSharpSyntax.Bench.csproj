@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Parser benchmarks. Run the full measurement in Release from the repo root:
+      msbuild src\Compiler\src\Compiler\XSharpSyntax.Bench\XSharpSyntax.Bench.csproj -restore -p:Configuration=Release -p:Platform=AnyCPU "-p:SolutionDir=<repo>\src\"
+      Artifacts\bin\XSharpSyntax.Bench\Release\net9.0\XSharp.Syntax.Bench.exe (argument: all, prefixed with two dashes)
+    The build also builds XsParserBaseline\XsParserBaseline.xsproj (X#, net472) with the installed X# MSBuild targets.
+  -->
+  <PropertyGroup>
+    <UseXSharpKey>true</UseXSharpKey>
+  </PropertyGroup>
+  <Import Project="..\..\Compiler\CompilerCommon.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <AssemblyName>XSharp.Syntax.Bench</AssemblyName>
+    <RootNamespace>XSharp.Syntax.Bench</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <Nullable>enable</Nullable>
+    <!-- BenchmarkDotNet 0.15.8 needs newer transitive packages than the central versions (NU1109) -->
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+    <NoWarn>$(NoWarn);1591;1573;NU1507;NU1603;NU1608</NoWarn>
+    <DefaultItemExcludes>$(DefaultItemExcludes);XsParserBaseline\**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 0.13.0 (the central version) does not know net9.0; 0.15.8 is in the package cache -->
+    <PackageReference Include="BenchmarkDotNet" VersionOverride="0.15.8" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\XSharpCodeAnalysis\XSharpCodeAnalysis.csproj" />
+    <!-- The skim check (SkimCheck.cs) needs XsIdeDocument and IdeJson (the net9.0 build; XsParserBaseline uses the netstandard2.0 one) -->
+    <ProjectReference Include="..\XSharpSyntax.Ide\XSharpSyntax.Ide.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The lex parity gate (LexParityCheck.cs): the comparison, the repo corpus with its own dialects and options, the
+         FoxPro fixtures and the external code bases with their projects' options (internal here: XSharp.Syntax.Tests has its own copies) -->
+    <Compile Include="..\XSharpSyntax.Shared\LexParity.cs" Link="Shared\LexParity.cs" />
+    <!-- The UDC parity (udc-parity) and the XSharpToken parity (token-parity) of the native producer -->
+    <Compile Include="..\XSharpSyntax.Shared\UdcParity.cs" Link="Shared\UdcParity.cs" />
+    <Compile Include="..\XSharpSyntax.Shared\TokenParity.cs" Link="Shared\TokenParity.cs" />
+    <Compile Include="..\XSharpSyntax.Shared\CorpusFiles.cs" Link="Shared\CorpusFiles.cs" />
+    <Compile Include="..\XSharpSyntax.Shared\ExternalCorpus.cs" Link="Shared\ExternalCorpus.cs" />
+  </ItemGroup>
+  <!--
+    The XsParser baseline is a separate net472 X# process: XSharp.VSParser and XSharp.CodeAnalysis define the same type names.
+    The load-time measurement loads the netstandard2.0 XSharp.CodeAnalysis.dll in that process, so build that TFM too.
+    facadekeystroke references the netstandard2.0 XSharp.Syntax.Ide.dll in Artifacts\Shared\<Configuration>\ (its build copies it
+    there), so that TFM is built first.
+  -->
+  <Target Name="BuildXsParserBaseline" BeforeTargets="Build" Condition="'$(SkipXsParserBaseline)' != 'true'">
+    <MSBuild Projects="..\XSharpSyntax.Ide\XSharpSyntax.Ide.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=AnyCPU;SolutionDir=$(SolutionDir);TargetFramework=netstandard2.0" />
+    <!-- The color seam library (net472, copies itself to Artifacts\Shared\<Configuration>), which XsParserBaseline references -->
+    <!-- not a project reference (net472 under a net9.0 project): restored here, in its own evaluation (the dummy property).
+         Without the solution configuration of a solution build: NuGet's restore graph passes it on to its console process,
+         which fails to parse it (XSharpSyntax.slnx build) -->
+    <MSBuild Projects="..\XSharpSyntax.Color\XSharpSyntax.Color.csproj"
+             Targets="Restore"
+             Properties="Configuration=$(Configuration);Platform=AnyCPU;SolutionDir=$(SolutionDir);_XsColorRestore=true"
+             RemoveProperties="TargetFramework;RuntimeIdentifier;CurrentSolutionConfigurationContents" />
+    <MSBuild Projects="..\XSharpSyntax.Color\XSharpSyntax.Color.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=AnyCPU;SolutionDir=$(SolutionDir)"
+             RemoveProperties="TargetFramework;RuntimeIdentifier" />
+    <MSBuild Projects="XsParserBaseline\XsParserBaseline.xsproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=AnyCPU;SolutionDir=$(SolutionDir)"
+             RemoveProperties="TargetFramework;RuntimeIdentifier" />
+    <MSBuild Projects="..\XSharpCodeAnalysis\XSharpCodeAnalysis.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=AnyCPU;SolutionDir=$(SolutionDir);TargetFramework=netstandard2.0" />
+  </Target>
+</Project>

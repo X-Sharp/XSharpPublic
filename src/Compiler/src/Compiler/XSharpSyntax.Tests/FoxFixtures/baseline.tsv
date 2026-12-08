@@ -1,0 +1,129 @@
+# xsharp-syntax-diff baseline v1
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxaddobjectclause.prg	Entities	Value	Container|Field|oHidden|0	span.endColumn	0	59
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxaddobjectclause.prg	Entities	Value	Container|Field|oHidden|0	span.endLine	7	5
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxaddobjectclause.prg	Entities	Value	Container|Field|oHidden|0	span.stop	282	271
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass-ctor-dtor.prg	Entities	Value	Life|Destructor|.dtor|0	span.endColumn	11	15
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass-ctor-dtor.prg	Entities	Value	Life|Destructor|.dtor|0	span.endLine	11	10
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass-ctor-dtor.prg	Entities	Value	Life|Destructor|.dtor|0	span.stop	211	198
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	Box|Field|nSize|0	span.endColumn	0	12
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	Box|Field|nSize|0	span.endLine	21	19
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	Box|Field|nSize|0	span.stop	562	551
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	Derived|Field|cName|0	span.endColumn	11	14
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	Derived|Field|cName|0	span.endLine	6	5
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	Derived|Field|cName|0	span.stop	179	168
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	NoBase|Field|nValue|0	span.endColumn	11	13
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	NoBase|Field|nValue|0	span.endLine	14	13
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	NoBase|Field|nValue|0	span.stop	282	271
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	Third|Field|nCount|0	span.endColumn	12	13
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	Third|Field|nCount|0	span.endLine	10	9
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	Third|Field|nCount|0	span.stop	235	223
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclassvars.prg	Entities	Value	Vars|Field|cTwo|0	span.endColumn	7	5
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclassvars.prg	Entities	Value	Vars|Field|cTwo|0	span.endLine	2	3
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclassvars.prg	Entities	Value	Vars|Field|cTwo|0	span.stop	90	95
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclassvars.prg	Entities	Value	Vars|Field|hFive|0	span.endColumn	28	19
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclassvars.prg	Entities	Value	Vars|Field|hFive|0	span.endLine	4	5
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclassvars.prg	Entities	Value	Vars|Field|hFive|0	span.stop	133	152
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclassvars.prg	Entities	Value	Vars|Field|hSix|0	span.endColumn	0	38
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclassvars.prg	Entities	Value	Vars|Field|hSix|0	span.endLine	7	5
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclassvars.prg	Entities	Value	Vars|Field|hSix|0	span.stop	182	171
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxdimvardecl.prg	Locals	MissingInNew	|Function|Arrays|0|local||0	-	-	-
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxdimvardecl.prg	Locals	MissingInNew	|Function|Arrays|0|local||1	-	-	-
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxfield.prg	Entities	Value	Fields|Field|Weight|0	span.endColumn	0	24
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxfield.prg	Entities	Value	Fields|Field|Weight|0	span.endLine	11	9
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxfield.prg	Entities	Value	Fields|Field|Weight|0	span.stop	283	272
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxpemcomattrib.prg	Entities	Value	Pem|Field|aList|0	span.endColumn	0	22
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxpemcomattrib.prg	Entities	Value	Pem|Field|aList|0	span.endLine	6	2
+A	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxpemcomattrib.prg	Entities	Value	Pem|Field|aList|0	span.stop	213	159
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/doStmt.prg	9f1bbf65f413861a787bad6c861f66ca405e946d5f4239d50bd095384a5b1e6b
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/filewidevar-public.prg	e7f82be28ecfa3453090359f070d747e20252fc97357f21cc72a41a2b934e538
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/for-each.prg	75ff996f8ce17f1d8d19475385ba38eba34433848c5edd804633e28e952f9615
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxaddobjectclause.prg	2c3ac1f16dc3893a8e2a05180f59c21a5fc81bb32a33734d8d9f0c247a4faa7f
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass-ctor-dtor.prg	e0103b51a4e47fdf632c425715cc217dfada20c74bb7e9b3018c9868c773e596
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	0f0fba0718f035f8ac6f374023f09298a8f3187ad92d37f3ee4f685ce088f640
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclassvars.prg	c32e67fc9ef0b649472ea9f15fae716c7fcdacfcb1d3092ad002e73c31c9d182
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxdimvardecl.prg	5fec3ae56e9549ea4302ad3b44dbfa06bf4cf613f80cc43a97b1a378a7f73944
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxdll.prg	8c4974695c0a67e5080080755ddbab0d6c76ba8847a89a7b4144064a373a748f
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxexpressionStmt.prg	0376f9072ddeb1b6c4a3c1b49459e31ff989cc33e0f4334ad52ac42afb65ad2f
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxfield.prg	5e58d870cc0d4f676ac4e7000b504072928c68c83e99abab078d21f9ce222f73
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foximplementsclause.prg	22256fcb5ab22023251fbe7111f521d15ee981b9cf96e7530448830c3622bee5
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxlparameters.prg	cadc125a7c0d862412afca234438ebaefb8a3042ec8db4a6bbe8b2b2b445c6f1
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmemvardecl.prg	92ececc858c8eebce82d4d9a0c7f1447f5397f43036b07268447ddb4e08a2099
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	b5de3842f5147c4e1e8e69d7688eee7f0ca70dbd89b1e70b7da9d567313af8ea
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxpemcomattrib.prg	54ccf209cd7d8d4e33292573f0ab9030bc28a3aecb76ca83fa75f7e3d6afb62d
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxsource.prg	d786731e8816b2dc8370dccbc6ec3f5362552cdcdd5d32f8b4bf5f45aae09cab
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxtextoutStmt.prg	e37735b2ee49da4f208d6ccd13608fe8e576adacbc8d7d84ce5626c559c25e6f
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/m-dot-name.prg	da58da19782e3225fe018b2d883e0ad0def6501b871cd7e3e3269c980b6ece47
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/text-endtext.prg	4816b88a0d6fc50a5387c7fc2fdfe3c1c3719dba2d50f02e788793b21402b2e4
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/try-endtry.prg	d7d038d84d2ae0cb13986c464db40fb76d83c9e8dc464836625d9cc1de4c1c3a
+F	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/with-endwith.prg	5d6e5535b2d1510a44d754d6571ffcf4775b38499bc00531e99601e2344e482d
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxaddobjectclause.prg	Entities	Value	Container|Field|oHidden|0	modifiers	Public	Protected
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxaddobjectclause.prg	Entities	Value	|Class|Container|0	baseTypeName	-	Form
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass-ctor-dtor.prg	Entities	Value	|Class|LifeShort|0	baseTypeName	-	Custom
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass-ctor-dtor.prg	Entities	Value	|Class|Life|0	baseTypeName	-	Custom
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	|Class|Box|0	baseTypeName	-	Plain
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	|Class|Box|0	customAttributes	* attributes, the class modifier STATIC (the lexer makes any other word behind DEFINE an ID), a namespace-qualified name,\r\n* type parameters with a constraint\r\n[Serializable]	[Serializable]
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	|Class|Box|0	sourceCode	[Serializable] DEFINE STATIC CLASS Fixtures.Generic.Box<T> AS Plain OF mylib WHERE T IS	[Serializable] DEFINE STATIC CLASS Fixtures.Generic.Box<T> AS Plain OF mylib WHERE T IS NEW()
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	|Class|Derived|0	baseTypeName	-	Plain
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	|Class|Plain|0	baseTypeName	-	Custom
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclass.prg	Entities	Value	|Class|Third|0	baseTypeName	-	Plain
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxclassvars.prg	Entities	Value	|Class|Vars|0	baseTypeName	-	Custom
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxdimvardecl.prg	Locals	ExtraInNew	|Function|Arrays|0|local|d|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxdll.prg	Entities	ExtraInNew	|VODLL|Beep|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxdll.prg	Entities	ExtraInNew	|VODLL|GetEnv|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxdll.prg	Entities	ExtraInNew	|VODLL|GetLastError|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxdll.prg	Entities	ExtraInNew	|VODLL|GetTickCount|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxdll.prg	Entities	ExtraInNew	|VODLL|MsgBox|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxdll.prg	Entities	MissingInNew	|Namespace|(Global Scope)|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxfield.prg	Entities	MissingInNew	Fields|Field|oChild|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxfield.prg	Entities	Value	Fields|Field|Width|0	sourceCode	PROTECTED Width = 20	PROTECTED Width = 20 AS Integer
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxfield.prg	Entities	Value	Fields|Field|Width|0	typeName	USUAL	Integer
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxfield.prg	Entities	Value	Fields|Field|cText|0	sourceCode	HIDDEN FIELD cText = "abc"	HIDDEN FIELD cText = "abc" AS String
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxfield.prg	Entities	Value	Fields|Field|cText|0	typeName	USUAL	String
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxfield.prg	Entities	Value	|Class|Fields|0	baseTypeName	-	Custom
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foximplementsclause.prg	Entities	Value	|Class|Impl|0	baseTypeName	-	Custom
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxlparameters.prg	Locals	ExtraInNew	|Function|WithLParams|0|local|c|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxlparameters.prg	Locals	Value	|Function|WithLParams|0|local|a|0	span.endColumn	16	29
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxlparameters.prg	Locals	Value	|Function|WithLParams|0|local|a|0	span.stop	93	105
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxlparameters.prg	Locals	Value	|Function|WithLParams|0|local|b|0	span.endColumn	16	29
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxlparameters.prg	Locals	Value	|Function|WithLParams|0|local|b|0	span.stop	93	105
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxlparameters.prg	Locals	Value	|Function|WithLParams|0|local|b|0	typeName	USUAL	String
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	ExtraInNew	Methods|Access|Value|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	ExtraInNew	Methods|Field|cAfter|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	ExtraInNew	Methods|Field|nAfter|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	ExtraInNew	Methods|Method|Attributed|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	ExtraInNew	Methods|Method|Both|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	ExtraInNew	Methods|Method|Guarded|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	ExtraInNew	Methods|Method|Helped|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	ExtraInNew	Methods|Method|Hid|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	ExtraInNew	Methods|Method|LastNoEnd|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	ExtraInNew	Methods|Method|NoEnd|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	ExtraInNew	Methods|Method|Plain|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	ExtraInNew	Methods|Method|WithEndProc|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	MissingInNew	Methods|Method||0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	MissingInNew	Methods|Method||1	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	MissingInNew	Methods|Method||2	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	MissingInNew	Methods|Method||3	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	MissingInNew	Methods|Method||4	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	MissingInNew	Methods|Method||5	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	MissingInNew	Methods|Method||6	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	MissingInNew	Methods|Method||7	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	MissingInNew	Methods|Method||8	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	MissingInNew	Methods|Method||9	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Entities	Value	|Class|Methods|0	baseTypeName	-	Custom
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Locals	ExtraInNew	Methods|Method|Hid|0|local|n|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Locals	ExtraInNew	Methods|Method|LastNoEnd|0|local|k|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Locals	MissingInNew	Methods|Method||3|local|n|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Locals	MissingInNew	Methods|Method||9|local|k|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxmethod.prg	Locals	MissingInNew	Methods|Method||9|local|nAfter|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxpemcomattrib.prg	Entities	ExtraInNew	Pem|Field|aGrid|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxpemcomattrib.prg	Entities	Value	Pem|Field|aList|0	sourceCode	aList	DIMENSION aList[10]
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxpemcomattrib.prg	Entities	Value	Pem|Field|aList|0	span.start	185	139
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxpemcomattrib.prg	Entities	Value	Pem|Field|aList|0	span.startLine	4	2
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxpemcomattrib.prg	Entities	Value	Pem|Field|aList|0	typeName	USUAL	ARRAY
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxpemcomattrib.prg	Entities	Value	|Class|Pem|0	baseTypeName	-	Custom
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxsource.prg	Entities	ExtraInNew	|Function|foxsource|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/foxsource.prg	Locals	ExtraInNew	|Function|foxsource|0|local|nCount|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/m-dot-name.prg	Locals	ExtraInNew	|Function|MDot|0|local|lp|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/m-dot-name.prg	Locals	ExtraInNew	|Function|MDot|0|local|pv|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/try-endtry.prg	Locals	ExtraInNew	|Function|TryForms|0|local|oErr|0	-	-	-
+M	src/Compiler/src/Compiler/XSharpSyntax.Tests/FoxFixtures/try-endtry.prg	Locals	MissingInNew	|Function|TryForms|0|local|TO|0	-	-	-

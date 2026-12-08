@@ -1,0 +1,104 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/oi145_pp_messages.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Include",
+      "name": "oi145_pp_messages.vh",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#include \"oi145_pp_messages.vh\"",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 0,
+        "endColumn": 15,
+        "start": 204,
+        "stop": 14
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "PpMessages",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION PpMessages() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 495,
+          "line": 27
+        }
+      ],
+      "span": {
+        "startLine": 27,
+        "startColumn": 0,
+        "endLine": 30,
+        "endColumn": 0,
+        "start": 495,
+        "stop": 560
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "PP_ifdef",
+      "token": {
+        "type": "PP_IFDEF",
+        "start": 397,
+        "line": 17
+      },
+      "children": [
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 488,
+            "line": 26
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "|Function|PpMessages|0": [
+      {
+        "name": "x",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 28,
+          "startColumn": 10,
+          "endLine": 28,
+          "endColumn": 22,
+          "start": 535,
+          "stop": 547
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

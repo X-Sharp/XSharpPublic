@@ -1,0 +1,872 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/field_lines.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Class",
+      "name": "FieldLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS FieldLines",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 17,
+          "line": 1
+        },
+        {
+          "type": "END",
+          "start": 645,
+          "line": 33
+        },
+        {
+          "type": "CLASS",
+          "start": 649,
+          "line": 33
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 33,
+        "endColumn": 9,
+        "start": 17,
+        "stop": 653
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M1",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M1() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 34,
+          "line": 2
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 11,
+        "start": 34,
+        "stop": 64
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "x1",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Private",
+        "Static"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  STATIC  x1 AS INT",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 65,
+          "line": 4
+        },
+        {
+          "type": "STATIC",
+          "start": 73,
+          "line": 4
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 15,
+        "endLine": 4,
+        "endColumn": 25,
+        "start": 80,
+        "stop": 89
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M2",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M2() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 90,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 6,
+        "endColumn": 11,
+        "start": 90,
+        "stop": 120
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "x2",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Private",
+        "Static"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  STATIC  x2 AS INT",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 121,
+          "line": 7
+        },
+        {
+          "type": "PRIVATE",
+          "start": 128,
+          "line": 7
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 15,
+        "endLine": 7,
+        "endColumn": 25,
+        "start": 136,
+        "stop": 145
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M3",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M3() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 146,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 9,
+        "endColumn": 11,
+        "start": 146,
+        "stop": 176
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "x3",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  STATIC  x3 AS INT",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 177,
+          "line": 10
+        },
+        {
+          "type": "PUBLIC",
+          "start": 184,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 10,
+        "startColumn": 14,
+        "endLine": 10,
+        "endColumn": 24,
+        "start": 191,
+        "stop": 200
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M4",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M4() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 201,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 0,
+        "endLine": 12,
+        "endColumn": 11,
+        "start": 201,
+        "stop": 231
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "x4",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Internal"
+      ],
+      "typeName": "LONG",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "0",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERNAL  x4 := 0 AS LONG",
+      "blockTokens": [
+        {
+          "type": "INTERNAL",
+          "start": 232,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 13,
+        "startColumn": 9,
+        "endLine": 13,
+        "endColumn": 25,
+        "start": 241,
+        "stop": 256
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M5",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M5() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 257,
+          "line": 14
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 0,
+        "endLine": 15,
+        "endColumn": 11,
+        "start": 257,
+        "stop": 287
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "c5",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Const",
+        "Internal",
+        "Static"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "\"a\"",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERNAL  STATIC  CONST  c5 := \"a\" AS STRING",
+      "blockTokens": [
+        {
+          "type": "INTERNAL",
+          "start": 288,
+          "line": 16
+        },
+        {
+          "type": "CONST",
+          "start": 297,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 15,
+        "endLine": 16,
+        "endColumn": 35,
+        "start": 303,
+        "stop": 322
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M6",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M6() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 323,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 17,
+        "startColumn": 0,
+        "endLine": 18,
+        "endColumn": 11,
+        "start": 323,
+        "stop": 353
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "c6",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Const",
+        "Private",
+        "Static"
+      ],
+      "typeName": "INT64",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  STATIC  CONST  c6 := 1 AS INT64",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 354,
+          "line": 19
+        },
+        {
+          "type": "CONST",
+          "start": 362,
+          "line": 19
+        }
+      ],
+      "span": {
+        "startLine": 19,
+        "startColumn": 14,
+        "endLine": 19,
+        "endColumn": 31,
+        "start": 368,
+        "stop": 384
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M7",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M7() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 385,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 20,
+        "startColumn": 0,
+        "endLine": 21,
+        "endColumn": 11,
+        "start": 385,
+        "stop": 415
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "c7",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Const",
+        "Public",
+        "Static"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  STATIC  CONST  c7 := 1 AS INT",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 416,
+          "line": 22
+        },
+        {
+          "type": "CONST",
+          "start": 423,
+          "line": 22
+        }
+      ],
+      "span": {
+        "startLine": 22,
+        "startColumn": 13,
+        "endLine": 22,
+        "endColumn": 28,
+        "start": 429,
+        "stop": 443
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M8",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M8() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 444,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 23,
+        "startColumn": 0,
+        "endLine": 24,
+        "endColumn": 11,
+        "start": 444,
+        "stop": 474
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "c8",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Const",
+        "Public",
+        "Static"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "\"x\"",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  STATIC  CONST  c8 := \"x\" AS STRING",
+      "blockTokens": [
+        {
+          "type": "CONST",
+          "start": 475,
+          "line": 25
+        }
+      ],
+      "span": {
+        "startLine": 25,
+        "startColumn": 6,
+        "endLine": 25,
+        "endColumn": 26,
+        "start": 481,
+        "stop": 500
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M9",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M9() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 501,
+          "line": 26
+        }
+      ],
+      "span": {
+        "startLine": 26,
+        "startColumn": 0,
+        "endLine": 27,
+        "endColumn": 11,
+        "start": 501,
+        "stop": 531
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_t9",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "BYTE[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "BYTE[]{1}",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _t9 := BYTE[]{1} AS BYTE[]",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 532,
+          "line": 28
+        }
+      ],
+      "span": {
+        "startLine": 28,
+        "startColumn": 8,
+        "endLine": 28,
+        "endColumn": 35,
+        "start": 540,
+        "stop": 566
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Statements",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Statements() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 567,
+          "line": 29
+        }
+      ],
+      "span": {
+        "startLine": 29,
+        "startColumn": 0,
+        "endLine": 29,
+        "endColumn": 28,
+        "start": 567,
+        "stop": 594
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "z",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  STATIC  z := 1",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 599,
+          "line": 30
+        }
+      ],
+      "span": {
+        "startLine": 30,
+        "startColumn": 11,
+        "endLine": 30,
+        "endColumn": 18,
+        "start": 606,
+        "stop": 612
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "x",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  x := 1",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 617,
+          "line": 31
+        }
+      ],
+      "span": {
+        "startLine": 31,
+        "startColumn": 12,
+        "endLine": 31,
+        "endColumn": 19,
+        "start": 625,
+        "stop": 631
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "y",
+      "parentPath": "FieldLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  y",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 636,
+          "line": 32
+        }
+      ],
+      "span": {
+        "startLine": 32,
+        "startColumn": 11,
+        "endLine": 33,
+        "endColumn": 10,
+        "start": 643,
+        "stop": 654
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Start",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Start() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 656,
+          "line": 35
+        }
+      ],
+      "span": {
+        "startLine": 35,
+        "startColumn": 0,
+        "endLine": 41,
+        "endColumn": 0,
+        "start": 656,
+        "stop": 797
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "FieldLines|Method|M1|0": [],
+    "FieldLines|Method|M2|0": [],
+    "FieldLines|Method|M3|0": [],
+    "FieldLines|Method|M4|0": [],
+    "FieldLines|Method|M5|0": [],
+    "FieldLines|Method|M6|0": [],
+    "FieldLines|Method|M7|0": [],
+    "FieldLines|Method|M8|0": [],
+    "FieldLines|Method|M9|0": [],
+    "FieldLines|Method|Statements|0": [],
+    "|Function|Start|0": []
+  },
+  "unsupported": []
+}

@@ -1,0 +1,292 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/params.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Kinds",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 1,
+            "startColumn": 15,
+            "endLine": 1,
+            "endColumn": 22,
+            "start": 32,
+            "stop": 39
+          }
+        },
+        {
+          "name": "b",
+          "typeName": "STRING",
+          "paramKind": "Ref",
+          "span": {
+            "startLine": 1,
+            "startColumn": 25,
+            "endLine": 1,
+            "endColumn": 36,
+            "start": 42,
+            "stop": 53
+          }
+        },
+        {
+          "name": "c",
+          "typeName": "LOGIC",
+          "paramKind": "Out",
+          "span": {
+            "startLine": 1,
+            "startColumn": 39,
+            "endLine": 1,
+            "endColumn": 49,
+            "start": 56,
+            "stop": 66
+          }
+        },
+        {
+          "name": "d",
+          "typeName": "INT[]",
+          "paramKind": "Params",
+          "span": {
+            "startLine": 1,
+            "startColumn": 52,
+            "endLine": 1,
+            "endColumn": 65,
+            "start": 69,
+            "stop": 82
+          }
+        },
+        {
+          "name": "e",
+          "typeName": "DATETIME",
+          "paramKind": "In",
+          "span": {
+            "startLine": 1,
+            "startColumn": 68,
+            "endLine": 1,
+            "endColumn": 80,
+            "start": 85,
+            "stop": 97
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Kinds(a AS INT, b REF STRING, c OUT LOGIC, d PARAMS INT[], e IN DATETIME) AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 17,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 11,
+        "start": 17,
+        "stop": 132
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Defaults",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "x",
+          "typeName": "INT",
+          "paramKind": "As",
+          "defaultValue": "1",
+          "span": {
+            "startLine": 5,
+            "startColumn": 18,
+            "endLine": 5,
+            "endColumn": 30,
+            "start": 152,
+            "stop": 164
+          }
+        },
+        {
+          "name": "y",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "defaultValue": "\"two\"",
+          "span": {
+            "startLine": 5,
+            "startColumn": 33,
+            "endLine": 5,
+            "endColumn": 52,
+            "start": 167,
+            "stop": 186
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Defaults(x := 1 AS INT, y := \"two\" AS STRING) AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 134,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 6,
+        "endColumn": 11,
+        "start": 134,
+        "stop": 207
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Untyped",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "u",
+          "typeName": "USUAL",
+          "paramKind": "0",
+          "span": {
+            "startLine": 8,
+            "startColumn": 17,
+            "endLine": 8,
+            "endColumn": 17,
+            "start": 226,
+            "stop": 226
+          }
+        },
+        {
+          "name": "v",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 8,
+            "startColumn": 20,
+            "endLine": 8,
+            "endColumn": 27,
+            "start": 229,
+            "stop": 236
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Untyped(u, v AS INT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 209,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 9,
+        "endColumn": 11,
+        "start": 209,
+        "stop": 257
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Clip",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Clipper",
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "USUAL",
+          "paramKind": "As",
+          "span": {
+            "startLine": 11,
+            "startColumn": 14,
+            "endLine": 11,
+            "endColumn": 21,
+            "start": 273,
+            "stop": 280
+          }
+        },
+        {
+          "name": "b",
+          "typeName": "USUAL",
+          "paramKind": "As",
+          "span": {
+            "startLine": 11,
+            "startColumn": 24,
+            "endLine": 11,
+            "endColumn": 24,
+            "start": 283,
+            "stop": 283
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Clip(a AS INT, b) AS USUAL CLIPPER",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 259,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 0,
+        "endLine": 13,
+        "endColumn": 0,
+        "start": 259,
+        "stop": 317
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "|Function|Clip|0": [],
+    "|Function|Defaults|0": [],
+    "|Function|Kinds|0": [],
+    "|Function|Untyped|0": []
+  },
+  "unsupported": []
+}

@@ -1,0 +1,42 @@
+// dialect: VO
+STATIC staticGlobal := {}
+STATIC avalues[0] AS ARRAY
+STATIC CONST k := 1 AS INT
+
+/// <summary>The first define</summary>
+DEFINE A := 1
+DEFINE B = 0x00020000U AS DWORD
+STATIC DEFINE C := (-1)
+INTERNAL DEFINE D := "x" + "y"
+DEFINE E := {^1900-01-01:00:00:00}
+DEFINE F := ccNone + 1 // c
+DEFINE G := 11L
+DEFINE H := -9999
+
+GLOBAL g AS INT
+GLOBAL a, b := 2 AS LONG
+STATIC GLOBAL p AS SomeFunc PTR
+GLOBAL CONST c := 1 AS INT
+GLOBAL CONST c1, c2 := 2 AS INT
+GLOBAL DIM m[11,2] AS DWORD
+PUBLIC GLOBAL d := {^1900-01-01} AS DATE
+INTERNAL GLOBAL t := { ' ' } AS CHAR[]
+[ThreadStatic] STATIC GLOBAL ts AS INT
+
+/// <summary>A documented global</summary>
+GLOBAL documented AS STRING
+
+BEGIN NAMESPACE N
+GLOBAL ng AS INT
+DEFINE ND := 1
+STATIC ns := 2
+END NAMESPACE
+
+CLASS C
+EXPORT x AS INT
+STATIC y := 1
+DEFINE Z := 1
+GLOBAL zg AS INT
+
+FUNCTION Start() AS VOID
+    RETURN

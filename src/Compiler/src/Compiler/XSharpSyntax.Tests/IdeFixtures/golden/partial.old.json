@@ -1,0 +1,176 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/partial.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Class",
+      "name": "Split",
+      "modifiers": [
+        "Partial",
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": true,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PARTIAL CLASS Split",
+      "blockTokens": [
+        {
+          "type": "PARTIAL",
+          "start": 17,
+          "line": 1
+        },
+        {
+          "type": "CLASS",
+          "start": 25,
+          "line": 1
+        },
+        {
+          "type": "END",
+          "start": 79,
+          "line": 4
+        },
+        {
+          "type": "CLASS",
+          "start": 83,
+          "line": 4
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 9,
+        "start": 17,
+        "stop": 87
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "First",
+      "parentPath": "Split",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD First() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 41,
+          "line": 2
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 4,
+        "endLine": 4,
+        "endColumn": 10,
+        "start": 41,
+        "stop": 88
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Split",
+      "modifiers": [
+        "Partial",
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": true,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PARTIAL CLASS Split",
+      "blockTokens": [
+        {
+          "type": "PARTIAL",
+          "start": 90,
+          "line": 6
+        },
+        {
+          "type": "CLASS",
+          "start": 98,
+          "line": 6
+        },
+        {
+          "type": "END",
+          "start": 153,
+          "line": 9
+        },
+        {
+          "type": "CLASS",
+          "start": 157,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 9,
+        "endColumn": 9,
+        "start": 90,
+        "stop": 161
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Second",
+      "parentPath": "Split",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Second() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 114,
+          "line": 7
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 4,
+        "endLine": 8,
+        "endColumn": 14,
+        "start": 114,
+        "stop": 151
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Split|Method|First|0": [],
+    "Split|Method|Second|0": []
+  },
+  "unsupported": []
+}

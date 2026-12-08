@@ -1,0 +1,145 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/preprocessor.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Include",
+      "name": "fixture.vh",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#include \"fixture.vh\"",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 20,
+        "start": 17,
+        "stop": 37
+      }
+    },
+    {
+      "kind": "Define",
+      "name": "MAX_COUNT",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#define MAX_COUNT 10",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 0,
+        "endColumn": 17,
+        "start": 39,
+        "stop": 16
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Limit",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Limit() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 78,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 6,
+        "endColumn": 38,
+        "start": 78,
+        "stop": 139
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Other",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Other() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 148,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 9,
+        "startColumn": 0,
+        "endLine": 11,
+        "endColumn": 0,
+        "start": 148,
+        "stop": 184
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "PP_ifdef",
+      "token": {
+        "type": "PP_IFDEF",
+        "start": 61,
+        "line": 4
+      },
+      "children": [
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 140,
+            "line": 7
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "|Function|Limit|0": [],
+    "|Function|Other|0": []
+  },
+  "unsupported": []
+}

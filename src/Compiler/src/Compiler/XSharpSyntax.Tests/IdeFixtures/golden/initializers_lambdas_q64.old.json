@@ -1,0 +1,185 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/initializers_lambdas_q64.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Typed",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Typed() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 17,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 8,
+        "endColumn": 11,
+        "start": 17,
+        "stop": 164
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Holder",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 166,
+          "line": 10
+        },
+        {
+          "type": "END",
+          "start": 275,
+          "line": 16
+        },
+        {
+          "type": "CLASS",
+          "start": 279,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 10,
+        "startColumn": 0,
+        "endLine": 16,
+        "endColumn": 9,
+        "start": 166,
+        "stop": 283
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "f",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "{ =>",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  f := { =>",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 183,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 12,
+        "endLine": 13,
+        "endColumn": 19,
+        "start": 191,
+        "stop": 236
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 241,
+          "line": 14
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 4,
+        "endLine": 15,
+        "endColumn": 14,
+        "start": 241,
+        "stop": 273
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Holder|Method|M|0": [],
+    "|Function|Typed|0": [
+      {
+        "name": "g",
+        "typeName": "OBJECT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "{ =>",
+        "span": {
+          "startLine": 2,
+          "startColumn": 10,
+          "endLine": 2,
+          "endColumn": 18,
+          "start": 53,
+          "stop": 61
+        }
+      },
+      {
+        "name": "c",
+        "typeName": "OBJECT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "{|x|",
+        "span": {
+          "startLine": 5,
+          "startColumn": 10,
+          "endLine": 5,
+          "endColumn": 18,
+          "start": 109,
+          "stop": 117
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

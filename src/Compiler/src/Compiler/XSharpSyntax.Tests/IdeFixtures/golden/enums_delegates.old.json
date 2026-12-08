@@ -1,0 +1,771 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/enums_delegates.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System",
+      "modifiers": [],
+      "typeName": "System",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 13,
+        "start": 17,
+        "stop": 29
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Fixture.Enums",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.Enums",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 31,
+          "line": 3
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 37,
+          "line": 3
+        },
+        {
+          "type": "END",
+          "start": 613,
+          "line": 33
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 617,
+          "line": 33
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 33,
+        "endColumn": 13,
+        "start": 31,
+        "stop": 625
+      }
+    },
+    {
+      "kind": "Enum",
+      "name": "Color",
+      "namespace": "Fixture.Enums",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "baseTypeName": "BYTE",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ENUM Color AS BYTE",
+      "blockTokens": [
+        {
+          "type": "ENUM",
+          "start": 66,
+          "line": 5
+        },
+        {
+          "type": "END",
+          "start": 152,
+          "line": 10
+        },
+        {
+          "type": "ENUM",
+          "start": 156,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 4,
+        "endLine": 10,
+        "endColumn": 12,
+        "start": 66,
+        "stop": 159
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "Red",
+      "parentPath": "Color",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Color",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER Red := 1",
+      "blockTokens": [],
+      "span": {
+        "startLine": 6,
+        "startColumn": 8,
+        "endLine": 6,
+        "endColumn": 24,
+        "start": 93,
+        "stop": 108
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "Green",
+      "parentPath": "Color",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Color",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "Green",
+      "blockTokens": [],
+      "span": {
+        "startLine": 7,
+        "startColumn": 8,
+        "endLine": 7,
+        "endColumn": 14,
+        "start": 117,
+        "stop": 122
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "Blue",
+      "parentPath": "Color",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Color",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "Red + 2",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "Blue := Red + 2",
+      "blockTokens": [],
+      "span": {
+        "startLine": 9,
+        "startColumn": 8,
+        "endLine": 10,
+        "endColumn": 13,
+        "start": 132,
+        "stop": 160
+      }
+    },
+    {
+      "kind": "Enum",
+      "name": "Access",
+      "namespace": "Fixture.Enums",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "baseTypeName": "DWORD",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC ENUM Access INHERIT DWORD",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 166,
+          "line": 12
+        },
+        {
+          "type": "ENUM",
+          "start": 173,
+          "line": 12
+        },
+        {
+          "type": "END",
+          "start": 268,
+          "line": 16
+        },
+        {
+          "type": "ENUM",
+          "start": 272,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 4,
+        "endLine": 16,
+        "endColumn": 12,
+        "start": 166,
+        "stop": 275
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "None",
+      "parentPath": "Access",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Access",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "0",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "None := 0",
+      "blockTokens": [],
+      "span": {
+        "startLine": 13,
+        "startColumn": 8,
+        "endLine": 13,
+        "endColumn": 18,
+        "start": 207,
+        "stop": 216
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "Read",
+      "parentPath": "Access",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Access",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1 << 0",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "Read := 1 << 0",
+      "blockTokens": [],
+      "span": {
+        "startLine": 14,
+        "startColumn": 8,
+        "endLine": 14,
+        "endColumn": 23,
+        "start": 225,
+        "stop": 239
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "Write",
+      "parentPath": "Access",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Access",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1 << 1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "Write := 1 << 1",
+      "blockTokens": [],
+      "span": {
+        "startLine": 15,
+        "startColumn": 8,
+        "endLine": 16,
+        "endColumn": 13,
+        "start": 248,
+        "stop": 276
+      }
+    },
+    {
+      "kind": "Delegate",
+      "name": "Handler",
+      "namespace": "Fixture.Enums",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DELEGATE Handler(sender AS OBJECT, e AS EventArgs) AS VOID",
+      "blockTokens": [],
+      "span": {
+        "startLine": 18,
+        "startColumn": 4,
+        "endLine": 19,
+        "endColumn": 0,
+        "start": 282,
+        "stop": 345
+      }
+    },
+    {
+      "kind": "Delegate",
+      "name": "Fn",
+      "namespace": "Fixture.Enums",
+      "modifiers": [
+        "Internal"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERNAL DELEGATE Fn<T>(x AS T) AS LOGIC WHERE T IS CLASS",
+      "blockTokens": [
+        {
+          "type": "INTERNAL",
+          "start": 346,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 20,
+        "startColumn": 4,
+        "endLine": 21,
+        "endColumn": 0,
+        "start": 346,
+        "stop": 408
+      }
+    },
+    {
+      "kind": "Delegate",
+      "name": "NoArgs",
+      "namespace": "Fixture.Enums",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DELEGATE NoArgs AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 22,
+        "startColumn": 4,
+        "endLine": 23,
+        "endColumn": 0,
+        "start": 409,
+        "stop": 436
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Holder",
+      "namespace": "Fixture.Enums",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Holder",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 437,
+          "line": 24
+        },
+        {
+          "type": "END",
+          "start": 602,
+          "line": 31
+        },
+        {
+          "type": "CLASS",
+          "start": 606,
+          "line": 31
+        }
+      ],
+      "span": {
+        "startLine": 24,
+        "startColumn": 4,
+        "endLine": 31,
+        "endColumn": 13,
+        "start": 437,
+        "stop": 610
+      }
+    },
+    {
+      "kind": "Enum",
+      "name": "Kind",
+      "parentPath": "Holder",
+      "namespace": "Fixture.Enums.Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ENUM Kind",
+      "blockTokens": [
+        {
+          "type": "ENUM",
+          "start": 458,
+          "line": 25
+        },
+        {
+          "type": "END",
+          "start": 513,
+          "line": 28
+        },
+        {
+          "type": "ENUM",
+          "start": 517,
+          "line": 28
+        }
+      ],
+      "span": {
+        "startLine": 25,
+        "startColumn": 8,
+        "endLine": 28,
+        "endColumn": 16,
+        "start": 458,
+        "stop": 520
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "One",
+      "parentPath": "Holder/Kind",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Kind",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "One",
+      "blockTokens": [],
+      "span": {
+        "startLine": 26,
+        "startColumn": 12,
+        "endLine": 26,
+        "endColumn": 16,
+        "start": 480,
+        "stop": 483
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "Two",
+      "parentPath": "Holder/Kind",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Kind",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "5",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "Two := 5",
+      "blockTokens": [],
+      "span": {
+        "startLine": 27,
+        "startColumn": 12,
+        "endLine": 28,
+        "endColumn": 17,
+        "start": 496,
+        "stop": 521
+      }
+    },
+    {
+      "kind": "Delegate",
+      "name": "Callback",
+      "parentPath": "Holder",
+      "namespace": "Fixture.Enums.Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DELEGATE Callback(k AS Kind) AS VOID",
+      "blockTokens": [],
+      "span": {
+        "startLine": 29,
+        "startColumn": 8,
+        "endLine": 34,
+        "endColumn": 0,
+        "start": 530,
+        "stop": 627
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "current",
+      "parentPath": "Holder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Kind",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  current AS Kind",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 575,
+          "line": 30
+        }
+      ],
+      "span": {
+        "startLine": 30,
+        "startColumn": 15,
+        "endLine": 33,
+        "endColumn": 14,
+        "start": 582,
+        "stop": 626
+      }
+    },
+    {
+      "kind": "Enum",
+      "name": "Corner",
+      "namespace": "Shapes",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ENUM Shapes.Corner",
+      "blockTokens": [
+        {
+          "type": "ENUM",
+          "start": 628,
+          "line": 35
+        },
+        {
+          "type": "END",
+          "start": 675,
+          "line": 38
+        },
+        {
+          "type": "ENUM",
+          "start": 679,
+          "line": 38
+        }
+      ],
+      "span": {
+        "startLine": 35,
+        "startColumn": 0,
+        "endLine": 38,
+        "endColumn": 8,
+        "start": 628,
+        "stop": 682
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "TopLeft",
+      "parentPath": "Corner",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Shapes.Corner",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "TopLeft",
+      "blockTokens": [],
+      "span": {
+        "startLine": 36,
+        "startColumn": 4,
+        "endLine": 36,
+        "endColumn": 12,
+        "start": 651,
+        "stop": 658
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "BottomRight",
+      "parentPath": "Corner",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Shapes.Corner",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "BottomRight",
+      "blockTokens": [],
+      "span": {
+        "startLine": 37,
+        "startColumn": 4,
+        "endLine": 38,
+        "endColumn": 9,
+        "start": 663,
+        "stop": 683
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Start",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Start() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 685,
+          "line": 40
+        }
+      ],
+      "span": {
+        "startLine": 40,
+        "startColumn": 0,
+        "endLine": 42,
+        "endColumn": 0,
+        "start": 685,
+        "stop": 720
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "|Function|Start|0": []
+  },
+  "unsupported": []
+}

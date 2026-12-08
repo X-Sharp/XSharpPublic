@@ -1,0 +1,866 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_defines_globals.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "VODefine",
+      "name": "A",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1",
+      "parameters": [],
+      "singleLine": true,
+      "xmlComments": "<doc> <summary>The first define</summary>  </doc>",
+      "startOfXmlComments": 5,
+      "sourceCode": "DEFINE A := 1",
+      "blockTokens": [],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 6,
+        "endColumn": 14,
+        "start": 136,
+        "stop": 149
+      }
+    },
+    {
+      "kind": "VODefine",
+      "name": "B",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "DWORD",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "0x00020000U",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DEFINE B = 0x00020000U AS DWORD",
+      "blockTokens": [],
+      "span": {
+        "startLine": 7,
+        "startColumn": 0,
+        "endLine": 7,
+        "endColumn": 32,
+        "start": 150,
+        "stop": 181
+      }
+    },
+    {
+      "kind": "VODefine",
+      "name": "C",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "(-1)",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "STATIC DEFINE C := (-1)",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 182,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 8,
+        "endColumn": 24,
+        "start": 182,
+        "stop": 205
+      }
+    },
+    {
+      "kind": "VODefine",
+      "name": "D",
+      "modifiers": [
+        "Internal"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "\"x\" + \"y\"",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERNAL DEFINE D := \"x\" + \"y\"",
+      "blockTokens": [
+        {
+          "type": "INTERNAL",
+          "start": 206,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 9,
+        "startColumn": 0,
+        "endLine": 9,
+        "endColumn": 31,
+        "start": 206,
+        "stop": 236
+      }
+    },
+    {
+      "kind": "VODefine",
+      "name": "E",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "{^1900-01-01:00:00:00}",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DEFINE E := {^1900-01-01:00:00:00}",
+      "blockTokens": [],
+      "span": {
+        "startLine": 10,
+        "startColumn": 0,
+        "endLine": 10,
+        "endColumn": 35,
+        "start": 237,
+        "stop": 271
+      }
+    },
+    {
+      "kind": "VODefine",
+      "name": "F",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "ccNone + 1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DEFINE F := ccNone + 1",
+      "blockTokens": [],
+      "span": {
+        "startLine": 11,
+        "startColumn": 0,
+        "endLine": 11,
+        "endColumn": 28,
+        "start": 272,
+        "stop": 299
+      }
+    },
+    {
+      "kind": "VODefine",
+      "name": "G",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "11L",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DEFINE G := 11L",
+      "blockTokens": [],
+      "span": {
+        "startLine": 12,
+        "startColumn": 0,
+        "endLine": 12,
+        "endColumn": 16,
+        "start": 300,
+        "stop": 315
+      }
+    },
+    {
+      "kind": "VODefine",
+      "name": "H",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "-9999",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DEFINE H := -9999",
+      "blockTokens": [],
+      "span": {
+        "startLine": 13,
+        "startColumn": 0,
+        "endLine": 13,
+        "endColumn": 18,
+        "start": 316,
+        "stop": 333
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "g",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL g AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 15,
+        "startColumn": 7,
+        "endLine": 15,
+        "endColumn": 16,
+        "start": 342,
+        "stop": 350
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "a",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LONG",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL a AS LONG",
+      "blockTokens": [],
+      "span": {
+        "startLine": 16,
+        "startColumn": 7,
+        "endLine": 15,
+        "endColumn": 16,
+        "start": 358,
+        "stop": 350
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "b",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LONG",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "2",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL b := 2 AS LONG",
+      "blockTokens": [],
+      "span": {
+        "startLine": 16,
+        "startColumn": 10,
+        "endLine": 16,
+        "endColumn": 25,
+        "start": 361,
+        "stop": 375
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "p",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "SomeFunc PTR",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  STATIC  GLOBAL p AS SomeFunc PTR",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 376,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 17,
+        "startColumn": 14,
+        "endLine": 17,
+        "endColumn": 32,
+        "start": 390,
+        "stop": 407
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "c",
+      "modifiers": [
+        "Const",
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL c := 1 AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 18,
+        "startColumn": 13,
+        "endLine": 18,
+        "endColumn": 27,
+        "start": 421,
+        "stop": 434
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "c1",
+      "modifiers": [
+        "Const",
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL c1 AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 19,
+        "startColumn": 13,
+        "endLine": 18,
+        "endColumn": 27,
+        "start": 448,
+        "stop": 434
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "c2",
+      "modifiers": [
+        "Const",
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "2",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL c2 := 2 AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 19,
+        "startColumn": 17,
+        "endLine": 19,
+        "endColumn": 32,
+        "start": 452,
+        "stop": 466
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "m",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "DWORD",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL DIM m[11,2] AS DWORD",
+      "blockTokens": [],
+      "span": {
+        "startLine": 20,
+        "startColumn": 7,
+        "endLine": 20,
+        "endColumn": 28,
+        "start": 474,
+        "stop": 494
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "d",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "DATE",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "{^1900-01-01}",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL d := {^1900-01-01} AS DATE",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 495,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 14,
+        "endLine": 21,
+        "endColumn": 41,
+        "start": 509,
+        "stop": 535
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "t",
+      "modifiers": [
+        "Internal"
+      ],
+      "typeName": "CHAR[]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "{ ' ' }",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERNAL  GLOBAL t := { ' ' } AS CHAR[]",
+      "blockTokens": [
+        {
+          "type": "INTERNAL",
+          "start": 536,
+          "line": 22
+        }
+      ],
+      "span": {
+        "startLine": 22,
+        "startColumn": 16,
+        "endLine": 22,
+        "endColumn": 39,
+        "start": 552,
+        "stop": 574
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "ts",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "customAttributes": "[ThreadStatic]",
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  STATIC  GLOBAL ts AS INT",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 590,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 23,
+        "startColumn": 29,
+        "endLine": 23,
+        "endColumn": 39,
+        "start": 604,
+        "stop": 613
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "documented",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "xmlComments": "<doc> <summary>A documented global</summary>  </doc>",
+      "startOfXmlComments": 25,
+      "sourceCode": "PUBLIC  GLOBAL documented AS STRING",
+      "blockTokens": [],
+      "span": {
+        "startLine": 26,
+        "startColumn": 7,
+        "endLine": 26,
+        "endColumn": 28,
+        "start": 665,
+        "stop": 685
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "N",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE N",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 687,
+          "line": 28
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 693,
+          "line": 28
+        }
+      ],
+      "span": {
+        "startLine": 28,
+        "startColumn": 0,
+        "endLine": 33,
+        "endColumn": 0,
+        "start": 687,
+        "stop": 766
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "ng",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL ng AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 29,
+        "startColumn": 7,
+        "endLine": 29,
+        "endColumn": 17,
+        "start": 712,
+        "stop": 721
+      }
+    },
+    {
+      "kind": "VODefine",
+      "name": "ND",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DEFINE ND := 1",
+      "blockTokens": [],
+      "span": {
+        "startLine": 30,
+        "startColumn": 0,
+        "endLine": 32,
+        "endColumn": 14,
+        "start": 722,
+        "stop": 765
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "C",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS C",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 767,
+          "line": 34
+        }
+      ],
+      "span": {
+        "startLine": 34,
+        "startColumn": 0,
+        "endLine": 42,
+        "endColumn": 0,
+        "start": 767,
+        "stop": 872
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "x",
+      "parentPath": "C",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  x AS INT",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 775,
+          "line": 35
+        }
+      ],
+      "span": {
+        "startLine": 35,
+        "startColumn": 7,
+        "endLine": 35,
+        "endColumn": 16,
+        "start": 782,
+        "stop": 790
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "y",
+      "parentPath": "C",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  STATIC  y := 1",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 791,
+          "line": 36
+        }
+      ],
+      "span": {
+        "startLine": 36,
+        "startColumn": 7,
+        "endLine": 36,
+        "endColumn": 14,
+        "start": 798,
+        "stop": 804
+      }
+    },
+    {
+      "kind": "VODefine",
+      "name": "Z",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "1",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DEFINE Z := 1",
+      "blockTokens": [],
+      "span": {
+        "startLine": 37,
+        "startColumn": 0,
+        "endLine": 37,
+        "endColumn": 14,
+        "start": 805,
+        "stop": 818
+      }
+    },
+    {
+      "kind": "VOGlobal",
+      "name": "zg",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  GLOBAL zg AS INT",
+      "blockTokens": [],
+      "span": {
+        "startLine": 38,
+        "startColumn": 7,
+        "endLine": 38,
+        "endColumn": 17,
+        "start": 826,
+        "stop": 835
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Start",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Start() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 837,
+          "line": 40
+        }
+      ],
+      "span": {
+        "startLine": 40,
+        "startColumn": 0,
+        "endLine": 42,
+        "endColumn": 0,
+        "start": 837,
+        "stop": 872
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "|Function|Start|0": []
+  },
+  "unsupported": []
+}

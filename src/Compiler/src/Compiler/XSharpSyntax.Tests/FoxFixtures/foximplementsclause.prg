@@ -1,0 +1,7 @@
+﻿* FoxPro class members: IMPLEMENTS clauses
+DEFINE CLASS Impl AS Custom
+	IMPLEMENTS IFoo
+	IMPLEMENTS IBar EXCLUDE
+	IMPLEMENTS IBaz IN "lib.dll"
+	IMPLEMENTS IQux EXCLUDE IN "lib.dll"
+ENDDEFINE

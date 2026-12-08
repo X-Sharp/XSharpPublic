@@ -1,0 +1,33 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/include_only.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Include",
+      "name": "fixture.vh",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#include \"fixture.vh\"",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 0,
+        "start": 15,
+        "stop": 36
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {},
+  "unsupported": []
+}

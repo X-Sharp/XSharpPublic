@@ -1,0 +1,35 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/empty.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Namespace",
+      "name": "(Global Scope)",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "// dialect: Core\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 0,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 0,
+        "start": 0,
+        "stop": 16
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {},
+  "unsupported": []
+}

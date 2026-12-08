@@ -1,0 +1,597 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_local_functions.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Helper",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 1,
+            "startColumn": 16,
+            "endLine": 1,
+            "endColumn": 23,
+            "start": 31,
+            "stop": 38
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Helper(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 15,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 5,
+        "endColumn": 19,
+        "start": 15,
+        "stop": 145
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Half",
+      "namespace": "Helper",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "m",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 2,
+            "startColumn": 24,
+            "endLine": 2,
+            "endColumn": 31,
+            "start": 72,
+            "stop": 79
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Half(m AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 52,
+          "line": 2
+        },
+        {
+          "type": "FUNCTION",
+          "start": 58,
+          "line": 2
+        },
+        {
+          "type": "END",
+          "start": 114,
+          "line": 4
+        },
+        {
+          "type": "FUNCTION",
+          "start": 118,
+          "line": 4
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 4,
+        "endLine": 4,
+        "endColumn": 16,
+        "start": 52,
+        "stop": 125
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Box",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Box",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 147,
+          "line": 7
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 0,
+        "endLine": 40,
+        "endColumn": 0,
+        "start": 147,
+        "stop": 836
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "nWidth",
+      "parentPath": "Box",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  nWidth AS INT",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 161,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 11,
+        "endLine": 8,
+        "endColumn": 25,
+        "start": 168,
+        "stop": 181
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Volume",
+      "parentPath": "Box",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Volume() AS INT CLASS Box",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 183,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 10,
+        "startColumn": 0,
+        "endLine": 14,
+        "endColumn": 29,
+        "start": 183,
+        "stop": 327
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Cube",
+      "parentPath": "Box",
+      "namespace": "Box.Volume",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 11,
+            "startColumn": 24,
+            "endLine": 11,
+            "endColumn": 31,
+            "start": 240,
+            "stop": 247
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Cube(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 220,
+          "line": 11
+        },
+        {
+          "type": "FUNCTION",
+          "start": 226,
+          "line": 11
+        },
+        {
+          "type": "END",
+          "start": 286,
+          "line": 13
+        },
+        {
+          "type": "FUNCTION",
+          "start": 290,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 4,
+        "endLine": 13,
+        "endColumn": 16,
+        "start": 220,
+        "stop": 297
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Area",
+      "parentPath": "Box",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Area() AS INT CLASS Box",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 329,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 0,
+        "endLine": 25,
+        "endColumn": 19,
+        "start": 329,
+        "stop": 571
+      }
+    },
+    {
+      "kind": "LocalFunc",
+      "name": "Square",
+      "parentPath": "Box",
+      "namespace": "Box.Area",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 18,
+            "startColumn": 26,
+            "endLine": 18,
+            "endColumn": 33,
+            "start": 411,
+            "stop": 418
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL FUNCTION Square(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 389,
+          "line": 18
+        },
+        {
+          "type": "FUNCTION",
+          "start": 395,
+          "line": 18
+        },
+        {
+          "type": "END",
+          "start": 505,
+          "line": 23
+        },
+        {
+          "type": "FUNCTION",
+          "start": 509,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 18,
+        "startColumn": 4,
+        "endLine": 23,
+        "endColumn": 16,
+        "start": 389,
+        "stop": 516
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Describe",
+      "parentPath": "Box",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Describe() AS STRING CLASS Box",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 573,
+          "line": 27
+        }
+      ],
+      "span": {
+        "startLine": 27,
+        "startColumn": 0,
+        "endLine": 32,
+        "endColumn": 17,
+        "start": 573,
+        "stop": 718
+      }
+    },
+    {
+      "kind": "LocalProc",
+      "name": "Trace",
+      "parentPath": "Box",
+      "namespace": "Box.Describe",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "c",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 28,
+            "startColumn": 26,
+            "endLine": 28,
+            "endColumn": 36,
+            "start": 637,
+            "stop": 647
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "LOCAL PROCEDURE Trace(c AS STRING)",
+      "blockTokens": [
+        {
+          "type": "LOCAL",
+          "start": 615,
+          "line": 28
+        },
+        {
+          "type": "PROCEDURE",
+          "start": 621,
+          "line": 28
+        },
+        {
+          "type": "END",
+          "start": 666,
+          "line": 30
+        },
+        {
+          "type": "PROCEDURE",
+          "start": 670,
+          "line": 30
+        }
+      ],
+      "span": {
+        "startLine": 28,
+        "startColumn": 4,
+        "endLine": 30,
+        "endColumn": 17,
+        "start": 615,
+        "stop": 678
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Width",
+      "parentPath": "Box",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Width() AS INT CLASS Box",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 720,
+          "line": 34
+        }
+      ],
+      "span": {
+        "startLine": 34,
+        "startColumn": 0,
+        "endLine": 35,
+        "endColumn": 23,
+        "start": 720,
+        "stop": 774
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Report",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "o",
+          "typeName": "Box",
+          "paramKind": "As",
+          "span": {
+            "startLine": 37,
+            "startColumn": 16,
+            "endLine": 37,
+            "endColumn": 23,
+            "start": 792,
+            "stop": 799
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Report(o AS Box) AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 776,
+          "line": 37
+        }
+      ],
+      "span": {
+        "startLine": 37,
+        "startColumn": 0,
+        "endLine": 40,
+        "endColumn": 0,
+        "start": 776,
+        "stop": 836
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 436,
+        "line": 19
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 474,
+            "line": 21
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Box|LocalFunc|Cube|0": [],
+    "Box|LocalFunc|Square|0": [],
+    "Box|LocalProc|Trace|0": [],
+    "Box|Method|Area|0": [
+      {
+        "name": "nResult",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 17,
+          "startColumn": 10,
+          "endLine": 17,
+          "endColumn": 23,
+          "start": 371,
+          "stop": 384
+        }
+      }
+    ],
+    "Box|Method|Describe|0": [],
+    "Box|Method|Volume|0": [],
+    "Box|Method|Width|0": [],
+    "|Function|Helper|0": [],
+    "|Function|Report|0": [],
+    "|LocalFunc|Half|0": []
+  },
+  "unsupported": []
+}

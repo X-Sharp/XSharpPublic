@@ -1,0 +1,708 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/namespaces.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System",
+      "modifiers": [],
+      "typeName": "System",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 12,
+        "start": 17,
+        "stop": 29
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Math",
+      "modifiers": [
+        "Static"
+      ],
+      "typeName": "System.Math",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING STATIC System.Math\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 24,
+        "start": 30,
+        "stop": 54
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "Coll",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING Coll := System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 40,
+        "start": 55,
+        "stop": 95
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Text",
+      "modifiers": [
+        "Global"
+      ],
+      "typeName": "System.Text",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "GLOBAL USING System.Text\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 24,
+        "start": 96,
+        "stop": 120
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Runtime.InteropServices",
+      "modifiers": [
+        "Static"
+      ],
+      "typeName": "System.Runtime.InteropServices",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING STATIC UNSAFE System.Runtime.InteropServices\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 5,
+        "endColumn": 50,
+        "start": 121,
+        "stop": 171
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.IO",
+      "modifiers": [],
+      "typeName": "System.IO",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#using System.IO\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 6,
+        "endColumn": 17,
+        "start": 172,
+        "stop": 188
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Fixture.Outer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.Outer",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 190,
+          "line": 8
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 196,
+          "line": 8
+        },
+        {
+          "type": "END",
+          "start": 416,
+          "line": 22
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 420,
+          "line": 22
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 22,
+        "endColumn": 13,
+        "start": 190,
+        "stop": 428
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Linq",
+      "modifiers": [],
+      "typeName": "System.Linq",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Linq\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 9,
+        "startColumn": 4,
+        "endLine": 9,
+        "endColumn": 22,
+        "start": 224,
+        "stop": 241
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "First",
+      "namespace": "Fixture.Outer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS First",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 247,
+          "line": 11
+        },
+        {
+          "type": "END",
+          "start": 263,
+          "line": 12
+        },
+        {
+          "type": "CLASS",
+          "start": 267,
+          "line": 12
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 4,
+        "endLine": 12,
+        "endColumn": 14,
+        "start": 247,
+        "stop": 272
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Inner",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Inner",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 278,
+          "line": 14
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 284,
+          "line": 14
+        },
+        {
+          "type": "END",
+          "start": 371,
+          "line": 18
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 375,
+          "line": 18
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 4,
+        "endLine": 18,
+        "endColumn": 17,
+        "start": 278,
+        "stop": 383
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Second",
+      "namespace": "Inner",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Second",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 308,
+          "line": 15
+        },
+        {
+          "type": "END",
+          "start": 357,
+          "line": 17
+        },
+        {
+          "type": "CLASS",
+          "start": 361,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 8,
+        "endLine": 17,
+        "endColumn": 17,
+        "start": 308,
+        "stop": 365
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "n",
+      "parentPath": "Second",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  n AS INT",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 333,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 19,
+        "endLine": 18,
+        "endColumn": 18,
+        "start": 340,
+        "stop": 384
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Third",
+      "namespace": "Fixture.Outer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Third",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 390,
+          "line": 20
+        },
+        {
+          "type": "END",
+          "start": 406,
+          "line": 21
+        },
+        {
+          "type": "CLASS",
+          "start": 410,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 20,
+        "startColumn": 4,
+        "endLine": 22,
+        "endColumn": 14,
+        "start": 390,
+        "stop": 429
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Between",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Between() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 431,
+          "line": 24
+        }
+      ],
+      "span": {
+        "startLine": 24,
+        "startColumn": 0,
+        "endLine": 25,
+        "endColumn": 11,
+        "start": 431,
+        "stop": 468
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Fixture.Popped",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.Popped",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 470,
+          "line": 27
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 476,
+          "line": 27
+        }
+      ],
+      "span": {
+        "startLine": 27,
+        "startColumn": 0,
+        "endLine": 30,
+        "endColumn": 0,
+        "start": 470,
+        "stop": 550
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Inside",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Inside() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 505,
+          "line": 28
+        }
+      ],
+      "span": {
+        "startLine": 28,
+        "startColumn": 4,
+        "endLine": 29,
+        "endColumn": 15,
+        "start": 505,
+        "stop": 545
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "AfterPop",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS AfterPop",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 551,
+          "line": 31
+        },
+        {
+          "type": "END",
+          "start": 570,
+          "line": 32
+        },
+        {
+          "type": "CLASS",
+          "start": 574,
+          "line": 32
+        }
+      ],
+      "span": {
+        "startLine": 31,
+        "startColumn": 4,
+        "endLine": 33,
+        "endColumn": 14,
+        "start": 551,
+        "stop": 593
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Fixture.Open",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.Open",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 595,
+          "line": 35
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 601,
+          "line": 35
+        }
+      ],
+      "span": {
+        "startLine": 35,
+        "startColumn": 0,
+        "endLine": 35,
+        "endColumn": 0,
+        "start": 595,
+        "stop": 627
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Last",
+      "namespace": "Fixture.Open",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Last",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 628,
+          "line": 36
+        },
+        {
+          "type": "END",
+          "start": 689,
+          "line": 39
+        },
+        {
+          "type": "CLASS",
+          "start": 693,
+          "line": 39
+        }
+      ],
+      "span": {
+        "startLine": 36,
+        "startColumn": 4,
+        "endLine": 39,
+        "endColumn": 13,
+        "start": 628,
+        "stop": 697
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M",
+      "parentPath": "Last",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 647,
+          "line": 37
+        }
+      ],
+      "span": {
+        "startLine": 37,
+        "startColumn": 8,
+        "endLine": 38,
+        "endColumn": 18,
+        "start": 647,
+        "stop": 683
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Last|Method|M|0": [],
+    "|Function|Between|0": [],
+    "|Function|Inside|0": []
+  },
+  "unsupported": []
+}

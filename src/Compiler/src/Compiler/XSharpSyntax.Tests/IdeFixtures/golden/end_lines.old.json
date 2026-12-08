@@ -1,0 +1,662 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/end_lines.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Class",
+      "name": "Lines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Lines",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 133,
+          "line": 2
+        },
+        {
+          "type": "END",
+          "start": 552,
+          "line": 24
+        },
+        {
+          "type": "CLASS",
+          "start": 556,
+          "line": 24
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 24,
+        "endColumn": 9,
+        "start": 133,
+        "stop": 560
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "First",
+      "parentPath": "Lines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD First() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 149,
+          "line": 3
+        },
+        {
+          "type": "END",
+          "start": 191,
+          "line": 5
+        },
+        {
+          "type": "METHOD",
+          "start": 195,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 4,
+        "endLine": 5,
+        "endColumn": 15,
+        "start": 149,
+        "stop": 201
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Second",
+      "parentPath": "Lines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Second() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 206,
+          "line": 6
+        },
+        {
+          "type": "END",
+          "start": 249,
+          "line": 8
+        },
+        {
+          "type": "METHOD",
+          "start": 253,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 4,
+        "endLine": 8,
+        "endColumn": 15,
+        "start": 206,
+        "stop": 259
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Third",
+      "parentPath": "Lines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "xmlComments": "<doc> <summary>A documented method.</summary>  </doc>",
+      "startOfXmlComments": 10,
+      "sourceCode": "METHOD Third() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 313,
+          "line": 11
+        },
+        {
+          "type": "END",
+          "start": 355,
+          "line": 13
+        },
+        {
+          "type": "METHOD",
+          "start": 359,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 4,
+        "endLine": 13,
+        "endColumn": 15,
+        "start": 313,
+        "stop": 365
+      }
+    },
+    {
+      "kind": "Constructor",
+      "name": ".ctor",
+      "parentPath": "Lines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CONSTRUCTOR()",
+      "blockTokens": [
+        {
+          "type": "CONSTRUCTOR",
+          "start": 370,
+          "line": 14
+        },
+        {
+          "type": "END",
+          "start": 403,
+          "line": 16
+        },
+        {
+          "type": "CONSTRUCTOR",
+          "start": 407,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 4,
+        "endLine": 16,
+        "endColumn": 19,
+        "start": 370,
+        "stop": 417
+      }
+    },
+    {
+      "kind": "Define",
+      "name": "LINES_X",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#define LINES_X 1",
+      "blockTokens": [],
+      "span": {
+        "startLine": 17,
+        "startColumn": 0,
+        "endLine": 16,
+        "endColumn": 20,
+        "start": 419,
+        "stop": 418
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Fourth",
+      "parentPath": "Lines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Fourth() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 441,
+          "line": 18
+        },
+        {
+          "type": "END",
+          "start": 484,
+          "line": 20
+        },
+        {
+          "type": "METHOD",
+          "start": 488,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 18,
+        "startColumn": 4,
+        "endLine": 20,
+        "endColumn": 15,
+        "start": 441,
+        "stop": 494
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Fifth",
+      "parentPath": "Lines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Fifth() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 499,
+          "line": 21
+        },
+        {
+          "type": "END",
+          "start": 541,
+          "line": 23
+        },
+        {
+          "type": "METHOD",
+          "start": 545,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 4,
+        "endLine": 24,
+        "endColumn": 10,
+        "start": 499,
+        "stop": 561
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Empty",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Empty",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 563,
+          "line": 26
+        },
+        {
+          "type": "END",
+          "start": 575,
+          "line": 27
+        },
+        {
+          "type": "CLASS",
+          "start": 579,
+          "line": 27
+        }
+      ],
+      "span": {
+        "startLine": 26,
+        "startColumn": 0,
+        "endLine": 27,
+        "endColumn": 10,
+        "start": 563,
+        "stop": 584
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Uno",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Uno() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 585,
+          "line": 28
+        },
+        {
+          "type": "END",
+          "start": 619,
+          "line": 30
+        },
+        {
+          "type": "FUNCTION",
+          "start": 623,
+          "line": 30
+        }
+      ],
+      "span": {
+        "startLine": 28,
+        "startColumn": 0,
+        "endLine": 30,
+        "endColumn": 13,
+        "start": 585,
+        "stop": 631
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Dos",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Dos() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 632,
+          "line": 31
+        },
+        {
+          "type": "END",
+          "start": 666,
+          "line": 33
+        },
+        {
+          "type": "FUNCTION",
+          "start": 670,
+          "line": 33
+        }
+      ],
+      "span": {
+        "startLine": 31,
+        "startColumn": 0,
+        "endLine": 33,
+        "endColumn": 13,
+        "start": 632,
+        "stop": 678
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Tres",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Tres() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 679,
+          "line": 34
+        },
+        {
+          "type": "END",
+          "start": 714,
+          "line": 36
+        },
+        {
+          "type": "FUNCTION",
+          "start": 718,
+          "line": 36
+        }
+      ],
+      "span": {
+        "startLine": 34,
+        "startColumn": 0,
+        "endLine": 36,
+        "endColumn": 12,
+        "start": 679,
+        "stop": 725
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Text",
+      "modifiers": [],
+      "typeName": "System.Text",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Text\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 37,
+        "startColumn": 0,
+        "endLine": 37,
+        "endColumn": 18,
+        "start": 727,
+        "stop": 744
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Cuatro",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Cuatro() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 745,
+          "line": 38
+        },
+        {
+          "type": "END",
+          "start": 782,
+          "line": 40
+        },
+        {
+          "type": "FUNCTION",
+          "start": 786,
+          "line": 40
+        }
+      ],
+      "span": {
+        "startLine": 38,
+        "startColumn": 0,
+        "endLine": 40,
+        "endColumn": 13,
+        "start": 745,
+        "stop": 794
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Fixture.EndLines",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.EndLines",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 795,
+          "line": 41
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 801,
+          "line": 41
+        },
+        {
+          "type": "END",
+          "start": 828,
+          "line": 42
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 832,
+          "line": 42
+        }
+      ],
+      "span": {
+        "startLine": 41,
+        "startColumn": 0,
+        "endLine": 42,
+        "endColumn": 14,
+        "start": 795,
+        "stop": 841
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "Last",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROCEDURE Last()",
+      "blockTokens": [
+        {
+          "type": "PROCEDURE",
+          "start": 843,
+          "line": 44
+        }
+      ],
+      "span": {
+        "startLine": 44,
+        "startColumn": 0,
+        "endLine": 46,
+        "endColumn": 0,
+        "start": 843,
+        "stop": 870
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Lines|Constructor|.ctor|0": [],
+    "Lines|Method|Fifth|0": [],
+    "Lines|Method|First|0": [],
+    "Lines|Method|Fourth|0": [],
+    "Lines|Method|Second|0": [],
+    "Lines|Method|Third|0": [],
+    "|Function|Cuatro|0": [],
+    "|Function|Dos|0": [],
+    "|Function|Tres|0": [],
+    "|Function|Uno|0": [],
+    "|Procedure|Last|0": []
+  },
+  "unsupported": []
+}

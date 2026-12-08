@@ -1,0 +1,286 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_classes.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Class",
+      "name": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Customer",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 15,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 0,
+        "start": 15,
+        "stop": 82
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Name",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Name AS STRING",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 34,
+          "line": 2
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 11,
+        "endLine": 2,
+        "endColumn": 26,
+        "start": 41,
+        "stop": 55
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "nId",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Protected"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROTECTED  nId AS INT",
+      "blockTokens": [
+        {
+          "type": "PROTECTED",
+          "start": 60,
+          "line": 3
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 12,
+        "endLine": 3,
+        "endColumn": 23,
+        "start": 68,
+        "stop": 78
+      }
+    },
+    {
+      "kind": "Delegate",
+      "name": "Notify",
+      "parentPath": "Customer",
+      "namespace": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "DELEGATE Notify(c AS Customer) AS VOID",
+      "blockTokens": [],
+      "span": {
+        "startLine": 4,
+        "startColumn": 4,
+        "endLine": 4,
+        "endColumn": 43,
+        "start": 83,
+        "stop": 121
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Flag",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Flag AS LOGIC",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 126,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 11,
+        "endLine": 5,
+        "endColumn": 25,
+        "start": 133,
+        "stop": 146
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Init",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "cName",
+          "typeName": "USUAL",
+          "paramKind": "0",
+          "span": {
+            "startLine": 7,
+            "startColumn": 12,
+            "endLine": 7,
+            "endColumn": 16,
+            "start": 160,
+            "stop": 164
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Init(cName) CLASS Customer",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 148,
+          "line": 7
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 0,
+        "endLine": 9,
+        "endColumn": 16,
+        "start": 148,
+        "stop": 220
+      }
+    },
+    {
+      "kind": "Access",
+      "name": "Id",
+      "parentPath": "Customer",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ACCESS Id CLASS Customer",
+      "blockTokens": [
+        {
+          "type": "ACCESS",
+          "start": 222,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 0,
+        "endLine": 12,
+        "endColumn": 20,
+        "start": 222,
+        "stop": 266
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Report",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Report() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 268,
+          "line": 14
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 0,
+        "endLine": 16,
+        "endColumn": 0,
+        "start": 268,
+        "stop": 304
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Customer|Access|Id|0": [],
+    "Customer|Method|Init|0": [],
+    "|Function|Report|0": []
+  },
+  "unsupported": []
+}

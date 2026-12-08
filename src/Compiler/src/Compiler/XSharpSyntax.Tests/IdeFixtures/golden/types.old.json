@@ -1,0 +1,652 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/types.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "UseTypes",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "list",
+          "typeName": "List<STRING>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 1,
+            "startColumn": 18,
+            "endLine": 1,
+            "endColumn": 37,
+            "start": 35,
+            "stop": 54
+          }
+        },
+        {
+          "name": "map",
+          "typeName": "Dictionary<STRING,List<INT>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 1,
+            "startColumn": 40,
+            "endLine": 1,
+            "endColumn": 74,
+            "start": 57,
+            "stop": 91
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION UseTypes(list AS List<STRING>, map AS Dictionary<STRING, List<INT>",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 17,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 12,
+        "endColumn": 13,
+        "start": 17,
+        "stop": 451
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Compare",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 14,
+            "startColumn": 17,
+            "endLine": 14,
+            "endColumn": 24,
+            "start": 470,
+            "stop": 477
+          }
+        },
+        {
+          "name": "b",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 14,
+            "startColumn": 27,
+            "endLine": 14,
+            "endColumn": 34,
+            "start": 480,
+            "stop": 487
+          }
+        },
+        {
+          "name": "c",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 14,
+            "startColumn": 37,
+            "endLine": 14,
+            "endColumn": 44,
+            "start": 490,
+            "stop": 497
+          }
+        },
+        {
+          "name": "d",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 14,
+            "startColumn": 47,
+            "endLine": 14,
+            "endColumn": 54,
+            "start": 500,
+            "stop": 507
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Compare(a AS INT, b AS INT, c AS INT, d AS INT) AS LOGIC",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 453,
+          "line": 14
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 0,
+        "endLine": 15,
+        "endColumn": 29,
+        "start": 453,
+        "stop": 547
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "NestedSuffixes",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "List<INT?>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "List<INT?>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 17,
+            "startColumn": 24,
+            "endLine": 17,
+            "endColumn": 38,
+            "start": 573,
+            "stop": 587
+          }
+        },
+        {
+          "name": "b",
+          "typeName": "List<INTPTR>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 17,
+            "startColumn": 41,
+            "endLine": 17,
+            "endColumn": 58,
+            "start": 590,
+            "stop": 607
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION NestedSuffixes(a AS List<INT?>, b AS List<INT PTR>) AS List<INT?>",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 549,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 17,
+        "startColumn": 0,
+        "endLine": 19,
+        "endColumn": 16,
+        "start": 549,
+        "stop": 679
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "TypeHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "baseTypeName": "List<INT>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS TypeHolder INHERIT List<INT>",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 681,
+          "line": 21
+        },
+        {
+          "type": "END",
+          "start": 1030,
+          "line": 30
+        },
+        {
+          "type": "CLASS",
+          "start": 1034,
+          "line": 30
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 0,
+        "endLine": 30,
+        "endColumn": 9,
+        "start": 681,
+        "stop": 1038
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "items",
+      "parentPath": "TypeHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "List<STRING>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  items AS List<STRING>",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 720,
+          "line": 22
+        }
+      ],
+      "span": {
+        "startLine": 22,
+        "startColumn": 11,
+        "endLine": 22,
+        "endColumn": 33,
+        "start": 727,
+        "stop": 748
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "nested",
+      "parentPath": "TypeHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Dictionary<STRING,List<INT>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  nested AS Dictionary<STRING, List<INT>",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 753,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 23,
+        "startColumn": 11,
+        "endLine": 23,
+        "endColumn": 51,
+        "start": 760,
+        "stop": 799
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "matrix",
+      "parentPath": "TypeHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT[,]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  matrix AS INT[,]",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 804,
+          "line": 24
+        }
+      ],
+      "span": {
+        "startLine": 24,
+        "startColumn": 11,
+        "endLine": 24,
+        "endColumn": 28,
+        "start": 811,
+        "stop": 827
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "flag",
+      "parentPath": "TypeHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Nullable<LOGIC>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  flag AS LOGIC?",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 832,
+          "line": 25
+        }
+      ],
+      "span": {
+        "startLine": 25,
+        "startColumn": 11,
+        "endLine": 25,
+        "endColumn": 26,
+        "start": 839,
+        "stop": 853
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Stamp",
+      "parentPath": "TypeHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Nullable<DateTime>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Stamp AS DateTime? GET DateTime.Now",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 858,
+          "line": 26
+        }
+      ],
+      "span": {
+        "startLine": 26,
+        "startColumn": 4,
+        "endLine": 26,
+        "endColumn": 49,
+        "start": 858,
+        "stop": 902
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Lookup",
+      "parentPath": "TypeHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "List<STRING>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "key",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 27,
+            "startColumn": 18,
+            "endLine": 27,
+            "endColumn": 30,
+            "start": 921,
+            "stop": 933
+          }
+        },
+        {
+          "name": "buffer",
+          "typeName": "BYTE PTR",
+          "paramKind": "As",
+          "span": {
+            "startLine": 27,
+            "startColumn": 33,
+            "endLine": 27,
+            "endColumn": 50,
+            "start": 936,
+            "stop": 953
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Lookup(key AS STRING, buffer AS BYTE PTR) AS List<STRING>",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 907,
+          "line": 27
+        }
+      ],
+      "span": {
+        "startLine": 27,
+        "startColumn": 4,
+        "endLine": 29,
+        "endColumn": 19,
+        "start": 907,
+        "stop": 1028
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 380,
+        "line": 9
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 434,
+            "line": 11
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    }
+  ],
+  "localsByEntity": {
+    "TypeHolder|Method|Lookup|0": [
+      {
+        "name": "found",
+        "typeName": "List<STRING>",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 28,
+          "startColumn": 14,
+          "endLine": 28,
+          "endColumn": 34,
+          "start": 989,
+          "stop": 1009
+        }
+      }
+    ],
+    "TypeHolder|Property|Stamp|0": [],
+    "|Function|Compare|0": [],
+    "|Function|NestedSuffixes|0": [
+      {
+        "name": "c",
+        "typeName": "Dictionary<STRING,INT?>",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 18,
+          "startColumn": 10,
+          "endLine": 18,
+          "endColumn": 38,
+          "start": 635,
+          "stop": 663
+        }
+      }
+    ],
+    "|Function|UseTypes|0": [
+      {
+        "name": "a",
+        "typeName": "System.Collections.Generic.List<INT>",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 2,
+          "startColumn": 10,
+          "endLine": 2,
+          "endColumn": 50,
+          "start": 145,
+          "stop": 185
+        }
+      },
+      {
+        "name": "d",
+        "typeName": "Dictionary<STRING,List<INT>",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 3,
+          "startColumn": 10,
+          "endLine": 3,
+          "endColumn": 42,
+          "start": 199,
+          "stop": 231
+        }
+      },
+      {
+        "name": "g",
+        "typeName": "GLOBAL",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 4,
+          "startColumn": 10,
+          "endLine": 4,
+          "endColumn": 20,
+          "start": 244,
+          "stop": 254
+        }
+      },
+      {
+        "name": "l",
+        "typeName": "List<INT>",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "List<INT>{}",
+        "span": {
+          "startLine": 5,
+          "startColumn": 10,
+          "endLine": 5,
+          "endColumn": 38,
+          "start": 281,
+          "stop": 309
+        }
+      },
+      {
+        "name": "m",
+        "typeName": "INT[,]",
+        "localKind": "As",
+        "isArray": true,
+        "span": {
+          "startLine": 6,
+          "startColumn": 10,
+          "endLine": 6,
+          "endColumn": 20,
+          "start": 321,
+          "stop": 331
+        }
+      },
+      {
+        "name": "q",
+        "typeName": "Nullable<INT>",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 7,
+          "startColumn": 10,
+          "endLine": 7,
+          "endColumn": 18,
+          "start": 343,
+          "stop": 351
+        }
+      },
+      {
+        "name": "b",
+        "typeName": "BYTE PTR",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 8,
+          "startColumn": 10,
+          "endLine": 8,
+          "endColumn": 22,
+          "start": 363,
+          "stop": 375
+        }
+      },
+      {
+        "name": "s",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 9,
+          "startColumn": 12,
+          "endLine": 9,
+          "endColumn": 22,
+          "start": 389,
+          "stop": 399
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

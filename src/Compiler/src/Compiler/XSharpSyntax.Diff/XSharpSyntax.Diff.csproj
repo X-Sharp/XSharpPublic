@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Parser differential runner: runs XsParser (old side, XsParserBaseline dump) and the new parser with the
+    XSharp.Syntax.Ide adapter over the corpus, compares, classifies and writes the report. See README.md for the build
+    and run commands. Build with msbuild, Platform=AnyCPU and SolutionDir with a trailing backslash.
+  -->
+  <PropertyGroup>
+    <UseXSharpKey>true</UseXSharpKey>
+  </PropertyGroup>
+  <Import Project="..\..\Compiler\CompilerCommon.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <AssemblyName>XSharp.Syntax.Diff</AssemblyName>
+    <RootNamespace>XSharp.Syntax.Diff</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <NoWarn>$(NoWarn);1591;1573;NU1507;NU1603</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\XSharpSyntax.Ide\XSharpSyntax.Ide.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\XSharpSyntax.Shared\CorpusFiles.cs" Link="Shared\CorpusFiles.cs" />
+    <Compile Include="..\XSharpSyntax.Shared\IdeJsonReader.cs" Link="Shared\IdeJsonReader.cs" />
+    <Compile Include="..\XSharpSyntax.Shared\ExternalCorpus.cs" Link="Shared\ExternalCorpus.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Text.Json" />
+  </ItemGroup>
+  <!--
+    The old side: builds XSharp.VSParser and XSharp.CodeModel from this branch into
+    Artifacts\Shared\<Configuration>\ and XsParserBaseline.exe against them. Not part of Build; run it explicitly:
+      msbuild <this project> -restore "-t:BuildOldSide;Build" -p:Configuration=Debug -p:Platform=AnyCPU "-p:SolutionDir=<repo>\src\\"
+    XSharpVSParser.csproj copies itself to Shared (Extra.Targets); CodeModel.xsproj builds to Artifacts\Common\<Configuration>\
+    and nothing else copies it to Shared, so this target does. Needs an installed X# (XSharpMsBuildDir).
+  -->
+  <Target Name="BuildOldSide">
+    <Error Condition="'$(SolutionDir)' == ''" Text="BuildOldSide needs SolutionDir (the repo's src folder, with a trailing backslash)." />
+    <PropertyGroup>
+      <_OldSideProperties>Configuration=$(Configuration);Platform=AnyCPU;SolutionDir=$(SolutionDir)</_OldSideProperties>
+      <_OldSideArtifacts>$(SolutionDir)..\Artifacts\</_OldSideArtifacts>
+      <_VsParserProject>$(MSBuildThisFileDirectory)..\XSharpCodeAnalysis\XSharpVSParser.csproj</_VsParserProject>
+      <_CodeModelProject>$(SolutionDir)VisualStudio\XSharpCodeModelXs\CodeModel.xsproj</_CodeModelProject>
+      <_BaselineProject>$(MSBuildThisFileDirectory)..\XSharpSyntax.Bench\XsParserBaseline\XsParserBaseline.xsproj</_BaselineProject>
+    </PropertyGroup>
+    <!-- restore in its own evaluation (the extra property forces one), then build -->
+    <MSBuild Projects="$(_VsParserProject)" Targets="Restore" Properties="$(_OldSideProperties);_OldSideRestore=true" RemoveProperties="TargetFramework;RuntimeIdentifier" />
+    <MSBuild Projects="$(_VsParserProject)" Targets="Build" Properties="$(_OldSideProperties)" RemoveProperties="TargetFramework;RuntimeIdentifier" />
+    <!-- the code model references the netstandard2.0 XSharp.Syntax.Ide in Shared (IDE integration); its build copies it there -->
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\XSharpSyntax.Ide\XSharpSyntax.Ide.csproj" Targets="Build" Properties="$(_OldSideProperties);TargetFramework=netstandard2.0" />
+    <MSBuild Projects="$(_CodeModelProject)" Targets="Restore" Properties="$(_OldSideProperties);_OldSideRestore=true" RemoveProperties="TargetFramework;RuntimeIdentifier" />
+    <MSBuild Projects="$(_CodeModelProject)" Targets="Build" Properties="$(_OldSideProperties)" RemoveProperties="TargetFramework;RuntimeIdentifier" />
+    <ItemGroup>
+      <_CodeModelOutput Include="$(_OldSideArtifacts)Common\$(Configuration)\XSharp.CodeModel.dll;$(_OldSideArtifacts)Common\$(Configuration)\XSharp.CodeModel.pdb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_CodeModelOutput)" DestinationFolder="$(_OldSideArtifacts)Shared\$(Configuration)\" />
+    <!-- XsParserBaseline references the color seam library (XSharpSyntax.Color, copies itself to Shared) -->
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\XSharpSyntax.Color\XSharpSyntax.Color.csproj" Targets="Restore" Properties="$(_OldSideProperties);_OldSideRestore=true" RemoveProperties="TargetFramework;RuntimeIdentifier" />
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\XSharpSyntax.Color\XSharpSyntax.Color.csproj" Targets="Build" Properties="$(_OldSideProperties)" RemoveProperties="TargetFramework;RuntimeIdentifier" />
+    <MSBuild Projects="$(_BaselineProject)" Targets="Build" Properties="$(_OldSideProperties)" RemoveProperties="TargetFramework;RuntimeIdentifier" />
+    <Message Importance="high" Text="Old side: $(_OldSideArtifacts)Shared\$(Configuration)\XSharp.VSParser.dll, XSharp.CodeModel.dll; $(_OldSideArtifacts)bin\XsParserBaseline\$(Configuration)\XsParserBaseline.exe" />
+  </Target>
+</Project>

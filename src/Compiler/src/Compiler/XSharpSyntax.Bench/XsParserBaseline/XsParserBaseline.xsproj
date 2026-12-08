@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    XsParser baseline: today's IDE parse path (SourceWalker.Lex + XsParser.Parse) in a
+    separate net472 process, because XSharp.VSParser and XSharp.CodeAnalysis define the same type names.
+    Built with the installed X# MSBuild targets ($(XSharpMsBuildDir), set by the X# installer), like CodeModel.xsproj.
+    XSharpSyntax.Bench.csproj builds this project before itself.
+  -->
+  <PropertyGroup>
+    <!-- Keep the Arcade SDK (src\Compiler\Directory.Build.*) out of this old-style X# project -->
+    <ImportDirectoryBuildProps>false</ImportDirectoryBuildProps>
+    <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
+    <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
+    <SolutionDir Condition="'$(SolutionDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\..\</SolutionDir>
+    <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
+    <Platform Condition="'$(Platform)' == ''">AnyCPU</Platform>
+    <BaselineArtifactsDir>$(SolutionDir)..\Artifacts\</BaselineArtifactsDir>
+    <BaseIntermediateOutputPath>$(BaselineArtifactsDir)obj\XsParserBaseline\</BaseIntermediateOutputPath>
+    <VsExternalDir Condition="'$(VsExternalDir)' == ''">$(BaselineArtifactsDir)Shared\$(Configuration)\</VsExternalDir>
+  </PropertyGroup>
+  <Import Project="$(XSharpMsBuildDir)\XSharp.Default.props" />
+  <PropertyGroup>
+    <ProjectGuid>6F1D3C2A-8B4E-4E6B-9C61-3A2B7D5E9F10</ProjectGuid>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>XsParserBaseline</RootNamespace>
+    <AssemblyName>XsParserBaseline</AssemblyName>
+    <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
+    <Name>XsParserBaseline</Name>
+    <Nologo>true</Nologo>
+    <GenerateFullPaths>true</GenerateFullPaths>
+    <Dialect>Core</Dialect>
+    <!-- zero-based arrays (args[0], LOGIC[]) -->
+    <AZ>true</AZ>
+    <StartupObject />
+    <Prefer32Bit>false</Prefer32Bit>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <OutputPath>$(BaselineArtifactsDir)bin\XsParserBaseline\$(Configuration)\</OutputPath>
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)$(Configuration)\</IntermediateOutputPath>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <NoWarn>1591,219,165,NU1903</NoWarn>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <DefineConstants>DEBUG</DefineConstants>
+    <Optimize>false</Optimize>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <Optimize>true</Optimize>
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>pdbonly</DebugType>
+  </PropertyGroup>
+  <Import Project="$(XSharpMsBuildDir)\XSharp.targets" />
+  <ItemGroup>
+    <Reference Include="mscorlib" />
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="XSharp.VSParser">
+      <HintPath>$(VsExternalDir)XSharp.VSParser.dll</HintPath>
+      <Private>True</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <!-- The output of src\VisualStudio\XSharpCodeModelXs\CodeModel.xsproj, copied to Artifacts\Shared\<Configuration> by the VS integration build -->
+    <Reference Include="XSharp.CodeModel">
+      <HintPath>$(VsExternalDir)XSharp.CodeModel.dll</HintPath>
+      <Private>True</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <!-- The facade of the VS code model (IDE integration); its XSharp.CodeAnalysis resolves from the probe folder (facadekeystroke) or DEVPATH -->
+    <Reference Include="XSharp.Syntax.Ide">
+      <HintPath>$(VsExternalDir)XSharp.Syntax.Ide.dll</HintPath>
+      <Private>True</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <!-- The color seam (command colorseam): the LanguageService's colorizer core and ColorSeam (XSharpSyntax.Color, net472) -->
+    <Reference Include="XSharp.Syntax.Color">
+      <HintPath>$(VsExternalDir)XSharp.Syntax.Color.dll</HintPath>
+      <Private>True</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Baseline.prg" />
+    <Compile Include="BaselineDump.prg" />
+    <Compile Include="IdeJsonWriter.prg" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- developmentMode: load XSharp.VSParser from DEVPATH, not from the GAC (same identity 3.0.2.0); see Baseline.prg -->
+    <None Include="App.config" />
+  </ItemGroup>
+</Project>

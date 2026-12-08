@@ -1,0 +1,343 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/if_regions.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Define",
+      "name": "USE_NEW",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#define USE_NEW",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 31,
+        "start": 17,
+        "stop": 82
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Pick",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Pick() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 89,
+          "line": 6
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 8,
+        "endColumn": 13,
+        "start": 89,
+        "stop": 131
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Shape",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Shape",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 133,
+          "line": 10
+        },
+        {
+          "type": "END",
+          "start": 311,
+          "line": 20
+        },
+        {
+          "type": "CLASS",
+          "start": 315,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 10,
+        "startColumn": 0,
+        "endLine": 20,
+        "endColumn": 9,
+        "start": 133,
+        "stop": 319
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Name",
+      "parentPath": "Shape",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Name AS STRING AUTO",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 149,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 4,
+        "endLine": 14,
+        "endColumn": 15,
+        "start": 149,
+        "stop": 238
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Shown",
+      "parentPath": "Shape",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Shown() AS INT",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 265,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 17,
+        "startColumn": 4,
+        "endLine": 20,
+        "endColumn": 10,
+        "start": 265,
+        "stop": 320
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Compute",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Compute() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 322,
+          "line": 22
+        }
+      ],
+      "span": {
+        "startLine": 22,
+        "startColumn": 0,
+        "endLine": 34,
+        "endColumn": 0,
+        "start": 322,
+        "stop": 522
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "PP_ifdef",
+      "token": {
+        "type": "PP_IFDEF",
+        "start": 34,
+        "line": 3
+      },
+      "children": [
+        {
+          "keyword": "PP_else",
+          "token": {
+            "type": "PP_ELSE",
+            "start": 83,
+            "line": 5
+          }
+        },
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 112,
+            "line": 7
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "PP_ifdef",
+      "token": {
+        "type": "PP_IFDEF",
+        "start": 178,
+        "line": 12
+      },
+      "children": [
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 239,
+            "line": 15
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "PP_ifdef",
+      "token": {
+        "type": "PP_IFDEF",
+        "start": 246,
+        "line": 16
+      },
+      "children": [
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 304,
+            "line": 19
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "PP_ifdef",
+      "token": {
+        "type": "PP_IFDEF",
+        "start": 371,
+        "line": 24
+      },
+      "children": [
+        {
+          "keyword": "PP_else",
+          "token": {
+            "type": "PP_ELSE",
+            "start": 434,
+            "line": 27
+          }
+        },
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 455,
+            "line": 29
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 466,
+        "line": 30
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 504,
+            "line": 32
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Shape|Method|Shown|0": [],
+    "Shape|Property|Name|0": [],
+    "|Function|Compute|0": [
+      {
+        "name": "total",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 23,
+          "startColumn": 10,
+          "endLine": 23,
+          "endColumn": 21,
+          "start": 359,
+          "stop": 370
+        }
+      }
+    ],
+    "|Function|Pick|0": []
+  },
+  "unsupported": []
+}

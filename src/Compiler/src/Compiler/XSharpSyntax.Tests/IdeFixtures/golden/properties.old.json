@@ -1,0 +1,1615 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/properties.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System",
+      "modifiers": [],
+      "typeName": "System",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 12,
+        "start": 17,
+        "stop": 29
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 33,
+        "start": 30,
+        "stop": 62
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Fixture.Properties",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.Properties",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 64,
+          "line": 4
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 70,
+          "line": 4
+        },
+        {
+          "type": "END",
+          "start": 2301,
+          "line": 103
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 2305,
+          "line": 103
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 103,
+        "endColumn": 13,
+        "start": 64,
+        "stop": 2313
+      }
+    },
+    {
+      "kind": "Interface",
+      "name": "ITest",
+      "namespace": "Fixture.Properties",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERFACE ITest",
+      "blockTokens": [
+        {
+          "type": "INTERFACE",
+          "start": 104,
+          "line": 6
+        },
+        {
+          "type": "END",
+          "start": 244,
+          "line": 12
+        },
+        {
+          "type": "INTERFACE",
+          "start": 248,
+          "line": 12
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 4,
+        "endLine": 12,
+        "endColumn": 17,
+        "start": 104,
+        "stop": 256
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "MyProp",
+      "parentPath": "ITest",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY MyProp AS INT GET",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 128,
+          "line": 7
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 8,
+        "endLine": 7,
+        "endColumn": 35,
+        "start": 128,
+        "stop": 154
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Name",
+      "parentPath": "ITest",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Name AS STRING",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 163,
+          "line": 8
+        },
+        {
+          "type": "END",
+          "start": 227,
+          "line": 11
+        },
+        {
+          "type": "PROPERTY",
+          "start": 231,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 8,
+        "endLine": 12,
+        "endColumn": 18,
+        "start": 163,
+        "stop": 257
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "TestClass",
+      "namespace": "Fixture.Properties",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [
+        "ITest"
+      ],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS TestClass IMPLEMENTS ITest",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 263,
+          "line": 14
+        },
+        {
+          "type": "END",
+          "start": 1888,
+          "line": 81
+        },
+        {
+          "type": "CLASS",
+          "start": 1892,
+          "line": 81
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 4,
+        "endLine": 81,
+        "endColumn": 13,
+        "start": 263,
+        "stop": 1896
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_p",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _p AS INT",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 304,
+          "line": 15
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 16,
+        "endLine": 15,
+        "endColumn": 26,
+        "start": 312,
+        "stop": 321
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_b",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "BYTE",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _b AS BYTE",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 330,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 16,
+        "endLine": 16,
+        "endColumn": 27,
+        "start": 338,
+        "stop": 348
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_x",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "LONG",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _x AS LONG",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 357,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 17,
+        "startColumn": 16,
+        "endLine": 17,
+        "endColumn": 27,
+        "start": 365,
+        "stop": 375
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_a",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "List<STRING>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _a AS List<STRING>",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 384,
+          "line": 18
+        }
+      ],
+      "span": {
+        "startLine": 18,
+        "startColumn": 16,
+        "endLine": 18,
+        "endColumn": 35,
+        "start": 392,
+        "stop": 410
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_name",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _name AS STRING",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 419,
+          "line": 19
+        }
+      ],
+      "span": {
+        "startLine": 19,
+        "startColumn": 16,
+        "endLine": 19,
+        "endColumn": 32,
+        "start": 427,
+        "stop": 442
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "P",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY P AS INT",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 452,
+          "line": 21
+        },
+        {
+          "type": "END",
+          "start": 737,
+          "line": 32
+        },
+        {
+          "type": "PROPERTY",
+          "start": 741,
+          "line": 32
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 8,
+        "endLine": 32,
+        "endColumn": 21,
+        "start": 452,
+        "stop": 749
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Arrow",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Arrow AS INT",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 759,
+          "line": 34
+        },
+        {
+          "type": "END",
+          "start": 842,
+          "line": 37
+        },
+        {
+          "type": "PROPERTY",
+          "start": 846,
+          "line": 37
+        }
+      ],
+      "span": {
+        "startLine": 34,
+        "startColumn": 8,
+        "endLine": 37,
+        "endColumn": 21,
+        "start": 759,
+        "stop": 854
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "SELF",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "i",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 39,
+            "startColumn": 22,
+            "endLine": 39,
+            "endColumn": 29,
+            "start": 878,
+            "stop": 885
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY SELF[i AS INT] AS STRING",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 864,
+          "line": 39
+        },
+        {
+          "type": "END",
+          "start": 1038,
+          "line": 46
+        },
+        {
+          "type": "PROPERTY",
+          "start": 1042,
+          "line": 46
+        }
+      ],
+      "span": {
+        "startLine": 39,
+        "startColumn": 8,
+        "endLine": 46,
+        "endColumn": 21,
+        "start": 864,
+        "stop": 1050
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Item",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "i",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 48,
+            "startColumn": 22,
+            "endLine": 48,
+            "endColumn": 29,
+            "start": 1074,
+            "stop": 1081
+          }
+        },
+        {
+          "name": "j",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 48,
+            "startColumn": 32,
+            "endLine": 48,
+            "endColumn": 39,
+            "start": 1084,
+            "stop": 1091
+          }
+        }
+      ],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Item(i AS INT, j AS INT) AS STRING GET _a[i + j]",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1060,
+          "line": 48
+        }
+      ],
+      "span": {
+        "startLine": 48,
+        "startColumn": 8,
+        "endLine": 48,
+        "endColumn": 66,
+        "start": 1060,
+        "stop": 1117
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "ITest.MyProp",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY ITest.MyProp AS INT GET 1",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1127,
+          "line": 50
+        }
+      ],
+      "span": {
+        "startLine": 50,
+        "startColumn": 8,
+        "endLine": 50,
+        "endColumn": 43,
+        "start": 1127,
+        "stop": 1161
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "ITest.Name",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY ITest.Name AS STRING",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1171,
+          "line": 52
+        },
+        {
+          "type": "END",
+          "start": 1349,
+          "line": 59
+        },
+        {
+          "type": "PROPERTY",
+          "start": 1353,
+          "line": 59
+        }
+      ],
+      "span": {
+        "startLine": 52,
+        "startColumn": 8,
+        "endLine": 59,
+        "endColumn": 21,
+        "start": 1171,
+        "stop": 1361
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Auto1",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Auto1 AS STRING AUTO GET PRIVATE SET := \"\"",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1371,
+          "line": 61
+        }
+      ],
+      "span": {
+        "startLine": 61,
+        "startColumn": 8,
+        "endLine": 61,
+        "endColumn": 60,
+        "start": 1371,
+        "stop": 1422
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Auto2",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Auto2 AS INT AUTO GET INIT",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1432,
+          "line": 63
+        }
+      ],
+      "span": {
+        "startLine": 63,
+        "startColumn": 8,
+        "endLine": 63,
+        "endColumn": 44,
+        "start": 1432,
+        "stop": 1467
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Bits",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "BYTE",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Bits AS BYTE GET _b ;\n            SET _b := value, Notify()",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1477,
+          "line": 65
+        }
+      ],
+      "span": {
+        "startLine": 65,
+        "startColumn": 8,
+        "endLine": 66,
+        "endColumn": 38,
+        "start": 1477,
+        "stop": 1545
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Answer",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Answer AS INT => 42",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1555,
+          "line": 68
+        }
+      ],
+      "span": {
+        "startLine": 68,
+        "startColumn": 8,
+        "endLine": 68,
+        "endColumn": 37,
+        "start": 1555,
+        "stop": 1583
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Wide",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LONG",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Wide AS LONG GET _x SET _x := (LONG) value",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1593,
+          "line": 70
+        }
+      ],
+      "span": {
+        "startLine": 70,
+        "startColumn": 8,
+        "endLine": 70,
+        "endColumn": 60,
+        "start": 1593,
+        "stop": 1644
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Started",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Started AS LOGIC",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1654,
+          "line": 72
+        }
+      ],
+      "span": {
+        "startLine": 72,
+        "startColumn": 8,
+        "endLine": 77,
+        "endColumn": 12,
+        "start": 1654,
+        "stop": 1831
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Notify",
+      "parentPath": "TestClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Notify() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1841,
+          "line": 79
+        }
+      ],
+      "span": {
+        "startLine": 79,
+        "startColumn": 8,
+        "endLine": 81,
+        "endColumn": 14,
+        "start": 1841,
+        "stop": 1897
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "VoStyle",
+      "namespace": "Fixture.Properties",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS VoStyle",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 1903,
+          "line": 83
+        },
+        {
+          "type": "END",
+          "start": 2290,
+          "line": 101
+        },
+        {
+          "type": "CLASS",
+          "start": 2294,
+          "line": 101
+        }
+      ],
+      "span": {
+        "startLine": 83,
+        "startColumn": 4,
+        "endLine": 101,
+        "endColumn": 13,
+        "start": 1903,
+        "stop": 2298
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_v",
+      "parentPath": "VoStyle",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _v AS INT",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 1925,
+          "line": 84
+        }
+      ],
+      "span": {
+        "startLine": 84,
+        "startColumn": 16,
+        "endLine": 84,
+        "endColumn": 26,
+        "start": 1933,
+        "stop": 1942
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "First",
+      "parentPath": "VoStyle",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY First AS INT",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1952,
+          "line": 86
+        }
+      ],
+      "span": {
+        "startLine": 86,
+        "startColumn": 8,
+        "endLine": 92,
+        "endColumn": 21,
+        "start": 1952,
+        "stop": 2124
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Between",
+      "parentPath": "VoStyle",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Between() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 2134,
+          "line": 94
+        }
+      ],
+      "span": {
+        "startLine": 94,
+        "startColumn": 8,
+        "endLine": 95,
+        "endColumn": 19,
+        "start": 2134,
+        "stop": 2177
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Last",
+      "parentPath": "VoStyle",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Last AS INT",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 2187,
+          "line": 97
+        }
+      ],
+      "span": {
+        "startLine": 97,
+        "startColumn": 8,
+        "endLine": 100,
+        "endColumn": 24,
+        "start": 2187,
+        "stop": 2284
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 199,
+        "line": 9
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "Set",
+      "token": {
+        "type": "SET",
+        "start": 215,
+        "line": 10
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 482,
+        "line": 22
+      },
+      "children": [
+        {
+          "keyword": "End Get",
+          "token": {
+            "type": "END",
+            "start": 560,
+            "line": 25
+          }
+        },
+        {
+          "keyword": "End Get",
+          "token": {
+            "type": "GET",
+            "start": 564,
+            "line": 25
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Set",
+      "token": {
+        "type": "SET",
+        "start": 580,
+        "line": 26
+      },
+      "children": [
+        {
+          "keyword": "End Set",
+          "token": {
+            "type": "END",
+            "start": 721,
+            "line": 31
+          }
+        },
+        {
+          "keyword": "End Set",
+          "token": {
+            "type": "SET",
+            "start": 725,
+            "line": 31
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 639,
+        "line": 28
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 703,
+            "line": 30
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 793,
+        "line": 35
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "Set",
+      "token": {
+        "type": "SET",
+        "start": 815,
+        "line": 36
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 910,
+        "line": 40
+      },
+      "children": [
+        {
+          "keyword": "End Get",
+          "token": {
+            "type": "END",
+            "start": 955,
+            "line": 42
+          }
+        },
+        {
+          "keyword": "End Get",
+          "token": {
+            "type": "GET",
+            "start": 959,
+            "line": 42
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Set",
+      "token": {
+        "type": "SET",
+        "start": 975,
+        "line": 43
+      },
+      "children": [
+        {
+          "keyword": "End Set",
+          "token": {
+            "type": "END",
+            "start": 1022,
+            "line": 45
+          }
+        },
+        {
+          "keyword": "End Set",
+          "token": {
+            "type": "SET",
+            "start": 1026,
+            "line": 45
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 1213,
+        "line": 53
+      },
+      "children": [
+        {
+          "keyword": "End Get",
+          "token": {
+            "type": "END",
+            "start": 1258,
+            "line": 55
+          }
+        },
+        {
+          "keyword": "End Get",
+          "token": {
+            "type": "GET",
+            "start": 1262,
+            "line": 55
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Set",
+      "token": {
+        "type": "SET",
+        "start": 1286,
+        "line": 56
+      },
+      "children": [
+        {
+          "keyword": "End Set",
+          "token": {
+            "type": "END",
+            "start": 1333,
+            "line": 58
+          }
+        },
+        {
+          "keyword": "End Set",
+          "token": {
+            "type": "SET",
+            "start": 1337,
+            "line": 58
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 1733,
+        "line": 73
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "Init",
+      "token": {
+        "type": "INIT",
+        "start": 1793,
+        "line": 76
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 1986,
+        "line": 87
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "Set",
+      "token": {
+        "type": "SET",
+        "start": 2028,
+        "line": 89
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "For",
+      "token": {
+        "type": "FOR",
+        "start": 2048,
+        "line": 90
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 2120,
+            "line": 92
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 2220,
+        "line": 98
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "ITest|Property|MyProp|0": [],
+    "ITest|Property|Name|0": [
+      {
+        "name": "Value",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 10,
+          "startColumn": 12,
+          "endLine": 10,
+          "endColumn": 15,
+          "start": 216,
+          "stop": 219
+        }
+      }
+    ],
+    "TestClass|Method|Notify|0": [],
+    "TestClass|Property|Answer|0": [],
+    "TestClass|Property|Arrow|0": [
+      {
+        "name": "Value",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 36,
+          "startColumn": 12,
+          "endLine": 36,
+          "endColumn": 17,
+          "start": 816,
+          "stop": 821
+        }
+      }
+    ],
+    "TestClass|Property|Auto1|0": [],
+    "TestClass|Property|Auto2|0": [],
+    "TestClass|Property|Bits|0": [],
+    "TestClass|Property|ITest.MyProp|0": [],
+    "TestClass|Property|ITest.Name|0": [
+      {
+        "name": "Value",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 56,
+          "startColumn": 20,
+          "endLine": 56,
+          "endColumn": 23,
+          "start": 1287,
+          "stop": 1290
+        }
+      }
+    ],
+    "TestClass|Property|Item|0": [],
+    "TestClass|Property|P|0": [
+      {
+        "name": "n",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "_p",
+        "span": {
+          "startLine": 23,
+          "startColumn": 22,
+          "endLine": 23,
+          "endColumn": 35,
+          "start": 509,
+          "stop": 522
+        }
+      },
+      {
+        "name": "Value",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 26,
+          "startColumn": 12,
+          "endLine": 26,
+          "endColumn": 15,
+          "start": 581,
+          "stop": 584
+        }
+      },
+      {
+        "name": "old",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "_p",
+        "span": {
+          "startLine": 27,
+          "startColumn": 22,
+          "endLine": 27,
+          "endColumn": 37,
+          "start": 607,
+          "stop": 622
+        }
+      }
+    ],
+    "TestClass|Property|SELF|0": [
+      {
+        "name": "Value",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 43,
+          "startColumn": 12,
+          "endLine": 43,
+          "endColumn": 15,
+          "start": 976,
+          "stop": 979
+        }
+      }
+    ],
+    "TestClass|Property|Started|0": [
+      {
+        "name": "Value",
+        "typeName": "LOGIC",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 76,
+          "startColumn": 12,
+          "endLine": 76,
+          "endColumn": 18,
+          "start": 1794,
+          "stop": 1800
+        }
+      }
+    ],
+    "TestClass|Property|Wide|0": [],
+    "VoStyle|Method|Between|0": [],
+    "VoStyle|Property|First|0": [
+      {
+        "name": "Value",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 89,
+          "startColumn": 12,
+          "endLine": 89,
+          "endColumn": 15,
+          "start": 2029,
+          "stop": 2032
+        }
+      },
+      {
+        "name": "k",
+        "typeName": "1 TO 3",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "1 TO 3",
+        "span": {
+          "startLine": 90,
+          "startColumn": 24,
+          "endLine": 90,
+          "endColumn": 34,
+          "start": 2057,
+          "stop": 2067
+        }
+      }
+    ],
+    "VoStyle|Property|Last|0": [
+      {
+        "name": "r",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "_v",
+        "span": {
+          "startLine": 99,
+          "startColumn": 22,
+          "endLine": 99,
+          "endColumn": 35,
+          "start": 2247,
+          "stop": 2260
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

@@ -1,0 +1,1194 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/statements_declarations.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System.IO",
+      "modifiers": [],
+      "typeName": "System.IO",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.IO\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 15,
+        "start": 17,
+        "stop": 32
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 33,
+        "start": 33,
+        "stop": 65
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Loops",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 4,
+            "startColumn": 15,
+            "endLine": 4,
+            "endColumn": 22,
+            "start": 82,
+            "stop": 89
+          }
+        },
+        {
+          "name": "c",
+          "typeName": "List<STRING>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 4,
+            "startColumn": 25,
+            "endLine": 4,
+            "endColumn": 41,
+            "start": 92,
+            "stop": 108
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Loops(n AS INT, c AS List<STRING>) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 67,
+          "line": 4
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 28,
+        "endColumn": 17,
+        "start": 67,
+        "stop": 570
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Patterns",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "o",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 30,
+            "startColumn": 18,
+            "endLine": 30,
+            "endColumn": 28,
+            "start": 590,
+            "stop": 600
+          }
+        },
+        {
+          "name": "s",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 30,
+            "startColumn": 31,
+            "endLine": 30,
+            "endColumn": 41,
+            "start": 603,
+            "stop": 613
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Patterns(o AS OBJECT, s AS STRING) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 572,
+          "line": 30
+        }
+      ],
+      "span": {
+        "startLine": 30,
+        "startColumn": 0,
+        "endLine": 60,
+        "endColumn": 21,
+        "start": 572,
+        "stop": 1253
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Swap",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "INT",
+          "paramKind": "Ref",
+          "span": {
+            "startLine": 62,
+            "startColumn": 14,
+            "endLine": 62,
+            "endColumn": 22,
+            "start": 1269,
+            "stop": 1277
+          }
+        },
+        {
+          "name": "b",
+          "typeName": "INT",
+          "paramKind": "Ref",
+          "span": {
+            "startLine": 62,
+            "startColumn": 25,
+            "endLine": 62,
+            "endColumn": 33,
+            "start": 1280,
+            "stop": 1288
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Swap(a REF INT, b REF INT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 1255,
+          "line": 62
+        }
+      ],
+      "span": {
+        "startLine": 62,
+        "startColumn": 0,
+        "endLine": 63,
+        "endColumn": 11,
+        "start": 1255,
+        "stop": 1309
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Probe",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "o",
+          "typeName": "OBJECT",
+          "paramKind": "Out",
+          "span": {
+            "startLine": 65,
+            "startColumn": 15,
+            "endLine": 65,
+            "endColumn": 26,
+            "start": 1326,
+            "stop": 1337
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Probe(o OUT OBJECT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 1311,
+          "line": 65
+        }
+      ],
+      "span": {
+        "startLine": 65,
+        "startColumn": 0,
+        "endLine": 67,
+        "endColumn": 11,
+        "start": 1311,
+        "stop": 1372
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Decls",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Decls",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 1374,
+          "line": 69
+        },
+        {
+          "type": "END",
+          "start": 2109,
+          "line": 96
+        },
+        {
+          "type": "CLASS",
+          "start": 2113,
+          "line": 96
+        }
+      ],
+      "span": {
+        "startLine": 69,
+        "startColumn": 0,
+        "endLine": 96,
+        "endColumn": 9,
+        "start": 1374,
+        "stop": 2117
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_n",
+      "parentPath": "Decls",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _n AS INT",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 1390,
+          "line": 70
+        }
+      ],
+      "span": {
+        "startLine": 70,
+        "startColumn": 12,
+        "endLine": 70,
+        "endColumn": 22,
+        "start": 1398,
+        "stop": 1407
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Read",
+      "parentPath": "Decls",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "o",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 72,
+            "startColumn": 16,
+            "endLine": 72,
+            "endColumn": 26,
+            "start": 1425,
+            "stop": 1435
+          }
+        },
+        {
+          "name": "c",
+          "typeName": "List<STRING>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 72,
+            "startColumn": 29,
+            "endLine": 72,
+            "endColumn": 45,
+            "start": 1438,
+            "stop": 1454
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Read(o AS OBJECT, c AS List<STRING>) AS INT",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1413,
+          "line": 72
+        }
+      ],
+      "span": {
+        "startLine": 72,
+        "startColumn": 4,
+        "endLine": 87,
+        "endColumn": 22,
+        "start": 1413,
+        "stop": 1916
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Mixed",
+      "parentPath": "Decls",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "c",
+          "typeName": "List<STRING>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 89,
+            "startColumn": 17,
+            "endLine": 89,
+            "endColumn": 33,
+            "start": 1935,
+            "stop": 1951
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Mixed(c AS List<STRING>) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1922,
+          "line": 89
+        }
+      ],
+      "span": {
+        "startLine": 89,
+        "startColumn": 4,
+        "endLine": 95,
+        "endColumn": 14,
+        "start": 1922,
+        "stop": 2107
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "For",
+      "token": {
+        "type": "FOR",
+        "start": 169,
+        "line": 7
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 212,
+            "line": 9
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "For",
+      "token": {
+        "type": "FOR",
+        "start": 221,
+        "line": 10
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 260,
+            "line": 12
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 269,
+        "line": 13
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 318,
+            "line": 15
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 327,
+        "line": 16
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 382,
+            "line": 18
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 391,
+        "line": 19
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 444,
+            "line": 21
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 453,
+        "line": 22
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 492,
+            "line": 24
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 501,
+        "line": 25
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 549,
+            "line": 27
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 668,
+        "line": 33
+      },
+      "children": [
+        {
+          "keyword": "Elseif",
+          "token": {
+            "type": "ELSEIF",
+            "start": 733,
+            "line": 35
+          }
+        },
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 790,
+            "line": 37
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 800,
+        "line": 38
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 834,
+            "line": 40
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 844,
+        "line": 41
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 876,
+            "line": 43
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 886,
+        "line": 44
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 922,
+            "line": 46
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Do Case",
+      "token": {
+        "type": "DO",
+        "start": 957,
+        "line": 48
+      },
+      "children": [
+        {
+          "keyword": "Do Case",
+          "token": {
+            "type": "CASE",
+            "start": 960,
+            "line": 48
+          }
+        },
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 969,
+            "line": 49
+          }
+        },
+        {
+          "keyword": "Otherwise",
+          "token": {
+            "type": "OTHERWISE",
+            "start": 1022,
+            "line": 51
+          }
+        },
+        {
+          "keyword": "Endcase",
+          "token": {
+            "type": "ENDCASE",
+            "start": 1051,
+            "line": 53
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "For",
+      "token": {
+        "type": "FOR",
+        "start": 1660,
+        "line": 77
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 1708,
+            "line": 79
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 1721,
+        "line": 80
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 1775,
+            "line": 82
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 1788,
+        "line": 83
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 1850,
+            "line": 85
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 1970,
+        "line": 90
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 2089,
+            "line": 94
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 2007,
+        "line": 91
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 2075,
+            "line": 93
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Decls|Method|Mixed|0": [
+      {
+        "name": "t",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 90,
+          "startColumn": 16,
+          "endLine": 90,
+          "endColumn": 26,
+          "start": 1979,
+          "stop": 1989
+        }
+      },
+      {
+        "name": "v",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 91,
+          "startColumn": 33,
+          "endLine": 91,
+          "endColumn": 41,
+          "start": 2029,
+          "stop": 2037
+        }
+      }
+    ],
+    "Decls|Method|Read|0": [
+      {
+        "name": "r",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "StringReader{\"a\"}",
+        "span": {
+          "startLine": 73,
+          "startColumn": 18,
+          "endLine": 73,
+          "endColumn": 39,
+          "start": 1483,
+          "stop": 1504
+        }
+      },
+      {
+        "name": "r2",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "StringReader{\"b\"}",
+        "span": {
+          "startLine": 74,
+          "startColumn": 22,
+          "endLine": 74,
+          "endColumn": 44,
+          "start": 1528,
+          "stop": 1550
+        }
+      },
+      {
+        "name": "r3",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "StringReader{\"c\"}",
+        "span": {
+          "startLine": 75,
+          "startColumn": 28,
+          "endLine": 75,
+          "endColumn": 50,
+          "start": 1580,
+          "stop": 1602
+        }
+      },
+      {
+        "name": "r4",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "StringReader{\"d\"}",
+        "span": {
+          "startLine": 76,
+          "startColumn": 25,
+          "endLine": 76,
+          "endColumn": 47,
+          "start": 1629,
+          "stop": 1651
+        }
+      },
+      {
+        "name": "p",
+        "typeName": "0 TO 3",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "0 TO 3",
+        "span": {
+          "startLine": 77,
+          "startColumn": 16,
+          "endLine": 77,
+          "endColumn": 26,
+          "start": 1669,
+          "stop": 1679
+        }
+      },
+      {
+        "name": "z",
+        "typeName": "c",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "c",
+        "span": {
+          "startLine": 80,
+          "startColumn": 20,
+          "endLine": 80,
+          "endColumn": 25,
+          "start": 1734,
+          "stop": 1739
+        }
+      },
+      {
+        "name": "h",
+        "typeName": "StringReader",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 83,
+          "startColumn": 13,
+          "endLine": 83,
+          "endColumn": 33,
+          "start": 1794,
+          "stop": 1814
+        }
+      },
+      {
+        "name": "q",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 86,
+          "startColumn": 28,
+          "endLine": 86,
+          "endColumn": 36,
+          "start": 1885,
+          "stop": 1893
+        }
+      }
+    ],
+    "|Function|Loops|0": [
+      {
+        "name": "total",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "0",
+        "span": {
+          "startLine": 5,
+          "startColumn": 10,
+          "endLine": 5,
+          "endColumn": 26,
+          "start": 129,
+          "stop": 145
+        }
+      },
+      {
+        "name": "i",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 6,
+          "startColumn": 10,
+          "endLine": 6,
+          "endColumn": 17,
+          "start": 157,
+          "stop": 164
+        }
+      },
+      {
+        "name": "b",
+        "typeName": "1 TO n",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "1 TO n",
+        "span": {
+          "startLine": 7,
+          "startColumn": 12,
+          "endLine": 7,
+          "endColumn": 22,
+          "start": 178,
+          "stop": 188
+        }
+      },
+      {
+        "name": "x",
+        "typeName": "c",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "c",
+        "span": {
+          "startLine": 13,
+          "startColumn": 16,
+          "endLine": 13,
+          "endColumn": 21,
+          "start": 282,
+          "stop": 287
+        }
+      },
+      {
+        "name": "s",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 16,
+          "startColumn": 12,
+          "endLine": 16,
+          "endColumn": 22,
+          "start": 336,
+          "stop": 346
+        }
+      },
+      {
+        "name": "y",
+        "typeName": "c",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "c",
+        "span": {
+          "startLine": 19,
+          "startColumn": 20,
+          "endLine": 19,
+          "endColumn": 25,
+          "start": 408,
+          "stop": 413
+        }
+      },
+      {
+        "name": "w",
+        "typeName": "c",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "c",
+        "span": {
+          "startLine": 25,
+          "startColumn": 22,
+          "endLine": 25,
+          "endColumn": 27,
+          "start": 520,
+          "stop": 525
+        }
+      }
+    ],
+    "|Function|Patterns|0": [
+      {
+        "name": "x",
+        "typeName": "OBJECT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 31,
+          "startColumn": 10,
+          "endLine": 31,
+          "endColumn": 20,
+          "start": 634,
+          "stop": 644
+        }
+      },
+      {
+        "name": "k",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 32,
+          "startColumn": 10,
+          "endLine": 32,
+          "endColumn": 17,
+          "start": 656,
+          "stop": 663
+        }
+      },
+      {
+        "name": "f",
+        "typeName": "StringReader",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 33,
+          "startColumn": 9,
+          "endLine": 33,
+          "endColumn": 29,
+          "start": 674,
+          "stop": 694
+        }
+      },
+      {
+        "name": "g",
+        "typeName": "StreamReader",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 35,
+          "startColumn": 13,
+          "endLine": 35,
+          "endColumn": 33,
+          "start": 743,
+          "stop": 763
+        }
+      },
+      {
+        "name": "t",
+        "typeName": "TextReader",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 49,
+          "startColumn": 11,
+          "endLine": 49,
+          "endColumn": 29,
+          "start": 977,
+          "stop": 995
+        }
+      },
+      {
+        "name": "n",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 54,
+          "startColumn": 22,
+          "endLine": 54,
+          "endColumn": 30,
+          "start": 1082,
+          "stop": 1090
+        }
+      },
+      {
+        "name": "m",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 55,
+          "startColumn": 22,
+          "endLine": 55,
+          "endColumn": 33,
+          "start": 1115,
+          "stop": 1126
+        }
+      }
+    ],
+    "|Function|Probe|0": [],
+    "|Function|Swap|0": []
+  },
+  "unsupported": []
+}

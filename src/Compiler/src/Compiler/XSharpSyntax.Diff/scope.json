@@ -1,0 +1,27 @@
+[
+  {
+    "files": "src/Runtime/XSharp.VFP.UI/FoxProClassMembers/**",
+    "class": "foreign-dialect",
+    "reason": "FoxPro script (dumpMembers.PRG, a class-member dump): it lies in the XSharp.VFP.UI folder, but the project does not compile it, so no project dialect marks it. Stays out: it is a Visual FoxPro tool script (top-level code that dumps the members of the VFP base classes), in no project and so with no project options, and parsing it as FoxPro would need a dialect field in scope.json for this one file"
+  },
+  {
+    "files": "src/CompilerTests/Applications/C461/Prg/C461.prg",
+    "class": "invalid-code",
+    "reason": "C461 'Some compiler crashes with invalid syntax': the compiler crash test is invalid code on purpose; ANTLR and the new parser must both report an error"
+  },
+  {
+    "files": "src/CompilerTests/Applications/C469/Prg/C469.prg",
+    "class": "invalid-code",
+    "reason": "C469 'Compiler crash with invalid code': invalid code on purpose; ANTLR and the new parser must both report an error"
+  },
+  {
+    "files": "src/CompilerTests/Applications/C861/Prg/C861.prg",
+    "class": "invalid-code",
+    "reason": "C861 'ICE with invalid code': invalid code on purpose; ANTLR and the new parser must both report an error"
+  },
+  {
+    "files": "src/CompilerTests/Applications/Tester/Prg/tester.prg",
+    "class": "invalid-code",
+    "reason": "XPP class syntax (CLASS ... FROM Parent) in a VO application: not valid for the dialect the app is compared as; ANTLR and the new parser must both report an error"
+  }
+]

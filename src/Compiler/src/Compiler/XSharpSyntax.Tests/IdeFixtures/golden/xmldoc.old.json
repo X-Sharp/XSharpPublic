@@ -1,0 +1,240 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/xmldoc.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Helper",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "xmlComments": "<doc> <summary>A documented function.</summary>  </doc>",
+      "startOfXmlComments": 1,
+      "sourceCode": "FUNCTION Helper() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 63,
+          "line": 2
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 13,
+        "start": 63,
+        "stop": 100
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Documented",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "xmlComments": "<doc> <summary>A documented class.</summary>   <remarks>Second line.</remarks>  </doc>",
+      "startOfXmlComments": 5,
+      "sourceCode": "CLASS Documented",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 181,
+          "line": 7
+        },
+        {
+          "type": "END",
+          "start": 505,
+          "line": 21
+        },
+        {
+          "type": "CLASS",
+          "start": 509,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 0,
+        "endLine": 21,
+        "endColumn": 9,
+        "start": 181,
+        "stop": 513
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Value",
+      "parentPath": "Documented",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "xmlComments": "<doc> <summary>The value.</summary>  </doc>",
+      "startOfXmlComments": 8,
+      "sourceCode": "PUBLIC  Value AS INT",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 240,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 9,
+        "startColumn": 11,
+        "endLine": 9,
+        "endColumn": 24,
+        "start": 247,
+        "stop": 259
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "DoIt",
+      "parentPath": "Documented",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "x",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 13,
+            "startColumn": 16,
+            "endLine": 13,
+            "endColumn": 23,
+            "start": 356,
+            "stop": 363
+          }
+        }
+      ],
+      "singleLine": false,
+      "xmlComments": "<doc> <summary>Does it.</summary>   <param name=\"x\">The value.</param>  </doc>",
+      "startOfXmlComments": 11,
+      "sourceCode": "METHOD DoIt(x AS INT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 344,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 13,
+        "startColumn": 4,
+        "endLine": 14,
+        "endColumn": 15,
+        "start": 344,
+        "stop": 388
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Plain",
+      "parentPath": "Documented",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Plain() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 394,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 4,
+        "endLine": 17,
+        "endColumn": 15,
+        "start": 394,
+        "stop": 431
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Name",
+      "parentPath": "Documented",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "xmlComments": "<doc> <summary>A property.</summary>  </doc>",
+      "startOfXmlComments": 19,
+      "sourceCode": "PROPERTY Name AS STRING AUTO",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 476,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 20,
+        "startColumn": 4,
+        "endLine": 22,
+        "endColumn": 0,
+        "start": 476,
+        "stop": 514
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Documented|Method|DoIt|0": [],
+    "Documented|Method|Plain|0": [],
+    "Documented|Property|Name|0": [],
+    "|Function|Helper|0": []
+  },
+  "unsupported": []
+}

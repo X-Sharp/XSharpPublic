@@ -1,0 +1,228 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/oi130_span_end_gap.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Class",
+      "name": "Gaps",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Gaps",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 357,
+          "line": 4
+        },
+        {
+          "type": "END",
+          "start": 756,
+          "line": 23
+        },
+        {
+          "type": "CLASS",
+          "start": 760,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 23,
+        "endColumn": 9,
+        "start": 357,
+        "stop": 764
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_nCount",
+      "parentPath": "Gaps",
+      "modifiers": [
+        "Protected"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROTECTED  _nCount AS INT",
+      "blockTokens": [
+        {
+          "type": "PROTECTED",
+          "start": 372,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 12,
+        "endLine": 5,
+        "endColumn": 27,
+        "start": 380,
+        "stop": 394
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_oOwner",
+      "parentPath": "Gaps",
+      "modifiers": [
+        "Protected"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROTECTED  _oOwner AS USUAL",
+      "blockTokens": [
+        {
+          "type": "PROTECTED",
+          "start": 399,
+          "line": 6
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 12,
+        "endLine": 8,
+        "endColumn": 25,
+        "start": 407,
+        "stop": 475
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "First",
+      "parentPath": "Gaps",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD First() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 505,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 4,
+        "endLine": 16,
+        "endColumn": 25,
+        "start": 505,
+        "stop": 604
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Second",
+      "parentPath": "Gaps",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Second() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 681,
+          "line": 19
+        }
+      ],
+      "span": {
+        "startLine": 19,
+        "startColumn": 4,
+        "endLine": 22,
+        "endColumn": 14,
+        "start": 681,
+        "stop": 754
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "PP_region",
+      "token": {
+        "type": "PP_REGION",
+        "start": 481,
+        "line": 10
+      },
+      "children": [
+        {
+          "keyword": "PP_endregion",
+          "token": {
+            "type": "PP_ENDREGION",
+            "start": 568,
+            "line": 14
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "PP_region",
+      "token": {
+        "type": "PP_REGION",
+        "start": 584,
+        "line": 16
+      },
+      "children": [
+        {
+          "keyword": "PP_endregion",
+          "token": {
+            "type": "PP_ENDREGION",
+            "start": 745,
+            "line": 22
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "Gaps|Method|First|0": [],
+    "Gaps|Method|Second|0": []
+  },
+  "unsupported": []
+}

@@ -1,0 +1,696 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/statements_jump.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 33,
+        "start": 17,
+        "stop": 49
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Jumps",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 3,
+            "startColumn": 15,
+            "endLine": 3,
+            "endColumn": 22,
+            "start": 66,
+            "stop": 73
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Jumps(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 51,
+          "line": 3
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 30,
+        "endColumn": 17,
+        "start": 51,
+        "stop": 560
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Outputs",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "oErr",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 32,
+            "startColumn": 17,
+            "endLine": 32,
+            "endColumn": 30,
+            "start": 579,
+            "stop": 592
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Outputs(oErr AS OBJECT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 562,
+          "line": 32
+        }
+      ],
+      "span": {
+        "startLine": 32,
+        "startColumn": 0,
+        "endLine": 42,
+        "endColumn": 11,
+        "start": 562,
+        "stop": 725
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Walker",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Walker",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 727,
+          "line": 44
+        },
+        {
+          "type": "END",
+          "start": 1269,
+          "line": 70
+        },
+        {
+          "type": "CLASS",
+          "start": 1273,
+          "line": 70
+        }
+      ],
+      "span": {
+        "startLine": 44,
+        "startColumn": 0,
+        "endLine": 70,
+        "endColumn": 9,
+        "start": 727,
+        "stop": 1277
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Items",
+      "parentPath": "Walker",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "IEnumerable<INT>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 45,
+            "startColumn": 17,
+            "endLine": 45,
+            "endColumn": 24,
+            "start": 757,
+            "stop": 764
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Items(n AS INT) AS IEnumerable<INT>",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 744,
+          "line": 45
+        }
+      ],
+      "span": {
+        "startLine": 45,
+        "startColumn": 4,
+        "endLine": 54,
+        "endColumn": 20,
+        "start": 744,
+        "stop": 986
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Run",
+      "parentPath": "Walker",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Run() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 992,
+          "line": 56
+        }
+      ],
+      "span": {
+        "startLine": 56,
+        "startColumn": 4,
+        "endLine": 65,
+        "endColumn": 32,
+        "start": 992,
+        "stop": 1191
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Fail",
+      "parentPath": "Walker",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "e",
+          "typeName": "Exception",
+          "paramKind": "As",
+          "span": {
+            "startLine": 67,
+            "startColumn": 16,
+            "endLine": 67,
+            "endColumn": 29,
+            "start": 1209,
+            "stop": 1222
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Fail(e AS Exception) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1197,
+          "line": 67
+        }
+      ],
+      "span": {
+        "startLine": 67,
+        "startColumn": 4,
+        "endLine": 69,
+        "endColumn": 15,
+        "start": 1197,
+        "stop": 1267
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "For",
+      "token": {
+        "type": "FOR",
+        "start": 115,
+        "line": 5
+      },
+      "children": [
+        {
+          "keyword": "Loop",
+          "token": {
+            "type": "LOOP",
+            "start": 165,
+            "line": 7
+          }
+        },
+        {
+          "keyword": "Exit",
+          "token": {
+            "type": "EXIT",
+            "start": 214,
+            "line": 10
+          }
+        },
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 256,
+            "line": 13
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 143,
+        "line": 6
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 178,
+            "line": 8
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 192,
+        "line": 9
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 227,
+            "line": 11
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Do While",
+      "token": {
+        "type": "DO",
+        "start": 265,
+        "line": 14
+      },
+      "children": [
+        {
+          "keyword": "Do While",
+          "token": {
+            "type": "WHILE",
+            "start": 268,
+            "line": 14
+          }
+        },
+        {
+          "keyword": "Exit",
+          "token": {
+            "type": "EXIT",
+            "start": 332,
+            "line": 17
+          }
+        },
+        {
+          "keyword": "Loop",
+          "token": {
+            "type": "LOOP",
+            "start": 367,
+            "line": 19
+          }
+        },
+        {
+          "keyword": "Exit",
+          "token": {
+            "type": "EXIT",
+            "start": 520,
+            "line": 27
+          }
+        },
+        {
+          "keyword": "Enddo",
+          "token": {
+            "type": "ENDDO",
+            "start": 529,
+            "line": 28
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Do Case",
+      "token": {
+        "type": "DO",
+        "start": 287,
+        "line": 15
+      },
+      "children": [
+        {
+          "keyword": "Do Case",
+          "token": {
+            "type": "CASE",
+            "start": 290,
+            "line": 15
+          }
+        },
+        {
+          "keyword": "Case",
+          "token": {
+            "type": "CASE",
+            "start": 303,
+            "line": 16
+          }
+        },
+        {
+          "keyword": "Otherwise",
+          "token": {
+            "type": "OTHERWISE",
+            "start": 345,
+            "line": 18
+          }
+        },
+        {
+          "keyword": "Endcase",
+          "token": {
+            "type": "ENDCASE",
+            "start": 380,
+            "line": 20
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 396,
+        "line": 21
+      },
+      "children": [
+        {
+          "keyword": "Loop",
+          "token": {
+            "type": "LOOP",
+            "start": 459,
+            "line": 23
+          }
+        },
+        {
+          "keyword": "Exit",
+          "token": {
+            "type": "EXIT",
+            "start": 494,
+            "line": 25
+          }
+        },
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 507,
+            "line": 26
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 431,
+        "line": 22
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 476,
+            "line": 24
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "For",
+      "token": {
+        "type": "FOR",
+        "start": 795,
+        "line": 46
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 941,
+            "line": 52
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 854,
+        "line": 48
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 904,
+            "line": 50
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Do While",
+      "token": {
+        "type": "DO",
+        "start": 1021,
+        "line": 57
+      },
+      "children": [
+        {
+          "keyword": "Do While",
+          "token": {
+            "type": "WHILE",
+            "start": 1024,
+            "line": 57
+          }
+        },
+        {
+          "keyword": "Exit",
+          "token": {
+            "type": "EXIT",
+            "start": 1129,
+            "line": 62
+          }
+        },
+        {
+          "keyword": "Enddo",
+          "token": {
+            "type": "ENDDO",
+            "start": 1142,
+            "line": 63
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "While",
+      "token": {
+        "type": "WHILE",
+        "start": 1068,
+        "line": 59
+      },
+      "children": [
+        {
+          "keyword": "Loop",
+          "token": {
+            "type": "LOOP",
+            "start": 1096,
+            "line": 60
+          }
+        },
+        {
+          "keyword": "End",
+          "token": {
+            "type": "END",
+            "start": 1113,
+            "line": 61
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    }
+  ],
+  "localsByEntity": {
+    "Walker|Method|Fail|0": [],
+    "Walker|Method|Items|0": [
+      {
+        "name": "i",
+        "typeName": "1 TO n",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "1 TO n",
+        "span": {
+          "startLine": 46,
+          "startColumn": 16,
+          "endLine": 46,
+          "endColumn": 26,
+          "start": 804,
+          "stop": 814
+        }
+      }
+    ],
+    "Walker|Method|Run|0": [],
+    "|Function|Jumps|0": [
+      {
+        "name": "total",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "0",
+        "span": {
+          "startLine": 4,
+          "startColumn": 10,
+          "endLine": 4,
+          "endColumn": 26,
+          "start": 94,
+          "stop": 110
+        }
+      },
+      {
+        "name": "i",
+        "typeName": "1 TO n",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "1 TO n",
+        "span": {
+          "startLine": 5,
+          "startColumn": 12,
+          "endLine": 5,
+          "endColumn": 22,
+          "start": 124,
+          "stop": 134
+        }
+      },
+      {
+        "name": "c",
+        "typeName": "\"abc\"",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "\"abc\"",
+        "span": {
+          "startLine": 21,
+          "startColumn": 20,
+          "endLine": 21,
+          "endColumn": 29,
+          "start": 409,
+          "stop": 418
+        }
+      }
+    ],
+    "|Function|Outputs|0": []
+  },
+  "unsupported": []
+}

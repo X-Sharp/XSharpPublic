@@ -1,0 +1,154 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/namespace_filewide.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Namespace",
+      "name": "Fixture.FileWide",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "NAMESPACE Fixture.FileWide",
+      "blockTokens": [
+        {
+          "type": "NAMESPACE",
+          "start": 17,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 0,
+        "start": 17,
+        "stop": 44
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Alpha",
+      "namespace": "Fixture.FileWide",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Alpha",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 45,
+          "line": 3
+        },
+        {
+          "type": "END",
+          "start": 95,
+          "line": 6
+        },
+        {
+          "type": "CLASS",
+          "start": 99,
+          "line": 6
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 6,
+        "endColumn": 9,
+        "start": 45,
+        "stop": 103
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "M",
+      "parentPath": "Alpha",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD M() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 61,
+          "line": 4
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 4,
+        "endLine": 6,
+        "endColumn": 10,
+        "start": 61,
+        "stop": 104
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Beta",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Beta() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 106,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 10,
+        "endColumn": 0,
+        "start": 106,
+        "stop": 140
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Alpha|Method|M|0": [],
+    "|Function|Beta|0": []
+  },
+  "unsupported": []
+}

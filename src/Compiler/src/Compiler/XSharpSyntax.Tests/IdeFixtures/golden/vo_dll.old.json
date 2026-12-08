@@ -1,0 +1,534 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_dll.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "VODLL",
+      "name": "GetTickCount",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "DWORD",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Pascal",
+      "isExtension": false,
+      "isPartial": false,
+      "subType": "Function",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "_DLL FUNCTION GetTickCount() AS DWORD PASCAL:KERNEL32.GetTickCount",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 67,
+        "start": 15,
+        "stop": 81
+      }
+    },
+    {
+      "kind": "VODLL",
+      "name": "GetProcAddress",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "PTR",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Pascal",
+      "isExtension": false,
+      "isPartial": false,
+      "subType": "Function",
+      "parameters": [
+        {
+          "name": "hModule",
+          "typeName": "PTR",
+          "paramKind": "As",
+          "span": {
+            "startLine": 2,
+            "startColumn": 25,
+            "endLine": 2,
+            "endColumn": 38,
+            "start": 107,
+            "stop": 120
+          }
+        },
+        {
+          "name": "lpProcName",
+          "typeName": "PSZ",
+          "paramKind": "As",
+          "span": {
+            "startLine": 2,
+            "startColumn": 41,
+            "endLine": 2,
+            "endColumn": 57,
+            "start": 123,
+            "stop": 139
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "_DLL FUNC GetProcAddress(hModule AS PTR, lpProcName AS PSZ) AS PTR PASCAL:KERNEL32.GetProcAddress",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 98,
+        "start": 82,
+        "stop": 179
+      }
+    },
+    {
+      "kind": "VODLL",
+      "name": "CharToOemBuffA",
+      "modifiers": [
+        "Internal"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Pascal",
+      "isExtension": false,
+      "isPartial": false,
+      "subType": "Function",
+      "parameters": [
+        {
+          "name": "lpszSrc",
+          "typeName": "PSZ",
+          "paramKind": "As",
+          "span": {
+            "startLine": 3,
+            "startColumn": 38,
+            "endLine": 3,
+            "endColumn": 51,
+            "start": 218,
+            "stop": 231
+          }
+        },
+        {
+          "name": "lpszDst",
+          "typeName": "PTR",
+          "paramKind": "As",
+          "span": {
+            "startLine": 3,
+            "startColumn": 54,
+            "endLine": 3,
+            "endColumn": 67,
+            "start": 234,
+            "stop": 247
+          }
+        },
+        {
+          "name": "cchDstLength",
+          "typeName": "DWORD",
+          "paramKind": "As",
+          "span": {
+            "startLine": 3,
+            "startColumn": 70,
+            "endLine": 3,
+            "endColumn": 90,
+            "start": 250,
+            "stop": 270
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERNAL _DLL FUNCTION CharToOemBuffA(lpszSrc AS PSZ, lpszDst AS PTR, cchDstLength AS DWORD) AS LOGIC PASCAL:USER32.CharToOemBuffA",
+      "blockTokens": [
+        {
+          "type": "INTERNAL",
+          "start": 180,
+          "line": 3
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 131,
+        "start": 180,
+        "stop": 310
+      }
+    },
+    {
+      "kind": "VODLL",
+      "name": "Sleep",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Pascal",
+      "isExtension": false,
+      "isPartial": false,
+      "subType": "Procedure",
+      "parameters": [
+        {
+          "name": "dwMilliseconds",
+          "typeName": "DWORD",
+          "paramKind": "As",
+          "span": {
+            "startLine": 4,
+            "startColumn": 21,
+            "endLine": 4,
+            "endColumn": 43,
+            "start": 332,
+            "stop": 354
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "_DLL PROCEDURE Sleep(dwMilliseconds AS DWORD) AS VOID PASCAL:KERNEL32.Sleep",
+      "blockTokens": [],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 76,
+        "start": 311,
+        "stop": 386
+      }
+    },
+    {
+      "kind": "VODLL",
+      "name": "DoNothing",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Strict",
+      "isExtension": false,
+      "isPartial": false,
+      "subType": "Procedure",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "_DLL PROCEDURE DoNothing() STRICT:my.dll",
+      "blockTokens": [],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 5,
+        "endColumn": 47,
+        "start": 387,
+        "stop": 433
+      }
+    },
+    {
+      "kind": "VODLL",
+      "name": "ByOrdinal",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Pascal",
+      "isExtension": false,
+      "isPartial": false,
+      "subType": "Function",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "_DLL FUNCTION ByOrdinal() AS INT PASCAL:KERNEL32",
+      "blockTokens": [],
+      "span": {
+        "startLine": 7,
+        "startColumn": 0,
+        "endLine": 7,
+        "endColumn": 53,
+        "start": 435,
+        "stop": 487
+      }
+    },
+    {
+      "kind": "VODLL",
+      "name": "ByHint",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Pascal",
+      "isExtension": false,
+      "isPartial": false,
+      "subType": "Function",
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 8,
+            "startColumn": 21,
+            "endLine": 8,
+            "endColumn": 28,
+            "start": 509,
+            "stop": 516
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "_DLL FUNCTION ByHint(a AS INT) AS INT PASCAL:\"my.dll\".Name",
+      "blockTokens": [],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 8,
+        "endColumn": 67,
+        "start": 488,
+        "stop": 554
+      }
+    },
+    {
+      "kind": "VODLL",
+      "name": "ByAddress",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Pascal",
+      "isExtension": false,
+      "isPartial": false,
+      "subType": "Function",
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 9,
+            "startColumn": 24,
+            "endLine": 9,
+            "endColumn": 31,
+            "start": 579,
+            "stop": 586
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "_DLL FUNCTION ByAddress(a AS INT) AS INT PASCAL:USER32.Name",
+      "blockTokens": [],
+      "span": {
+        "startLine": 9,
+        "startColumn": 0,
+        "endLine": 9,
+        "endColumn": 68,
+        "start": 555,
+        "stop": 622
+      }
+    },
+    {
+      "kind": "VODLL",
+      "name": "ExtOrdinal",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Pascal",
+      "isExtension": false,
+      "isPartial": false,
+      "subType": "Function",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "_DLL FUNCTION ExtOrdinal() AS INT PASCAL:my.dll",
+      "blockTokens": [],
+      "span": {
+        "startLine": 10,
+        "startColumn": 0,
+        "endLine": 10,
+        "endColumn": 60,
+        "start": 623,
+        "stop": 682
+      }
+    },
+    {
+      "kind": "VODLL",
+      "name": "GetPrivateProfileInt",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "DWORD",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Pascal",
+      "isExtension": false,
+      "isPartial": false,
+      "subType": "Function",
+      "parameters": [
+        {
+          "name": "lpAppName",
+          "typeName": "PSZ",
+          "paramKind": "As",
+          "span": {
+            "startLine": 12,
+            "startColumn": 31,
+            "endLine": 12,
+            "endColumn": 46,
+            "start": 715,
+            "stop": 730
+          }
+        },
+        {
+          "name": "lpKeyName",
+          "typeName": "PSZ",
+          "paramKind": "As",
+          "span": {
+            "startLine": 12,
+            "startColumn": 49,
+            "endLine": 12,
+            "endColumn": 64,
+            "start": 733,
+            "stop": 748
+          }
+        },
+        {
+          "name": "nDefault",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 12,
+            "startColumn": 67,
+            "endLine": 12,
+            "endColumn": 81,
+            "start": 751,
+            "stop": 765
+          }
+        },
+        {
+          "name": "lpFileName",
+          "typeName": "PSZ",
+          "paramKind": "As",
+          "span": {
+            "startLine": 13,
+            "startColumn": 1,
+            "endLine": 13,
+            "endColumn": 17,
+            "start": 770,
+            "stop": 786
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "_DLL FUNC GetPrivateProfileInt(lpAppName AS PSZ, lpKeyName AS PSZ, nDefault AS INT,;\n\tlpFileName AS PSZ) AS DWORD PASCAL:KERNEL32.GetPrivateProfileIntA",
+      "blockTokens": [],
+      "span": {
+        "startLine": 12,
+        "startColumn": 0,
+        "endLine": 13,
+        "endColumn": 67,
+        "start": 684,
+        "stop": 835
+      }
+    },
+    {
+      "kind": "VODLL",
+      "name": "SetForegroundWindow",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Pascal",
+      "isExtension": false,
+      "isPartial": false,
+      "subType": "Function",
+      "parameters": [
+        {
+          "name": "hWnd",
+          "typeName": "IntPtr",
+          "paramKind": "As",
+          "span": {
+            "startLine": 16,
+            "startColumn": 30,
+            "endLine": 16,
+            "endColumn": 43,
+            "start": 934,
+            "stop": 947
+          }
+        }
+      ],
+      "customAttributes": "[System.Runtime.InteropServices.DllImportAttribute(\"USER32.dll\")]",
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "[System.Runtime.InteropServices.DllImportAttribute(\"USER32.dll\")];\n_DLL FUNC SetForegroundWindow(hWnd AS IntPtr) AS LOGIC PASCAL:USER32.SetForegroundWindow",
+      "blockTokens": [],
+      "span": {
+        "startLine": 15,
+        "startColumn": 0,
+        "endLine": 16,
+        "endColumn": 89,
+        "start": 837,
+        "stop": 992
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Start",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Start() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 994,
+          "line": 18
+        }
+      ],
+      "span": {
+        "startLine": 18,
+        "startColumn": 0,
+        "endLine": 20,
+        "endColumn": 0,
+        "start": 994,
+        "stop": 1029
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "|Function|Start|0": []
+  },
+  "unsupported": []
+}

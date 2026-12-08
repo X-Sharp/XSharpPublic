@@ -1,0 +1,457 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/primary_constructors.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Namespace",
+      "name": "Fixture.Primary",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.Primary",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 138,
+          "line": 2
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 144,
+          "line": 2
+        },
+        {
+          "type": "END",
+          "start": 730,
+          "line": 28
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 734,
+          "line": 28
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 28,
+        "endColumn": 13,
+        "start": 138,
+        "stop": 742
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Point",
+      "namespace": "Fixture.Primary",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Point(X AS INT, Y AS INT)",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 175,
+          "line": 4
+        },
+        {
+          "type": "END",
+          "start": 211,
+          "line": 5
+        },
+        {
+          "type": "CLASS",
+          "start": 215,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 4,
+        "endLine": 5,
+        "endColumn": 14,
+        "start": 175,
+        "stop": 220
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Labeled",
+      "namespace": "Fixture.Primary",
+      "modifiers": [
+        "Public",
+        "Sealed"
+      ],
+      "typeName": "USUAL",
+      "baseTypeName": "Object",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC SEALED CLASS Labeled(Name AS STRING, Count := 1 AS INT) INHERIT Object",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 226,
+          "line": 7
+        },
+        {
+          "type": "SEALED",
+          "start": 233,
+          "line": 7
+        },
+        {
+          "type": "CLASS",
+          "start": 240,
+          "line": 7
+        },
+        {
+          "type": "END",
+          "start": 364,
+          "line": 10
+        },
+        {
+          "type": "CLASS",
+          "start": 368,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 4,
+        "endLine": 10,
+        "endColumn": 13,
+        "start": 226,
+        "stop": 372
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Text",
+      "parentPath": "Labeled",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Text() AS STRING",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 312,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 8,
+        "endLine": 10,
+        "endColumn": 14,
+        "start": 312,
+        "stop": 373
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Holder`1",
+      "namespace": "Fixture.Primary",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [
+        "IDisposable"
+      ],
+      "typeParameters": [
+        "T"
+      ],
+      "constraints": [
+        "WHERE T IS CLASS"
+      ],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Holder<T>(Value AS T) IMPLEMENTS IDisposable WHERE T IS CLASS",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 379,
+          "line": 12
+        },
+        {
+          "type": "END",
+          "start": 484,
+          "line": 14
+        },
+        {
+          "type": "CLASS",
+          "start": 488,
+          "line": 14
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 4,
+        "endLine": 14,
+        "endColumn": 13,
+        "start": 379,
+        "stop": 492
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Dispose",
+      "parentPath": "Holder`1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Dispose() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 455,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 13,
+        "startColumn": 8,
+        "endLine": 14,
+        "endColumn": 14,
+        "start": 455,
+        "stop": 493
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Commented",
+      "namespace": "Fixture.Primary",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Commented(Id AS INT)",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 499,
+          "line": 16
+        },
+        {
+          "type": "END",
+          "start": 540,
+          "line": 17
+        },
+        {
+          "type": "CLASS",
+          "start": 544,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 4,
+        "endLine": 17,
+        "endColumn": 14,
+        "start": 499,
+        "stop": 549
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "NoParameters",
+      "namespace": "Fixture.Primary",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS NoParameters()",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 555,
+          "line": 19
+        },
+        {
+          "type": "END",
+          "start": 580,
+          "line": 20
+        },
+        {
+          "type": "CLASS",
+          "start": 584,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 19,
+        "startColumn": 4,
+        "endLine": 20,
+        "endColumn": 14,
+        "start": 555,
+        "stop": 589
+      }
+    },
+    {
+      "kind": "Structure",
+      "name": "Pair",
+      "namespace": "Fixture.Primary",
+      "modifiers": [
+        "Internal"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERNAL STRUCTURE Pair(A AS INT, B AS INT)",
+      "blockTokens": [
+        {
+          "type": "INTERNAL",
+          "start": 595,
+          "line": 22
+        },
+        {
+          "type": "STRUCTURE",
+          "start": 604,
+          "line": 22
+        },
+        {
+          "type": "END",
+          "start": 643,
+          "line": 23
+        },
+        {
+          "type": "STRUCTURE",
+          "start": 647,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 22,
+        "startColumn": 4,
+        "endLine": 23,
+        "endColumn": 18,
+        "start": 595,
+        "stop": 656
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Money",
+      "namespace": "Fixture.Primary",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "RECORD Money(Amount AS DECIMAL, Currency AS STRING)",
+      "blockTokens": [
+        {
+          "type": "RECORD",
+          "start": 662,
+          "line": 25
+        },
+        {
+          "type": "END",
+          "start": 718,
+          "line": 26
+        },
+        {
+          "type": "RECORD",
+          "start": 722,
+          "line": 26
+        }
+      ],
+      "span": {
+        "startLine": 25,
+        "startColumn": 4,
+        "endLine": 26,
+        "endColumn": 14,
+        "start": 662,
+        "stop": 727
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Holder`1|Method|Dispose|0": [],
+    "Labeled|Method|Text|0": []
+  },
+  "unsupported": []
+}

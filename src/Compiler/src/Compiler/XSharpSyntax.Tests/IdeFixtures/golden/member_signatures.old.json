@@ -1,0 +1,1626 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/member_signatures.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System",
+      "modifiers": [],
+      "typeName": "System",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 12,
+        "start": 17,
+        "stop": 29
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Collections",
+      "modifiers": [],
+      "typeName": "System.Collections",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 24,
+        "start": 30,
+        "stop": 54
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 33,
+        "start": 55,
+        "stop": 87
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Fixture.Signatures",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.Signatures",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 89,
+          "line": 5
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 95,
+          "line": 5
+        },
+        {
+          "type": "END",
+          "start": 2399,
+          "line": 98
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 2403,
+          "line": 98
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 98,
+        "endColumn": 13,
+        "start": 89,
+        "stop": 2411
+      }
+    },
+    {
+      "kind": "Interface",
+      "name": "IFoo",
+      "namespace": "Fixture.Signatures",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERFACE IFoo",
+      "blockTokens": [
+        {
+          "type": "INTERFACE",
+          "start": 129,
+          "line": 7
+        },
+        {
+          "type": "END",
+          "start": 180,
+          "line": 9
+        },
+        {
+          "type": "INTERFACE",
+          "start": 184,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 4,
+        "endLine": 9,
+        "endColumn": 17,
+        "start": 129,
+        "stop": 192
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Bar",
+      "parentPath": "IFoo",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Bar AS INT GET",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 152,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 8,
+        "endLine": 9,
+        "endColumn": 18,
+        "start": 152,
+        "stop": 193
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Store`1",
+      "namespace": "Fixture.Signatures",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [
+        "IEnumerable<T>",
+        "IFoo"
+      ],
+      "typeParameters": [
+        "T"
+      ],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Store<T> IMPLEMENTS IEnumerable<T>, IFoo",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 199,
+          "line": 11
+        },
+        {
+          "type": "END",
+          "start": 1207,
+          "line": 50
+        },
+        {
+          "type": "CLASS",
+          "start": 1211,
+          "line": 50
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 4,
+        "endLine": 50,
+        "endColumn": 13,
+        "start": 199,
+        "stop": 1215
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "items",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "List<T>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  items AS List<T>",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 254,
+          "line": 12
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 16,
+        "endLine": 12,
+        "endColumn": 33,
+        "start": 262,
+        "stop": 278
+      }
+    },
+    {
+      "kind": "Constructor",
+      "name": ".ctor",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "capacity",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 14,
+            "startColumn": 20,
+            "endLine": 14,
+            "endColumn": 34,
+            "start": 300,
+            "stop": 314
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CONSTRUCTOR(capacity AS INT) AS VOID",
+      "blockTokens": [
+        {
+          "type": "CONSTRUCTOR",
+          "start": 288,
+          "line": 14
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 8,
+        "endLine": 16,
+        "endColumn": 19,
+        "start": 288,
+        "stop": 382
+      }
+    },
+    {
+      "kind": "Constructor",
+      "name": ".ctor",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CONSTRUCTOR() => Init()",
+      "blockTokens": [
+        {
+          "type": "CONSTRUCTOR",
+          "start": 392,
+          "line": 18
+        }
+      ],
+      "span": {
+        "startLine": 18,
+        "startColumn": 8,
+        "endLine": 18,
+        "endColumn": 32,
+        "start": 392,
+        "stop": 415
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Init",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Init() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 425,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 20,
+        "startColumn": 8,
+        "endLine": 22,
+        "endColumn": 19,
+        "start": 425,
+        "stop": 496
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "GetValue",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "TValue",
+      "interfaces": [],
+      "typeParameters": [
+        "TValue"
+      ],
+      "constraints": [
+        "WHERE TValue IS NEW() "
+      ],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "key",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 24,
+            "startColumn": 32,
+            "endLine": 24,
+            "endColumn": 44,
+            "start": 530,
+            "stop": 542
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD GetValue<TValue>(key AS STRING) AS TValue WHERE TValue IS",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 506,
+          "line": 24
+        }
+      ],
+      "span": {
+        "startLine": 24,
+        "startColumn": 8,
+        "endLine": 30,
+        "endColumn": 28,
+        "start": 506,
+        "stop": 739
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "IEnumerable.GetEnumerator",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "IEnumerator",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD IEnumerable.GetEnumerator() AS IEnumerator",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 749,
+          "line": 32
+        }
+      ],
+      "span": {
+        "startLine": 32,
+        "startColumn": 8,
+        "endLine": 35,
+        "endColumn": 21,
+        "start": 749,
+        "stop": 893
+      }
+    },
+    {
+      "kind": "Access",
+      "name": "IFoo.Bar",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ACCESS IFoo.Bar AS INT",
+      "blockTokens": [
+        {
+          "type": "ACCESS",
+          "start": 903,
+          "line": 37
+        }
+      ],
+      "span": {
+        "startLine": 37,
+        "startColumn": 8,
+        "endLine": 38,
+        "endColumn": 31,
+        "start": 903,
+        "stop": 956
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Fill",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "an",
+          "typeName": "INT[]",
+          "paramKind": "Params",
+          "span": {
+            "startLine": 40,
+            "startColumn": 20,
+            "endLine": 40,
+            "endColumn": 40,
+            "start": 978,
+            "stop": 998
+          }
+        },
+        {
+          "name": "b",
+          "typeName": "LOGIC",
+          "paramKind": "As",
+          "span": {
+            "startLine": 40,
+            "startColumn": 43,
+            "endLine": 40,
+            "endColumn": 58,
+            "start": 1001,
+            "stop": 1016
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Fill(an PARAMS CONST INT[], b AS CONST LOGIC) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 966,
+          "line": 40
+        }
+      ],
+      "span": {
+        "startLine": 40,
+        "startColumn": 8,
+        "endLine": 41,
+        "endColumn": 19,
+        "start": 966,
+        "stop": 1045
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Collect",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 43,
+            "startColumn": 23,
+            "endLine": 43,
+            "endColumn": 30,
+            "start": 1070,
+            "stop": 1077
+          }
+        },
+        {
+          "typeName": "USUAL",
+          "paramKind": "0",
+          "span": {
+            "startLine": 43,
+            "startColumn": 33,
+            "endLine": 43,
+            "endColumn": 31,
+            "start": 1080,
+            "stop": 1078
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Collect(n AS INT,",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1055,
+          "line": 43
+        }
+      ],
+      "span": {
+        "startLine": 43,
+        "startColumn": 8,
+        "endLine": 44,
+        "endColumn": 21,
+        "start": 1055,
+        "stop": 1112
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "FindForm",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "OBJECT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD FindForm() AS OBJECT => SELF",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1122,
+          "line": 46
+        }
+      ],
+      "span": {
+        "startLine": 46,
+        "startColumn": 8,
+        "endLine": 46,
+        "endColumn": 44,
+        "start": 1122,
+        "stop": 1157
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "FindOwner",
+      "parentPath": "Store`1",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "OBJECT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD FindOwner AS OBJECT => SELF",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1167,
+          "line": 48
+        }
+      ],
+      "span": {
+        "startLine": 48,
+        "startColumn": 8,
+        "endLine": 50,
+        "endColumn": 14,
+        "start": 1167,
+        "stop": 1216
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "StringExtensions",
+      "namespace": "Fixture.Signatures",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "STATIC CLASS StringExtensions",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 1222,
+          "line": 52
+        },
+        {
+          "type": "CLASS",
+          "start": 1229,
+          "line": 52
+        },
+        {
+          "type": "END",
+          "start": 1349,
+          "line": 55
+        },
+        {
+          "type": "CLASS",
+          "start": 1353,
+          "line": 55
+        }
+      ],
+      "span": {
+        "startLine": 52,
+        "startColumn": 4,
+        "endLine": 55,
+        "endColumn": 13,
+        "start": 1222,
+        "stop": 1357
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Ext",
+      "parentPath": "StringExtensions",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": true,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "s",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 53,
+            "startColumn": 26,
+            "endLine": 53,
+            "endColumn": 41,
+            "start": 1278,
+            "stop": 1293
+          }
+        },
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 53,
+            "startColumn": 44,
+            "endLine": 53,
+            "endColumn": 51,
+            "start": 1296,
+            "stop": 1303
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "STATIC METHOD Ext(SELF s AS STRING, n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 1260,
+          "line": 53
+        },
+        {
+          "type": "METHOD",
+          "start": 1267,
+          "line": 53
+        }
+      ],
+      "span": {
+        "startLine": 53,
+        "startColumn": 8,
+        "endLine": 55,
+        "endColumn": 14,
+        "start": 1260,
+        "stop": 1358
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "VoStore",
+      "namespace": "Fixture.Signatures",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS VoStore",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 1364,
+          "line": 57
+        }
+      ],
+      "span": {
+        "startLine": 57,
+        "startColumn": 4,
+        "endLine": 96,
+        "endColumn": 56,
+        "start": 1364,
+        "stop": 2396
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Lookup",
+      "parentPath": "VoStore",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "TValue",
+      "interfaces": [],
+      "typeParameters": [
+        "TValue"
+      ],
+      "constraints": [
+        "WHERE TValue IS NEW() "
+      ],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "key",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 59,
+            "startColumn": 26,
+            "endLine": 59,
+            "endColumn": 38,
+            "start": 1405,
+            "stop": 1417
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Lookup<TValue>(key AS STRING) AS TValue WHERE TValue IS",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1383,
+          "line": 59
+        }
+      ],
+      "span": {
+        "startLine": 59,
+        "startColumn": 4,
+        "endLine": 61,
+        "endColumn": 21,
+        "start": 1383,
+        "stop": 1516
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "IDisposable.Dispose",
+      "parentPath": "VoStore",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD IDisposable.Dispose() AS VOID CLASS VoStore",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1522,
+          "line": 63
+        }
+      ],
+      "span": {
+        "startLine": 63,
+        "startColumn": 4,
+        "endLine": 64,
+        "endColumn": 15,
+        "start": 1522,
+        "stop": 1587
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "FindOwner",
+      "parentPath": "VoStore",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "OBJECT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD FindOwner AS OBJECT => SELF CLASS VoStore",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1593,
+          "line": 66
+        }
+      ],
+      "span": {
+        "startLine": 66,
+        "startColumn": 4,
+        "endLine": 66,
+        "endColumn": 53,
+        "start": 1593,
+        "stop": 1641
+      }
+    },
+    {
+      "kind": "Access",
+      "name": "IFoo.Bar",
+      "parentPath": "VoStore",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ACCESS IFoo.Bar AS INT CLASS VoStore",
+      "blockTokens": [
+        {
+          "type": "ACCESS",
+          "start": 1647,
+          "line": 68
+        }
+      ],
+      "span": {
+        "startLine": 68,
+        "startColumn": 4,
+        "endLine": 69,
+        "endColumn": 17,
+        "start": 1647,
+        "stop": 1700
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Fill",
+      "parentPath": "VoStore",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "an",
+          "typeName": "INT[]",
+          "paramKind": "Params",
+          "span": {
+            "startLine": 71,
+            "startColumn": 16,
+            "endLine": 71,
+            "endColumn": 36,
+            "start": 1718,
+            "stop": 1738
+          }
+        },
+        {
+          "name": "b",
+          "typeName": "LOGIC",
+          "paramKind": "As",
+          "span": {
+            "startLine": 71,
+            "startColumn": 39,
+            "endLine": 71,
+            "endColumn": 54,
+            "start": 1741,
+            "stop": 1756
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Fill(an PARAMS CONST INT[], b AS CONST LOGIC) AS VOID CLASS VoStore",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1706,
+          "line": 71
+        }
+      ],
+      "span": {
+        "startLine": 71,
+        "startColumn": 4,
+        "endLine": 72,
+        "endColumn": 15,
+        "start": 1706,
+        "stop": 1795
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Ext",
+      "parentPath": "VoStore",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": true,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "s",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 74,
+            "startColumn": 22,
+            "endLine": 74,
+            "endColumn": 37,
+            "start": 1819,
+            "stop": 1834
+          }
+        },
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 74,
+            "startColumn": 40,
+            "endLine": 74,
+            "endColumn": 47,
+            "start": 1837,
+            "stop": 1844
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "STATIC METHOD Ext(SELF s AS STRING, n AS INT) AS INT CLASS VoStore",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 1801,
+          "line": 74
+        },
+        {
+          "type": "METHOD",
+          "start": 1808,
+          "line": 74
+        }
+      ],
+      "span": {
+        "startLine": 74,
+        "startColumn": 4,
+        "endLine": 75,
+        "endColumn": 17,
+        "start": 1801,
+        "stop": 1884
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Twice",
+      "parentPath": "VoStore",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 77,
+            "startColumn": 17,
+            "endLine": 77,
+            "endColumn": 24,
+            "start": 1903,
+            "stop": 1910
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Twice(a AS INT) AS INT => a * 2 CLASS VoStore",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1890,
+          "line": 77
+        }
+      ],
+      "span": {
+        "startLine": 77,
+        "startColumn": 4,
+        "endLine": 77,
+        "endColumn": 57,
+        "start": 1890,
+        "stop": 1942
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Sum",
+      "parentPath": "VoStore",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 79,
+            "startColumn": 15,
+            "endLine": 79,
+            "endColumn": 22,
+            "start": 1959,
+            "stop": 1966
+          }
+        },
+        {
+          "typeName": "USUAL",
+          "paramKind": "0",
+          "span": {
+            "startLine": 79,
+            "startColumn": 25,
+            "endLine": 79,
+            "endColumn": 23,
+            "start": 1969,
+            "stop": 1967
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Sum(n AS INT,",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1948,
+          "line": 79
+        }
+      ],
+      "span": {
+        "startLine": 79,
+        "startColumn": 4,
+        "endLine": 80,
+        "endColumn": 17,
+        "start": 1948,
+        "stop": 2011
+      }
+    },
+    {
+      "kind": "Constructor",
+      "name": ".ctor",
+      "parentPath": "VoStore",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 82,
+            "startColumn": 16,
+            "endLine": 82,
+            "endColumn": 23,
+            "start": 2029,
+            "stop": 2036
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CONSTRUCTOR(a AS INT) AS VOID CLASS VoStore",
+      "blockTokens": [
+        {
+          "type": "CONSTRUCTOR",
+          "start": 2017,
+          "line": 82
+        }
+      ],
+      "span": {
+        "startLine": 82,
+        "startColumn": 4,
+        "endLine": 83,
+        "endColumn": 15,
+        "start": 2017,
+        "stop": 2075
+      }
+    },
+    {
+      "kind": "Constructor",
+      "name": ".ctor",
+      "parentPath": "VoStore",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CONSTRUCTOR() CLASS VoStore => SELF:Fill(NULL, TRUE)",
+      "blockTokens": [
+        {
+          "type": "CONSTRUCTOR",
+          "start": 2081,
+          "line": 85
+        }
+      ],
+      "span": {
+        "startLine": 85,
+        "startColumn": 4,
+        "endLine": 85,
+        "endColumn": 57,
+        "start": 2081,
+        "stop": 2133
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "AEval",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [
+        "T"
+      ],
+      "constraints": [
+        "WHERE T IS CLASS "
+      ],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "T[]",
+          "paramKind": "As",
+          "span": {
+            "startLine": 87,
+            "startColumn": 22,
+            "endLine": 87,
+            "endColumn": 29,
+            "start": 2157,
+            "stop": 2164
+          }
+        },
+        {
+          "name": "b",
+          "typeName": "Action<T>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 87,
+            "startColumn": 32,
+            "endLine": 87,
+            "endColumn": 45,
+            "start": 2167,
+            "stop": 2180
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION AEval<T>(a AS T[], b AS Action<T>) AS VOID WHERE T IS CLASS",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 2139,
+          "line": 87
+        }
+      ],
+      "span": {
+        "startLine": 87,
+        "startColumn": 4,
+        "endLine": 91,
+        "endColumn": 15,
+        "start": 2139,
+        "stop": 2280
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Count",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 93,
+            "startColumn": 19,
+            "endLine": 93,
+            "endColumn": 26,
+            "start": 2301,
+            "stop": 2308
+          }
+        },
+        {
+          "typeName": "USUAL",
+          "paramKind": "0",
+          "span": {
+            "startLine": 93,
+            "startColumn": 29,
+            "endLine": 93,
+            "endColumn": 27,
+            "start": 2311,
+            "stop": 2309
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Count(n AS INT,",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 2286,
+          "line": 93
+        }
+      ],
+      "span": {
+        "startLine": 93,
+        "startColumn": 4,
+        "endLine": 94,
+        "endColumn": 17,
+        "start": 2286,
+        "stop": 2339
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Low",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "DWORD",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "callingConvention": "Strict",
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "WORD",
+          "paramKind": "As",
+          "span": {
+            "startLine": 96,
+            "startColumn": 17,
+            "endLine": 96,
+            "endColumn": 25,
+            "start": 2358,
+            "stop": 2366
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Low(a AS WORD) AS DWORD STRICT => (DWORD) a",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 2345,
+          "line": 96
+        }
+      ],
+      "span": {
+        "startLine": 96,
+        "startColumn": 4,
+        "endLine": 99,
+        "endColumn": 0,
+        "start": 2345,
+        "stop": 2412
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 653,
+        "line": 27
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 706,
+            "line": 29
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Foreach",
+      "token": {
+        "type": "FOREACH",
+        "start": 2216,
+        "line": 88
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 2261,
+            "line": 90
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    }
+  ],
+  "localsByEntity": {
+    "IFoo|Property|Bar|0": [],
+    "Store`1|Access|IFoo.Bar|0": [],
+    "Store`1|Constructor|.ctor|0": [],
+    "Store`1|Constructor|.ctor|1": [],
+    "Store`1|Method|Collect|0": [],
+    "Store`1|Method|Fill|0": [],
+    "Store`1|Method|FindForm|0": [],
+    "Store`1|Method|FindOwner|0": [],
+    "Store`1|Method|GetValue|0": [
+      {
+        "name": "a",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 25,
+          "startColumn": 18,
+          "endLine": 25,
+          "endColumn": 30,
+          "start": 596,
+          "stop": 608
+        }
+      },
+      {
+        "name": "b",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "2",
+        "span": {
+          "startLine": 26,
+          "startColumn": 18,
+          "endLine": 26,
+          "endColumn": 30,
+          "start": 628,
+          "stop": 640
+        }
+      }
+    ],
+    "Store`1|Method|IEnumerable.GetEnumerator|0": [
+      {
+        "name": "e",
+        "typeName": "IEnumerator",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 33,
+          "startColumn": 18,
+          "endLine": 33,
+          "endColumn": 33,
+          "start": 818,
+          "stop": 833
+        }
+      }
+    ],
+    "Store`1|Method|Init|0": [],
+    "StringExtensions|Method|Ext|0": [],
+    "VoStore|Access|IFoo.Bar|0": [],
+    "VoStore|Constructor|.ctor|0": [],
+    "VoStore|Constructor|.ctor|1": [],
+    "VoStore|Method|Ext|0": [],
+    "VoStore|Method|Fill|0": [],
+    "VoStore|Method|FindOwner|0": [],
+    "VoStore|Method|IDisposable.Dispose|0": [],
+    "VoStore|Method|Lookup|0": [
+      {
+        "name": "found",
+        "typeName": "TValue",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 60,
+          "startColumn": 14,
+          "endLine": 60,
+          "endColumn": 28,
+          "start": 1481,
+          "stop": 1495
+        }
+      }
+    ],
+    "VoStore|Method|Sum|0": [],
+    "VoStore|Method|Twice|0": [],
+    "|Function|AEval|0": [
+      {
+        "name": "x",
+        "typeName": "T",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 88,
+          "startColumn": 16,
+          "endLine": 88,
+          "endColumn": 21,
+          "start": 2225,
+          "stop": 2230
+        }
+      }
+    ],
+    "|Function|Count|0": [],
+    "|Function|Low|0": []
+  },
+  "unsupported": []
+}

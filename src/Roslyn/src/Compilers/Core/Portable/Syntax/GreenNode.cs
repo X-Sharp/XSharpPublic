@@ -773,8 +773,38 @@ namespace Microsoft.CodeAnalysis
             // virtual call for large list nodes.
             while (node?._nodeFlagsAndSlotCount.SmallSlotCount > 0);
 
+#if XSHARP
+            return node ?? FindTerminal(this, first: true);
+#else
             return node;
+#endif
         }
+
+#if XSHARP
+        /// <summary>
+        /// Slow path of <see cref="GetFirstTerminal"/> and <see cref="GetLastTerminal"/>. The X# syntax trees
+        /// (XSharpSyntax) contain nodes without any token, such as an empty StatementBlock or an omitted argument.
+        /// The fast path walks into such a node and ends with null; this search skips it and continues with the
+        /// next sibling, so the terminal is the same one the fast path returns whenever that one finds a terminal.
+        /// </summary>
+        private static GreenNode? FindTerminal(GreenNode node, bool first)
+        {
+            if (node._nodeFlagsAndSlotCount.SmallSlotCount == 0)
+            {
+                return node;
+            }
+            for (int i = 0, n = node.SlotCount; i < n; i++)
+            {
+                var child = node.GetSlot(first ? i : n - 1 - i);
+                var terminal = child == null ? null : FindTerminal(child, first);
+                if (terminal != null)
+                {
+                    return terminal;
+                }
+            }
+            return null;
+        }
+#endif
 
         internal GreenNode? GetLastTerminal()
         {
@@ -799,7 +829,11 @@ namespace Microsoft.CodeAnalysis
             // virtual call for large list nodes.
             while (node?._nodeFlagsAndSlotCount.SmallSlotCount > 0);
 
+#if XSHARP
+            return node ?? FindTerminal(this, first: false);
+#else
             return node;
+#endif
         }
 
         internal GreenNode? GetLastNonmissingTerminal()

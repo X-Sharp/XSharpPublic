@@ -1,0 +1,383 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_types.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Class",
+      "name": "VoHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS VoHolder",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 15,
+          "line": 1
+        }
+      ],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 20,
+        "endColumn": 0,
+        "start": 15,
+        "stop": 536
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "names",
+      "parentPath": "VoHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "ARRAY<STRING>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  names AS ARRAY OF STRING",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 34,
+          "line": 2
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 11,
+        "endLine": 2,
+        "endColumn": 36,
+        "start": 41,
+        "stop": 65
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "grid",
+      "parentPath": "VoHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT[,]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  grid AS INT[,]",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 70,
+          "line": 3
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 11,
+        "endLine": 3,
+        "endColumn": 26,
+        "start": 77,
+        "stop": 91
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "buffer",
+      "parentPath": "VoHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "BYTE PTR",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  buffer AS BYTE PTR",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 96,
+          "line": 4
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 11,
+        "endLine": 4,
+        "endColumn": 30,
+        "start": 103,
+        "stop": 121
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Values",
+      "parentPath": "VoHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT[,]",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "x",
+          "typeName": "List<INT>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 6,
+            "startColumn": 14,
+            "endLine": 6,
+            "endColumn": 27,
+            "start": 137,
+            "stop": 150
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Values(x AS List<INT>) AS INT[,] CLASS VoHolder",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 123,
+          "line": 6
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 9,
+        "endColumn": 16,
+        "start": 123,
+        "stop": 266
+      }
+    },
+    {
+      "kind": "Access",
+      "name": "Pointer",
+      "parentPath": "VoHolder",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "BYTE PTR",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ACCESS Pointer AS BYTE PTR CLASS VoHolder",
+      "blockTokens": [
+        {
+          "type": "ACCESS",
+          "start": 268,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 0,
+        "endLine": 12,
+        "endColumn": 16,
+        "start": 268,
+        "stop": 325
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "UseArrays",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "ARRAY<INT>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "ARRAY<STRING>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 14,
+            "startColumn": 19,
+            "endLine": 14,
+            "endColumn": 38,
+            "start": 346,
+            "stop": 365
+          }
+        },
+        {
+          "name": "n",
+          "typeName": "Nullable<INT>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 14,
+            "startColumn": 41,
+            "endLine": 14,
+            "endColumn": 49,
+            "start": 368,
+            "stop": 376
+          }
+        },
+        {
+          "name": "p",
+          "typeName": "BYTE PTR",
+          "paramKind": "As",
+          "span": {
+            "startLine": 14,
+            "startColumn": 52,
+            "endLine": 14,
+            "endColumn": 64,
+            "start": 379,
+            "stop": 391
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION UseArrays(a AS ARRAY OF STRING, n AS INT?, p AS BYTE PTR) AS ARRAY OF INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 327,
+          "line": 14
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 0,
+        "endLine": 20,
+        "endColumn": 0,
+        "start": 327,
+        "stop": 536
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "VoHolder|Access|Pointer|0": [],
+    "VoHolder|Method|Values|0": [
+      {
+        "name": "r",
+        "typeName": "ARRAY<INT>",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 7,
+          "startColumn": 10,
+          "endLine": 7,
+          "endColumn": 26,
+          "start": 189,
+          "stop": 205
+        }
+      },
+      {
+        "name": "s",
+        "typeName": "Dictionary<STRING,List<INT>",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 8,
+          "startColumn": 10,
+          "endLine": 8,
+          "endColumn": 42,
+          "start": 217,
+          "stop": 249
+        }
+      }
+    ],
+    "|Function|UseArrays|0": [
+      {
+        "name": "b",
+        "typeName": "ARRAY<STRING>",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 15,
+          "startColumn": 10,
+          "endLine": 15,
+          "endColumn": 29,
+          "start": 421,
+          "stop": 440
+        }
+      },
+      {
+        "name": "c",
+        "typeName": "INT[]",
+        "localKind": "As",
+        "isArray": true,
+        "span": {
+          "startLine": 16,
+          "startColumn": 10,
+          "endLine": 16,
+          "endColumn": 19,
+          "start": 452,
+          "stop": 461
+        }
+      },
+      {
+        "name": "d",
+        "typeName": "STRING[,]",
+        "localKind": "As",
+        "isArray": true,
+        "span": {
+          "startLine": 17,
+          "startColumn": 10,
+          "endLine": 17,
+          "endColumn": 23,
+          "start": 473,
+          "stop": 486
+        }
+      },
+      {
+        "name": "e",
+        "typeName": "List<STRING>",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 18,
+          "startColumn": 10,
+          "endLine": 18,
+          "endColumn": 26,
+          "start": 498,
+          "stop": 514
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

@@ -1,0 +1,403 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/oi130_type_texts.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 5,
+        "endColumn": 32,
+        "start": 437,
+        "stop": 469
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Collections.Concurrent",
+      "modifiers": [],
+      "typeName": "System.Collections.Concurrent",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Concurrent\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 6,
+        "endColumn": 36,
+        "start": 470,
+        "stop": 505
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "TypeTexts",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [
+        "IEnumerable<KeyValuePair<STRING,USUAL>"
+      ],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS TypeTexts IMPLEMENTS IEnumerable<KeyValuePair<STRING, USUAL>",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 507,
+          "line": 8
+        },
+        {
+          "type": "END",
+          "start": 1294,
+          "line": 23
+        },
+        {
+          "type": "CLASS",
+          "start": 1298,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 23,
+        "endColumn": 9,
+        "start": 507,
+        "stop": 1302
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_cache",
+      "parentPath": "TypeTexts",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "ConcurrentDictionary<ValueTuple<STRING,DWORD>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "ConcurrentDictionary<ValueTuple<STRING, DWORD>, OBJECT>{}",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _cache := ConcurrentDictionary<ValueTuple<STRING, DWORD>, OBJECT>{} AS ConcurrentDictionary<ValueTuple<STRING, DWORD>",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 579,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 9,
+        "startColumn": 12,
+        "endLine": 8,
+        "endColumn": 68,
+        "start": 587,
+        "stop": 574
+      }
+    },
+    {
+      "kind": "Field",
+      "parentPath": "TypeTexts",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE   AS ",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 579,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 9,
+        "startColumn": 131,
+        "endLine": 9,
+        "endColumn": 139,
+        "start": 706,
+        "stop": 713
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_pairs",
+      "parentPath": "TypeTexts",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "List<Tuple(nKeyASINT,cTextASSTRING)>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "List<Tuple(nKey AS INT, cText AS STRING)>{}",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _pairs := List<Tuple(nKey AS INT, cText AS STRING)>{} AS List<Tuple(nKey AS INT, cText AS STRING)>",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 718,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 10,
+        "startColumn": 12,
+        "endLine": 10,
+        "endColumn": 111,
+        "start": 726,
+        "stop": 824
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Data",
+      "parentPath": "TypeTexts",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "List<USUAL>{}{;\n        { (USUAL){|x| x > 5} };\n        } AS List<USUAL>",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  STATIC  Data := List<USUAL>{}{;\n        { (USUAL){|x| x > 5} };\n        } AS List<USUAL>",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 829,
+          "line": 11
+        },
+        {
+          "type": "STATIC",
+          "start": 836,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 18,
+        "endLine": 13,
+        "endColumn": 25,
+        "start": 843,
+        "stop": 923
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Values",
+      "parentPath": "TypeTexts",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Dictionary<ValueTuple<SYMBOL,USUAL>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC PROPERTY Values AS Dictionary<ValueTuple<SYMBOL, USUAL>, USUAL> AUTO GET SET",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 929,
+          "line": 15
+        },
+        {
+          "type": "PROPERTY",
+          "start": 936,
+          "line": 15
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 4,
+        "endLine": 15,
+        "endColumn": 88,
+        "start": 929,
+        "stop": 1012
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Total",
+      "parentPath": "TypeTexts",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Func<List<OBJECT>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC PROPERTY Total AS Func<List<OBJECT>, FLOAT> AUTO GET SET",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 1017,
+          "line": 16
+        },
+        {
+          "type": "PROPERTY",
+          "start": 1024,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 4,
+        "endLine": 16,
+        "endColumn": 68,
+        "start": 1017,
+        "stop": 1080
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Lookup",
+      "parentPath": "TypeTexts",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "map",
+          "typeName": "Dictionary<STRING,List<STRING>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 18,
+            "startColumn": 18,
+            "endLine": 18,
+            "endColumn": 55,
+            "start": 1100,
+            "stop": 1137
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Lookup(map AS Dictionary<STRING, List<STRING>",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1086,
+          "line": 18
+        }
+      ],
+      "span": {
+        "startLine": 18,
+        "startColumn": 4,
+        "endLine": 19,
+        "endColumn": 20,
+        "start": 1086,
+        "stop": 1201
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "GetEnumerator",
+      "parentPath": "TypeTexts",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "IEnumerator<KeyValuePair<STRING,USUAL>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD GetEnumerator() AS IEnumerator<KeyValuePair<STRING, USUAL>",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1207,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 4,
+        "endLine": 22,
+        "endColumn": 19,
+        "start": 1207,
+        "stop": 1292
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "TypeTexts|Method|GetEnumerator|0": [],
+    "TypeTexts|Method|Lookup|0": [],
+    "TypeTexts|Property|Total|0": [],
+    "TypeTexts|Property|Values|0": []
+  },
+  "unsupported": []
+}

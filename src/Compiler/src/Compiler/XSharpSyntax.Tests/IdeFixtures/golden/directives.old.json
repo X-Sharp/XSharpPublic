@@ -1,0 +1,187 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/directives.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "XCommand",
+      "name": "MYCMD",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#xcommand MYCMD <x> => QOut(<x>)",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 31,
+        "start": 17,
+        "stop": 48
+      }
+    },
+    {
+      "kind": "Translate",
+      "name": "MYTR",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#translate MYTR(<x>) => (<x>)",
+      "blockTokens": [],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 2,
+        "endColumn": 28,
+        "start": 50,
+        "stop": 78
+      }
+    },
+    {
+      "kind": "YCommand",
+      "name": "YCMD",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#ycommand YCMD <x> => QOut(<x>)",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 30,
+        "start": 80,
+        "stop": 110
+      }
+    },
+    {
+      "kind": "Undefine",
+      "name": "NOTHING",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "#undef NOTHING",
+      "blockTokens": [],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 13,
+        "start": 112,
+        "stop": 125
+      }
+    },
+    {
+      "kind": "Attribute",
+      "name": "[assembly:AssemblyTitle(\"Directives\")]",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "[assembly: AssemblyTitle(\"Directives\")]",
+      "blockTokens": [],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 5,
+        "endColumn": 38,
+        "start": 127,
+        "stop": 165
+      }
+    },
+    {
+      "kind": "Attribute",
+      "name": "[assembly:AssemblyVersion(\"1.0\")][assembly:AssemblyCompany(\"X\")]",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "[assembly: AssemblyVersion(\"1.0\")][assembly: AssemblyCompany(\"X\")]",
+      "blockTokens": [],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 6,
+        "endColumn": 67,
+        "start": 167,
+        "stop": 233
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Directives",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Directives() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 234,
+          "line": 7
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 0,
+        "endLine": 9,
+        "endColumn": 0,
+        "start": 234,
+        "stop": 275
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "|Function|Directives|0": []
+  },
+  "unsupported": []
+}

@@ -1,0 +1,910 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/oi130_entity_texts.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 5,
+        "endColumn": 32,
+        "start": 460,
+        "stop": 492
+      }
+    },
+    {
+      "kind": "Using",
+      "name": "System.Collections.Concurrent",
+      "modifiers": [],
+      "typeName": "System.Collections.Concurrent",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Concurrent\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 6,
+        "endColumn": 36,
+        "start": 493,
+        "stop": 528
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Texts",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Texts",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 530,
+          "line": 8
+        },
+        {
+          "type": "END",
+          "start": 1707,
+          "line": 50
+        },
+        {
+          "type": "CLASS",
+          "start": 1711,
+          "line": 50
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 50,
+        "endColumn": 9,
+        "start": 530,
+        "stop": 1715
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_rx",
+      "parentPath": "Texts",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "System.Text.RegularExpressions.Regex",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "System.Text.RegularExpressions.Regex{e\"(?<=\"key\")\\s*\"}",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _rx := System.Text.RegularExpressions.Regex{e\"(?<=\"key\")\\s*\"} AS System.Text.RegularExpressions.Regex",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 547,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 9,
+        "startColumn": 12,
+        "endLine": 9,
+        "endColumn": 116,
+        "start": 555,
+        "stop": 658
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_cache",
+      "parentPath": "Texts",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "ConcurrentDictionary<ValueTuple<STRING,DWORD>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "ConcurrentDictionary<ValueTuple<STRING, DWORD>, Texts>{}",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _cache := ConcurrentDictionary<ValueTuple<STRING, DWORD>, Texts>{} AS ConcurrentDictionary<ValueTuple<STRING, DWORD>",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 663,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 10,
+        "startColumn": 12,
+        "endLine": 9,
+        "endColumn": 116,
+        "start": 671,
+        "stop": 658
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Texts",
+      "parentPath": "Texts",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  Texts AS ",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 663,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 10,
+        "startColumn": 130,
+        "endLine": 10,
+        "endColumn": 137,
+        "start": 789,
+        "stop": 795
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Buttons",
+      "parentPath": "Texts",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "List<tuple(CaptionASSTRING,IsVisibleASFunc<LOGIC>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE PROPERTY Buttons AS List<tuple(Caption AS STRING, IsVisible AS Func<LOGIC>)> AUTO GET SET",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 800,
+          "line": 11
+        },
+        {
+          "type": "PROPERTY",
+          "start": 808,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 4,
+        "endLine": 11,
+        "endColumn": 102,
+        "start": 800,
+        "stop": 897
+      }
+    },
+    {
+      "kind": "Enum",
+      "name": "Modes",
+      "parentPath": "Texts",
+      "namespace": "Texts",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE ENUM Modes",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 903,
+          "line": 13
+        },
+        {
+          "type": "ENUM",
+          "start": 911,
+          "line": 13
+        },
+        {
+          "type": "END",
+          "start": 955,
+          "line": 13
+        },
+        {
+          "type": "ENUM",
+          "start": 959,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 13,
+        "startColumn": 4,
+        "endLine": 51,
+        "endColumn": 0,
+        "start": 903,
+        "stop": 1717
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "First",
+      "parentPath": "Texts/Modes",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Modes",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER First",
+      "blockTokens": [],
+      "span": {
+        "startLine": 13,
+        "startColumn": 23,
+        "endLine": 13,
+        "endColumn": 37,
+        "start": 924,
+        "stop": 937
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "Second",
+      "parentPath": "Texts/Modes",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Modes",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "MEMBER Second",
+      "blockTokens": [],
+      "span": {
+        "startLine": 13,
+        "startColumn": 36,
+        "endLine": 13,
+        "endColumn": 59,
+        "start": 939,
+        "stop": 963
+      }
+    },
+    {
+      "kind": "Event",
+      "name": "Changed",
+      "parentPath": "Texts",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "EventHandler",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC EVENT Changed AS EventHandler",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 969,
+          "line": 15
+        },
+        {
+          "type": "EVENT",
+          "start": 976,
+          "line": 15
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 4,
+        "endLine": 22,
+        "endColumn": 8,
+        "start": 969,
+        "stop": 1104
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Old",
+      "parentPath": "Texts",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "customAttributes": "[Obsolete(\"old\")]",
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "[Obsolete(\"old\")];\n    PUBLIC PROPERTY Old AS INT",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 1133,
+          "line": 25
+        },
+        {
+          "type": "PROPERTY",
+          "start": 1140,
+          "line": 25
+        }
+      ],
+      "span": {
+        "startLine": 24,
+        "startColumn": 4,
+        "endLine": 29,
+        "endColumn": 8,
+        "start": 1110,
+        "stop": 1212
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Handle",
+      "parentPath": "Texts",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "PTR",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC PROPERTY Handle AS PTR",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 1242,
+          "line": 32
+        },
+        {
+          "type": "PROPERTY",
+          "start": 1249,
+          "line": 32
+        },
+        {
+          "type": "END",
+          "start": 1430,
+          "line": 42
+        },
+        {
+          "type": "PROPERTY",
+          "start": 1434,
+          "line": 42
+        }
+      ],
+      "span": {
+        "startLine": 32,
+        "startColumn": 4,
+        "endLine": 42,
+        "endColumn": 17,
+        "start": 1242,
+        "stop": 1442
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Group",
+      "parentPath": "Texts",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "data",
+          "typeName": "Dictionary<STRING,List<INT>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 45,
+            "startColumn": 28,
+            "endLine": 45,
+            "endColumn": 63,
+            "start": 1508,
+            "stop": 1543
+          }
+        }
+      ],
+      "customAttributes": "[Obsolete(\"test only\", FALSE)]",
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "[Obsolete(\"test only\", FALSE)];\n        PUBLIC METHOD Group(data AS Dictionary<STRING, List<INT>",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 1488,
+          "line": 45
+        },
+        {
+          "type": "METHOD",
+          "start": 1495,
+          "line": 45
+        }
+      ],
+      "span": {
+        "startLine": 44,
+        "startColumn": 4,
+        "endLine": 46,
+        "endColumn": 20,
+        "start": 1448,
+        "stop": 1612
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Items",
+      "parentPath": "Texts",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "List<INT>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC METHOD Items() AS List<INT>",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 1618,
+          "line": 48
+        },
+        {
+          "type": "METHOD",
+          "start": 1625,
+          "line": 48
+        }
+      ],
+      "span": {
+        "startLine": 48,
+        "startColumn": 4,
+        "endLine": 50,
+        "endColumn": 10,
+        "start": 1618,
+        "stop": 1716
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "NativeMethods",
+      "modifiers": [
+        "Internal",
+        "Static"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "INTERNAL STATIC CLASS NativeMethods",
+      "blockTokens": [
+        {
+          "type": "INTERNAL",
+          "start": 1718,
+          "line": 52
+        },
+        {
+          "type": "STATIC",
+          "start": 1727,
+          "line": 52
+        },
+        {
+          "type": "CLASS",
+          "start": 1734,
+          "line": 52
+        },
+        {
+          "type": "END",
+          "start": 1901,
+          "line": 59
+        },
+        {
+          "type": "CLASS",
+          "start": 1905,
+          "line": 59
+        }
+      ],
+      "span": {
+        "startLine": 52,
+        "startColumn": 0,
+        "endLine": 59,
+        "endColumn": 9,
+        "start": 1718,
+        "stop": 1909
+      }
+    },
+    {
+      "kind": "Enum",
+      "name": "KeyState",
+      "parentPath": "NativeMethods",
+      "namespace": "NativeMethods",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "baseTypeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC ENUM KeyState AS INT",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 1758,
+          "line": 53
+        },
+        {
+          "type": "ENUM",
+          "start": 1765,
+          "line": 53
+        }
+      ],
+      "span": {
+        "startLine": 53,
+        "startColumn": 4,
+        "endLine": 58,
+        "endColumn": 20,
+        "start": 1758,
+        "stop": 1899
+      }
+    },
+    {
+      "kind": "EnumMember",
+      "name": "VK_TAB",
+      "parentPath": "NativeMethods/KeyState",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "KeyState",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "0x09",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "VK_TAB := 0x09",
+      "blockTokens": [],
+      "span": {
+        "startLine": 54,
+        "startColumn": 8,
+        "endLine": 55,
+        "endColumn": 8,
+        "start": 1794,
+        "stop": 1816
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "IsPressed",
+      "parentPath": "NativeMethods/KeyState",
+      "modifiers": [
+        "Public",
+        "Static"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "nKey",
+          "typeName": "KeyState",
+          "paramKind": "As",
+          "span": {
+            "startLine": 57,
+            "startColumn": 35,
+            "endLine": 57,
+            "endColumn": 50,
+            "start": 1853,
+            "stop": 1868
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC STATIC METHOD IsPressed(nKey AS KeyState) AS LOGIC",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 1822,
+          "line": 57
+        },
+        {
+          "type": "STATIC",
+          "start": 1829,
+          "line": 57
+        },
+        {
+          "type": "METHOD",
+          "start": 1836,
+          "line": 57
+        }
+      ],
+      "span": {
+        "startLine": 57,
+        "startColumn": 4,
+        "endLine": 58,
+        "endColumn": 20,
+        "start": 1822,
+        "stop": 1899
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "Add",
+      "token": {
+        "type": "ADD",
+        "start": 1014,
+        "line": 16
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "Remove",
+      "token": {
+        "type": "REMOVE",
+        "start": 1058,
+        "line": 19
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 1168,
+        "line": 26
+      },
+      "children": [],
+      "closed": false,
+      "canJump": false
+    },
+    {
+      "keyword": "PP_ifndef",
+      "token": {
+        "type": "PP_IFNDEF",
+        "start": 1214,
+        "line": 31
+      },
+      "children": [
+        {
+          "keyword": "PP_else",
+          "token": {
+            "type": "PP_ELSE",
+            "start": 1272,
+            "line": 33
+          }
+        },
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 1315,
+            "line": 35
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Get",
+      "token": {
+        "type": "GET",
+        "start": 1330,
+        "line": 36
+      },
+      "children": [
+        {
+          "keyword": "End Get",
+          "token": {
+            "type": "END",
+            "start": 1370,
+            "line": 38
+          }
+        },
+        {
+          "keyword": "End Get",
+          "token": {
+            "type": "GET",
+            "start": 1374,
+            "line": 38
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Set",
+      "token": {
+        "type": "SET",
+        "start": 1386,
+        "line": 39
+      },
+      "children": [
+        {
+          "keyword": "End Set",
+          "token": {
+            "type": "END",
+            "start": 1418,
+            "line": 41
+          }
+        },
+        {
+          "keyword": "End Set",
+          "token": {
+            "type": "SET",
+            "start": 1422,
+            "line": 41
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "NativeMethods/KeyState|Method|IsPressed|0": [],
+    "Texts|Event|Changed|0": [
+      {
+        "name": "Value",
+        "typeName": "EventHandler",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 16,
+          "startColumn": 8,
+          "endLine": 16,
+          "endColumn": 11,
+          "start": 1015,
+          "stop": 1018
+        }
+      },
+      {
+        "name": "Value",
+        "typeName": "EventHandler",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 19,
+          "startColumn": 8,
+          "endLine": 19,
+          "endColumn": 14,
+          "start": 1059,
+          "stop": 1065
+        }
+      }
+    ],
+    "Texts|Method|Group|0": [],
+    "Texts|Method|Items|0": [],
+    "Texts|Property|Buttons|0": [],
+    "Texts|Property|Handle|0": [
+      {
+        "name": "Value",
+        "typeName": "IntPtr",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 39,
+          "startColumn": 8,
+          "endLine": 39,
+          "endColumn": 11,
+          "start": 1387,
+          "stop": 1390
+        }
+      }
+    ],
+    "Texts|Property|Old|0": []
+  },
+  "unsupported": []
+}

@@ -1,0 +1,544 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/entities.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System",
+      "modifiers": [],
+      "typeName": "System",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 13,
+        "start": 17,
+        "stop": 29
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Twice",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 3,
+            "startColumn": 15,
+            "endLine": 3,
+            "endColumn": 22,
+            "start": 46,
+            "stop": 53
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Twice(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 31,
+          "line": 3
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 4,
+        "endColumn": 17,
+        "start": 31,
+        "stop": 79
+      }
+    },
+    {
+      "kind": "Procedure",
+      "name": "Hello",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROCEDURE Hello()",
+      "blockTokens": [
+        {
+          "type": "PROCEDURE",
+          "start": 81,
+          "line": 6
+        }
+      ],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 7,
+        "endColumn": 11,
+        "start": 81,
+        "stop": 109
+      }
+    },
+    {
+      "kind": "Namespace",
+      "name": "Fixture.Entities",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "BEGIN NAMESPACE Fixture.Entities",
+      "blockTokens": [
+        {
+          "type": "BEGIN",
+          "start": 111,
+          "line": 9
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 117,
+          "line": 9
+        },
+        {
+          "type": "END",
+          "start": 643,
+          "line": 33
+        },
+        {
+          "type": "NAMESPACE",
+          "start": 647,
+          "line": 33
+        }
+      ],
+      "span": {
+        "startLine": 9,
+        "startColumn": 0,
+        "endLine": 33,
+        "endColumn": 13,
+        "start": 111,
+        "stop": 655
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Person",
+      "namespace": "Fixture.Entities",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Person",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 149,
+          "line": 11
+        },
+        {
+          "type": "END",
+          "start": 632,
+          "line": 31
+        },
+        {
+          "type": "CLASS",
+          "start": 636,
+          "line": 31
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 4,
+        "endLine": 31,
+        "endColumn": 13,
+        "start": 149,
+        "stop": 640
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_name",
+      "parentPath": "Person",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _name AS STRING",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 170,
+          "line": 12
+        }
+      ],
+      "span": {
+        "startLine": 12,
+        "startColumn": 16,
+        "endLine": 12,
+        "endColumn": 32,
+        "start": 178,
+        "stop": 193
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Age",
+      "parentPath": "Person",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Age AS INT",
+      "blockTokens": [
+        {
+          "type": "EXPORT",
+          "start": 202,
+          "line": 13
+        }
+      ],
+      "span": {
+        "startLine": 13,
+        "startColumn": 15,
+        "endLine": 13,
+        "endColumn": 26,
+        "start": 209,
+        "stop": 219
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "counter",
+      "parentPath": "Person",
+      "modifiers": [
+        "Protected",
+        "Static"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "value": "0",
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROTECTED  STATIC  counter := 0 AS INT",
+      "blockTokens": [
+        {
+          "type": "STATIC",
+          "start": 228,
+          "line": 14
+        },
+        {
+          "type": "PROTECTED",
+          "start": 235,
+          "line": 14
+        }
+      ],
+      "span": {
+        "startLine": 14,
+        "startColumn": 23,
+        "endLine": 14,
+        "endColumn": 43,
+        "start": 243,
+        "stop": 262
+      }
+    },
+    {
+      "kind": "Constructor",
+      "name": ".ctor",
+      "parentPath": "Person",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "name",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 16,
+            "startColumn": 20,
+            "endLine": 16,
+            "endColumn": 33,
+            "start": 284,
+            "stop": 297
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CONSTRUCTOR(name AS STRING)",
+      "blockTokens": [
+        {
+          "type": "CONSTRUCTOR",
+          "start": 272,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 8,
+        "endLine": 18,
+        "endColumn": 19,
+        "start": 272,
+        "stop": 344
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Greet",
+      "parentPath": "Person",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Greet() AS STRING",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 354,
+          "line": 20
+        }
+      ],
+      "span": {
+        "startLine": 20,
+        "startColumn": 8,
+        "endLine": 21,
+        "endColumn": 36,
+        "start": 354,
+        "stop": 414
+      }
+    },
+    {
+      "kind": "Access",
+      "name": "Name",
+      "parentPath": "Person",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ACCESS Name AS STRING",
+      "blockTokens": [
+        {
+          "type": "ACCESS",
+          "start": 424,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 23,
+        "startColumn": 8,
+        "endLine": 24,
+        "endColumn": 25,
+        "start": 424,
+        "stop": 470
+      }
+    },
+    {
+      "kind": "Assign",
+      "name": "Name",
+      "parentPath": "Person",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "value",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 26,
+            "startColumn": 20,
+            "endLine": 26,
+            "endColumn": 34,
+            "start": 492,
+            "stop": 506
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "ASSIGN Name(value AS STRING)",
+      "blockTokens": [
+        {
+          "type": "ASSIGN",
+          "start": 480,
+          "line": 26
+        }
+      ],
+      "span": {
+        "startLine": 26,
+        "startColumn": 8,
+        "endLine": 27,
+        "endColumn": 27,
+        "start": 480,
+        "stop": 535
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Title",
+      "parentPath": "Person",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Title AS STRING AUTO",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 545,
+          "line": 29
+        }
+      ],
+      "span": {
+        "startLine": 29,
+        "startColumn": 8,
+        "endLine": 29,
+        "endColumn": 38,
+        "start": 545,
+        "stop": 574
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Upper",
+      "parentPath": "Person",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Upper AS STRING GET _name:ToUpper()",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 583,
+          "line": 30
+        }
+      ],
+      "span": {
+        "startLine": 30,
+        "startColumn": 8,
+        "endLine": 34,
+        "endColumn": 0,
+        "start": 583,
+        "stop": 656
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Person|Access|Name|0": [],
+    "Person|Assign|Name|0": [],
+    "Person|Constructor|.ctor|0": [],
+    "Person|Method|Greet|0": [],
+    "Person|Property|Title|0": [],
+    "Person|Property|Upper|0": [],
+    "|Function|Twice|0": [],
+    "|Procedure|Hello|0": []
+  },
+  "unsupported": []
+}

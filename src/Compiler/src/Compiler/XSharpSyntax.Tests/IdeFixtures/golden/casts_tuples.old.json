@@ -1,0 +1,649 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/casts_tuples.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 33,
+        "start": 230,
+        "stop": 262
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Casts",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "DWORD",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "LONG",
+          "paramKind": "As",
+          "span": {
+            "startLine": 5,
+            "startColumn": 15,
+            "endLine": 5,
+            "endColumn": 23,
+            "start": 279,
+            "stop": 287
+          }
+        },
+        {
+          "name": "nDword",
+          "typeName": "DWORD",
+          "paramKind": "As",
+          "span": {
+            "startLine": 5,
+            "startColumn": 26,
+            "endLine": 5,
+            "endColumn": 40,
+            "start": 290,
+            "stop": 304
+          }
+        },
+        {
+          "name": "u",
+          "typeName": "USUAL",
+          "paramKind": "As",
+          "span": {
+            "startLine": 5,
+            "startColumn": 43,
+            "endLine": 5,
+            "endColumn": 52,
+            "start": 307,
+            "stop": 316
+          }
+        },
+        {
+          "name": "element",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 5,
+            "startColumn": 55,
+            "endLine": 5,
+            "endColumn": 71,
+            "start": 319,
+            "stop": 335
+          }
+        },
+        {
+          "name": "r",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 5,
+            "startColumn": 74,
+            "endLine": 5,
+            "endColumn": 84,
+            "start": 338,
+            "stop": 348
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Casts(n AS LONG, nDword AS DWORD, u AS USUAL, element AS OBJECT, r AS OBJECT) AS DWORD",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 264,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 13,
+        "endColumn": 33,
+        "start": 264,
+        "stop": 678
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Parens",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "a",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 15,
+            "startColumn": 16,
+            "endLine": 15,
+            "endColumn": 23,
+            "start": 696,
+            "stop": 703
+          }
+        },
+        {
+          "name": "b",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 15,
+            "startColumn": 26,
+            "endLine": 15,
+            "endColumn": 33,
+            "start": 706,
+            "stop": 713
+          }
+        },
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 15,
+            "startColumn": 36,
+            "endLine": 15,
+            "endColumn": 43,
+            "start": 716,
+            "stop": 723
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Parens(a AS INT, b AS INT, n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 680,
+          "line": 15
+        }
+      ],
+      "span": {
+        "startLine": 15,
+        "startColumn": 0,
+        "endLine": 21,
+        "endColumn": 35,
+        "start": 680,
+        "stop": 883
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Tuples",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "OBJECT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "t",
+          "typeName": "OBJECT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 23,
+            "startColumn": 16,
+            "endLine": 23,
+            "endColumn": 26,
+            "start": 901,
+            "stop": 911
+          }
+        },
+        {
+          "name": "c",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 23,
+            "startColumn": 29,
+            "endLine": 23,
+            "endColumn": 36,
+            "start": 914,
+            "stop": 921
+          }
+        },
+        {
+          "name": "d",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "span": {
+            "startLine": 23,
+            "startColumn": 39,
+            "endLine": 23,
+            "endColumn": 49,
+            "start": 924,
+            "stop": 934
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Tuples(t AS OBJECT, c AS INT, d AS STRING) AS OBJECT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 885,
+          "line": 23
+        }
+      ],
+      "span": {
+        "startLine": 23,
+        "startColumn": 0,
+        "endLine": 29,
+        "endColumn": 26,
+        "start": 885,
+        "stop": 1117
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Discards",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "o",
+          "typeName": "Foo",
+          "paramKind": "As",
+          "span": {
+            "startLine": 31,
+            "startColumn": 18,
+            "endLine": 31,
+            "endColumn": 25,
+            "start": 1137,
+            "stop": 1144
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Discards(o AS Foo) AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 1119,
+          "line": 31
+        }
+      ],
+      "span": {
+        "startLine": 31,
+        "startColumn": 0,
+        "endLine": 35,
+        "endColumn": 11,
+        "start": 1119,
+        "stop": 1237
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Foo",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Foo",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 1239,
+          "line": 37
+        },
+        {
+          "type": "END",
+          "start": 1369,
+          "line": 43
+        },
+        {
+          "type": "CLASS",
+          "start": 1373,
+          "line": 43
+        }
+      ],
+      "span": {
+        "startLine": 37,
+        "startColumn": 0,
+        "endLine": 43,
+        "endColumn": 9,
+        "start": 1239,
+        "stop": 1377
+      }
+    },
+    {
+      "kind": "Property",
+      "name": "Value",
+      "parentPath": "Foo",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PROPERTY Value AS INT AUTO",
+      "blockTokens": [
+        {
+          "type": "PROPERTY",
+          "start": 1253,
+          "line": 38
+        }
+      ],
+      "span": {
+        "startLine": 38,
+        "startColumn": 4,
+        "endLine": 38,
+        "endColumn": 31,
+        "start": 1253,
+        "stop": 1279
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "TryGet",
+      "parentPath": "Foo",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "LOGIC",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "Out",
+          "span": {
+            "startLine": 40,
+            "startColumn": 18,
+            "endLine": 40,
+            "endColumn": 26,
+            "start": 1299,
+            "stop": 1307
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD TryGet(n OUT INT) AS LOGIC",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 1285,
+          "line": 40
+        }
+      ],
+      "span": {
+        "startLine": 40,
+        "startColumn": 4,
+        "endLine": 42,
+        "endColumn": 19,
+        "start": 1285,
+        "stop": 1367
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Foo|Method|TryGet|0": [],
+    "Foo|Property|Value|0": [],
+    "|Function|Casts|0": [
+      {
+        "name": "b",
+        "typeName": "BYTE",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "(BYTE) IIF(n == 0, 0, 1)",
+        "span": {
+          "startLine": 6,
+          "startColumn": 10,
+          "endLine": 6,
+          "endColumn": 46,
+          "start": 371,
+          "stop": 407
+        }
+      },
+      {
+        "name": "a",
+        "typeName": "ARRAY",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "(ARRAY) u",
+        "span": {
+          "startLine": 7,
+          "startColumn": 10,
+          "endLine": 7,
+          "endColumn": 32,
+          "start": 419,
+          "stop": 441
+        }
+      },
+      {
+        "name": "o",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "(System.Object) (OBJECT) element",
+        "span": {
+          "startLine": 8,
+          "startColumn": 8,
+          "endLine": 8,
+          "endColumn": 44,
+          "start": 451,
+          "stop": 487
+        }
+      },
+      {
+        "name": "i",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "(INT) (DWORD) n",
+        "span": {
+          "startLine": 9,
+          "startColumn": 8,
+          "endLine": 9,
+          "endColumn": 27,
+          "start": 497,
+          "stop": 516
+        }
+      },
+      {
+        "name": "p",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "(INT) SELECT()",
+        "span": {
+          "startLine": 10,
+          "startColumn": 8,
+          "endLine": 10,
+          "endColumn": 26,
+          "start": 526,
+          "stop": 544
+        }
+      },
+      {
+        "name": "s",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "(STRING) element",
+        "span": {
+          "startLine": 11,
+          "startColumn": 10,
+          "endLine": 11,
+          "endColumn": 40,
+          "start": 556,
+          "stop": 586
+        }
+      }
+    ],
+    "|Function|Discards|0": [
+      {
+        "name": "found",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 34,
+          "startColumn": 13,
+          "endLine": 34,
+          "endColumn": 25,
+          "start": 1213,
+          "stop": 1225
+        }
+      }
+    ],
+    "|Function|Parens|0": [
+      {
+        "name": "x",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "(a) - b",
+        "span": {
+          "startLine": 16,
+          "startColumn": 10,
+          "endLine": 16,
+          "endColumn": 28,
+          "start": 744,
+          "stop": 762
+        }
+      },
+      {
+        "name": "y",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "(a) + b",
+        "span": {
+          "startLine": 17,
+          "startColumn": 8,
+          "endLine": 17,
+          "endColumn": 19,
+          "start": 772,
+          "stop": 783
+        }
+      },
+      {
+        "name": "z",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "(INT) n++",
+        "span": {
+          "startLine": 20,
+          "startColumn": 8,
+          "endLine": 20,
+          "endColumn": 21,
+          "start": 835,
+          "stop": 848
+        }
+      }
+    ],
+    "|Function|Tuples|0": [
+      {
+        "name": "t3",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "TUPLE{ i1 := 1, i2 := TRUE }",
+        "span": {
+          "startLine": 24,
+          "startColumn": 8,
+          "endLine": 24,
+          "endColumn": 41,
+          "start": 956,
+          "stop": 989
+        }
+      },
+      {
+        "name": "t4",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "Tuple{123, \"abc\"}",
+        "span": {
+          "startLine": 25,
+          "startColumn": 8,
+          "endLine": 25,
+          "endColumn": 30,
+          "start": 999,
+          "stop": 1021
+        }
+      },
+      {
+        "name": "t5",
+        "typeName": "OBJECT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "TUPLE(c, d)",
+        "span": {
+          "startLine": 26,
+          "startColumn": 10,
+          "endLine": 26,
+          "endColumn": 36,
+          "start": 1033,
+          "stop": 1059
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

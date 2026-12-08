@@ -1,0 +1,179 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/oi130_locals_else_branch.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Active",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 4,
+            "startColumn": 16,
+            "endLine": 4,
+            "endColumn": 23,
+            "start": 297,
+            "stop": 304
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Active(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 281,
+          "line": 4
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 13,
+        "endColumn": 19,
+        "start": 281,
+        "stop": 529
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "After",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION After() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 538,
+          "line": 16
+        }
+      ],
+      "span": {
+        "startLine": 16,
+        "startColumn": 0,
+        "endLine": 19,
+        "endColumn": 0,
+        "start": 538,
+        "stop": 608
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "PP_ifndef",
+      "token": {
+        "type": "PP_IFNDEF",
+        "start": 257,
+        "line": 3
+      },
+      "children": [
+        {
+          "keyword": "PP_else",
+          "token": {
+            "type": "PP_ELSE",
+            "start": 379,
+            "line": 8
+          }
+        },
+        {
+          "keyword": "PP_endif",
+          "token": {
+            "type": "PP_ENDIF",
+            "start": 530,
+            "line": 14
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "|Function|Active|0": [
+      {
+        "name": "nResult",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 5,
+          "startColumn": 10,
+          "endLine": 5,
+          "endColumn": 23,
+          "start": 325,
+          "stop": 338
+        }
+      },
+      {
+        "name": "cResult",
+        "typeName": "STRING",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 10,
+          "startColumn": 10,
+          "endLine": 10,
+          "endColumn": 26,
+          "start": 437,
+          "stop": 453
+        }
+      },
+      {
+        "name": "nLen",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "SLen(c)",
+        "span": {
+          "startLine": 11,
+          "startColumn": 8,
+          "endLine": 11,
+          "endColumn": 22,
+          "start": 463,
+          "stop": 477
+        }
+      }
+    ],
+    "|Function|After|0": [
+      {
+        "name": "nAfter",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 17,
+          "startColumn": 10,
+          "endLine": 17,
+          "endColumn": 27,
+          "start": 573,
+          "stop": 590
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

@@ -1,0 +1,251 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/oi130_locals_shift.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Function",
+      "name": "Shift",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "n",
+          "typeName": "INT",
+          "paramKind": "As",
+          "span": {
+            "startLine": 4,
+            "startColumn": 15,
+            "endLine": 4,
+            "endColumn": 22,
+            "start": 328,
+            "stop": 335
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Shift(n AS INT) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 313,
+          "line": 4
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 31,
+        "endColumn": 0,
+        "start": 313,
+        "stop": 791
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "Try",
+      "token": {
+        "type": "TRY",
+        "start": 349,
+        "line": 5
+      },
+      "children": [
+        {
+          "keyword": "Catch",
+          "token": {
+            "type": "CATCH",
+            "start": 376,
+            "line": 7
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "END",
+            "start": 421,
+            "line": 9
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "TRY",
+            "start": 425,
+            "line": 9
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 433,
+        "line": 10
+      },
+      "children": [
+        {
+          "keyword": "Elseif",
+          "token": {
+            "type": "ELSEIF",
+            "start": 461,
+            "line": 12
+          }
+        },
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 578,
+            "line": 18
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Try",
+      "token": {
+        "type": "TRY",
+        "start": 482,
+        "line": 13
+      },
+      "children": [
+        {
+          "keyword": "Catch",
+          "token": {
+            "type": "CATCH",
+            "start": 513,
+            "line": 15
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "END",
+            "start": 566,
+            "line": 17
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "TRY",
+            "start": 570,
+            "line": 17
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "Try",
+      "token": {
+        "type": "TRY",
+        "start": 588,
+        "line": 19
+      },
+      "children": [
+        {
+          "keyword": "Catch",
+          "token": {
+            "type": "CATCH",
+            "start": 615,
+            "line": 21
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "END",
+            "start": 661,
+            "line": 23
+          }
+        },
+        {
+          "keyword": "End Try",
+          "token": {
+            "type": "TRY",
+            "start": 665,
+            "line": 23
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 673,
+        "line": 24
+      },
+      "children": [
+        {
+          "keyword": "Elseif",
+          "token": {
+            "type": "ELSEIF",
+            "start": 701,
+            "line": 26
+          }
+        },
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 773,
+            "line": 29
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    }
+  ],
+  "localsByEntity": {
+    "|Function|Shift|0": [
+      {
+        "name": "oError",
+        "typeName": "Exception",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 7,
+          "startColumn": 10,
+          "endLine": 7,
+          "endColumn": 28,
+          "start": 383,
+          "stop": 401
+        }
+      },
+      {
+        "name": "oError",
+        "typeName": "Exception",
+        "localKind": "As",
+        "isArray": false,
+        "span": {
+          "startLine": 21,
+          "startColumn": 10,
+          "endLine": 21,
+          "endColumn": 28,
+          "start": 622,
+          "stop": 640
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

@@ -1,0 +1,868 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/initializers_lambdas.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 33,
+        "start": 17,
+        "stop": 49
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "ValueClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS ValueClass",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 51,
+          "line": 3
+        },
+        {
+          "type": "END",
+          "start": 99,
+          "line": 5
+        },
+        {
+          "type": "CLASS",
+          "start": 103,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 5,
+        "endColumn": 9,
+        "start": 51,
+        "stop": 107
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "valueFloat",
+      "parentPath": "ValueClass",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "REAL8",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  valueFloat AS REAL8",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 72,
+          "line": 4
+        }
+      ],
+      "span": {
+        "startLine": 4,
+        "startColumn": 11,
+        "endLine": 5,
+        "endColumn": 10,
+        "start": 79,
+        "stop": 108
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Person",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "CLASS Person",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 110,
+          "line": 7
+        },
+        {
+          "type": "END",
+          "start": 458,
+          "line": 24
+        },
+        {
+          "type": "CLASS",
+          "start": 462,
+          "line": 24
+        }
+      ],
+      "span": {
+        "startLine": 7,
+        "startColumn": 0,
+        "endLine": 24,
+        "endColumn": 9,
+        "start": 110,
+        "stop": 466
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Name",
+      "parentPath": "Person",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "STRING",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Name AS STRING",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 127,
+          "line": 8
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 11,
+        "endLine": 8,
+        "endColumn": 26,
+        "start": 134,
+        "stop": 148
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "Age",
+      "parentPath": "Person",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PUBLIC  Age AS INT",
+      "blockTokens": [
+        {
+          "type": "PUBLIC",
+          "start": 153,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 9,
+        "startColumn": 11,
+        "endLine": 9,
+        "endColumn": 22,
+        "start": 160,
+        "stop": 170
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Make",
+      "parentPath": "Person",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Func<INT,INT>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Make() AS Func<INT, INT>",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 176,
+          "line": 11
+        }
+      ],
+      "span": {
+        "startLine": 11,
+        "startColumn": 4,
+        "endLine": 19,
+        "endColumn": 17,
+        "start": 176,
+        "stop": 386
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Next",
+      "parentPath": "Person",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Next() AS INT",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 392,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 4,
+        "endLine": 24,
+        "endColumn": 10,
+        "start": 392,
+        "stop": 467
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Inits",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Inits() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 469,
+          "line": 26
+        }
+      ],
+      "span": {
+        "startLine": 26,
+        "startColumn": 0,
+        "endLine": 35,
+        "endColumn": 11,
+        "start": 469,
+        "stop": 873
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Lambdas",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "list",
+          "typeName": "List<INT>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 37,
+            "startColumn": 17,
+            "endLine": 37,
+            "endColumn": 33,
+            "start": 892,
+            "stop": 908
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Lambdas(list AS List<INT>) AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 875,
+          "line": 37
+        }
+      ],
+      "span": {
+        "startLine": 37,
+        "startColumn": 0,
+        "endLine": 66,
+        "endColumn": 30,
+        "start": 875,
+        "stop": 1477
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Returns",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "Func<INT,INT>",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Returns() AS Func<INT, INT>",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 1479,
+          "line": 68
+        }
+      ],
+      "span": {
+        "startLine": 68,
+        "startColumn": 0,
+        "endLine": 72,
+        "endColumn": 6,
+        "start": 1479,
+        "stop": 1591
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "After",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION After() AS INT",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 1593,
+          "line": 74
+        }
+      ],
+      "span": {
+        "startLine": 74,
+        "startColumn": 0,
+        "endLine": 77,
+        "endColumn": 0,
+        "start": 1593,
+        "stop": 1653
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "keyword": "If",
+      "token": {
+        "type": "IF",
+        "start": 287,
+        "line": 14
+      },
+      "children": [
+        {
+          "keyword": "Endif",
+          "token": {
+            "type": "ENDIF",
+            "start": 333,
+            "line": 16
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": false
+    },
+    {
+      "keyword": "For",
+      "token": {
+        "type": "FOR",
+        "start": 1185,
+        "line": 52
+      },
+      "children": [
+        {
+          "keyword": "Next",
+          "token": {
+            "type": "NEXT",
+            "start": 1229,
+            "line": 54
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    },
+    {
+      "keyword": "Do While",
+      "token": {
+        "type": "DO",
+        "start": 1306,
+        "line": 58
+      },
+      "children": [
+        {
+          "keyword": "Do While",
+          "token": {
+            "type": "WHILE",
+            "start": 1309,
+            "line": 58
+          }
+        },
+        {
+          "keyword": "Enddo",
+          "token": {
+            "type": "ENDDO",
+            "start": 1353,
+            "line": 60
+          }
+        }
+      ],
+      "closed": true,
+      "canJump": true
+    }
+  ],
+  "localsByEntity": {
+    "Person|Method|Make|0": [
+      {
+        "name": "f",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "{ n AS INT =>",
+        "span": {
+          "startLine": 12,
+          "startColumn": 12,
+          "endLine": 12,
+          "endColumn": 29,
+          "start": 221,
+          "stop": 238
+        }
+      },
+      {
+        "name": "m",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "n * 2",
+        "span": {
+          "startLine": 13,
+          "startColumn": 18,
+          "endLine": 13,
+          "endColumn": 34,
+          "start": 258,
+          "stop": 274
+        }
+      }
+    ],
+    "Person|Method|Next|0": [
+      {
+        "name": "q",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 22,
+          "startColumn": 14,
+          "endLine": 22,
+          "endColumn": 26,
+          "start": 428,
+          "stop": 440
+        }
+      }
+    ],
+    "|Function|After|0": [
+      {
+        "name": "w",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "2",
+        "span": {
+          "startLine": 75,
+          "startColumn": 10,
+          "endLine": 75,
+          "endColumn": 22,
+          "start": 1628,
+          "stop": 1640
+        }
+      }
+    ],
+    "|Function|Inits|0": [
+      {
+        "name": "l",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "List<INT>{} {1, 2, 3}",
+        "span": {
+          "startLine": 27,
+          "startColumn": 8,
+          "endLine": 27,
+          "endColumn": 33,
+          "start": 503,
+          "stop": 528
+        }
+      },
+      {
+        "name": "a",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "List<INT>{}{1,2,3}",
+        "span": {
+          "startLine": 28,
+          "startColumn": 18,
+          "endLine": 28,
+          "endColumn": 40,
+          "start": 548,
+          "stop": 570
+        }
+      },
+      {
+        "name": "o",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "Person{}{ Name := \"x\", Age := 3 }",
+        "span": {
+          "startLine": 29,
+          "startColumn": 8,
+          "endLine": 29,
+          "endColumn": 45,
+          "start": 580,
+          "stop": 617
+        }
+      },
+      {
+        "name": "n",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "List<ValueClass>{} { ValueClass{} { valueFloat := 1.1 } }",
+        "span": {
+          "startLine": 30,
+          "startColumn": 8,
+          "endLine": 30,
+          "endColumn": 69,
+          "start": 627,
+          "stop": 688
+        }
+      },
+      {
+        "name": "d",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "Dictionary<STRING,INT>{}{ {\"a\", 1}, {\"b\", 2} }",
+        "span": {
+          "startLine": 31,
+          "startColumn": 8,
+          "endLine": 31,
+          "endColumn": 58,
+          "start": 698,
+          "stop": 748
+        }
+      },
+      {
+        "name": "t",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "CLASS{ Name := \"x\", Count := l:Count }",
+        "span": {
+          "startLine": 32,
+          "startColumn": 8,
+          "endLine": 32,
+          "endColumn": 50,
+          "start": 758,
+          "stop": 800
+        }
+      },
+      {
+        "name": "u",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "CLASS{ o, n }",
+        "span": {
+          "startLine": 33,
+          "startColumn": 8,
+          "endLine": 33,
+          "endColumn": 25,
+          "start": 810,
+          "stop": 827
+        }
+      },
+      {
+        "name": "arr",
+        "typeName": "ARRAY",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "{ 1, 2 }",
+        "span": {
+          "startLine": 34,
+          "startColumn": 10,
+          "endLine": 34,
+          "endColumn": 33,
+          "start": 839,
+          "stop": 862
+        }
+      }
+    ],
+    "|Function|Lambdas|0": [
+      {
+        "name": "f",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "{ =>",
+        "span": {
+          "startLine": 38,
+          "startColumn": 8,
+          "endLine": 38,
+          "endColumn": 16,
+          "start": 927,
+          "stop": 935
+        }
+      },
+      {
+        "name": "x",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "1",
+        "span": {
+          "startLine": 39,
+          "startColumn": 14,
+          "endLine": 39,
+          "endColumn": 26,
+          "start": 951,
+          "stop": 963
+        }
+      },
+      {
+        "name": "g",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "{|a|",
+        "span": {
+          "startLine": 42,
+          "startColumn": 8,
+          "endLine": 42,
+          "endColumn": 16,
+          "start": 996,
+          "stop": 1004
+        }
+      },
+      {
+        "name": "y",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "a",
+        "span": {
+          "startLine": 43,
+          "startColumn": 14,
+          "endLine": 43,
+          "endColumn": 26,
+          "start": 1020,
+          "stop": 1032
+        }
+      },
+      {
+        "name": "h",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "{|a, b| =>",
+        "span": {
+          "startLine": 46,
+          "startColumn": 8,
+          "endLine": 46,
+          "endColumn": 22,
+          "start": 1069,
+          "stop": 1083
+        }
+      },
+      {
+        "name": "s",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "a + b",
+        "span": {
+          "startLine": 47,
+          "startColumn": 12,
+          "endLine": 47,
+          "endColumn": 21,
+          "start": 1097,
+          "stop": 1106
+        }
+      },
+      {
+        "name": "z",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "i + 1",
+        "span": {
+          "startLine": 51,
+          "startColumn": 12,
+          "endLine": 51,
+          "endColumn": 21,
+          "start": 1167,
+          "stop": 1176
+        }
+      },
+      {
+        "name": "j",
+        "typeName": "1 TO z",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "1 TO z",
+        "span": {
+          "startLine": 52,
+          "startColumn": 16,
+          "endLine": 52,
+          "endColumn": 26,
+          "start": 1194,
+          "stop": 1204
+        }
+      },
+      {
+        "name": "k",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "{ =>",
+        "span": {
+          "startLine": 56,
+          "startColumn": 8,
+          "endLine": 56,
+          "endColumn": 16,
+          "start": 1250,
+          "stop": 1258
+        }
+      },
+      {
+        "name": "inner",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "{ p AS INT =>",
+        "span": {
+          "startLine": 57,
+          "startColumn": 12,
+          "endLine": 57,
+          "endColumn": 33,
+          "start": 1272,
+          "stop": 1293
+        }
+      },
+      {
+        "name": "after",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "2",
+        "span": {
+          "startLine": 65,
+          "startColumn": 10,
+          "endLine": 65,
+          "endColumn": 26,
+          "start": 1431,
+          "stop": 1447
+        }
+      }
+    ],
+    "|Function|Returns|0": [
+      {
+        "name": "r",
+        "typeName": "INT",
+        "localKind": "As",
+        "isArray": false,
+        "expression": "i",
+        "span": {
+          "startLine": 70,
+          "startColumn": 14,
+          "endLine": 70,
+          "endColumn": 26,
+          "start": 1556,
+          "stop": 1568
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

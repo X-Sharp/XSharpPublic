@@ -1,0 +1,372 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/vo_attributes.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System",
+      "modifiers": [],
+      "typeName": "System",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 1,
+        "startColumn": 0,
+        "endLine": 1,
+        "endColumn": 13,
+        "start": 15,
+        "stop": 27
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "AfterUsing",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "customAttributes": "[Serializable]",
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "[Serializable];\nFUNCTION AfterUsing() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 44,
+          "line": 3
+        }
+      ],
+      "span": {
+        "startLine": 2,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 28,
+        "start": 28,
+        "stop": 72
+      }
+    },
+    {
+      "kind": "Attribute",
+      "name": "[assembly:AssemblyTitle(\"VoAttributes\")]",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "[assembly: AssemblyTitle(\"VoAttributes\")]",
+      "blockTokens": [],
+      "span": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 6,
+        "endColumn": 42,
+        "start": 86,
+        "stop": 127
+      }
+    },
+    {
+      "kind": "Class",
+      "name": "Attributed",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "classType": "Core",
+      "parameters": [],
+      "customAttributes": "[Serializable]",
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "[Serializable];\nCLASS Attributed",
+      "blockTokens": [
+        {
+          "type": "CLASS",
+          "start": 145,
+          "line": 9
+        }
+      ],
+      "span": {
+        "startLine": 8,
+        "startColumn": 0,
+        "endLine": 9,
+        "endColumn": 17,
+        "start": 129,
+        "stop": 161
+      }
+    },
+    {
+      "kind": "Field",
+      "name": "_value",
+      "parentPath": "Attributed",
+      "modifiers": [
+        "Private"
+      ],
+      "typeName": "INT",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "customAttributes": "[NonSerialized]",
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "PRIVATE  _value AS INT",
+      "blockTokens": [
+        {
+          "type": "PRIVATE",
+          "start": 182,
+          "line": 10
+        }
+      ],
+      "span": {
+        "startLine": 10,
+        "startColumn": 28,
+        "endLine": 10,
+        "endColumn": 42,
+        "start": 190,
+        "stop": 203
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "DoIt",
+      "parentPath": "Attributed",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "name",
+          "typeName": "STRING",
+          "paramKind": "As",
+          "defaultValue": "\"\"",
+          "span": {
+            "startLine": 14,
+            "startColumn": 16,
+            "endLine": 14,
+            "endColumn": 35,
+            "start": 280,
+            "stop": 299
+          }
+        }
+      ],
+      "customAttributes": "/// <summary>Does it.</summary>\n    [Obsolete(\"old\")]",
+      "singleLine": false,
+      "xmlComments": "<doc> <summary>Does it.</summary>  </doc>",
+      "startOfXmlComments": 12,
+      "sourceCode": "[Obsolete(\"old\")];\n    METHOD DoIt(name := \"\" AS STRING) AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 268,
+          "line": 14
+        }
+      ],
+      "span": {
+        "startLine": 13,
+        "startColumn": 4,
+        "endLine": 15,
+        "endColumn": 15,
+        "start": 245,
+        "stop": 324
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Plain",
+      "parentPath": "Attributed",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Plain() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 330,
+          "line": 17
+        }
+      ],
+      "span": {
+        "startLine": 17,
+        "startColumn": 4,
+        "endLine": 17,
+        "endColumn": 25,
+        "start": 330,
+        "stop": 351
+      }
+    },
+    {
+      "kind": "Attribute",
+      "name": "[Obsolete]",
+      "modifiers": [],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "[Obsolete]",
+      "blockTokens": [],
+      "span": {
+        "startLine": 20,
+        "startColumn": 4,
+        "endLine": 20,
+        "endColumn": 15,
+        "start": 373,
+        "stop": 383
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Other",
+      "parentPath": "Attributed",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "METHOD Other() AS VOID",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 388,
+          "line": 21
+        }
+      ],
+      "span": {
+        "startLine": 21,
+        "startColumn": 4,
+        "endLine": 22,
+        "endColumn": 15,
+        "start": 388,
+        "stop": 425
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "Init",
+      "parentPath": "Attributed",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "customAttributes": "[Obsolete]",
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "[Obsolete];\nMETHOD Init() CLASS Attributed",
+      "blockTokens": [
+        {
+          "type": "METHOD",
+          "start": 439,
+          "line": 25
+        }
+      ],
+      "span": {
+        "startLine": 24,
+        "startColumn": 0,
+        "endLine": 26,
+        "endColumn": 16,
+        "start": 427,
+        "stop": 485
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Start",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "customAttributes": "// the entry point\n[STAThread]",
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "[STAThread]FUNCTION Start() AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 517,
+          "line": 29
+        }
+      ],
+      "span": {
+        "startLine": 29,
+        "startColumn": 0,
+        "endLine": 31,
+        "endColumn": 0,
+        "start": 506,
+        "stop": 552
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "Attributed|Method|DoIt|0": [],
+    "Attributed|Method|Init|0": [],
+    "Attributed|Method|Other|0": [],
+    "Attributed|Method|Plain|0": [],
+    "|Function|AfterUsing|0": [],
+    "|Function|Start|0": []
+  },
+  "unsupported": []
+}

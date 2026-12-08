@@ -1,0 +1,35 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/comments_only.prg",
+  "dialect": "VO",
+  "entities": [
+    {
+      "kind": "Namespace",
+      "name": "(Global Scope)",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "USUAL",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "// dialect: VO\n// TODO first task\n/* NOTE a block\n   comment */\n&& HACK old style\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 0,
+        "startColumn": 0,
+        "endLine": 5,
+        "endColumn": 0,
+        "start": 0,
+        "stop": 81
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {},
+  "unsupported": []
+}

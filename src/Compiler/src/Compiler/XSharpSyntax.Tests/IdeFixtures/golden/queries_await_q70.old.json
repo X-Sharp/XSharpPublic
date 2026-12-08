@@ -1,0 +1,126 @@
+{
+  "path": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/queries_await_q70.prg",
+  "dialect": "Core",
+  "entities": [
+    {
+      "kind": "Using",
+      "name": "System.Collections.Generic",
+      "modifiers": [],
+      "typeName": "System.Collections.Generic",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [],
+      "singleLine": true,
+      "startOfXmlComments": 0,
+      "sourceCode": "USING System.Collections.Generic\n",
+      "blockTokens": [],
+      "span": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 3,
+        "endColumn": 33,
+        "start": 274,
+        "stop": 306
+      }
+    },
+    {
+      "kind": "Function",
+      "name": "Queries",
+      "modifiers": [
+        "Public"
+      ],
+      "typeName": "VOID",
+      "interfaces": [],
+      "typeParameters": [],
+      "constraints": [],
+      "isExtension": false,
+      "isPartial": false,
+      "parameters": [
+        {
+          "name": "list",
+          "typeName": "List<STRING>",
+          "paramKind": "As",
+          "span": {
+            "startLine": 5,
+            "startColumn": 17,
+            "endLine": 5,
+            "endColumn": 36,
+            "start": 325,
+            "stop": 344
+          }
+        }
+      ],
+      "singleLine": false,
+      "startOfXmlComments": 0,
+      "sourceCode": "FUNCTION Queries(list AS List<STRING>) AS VOID",
+      "blockTokens": [
+        {
+          "type": "FUNCTION",
+          "start": 308,
+          "line": 5
+        }
+      ],
+      "span": {
+        "startLine": 5,
+        "startColumn": 0,
+        "endLine": 10,
+        "endColumn": 0,
+        "start": 308,
+        "stop": 537
+      }
+    }
+  ],
+  "blocks": [],
+  "localsByEntity": {
+    "|Function|Queries|0": [
+      {
+        "name": "typed",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "FROM c",
+        "span": {
+          "startLine": 6,
+          "startColumn": 8,
+          "endLine": 6,
+          "endColumn": 22,
+          "start": 364,
+          "stop": 378
+        }
+      },
+      {
+        "name": "sorted",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "expression": "FROM c IN list ORDERBY c:Length",
+        "span": {
+          "startLine": 7,
+          "startColumn": 8,
+          "endLine": 7,
+          "endColumn": 48,
+          "start": 422,
+          "stop": 462
+        }
+      },
+      {
+        "name": "c",
+        "typeName": "$VAR$",
+        "localKind": "Var",
+        "isArray": false,
+        "span": {
+          "startLine": 7,
+          "startColumn": 51,
+          "endLine": 7,
+          "endColumn": 51,
+          "start": 465,
+          "stop": 465
+        }
+      }
+    ]
+  },
+  "unsupported": []
+}

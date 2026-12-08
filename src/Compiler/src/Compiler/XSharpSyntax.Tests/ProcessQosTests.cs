@@ -17,7 +17,7 @@ namespace XSharp.Syntax.Tests
         [Fact]
         public void CurrentProcess_IsOptedOut()
         {
-            if (!OperatingSystem.IsWindows())
+            if (!PowerThrottling.CanQuery)
             {
                 return;
             }
@@ -57,7 +57,10 @@ namespace XSharp.Syntax.Tests
                 Assert.True(result.OptedOut);
                 Assert.Equal((long)Process.GetCurrentProcess().ProcessorAffinity, result.AffinityMask);
                 Assert.Equal(Process.GetCurrentProcess().ProcessorAffinity, child.ProcessorAffinity);
-                Assert.True(ProcessQos.IsOptedOut(child));
+                if (PowerThrottling.CanQuery)
+                {
+                    Assert.True(ProcessQos.IsOptedOut(child));
+                }
             }
             finally
             {
@@ -239,7 +242,10 @@ namespace XSharp.Syntax.Tests
             var mask = json["affinityMask"]!.GetValue<string>();
             Assert.StartsWith("0x", mask, StringComparison.Ordinal);
             Assert.Equal("0x" + ((long)Process.GetCurrentProcess().ProcessorAffinity).ToString("X"), mask);
-            Assert.True(json["ecoQosOptedOut"]!.GetValue<bool>());
+            if (PowerThrottling.CanQuery)
+            {
+                Assert.True(json["ecoQosOptedOut"]!.GetValue<bool>());
+            }
         }
     }
 }

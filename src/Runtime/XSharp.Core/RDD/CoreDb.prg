@@ -1613,6 +1613,10 @@ CLASS XSharp.CoreDb
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.UseArea_3/*" />
     STATIC METHOD UseArea(lNew AS LOGIC,rddType AS System.Type,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC) AS LOGIC
+        RETURN CoreDb.UseArea(lNew, rddType, cName, cAlias, lShare, lReadOnly, NULL, NULL)
+
+    STATIC METHOD UseArea(lNew AS LOGIC,rddType AS System.Type,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC, ;
+        restoreCursorSchema AS System.Action<IRdd>, cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL ret   := FALSE AS LOGIC
         LOCAL area  := 0    AS DWORD
@@ -1664,6 +1668,8 @@ CLASS XSharp.CoreDb
                     dboi:ReadOnly    := lReadOnly
                     dboi:Alias       := cAlias
                     dboi:Workarea    := uiArea
+                    dboi:RestoreCursorSchema := restoreCursorSchema
+                    dboi:CursorCandidateTags := cursorCandidateTags
                     oRdd:Alias        := cAlias
                     ret := oSession:SetArea(uiArea, oRdd)
                     IF (ret)

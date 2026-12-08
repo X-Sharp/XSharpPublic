@@ -678,6 +678,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL ownsAlias := FALSE AS LOGIC
             LOCAL restorePrevious := NULL AS System.Action
             LOCAL oldTemporaryPath := "" AS STRING
+            LOCAL createFailure := NULL AS Exception
             TRY
                 VAR previous := SqlWorkarea.TryGetRdd(cAlias)
                 IF previous != NULL
@@ -709,16 +710,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         ENDIF
                     NEXT
                     ApplyCursorFieldNames(rdd, fields)
+                    DbInfo(DBI_ISTEMPORARY, TRUE)
                     CreateCandidateTags(rdd, cFullPath, keys)
                     IF rdd IS IVfpWriteRules VAR rules
                         rules:RecordRuleProperties := recordProperties
                     ENDIF
-                    DbInfo(DBI_ISTEMPORARY, TRUE)
                 ENDIF
                 initialized := TRUE
                 IF !String.IsNullOrEmpty(oldTemporaryPath)
                     SqlTableFiles.CloseAndDeleteCursor("", oldTemporaryPath)
                 ENDIF
+            CATCH failure AS Exception
+                createFailure := failure
+                THROW
             FINALLY
                 IF !initialized
                     TRY
@@ -732,6 +736,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     FINALLY
                         TRY
                             restorePrevious?:Invoke()
+                        CATCH recoveryFailure AS Exception
+                            IF createFailure != NULL
+                                THROW AggregateException{"Could not restore the previous cursor", createFailure, recoveryFailure}
+                            ENDIF
+                            THROW
                         FINALLY
                             areaScope:Restore()
                         END TRY
@@ -950,9 +959,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR readOnly := (LOGIC)rdd:Info(DBI_READONLY, NULL)
         VAR temporary := rdd:Info(DBI_ISTEMPORARY, NULL)
         VAR originalSchema := ReadSqlSchema(rdd)
+        VAR candidateTags := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
         LOCAL properties := NULL AS DatabasePropertyCollection[]
         LOCAL recordRules := NULL AS DatabasePropertyCollection
         IF temporary IS LOGIC VAR isTemporary .AND. isTemporary
+            VAR count := Convert.ToInt32(rdd:OrderInfo(DBOI_ORDERCOUNT, DbOrderInfo{}))
+            FOR LOCAL index := 1 AS INT TO count
+                VAR order := DbOrderInfo{}
+                order:Order := index
+                IF rdd:OrderInfo((DWORD)DbOrder_Info.DBOI_CANDIDATE, order) IS LOGIC VAR candidate .AND. candidate
+                    candidateTags:Add((STRING)rdd:OrderInfo(DBOI_NAME, order))
+                ENDIF
+            NEXT
             properties := Enumerable.Range(1, rdd:FieldCount):Select({ position => rdd:GetField(position):Properties }):ToArray()
             IF rdd IS IVfpWriteRules VAR originalRules
                 recordRules := originalRules:RecordRuleProperties
@@ -962,7 +980,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR restored := SqlWorkarea.TryGetRdd(aliasName)
             IF restored == NULL
                 SqlWorkarea.SelectAreaFast(area)
-                IF !DbUseArea(FALSE, driver, path, aliasName, shared, readOnly)
+                LOCAL opened AS LOGIC
+                IF candidateTags:Count != 0
+                    opened := CoreDb.UseArea(FALSE, rdd:GetType(), path, aliasName, shared, readOnly, ;
+                        { cursor => ApplyCursorFieldNames(cursor, originalSchema) }, candidateTags)
+                ELSE
+                    opened := DbUseArea(FALSE, driver, path, aliasName, shared, readOnly)
+                ENDIF
+                IF !opened
                     THROW Error{"Could not restore table " + aliasName}
                 ENDIF
                 restored := SqlWorkarea.GetRddRequired(aliasName, "restored table")

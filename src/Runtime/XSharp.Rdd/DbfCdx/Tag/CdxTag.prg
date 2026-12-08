@@ -162,7 +162,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_Unique        := SELF:Options:HasFlag(CdxOptions.Unique)
             // Both legacy custom tags and VFP candidate tags use this bit.
             SELF:Candidate      := SELF:_oRdd IS DBFVFP VAR fox .AND. SELF:OrderBag:Structural .AND. ;
-                SELF:Options:HasFlag(CdxOptions.Custom) .AND. (SELF:Candidate .OR. fox.IsCatalogCandidateTag(SELF:OrderName))
+                SELF:Options:HasFlag(CdxOptions.Custom) .AND. ;
+                (SELF:Candidate .OR. fox.IsCursorCandidateTag(SELF:OrderName) .OR. fox.IsCatalogCandidateTag(SELF:OrderName))
             SELF:_Custom        := SELF:Options:HasFlag(CdxOptions.Custom) .AND. !SELF:Candidate
             SELF:_Conditional   := SELF:Options:HasFlag(CdxOptions.HasFor)
             SELF:_NullableKey   := SELF:Options:HasFlag(CdxOptions.VFP_Nullable)

@@ -234,7 +234,17 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             IF SELF:_Header:Version:IsVfp()
                 SELF:_ReadDbcInfo()
             ENDIF
-            IF XSharp.RuntimeState.AutoOpen
+            info:RestoreCursorSchema?:Invoke(SELF)
+            info:RestoreCursorSchema := NULL
+            IF info:CursorCandidateTags != NULL .AND. info:CursorCandidateTags:Count != 0
+                SELF:OpenProductionIndex(info)
+                FOREACH VAR name IN info:CursorCandidateTags
+                    IF !SELF:_indexList:Bags:Any({bag => bag:Structural .AND. ;
+                        bag:Tags:Any({tag => tag:Candidate .AND. String.Equals(tag:OrderName, name, StringComparison.OrdinalIgnoreCase)})})
+                        THROW Error{"Could not restore cursor key " + name}
+                    ENDIF
+                NEXT
+            ELSEIF XSharp.RuntimeState.AutoOpen
                 SELF:OpenProductionIndex(info)
                 IF RuntimeState.LastRddError != NULL
                     lOk := FALSE
@@ -764,6 +774,19 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         RETURN SELF:IsPrimaryTag(tag) .OR. (SELF:oDbcTable != NULL .AND. ;
             SELF:oDbcTable:Indexes:Any({entry => String.Equals(entry:ObjectName, tag, StringComparison.OrdinalIgnoreCase) .AND. ;
                 entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)}))
+
+    INTERNAL METHOD IsCursorCandidateTag(tag AS STRING) AS LOGIC
+        RETURN SELF:OpenInfo:CursorCandidateTags != NULL .AND. SELF:OpenInfo:CursorCandidateTags:Contains(tag)
+
+    OVERRIDE METHOD OrderCreate(info AS DbOrderCreateInfo) AS LOGIC
+        VAR created := SUPER:OrderCreate(info)
+        IF created .AND. info:Candidate .AND. SELF:DeleteOnClose .AND. info:Order IS STRING VAR name
+            IF SELF:OpenInfo:CursorCandidateTags == NULL
+                SELF:OpenInfo:CursorCandidateTags := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+            ENDIF
+            SELF:OpenInfo:CursorCandidateTags:Add(name)
+        ENDIF
+        RETURN created
 
     PRIVATE METHOD EnsureStructuralIndex() AS VOID
         IF !SELF:IsOpen .OR. SELF:oDbcTable == NULL .OR. ;

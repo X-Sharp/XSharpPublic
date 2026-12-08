@@ -87,7 +87,7 @@ FUNCTION TestCreateKeys() AS VOID
     CATCH ex AS Error
         Xunit.Assert.Equal(1580u, ex:SubCode)
     END TRY
-    CREATE CURSOR keyrows (id I NULL UNIQUE, qty I DEFAULT 5, UNIQUE STR(qty, 8) TAG qtykey)
+    CREATE CURSOR keyrows (id I NULL UNIQUE, quantity_value I DEFAULT 5, UNIQUE STR(quantity_value, 8) TAG qtykey)
     INSERT INTO keyrows VALUES (1, 7)
     INSERT INTO keyrows (id) VALUES (2)
     TRY
@@ -104,7 +104,7 @@ FUNCTION TestCreateKeys() AS VOID
     END TRY
     Xunit.Assert.Equal(2, (INT)RecCount())
     TRY
-        UPDATE keyrows SET id = 3, qty = 7 WHERE id == 2
+        UPDATE keyrows SET id = 3, quantity_value = 7 WHERE id == 2
         Xunit.Assert.True(FALSE, "Expected duplicate expression key rejection")
     CATCH ex AS Error
         Xunit.Assert.Equal(1884u, ex:SubCode)
@@ -112,7 +112,7 @@ FUNCTION TestCreateKeys() AS VOID
     GO 2
     Xunit.Assert.Equal(2, (INT)FieldGet(1))
     Xunit.Assert.Equal(5, (INT)FieldGet(2))
-    UPDATE keyrows SET qty = 5 WHERE id == 2
+    UPDATE keyrows SET quantity_value = 5 WHERE id == 2
     GO 1
     DELETE
     SetDeleted(TRUE)
@@ -124,13 +124,42 @@ FUNCTION TestCreateKeys() AS VOID
     END TRY
     SetDeleted(FALSE)
     Xunit.Assert.True(OrdListRebuild())
+    INDEX ON id TAG manualkey CUSTOM
+    GO 2
+    VAR oldPath := (STRING)DbInfo(DBI_FULLPATH)
+    CREATE CURSOR rollback_peer (id I)
+    VAR autoOpen := RuntimeState.AutoOpen
     TRY
+        RuntimeState.AutoOpen := FALSE
         CREATE CURSOR keyrows (id I, UNIQUE missing_key TAG badkey)
         Xunit.Assert.True(FALSE, "Expected invalid key expression")
     CATCH AS Error
+        Xunit.Assert.Equal("ROLLBACK_PEER", Alias())
         Xunit.Assert.True(Used("keyrows"))
         Xunit.Assert.Equal(2, (INT)RecCount("keyrows"))
+    FINALLY
+        RuntimeState.AutoOpen := autoOpen
     END TRY
+    SELECT keyrows
+    Xunit.Assert.Equal(2, (INT)RecNo())
+    Xunit.Assert.True((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CUSTOM, NIL, "manualkey"))
+    TRY
+        INSERT INTO keyrows VALUES (2, 8)
+        Xunit.Assert.True(FALSE, "Expected restored field key to reject the duplicate")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    TRY
+        INSERT INTO keyrows VALUES (3, 5)
+        Xunit.Assert.True(FALSE, "Expected restored expression key to reject the duplicate")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    INSERT INTO keyrows VALUES (3, 8)
+    CREATE CURSOR keyrows (replacement I)
+    Xunit.Assert.Equal(0, (INT)RecCount())
+    Xunit.Assert.False(System.IO.File.Exists(oldPath))
+    Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.ChangeExtension(oldPath, ".cdx")))
 
     TRY
         CREATE TABLE ambiguous_key FREE (id I UNIQUE)

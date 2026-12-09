@@ -36,9 +36,13 @@ namespace XSharp.Syntax.Shared
             internal string? Crash;
         }
 
-        /// <summary>The reference lexer of <see cref="CheckFile"/>: the compiler's ANTLR lexer.</summary>
+        /// <summary>The reference lexer of <see cref="CheckFile"/>: always the old engine, whatever the lexer mode of <paramref name="options"/> is.</summary>
         internal static XSharpLexer OldLexer(string text, XSharpParseOptions options, string fileName)
-            => XSharpLexer.Create(text, fileName, options);
+        {
+            var lexer = XSharpLexer.Create(text, fileName, options);
+            lexer.ForceOldEngine = true;
+            return lexer;
+        }
 
         /// <summary>
         /// The token parity of one file: <paramref name="fileName"/> is the name both lexers get (the preprocessor's file name,

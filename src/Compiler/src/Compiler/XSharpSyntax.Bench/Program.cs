@@ -45,6 +45,9 @@ namespace XSharp.Syntax.Bench
     /// --udc-build-time &lt;folder|corpus|fixtures&gt; --out &lt;json&gt; [--nostddefs] [--runs &lt;n&gt;] [--only native|antlr] [--affinity &lt;mask&gt;]
     /// (UdcBuildMeasure): the UDC rule-set builds in a warm process, uncached, with both lexers: the header layers with a warm
     /// and with an emptied include cache, and the file layer of every file with directives; medians.
+    /// --compiler-lex-time &lt;folder|corpus|fixtures&gt; --out &lt;json&gt; [--runs &lt;n&gt;] [--dialect ...] [--nostddefs] [--affinity &lt;mask&gt;]
+    /// (CompilerLexMeasure): the time of XSharpLexer.Create(...).GetTokenStream() with LexerMode antlr and native, the engines
+    /// alternating, medians of the passes; JSON files, oldMs, nativeMs, ratio (oldMs / nativeMs).
     /// --native-lexer on|off (default on): the lexer of the new parser in --facade-walk, --skim-check, --all and --keystroke-only
     /// (the net48 children get lexer=native or lexer=antlr).
     /// Optional: --out &lt;file&gt;, --seed &lt;n&gt;, --affinity &lt;hex mask&gt; (pins the bench to the mask at once and holds it and its
@@ -53,7 +56,7 @@ namespace XSharp.Syntax.Bench
     /// </summary>
     public static class Program
     {
-        private const string Usage = "usage: XSharp.Syntax.Bench --all | --incremental-only [--diagnose-fallbacks] [--attach-to <results.json> [--note <text>]] | --antlr-only --reason <text> | --keystroke-only [--edits <n>] [--code-analysis <dll>] [--net48] | --micro <glob> | --write-keystroke-docs <dir> [--edits <n>] [--seed <n>] | --prepare-probe <dir> [--code-analysis <dll>] | --analyze-vs-log <log> [--log-old <log>] --out <json> | --facade-walk <folder> [--dialect Core|VO] --out <json> | --skim-check <folder|corpus> --out <json> [--dialect Core|VO] [--nostddefs] | --pp-dump <list> --out <dir> | --udc-rules --out <json> | --lex-measure <folder|corpus> [--dialect D] [--nostddefs] [--runs <n>] --out <json> | --lex-parity <folder|corpus|fixtures> --out <json> [--dialect own|Core|VO|Vulcan|Harbour|XPP|FoxPro|all] [--nostddefs] [--slice-every <n>] | --udc-parity <folder|corpus|fixtures> --out <json> [--dialect D|all] [--nostddefs] [--all-statements] | --token-parity <folder|corpus|fixtures> --out <json> [--dialect D|all] [--nostddefs] | --antlrlex-sites <folder|corpus|fixtures> --out <json> [--nostddefs] | --udc-match-time <folder|corpus|fixtures> --out <json> [--nostddefs] [--runs <n>]; all: [--out <file>] [--seed <n>] [--affinity <hex mask>]; --facade-walk, --skim-check, --all, --keystroke-only: [--native-lexer on|off]";
+        private const string Usage = "usage: XSharp.Syntax.Bench --all | --incremental-only [--diagnose-fallbacks] [--attach-to <results.json> [--note <text>]] | --antlr-only --reason <text> | --keystroke-only [--edits <n>] [--code-analysis <dll>] [--net48] | --micro <glob> | --write-keystroke-docs <dir> [--edits <n>] [--seed <n>] | --prepare-probe <dir> [--code-analysis <dll>] | --analyze-vs-log <log> [--log-old <log>] --out <json> | --facade-walk <folder> [--dialect Core|VO] --out <json> | --skim-check <folder|corpus> --out <json> [--dialect Core|VO] [--nostddefs] | --pp-dump <list> --out <dir> | --udc-rules --out <json> | --lex-measure <folder|corpus> [--dialect D] [--nostddefs] [--runs <n>] --out <json> | --lex-parity <folder|corpus|fixtures> --out <json> [--dialect own|Core|VO|Vulcan|Harbour|XPP|FoxPro|all] [--nostddefs] [--slice-every <n>] | --udc-parity <folder|corpus|fixtures> --out <json> [--dialect D|all] [--nostddefs] [--all-statements] | --token-parity <folder|corpus|fixtures> --out <json> [--dialect D|all] [--nostddefs] | --antlrlex-sites <folder|corpus|fixtures> --out <json> [--nostddefs] | --udc-match-time <folder|corpus|fixtures> --out <json> [--nostddefs] [--runs <n>] | --compiler-lex-time <folder|corpus|fixtures> --out <json> [--dialect D|all] [--nostddefs] [--runs <n>]; all: [--out <file>] [--seed <n>] [--affinity <hex mask>]; --facade-walk, --skim-check, --all, --keystroke-only: [--native-lexer on|off]";
 
         public static int Main(string[] args)
         {
@@ -141,6 +144,11 @@ namespace XSharp.Syntax.Bench
                 // the lex and parse times and the allocation of both lexers per file; counts and times only
                 return LexMeasure.Execute(args);
             }
+            if (Has(args, "--compiler-lex-time"))
+            {
+                // the compiler's lex step (XSharpLexer.Create(...).GetTokenStream()), LexerMode antlr against native
+                return CompilerLexMeasure.Execute(args);
+            }
             if (Has(args, "--lex-parity"))
             {
                 // the parity gate of the native lexer, token by token; counts only in the JSON
@@ -180,6 +188,23 @@ namespace XSharp.Syntax.Bench
             {
                 // the compiler-mode preprocessor output per file, for the compiler-unchanged comparison
                 return PreprocessorDump.Execute(args);
+            }
+            if (Has(args, "--bridge-trees"))
+            {
+                // compiler bridge: the bridged tree of the new parser against ANTLR's, unit by unit
+                return Bridge.BridgeTrees.Execute(args);
+            }
+            if (Has(args, "--bridge-dump"))
+            {
+                return Bridge.BridgeTrees.Dump(args);
+            }
+            if (Has(args, "--bridge-selftest"))
+            {
+                return Bridge.SelfTest.Execute(args);
+            }
+            if (Has(args, "--bridge-cost"))
+            {
+                return Bridge.CostSplit.Execute(args);
             }
             if (Has(args, "--udc-rules"))
             {

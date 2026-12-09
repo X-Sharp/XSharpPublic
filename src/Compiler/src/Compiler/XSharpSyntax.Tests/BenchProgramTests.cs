@@ -177,6 +177,44 @@ namespace XSharp.Syntax.Tests
             }
         }
 
+        /// <summary>
+        /// --compiler-lex-time on the fixtures writes the file count, the two times and their ratio (XSharpLexer.Create(...).GetTokenStream()
+        /// with LexerMode antlr and native), no path; --runs 0 or a missing --out is a usage error.
+        /// </summary>
+        [Fact]
+        public void CompilerLexTime_Fixtures_JsonShape()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "xs-compiler-lex-time-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var json = Path.Combine(dir, "out", "lex.json");
+                Assert.Equal(0, Program.Main(new[] { "--compiler-lex-time", "fixtures", "--runs", "1", "--out", json }));
+
+                var text = File.ReadAllText(json);
+                var result = System.Text.Json.Nodes.JsonNode.Parse(text)!.AsObject();
+                Assert.True(result["files"]!.GetValue<int>() > 0);
+                Assert.Equal(0, result["failed"]!.GetValue<int>());
+                Assert.True(result["oldMs"]!.GetValue<double>() > 0);
+                Assert.True(result["nativeMs"]!.GetValue<double>() > 0);
+                Assert.True(result["ratio"]!.GetValue<double>() > 0);
+                Assert.Equal(1, result["runs"]!.GetValue<int>());
+                // runs 1 is rounded up to one pair of passes (one pass per order of the engines)
+                Assert.Equal(2, result["passes"]!.GetValue<int>());
+                Assert.Equal(1, result["pairRatios"]!.AsArray().Count);
+                Assert.DoesNotContain(".prg", text, StringComparison.OrdinalIgnoreCase);
+
+                Assert.Equal(2, Program.Main(new[] { "--compiler-lex-time", "fixtures", "--runs", "0", "--out", json }));
+                Assert.Equal(2, Program.Main(new[] { "--compiler-lex-time", "fixtures" }));
+            }
+            finally
+            {
+                if (Directory.Exists(dir))
+                {
+                    Directory.Delete(dir, recursive: true);
+                }
+            }
+        }
+
         [Fact]
         public void LexMeasure_BadArguments_ExitCode2()
         {

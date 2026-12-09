@@ -1,0 +1,1395 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+#nullable enable
+using System;
+using System.Collections.Generic;
+using Microsoft.CodeAnalysis;
+using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+using Antlr4.Runtime;
+using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
+
+namespace XSharp.Syntax.Bridge
+{
+    using XSharp.Syntax.InternalSyntax;
+    using CoreSyntax = Microsoft.CodeAnalysis.Syntax.InternalSyntax;
+
+    /// <summary>The bridge for expressions (XSharp.g4 expression, primary, boundExpression, aliasExpression, argument lists, codeblocks).</summary>
+    internal sealed partial class ContextBridge
+    {
+        // XSharp.g4 literalValue
+        private static readonly HashSet<int> s_literal = new HashSet<int>
+        {
+            XSharpLexer.TRUE_CONST, XSharpLexer.FALSE_CONST, XSharpLexer.CHAR_CONST, XSharpLexer.STRING_CONST, XSharpLexer.ESCAPED_STRING_CONST,
+            XSharpLexer.INTERPOLATED_STRING_CONST, XSharpLexer.INCOMPLETE_STRING_CONST, XSharpLexer.BRACKETED_STRING_CONST, XSharpLexer.SYMBOL_CONST,
+            XSharpLexer.HEX_CONST, XSharpLexer.BIN_CONST, XSharpLexer.BINARY_CONST, XSharpLexer.REAL_CONST, XSharpLexer.INT_CONST, XSharpLexer.INVALID_NUMBER,
+            XSharpLexer.DATE_CONST, XSharpLexer.DATETIME_CONST, XSharpLexer.NIL, XSharpLexer.NULL, XSharpLexer.NULL_ARRAY, XSharpLexer.NULL_CODEBLOCK,
+            XSharpLexer.NULL_DATE, XSharpLexer.NULL_OBJECT, XSharpLexer.NULL_PSZ, XSharpLexer.NULL_PTR, XSharpLexer.NULL_STRING, XSharpLexer.NULL_SYMBOL,
+            XSharpLexer.NULL_FOX,
+        };
+
+        /// <summary>A <c>primary</c> alternative inside a <c>primaryExpression</c>.</summary>
+        private (XP.PrimaryExpressionContext Outer, T Inner) Primary<T>(ParserRuleContext parent) where T : XP.PrimaryContext
+        {
+            var outer = Enter<XP.PrimaryExpressionContext>(parent);
+            var inner = Enter<T>(outer);
+            outer.Expr = inner;
+            return (outer, inner);
+        }
+
+        private XP.ExpressionContext Done<T>(XP.PrimaryExpressionContext outer, T inner) where T : ParserRuleContext
+        {
+            Exit(inner);
+            return Exit(outer);
+        }
+
+        /// <summary>XSharp.g4 <c>expression</c>.</summary>
+        private XP.ExpressionContext Expr(ParserRuleContext parent, ExpressionSyntax expr)
+        {
+            // deep input: InsufficientExecutionStackException, a fallback to ANTLR in the compiler (CompilerBridge.TryParse)
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+            switch (expr)
+            {
+                case BinaryExpressionSyntax b when TypeOf(b.OperatorToken) == XSharpLexer.ALIAS:
+                    return Aliased(parent, b);
+                case BinaryExpressionSyntax b:
+                    {
+                        var ctx = Enter<XP.BinaryExpressionContext>(parent);
+                        ctx.Left = Expr(ctx, b.Left);
+                        if ((XsSyntaxKind)b.OperatorToken.RawKind == XsSyntaxKind.RSHIFT)
+                        {
+                            // '>' '>' (one RSHIFT token in the new tree): Op=GT Gt=GT
+                            ctx.Op = MatchPairFirst(ctx, b.OperatorToken);
+                            ctx.Gt = MatchPairSecond(ctx);
+                        }
+                        else
+                        {
+                            ctx.Op = Match(ctx, b.OperatorToken);
+                        }
+                        ctx.Right = Expr(ctx, b.Right);
+                        return Exit(ctx);
+                    }
+                case AssignmentExpressionSyntax a:
+                    {
+                        var ctx = Enter<XP.AssignmentExpressionContext>(parent);
+                        ctx.Left = Expr(ctx, a.Left);
+                        ctx.Op = Match(ctx, a.OperatorToken);
+                        ctx.Right = Expr(ctx, a.Right);
+                        return Exit(ctx);
+                    }
+                case UnaryExpressionSyntax u when TypeOf(u.OperatorToken) == XSharpLexer.AMP:
+                    return Macro(parent, u);
+                case UnaryExpressionSyntax u:
+                    {
+                        var ctx = Enter<XP.PrefixExpressionContext>(parent);
+                        ctx.Op = Match(ctx, u.OperatorToken);
+                        ctx.Expr = Expr(ctx, u.Operand);
+                        return Exit(ctx);
+                    }
+                case PostfixUnaryExpressionSyntax p:
+                    {
+                        var ctx = Enter<XP.PostfixExpressionContext>(parent);
+                        ctx.Expr = Expr(ctx, p.Operand);
+                        ctx.Op = Match(ctx, p.OperatorToken);
+                        return Exit(ctx);
+                    }
+                case AwaitExpressionSyntax aw:
+                    {
+                        var ctx = Enter<XP.AwaitExpressionContext>(parent);
+                        ctx.Op = Match(ctx, aw.AwaitKeyword);
+                        ctx.Expr = Expr(ctx, aw.Expression);
+                        return Exit(ctx);
+                    }
+                case InvocationExpressionSyntax inv:
+                    return Invocation(parent, inv);
+                case MemberAccessExpressionSyntax m when m.Name is UnaryExpressionSyntax late && TypeOf(late.OperatorToken) == XSharpLexer.AMP:
+                    {
+                        // Left=expression Op=(DOT|COLON|DOTCOLON) AMP (Name=identifierName | LPAREN Right=expression RPAREN) #accessMemberLate
+                        var ctx = Enter<XP.AccessMemberLateContext>(parent);
+                        ctx.Left = Expr(ctx, m.Expression);
+                        ctx.Op = Match(ctx, m.OperatorToken);
+                        LateMember(ctx, late);
+                        return Exit(ctx);
+                    }
+                case MemberAccessExpressionSyntax m when TypeOf(m.OperatorToken) == XSharpLexer.DOT && HasAliasQualifiedBase(m):
+                    {
+                        // GLOBAL::A.B.C: ANTLR's nameExpression cannot start with GLOBAL::, so the whole dotted name is a #typeExpression
+                        var (outer, inner) = Primary<XP.TypeExpressionContext>(parent);
+                        var tn = Enter<XP.TypeNameContext>(inner);
+                        tn.Name = NameFromExpr(tn, m);
+                        inner.Type = Exit(tn);
+                        return Done(outer, inner);
+                    }
+                case MemberAccessExpressionSyntax m:
+                    {
+                        var ctx = Enter<XP.AccessMemberContext>(parent);
+                        ctx.Expr = Expr(ctx, m.Expression);
+                        ctx.Op = Match(ctx, m.OperatorToken);
+                        ctx.Name = SimpleName(ctx, m.Name);
+                        return Exit(ctx);
+                    }
+                case ImplicitMemberAccessExpressionSyntax im when im.Name is UnaryExpressionSyntax late && TypeOf(late.OperatorToken) == XSharpLexer.AMP:
+                    {
+                        // Op=(DOT|COLON|COLONCOLON) AMP (Name=identifierName | LPAREN Right=expression RPAREN) #accessMemberLate
+                        var ctx = Enter<XP.AccessMemberLateContext>(parent);
+                        ctx.Op = Match(ctx, im.OperatorToken);
+                        LateMember(ctx, late);
+                        return Exit(ctx);
+                    }
+                case ImplicitMemberAccessExpressionSyntax im:
+                    {
+                        var ctx = Enter<XP.AccessMemberContext>(parent);
+                        ctx.Op = Match(ctx, im.OperatorToken);
+                        ctx.Name = SimpleName(ctx, im.Name);
+                        return Exit(ctx);
+                    }
+                case ElementAccessExpressionSyntax ea:
+                    {
+                        var ctx = Enter<XP.ArrayAccessContext>(parent);
+                        ctx.Expr = Expr(ctx, ea.Expression);
+                        Match(ctx, ea.OpenBracketToken);
+                        ctx.ArgList = BracketedArgumentList(ctx, ea.Arguments);
+                        Match(ctx, ea.CloseBracketToken);
+                        return Exit(ctx);
+                    }
+                case ConditionalAccessExpressionSyntax ca:
+                    {
+                        var ctx = Enter<XP.CondAccessExprContext>(parent);
+                        ctx.Left = Expr(ctx, ca.Expression);
+                        ctx.Op = Match(ctx, ca.QuestionToken);
+                        ctx.Right = Bound(ctx, ca.WhenNotNull);
+                        return Exit(ctx);
+                    }
+                case CastExpressionSyntax c:
+                    {
+                        var ctx = Enter<XP.TypeCastContext>(parent);
+                        Match(ctx, c.OpenParenToken);
+                        ctx.Type = Datatype(ctx, c.Type);
+                        Match(ctx, c.CloseParenToken);
+                        ctx.Expr = Expr(ctx, c.Expression);
+                        return Exit(ctx);
+                    }
+                case IsPatternExpressionSyntax ip:
+                    {
+                        var ctx = Enter<XP.TypeCheckExpressionContext>(parent);
+                        ctx.Expr = Expr(ctx, ip.Expression);
+                        ctx.Op = Match(ctx, ip.IsKeyword);
+                        ctx.Not = MatchOpt(ctx, ip.NotKeyword);
+                        if (Present(ip.NullKeyword))
+                        {
+                            ctx.Null = Match(ctx, ip.NullKeyword);
+                        }
+                        else
+                        {
+                            ctx.Type = Datatype(ctx, ip.Type!);
+                            if (Present(ip.VarKeyword))
+                            {
+                                Match(ctx, ip.VarKeyword);
+                                ctx.Id = Varidentifier(ctx, default, default, ip.Designation);
+                            }
+                        }
+                        return Exit(ctx);
+                    }
+                case AsTypeExpressionSyntax at:
+                    {
+                        var ctx = Enter<XP.TypeCheckExpressionContext>(parent);
+                        ctx.Expr = Expr(ctx, at.Expression);
+                        ctx.Op = Match(ctx, at.AsTypeKeyword);
+                        ctx.Type = Datatype(ctx, at.Type);
+                        return Exit(ctx);
+                    }
+                case StackAllocExpressionSyntax sa:
+                    {
+                        var ctx = Enter<XP.StackAllocExpressionContext>(parent);
+                        ctx.Op = Match(ctx, sa.StackAllocKeyword);
+                        ctx.Expr = Expr(ctx, sa.Expression);
+                        return Exit(ctx);
+                    }
+                default:
+                    return PrimaryOf(parent, expr);
+            }
+        }
+
+        /// <summary>The <c>primary</c> alternatives that are not a call form.</summary>
+        private XP.ExpressionContext PrimaryOf(ParserRuleContext parent, ExpressionSyntax expr)
+        {
+            switch (expr)
+            {
+                case LiteralExpressionSyntax lit when s_literal.Contains(TypeOf(lit.Token)):
+                    {
+                        var (outer, inner) = Primary<XP.LiteralExpressionContext>(parent);
+                        var lv = Enter<XP.LiteralValueContext>(inner);
+                        lv.Token = Match(lv, lit.Token);
+                        inner.Literal = Exit(lv);
+                        return Done(outer, inner);
+                    }
+                case ParserLiteralExpressionSyntax pl:
+                    {
+                        // parserLiteralValue: Year=INT_CONST DOT Month=INT_CONST DOT Day=INT_CONST
+                        //   | LCURLY EXP Year MINUS Month MINUS Day (Hours (COLON Minutes (COLON Seconds)?)?)? .*? RCURLY
+                        var (outer, inner) = Primary<XP.ParserLiteralExpressionContext>(parent);
+                        var lv = Enter<XP.ParserLiteralValueContext>(inner);
+                        var t = pl.Tokens;
+                        var m = new List<IToken>();
+                        foreach (var token in t)
+                        {
+                            m.Add(Match(lv, token));
+                        }
+                        if (TypeOf(t[0]) == XSharpLexer.INT_CONST)
+                        {
+                            (lv.Year, lv.Month, lv.Day) = (m[0], m[2], m[4]);
+                        }
+                        else
+                        {
+                            (lv.Year, lv.Month, lv.Day) = (m[2], m[4], m[6]);
+                            if (m.Count > 8 && m[7].Type == XSharpLexer.INT_CONST)
+                            {
+                                lv.Hours = m[7];
+                                if (m.Count > 10 && m[8].Type == XSharpLexer.COLON && m[9].Type == XSharpLexer.INT_CONST)
+                                {
+                                    lv.Minutes = m[9];
+                                    if (m.Count > 12 && m[10].Type == XSharpLexer.COLON && m[11].Type == XSharpLexer.INT_CONST)
+                                    {
+                                        lv.Seconds = m[11];
+                                    }
+                                }
+                            }
+                        }
+                        inner.Literal = Exit(lv);
+                        return Done(outer, inner);
+                    }
+                case NameExpressionSyntax n:
+                    return NamePrimary(parent, n.Identifier, n);
+                case GenericNameSyntax g:
+                    {
+                        var (outer, inner) = Primary<XP.NameExpressionContext>(parent);
+                        inner.Name = SimpleName(inner, g);
+                        return Done(outer, inner);
+                    }
+                case PredefinedTypeSyntax p:
+                    return NamePrimary(parent, p.Keyword, p);
+                case QualifiedNameSyntax q:
+                    {
+                        // A.B<T> as an expression: ANTLR reads an accessMember chain over a nameExpression
+                        var ctx = Enter<XP.AccessMemberContext>(parent);
+                        ctx.Expr = Expr(ctx, q.Left);
+                        ctx.Op = Match(ctx, q.DotToken);
+                        ctx.Name = SimpleName(ctx, q.Right);
+                        return Exit(ctx);
+                    }
+                case IdentifierNameSyntax idn:
+                    return NamePrimary(parent, idn.Identifier, idn);
+                case AliasQualifiedNameSyntax aq:
+                    {
+                        var (outer, inner) = Primary<XP.TypeExpressionContext>(parent);
+                        var tn = Enter<XP.TypeNameContext>(inner);
+                        tn.Name = Name(tn, aq);
+                        inner.Type = Exit(tn);
+                        return Done(outer, inner);
+                    }
+                case AnonymousObjectCreationExpressionSyntax ao:
+                    {
+                        // CLASS LCURLY (Members+=anonMember (COMMA Members+=anonMember)*)? RCURLY; anonMember: Name=identifierName Op=assignoperator Expr=expression | Expr=expression
+                        var (outer, inner) = Primary<XP.AnonTypeExpressionContext>(parent);
+                        var at = Enter<XP.AnonTypeContext>(inner);
+                        Match(at, ao.ClassKeyword);
+                        Match(at, ao.OpenBraceToken);
+                        var ms = ao.Members;
+                        for (int i = 0; i < ms.Count; i++)
+                        {
+                            if (i > 0)
+                            {
+                                Match(at, ms.GetSeparator(i - 1));
+                            }
+                            var am = Enter<XP.AnonMemberContext>(at);
+                            if (ms[i]!.Name != null)
+                            {
+                                am.Name = IdentifierName(am, ms[i]!.Name!);
+                                am.Op = AssignOperator(am, ms[i]!.AssignToken);
+                            }
+                            am.Expr = Expr(am, ms[i]!.Expression);
+                            Exit(am);
+                            at._anonMember = am;
+                            at._Members.Add(am);
+                        }
+                        Match(at, ao.CloseBraceToken);
+                        inner.AnonType = Exit(at);
+                        return Done(outer, inner);
+                    }
+                case TupleExpressionSyntax te:
+                    {
+                        // tupleExpr: T=TUPLE (LCURLY|LPAREN) Args+=tupleExprArgument (COMMA ...)* (RCURLY|RPAREN); tupleExprArgument: Name Op Expr | Expr
+                        var (outer, inner) = Primary<XP.TupleExpressionContext>(parent);
+                        var tx = Enter<XP.TupleExprContext>(inner);
+                        tx.T = Match(tx, te.TupleKeyword);
+                        Match(tx, te.OpenBraceToken);
+                        var args = te.Arguments;
+                        for (int i = 0; i < args.Count; i++)
+                        {
+                            if (i > 0)
+                            {
+                                Match(tx, args.GetSeparator(i - 1));
+                            }
+                            var ta = Enter<XP.TupleExprArgumentContext>(tx);
+                            if (args[i]!.Name != null)
+                            {
+                                ta.Name = IdentifierName(ta, args[i]!.Name!);
+                                ta.Op = AssignOperator(ta, args[i]!.AssignToken);
+                            }
+                            ta.Expr = Expr(ta, args[i]!.Expression);
+                            Exit(ta);
+                            tx._tupleExprArgument = ta;
+                            tx._Args.Add(ta);
+                        }
+                        Match(tx, te.CloseBraceToken);
+                        inner.TupleExpr = Exit(tx);
+                        return Done(outer, inner);
+                    }
+                case AnonymousMethodExpressionSyntax am:
+                    {
+                        // anonymousMethodExpression: (Async=ASYNC)? Delegate=DELEGATE (LPAREN ParamList=explicitAnonymousFunctionParamList? RPAREN)?
+                        //   LCURLY Code=codeblockCode RCURLY, as primary #codeblockExpression (AnoExpr=...)
+                        var (outer, inner) = Primary<XP.CodeblockExpressionContext>(parent);
+                        var ax = Enter<XP.AnonymousMethodExpressionContext>(inner);
+                        ax.Async = MatchOpt(ax, am.AsyncKeyword);
+                        ax.Delegate = Match(ax, am.DelegateKeyword);
+                        if (Present(am.OpenParenToken))
+                        {
+                            Match(ax, am.OpenParenToken);
+                            if (am.Parameters.Count > 0)
+                            {
+                                var list = Enter<XP.ExplicitAnonymousFunctionParamListContext>(ax);
+                                for (int i = 0; i < am.Parameters.Count; i++)
+                                {
+                                    if (i > 0)
+                                    {
+                                        Match(list, am.Parameters.GetSeparator(i - 1));
+                                    }
+                                    var p = am.Parameters[i];
+                                    var ep = Enter<XP.ExplicitAnonymousFunctionParameterContext>(list);
+                                    ep.Id = Identifier(ep, p!.Identifier);
+                                    ep.Mod = ParameterDeclMods(ep, Present(p.AsKeyword) ? p.AsKeyword : p.Modifier, p.ConstKeyword);
+                                    ep.Type = Datatype(ep, p.Type!);
+                                    Exit(ep);
+                                    list._explicitAnonymousFunctionParameter = ep;
+                                    list._Params.Add(ep);
+                                }
+                                ax.ParamList = Exit(list);
+                            }
+                            Match(ax, am.CloseParenToken);
+                        }
+                        Match(ax, am.OpenBraceToken);
+                        ax.Code = CodeblockCode(ax, am.Expressions, am.Eos, am.Block);
+                        Match(ax, am.CloseBraceToken);
+                        inner.AnoExpr = Exit(ax);
+                        return Done(outer, inner);
+                    }
+                case ParenthesizedExpressionSyntax pe:
+                    {
+                        var (outer, inner) = Primary<XP.ParenExpressionContext>(parent);
+                        Match(inner, pe.OpenParenToken);
+                        var exprs = pe.Expressions;
+                        for (int i = 0; i < exprs.Count; i++)
+                        {
+                            if (i > 0)
+                            {
+                                Match(inner, exprs.GetSeparator(i - 1));
+                            }
+                            var e = Expr(inner, exprs[i]!);
+                            inner._expression = e;
+                            inner._Exprs.Add(e);
+                        }
+                        Match(inner, pe.CloseParenToken);
+                        return Done(outer, inner);
+                    }
+                case LiteralArrayExpressionSyntax la:
+                    {
+                        var (outer, inner) = Primary<XP.LiteralArrayExpressionContext>(parent);
+                        inner.LiteralArray = LiteralArray(inner, la);
+                        return Done(outer, inner);
+                    }
+                case ObjectCreationExpressionSyntax oc when IsDelegateCtor(oc, out var func):
+                    {
+                        // Type=datatype LCURLY Obj=expression COMMA ADDROF Func=name LPAREN RPAREN RCURLY #delegateCtorCall
+                        var (outer, inner) = Primary<XP.DelegateCtorCallContext>(parent);
+                        inner.Type = TypeFromExpr(inner, oc.Type);
+                        Match(inner, oc.OpenBraceToken);
+                        inner.Obj = Expr(inner, oc.Arguments[0]!.Expression!);
+                        Match(inner, oc.Arguments.GetSeparator(0));
+                        var addr = (UnaryExpressionSyntax)oc.Arguments[1]!.Expression!;
+                        Match(inner, addr.OperatorToken);
+                        inner.Func = NameFromExpr(inner, func.Expression);
+                        Match(inner, func.OpenParenToken);
+                        Match(inner, func.CloseParenToken);
+                        Match(inner, oc.CloseBraceToken);
+                        return Done(outer, inner);
+                    }
+                case ObjectCreationExpressionSyntax oc:
+                    {
+                        var (outer, inner) = Primary<XP.CtorCallContext>(parent);
+                        inner.Type = TypeFromExpr(inner, oc.Type);
+                        Match(inner, oc.OpenBraceToken);
+                        inner.ArgList = ArgumentList(inner, oc.Arguments);
+                        Match(inner, oc.CloseBraceToken);
+                        if (oc.Initializer != null)
+                        {
+                            inner.Init = ObjectOrCollectionInitializer(inner, oc.Initializer);
+                        }
+                        return Done(outer, inner);
+                    }
+                case QueryExpressionSyntax q:
+                    {
+                        var (outer, inner) = Primary<XP.QueryExpressionContext>(parent);
+                        inner.Query = LinqQuery(inner, q);
+                        return Done(outer, inner);
+                    }
+                case CodeblockExpressionSyntax or LambdaExpressionSyntax:
+                    {
+                        var (outer, inner) = Primary<XP.CodeblockExpressionContext>(parent);
+                        inner.CbExpr = Codeblock(inner, expr);
+                        return Done(outer, inner);
+                    }
+                default:
+                    throw Gap(expr, "expression");
+            }
+        }
+
+        /// <summary>A name token as a primary: SELF, SUPER, ARGLIST, an identifier (nameExpression) or a type keyword (usualTypeNameExpression).</summary>
+        private XP.ExpressionContext NamePrimary(ParserRuleContext parent, XsGreenToken? token, GreenNode node)
+        {
+            int type = TypeOf(token);
+            switch (type)
+            {
+                case XSharpLexer.SELF:
+                    {
+                        var (outer, inner) = Primary<XP.SelfExpressionContext>(parent);
+                        inner.Key = Match(inner, token);
+                        return Done(outer, inner);
+                    }
+                case XSharpLexer.SUPER:
+                    {
+                        var (outer, inner) = Primary<XP.SuperExpressionContext>(parent);
+                        inner.Key = Match(inner, token);
+                        return Done(outer, inner);
+                    }
+                case XSharpLexer.ARGLIST:
+                    {
+                        var (outer, inner) = Primary<XP.ArgListExpressionContext>(parent);
+                        inner.Key = Match(inner, token);
+                        return Done(outer, inner);
+                    }
+            }
+            if (IsIdentifierToken(type))
+            {
+                var (outer, inner) = Primary<XP.NameExpressionContext>(parent);
+                var sn = Enter<XP.SimpleNameContext>(inner);
+                sn.Id = Identifier(sn, token);
+                inner.Name = Exit(sn);
+                return Done(outer, inner);
+            }
+            if (s_nativeType.Contains(type) || s_xbaseType.Contains(type))
+            {
+                var (outer, inner) = Primary<XP.UsualTypeNameExpressionContext>(parent);
+                var utn = Enter<XP.UsualTypeNameContext>(inner);
+                if (s_nativeType.Contains(type))
+                {
+                    utn.NativeType = NativeType(utn, token);
+                }
+                else
+                {
+                    utn.XType = XbaseType(utn, token);
+                }
+                inner.Name = Exit(utn);
+                return Done(outer, inner);
+            }
+            throw Gap(node, "name token " + type + " '" + token?.Text + "'");
+        }
+
+        // ---------------------------------------------------------------- calls
+
+        private XP.ExpressionContext Invocation(ParserRuleContext parent, InvocationExpressionSyntax inv)
+        {
+            if (inv.Expression is NameExpressionSyntax callee)
+            {
+                int type = TypeOf(callee.Identifier);
+                var args = inv.Arguments;
+                switch (type)
+                {
+                    case XSharpLexer.TYPEOF:
+                    case XSharpLexer.SIZEOF:
+                        {
+                            if (args.Count != 1 || args[0]!.Expression == null)
+                            {
+                                throw Gap("typeof", "argument count");
+                            }
+                            XP.PrimaryExpressionContext outer;
+                            ParserRuleContext inner;
+                            if (type == XSharpLexer.TYPEOF)
+                            {
+                                var p = Primary<XP.TypeOfExpressionContext>(parent);
+                                outer = p.Outer;
+                                inner = p.Inner;
+                                Match(inner, callee.Identifier);
+                                Match(inner, inv.OpenParenToken);
+                                p.Inner.Type = TypeFromExpr(inner, args[0]!.Expression!);
+                            }
+                            else
+                            {
+                                var p = Primary<XP.SizeOfExpressionContext>(parent);
+                                outer = p.Outer;
+                                inner = p.Inner;
+                                Match(inner, callee.Identifier);
+                                Match(inner, inv.OpenParenToken);
+                                p.Inner.Type = TypeFromExpr(inner, args[0]!.Expression!);
+                            }
+                            Match(inner, inv.CloseParenToken);
+                            return Done(outer, inner);
+                        }
+                    case XSharpLexer.DEFAULT:
+                        {
+                            var (outer, inner) = Primary<XP.DefaultExpressionContext>(parent);
+                            inner.Key = Match(inner, callee.Identifier);
+                            Match(inner, inv.OpenParenToken);
+                            if (args.Count > 1)
+                            {
+                                throw Gap("default", "argument count");
+                            }
+                            if (args.Count == 1 && args[0]!.Expression != null)
+                            {
+                                inner.Type = TypeFromExpr(inner, args[0]!.Expression!);
+                            }
+                            Match(inner, inv.CloseParenToken);
+                            return Done(outer, inner);
+                        }
+                    case XSharpLexer.IIF:
+                    case XSharpLexer.IF:
+                        return Iif(parent, inv, callee);
+                    case XSharpLexer.CHECKED:
+                    case XSharpLexer.UNCHECKED:
+                        if (args.Count == 1 && args[0]!.Expression != null && !Present(args[0]!.RefKindKeyword))
+                        {
+                            // ch=(CHECKED|UNCHECKED) LPAREN Expr=expression RPAREN #checkedExpression
+                            var (outer, inner) = Primary<XP.CheckedExpressionContext>(parent);
+                            inner.ch = Match(inner, callee.Identifier);
+                            Match(inner, inv.OpenParenToken);
+                            inner.Expr = Expr(inner, args[0]!.Expression!);
+                            Match(inner, inv.CloseParenToken);
+                            return Done(outer, inner);
+                        }
+                        break;
+                    case XSharpLexer.CASTCLASS:
+                        if (args.Count == 2 && args[0]!.Expression is NameExpressionSyntax ct &&
+                            (s_nativeType.Contains(TypeOf(ct.Identifier)) || s_xbaseType.Contains(TypeOf(ct.Identifier))) && args[1]!.Expression != null)
+                        {
+                            // CASTCLASS LPAREN Type=nativeType COMMA Expr=expression RPAREN #voCastExpression (XType likewise)
+                            var (outer, inner) = Primary<XP.VoCastExpressionContext>(parent);
+                            Match(inner, callee.Identifier);
+                            Match(inner, inv.OpenParenToken);
+                            if (s_nativeType.Contains(TypeOf(ct.Identifier)))
+                            {
+                                inner.Type = NativeType(inner, ct.Identifier);
+                            }
+                            else
+                            {
+                                inner.XType = XbaseType(inner, ct.Identifier);
+                            }
+                            Match(inner, args.GetSeparator(0));
+                            inner.Expr = Expr(inner, args[1]!.Expression!);
+                            Match(inner, inv.CloseParenToken);
+                            return Done(outer, inner);
+                        }
+                        break;
+                    case XSharpLexer.PTR:
+                        if (args.Count == 2 && args[0]!.Expression != null && args[1]!.Expression != null &&
+                            !(args[0]!.Expression is NameExpressionSyntax c0 && TypeOf(c0.Identifier) == XSharpLexer.CAST))
+                        {
+                            // PTR LPAREN Type=datatype COMMA Expr=expression RPAREN #voCastPtrExpression
+                            var (outer, inner) = Primary<XP.VoCastPtrExpressionContext>(parent);
+                            Match(inner, callee.Identifier);
+                            Match(inner, inv.OpenParenToken);
+                            inner.Type = TypeFromExpr(inner, args[0]!.Expression!);
+                            Match(inner, args.GetSeparator(0));
+                            inner.Expr = Expr(inner, args[1]!.Expression!);
+                            Match(inner, inv.CloseParenToken);
+                            return Done(outer, inner);
+                        }
+                        break;
+                    case XSharpLexer.BIT_AND:
+                    case XSharpLexer.BIT_OR:
+                    case XSharpLexer.BIT_XOR:
+                    case XSharpLexer.BIT_NOT:
+                        {
+                            var (outer, inner) = Primary<XP.IntrinsicExpressionContext>(parent);
+                            inner.Op = Match(inner, callee.Identifier);
+                            Match(inner, inv.OpenParenToken);
+                            for (int i = 0; i < args.Count; i++)
+                            {
+                                if (i > 0)
+                                {
+                                    Match(inner, args.GetSeparator(i - 1));
+                                }
+                                if (args[i]!.Expression == null || Present(args[i]!.RefKindKeyword))
+                                {
+                                    throw Gap("intrinsic", "argument form");
+                                }
+                                var e = Expr(inner, args[i]!.Expression!);
+                                inner._expression = e;
+                                inner._Exprs.Add(e);
+                            }
+                            Match(inner, inv.CloseParenToken);
+                            return Done(outer, inner);
+                        }
+                    case XSharpLexer.ARRAY:
+                    case XSharpLexer.DATE:
+                    case XSharpLexer.DATETIME:
+                        if (IsConversionArgs(args, out bool castForm) && castForm)
+                        {
+                            // DATE(_CAST, x): no expression list for xFunctionExpression, so #voCastExpression
+                            return VoConversion(parent, inv, callee.Identifier, type, cast: true);
+                        }
+                        {
+                            // xFunctionExpression comes before primaryExpression (voConversion) in the expression rule
+                            var ctx = Enter<XP.XFunctionExpressionContext>(parent);
+                            var xf = Enter<XP.XbaseFuncContext>(ctx);
+                            xf.Token = Match(xf, callee.Identifier);
+                            ctx.XFunc = Exit(xf);
+                            Match(ctx, inv.OpenParenToken);
+                            ctx.ArgList = ArgumentList(ctx, args);
+                            Match(ctx, inv.CloseParenToken);
+                            return Exit(ctx);
+                        }
+                }
+                if ((s_nativeType.Contains(type) || s_xbaseType.Contains(type)) && IsConversionArgs(args, out bool cast))
+                {
+                    return VoConversion(parent, inv, callee.Identifier, type, cast);
+                }
+            }
+            var call = Enter<XP.MethodCallContext>(parent);
+            call.Expr = Expr(call, inv.Expression);
+            Match(call, inv.OpenParenToken);
+            call.ArgList = ArgumentList(call, inv.Arguments);
+            Match(call, inv.CloseParenToken);
+            return Exit(call);
+        }
+
+        /// <summary><c>Type{obj, @func()}</c>: two plain arguments, the second the address of a parameterless call of a name.</summary>
+        private static bool IsDelegateCtor(ObjectCreationExpressionSyntax oc, out InvocationExpressionSyntax func)
+        {
+            func = null!;
+            var args = oc.Arguments;
+            if (oc.Initializer != null || args.Count != 2 || args[0]!.Expression == null || Present(args[0]!.RefKindKeyword) ||
+                args[1]!.Expression is not UnaryExpressionSyntax u || TypeOf(u.OperatorToken) != XSharpLexer.ADDROF ||
+                u.Operand is not InvocationExpressionSyntax inv || inv.Arguments.Count != 0 ||
+                inv.Expression is not (NameExpressionSyntax or GenericNameSyntax or MemberAccessExpressionSyntax))
+            {
+                return false;
+            }
+            func = inv;
+            return true;
+        }
+
+        /// <summary><c>AMP (Name=identifierName | LPAREN Right=expression RPAREN)</c> of #accessMemberLate.</summary>
+        private void LateMember(XP.AccessMemberLateContext ctx, UnaryExpressionSyntax late)
+        {
+            Match(ctx, late.OperatorToken);
+            if (late.Operand is ParenthesizedExpressionSyntax pe && pe.Expressions.Count == 1)
+            {
+                Match(ctx, pe.OpenParenToken);
+                ctx.Right = Expr(ctx, pe.Expressions[0]!);
+                Match(ctx, pe.CloseParenToken);
+            }
+            else if (late.Operand is NameExpressionSyntax n)
+            {
+                ctx.Name = IdentifierName(ctx, n.Identifier);
+            }
+            else
+            {
+                throw Gap("accessMemberLate", "operand");
+            }
+        }
+
+        /// <summary>An element access whose arguments are all omitted (<c>[]</c>, <c>[,]</c>): array ranks.</summary>
+        private static bool IsRankAccess(ElementAccessExpressionSyntax ea)
+        {
+            var args = ea.Arguments;
+            for (int i = 0; i < args.Count; i++)
+            {
+                var a = args[i]!;
+                if (a.Expression != null && a.Expression is not OmittedExpressionSyntax)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>A dot chain whose leftmost part is GLOBAL::x or alias::x.</summary>
+        private static bool HasAliasQualifiedBase(MemberAccessExpressionSyntax m)
+        {
+            ExpressionSyntax e = m;
+            while (e is MemberAccessExpressionSyntax ma && TypeOf(ma.OperatorToken) == XSharpLexer.DOT && ma.Name is NameExpressionSyntax or GenericNameSyntax)
+            {
+                e = ma.Expression;
+            }
+            return e is AliasQualifiedNameSyntax;
+        }
+
+        /// <summary>nativeType(expr) or nativeType(_CAST, expr): one plain argument, or _CAST and one plain argument.</summary>
+        private static bool IsConversionArgs(CoreSyntax.SeparatedSyntaxList<ArgumentSyntax> args, out bool cast)
+        {
+            cast = false;
+            static bool Plain(ArgumentSyntax a) => a.Expression != null && !Present(a.RefKindKeyword) && !Present(a.Identifier);
+            if (args.Count == 1 && Plain(args[0]!))
+            {
+                return true;
+            }
+            if (args.Count == 2 && args[0]!.Expression is NameExpressionSyntax n && TypeOf(n.Identifier) == XSharpLexer.CAST && Plain(args[1]!))
+            {
+                cast = true;
+                return true;
+            }
+            return false;
+        }
+
+        private XP.ExpressionContext VoConversion(ParserRuleContext parent, InvocationExpressionSyntax inv, XsGreenToken? typeToken, int type, bool cast)
+        {
+            var args = inv.Arguments;
+            XP.PrimaryExpressionContext outer;
+            ParserRuleContext inner;
+            if (cast)
+            {
+                var p = Primary<XP.VoCastExpressionContext>(parent);
+                (outer, inner) = (p.Outer, p.Inner);
+                if (s_nativeType.Contains(type))
+                {
+                    p.Inner.Type = NativeType(inner, typeToken);
+                }
+                else
+                {
+                    p.Inner.XType = XbaseType(inner, typeToken);
+                }
+                Match(inner, inv.OpenParenToken);
+                Match(inner, ((NameExpressionSyntax)args[0]!.Expression!).Identifier);
+                Match(inner, args.GetSeparator(0));
+                p.Inner.Expr = Expr(inner, args[1]!.Expression!);
+            }
+            else
+            {
+                var p = Primary<XP.VoConversionExpressionContext>(parent);
+                (outer, inner) = (p.Outer, p.Inner);
+                if (s_nativeType.Contains(type))
+                {
+                    p.Inner.Type = NativeType(inner, typeToken);
+                }
+                else
+                {
+                    p.Inner.XType = XbaseType(inner, typeToken);
+                }
+                Match(inner, inv.OpenParenToken);
+                p.Inner.Expr = Expr(inner, args[0]!.Expression!);
+            }
+            Match(inner, inv.CloseParenToken);
+            return Done(outer, inner);
+        }
+
+        /// <summary>XSharp.g4 <c>iif: (IIF|IF) LPAREN Cond=expression COMMA TrueExpr=expression? COMMA FalseExpr=expression? RPAREN</c>.</summary>
+        private XP.ExpressionContext Iif(ParserRuleContext parent, InvocationExpressionSyntax inv, NameExpressionSyntax callee)
+        {
+            var args = inv.Arguments;
+            if (args.Count != 3 || args[0]!.Expression == null)
+            {
+                throw Gap("iif", "argument count " + args.Count);
+            }
+            var (outer, inner) = Primary<XP.IifExpressionContext>(parent);
+            var iif = Enter<XP.IifContext>(inner);
+            Match(iif, callee.Identifier);
+            Match(iif, inv.OpenParenToken);
+            iif.Cond = Expr(iif, args[0]!.Expression!);
+            Match(iif, args.GetSeparator(0));
+            if (args[1]!.Expression != null)
+            {
+                iif.TrueExpr = Expr(iif, args[1]!.Expression!);
+            }
+            Match(iif, args.GetSeparator(1));
+            if (args[2]!.Expression != null)
+            {
+                iif.FalseExpr = Expr(iif, args[2]!.Expression!);
+            }
+            Match(iif, inv.CloseParenToken);
+            inner.Expr = Exit(iif);
+            return Done(outer, inner);
+        }
+
+        /// <summary>
+        /// XSharp.g4 <c>argumentList: Args+=namedArgument (COMMA Args+=namedArgument)*</c>; an empty list is one empty namedArgument
+        /// (the rule always matches one argument).
+        /// </summary>
+        private XP.ArgumentListContext ArgumentList(ParserRuleContext parent, CoreSyntax.SeparatedSyntaxList<ArgumentSyntax> args)
+        {
+            var ctx = Enter<XP.ArgumentListContext>(parent);
+            if (args.Count == 0)
+            {
+                var empty = Enter<XP.NamedArgumentContext>(ctx);
+                ctx._namedArgument = Exit(empty);
+                ctx._Args.Add(empty);
+                return Exit(ctx);
+            }
+            for (int i = 0; i < args.Count; i++)
+            {
+                if (i > 0)
+                {
+                    Match(ctx, args.GetSeparator(i - 1));
+                }
+                var na = NamedArgument(ctx, args[i]!);
+                ctx._namedArgument = na;
+                ctx._Args.Add(na);
+            }
+            return Exit(ctx);
+        }
+
+        /// <summary>XSharp.g4 <c>namedArgument</c>.</summary>
+        private XP.NamedArgumentContext NamedArgument(ParserRuleContext parent, ArgumentSyntax arg)
+        {
+            var ctx = Enter<XP.NamedArgumentContext>(parent);
+            if (Present(arg.Identifier) || Present(arg.VarKeyword) || arg.Type != null)
+            {
+                // OUT VAR id / OUT id AS type
+                ctx.RefOut = Match(ctx, arg.RefKindKeyword);
+                if (Present(arg.VarKeyword))
+                {
+                    ctx.Var = Match(ctx, arg.VarKeyword);
+                    ctx.Id = Varidentifier(ctx, default, default, arg.Identifier);
+                }
+                else
+                {
+                    ctx.Id = Varidentifier(ctx, default, default, arg.Identifier);
+                    Match(ctx, arg.AsKeyword);
+                    ctx.Type = Datatype(ctx, arg.Type!);
+                }
+                return Exit(ctx);
+            }
+            var expr = arg.Expression;
+            if (_options.AllowNamedArguments && expr is AssignmentExpressionSyntax asg && TypeOf(asg.OperatorToken) == XSharpLexer.ASSIGN_OP &&
+                asg.Left is NameExpressionSyntax nameLeft && IsIdentifierToken(TypeOf(nameLeft.Identifier)) && !Present(arg.RefKindKeyword))
+            {
+                throw Gap("namedArgument", "named argument (AllowNamedArgs)");
+            }
+            if (Present(arg.RefKindKeyword) && TypeOf(arg.RefKindKeyword) == XSharpLexer.OUT && expr is LiteralExpressionSyntax nl && TypeOf(nl.Token) == XSharpLexer.NULL)
+            {
+                ctx.RefOut = Match(ctx, arg.RefKindKeyword);
+                ctx.Null = Match(ctx, nl.Token);
+                return Exit(ctx);
+            }
+            ctx.RefOut = MatchOpt(ctx, arg.RefKindKeyword);
+            if (expr != null)
+            {
+                ctx.Expr = Expr(ctx, expr);
+            }
+            return Exit(ctx);
+        }
+
+        /// <summary>XSharp.g4 <c>bracketedArgumentList: Args+=unnamedArgument (COMMA Args+=unnamedArgument)*</c>.</summary>
+        private XP.BracketedArgumentListContext BracketedArgumentList(ParserRuleContext parent, CoreSyntax.SeparatedSyntaxList<ArgumentSyntax> args)
+        {
+            var ctx = Enter<XP.BracketedArgumentListContext>(parent);
+            for (int i = 0; i < args.Count; i++)
+            {
+                if (i > 0)
+                {
+                    Match(ctx, args.GetSeparator(i - 1));
+                }
+                var a = args[i];
+                if (a!.Expression == null || Present(a.RefKindKeyword) || Present(a.Identifier))
+                {
+                    throw Gap("bracketedArgumentList", "empty or ref argument");
+                }
+                var ua = Enter<XP.UnnamedArgumentContext>(ctx);
+                ua.Expr = Expr(ua, a.Expression!);
+                Exit(ua);
+                ctx._unnamedArgument = ua;
+                ctx._Args.Add(ua);
+            }
+            return Exit(ctx);
+        }
+
+        // ---------------------------------------------------------------- bound expressions (?:)
+
+        /// <summary>XSharp.g4 <c>boundExpression</c> (the part after <c>?</c>).</summary>
+        private XP.BoundExpressionContext Bound(ParserRuleContext parent, ExpressionSyntax expr)
+        {
+            switch (expr)
+            {
+                case MemberBindingExpressionSyntax mb:
+                    {
+                        var ctx = Enter<XP.BindMemberAccessContext>(parent);
+                        ctx.Op = Match(ctx, mb.OperatorToken);
+                        ctx.Name = SimpleName(ctx, mb.Name);
+                        return Exit(ctx);
+                    }
+                case ElementBindingExpressionSyntax eb:
+                    {
+                        var ctx = Enter<XP.BindArrayAccessContext>(parent);
+                        Match(ctx, eb.OpenBracketToken);
+                        ctx.ArgList = BracketedArgumentList(ctx, eb.Arguments);
+                        Match(ctx, eb.CloseBracketToken);
+                        return Exit(ctx);
+                    }
+                case MemberAccessExpressionSyntax m:
+                    {
+                        var ctx = Enter<XP.BoundAccessMemberContext>(parent);
+                        ctx.Expr = Bound(ctx, m.Expression);
+                        ctx.Op = Match(ctx, m.OperatorToken);
+                        ctx.Name = SimpleName(ctx, m.Name);
+                        return Exit(ctx);
+                    }
+                case InvocationExpressionSyntax inv:
+                    {
+                        var ctx = Enter<XP.BoundMethodCallContext>(parent);
+                        ctx.Expr = Bound(ctx, inv.Expression);
+                        Match(ctx, inv.OpenParenToken);
+                        ctx.ArgList = ArgumentList(ctx, inv.Arguments);
+                        Match(ctx, inv.CloseParenToken);
+                        return Exit(ctx);
+                    }
+                case ElementAccessExpressionSyntax ea:
+                    {
+                        var ctx = Enter<XP.BoundArrayAccessContext>(parent);
+                        ctx.Expr = Bound(ctx, ea.Expression);
+                        Match(ctx, ea.OpenBracketToken);
+                        ctx.ArgList = BracketedArgumentList(ctx, ea.Arguments);
+                        Match(ctx, ea.CloseBracketToken);
+                        return Exit(ctx);
+                    }
+                case ConditionalAccessExpressionSyntax ca:
+                    {
+                        var ctx = Enter<XP.BoundCondAccessExprContext>(parent);
+                        ctx.Left = Bound(ctx, ca.Expression);
+                        ctx.Op = Match(ctx, ca.QuestionToken);
+                        ctx.Right = Bound(ctx, ca.WhenNotNull);
+                        return Exit(ctx);
+                    }
+                default:
+                    throw Gap(expr, "bound expression");
+            }
+        }
+
+        // ---------------------------------------------------------------- alias and macro
+
+        /// <summary>XSharp.g4 <c>aliasExpression</c> for a binary ALIAS node of the new tree.</summary>
+        private XP.ExpressionContext Aliased(ParserRuleContext parent, BinaryExpressionSyntax b)
+        {
+            var (outer, inner) = Primary<XP.AliasedExpressionContext>(parent);
+            if (b.Left is NameExpressionSyntax fl && TypeOf(fl.Identifier) == XSharpLexer.FIELD)
+            {
+                // FIELD ALIAS (Alias=identifier ALIAS)? Field=identifier #aliasedField
+                var ctx = Enter<XP.AliasedFieldContext>(inner);
+                Match(ctx, fl.Identifier);
+                Match(ctx, b.OperatorToken);
+                if (b.Right is NameExpressionSyntax fr && IsIdentifierToken(TypeOf(fr.Identifier)))
+                {
+                    ctx.Field = Identifier(ctx, fr.Identifier);
+                }
+                else if (b.Right is BinaryExpressionSyntax fb && TypeOf(fb.OperatorToken) == XSharpLexer.ALIAS &&
+                    fb.Left is NameExpressionSyntax fa && fb.Right is NameExpressionSyntax ff)
+                {
+                    ctx.Alias = Identifier(ctx, fa.Identifier);
+                    Match(ctx, fb.OperatorToken);
+                    ctx.Field = Identifier(ctx, ff.Identifier);
+                }
+                else
+                {
+                    throw Gap("alias", "FIELD-> form");
+                }
+                inner.Expr = Exit(ctx);
+                return Done(outer, inner);
+            }
+            if (b.Left is ParenthesizedExpressionSyntax pa && pa.Expressions.Count == 1 && pa.Expressions[0] is NameExpressionSyntax area &&
+                IsIdentifierToken(TypeOf(area.Identifier)) && b.Right is NameExpressionSyntax af && IsIdentifierToken(TypeOf(af.Identifier)))
+            {
+                // {La(6) != LPAREN}? LPAREN Area=identifier RPAREN ALIAS Field=identifier #aliasedField
+                var ctx = Enter<XP.AliasedFieldContext>(inner);
+                Match(ctx, pa.OpenParenToken);
+                ctx.Area = Identifier(ctx, area.Identifier);
+                Match(ctx, pa.CloseParenToken);
+                Match(ctx, b.OperatorToken);
+                ctx.Field = Identifier(ctx, af.Identifier);
+                inner.Expr = Exit(ctx);
+                return Done(outer, inner);
+            }
+            if (b.Right is UnaryExpressionSyntax late && TypeOf(late.OperatorToken) == XSharpLexer.AMP &&
+                (b.Left is NameExpressionSyntax || b.Left is ParenthesizedExpressionSyntax { Expressions.Count: 1 } pl2 && pl2.Expressions[0] is NameExpressionSyntax))
+            {
+                // Alias=identifier ALIAS AMP Field=expression | LPAREN Area=identifier RPAREN ALIAS AMP Field=expression #aliasedFieldLate
+                // (FIELD ALIAS AMP Field=expression likewise, FIELD as an unlabeled terminal)
+                var ctx = Enter<XP.AliasedFieldLateContext>(inner);
+                if (b.Left is NameExpressionSyntax ln)
+                {
+                    if (TypeOf(ln.Identifier) == XSharpLexer.FIELD)
+                    {
+                        Match(ctx, ln.Identifier);
+                    }
+                    else
+                    {
+                        ctx.Alias = Identifier(ctx, ln.Identifier);
+                    }
+                }
+                else
+                {
+                    var pa2 = (ParenthesizedExpressionSyntax)b.Left;
+                    Match(ctx, pa2.OpenParenToken);
+                    ctx.Area = Identifier(ctx, ((NameExpressionSyntax)pa2!.Expressions[0]!).Identifier);
+                    Match(ctx, pa2.CloseParenToken);
+                }
+                Match(ctx, b.OperatorToken);
+                Match(ctx, late.OperatorToken);
+                ctx.Field = Expr(ctx, late.Operand);
+                inner.Expr = Exit(ctx);
+                return Done(outer, inner);
+            }
+            // id->id (not id->id( ... )): aliasedField
+            if (b.Left is NameExpressionSyntax l && IsIdentifierToken(TypeOf(l.Identifier)) && b.Right is NameExpressionSyntax r && IsIdentifierToken(TypeOf(r.Identifier)))
+            {
+                var ctx = Enter<XP.AliasedFieldContext>(inner);
+                ctx.Alias = Identifier(ctx, l.Identifier);
+                Match(ctx, b.OperatorToken);
+                ctx.Field = Identifier(ctx, r.Identifier);
+                inner.Expr = Exit(ctx);
+                return Done(outer, inner);
+            }
+            if (b.Left is ParenthesizedExpressionSyntax pl && pl.Expressions.Count == 1)
+            {
+                var ctx = Enter<XP.AliasedExprContext>(inner);
+                Match(ctx, pl.OpenParenToken);
+                ctx.Alias = Expr(ctx, pl.Expressions[0]!);
+                Match(ctx, pl.CloseParenToken);
+                Match(ctx, b.OperatorToken);
+                AliasRight(ctx, b.Right);
+                inner.Expr = Exit(ctx);
+                return Done(outer, inner);
+            }
+            if (b.Left is NameExpressionSyntax li && IsIdentifierToken(TypeOf(li.Identifier)))
+            {
+                var ctx = Enter<XP.AliasedExprContext>(inner);
+                ctx.Id = Identifier(ctx, li.Identifier);
+                Match(ctx, b.OperatorToken);
+                AliasRight(ctx, b.Right);
+                inner.Expr = Exit(ctx);
+                return Done(outer, inner);
+            }
+            throw Gap("alias", "alias form");
+        }
+
+        /// <summary><c>ALIAS ( (LPAREN Expr=expression RPAREN) | Expr=expression )</c>: the parenthesized form takes the parentheses itself.</summary>
+        private void AliasRight(XP.AliasedExprContext ctx, ExpressionSyntax right)
+        {
+            if (right is ParenthesizedExpressionSyntax pr && pr.Expressions.Count == 1)
+            {
+                Match(ctx, pr.OpenParenToken);
+                ctx.Expr = Expr(ctx, pr.Expressions[0]!);
+                Match(ctx, pr.CloseParenToken);
+                return;
+            }
+            ctx.Expr = Expr(ctx, right);
+        }
+
+        /// <summary>XSharp.g4 <c>AMP LPAREN Expr=expression RPAREN #macro | AMP Name=identifierName #macroName</c>.</summary>
+        private XP.ExpressionContext Macro(ParserRuleContext parent, UnaryExpressionSyntax u)
+        {
+            if (u.Operand is ParenthesizedExpressionSyntax pe && pe.Expressions.Count == 1)
+            {
+                var (outer, inner) = Primary<XP.MacroContext>(parent);
+                Match(inner, u.OperatorToken);
+                Match(inner, pe.OpenParenToken);
+                inner.Expr = Expr(inner, pe.Expressions[0]!);
+                Match(inner, pe.CloseParenToken);
+                return Done(outer, inner);
+            }
+            if (u.Operand is NameExpressionSyntax n && IsIdentifierToken(TypeOf(n.Identifier)))
+            {
+                var (outer, inner) = Primary<XP.MacroNameContext>(parent);
+                Match(inner, u.OperatorToken);
+                inner.Name = IdentifierName(inner, n.Identifier);
+                return Done(outer, inner);
+            }
+            throw Gap("macro", "macro operand " + u.Operand.Kind);
+        }
+
+        // ---------------------------------------------------------------- literal arrays, codeblocks
+
+        /// <summary>XSharp.g4 <c>literalArray: (LT Type=datatype GT)? LCURLY (Elements+=arrayElement (COMMA Elements+=arrayElement)*)? RCURLY</c>.</summary>
+        private XP.LiteralArrayContext LiteralArray(ParserRuleContext parent, LiteralArrayExpressionSyntax la)
+        {
+            var ctx = Enter<XP.LiteralArrayContext>(parent);
+            if (Present(la.LessThanToken))
+            {
+                Match(ctx, la.LessThanToken);
+                ctx.Type = Datatype(ctx, la.ElementType!);
+                Match(ctx, la.GreaterThanToken);
+            }
+            Match(ctx, la.OpenBraceToken);
+            var elements = la.Elements;
+            for (int i = 0; i < elements.Count; i++)
+            {
+                if (i > 0)
+                {
+                    Match(ctx, elements.GetSeparator(i - 1));
+                }
+                var el = Enter<XP.ArrayElementContext>(ctx);
+                var e = elements[i]!.Expression;
+                if (e != null && e is not OmittedExpressionSyntax)
+                {
+                    el.Expr = Expr(el, e);
+                }
+                Exit(el);
+                ctx._arrayElement = el;
+                ctx._Elements.Add(el);
+            }
+            Match(ctx, la.CloseBraceToken);
+            return Exit(ctx);
+        }
+
+        /// <summary>
+        /// XSharp.g4 <c>codeblock</c>: <c>{ || code }</c> (OR), <c>{ |params| code }</c>, <c>{ params => code }</c>;
+        /// <c>codeblockCode: Expr=expression? | eos StmtBlk=statementBlock | ExprList=codeblockExprList</c>.
+        /// </summary>
+        private XP.CodeblockContext Codeblock(ParserRuleContext parent, ExpressionSyntax node)
+        {
+            var ctx = Enter<XP.CodeblockContext>(parent);
+            CoreSyntax.SeparatedSyntaxList<LambdaParameterSyntax> parameters;
+            CoreSyntax.SeparatedSyntaxList<ExpressionSyntax> exprs;
+            XsGreenToken? eos;
+            StatementBlockSyntax? block;
+            XsGreenToken? closeBrace;
+            if (node is CodeblockExpressionSyntax cb)
+            {
+                Match(ctx, cb.OpenBraceToken);
+                if (TypeOf(cb.OpenPipeToken) == XSharpLexer.OR)
+                {
+                    ctx.Or = Match(ctx, cb.OpenPipeToken);
+                }
+                else
+                {
+                    ctx.P1 = Match(ctx, cb.OpenPipeToken);
+                    if (cb.Parameters.Count > 0)
+                    {
+                        ctx.LambdaParamList = LambdaParameterList(ctx, cb.Parameters);
+                    }
+                    ctx.P2 = Match(ctx, cb.ClosePipeToken);
+                }
+                if (Present(cb.ArrowToken))
+                {
+                    ctx.lambda = Match(ctx, cb.ArrowToken);
+                }
+                (parameters, exprs, eos, block, closeBrace) = (cb.Parameters, cb.Expressions, cb.Eos, cb.Block, cb.CloseBraceToken);
+            }
+            else
+            {
+                var lam = (LambdaExpressionSyntax)node;
+                Match(ctx, lam.OpenBraceToken);
+                if (lam.Parameters.Count > 0)
+                {
+                    ctx.LambdaParamList = LambdaParameterList(ctx, lam.Parameters);
+                }
+                ctx.lambda = Match(ctx, lam.ArrowToken);
+                (parameters, exprs, eos, block, closeBrace) = (lam.Parameters, lam.Expressions, lam.Eos, lam.Block, lam.CloseBraceToken);
+            }
+            ctx.Code = CodeblockCode(ctx, exprs, eos, block);
+            Match(ctx, closeBrace);
+            return Exit(ctx);
+        }
+
+        /// <summary>XSharp.g4 <c>codeblockCode: Expr=expression? | eos StmtBlk=statementBlock | ExprList=codeblockExprList</c>.</summary>
+        private XP.CodeblockCodeContext CodeblockCode(ParserRuleContext ctx, CoreSyntax.SeparatedSyntaxList<ExpressionSyntax> exprs, XsGreenToken? eos, StatementBlockSyntax? block)
+        {
+            var code = Enter<XP.CodeblockCodeContext>(ctx);
+            if (block != null || Present(eos))
+            {
+                Eos(code, eos);
+                code.StmtBlk = StatementBlock(code, block!);
+            }
+            else if (exprs.Count == 1 && exprs.SeparatorCount == 0)
+            {
+                code.Expr = Expr(code, exprs[0]!);
+            }
+            else if (exprs.Count > 1)
+            {
+                // codeblockExprList: (Exprs+=expression? COMMA)+ ReturnExpr=expression
+                var list = Enter<XP.CodeblockExprListContext>(code);
+                for (int i = 0; i < exprs.Count; i++)
+                {
+                    bool last = i == exprs.Count - 1;
+                    var e = exprs[i];
+                    if (last)
+                    {
+                        if (e is OmittedExpressionSyntax)
+                        {
+                            throw Gap("codeblockExprList", "empty last expression");
+                        }
+                        list.ReturnExpr = Expr(list, e!);
+                    }
+                    else
+                    {
+                        if (e is not OmittedExpressionSyntax)
+                        {
+                            var x = Expr(list, e!);
+                            list._expression = x;
+                            list._Exprs.Add(x);
+                        }
+                        Match(list, exprs.GetSeparator(i));
+                    }
+                }
+                code.ExprList = Exit(list);
+            }
+            return Exit(code);
+        }
+
+        /// <summary>XSharp.g4 <c>lambdaParameterList: ImplicitParams=codeblockParamList | ExplicitParams=explicitAnonymousFunctionParamList</c>.</summary>
+        private XP.LambdaParameterListContext LambdaParameterList(ParserRuleContext parent, CoreSyntax.SeparatedSyntaxList<LambdaParameterSyntax> parameters)
+        {
+            var ctx = Enter<XP.LambdaParameterListContext>(parent);
+            bool typed = false;
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                typed |= parameters[i]!.Type != null;
+            }
+            if (!typed)
+            {
+                var list = Enter<XP.CodeblockParamListContext>(ctx);
+                for (int i = 0; i < parameters.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        Match(list, parameters.GetSeparator(i - 1));
+                    }
+                    var id = Identifier(list, parameters[i]!.Identifier);
+                    list._identifier = id;
+                    list._Ids.Add(id);
+                }
+                ctx.ImplicitParams = Exit(list);
+            }
+            else
+            {
+                var list = Enter<XP.ExplicitAnonymousFunctionParamListContext>(ctx);
+                for (int i = 0; i < parameters.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        Match(list, parameters.GetSeparator(i - 1));
+                    }
+                    var p = parameters[i];
+                    var ep = Enter<XP.ExplicitAnonymousFunctionParameterContext>(list);
+                    ep.Id = Identifier(ep, p!.Identifier);
+                    ep.Mod = ParameterDeclMods(ep, Present(p.AsKeyword) ? p.AsKeyword : p.Modifier, p.ConstKeyword);
+                    ep.Type = Datatype(ep, p.Type!);
+                    Exit(ep);
+                    list._explicitAnonymousFunctionParameter = ep;
+                    list._Params.Add(ep);
+                }
+                ctx.ExplicitParams = Exit(list);
+            }
+            return Exit(ctx);
+        }
+
+        // ---------------------------------------------------------------- expressions as types
+
+        /// <summary>A type written as an expression in the new tree (a type argument of TYPEOF, the type of a constructor call).</summary>
+        private XP.DatatypeContext TypeFromExpr(ParserRuleContext parent, ExpressionSyntax expr)
+        {
+            if (expr is TypeSyntax type)
+            {
+                return Datatype(parent, type);
+            }
+            if (expr is NameExpressionSyntax n && (s_nativeType.Contains(TypeOf(n.Identifier)) || s_xbaseType.Contains(TypeOf(n.Identifier))))
+            {
+                var ctx = Enter<XP.SimpleDatatypeContext>(parent);
+                var tn = Enter<XP.TypeNameContext>(ctx);
+                if (s_nativeType.Contains(TypeOf(n.Identifier)))
+                {
+                    tn.NativeType = NativeType(tn, n.Identifier);
+                }
+                else
+                {
+                    tn.XType = XbaseType(tn, n.Identifier);
+                }
+                ctx.TypeName = Exit(tn);
+                return Exit(ctx);
+            }
+            if (expr is ElementAccessExpressionSyntax ea && IsRankAccess(ea))
+            {
+                // T[] / T[,] written as an element access with omitted arguments: #arrayDatatype
+                var ranks = new List<ElementAccessExpressionSyntax>();
+                ExpressionSyntax e = ea;
+                while (e is ElementAccessExpressionSyntax r && IsRankAccess(r))
+                {
+                    ranks.Insert(0, r);
+                    e = r.Expression;
+                }
+                var ctx = Enter<XP.ArrayDatatypeContext>(parent);
+                var inner = TypeFromExpr(ctx, e);
+                if (inner is not XP.SimpleDatatypeContext simple)
+                {
+                    throw Gap("arrayDatatype", "element type");
+                }
+                // the element type is a typeName directly under arrayDatatype: unwrap the simpleDatatype built above
+                ctx.RemoveLastChild();
+                var tn = simple.TypeName;
+                tn.parent = ctx;
+                ctx.AddChild(tn);
+                ctx.TypeName = tn;
+                foreach (var r in ranks)
+                {
+                    var rank = Enter<XP.ArrayRankContext>(ctx);
+                    Match(rank, r.OpenBracketToken);
+                    for (int i = 0; i < r.Arguments.SeparatorCount; i++)
+                    {
+                        var c = Match(rank, r.Arguments.GetSeparator(i));
+                        rank._COMMA = c;
+                        rank._Commas.Add(c);
+                    }
+                    Match(rank, r.CloseBracketToken);
+                    Exit(rank);
+                    ctx._arrayRank = rank;
+                    ctx._Ranks.Add(rank);
+                }
+                return Exit(ctx);
+            }
+            if (expr is NameExpressionSyntax or MemberAccessExpressionSyntax)
+            {
+                var ctx = Enter<XP.SimpleDatatypeContext>(parent);
+                var tn = Enter<XP.TypeNameContext>(ctx);
+                tn.Name = NameFromExpr(tn, expr);
+                ctx.TypeName = Exit(tn);
+                return Exit(ctx);
+            }
+            throw Gap(expr, "expression as type");
+        }
+
+        /// <summary>A dotted name written as a member access chain, as the <c>name</c> rule.</summary>
+        private XP.NameContext NameFromExpr(ParserRuleContext parent, ExpressionSyntax expr)
+        {
+            if (expr is MemberAccessExpressionSyntax m && TypeOf(m.OperatorToken) == XSharpLexer.DOT)
+            {
+                var ctx = Enter<XP.QualifiedNameContext>(parent);
+                ctx.Left = NameFromExpr(ctx, m.Expression);
+                ctx.Op = Match(ctx, m.OperatorToken);
+                ctx.Right = SimpleName(ctx, m.Name);
+                return Exit(ctx);
+            }
+            if (expr is NameExpressionSyntax or GenericNameSyntax)
+            {
+                var simple = Enter<XP.SimpleOrAliasedNameContext>(parent);
+                var ign = Enter<XP.IdentifierOrGenericNameContext>(simple);
+                ign.Name = SimpleName(ign, expr);
+                simple.Name = Exit(ign);
+                return Exit(simple);
+            }
+            if (expr is NameSyntax name)
+            {
+                return Name(parent, name);
+            }
+            throw Gap(expr, "expression as name");
+        }
+    }
+}

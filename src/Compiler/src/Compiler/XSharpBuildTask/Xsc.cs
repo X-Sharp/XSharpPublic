@@ -130,7 +130,19 @@ namespace XSharp.Build
             set { _store[nameof(StandardDefs)] = value; }
             get { return (string)_store[nameof(StandardDefs)]; }
         }
+        /// <summary>MSBuild property XSharpParser: the compiler's recognizer (/parser:antlr|xs|xs-verify, compiler bridge); empty: the compiler's default.</summary>
+        public string Parser
+        {
+            set { _store[nameof(Parser)] = value; }
+            get { return _store.GetOrDefault(nameof(Parser), string.Empty); }
+        }
         public string RootNameSpace { get; set; }
+        /// <summary>MSBuild property XSharpLexer: the compiler's token engine (/lexer:antlr|native|native-verify); empty: follows the parser mode, then the default.</summary>
+        public string Lexer
+        {
+            set { _store[nameof(Lexer)] = value; }
+            get { return _store.GetOrDefault(nameof(Lexer), string.Empty); }
+        }
         public bool Undeclared
         {
             set { _store[nameof(Undeclared)] = value; }
@@ -842,6 +854,15 @@ namespace XSharp.Build
             if (!string.IsNullOrEmpty(StandardDefs))
             {
                 commandline.AppendSwitchIfNotNull("/stddefs:", StandardDefs);
+            }
+            if (!string.IsNullOrEmpty(Parser))
+            {
+                // per call, so a running compiler server does not keep the mode it was started with
+                commandline.AppendSwitchUnquotedIfNotNull("/parser:", Parser);
+            }
+            if (!string.IsNullOrEmpty(Lexer))
+            {
+                commandline.AppendSwitchUnquotedIfNotNull("/lexer:", Lexer);
             }
             commandline.AppendWhenTrue("/usenativeversion", _store, nameof(UseNativeVersion));
 

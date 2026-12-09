@@ -42,6 +42,7 @@
     <Compile Include="..\XSharpSyntax.Shared\UdcParity.cs" Link="Shared\UdcParity.cs" />
     <Compile Include="..\XSharpSyntax.Shared\TokenParity.cs" Link="Shared\TokenParity.cs" />
     <Compile Include="..\XSharpSyntax.Shared\CorpusFiles.cs" Link="Shared\CorpusFiles.cs" />
+    <Compile Include="..\XSharpSyntax.Shared\FrontEnd.cs" Link="Shared\FrontEnd.cs" />
     <Compile Include="..\XSharpSyntax.Shared\ExternalCorpus.cs" Link="Shared\ExternalCorpus.cs" />
   </ItemGroup>
   <!--

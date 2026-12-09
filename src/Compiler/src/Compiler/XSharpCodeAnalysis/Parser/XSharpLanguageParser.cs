@@ -21,6 +21,9 @@ using Antlr4.Runtime.Tree;
 using Antlr4.Runtime.Misc;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
+using CompilerBridge = global::XSharp.Syntax.Bridge.CompilerBridge;
+using CompilerParserMode = global::XSharp.Syntax.Bridge.CompilerParserMode;
+
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {
     using Microsoft.CodeAnalysis.Syntax.InternalSyntax;
@@ -265,7 +268,24 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             parser.PragmaOptions = pragmaoptions;
 
             tree = new XSharpParserRuleContext();
-            if (_options.ParseLevel != ParseLevel.Lex)
+            // compiler bridge: with /parser:xs (or XSHARP_PARSER=xs) the new parser reads the preprocessed tokens and the
+            // bridge builds the ANTLR contexts; ANTLR runs as before for a file it cannot take, so syntax errors keep ANTLR's messages
+            var parserMode = _isScript || _options.ParseLevel == ParseLevel.Lex ? CompilerParserMode.Antlr
+                : CompilerBridge.ModeFor(_options);
+            XSharpParserRuleContext bridged = null;
+            if (parserMode != CompilerParserMode.Antlr)
+            {
+                bridged = CompilerBridge.TryParse(((BufferedTokenStream)_preprocessorTokenStream).GetTokens(), _options, pragmaoptions, out var fallbackReason);
+                if (bridged == null && (_options.Verbose || parserMode == CompilerParserMode.XsVerify))
+                {
+                    (_options.ConsoleOutput ?? Console.Out).WriteLine("{0}: parser: ANTLR fallback: {1}", _fileName, fallbackReason);
+                }
+            }
+            if (bridged != null && parserMode == CompilerParserMode.Xs)
+            {
+                tree = bridged;
+            }
+            else if (_options.ParseLevel != ParseLevel.Lex)
             {
                 // When parsing in Sll mode we do not record any parser errors.
                 // When this fails, then we try again with LL mode and then we record errors
@@ -303,6 +323,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             string msg = _GetInnerExceptionMessage(e1);
                             _options.ConsoleOutput.WriteLine("Antlr: LL parsing also failed with failure: " + msg);
                         }
+                    }
+                }
+                if (bridged != null && parser.NumberOfSyntaxErrors == 0)
+                {
+                    // /parser:xs-verify: ANTLR's tree is used; the bridged one must equal it
+                    var difference = CompilerBridge.Verify(tree, bridged);
+                    if (difference != null)
+                    {
+                        (_options.ConsoleOutput ?? Console.Out).WriteLine("{0}: parser: the bridged tree differs from ANTLR's: {1}", _fileName, difference);
                     }
                 }
             }// _options.ParseLevel != Lex

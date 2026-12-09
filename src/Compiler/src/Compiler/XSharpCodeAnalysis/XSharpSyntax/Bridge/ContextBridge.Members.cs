@@ -1,0 +1,916 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+#nullable enable
+using System;
+using System.Collections.Generic;
+using Microsoft.CodeAnalysis;
+using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+using Antlr4.Runtime;
+using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
+
+namespace XSharp.Syntax.Bridge
+{
+    using XSharp.Syntax.InternalSyntax;
+    using CoreSyntax = Microsoft.CodeAnalysis.Syntax.InternalSyntax;
+
+    /// <summary>
+    /// The bridge for the less common entities and members (operators, delegates, enums, events, global attributes), generics, name
+    /// prefixes (nameDot), initializers and the remaining statements (SWITCH, local functions, YIELD).
+    /// </summary>
+    internal sealed partial class ContextBridge
+    {
+        // ---------------------------------------------------------------- nameDot
+
+        /// <summary>
+        /// XSharp.g4 <c>nameDot: Left=nameDot Right=simpleName DOT #qualifiedNameDot | Name=aliasedName DOT #simpleOrAliasedNameDot</c>:
+        /// a name prefix (<c>CLASS A.B.C</c>, an explicit interface) with its closing dot.
+        /// </summary>
+        private XP.NameDotContext NameDot(ParserRuleContext parent, NameSyntax prefix, XsGreenToken? dot)
+        {
+            if (prefix is QualifiedNameSyntax q)
+            {
+                var ctx = Enter<XP.QualifiedNameDotContext>(parent);
+                ctx.Left = NameDot(ctx, q.Left, q.DotToken);
+                ctx.Right = SimpleName(ctx, q.Right);
+                Match(ctx, dot);
+                return Exit(ctx);
+            }
+            var simple = Enter<XP.SimpleOrAliasedNameDotContext>(parent);
+            simple.Name = AliasedName(simple, prefix);
+            Match(simple, dot);
+            return Exit(simple);
+        }
+
+        private XP.NameDotContext? ExplicitIface(ParserRuleContext parent, ExplicitInterfaceSpecifierSyntax? spec)
+            => spec == null ? null : NameDot(parent, spec.Name, spec.DotToken);
+
+        // ---------------------------------------------------------------- generics
+
+        /// <summary>XSharp.g4 <c>typeparameters: LT TypeParams+=typeparameter (COMMA attributes? TypeParams+=typeparameter)* GT</c>.</summary>
+        private XP.TypeparametersContext TypeParameters(ParserRuleContext parent, TypeParameterListSyntax list)
+        {
+            var ctx = Enter<XP.TypeparametersContext>(parent);
+            Match(ctx, list.LessThanToken);
+            var ps = list.Parameters;
+            for (int i = 0; i < ps.Count; i++)
+            {
+                if (i > 0)
+                {
+                    Match(ctx, ps.GetSeparator(i - 1));
+                    if (ps[i]!.AttributeLists.Count > 0)
+                    {
+                        // the attributes after the comma belong to typeparameters, not to the typeparameter
+                        throw Gap("typeparameters", "attributes on a later type parameter");
+                    }
+                }
+                var tp = Enter<XP.TypeparameterContext>(ctx);
+                tp.Attributes = Attributes(tp, ps[i]!.AttributeLists);
+                tp.VarianceKeyword = MatchOpt(tp, ps[i]!.VarianceKeyword);
+                tp.Id = Identifier(tp, ps[i]!.Identifier);
+                Exit(tp);
+                ctx._typeparameter = tp;
+                ctx._TypeParams.Add(tp);
+            }
+            if ((XsSyntaxKind)list.GreaterThanToken.RawKind == XsSyntaxKind.RSHIFT)
+            {
+                throw Gap("typeparameters", "'>>'");
+            }
+            Match(ctx, list.GreaterThanToken);
+            return Exit(ctx);
+        }
+
+        /// <summary>
+        /// XSharp.g4 <c>typeparameterconstraintsclause: WHERE Name=identifierName IS Constraints+=typeparameterconstraint (COMMA ...)*</c>;
+        /// <c>typeparameterconstraint: Key=(CLASS|STRUCTURE) #classOrStructConstraint | Type=typeName #typeConstraint | NEW LPAREN RPAREN #constructorConstraint</c>.
+        /// </summary>
+        private void ConstraintClauses(ParserRuleContext parent, CoreSyntax.SyntaxList<TypeParameterConstraintClauseSyntax> clauses,
+            IList<XP.TypeparameterconstraintsclauseContext> list, Action<XP.TypeparameterconstraintsclauseContext> last)
+        {
+            foreach (var clause in clauses)
+            {
+                var ctx = Enter<XP.TypeparameterconstraintsclauseContext>(parent);
+                Match(ctx, clause.WhereKeyword);
+                ctx.Name = IdentifierName(ctx, clause.Name);
+                Match(ctx, clause.IsKeyword);
+                var cs = clause.Constraints;
+                for (int i = 0; i < cs.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        Match(ctx, cs.GetSeparator(i - 1));
+                    }
+                    XP.TypeparameterconstraintContext c;
+                    switch (cs[i])
+                    {
+                        case ClassOrStructConstraintSyntax k:
+                            {
+                                var x = Enter<XP.ClassOrStructConstraintContext>(ctx);
+                                x.Key = Match(x, k.Keyword);
+                                c = Exit(x);
+                                break;
+                            }
+                        case ConstructorConstraintSyntax n:
+                            {
+                                var x = Enter<XP.ConstructorConstraintContext>(ctx);
+                                Match(x, n.NewKeyword);
+                                Match(x, n.OpenParenToken);
+                                Match(x, n.CloseParenToken);
+                                c = Exit(x);
+                                break;
+                            }
+                        case TypeConstraintSyntax t:
+                            {
+                                var x = Enter<XP.TypeConstraintContext>(ctx);
+                                x.Type = TypeName(x, t.Type);
+                                c = Exit(x);
+                                break;
+                            }
+                        default:
+                            throw Gap(cs[i]!, "constraint");
+                    }
+                    ctx._typeparameterconstraint = c;
+                    ctx._Constraints.Add(c);
+                }
+                Exit(ctx);
+                list.Add(ctx);
+                last(ctx);
+            }
+        }
+
+        // ---------------------------------------------------------------- global attributes, delegates, enums
+
+        /// <summary>XSharp.g4 <c>globalAttributes: LBRKT Target=globalAttributeTarget Attributes+=attribute (COMMA Attributes+=attribute)* RBRKT EOS</c>.</summary>
+        private void GlobalAttributes(ParserRuleContext parent, GlobalAttributeDeclarationSyntax g)
+        {
+            var ctx = Enter<XP.GlobalAttributesContext>(parent);
+            var list = g.AttributeList;
+            Match(ctx, list.OpenBracketToken);
+            if (list.Target == null)
+            {
+                throw Gap("globalAttributes", "no target");
+            }
+            var target = Enter<XP.GlobalAttributeTargetContext>(ctx);
+            target.Token = Match(target, list.Target.Identifier);
+            Match(target, list.Target.ColonToken);
+            ctx.Target = Exit(target);
+            var attrs = list.Attributes;
+            for (int i = 0; i < attrs.Count; i++)
+            {
+                if (i > 0)
+                {
+                    Match(ctx, attrs.GetSeparator(i - 1));
+                }
+                var a = Attribute(ctx, attrs[i]!);
+                ctx._attribute = a;
+                ctx._Attributes.Add(a);
+            }
+            Match(ctx, list.CloseBracketToken);
+            Match(ctx, g.Eos);
+            Exit(ctx);
+        }
+
+        /// <summary>
+        /// XSharp.g4 <c>delegate_: (Attributes)? (Modifiers=classModifiers)? D=DELEGATE (Namespace=nameDot)? Id=identifier TypeParameters=typeparameters?
+        /// ParamList=parameterList? (AS Type=datatype)? (ConstraintsClauses+=typeparameterconstraintsclause)* (CallingConvention=callingconvention)? e=EOS</c>.
+        /// </summary>
+        private XP.Delegate_Context Delegate(ParserRuleContext parent, DelegateDeclarationSyntax d)
+        {
+            var ctx = Enter<XP.Delegate_Context>(parent);
+            ctx.Attributes = Attributes(ctx, d.AttributeLists);
+            if (d.Modifiers.Count > 0)
+            {
+                ctx.Modifiers = TokenSet<XP.ClassModifiersContext>(ctx, d.Modifiers);
+            }
+            ctx.D = Match(ctx, d.DelegateKeyword);
+            if (d.NamePrefix != null)
+            {
+                ctx.Namespace = NameDot(ctx, d.NamePrefix, d.NamePrefixDot);
+            }
+            ctx.Id = Identifier(ctx, d.Identifier);
+            if (d.TypeParameterList != null)
+            {
+                ctx.TypeParameters = TypeParameters(ctx, d.TypeParameterList);
+            }
+            if (d.ParameterList != null)
+            {
+                ctx.ParamList = ParameterList(ctx, d.ParameterList);
+            }
+            if (Present(d.AsKeyword))
+            {
+                Match(ctx, d.AsKeyword);
+                ctx.Type = Datatype(ctx, d.ReturnType!);
+            }
+            ConstraintClauses(ctx, d.ConstraintClauses, ctx._ConstraintsClauses, c => ctx._typeparameterconstraintsclause = c);
+            if (Present(d.CallingConvention))
+            {
+                var cc = Enter<XP.CallingconventionContext>(ctx);
+                cc.Convention = Match(cc, d.CallingConvention);
+                ctx.CallingConvention = Exit(cc);
+            }
+            ctx.e = Match(ctx, d.Eos);
+            return Exit(ctx);
+        }
+
+        /// <summary>
+        /// XSharp.g4 <c>enum_: (Attributes)? (Modifiers=classModifiers)? E=ENUM (Namespace=nameDot)? Id=identifier ((AS|INHERIT) Type=datatype)? e=eos
+        /// (Members+=enummember)+ END ENUM? End=EOS</c>; <c>enummember: (Attributes)? MEMBER? Id=identifier (Op=assignoperator Expr=expression)? eos</c>.
+        /// </summary>
+        private XP.Enum_Context Enum(ParserRuleContext parent, EnumDeclarationSyntax e)
+        {
+            if (e.End == null)
+            {
+                throw Gap("enum_", "no END");
+            }
+            var ctx = Enter<XP.Enum_Context>(parent);
+            ctx.Attributes = Attributes(ctx, e.AttributeLists);
+            if (e.Modifiers.Count > 0)
+            {
+                ctx.Modifiers = TokenSet<XP.ClassModifiersContext>(ctx, e.Modifiers);
+            }
+            ctx.E = Match(ctx, e.EnumKeyword);
+            if (e.NamePrefix != null)
+            {
+                ctx.Namespace = NameDot(ctx, e.NamePrefix, e.NamePrefixDot);
+            }
+            ctx.Id = Identifier(ctx, e.Identifier);
+            if (Present(e.BaseKeyword))
+            {
+                Match(ctx, e.BaseKeyword);
+                ctx.Type = Datatype(ctx, e.BaseType!);
+            }
+            ctx.e = Eos(ctx, e.Eos);
+            foreach (var m in e.Members)
+            {
+                var em = Enter<XP.EnummemberContext>(ctx);
+                em.Attributes = Attributes(em, m.AttributeLists);
+                MatchOpt(em, m.MemberKeyword);
+                em.Id = Identifier(em, m.Identifier);
+                if (Present(m.AssignToken))
+                {
+                    em.Op = AssignOperator(em, m.AssignToken);
+                    em.Expr = Expr(em, m.Value!);
+                }
+                Eos(em, m.Eos);
+                Exit(em);
+                ctx._enummember = em;
+                ctx._Members.Add(em);
+            }
+            Match(ctx, e.End.EndKeyword);
+            MatchOpt(ctx, e.End.TrailingToken);
+            ctx.End = Match(ctx, e.End.Eos);
+            return Exit(ctx);
+        }
+
+        // ---------------------------------------------------------------- operators, events
+
+        /// <summary>
+        /// XSharp.g4 <c>operator_: Attributes=attributes? Modifiers=operatorModifiers? o1=OPERATOR (Operation=overloadedOps | Conversion=conversionOps)
+        /// Gt=GT? ParamList=parameterList (AS Type=datatype)? (UDCSEP ExpressionBody=expression)? end=eos StmtBlk=statementBlock (END o1=OPERATOR End=EOS)?</c>.
+        /// </summary>
+        private XP.Operator_Context Operator(ParserRuleContext parent, OperatorDeclarationSyntax o)
+        {
+            var ctx = Enter<XP.Operator_Context>(parent);
+            ctx.Attributes = Attributes(ctx, o.AttributeLists);
+            if (o.Modifiers.Count > 0)
+            {
+                ctx.Modifiers = TokenSet<XP.OperatorModifiersContext>(ctx, o.Modifiers);
+            }
+            ctx.o1 = Match(ctx, o.OperatorKeyword);
+            int op = TypeOf(o.OperatorToken);
+            if (op == XSharpLexer.IMPLICIT || op == XSharpLexer.EXPLICIT)
+            {
+                var c = Enter<XP.ConversionOpsContext>(ctx);
+                c.Token = Match(c, o.OperatorToken);
+                ctx.Conversion = Exit(c);
+            }
+            else if ((XsSyntaxKind)o.OperatorToken.RawKind == XsSyntaxKind.RSHIFT)
+            {
+                var c = Enter<XP.OverloadedOpsContext>(ctx);
+                c.Token = MatchPairFirst(c, o.OperatorToken);
+                ctx.Operation = Exit(c);
+                ctx.Gt = MatchPairSecond(ctx);
+            }
+            else
+            {
+                var c = Enter<XP.OverloadedOpsContext>(ctx);
+                c.Token = Match(c, o.OperatorToken);
+                ctx.Operation = Exit(c);
+            }
+            if (Present(o.SecondGreaterThanToken))
+            {
+                ctx.Gt = Match(ctx, o.SecondGreaterThanToken);
+            }
+            ctx.ParamList = ParameterList(ctx, o.ParameterList);
+            if (Present(o.AsKeyword))
+            {
+                Match(ctx, o.AsKeyword);
+                ctx.Type = Datatype(ctx, o.ReturnType!);
+            }
+            if (o.ExpressionBody != null)
+            {
+                Match(ctx, o.ExpressionBody.ArrowToken);
+                ctx.ExpressionBody = Expr(ctx, o.ExpressionBody.Expression);
+            }
+            ctx.end = Eos(ctx, o.Eos);
+            ctx.StmtBlk = StatementBlock(ctx, o.Body);
+            if (o.End != null)
+            {
+                Match(ctx, o.End.EndKeyword);
+                ctx.o1 = Match(ctx, o.End.TrailingToken);
+                ctx.End = Match(ctx, o.End.Eos);
+            }
+            return Exit(ctx);
+        }
+
+        /// <summary>
+        /// XSharp.g4 <c>event_: (Attributes)? (Modifiers=memberModifiers)? E=EVENT (ExplicitIface=nameDot)? Id=identifier (AS Type=datatype)?
+        /// ( end=EOS | (LineAccessors+=eventLineAccessor)+ end=EOS | Multi=eos (Accessors+=eventAccessor)+ END EVENT? EOS )</c>.
+        /// </summary>
+        private XP.Event_Context Event(ParserRuleContext parent, EventDeclarationSyntax e)
+        {
+            var ctx = Enter<XP.Event_Context>(parent);
+            ctx.Attributes = Attributes(ctx, e.AttributeLists);
+            if (e.Modifiers.Count > 0)
+            {
+                ctx.Modifiers = TokenSet<XP.MemberModifiersContext>(ctx, e.Modifiers);
+            }
+            ctx.E = Match(ctx, e.EventKeyword);
+            ctx.ExplicitIface = ExplicitIface(ctx, e.ExplicitInterface);
+            ctx.Id = Identifier(ctx, e.Identifier);
+            if (Present(e.AsKeyword))
+            {
+                Match(ctx, e.AsKeyword);
+                ctx.Type = Datatype(ctx, e.Type!);
+            }
+            if (e.Accessors.Count == 0)
+            {
+                foreach (var acc in e.LineAccessors)
+                {
+                    // eventLineAccessor: Attributes? Modifiers=accessorModifiers? Key=(ADD|REMOVE) ExprList=expressionList?
+                    var a = Enter<XP.EventLineAccessorContext>(ctx);
+                    a.Attributes = Attributes(a, acc.AttributeLists);
+                    if (acc.Modifiers.Count > 0)
+                    {
+                        a.Modifiers = TokenSet<XP.AccessorModifiersContext>(a, acc.Modifiers);
+                    }
+                    a.Key = Match(a, acc.Keyword);
+                    var exprs = acc.Expressions;
+                    if (acc.ExpressionBody != null)
+                    {
+                        throw Gap("eventLineAccessor", "expression body");
+                    }
+                    if (exprs.Count > 0)
+                    {
+                        var el = Enter<XP.ExpressionListContext>(a);
+                        for (int i = 0; i < exprs.Count; i++)
+                        {
+                            if (i > 0)
+                            {
+                                Match(el, exprs.GetSeparator(i - 1));
+                            }
+                            var x = Expr(el, exprs[i]!);
+                            el._expression = x;
+                            el._Exprs.Add(x);
+                        }
+                        a.ExprList = Exit(el);
+                    }
+                    Exit(a);
+                    ctx._eventLineAccessor = a;
+                    ctx._LineAccessors.Add(a);
+                }
+                ctx.end = Match(ctx, e.Eos);
+                return Exit(ctx);
+            }
+            ctx.Multi = Eos(ctx, e.Eos);
+            foreach (var acc in e.Accessors)
+            {
+                // eventAccessor: Attributes? Modifiers? ( Key end=eos StmtBlk=statementBlock END (ADD|REMOVE)? | Key UDCSEP ExpressionBody=expression ) end=eos
+                var a = Enter<XP.EventAccessorContext>(ctx);
+                a.Attributes = Attributes(a, acc.AttributeLists);
+                if (acc.Modifiers.Count > 0)
+                {
+                    a.Modifiers = TokenSet<XP.AccessorModifiersContext>(a, acc.Modifiers);
+                }
+                a.Key = Match(a, acc.Keyword);
+                if (acc.ExpressionBody != null)
+                {
+                    Match(a, acc.ExpressionBody.ArrowToken);
+                    a.ExpressionBody = Expr(a, acc.ExpressionBody.Expression);
+                    a.end = Eos(a, acc.Eos);
+                }
+                else
+                {
+                    a.end = Eos(a, acc.Eos);
+                    a.StmtBlk = StatementBlock(a, acc.Body!);
+                    if (acc.End == null)
+                    {
+                        throw Gap("eventAccessor", "no END");
+                    }
+                    Match(a, acc.End.EndKeyword);
+                    MatchOpt(a, acc.End.TrailingToken);
+                    a.end = Eos(a, acc.End.Eos);
+                }
+                Exit(a);
+                ctx._eventAccessor = a;
+                ctx._Accessors.Add(a);
+            }
+            if (e.End == null)
+            {
+                throw Gap("event_", "no END");
+            }
+            Match(ctx, e.End.EndKeyword);
+            MatchOpt(ctx, e.End.TrailingToken);
+            Match(ctx, e.End.Eos);
+            return Exit(ctx);
+        }
+
+        // ---------------------------------------------------------------- initializers
+
+        /// <summary>
+        /// XSharp.g4 <c>objectOrCollectioninitializer: ObjInit=objectinitializer | CollInit=collectioninitializer</c>;
+        /// <c>objectinitializer: LCURLY (Members+=memberinitializer (COMMA Members+=memberinitializer)*)? RCURLY</c>;
+        /// <c>collectioninitializer: LCURLY Members+=initializerMember (COMMA Members+=initializerMember)* RCURLY</c>.
+        /// </summary>
+        private XP.ObjectOrCollectioninitializerContext ObjectOrCollectionInitializer(ParserRuleContext parent, InitializerExpressionSyntax init)
+        {
+            var ctx = Enter<XP.ObjectOrCollectioninitializerContext>(parent);
+            switch (init)
+            {
+                case ObjectInitializerExpressionSyntax oi:
+                    {
+                        var o = Enter<XP.ObjectinitializerContext>(ctx);
+                        Match(o, oi.OpenBraceToken);
+                        var ms = oi.Members;
+                        for (int i = 0; i < ms.Count; i++)
+                        {
+                            if (i > 0)
+                            {
+                                Match(o, ms.GetSeparator(i - 1));
+                            }
+                            var mi = Enter<XP.MemberinitializerContext>(o);
+                            mi.Name = IdentifierName(mi, ms[i]!.Name);
+                            mi.Op = AssignOperator(mi, ms[i]!.AssignToken);
+                            var iv = Enter<XP.InitializervalueContext>(mi);
+                            if (ms[i]!.Value is InitializerExpressionSyntax nested)
+                            {
+                                iv.Init = ObjectOrCollectionInitializer(iv, nested);
+                            }
+                            else
+                            {
+                                iv.Expr = Expr(iv, ms[i]!.Value);
+                            }
+                            mi.Expr = Exit(iv);
+                            Exit(mi);
+                            o._memberinitializer = mi;
+                            o._Members.Add(mi);
+                        }
+                        Match(o, oi.CloseBraceToken);
+                        ctx.ObjInit = Exit(o);
+                        break;
+                    }
+                case CollectionInitializerExpressionSyntax ci:
+                    {
+                        var c = Enter<XP.CollectioninitializerContext>(ctx);
+                        Match(c, ci.OpenBraceToken);
+                        var es = ci.Elements;
+                        for (int i = 0; i < es.Count; i++)
+                        {
+                            if (i > 0)
+                            {
+                                Match(c, es.GetSeparator(i - 1));
+                            }
+                            var im = InitializerMember(c, es[i]!);
+                            c._initializerMember = im;
+                            c._Members.Add(im);
+                        }
+                        Match(c, ci.CloseBraceToken);
+                        ctx.CollInit = Exit(c);
+                        break;
+                    }
+                default:
+                    throw Gap(init, "initializer");
+            }
+            return Exit(ctx);
+        }
+
+        /// <summary>
+        /// XSharp.g4 <c>initializerMember: Init=complexInitExpr | Expr=expression</c>; <c>complexInitExpr: LCURLY Members+=initializerMember
+        /// (COMMA Members+=initializerMember)* RCURLY</c> (a nested brace list is a complexInitExpr, which comes first).
+        /// </summary>
+        private XP.InitializerMemberContext InitializerMember(ParserRuleContext parent, ExpressionSyntax e)
+        {
+            var ctx = Enter<XP.InitializerMemberContext>(parent);
+            XsGreenToken? open = default, close = default;
+            CoreSyntax.SeparatedSyntaxList<ExpressionSyntax> nested = default;
+            bool complex = false;
+            if (e is CollectionInitializerExpressionSyntax ci)
+            {
+                (open, close, nested, complex) = (ci.OpenBraceToken, ci.CloseBraceToken, ci.Elements, true);
+            }
+            else if (e is LiteralArrayExpressionSyntax la && !Present(la.LessThanToken) && la.Elements.Count > 0)
+            {
+                throw Gap("initializerMember", "literal array as complexInitExpr");
+            }
+            if (complex)
+            {
+                var cx = Enter<XP.ComplexInitExprContext>(ctx);
+                Match(cx, open);
+                for (int i = 0; i < nested.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        Match(cx, nested.GetSeparator(i - 1));
+                    }
+                    var im = InitializerMember(cx, nested[i]!);
+                    cx._initializerMember = im;
+                    cx._Members.Add(im);
+                }
+                Match(cx, close);
+                ctx.Init = Exit(cx);
+            }
+            else
+            {
+                ctx.Expr = Expr(ctx, e);
+            }
+            return Exit(ctx);
+        }
+
+        // ---------------------------------------------------------------- statements: SWITCH, local functions, YIELD
+
+        /// <summary>
+        /// XSharp.g4 <c>switchStmt: (BEGIN|DO)? S=SWITCH Expr=expression end=eos (SwitchBlock+=switchBlock)+ e=END SWITCH? eos</c>; <c>switchBlock:
+        /// (Key=CASE Const=expression (W=WHEN whenexpr=expression)? | Key=CASE Id=varidentifier AS DataType=datatype (W=WHEN whenexpr=expression)? | Key=OTHERWISE)
+        /// end=eos StmtBlk=statementBlock</c>.
+        /// </summary>
+        private XP.StatementContext Switch(ParserRuleContext parent, SwitchStatementSyntax sw)
+        {
+            var ctx = Enter<XP.SwitchStmtContext>(parent);
+            MatchOpt(ctx, sw.BeginKeyword);
+            ctx.S = Match(ctx, sw.SwitchKeyword);
+            ctx.Expr = Expr(ctx, sw.Expression);
+            ctx.end = Eos(ctx, sw.Eos);
+            foreach (var s in sw.Sections)
+            {
+                var sb = Enter<XP.SwitchBlockContext>(ctx);
+                if (Present(s.OtherwiseKeyword))
+                {
+                    sb.Key = Match(sb, s.OtherwiseKeyword);
+                }
+                else
+                {
+                    sb.Key = Match(sb, s.CaseKeyword);
+                    if (Present(s.AsKeyword))
+                    {
+                        sb.Id = Varidentifier(sb, default, default, s.Identifier);
+                        Match(sb, s.AsKeyword);
+                        sb.DataType = Datatype(sb, s.Type!);
+                    }
+                    else
+                    {
+                        sb.Const = Expr(sb, s.Value!);
+                    }
+                    if (Present(s.WhenKeyword))
+                    {
+                        sb.W = Match(sb, s.WhenKeyword);
+                        sb.whenexpr = Expr(sb, s.Filter!);
+                    }
+                }
+                sb.end = Eos(sb, s.Eos);
+                sb.StmtBlk = StatementBlock(sb, s.Block);
+                Exit(sb);
+                ctx._switchBlock = sb;
+                ctx._SwitchBlock.Add(sb);
+            }
+            ctx.e = Match(ctx, sw.End.EndKeyword);
+            MatchOpt(ctx, sw.End.TrailingToken);
+            Eos(ctx, sw.End.Eos);
+            return Exit(ctx);
+        }
+
+        /// <summary>
+        /// XSharp.g4 <c>localfuncproc: (Modifiers=localfuncprocModifiers)? LOCAL T=funcproctype Sig=signature end=eos StmtBlk=statementBlock
+        /// (T1=(ENDFUNC|ENDPROC) | (END T2=funcproctype)) EOS</c>.
+        /// </summary>
+        private XP.StatementContext LocalFunction(ParserRuleContext parent, LocalFunctionStatementSyntax lf)
+        {
+            var ctx = Enter<XP.LocalFunctionStmtContext>(parent);
+            var decl = Enter<XP.LocalfuncprocContext>(ctx);
+            if (lf.Modifiers.Count > 0)
+            {
+                decl.Modifiers = TokenSet<XP.LocalfuncprocModifiersContext>(decl, lf.Modifiers);
+            }
+            Match(decl, lf.LocalKeyword);
+            var ft = Enter<XP.FuncproctypeContext>(decl);
+            ft.Token = Match(ft, lf.Keyword);
+            decl.T = Exit(ft);
+            decl.Sig = Signature(decl, lf.Identifier, lf.TypeParameterList, lf.ParameterList, lf.AsKeyword, lf.ReturnType, lf.ConstraintClauses, lf.CallingConvention, lf.ExpressionBody);
+            decl.end = Eos(decl, lf.Eos);
+            decl.StmtBlk = StatementBlock(decl, lf.Body);
+            if (Present(lf.End.TrailingToken))
+            {
+                Match(decl, lf.End.EndKeyword);
+                var t2 = Enter<XP.FuncproctypeContext>(decl);
+                t2.Token = Match(t2, lf.End.TrailingToken);
+                decl.T2 = Exit(t2);
+            }
+            else
+            {
+                decl.T1 = Match(decl, lf.End.EndKeyword);
+            }
+            Match(decl, lf.End.Eos);
+            ctx.Decl = Exit(decl);
+            return Exit(ctx);
+        }
+
+        /// <summary>XSharp.g4 <c>Y=YIELD R=RETURN (VOID | Expr=expression)? end=eos | Y=YIELD Break=(BREAK|EXIT) end=eos #yieldStmt</c>.</summary>
+        private XP.StatementContext Yield(ParserRuleContext parent, YieldStatementSyntax y)
+        {
+            var ctx = Enter<XP.YieldStmtContext>(parent);
+            ctx.Y = Match(ctx, y.YieldKeyword);
+            if (Present(y.ReturnKeyword))
+            {
+                ctx.R = Match(ctx, y.ReturnKeyword);
+                MatchOpt(ctx, y.VoidKeyword);
+                if (y.Expression != null)
+                {
+                    ctx.Expr = Expr(ctx, y.Expression);
+                }
+            }
+            else
+            {
+                ctx.Break = Match(ctx, y.BreakKeyword);
+            }
+            ctx.end = Eos(ctx, y.Eos);
+            return Exit(ctx);
+        }
+
+        /// <summary>
+        /// XSharp.g4 <c>variableDeclaration: (LOCAL? Var=IMPLIED | Var=VAR) Decl+=variableDeclarator (COMMA Decl+=variableDeclarator)*
+        /// | LOCAL Decl+=variableDeclarator (COMMA Decl+=variableDeclarator)* (AS Type=datatype)?</c>; <c>variableDeclarator: Id=varidentifier
+        /// Op=assignoperator Expr=expression</c>.
+        /// </summary>
+        private XP.VariableDeclarationContext VariableDeclaration(ParserRuleContext parent, VariableDeclarationSyntax v)
+        {
+            var ctx = Enter<XP.VariableDeclarationContext>(parent);
+            MatchOpt(ctx, v.LocalKeyword);
+            if (Present(v.VarKeyword))
+            {
+                ctx.Var = Match(ctx, v.VarKeyword);
+            }
+            var ds = v.Declarators;
+            for (int i = 0; i < ds.Count; i++)
+            {
+                if (i > 0)
+                {
+                    Match(ctx, ds.GetSeparator(i - 1));
+                }
+                var d = ds[i];
+                if (d!.Modifiers.Count > 0 || Present(d.OpenBracketToken) || Present(d.AsKeyword) || !Present(d.AssignToken))
+                {
+                    throw Gap("variableDeclarator", "form");
+                }
+                var vd = Enter<XP.VariableDeclaratorContext>(ctx);
+                vd.Id = Varidentifier(vd, d.MKeyword, d.MDotToken, d.Identifier);
+                vd.Op = AssignOperator(vd, d.AssignToken);
+                vd.Expr = Expr(vd, d.Initializer!);
+                Exit(vd);
+                ctx._variableDeclarator = vd;
+                ctx._Decl.Add(vd);
+            }
+            if (Present(v.AsKeyword))
+            {
+                Match(ctx, v.AsKeyword);
+                ctx.Type = Datatype(ctx, v.Type!);
+            }
+            return Exit(ctx);
+        }
+
+        /// <summary>XSharp.g4 <c>WITH Expr=expression (As=AS DataType=datatype foxclasslib?)? end=eos StmtBlk=statementBlock (e=END WITH? | e=ENDWITH) eos #withBlock</c>.</summary>
+        private XP.StatementContext With(ParserRuleContext parent, WithStatementSyntax w)
+        {
+            var ctx = Enter<XP.WithBlockContext>(parent);
+            Match(ctx, w.WithKeyword);
+            ctx.Expr = Expr(ctx, w.Expression);
+            if (Present(w.AsKeyword))
+            {
+                ctx.As = Match(ctx, w.AsKeyword);
+                ctx.DataType = Datatype(ctx, w.Type!);
+            }
+            ctx.end = Eos(ctx, w.Eos);
+            ctx.StmtBlk = StatementBlock(ctx, w.Block);
+            ctx.e = Match(ctx, w.End.EndKeyword);
+            MatchOpt(ctx, w.End.TrailingToken);
+            Eos(ctx, w.End.Eos);
+            return Exit(ctx);
+        }
+
+        /// <summary>XSharp.g4 <c>D=DO Amp=AMP? Id=varidentifierName (WITH ArgList=argumentList)? end=eos #doStmt</c>.</summary>
+        private XP.StatementContext Do(ParserRuleContext parent, DoStatementSyntax d)
+        {
+            var ctx = Enter<XP.DoStmtContext>(parent);
+            ctx.D = Match(ctx, d.DoKeyword);
+            ctx.Amp = MatchOpt(ctx, d.AmpToken);
+            ctx.Id = VaridentifierName(ctx, d.MKeyword, d.MDotToken, d.Identifier);
+            if (Present(d.WithKeyword))
+            {
+                Match(ctx, d.WithKeyword);
+                ctx.ArgList = ArgumentList(ctx, d.Arguments);
+            }
+            ctx.end = Eos(ctx, d.Eos);
+            return Exit(ctx);
+        }
+
+        /// <summary>
+        /// XSharp.g4 <c>filewidevar: Token=MEMVAR Vars+=identifierName (COMMA Vars+=identifierName)* end=eos | Token=FIELD Fields+=identifierName
+        /// (COMMA Fields+=identifierName)* (IN Alias=identifierName)? end=eos</c>.
+        /// </summary>
+        private XP.FilewidevarContext FileWideVar(ParserRuleContext parent, FileWideVariableDeclarationSyntax f)
+        {
+            var ctx = Enter<XP.FilewidevarContext>(parent);
+            ctx.Token = Match(ctx, f.Keyword);
+            bool field = TypeOf(f.Keyword) == XSharpLexer.FIELD;
+            var vars = f.Variables;
+            for (int i = 0; i < vars.Count; i++)
+            {
+                if (i > 0)
+                {
+                    Match(ctx, vars.GetSeparator(i - 1));
+                }
+                var v = vars[i];
+                if (TypeOf(f.Keyword) == XSharpLexer.PUBLIC)
+                {
+                    // {!IsFox}? Token=PUBLIC XVars+=memvar[$Token] (COMMA XVars+=memvar[$Token])* end=eos
+                    var mv = Memvar(ctx, v!, ctx.Token);
+                    ctx._memvar = mv;
+                    ctx._XVars.Add(mv);
+                    continue;
+                }
+                if (Present(v!.AmpToken) || Present(v.OpenBracketToken) || Present(v.AssignToken))
+                {
+                    throw Gap("filewidevar", "memvar form");
+                }
+                var id = IdentifierName(ctx, v.Identifier);
+                ctx._identifierName = id;
+                (field ? ctx._Fields : ctx._Vars).Add(id);
+            }
+            if (Present(f.InKeyword))
+            {
+                Match(ctx, f.InKeyword);
+                ctx.Alias = IdentifierName(ctx, f.Alias);
+            }
+            ctx.end = Eos(ctx, f.Eos);
+            return Exit(ctx);
+        }
+
+        // ---------------------------------------------------------------- LINQ
+
+        /// <summary>XSharp.g4 <c>linqQuery: From=fromClause Body=queryBody</c>.</summary>
+        private XP.LinqQueryContext LinqQuery(ParserRuleContext parent, QueryExpressionSyntax q)
+        {
+            var ctx = Enter<XP.LinqQueryContext>(parent);
+            ctx.From = FromClause(ctx, q.FromClause);
+            ctx.Body = QueryBody(ctx, q.Body);
+            return Exit(ctx);
+        }
+
+        /// <summary>XSharp.g4 <c>fromClause: FROM Id=identifier (AS Type=typeName)? IN Expr=expression</c>.</summary>
+        private XP.FromClauseContext FromClause(ParserRuleContext parent, FromClauseSyntax f)
+        {
+            var ctx = Enter<XP.FromClauseContext>(parent);
+            Match(ctx, f.FromKeyword);
+            ctx.Id = Identifier(ctx, f.Identifier);
+            if (Present(f.AsKeyword))
+            {
+                Match(ctx, f.AsKeyword);
+                ctx.Type = TypeName(ctx, f.Type!);
+            }
+            Match(ctx, f.InKeyword);
+            ctx.Expr = Expr(ctx, f.Expression);
+            return Exit(ctx);
+        }
+
+        /// <summary>XSharp.g4 <c>queryBody: (Bodyclauses+=queryBodyClause)* SorG=selectOrGroupclause (Continuation=queryContinuation)?</c>.</summary>
+        private XP.QueryBodyContext QueryBody(ParserRuleContext parent, QueryBodySyntax b)
+        {
+            var ctx = Enter<XP.QueryBodyContext>(parent);
+            foreach (var clause in b.Clauses)
+            {
+                XP.QueryBodyClauseContext c;
+                switch (clause)
+                {
+                    case FromClauseSyntax f:
+                        {
+                            var x = Enter<XP.FromBodyClauseContext>(ctx);
+                            x.From = FromClause(x, f);
+                            c = Exit(x);
+                            break;
+                        }
+                    case LetClauseSyntax l:
+                        {
+                            var x = Enter<XP.LetClauseContext>(ctx);
+                            x.L = Match(x, l.LetKeyword);
+                            x.Id = Identifier(x, l.Identifier);
+                            x.Op = AssignOperator(x, l.AssignToken);
+                            x.Expr = Expr(x, l.Expression);
+                            c = Exit(x);
+                            break;
+                        }
+                    case WhereClauseSyntax w:
+                        {
+                            var x = Enter<XP.WhereClauseContext>(ctx);
+                            x.W = Match(x, w.WhereKeyword);
+                            x.Expr = Expr(x, w.Condition);
+                            c = Exit(x);
+                            break;
+                        }
+                    case JoinClauseSyntax j:
+                        {
+                            var x = Enter<XP.JoinClauseContext>(ctx);
+                            x.J = Match(x, j.JoinKeyword);
+                            x.Id = Identifier(x, j.Identifier);
+                            if (Present(j.AsKeyword))
+                            {
+                                Match(x, j.AsKeyword);
+                                x.Type = TypeName(x, j.Type!);
+                            }
+                            x.I = Match(x, j.InKeyword);
+                            x.Expr = Expr(x, j.InExpression);
+                            x.O = Match(x, j.OnKeyword);
+                            x.OnExpr = Expr(x, j.LeftExpression);
+                            x.E = Match(x, j.EqualsKeyword);
+                            x.EqExpr = Expr(x, j.RightExpression);
+                            if (Present(j.IntoKeyword))
+                            {
+                                var into = Enter<XP.JoinIntoClauseContext>(x);
+                                into.I = Match(into, j.IntoKeyword);
+                                into.Id = Identifier(into, j.IntoIdentifier);
+                                x.Into = Exit(into);
+                            }
+                            c = Exit(x);
+                            break;
+                        }
+                    case OrderByClauseSyntax o:
+                        {
+                            var x = Enter<XP.OrderbyClauseContext>(ctx);
+                            x.O = Match(x, o.OrderByKeyword);
+                            var os = o.Orderings;
+                            for (int i = 0; i < os.Count; i++)
+                            {
+                                if (i > 0)
+                                {
+                                    Match(x, os.GetSeparator(i - 1));
+                                }
+                                var ord = Enter<XP.OrderingContext>(x);
+                                ord.Expr = Expr(ord, os[i]!.Expression);
+                                ord.Direction = MatchOpt(ord, os[i]!.AscendingOrDescendingKeyword);
+                                Exit(ord);
+                                x._ordering = ord;
+                                x._Orders.Add(ord);
+                            }
+                            c = Exit(x);
+                            break;
+                        }
+                    default:
+                        throw Gap(clause, "query clause");
+                }
+                ctx._queryBodyClause = c;
+                ctx._Bodyclauses.Add(c);
+            }
+            switch (b.SelectOrGroup)
+            {
+                case SelectClauseSyntax s:
+                    {
+                        var x = Enter<XP.SelectClauseContext>(ctx);
+                        x.S = Match(x, s.SelectKeyword);
+                        x.Expr = Expr(x, s.Expression);
+                        ctx.SorG = Exit(x);
+                        break;
+                    }
+                case GroupClauseSyntax g:
+                    {
+                        var x = Enter<XP.GroupClauseContext>(ctx);
+                        x.G = Match(x, g.GroupKeyword);
+                        x.Expr = Expr(x, g.GroupExpression);
+                        x.B = Match(x, g.ByKeyword);
+                        x.ByExpr = Expr(x, g.ByExpression);
+                        ctx.SorG = Exit(x);
+                        break;
+                    }
+                default:
+                    throw Gap(b.SelectOrGroup, "select or group");
+            }
+            if (b.Continuation != null)
+            {
+                var cont = Enter<XP.QueryContinuationContext>(ctx);
+                cont.I = Match(cont, b.Continuation.IntoKeyword);
+                cont.Id = Identifier(cont, b.Continuation.Identifier);
+                cont.Body = QueryBody(cont, b.Continuation.Body);
+                ctx.Continuation = Exit(cont);
+            }
+            return Exit(ctx);
+        }
+    }
+}

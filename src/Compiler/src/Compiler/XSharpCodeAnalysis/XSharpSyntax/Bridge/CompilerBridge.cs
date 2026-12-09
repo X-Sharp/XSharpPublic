@@ -16,30 +16,49 @@ namespace XSharp.Syntax.Bridge
     /// <summary>The recognizer the compiler parses a file with.</summary>
     internal enum CompilerParserMode
     {
-        /// <summary>The generated ANTLR parser (the default).</summary>
+        /// <summary>The generated ANTLR parser (<c>/parser:antlr</c>; also every parse whose options do not come from the command line).</summary>
         Antlr,
-        /// <summary>The new parser plus the bridge; ANTLR for a file the new parser rejects or the bridge cannot build.</summary>
+        /// <summary>The new parser plus the bridge (the compiler's default); ANTLR for a file the new parser rejects or the bridge cannot build.</summary>
         Xs,
         /// <summary>As <see cref="Xs"/>, but ANTLR parses every file too, its tree is used, and a difference is reported.</summary>
         XsVerify,
     }
 
     /// <summary>
-    /// The compiler's entry into the new parser: the mode from <c>/parser:</c> or the environment variable
-    /// <c>XSHARP_PARSER</c>, the parse of the preprocessed tokens with <see cref="XsSyntaxTree.ParseTokens(IList{IToken}, CSharpParseOptions, XsParseMode, IList{PragmaOption})"/>
+    /// The compiler's entry into the new parser: the mode (<see cref="Resolve"/>, <see cref="ModeFor"/>), the parse of the preprocessed tokens with <see cref="XsSyntaxTree.ParseTokens(IList{IToken}, CSharpParseOptions, XsParseMode, IList{PragmaOption})"/>
     /// and the bridge to the ANTLR contexts the error analysis and the tree transformations consume. Every failure is a fallback
     /// (null with a reason): the caller then runs the ANTLR parser as without the switch (syntax errors keep
     /// ANTLR's messages).
     /// </summary>
     internal static class CompilerBridge
     {
-        private static readonly Lazy<string> s_environment = new Lazy<string>(() => Environment.GetEnvironmentVariable("XSHARP_PARSER") ?? string.Empty);
+        /// <summary>
+        /// The mode as "antlr", "xs" or "xs-verify", resolved once where the compiler parses its command line and stored in the
+        /// parse options: the <c>/parser:</c> value, else <c>XSHARP_PARSER</c>, else "xs". An unknown value counts as not given.
+        /// </summary>
+        public static string Resolve(string? parserOption, Func<string, string?> environment)
+        {
+            var value = Known(parserOption);
+            if (value.Length == 0)
+            {
+                value = Known(environment("XSHARP_PARSER"));
+            }
+            return value.Length == 0 ? "xs" : value;
+        }
 
-        /// <summary>The mode: the command-line option wins over the environment variable; anything unknown is ANTLR.</summary>
+        private static string Known(string? value)
+        {
+            var normalized = (value ?? string.Empty).Trim().ToLowerInvariant();
+            return normalized == "antlr" || normalized == "xs" || normalized == "xs-verify" ? normalized : string.Empty;
+        }
+
+        /// <summary>
+        /// The mode stored in the options. Empty (options not made by the command line: the macro compiler, the debugger's
+        /// evaluator, tools and tests) or unknown is <see cref="CompilerParserMode.Antlr"/>; the environment is never read here.
+        /// </summary>
         public static CompilerParserMode ModeFor(CSharpParseOptions options)
         {
-            var value = string.IsNullOrEmpty(options.ParserMode) ? s_environment.Value : options.ParserMode;
-            switch (value.Trim().ToLowerInvariant())
+            switch (options.ParserMode.Trim().ToLowerInvariant())
             {
                 case "xs":
                     return CompilerParserMode.Xs;

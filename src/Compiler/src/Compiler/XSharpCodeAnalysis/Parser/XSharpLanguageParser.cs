@@ -268,7 +268,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             parser.PragmaOptions = pragmaoptions;
 
             tree = new XSharpParserRuleContext();
-            // compiler bridge: with /parser:xs (or XSHARP_PARSER=xs) the new parser reads the preprocessed tokens and the
+            // compiler bridge: with /parser:xs (the compiler's default) the new parser reads the preprocessed tokens and the
             // bridge builds the ANTLR contexts; ANTLR runs as before for a file it cannot take, so syntax errors keep ANTLR's messages
             var parserMode = _isScript || _options.ParseLevel == ParseLevel.Lex ? CompilerParserMode.Antlr
                 : CompilerBridge.ModeFor(_options);

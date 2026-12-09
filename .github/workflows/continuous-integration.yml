@@ -87,26 +87,29 @@ jobs:
           name: TestLogs
           path: ./Artifacts/Tests/*.Log
 
-      # The compiler tests once more with the new parser (XSHARP_PARSER=xs: the compiler bridge, ANTLR as the fallback for a
-      # file the bridge cannot take). The result must equal the run above: the summary of the fixed and of the broken tests
-      # (counts, failed tests with their compiler messages) and the failed runtime tests, compared as sorted lines.
-      - name: RunTestsNewParser
-        id: runtestsxs
+      # The compiler tests once more with the ANTLR parser (XSHARP_PARSER=antlr; the run above uses the compiler's default,
+      # the new parser with the compiler bridge and ANTLR as the fallback for a file the bridge cannot take). The results must
+      # be equal: the summary of the fixed and of the broken tests (counts, failed tests with their compiler messages) and the
+      # failed runtime tests, compared as sorted lines. The test runner compiles with /shared, and the compiler server reads
+      # XSHARP_PARSER from its own environment, so the server of the first run is stopped before the variable is set.
+      - name: RunTestsAntlr
+        id: runtestsantlr
         if: ${{ !cancelled() && steps.runtests.outcome == 'success' }}
         shell: cmd
         run: |
-          if not exist Artifacts\Tests\antlr mkdir Artifacts\Tests\antlr
-          copy /y Artifacts\Tests\LogFixed.Log Artifacts\Tests\antlr\ || exit /b 1
-          copy /y Artifacts\Tests\LogBroken.Log Artifacts\Tests\antlr\ || exit /b 1
-          set XSHARP_PARSER=xs
-          call RunCompilertests.cmd
-          cd /d "%GITHUB_WORKSPACE%"
           if not exist Artifacts\Tests\xs mkdir Artifacts\Tests\xs
           copy /y Artifacts\Tests\LogFixed.Log Artifacts\Tests\xs\ || exit /b 1
           copy /y Artifacts\Tests\LogBroken.Log Artifacts\Tests\xs\ || exit /b 1
+          taskkill /f /t /im XSCompiler.exe >nul 2>&1
+          set XSHARP_PARSER=antlr
+          call RunCompilertests.cmd
+          cd /d "%GITHUB_WORKSPACE%"
+          if not exist Artifacts\Tests\antlr mkdir Artifacts\Tests\antlr
+          copy /y Artifacts\Tests\LogFixed.Log Artifacts\Tests\antlr\ || exit /b 1
+          copy /y Artifacts\Tests\LogBroken.Log Artifacts\Tests\antlr\ || exit /b 1
 
-      - name: CompareTestsNewParser
-        if: ${{ !cancelled() && steps.runtestsxs.outcome == 'success' }}
+      - name: CompareTestsAntlr
+        if: ${{ !cancelled() && steps.runtestsantlr.outcome == 'success' }}
         shell: pwsh
         run: |
           function Get-Result([string] $path) {
@@ -129,12 +132,12 @@ jobs:
           }
           if ($failed) { exit 1 }
 
-      - name: Upload TestLogsNewParser
-        if: ${{ !cancelled() && steps.runtestsxs.outcome != 'skipped' }}
+      - name: Upload TestLogsAntlr
+        if: ${{ !cancelled() && steps.runtestsantlr.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7
         with:
-          name: TestLogsNewParser
-          path: ./Artifacts/Tests/xs/*.Log
+          name: TestLogsAntlr
+          path: ./Artifacts/Tests/antlr/*.Log
 
       # The XSharp.Syntax tests (XSharpSyntax.Tests, not in compiler.slnx). They need the bootstrap csc of BuildCompiler but
       # not the compiler tests, so they also run when RunTests failed. They come after "Upload Shared Files" because their

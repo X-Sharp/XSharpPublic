@@ -9,10 +9,18 @@ for a field rule and 1583 for a record rule, with the original error text. VFP
 also applied defaults and enforced both rules when it opened the X# database
 in the equivalent test with a character field in place of the memo.
 
-VFP rejected the X# table containing a memo field with error 1748. In that
-file, X# wrote a 10-byte memo pointer while the VFP-created table used 4 bytes.
-This DBF layout difference affects file exchange independently of DEFAULT
-and CHECK support.
+New SQL-created DBFVFP memo fields use VFP's four-byte block pointer. DBFVFP
+continues to read and write existing X# tables with ten-byte memo pointers,
+and `ALTER TABLE` preserves the stored widths of existing memo fields. A new
+memo field added by `ALTER TABLE` uses four bytes. DBFDBT, DBFNTX, and DBFCDX
+keep their existing ten-byte default.
+
+Legacy ten-byte DBFVFP tables need an explicit conversion before VFP can open
+them. Create a replacement table with the same columns and append the old
+records with `APPEND FROM OldTable`; new memo declarations use four-byte
+pointers. Recreate indexes and DBC metadata as needed, validate the replacement,
+then swap it into place. No migration is needed to keep using the legacy table
+with X#.
 
 ## UNIQUE constraints on free tables
 

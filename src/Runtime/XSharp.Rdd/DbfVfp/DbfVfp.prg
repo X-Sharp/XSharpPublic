@@ -168,6 +168,8 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         LOCAL NullCount := 0 AS LONG
         LOCAL nullFld  := NULL AS RddFieldInfo
         LOCAL lOk := FALSE as LOGIC
+        // Keep supplied memo widths intact. New VFP SQL declarations default
+        // to four bytes; schema copies retain legacy ten-byte widths.
         FOREACH VAR fld IN aFields
             IF fld:IsNullable
                 NullCount += 1

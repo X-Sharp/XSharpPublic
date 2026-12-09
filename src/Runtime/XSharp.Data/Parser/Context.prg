@@ -70,6 +70,14 @@ CLASS FoxColumnContext INHERIT RddFieldInfo
         SUPER("",DbFieldType.Unknown,0,0)
         RETURN
 
+    OVERRIDE METHOD Validate() AS LOGIC
+        // VFP stores memo block numbers in four-byte fields. Existing schema
+        // copies retain their persisted width through SqlFieldDefinition.
+        IF SELF:FieldType == DbFieldType.Memo
+            SELF:Length := 4
+        ENDIF
+        RETURN SUPER:Validate()
+
     OVERRIDE METHOD ToString() AS STRING
         var sb := StringBuilder{}
         sb:Append(SELF:Name)

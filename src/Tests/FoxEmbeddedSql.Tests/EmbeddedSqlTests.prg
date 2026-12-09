@@ -88,6 +88,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD MemoPointerLayout() AS VOID
+            RunInEmbeddedSqlScope({ => TestMemoPointerLayout() }, FALSE)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD AutoIncrementExhaustion() AS VOID
             RunInEmbeddedSqlScope({ => TestAutoIncrementExhaustion() }, FALSE)
             RETURN

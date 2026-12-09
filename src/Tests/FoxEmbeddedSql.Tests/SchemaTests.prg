@@ -64,6 +64,108 @@ FUNCTION TestCreate() AS VOID
 
     RETURN
 
+FUNCTION TestMemoPointerLayout() AS VOID
+    LOCAL vfpTablePath := System.IO.Path.Combine(SetDefault(), "VfpMemoLayout.dbf") AS STRING
+    LOCAL legacyTablePath := System.IO.Path.Combine(SetDefault(), "LegacyMemoLayout.dbf") AS STRING
+    LOCAL nonVfpDrivers := <STRING>{"DBFDBT", "DBFNTX", "DBFCDX"} AS STRING[]
+
+    CREATE TABLE (vfpTablePath) FREE (Id I, Notes M NULL)
+    LOCAL vfpAlias := Alias() AS STRING
+    Xunit.Assert.Equal(4, (INT)DbStruct()[2][3])
+    INSERT INTO VfpMemoLayout VALUES (1, "short memo")
+    INSERT INTO VfpMemoLayout VALUES (2, .NULL.)
+    INSERT INTO VfpMemoLayout VALUES (3, REPLICATE("x", 4096))
+    DbGoTop()
+    Xunit.Assert.Equal("short memo", (STRING)FieldGet(2))
+    FieldPut(2, "replaced memo")
+    DbCommit()
+    Xunit.Assert.Equal("replaced memo", (STRING)FieldGet(2))
+    DbGoTo(2)
+    Xunit.Assert.True(IsNull(FieldGet(2)))
+    DbGoTo(3)
+    Xunit.Assert.Equal(4096, ((STRING)FieldGet(2)):Length)
+    DbCloseArea(vfpAlias)
+
+    CREATE CURSOR VfpMemoCursor (Id I, Notes M)
+    Xunit.Assert.Equal(4, (INT)DbStruct()[2][3])
+    DbCloseArea("VfpMemoCursor")
+
+    LOCAL pointerBytes := BYTE[]{4} AS BYTE[]
+    LOCAL headerBytes := BYTE[]{2} AS BYTE[]
+    LOCAL pointerValue AS LONG
+    BEGIN USING VAR stream := System.IO.FileStream{vfpTablePath, System.IO.FileMode.Open, ;
+        System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite}
+        stream:Position := 8
+        Xunit.Assert.Equal(2, stream:Read(headerBytes, 0, headerBytes:Length))
+        VAR headerLength := BitConverter.ToUInt16(headerBytes, 0)
+        // Record 1 has a deletion byte, a four-byte integer, then the memo pointer.
+        stream:Position := headerLength + 5
+        Xunit.Assert.Equal(4, stream:Read(pointerBytes, 0, pointerBytes:Length))
+        pointerValue := BitConverter.ToInt32(pointerBytes, 0)
+    END USING
+    Xunit.Assert.True(pointerValue > 0, "The memo block pointer should be a nonzero four-byte value")
+
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", vfpTablePath, "VfpMemoLayout", FALSE, FALSE))
+    Xunit.Assert.Equal(4, (INT)DbStruct()[2][3])
+    DbGoTop()
+    Xunit.Assert.Equal("replaced memo", (STRING)FieldGet(2))
+    DbGoTo(3)
+    Xunit.Assert.Equal(4096, ((STRING)FieldGet(2)):Length)
+    DbCloseArea("VfpMemoLayout")
+
+    Xunit.Assert.True(DbCreate(legacyTablePath, ;
+        {{"Id", "I", 4, 0}, {"LegacyNotes", "M", 10, 0}}, "DBFVFP", TRUE, "LegacyMemoLayout"))
+    DbAppend()
+    FieldPut(1, 1)
+    FieldPut(2, "legacy memo")
+    DbCommit()
+    Xunit.Assert.Equal(10, (INT)DbStruct()[2][3])
+
+    // A rebuild keeps the existing ten-byte field while a newly declared memo
+    // field receives VFP's four-byte layout.
+    ALTER TABLE LegacyMemoLayout ADD COLUMN AddedNotes M
+    Xunit.Assert.Equal(10, (INT)DbStruct()[2][3])
+    Xunit.Assert.Equal(4, (INT)DbStruct()[3][3])
+    DbGoTop()
+    Xunit.Assert.Equal("legacy memo", (STRING)FieldGet(2))
+    FieldPut(3, "new memo")
+    DbCommit()
+    DbCloseArea("LegacyMemoLayout")
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", legacyTablePath, "LegacyMemoLayout", FALSE, FALSE))
+    Xunit.Assert.Equal(10, (INT)DbStruct()[2][3])
+    Xunit.Assert.Equal(4, (INT)DbStruct()[3][3])
+    DbGoTop()
+    Xunit.Assert.Equal("legacy memo", (STRING)FieldGet(2))
+    Xunit.Assert.Equal("new memo", (STRING)FieldGet(3))
+
+    // Explicit create-and-copy conversion for a legacy table that must be
+    // exchanged with VFP. Recreating indexes and DBC metadata remains separate.
+    CREATE TABLE VfpMemoMigration FREE (Id I, LegacyNotes M, AddedNotes M)
+    Xunit.Assert.Equal(4, (INT)DbStruct()[2][3])
+    Xunit.Assert.Equal(4, (INT)DbStruct()[3][3])
+    Xunit.Assert.True(DbApp(legacyTablePath))
+    DbGoTop()
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    Xunit.Assert.Equal("legacy memo", (STRING)FieldGet(2))
+    Xunit.Assert.Equal("new memo", (STRING)FieldGet(3))
+
+    FOREACH VAR driver IN nonVfpDrivers
+        LOCAL path := System.IO.Path.Combine(SetDefault(), driver + "MemoLayout.dbf") AS STRING
+        LOCAL aliasName := driver + "MemoLayout" AS STRING
+        Xunit.Assert.True(DbCreate(path, {{"Notes", "M", 10, 0}}, driver, TRUE, aliasName))
+        Xunit.Assert.Equal(10, (INT)DbStruct()[1][3])
+        DbAppend()
+        FieldPut(1, "unchanged pointer layout")
+        DbCommit()
+        DbCloseArea(aliasName)
+        Xunit.Assert.True(DbUseArea(TRUE, driver, path, aliasName, FALSE, FALSE))
+        Xunit.Assert.Equal(10, (INT)DbStruct()[1][3])
+        DbGoTop()
+        Xunit.Assert.Equal("unchanged pointer layout", (STRING)FieldGet(1))
+        DbCloseArea(aliasName)
+    NEXT
+    RETURN
+
 FUNCTION TestCreateKeys() AS VOID
     VAR cdxPath := System.IO.Path.Combine(SetDefault(), "legacycdx.dbf")
     Xunit.Assert.True(DbCreate(cdxPath, {{"id", "N", 8, 0}}, "DBFCDX", TRUE, "legacycdx"))

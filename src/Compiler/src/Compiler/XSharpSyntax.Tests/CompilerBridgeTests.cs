@@ -86,10 +86,24 @@ namespace XSharp.Syntax.Tests
         [InlineData("XS-Verify", "XsVerify")]
         [InlineData("antlr", "Antlr")]
         [InlineData("other", "Antlr")]
+        [InlineData("", "Antlr")]
         public void ModeFor_Option(string value, string expected)
         {
             var options = XSharpParseOptions.Default.WithXSharpSpecificOptions(new XSharpSpecificCompilationOptions { ParserMode = value });
             Assert.Equal(expected, CompilerBridge.ModeFor(options).ToString());
+        }
+
+        [Theory]
+        [InlineData("", null, "xs")]
+        [InlineData("", "antlr", "antlr")]
+        [InlineData("", "XS-Verify", "xs-verify")]
+        [InlineData("antlr", "xs", "antlr")]
+        [InlineData("xs", "antlr", "xs")]
+        [InlineData("other", "antlr", "antlr")]
+        [InlineData("other", "other", "xs")]
+        public void Resolve_OptionThenEnvironmentThenXs(string option, string? environment, string expected)
+        {
+            Assert.Equal(expected, CompilerBridge.Resolve(option, n => n == "XSHARP_PARSER" ? environment : null));
         }
     }
 }

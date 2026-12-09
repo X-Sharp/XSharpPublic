@@ -124,7 +124,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         public bool EnforceOverride { get; private set; }
         public bool EnforceSelf { get; private set; }
         public string StdDefs { get; private set; } = string.Empty;
-        /// <summary>Hidden /parser: (compiler bridge), see XSharp.Syntax.Bridge.CompilerBridge.ModeFor.</summary>
+        /// <summary>The resolved /parser: value (compiler bridge), see XSharp.Syntax.Bridge.CompilerBridge.ModeFor.</summary>
         public string ParserMode { get; private set; } = string.Empty;
         /// <summary>The resolved /lexer: value (compiler engine for the tokens), see XSharp.Syntax.Bridge.CompilerLexer.ModeFor.</summary>
         public string LexerMode { get; private set; } = string.Empty;

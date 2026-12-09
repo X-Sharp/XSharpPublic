@@ -45,16 +45,26 @@ namespace XSharp.Syntax.Tests
             Assert.Equal("native", CompilerLexer.Resolve("", "xs-verify", _ => null));
             Assert.Equal("native", CompilerLexer.Resolve("", "", n => n == "XSHARP_PARSER" ? "xs" : null));
             Assert.Equal("antlr", CompilerLexer.Resolve("", "antlr", _ => null));
+            Assert.Equal("antlr", CompilerLexer.Resolve("", "", n => n == "XSHARP_PARSER" ? "antlr" : null));
         }
 
         [Fact]
-        public void Resolve_UnknownIsAntlr()
+        public void Resolve_DefaultIsNative()
         {
-            Assert.Equal("antlr", CompilerLexer.Resolve("fast", "", _ => null));
-            Assert.Equal("antlr", CompilerLexer.Resolve("", "", _ => null));
+            Assert.Equal("native", CompilerLexer.Resolve("", "", _ => null));
         }
 
-        private static string Parse(params string[] args)
+        [Fact]
+        public void Resolve_UnknownCountsAsNotGiven()
+        {
+            Assert.Equal("native", CompilerLexer.Resolve("fast", "", _ => null));
+            Assert.Equal("antlr", CompilerLexer.Resolve("fast", "antlr", _ => null));
+            Assert.Equal("native-verify", CompilerLexer.Resolve("fast", "", n => n == "XSHARP_LEXER" ? "native-verify" : null));
+        }
+
+        private static string Parse(params string[] args) => ParseBoth(args).Lexer;
+
+        private static (string Parser, string Lexer) ParseBoth(params string[] args)
         {
             var saved = Environment.GetEnvironmentVariable("XSHARP_LEXER");
             var savedParser = Environment.GetEnvironmentVariable("XSHARP_PARSER");
@@ -63,7 +73,7 @@ namespace XSharp.Syntax.Tests
                 Environment.SetEnvironmentVariable("XSHARP_LEXER", null);
                 Environment.SetEnvironmentVariable("XSHARP_PARSER", null);
                 var parsed = XSharpCommandLineParser.Default.Parse(args, AppContext.BaseDirectory, null);
-                return parsed.ParseOptions.LexerMode;
+                return (parsed.ParseOptions.ParserMode, parsed.ParseOptions.LexerMode);
             }
             finally
             {
@@ -77,21 +87,35 @@ namespace XSharp.Syntax.Tests
         {
             Assert.Equal("native", Parse("/dialect:VO", "/lexer:native"));
             Assert.Equal("native", Parse("/dialect:VO", "/parser:xs"));
-            Assert.Equal("antlr", Parse("/dialect:VO"));
+            Assert.Equal("antlr", Parse("/dialect:VO", "/parser:antlr"));
+            Assert.Equal("native", Parse("/dialect:VO"));
+        }
+
+        [Fact]
+        public void CommandLine_ParserDefaultIsXs()
+        {
+            Assert.Equal(("xs", "native"), ParseBoth("/dialect:VO"));
+            Assert.Equal(("antlr", "antlr"), ParseBoth("/dialect:VO", "/parser:antlr"));
+            Assert.Equal(("xs-verify", "native"), ParseBoth("/dialect:VO", "/parser:xs-verify"));
+            Assert.Equal(("antlr", "native"), ParseBoth("/dialect:VO", "/parser:antlr", "/lexer:native"));
         }
 
         [Fact]
         public void ModeFor_IgnoresEnvironment()
         {
             var saved = Environment.GetEnvironmentVariable("XSHARP_LEXER");
+            var savedParser = Environment.GetEnvironmentVariable("XSHARP_PARSER");
             try
             {
                 Environment.SetEnvironmentVariable("XSHARP_LEXER", "native");
+                Environment.SetEnvironmentVariable("XSHARP_PARSER", "xs");
                 Assert.Equal(CompilerLexerMode.Antlr, CompilerLexer.ModeFor(XsIdeAdapter.ParseOptionsFor("VO")));
+                Assert.Equal(CompilerParserMode.Antlr, CompilerBridge.ModeFor(XsIdeAdapter.ParseOptionsFor("VO")));
             }
             finally
             {
                 Environment.SetEnvironmentVariable("XSHARP_LEXER", saved);
+                Environment.SetEnvironmentVariable("XSHARP_PARSER", savedParser);
             }
         }
     }

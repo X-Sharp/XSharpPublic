@@ -333,11 +333,12 @@ namespace Microsoft.CodeAnalysis.CSharp
                     options.ShowIncludes = positive;
                     break;
                 case "parser":
-                    // hidden: the recognizer of the compiler (compiler bridge): antlr (default), xs, xs-verify
+                    // hidden: the recognizer of the compiler (compiler bridge): xs (default), antlr, xs-verify;
+                    // raw here, resolved in ValidateXSharpSettings
                     options.ParserMode = value ?? string.Empty;
                     break;
                 case "lexer":
-                    // hidden: the engine for the tokens (native lexer as compiler engine): antlr (default), native, native-verify;
+                    // hidden: the engine for the tokens (native lexer as compiler engine): native (default), antlr, native-verify;
                     // raw here, resolved in ValidateXSharpSettings once all arguments are known
                     options.LexerMode = value ?? string.Empty;
                     break;
@@ -538,6 +539,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         private void ValidateXSharpSettings(List<Diagnostic> diagnostics)
         {
             options.LexerMode = global::XSharp.Syntax.Bridge.CompilerLexer.Resolve(options.LexerMode, options.ParserMode, Environment.GetEnvironmentVariable);
+            options.ParserMode = global::XSharp.Syntax.Bridge.CompilerBridge.Resolve(options.ParserMode, Environment.GetEnvironmentVariable);
             bool withRT = false;
             var newDialect = options.Dialect;
             if (options.NoStdDef && !string.IsNullOrEmpty(options.StdDefs))

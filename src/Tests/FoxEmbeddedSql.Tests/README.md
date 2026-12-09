@@ -133,6 +133,8 @@ When a `SELECT` omits an `INTO` clause, X# writes results to a read-write cursor
 
 X# also allows `TOP n` / `TOP n PERCENT` without an `ORDER BY` clause (taking rows in scan order) and allows per-branch `TOP` clauses inside `UNION` queries as intentional extensions beyond VFP 9's stricter syntax rules.
 
+X# also accepts expressions in `GROUP BY` and `ORDER BY`, including `ORDER BY` expressions that are not in the SELECT list. Visual FoxPro 9.0 rejects them (errors 1806 and 1808) and accepts only result columns, by name, alias or position.
+
 ## Unsupported SELECT output, display, and buffering options
 
 In Visual FoxPro 9, `SELECT` supports interactive console/print output clauses (`TO FILE ... [ADDITIVE]`, `TO PRINTER [PROMPT]`, `TO SCREEN`), interactive display options (`PREFERENCE`, `NOCONSOLE`, `PLAIN`, `NOWAIT`), and per-table `WITH (BUFFERING = lExpr)` to read uncommitted buffered changes.

@@ -345,6 +345,45 @@ FUNCTION TestCreateKeys() AS VOID
     Xunit.Assert.False((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CANDIDATE, NIL, "manualkey"))
     INSERT INTO keytable VALUES (2, "xyz")
     Xunit.Assert.Equal(2, (INT)RecCount())
+    DbCloseArea("keytable")
+
+    CREATE TABLE short_keys (id I PRIMARY KEY, code C(8), UNIQUE code TAG code)
+    DbAppend()
+    FieldPut(1, 1)
+    FieldPut(2, "one")
+    DbAppend()
+    FieldPut(1, 2)
+    FieldPut(2, "two")
+    VAR shortKeysPath := (STRING)DbInfo(DBI_FULLPATH)
+    DbCloseArea("short_keys")
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", shortKeysPath, "short_keys", TRUE, FALSE))
+    Xunit.Assert.True(DbSetIndex(System.IO.Path.ChangeExtension(shortKeysPath, ".cdx")))
+    DbSetOrder(1)
+    // VFP keeps the appended row and earlier fields when a candidate-key FieldPut fails.
+    DbAppend()
+    FieldPut(1, 3)
+    RuntimeState.LastRddError := NULL
+    VAR shortKeyRejected := FALSE
+    TRY
+        FieldPut(2, "one")
+    CATCH AS Error
+        shortKeyRejected := TRUE
+    END TRY
+    IF !shortKeyRejected .AND. RuntimeState.LastRddError != NULL
+        shortKeyRejected := TRUE
+    ENDIF
+    Xunit.Assert.True(shortKeyRejected, "A direct FieldPut duplicating a persisted candidate key must fail")
+    RuntimeState.LastRddError := NULL
+    DbCommit()
+    Xunit.Assert.Equal(3, (INT)RecCount())
+    DbGoTo(3)
+    Xunit.Assert.Equal(3, (INT)FieldGet(1))
+    Xunit.Assert.Equal("", AllTrim((STRING)FieldGet(2)))
+    RuntimeState.LastRddError := NULL
+    FieldPut(2, "three")
+    DbCommit()
+    Xunit.Assert.Equal("three", AllTrim((STRING)FieldGet(2)))
+    Xunit.Assert.Equal(3, (INT)RecCount())
     RETURN
 
 FUNCTION TestCreateRelationships() AS VOID
@@ -708,6 +747,36 @@ FUNCTION TestCreateChecks() AS VOID
         Xunit.Assert.Equal(1580u, ex:SubCode)
     END TRY
     Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.Combine(SetDefault(), "checkedfree.dbf")))
+    CREATE TABLE direct_rule_rows (id I, qty I DEFAULT 5 CHECK qty >= 0, label C(12) DEFAULT "new" CHECK label != "bad")
+    DbAppend()
+    FieldPut(1, 1)
+    DbAppend()
+    FieldPut(1, 2)
+    VAR directRulePath := (STRING)DbInfo(DBI_FULLPATH)
+    DbCloseArea("direct_rule_rows")
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", directRulePath, "direct_rule_rows", TRUE, FALSE))
+    // VFP rejects the bad FieldPut while preserving the appended row and its prior values.
+    DbAppend()
+    FieldPut(1, 3)
+    RuntimeState.LastRddError := NULL
+    VAR directCheckRejected := FALSE
+    TRY
+        FieldPut(2, -1)
+    CATCH AS Error
+        directCheckRejected := TRUE
+    END TRY
+    IF !directCheckRejected .AND. RuntimeState.LastRddError != NULL
+        directCheckRejected := TRUE
+    ENDIF
+    Xunit.Assert.True(directCheckRejected, "A direct FieldPut violating a persisted CHECK must fail")
+    Xunit.Assert.Equal(3, (INT)RecCount())
+    Xunit.Assert.Equal(3, (INT)FieldGet(1))
+    Xunit.Assert.Equal(5, (INT)FieldGet(2))
+    RuntimeState.LastRddError := NULL
+    FieldPut(2, 4)
+    DbCommit()
+    Xunit.Assert.Equal(4, (INT)FieldGet(2))
+    Xunit.Assert.Equal(3, (INT)RecCount())
     RETURN
 
 FUNCTION TestCreateDefaults() AS VOID

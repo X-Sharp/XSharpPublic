@@ -901,14 +901,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
 #if XSHARP
                 var syntax = this.DeclaringSyntaxReferences[0].GetSyntax();
                 bool wasExplicitVirtual = !this.DeclaringCompilation.Options.VirtualInstanceMethods;
-                var node = syntax.XNode;
-                if (node is not XP.IMemberContext ent)
-                {
-                    ent = node.GetChild(0) as XP.IMemberContext;
-                }
+                var ent = syntax.XFacts?.EntityMemberData;
                 if (ent != null)
                 {
-                    wasExplicitVirtual = ent.Data.HasExplicitVirtual;
+                    wasExplicitVirtual = ent.HasExplicitVirtual;
                 }
                 // Disable warning when compiling with /vo3
                 if (wasExplicitVirtual)

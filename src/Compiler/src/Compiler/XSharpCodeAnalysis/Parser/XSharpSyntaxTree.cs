@@ -65,7 +65,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
     internal abstract partial class CSharpSyntaxNode
     {
         public IXParseTree XNode { get; internal set; }
-        internal XSharpParserRuleContext XRuleContext => XNode as XSharpParserRuleContext;
+        /// <summary>The source facts of this node (null when the node has no XNode or its XNode answers none).</summary>
+        internal IXNodeFacts XFacts => XNode as IXNodeFacts;
         private XNodeFlags xflags = XNodeFlags.None;
         /// <summary>
         /// Return TRUE when a symbol can be a vostruct
@@ -211,7 +212,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             internal set => xflags = xflags.SetFlag(XNodeFlags.XDocComments, value);
         }
 
-        internal XSharpParser.SourceContext XSource => XNode as XSharpParser.SourceContext;
+        internal XSharpParser.SourceContext XSource => XNode as XSharpParser.SourceContext; // xnode-facts: public api
         internal Dictionary<String, FieldDeclarationSyntax> LiteralSymbols { get; set; } = new Dictionary<string, FieldDeclarationSyntax>();
         internal Dictionary<String, Tuple<string, FieldDeclarationSyntax>> LiteralPSZs { get; set; } = new Dictionary<string, Tuple<string, FieldDeclarationSyntax>>();
     }
@@ -239,7 +240,8 @@ namespace Microsoft.CodeAnalysis
     {
         internal CSharpSyntaxNode CsNode => (CSharpSyntaxNode)this;
         internal IXParseTree XNode => CsNode.CsGreen.XNode ?? CsNode.Parent?.XNode;
-        internal XSharpParserRuleContext XRuleContext => XNode as XSharpParserRuleContext;
+        /// <summary>The source facts of this node or of its nearest ancestor with an XNode (see <see cref="XNode"/>).</summary>
+        internal IXNodeFacts XFacts => XNode as IXNodeFacts;
         internal bool XCanBeVoStruct => CsNode.CsGreen.XCanBeVoStruct;
 
         internal bool XGenerated
@@ -259,22 +261,14 @@ namespace Microsoft.CodeAnalysis
         {
             get
             {
-                if (XRuleContext is not null)
-                {
-                    return XRuleContext.ContainsCast;
-                }
-                return false;
+                return XFacts?.ContainsCast == true;
             }
         }
         internal bool XIsMissingArgument
         {
             get
             {
-                if (XRuleContext is XSharpParser.NamedArgumentContext nac)
-                    return nac.IsMissing;
-                if (XRuleContext is XSharpParser.UnnamedArgumentContext uac)
-                    return uac.IsMissing;
-                return false;
+                return XFacts?.IsMissingArgument == true;
             }
         }
         internal bool XIsNil
@@ -283,9 +277,7 @@ namespace Microsoft.CodeAnalysis
             {
                 // childcount is needed because we do not want to
                 // return true for a binary expression such as NIL != 10
-                return XRuleContext != null
-                    && XRuleContext.ChildCount == 1
-                    && XRuleContext.Start?.Type == XSharpLexer.NIL;
+                return XFacts?.IsNilLiteral == true;
             }
 
         }
@@ -293,18 +285,14 @@ namespace Microsoft.CodeAnalysis
         {
             get
             {
-                return XRuleContext is not null && XRuleContext.IsRealCodeBlock();
+                return XFacts?.IsRealCodeBlock == true;
             }
         }
         internal string XCodeBlockSource
         {
             get
             {
-                if (XRuleContext is not null)
-                {
-                    return XRuleContext.CodeBlockSource();
-                }
-                return null;
+                return XFacts?.CodeBlockSource;
             }
         }
         /// <summary>
@@ -356,7 +344,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax
     public sealed partial class CompilationUnitSyntax
     {
         private InternalSyntax.CompilationUnitSyntax internalUnit => (InternalSyntax.CompilationUnitSyntax)this.CsGreen;
-        public XSharpParser.SourceContext XSource => internalUnit.XSource;
+        public XSharpParser.SourceContext XSource => internalUnit.XSource; // xnode-facts: public api
         public ITokenStream XTokens => internalUnit.XTokens;
 
         public MemVarFieldInfoList FileWidePublics => internalUnit.FileWidePublics;

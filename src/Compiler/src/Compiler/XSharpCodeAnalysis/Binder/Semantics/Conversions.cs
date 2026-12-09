@@ -214,8 +214,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                 // Allow NULL_PTR source for VoSTruct or Union Ptr
                 if (source is PointerTypeSymbol pts2 && pts2.IsVoidPointer())
                 {
-                    var rule = sourceExpression.Syntax.XRuleContext;
-                    if (rule?.IsNullPtr() == true)
+                    if (sourceExpression.Syntax.XFacts?.IsNullPtrLiteral == true)
                     {
                         return Conversion.Identity;
                     }
@@ -414,8 +413,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             }
             if (srcType == SpecialType.System_Object || dstType == SpecialType.System_Object)
             {
-                var xnode = sourceExpression.Syntax.XNode as XSharpParserRuleContext;
-                if (xnode.IsCastClass())
+                if (sourceExpression.Syntax.XFacts?.IsCastClass == true)
                 {
                     // __CASTCLASS(USUAL, OBJECT)
                     // not really boxing but we'll handle the actual conversion later
@@ -497,26 +495,9 @@ namespace Microsoft.CodeAnalysis.CSharp
             bool voConvert = false;
             if (syntax != null)
             {
-                var xNode = sourceExpression.Syntax.XRuleContext;
-                if (xNode is XP.PrimaryExpressionContext pex)
-                    xNode = pex.Expr;
-                while (xNode != null)
-                {
-                    if (xNode is XP.AssignmentExpressionContext)
-                        break;
-                    // voCast = type(_CAST, expr )
-                    voCast = xNode is XP.VoCastExpressionContext;
-                    if (voCast)
-                        break;
-                    // voConvert = type( expr )
-                    voConvert = xNode is XP.VoConversionExpressionContext;
-                    if (voConvert)
-                        break;
-                    // typeCast = (type) expr
-                    xNode = xNode.XParent;
-                    if (xNode is XP.StatementContext)
-                        break;
-                }
+                var castForm = sourceExpression.Syntax.XFacts?.EnclosingCastForm ?? XCastForm.None;
+                voCast = castForm == XCastForm.VoCast;
+                voConvert = castForm == XCastForm.VoConversion;
             }
             // TYPE(_CAST, expr) allows almost everything
             // source must be PTR, Integral, IntPtr, UIntPtr

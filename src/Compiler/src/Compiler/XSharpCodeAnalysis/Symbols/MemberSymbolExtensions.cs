@@ -107,18 +107,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
         {
             if (method is SourceMemberMethodSymbol sms)
             {
-                var xnode = sms.SyntaxNode?.XNode;
-                if (xnode is ClsmethodContext clsmethod)
+                var hasClipperCallingConvention = sms.SyntaxNode?.XFacts?.HasClipperCallingConvention;
+                if (hasClipperCallingConvention.HasValue)
                 {
-                    xnode = clsmethod.Member;
-                }
-                if (xnode is IMemberContext member)
-                {
-                    return member.Data.HasClipperCallingConvention;
-                }
-                if (xnode is IXPPMemberContext xmember)
-                {
-                    return xmember.Data.HasClipperCallingConvention;
+                    return hasClipperCallingConvention.Value;
                 }
             }
             if (method is MethodSymbol)

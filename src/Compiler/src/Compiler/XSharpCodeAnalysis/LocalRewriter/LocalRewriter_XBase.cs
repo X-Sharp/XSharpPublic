@@ -451,7 +451,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         }
 
         internal static BoundStatement RemoveUnusedVars(
-                 XSharpParser.MemberData data,
+                 MemberData data,
                  BoundStatement statement,
                  BindingDiagnosticBag diagnostics)
         {

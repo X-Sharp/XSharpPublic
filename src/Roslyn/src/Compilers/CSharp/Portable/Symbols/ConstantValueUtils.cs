@@ -129,7 +129,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
                      */
                     if (boundValue is not BoundLiteral &&
                         boundValue.Syntax is ExpressionSyntax &&
-                        thisSymbol is SourceFieldSymbol fs && fs.GetNonNullSyntaxNode().XNode is not ClassvarContext &&
+                        thisSymbol is SourceFieldSymbol fs && fs.GetNonNullSyntaxNode().XFacts?.IsClassVarDeclaration != true &&
                         (constantValue == null || constantValue == ConstantValue.Bad))
                     {
                         //System.Diagnostics.Debug.WriteLine($" Bind field {thisSymbol.Name}");

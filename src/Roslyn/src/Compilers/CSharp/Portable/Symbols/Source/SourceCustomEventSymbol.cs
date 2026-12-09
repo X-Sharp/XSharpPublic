@@ -69,8 +69,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
 #if XSHARP
                     else if (this.IsVirtual)
                     {
-                        var ent = this.GetEntity();
-                        if (ent == null || ! ent.Data.HasExplicitOverride)
+                        var ent = this.GetEntityData();
+                        if (ent == null || ! ent.HasExplicitOverride)
                         {
                             _modifiers &= ~DeclarationModifiers.Override;
                         }

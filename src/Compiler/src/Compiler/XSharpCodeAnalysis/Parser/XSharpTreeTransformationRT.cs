@@ -3968,7 +3968,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _pool.Free(indices);
             return result;
         }
-        private StatementSyntax GenerateGetClipperByRefAssignParam(List<string> paramNames, XP.MemberData data, XSharpParserRuleContext context)
+        private StatementSyntax GenerateGetClipperByRefAssignParam(List<string> paramNames, MemberData data, XSharpParserRuleContext context)
         {
             // Note that the expr must result into a 1 based offset or (with /az) a 0 based offset
             // XS$PCount > ..

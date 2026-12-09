@@ -13,7 +13,7 @@ namespace Microsoft.CodeAnalysis.CSharp
 {
     internal sealed partial class LocalRewriter
     {
-        private bool IsFoxAccessMember(BoundExpression loweredReceiver, IXParseTree xNode, out string areaName, out bool self)
+        private bool IsFoxAccessMember(BoundExpression loweredReceiver, IXNodeFacts xNode, out string areaName, out bool self)
         {
             areaName = null;
             self = false;
@@ -23,13 +23,12 @@ namespace Microsoft.CodeAnalysis.CSharp
                 // in that case BoundCall is usually a VarGet()
                 //if (loweredReceiver is BoundCall bc && bc.ReceiverOpt == null)
                 //{
-                if (xNode is XSharpParser.AccessMemberContext amc && amc.IsFox)
+                if (xNode != null && xNode.IsFoxMemberAccess)
                 {
-                    self = amc.HasThisReference;
-                    if (amc.Expr is XSharpParser.PrimaryExpressionContext pc
-                        && pc.Expr is XSharpParser.NameExpressionContext)
+                    self = xNode.HasThisReference;
+                    if (xNode.FoxReceiverIsSimpleName)
                     {
-                        areaName = amc.AreaName;
+                        areaName = xNode.FoxAreaName;
                         return true;
                     }
                 }
@@ -124,7 +123,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         /// <param name="rtType">The XSharp.RT.Functions class</param>
         /// <returns>Sequence with wrapped expression or original expression</returns>
 
-        private BoundExpression HandleSelf(BoundExpression expr, XSharpParser.AccessMemberContext amc, NamedTypeSymbol rtType)
+        private BoundExpression HandleSelf(BoundExpression expr, NamedTypeSymbol rtType)
         {
             var function = _factory.CurrentFunction;
             if (function == null || function.IsStatic || function is LambdaSymbol)
@@ -165,7 +164,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                 return null;
             _factory.Syntax = syntax;
             var nameExpr = _factory.Literal(name);
-            if (IsFoxAccessMember(loweredReceiver, node.Syntax.XNode, out var areaName, out var self))
+            if (IsFoxAccessMember(loweredReceiver, node.Syntax.XFacts, out var areaName, out var self))
             {
                 string method = ReservedNames.FieldGetWaUndeclared;
                 var exprUndeclared = _factory.Literal(_compilation.Options.HasOption(CompilerOption.UndeclaredMemVars, syntax));
@@ -177,9 +176,9 @@ namespace Microsoft.CodeAnalysis.CSharp
                 {
                     expr = HandleLocalSymbol(expr, loweredReceiver, rtType, self);
                 }
-                else if (node.Syntax.XNode is XSharpParser.AccessMemberContext amc)
+                else if (node.Syntax.XFacts?.IsMemberAccess == true)
                 {
-                    expr = HandleSelf(expr, amc, rtType);
+                    expr = HandleSelf(expr, rtType);
                 }
                 return expr;
             }
@@ -226,7 +225,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             var value = loweredValue.Type is null ? new BoundDefaultExpression(syntax, usualType)
                 : MakeConversionNode(loweredValue, usualType, false);
             var nameExpr = _factory.Literal(name);
-            if (IsFoxAccessMember(loweredReceiver, node.Syntax.XNode, out var areaName, out var self))
+            if (IsFoxAccessMember(loweredReceiver, node.Syntax.XFacts, out var areaName, out var self))
             {
                 string method = ReservedNames.FieldSetWaUndeclared;
                 var exprUndeclared = _factory.Literal(_compilation.Options.HasOption(CompilerOption.UndeclaredMemVars, syntax));
@@ -238,9 +237,9 @@ namespace Microsoft.CodeAnalysis.CSharp
                 {
                     expr = HandleLocalSymbol(expr, loweredReceiver, rtType, self);
                 }
-                else if (node.Syntax.XNode is XSharpParser.AccessMemberContext amc)
+                else if (node.Syntax.XFacts?.IsMemberAccess == true)
                 {
-                    expr = HandleSelf(expr, amc, rtType);
+                    expr = HandleSelf(expr, rtType);
                 }
                 return expr;
             }
@@ -288,13 +287,12 @@ namespace Microsoft.CodeAnalysis.CSharp
             //
             var syntax = node.Syntax;
             _factory.Syntax = syntax;
-            var xnode = syntax.XNode as XSharpParser.MethodCallContext;
             if (!_compilation.Options.HasOption(CompilerOption.LateBinding, syntax))
             {
                 _diagnostics.Add(new CSDiagnostic(new CSDiagnosticInfo(ErrorCode.WRN_UndeclaredMember, loweredReceiver.Type, name, "method", "call"), syntax.Location));
             }
 
-            if (xnode != null && xnode.HasRefArguments)
+            if (syntax.XFacts?.MethodCallHasRefArguments == true)
             {
                 return RewriteLateBoundCallWithRefParams(loweredReceiver, name, node, args);
             }

@@ -370,7 +370,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             return HasOption2(CompilerOptionDecoder.Decode(option), token, options);
         }
 
-        public bool HasOption(CompilerOption option, XSharpParserRuleContext context, IList<PragmaOption> options)
+        public bool HasOption(CompilerOption option, XSharpParserRuleContext context, IList<PragmaOption> options) // xnode-facts: front end
         {
             if (context == null)
             {

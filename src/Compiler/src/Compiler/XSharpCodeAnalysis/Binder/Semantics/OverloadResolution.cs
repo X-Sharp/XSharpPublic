@@ -159,9 +159,9 @@ namespace Microsoft.CodeAnalysis.CSharp
                             }
                             else if (!parIsPtr)
                             {
-                                var xNode = argument.Syntax.XNode;
+                                var xNode = argument.Syntax.XFacts;
                                 var isParams = candidate is MethodSymbol ms && ms.IsParams();
-                                if (!isParams && xNode.Parent is not XP.QoutStmtContext)
+                                if (!isParams && !xNode.ParentIsQoutStatement)
                                 {
                                     // pass value @foo to function/method that is declared as BAR (n AS Something)
                                     argument = baoo.Operand;
@@ -1138,29 +1138,6 @@ namespace Microsoft.CodeAnalysis.CSharp
                 }
             }
             return false;
-        }
-    }
-    internal static class CastExtensionMethods
-    {
-        internal static bool IsVoCast(this XSharpParserRuleContext node)
-        {
-            if (node is XP.PrimaryExpressionContext pec)
-            {
-                return pec.Expr is XP.VoCastExpressionContext;
-            }
-            return false;
-        }
-        internal static bool IsVoConvert(this XSharpParserRuleContext node)
-        {
-            if (node is XP.PrimaryExpressionContext pec)
-            {
-                return pec.Expr is XP.VoConversionExpressionContext;
-            }
-            return false;
-        }
-        internal static bool IsCastClass(this XSharpParserRuleContext node)
-        {
-            return node != null && node.Start?.Type == XSharpLexer.CASTCLASS;
         }
     }
 }

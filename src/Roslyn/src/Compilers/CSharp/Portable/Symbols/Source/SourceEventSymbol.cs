@@ -623,20 +623,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
 #if XSHARP
 
                 bool wasExplicitVirtual = !this.DeclaringCompilation.Options.VirtualInstanceMethods;
-                XP.IMemberContext? entity = null;
-                var node = this.CSharpSyntaxNode.XNode;
-                if (node is XP.IMemberContext ent)
-                {
-                    entity = ent;
-                }
-                else if (node.GetChild(0) is XP.IMemberContext entchild)
-                {
-                    entity = entchild;
-                }
+                var entity = this.CSharpSyntaxNode.XFacts?.EntityMemberData;
 
                 if (entity != null)
                 {
-                    wasExplicitVirtual = entity.Data.HasExplicitVirtual;
+                    wasExplicitVirtual = entity.HasExplicitVirtual;
                 }
                 // Disable warning when compiling with /vo3
                 if (wasExplicitVirtual)

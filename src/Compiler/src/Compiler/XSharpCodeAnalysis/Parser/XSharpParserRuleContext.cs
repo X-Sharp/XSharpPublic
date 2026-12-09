@@ -16,7 +16,7 @@ using MCT = Microsoft.CodeAnalysis.Text;
 
 namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
 {
-    public class XSharpParserRuleContext : ParserRuleContext, IXParseTree, IFormattable
+    public partial class XSharpParserRuleContext : ParserRuleContext, IXParseTree, IFormattable
     {
         public XSharpParserRuleContext() : base()
         {
@@ -85,8 +85,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 var options = (CSharpParseOptions)cu.SyntaxTree.Options;
                 if (cu.HasDocComments || options.TargetDLL != XSharpTargetDLL.Other)
                 {
-                    var xnode = parent.XNode as XSharpParserRuleContext;
-                    var start = xnode?.XStart;
+                    var start = parent.XFacts?.FirstToken as XSharpToken;
                     if (start != null)
                     {
                         // we have stored the XML comments of an entity in the first token of the ContextNode
@@ -106,8 +105,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                     for (int i = 0; i < acc.Accessors.Count; i++)
                     {
                         var accessor = acc.Accessors[i];
-                        var xnode = accessor.XNode as XSharpParserRuleContext;
-                        var start = xnode?.XStart;
+                        var start = accessor.XFacts?.FirstToken as XSharpToken;
                         if (start?.HasXmlComments == true)
                         {
                             return ParseTrivia(start.XmlComments);
@@ -117,7 +115,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             }
             if (parent is FieldDeclarationSyntax fdecl)
             {
-                if (fdecl.XNode is XSharpParser.VodefineContext)
+                if (fdecl.XFacts?.IsDefine == true)
                 {
                     return ParseTrivia("/// <exclude />");
                 }
@@ -194,7 +192,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         }
         public Location GetLocation(SyntaxTree syntaxTree)
         {
-            return new XSharpSourceLocation(this, syntaxTree);
+            return new XSharpSourceLocation(Start, Stop, syntaxTree);
         }
 
 #endif

@@ -65,11 +65,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax
             {
                 foreach (var warning in unit.PragmaWarnings)
                 {
-                    if (warning.XNode is XSharpParserRuleContext xNode)
+                    if (warning.XFacts is IXNodeFacts xNode)
                     {
                         // X# does not include the pragma directives in the SyntaxTree
                         // That is why we can't compare positions, but we use line numbers in stead.
-                        var node = warning.CreateRed(null, xNode.Start.Line);
+                        var node = warning.CreateRed(null, xNode.FirstToken.Line);
                         if (node is PragmaWarningDirectiveTriviaSyntax pragma)
                         {
                             directiveList.Add(pragma);

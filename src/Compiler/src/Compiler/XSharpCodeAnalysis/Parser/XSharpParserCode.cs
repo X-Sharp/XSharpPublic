@@ -57,6 +57,242 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         }
     }
 
+#if !VSPARSER
+    /// <summary>Per member flags and memvar/field declarations the transformation records and the binder and lowering read.</summary>
+    public class MemberData
+    {
+        MemberFlags flags;
+        #region Getters/Setters
+        void setFlags(MemberFlags newFlag, bool set)
+        {
+            if (set)
+                flags |= newFlag;
+            else
+                flags &= ~newFlag;
+            return;
+        }
+        public bool HasClipperCallingConvention
+        {
+            get { return flags.HasFlag(MemberFlags.ClipperCallingConvention); }
+            set { setFlags(MemberFlags.ClipperCallingConvention, value); }
+        }
+        public bool HasDeclaredParameters => HasParametersStmt || HasLParametersStmt || HasFormalParameters;
+        public bool HasParametersStmt
+        {
+            get { return flags.HasFlag(MemberFlags.HasParametersStmt); }
+            set { setFlags(MemberFlags.HasParametersStmt, value); }
+        }
+        public bool HasLParametersStmt
+        {
+            get { return flags.HasFlag(MemberFlags.HasLParametersStmt); }
+            set { setFlags(MemberFlags.HasLParametersStmt, value); }
+        }
+        public bool HasFormalParameters
+        {
+            get { return flags.HasFlag(MemberFlags.HasFormalParameters); }
+            set { setFlags(MemberFlags.HasFormalParameters, value); }
+        }
+        public bool HasMissingReturnType
+        {
+            get { return flags.HasFlag(MemberFlags.MissingReturnType); }
+            set { setFlags(MemberFlags.MissingReturnType, value); }
+        }
+        public bool HasTypedParameter
+        {
+            get { return flags.HasFlag(MemberFlags.HasTypedParameter); }
+            set { setFlags(MemberFlags.HasTypedParameter, value); }
+        }
+        public bool UsesPSZ
+        {
+            get { return flags.HasFlag(MemberFlags.UsesPSZ); }
+            set { setFlags(MemberFlags.UsesPSZ, value); }
+        }
+        public bool MustBeUnsafe
+        {
+            get { return flags.HasFlag(MemberFlags.MustBeUnsafe); }
+            set { setFlags(MemberFlags.MustBeUnsafe, value); }
+        }
+
+        public bool MustBeVoid            // Assign, SET, Event Accessor
+        {
+            get { return flags.HasFlag(MemberFlags.MustBeVoid); }
+            set { setFlags(MemberFlags.MustBeVoid, value); }
+        }
+        public bool IsInitAxit            // init or axit with /vo1
+        {
+            get { return flags.HasFlag(MemberFlags.IsInitAxit); }
+            set { setFlags(MemberFlags.IsInitAxit, value); }
+        }
+
+        public bool HasDimVar
+        {
+            get { return flags.HasFlag(MemberFlags.HasDimVar); }
+            set { setFlags(MemberFlags.HasDimVar, value); }
+        }
+        public bool HasSync
+        {
+            get { return flags.HasFlag(MemberFlags.HasSync); }
+            set { setFlags(MemberFlags.HasSync, value); }
+        }
+        public bool HasAddressOf
+        {
+            get { return flags.HasFlag(MemberFlags.HasAddressOf); }
+            set { setFlags(MemberFlags.HasAddressOf, value); }
+        }
+        public bool HasMemVars
+        {
+            get { return flags.HasFlag(MemberFlags.HasMemVars); }
+            set { setFlags(MemberFlags.HasMemVars, value); }
+        }
+        public bool HasUndeclared
+        {
+            get { return flags.HasFlag(MemberFlags.HasUndeclared); }
+            set { setFlags(MemberFlags.HasUndeclared, value); }
+        }
+        public bool HasMemVarLevel
+        {
+            get { return flags.HasFlag(MemberFlags.HasMemVarLevel); }
+            set { setFlags(MemberFlags.HasMemVarLevel, value); }
+        }
+        public bool UsesPCount
+        {
+            get { return flags.HasFlag(MemberFlags.UsesPCount); }
+            set { setFlags(MemberFlags.UsesPCount, value); }
+        }
+        public bool HasYield
+        {
+            get { return flags.HasFlag(MemberFlags.HasYield); }
+            set { setFlags(MemberFlags.HasYield, value); }
+        }
+        public bool IsInitProcedure
+        {
+            get { return flags.HasFlag(MemberFlags.IsInitProcedure); }
+            set { setFlags(MemberFlags.IsInitProcedure, value); }
+        }
+        public bool IsEntryPoint
+        {
+            get { return flags.HasFlag(MemberFlags.IsEntryPoint); }
+            set { setFlags(MemberFlags.IsEntryPoint, value); }
+        }
+        public bool IsProperty
+        {
+            get { return flags.HasFlag(MemberFlags.IsProperty); }
+            set { setFlags(MemberFlags.IsProperty, value); }
+        }
+        public bool ParameterAssign
+        {
+            get { return flags.HasFlag(MemberFlags.ParameterAssign); }
+            set { setFlags(MemberFlags.ParameterAssign, value); }
+        }
+        public bool ParameterAccess
+        {
+            get { return flags.HasFlag(MemberFlags.ParameterAccess); }
+            set { setFlags(MemberFlags.ParameterAccess, value); }
+        }
+
+        public bool ParameterUsed => ParameterAssign || ParameterAccess;
+        public bool HasExplicitOverride
+        {
+            get { return flags.HasFlag(MemberFlags.HasExplicitOverride); }
+            set { setFlags(MemberFlags.HasExplicitOverride, value); }
+        }
+        public bool HasExplicitVirtual
+        {
+            get { return flags.HasFlag(MemberFlags.HasExplicitVirtual); }
+            set { setFlags(MemberFlags.HasExplicitVirtual, value); }
+        }
+
+        public bool HasThisForm
+        {
+            get { return flags.HasFlag(MemberFlags.HasThisForm); }
+            set { setFlags(MemberFlags.HasThisForm, value); }
+        }
+        public bool HasThisInCodeBlock
+        {
+            get { return flags.HasFlag(MemberFlags.HasThisInCodeBlock); }
+            set { setFlags(MemberFlags.HasThisInCodeBlock, value); }
+        }
+        public bool UsesArgs
+        {
+            get { return flags.HasFlag(MemberFlags.UsesArgs); }
+            set { setFlags(MemberFlags.UsesArgs, value); }
+        }
+
+        #endregion
+        internal MemVarFieldInfoList Fields = null;
+        string ClearName(string name)
+        {
+            if (name.StartsWith("@@"))
+                name = name.Substring(2);
+            return name;
+        }
+        internal MemVarFieldInfo AddField(string name, string Alias, XSharpParserRuleContext context)
+        {
+            name = ClearName(name);
+            if (Fields == null)
+            {
+                Fields = new MemVarFieldInfoList();
+            }
+            MemVarFieldInfo info;
+            if (Fields.ContainsKey(name))
+            {
+                info = Fields[name];
+            }
+            else
+            {
+                info = new MemVarFieldInfo(name, Alias, context);
+                Fields.Add(info);
+            }
+            return info;
+        }
+        internal MemVarFieldInfo GetField(string name)
+        {
+            name = ClearName(name);
+            if (Fields != null && Fields.TryGetValue(name, out var field))
+            {
+                return field;
+            }
+            return null;
+        }
+
+    }
+
+    [Flags]
+    enum MemberFlags : int
+    {
+        None = 0,
+        ClipperCallingConvention = 1 << 0,
+        MissingReturnType = 1 << 1,
+        UsesPSZ = 1 << 2,
+        MustBeUnsafe = 1 << 3,
+        HasTypedParameter = 1 << 4,
+        HasLParametersStmt = 1 << 5,
+        HasParametersStmt = 1 << 6,
+        MustBeVoid = 1 << 7,
+        IsInitAxit = 1 << 8,
+        HasDimVar = 1 << 9,
+        HasSync = 1 << 10,
+        HasAddressOf = 1 << 11,
+        IsInitProcedure = 1 << 12,
+        HasMemVars = 1 << 13,
+        HasYield = 1 << 14,
+        HasFormalParameters = 1 << 15,
+        IsEntryPoint = 1 << 16,
+        HasUndeclared = 1 << 17,
+        HasMemVarLevel = 1 << 18,
+        UsesPCount = 1 << 19,
+        ParameterAssign = 1 << 20,
+        HasExplicitVirtual = 1 << 21,
+        HasExplicitOverride = 1 << 22,
+        IsProperty = 1 << 23,
+        HasThisForm = 1 << 24,
+        HasThisInCodeBlock = 1 << 25,
+        UsesArgs = 1 << 26,
+        ParameterAccess = 1 << 27
+
+    }
+#endif
+
     public partial class XSharpParser
     {
         public List<PragmaOption> PragmaOptions;
@@ -367,40 +603,6 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
             PartialProps = 1 << 4,
             HasInit = 1 << 5,
         }
-        [Flags]
-        enum MemberFlags : int
-        {
-            None = 0,
-            ClipperCallingConvention = 1 << 0,
-            MissingReturnType = 1 << 1,
-            UsesPSZ = 1 << 2,
-            MustBeUnsafe = 1 << 3,
-            HasTypedParameter = 1 << 4,
-            HasLParametersStmt = 1 << 5,
-            HasParametersStmt = 1 << 6,
-            MustBeVoid = 1 << 7,
-            IsInitAxit = 1 << 8,
-            HasDimVar = 1 << 9,
-            HasSync = 1 << 10,
-            HasAddressOf = 1 << 11,
-            IsInitProcedure = 1 << 12,
-            HasMemVars = 1 << 13,
-            HasYield = 1 << 14,
-            HasFormalParameters = 1 << 15,
-            IsEntryPoint = 1 << 16,
-            HasUndeclared = 1 << 17,
-            HasMemVarLevel = 1 << 18,
-            UsesPCount = 1 << 19,
-            ParameterAssign = 1 << 20,
-            HasExplicitVirtual = 1 << 21,
-            HasExplicitOverride = 1 << 22,
-            IsProperty = 1 << 23,
-            HasThisForm = 1 << 24,
-            HasThisInCodeBlock = 1 << 25,
-            UsesArgs = 1 << 26,
-            ParameterAccess = 1 << 27
-
-        }
         #endregion
 
         public class TypeData
@@ -434,204 +636,6 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 get { return flags.HasFlag(TypeFlags.HasStatic); }
                 set { setFlags(TypeFlags.HasStatic, value); }
             }
-        }
-
-        public class MemberData
-        {
-            MemberFlags flags;
-            #region Getters/Setters
-            void setFlags(MemberFlags newFlag, bool set)
-            {
-                if (set)
-                    flags |= newFlag;
-                else
-                    flags &= ~newFlag;
-                return;
-            }
-            public bool HasClipperCallingConvention
-            {
-                get { return flags.HasFlag(MemberFlags.ClipperCallingConvention); }
-                set { setFlags(MemberFlags.ClipperCallingConvention, value); }
-            }
-            public bool HasDeclaredParameters => HasParametersStmt || HasLParametersStmt || HasFormalParameters;
-            public bool HasParametersStmt
-            {
-                get { return flags.HasFlag(MemberFlags.HasParametersStmt); }
-                set { setFlags(MemberFlags.HasParametersStmt, value); }
-            }
-            public bool HasLParametersStmt
-            {
-                get { return flags.HasFlag(MemberFlags.HasLParametersStmt); }
-                set { setFlags(MemberFlags.HasLParametersStmt, value); }
-            }
-            public bool HasFormalParameters
-            {
-                get { return flags.HasFlag(MemberFlags.HasFormalParameters); }
-                set { setFlags(MemberFlags.HasFormalParameters, value); }
-            }
-            public bool HasMissingReturnType
-            {
-                get { return flags.HasFlag(MemberFlags.MissingReturnType); }
-                set { setFlags(MemberFlags.MissingReturnType, value); }
-            }
-            public bool HasTypedParameter
-            {
-                get { return flags.HasFlag(MemberFlags.HasTypedParameter); }
-                set { setFlags(MemberFlags.HasTypedParameter, value); }
-            }
-            public bool UsesPSZ
-            {
-                get { return flags.HasFlag(MemberFlags.UsesPSZ); }
-                set { setFlags(MemberFlags.UsesPSZ, value); }
-            }
-            public bool MustBeUnsafe
-            {
-                get { return flags.HasFlag(MemberFlags.MustBeUnsafe); }
-                set { setFlags(MemberFlags.MustBeUnsafe, value); }
-            }
-
-            public bool MustBeVoid            // Assign, SET, Event Accessor
-            {
-                get { return flags.HasFlag(MemberFlags.MustBeVoid); }
-                set { setFlags(MemberFlags.MustBeVoid, value); }
-            }
-            public bool IsInitAxit            // init or axit with /vo1
-            {
-                get { return flags.HasFlag(MemberFlags.IsInitAxit); }
-                set { setFlags(MemberFlags.IsInitAxit, value); }
-            }
-
-            public bool HasDimVar
-            {
-                get { return flags.HasFlag(MemberFlags.HasDimVar); }
-                set { setFlags(MemberFlags.HasDimVar, value); }
-            }
-            public bool HasSync
-            {
-                get { return flags.HasFlag(MemberFlags.HasSync); }
-                set { setFlags(MemberFlags.HasSync, value); }
-            }
-            public bool HasAddressOf
-            {
-                get { return flags.HasFlag(MemberFlags.HasAddressOf); }
-                set { setFlags(MemberFlags.HasAddressOf, value); }
-            }
-            public bool HasMemVars
-            {
-                get { return flags.HasFlag(MemberFlags.HasMemVars); }
-                set { setFlags(MemberFlags.HasMemVars, value); }
-            }
-            public bool HasUndeclared
-            {
-                get { return flags.HasFlag(MemberFlags.HasUndeclared); }
-                set { setFlags(MemberFlags.HasUndeclared, value); }
-            }
-            public bool HasMemVarLevel
-            {
-                get { return flags.HasFlag(MemberFlags.HasMemVarLevel); }
-                set { setFlags(MemberFlags.HasMemVarLevel, value); }
-            }
-            public bool UsesPCount
-            {
-                get { return flags.HasFlag(MemberFlags.UsesPCount); }
-                set { setFlags(MemberFlags.UsesPCount, value); }
-            }
-            public bool HasYield
-            {
-                get { return flags.HasFlag(MemberFlags.HasYield); }
-                set { setFlags(MemberFlags.HasYield, value); }
-            }
-            public bool IsInitProcedure
-            {
-                get { return flags.HasFlag(MemberFlags.IsInitProcedure); }
-                set { setFlags(MemberFlags.IsInitProcedure, value); }
-            }
-            public bool IsEntryPoint
-            {
-                get { return flags.HasFlag(MemberFlags.IsEntryPoint); }
-                set { setFlags(MemberFlags.IsEntryPoint, value); }
-            }
-            public bool IsProperty
-            {
-                get { return flags.HasFlag(MemberFlags.IsProperty); }
-                set { setFlags(MemberFlags.IsProperty, value); }
-            }
-            public bool ParameterAssign
-            {
-                get { return flags.HasFlag(MemberFlags.ParameterAssign); }
-                set { setFlags(MemberFlags.ParameterAssign, value); }
-            }
-            public bool ParameterAccess
-            {
-                get { return flags.HasFlag(MemberFlags.ParameterAccess); }
-                set { setFlags(MemberFlags.ParameterAccess, value); }
-            }
-
-            public bool ParameterUsed => ParameterAssign || ParameterAccess;
-            public bool HasExplicitOverride
-            {
-                get { return flags.HasFlag(MemberFlags.HasExplicitOverride); }
-                set { setFlags(MemberFlags.HasExplicitOverride, value); }
-            }
-            public bool HasExplicitVirtual
-            {
-                get { return flags.HasFlag(MemberFlags.HasExplicitVirtual); }
-                set { setFlags(MemberFlags.HasExplicitVirtual, value); }
-            }
-
-            public bool HasThisForm
-            {
-                get { return flags.HasFlag(MemberFlags.HasThisForm); }
-                set { setFlags(MemberFlags.HasThisForm, value); }
-            }
-            public bool HasThisInCodeBlock
-            {
-                get { return flags.HasFlag(MemberFlags.HasThisInCodeBlock); }
-                set { setFlags(MemberFlags.HasThisInCodeBlock, value); }
-            }
-            public bool UsesArgs
-            {
-                get { return flags.HasFlag(MemberFlags.UsesArgs); }
-                set { setFlags(MemberFlags.UsesArgs, value); }
-            }
-
-            #endregion
-            internal MemVarFieldInfoList Fields = null;
-            string ClearName(string name)
-            {
-                if (name.StartsWith("@@"))
-                    name = name.Substring(2);
-                return name;
-            }
-            internal MemVarFieldInfo AddField(string name, string Alias, XSharpParserRuleContext context)
-            {
-                name = ClearName(name);
-                if (Fields == null)
-                {
-                    Fields = new MemVarFieldInfoList();
-                }
-                MemVarFieldInfo info;
-                if (Fields.ContainsKey(name))
-                {
-                    info = Fields[name];
-                }
-                else
-                {
-                    info = new MemVarFieldInfo(name, Alias, context);
-                    Fields.Add(info);
-                }
-                return info;
-            }
-            internal MemVarFieldInfo GetField(string name)
-            {
-                name = ClearName(name);
-                if (Fields != null && Fields.TryGetValue(name, out var field))
-                {
-                    return field;
-                }
-                return null;
-            }
-
         }
 #endif
         public partial class ScriptContext : IEntityContext

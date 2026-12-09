@@ -112,6 +112,13 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Theory];
         [InlineData(FALSE)];
         [InlineData(TRUE)];
+        PUBLIC METHOD ParentRestrictions(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestParentRestrictions() }, disableOptimizations)
+            RETURN
+
+        [Theory];
+        [InlineData(FALSE)];
+        [InlineData(TRUE)];
         PUBLIC METHOD RestrictInsert(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestRestrictInsert() }, disableOptimizations)
             RETURN

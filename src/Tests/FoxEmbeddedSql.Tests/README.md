@@ -50,10 +50,24 @@ X# reads the rule as catalog metadata and leaves the DBC and its stored code int
 
 This support covers direct Integer and fixed Character keys on separate
 tables. Missing or deleted parents and NULL child keys raise error 1539.
-A blank Character child key can match a blank parent key. Parent update and
-delete rules, cascades, custom triggers, and stored procedure execution are
-outside this support. The parent lookup checks existence at the time of the
-child write.
+A blank Character child key can match a blank parent key.
+
+### VFP Restrict Update and Delete
+
+DBFVFP reads the Update, Delete, and Insert policies in existing DBC relations.
+With the corresponding stock VFP RI Builder trigger, it rejects a parent key
+change or deletion while a live child record references the old key. Deleted
+child records do not block these operations. The checks use direct Integer
+and fixed Character keys on separate tables.
+
+On a copy of the VFP 9 TasTrade database, both runtimes rejected deletion of
+a customer referenced by an order. VFP reopened the database and read an
+unrelated customer field edited by X#.
+
+Cascades, self-relations, expression keys, custom triggers, and stored
+procedure execution remain outside this support. Each check observes the
+related table at the time of the write. It does not provide a transaction
+across tables or processes.
 
 ## String equality with SET ANSI and SET EXACT
 

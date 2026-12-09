@@ -222,22 +222,37 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             NEXT
             RETURN
 
-        INTERNAL METHOD HasLiveCandidate(value AS OBJECT) AS LOGIC
+        INTERNAL METHOD HasLiveRiKey(value AS OBJECT) AS LOGIC
             VAR key := BYTE[]{SELF:_keySize}
-            SELF:EncodeCandidateValue(value, key)
+            IF SELF:Candidate
+                SELF:EncodeCandidateValue(value, key)
+            ELSE
+                IF value IS STRING VAR textKey
+                    value := textKey:TrimEnd(c' '):PadRight(SELF:_keySize - IIF(SELF:_NullableKey, 1, 0))
+                ENDIF
+                IF !SELF:_ToString(value, SELF:_keySize, key)
+                    THROW Error{"Invalid referential integrity key for tag " + SELF:OrderName}
+                ENDIF
+            ENDIF
             VAR previous := RddKeyData{SELF:_keySize}
             SELF:_currentvalue:CopyTo(previous)
             IF !SELF:_bag:TryReadLock()
-                THROW Error{"Referential integrity parent index is busy: " + SELF:OrderName}
+                THROW Error{"Referential integrity index is busy: " + SELF:OrderName}
             ENDIF
             TRY
                 SELF:Header:UpdateWhenNeeded()
                 SELF:ClearStack()
                 VAR record := SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0)
-                IF record == 0
-                    RETURN FALSE
-                ENDIF
-                RETURN SELF:_oRdd:IsLiveRecord(record)
+                DO WHILE record != 0 .AND. SELF:__Compare(key, SELF:_currentvalue:Key, SELF:_keySize, 0, 0) == 0
+                    IF SELF:_oRdd:IsLiveRecord(record)
+                        RETURN TRUE
+                    ENDIF
+                    IF SELF:Candidate
+                        EXIT
+                    ENDIF
+                    record := SELF:_getNextKey(SkipDirection.Forward)
+                ENDDO
+                RETURN FALSE
             FINALLY
                 previous:CopyTo(SELF:_currentvalue)
                 SELF:ClearStack()

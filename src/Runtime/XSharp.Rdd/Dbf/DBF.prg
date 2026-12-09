@@ -1321,7 +1321,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                     var newField := SELF:_Fields[i]
                     if ! String.IsNullOrEmpty(oldField:Alias)
                         newField:Alias := oldField:Alias
-                        _fieldNames.Add(newField:Alias, i)
+                        IF !String.Equals(newField:Alias, newField:Name, StringComparison.OrdinalIgnoreCase)
+                            _fieldNames:Add(newField:Alias, i)
+                        ENDIF
                     ENDIF
                 NEXT
             endif

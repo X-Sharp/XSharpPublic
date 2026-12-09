@@ -67,7 +67,6 @@ FUNCTION TestCreate() AS VOID
 FUNCTION TestMemoPointerLayout() AS VOID
     LOCAL vfpTablePath := System.IO.Path.Combine(SetDefault(), "VfpMemoLayout.dbf") AS STRING
     LOCAL legacyTablePath := System.IO.Path.Combine(SetDefault(), "LegacyMemoLayout.dbf") AS STRING
-    LOCAL nonVfpDrivers := <STRING>{"DBFDBT", "DBFNTX", "DBFCDX"} AS STRING[]
 
     CREATE TABLE (vfpTablePath) FREE (Id I, Notes M NULL)
     LOCAL vfpAlias := Alias() AS STRING
@@ -90,19 +89,7 @@ FUNCTION TestMemoPointerLayout() AS VOID
     Xunit.Assert.Equal(4, (INT)DbStruct()[2][3])
     DbCloseArea("VfpMemoCursor")
 
-    LOCAL pointerBytes := BYTE[]{4} AS BYTE[]
-    LOCAL headerBytes := BYTE[]{2} AS BYTE[]
-    LOCAL pointerValue AS LONG
-    BEGIN USING VAR stream := System.IO.FileStream{vfpTablePath, System.IO.FileMode.Open, ;
-        System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite}
-        stream:Position := 8
-        Xunit.Assert.Equal(2, stream:Read(headerBytes, 0, headerBytes:Length))
-        VAR headerLength := BitConverter.ToUInt16(headerBytes, 0)
-        // Record 1 has a deletion byte, a four-byte integer, then the memo pointer.
-        stream:Position := headerLength + 5
-        Xunit.Assert.Equal(4, stream:Read(pointerBytes, 0, pointerBytes:Length))
-        pointerValue := BitConverter.ToInt32(pointerBytes, 0)
-    END USING
+    VAR pointerValue := ReadFirstMemoPointer(vfpTablePath)
     Xunit.Assert.True(pointerValue > 0, "The memo block pointer should be a nonzero four-byte value")
 
     Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", vfpTablePath, "VfpMemoLayout", FALSE, FALSE))
@@ -149,7 +136,27 @@ FUNCTION TestMemoPointerLayout() AS VOID
     Xunit.Assert.Equal("legacy memo", (STRING)FieldGet(2))
     Xunit.Assert.Equal("new memo", (STRING)FieldGet(3))
 
-    FOREACH VAR driver IN nonVfpDrivers
+    TestLegacyDriverMemoPointers()
+    RETURN
+
+FUNCTION ReadFirstMemoPointer(path AS STRING) AS LONG
+    LOCAL pointerBytes := BYTE[]{4} AS BYTE[]
+    LOCAL headerBytes := BYTE[]{2} AS BYTE[]
+    LOCAL pointerValue AS LONG
+    BEGIN USING VAR stream := System.IO.FileStream{path, System.IO.FileMode.Open, ;
+        System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite}
+        stream:Position := 8
+        Xunit.Assert.Equal(2, stream:Read(headerBytes, 0, headerBytes:Length))
+        VAR headerLength := BitConverter.ToUInt16(headerBytes, 0)
+        // Record 1 has a deletion byte, a four-byte integer, then the memo pointer.
+        stream:Position := headerLength + 5
+        Xunit.Assert.Equal(4, stream:Read(pointerBytes, 0, pointerBytes:Length))
+        pointerValue := BitConverter.ToInt32(pointerBytes, 0)
+    END USING
+    RETURN pointerValue
+
+FUNCTION TestLegacyDriverMemoPointers() AS VOID
+    FOREACH VAR driver IN <STRING>{"DBFDBT", "DBFNTX", "DBFCDX"}
         LOCAL path := System.IO.Path.Combine(SetDefault(), driver + "MemoLayout.dbf") AS STRING
         LOCAL aliasName := driver + "MemoLayout" AS STRING
         Xunit.Assert.True(DbCreate(path, {{"Notes", "M", 10, 0}}, driver, TRUE, aliasName))
@@ -480,6 +487,94 @@ FUNCTION TestRestrictInsert() AS VOID
         Xunit.Assert.Equal(1539u, ex:SubCode)
     END TRY
     Xunit.Assert.Equal(2, (INT)RecCount())
+    RETURN
+
+FUNCTION TestParentRestrictions() AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "parent_rules.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("parent_rules")
+    CREATE TABLE guarded_parent (id I PRIMARY KEY, label C(12))
+    INSERT INTO guarded_parent VALUES (7, "original")
+    INSERT INTO guarded_parent VALUES (8, "free")
+    CREATE TABLE referencing_child (pid I REFERENCES guarded_parent)
+    INSERT INTO referencing_child VALUES (7)
+    INSERT INTO referencing_child VALUES (7)
+    DELETE FROM referencing_child WHERE RECNO() = 1
+    SELECT guarded_parent
+    VAR parentPath := (STRING)DbInfo(DBI_FULLPATH)
+    VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+    VAR parent := database:FindTable("guarded_parent")
+    VAR relation := database:FindTable("referencing_child"):Relations[0]
+    relation:RIInfo := "RRI"
+    USE IN guarded_parent
+    parent:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_guarded_parent()")
+    parent:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_guarded_parent()")
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", parentPath, "guarded_parent", FALSE, FALSE))
+    UPDATE guarded_parent SET label = "allowed" WHERE id = 7
+    TRY
+        UPDATE guarded_parent SET id = 9, label = "rejected" WHERE id = 7
+        Xunit.Assert.True(FALSE, "Expected Restrict Update to reject the changed key")
+    CATCH ex AS Error
+        Xunit.Assert.Contains("Update restrict", ex:Message)
+    END TRY
+    SELECT guarded_parent
+    GO 1
+    VAR rdd := RuntimeState.Workareas:CurrentWorkarea
+    Xunit.Assert.False(rdd:PutValue(1, 9))
+    RuntimeState.LastRddError := NULL
+    Xunit.Assert.False(rdd:Delete())
+    RuntimeState.LastRddError := NULL
+    TRY
+        DELETE FROM guarded_parent WHERE id = 7
+        Xunit.Assert.True(FALSE, "Expected Restrict Delete to reject the parent deletion")
+    CATCH ex AS Error
+        Xunit.Assert.Contains("Delete restrict", ex:Message)
+    END TRY
+    SELECT guarded_parent
+    GO 1
+    Xunit.Assert.Equal(7, (INT)FieldGet(1))
+    Xunit.Assert.Equal("allowed", ((STRING)FieldGet(2)):TrimEnd())
+    Xunit.Assert.False(Deleted())
+    UPDATE guarded_parent SET id = 10 WHERE id = 8
+    DELETE FROM guarded_parent WHERE id = 10
+    DELETE FROM referencing_child WHERE pid = 7
+    USE IN referencing_child
+    DELETE FROM guarded_parent WHERE id = 7
+    Xunit.Assert.False(Used("referencing_child"))
+    SELECT guarded_parent
+    GO 1
+    Xunit.Assert.True(Deleted())
+
+    CREATE TABLE guarded_text (id C(4) PRIMARY KEY)
+    INSERT INTO guarded_text VALUES ("AB")
+    INSERT INTO guarded_text VALUES ("ABC")
+    CREATE TABLE referencing_text (pid C(6) REFERENCES guarded_text)
+    INSERT INTO referencing_text VALUES ("AB")
+    SELECT guarded_text
+    VAR textPath := (STRING)DbInfo(DBI_FULLPATH)
+    VAR textParent := database:FindTable("guarded_text")
+    VAR textRelation := database:FindTable("referencing_text"):Relations[0]
+    textRelation:RIInfo := "IRI"
+    USE IN guarded_text
+    textParent:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_guarded_text()")
+    textParent:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "custom_delete()")
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", textPath, "guarded_text", FALSE, FALSE))
+    GO 1
+    Xunit.Assert.True(RuntimeState.Workareas:CurrentWorkarea:Delete())
+    RECALL
+    USE IN guarded_text
+    textParent:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_guarded_text()")
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", textPath, "guarded_text", FALSE, FALSE))
+    GO 2
+    Xunit.Assert.True(RuntimeState.Workareas:CurrentWorkarea:Delete())
+    GO 1
+    Xunit.Assert.False(RuntimeState.Workareas:CurrentWorkarea:Delete())
+    RuntimeState.LastRddError := NULL
+    UPDATE guarded_text SET id = "ZZ" WHERE RECNO() = 1
+    SELECT guarded_text
+    GO 1
+    Xunit.Assert.Equal("ZZ", ((STRING)FieldGet(1)):TrimEnd())
     RETURN
 
 FUNCTION TestCreateChecks() AS VOID

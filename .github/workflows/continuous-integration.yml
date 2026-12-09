@@ -76,6 +76,7 @@ jobs:
             ./Artifacts/Shared/Release/*.dll
           
       - name: RunTests
+        id: runtests
         shell: cmd
         run: |
           call RunCompilertests.cmd
@@ -85,6 +86,55 @@ jobs:
         with:
           name: TestLogs
           path: ./Artifacts/Tests/*.Log
+
+      # The compiler tests once more with the new parser (XSHARP_PARSER=xs: the compiler bridge, ANTLR as the fallback for a
+      # file the bridge cannot take). The result must equal the run above: the summary of the fixed and of the broken tests
+      # (counts, failed tests with their compiler messages) and the failed runtime tests, compared as sorted lines.
+      - name: RunTestsNewParser
+        id: runtestsxs
+        if: ${{ !cancelled() && steps.runtests.outcome == 'success' }}
+        shell: cmd
+        run: |
+          if not exist Artifacts\Tests\antlr mkdir Artifacts\Tests\antlr
+          copy /y Artifacts\Tests\LogFixed.Log Artifacts\Tests\antlr\ || exit /b 1
+          copy /y Artifacts\Tests\LogBroken.Log Artifacts\Tests\antlr\ || exit /b 1
+          set XSHARP_PARSER=xs
+          call RunCompilertests.cmd
+          cd /d "%GITHUB_WORKSPACE%"
+          if not exist Artifacts\Tests\xs mkdir Artifacts\Tests\xs
+          copy /y Artifacts\Tests\LogFixed.Log Artifacts\Tests\xs\ || exit /b 1
+          copy /y Artifacts\Tests\LogBroken.Log Artifacts\Tests\xs\ || exit /b 1
+
+      - name: CompareTestsNewParser
+        if: ${{ !cancelled() && steps.runtestsxs.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          function Get-Result([string] $path) {
+            $lines = Get-Content $path
+            $start = [Array]::FindIndex([string[]] $lines, [Predicate[string]] { param($l) $l.StartsWith('Total tests:') })
+            if ($start -lt 0) { throw "no summary in $path" }
+            $result = @($lines | Where-Object { $_.StartsWith('Failed Runtime Test') }) + $lines[$start..($lines.Count - 1)]
+            return $result | Sort-Object
+          }
+          $failed = $false
+          foreach ($log in 'LogFixed.Log', 'LogBroken.Log') {
+            $diff = Compare-Object (Get-Result "Artifacts/Tests/antlr/$log") (Get-Result "Artifacts/Tests/xs/$log")
+            if ($diff) {
+              $failed = $true
+              "$log differs between ANTLR (<=) and the new parser (=>):"
+              $diff | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }
+            } else {
+              "$log`: the same result with the new parser"
+            }
+          }
+          if ($failed) { exit 1 }
+
+      - name: Upload TestLogsNewParser
+        if: ${{ !cancelled() && steps.runtestsxs.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: TestLogsNewParser
+          path: ./Artifacts/Tests/xs/*.Log
 
       # The XSharp.Syntax tests (XSharpSyntax.Tests, not in compiler.slnx). They need the bootstrap csc of BuildCompiler but
       # not the compiler tests, so they also run when RunTests failed. They come after "Upload Shared Files" because their

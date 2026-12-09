@@ -733,11 +733,11 @@ namespace XSharp.Syntax.Tests
             var result = VsLogAnalysis.Analyze(on, off);
 
             Assert.NotNull(result.Colors);
-            Assert.Equal(3, result.Colors.Count);
+            Assert.Equal(3, result.Colors!.Count);
             Assert.Equal(2.0, result.Colors.P50);
             Assert.Equal(3.0, result.Colors.P95);
             Assert.NotNull(result.ColorsUi);
-            Assert.Equal(1.0, result.ColorsUi.P50);
+            Assert.Equal(1.0, result.ColorsUi!.P50);
             Assert.Equal(1.5, result.ColorsUi.P95);
             Assert.Equal(1, result.LazyLex);
             Assert.Equal(1.5, result.LazyLexMs);
@@ -755,7 +755,7 @@ namespace XSharp.Syntax.Tests
             Assert.Equal(3, gap.Inserts);
             Assert.Equal(2, gap.ColorsSamples);
             Assert.NotNull(result.OldColors);
-            Assert.Equal(20.0, result.OldColors.P50);
+            Assert.Equal(20.0, result.OldColors!.P50);
             Assert.Equal(30.0, result.OldColors.P95);
             Assert.True(result.ColorsFaster);
 
@@ -948,7 +948,7 @@ namespace XSharp.Syntax.Tests
                 File.WriteAllLines(logFile, log);
                 var writer = new StringWriter();
                 Console.SetOut(writer);
-                VsLogAnalysis.Main(logFile, null, jsonFile);
+                VsLogAnalysis.Run(logFile, null, jsonFile);
                 Console.SetOut(oldOut);
                 using var doc = JsonDocument.Parse(File.ReadAllText(jsonFile));
                 Assert.Equal(3, doc.RootElement.GetProperty("lexOnly").GetInt32());
@@ -1010,7 +1010,7 @@ namespace XSharp.Syntax.Tests
                 File.WriteAllLines(logFile, log);
                 var writer = new StringWriter();
                 Console.SetOut(writer);
-                VsLogAnalysis.Main(logFile, null, jsonFile);
+                VsLogAnalysis.Run(logFile, null, jsonFile);
                 Console.SetOut(oldOut);
                 using var doc = JsonDocument.Parse(File.ReadAllText(jsonFile));
                 Assert.Equal(2, doc.RootElement.GetProperty("brake").GetInt32());

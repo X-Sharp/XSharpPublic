@@ -887,7 +887,7 @@ namespace XSharp.Syntax.Diff
         }
 
         /// <summary>A pseudo kind or Attribute (Kind.IsPPSymbol): a directive or attribute line, no code entity (Q116 looks past them).</summary>
-        internal static bool IsPseudoKind(string? kind) => PrefixKinds.Contains(kind ?? "");
+        internal static bool IsPseudoKind(string kind) => PrefixKinds.Contains(kind ?? "");
 
         /// <summary>See <see cref="PrefixLineShift"/>.</summary>
         private void ComputePrefixShifts()

@@ -86,7 +86,7 @@ namespace XSharp.Syntax.InternalSyntax
         /// native lexer runs and <see cref="RouteOf"/> decides: a file that needs the preprocessor takes route
         /// <see cref="XsLexRoute.NativePreprocessor"/> with that reason (<see cref="XsFileLex.Reason"/>): its native tokens as
         /// <c>XSharpToken</c>s (<see cref="XsAntlrTokens"/>) with today's preprocessor run
-        /// (<see cref="XsTokenAdapter.LexFile(XsAntlrInput, string, CSharpParseOptions, string, bool, out XsFileLex)"/>);
+        /// (<see cref="XsTokenAdapter.LexFile(XsAntlrInput, string, CSharpParseOptions, string, bool, out XsFileLex, XsPpBrokenLines)"/>);
         /// a native file is built from the native tokens and takes the include files of the cached standard header run
         /// (<see cref="XsHeaderCache"/>; none without a header); a file with <c>#if</c> family, <c>#undef</c> or <c>#include</c> first
         /// runs the native conditionals pass (route <see cref="XsLexRoute.NativeConditionals"/>, or the pass's reason for

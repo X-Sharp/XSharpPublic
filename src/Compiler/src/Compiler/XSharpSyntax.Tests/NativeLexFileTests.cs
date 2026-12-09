@@ -1135,7 +1135,7 @@ namespace XSharp.Syntax.Tests
             var tokens = XsNativeLexer.LexThread(text, options);
             XsGreenBuilder.ForThread().Build(text, tokens, directiveStarts: starts);
             // the last text has no directive line (its #define follows code on the line): none
-            Assert.Equal(count, expected.Count);
+            Assert.Equal(count, expected!.Count);
             Assert.Equal(expected, starts);
         }
 
@@ -1179,7 +1179,7 @@ namespace XSharp.Syntax.Tests
             var actual = XsNativeMemvars.States(text, tokens, sourceIndex, options, pragmas);
             Assert.Equal(-1, sourceIndex[sourceIndex.Count - 1]);
             Assert.NotNull(expected);
-            Assert.True(expected[expected.Length - 2]);
+            Assert.True(expected![expected.Length - 2]);
             Assert.False(expected[expected.Length - 1]);
             Assert.Equal(adapter.Length, sourceIndex.Count);
             Assert.Equal(expected, actual);

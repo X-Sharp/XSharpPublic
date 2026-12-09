@@ -73,14 +73,14 @@ namespace XSharp.Syntax.Bench
             public int Inserts { get; set; }
             /// <summary>The edit numbers of timed inserts without a parse line of their version.</summary>
             public List<int> Missing { get; } = new List<int>();
-            public Distribution Reparse { get; set; }
-            public Distribution Adapter { get; set; }
-            public Distribution Convert { get; set; }
-            public Distribution Apply { get; set; }
-            public Distribution Total { get; set; }
+            public Distribution Reparse { get; set; } = new Distribution();
+            public Distribution Adapter { get; set; } = new Distribution();
+            public Distribution Convert { get; set; } = new Distribution();
+            public Distribution Apply { get; set; } = new Distribution();
+            public Distribution Total { get; set; } = new Distribution();
             /// <summary>Timed inserts with a collection inside the reparse, and their reparse times.</summary>
             public int GcEdits { get; set; }
-            public Distribution GcReparse { get; set; }
+            public Distribution GcReparse { get; set; } = new Distribution();
             public int IncrementalEdits { get; set; }
             /// <summary>The old parser's ParseAsync step of the timed inserts (the --log-old replay), or null.</summary>
             public Distribution? OldStep { get; set; }
@@ -496,7 +496,7 @@ namespace XSharp.Syntax.Bench
         }
 
         /// <summary>XSharp.Syntax.Bench --analyze-vs-log &lt;log&gt; [--log-old &lt;log&gt;] --out &lt;json&gt;.</summary>
-        public static int Main(string log, string? oldLog, string output)
+        public static int Run(string log, string? oldLog, string output)
         {
             var result = Analyze(ReadShared(log), oldLog == null ? null : ReadShared(oldLog));
             var json = new JsonObject

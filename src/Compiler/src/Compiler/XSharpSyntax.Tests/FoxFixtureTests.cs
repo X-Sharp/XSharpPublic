@@ -75,9 +75,9 @@ namespace XSharp.Syntax.Tests
         [Fact]
         public void FixtureAllowlistEqualsTheGenericMainEntries()
         {
-            var main = JsonNode.Parse(File.ReadAllText(Path.Combine(CorpusFiles.RepoRoot, "src", "Compiler", "src", "Compiler", "XSharpSyntax.Diff", "allowlist.json"))).AsArray();
-            var fixture = JsonNode.Parse(File.ReadAllText(Path.Combine(FixtureFolder, "allowlist.json"))).AsArray();
-            var generic = main.Where(e => e["files"]?.GetValue<string>() == "**").ToArray();
+            var main = JsonNode.Parse(File.ReadAllText(Path.Combine(CorpusFiles.RepoRoot, "src", "Compiler", "src", "Compiler", "XSharpSyntax.Diff", "allowlist.json")))!.AsArray();
+            var fixture = JsonNode.Parse(File.ReadAllText(Path.Combine(FixtureFolder, "allowlist.json")))!.AsArray();
+            var generic = main.Where(e => e!["files"]?.GetValue<string>() == "**").ToArray();
             Assert.NotEmpty(generic);
             Assert.Equal(generic.Length, fixture.Count);
             for (int i = 0; i < generic.Length; i++)

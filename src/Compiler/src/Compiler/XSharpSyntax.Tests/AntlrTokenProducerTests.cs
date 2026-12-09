@@ -37,7 +37,7 @@ namespace XSharp.Syntax.Tests
             return options;
         }
 
-        private static string FileNameOf(string path) => XsTokenAdapter.PreprocessorFileName(path);
+        private static string FileNameOf(string? path) => XsTokenAdapter.PreprocessorFileName(path);
 
         public static IEnumerable<object[]> FixtureNames() => IdeGoldenTests.Fixtures();
 

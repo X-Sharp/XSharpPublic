@@ -1098,7 +1098,7 @@ namespace XSharp.Syntax.Tests
             }
 
             internal readonly SourceTriviaLexer Inner;
-            internal LanguageService.CodeAnalysis.GreenNode Replacement;
+            internal LanguageService.CodeAnalysis.GreenNode? Replacement;
             internal readonly List<LanguageService.CodeAnalysis.GreenNode> InLine = new List<LanguageService.CodeAnalysis.GreenNode>();
             internal int Replaced;
 

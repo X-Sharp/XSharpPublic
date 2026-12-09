@@ -40,7 +40,7 @@ namespace XSharp.Syntax.Tests
         /// </summary>
         private static readonly string[] TreeDecided = { "rshift", "omitted", "textblock" };
 
-        private static IdeParseOptions Options(string dialect, string path = null, params string[] values) => new IdeParseOptions
+        private static IdeParseOptions Options(string dialect, string? path = null, params string[] values) => new IdeParseOptions
         {
             Dialect = dialect,
             VsValues = new[] { "dialect:" + dialect }.Concat(values).ToArray(),

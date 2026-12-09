@@ -253,7 +253,7 @@ namespace XSharp.Syntax.Tests
             Assert.False(jsonWithout.ContainsKey("walkLexRoutes"));
         }
 
-        /// <summary>The JSON of --analyze-vs-log for <paramref name="lines"/> (VsLogAnalysis.Main over temporary files).</summary>
+        /// <summary>The JSON of --analyze-vs-log for <paramref name="lines"/> (VsLogAnalysis.Run over temporary files).</summary>
         private static System.Text.Json.Nodes.JsonObject AnalyzeToJson(List<string> lines)
         {
             var log = System.IO.Path.GetTempFileName();
@@ -261,7 +261,7 @@ namespace XSharp.Syntax.Tests
             try
             {
                 System.IO.File.WriteAllLines(log, lines);
-                Assert.Equal(0, VsLogAnalysis.Main(log, null, output));
+                Assert.Equal(0, VsLogAnalysis.Run(log, null, output));
                 return System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(output))!.AsObject();
             }
             finally

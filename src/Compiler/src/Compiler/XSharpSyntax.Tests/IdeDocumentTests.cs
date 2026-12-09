@@ -378,9 +378,9 @@ namespace XSharp.Syntax.Tests
                 return XsIdeDocument.Parse(File.ReadAllText(path), new IdeParseOptions { Dialect = d, VsValues = new[] { "dialect:" + d }, SourcePath = path, Blocks = true, Comments = true, Unsupported = true }).Current.File.Unsupported.Count > 0;
             });
             Assert.True(withRegion != null, "no corpus file has an unsupported region");
-            if (!chosen.Contains(withRegion))
+            if (!chosen.Contains(withRegion!))
             {
-                chosen.Add(withRegion);
+                chosen.Add(withRegion!);
             }
             int withRegions = 0;
             foreach (var path in chosen)

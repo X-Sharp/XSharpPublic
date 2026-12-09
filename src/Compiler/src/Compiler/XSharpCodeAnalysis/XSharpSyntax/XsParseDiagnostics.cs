@@ -162,14 +162,44 @@ namespace XSharp.Syntax
             return first >= 0 && last > first ? text.Substring(first + 1, last - first - 1) : text;
         }
 
+        /// <summary>One syntax error of an error mark: where it is in the tree's text, its code and the argument of its message.</summary>
+        internal readonly struct Mark
+        {
+            public Mark(TextSpan span, ErrorCode code, string argument)
+            {
+                Span = span;
+                Code = code;
+                Argument = argument;
+            }
+
+            public TextSpan Span { get; }
+            public ErrorCode Code { get; }
+            public string Argument { get; }
+        }
+
         /// <summary>The diagnostics of the error marks in the tree (see the remarks of the class).</summary>
         private static ImmutableArray<Diagnostic> CollectMarks(XsSyntaxTree tree)
         {
+            var marks = CollectMarkData(tree);
+            var builder = ImmutableArray.CreateBuilder<Diagnostic>(marks.Count);
+            foreach (var mark in marks)
+            {
+                builder.Add(Create(tree, mark.Span, mark.Code, mark.Argument));
+            }
+            return builder.MoveToImmutable();
+        }
+
+        /// <summary>
+        /// The syntax errors of the error marks in the tree, in tree order, as data: <see cref="CollectMarks"/> makes the diagnostics
+        /// of the editor from them, the compiler reports them at its own tokens (XSharp.Syntax.Bridge.CompilerBridge).
+        /// </summary>
+        internal static List<Mark> CollectMarkData(XsSyntaxTree tree)
+        {
             var root = tree.Root;
-            var builder = ImmutableArray.CreateBuilder<Diagnostic>();
+            var builder = new List<Mark>();
             if (!HasErrorMark(root))
             {
-                return builder.ToImmutable();
+                return builder;
             }
             foreach (var item in root.DescendantNodesAndTokens(n => n is not SkippedEntitySyntax && HasErrorMark(n)))
             {
@@ -183,11 +213,11 @@ namespace XSharp.Syntax
                     {
                         if (TooDeepTrivia(skipped) is { } tooDeep)
                         {
-                            builder.Add(CreateTooDeep(tree, tooDeep));      // a member that ran out of the nesting budget
+                            builder.Add(TooDeepMark(tooDeep));      // a member that ran out of the nesting budget
                         }
                         else
                         {
-                            builder.Add(Create(tree, SkippedEntitySpan(skipped), ErrorCode.ERR_ParserError,
+                            builder.Add(new Mark(SkippedEntitySpan(skipped), ErrorCode.ERR_ParserError,
                                 "unexpected or unsupported entity '" + FirstLine(skipped.ToString()) + "'"));
                         }
                     }
@@ -199,23 +229,23 @@ namespace XSharp.Syntax
                     if (trivia.Kind() == XsSyntaxKind.SkippedTokensTrivia && !IsTailBehindEndOfFileMarker(token, trivia))
                     {
                         var span = TrimmedSpan(trivia.ToFullString(), trivia.FullSpan.Start);
-                        builder.Add(Create(tree, span, ErrorCode.ERR_UnexpectedToken, FirstLine(trivia.ToFullString().Trim())));
+                        builder.Add(new Mark(span, ErrorCode.ERR_UnexpectedToken, FirstLine(trivia.ToFullString().Trim())));
                     }
                     else if (trivia.Kind() == XsSyntaxKind.NestingTooDeepTrivia)
                     {
-                        builder.Add(CreateTooDeep(tree, trivia));
+                        builder.Add(TooDeepMark(trivia));
                     }
                 }
                 if (token.IsMissing && token.Kind() != XsSyntaxKind.EOS)
                 {
-                    builder.Add(Create(tree, new TextSpan(token.SpanStart, 0), ErrorCode.ERR_SyntaxError, MissingTokenText(token)));
+                    builder.Add(new Mark(new TextSpan(token.SpanStart, 0), ErrorCode.ERR_SyntaxError, MissingTokenText(token)));
                 }
                 if (token.Node is InternalSyntax.XsGreenToken { IsUnexpected: true })
                 {
-                    builder.Add(Create(tree, token.Span, ErrorCode.ERR_ParserError, UnexpectedTokenText(token)));
+                    builder.Add(new Mark(token.Span, ErrorCode.ERR_ParserError, UnexpectedTokenText(token)));
                 }
             }
-            return builder.ToImmutable();
+            return builder;
         }
 
         /// <summary>
@@ -285,12 +315,12 @@ namespace XSharp.Syntax
         }
 
         /// <summary>The XS9002 of a <see cref="XsSyntaxKind.NestingTooDeepTrivia"/>: at its first token (the trivia has no leading white space), no wider than its first line.</summary>
-        private static Diagnostic CreateTooDeep(XsSyntaxTree tree, SyntaxTrivia trivia)
+        private static Mark TooDeepMark(SyntaxTrivia trivia)
         {
             var text = trivia.ToFullString();
             int eol = text.IndexOfAny(new[] { '\r', '\n' });
             var span = TrimmedSpan(eol >= 0 ? text.Substring(0, eol) : text, trivia.FullSpan.Start);
-            return Create(tree, span, ErrorCode.ERR_ParserError, InternalSyntax.XsLanguageParser.NestingTooDeepMessage);
+            return new Mark(span, ErrorCode.ERR_ParserError, InternalSyntax.XsLanguageParser.NestingTooDeepMessage);
         }
 
         private static TextSpan SkippedEntitySpan(SkippedEntitySyntax skipped)

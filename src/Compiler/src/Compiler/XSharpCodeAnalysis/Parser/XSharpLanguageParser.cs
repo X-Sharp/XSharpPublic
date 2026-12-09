@@ -269,19 +269,30 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
             tree = new XSharpParserRuleContext();
             // compiler bridge: with /parser:xs (the compiler's default) the new parser reads the preprocessed tokens and the
-            // bridge builds the ANTLR contexts; ANTLR runs as before for a file it cannot take, so syntax errors keep ANTLR's messages
+            // bridge builds the ANTLR contexts. A file with syntax errors reports the new parser's errors and is not transformed,
+            // as a file with ANTLR's syntax errors; ANTLR runs as before for a file the bridge cannot take
             var parserMode = _isScript || _options.ParseLevel == ParseLevel.Lex ? CompilerParserMode.Antlr
                 : CompilerBridge.ModeFor(_options);
             XSharpParserRuleContext bridged = null;
+            List<ParseErrorData> newParserErrors = null;
             if (parserMode != CompilerParserMode.Antlr)
             {
-                bridged = CompilerBridge.TryParse(((BufferedTokenStream)_preprocessorTokenStream).GetTokens(), _options, pragmaoptions, out var fallbackReason);
-                if (bridged == null && (_options.Verbose || parserMode == CompilerParserMode.XsVerify))
+                bridged = CompilerBridge.TryParse(((BufferedTokenStream)_preprocessorTokenStream).GetTokens(), _options, pragmaoptions, out var fallbackReason,
+                    out newParserErrors);
+                if (parserMode == CompilerParserMode.Xs && newParserErrors != null)
+                {
+                    parseErrors.AddRange(newParserErrors);
+                }
+                else if (bridged == null && (_options.Verbose || parserMode == CompilerParserMode.XsVerify))
                 {
                     (_options.ConsoleOutput ?? Console.Out).WriteLine("{0}: parser: ANTLR fallback: {1}", _fileName, fallbackReason);
                 }
             }
-            if (bridged != null && parserMode == CompilerParserMode.Xs)
+            if (parserMode == CompilerParserMode.Xs && newParserErrors != null)
+            {
+                // the syntax errors are in parseErrors; there is no tree to analyse or to transform
+            }
+            else if (bridged != null && parserMode == CompilerParserMode.Xs)
             {
                 tree = bridged;
             }
@@ -355,7 +366,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 System.IO.File.WriteAllText(file, strTree);
             }
             var walker = new ParseTreeWalker();
-            if (_options.ParseLevel == ParseLevel.Complete)
+            if (_options.ParseLevel == ParseLevel.Complete && !(parserMode == CompilerParserMode.Xs && newParserErrors != null))
             {
                 // check for parser errors, such as missing tokens
                 // This adds items to the parseErrors list for missing

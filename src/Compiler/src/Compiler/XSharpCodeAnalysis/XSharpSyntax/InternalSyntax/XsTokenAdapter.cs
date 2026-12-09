@@ -290,6 +290,18 @@ namespace XSharp.Syntax.InternalSyntax
         }
 
         /// <summary>
+        /// The green tokens of <see cref="Convert(IList{IToken}, CSharpParseOptions, IList{PragmaOption}, out bool[])"/> and, per green
+        /// token index, the lexer token it was made from (null for the zero-width end-of-file token). The compiler maps the new
+        /// parser's syntax errors back to its own tokens with it; the conversion is deterministic, so the green tokens are the ones
+        /// the parse read.
+        /// </summary>
+        internal static ImmutableArray<XsGreenToken> ConvertWithSources(IList<IToken> tokens, out List<IToken?> sources)
+        {
+            sources = new List<IToken?>(tokens.Count / 2 + 1);
+            return Convert(tokens, null, null, sources);
+        }
+
+        /// <summary>
         /// The compiler's HasMemVars (XSharpParser.HasMemVars: <c>Options.HasOption(CompilerOption.MemVars, context, PragmaOptions)</c>)
         /// for a statement that starts at each green token: <paramref name="sources"/> holds, per green token index, the lexer token
         /// that <see cref="Convert(IList{IToken}, string, bool[], List{IToken}, List{int})"/> made it from (null for a synthesized end-of-file

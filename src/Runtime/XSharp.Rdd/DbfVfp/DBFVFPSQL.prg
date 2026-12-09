@@ -154,6 +154,8 @@ BEGIN NAMESPACE XSharp.RDD
                 // set file length
                 LOCAL lOffset   := SELF:_HeaderLength + SELF:_RecCount * SELF:_RecordLength AS INT64
                 // Note FoxPro does not write EOF character for files with 0 records
+                FileMutationRegistry.BeforeWrite(_oStream, lOffset, 1)
+                FileMutationRegistry.BeforeSetLength(_oStream, lOffset + 1)
                 _oStream:SafeSetPos(lOffset)
                 _oStream:SafeWriteByte(26)
                 _oStream:SafeSetLength(lOffset+1)

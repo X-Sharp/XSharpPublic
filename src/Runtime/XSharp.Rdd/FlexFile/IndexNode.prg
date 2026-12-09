@@ -11,6 +11,7 @@ using System.Text
 using System.IO
 using System.Diagnostics
 using XSharp.RDD.Enums
+using XSharp.RDD
 begin namespace XSharp.RDD.FlexFile
 
 internal class IndexNode
@@ -134,6 +135,7 @@ internal class IndexNode
                 uiNodeInfo +=2
             endif
             Array.Copy(BitConverter.GetBytes(uiNodeInfo), 0, self:m_bytes, 0, 2)
+            FileMutationRegistry.BeforeSequentialWrite(m_area:Stream, INDEXNODE_DATASIZE)
             if ! m_area:Stream:SafeWrite(self:m_bytes, INDEXNODE_DATASIZE)
                 m_area:Error(FException(), Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "IndexNode.Write")
             endif

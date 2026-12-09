@@ -10,6 +10,7 @@ USING XSharp.RDD.Support
 USING XSharp.RDD.CDX
 USING System.Runtime.InteropServices
 USING System.IO
+USING XSharp.RDD
 
 USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD.FlexFile
@@ -52,6 +53,7 @@ BEGIN NAMESPACE XSharp.RDD.FlexFile
             RETURN SELF:Write(TokenLength)
 
         INTERNAL METHOD Write(nLength AS DWORD) AS LOGIC
+            FileMutationRegistry.BeforeSequentialWrite(_Stream, (INT)nLength)
             RETURN _Stream:SafeWrite(_Buffer, (INT) nLength)
 
         INTERNAL METHOD Read(nLength AS DWORD) AS LOGIC

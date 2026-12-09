@@ -148,8 +148,6 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
       ENDIF
       RETURN FALSE
 
-
-
    /// <inheritdoc />
    OVERRIDE METHOD PutValueFile(nFldPos AS INT, fileName AS STRING) AS LOGIC
       IF !_oRdd:_CheckReadOnlyWrite()

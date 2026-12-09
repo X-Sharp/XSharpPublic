@@ -208,6 +208,7 @@ METHOD Write() AS LOGIC
 	    SELF:Month  := (BYTE)dtInfo:Month
 	    SELF:Day    := (BYTE)dtInfo:Day
 
+	    FileMutationRegistry.BeforeWrite(_oRDD:Stream, 0, SIZE)
 	    Ok  := _oRDD:Stream:SafeWriteAt(0,SELF:Buffer,SIZE)
 	    IF Ok
 	        SELF:isHot := FALSE

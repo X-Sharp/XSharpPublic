@@ -10,6 +10,7 @@ USING System.Text
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 USING System.IO
+USING XSharp.RDD
 USING STATIC XSharp.Conversions
 
 #undef DELETEDBLOCKS
@@ -21,7 +22,7 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD.FlexFile
 
 /// <include file="XSharp.RDD.Docs.xml" path="doc/FlexArea/*" />
-INTERNAL CLASS FlexArea
+INTERNAL CLASS FlexArea IMPLEMENTS IFileRestoreParticipant
 
     PROTECT _oRdd       AS Workarea
     PROTECT _isFlex     AS LOGIC
@@ -32,6 +33,7 @@ INTERNAL CLASS FlexArea
     PRIVATE _hotHeader AS LOGIC
     PRIVATE _hFile	    AS IntPtr
     PRIVATE _oStream   AS FileStream
+    PRIVATE _restoreRegistration AS IDisposable
 #ifdef DELETEDBLOCKS
     PRIVATE _DeadIndexBlocks AS ULStack
         internal LocIndex as LocationIndex
@@ -125,6 +127,7 @@ INTERNAL CLASS FlexArea
         SELF:BlockSize := blocksize
         _nextFree :=  (DWORD) SELF:RoundToBlockSize(FoxHeader.FOXHEADER_LENGTH + FlexHeader.FLEXHEADER_LENGTH) / _blockSize
         SELF:WriteHeader()
+        SELF:RegisterRestoreParticipant()
         RETURN TRUE
 
     INTERNAL METHOD Open(oStream as FileStream, hFile as IntPtr) AS LOGIC
@@ -144,10 +147,15 @@ INTERNAL CLASS FlexArea
 
             SELF:UnLockHeader(FALSE)
         ENDIF
+        SELF:RegisterRestoreParticipant()
         RETURN TRUE
 
     INTERNAL METHOD Close() AS LOGIC
         IF SELF:IsOpen
+            IF SELF:_restoreRegistration != NULL
+                SELF:_restoreRegistration:Dispose()
+                SELF:_restoreRegistration := NULL
+            ENDIF
 #ifdef DELETEDBLOCKS
             IF SELF:IsFlex
                 SELF:LocIndex:Close()
@@ -163,6 +171,12 @@ INTERNAL CLASS FlexArea
             RETURN TRUE
         ENDIF
         RETURN FALSE
+
+    PRIVATE METHOD RegisterRestoreParticipant() AS VOID
+        IF SELF:_oStream != NULL .AND. SELF:_restoreRegistration == NULL
+            SELF:_restoreRegistration := FileMutationRegistry.RegisterRestoreParticipant(SELF:_oStream, SELF)
+        ENDIF
+        RETURN
 
     PRIVATE METHOD KillIndexes() AS VOID
         // This is called when an operation on indexes detects a problem.
@@ -318,9 +332,11 @@ INTERNAL CLASS FlexArea
         nToWrite -= 1
         if nToWrite > 0
             var bytes := BYTE[]{nToWrite}
+            FileMutationRegistry.BeforeSequentialWrite(_oStream, bytes:Length)
             lOk := _oStream:SafeWrite(bytes, bytes:Length)
         endif
         if lOk
+            FileMutationRegistry.BeforeSequentialWrite(_oStream, 1)
             lOk := _oStream:SafeWriteByte(fillByte)
         endif
         IF ! lOk
@@ -409,6 +425,7 @@ INTERNAL CLASS FlexArea
                 ENDIF
                 IF uReleasePos + uReleaseLen == SELF:NextFree * SELF:BlockSize
                     // The block is at the end of the file, so shrink the file
+                    FileMutationRegistry.BeforeSetLength(SELF:Stream, uReleasePos)
                     SELF:Stream:SetLength(uReleasePos)
                     SELF:SetNewFileLength(uReleasePos)
                 ELSE
@@ -448,6 +465,7 @@ INTERNAL CLASS FlexArea
 
     METHOD WriteBlock (bytes AS BYTE[]) AS LOGIC
         local lOk as LOGIC
+        FileMutationRegistry.BeforeSequentialWrite(_oStream, bytes:Length)
         lOk := _oStream:SafeWrite(bytes, bytes:Length)
         IF ! lOk
             SELF:Error(FException(), Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "FlexArea.WriteBlock")
@@ -470,6 +488,7 @@ INTERNAL CLASS FlexArea
 
     INTERNAL METHOD SetNewFileLength(nNewLength AS INT64) AS VOID
         IF SELF:IsOpen
+            FileMutationRegistry.BeforeSetLength(_oStream, nNewLength)
             _oStream:SafeSetLength(nNewLength)
             SELF:_nextFree  := (DWORD) nNewLength / _blockSize
             SELF:_hotHeader := TRUE
@@ -705,6 +724,7 @@ INTERNAL CLASS FlexArea
 
     METHOD Zap() AS LOGIC
         IF SELF:IsOpen
+            FileMutationRegistry.BeforeSetLength(_oStream, 0)
             _oStream:SetLength(0)
             SELF:_foxHeader:Clear()
             var size := FoxHeader.FOXHEADER_LENGTH
@@ -751,6 +771,15 @@ INTERNAL CLASS FlexArea
         ENDIF
         _oStream:SafeSetPos(savedPos)
         RETURN TRUE
+
+    PUBLIC METHOD PrepareFileRestore() AS OBJECT
+        RETURN NULL
+
+    PUBLIC METHOD CompleteFileRestore(state AS OBJECT) AS VOID
+        IF !SELF:ReadHeader()
+            THROW IOException{"Could not reread memo header after restoring its file."}
+        ENDIF
+        RETURN
 
     METHOD WriteHeader() AS VOID
         IF SELF:IsOpen .AND. ! SELF:ReadOnly

@@ -128,6 +128,7 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE METHOD WriteAt(position AS INT64, buffer AS BYTE[], offset AS LONG, length AS LONG) AS LOGIC
             LOCAL result AS LOGIC
             TRY
+                FileMutationRegistry.BeforeWrite((FileStream)_stream, position, length)
                 _stream:Position := position
                 _stream:Write(buffer, offset, length)
                 result := TRUE

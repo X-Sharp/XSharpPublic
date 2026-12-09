@@ -81,6 +81,15 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     NEW PROTECT PROPERTY Memo AS BaseMemo GET (BaseMemo) SELF:_Memo
     INTERNAL PROPERTY Stream AS FileStream GET SELF:_oStream
 
+    INTERNAL METHOD InvalidateReadCache() AS VOID
+        SELF:_BufferValid := FALSE
+#ifdef INPUTBUFFER
+        IF SELF:_inBuffer != NULL
+            SELF:_inBuffer:Invalidate()
+        ENDIF
+#endif
+        RETURN
+
 #ifdef INPUTBUFFER
     INTERNAL _inBuffer AS InputBuffer
 #endif
@@ -1037,6 +1046,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         // The end of the file is marked by a single byte, with the end-of-file marker, an OEM code page character value of 26 (0x1A).
         VAR lOffset   := SELF:_getRecordPos(SELF:_RecCount +1)
         // Note FoxPro does not write EOF character for files with 0 records
+        FileMutationRegistry.BeforeWrite(_oStream, lOffset, 1)
+        FileMutationRegistry.BeforeSetLength(_oStream, lOffset + 1)
         RETURN _oStream:SafeSetPos(lOffset) .AND. _oStream:SafeWriteByte(26) .AND. _oStream:SafeSetLength(lOffset+1)
 
 
@@ -1177,6 +1188,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         // Terminator
         fieldsBuffer[fieldDefSize] := 0x0D
         // Go end of Header
+        FileMutationRegistry.BeforeWrite(_oStream, DbfHeader.SIZE, fieldDefSize + 1)
         isOK :=  _oStream:SafeWriteAt(DbfHeader.SIZE, fieldsBuffer,fieldDefSize+1 )
         IF ! isOK
             SELF:_dbfError( FException(), ERDD.WRITE, XSharp.Gencode.EG_WRITE )
@@ -1336,6 +1348,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
     INTERNAL METHOD _writeField(nOffSet AS LONG, oField AS DbfField) AS LOGIC
         // Write single field in header. Called from AutoIncrement code to update the counter value
+        FileMutationRegistry.BeforeWrite(_oStream, nOffSet, DbfField.SIZE)
         RETURN  _oStream:SafeWriteAt(nOffSet, oField:Buffer, DbfField.SIZE)
 
         // Methods to encode and decode strings
@@ -1569,6 +1582,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 #ifdef INPUTBUFFER
                 isOK := _inBuffer:Write(offSet , SELF:_RecordBuffer, SELF:_RecordLength)
 #else
+                FileMutationRegistry.BeforeWrite(_oStream, offSet, SELF:_RecordLength)
                 isOK :=  _oStream:SafeWriteAt(offSet , SELF:_RecordBuffer)
 #endif
                 IF isOK
@@ -1765,7 +1779,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             RETURN TRUE
         ENDIF
         SELF:_Hot := FALSE
-        SELF:_BufferValid := FALSE
+        SELF:InvalidateReadCache()
         IF SELF:_NewRecord
             VAR nCount := SELF:RecCount
             SELF:_NewRecord  := FALSE

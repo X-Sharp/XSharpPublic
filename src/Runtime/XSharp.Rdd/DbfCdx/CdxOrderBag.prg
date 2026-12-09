@@ -11,6 +11,7 @@ USING XSharp.RDD.Support
 USING System.Text
 USING System.IO
 USING System.Linq
+USING XSharp.RDD
 USING System.Diagnostics
 //#define CHECKVERSIONS
 
@@ -463,6 +464,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 THROW IOException{cMessage}
             ENDIF
             IF oPage:IsHot
+                FileMutationRegistry.BeforeWrite(SELF:_stream, oPage:PageNo, oPage:Buffer:Length)
                 isOk := SELF:_stream:SafeWriteAt(oPage:PageNo, oPage:Buffer, oPage:Buffer:Length)
             ELSE
                 isOk := TRUE

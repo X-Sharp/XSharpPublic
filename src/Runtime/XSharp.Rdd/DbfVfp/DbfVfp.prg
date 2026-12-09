@@ -165,6 +165,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         SELF:_writeHeader()
         // Adjust the file size to accomodate the backlink data
         SELF:_putEndOfFileMarker()
+        FileMutationRegistry.BeforeSetLength(_oStream, SELF:_HeaderLength)
         _oStream:SafeSetLength(SELF:_HeaderLength)
         RETURN
 
@@ -242,6 +243,14 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         SELF:_riInsertTrigger := FALSE
         SELF:_riUpdateTrigger := FALSE
         SELF:_defaultBlocks := NULL
+        TRY
+            VAR transactionCoordinator := DbcWriteTransaction{}
+            transactionCoordinator:RecoverForOpen(info:FullName)
+        CATCH ex AS Exception
+            SELF:_dbfError(ex, Subcodes.ERDD_CORRUPT, Gencode.EG_CORRUPTION, "DBFVFP.Open", FALSE)
+            XSharp.RuntimeState.AutoOpen := lOld
+            RETURN FALSE
+        END TRY
         lOk := SUPER:Open(info)
         SELF:_lockScheme:Initialize( DbfLockingModel.FoxPro )
         XSharp.RuntimeState.AutoOpen := lOld
@@ -310,6 +319,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             LOCAL bName := System.Text.Encoding.Default:GetBytes(cPath) AS BYTE[]
             System.Array.Copy(bName, buffer, Math.Min(bName:Length, VFP_BACKLINKSIZE - 1))
         ENDIF
+        FileMutationRegistry.BeforeWrite(_oStream, nPos, buffer:Length)
         _oStream:SafeWriteAt(nPos, buffer, buffer:Length)
         // Update the in-memory DBC path so subsequent reads are consistent
         IF String.IsNullOrEmpty(cPath)

@@ -7,12 +7,14 @@ USING System
 USING System.Collections.Generic
 USING XSharp.RDD.Support
 USING System.IO
+USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.RDD.CDX
     /// <include file="XSharp.RDD.Docs.xml" path="doc/CdxOrderBagList/*" />
-    INTERNAL SEALED CLASS CdxOrderBagList
+    INTERNAL SEALED CLASS CdxOrderBagList IMPLEMENTS IFileRestoreParticipant
         PRIVATE _oRdd AS DBFCDX
         PRIVATE _bags AS List<CdxOrderBag>
+        PRIVATE _restoreRegistrations AS Dictionary<STRING,IDisposable>
 
         INTERNAL PROPERTY CurrentOrder AS CdxTag AUTO
         INTERNAL PROPERTY BagCount AS LONG GET _bags:Count
@@ -22,6 +24,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL CONSTRUCTOR(oRdd AS DBFCDX)
             _oRdd := oRdd
             _bags := List<CdxOrderBag>{}
+            _restoreRegistrations := Dictionary<STRING,IDisposable>{StringComparer.OrdinalIgnoreCase}
             RETURN
 
         INTERNAL METHOD Add(info AS DbOrderInfo, lStructural := FALSE AS LOGIC) AS LOGIC
@@ -42,6 +45,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     _bags:Add(oBag)
                     isOk := oBag:Open(info)
                     IF isOk
+                        SELF:RegisterRestoreParticipant(oBag)
                         if XSharp.RuntimeState.AutoOrder != 0 .and. self:CurrentOrder == null ;
                             .and. oBag:Tags:Count > 0
                             SELF:CurrentOrder := oBag:Tags[0]
@@ -75,10 +79,11 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             VAR lStructural := String.Compare(Path.GetFileNameWithoutExtension(cDbf), Path.GetFileNameWithoutExtension(cBag),TRUE) == 0
             oBag:Structural := lStructural
             _bags:Add(oBag)
+            SELF:RegisterRestoreParticipant(oBag)
             RETURN oBag
 
         INTERNAL METHOD Create(info AS DbOrderCreateInfo) AS LOGIC
-                LOCAL oBag AS CdxOrderBag
+                LOCAL oBag := NULL AS CdxOrderBag
                 //
                 TRY
                     IF String.IsNullOrEmpty(info:BagName)
@@ -105,6 +110,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         endif
                     ENDIF
                     VAR lOk := oBag:OrderCreate(info)
+                    IF !lOk
+                        SELF:RemoveFailedEmptyBag(oBag)
+                    ENDIF
                     IF lOk
                         LOCAL oI AS DbOrderInfo
                         oI := DbOrderInfo{}
@@ -115,6 +123,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     RETURN lOk
 
                 CATCH ex AS Exception
+                    SELF:RemoveFailedEmptyBag(oBag)
                     SELF:_oRdd:_dbfError(ex, Subcodes.EDB_CREATEINDEX,Gencode.EG_CORRUPTION,  "CdxOrderBagList.Create")
                     RETURN FALSE
                 END TRY
@@ -130,23 +139,67 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN FALSE
 
         INTERNAL METHOD _CloseBag(oBag AS CdxOrderBag) AS LOGIC
-            VAR lOk := oBag:Close()
+            VAR lOk := SELF:CloseBagFile(oBag)
             // worker method to close bags and remove them from the list
             IF lOk .AND. _bags:Contains(oBag)
                 _bags:Remove(oBag)
             ENDIF
             RETURN lOk
 
+        PRIVATE METHOD CloseBagFile(oBag AS CdxOrderBag) AS LOGIC
+            LOCAL path := oBag:FullPath AS STRING
+            VAR lOk := oBag:Stream == NULL .OR. oBag:Close()
+            IF lOk .AND. !String.IsNullOrEmpty(path)
+                SELF:UnregisterRestorePath(Path.GetFullPath(path))
+            ENDIF
+            RETURN lOk
+
+        PRIVATE METHOD RemoveFailedEmptyBag(oBag AS CdxOrderBag) AS VOID
+            IF oBag == NULL .OR. (oBag:Tags != NULL .AND. oBag:Tags:Count != 0)
+                RETURN
+            ENDIF
+            LOCAL closed := FALSE AS LOGIC
+            TRY
+                closed := SELF:CloseBagFile(oBag)
+            CATCH
+                closed := FALSE
+            END TRY
+            IF closed .AND. SELF:_bags:Contains(oBag)
+                SELF:_bags:Remove(oBag)
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD RegisterRestoreParticipant(oBag AS CdxOrderBag) AS VOID
+            IF oBag:Stream == NULL
+                RETURN
+            ENDIF
+            VAR path := FileMutationRegistry.GetFullPath(oBag:Stream)
+            IF !_restoreRegistrations:ContainsKey(path)
+                _restoreRegistrations:Add(path, FileMutationRegistry.RegisterRestoreParticipant(oBag:Stream, SELF))
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD UnregisterRestorePath(path AS STRING) AS VOID
+            IF _restoreRegistrations:TryGetValue(path, OUT VAR registration)
+                registration:Dispose()
+                _restoreRegistrations:Remove(path)
+            ENDIF
+            RETURN
+
         INTERNAL METHOD Delete(orderInfo AS DbOrderInfo, lCloseStructural AS LOGIC) AS LOGIC
             LOCAL oStruct := NULL AS CdxOrderBag
             LOCAL lOk := TRUE AS LOGIC
             SELF:CurrentOrder := NULL
             IF orderInfo:AllTags
-                FOREACH oBag AS CdxOrderBag IN _bags
+                FOREACH VAR oBag IN _bags:ToArray()
                     IF lCloseStructural
-                        oBag:Close()
+                        IF !SELF:CloseBagFile(oBag)
+                            lOk := FALSE
+                        ENDIF
                     ELSEIF ! oBag:Structural
-                        oBag:Close()
+                        IF !SELF:CloseBagFile(oBag)
+                            lOk := FALSE
+                        ENDIF
                     ELSE
                         oStruct := oBag
                     ENDIF
@@ -208,6 +261,51 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
             NEXT
             RETURN lOk
+
+        INTERNAL METHOD PrepareForFileRestore() AS CdxFileRestoreState
+            VAR state := CdxFileRestoreState{}
+            VAR current := SELF:CurrentOrder
+            IF current != NULL
+                state:CurrentBag := current:OrderBag:FullPath
+                state:CurrentTag := current:OrderName
+            ENDIF
+            FOREACH VAR bag IN SELF:_bags:ToArray()
+                state:Bags:Add(KeyValuePair<STRING,LOGIC>{bag:FullPath, bag:Structural})
+                IF !SELF:CloseBagFile(bag)
+                    THROW IOException{"Could not close CDX bag before restoring its file: " + bag:FullPath}
+                ENDIF
+            NEXT
+            SELF:_bags:Clear()
+            SELF:CurrentOrder := NULL
+            RETURN state
+
+        INTERNAL METHOD CompleteFileRestore(state AS CdxFileRestoreState) AS LOGIC
+            IF state == NULL
+                RETURN TRUE
+            ENDIF
+            FOREACH VAR bag IN state:Bags
+                VAR info := DbOrderInfo{}
+                info:BagName := bag:Key
+                IF !SELF:Add(info, bag:Value)
+                    RETURN FALSE
+                ENDIF
+            NEXT
+            IF !String.IsNullOrEmpty(state:CurrentBag) .AND. !String.IsNullOrEmpty(state:CurrentTag)
+                VAR info := DbOrderInfo{}
+                info:BagName := state:CurrentBag
+                info:Order := state:CurrentTag
+                RETURN SELF:Focus(info)
+            ENDIF
+            RETURN TRUE
+
+        PUBLIC METHOD PrepareFileRestore() AS OBJECT
+            RETURN SELF:PrepareForFileRestore()
+
+        PUBLIC METHOD CompleteFileRestore(state AS OBJECT) AS VOID
+            IF !SELF:CompleteFileRestore((CdxFileRestoreState)state)
+                THROW IOException{"Could not reopen CDX bags after restoring their files."}
+            ENDIF
+            RETURN
 
         INTERNAL METHOD GoHot() AS LOGIC
             LOCAL lOk AS LOGIC
@@ -331,5 +429,14 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                RETURN _bags[nBagPos-1]:FullPath
             ENDIF
             RETURN ""
+    END CLASS
+
+    INTERNAL SEALED CLASS CdxFileRestoreState
+        INTERNAL PROPERTY Bags AS List<KeyValuePair<STRING,LOGIC>> AUTO
+        INTERNAL PROPERTY CurrentBag AS STRING AUTO
+        INTERNAL PROPERTY CurrentTag AS STRING AUTO
+        INTERNAL CONSTRUCTOR
+            SELF:Bags := List<KeyValuePair<STRING,LOGIC>>{}
+            RETURN
     END CLASS
 END NAMESPACE

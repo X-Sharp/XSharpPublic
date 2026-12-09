@@ -11,6 +11,7 @@ USING System.Text
 using XSharp.RDD.Enums
 using System.IO
 using System.Diagnostics
+using XSharp.RDD
 BEGIN NAMESPACE XSharp.RDD.FlexFile
 internal class CacheBlock
     internal Node as IndexNode
@@ -179,6 +180,7 @@ internal class Cache
                 Debug.Assert(ulFileEnd % m_area.BlockSize == 0)
 #endif
             try
+                FileMutationRegistry.BeforeSetLength(self:m_area:Stream, ulFileEnd)
                 self:m_area:Stream:SetLength(ulFileEnd)
                 self:m_area:SetNewFileLength(ulFileEnd)
 

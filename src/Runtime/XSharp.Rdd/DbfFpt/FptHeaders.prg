@@ -55,6 +55,7 @@ INTERNAL ABSTRACT CLASS FptHeader
         local lOk := FALSE AS LOGIC
         IF SELF:Stream != NULL
             DO WHILE ! lOk
+                FileMutationRegistry.BeforeWrite(SELF:Stream, SELF:OffSet, Buffer:Length)
                 lOk := SELF:Stream:SafeWriteAt(SELF:OffSet, Buffer, Buffer:Length)
                 IF ! lOk
                     if SELF:Stream:Length < SELF:OffSet + SELF:Length

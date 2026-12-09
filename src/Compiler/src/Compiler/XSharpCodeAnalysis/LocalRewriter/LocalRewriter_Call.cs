@@ -214,15 +214,15 @@ namespace Microsoft.CodeAnalysis.CSharp
                     var condexpr = _factory.Conditional(cond, assignmentsequence, f, _compilation.GetSpecialType(SpecialType.System_Boolean));
                     exprs.Add(condexpr);
                 }
-                if (count > 0)
-                {
-                    // __LocalsClear($hasLocal)
-                    var clear = CreateLocalsClear(rtType, hasLocalvar);
-                    exprs.Add(clear);
-                }
+                var savedState = _factory.ExpressionStatement(exprs[0]);
+                var protectedBody = _factory.Block(exprs.Skip(1).Select(_factory.ExpressionStatement).ToArray());
+                var cleanup = _factory.ExpressionStatement(CreateLocalsClear(rtType, hasLocalvar));
+                var guardedCall = _factory.Try(protectedBody, ImmutableArray<BoundCatchBlock>.Empty, _factory.Block(cleanup));
 
-                // create a sequence that returns the temp var.
-                newExpression = _factory.Sequence(locals.ToImmutable(), exprs.ToImmutable(), tempLocal);
+                _needsSpilling = true;
+                newExpression = _factory.SpillSequence(locals.ToImmutable(),
+                    ImmutableArray.Create<BoundStatement>(savedState, guardedCall),
+                    isVoid ? _factory.Default(usual) : tempLocal);
 
             }
             return newExpression;

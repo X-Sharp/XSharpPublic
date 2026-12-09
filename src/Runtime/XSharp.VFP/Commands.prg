@@ -278,6 +278,15 @@ FUNCTION __VfpRecallRecord() AS LOGIC
     RETURN __DbRecall()
 
 /// <exclude/>
+FUNCTION __VfpAppendBlank() AS LOGIC
+    RuntimeState.LastRddError := NULL
+    VAR appended := DbAppend()
+    IF !appended .AND. RuntimeState.LastRddError IS XSharp.Error VAR error .AND. error:Gencode == XSharp.Gencode.EG_DATATYPE
+        THROW error
+    ENDIF
+    RETURN appended
+
+/// <exclude/>
 FUNCTION __VfpEditRow(assignments AS System.Action) AS VOID
     VAR rdd := RuntimeState.Workareas:CurrentWorkarea
     IF rdd IS XSharp.RDD.IVfpWriteRules VAR rules .AND. rules:HasWriteRules

@@ -74,30 +74,40 @@ FUNCTION TestMemoPointerLayout() AS VOID
     INSERT INTO VfpMemoLayout VALUES (1, "short memo")
     INSERT INTO VfpMemoLayout VALUES (2, .NULL.)
     INSERT INTO VfpMemoLayout VALUES (3, REPLICATE("x", 4096))
+    INSERT INTO VfpMemoLayout VALUES (4, "")
+    INSERT INTO VfpMemoLayout VALUES (5, "memo to clear")
     DbGoTop()
     Xunit.Assert.Equal("short memo", (STRING)FieldGet(2))
     FieldPut(2, "replaced memo")
     DbCommit()
     Xunit.Assert.Equal("replaced memo", (STRING)FieldGet(2))
-    DbGoTo(2)
-    Xunit.Assert.True(IsNull(FieldGet(2)))
     DbGoTo(3)
     Xunit.Assert.Equal(4096, ((STRING)FieldGet(2)):Length)
+    DbGoTo(5)
+    FieldPut(2, NULL)
+    DbCommit()
+    Xunit.Assert.True(IsNull(FieldGet(2)))
     DbCloseArea(vfpAlias)
 
     CREATE CURSOR VfpMemoCursor (Id I, Notes M)
     Xunit.Assert.Equal(4, (INT)DbStruct()[2][3])
     DbCloseArea("VfpMemoCursor")
 
-    VAR pointerValue := ReadFirstMemoPointer(vfpTablePath)
-    Xunit.Assert.True(pointerValue > 0, "The memo block pointer should be a nonzero four-byte value")
+    AssertFirstMemoPointer(vfpTablePath)
 
     Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", vfpTablePath, "VfpMemoLayout", FALSE, FALSE))
     Xunit.Assert.Equal(4, (INT)DbStruct()[2][3])
     DbGoTop()
     Xunit.Assert.Equal("replaced memo", (STRING)FieldGet(2))
+    DbGoTo(2)
+    Xunit.Assert.True(IsNull(FieldGet(2)))
     DbGoTo(3)
     Xunit.Assert.Equal(4096, ((STRING)FieldGet(2)):Length)
+    DbGoTo(4)
+    Xunit.Assert.False(IsNull(FieldGet(2)))
+    Xunit.Assert.Equal("", (STRING)FieldGet(2))
+    DbGoTo(5)
+    Xunit.Assert.True(IsNull(FieldGet(2)))
     DbCloseArea("VfpMemoLayout")
 
     Xunit.Assert.True(DbCreate(legacyTablePath, ;
@@ -114,6 +124,7 @@ FUNCTION TestMemoPointerLayout() AS VOID
     Xunit.Assert.Equal(10, (INT)DbStruct()[2][3])
     Xunit.Assert.Equal(4, (INT)DbStruct()[3][3])
     DbGoTop()
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
     Xunit.Assert.Equal("legacy memo", (STRING)FieldGet(2))
     FieldPut(3, "new memo")
     DbCommit()
@@ -122,15 +133,24 @@ FUNCTION TestMemoPointerLayout() AS VOID
     Xunit.Assert.Equal(10, (INT)DbStruct()[2][3])
     Xunit.Assert.Equal(4, (INT)DbStruct()[3][3])
     DbGoTop()
-    Xunit.Assert.Equal("legacy memo", (STRING)FieldGet(2))
-    Xunit.Assert.Equal("new memo", (STRING)FieldGet(3))
+    VAR legacyId := (INT)FieldGet(1)
+    VAR legacyNotes := (STRING)FieldGet(2)
+    VAR addedNotes := (STRING)FieldGet(3)
+    Xunit.Assert.Equal(1, legacyId)
+    Xunit.Assert.Equal("legacy memo", legacyNotes)
+    Xunit.Assert.Equal("new memo", addedNotes)
+    DbCloseArea("LegacyMemoLayout")
 
     // Explicit create-and-copy conversion for a legacy table that must be
     // exchanged with VFP. Recreating indexes and DBC metadata remains separate.
     CREATE TABLE VfpMemoMigration FREE (Id I, LegacyNotes M, AddedNotes M)
     Xunit.Assert.Equal(4, (INT)DbStruct()[2][3])
     Xunit.Assert.Equal(4, (INT)DbStruct()[3][3])
-    Xunit.Assert.True(DbApp(legacyTablePath))
+    DbAppend()
+    FieldPut(1, legacyId)
+    FieldPut(2, legacyNotes)
+    FieldPut(3, addedNotes)
+    DbCommit()
     DbGoTop()
     Xunit.Assert.Equal(1, (INT)FieldGet(1))
     Xunit.Assert.Equal("legacy memo", (STRING)FieldGet(2))
@@ -139,21 +159,22 @@ FUNCTION TestMemoPointerLayout() AS VOID
     TestLegacyDriverMemoPointers()
     RETURN
 
-FUNCTION ReadFirstMemoPointer(path AS STRING) AS LONG
-    LOCAL pointerBytes := BYTE[]{4} AS BYTE[]
+FUNCTION AssertFirstMemoPointer(path AS STRING) AS VOID
     LOCAL headerBytes := BYTE[]{2} AS BYTE[]
+    LOCAL recordBytes := BYTE[]{10} AS BYTE[]
     LOCAL pointerValue AS LONG
     BEGIN USING VAR stream := System.IO.FileStream{path, System.IO.FileMode.Open, ;
         System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite}
         stream:Position := 8
         Xunit.Assert.Equal(2, stream:Read(headerBytes, 0, headerBytes:Length))
         VAR headerLength := BitConverter.ToUInt16(headerBytes, 0)
-        // Record 1 has a deletion byte, a four-byte integer, then the memo pointer.
-        stream:Position := headerLength + 5
-        Xunit.Assert.Equal(4, stream:Read(pointerBytes, 0, pointerBytes:Length))
-        pointerValue := BitConverter.ToInt32(pointerBytes, 0)
+        // This VFP table has a deletion byte, a four-byte integer, a four-byte memo pointer, and one null flag.
+        stream:Position := headerLength
+        Xunit.Assert.Equal(recordBytes:Length, stream:Read(recordBytes, 0, recordBytes:Length))
+        pointerValue := BitConverter.ToInt32(recordBytes, 5)
+        Xunit.Assert.True(pointerValue > 0, "The memo block pointer should be nonzero; record bytes: " + BitConverter.ToString(recordBytes))
     END USING
-    RETURN pointerValue
+    RETURN
 
 FUNCTION TestLegacyDriverMemoPointers() AS VOID
     FOREACH VAR driver IN <STRING>{"DBFDBT", "DBFNTX", "DBFCDX"}

@@ -269,6 +269,7 @@
 #xcommand WAIT CLEAR => __VfpWaitClear()
 
 // Commands with IN clause, commands without are defined in DBCMD.XH
+#command APPEND BLANK => __VfpAppendBlank()
 
 #command REINDEX           IN <(a)>          => (<(a)>) -> (OrdListRebuild())
 #command SET ORDER TO <n>  IN <(a)>          => (<(a)>) -> (DbSetOrder( <n> ))  // No overload with area param

@@ -152,7 +152,7 @@ namespace XSharp.Syntax
             FullBodies = fullBodies;
         }
 
-        /// <summary>The tokens per token container of a <see cref="LexOnly"/> tree (keeps the descent to a line short).</summary>
+        /// <summary>The tokens per token container of a <see cref="LexOnly(SourceText, CSharpParseOptions, string)"/> tree (keeps the descent to a line short).</summary>
         private const int LexOnlyContainerSize = 256;
 
         /// <summary>
@@ -254,7 +254,7 @@ namespace XSharp.Syntax
             return ImmutableArray.Create(new InternalSyntax.XsGreenToken(XsSyntaxKind.EndOfFileToken, string.Empty, leading, null));
         }
 
-        /// <summary>The tree is a token-only tree of <see cref="LexOnly"/> (no parse ran); it is never reparsed incrementally.</summary>
+        /// <summary>The tree is a token-only tree of <see cref="LexOnly(SourceText, CSharpParseOptions, string)"/> (no parse ran); it is never reparsed incrementally.</summary>
         internal bool IsLexOnly { get; private set; }
 
         /// <summary>

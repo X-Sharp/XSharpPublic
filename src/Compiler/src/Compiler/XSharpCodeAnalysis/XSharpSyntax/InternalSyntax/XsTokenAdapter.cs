@@ -308,7 +308,7 @@ namespace XSharp.Syntax.InternalSyntax
             var result = new bool[sources.Count];
             for (int i = 0; i < result.Length; i++)
             {
-                result[i] = options.HasOption2(CompilerOption.MemVars, (sources[i] as XSharpToken)!, pragmaOptions);
+                result[i] = options.HasOption2(CompilerOption.MemVars, (sources[i] as XSharpToken)!, pragmaOptions!); // not null: HasMemvarPragma
             }
             return result;
         }

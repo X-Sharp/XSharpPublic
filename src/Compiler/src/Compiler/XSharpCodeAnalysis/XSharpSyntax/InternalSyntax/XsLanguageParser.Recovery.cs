@@ -307,18 +307,18 @@ namespace XSharp.Syntax.InternalSyntax
         }
 
         /// <summary>
-        /// The token at <paramref name="offset"/> is an entity keyword followed by what that entity needs next (a name, mostly).
-        /// Only the name is looked at, so a METHOD, ACCESS or ASSIGN whose name is followed by '.' (explicit interface, XSharp.g4
-        /// nameDot) or '&lt;' (type parameters or a generic interface name) is an entity too; CONSTRUCTOR may be followed directly
-        /// by its '=&gt;' expression body.
-        /// </summary>
-        /// <summary>
         /// The line at the cursor starts with DEFINE and a command-type rule of the rule set claims it (Ide mode with the UDC
         /// oracle; the prefilter first, so a file without a DEFINE rule never asks).
         /// </summary>
         private bool IsClaimedDefineLine()
             => _udc != null && CurrentKind == XsSyntaxKind.DEFINE && _udc.MayClaim(CurrentToken.Text) && AskUdc(_index).Claimed;
 
+        /// <summary>
+        /// The token at <paramref name="offset"/> is an entity keyword followed by what that entity needs next (a name, mostly).
+        /// Only the name is looked at, so a METHOD, ACCESS or ASSIGN whose name is followed by '.' (explicit interface, XSharp.g4
+        /// nameDot) or '&lt;' (type parameters or a generic interface name) is an entity too; CONSTRUCTOR may be followed directly
+        /// by its '=&gt;' expression body.
+        /// </summary>
         private bool IsEntityKeywordAt(int offset)
         {
             var next = PeekKind(offset + 1);

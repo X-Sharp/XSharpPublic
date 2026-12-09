@@ -96,7 +96,7 @@ namespace XSharp.Syntax.Bench
                     Console.Error.WriteLine("--analyze-vs-log needs --out <json>");
                     return 2;
                 }
-                return VsLogAnalysis.Main(vsLog, Value(args, "--log-old"), analysisOut);
+                return VsLogAnalysis.Run(vsLog, Value(args, "--log-old"), analysisOut);
             }
             if (Value(args, "--prepare-probe") is string probeDir)
             {

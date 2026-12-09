@@ -68,7 +68,7 @@ namespace XSharp.Syntax.Tests
             var tree = ParseClean(ClassWithEnd, Options(dialect), Mode(mode));
             var type = Assert.IsType<TypeDeclarationSyntax>(tree.Root.Members.Single());
             Assert.Equal(new[] { "M", "N" }, type.Members.Select(m => Assert.IsType<MethodDeclarationSyntax>(m).Identifier.Text));
-            Assert.False(type.End.EndKeyword.IsMissing);
+            Assert.False(type.End!.EndKeyword.IsMissing);
             var m = (MethodDeclarationSyntax)type.Members[0];
             Assert.Equal("LOCAL FUNCTION Twice(1) AS INT Body(1) END FUNCTION | ?[Invocation[Name, Args(1)]]", Shapes(m.Body));
         }
@@ -101,7 +101,7 @@ namespace XSharp.Syntax.Tests
             Assert.Contains("'END CLASS' expected", Assert.Single(tree.GetParseDiagnostics()).GetMessage());
             Assert.Equal(2, tree.Root.Members.Count);
             var type = Assert.IsType<TypeDeclarationSyntax>(tree.Root.Members[0]);
-            Assert.True(type.End.EndKeyword.IsMissing);
+            Assert.True(type.End!.EndKeyword.IsMissing);
             Assert.Equal(new[] { "n", "M", "N" }, type.Members.Select(m => m is MethodDeclarationSyntax method ? method.Identifier.Text
                 : Assert.IsType<FieldDeclarationSyntax>(m).Declarators.Single().Identifier.Text));
             Assert.Equal("LOCAL PROCEDURE Show(1) Body(1) END PROCEDURE | ExpressionStatement | ReturnStatement",
@@ -133,7 +133,7 @@ namespace XSharp.Syntax.Tests
             Assert.Equal(2, tree.Root.Members.Count);
             var outer = Assert.IsType<FunctionDeclarationSyntax>(tree.Root.Members[0]);
             Assert.NotNull(outer.End);
-            Assert.Equal("END FUNCTION\r\n", outer.End.ToString());
+            Assert.Equal("END FUNCTION\r\n", outer.End!.ToString());
             Assert.Equal("LOCAL FUNCTION Inner(1) AS INT Body(2) END FUNCTION | ReturnStatement", Shapes(outer.Body));
             var inner = Assert.IsType<LocalFunctionStatementSyntax>(outer.Body.Statements[0]);
             Assert.Equal("LOCAL FUNCTION Deepest(1) AS INT Body(1) END FUNCTION | ReturnStatement", Shapes(inner.Body));
@@ -221,8 +221,8 @@ namespace XSharp.Syntax.Tests
             Assert.Equal(XsSyntaxKind.LOCAL, local.LocalKeyword.Kind());
             Assert.Equal(XsSyntaxKind.FUNCTION, local.Keyword.Kind());
             Assert.Equal("G", local.Identifier.Text);
-            Assert.Equal("T", local.TypeParameterList.Parameters.Single().Identifier.Text);
-            Assert.Equal(new[] { "x", "y" }, local.ParameterList.Parameters.Select(p => p.Identifier.Text));
+            Assert.Equal("T", local.TypeParameterList!.Parameters.Single().Identifier.Text);
+            Assert.Equal(new[] { "x", "y" }, local.ParameterList!.Parameters.Select(p => p.Identifier.Text));
             Assert.Equal(XsSyntaxKind.AS, local.AsKeyword.Kind());
             Assert.Equal("Id(T)", TreeDump.Shape(local.ReturnType));
             Assert.Single(local.ConstraintClauses);
@@ -276,7 +276,7 @@ namespace XSharp.Syntax.Tests
             var ifStatement = Assert.IsType<IfStatementSyntax>(Assert.IsType<MethodDeclarationSyntax>(type.Members[0]).Body.Statements.Single());
             Assert.Equal("LOCAL FUNCTION F(0) AS INT Body(1) END FUNCTION | ?[Invocation[Name, Args(0)]]", Shapes(ifStatement.Statements));
             var get = Assert.IsType<PropertyDeclarationSyntax>(type.Members[1]).Accessors.Single();
-            Assert.Equal("LOCAL FUNCTION G(0) AS INT Body(1) END FUNCTION | ReturnStatement", Shapes(get.Body));
+            Assert.Equal("LOCAL FUNCTION G(0) AS INT Body(1) END FUNCTION | ReturnStatement", Shapes(get.Body!));
         }
 
         /// <summary>
@@ -343,7 +343,7 @@ namespace XSharp.Syntax.Tests
             var local = Assert.IsType<LocalFunctionStatementSyntax>(((MethodDeclarationSyntax)type.Members[0]).Body.Statements.Single());
             Assert.True(local.End.EndKeyword.IsMissing);
             Assert.Equal("ReturnStatement", Shapes(local.Body));
-            Assert.False(type.End.EndKeyword.IsMissing);
+            Assert.False(type.End!.EndKeyword.IsMissing);
         }
 
         /// <summary>

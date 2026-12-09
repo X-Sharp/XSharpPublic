@@ -30,7 +30,7 @@ namespace XSharp.Syntax.Tests
             var version = new object();
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var running = release.Task;
-            parses.Set(state, version, running);
+            _ = parses.Set(state, version, running);
             Assert.True(parses.TryJoin(state, version, out var joined));
             Assert.Same(running, joined);
             Assert.False(joined.IsCompleted);

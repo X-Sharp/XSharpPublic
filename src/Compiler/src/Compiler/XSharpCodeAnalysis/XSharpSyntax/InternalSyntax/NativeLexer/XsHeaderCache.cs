@@ -601,7 +601,7 @@ namespace XSharp.Syntax.InternalSyntax
         /// <summary>
         /// The ANTLR probe run of <see cref="AntlrProbe"/> at <paramref name="probePath"/>. <paramref name="lexer"/> lexes the probe text: the
         /// cache passes <see cref="XsLexerKind.Native"/> (its tokens with today's preprocessor run,
-        /// <see cref="XsTokenAdapter.LexFileTokens(XsAntlrInput, CSharpParseOptions, string, bool, out ImmutableArray{string}, out bool, out int, out IList{PragmaOption})"/>),
+        /// <see cref="XsTokenAdapter.LexFileTokens(XsAntlrInput, CSharpParseOptions, string, bool, out ImmutableArray{string}, out bool, out int, out IList{PragmaOption}, List{ParseErrorData}, XsNativeLexerServices)"/>),
         /// the parity checks both.
         /// </summary>
         internal static XsHeaderInfo Probe(CSharpParseOptions options, string probePath, XsLexerKind lexer)

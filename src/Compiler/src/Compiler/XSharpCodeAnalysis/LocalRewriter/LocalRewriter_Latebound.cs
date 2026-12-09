@@ -119,7 +119,6 @@ namespace Microsoft.CodeAnalysis.CSharp
         /// when called from within an instance method.
         /// </summary>
         /// <param name="expr">expression to wrap</param>
-        /// <param name="amc">The Member access expression</param>
         /// <param name="rtType">The XSharp.RT.Functions class</param>
         /// <returns>Sequence with wrapped expression or original expression</returns>
 

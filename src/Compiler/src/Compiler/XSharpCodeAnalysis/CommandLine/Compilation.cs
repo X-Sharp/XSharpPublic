@@ -25,8 +25,8 @@ namespace Microsoft.CodeAnalysis
                 var root = tree.GetRoot();
                 XSharpToken token = null;
                 var xnode = root.XNode;
-                if (xnode is XSharpParserRuleContext context)
-                    token = (XSharpToken)context.Start;
+                if (xnode is IXNodeFacts facts)
+                    token = (XSharpToken)facts.FirstToken;
                 else if (xnode is XSharpToken tok)
                     token = tok;
                 if (token != null)

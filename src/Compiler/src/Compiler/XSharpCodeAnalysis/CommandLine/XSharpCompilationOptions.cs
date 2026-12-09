@@ -224,8 +224,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                 var unit = csn.SyntaxTree.GetRoot() as CompilationUnitSyntax;
                 if (unit != null && unit.PragmaOptions != null)
                 {
-                    var context = csn.XNode as XSharpParserRuleContext;
-                    int line = context.Start.Line;
+                    int line = csn.XFacts.FirstToken.Line;
                     foreach (var pragmaoption in unit.PragmaOptions)
                     {
                         if (pragmaoption.Line > line)

@@ -562,11 +562,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
             {
 #if XSHARP
                 var syntax = this.DeclaringSyntaxReferences[0].GetSyntax();
-                var ent = this._property.GetEntity();
+                var ent = this._property.GetEntityData();
                 bool wasExplicitVirtual = !this.DeclaringCompilation.Options.VirtualInstanceMethods;
                 if (ent != null)
                 {
-                    wasExplicitVirtual = ent.Data.HasExplicitVirtual;
+                    wasExplicitVirtual = ent.HasExplicitVirtual;
                 }
                 // Disable warning when compiling with /vo3
                 if (wasExplicitVirtual)

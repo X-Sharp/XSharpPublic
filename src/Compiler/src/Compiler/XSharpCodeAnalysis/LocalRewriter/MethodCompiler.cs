@@ -16,7 +16,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         {
             if (containingType.DeclaringCompilation.Options.Dialect == XSharpDialect.FoxPro)
             {
-                if (containingType.GetNonNullSyntaxNode()?.XNode?.GetChild(0) is XSharpParser.FoxclassContext)
+                if (containingType.GetNonNullSyntaxNode()?.XFacts?.IsFoxDefineClass == true)
                 {
                     if (!containingType.InheritsFromVfpCustom())
                     {
@@ -74,18 +74,10 @@ namespace Microsoft.CodeAnalysis.CSharp
                     break;
             }
 
-            var xnode = methodNode.XNode as XSharpParserRuleContext;
-            if (xnode is XSharpParser.ClsmethodContext cmc)
+            var data = methodNode.XFacts?.DeclaredMemberData;
+            if (data != null)
             {
-                xnode = cmc.Member;
-            }
-            else if (xnode is XSharpParser.FoxclsmethodContext fmc)
-            {
-                xnode = fmc.Member;
-            }
-            if (xnode is XSharpParser.IMemberContext iec)
-            {
-                 body = LocalRewriter.RemoveUnusedVars(iec.Data, body, diagnostics);
+                 body = LocalRewriter.RemoveUnusedVars(data, body, diagnostics);
             }
 
             return body;

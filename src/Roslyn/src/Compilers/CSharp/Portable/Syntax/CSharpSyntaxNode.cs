@@ -170,7 +170,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         public new SyntaxTriviaList GetLeadingTrivia()
         {
 #if XSHARP
-            if (this.XNode is XSharpParserRuleContext node)
+            if (this.XFacts is IXNodeFacts node)
             {
                 var cu = this.SyntaxTree.GetRoot() as CompilationUnitSyntax;
                 if (!this.XGenerated)

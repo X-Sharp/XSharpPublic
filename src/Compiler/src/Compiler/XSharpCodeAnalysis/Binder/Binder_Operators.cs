@@ -191,22 +191,17 @@ namespace Microsoft.CodeAnalysis.CSharp
         {
             if (node.Syntax?.XNode != null)
             {
-                var xnode = node.Syntax.XNode as XSharpParser.LiteralExpressionContext;
-                if (xnode == null && node.Syntax.XNode is XSharpParser.PrimaryExpressionContext)
+                var token = node.Syntax.XFacts?.LiteralToken;
+                if (token != null)
                 {
-                    var pexp = node.Syntax.XNode as XSharpParser.PrimaryExpressionContext;
-                    xnode = pexp.Expr as XSharpParser.LiteralExpressionContext;
-                }
-                if (xnode != null)
-                {
-                    switch (xnode.Literal.Token.Type)
+                    switch (token.Type)
                     {
                         case XSharpParser.NULL:
                         case XSharpParser.NULL_PTR:
                         case XSharpParser.NULL_PSZ:
                             return true;
                         case XSharpParser.INT_CONST:
-                            return Convert.ToInt64(xnode.Literal.Token.Text) == 0;
+                            return Convert.ToInt64(token.Text) == 0;
                     }
                 }
             }
@@ -463,11 +458,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             // Minus Operator and LHS or  RHS is STRING and other side is USUAL     // STRING - USUAL or USUAL - STRING
             //
             VOOperatorType opType = VOOperatorType.None;
-            XSharpParser.BinaryExpressionContext xnode;
-            if (node.XNode is XSharpParser.CodeblockCodeContext)
-                xnode = ((XSharpParser.CodeblockCodeContext)node.XNode).Expr as XSharpParser.BinaryExpressionContext;
-            else
-                xnode = node.XNode as XSharpParser.BinaryExpressionContext;
+            var xnode = node.XFacts?.BinaryExpressionInCodeblock;
 
             TypeSymbol leftType = left.Type;
             TypeSymbol rightType = right.Type;
@@ -565,7 +556,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                     }
                 }
 
-                switch (xnode.Op.Type)
+                switch (xnode.BinaryOperator.Type)
                 {
                     case XSharpParser.EQ:
                         if (leftUsual || rightUsual)
@@ -653,7 +644,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                     case XSharpParser.PLUS:
                         //case XSharpParser.MULT:
                         //case XSharpParser.DIV:
-                        if (xnode.Op.Type == XSharpParser.MINUS)
+                        if (xnode.BinaryOperator.Type == XSharpLexer.MINUS)
                         {
                             // String Subtract
                             // LHS    - RHS
@@ -739,7 +730,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                         {
                             if (!TypeSymbol.Equals(leftType, rightType) && leftType.IsIntegralType() && rightType.IsIntegralType())
                             {
-                                if (xnode != null && xnode.Parent is XSharpParser.VodefineContext)
+                                if (xnode != null && xnode.IsDefineInitializer)
                                 {
                                     // convert RHS to type of LHS inside a VODefine
                                     right = new BoundConversion(right.Syntax, right,
@@ -781,25 +772,11 @@ namespace Microsoft.CodeAnalysis.CSharp
             {
                 ;
             }
-            XSharpParser.BinaryExpressionContext xnode = null;
-            if (node.XNode is XSharpParser.BinaryExpressionContext)
-            {
-                xnode = node.XNode as XSharpParser.BinaryExpressionContext;
-            }
-            else if (node.XNode is XSharpParser.CodeblockCodeContext)
-            {
-                var cbc = node.XNode as XSharpParser.CodeblockCodeContext;
-                if (cbc.Expr is XSharpParser.BinaryExpressionContext)
-                    xnode = cbc.Expr as XSharpParser.BinaryExpressionContext;
-            }
-            if (node.XNode is XSharpParser.ArrayElementContext actx)
-            {
-                xnode = actx.Expr as XSharpParser.BinaryExpressionContext;
-            }
+            var xnode = node.XFacts?.BinaryExpressionThroughWrappers;
             if (xnode == null)  // this may happen for example for nodes generated in the transformation phase
                 return;
             // check for Logic operations with Usual. If that is the case then add a conversion to the expression
-            switch (xnode.Op.Type)
+            switch (xnode.BinaryOperator.Type)
             {
                 case XSharpParser.LOGIC_AND:
                 case XSharpParser.LOGIC_OR:
@@ -839,11 +816,11 @@ namespace Microsoft.CodeAnalysis.CSharp
             if (expr.Kind == BoundKind.Literal)
             {
                 var lit = expr as BoundLiteral;
-                var xnode = lit?.Syntax.XNode as XSharpParser.PrimaryExpressionContext;
-                var type = xnode?.Start?.Type;
+                var first = lit?.Syntax.XFacts?.PrimaryFirstToken;
+                var type = first?.Type;
                 if (type == XSharpParser.INT_CONST || type == XSharpParser.REAL_CONST)
                 {
-                    string text = xnode.Start.Text;
+                    string text = first.Text;
                     if (text[0] == '$')
                     {
                         return Compilation.GetSpecialType(SpecialType.System_Decimal);
@@ -921,8 +898,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             if (node.Operand is InvocationExpressionSyntax)
             {
                 bool lAliasedExpression = false;
-                if (node.Operand.XNode is XSharpParser.PrimaryExpressionContext pec &&
-                   pec.Expr is XSharpParser.AliasedExpressionContext)
+                if (node.Operand.XFacts?.IsAliasedPrimary == true)
                 {
                     lAliasedExpression = true;
                 }
@@ -988,7 +964,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                         if (syntaxes.Length > 0)
                         {
                             var syntaxNode = (CSharpSyntaxNode)syntaxes[0].GetSyntax();
-                            if (syntaxNode.XNode is XSharpParser.LocalvarContext lvc && lvc.As.Type == XSharpParser.AS)
+                            if (syntaxNode.XFacts is IXNodeFacts lvc && lvc.IsLocalVariableDeclaration && lvc.DeclarationAsToken.Type == XSharpLexer.AS)
                             {
                                 return expr;
                             }

@@ -15,26 +15,16 @@ using Microsoft.CodeAnalysis.Collections;
 using Microsoft.CodeAnalysis.CSharp.Symbols;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Roslyn.Utilities;
-using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
+using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 
 namespace Microsoft.CodeAnalysis.CSharp.Symbols
 {
     internal abstract partial class SourceOrdinaryMethodOrUserDefinedOperatorSymbol
     {
 
-        protected XP.IMemberContext GetEntity()
+        protected MemberData GetEntityData()
         {
-            XP.IMemberContext result = null;
-            var node = this.SyntaxNode.XNode;
-            if (node != null)
-            {
-                if (node is XP.IMemberContext ent)
-                    result = ent;
-                else if (node.GetChild(0) is XP.IMemberContext entchild)
-                    result = entchild;
-            }
-            return result;
-
+            return this.SyntaxNode.XFacts?.EntityMemberData;
         }
 
         protected bool XsGenerateDebugInfo
@@ -157,8 +147,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
                         UpdateNameAfterCheck(overriddenMethod.Name);
                     }
                     // remove generated Virtual Modifiers
-                    var ent = GetEntity();
-                    if (ent != null && ! ent.Data.HasExplicitVirtual)
+                    var ent = GetEntityData();
+                    if (ent != null && ! ent.HasExplicitVirtual)
                     {
                         foreach (var token in node.Modifiers)
                         {
@@ -174,8 +164,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
                 {
                     // remove generated Override Modifiers
                     bool removed = false;
-                    var ent = GetEntity();
-                    if (ent != null && !ent.Data.HasExplicitOverride)
+                    var ent = GetEntityData();
+                    if (ent != null && !ent.HasExplicitOverride)
                     {
                         foreach (var token in node.Modifiers)
                         {

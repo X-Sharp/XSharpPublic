@@ -44,10 +44,10 @@ namespace Microsoft.CodeAnalysis
             _syntaxTree = syntaxTree;
             GetSpans(token, token, out _lineSpan, out _sourceSpan);
         }
-        internal XSharpSourceLocation(XSharpParserRuleContext context, SyntaxTree syntaxTree)
+        internal XSharpSourceLocation(IToken start, IToken end, SyntaxTree syntaxTree)
         {
             _syntaxTree = syntaxTree;
-            GetSpans(context.Start, context.Stop, out _lineSpan, out _sourceSpan);
+            GetSpans(start, end, out _lineSpan, out _sourceSpan);
         }
         public override SyntaxTree SourceTree => _syntaxTree;
         public override TextSpan SourceSpan => _sourceSpan;

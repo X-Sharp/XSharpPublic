@@ -127,7 +127,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
             _explicitInterfaceType = explicitInterfaceType;
 #if XSHARP
             _isIndexedProperty = IsIndexer && !string.IsNullOrEmpty((syntax as IndexerDeclarationSyntax)?.ThisKeyword.ValueText);
-            _IsGeneratedFromAccessAssign = syntax.XNode is XSharpParser.MethodContext;
+            _IsGeneratedFromAccessAssign = syntax.XFacts?.IsMethodDeclaration == true;
             if (isExplicitInterfaceImplementation && explicitInterfaceType is ErrorTypeSymbol)
             {
                 _lazyExplicitInterfaceImplementations = ImmutableArray<PropertySymbol>.Empty;

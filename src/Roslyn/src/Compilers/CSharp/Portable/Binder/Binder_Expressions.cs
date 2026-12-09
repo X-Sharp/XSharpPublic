@@ -9076,9 +9076,9 @@ namespace Microsoft.CodeAnalysis.CSharp
             if (!symbol.RequiresInstanceReceiver())
             {
 #if XSHARP
-                if (node.XNode is XSharpParser.AccessMemberContext amc && 
+                if (node.XFacts is IXNodeFacts amc && amc.IsMemberAccess &&
                     Compilation.Options.Dialect == XSharpDialect.XPP && 
-                    amc.Op.Type == XSharpLexer.COLONCOLON)
+                    amc.MemberAccessOperator.Type == XSharpLexer.COLONCOLON)
                 {
                     return false;
                 }

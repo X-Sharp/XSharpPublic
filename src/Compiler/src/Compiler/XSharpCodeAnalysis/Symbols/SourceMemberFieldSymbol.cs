@@ -22,32 +22,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
         string currentDefine = null; // to detect recursion
         internal TypeWithAnnotations GetVOGlobalType(CSharpCompilation compilation, TypeSyntax typeSyntax, Binder binder, ConsList<FieldSymbol> fieldsBeingBound)
         {
-            var xNode = this.SyntaxNode.XNode;
+            var xNode = this.SyntaxNode.XFacts;
             if (compilation.Options.HasOption(CompilerOption.ResolveTypedFunctionPointersToPtr,this.SyntaxNode))
             {
-                XP.DatatypeContext dt = null;
-                if (xNode is XP.ClassvarContext cvc)
-                {
-                    dt = cvc.DataType;
-                    // This is a typed PTR in a Class Var / VO Global
-                }
-                if (xNode is XP.VostructmemberContext smc)
-                {
-                    dt = smc.DataType;
-                    // This is a typed PTR in a Structure or Union Member
-                }
-                if (xNode is XP.LocalvarContext lvc)
-                {
-                    dt = lvc.DataType;
-                    // This is a typed PTR in a Local Variable
-                }
+                // A typed PTR in a Class Var / VO Global, a Structure or Union Member or a Local Variable:
                 // User Define Typename PTR
                 // change the type from typed ptr to just ptr
-                if (dt is XP.PtrDatatypeContext ptrdtc && ptrdtc.TypeName.Name != null)
+                if (xNode?.IsNamedTypedPointer == true)
                 {
                     // So we have a global as typed ptr
-                    string name = ptrdtc.TypeName.Name.GetText();
-                    // Lookup name ?
                     return TypeWithAnnotations.Create(compilation.GetSpecialType(SpecialType.System_IntPtr));
                 }
 
@@ -57,18 +40,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
             // This seems to be related to defines that are dependent on other defines.
             lock (this)
             {
-                if (xNode is XP.VodefineContext)
+                if (xNode?.IsDefine == true)
                 {
-                    var vodef = xNode as XP.VodefineContext;
+                    var vodef = xNode;
                     BindingDiagnosticBag diagnostics = BindingDiagnosticBag.GetInstance();
                     // detect recursion: define depends on itself, like in DEFINE FOO := FOO + 1
-                    if (XSharpString.Equals(vodef.Id.GetText(), currentDefine))
+                    if (XSharpString.Equals(vodef.DefineName, currentDefine))
                     {
                         currentDefine = null;
                         return default;
                     }
                     // now try to deduce the type from the assignment expression of the VODEFINE
-                    currentDefine = vodef.Id.GetText();
+                    currentDefine = vodef.DefineName;
                     type = binder.BindType(typeSyntax, diagnostics).Type;
                     fieldsBeingBound = new ConsList<FieldSymbol>(this, fieldsBeingBound);
                     var declarator = (VariableDeclaratorSyntax)this.DeclaringSyntaxReferences.AsSingleton().GetSyntax();
@@ -90,7 +73,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
                         if (initializerOpt.Type is { } && !initializerOpt.Type.IsErrorType())
                         {
                             // If they have declared the Define with a type clause then we keep that type
-                            if (vodef.DataType == null)
+                            if (!vodef.DefineHasType)
                             {
                                 type = initializerOpt.Type;
                             }

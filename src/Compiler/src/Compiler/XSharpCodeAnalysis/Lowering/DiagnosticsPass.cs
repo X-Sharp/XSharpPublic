@@ -18,11 +18,12 @@ namespace Microsoft.CodeAnalysis.CSharp
     /// </summary>
     internal sealed partial class DiagnosticsPass
     {
-        public void GenerateColonWarning(BoundNode node, Symbol symbol, IXParseTree xnode)
+        public void GenerateColonWarning(BoundNode node, Symbol symbol, IXNodeFacts xnode)
         {
-            if (xnode is XSharpParser.AccessMemberContext || xnode is XSharpParser.DatatypeContext)
+            var typeOrNamespaceText = xnode?.TypeOrNamespaceText;
+            if (typeOrNamespaceText != null)
             {
-                var text = xnode.GetText().Trim().Replace("::", ".");
+                var text = typeOrNamespaceText.Trim().Replace("::", ".");
                 if (text.Contains(":"))
                 {
                     Error(ErrorCode.ERR_ColonForTypeOrNs, node, symbol is TypeSymbol ? "Type" : "Namespace", text);
@@ -33,13 +34,13 @@ namespace Microsoft.CodeAnalysis.CSharp
         {
             if (!node.Type.IsFunctionsClass())
             {
-                GenerateColonWarning(node, node.Type, node.Syntax.XNode);
+                GenerateColonWarning(node, node.Type, node.Syntax.XFacts);
             }
             return base.VisitTypeExpression(node);
         }
         public override BoundNode VisitNamespaceExpression(BoundNamespaceExpression node)
         {
-            GenerateColonWarning(node, node.NamespaceSymbol, node.Syntax.XNode);
+            GenerateColonWarning(node, node.NamespaceSymbol, node.Syntax.XFacts);
             return base.VisitNamespaceExpression(node);
         }
         private void XsCheckCompoundAssignmentOperator(BoundCompoundAssignmentOperator node)
@@ -97,7 +98,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                 }
             }
         }
-        private void XsCheckMemberAccess(BoundNode node, BoundNode receiver, XSharpParser.AccessMemberContext amc, TypeSymbol type, Symbol symbol)
+        private void XsCheckMemberAccess(BoundNode node, BoundNode receiver, IXNodeFacts amc, TypeSymbol type, Symbol symbol)
         {
             var contType = symbol.ContainingType;
             // check for the type to makes sure that an assignment such as
@@ -108,7 +109,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             if (!node.HasErrors())
             {
                 var errorCode = ErrorCode.Unknown;
-                switch (amc.Op.Type)
+                switch (amc.MemberAccessOperator.Type)
                 {
                     case XSharpLexer.COLONCOLON:
                     case XSharpLexer.DOTCOLON:
@@ -117,7 +118,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                             symbol.IsStatic)
                         {
                             // XPP allows static and instance, other dialects only instance
-                            if (string.Compare(symbol.Name, amc.Name.GetText(), true) == 0)
+                            if (string.Compare(symbol.Name, amc.MemberAccessNameText, true) == 0)
                             {
                                 errorCode = ErrorCode.ERR_ColonForStaticMember;
                             }
@@ -130,7 +131,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                         {
                             ; // Ok
                         }
-                        else if (string.Compare(symbol.Name, amc.Name.GetText(), true) == 0)
+                        else if (string.Compare(symbol.Name, amc.MemberAccessNameText, true) == 0)
                         {
                             errorCode = ErrorCode.ERR_DotForInstanceMember;
                         }
@@ -138,26 +139,26 @@ namespace Microsoft.CodeAnalysis.CSharp
                     case XSharpLexer.COLON:
                         if (symbol.IsStatic && !contType.IsFunctionsClass()) // For late bound code where member access is redirected to function
                         {
-                            if (string.Compare(symbol.Name, amc.Name.GetText(), true) == 0)
+                            if (string.Compare(symbol.Name, amc.MemberAccessNameText, true) == 0)
                             {
                                 errorCode = ErrorCode.ERR_ColonForStaticMember;
                             }
                         }
                         break;
                     default:
-                        RoslynDebug.Assert(false, $"Unexpected MemberAccess token {XSharpLexer.DefaultVocabulary.GetSymbolicName(amc.Op.Type)}  '{amc.Op.Text}'");
+                        RoslynDebug.Assert(false, $"Unexpected MemberAccess token {XSharpLexer.DefaultVocabulary.GetSymbolicName(amc.MemberAccessOperator.Type)}  '{amc.MemberAccessOperator.Text}'");
                         break;
                 }
                 if (errorCode != ErrorCode.Unknown)
                 {
-                    Error(errorCode, node, symbol, XSharpLexer.DefaultVocabulary.GetSymbolicName(amc.Op.Type), amc.Op.Text);
+                    Error(errorCode, node, symbol, XSharpLexer.DefaultVocabulary.GetSymbolicName(amc.MemberAccessOperator.Type), amc.MemberAccessOperator.Text);
                 }
             }
         }
 
         private void XsVisitFieldAccess(BoundFieldAccess node)
         {
-            if (node.Syntax?.XNode is XSharpParser.AccessMemberContext amc)
+            if (node.Syntax?.XFacts is IXNodeFacts amc && amc.IsMemberAccess)
             {
                 XsCheckMemberAccess(node, node.ReceiverOpt, amc, node.Type, node.FieldSymbol);
             }
@@ -165,7 +166,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         }
         private void XsVisitPropertyAccess(BoundPropertyAccess node)
         {
-            if (node.Syntax?.XNode is XSharpParser.AccessMemberContext amc)
+            if (node.Syntax?.XFacts is IXNodeFacts amc && amc.IsMemberAccess)
             {
                 XsCheckMemberAccess(node, node.ReceiverOpt, amc, node.Type, node.PropertySymbol);
             }
@@ -173,7 +174,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         }
         private BoundIndexerAccess XsVisitIndexerAccess(BoundIndexerAccess node)
         {
-            if (node.Syntax?.XNode is XSharpParser.AccessMemberContext amc)
+            if (node.Syntax?.XFacts is IXNodeFacts amc && amc.IsMemberAccess)
             {
                 XsCheckMemberAccess(node, node.ReceiverOpt, amc, node.Type, node.Indexer);
             }
@@ -181,7 +182,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         }
         private void XsVisitCall(BoundCall node)
         {
-            if (node.Syntax?.XNode is XSharpParser.MethodCallContext mc && mc.Expr is XSharpParser.AccessMemberContext amc)
+            if (node.Syntax?.XFacts?.InvokedExpression is IXNodeFacts amc && amc.IsMemberAccess)
             {
                 if (!node.Method.IsExtensionMethod && !node.Method.IsOperator())
                 {
@@ -192,7 +193,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             // check for NIL argument to non USUAL or OBJECT parameter
             // Skip generated nodes. This includes also conversion nodes generated
             // by the compiler. These nodes do not match the parameters from the ICallContext
-            if (node.Syntax.XNode is XSharpParser.ICallContext icc
+            if (node.Syntax.XFacts?.IsCall == true
                 && !node.Method.HasClipperCallingConvention()
                 && !node.Method.HasParamsParameter())
             {
@@ -221,9 +222,9 @@ namespace Microsoft.CodeAnalysis.CSharp
                             if (refkinds[i] == RefKind.Out && args.Length > i)
                             {
                                 var arg = args[i];
-                                var argSyntax = arg.Syntax.XNode as XSharpParser.NamedArgumentContext;
-                                if (argSyntax != null &&
-                                    argSyntax.RefOut?.Type != XSharpLexer.OUT
+                                var argSyntax = arg.Syntax.XFacts;
+                                if (argSyntax?.IsNamedArgument == true &&
+                                    argSyntax.ArgumentRefOutToken?.Type != XSharpLexer.OUT
                                     && node.Arguments.Length > i)
                                 {
                                     var argnode = node.Arguments[i];
@@ -237,8 +238,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         }
         public void XsVisitEventAssignmentOperator(BoundEventAssignmentOperator node)
         {
-            if (node.Syntax?.XNode is XSharpParser.AssignmentExpressionContext aec &&
-                aec.Left is XSharpParser.AccessMemberContext amc)
+            if (node.Syntax?.XFacts?.AssignmentLeft is IXNodeFacts amc && amc.IsMemberAccess)
             {
                 XsCheckMemberAccess(node, node.ReceiverOpt, amc, node.Type, node.Event);
             }
@@ -246,7 +246,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         }
         public void XsVisitEventAccess(BoundEventAccess node)
         {
-            if (node.Syntax?.XNode is XSharpParser.AccessMemberContext amc)
+            if (node.Syntax?.XFacts is IXNodeFacts amc && amc.IsMemberAccess)
             {
                 XsCheckMemberAccess(node, node.ReceiverOpt, amc, node.Type, node.EventSymbol);
             }
@@ -263,23 +263,20 @@ namespace Microsoft.CodeAnalysis.CSharp
 
                 if (node.Type.SpecialType == SpecialType.System_String &&
                     node.Operand.Type.IsPszType() &&
-                    node.Syntax.XNode is XSharpParserRuleContext context &&
-                    context.Start.Type == XSharpParser.NULL_PSZ)
+                    node.Syntax.XFacts is IXNodeFacts context &&
+                    context.FirstToken.Type == XSharpLexer.NULL_PSZ)
                 {
-                    if (context.Parent is XSharpParser.NamedArgumentContext ||
-                        context.Parent is XSharpParser.UnnamedArgumentContext)
+                    if (context.IsDirectArgument)
                     {
                         Error(ErrorCode.WRN_NullPszForStringArgument, node);
                     }
                 }
                 if (node.Type.IsSymbolType() &&
                     node.Operand.Type.IsUsualType() &&
-                    node.Syntax.XNode is XSharpParserRuleContext context2 &&
-                    context2.Start.Type == XSharpParser.NIL)
+                    node.Syntax.XFacts is IXNodeFacts context2 &&
+                    context2.FirstToken.Type == XSharpLexer.NIL)
                 {
-                    if (context2.Parent is XSharpParser.NamedArgumentContext ||
-                        context2.Parent is XSharpParser.UnnamedArgumentContext ||
-                        context2.Parent is XSharpParser.AssignmentExpressionContext)
+                    if (context2.IsDirectArgumentOrAssignmentOperand)
                     {
                         Error(ErrorCode.WRN_ConversionFromNilNotSupported, node, node.Type);
                     }

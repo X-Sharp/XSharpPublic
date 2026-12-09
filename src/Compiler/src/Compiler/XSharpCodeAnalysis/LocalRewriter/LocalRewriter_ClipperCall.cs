@@ -124,21 +124,23 @@ namespace Microsoft.CodeAnalysis.CSharp
                         if (be.Operand is BoundLocal bl)
                         {
                             var decl = bl.LocalSymbol.DeclaringSyntaxReferences[0].GetSyntax();
-                            if (decl?.XNode is XSharpParser.LocalvarContext lvc)
+                            var lvc = decl?.XFacts;
+                            if (lvc != null && lvc.IsLocalVariableDeclaration)
                             {
-                                makeRef = lvc.As?.Type != XSharpParser.IS;
+                                makeRef = lvc.DeclarationAsToken?.Type != XSharpLexer.IS;
                             }
                         }
                         if (be.Operand is BoundFieldAccess bfa)
                         {
                             var decl = bfa.FieldSymbol.DeclaringSyntaxReferences[0].GetSyntax();
-                            if (decl?.XNode is XSharpParser.ClassvarContext cvc)
+                            var cvc = decl?.XFacts;
+                            if (cvc != null && cvc.IsClassVarDeclaration)
                             {
-                                makeRef = cvc.As?.Type != XSharpParser.IS;
+                                makeRef = cvc.DeclarationAsToken?.Type != XSharpLexer.IS;
                             }
-                            if (decl?.XNode is XSharpParser.VostructmemberContext vmc)
+                            if (cvc != null && cvc.IsStructMemberDeclaration)
                             {
-                                makeRef = vmc.As?.Type != XSharpParser.IS;
+                                makeRef = cvc.DeclarationAsToken?.Type != XSharpLexer.IS;
                             }
                         }
 
@@ -163,14 +165,14 @@ namespace Microsoft.CodeAnalysis.CSharp
                         rewrittenArgs.Add(MakeRefUsual(newarg));
                         normalArg = false;
                     }
-                    else if (a is BoundDynamicMemberAccess dma && dma.Syntax?.XNode is XSharpParser.AccessMemberContext amc && amc.IsFox)
+                    else if (a is BoundDynamicMemberAccess dma && dma.Syntax?.XFacts is IXNodeFacts amc && amc.IsFoxMemberAccess)
                     {
                         ImmutableArray<Symbol> get, set;
                         var rtType = _compilation.RuntimeFunctionsType();
                         get = rtType.GetMembers(ReservedNames.FieldGetWaUndeclared);
                         set = rtType.GetMembers(ReservedNames.FieldSetWaUndeclared);
                         var usual = TypeWithAnnotations.Create(_compilation.UsualType());
-                        var varSym = new XsFoxMemberAccessSymbol(amc.AreaName, amc.FieldName, (MethodSymbol)get[0], (MethodSymbol)set[0], usual);
+                        var varSym = new XsFoxMemberAccessSymbol(amc.FoxAreaName, amc.FoxFieldName, (MethodSymbol)get[0], (MethodSymbol)set[0], usual);
                         if (get.Length > 0 && set.Length > 0)
                         {
                             boundProperties[i] = new BoundPropertyAccess(a.Syntax, null, ThreeState.False, varSym, AccessorKind.Both, LookupResultKind.Viable, varSym.Type);
@@ -413,8 +415,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         {
             if (node.Arguments.Length > 0 && node.Syntax is ObjectCreationExpressionSyntax oces)
             {
-                var xnode = (oces.XNode as XSharpParser.PrimaryExpressionContext)?.Expr as XSharpParser.CtorCallContext;
-                if (xnode == null || !xnode.HasRefArguments)
+                if (oces.XFacts?.PrimaryCtorCallHasRefArguments != true)
                     return null;
                 if (!node.Constructor.HasClipperCallingConvention())
                     return null;
@@ -517,10 +518,10 @@ namespace Microsoft.CodeAnalysis.CSharp
                         }
                     }
                 }
-                var icall = ies.XNode as XSharpParser.ICallContext;
-                if (icall == null)
+                var icall = ies.XFacts;
+                if (icall == null || !icall.IsCall)
                     return null;
-                if (!icall.HasRefArguments)
+                if (!icall.CallHasRefArguments)
                     return null;
                 if (node.Method.EndsWithUsualParams())
                     isClipperCall = true;

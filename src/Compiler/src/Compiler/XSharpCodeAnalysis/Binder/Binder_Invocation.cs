@@ -422,37 +422,14 @@ namespace Microsoft.CodeAnalysis.CSharp
             }
 
         }
-        private string GetTypedPtrName(IXParseTree xNode)
+        private string GetTypedPtrName(IXNodeFacts xNode)
         {
-            // GLobals and Instance variables are all of type ClassvarContext
-            if (xNode is XP.ClassvarContext cvc)
-            {
-                var pdtc = cvc.DataType as XP.PtrDatatypeContext;
-                if (pdtc != null)
-                    return pdtc.TypeName.GetText();
-
-            }
-            // Locals are of type LocalVarContext
-            else if (xNode is XP.LocalvarContext lvc)
-            {
-                var pdtc = lvc.DataType as XP.PtrDatatypeContext;
-                if (pdtc != null)
-                    return pdtc.TypeName.GetText();
-            }
-            else if (xNode is XP.VostructmemberContext smc)
-            {
-                var pdtc = smc.DataType as XP.PtrDatatypeContext;
-                if (pdtc != null)
-                    return pdtc.TypeName.GetText();
-
-            }
-            return null;
+            return xNode?.TypedPointerTypeName;
         }
         private void BindCallAndDelegate(InvocationExpressionSyntax node, ArrayBuilder<BoundExpression> args,
                 BindingDiagnosticBag diagnostics, TypeSyntax type, bool pcall)
         {
-            var XNode = node.XNode as XP.MethodCallContext;
-            string method = XNode?.Expr.GetText();
+            string method = node.XFacts?.InvokedExpressionText;
             if (string.IsNullOrEmpty(method))
                 method = pcall ? "PCALL" : "CCALL";
             if (!ValidatePCallArguments(node, args, diagnostics, method))
@@ -486,7 +463,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             if (syntaxref != null)
             {
                 CSharpSyntaxNode syntaxnode = syntaxref.GetSyntax() as CSharpSyntaxNode;
-                var xNode = syntaxnode?.XNode;
+                var xNode = syntaxnode?.XFacts;
                 methodName = GetTypedPtrName(xNode);
             }
 
@@ -597,8 +574,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         private void BindCallNativeAndDelegate(InvocationExpressionSyntax node, ArrayBuilder<BoundExpression> args,
                 BindingDiagnosticBag diagnostics, TypeSyntax type, bool pcall)
         {
-            var XNode = node.XNode as XP.MethodCallContext;
-            string method = XNode?.Expr.GetText();
+            string method = node.XFacts?.InvokedExpressionText;
             if (string.IsNullOrEmpty(method))
                 method = pcall ? "PCALLNATIVE" : "CCALLNATIVE";
             if (!ValidatePCallArguments(node, args, diagnostics, method))

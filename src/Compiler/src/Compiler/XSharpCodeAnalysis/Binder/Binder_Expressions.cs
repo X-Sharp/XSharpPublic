@@ -102,9 +102,9 @@ namespace Microsoft.CodeAnalysis.CSharp
         {
             // Type(pPointer) -> Dereference pointer
             // Vulcan only allows this with pPointer is of type PTR (Void pointer)
-            if (node.XNode is PrimaryExpressionContext pe)
+            if (node.XFacts?.CastForm == XCastForm.VoConversion)
             {
-                if (pe.Expr is VoConversionExpressionContext && operand.Type.IsPointerType())
+                if (operand.Type.IsPointerType())
                 {
                     var tType = targetType.Type;
                     // Dereference pointer
@@ -807,10 +807,11 @@ namespace Microsoft.CodeAnalysis.CSharp
 
         private BoundExpression BindXsCast(CastExpressionSyntax node, TypeSymbol targetType, ref BoundExpression operand, BindingDiagnosticBag diagnostics)
         {
-            var pe = node.XNode as XSharpParser.PrimaryExpressionContext;
-            if (pe.IsVoCast())
+            var pe = node.XFacts;
+            var castForm = pe?.CastForm ?? XCastForm.None;
+            if (castForm == XCastForm.VoCast)
             {
-                if (targetType.SpecialType == SpecialType.System_Object && !operand.Type.IsReferenceType && !pe.IsCastClass())
+                if (targetType.SpecialType == SpecialType.System_Object && !operand.Type.IsReferenceType && pe?.IsCastClass != true)
                 {
                     diagnostics.Add(ErrorCode.ERR_NoExplicitCast, node.Location, operand.Type, targetType);
                 }
@@ -837,7 +838,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             }
             if (targetType.IsVoidPointer() && operand.Type is { } && operand.Type.IsStringType())
             {
-                if (pe.IsVoCast() || pe.IsVoConvert())
+                if (castForm == XCastForm.VoCast || castForm == XCastForm.VoConversion)
                 {
 
                     // PTR(_Cast, SomeString) or PTR(SomeString)
@@ -1144,7 +1145,7 @@ namespace Microsoft.CodeAnalysis.CSharp
 
                         if (!isNamedType && (hasTypeArguments || node.Kind() == SyntaxKind.GenericName))
                         {
-                            diagnostics.Add(ErrorCode.ERR_InvalidExprTerm, node.Location, node.XNode.GetText());
+                            diagnostics.Add(ErrorCode.ERR_InvalidExprTerm, node.Location, node.XFacts.SourceText);
                             expression = new BoundBadExpression(
                                 syntax: node,
                                 resultKind: LookupResultKind.WrongArity,
@@ -1179,15 +1180,12 @@ namespace Microsoft.CodeAnalysis.CSharp
 
             bool isFoxMemberAccess = false;
 
-            if (expression is BoundTypeExpression && node?.XNode is XSharpParserRuleContext xnode1)
+            if (expression is BoundTypeExpression && node?.XFacts is IXNodeFacts xnode1)
             {
                 // an expression like "M.Object = Something" should not resolve to the Object Type
 
-                if (xnode1 is not AccessMemberContext)
-                {
-                    xnode1 = xnode1.Parent as XSharpParserRuleContext;
-                }
-                if (xnode1 is AccessMemberContext amc && amc.IsFox && amc.IsDotExpression)
+                var amc = xnode1.SelfOrParentMemberAccess;
+                if (amc != null && amc.IsFoxMemberAccess && amc.IsDotExpression)
                 {
                     isFoxMemberAccess = true;
                     if (amc.HasMPrefix)
@@ -1197,17 +1195,14 @@ namespace Microsoft.CodeAnalysis.CSharp
                 }
             }
 
-            if (expression == null && node?.XNode is XSharpParserRuleContext xnode)
+            if (expression == null && node?.XFacts is IXNodeFacts xnode)
             {
                 // Foxpro member access is transformed in 2 ways:
                 // M.SomeVar is transformed to a SomeVar NameExpression node. The AccessMember context is then connected to SomeVar
                 // The reason for this is that FoxPro also allows M. prefix for local variables.
                 // Customer.SomeVar is transformed to a MemberAccess node with a Customer Expression and a SomeVar name. The AccessMember is then the XNode of the parent.
-                if (xnode is not AccessMemberContext)
-                {
-                    xnode = xnode.Parent as XSharpParserRuleContext;
-                }
-                if (xnode is AccessMemberContext amc && amc.IsFox && amc.IsDotExpression)
+                var amc = xnode.SelfOrParentMemberAccess;
+                if (amc != null && amc.IsFoxMemberAccess && amc.IsDotExpression)
                 {
                     isFoxMemberAccess = true;
                     if (amc.HasMPrefix)
@@ -1216,7 +1211,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                         if (memvarorfield)
                         {
                             // convert "M.FieldName" to "Xs$Memvar->FieldName"
-                            name = XSharpSpecialNames.MemVarPrefix + "->" + amc.FieldName;
+                            name = XSharpSpecialNames.MemVarPrefix + "->" + amc.FoxFieldName;
                         }
                         else
                         {
@@ -1241,10 +1236,10 @@ namespace Microsoft.CodeAnalysis.CSharp
                 if (!memvarorfield)
                 {
                     // see if we can find the field in the current member. If so get its full name
-                    var member = node.XRuleContext?.GetCurrentMember();
+                    var member = node.XFacts?.EnclosingMemberData;
                     if (member != null)
                     {
-                        var fieldinfo = member?.Data.GetField(name);
+                        var fieldinfo = member?.GetField(name);
                         if (fieldinfo == null)
                         {
                             var root = node.SyntaxTree.GetRoot(new System.Threading.CancellationToken());
@@ -1344,17 +1339,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                             Error(diagnostics, warning, node.Location, name);
 
                             // find entity and set flag HasUndeclared
-                            var parent = node.XNode as XSharpParserRuleContext;
-                            while (parent != null)
-                            {
-                                if (parent is IMemberContext)
-                                    break;
-                                parent = parent.Parent as XSharpParserRuleContext;
-                            }
-                            if (parent is IMemberContext iec)
-                            {
-                                iec.Data.HasUndeclared = true;
-                            }
+                            node.XFacts?.MarkEnclosingMemberHasUndeclared();
                         }
                     }
                 }
@@ -1496,14 +1481,11 @@ namespace Microsoft.CodeAnalysis.CSharp
             bool instance = false;
             if (node?.Parent is MemberAccessExpressionSyntax)
             {
-                var xnode = node.Parent.XNode;
+                var xnode = node.Parent.XFacts;
                 if (xnode != null)
                 {
-                    if (xnode is ArrayElementContext aec)
-                    {
-                        xnode = aec.Expr;
-                    }
-                    if (xnode is AccessMemberContext amc && amc.Op.Text == ":")
+                    var op = xnode.MemberAccessOperatorThroughArrayElement;
+                    if (op != null && op.Text == ":")
                     {
                         instance = true;
                         if (mustBeLHS)

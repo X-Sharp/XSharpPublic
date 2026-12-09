@@ -79,14 +79,14 @@ namespace Microsoft.CodeAnalysis.CSharp
                 {
                     var syntaxRef = parameters[0].DeclaringSyntaxReferences[0];
                     var syntax = syntaxRef.GetSyntax();
-                    var xnode = syntax.XNode;
-                    var ent = xnode as LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser.IMemberContext;
-                    if (ent != null && ent.Data.HasClipperCallingConvention)
+                    var xnode = syntax.XFacts;
+                    var data = xnode?.OwnMemberData;
+                    if (data != null && data.HasClipperCallingConvention)
                     {
                         builder.Append('(');
                         bool comma = false;
                         var type = parameters[0].Type as ArrayTypeSymbol;
-                        foreach (var par in ent.Params._Params)
+                        for (int i = 0, count = xnode!.DeclaredParameterCount; i < count; i++)
                         {
                             if (comma)
                             {

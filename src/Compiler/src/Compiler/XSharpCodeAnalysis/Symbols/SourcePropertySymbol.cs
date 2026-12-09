@@ -16,7 +16,7 @@ using Microsoft.CodeAnalysis.CSharp.Symbols;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.PooledObjects;
 using Roslyn.Utilities;
-using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
+using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 
 namespace Microsoft.CodeAnalysis.CSharp.Symbols
 {
@@ -45,13 +45,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
         }
         internal bool RemoveModifier(DeclarationModifiers mod)
         {
-            var ent = this._property.GetEntity();
+            var ent = this._property.GetEntityData();
             bool Ok = true;
             if (ent != null)
             {
-                if (mod == DeclarationModifiers.Override && ent.Data.HasExplicitOverride)
+                if (mod == DeclarationModifiers.Override && ent.HasExplicitOverride)
                     Ok = false;
-                if (mod == DeclarationModifiers.Virtual && ent.Data.HasExplicitVirtual)
+                if (mod == DeclarationModifiers.Virtual && ent.HasExplicitVirtual)
                     Ok = false;
             }
             if (Ok)
@@ -78,25 +78,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
 
     internal static class SourceExtensions
     {
-        internal static XP.IMemberContext? GetEntity(this SourcePropertySymbolBase prop)
+        internal static MemberData? GetEntityData(this SourcePropertySymbolBase prop)
         {
-            XP.IMemberContext? result = null;
-            var node = prop.CSharpSyntaxNode.XNode;
-            if (node is XP.IMemberContext ent)
-                result = ent;
-            else if (node.GetChild(0) is XP.IMemberContext entchild)
-                result = entchild;
-            return result;
+            return prop.CSharpSyntaxNode.XFacts?.EntityMemberData;
         }
-        internal static XP.IMemberContext? GetEntity(this SourceEventSymbol evt)
+        internal static MemberData? GetEntityData(this SourceEventSymbol evt)
         {
-            XP.IMemberContext? result = null;
-            var node = evt.CSharpSyntaxNode.XNode;
-            if (node is XP.IMemberContext ent)
-                result = ent;
-            else if (node.GetChild(0) is XP.IMemberContext entchild)
-                result = entchild;
-            return result;
+            return evt.CSharpSyntaxNode.XFacts?.EntityMemberData;
         }
     }
 
@@ -104,13 +92,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
     {
         internal bool RemoveModifier(DeclarationModifiers mod)
         {
-            var ent = this.GetEntity();
+            var ent = this.GetEntityData();
             bool Ok = true;
             if (ent != null)
             {
-                if (mod == DeclarationModifiers.Override && ent.Data.HasExplicitOverride)
+                if (mod == DeclarationModifiers.Override && ent.HasExplicitOverride)
                     Ok = false;
-                if (mod == DeclarationModifiers.Virtual && ent.Data.HasExplicitVirtual)
+                if (mod == DeclarationModifiers.Virtual && ent.HasExplicitVirtual)
                     Ok = false;
             }
             if (Ok)

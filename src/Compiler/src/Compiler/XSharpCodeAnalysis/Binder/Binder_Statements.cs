@@ -66,7 +66,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             {
                 needsWork = false;
             }
-            if (needsWork && op2.Syntax.XNode is XP.FoxdimvarContext)
+            if (needsWork && op2.Syntax.XFacts?.IsFoxDimensionVariable == true)
             {
                 needsWork = false;
             }
@@ -259,11 +259,11 @@ namespace Microsoft.CodeAnalysis.CSharp
         {
             if (conversion.IsExplicit && !TypeSymbol.Equals(expression.Type, targetType))
             {
-                if (expression.Syntax.XNode is AssignmentExpressionContext aec && aec.Op.Type == ASSIGN_EXP)
+                if (expression.Syntax.XFacts?.AssignmentOperator?.Type == ASSIGN_EXP)
                 {
                     return CreateXsConversion(expression, conversion, targetType, diagnostics);
                 }
-                if (expression.Syntax.XNode is BinaryExpressionContext bec && bec.Op.Type == EXP)
+                if (expression.Syntax.XFacts?.BinaryOperator?.Type == EXP)
                 {
                     return CreateXsConversion(expression, conversion, targetType, diagnostics);
                 }
@@ -376,8 +376,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             var sourceType = expression.Type;
             if (sourceType is { } && !Equals(targetType, sourceType))
             {
-                var rule = expression.Syntax.XRuleContext;
-                if (targetType.IsPointerType() && sourceType.IsPointerType() && rule?.IsNullPtr() == true)
+                if (targetType.IsPointerType() && sourceType.IsPointerType() && expression.Syntax.XFacts?.IsNullPtrLiteral == true)
                 {
                     // allow NULL_PTR to typed pointer assignment
                     expression = CreateConversion(expression, targetType, diagnostics);

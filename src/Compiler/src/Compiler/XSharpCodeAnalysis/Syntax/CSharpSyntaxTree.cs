@@ -259,51 +259,12 @@ namespace Microsoft.CodeAnalysis.CSharp
                     // Roslyn wants zero based lines !
                     // Our line numbers are 1 based and column numbers are zero based..
 
-                    var xNode = snode.XNode as XSharpParserRuleContext;
-                    if (xNode is not XP.StatementContext)
-                    {
-                        switch (xNode.Parent)
-                        {
-                            case XP.CommonLocalDeclContext:
-                            case XP.VarLocalDeclContext:
-                            case XP.MemvardeclContext:
-                            case XP.FoxmemvardeclContext:
-                            case XP.FoxlparametersContext:
-                            case XP.FilewidevarContext:
-
-                            case XP.ClassvarsContext:
-                            case XP.VoglobalContext:
-                            case XP.XppclassvarsContext:
-                            case XP.FoxclassvarsContext:
-                                // We want to set the error on the variable and not the statement
-                                break;
-                            case XP.CaseStmtContext:
-                            case XP.IfStmtContext:
-                                // sequence point on the block condition
-                                // do not set the breakpoint on the top level
-                                break;
-                            case XP.IMultiElementContext:
-                            case XP.AccessMemberContext:
-                            case XP.AssignmentExpressionContext:
-                            case XP.BinaryExpressionContext:
-                            case XP.MethodCallContext:
-                            case XP.CtorCallContext:
-                            case XP.DelegateCtorCallContext:
-                            case XP.GlobalAttributesContext:
-                            case XP.StatementBlockContext:
-                            case XP.StatementContext:
-                            case XP.ClassmemberContext:
-                            case XP.IifContext:
-                            case XP.LinqQueryContext:
-                                xNode = (XSharpParserRuleContext)xNode.Parent;
-                                break;
-                        }
-                    }
+                    var xNode = snode.XFacts.SequencePointNode;
 
                     start = xNode.Position;
                     length = xNode.FullWidth;
-                    line = xNode.Start.Line - 1;
-                    column = xNode.Start.Column;
+                    line = xNode.FirstToken.Line - 1;
+                    column = xNode.FirstToken.Column;
                     fn = xNode.SourceFileName;
                     if (xNode.SourceSymbol is XSharpToken symbol)
                     {
@@ -338,7 +299,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                     text = ntext;
                     file = fn;
                 }
-                if (string.IsNullOrEmpty(file) && root.XNode is XSharpParser.ScriptContext)
+                if (string.IsNullOrEmpty(file) && root.XFacts?.IsScript == true)
                 {
                     file = "Script";
                 }

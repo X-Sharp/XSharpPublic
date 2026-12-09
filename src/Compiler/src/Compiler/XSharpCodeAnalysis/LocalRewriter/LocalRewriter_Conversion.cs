@@ -291,12 +291,12 @@ namespace Microsoft.CodeAnalysis.CSharp
                     conversionKind = ConversionKind.Identity;
                 }
             }
-            var xnode = rewrittenOperand.Syntax.Parent?.XNode as XSharpParserRuleContext;
-            if (xnode is XSharpParser.AssignmentExpressionContext aec)
+            var xnode = rewrittenOperand.Syntax.Parent?.XFacts;
+            if (xnode?.AssignmentRight is IXNodeFacts right)
             {
-                xnode = aec.Right;
+                xnode = right;
             }
-            if (xnode != null && xnode.IsCastClass())
+            if (xnode != null && xnode.IsCastClass)
             {
                 conversionKind = ConversionKind.Unboxing;
             }
@@ -380,8 +380,8 @@ namespace Microsoft.CodeAnalysis.CSharp
             }
 
             // special case for __CastClass
-            var xnode = rewrittenOperand.Syntax.Parent?.XNode as LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParserRuleContext;
-            if (xnode != null && xnode.IsCastClass())
+            var xnode = rewrittenOperand.Syntax.Parent?.XFacts;
+            if (xnode != null && xnode.IsCastClass)
             {
                 if (rewrittenType.IsUsualType())
                     conversionKind = ConversionKind.Unboxing;

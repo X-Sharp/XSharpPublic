@@ -76,40 +76,89 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN fields
 
     INTERNAL STATIC METHOD CopyCursorFieldNames(source AS IRdd, target AS IRdd) AS VOID
-        IF target IS Workarea VAR area
-            LOCAL names := NULL AS STRING[]
-            FOR LOCAL index := 1 AS INT TO source:FieldCount
-                VAR physicalName := source:GetField(index)?:Name
-                IF !String.IsNullOrEmpty(physicalName) .AND. source:FieldIndex(physicalName) != index
-                    names := STRING[]{source:FieldCount}
-                    EXIT
-                ENDIF
-            NEXT
-            IF names != NULL
-                FOR LOCAL index := 1 AS INT TO source:FieldCount
-                    names[index] := source:FieldName(index)
-                NEXT
-                FOR LOCAL index := 1 AS INT TO names:Length
-                    area:FieldInfo(index, DbFieldInfo.DBS_ALIAS, names[index])
-                NEXT
-            ENDIF
+        IF source:FieldCount != target:FieldCount
+            THROW ArgumentException{"Cursor field counts do not match.", NAMEOF(target)}
+        ENDIF
+        VAR names := List<STRING>{source:FieldCount}
+        LOCAL needsMapping := FALSE AS LOGIC
+        FOR LOCAL index := 1 AS INT TO source:FieldCount
+            VAR name := source:FieldName(index)
+            VAR targetField := target:GetField(index)
+            names:Add(name)
+            needsMapping := needsMapping .OR. !String.Equals(name, targetField:Name, StringComparison.OrdinalIgnoreCase)
+            needsMapping := needsMapping .OR. (!String.IsNullOrEmpty(targetField:Alias) .AND. !String.Equals(name, targetField:Alias, StringComparison.OrdinalIgnoreCase))
+        NEXT
+        IF needsMapping
+            ApplyCursorFieldAliases(target, names)
         ENDIF
         RETURN
 
     INTERNAL STATIC METHOD ApplyCursorFieldNames(rdd AS IRdd, fields AS IEnumerable<SqlFieldDefinition>) AS VOID
-        IF rdd IS Workarea VAR area
-            VAR names := List<STRING>{rdd:FieldCount}
-            LOCAL needsMapping := FALSE AS LOGIC
-            FOREACH VAR field IN fields
-                VAR name := IIF(String.IsNullOrEmpty(field:Alias), field:Name, field:Alias)
-                needsMapping := needsMapping .OR. !String.Equals(name, field:Name, StringComparison.OrdinalIgnoreCase)
-                names:Add(name)
-            NEXT
-            IF needsMapping
-                FOR LOCAL index := 1 AS INT TO names:Count
-                    area:FieldInfo(index, DbFieldInfo.DBS_ALIAS, names[index - 1])
-                NEXT
+        VAR names := List<STRING>{rdd:FieldCount}
+        LOCAL needsMapping := FALSE AS LOGIC
+        FOREACH VAR field IN fields
+            VAR name := IIF(String.IsNullOrEmpty(field:Alias), field:Name, field:Alias)
+            needsMapping := needsMapping .OR. !String.Equals(name, field:Name, StringComparison.OrdinalIgnoreCase)
+            names:Add(name)
+        NEXT
+        IF names:Count != rdd:FieldCount
+            THROW ArgumentException{"Field alias count does not match the schema.", NAMEOF(fields)}
+        ENDIF
+        FOR LOCAL index := 1 AS INT TO names:Count
+            VAR rddField := rdd:GetField(index)
+            needsMapping := needsMapping .OR. !String.Equals(names[index - 1], rddField:Name, StringComparison.OrdinalIgnoreCase)
+            needsMapping := needsMapping .OR. (!String.IsNullOrEmpty(rddField:Alias) .AND. !String.Equals(names[index - 1], rddField:Alias, StringComparison.OrdinalIgnoreCase))
+        NEXT
+        IF needsMapping
+            ApplyCursorFieldAliases(rdd, names)
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD ApplyCursorFieldAliases(rdd AS IRdd, names AS IList<STRING>) AS VOID
+        IF names == NULL
+            THROW ArgumentNullException{NAMEOF(names)}
+        ENDIF
+        IF names:Count != rdd:FieldCount
+            THROW ArgumentException{"Field alias count does not match the schema.", NAMEOF(names)}
+        ENDIF
+        VAR fieldNames := Dictionary<STRING, INT>{rdd:FieldCount * 2, StringComparer.OrdinalIgnoreCase}
+        FOR LOCAL index := 1 AS INT TO rdd:FieldCount
+            VAR field := rdd:GetField(index)
+            VAR physicalName := field:Name:Trim()
+            VAR aliasName := names[index - 1]?.Trim()
+            IF String.IsNullOrEmpty(aliasName)
+                aliasName := physicalName
             ENDIF
+            AddCursorFieldName(fieldNames, physicalName, index)
+            AddCursorFieldName(fieldNames, aliasName, index)
+        NEXT
+
+        // Clear old aliases first so replacing aliases across fields cannot collide with stale names.
+        FOR LOCAL index := 1 AS INT TO rdd:FieldCount
+            VAR field := rdd:GetField(index)
+            IF !String.IsNullOrEmpty(field:Alias) .AND. !String.Equals(field:Alias:Trim(), field:Name:Trim(), StringComparison.OrdinalIgnoreCase)
+                rdd:FieldInfo(index, DbFieldInfo.DBS_ALIAS, String.Empty)
+            ENDIF
+        NEXT
+        FOR LOCAL index := 1 AS INT TO rdd:FieldCount
+            VAR field := rdd:GetField(index)
+            VAR aliasName := names[index - 1]?.Trim()
+            IF !String.IsNullOrEmpty(aliasName) .AND. !String.Equals(aliasName, field:Name:Trim(), StringComparison.OrdinalIgnoreCase)
+                rdd:FieldInfo(index, DbFieldInfo.DBS_ALIAS, aliasName)
+            ENDIF
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD AddCursorFieldName(names AS Dictionary<STRING, INT>, name AS STRING, position AS INT) AS VOID
+        IF String.IsNullOrEmpty(name)
+            RETURN
+        ENDIF
+        IF names:TryGetValue(name, OUT VAR existingPosition)
+            IF existingPosition != position
+                THROW ArgumentException{"Duplicate cursor field name: " + name, NAMEOF(name)}
+            ENDIF
+        ELSE
+            names:Add(name, position)
         ENDIF
         RETURN
 

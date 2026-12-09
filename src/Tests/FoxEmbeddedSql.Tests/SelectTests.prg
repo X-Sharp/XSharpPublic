@@ -8467,6 +8467,55 @@ FUNCTION TestSelectOptionsParity() AS VOID
     END TRY
     RETURN
 
+FUNCTION VerifyCursorFieldNameMapping() AS VOID
+    VAR rdd := (XSharp.RDD.IRdd)RuntimeState.Workareas:CurrentWorkarea
+    VAR physicalName := rdd:GetField(1):Name
+    VAR otherPhysicalName := rdd:GetField(2):Name
+    VAR originalAlias := rdd:FieldName(1)
+    VAR otherAlias := rdd:FieldName(2)
+
+    rdd:FieldInfo(1, DbFieldInfo.DBS_ALIAS, "temporary_name")
+    rdd:FieldInfo(1, DbFieldInfo.DBS_ALIAS, "TEMPORARY_NAME")
+    Xunit.Assert.Equal("TEMPORARY_NAME", rdd:FieldName(1))
+    Xunit.Assert.Equal(1, (INT)rdd:FieldIndex(physicalName))
+    Xunit.Assert.Equal(1, (INT)rdd:FieldIndex("temporary_name"))
+    Xunit.Assert.Equal(0, (INT)rdd:FieldIndex(originalAlias))
+
+    rdd:FieldInfo(1, DbFieldInfo.DBS_ALIAS, "replacement_name")
+    Xunit.Assert.Equal(0, (INT)rdd:FieldIndex("temporary_name"))
+    Xunit.Assert.Equal(1, (INT)rdd:FieldIndex("replacement_name"))
+    Xunit.Assert.Equal(1, (INT)rdd:FieldIndex(physicalName))
+
+    LOCAL duplicateRejected := FALSE AS LOGIC
+    TRY
+        rdd:FieldInfo(1, DbFieldInfo.DBS_ALIAS, otherPhysicalName)
+    CATCH ex AS ArgumentException
+        duplicateRejected := ex:Message:Contains(otherPhysicalName:Trim():ToUpperInvariant())
+    END TRY
+    Xunit.Assert.True(duplicateRejected)
+    duplicateRejected := FALSE
+    TRY
+        rdd:FieldInfo(1, DbFieldInfo.DBS_ALIAS, otherAlias)
+    CATCH ex AS ArgumentException
+        duplicateRejected := ex:Message:Contains(otherAlias:Trim():ToUpperInvariant())
+    END TRY
+    Xunit.Assert.True(duplicateRejected)
+    Xunit.Assert.Equal("REPLACEMENT_NAME", rdd:FieldName(1))
+    Xunit.Assert.Equal(1, (INT)rdd:FieldIndex(physicalName))
+    Xunit.Assert.Equal(1, (INT)rdd:FieldIndex("replacement_name"))
+    Xunit.Assert.Equal(2, (INT)rdd:FieldIndex(otherAlias))
+
+    rdd:FieldInfo(1, DbFieldInfo.DBS_ALIAS, String.Empty)
+    Xunit.Assert.Equal(physicalName, rdd:FieldName(1))
+    Xunit.Assert.Equal(1, (INT)rdd:FieldIndex(physicalName))
+    Xunit.Assert.Equal(0, (INT)rdd:FieldIndex("replacement_name"))
+
+    rdd:FieldInfo(1, DbFieldInfo.DBS_ALIAS, originalAlias)
+    Xunit.Assert.Equal(originalAlias, rdd:FieldName(1))
+    Xunit.Assert.Equal(1, (INT)rdd:FieldIndex(physicalName))
+    Xunit.Assert.Equal(1, (INT)rdd:FieldIndex(originalAlias))
+    RETURN
+
 FUNCTION TestLongCursorFieldNames() AS VOID
     CREATE CURSOR long_source (customer_name C(10), customer_nickname C(10))
     INSERT INTO long_source (customer_name, customer_nickname) VALUES ("Alice", "Al")
@@ -8476,8 +8525,11 @@ FUNCTION TestLongCursorFieldNames() AS VOID
     SELECT customer_name, customer_nickname FROM long_source INTO CURSOR long_result
     Xunit.Assert.Equal("CUSTOMER_NAME", FieldName(1))
     Xunit.Assert.Equal("CUSTOMER_NICKNAME", FieldName(2))
+    VAR resultRdd := (XSharp.RDD.IRdd)RuntimeState.Workareas:CurrentWorkarea
+    VAR physicalName := resultRdd:GetField(1):Name
+    VerifyCursorFieldNameMapping()
     Xunit.Assert.Equal(1, (INT)FieldPos("Customer_Name"))
-    Xunit.Assert.Equal(0, (INT)FieldPos("CUSTOMER_N"))
+    Xunit.Assert.Equal(1, (INT)FieldPos(physicalName))
     VAR schema := DbStruct()
     Xunit.Assert.Equal("CUSTOMER_NAME", (STRING)schema[1, 1])
     Xunit.Assert.Equal("CUSTOMER_NICKNAME", (STRING)schema[2, 1])

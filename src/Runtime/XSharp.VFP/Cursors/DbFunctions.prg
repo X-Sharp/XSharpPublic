@@ -617,8 +617,7 @@ END FUNCTION
 [FoxArrayInputParameter(1)];
 [FoxProFunction("ATAGINFO", FoxFunctionCategory.Database, FoxEngine.WorkArea, ;
     FoxFunctionStatus.Partial, FoxCriticality.High, ;
-    "PRIMARY tags are reported as CANDIDATE and BINARY tags as REGULAR: the first lives in the DBC and the second in the tag " + ;
-    "signature byte, and the RDD exposes neither")];
+    "BINARY tags are reported as REGULAR")];
 FUNCTION ATagInfo (ArrayName AS USUAL, cCDXName := NIL AS USUAL, uArea := NIL AS USUAL) AS INT
     LOCAL aFoxArray AS __FoxArray
     LOCAL nArea AS DWORD
@@ -680,7 +679,10 @@ INTERNAL STATIC CLASS FoxTagInfo
         RETURN aTags:Count
 
     INTERNAL STATIC METHOD TypeName(cTag AS STRING) AS STRING
-        IF (LOGIC) DbOrderInfo(DBOI_CUSTOM, NIL, cTag)
+        IF (LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_PRIMARY, NIL, cTag)
+            RETURN "PRIMARY"
+        ENDIF
+        IF (LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CANDIDATE, NIL, cTag)
             RETURN "CANDIDATE"
         ENDIF
         IF (LOGIC) DbOrderInfo(DBOI_UNIQUE, NIL, cTag)

@@ -210,7 +210,14 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
 
 
-        METHOD TranslateCombi(bytes AS BYTE[]) AS LOGIC
+        METHOD TranslateCandidate(bytes AS BYTE[]) AS LOGIC
+            IF SELF:HasCombi
+                RETURN SELF:TranslateCombi(bytes, TRUE)
+            ELSE
+                RETURN SELF:TranslateSingle(bytes, TRUE)
+            ENDIF
+
+        METHOD TranslateCombi(bytes AS BYTE[], ignoreZeroSecondary := FALSE AS LOGIC) AS LOGIC
             LOCAL nI        AS LONG
             LOCAL nLen      AS LONG
             LOCAL bSource   AS BYTE
@@ -243,7 +250,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         ENDIF
                     NEXT
                 ENDIF
-                IF ! SELF:TranslateWorker(bSource, REF nTargetOffSet)
+                IF ! SELF:TranslateWorker(bSource, REF nTargetOffSet, ignoreZeroSecondary)
                     RETURN FALSE
                 ENDIF
             NEXT
@@ -253,7 +260,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             System.Array.Copy(WorkBuffer, bytes, bytes:Length)
             RETURN TRUE
 
-        PRIVATE METHOD TranslateWorker(bSource AS BYTE, nTargetOffSet REF LONG) AS LOGIC
+        PRIVATE METHOD TranslateWorker(bSource AS BYTE, nTargetOffSet REF LONG, ignoreZeroSecondary := FALSE AS LOGIC) AS LOGIC
             LOCAL nOffSet   AS LONG
             LOCAL bTarget   AS BYTE
             LOCAL bSpecial  AS BYTE
@@ -280,12 +287,14 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             // Check to see if we need to replace the byte with more than one bytes
             IF bSpecial == 1
                 bTarget                     := SELF:WeightTable[nOffSet+2]
-                WorkBuffer[nTargetOffSet]   := bTarget
-                nTargetOffSet               += 1
+                IF !ignoreZeroSecondary .OR. bTarget != 0
+                    WorkBuffer[nTargetOffSet]   := bTarget
+                    nTargetOffSet               += 1
+                ENDIF
             ENDIF
             RETURN TRUE
 
-        METHOD TranslateSingle(bytes AS BYTE[]) AS LOGIC
+        METHOD TranslateSingle(bytes AS BYTE[], ignoreZeroSecondary := FALSE AS LOGIC) AS LOGIC
             LOCAL nI        AS LONG
             LOCAL nLen      AS LONG
             LOCAL bSource   AS BYTE
@@ -297,7 +306,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF bSource == 0
                     EXIT
                 ENDIF
-                IF ! SELF:TranslateWorker(bSource, REF nTargetOffSet)
+                IF ! SELF:TranslateWorker(bSource, REF nTargetOffSet, ignoreZeroSecondary)
                     RETURN FALSE
                 ENDIF
             NEXT

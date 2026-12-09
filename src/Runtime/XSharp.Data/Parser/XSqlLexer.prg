@@ -9,6 +9,7 @@ USING System.Collections.Generic
 USING System.Globalization
 BEGIN NAMESPACE XSharp.Parsers
 CLASS XSqlLexer INHERIT XLexer
+    PRIVATE _storedRule AS LOGIC
     STATIC aKeywords AS Dictionary<STRING, XTokenType>
     STATIC CONSTRUCTOR
         aKeywords := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
@@ -21,6 +22,10 @@ CLASS XSqlLexer INHERIT XLexer
 
     CONSTRUCTOR(source AS STRING )
         SUPER(source)
+
+    INTERNAL CONSTRUCTOR(source AS STRING, storedRule AS LOGIC)
+        SUPER(source)
+        SELF:_storedRule := storedRule
 
     OVERRIDE METHOD NextToken() AS XToken
         LOCAL start AS INT
@@ -241,9 +246,11 @@ CLASS XSqlLexer INHERIT XLexer
                 CASE XTokenType.EQ
                     IF SELF:Expect(c'=')
                         t := XTokenType.EEQ
+                    ELSEIF SELF:_storedRule .AND. SELF:Expect(c'<')
+                        t := XTokenType.LTE
                     ELSE
                         IF SELF:Expect(c'>')
-                            t := XTokenType.UDCSEP
+                            t := IIF(SELF:_storedRule, XTokenType.GTE, XTokenType.UDCSEP)
                         ENDIF
                     ENDIF
                 CASE XTokenType.EXCLAMATIONMARK

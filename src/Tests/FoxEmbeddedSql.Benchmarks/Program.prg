@@ -91,6 +91,8 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinIndexLookup", { warmup, runs => LeftJoinIndexLookupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedJoinHash", { warmup, runs => GroupedJoinHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SmallerLeftHash", { warmup, runs => SmallerLeftHashBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertSmall", { warmup, runs => RestrictInsertBenchmark(100, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
         IF benchmark:Key:IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
@@ -548,5 +550,43 @@ FUNCTION DeleteMultiSourceHashBenchmark(warmups AS INT, iterations AS INT) AS VO
         NEXT
         VAR label := IIF(useHash, "Hash join", "Nested scan")
         Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms")
+    NEXT
+    RETURN
+
+
+FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations AS INT) AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "ri_bench.dbc")
+    IF !XSharp.RDD.Dbc.Create(databasePath) .OR. !XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Could not create RI benchmark database"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("ri_bench")
+    CREATE TABLE ri_parent (id I PRIMARY KEY)
+    FOR LOCAL key := 1 AS INT TO parentRows
+        INSERT INTO ri_parent VALUES (key)
+    NEXT
+    CREATE TABLE ri_child (pid I REFERENCES ri_parent)
+    VAR path := (STRING)DbInfo(DBI_FULLPATH)
+    VAR child := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("ri_child")
+    FOR LOCAL enabled := 0 AS INT TO 1
+        IF enabled == 1
+            USE IN ri_child
+            child:Relations[0]:RIInfo := "IIR"
+            child:Properties:Add(XSharp.RDD.DatabasePropertyType.InsertTrigger, "__ri_insert_ri_child()")
+            IF !DbUseArea(TRUE, "DBFVFP", path, "ri_child", FALSE, FALSE)
+                THROW InvalidOperationException{"Could not reopen RI benchmark child"}
+            ENDIF
+        ENDIF
+        VAR samples := List<REAL8>{}
+        FOR LOCAL run := 1 AS INT TO warmups + iterations
+            VAR timer := Stopwatch.StartNew()
+            FOR LOCAL row := 1 AS INT TO 1000
+                INSERT INTO ri_child VALUES (parentRows)
+            NEXT
+            timer:Stop()
+            IF run > warmups
+                samples:Add(timer:Elapsed.TotalMilliseconds)
+            ENDIF
+        NEXT
+        Console.WriteLine(i"  parents {parentRows}, restrict {enabled}, median {SampleMedian(samples):F3} ms per 1000 inserts")
     NEXT
     RETURN

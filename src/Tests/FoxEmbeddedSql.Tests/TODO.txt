@@ -1,6 +1,6 @@
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
 [P2][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics and numeric/currency precision (Decimal accumulation in SUM/AVG).
-[P1][DDL/DML] Implement CREATE PRIMARY KEY/UNIQUE/FOREIGN KEY/REFERENCES persistence and enforcement.
+[P1][DDL/DML] Extend DBC referential integrity to parent update/delete rules, cascades, self-relations, and expression keys.
 [P2][DDL/DML] Implement CREATE TABLE/CURSOR CODEPAGE = n and FROM ARRAY.
 [P3][DDL/DML] Decide whether to support the CREATE DBF synonym or document the limitation.
 [P2][DDL/DML] Extend AUTOINC NEXTVALUE/STEP beyond signed integer literals.
@@ -9,6 +9,5 @@
 [P2][OPTIMIZER] Add optimization-level reporting and rule-level explanations for rejected plans.
 [P3][OPTIMIZER] Decide whether to match the SYS(3054) interface or document the reporting difference.
 [P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects, plus randomized optimized-versus-baseline tests.
-[P1][TESTS] Add DDL/DML negative, cleanup, and dual-mode tests as the parity fixes land.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [P2][SELECT] Make predicate errors consistent across WHERE, HAVING, and JOIN evaluation paths.

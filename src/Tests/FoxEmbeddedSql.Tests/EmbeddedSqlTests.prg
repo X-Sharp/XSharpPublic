@@ -93,6 +93,25 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD CreateKeys() AS VOID
+            RunInEmbeddedSqlScope({ => TestCreateKeys() }, FALSE)
+            RunInEmbeddedSqlScope({ => TestCreateKeys() }, TRUE)
+            RETURN
+
+        [Theory];
+        [InlineData(FALSE)];
+        [InlineData(TRUE)];
+        PUBLIC METHOD CreateRelationships(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestCreateRelationships() }, disableOptimizations)
+
+        [Theory];
+        [InlineData(FALSE)];
+        [InlineData(TRUE)];
+        PUBLIC METHOD RestrictInsert(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestRestrictInsert() }, disableOptimizations)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD CreateChecks() AS VOID
             RunInEmbeddedSqlScope({ => TestCreateChecks() }, FALSE)
             RunInEmbeddedSqlScope({ => TestCreateChecks() }, TRUE)

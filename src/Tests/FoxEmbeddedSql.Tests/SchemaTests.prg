@@ -6,7 +6,7 @@ USING XunitAssert := Xunit.Assert
 FUNCTION TestCreate() AS VOID
     TRY
     CREATE TABLE Salesman ;
-        (SalesID c(6) PRIMARY KEY, ;
+        (SalesID c(6), ;
         SaleName Character(20) )
 
     IF Used()
@@ -64,7 +64,336 @@ FUNCTION TestCreate() AS VOID
 
     RETURN
 
+FUNCTION TestCreateKeys() AS VOID
+    VAR cdxPath := System.IO.Path.Combine(SetDefault(), "legacycdx.dbf")
+    Xunit.Assert.True(DbCreate(cdxPath, {{"id", "N", 8, 0}}, "DBFCDX", TRUE, "legacycdx"))
+    INDEX ON id TAG ordinary
+    INDEX ON id TAG uniqueid UNIQUE
+    INDEX ON id TAG manualid CUSTOM
+    USE IN legacycdx
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFCDX", cdxPath, "legacycdx", TRUE, FALSE))
+    Xunit.Assert.True((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CUSTOM, NIL, "manualid"))
+    Xunit.Assert.False((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CANDIDATE, NIL, "manualid"))
+    INSERT INTO legacycdx VALUES (7)
+    INSERT INTO legacycdx VALUES (7)
+    OrdSetFocus("ordinary")
+    Xunit.Assert.True(DbSeek(7))
+    Xunit.Assert.Equal(2, (INT)RecCount())
+    USE IN legacycdx
+
+    TRY
+        CREATE CURSOR primary_cursor (id I PRIMARY KEY)
+        Xunit.Assert.True(FALSE, "Expected cursor PRIMARY KEY rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1580u, ex:SubCode)
+    END TRY
+    CREATE CURSOR keyrows (id I NULL UNIQUE, quantity_value I DEFAULT 5, UNIQUE STR(quantity_value, 8) TAG qtykey)
+    INSERT INTO keyrows VALUES (1, 7)
+    INSERT INTO keyrows (id) VALUES (2)
+    TRY
+        INSERT INTO keyrows VALUES (1, 8)
+        Xunit.Assert.True(FALSE, "Expected duplicate rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    TRY
+        INSERT INTO keyrows VALUES (NULL, 8)
+        Xunit.Assert.True(FALSE, "Expected NULL key rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1886u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(2, (INT)RecCount())
+    TRY
+        UPDATE keyrows SET id = 3, quantity_value = 7 WHERE id == 2
+        Xunit.Assert.True(FALSE, "Expected duplicate expression key rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    GO 2
+    Xunit.Assert.Equal(2, (INT)FieldGet(1))
+    Xunit.Assert.Equal(5, (INT)FieldGet(2))
+    UPDATE keyrows SET quantity_value = 5 WHERE id == 2
+    GO 1
+    DELETE
+    SetDeleted(TRUE)
+    TRY
+        INSERT INTO keyrows VALUES (1, 8)
+        Xunit.Assert.True(FALSE, "Expected deleted row to retain its key")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    SetDeleted(FALSE)
+    Xunit.Assert.True(OrdListRebuild())
+    INDEX ON id TAG manualkey CUSTOM
+    GO 2
+    VAR oldPath := (STRING)DbInfo(DBI_FULLPATH)
+    CREATE CURSOR rollback_peer (id I)
+    VAR autoOpen := RuntimeState.AutoOpen
+    TRY
+        RuntimeState.AutoOpen := FALSE
+        CREATE CURSOR keyrows (id I, UNIQUE missing_key TAG badkey)
+        Xunit.Assert.True(FALSE, "Expected invalid key expression")
+    CATCH AS Error
+        Xunit.Assert.Equal("ROLLBACK_PEER", Alias())
+        Xunit.Assert.True(Used("keyrows"))
+        Xunit.Assert.Equal(2, (INT)RecCount("keyrows"))
+    FINALLY
+        RuntimeState.AutoOpen := autoOpen
+    END TRY
+    SELECT keyrows
+    Xunit.Assert.Equal(2, (INT)RecNo())
+    Xunit.Assert.True((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CUSTOM, NIL, "manualkey"))
+    TRY
+        INSERT INTO keyrows VALUES (2, 8)
+        Xunit.Assert.True(FALSE, "Expected restored field key to reject the duplicate")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    TRY
+        INSERT INTO keyrows VALUES (3, 5)
+        Xunit.Assert.True(FALSE, "Expected restored expression key to reject the duplicate")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    INSERT INTO keyrows VALUES (3, 8)
+    CREATE CURSOR keyrows (replacement I)
+    Xunit.Assert.Equal(0, (INT)RecCount())
+    Xunit.Assert.False(System.IO.File.Exists(oldPath))
+    Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.ChangeExtension(oldPath, ".cdx")))
+
+    TRY
+        CREATE TABLE ambiguous_key FREE (id I UNIQUE)
+        Xunit.Assert.True(FALSE, "Expected free-table UNIQUE rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Contains("require a database table", ex:Message)
+        Xunit.Assert.False(Used("ambiguous_key"))
+    END TRY
+
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "KeySchema.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("KeySchema")
+    CREATE TABLE keyfree (id I UNIQUE)
+    INSERT INTO keyfree VALUES (1)
+    VAR freePath := (STRING)DbInfo(DBI_FULLPATH)
+    USE IN keyfree
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", freePath, "keyfree", TRUE, FALSE))
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", freePath, "keypeer", TRUE, FALSE))
+    INSERT INTO keyfree VALUES (2)
+    TRY
+        INSERT INTO keypeer VALUES (2)
+        Xunit.Assert.True(FALSE, "Expected candidate tag enforcement after reopen")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(2, (INT)RecCount())
+
+    CREATE TABLE keytable (id I PRIMARY KEY, long_code_value C(8), ;
+        UNIQUE long_code_value TAG code COLLATE "GENERAL")
+    VAR entry := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("keytable")
+    Xunit.Assert.Equal("id", entry:Properties:GetValue<STRING>(XSharp.RDD.DatabasePropertyType.PrimaryKey), StringComparer.OrdinalIgnoreCase)
+    Xunit.Assert.Equal(2, entry:Indexes:Count)
+    INSERT INTO keytable VALUES (1, "abc")
+    TRY
+        INSERT INTO keytable VALUES (1, "different")
+        Xunit.Assert.True(FALSE, "Expected duplicate primary key rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    TRY
+        INSERT INTO keytable VALUES (2, "ABC")
+        Xunit.Assert.True(FALSE, "Expected collation equivalent key rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(1, (INT)RecCount())
+    INDEX ON long_code_value TAG manualkey CUSTOM
+    VAR keyedPath := (STRING)DbInfo(DBI_FULLPATH)
+    USE IN keytable
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", keyedPath, "keytable", FALSE, FALSE))
+    Xunit.Assert.True((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CUSTOM, NIL, "manualkey"))
+    Xunit.Assert.False((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CANDIDATE, NIL, "manualkey"))
+    INSERT INTO keytable VALUES (2, "xyz")
+    Xunit.Assert.Equal(2, (INT)RecCount())
+    RETURN
+
+FUNCTION TestCreateRelationships() AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "rel_catalog.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("rel_catalog")
+    CREATE TABLE rel_parent (id I PRIMARY KEY, code I UNIQUE)
+    CREATE TABLE rel_child (pid I REFERENCES rel_parent, otherid I, ;
+        FOREIGN KEY otherid TAG otherkey NODUP REFERENCES rel_parent TAG code)
+    VAR childPath := (STRING)DbInfo(DBI_FULLPATH)
+    CLOSE DATABASES
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("rel_catalog")
+    VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+    VAR child := database:FindTable("rel_child")
+    Xunit.Assert.Equal(2, child:Relations:Count)
+    VAR relation := child:Relations:Find({item => item:ChildTag == "pid"})
+    Xunit.Assert.NotNull(relation)
+    Xunit.Assert.Equal("rel_parent", relation:ParentTable)
+    Xunit.Assert.Equal("id", relation:ParentTag)
+    Xunit.Assert.Equal("", relation:RIInfo)
+    Xunit.Assert.Equal("code", child:Relations:Find({item => item:ChildTag == "otherkey"}):ParentTag)
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", childPath, "rel_child", FALSE, FALSE))
+    INSERT INTO rel_child VALUES (99, 1)
+    INSERT INTO rel_child VALUES (99, 2)
+    TRY
+        INSERT INTO rel_child VALUES (100, 2)
+        Xunit.Assert.True(FALSE, "Expected NODUP to reject the duplicate child key")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1884u, ex:SubCode)
+    END TRY
+    XUnit.Assert.Equal(2, (INT)RecCount())
+    TRY
+        CREATE TABLE rel_bad (pid I REFERENCES rel_parent TAG nonexistent)
+        Xunit.Assert.True(FALSE, "Expected missing parent tag rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Contains("nonexistent", ex:Message)
+    END TRY
+    Xunit.Assert.Null(database:FindTable("rel_bad"))
+    VAR folder := System.IO.Path.GetDirectoryName(childPath)
+    Xunit.Assert.Empty(System.IO.Directory.GetFiles(folder, "rel_bad.*"))
+    TRY
+        CREATE TABLE rel_bad (pid I, FOREIGN KEY absent TAG missingkey REFERENCES rel_parent)
+        Xunit.Assert.True(FALSE, "Expected invalid child expression rejection")
+    CATCH ex AS Error
+        Xunit.Assert.NotNull(ex)
+    END TRY
+    Xunit.Assert.Null(database:FindTable("rel_bad"))
+    Xunit.Assert.Empty(System.IO.Directory.GetFiles(folder, "rel_bad.*"))
+    TRY
+        CREATE TABLE rel_bad FREE (pid I REFERENCES rel_parent)
+        Xunit.Assert.True(FALSE, "Expected FREE relationship rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1580u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal("REL_CHILD", Alias(), StringComparer.OrdinalIgnoreCase)
+    INSERT INTO rel_parent VALUES (99, 1)
+    UPDATE rel_parent SET id = 100 WHERE id = 99
+    DELETE FROM rel_parent WHERE id = 100
+    SELECT rel_child
+    GO TOP
+    Xunit.Assert.Equal(99, (INT)FieldGet(1))
+    TRY
+        DROP TABLE rel_parent
+        Xunit.Assert.True(FALSE, "Expected referenced parent removal rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1577u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal("REL_CHILD", Alias(), StringComparer.OrdinalIgnoreCase)
+    USE IN rel_child
+    DROP TABLE rel_child
+    Xunit.Assert.Null(database:FindTable("rel_child"))
+    RETURN
+
+FUNCTION TestRestrictInsert() AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "ri_catalog.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("ri_catalog")
+    CREATE TABLE ri_parent (id I PRIMARY KEY)
+    INSERT INTO ri_parent VALUES (7)
+    INSERT INTO ri_parent VALUES (8)
+    DELETE FROM ri_parent WHERE id = 8
+    CREATE TABLE ri_child (pid I NULL DEFAULT 7 REFERENCES ri_parent, score I)
+    INSERT INTO ri_child VALUES (90, 1)
+    VAR childPath := (STRING)DbInfo(DBI_FULLPATH)
+    VAR entry := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("ri_child")
+    entry:Relations[0]:RIInfo := "IIR"
+    USE IN ri_child
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", childPath, "ri_child", FALSE, FALSE))
+    INSERT INTO ri_child VALUES (91, 2)
+    Xunit.Assert.Equal(2, (INT)RecCount())
+    USE IN ri_child
+    entry:Properties:Add(XSharp.RDD.DatabasePropertyType.InsertTrigger, "__ri_insert_ri_child()")
+    entry:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_ri_child()")
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", childPath, "ri_child", FALSE, FALSE))
+    Xunit.Assert.True(((XSharp.RDD.IVfpWriteRules)RuntimeState.Workareas:CurrentWorkarea):HasWriteRules, "Expected the DBC rule to activate")
+    INSERT INTO ri_child (score) VALUES (3)
+    INSERT INTO ri_child VALUES (7, 4)
+    FOREACH VAR key IN <INT>{8, 99}
+        TRY
+            INSERT INTO ri_child VALUES (key, 5)
+            Xunit.Assert.True(FALSE, "Expected Restrict Insert rejection for " + key:ToString())
+        CATCH ex AS Error
+            Xunit.Assert.Equal(1539u, ex:SubCode)
+        END TRY
+    NEXT
+    TRY
+        INSERT INTO ri_child VALUES (NULL, 5)
+        Xunit.Assert.True(FALSE, "Expected a NULL key rejection")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    VAR writeRules := (XSharp.RDD.IVfpWriteRules)RuntimeState.Workareas:CurrentWorkarea
+    RuntimeState.LastRddError := NULL
+    Xunit.Assert.False(writeRules:AppendValues({ => FieldPut(1, 99)}))
+    Xunit.Assert.Equal(1539u, ((Error)RuntimeState.LastRddError):SubCode)
+    RuntimeState.LastRddError := NULL
+    GO 1
+    Xunit.Assert.False(writeRules:EditRecord({ => FieldPut(1, 99)}))
+    Xunit.Assert.Equal(1539u, ((Error)RuntimeState.LastRddError):SubCode)
+    RuntimeState.LastRddError := NULL
+    UPDATE ri_child SET score = 10 WHERE pid = 90
+    TRY
+        UPDATE ri_child SET pid = 99, score = 11 WHERE pid = 90
+        Xunit.Assert.True(FALSE, "Expected the child-key change to fail")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    SELECT ri_child
+    GO 1
+    Xunit.Assert.Equal(90, (INT)FieldGet(1))
+    Xunit.Assert.Equal(10, (INT)FieldGet(2))
+    Xunit.Assert.Equal(4, (INT)RecCount())
+    FieldPut(1, 7)
+    Xunit.Assert.Equal(7, (INT)FieldGet(1))
+    USE IN ri_parent
+    INSERT INTO ri_child VALUES (7, 6)
+    Xunit.Assert.False(Used("ri_parent"))
+    Xunit.Assert.Equal("ri_child", Alias(), StringComparer.OrdinalIgnoreCase)
+    APPEND BLANK
+    Xunit.Assert.Equal(7, (INT)FieldGet(1))
+
+    CREATE TABLE ri_text (id C(4) UNIQUE COLLATE "GENERAL")
+    INSERT INTO ri_text VALUES ("ABCD")
+    INSERT INTO ri_text VALUES ("")
+    CREATE TABLE ri_textref (pid C(4) REFERENCES ri_text TAG id)
+    VAR textPath := (STRING)DbInfo(DBI_FULLPATH)
+    VAR textEntry := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("ri_textref")
+    textEntry:Relations[0]:RIInfo := "IIR"
+    textEntry:Properties:Add(XSharp.RDD.DatabasePropertyType.InsertTrigger, "__ri_insert_ri_textref()")
+    USE IN ri_textref
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", textPath, "ri_textref", FALSE, FALSE))
+    INSERT INTO ri_textref VALUES ("abcd")
+    INSERT INTO ri_textref VALUES ("")
+    TRY
+        INSERT INTO ri_textref VALUES ("AB")
+        Xunit.Assert.True(FALSE, "Expected a padded prefix to fail")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(2, (INT)RecCount())
+    RETURN
+
 FUNCTION TestCreateChecks() AS VOID
+    // VFP stores inclusive comparisons in its catalog with the equals sign first.
+    CREATE CURSOR stored_rule (qty I CHECK qty >= 0)
+    VAR storedRdd := RuntimeState.Workareas:CurrentWorkarea
+    storedRdd:GetField(1):Properties:Add(XSharp.RDD.DatabasePropertyType.RuleExpression, 'qty=>0 AND qty=<5 AND "=>" == "=>"')
+    INSERT INTO stored_rule VALUES (2)
+    TRY
+        INSERT INTO stored_rule VALUES (6)
+        Xunit.Assert.True(FALSE, "Expected the stored upper bound to reject the row")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1582u, ex:SubCode)
+    END TRY
+    Xunit.Assert.Equal(1, (INT)RecCount())
+
     CREATE CURSOR checkedrows (cap I DEFAULT 5, qty I NULL CHECK qty < cap ERROR "quantity", ;
         note M, CHECK qty >= 0 ERROR "record")
     INSERT INTO checkedrows (qty, cap, note) VALUES (2, 5, "original")
@@ -430,11 +759,11 @@ FUNCTION TestCreateTables() AS VOID
         RuntimeState.AutoOrder := previousAutoOrder
     END TRY
 
-    CREATE TABLE Customers (CustId I PRIMARY KEY, CustName C(20))
+    CREATE TABLE Customers FREE (CustId I, CustName C(20))
     INSERT INTO Customers VALUES (1, "Microsoft")
     INSERT INTO Customers VALUES (2, "Google")
 
-    CREATE TABLE Orders (OrderId I PRIMARY KEY, CustId I, OrderAmt Y, OrderQty I, OrderCode C(8))
+    CREATE TABLE Orders FREE (OrderId I, CustId I, OrderAmt Y, OrderQty I, OrderCode C(8))
     INSERT INTO Orders VALUES (1, 1, 100, 10, "19010101")
     INSERT INTO Orders VALUES (2, 1, 200, 20, "19010202")
     INSERT INTO Orders VALUES (3, 2, 200, 20, "19010202")

@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -537,7 +537,11 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
             isOk := TRUE
             oData:Recno := rcno
-            isOk := SELF:getKeyValue(SELF:_SourceIndex, oData:Key)
+            IF SELF:Candidate
+                isOk := SELF:EncodeCandidate(oData:Key)
+            ELSE
+                isOk := SELF:getKeyValue(SELF:_SourceIndex, oData:Key)
+            ENDIF
             IF SELF:_Conditional
                 oData:ForCond := SELF:_EvalBlock(SELF:_ForCodeBlock, TRUE)
             ENDIF

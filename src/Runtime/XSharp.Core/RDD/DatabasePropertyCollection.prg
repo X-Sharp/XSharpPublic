@@ -16,6 +16,7 @@ USING STATIC XSharp.Conversions
 /// <seealso cref="T:XSharp.RDD.DatabasePropertyType" />
 [DebuggerDisplay("Properties: {Count}")];
 CLASS XSharp.RDD.DatabasePropertyCollection INHERIT Dictionary<DatabasePropertyType, OBJECT>
+    PRIVATE _originalEntries AS Dictionary<DatabasePropertyType,KeyValuePair<OBJECT,BYTE[]>>
     CONSTRUCTOR()
         SUPER()
 
@@ -55,6 +56,7 @@ CLASS XSharp.RDD.DatabasePropertyCollection INHERIT Dictionary<DatabasePropertyT
     INTERNAL METHOD FillFromMemo(bProps as BYTE[]) AS VOID
         TRY
             SELF:Clear()
+            SELF:_originalEntries := Dictionary<DatabasePropertyType,KeyValuePair<OBJECT,BYTE[]>>{}
             VAR pos := 8
             DO WHILE pos <= bProps:Length - 7
                 VAR len     := BitConverter.ToInt32(bProps, pos)
@@ -84,15 +86,18 @@ CLASS XSharp.RDD.DatabasePropertyCollection INHERIT Dictionary<DatabasePropertyT
                     SELF:Add(dbProp, nValue)
                 CASE "C"
                     if pos+len <= bProps:Length
-                    VAR strValue := RuntimeState.WinEncoding:GetString(bProps, pos+7, len-7)
+                    VAR strValue := RuntimeState.WinEncoding:GetString(bProps, pos+7, len-7):TrimEnd((CHAR)0)
                         SELF:Add(dbProp, strValue)
                     endif
                 OTHERWISE
                     if pos+len <= bProps:Length
-                        VAR strValue := RuntimeState.WinEncoding:GetString(bProps, pos+7, len-7)
+                        VAR strValue := RuntimeState.WinEncoding:GetString(bProps, pos+7, len-7):TrimEnd((CHAR)0)
                         SELF:Add(dbProp, strValue)
                     endif
                 END SWITCH
+                VAR original := BYTE[]{len}
+                System.Array.Copy(bProps, pos, original, 0, len)
+                SELF:_originalEntries[dbProp] := KeyValuePair<OBJECT,BYTE[]>{SELF[dbProp], original}
                 pos += len
             ENDDO
         CATCH
@@ -122,13 +127,20 @@ CLASS XSharp.RDD.DatabasePropertyCollection INHERIT Dictionary<DatabasePropertyT
                 LOCAL nType := (SHORT) key AS SHORT
                 LOCAL nLen  := 7 AS LONG
                 LOCAL oData := SELF[key] AS OBJECT
+                IF SELF:_originalEntries != NULL .AND. SELF:_originalEntries:TryGetValue(key, OUT VAR original) .AND. ;
+                    System.Object.Equals(original:Key, oData)
+                    oWriter:Write(original:Value)
+                    nTotalLen += original:Value:Length
+                    LOOP
+                ENDIF
                 IF oData IS STRING var sData
                     VAR bytes := RuntimeState.WinEncoding:GetBytes(sData)
-                    nLen += bytes:Length
+                    nLen += bytes:Length + 1
                     oWriter:Write(nLen)
                     oWriter:Write(bTrue)
                     oWriter:Write(SwapBytes(nType))
                     oWriter:Write(bytes)
+                    oWriter:Write((BYTE)0)
 
                 ELSEIF oData IS LONG VAR liValue
                     nLen    += 4
@@ -210,6 +222,9 @@ INTERNAL STATIC METHOD DatabasePropertyValType(nType as LONG) AS STRING
     CASE DatabasePropertyType.InsertTrigger
     CASE DatabasePropertyType.UpdateTrigger
     CASE DatabasePropertyType.DeleteTrigger
+    CASE DatabasePropertyType.RelatedChild
+    CASE DatabasePropertyType.RelatedTable
+    CASE DatabasePropertyType.RelatedTag
     CASE DatabasePropertyType.PrimaryKey
     CASE DatabasePropertyType.ConnectName
     CASE DatabasePropertyType.ParameterList

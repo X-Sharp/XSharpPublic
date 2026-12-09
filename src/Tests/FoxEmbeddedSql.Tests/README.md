@@ -1,5 +1,52 @@
 # Embedded SQL compatibility notes
 
+## DEFAULT and CHECK in exchanged databases
+
+Visual FoxPro 9.0.7423 stores inclusive comparisons in CHECK expressions as
+`=>` and `=<`. X# accepts both spellings when loading stored rules. In a
+database created by VFP, X# applied numeric and memo defaults and raised 1582
+for a field rule and 1583 for a record rule, with the original error text. VFP
+also applied defaults and enforced both rules when it opened the X# database
+in the equivalent test with a character field in place of the memo.
+
+VFP rejected the X# table containing a memo field with error 1748. In that
+file, X# wrote a 10-byte memo pointer while the VFP-created table used 4 bytes.
+This DBF layout difference affects file exchange independently of DEFAULT
+and CHECK support.
+
+## UNIQUE constraints on free tables
+
+Persistent SQL UNIQUE constraints require a DBC in X#. A legacy custom tag and a candidate tag can share the same CDX flag, and a free table has no catalog entry to distinguish them. X# treats ambiguous existing tags as custom. To enforce a unique key after reopening, recreate the constraint on a DBC table. CREATE CURSOR with UNIQUE continues to enforce uniqueness while the cursor is open.
+
+## Persistent relationships and referential integrity
+
+CREATE TABLE stores FOREIGN KEY and REFERENCES relationships in the DBC and
+creates structural CDX tags. NODUP makes the child tag a candidate tag.
+Like VFP, defining a relationship alone does not enforce parent existence or
+restrict parent updates and deletes. Removing a referenced parent table raises error 1577.
+Remove the referencing child table first.
+
+Visual FoxPro 9 opened the X# database and reported the expected child table,
+parent table, and tags through ADBOBJECTS. X# read the same relationship from
+a database created by Visual FoxPro 9.
+
+### VFP Restrict Insert
+
+DBFVFP enforces Restrict Insert automatically for existing DBC relations with
+an insert Restrict policy and the corresponding stock VFP RI Builder trigger.
+It checks staged child appends and edits that change a child key, using the
+matching trigger for each operation. Raw record writes and bulk transfers are
+outside this support. Tables without that metadata, including databases created by
+X# with plain REFERENCES declarations, keep their previous write behavior.
+X# reads the rule as catalog metadata and leaves the DBC and its stored code intact.
+
+This support covers direct Integer and fixed Character keys on separate
+tables. Missing or deleted parents and NULL child keys raise error 1539.
+A blank Character child key can match a blank parent key. Parent update and
+delete rules, cascades, custom triggers, and stored procedure execution are
+outside this support. The parent lookup checks existence at the time of the
+child write.
+
 ## String equality with SET ANSI and SET EXACT
 
 Visual FoxPro 9.0.7423 defaults to `SET ANSI OFF` and `SET EXACT OFF`. For SQL `=`, `SET ANSI OFF` compares through the length of the shorter string, so `AB` matches `ABC` in either operand order. `SET ANSI ON` compares after padding the shorter string with blanks, so `AB` matches `AB` stored in a wider character field. xBase expressions such as `COUNT FOR` and `SET FILTER` use `SET EXACT` for this comparison.

@@ -94,6 +94,8 @@ END STRUCTURE
 
 /// <include file="XSharp.Core.Docs.xml" path="doc/DbOpenInfo/*" />
 CLASS DbOpenInfo
+    PUBLIC PROPERTY RestoreCursorSchema AS System.Action<IRdd> AUTO
+    PUBLIC PROPERTY CursorCandidateTags AS System.Collections.Generic.HashSet<STRING> AUTO
 	/// <summary>Should the table be opened Readonly?</summary>
 	PUBLIC ReadOnly 	AS LOGIC
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbOpenInfo.Shared/*" />
@@ -238,6 +240,8 @@ END CLASS
 
 /// <include file="XSharp.Core.Docs.xml" path="doc/DbOrderCreateInfo/*" />
 CLASS DbOrderCreateInfo
+    PUBLIC Candidate AS LOGIC
+    PUBLIC Collation AS STRING
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbOrderCreateInfo.BagName/*" />
 	PUBLIC BagName		AS STRING
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbOrderCreateInfo.Order/*" />

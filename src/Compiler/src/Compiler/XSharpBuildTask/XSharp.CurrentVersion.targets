@@ -342,6 +342,8 @@ Copyright (c) XSharp B.V.  All Rights Reserved
             NoStandardDefs="$(NoStandardDefs)"
             NS="$(NS)"
             OVF="$(OVF)"
+            Parser="$(XSharpParser)"
+            Lexer="$(XSharpLexer)"
             PPO="$(PPO)"
             StandardDefs="$(StandardDefs)"
             Undeclared="$(Undeclared)"

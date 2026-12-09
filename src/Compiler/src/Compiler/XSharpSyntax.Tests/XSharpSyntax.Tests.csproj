@@ -51,6 +51,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\XSharpSyntax.Shared\CorpusFiles.cs" Link="Shared\CorpusFiles.cs" />
+    <Compile Include="..\XSharpSyntax.Shared\FrontEnd.cs" Link="Shared\FrontEnd.cs" />
     <Compile Include="..\XSharpSyntax.Shared\IdeJsonReader.cs" Link="Shared\IdeJsonReader.cs" />
     <Compile Include="..\XSharpSyntax.Shared\ExternalCorpus.cs" Link="Shared\ExternalCorpus.cs" />
     <Compile Include="..\XSharpSyntax.Shared\LexParity.cs" Link="Shared\LexParity.cs" />

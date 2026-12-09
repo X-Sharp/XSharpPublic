@@ -204,6 +204,8 @@
             NoStandardDefs="$(NoStandardDefs)"
             NS="$(NS)"
             OVF="$(OVF)"
+            Parser="$(XSharpParser)"
+            Lexer="$(XSharpLexer)"
             PPO="$(PPO)"
             StandardDefs="$(StandardDefs)"
             Undeclared="$(Undeclared)"

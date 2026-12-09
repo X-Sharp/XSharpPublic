@@ -124,6 +124,10 @@ namespace Microsoft.CodeAnalysis.CSharp
         public bool EnforceOverride { get; private set; }
         public bool EnforceSelf { get; private set; }
         public string StdDefs { get; private set; } = string.Empty;
+        /// <summary>Hidden /parser: (compiler bridge), see XSharp.Syntax.Bridge.CompilerBridge.ModeFor.</summary>
+        public string ParserMode { get; private set; } = string.Empty;
+        /// <summary>The resolved /lexer: value (compiler engine for the tokens), see XSharp.Syntax.Bridge.CompilerLexer.ModeFor.</summary>
+        public string LexerMode { get; private set; } = string.Empty;
         public bool Verbose { get; private set; }
         public bool VirtualInstanceMethods { get; private set; }
         public bool VOArithmeticConversions { get; private set; }
@@ -223,6 +227,8 @@ namespace Microsoft.CodeAnalysis.CSharp
                 ShowDefs = opt.ShowDefs;
                 ShowIncludes = opt.ShowIncludes;
                 StdDefs = opt.StdDefs;
+                ParserMode = opt.ParserMode;
+                LexerMode = opt.LexerMode;
                 SuppressInit1 = opt.SuppressInit1;
                 TargetDLL = opt.TargetDLL;
                 UndeclaredMemVars = opt.UndeclaredMemVars;
@@ -267,6 +273,15 @@ namespace Microsoft.CodeAnalysis.CSharp
             return result;
 
         }
+        /// <summary>A copy of these options with <see cref="LexerMode"/> = <paramref name="lexerMode"/> (the same instance when it is unchanged).</summary>
+        internal CSharpParseOptions WithLexerMode(string lexerMode)
+        {
+            if (this.LexerMode == lexerMode)
+                return this;
+            var result = new CSharpParseOptions(this);
+            result.LexerMode = lexerMode;
+            return result;
+        }
         public void SetXSharpSpecificOptions(CSharpParseOptions opt)
         {
             AllowDotForInstanceMembers = opt.AllowDotForInstanceMembers;
@@ -309,6 +324,8 @@ namespace Microsoft.CodeAnalysis.CSharp
             ShowDefs = opt.ShowDefs;
             ShowIncludes = opt.ShowIncludes;
             StdDefs = opt.StdDefs;
+            ParserMode = opt.ParserMode;
+            LexerMode = opt.LexerMode;
             SuppressInit1 = opt.SuppressInit1;
             TargetDLL = opt.TargetDLL;
             UndeclaredMemVars = opt.UndeclaredMemVars;

@@ -113,8 +113,40 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
             public bool HasPPIfdefs => Lexer.HasPPIfdefs;
 
-            /// <summary>Not used: the lexer's own include path keeps the plain cache keys (<see cref="GetIncludeCachePartition"/>).</summary>
-            public string IncludeCachePartition => null;
+#if !VSPARSER
+            // the include engine, taken once from the lexer's engine at the first read (the preprocessor's constructor reads the
+            // partition): the one source of the include cache partition and of the engine LexInclude lexes with
+            global::XSharp.Syntax.Bridge.CompilerLexerMode? _includeEngine;
+
+            /// <summary>
+            /// The engine of the include files of these services: <see cref="XSharpLexer.Engine"/> at the first read, then fixed, so
+            /// the partition and the include lexer never disagree (a lexer that is filled after the preprocessor is built keeps the
+            /// old engine for its includes).
+            /// </summary>
+            internal global::XSharp.Syntax.Bridge.CompilerLexerMode IncludeEngine => _includeEngine ??= Lexer.Engine;
+#endif
+
+            /// <summary>
+            /// The include cache partition of the include engine: null (the plain keys of today) for the old
+            /// engine, so the other engines never share include tokens with it. Read after the lexer has resolved its engine (it
+            /// has been filled before the preprocessor is built); VSPARSER has the old engine only.
+            /// </summary>
+            public string IncludeCachePartition
+            {
+                get
+                {
+#if !VSPARSER
+                    switch (IncludeEngine)
+                    {
+                        case global::XSharp.Syntax.Bridge.CompilerLexerMode.Native:
+                            return "native-lexer";
+                        case global::XSharp.Syntax.Bridge.CompilerLexerMode.NativeVerify:
+                            return "verify-lexer";
+                    }
+#endif
+                    return null;
+                }
+            }
 
             public ITokenSource IncludeTokenSource(IList<IToken> tokens, string sourceName) => new XSharpListTokenSource(Lexer, tokens, sourceName);
 
@@ -123,11 +155,36 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             public PPIncludeLex LexInclude(string text, string resolvedFileName, CSharpParseOptions options)
             {
                 var stream = new AntlrInputStream(text) { name = resolvedFileName };
+#if !VSPARSER
+                // the include lexer's engine is the include engine, the one the partition names, whatever the options say
+                var forceOld = false;
+                switch (IncludeEngine)
+                {
+                    case global::XSharp.Syntax.Bridge.CompilerLexerMode.Native:
+                        options = options.WithLexerMode("native");
+                        break;
+                    case global::XSharp.Syntax.Bridge.CompilerLexerMode.NativeVerify:
+                        options = options.WithLexerMode("native-verify");
+                        break;
+                    default:
+                        forceOld = true;
+                        break;
+                }
                 var lexer = new XSharpLexer(stream)
                 {
                     TokenFactory = XSharpTokenFactory.Instance,
-                    Options = options
+                    Options = options,
+                    ForceOldEngine = forceOld
                 };
+#else
+                var lexer = new XSharpLexer(stream)
+                {
+                    TokenFactory = XSharpTokenFactory.Instance,
+                    Options = options,
+                    // a comparison tool's run (old engine forced) lexes its includes with the old engine too: they are cached under its partition
+                    ForceOldEngine = Lexer.ForceOldEngine
+                };
+#endif
                 var ct = new CommonTokenStream(lexer);
                 ct.Fill();
                 return new PPIncludeLex(ct.GetTokens(), lexer.MustBeProcessed, lexer.LexErrors);
@@ -136,8 +193,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 #endif
 
         /// <summary>
-        /// The include cache partition of <paramref name="services"/>: null (the plain keys of today) for the lexer's own services,
-        /// otherwise <see cref="IPPLexerServices.IncludeCachePartition"/>, which must not be null or empty.
+        /// The include cache partition of <paramref name="services"/>: <see cref="IPPLexerServices.IncludeCachePartition"/>, which may
+        /// be null (the plain keys of today) for the lexer's own services of the old engine and must not be empty or null otherwise.
         /// </summary>
         static string GetIncludeCachePartition(IPPLexerServices services)
         {
@@ -145,13 +202,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 throw new ArgumentNullException(nameof(services));
             }
+            var partition = services.IncludeCachePartition;
 #if !MACROCOMPILER
             if (services is XSharpLexerServices)
             {
-                return null;
+                return partition;
             }
 #endif
-            var partition = services.IncludeCachePartition;
             if (string.IsNullOrEmpty(partition))
             {
                 throw new ArgumentException("The services need an include cache partition", nameof(services));

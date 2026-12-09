@@ -89,11 +89,12 @@ namespace XSharp.Syntax.Ide
             return result;
         }
 
-        /// <summary>The oracle's lexer: the compiler's ANTLR lexer.</summary>
+        /// <summary>The oracle's lexer: always the old engine, whatever the lexer mode of <paramref name="options"/> is.</summary>
         internal static XSharpLexer OldLexer(string text, string fileName, XSharpParseOptions options)
         {
             var lexer = XSharpLexer.Create(text, fileName, options);
             lexer.Options = options;
+            lexer.ForceOldEngine = true;
             return lexer;
         }
 

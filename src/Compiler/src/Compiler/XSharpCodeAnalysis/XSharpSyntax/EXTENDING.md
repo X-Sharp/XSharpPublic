@@ -160,6 +160,25 @@ new parser produce (entities, blocks, locals), and the oracle compares the new p
 4. Update `baseline.tsv` only through the tool (`--update-baseline`, `--accept <glob>`) and commit it with the change; the
    adapter-output hashes of the IDE fixtures are re-recorded with `XS_WRITE_ADAPTER_HASHES=1`.
 
+### 8.1 Gate 2: the tree shape against ANTLR
+
+The oracle compares verdicts only. Gate 2 compares the **shape**: the Compiler-mode tree of the new parser, bridged into ANTLR's
+context objects (`XSharpCodeAnalysis/XSharpSyntax/Bridge/ContextBridge*.cs`), must equal ANTLR's parse tree unit by unit (context class,
+children, tokens, Start/Stop, labeled fields).
+
+```
+XSharp.Syntax.Bench.exe --bridge-trees corpus   --out <dir> --gate
+XSharp.Syntax.Bench.exe --bridge-trees fixtures --out <dir> --gate
+XSharp.Syntax.Bench.exe --bridge-trees <folder> --out <dir> --gate --baseline <outside the repo>\bridge-baseline.tsv
+```
+
+1. A new node kind or a new form needs its builder in the bridge (the gate fails with "not bridged" until it has one): the
+   context ANTLR builds for it, from XSharp.g4, with its labeled fields.
+2. A "different" unit means the new parser groups the tokens differently from ANTLR: fix the parser (the bridge never consults
+   ANTLR). A reading kept on purpose gets an entry with its reason in `XSharpSyntax.Bench/Bridge/bridge-allowlist.json`.
+3. The baselines (`bridge-baseline-corpus.tsv`, `bridge-baseline-fixtures.tsv`) list the files that are not compared (a syntax
+   error, a preprocessor failure); update them only with `--update-baseline` and commit them with the change.
+
 ## 9. Checklist
 
 - [ ] Grammar rule read (or compiler changed first); rule cited in the parse method.
@@ -170,3 +189,4 @@ new parser produce (entities, blocks, locals), and the oracle compares the new p
 - [ ] `EntityBuilder` / `BlockBuilder` / `LocalBuilder` + `ide-schema.md`.
 - [ ] Colors only for special tokens.
 - [ ] Tests green; diff tool gates (repo, fixtures, external) PASS; cause rule or oracle-allowlist change explained.
+- [ ] Gate 2 (`--bridge-trees ... --gate`, §8.1) PASS on repo, fixtures and external; a new form bridged, a kept reading allowlisted with its reason.

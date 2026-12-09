@@ -11,6 +11,12 @@ using Microsoft.CodeAnalysis.CSharp;
 using System;
 using Antlr4.Runtime;
 using static Roslyn.Utilities.UnicodeCharacterUtilities;
+#if !VSPARSER
+using System.Runtime.ExceptionServices;
+using Antlr4.Runtime.Misc;
+using XSharp.Syntax.Bridge;
+using XSharp.Syntax.InternalSyntax;
+#endif
 
 namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
 {
@@ -230,6 +236,25 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         public bool MustBeProcessed => HasPPMessages || HasPPUDCs || HasPPIncludes || HasPPMacros || HasPPIfdefs;
         public int OffSet { get; set; } = 0;
         internal IList<ParseErrorData> LexErrors => _lexErrors;
+        /// <summary>The old engine whatever the options ask for (the comparison tools); read at the first <see cref="NextToken"/>.</summary>
+        internal bool ForceOldEngine { get; set; }
+#if !VSPARSER
+        /// <summary>
+        /// The engine of this lexer: resolved at the first <see cref="NextToken"/> from <see cref="ForceOldEngine"/>,
+        /// then <see cref="CompilerLexer.ModeFor"/> of <see cref="Options"/> (null: the old engine); <see cref="CompilerLexerMode.Antlr"/>
+        /// before. <see cref="CompilerLexerMode.NativeVerify"/> serves the old engine's tokens and compares them with the native
+        /// engine's (<see cref="LexerVerify"/>).
+        /// </summary>
+        internal CompilerLexerMode Engine { get; private set; }
+        bool _engineResolved;
+        // native mode: the tokens of the native engine (the EOF token last) and the index of the next one; null: the old engine
+        IList<IToken> _nativeTokens;
+        int _nativeIndex;
+        // native mode: the exception of the native lex, thrown again by every later NextToken
+        ExceptionDispatchInfo _nativeFailure;
+        // verify mode: the tokens served so far, up to the first EOF token; null after the comparison and in the other modes
+        List<IToken> _verifyTokens;
+#endif
         int LastToken => _lastToken.Type;
 
         bool _inDottedIdentifier = false;
@@ -1037,7 +1062,259 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 _lastToken = t;
         }
 
+#if !VSPARSER
+        /// <summary>
+        /// Resolves <see cref="Engine"/> (once); in native mode lexes the whole input with the native engine (a failure is remembered
+        /// and thrown again by every later <see cref="NextToken"/>), in verify mode starts collecting the served tokens.
+        /// </summary>
+        private void ResolveEngine()
+        {
+            _engineResolved = true;
+            Engine = ForceOldEngine || Options == null ? CompilerLexerMode.Antlr : CompilerLexer.ModeFor(Options);
+            if (Engine == CompilerLexerMode.Native)
+            {
+                try
+                {
+                    LexNative();
+                }
+                catch (Exception e)
+                {
+                    _nativeFailure = ExceptionDispatchInfo.Capture(e);
+                    throw;
+                }
+            }
+            else if (Engine == CompilerLexerMode.NativeVerify)
+            {
+                _verifyTokens = new List<IToken>();
+            }
+        }
+
+        /// <summary>The settings the native engine does not support (<see cref="NotSupportedException"/>), and the whole input as text.</summary>
+        private string NativeInputText()
+        {
+            if (AllowDebuggerIdentifiers)
+            {
+                throw new NotSupportedException("The native lexer has no debugger identifiers");
+            }
+            if (TokenFactory != XSharpTokenFactory.Instance)
+            {
+                throw new NotSupportedException("The native lexer makes its tokens with XSharpTokenFactory.Instance");
+            }
+            var size = _input.Size;
+            return size == 0 ? string.Empty : _input.GetText(Interval.Of(0, size - 1));
+        }
+
+        /// <summary>
+        /// Verify mode: collects the old engine's tokens as they are served; at the first EOF token (the old
+        /// engine's tokens are complete only then: it changes a token's type after returning it) the native engine lexes the whole
+        /// input and <see cref="VerifyNative"/> compares.
+        /// </summary>
+        private IToken VerifyToken(IToken token)
+        {
+            var tokens = _verifyTokens;
+            tokens.Add(token);
+            if (token.Type == EOF)
+            {
+                _verifyTokens = null;
+                VerifyNative(tokens);
+            }
+            return token;
+        }
+
+        /// <summary>
+        /// Lexes the input with the native engine into tokens of its own (its own token source and input: nothing a caller keeps
+        /// references them) and compares them, the flags and the errors with the old engine's (<see cref="LexerVerify.Difference"/>).
+        /// The first difference, or an exception of the native side, is one line on the console output and counted; it never throws.
+        /// </summary>
+        private void VerifyNative(IList<IToken> oldTokens)
+        {
+            string detail;
+            try
+            {
+                var native = XsAntlrTokens.Produce(NativeInputText(), _input.SourceName, Options,
+                    new XsAntlrSettings(IsScript, IsMacroLexer, OffSet));
+                detail = LexerVerify.Difference(this, oldTokens, native);
+            }
+            catch (Exception e)
+            {
+                detail = e.GetType().Name + ": " + e.Message;
+            }
+            if (detail != null)
+            {
+                try
+                {
+                    LexerVerify.CountDifference();
+                    (Options.ConsoleOutput ?? Console.Out).WriteLine(LexerVerify.Message(_input.SourceName, detail));
+                }
+                catch (Exception)
+                {
+                    // never throws: a failing writer loses the line, not the compile
+                }
+            }
+        }
+
+        /// <summary>
+        /// Native mode: the tokens of the whole input from <see cref="XsAntlrTokens.Produce(string, string, CSharpParseOptions, in XsAntlrSettings)"/>
+        /// with this lexer's settings, referencing this lexer and its input; the flags and errors become this lexer's.
+        /// </summary>
+        private void LexNative()
+        {
+            var text = NativeInputText();
+            var input = XsAntlrTokens.Produce(text, _input.SourceName, Options,
+                new XsAntlrSettings(IsScript, IsMacroLexer, OffSet, this, _input));
+            HasPreprocessorTokens = input.HasPreprocessorTokens;
+            HasPPDefines = input.HasPPDefines;
+            HasPPIfdefs = input.HasPPIfdefs;
+            HasPPIncludes = input.HasPPIncludes;
+            HasPPRegions = input.HasPPRegions;
+            HasPPMessages = input.HasPPMessages;
+            HasPPUDCs = input.HasPPUDCs;
+            HasPPMacros = input.HasPPMacros;
+            HasDocComments = input.HasDocComments;
+            foreach (var error in input.LexErrors)
+            {
+                _lexErrors.Add(error);
+            }
+            _nativeTokens = input.Tokens;
+            _nativeIndex = 0;
+        }
+
+        /// <summary>
+        /// The next native token, without a token index as the old engine's tokens are (the producer numbers them; a token stream
+        /// numbers them again). After the EOF token the same EOF token again (the old engine makes new EOS / EOF tokens there; token
+        /// streams stop at the first EOF token).
+        /// </summary>
+        private IToken NextNativeToken()
+        {
+            var tokens = _nativeTokens;
+            if (_nativeIndex < tokens.Count)
+            {
+                var token = (XSharpToken)tokens[_nativeIndex++];
+                token.TokenIndex = -1;
+                return token;
+            }
+            return tokens[tokens.Count - 1];
+        }
+
+        /// <summary>Throws in native mode: a member that reads the old engine's state or drives it (the inventory of <c>XSharpLexerNativeModeTests</c>).</summary>
+        private void NotInNativeMode(string member)
+        {
+            if (_nativeTokens != null)
+            {
+                throw new NotSupportedException("XSharpLexer." + member + " is not supported in native mode");
+            }
+        }
+
+        public override int Line
+        {
+            get { NotInNativeMode(nameof(Line)); return base.Line; }
+            set { NotInNativeMode(nameof(Line)); base.Line = value; }
+        }
+        public override int Column
+        {
+            get { NotInNativeMode(nameof(Column)); return base.Column; }
+            set { NotInNativeMode(nameof(Column)); base.Column = value; }
+        }
+        public override int CharIndex
+        {
+            get { NotInNativeMode(nameof(CharIndex)); return base.CharIndex; }
+        }
+        public override string Text
+        {
+            get { NotInNativeMode(nameof(Text)); return base.Text; }
+            set { NotInNativeMode(nameof(Text)); base.Text = value; }
+        }
+        public override IToken Token
+        {
+            get { NotInNativeMode(nameof(Token)); return base.Token; }
+            set { NotInNativeMode(nameof(Token)); base.Token = value; }
+        }
+        public override int Type
+        {
+            get { NotInNativeMode(nameof(Type)); return base.Type; }
+            set { NotInNativeMode(nameof(Type)); base.Type = value; }
+        }
+        public override int Channel
+        {
+            get { NotInNativeMode(nameof(Channel)); return base.Channel; }
+            set { NotInNativeMode(nameof(Channel)); base.Channel = value; }
+        }
+        public override void Reset()
+        {
+            NotInNativeMode(nameof(Reset));
+            // verify mode before the comparison: the old engine serves the input again from the start, so collect again
+            _verifyTokens?.Clear();
+            base.Reset();
+        }
+        public override void SetInputStream(ICharStream input)
+        {
+            NotInNativeMode(nameof(SetInputStream));
+            base.SetInputStream(input);
+        }
+        public override void Mode(int m)
+        {
+            NotInNativeMode(nameof(Mode));
+            base.Mode(m);
+        }
+        public override void PushMode(int m)
+        {
+            NotInNativeMode(nameof(PushMode));
+            base.PushMode(m);
+        }
+        public override int PopMode()
+        {
+            NotInNativeMode(nameof(PopMode));
+            return base.PopMode();
+        }
+        public override void Skip()
+        {
+            NotInNativeMode(nameof(Skip));
+            base.Skip();
+        }
+        public override void More()
+        {
+            NotInNativeMode(nameof(More));
+            base.More();
+        }
+        public override IToken Emit()
+        {
+            NotInNativeMode(nameof(Emit));
+            return base.Emit();
+        }
+        public override IToken EmitEOF()
+        {
+            NotInNativeMode(nameof(EmitEOF));
+            return base.EmitEOF();
+        }
+#endif
+
+#if !VSPARSER
         public override IToken NextToken()
+        {
+            if (!_engineResolved)
+            {
+                ResolveEngine();
+            }
+            else if (_nativeFailure != null)
+            {
+                _nativeFailure.Throw();
+            }
+            if (_nativeTokens != null)
+            {
+                return NextNativeToken();
+            }
+            if (_verifyTokens != null)
+            {
+                return VerifyToken(NextOldToken());
+            }
+            return NextOldToken();
+        }
+
+        /// <summary>The next token of the old engine.</summary>
+        private IToken NextOldToken()
+#else
+        public override IToken NextToken()
+#endif
         {
             if (pendingTokens.Count > 0)
             {

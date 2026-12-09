@@ -1,0 +1,17 @@
+[
+  {
+    "files": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/queries_await.prg",
+    "class": "class:AwaitExpression/BinaryExpression",
+    "reason": "AWAIT before '+' is a name; ANTLR awaits '+...' and the code fails to compile (XS1061)"
+  },
+  {
+    "files": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/queries_await.prg",
+    "class": "stop:FromClause",
+    "reason": "IN (list) WHERE (...) is no cast; ANTLR casts WHERE(...) to list and the code fails to compile (XS0103, XS0305)"
+  },
+  {
+    "files": "src/Compiler/src/Compiler/XSharpSyntax.Tests/IdeFixtures/arrays_typed.prg",
+    "class": "class:StackAllocExpression/BinaryExpression",
+    "reason": "STACKALLOC before '+' is a name; ANTLR reads STACKALLOC (+1) and the code fails to compile (XS9113)"
+  }
+]

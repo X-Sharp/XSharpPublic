@@ -94,6 +94,10 @@ namespace Microsoft.CodeAnalysis.CSharp
         public bool EnforceSelf { get; internal set; } = false;
         public bool ShowIncludes { get; internal set; } = false;
         public string StdDefs { get; internal set; } = string.Empty;
+        /// <summary>Hidden /parser:antlr|xs|xs-verify (compiler bridge); empty: the XSHARP_PARSER environment variable decides.</summary>
+        public string ParserMode { get; internal set; } = string.Empty;
+        /// <summary>Hidden /lexer:antlr|native|native-verify (native lexer as compiler engine); raw while the command line is parsed, then the resolved value (see XSharp.Syntax.Bridge.CompilerLexer.Resolve). Empty for options created any other way: the old engine.</summary>
+        public string LexerMode { get; internal set; } = string.Empty;
         public bool SuppressInit1 { get; internal set; } = false;
         public XSharpTargetDLL TargetDLL { get; internal set; } = XSharpTargetDLL.Other;
         public bool Verbose { get; internal set; } = false;

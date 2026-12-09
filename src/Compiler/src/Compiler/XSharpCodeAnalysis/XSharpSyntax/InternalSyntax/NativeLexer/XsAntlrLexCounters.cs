@@ -50,7 +50,10 @@ namespace XSharp.Syntax.InternalSyntax
         internal static XSharpLexer Create(XsAntlrLexSite site, string text, string fileName, CSharpParseOptions options)
         {
             Interlocked.Increment(ref s_counts[(int)site]);
-            return XSharpLexer.Create(text, fileName, options);
+            var lexer = XSharpLexer.Create(text, fileName, options);
+            // the new IDE path and the comparison tools want today's tokens whatever the lexer mode of the options is
+            lexer.ForceOldEngine = true;
+            return lexer;
         }
 
         internal static int Get(XsAntlrLexSite site) => Volatile.Read(ref s_counts[(int)site]);

@@ -91,6 +91,7 @@ namespace XSharp.Syntax.Bench
             var options = XsIdeAdapter.ParseOptionsFor(dialect, optionValues);
             var text = File.ReadAllText(copy);
             var lexer = XSharpLexer.Create(text, copy, options);
+            lexer.ForceOldEngine = true;
             var stream = lexer.GetTokenStream();
             stream.Fill();
             var parseErrors = new List<ParseErrorData>();

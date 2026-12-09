@@ -1254,6 +1254,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         LOCAL isOK AS LOGIC
         LOCAL fieldCount   := SELF:_Header:FieldCount AS INT
         LOCAL fieldDefSize := fieldCount * DbfField.SIZE AS INT
+        LOCAL oldFields := SELF:_Fields AS RddFieldInfo[]
         IF ! SELF:IsOpen
             RETURN FALSE
         ENDIF
@@ -1292,6 +1293,17 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             // Allocate the Buffer to read Records
             SELF:_RecordLength := SELF:_Header:RecordLen
             SELF:_AllocateBuffers()
+            if oldFields != NULL
+                var len := Math.Min(oldFields:Length, SELF:_Fields:Length)
+                FOR VAR i := 0 to len-1
+                    var oldField := oldFields[i]
+                    var newField := SELF:_Fields[i]
+                    if ! String.IsNullOrEmpty(oldField:Alias)
+                        newField:Alias := oldField:Alias
+                        _fieldNames.Add(newField:Alias, i)
+                    ENDIF
+                NEXT
+            endif
         ENDIF
         RETURN isOK
 

@@ -10,6 +10,7 @@ using Antlr4.Runtime;
 using Antlr4.Runtime.Tree;
 using Microsoft.CodeAnalysis.CSharp;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+using XSharp.Syntax.InternalSyntax;
 
 namespace XSharp.Syntax.Bridge
 {
@@ -70,23 +71,151 @@ namespace XSharp.Syntax.Bridge
         }
 
         /// <summary>
+        /// The syntax errors of the new parser (<paramref name="marks"/>, positions in the text of the tree parsed from
+        /// <paramref name="tokens"/>) at the compiler's tokens, as ANTLR's errors are: each error at the lexer token of the green token
+        /// its position falls on; a zero-width error (a missing token) or one in trivia at the next token; behind the last token at
+        /// the end-of-file token. The token knows its file and position, also inside an include file or a UDC result.
+        /// Two adjustments for the compiler's output: the text of unexpected tokens is their code on the first line without
+        /// comments, at most about <see cref="MaxUnexpectedText"/> characters (<see cref="UnexpectedText"/>); a missing token next to
+        /// unexpected tokens on the same line (the error before or after it) is one problem and reported once, as the unexpected tokens.
+        /// </summary>
+        internal static List<ParseErrorData> SyntaxErrors(IList<IToken> tokens, List<XsParseDiagnostics.Mark> marks)
+        {
+            var green = XsTokenAdapter.ConvertWithSources(tokens, out var sources);
+            var spanStarts = new int[green.Length];
+            var spanEnds = new int[green.Length];
+            int position = 0;
+            for (int k = 0; k < green.Length; k++)
+            {
+                spanStarts[k] = position + green[k].GetLeadingTriviaWidth();
+                spanEnds[k] = spanStarts[k] + green[k].Width;
+                position += green[k].FullWidth;
+            }
+            IToken? eof = null;
+            for (int i = tokens.Count - 1; i >= 0 && eof == null; i--)
+            {
+                if (tokens[i].Type == TokenConstants.Eof)
+                {
+                    eof = tokens[i];
+                }
+            }
+            var errors = new List<(ParseErrorData Error, IToken? Token)>(marks.Count);
+            foreach (var mark in marks)
+            {
+                int at = mark.Span.Start;
+                // the first green token that ends behind the position: the token the position falls on, or the next one
+                int k = 0;
+                int high = green.Length;
+                while (k < high)
+                {
+                    int middle = (k + high) / 2;
+                    if (spanEnds[middle] <= at)
+                    {
+                        k = middle + 1;
+                    }
+                    else
+                    {
+                        high = middle;
+                    }
+                }
+                var token = (k < sources.Count ? sources[k] : null) ?? eof;
+                var argument = mark.Code == ErrorCode.ERR_UnexpectedToken
+                    ? UnexpectedText(sources, spanStarts, spanEnds, k, mark.Span.End) ?? mark.Argument
+                    : mark.Argument;
+                errors.Add((new ParseErrorData(token, mark.Code, argument), token));
+            }
+            var result = new List<ParseErrorData>(errors.Count);
+            for (int i = 0; i < errors.Count; i++)
+            {
+                if (errors[i].Error.Code == ErrorCode.ERR_SyntaxError &&
+                    ((i > 0 && IsUnexpectedOnSameLine(errors[i - 1].Token, errors[i].Token, errors[i - 1].Error)) ||
+                     (i + 1 < errors.Count && IsUnexpectedOnSameLine(errors[i + 1].Token, errors[i].Token, errors[i + 1].Error))))
+                {
+                    continue;       // "'x' expected" next to "unexpected token" on the same line: one problem, the latter says more
+                }
+                result.Add(errors[i].Error);
+            }
+            return result;
+        }
+
+        private static bool IsUnexpectedOnSameLine(IToken? unexpected, IToken? missing, ParseErrorData error)
+        {
+            if (error.Code != ErrorCode.ERR_UnexpectedToken || unexpected == null || missing == null)
+            {
+                return false;
+            }
+            if (unexpected == missing)
+            {
+                return true;
+            }
+            return unexpected.Line == missing.Line && unexpected is XSharpToken u && missing is XSharpToken m &&
+                string.Equals(u.SourceName, m.SourceName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>The length from which <see cref="UnexpectedText"/> cuts the text of unexpected tokens.</summary>
+        internal const int MaxUnexpectedText = 40;
+
+        /// <summary>
+        /// The text of the unexpected tokens from green token <paramref name="first"/> up to <paramref name="end"/>: the texts of the
+        /// compiler's tokens on the line of the first one, joined with one blank where the source has white space or a comment between
+        /// them, and cut behind the token that reaches <see cref="MaxUnexpectedText"/> characters (marked with " ..."). Null when no
+        /// token lies in the range.
+        /// </summary>
+        private static string? UnexpectedText(List<IToken?> sources, int[] spanStarts, int[] spanEnds, int first, int end)
+        {
+            var text = new System.Text.StringBuilder();
+            IToken? firstToken = null;
+            for (int j = first; j < sources.Count && spanEnds[j] <= end; j++)
+            {
+                var token = sources[j];
+                if (token == null || token.Type == XSharpLexer.EOS || (firstToken != null && token.Line != firstToken.Line))
+                {
+                    break;
+                }
+                if (firstToken == null)
+                {
+                    firstToken = token;
+                }
+                else if (text.Length >= MaxUnexpectedText)
+                {
+                    text.Append(" ...");
+                    break;
+                }
+                else if (spanStarts[j] > spanEnds[j - 1])
+                {
+                    text.Append(' ');
+                }
+                text.Append(token.Text);
+            }
+            return firstToken == null ? null : text.ToString();
+        }
+
+        /// <summary>
         /// Parses the preprocessed tokens (all channels, as the preprocessor returns them) with the new parser and bridges the tree.
         /// Returns null and the reason when the new parser reports a diagnostic, the tree's tokens differ from the stream's, or the
         /// bridge cannot build a unit or throws. Part C: the bridge walks the green tree; no red tree, no text, no token map.
+        /// When the new parser reports syntax errors, <paramref name="syntaxErrors"/> holds them at the compiler's tokens
+        /// (<see cref="SyntaxErrors"/>); the caller reports them instead of running ANTLR (<see cref="CompilerParserMode.Xs"/>).
         /// </summary>
-        public static XSharpParserRuleContext? TryParse(IList<IToken> tokens, CSharpParseOptions options, IList<PragmaOption> pragmaOptions, out string? reason)
+        public static XSharpParserRuleContext? TryParse(IList<IToken> tokens, CSharpParseOptions options, IList<PragmaOption> pragmaOptions, out string? reason,
+            out List<ParseErrorData>? syntaxErrors)
         {
             reason = null;
+            syntaxErrors = null;
             try
             {
                 var green = XsSyntaxTree.ParseTokensGreen(tokens, options, XsParseMode.Compiler, pragmaOptions, out var memvarPragmas);
                 // a green node without an error mark has no parse diagnostics (XsParseDiagnostics.ErrorMark); with one the
-                // diagnostics decide (a mark can stand for nothing reported, such as the missing EOS at the end of the file)
-                if ((green.Flags & XsParseDiagnostics.ErrorMark) != 0 &&
-                    XsSyntaxTree.FromParsedTokens(green, options, XsParseMode.Compiler, memvarPragmas).GetParseDiagnostics().Length > 0)
+                // marks decide (a mark can stand for nothing reported, such as the missing EOS at the end of the file)
+                if ((green.Flags & XsParseDiagnostics.ErrorMark) != 0)
                 {
-                    reason = "the new parser reports a syntax error";
-                    return null;
+                    var marks = XsParseDiagnostics.CollectMarkData(XsSyntaxTree.FromParsedTokens(green, options, XsParseMode.Compiler, memvarPragmas));
+                    if (marks.Count > 0)
+                    {
+                        reason = "the new parser reports a syntax error";
+                        syntaxErrors = SyntaxErrors(tokens, marks);
+                        return null;
+                    }
                 }
                 var stream = StreamTokens.From(tokens, out var failure);
                 if (stream == null)

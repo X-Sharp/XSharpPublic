@@ -27,7 +27,20 @@ namespace XSharp.Syntax.Tests
         }
 
         private static XSharpParserRuleContext? TryParse(FrontEnd fe, out string? reason)
-            => CompilerBridge.TryParse(fe.Tokens, fe.Options, new List<PragmaOption>(), out reason);
+            => CompilerBridge.TryParse(fe.Tokens, fe.Options, new List<PragmaOption>(), out reason, out _);
+
+        private static List<ParseErrorData> SyntaxErrors(FrontEnd fe)
+        {
+            Assert.Null(CompilerBridge.TryParse(fe.Tokens, fe.Options, new List<PragmaOption>(), out _, out var errors));
+            Assert.NotNull(errors);
+            return errors!;
+        }
+
+        private static string Describe(ParseErrorData error)
+        {
+            var token = ((XTerminalNodeImpl)error.Node).Symbol;
+            return error.Code + " " + token.Line + ":" + token.Column + " '" + token.Text + "' " + string.Join("|", error.Args);
+        }
 
         [Fact]
         public void MergedTokens_BridgedTreeEqualsAntlr()
@@ -57,6 +70,47 @@ namespace XSharp.Syntax.Tests
             var fe = Run("FUNCTION F() AS INT\r\nRETURN (1\r\n");
             Assert.Null(TryParse(fe, out var reason));
             Assert.Equal("the new parser reports a syntax error", reason);
+        }
+
+        [Fact]
+        public void SyntaxErrors_AtTheCompilersTokens()
+        {
+            // a missing token is reported at the token where it was expected, skipped tokens at their first token, both with the
+            // new parser's text (columns are 0-based, as the lexer counts them)
+            var fe = Run("FUNCTION F() AS INT\r\nLOCAL x := (1 AS INT\r\nRETURN x\r\nFUNCTION G() AS INT\r\nRETURN 1 1\r\n");
+            Assert.Equal(new[]
+            {
+                "ERR_SyntaxError 2:14 'AS' )",
+                "ERR_UnexpectedToken 5:9 '1' 1",
+            }, SyntaxErrors(fe).Select(Describe));
+        }
+
+        [Fact]
+        public void SyntaxErrors_UnexpectedText_CodeOfTheFirstLineWithoutComments()
+        {
+            var fe = Run("FUNCTION F() AS INT\r\nRETURN 1 1  +2 // a comment\r\nFUNCTION G() AS INT\r\nRETURN 1 aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee\r\n");
+            Assert.Equal(new[]
+            {
+                "ERR_UnexpectedToken 2:9 '1' 1 +2",
+                "ERR_UnexpectedToken 4:9 'aaaaaaaaaa' aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd ...",
+            }, SyntaxErrors(fe).Select(Describe));
+        }
+
+        [Fact]
+        public void SyntaxErrors_MissingAndUnexpectedAtOneToken_ReportedOnce()
+        {
+            // a line that is only a comma: the statement misses its start where the comma stands, and the comma is skipped
+            var fe = Run("FUNCTION F() AS VOID\r\n,\r\nRETURN\r\n");
+            Assert.Equal(new[] { "ERR_UnexpectedToken 2:0 ',' ," }, SyntaxErrors(fe).Select(Describe));
+        }
+
+        [Fact]
+        public void SyntaxErrors_BehindTheLastToken_AtEndOfFile()
+        {
+            var fe = Run("FUNCTION F() AS INT\r\nRETURN (1");
+            var errors = SyntaxErrors(fe);
+            Assert.Single(errors);
+            Assert.Equal(-1, ((XTerminalNodeImpl)errors[0].Node).Symbol.Type);     // the end-of-file token (TokenConstants.Eof)
         }
 
         [Fact]

@@ -10,8 +10,8 @@ using Antlr4.Runtime;
 using Antlr4.Runtime.Misc;
 using Antlr4.Runtime.Tree;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
-using XS = global::XSharp.Syntax;
-using XsOrigin = global::XSharp.Syntax.Bridge.XsOrigin;
+using XS = XSharp.Syntax;
+using XsOrigin = XSharp.Syntax.Bridge.XsOrigin;
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {

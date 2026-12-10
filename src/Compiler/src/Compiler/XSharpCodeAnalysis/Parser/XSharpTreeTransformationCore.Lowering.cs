@@ -9,9 +9,9 @@ using System.Collections.Generic;
 using Antlr4.Runtime;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
-using XS = global::XSharp.Syntax;
-using XsOrigin = global::XSharp.Syntax.Bridge.XsOrigin;
-using XsRole = global::XSharp.Syntax.Bridge.XsRole;
+using XS = XSharp.Syntax;
+using XsOrigin = XSharp.Syntax.Bridge.XsOrigin;
+using XsRole = XSharp.Syntax.Bridge.XsRole;
 using RedToken = Microsoft.CodeAnalysis.SyntaxToken;
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax

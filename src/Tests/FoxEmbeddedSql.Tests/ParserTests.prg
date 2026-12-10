@@ -648,6 +648,44 @@ FUNCTION TestInsertParsing() AS VOID
 
     RETURN
 
+FUNCTION TestAliasArrowFieldParsing() AS VOID
+    FOREACH VAR sql IN <STRING>{ ;
+        "SELECT orders->qty FROM orders WHERE orders->qty > 3", ;
+        "UPDATE orders SET qty = orders->qty + 1 WHERE orders->qty > 3", ;
+        "DELETE FROM orders WHERE orders->qty > 3" }
+        VAR parser := SQLParser.FromCommand(sql)
+        LOCAL parsed := FALSE AS LOGIC
+        IF sql:StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+            parsed := parser:ParseSelectStatement(OUT VAR _)
+        ELSEIF sql:StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase)
+            parsed := parser:ParseUpdateStatement(OUT VAR _)
+        ELSE
+            parsed := parser:ParseDeleteStatement(OUT VAR _)
+        ENDIF
+        XunitAssert.True(parsed, sql + " => " + parser:Error)
+    NEXT
+
+    FOREACH VAR sql IN <STRING>{ ;
+        "SELECT qty FROM orders WHERE orders-> > 3", ;
+        "UPDATE orders SET qty = 1 WHERE orders->", ;
+        "DELETE FROM orders WHERE ->qty > 3" }
+        VAR parser := SQLParser.FromCommand(sql)
+        LOCAL parsed := FALSE AS LOGIC
+        TRY
+            IF sql:StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+                parsed := parser:ParseSelectStatement(OUT VAR _)
+            ELSEIF sql:StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase)
+                parsed := parser:ParseUpdateStatement(OUT VAR _)
+            ELSE
+                parsed := parser:ParseDeleteStatement(OUT VAR _)
+            ENDIF
+        CATCH
+            parsed := FALSE
+        END TRY
+        XunitAssert.False(parsed, sql)
+    NEXT
+    RETURN
+
 FUNCTION TestFieldResolution() AS VOID
     // Test the field resolution functionality
     VAR sqlText := "SELECT field1, table2.field2 FROM table1, table2 WHERE table1.id = table2.id"

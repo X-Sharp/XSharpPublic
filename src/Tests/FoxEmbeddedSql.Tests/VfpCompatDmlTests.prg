@@ -51,6 +51,25 @@ FUNCTION TestVfpCompatUpdateWhere() AS VOID
     VfpCompatVerifyCount(1, {|| Id == 1 .AND. AllTrim(City) == "Updated"}, "Row 1 is updated")
     RETURN
 
+FUNCTION TestAliasArrowFieldReferences() AS VOID
+    VfpCompatCreateContacts()
+    SELECT Contacts->id FROM Contacts WHERE Contacts->id = 1 INTO CURSOR ArrowResult
+    VerifyTable(1, "SELECT should accept alias->field in projection and WHERE", TRUE, {{1}})
+
+    UPDATE Contacts SET city = IIF(Contacts->id = 1, 'ArrowUpdated', 'Unexpected') WHERE Contacts->id = 1
+    IF _TALLY != 1
+        THROW Exception{"UPDATE should accept alias->field in WHERE, got _TALLY " + _TALLY:ToString()}
+    ENDIF
+    DbSelectArea("Contacts")
+    VfpCompatVerifyCount(1, {|| Id == 1 .AND. AllTrim(City) == "ArrowUpdated"}, "UPDATE alias->field predicate")
+
+    DELETE FROM Contacts WHERE Contacts->id = 2
+    IF _TALLY != 1
+        THROW Exception{"DELETE should accept alias->field in WHERE, got _TALLY " + _TALLY:ToString()}
+    ENDIF
+    VfpCompatVerifyCount(1, {|| Deleted() .AND. Id == 2}, "DELETE alias->field predicate")
+    RETURN
+
 FUNCTION TestVfpCompatUpdateDateLiteral() AS VOID
     VfpCompatCreateContacts()
     UPDATE Contacts SET birthdate = {^1999-12-31} WHERE id = 1

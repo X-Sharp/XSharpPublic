@@ -12,6 +12,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD AliasArrowFieldParsing() AS VOID
+            RunInEmbeddedSqlScope({ => TestAliasArrowFieldParsing() }, FALSE)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD FieldResolution() AS VOID
             RunInEmbeddedSqlScope({ => TestFieldResolution() }, FALSE)
             RETURN
@@ -153,6 +158,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD DeleteSubqueryPredicates(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestDeleteSubqueryPredicates() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD AliasArrowFieldReferences(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestAliasArrowFieldReferences() }, disableOptimizations)
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];

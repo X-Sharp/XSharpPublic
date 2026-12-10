@@ -186,6 +186,8 @@ CLASS XSqlLexer INHERIT XLexer
                         DO WHILE !SELF:ReachEol()
                             NOP
                         ENDDO
+                    ELSEIF SELF:Expect(c'>')
+                        t := XTokenType.ALIAS
                     ENDIF
                 CASE XTokenType.PLUS
                     IF SELF:Expect(c'=')

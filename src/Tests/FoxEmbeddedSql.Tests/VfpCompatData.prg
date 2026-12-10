@@ -55,9 +55,7 @@ FUNCTION VfpCompatCreateOrders() AS VOID
 // 5 rows, CustomerId 1..5. The database stays open (current) on return.
 FUNCTION VfpCompatCreateCustomers() AS VOID
     CREATE DATABASE CompatDb
-    // In VFP, CREATE DATABASE also opens the database and makes it current, and
-    // so does OPEN DATABASE. In X# (FoxProCmd.xh) CREATE DATABASE only creates
-    // it and OPEN DATABASE does not make it current, so do both steps explicitly.
+    // CREATE DATABASE opens the new database and makes it current, as in VFP.
     OPEN DATABASE CompatDb
     SET DATABASE TO CompatDb
     IF XSharp.RDD.DbcManager.ActiveDatabase == NULL

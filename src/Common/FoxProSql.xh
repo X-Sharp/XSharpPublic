@@ -41,6 +41,11 @@
 
 #command INSERT [INTO] [<*any*>] => #error <(udc)> : Missing FROM or VALUES clause
 
+// Database-qualified DBC table targets. Keep this before the general name rules.
+#command INSERT INTO <(database)>!<(table)> ( <(f1)> [, <(fn)> ] ) VALUES ( <(v1)> [, <(vn)> ] ) => ;
+    __SqlInsertValues(__SqlResolveDbcInsertTarget(<"database">, <"table">), ;
+        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, { <v1> [, <vn> ] })
+
 #command INSERT INTO <(table)> FROM MEMVAR => ;
     __SqlInsertMemVar(__SqlResolveName(<"table">) )
 

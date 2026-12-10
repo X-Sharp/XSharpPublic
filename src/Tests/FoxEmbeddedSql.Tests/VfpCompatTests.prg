@@ -291,7 +291,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RunInEmbeddedSqlScope({ => TestVfpCompatOrderByExpressionAliasDesc() }, disableOptimizations)
             RETURN
 
-        [Theory(Skip := "Known gap, see TODO.txt [SELECT]: var.property in a SQL expression is resolved as alias.field (Argument error, Invalid fieldname MULTIPLIER); VFP 9 reads it as a property"), InlineData(FALSE), InlineData(TRUE)];
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD ColumnObjectPropertyOfLocal(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestVfpCompatColumnObjectPropertyOfLocal() }, disableOptimizations)
             RETURN
@@ -359,7 +359,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RunInEmbeddedSqlScope({ => TestVfpCompatRightOuterJoinArithmeticColumn() }, disableOptimizations)
             RETURN
 
-        [Theory(Skip := "Known gap, see TODO.txt [SELECT]: var.property in a SQL expression is resolved as alias.field (Argument error, Invalid fieldname MULTIPLIER); VFP 9 reads it as a property"), InlineData(FALSE), InlineData(TRUE)];
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD JoinObjectPropertyInExpression(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestVfpCompatJoinObjectPropertyInExpression() }, disableOptimizations)
             RETURN
@@ -470,7 +470,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RunInEmbeddedSqlScope({ => TestVfpCompatDerivedTableTop() }, disableOptimizations)
             RETURN
 
-        [Theory(Skip := "Known gap, see TODO.txt [DDL/DML]: CREATE DATABASE does not open the database, and OPEN DATABASE does not make it current (FoxProCmd.xh); in VFP 9 both make it current"), InlineData(FALSE), InlineData(TRUE)];
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD CreateAndOpenDatabaseMakeItCurrent(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestVfpCompatCreateAndOpenDatabaseMakeItCurrent() }, disableOptimizations)
             RETURN
@@ -546,7 +546,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RunInEmbeddedSqlScope({ => TestVfpCompatInsertNameExpressionWithColumns() }, disableOptimizations)
             RETURN
 
-        [Theory(Skip := "Known gap, see TODO.txt [DDL/DML]: INSERT INTO database!table (fields) VALUES (...) does not compile; the INSERT rules of FoxProSql.xh match the table with <(table)>, which does not accept name!name (build with VFPCOMPAT_COMPILE_GAPS to see XS1029)"), InlineData(FALSE), InlineData(TRUE)];
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD InsertDatabaseQualifiedTable(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestVfpCompatInsertDatabaseQualifiedTable() }, disableOptimizations)
             RETURN

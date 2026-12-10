@@ -24,6 +24,37 @@ FUNCTION __SqlResolveName(nameSource AS STRING) AS STRING
     ENDIF
     RETURN name
 
+FUNCTION __SqlResolveDbcInsertTarget(databaseName AS STRING, tableName AS STRING) AS STRING
+    VAR database := XSharp.RDD.DbcManager.FindDatabaseByName(databaseName)
+    IF database == NULL_OBJECT
+        VAR databasePath := SqlTableFiles.ResolveDatabasePath(databaseName)
+        IF !File.Exists(databasePath) .OR. !XSharp.RDD.DbcManager.Open(databasePath, TRUE, FALSE, FALSE)
+            THROW Error{"INSERT target database is not open: " + databaseName}
+        ENDIF
+        database := XSharp.RDD.DbcManager.FindDatabase(databasePath)
+    ENDIF
+    IF database == NULL_OBJECT
+        THROW Error{"Could not resolve INSERT target database: " + databaseName}
+    ENDIF
+    VAR dbcTable := database:FindTable(tableName)
+    IF dbcTable == NULL_OBJECT
+        THROW Error{"INSERT target table was not found in database " + databaseName + ": " + tableName}
+    ENDIF
+    VAR tablePath := SqlTableFiles.ResolveDbcTablePath(database, dbcTable, tableName)
+    IF Used(tableName)
+        VAR openRdd := SqlWorkarea.TryGetRdd(tableName)
+        IF openRdd == NULL .OR. !String.Equals(Path.GetFullPath((STRING)openRdd:Info(DBI_FULLPATH, NULL)), ;
+            Path.GetFullPath(tablePath), StringComparison.OrdinalIgnoreCase)
+            THROW Error{"INSERT target alias is already in use: " + tableName}
+        ENDIF
+    ELSE
+        DbUseArea(TRUE, "DBFVFP", tablePath, tableName, TRUE, FALSE)
+        IF !Used(tableName)
+            THROW Error{"Could not open INSERT target table: " + tableName}
+        ENDIF
+    ENDIF
+    RETURN tableName
+
 FUNCTION __SqlDropTable(sTable AS STRING, lRecycle := FALSE AS LOGIC) AS LOGIC
     RETURN FoxEmbeddedSQL.DropTable(sTable, lRecycle)
 

@@ -806,6 +806,231 @@ FUNCTION TestUpdateCascadeRollback() AS VOID
     Xunit.Assert.Equal(2, (INT)FieldGet(2))
     RETURN
 
+FUNCTION TestUpdateCascadeExpressionKeys() AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "update_expression_cascade.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("update_expression_cascade")
+
+    CREATE TABLE ex_parent (id I PRIMARY KEY, code C(8) UNIQUE, amount N(10,3) UNIQUE, ;
+        work_date D UNIQUE, stamp T UNIQUE, price Y UNIQUE, enabled L UNIQUE)
+    INSERT INTO ex_parent VALUES (1, "ab", 2.5, DATE(), DATETIME(), 4.25, FALSE)
+    INSERT INTO ex_parent VALUES (2, "cd", 3.5, DATE() + 30, DATETIME():AddDays(30), 5.25, TRUE)
+    SELECT ex_parent
+    CreateExpressionRiCandidateTag("code_expr", "UPPER(code)")
+    CreateExpressionRiCandidateTag("amt_expr", "amount + 1")
+    CreateExpressionRiCandidateTag("date_expr", "work_date + 1")
+    CreateExpressionRiCandidateTag("stamp_expr", "stamp + 1")
+    CreateExpressionRiCandidateTag("en_expr", "!enabled")
+    GO 1
+    VAR initialDateKey := FieldGet(4) + 1
+    VAR initialStampKey := FieldGet(5) + 1
+
+    CREATE TABLE ex_code (id I PRIMARY KEY, keyvalue C(8) UNIQUE REFERENCES ex_parent TAG code)
+    INSERT INTO ex_code VALUES (1, "AB")
+    CREATE TABLE ex_amount (id I PRIMARY KEY, keyvalue N(10,2) NULL REFERENCES ex_parent TAG amount)
+    INSERT INTO ex_amount VALUES (1, 3.5)
+    INSERT INTO ex_amount VALUES (2, NULL)
+    CREATE TABLE ex_date (id I PRIMARY KEY, keyvalue D NULL REFERENCES ex_parent TAG work_date)
+    INSERT INTO ex_date VALUES (1, initialDateKey)
+    CREATE TABLE ex_stamp (id I PRIMARY KEY, keyvalue T NULL REFERENCES ex_parent TAG stamp)
+    INSERT INTO ex_stamp VALUES (1, initialStampKey)
+    CREATE TABLE ex_price (id I PRIMARY KEY, keyvalue Y NULL REFERENCES ex_parent TAG price)
+    INSERT INTO ex_price VALUES (1, 4.25)
+    CREATE TABLE ex_enabled (id I PRIMARY KEY, keyvalue L NULL REFERENCES ex_parent TAG enabled)
+    INSERT INTO ex_enabled VALUES (1, TRUE)
+    CREATE TABLE ex_grandchild (id I PRIMARY KEY, code C(8) REFERENCES ex_code TAG keyvalue, ;
+        CHECK code != "BAD")
+    INSERT INTO ex_grandchild VALUES (1, "AB")
+
+    SELECT ex_amount
+    INDEX ON keyvalue TAG ref_key
+    SELECT ex_date
+    INDEX ON keyvalue TAG ref_key
+    SELECT ex_stamp
+    INDEX ON keyvalue TAG ref_key
+    SELECT ex_price
+    INDEX ON keyvalue TAG ref_key
+    SELECT ex_enabled
+    INDEX ON keyvalue TAG ref_key
+    SELECT ex_grandchild
+    INDEX ON code TAG ref_key
+
+    VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+    VAR parent := database:FindTable("ex_parent")
+    VAR codeChild := database:FindTable("ex_code")
+    VAR amountChild := database:FindTable("ex_amount")
+    VAR dateChild := database:FindTable("ex_date")
+    VAR stampChild := database:FindTable("ex_stamp")
+    VAR priceChild := database:FindTable("ex_price")
+    VAR enabledChild := database:FindTable("ex_enabled")
+    VAR grandchild := database:FindTable("ex_grandchild")
+    FOREACH VAR tagName IN <STRING>{"code_expr", "amt_expr", "date_expr", "stamp_expr", "en_expr"}
+        MarkRiCandidateTag(parent, tagName)
+    NEXT
+    SetExpressionRiRelation(codeChild, "code_expr", "keyvalue", "CII")
+    SetExpressionRiRelation(amountChild, "amt_expr", "ref_key", "CII")
+    SetExpressionRiRelation(dateChild, "date_expr", "ref_key", "CII")
+    SetExpressionRiRelation(stampChild, "stamp_expr", "ref_key", "CII")
+    SetExpressionRiRelation(priceChild, "price", "ref_key", "CII")
+    SetExpressionRiRelation(enabledChild, "en_expr", "ref_key", "CII")
+    SetExpressionRiRelation(grandchild, "keyvalue", "ref_key", "CII")
+    parent:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_ex_parent()")
+    codeChild:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_ex_code()")
+
+    VAR databaseDirectory := System.IO.Path.GetDirectoryName(databasePath)
+    VAR parentPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, parent:Path))
+    VAR codePath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, codeChild:Path))
+    VAR amountPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, amountChild:Path))
+    VAR datePath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, dateChild:Path))
+    VAR stampPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, stampChild:Path))
+    VAR pricePath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, priceChild:Path))
+    VAR enabledPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, enabledChild:Path))
+    VAR grandchildPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, grandchild:Path))
+    SELECT ex_parent
+    GO 1
+    VAR originalDate := FieldGet(4)
+    VAR originalStamp := FieldGet(5)
+    VAR expectedDate := originalDate + 11
+    VAR expectedStamp := originalStamp + 3
+
+    USE IN ex_grandchild
+    USE IN ex_enabled
+    USE IN ex_price
+    USE IN ex_stamp
+    USE IN ex_date
+    USE IN ex_amount
+    USE IN ex_code
+    USE IN ex_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", codePath, "ex_code_existing", FALSE, FALSE))
+    GO 1
+    VAR codeArea := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", parentPath, "ex_parent", FALSE, FALSE))
+
+    UPDATE ex_parent SET code = "aB" WHERE id = 1
+    Xunit.Assert.True(String.Equals("EX_PARENT", Alias(), StringComparison.OrdinalIgnoreCase))
+    Xunit.Assert.Equal(1u, codeArea:RecNo)
+    Xunit.Assert.Equal("AB", ((STRING)codeArea:GetValue(2)):TrimEnd())
+    AssertNoRiCascadeWorkareas()
+
+    GO 1
+    VAR parentArea := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+    Xunit.Assert.True(parentArea:PutValue(2, "xy"), "Direct RDD updates must cascade expression parent keys")
+    Xunit.Assert.True(String.Equals("EX_PARENT", Alias(), StringComparison.OrdinalIgnoreCase))
+    Xunit.Assert.Equal(1u, codeArea:RecNo)
+    Xunit.Assert.Equal("XY", ((STRING)codeArea:GetValue(2)):TrimEnd())
+    AssertNoRiCascadeWorkareas()
+    USE IN ex_code_existing
+
+    UPDATE ex_parent SET amount = 4.5, work_date = work_date + 10, stamp = stamp + 2, ;
+        price = price + 2 WHERE id = 1
+    AssertUpdateCascadeFieldValue(amountPath, 5.5)
+    AssertUpdateCascadeFieldNull(amountPath, 2u)
+    AssertUpdateCascadeFieldValue(datePath, expectedDate)
+    AssertUpdateCascadeFieldValue(stampPath, expectedStamp)
+    AssertUpdateCascadeFieldValue(pricePath, 6.25)
+    AssertUpdateCascadeFieldValue(enabledPath, TRUE)
+    AssertUpdateCascadeFieldValue(codePath, "XY")
+    AssertUpdateCascadeFieldValue(grandchildPath, "XY")
+
+    SELECT ex_parent
+    GO 1
+    LOCAL lossyAssignmentRejected := FALSE AS LOGIC
+    TRY
+        UPDATE ex_parent SET amount = 4.555 WHERE id = 1
+    CATCH
+        lossyAssignmentRejected := TRUE
+    END TRY
+    Xunit.Assert.True(lossyAssignmentRejected, "A child numeric field must reject a rounded cascade key")
+    GO 1
+    Xunit.Assert.True(ValueSame(4.5, FieldGet(3)), "A lossy cascade must restore the parent row")
+    AssertUpdateCascadeFieldValue(amountPath, 5.5)
+    AssertUpdateCascadeFieldNull(amountPath, 2u)
+
+    SELECT ex_parent
+    LOCAL descendantFailureRejected := FALSE AS LOGIC
+    TRY
+        UPDATE ex_parent SET code = "bad" WHERE id = 1
+    CATCH
+        descendantFailureRejected := TRUE
+    END TRY
+    Xunit.Assert.True(descendantFailureRejected, "A descendant CHECK failure must reject the expression-key update")
+    SELECT ex_parent
+    GO 1
+    Xunit.Assert.Equal("xy", ((STRING)FieldGet(2)):TrimEnd())
+    AssertUpdateCascadeFieldValue(codePath, "XY")
+    AssertUpdateCascadeFieldValue(grandchildPath, "XY")
+    Xunit.Assert.False(System.IO.File.Exists(databasePath + ".xsharp-txn"))
+    AssertNoRiCascadeWorkareas()
+
+    CREATE TABLE ex_self_parent (id I PRIMARY KEY)
+    CREATE TABLE ex_self (id I PRIMARY KEY, parent_id I NULL REFERENCES ex_self_parent)
+    INSERT INTO ex_self VALUES (1, NULL)
+    INSERT INTO ex_self VALUES (2, 2)
+    INSERT INTO ex_self VALUES (3, 3)
+    SELECT ex_self
+    INDEX ON parent_id TAG parent_id
+    CreateExpressionRiCandidateTag("id_expr", "id + 1")
+    VAR selfTable := database:FindTable("ex_self")
+    MarkRiCandidateTag(selfTable, "id_expr")
+    VAR selfRelation := selfTable:Relations[0]
+    selfRelation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedTable, selfTable:ObjectName)
+    selfRelation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedTag, "id_expr")
+    selfRelation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedChild, "parent_id")
+    selfRelation:RIInfo := "CII"
+    selfTable:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_ex_self()")
+    VAR selfPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, selfTable:Path))
+    USE IN ex_self
+    USE IN ex_self_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", selfPath, "ex_self", FALSE, FALSE))
+    UPDATE ex_self SET id = 10 WHERE id = 1
+    GO 2
+    Xunit.Assert.True((INT)FieldGet(2) == 11, "Expression self-cascades must update a direct child key")
+    GO 3
+    Xunit.Assert.Equal(3, (INT)FieldGet(2))
+    AssertNoRiCascadeWorkareas()
+
+    CREATE TABLE ex_logic_parent (id I PRIMARY KEY, enabled L UNIQUE)
+    INSERT INTO ex_logic_parent VALUES (1, FALSE)
+    SELECT ex_logic_parent
+    CreateExpressionRiCandidateTag("en_expr", "!enabled")
+    CREATE TABLE ex_logic_child (id I PRIMARY KEY, keyvalue L NULL REFERENCES ex_logic_parent TAG enabled)
+    INSERT INTO ex_logic_child VALUES (1, TRUE)
+    SELECT ex_logic_child
+    INDEX ON keyvalue TAG ref_key
+    VAR logicParent := database:FindTable("ex_logic_parent")
+    VAR logicChild := database:FindTable("ex_logic_child")
+    MarkRiCandidateTag(logicParent, "en_expr")
+    SetExpressionRiRelation(logicChild, "en_expr", "ref_key", "CII")
+    logicParent:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_ex_logic_parent()")
+    VAR logicParentPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, logicParent:Path))
+    VAR logicChildPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, logicChild:Path))
+    USE IN ex_logic_child
+    USE IN ex_logic_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", logicParentPath, "ex_logic_parent", FALSE, FALSE))
+    UPDATE ex_logic_parent SET enabled = TRUE WHERE id = 1
+    AssertUpdateCascadeFieldValue(logicChildPath, FALSE)
+    AssertNoRiCascadeWorkareas()
+    RETURN
+
+FUNCTION AssertUpdateCascadeFieldValue(path AS STRING, expected AS OBJECT) AS VOID
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", path, "ri_update_value_check", FALSE, FALSE))
+    GO 1
+    VAR actual := FieldGet(2)
+    Xunit.Assert.True(ValueSame(expected, actual), "Cascade field value mismatch. Expected " + ;
+        IIF(expected == NULL, "<NULL>", expected:ToString()) + ", got " + ;
+        IIF(actual == NULL, "<NULL>", actual:ToString()))
+    DbCloseArea()
+    RETURN
+
+FUNCTION AssertUpdateCascadeFieldNull(path AS STRING, recordNumber AS DWORD) AS VOID
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", path, "ri_update_null_check", FALSE, FALSE))
+    GO recordNumber
+    VAR actual := FieldGet(2)
+    Xunit.Assert.True(IsNull(actual), "An unrelated nullable key must remain NULL")
+    DbCloseArea()
+    RETURN
+
 FUNCTION TestDeleteCascade() AS VOID
     VAR databasePath := System.IO.Path.Combine(SetDefault(), "delete_cascade.dbc")
     Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))

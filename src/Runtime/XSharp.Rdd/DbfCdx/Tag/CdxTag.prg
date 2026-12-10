@@ -243,6 +243,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:EncodeRiSearchKey(rightValue, rightKey)
             RETURN SELF:__Compare(leftKey, rightKey, SELF:_keySize, 0, 0) == 0
 
+        INTERNAL METHOD UsesField(fieldNumber AS INT) AS LOGIC
+            RETURN SELF:_indexedFields != NULL .AND. SELF:_indexedFields:Contains(fieldNumber)
+
         PRIVATE METHOD FindLiveRiRecords(value AS OBJECT, records AS List<DWORD>) AS LOGIC
             VAR key := BYTE[]{SELF:_keySize}
             SELF:EncodeRiSearchKey(value, key)

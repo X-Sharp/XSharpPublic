@@ -88,28 +88,30 @@ separately, so earlier successful rows remain deleted if a later row fails.
 
 ### VFP Cascade Update
 
-With the stock VFP RI Builder Update trigger, DBFVFP cascades parent-key changes
-through separate and self-referential DBC tables for direct Integer and fixed
-Character keys. Cascades continue through additional tables when each affected
-parent table has its matching stock Update trigger. The parent tag must be a
-candidate tag, and the relationship tags must be direct, nonconditional field
-tags.
+The stock VFP RI Builder Update trigger cascades parent-key changes through
+separate and self-referential DBC tables for direct Integer and fixed Character
+keys. Cascades continue through additional tables when each affected parent
+table has its matching stock Update trigger. VFP relations use direct,
+nonconditional field tags, with a candidate parent tag.
 
 X# journals the root parent-record update and its cascaded child changes as one
 transaction. If a cascade step fails, all changes for that parent row are rolled
 back. A multi-record SQL UPDATE handles each parent row separately, so earlier
 successful rows remain updated if a later row fails.
 
-Cascade Update remains limited to direct, nonconditional field tags. Updating
-an arbitrary child expression cannot be applied safely because the expression
-does not identify which underlying field value to write. Custom triggers and
-stored procedure execution remain outside RI support. Restrict-only checks
-observe related tables at the time of the write and do not provide a transaction
-across tables or processes. Nullable-key update behavior has not been verified
-against VFP 9. VFP 9 can create a self-referential `REFERENCES` relation in
-`CREATE TABLE`; X#'s embedded SQL currently requires the referenced table to
-exist before that statement, so self-referential DBC relations must be created
-elsewhere.
+X# also supports a nonconditional candidate parent expression tag as an
+extension to the stock RI Builder behavior. The child relation tag must still
+refer to a direct field. X# stages the new parent key in that field and proceeds
+only when the field round-trips to the same CDX key; this supports direct child
+field types when the assignment preserves the key without truncation or
+precision loss. A child expression tag cannot be updated safely because it does
+not identify which underlying field value to write. Custom triggers and stored
+procedure execution remain outside RI support. Restrict-only checks observe
+related tables at the time of the write and do not provide a transaction across
+tables or processes. Nullable-key update behavior has not been verified against
+VFP 9. VFP 9 can create a self-referential `REFERENCES` relation with `CREATE TABLE`;
+X#'s embedded SQL currently requires the referenced table to exist before that
+statement, so self-referential DBC relations must be created elsewhere.
 
 ## String equality with SET ANSI and SET EXACT
 

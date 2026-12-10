@@ -781,7 +781,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                 VAR workareas := RuntimeState.DataSession
                 operationContext := DbcRiWriteContext{SELF, workareas:CurrentWorkareaNO}
                 ownsContext := TRUE
-                SELF:PrepareUpdateCascadeAreas(operationContext, SELF:GetCascadeColumns(), HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
+                SELF:PrepareUpdateCascadeAreas(operationContext, SELF:GetCascadeTags(), HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
                 writeTransaction := DbcWriteTransaction{}:Begin(SELF:oDbcTable:Database:FileName, operationContext:GetParticipants())
                 ownsTransaction := TRUE
             ENDIF
@@ -794,24 +794,27 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             SELF:ValidateCandidateKeys(SELF:RecNo)
             SELF:ValidateRestrictInsert(TRUE)
             SELF:ValidateParentRestriction(SELF:_restrictUpdate, TRUE)
-            VAR cascadeColumns := SELF:GetChangedCascadeColumns()
-            IF cascadeColumns:Count != 0
+            VAR cascadeTags := SELF:GetChangedCascadeTags()
+            IF cascadeTags:Count != 0
                 IF writeTransaction == NULL
                     VAR workareas := RuntimeState.DataSession
                     operationContext := DbcRiWriteContext{SELF, workareas:CurrentWorkareaNO}
                     ownsContext := TRUE
-                    SELF:PrepareUpdateCascadeAreas(operationContext, cascadeColumns, HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
+                    SELF:PrepareUpdateCascadeAreas(operationContext, cascadeTags, HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
                     writeTransaction := DbcWriteTransaction{}:Begin(SELF:oDbcTable:Database:FileName, operationContext:GetParticipants())
                     ownsTransaction := TRUE
                 ENDIF
-                FOREACH VAR column IN cascadeColumns
-                    VAR oldValue := column:GetValue(SELF:_RecordBuffer)
-                    VAR newValue := column:GetValue(SELF:_ruleBuffer)
-                    IF operationContext:MarkUpdate(SELF, SELF:RecNo, column:Ordinal, newValue)
+                FOREACH VAR tag IN cascadeTags
+                    VAR oldValue := SELF:GetRiKeyValue(tag, SELF:_RecordBuffer)
+                    VAR newValue := SELF:GetRiKeyValue(tag, SELF:_ruleBuffer)
+                    IF operationContext:MarkCascadeUpdate(SELF, SELF:RecNo, tag, newValue)
+                        FOREACH VAR column IN SELF:GetChangedCascadeSourceColumns(tag)
+                            operationContext:MarkUpdate(SELF, SELF:RecNo, column:Ordinal, column:GetValue(SELF:_ruleBuffer))
+                        NEXT
                         IF hasSelfCascade
-                            cascadeChanges:Add(DbcRiUpdateChange{column, oldValue, newValue})
+                            cascadeChanges:Add(DbcRiUpdateChange{tag, oldValue, newValue})
                         ENDIF
-                        SELF:UpdateCascadeChildren(column, oldValue, newValue, operationContext, writeTransaction, FALSE)
+                        SELF:UpdateCascadeChildren(tag, oldValue, newValue, operationContext, writeTransaction, FALSE)
                     ENDIF
                 NEXT
             ENDIF
@@ -833,7 +836,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                 indexWrite?:Dispose()
                 indexWrite := NULL
                 FOREACH VAR change IN cascadeChanges
-                    SELF:UpdateCascadeChildren(change:Column, change:OldValue, change:NewValue, ;
+                    SELF:UpdateCascadeChildren(change:Tag, change:OldValue, change:NewValue, ;
                         operationContext, writeTransaction, TRUE)
                 NEXT
             ENDIF
@@ -910,31 +913,55 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         ENDIF
         RETURN
 
-    PRIVATE METHOD GetChangedCascadeColumns() AS List<DbfColumn>
-        VAR changed := List<DbfColumn>{}
+    PRIVATE METHOD GetChangedCascadeTags() AS List<CdxTag>
+        VAR changed := List<CdxTag>{}
         IF SELF:_cascadeUpdate == NULL .OR. SELF:_ruleBuffer == NULL
             RETURN changed
         ENDIF
-        FOREACH VAR column IN SELF:GetCascadeColumns()
-            IF !Object.Equals(column:GetValue(SELF:_RecordBuffer), column:GetValue(SELF:_ruleBuffer))
-                changed:Add(column)
+        FOREACH VAR tag IN SELF:GetCascadeTags()
+            VAR oldValue := SELF:GetRiKeyValue(tag, SELF:_RecordBuffer)
+            VAR newValue := SELF:GetRiKeyValue(tag, SELF:_ruleBuffer)
+            IF !tag:RiKeysEqual(oldValue, newValue)
+                changed:Add(tag)
             ENDIF
         NEXT
         RETURN changed
 
-    PRIVATE METHOD GetCascadeColumns() AS List<DbfColumn>
-        VAR columns := List<DbfColumn>{}
+    PRIVATE METHOD GetCascadeTags() AS List<CdxTag>
+        VAR tags := List<CdxTag>{}
         IF SELF:_cascadeUpdate == NULL
-            RETURN columns
+            RETURN tags
         ENDIF
-        VAR seen := HashSet<INT>{}
+        VAR seen := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
         FOREACH VAR rule IN SELF:_cascadeUpdate
             VAR tag := SELF:RequireRiTag(rule:Key:ParentTag)
-            VAR column := SELF:RequireRiColumn(tag)
             IF !tag:Candidate .OR. tag:IsConditional
                 THROW Error{"Invalid referential integrity parent tag: " + tag:OrderName}
             ENDIF
-            IF seen:Add(column:Ordinal)
+            IF seen:Add(tag:OrderName)
+                tags:Add(tag)
+            ENDIF
+        NEXT
+        RETURN tags
+
+    PRIVATE METHOD GetCascadeTagsForField(fieldNumber AS INT) AS List<CdxTag>
+        VAR tags := List<CdxTag>{}
+        FOREACH VAR tag IN SELF:GetCascadeTags()
+            IF tag:UsesField(fieldNumber)
+                tags:Add(tag)
+            ENDIF
+        NEXT
+        RETURN tags
+
+    PRIVATE METHOD GetChangedCascadeSourceColumns(tag AS CdxTag) AS List<DbfColumn>
+        VAR columns := List<DbfColumn>{}
+        IF SELF:_ruleBuffer == NULL
+            RETURN columns
+        ENDIF
+        FOREACH VAR field IN SELF:_Fields
+            IF field IS DbfColumn VAR column .AND. tag:UsesField(column:Ordinal) .AND. ;
+                !Object.Equals(SELF:GetRiColumnValue(column, SELF:_RecordBuffer), ;
+                    SELF:GetRiColumnValue(column, SELF:_ruleBuffer))
                 columns:Add(column)
             ENDIF
         NEXT
@@ -1033,19 +1060,17 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             END TRY
         END TRY
 
-    PRIVATE METHOD PrepareUpdateCascadeAreas(context AS DbcRiWriteContext, changedColumns AS List<DbfColumn>, ;
+    PRIVATE METHOD PrepareUpdateCascadeAreas(context AS DbcRiWriteContext, changedTags AS List<CdxTag>, ;
         visited AS HashSet<STRING>) AS VOID
-        IF SELF:_cascadeUpdate == NULL .OR. changedColumns:Count == 0
+        IF SELF:_cascadeUpdate == NULL .OR. changedTags:Count == 0
             RETURN
         ENDIF
         VAR path := Path.GetFullPath(SELF:FileName)
-        VAR pending := List<DbfColumn>{}
-        VAR changedOrdinals := HashSet<INT>{}
-        FOREACH VAR column IN changedColumns
-            VAR key := path + "|" + column:Ordinal:ToString()
+        VAR pending := List<CdxTag>{}
+        FOREACH VAR tag IN changedTags
+            VAR key := path + "|" + tag:OrderName
             IF visited:Add(key)
-                pending:Add(column)
-                changedOrdinals:Add(column:Ordinal)
+                pending:Add(tag)
             ENDIF
         NEXT
         IF pending:Count == 0
@@ -1056,8 +1081,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         TRY
             FOREACH VAR rule IN SELF:_cascadeUpdate
                 VAR parentTag := SELF:RequireRiTag(rule:Key:ParentTag)
-                VAR parentColumn := SELF:RequireRiColumn(parentTag)
-                IF !changedOrdinals:Contains(parentColumn:Ordinal)
+                IF !pending:Any({tag => String.Equals(tag:OrderName, parentTag:OrderName, StringComparison.OrdinalIgnoreCase)})
                     LOOP
                 ENDIF
                 IF !parentTag:Candidate .OR. parentTag:IsConditional
@@ -1068,12 +1092,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                 VAR childTag := childArea:RequireRiTag(rule:Key:ChildTag)
                 VAR childColumn := childArea:RequireRiColumn(childTag)
                 IF childTag:IsConditional .OR. (!childTag:Candidate .AND. childTag:Unique) .OR. ;
-                    childColumn:FieldType != parentColumn:FieldType
+                    childTag:KeyType != parentTag:KeyType
                     THROW Error{"Incompatible referential integrity tag: " + rule:Key:ChildTag}
                 ENDIF
-                VAR childColumns := List<DbfColumn>{}
-                childColumns:Add(childColumn)
-                childArea:PrepareUpdateCascadeAreas(context, childColumns, visited)
+                childArea:PrepareUpdateCascadeAreas(context, childArea:GetCascadeTagsForField(childColumn:Ordinal), visited)
                 workareas:CurrentWorkareaNO := previous
             NEXT
         FINALLY
@@ -1081,7 +1103,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         END TRY
         RETURN
 
-    PRIVATE METHOD UpdateCascadeChildren(parentColumn AS DbfColumn, oldValue AS OBJECT, newValue AS OBJECT, ;
+    PRIVATE METHOD UpdateCascadeChildren(parentTag AS CdxTag, oldValue AS OBJECT, newValue AS OBJECT, ;
         context AS DbcRiWriteContext, transaction AS DbcWriteTransactionScope, selfRelations AS LOGIC) AS VOID
         IF oldValue == NULL .OR. oldValue == DBNull.Value
             RETURN
@@ -1094,8 +1116,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                     LOOP
                 ENDIF
                 VAR tag := SELF:RequireRiTag(rule:Key:ParentTag)
-                VAR column := SELF:RequireRiColumn(tag)
-                IF column:Ordinal != parentColumn:Ordinal
+                IF !String.Equals(tag:OrderName, parentTag:OrderName, StringComparison.OrdinalIgnoreCase)
                     LOOP
                 ENDIF
                 IF !tag:Candidate .OR. tag:IsConditional
@@ -1113,7 +1134,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                 VAR childTag := childArea:RequireRiTag(rule:Key:ChildTag)
                 VAR childColumn := childArea:RequireRiColumn(childTag)
                 IF childTag:IsConditional .OR. (!childTag:Candidate .AND. childTag:Unique) .OR. ;
-                    childColumn:FieldType != column:FieldType
+                    childTag:KeyType != tag:KeyType
                     THROW Error{"Incompatible referential integrity tag: " + rule:Key:ChildTag}
                 ENDIF
                 IF oldValue IS STRING VAR oldText .AND. oldText:TrimEnd(c' '):Length > childColumn:Length
@@ -1129,6 +1150,9 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                     ENDIF
                     IF newValue IS STRING VAR newText .AND. newText:TrimEnd(c' '):Length > childColumn:Length
                         THROW Error{"Cascade update key does not fit in " + childColumn:ColumnName}
+                    ENDIF
+                    IF !childArea:CanStoreCascadeKey(childColumn, childTag, tag, newValue)
+                        THROW Error{"Cascade update key cannot be stored without changing its value in " + childColumn:ColumnName}
                     ENDIF
                     LOCAL assigned := FALSE AS LOGIC
                     LOCAL updated := FALSE AS LOGIC
@@ -1383,7 +1407,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
 
     PRIVATE METHOD RequireRiColumn(tag AS CdxTag) AS DbfColumn
         VAR column := SELF:FindRiColumn(tag)
-        IF column == NULL .OR. (column:FieldType != DbFieldType.Integer .AND. column:FieldType != DbFieldType.Character)
+        IF column == NULL
             THROW Error{"Unsupported referential integrity key: " + tag:Expression}
         ENDIF
         RETURN column
@@ -1397,14 +1421,23 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
 
     PRIVATE METHOD GetRiKeyValue(tag AS CdxTag, recordBuffer AS BYTE[]) AS OBJECT
         VAR column := SELF:FindRiColumn(tag)
-        IF column != NULL
+        IF column != NULL .AND. SELF:_NullColumn == NULL
             RETURN column:GetValue(recordBuffer)
         ENDIF
         VAR previousRuleBuffer := SELF:_ruleBuffer
+        VAR previousValueBuffer := IIF(previousRuleBuffer != NULL, previousRuleBuffer, SELF:_RecordBuffer)
+        IF column != NULL
+            TRY
+                SELF:_NullColumn:GetValue(recordBuffer)
+                RETURN column:GetValue(recordBuffer)
+            FINALLY
+                SELF:_NullColumn:GetValue(previousValueBuffer)
+            END TRY
+        ENDIF
         VAR workareas := RuntimeState.DataSession
         VAR previousWorkarea := workareas:CurrentWorkareaNO
-        SELF:_ruleBuffer := recordBuffer
         TRY
+            SELF:_ruleBuffer := recordBuffer
             workareas:CurrentWorkareaNO := SELF:Area
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(recordBuffer)
@@ -1413,6 +1446,44 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         FINALLY
             SELF:_ruleBuffer := previousRuleBuffer
             workareas:CurrentWorkareaNO := previousWorkarea
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(previousValueBuffer)
+            ENDIF
+        END TRY
+
+    PRIVATE METHOD GetRiColumnValue(column AS DbfColumn, recordBuffer AS BYTE[]) AS OBJECT
+        VAR previousValueBuffer := IIF(SELF:_ruleBuffer != NULL, SELF:_ruleBuffer, SELF:_RecordBuffer)
+        TRY
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(recordBuffer)
+            ENDIF
+            RETURN column:GetValue(recordBuffer)
+        FINALLY
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(previousValueBuffer)
+            ENDIF
+        END TRY
+
+    PRIVATE METHOD CanStoreCascadeKey(column AS DbfColumn, childTag AS CdxTag, parentTag AS CdxTag, ;
+        value AS OBJECT) AS LOGIC
+        VAR buffer := (BYTE[])SELF:_RecordBuffer:Clone()
+        VAR previousValueBuffer := IIF(SELF:_ruleBuffer != NULL, SELF:_ruleBuffer, SELF:_RecordBuffer)
+        TRY
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(buffer)
+            ENDIF
+            IF !column:PutValue(value, buffer)
+                RETURN FALSE
+            ENDIF
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:PutValue(0, buffer)
+            ENDIF
+            VAR storedValue := column:GetValue(buffer)
+            RETURN parentTag:RiKeysEqual(value, storedValue) .AND. childTag:RiKeysEqual(value, storedValue)
+        FINALLY
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(previousValueBuffer)
+            ENDIF
         END TRY
 
     PRIVATE METHOD HasRiParent(relation AS DbcRelation, childTag AS CdxTag, value AS OBJECT) AS LOGIC
@@ -1569,12 +1640,12 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
 END CLASS
 
 INTERNAL SEALED CLASS DbcRiUpdateChange
-    INTERNAL PROPERTY Column AS DbfColumn AUTO
+    INTERNAL PROPERTY Tag AS CdxTag AUTO
     INTERNAL PROPERTY OldValue AS OBJECT AUTO
     INTERNAL PROPERTY NewValue AS OBJECT AUTO
 
-    INTERNAL CONSTRUCTOR(column AS DbfColumn, oldValue AS OBJECT, newValue AS OBJECT)
-        SELF:Column := column
+    INTERNAL CONSTRUCTOR(tag AS CdxTag, oldValue AS OBJECT, newValue AS OBJECT)
+        SELF:Tag := tag
         SELF:OldValue := oldValue
         SELF:NewValue := newValue
         RETURN
@@ -1603,6 +1674,7 @@ INTERNAL SEALED CLASS DbcRiWriteContext
     INTERNAL PROPERTY Positions AS Dictionary<STRING,DbcRiWorkareaPosition> AUTO
     INTERNAL PROPERTY VisitedRows AS HashSet<STRING> AUTO
     INTERNAL PROPERTY UpdatedValues AS Dictionary<STRING,OBJECT> AUTO
+    INTERNAL PROPERTY CascadeUpdates AS Dictionary<STRING,OBJECT> AUTO
 
     INTERNAL CONSTRUCTOR(root AS DBFVFP, previousArea AS DWORD)
         SELF:RootArea := root
@@ -1613,6 +1685,7 @@ INTERNAL SEALED CLASS DbcRiWriteContext
         SELF:Positions := Dictionary<STRING,DbcRiWorkareaPosition>{StringComparer.OrdinalIgnoreCase}
         SELF:VisitedRows := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
         SELF:UpdatedValues := Dictionary<STRING,OBJECT>{StringComparer.OrdinalIgnoreCase}
+        SELF:CascadeUpdates := Dictionary<STRING,OBJECT>{StringComparer.OrdinalIgnoreCase}
         SELF:AddArea(root, FALSE)
         RETURN
 
@@ -1661,6 +1734,18 @@ INTERNAL SEALED CLASS DbcRiWriteContext
         VAR key := Path.GetFullPath(area:FileName):ToUpperInvariant() + "|" + ;
             recordNumber:ToString() + "|" + ordinal:ToString()
         SELF:UpdatedValues:Add(key, value)
+        RETURN TRUE
+
+    INTERNAL METHOD MarkCascadeUpdate(area AS DBFVFP, recordNumber AS DWORD, tag AS CdxTag, value AS OBJECT) AS LOGIC
+        VAR key := Path.GetFullPath(area:FileName):ToUpperInvariant() + "|" + ;
+            recordNumber:ToString() + "|" + tag:OrderName
+        IF SELF:CascadeUpdates:TryGetValue(key, OUT VAR existing)
+            IF !tag:RiKeysEqual(existing, value)
+                THROW Error{"Conflicting referential integrity key values for " + area:FileName + "." + tag:OrderName}
+            ENDIF
+            RETURN FALSE
+        ENDIF
+        SELF:CascadeUpdates:Add(key, value)
         RETURN TRUE
 
     INTERNAL METHOD RestoreAndClose() AS VOID

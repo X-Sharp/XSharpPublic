@@ -488,6 +488,75 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void Funcproc_SignatureModifiersAndBody()
+        {
+            // the signature, the modifiers and the calling convention have the function's node as their origin
+            var ctxs = All<XP.FuncprocContext>(Bridge(
+                "STATIC FUNCTION F<T>(a AS T) AS T WHERE T IS CLASS => a\r\nFUNCTION G(a AS INT) AS INT PASCAL\r\nRETURN a\r\n")).ToList();
+            var ctx = ctxs[0];
+            var o = ctx.XsOrigin!;
+            var f = o.Red<FunctionDeclarationSyntax>();
+            Assert.Same(ctx.Sig, o.Own<XP.SignatureContext>(XsRole.Signature));
+            Assert.Same(ctx.Modifiers, o.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers));
+            Assert.Same(o.Green, ctx.Sig.XsOrigin!.Green);
+            Assert.Same(o.Green, ctx.Modifiers.XsOrigin!.Green);
+            Assert.Null(ctx.CC);
+            var g = ctxs[1];
+            Assert.Same(g.XsOrigin!.Green, g.CC.XsOrigin!.Green);
+            Assert.Same(g.CC, g.XsOrigin!.Context<XP.CallingconventionContext>(g.XsOrigin!.Red<FunctionDeclarationSyntax>().CallingConvention));
+            Assert.Same(g.Sig.Stop, g.XsOrigin!.Token(XsSignature.Of(g.XsOrigin!.Red<FunctionDeclarationSyntax>()).LastToken));
+            Assert.Same(ctx.Id, o.Context<XP.IdentifierContext>(f.Identifier));
+            Assert.Same(ctx.TypeParameters, o.Context<XP.TypeparametersContext>(f.TypeParameterList!));
+            Assert.Same(ctx.ParamList, o.Context<XP.ParameterListContext>(f.ParameterList!));
+            Assert.Same(ctx.ReturnType, o.Context<XP.DatatypeContext>(f.ReturnType!));
+            Assert.Same(ctx._ConstraintsClauses[0], o.Context<XP.TypeparameterconstraintsclauseContext>(f.ConstraintClauses[0]));
+            Assert.Same(ctx.Sig.ExpressionBody, o.Context<XP.ExpressionContext>(f.ExpressionBody!.Expression));
+            Assert.Same(ctx.end, o.Context<XP.EosContext>(f.Eos));
+            Assert.Same(ctx.StmtBlk, o.Context<XP.StatementBlockContext>(f.Body));
+            Assert.Same(ctx.Sig.Stop, o.Token(XsSignature.Of(f).LastToken));
+        }
+
+        [Fact]
+        public void Funcproc_InitExitAndSignatureStop()
+        {
+            var ctxs = All<XP.FuncprocContext>(Bridge(
+                "PROCEDURE P _INIT1\r\nRETURN\r\nFUNCTION G(x AS INT, y) AS INT\r\nRETURN x\r\nFUNCTION H<T>() CLIPPER\r\nRETURN NIL\r\n")).ToList();
+            var o = ctxs[0].XsOrigin!;
+            var p = o.Red<FunctionDeclarationSyntax>();
+            Assert.Same(ctxs[0].InitExit, o.Token(p.InitExitClause));
+            Assert.Null(ctxs[0].Sig.ParamList);
+            Assert.Same(ctxs[0].Sig.Stop, o.Token(XsSignature.Of(p).LastToken));
+            foreach (var ctx in ctxs.Skip(1))
+            {
+                Assert.Same(ctx.Sig.Stop, ctx.XsOrigin!.Token(XsSignature.Of(ctx.XsOrigin!.Red<FunctionDeclarationSyntax>()).LastToken));
+            }
+        }
+
+        [Fact]
+        public void LocalFunction_StatementAndDeclaration()
+        {
+            // the statement and the declaration are both built from the local function node
+            var stmts = All<XP.LocalFunctionStmtContext>(Bridge(
+                "FUNCTION F() AS VOID\r\nUNSAFE LOCAL FUNCTION G(x AS INT) AS INT\r\nRETURN x\r\nEND FUNCTION\r\nLOCAL PROCEDURE H(y)\r\nEND PROCEDURE\r\n")).ToList();
+            var stmt = stmts[0];
+            var o = stmt.XsOrigin!;
+            var lf = o.Red<LocalFunctionStatementSyntax>();
+            var decl = stmt.Decl;
+            Assert.Same(decl, o.Own<XP.LocalfuncprocContext>(XsRole.Declaration));
+            Assert.Same(o.Green, decl.XsOrigin!.Green);
+            Assert.Same(decl.Modifiers, o.Own<XP.LocalfuncprocModifiersContext>(XsRole.Modifiers));
+            Assert.Same(decl.Sig, o.Own<XP.SignatureContext>(XsRole.Signature));
+            Assert.Same(decl.Id, o.Context<XP.IdentifierContext>(lf.Identifier));
+            Assert.Same(decl.ReturnType, o.Context<XP.DatatypeContext>(lf.ReturnType!));
+            Assert.Same(decl.end, o.Context<XP.EosContext>(lf.Eos));
+            Assert.Same(decl.StmtBlk, o.Context<XP.StatementBlockContext>(lf.Body));
+            Assert.Same(decl.Sig.Stop, o.Token(XsSignature.Of(lf).LastToken));
+            var o1 = stmts[1].XsOrigin!;
+            Assert.Null(stmts[1].Decl.Modifiers);
+            Assert.Same(stmts[1].Decl.Sig.Stop, o1.Token(XsSignature.Of(o1.Red<LocalFunctionStatementSyntax>()).LastToken));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

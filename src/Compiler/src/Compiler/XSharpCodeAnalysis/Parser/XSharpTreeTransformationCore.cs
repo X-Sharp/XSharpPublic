@@ -5143,7 +5143,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Local Functions
         public override void EnterLocalfuncproc([NotNull] XP.LocalfuncprocContext context)
         {
-            if (context.T.Token.Type == XP.PROCEDURE)
+            var keyword = context.XsOrigin != null ? LocalfuncprocKeyword(context.XsOrigin) : context.T.Token;
+            if (keyword.Type == XP.PROCEDURE)
             {
                 context.Data.MustBeVoid = true;
             }
@@ -5151,37 +5152,48 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitLocalfuncproc([NotNull] XP.LocalfuncprocContext context)
         {
-            context.SetSequencePoint(context.T.Token, context.end.Stop);
-            var isprocedure = context.T.Token.Type == XP.PROCEDURE;
+            if (context.XsOrigin != null)
+            {
+                LowerLocalfuncproc(context, context.XsOrigin);
+                return;
+            }
+            PutLocalfuncproc(context, MemberParts.Of(context));
+        }
+
+        /// <summary>The local function statement of a local function or procedure from its parts (<see cref="MemberParts"/>).</summary>
+        private void PutLocalfuncproc(XP.LocalfuncprocContext context, MemberParts parts)
+        {
+            context.SetSequencePoint(parts.Keyword, parts.End.Stop);
+            var isprocedure = parts.Keyword.Type == XP.PROCEDURE;
             SyntaxListBuilder modifiers = _pool.Allocate();
             modifiers.Add(SyntaxFactory.MakeToken(SyntaxKind.PrivateKeyword));
-            if (context.Modifiers != null)
+            if (parts.Modifiers != null)
             {
-                var list = context.Modifiers.GetList<SyntaxToken>();
+                var list = parts.Modifiers.GetList<SyntaxToken>();
                 modifiers.AddRange(list);
             }
             var mods = modifiers.ToList();
-            var parameters = getParameters(context.ParamList);
-            var nobody = context.Sig.ExpressionBody != null;
+            var parameters = getParameters(parts.ParamList);
+            var nobody = parts.ExpressionBody != null;
             var body = nobody ? null : processEntityBody(context);
-            var expressionBody = GetExpressionBody(context.Sig.ExpressionBody);
-            var returntype = isprocedure ? VoidType : context.ReturnType.Get<TypeSyntax>();
+            var expressionBody = GetExpressionBody(parts.ExpressionBody);
+            var returntype = isprocedure ? VoidType : parts.ReturnType.Get<TypeSyntax>();
             returntype.XCanBeVoStruct = true;
-            var id = context.Id.Get<SyntaxToken>();
+            var id = parts.Id.Get<SyntaxToken>();
             SyntaxList<AttributeListSyntax> attributes = default;
             ImplementClipperAndPSZ(context, ref attributes, ref parameters, ref body, ref returntype);
             if (!isprocedure)
             {
-                body = AddMissingReturnStatement(body, context.StmtBlk, returntype);
+                body = AddMissingReturnStatement(body, parts.StmtBlk, returntype);
             }
             var localfuncdecl = _syntaxFactory.LocalFunctionStatement(
                 attributeLists: default,
                 modifiers: mods,
                 returnType: returntype,
                 identifier: id,
-                typeParameterList: getTypeParameters(context.TypeParameters),
+                typeParameterList: getTypeParameters(parts.TypeParameters),
                 parameterList: parameters,
-                constraintClauses: getTypeConstraints(context._ConstraintsClauses),
+                constraintClauses: getTypeConstraints(parts.Constraints),
                 body: body,
                 expressionBody: expressionBody,
                 semicolonToken: SyntaxFactory.SemicolonToken);
@@ -5191,6 +5203,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         // This is actually a statement rule but it logically belongs to the local functions
         public override void ExitLocalFunctionStmt([NotNull] XP.LocalFunctionStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerLocalFunctionStmt(context, context.XsOrigin);
+                return;
+            }
             context.Put(context.Decl.Get<StatementSyntax>());
         }
 
@@ -5485,8 +5502,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitFuncprocModifiers([NotNull] XP.FuncprocModifiersContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerFuncprocModifiers(context, context.XsOrigin);
+                return;
+            }
+            PutFuncprocModifiers(context, context._Tokens);
+        }
+
+        /// <summary>The C# modifiers of a function, procedure, DEFINE, GLOBAL or DLL declaration from its modifier tokens.</summary>
+        private void PutFuncprocModifiers(XP.FuncprocModifiersContext context, IList<IToken> tokens)
+        {
             SyntaxListBuilder modifiers = _pool.Allocate();
-            AddUniqueModifiers(modifiers, context._Tokens, false, false);
+            AddUniqueModifiers(modifiers, tokens, false, false);
             if (context.ExternToken != null)
             {
                 AddUniqueModifiers(modifiers, new[] { context.ExternToken }, false, false);
@@ -5511,8 +5539,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitLocalfuncprocModifiers([NotNull] XP.LocalfuncprocModifiersContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                PutLocalfuncprocModifiers(context, ModifierTokens(context.XsOrigin));
+                return;
+            }
+            PutLocalfuncprocModifiers(context, context._Tokens);
+        }
+
+        private void PutLocalfuncprocModifiers(XP.LocalfuncprocModifiersContext context, IList<IToken> tokens)
+        {
             SyntaxListBuilder modifiers = _pool.Allocate();
-            AddUniqueModifiers(modifiers, context._Tokens, false, false);
+            AddUniqueModifiers(modifiers, tokens, false, false);
             context.PutList(modifiers.ToList<SyntaxToken>());
             _pool.Free(modifiers);
         }
@@ -5644,27 +5682,102 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         #endregion
         #region Functions and Procedures
+
+        /// <summary>
+        /// The parts of a function, procedure or local function that its transformation reads: from the context's fields
+        /// (<see cref="Of(XP.FuncprocContext)"/>) or from the declaration node of the new tree (XsOrigin). Both give the same
+        /// child contexts, whose results the C# declaration is built from.
+        /// </summary>
+        protected sealed class MemberParts
+        {
+            /// <summary>FUNCTION or PROCEDURE.</summary>
+            internal IToken Keyword;
+            internal IToken InitExit;
+            internal XP.AttributesContext Attributes;
+            internal XSharpParserRuleContext Modifiers;
+            internal XP.IdentifierContext Id;
+            internal string Name;
+            internal XP.TypeparametersContext TypeParameters;
+            internal XP.ParameterListContext ParamList;
+            internal XP.DatatypeContext ReturnType;
+            internal string ReturnTypeText;
+            internal IList<XP.TypeparameterconstraintsclauseContext> Constraints;
+            internal XP.CallingconventionContext CC;
+            internal XP.ExpressionContext ExpressionBody;
+            internal XP.EosContext End;
+            internal XP.StatementBlockContext StmtBlk;
+
+            internal static MemberParts Of(XP.FuncprocContext context)
+            {
+                var parts = new MemberParts
+                {
+                    Keyword = context.T?.Token,
+                    InitExit = context.InitExit,
+                    Attributes = context.Attributes,
+                    Modifiers = context.Modifiers,
+                    End = context.end,
+                    StmtBlk = context.StmtBlk,
+                };
+                return parts.WithSignature(context.Sig);
+            }
+
+            internal static MemberParts Of(XP.LocalfuncprocContext context)
+            {
+                var parts = new MemberParts
+                {
+                    Keyword = context.T?.Token,
+                    Modifiers = context.Modifiers,
+                    End = context.end,
+                    StmtBlk = context.StmtBlk,
+                };
+                return parts.WithSignature(context.Sig);
+            }
+
+            private MemberParts WithSignature(XP.SignatureContext sig)
+            {
+                Id = sig.Id;
+                Name = sig.Id.GetText();
+                TypeParameters = sig.TypeParameters;
+                ParamList = sig.ParamList;
+                ReturnType = sig.Type;
+                ReturnTypeText = sig.Type?.GetText();
+                Constraints = sig._ConstraintsClauses;
+                CC = sig.CallingConvention;
+                ExpressionBody = sig.ExpressionBody;
+                return this;
+            }
+        }
         public override void EnterFuncproc([NotNull] XP.FuncprocContext context)
         {
-            if (context.T.Token.Type == XP.PROCEDURE)
+            if (context.XsOrigin != null)
+            {
+                LowerEnterFuncproc(context, context.XsOrigin);
+                return;
+            }
+            SetFuncprocData(context, context.T.Token, context.Id.GetText(), context.ReturnType);
+        }
+
+        /// <summary>What the body of a function or procedure must return, and whether it is the entry point.</summary>
+        private void SetFuncprocData(XP.FuncprocContext context, IToken keyword, string name, XP.DatatypeContext returnType)
+        {
+            if (keyword.Type == XP.PROCEDURE)
             {
                 context.Data.MustBeVoid = _options.Dialect != XSharpDialect.FoxPro;
             }
-            string name = context.Id.GetText();
             context.Data.IsEntryPoint = XSharpString.Equals(name, _entryPoint)
                     && _options.CommandLineArguments.CompilationOptions.OutputKind.IsApplication();
-            if (context.Data.IsEntryPoint && context.ReturnType == null)
+            if (context.Data.IsEntryPoint && returnType == null)
             {
                 context.Data.MustBeVoid = true;
             }
         }
 
-        private void handleInitExit([NotNull] XP.FuncprocContext context)
+        private void handleInitExit([NotNull] XP.FuncprocContext context, IToken initExit, string name)
         {
-            if (context.InitExit != null)
+            if (initExit != null)
             {
                 int level = 0;
-                switch (context.InitExit.Type)
+                switch (initExit.Type)
                 {
                     case XP.INIT:
                     case XP.INIT1:
@@ -5680,7 +5793,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         level = -1;
                         break;
                 }
-                GlobalEntities.InitProcedures.Add(new Tuple<int, string>(level, context.Id.GetText()));
+                GlobalEntities.InitProcedures.Add(new Tuple<int, string>(level, name));
                 context.Data.IsInitProcedure = true;
                 context.Data.HasClipperCallingConvention = false;
             }
@@ -5700,40 +5813,51 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFuncproc([NotNull] XP.FuncprocContext context)
         {
-            if (context.T != null && context.end != null)
+            if (context.XsOrigin != null)
             {
-                context.SetSequencePoint(context.T.Token, context.end.Stop);
+                LowerFuncproc(context, context.XsOrigin);
+                return;
+            }
+            PutFuncproc(context, MemberParts.Of(context));
+        }
+
+        /// <summary>The method declaration of a function or procedure from its parts (<see cref="MemberParts"/>).</summary>
+        private void PutFuncproc(XP.FuncprocContext context, MemberParts parts)
+        {
+            if (parts.Keyword != null && parts.End != null)
+            {
+                context.SetSequencePoint(parts.Keyword, parts.End.Stop);
             }
             // FUNCTION and PROCEDURE for FoxPro are implemented in the foxmethod Rule, so FUNCTION is never inside an interface
 
-            var isprocedure = context.T.Token.Type == XP.PROCEDURE;
+            var isprocedure = parts.Keyword.Type == XP.PROCEDURE;
             if (isprocedure)
             {
-                handleInitExit(context);
+                handleInitExit(context, parts.InitExit, parts.Name);
             }
 
             var isInInterface = false;
-            var attributes = getAttributes(context.Attributes);
+            var attributes = getAttributes(parts.Attributes);
             bool isextern = hasDllImport(attributes);
-            var modifiers = GetFuncProcModifiers(context.Modifiers, isextern, isInInterface);
+            var modifiers = GetFuncProcModifiers((XP.FuncprocModifiersContext)parts.Modifiers, isextern, isInInterface);
             if (!isextern)
             {
                 isextern = modifiers.Any((int)SyntaxKind.ExternKeyword);
             }
-            var hasnobody = (isInInterface || isextern || context.Sig.ExpressionBody != null);
-            var parameters = getParameters(context.ParamList);
+            var hasnobody = (isInInterface || isextern || parts.ExpressionBody != null);
+            var parameters = getParameters(parts.ParamList);
             if (isextern)
             {
                 parameters = UpdateVODLLParameters(parameters);
             }
             var body = hasnobody ? null : processEntityBody(context);
-            var expressionBody = GetExpressionBody(context.Sig.ExpressionBody);
+            var expressionBody = GetExpressionBody(parts.ExpressionBody);
             var returntype = getReturnType(context);
             if (isprocedure)
             {
                 if (_options.Dialect != XSharpDialect.FoxPro)
                 {
-                    if (context.ReturnType != null && context.ReturnType.GetText().ToLowerInvariant() != "void")
+                    if (parts.ReturnType != null && parts.ReturnTypeText.ToLowerInvariant() != "void")
                     {
                         returntype = NotInDialect(returntype, "Procedure with non VOID return type");
                     }
@@ -5753,7 +5877,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
 
             returntype.XCanBeVoStruct = true;
-            var id = context.Id.Get<SyntaxToken>();
+            var id = parts.Id.Get<SyntaxToken>();
 
             if (!hasnobody)
             {
@@ -5766,7 +5890,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 if (addreturn)
                 {
-                    body = AddMissingReturnStatement(body, context.StmtBlk, returntype);
+                    body = AddMissingReturnStatement(body, parts.StmtBlk, returntype);
                 }
                 // Special Handling of EntryPoint
                 if (context.Data.IsEntryPoint)
@@ -5780,9 +5904,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 returnType: returntype,
                 explicitInterfaceSpecifier: null,
                 identifier: id,
-                typeParameterList: getTypeParameters(context.TypeParameters),
+                typeParameterList: getTypeParameters(parts.TypeParameters),
                 parameterList: parameters,
-                constraintClauses: getTypeConstraints(context._ConstraintsClauses),
+                constraintClauses: getTypeConstraints(parts.Constraints),
                 body: body,
                 expressionBody: expressionBody,
                 semicolonToken: (body != null) ? null : SyntaxFactory.SemicolonToken));

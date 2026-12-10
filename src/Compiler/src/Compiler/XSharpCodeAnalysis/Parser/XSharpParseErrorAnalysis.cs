@@ -12,6 +12,7 @@ using Antlr4.Runtime.Tree;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using XS = XSharp.Syntax;
 using XsOrigin = XSharp.Syntax.Bridge.XsOrigin;
+using XsSignature = XSharp.Syntax.Bridge.XsSignature;
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {
@@ -147,7 +148,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (_options.Dialect == XSharpDialect.Core)
             {
-                if (context.Convention.Type == XSharpParser.CLIPPER)
+                // the origin is the declaration node
+                var convention = context.XsOrigin is { } o ? o.Token(XsSignature.Of(o.Red<Microsoft.CodeAnalysis.SyntaxNode>()).CallingConvention) : context.Convention;
+                if (convention.Type == XSharpParser.CLIPPER)
                 {
                     NotInDialect(context, "Clipper calling convention");
                 }
@@ -172,7 +175,39 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitLocalfuncproc([NotNull] XSharpParser.LocalfuncprocContext context)
         {
-
+            if (context.XsOrigin is { } o)
+            {
+                var lf = o.Red<XS.LocalFunctionStatementSyntax>();
+                var keyword = o.Token(lf.Keyword);
+                ValidateFuncProcEnd(keyword, EndToken(o, lf.End), EndTrailingToken(o, lf.End));
+                var s = XsSignature.Of(lf);
+                bool hasType = o.Token(s.AsKeyword) != null;
+                if (keyword.Type == XSharpParser.PROCEDURE)
+                {
+                    var typeStart = hasType ? o.Token(s.ReturnType!.GetFirstToken()) : null;
+                    if (typeStart != null && typeStart.Type != XSharpLexer.VOID)
+                    {
+                        _parseErrors.Add(new ParseErrorData(typeStart, ErrorCode.ERR_UnexpectedToken, TokenText(o, s.ReturnType!)));
+                    }
+                }
+                else if (!hasType)
+                {
+                    // local function should have type
+                    _parseErrors.Add(new ParseErrorData(o.Token(s.LastToken), ErrorCode.ERR_TypeExpected));
+                }
+                if (s.Parameters != null)
+                {
+                    foreach (var p in s.Parameters.Parameters)
+                    {
+                        // parameters for local functions should have type
+                        if (o.Token(p.AsKeyword) == null)
+                        {
+                            _parseErrors.Add(new ParseErrorData(o.Token(p.GetLastToken()), ErrorCode.ERR_TypeExpected));
+                        }
+                    }
+                }
+                return;
+            }
             ValidateFuncProcEnd(context.T.Token, context.T1, context.T2?.Token);
             if (context.T.Token.Type == XSharpParser.PROCEDURE)
             {
@@ -209,6 +244,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitSignature([NotNull] XSharpParser.SignatureContext context)
         {
+            if (context.XsOrigin is { } o)
+            {
+                // the origin is the declaration node
+                var s = XsSignature.Of(o.Red<Microsoft.CodeAnalysis.SyntaxNode>());
+                if (s.ExpressionBody != null)
+                {
+                    var body = o.Context<XSharpParser.ExpressionContext>(s.ExpressionBody.Expression);
+                    CheckExpressionBodyStatements(body, Block(o, s.Body));
+                    // Clipper calling convention is not supported
+                    if (s.Parameters != null && s.Parameters.Parameters.Any(p => o.Token(p.AsKeyword) == null))
+                    {
+                        _parseErrors.Add(new ParseErrorData(body, ErrorCode.ERR_ExpressionBodyClipperCallingConvention));
+                    }
+                }
+                return;
+            }
             if (context.ExpressionBody != null)
             {
                 var parent = context.Parent as XSharpParser.IMemberWithBodyContext;
@@ -262,26 +313,53 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFuncproc([NotNull] XSharpParser.FuncprocContext context)
         {
+            if (context.XsOrigin is { } o)
+            {
+                var f = o.Red<XS.FunctionDeclarationSyntax>();
+                var keyword = o.Token(f.Keyword);
+                // VO style after the signature, else XPP style before FUNCTION / PROCEDURE
+                var initExit = o.Token(f.InitExitClause) ?? o.Token(f.InitExitPrefix);
+                if (initExit != null)
+                {
+                    CheckInitExit(context, initExit, keyword, f.ParameterList?.Parameters.Count ?? 0);
+                }
+                ValidateFuncProcEnd(keyword, EndToken(o, f.End), EndTrailingToken(o, f.End));
+                return;
+            }
             if (context.InitExit != null)
             {
-                if (!_options.HasRuntime)
-                {
-                    _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_FeatureNotAvailableInDialect, "Init/Exit procedure", _options.Dialect.ToString()));
-                }
-
-                if (context.T.Token.Type != XSharpParser.PROCEDURE)
-                {
-                    _parseErrors.Add(new ParseErrorData(context.InitExit, ErrorCode.ERR_FunctionsCannotHaveInitExit));
-                }
-                else
-                {
-                    if (context.Sig.ParamList?._Params.Count > 0)
-                    {
-                        _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_InitProceduresCannotDefineParameters));
-                    }
-                }
+                CheckInitExit(context, context.InitExit, context.T.Token, context.Sig.ParamList?._Params.Count ?? 0);
             }
             ValidateFuncProcEnd(context.T.Token, context.T1, context.T2?.Token);
+        }
+
+        /// <summary>The ENDFUNC / ENDPROC of an end clause (T1), null for END FUNCTION / END PROCEDURE and without end clause.</summary>
+        private static IToken EndToken(XsOrigin o, XS.EndClauseSyntax end)
+            => end != null && o.Token(end.TrailingToken) == null ? o.Token(end.EndKeyword) : null;
+
+        /// <summary>The FUNCTION / PROCEDURE after END of an end clause (T2), null otherwise.</summary>
+        private static IToken EndTrailingToken(XsOrigin o, XS.EndClauseSyntax end)
+            => end != null ? o.Token(end.TrailingToken) : null;
+
+        /// <summary>The text of a node as ANTLR's <c>GetText()</c> gives it: its tokens without trivia.</summary>
+        private static string TokenText(XsOrigin o, Microsoft.CodeAnalysis.SyntaxNode node)
+            => string.Concat(node.DescendantTokens().Select(t => o.Token(t)?.Text));
+
+        private void CheckInitExit(XSharpParser.FuncprocContext context, IToken initExit, IToken keyword, int parameterCount)
+        {
+            if (!_options.HasRuntime)
+            {
+                _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_FeatureNotAvailableInDialect, "Init/Exit procedure", _options.Dialect.ToString()));
+            }
+
+            if (keyword.Type != XSharpParser.PROCEDURE)
+            {
+                _parseErrors.Add(new ParseErrorData(initExit, ErrorCode.ERR_FunctionsCannotHaveInitExit));
+            }
+            else if (parameterCount > 0)
+            {
+                _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_InitProceduresCannotDefineParameters));
+            }
         }
 
         public override void ExitLocalvar([NotNull] XSharpParser.LocalvarContext context)

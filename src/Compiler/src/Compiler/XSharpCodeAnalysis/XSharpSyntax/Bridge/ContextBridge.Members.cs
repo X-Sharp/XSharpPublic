@@ -607,19 +607,26 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.StatementContext LocalFunction(ParserRuleContext parent, LocalFunctionStatementSyntax lf)
         {
-            var ctx = Enter<XP.LocalFunctionStmtContext>(parent);
-            var decl = Enter<XP.LocalfuncprocContext>(ctx);
+            // the statement and the declaration are both built from the local function node
+            int at = _pos;
+            var ctx = Origin(Enter<XP.LocalFunctionStmtContext>(parent), lf, at);
+            var decl = Child(Origin(Enter<XP.LocalfuncprocContext>(ctx), lf, at), lf, at, XsRole.Declaration);
             if (lf.Modifiers.Count > 0)
             {
-                decl.Modifiers = TokenSet<XP.LocalfuncprocModifiersContext>(decl, lf.Modifiers);
+                decl.Modifiers = Child(Origin(TokenSet<XP.LocalfuncprocModifiersContext>(decl, lf.Modifiers), lf, at), lf, at, XsRole.Modifiers);
             }
             Match(decl, lf.LocalKeyword);
             var ft = Enter<XP.FuncproctypeContext>(decl);
             ft.Token = Match(ft, lf.Keyword);
             decl.T = Exit(ft);
-            decl.Sig = Signature(decl, lf.Identifier, lf.TypeParameterList, lf.ParameterList, lf.AsKeyword, lf.ReturnType, lf.ConstraintClauses, lf.CallingConvention, lf.ExpressionBody);
-            decl.end = Eos(decl, lf.Eos);
-            decl.StmtBlk = StatementBlock(decl, lf.Body);
+            decl.Sig = Child(Origin(Signature(decl, lf.Identifier, lf.TypeParameterList, lf.ParameterList, lf.AsKeyword, lf.ReturnType, lf.ConstraintClauses, lf.CallingConvention, lf.ExpressionBody),
+                lf, at), lf, at, XsRole.Signature);
+            if (decl.Sig.CallingConvention != null)
+            {
+                Origin(decl.Sig.CallingConvention, lf, at);
+            }
+            decl.end = ChildEos(decl, lf.Eos);
+            decl.StmtBlk = ChildBlock(decl, lf.Body);
             if (Present(lf.End.TrailingToken))
             {
                 Match(decl, lf.End.EndKeyword);

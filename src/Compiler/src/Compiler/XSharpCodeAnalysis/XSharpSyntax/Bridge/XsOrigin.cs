@@ -138,6 +138,18 @@ namespace XSharp.Syntax.Bridge
         /// <c>attributeBlock</c>).
         /// </summary>
         Attributes,
+
+        /// <summary>
+        /// The <c>signature</c> of a function, procedure or method: built from the declaration node, which holds the name, the
+        /// parameters, the return type and the calling convention itself.
+        /// </summary>
+        Signature,
+
+        /// <summary>
+        /// The modifiers context of a declaration (<c>funcprocModifiers</c>, <c>memberModifiers</c>, ...): built from the
+        /// declaration node, whose modifier tokens are a slot without a node of their own.
+        /// </summary>
+        Modifiers,
     }
 
     /// <summary>
@@ -280,6 +292,83 @@ namespace XSharp.Syntax.Bridge
                 {
                     Collect(slot, offsets, ordinals, ref offset, ref ordinal);
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The slots of a declaration node that ANTLR's grammar puts into its <c>signature</c> rule (the name, the type parameters, the
+    /// parameters, the return type, the constraints, the calling convention and the expression body), and the declaration's
+    /// body: the signature has no node of its own in the new tree.
+    /// </summary>
+    internal readonly struct XsSignature
+    {
+        internal readonly SyntaxToken Identifier;
+        internal readonly global::XSharp.Syntax.TypeParameterListSyntax? TypeParameters;
+        internal readonly global::XSharp.Syntax.ParameterListSyntax? Parameters;
+        internal readonly SyntaxToken AsKeyword;
+        internal readonly global::XSharp.Syntax.TypeSyntax? ReturnType;
+        internal readonly SyntaxList<global::XSharp.Syntax.TypeParameterConstraintClauseSyntax> Constraints;
+        internal readonly SyntaxToken CallingConvention;
+        internal readonly global::XSharp.Syntax.ArrowExpressionClauseSyntax? ExpressionBody;
+        internal readonly global::XSharp.Syntax.StatementBlockSyntax Body;
+
+        private XsSignature(SyntaxToken identifier, global::XSharp.Syntax.TypeParameterListSyntax? typeParameters,
+            global::XSharp.Syntax.ParameterListSyntax? parameters, SyntaxToken asKeyword, global::XSharp.Syntax.TypeSyntax? returnType,
+            SyntaxList<global::XSharp.Syntax.TypeParameterConstraintClauseSyntax> constraints, SyntaxToken callingConvention,
+            global::XSharp.Syntax.ArrowExpressionClauseSyntax? expressionBody, global::XSharp.Syntax.StatementBlockSyntax body)
+        {
+            Identifier = identifier;
+            TypeParameters = typeParameters;
+            Parameters = parameters;
+            AsKeyword = asKeyword;
+            ReturnType = returnType;
+            Constraints = constraints;
+            CallingConvention = callingConvention;
+            ExpressionBody = expressionBody;
+            Body = body;
+        }
+
+        /// <summary>The signature of a function, procedure or local function node.</summary>
+        internal static XsSignature Of(SyntaxNode declaration) => declaration switch
+        {
+            global::XSharp.Syntax.FunctionDeclarationSyntax f => new XsSignature(f.Identifier, f.TypeParameterList, f.ParameterList,
+                f.AsKeyword, f.ReturnType, f.ConstraintClauses, f.CallingConvention, f.ExpressionBody, f.Body),
+            global::XSharp.Syntax.LocalFunctionStatementSyntax lf => new XsSignature(lf.Identifier, lf.TypeParameterList, lf.ParameterList,
+                lf.AsKeyword, lf.ReturnType, lf.ConstraintClauses, lf.CallingConvention, lf.ExpressionBody, lf.Body),
+            _ => throw new InvalidOperationException("no signature in " + declaration.GetType().Name),
+        };
+
+        /// <summary>The last token of the signature (the <c>Stop</c> token of ANTLR's <c>signature</c> context).</summary>
+        internal SyntaxToken LastToken
+        {
+            get
+            {
+                if (ExpressionBody != null)
+                {
+                    return ExpressionBody.GetLastToken();
+                }
+                if (CallingConvention.Node != null && !CallingConvention.IsMissing)
+                {
+                    return CallingConvention;
+                }
+                if (Constraints.Count > 0)
+                {
+                    return Constraints[Constraints.Count - 1].GetLastToken();
+                }
+                if (AsKeyword.Node != null && !AsKeyword.IsMissing && ReturnType != null)
+                {
+                    return ReturnType.GetLastToken();
+                }
+                if (Parameters != null)
+                {
+                    return Parameters.GetLastToken();
+                }
+                if (TypeParameters != null)
+                {
+                    return TypeParameters.GetLastToken();
+                }
+                return Identifier;
             }
         }
     }

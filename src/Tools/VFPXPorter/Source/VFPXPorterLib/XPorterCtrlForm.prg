@@ -446,7 +446,15 @@ BEGIN NAMESPACE VFPXPorterLib
             LOCAL dest AS StreamWriter
             dest := StreamWriter{ fileName }
             // First Export the Window — skip template init for ReportListener (already set by caller)
-            IF !entity:Item:IsReportListener
+            IF entity:Item:IsReportListener
+                NOP
+            ELSEIF XPorterCtrlForm.IsNonVisualClass( entity:Item )
+                SELF:InitElementsNonVisual()
+            ELSE
+                IF XPorterCtrlForm.GetRuntimeVirtualMethods( entity:Item:BaseClassName ):Count > 0
+                    XPorterLogger.Instance:Warning( "ExportAsSingleFile: '" + entity:Item:Name + "' is a non-visual class with child objects; " + ;
+                        "child objects of non-visual classes are not supported yet, the WinForms template is used." )
+                ENDIF
                 SELF:InitElementsSingleForm( entity:Item:IsContainer )
             ENDIF
             TRY
@@ -1316,16 +1324,48 @@ BEGIN NAMESPACE VFPXPorterLib
         /// </summary>
         /// <param name="baseClassName">The root VFP base class (BASECLASS), e.g. "custom".</param>
         /// <remarks>
-        /// Phase A of 13_NATIVE_METHODS_EVENTS_PLAN: XSharp.VFP.Custom (constructor calls Init(),
+        /// XSharp.VFP.Custom (constructor calls Init(),
         /// destructor calls Destroy(); Error() is virtual). ReportListener and the UI classes follow
-        /// when the runtime declares their native methods virtual (phases B and C).
+        /// when the runtime declares their native methods virtual.
         /// </remarks>
         PUBLIC STATIC METHOD GetRuntimeVirtualMethods( baseClassName AS STRING ) AS HashSet<STRING>
             VAR methods := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
-            IF String.Compare( baseClassName, "custom", TRUE ) == 0
-                methods:UnionWith( <STRING>{ "Init", "Destroy", "Error" } )
+            VAR signatures := XPorterCtrlForm.GetRuntimeVirtualSignatures( baseClassName )
+            IF signatures != NULL
+                methods:UnionWith( signatures:Keys )
             ENDIF
             RETURN methods
+
+        /// <summary>
+        /// The signature (after the method name) of a runtime virtual method, e.g. "() AS USUAL CLIPPER",
+        /// or NULL if methodName is not one for this base class. An override must match it exactly:
+        /// a METHOD without LPARAMETERS is STRICT and cannot override a CLIPPER method (XS9041).
+        /// </summary>
+        PUBLIC STATIC METHOD GetRuntimeVirtualSignature( baseClassName AS STRING, methodName AS STRING ) AS STRING
+            VAR signatures := XPorterCtrlForm.GetRuntimeVirtualSignatures( baseClassName )
+            IF signatures != NULL .AND. !String.IsNullOrEmpty( methodName ) .AND. signatures:TryGetValue( methodName, OUT VAR signature )
+                RETURN signature
+            ENDIF
+            RETURN NULL
+
+        // Virtual methods of the runtime class for a VFP base class, with their signatures (see XSharp.VFP\Classes\Custom.prg)
+        PRIVATE STATIC METHOD GetRuntimeVirtualSignatures( baseClassName AS STRING ) AS Dictionary<STRING, STRING>
+            IF String.Compare( baseClassName, "custom", TRUE ) == 0
+                VAR signatures := Dictionary<STRING, STRING>{ StringComparer.OrdinalIgnoreCase }
+                signatures:Add( "Init", "() AS USUAL CLIPPER" )
+                signatures:Add( "Destroy", "() AS USUAL" )
+                signatures:Add( "Error", "() AS USUAL CLIPPER" )
+                RETURN signatures
+            ENDIF
+            RETURN NULL
+
+        /// <summary>
+        /// TRUE for a class exported with the NonVisual templates: based on a runtime class that inherits
+        /// XSharp.VFP.Empty (property defaults in _InitProperties, Init() called by its constructor) and
+        /// without child objects (not supported by these templates yet).
+        /// </summary>
+        PUBLIC STATIC METHOD IsNonVisualClass( item AS BaseItem ) AS LOGIC
+            RETURN item != NULL .AND. String.Compare( item:BaseClassName, "custom", TRUE ) == 0 .AND. item:Childs:Count == 0
 
         /// <summary>
         /// Names of the methods declared (user-defined) by the VCX ancestors of a library class.
@@ -1376,8 +1416,15 @@ BEGIN NAMESPACE VFPXPorterLib
                         handlers:AppendLine("//" )
                     ENDIF
                     handlers:Append("METHOD ")
+                    // Override of a runtime virtual method (e.g. Init of a custom class): VFP name and the
+                    // runtime's exact signature, whatever NameUDF says
+                    VAR runtimeSignature := IIF( cdeBlock:IsUserDef .AND. !cdeBlock:Owner:IsChild, ;
+                        XPorterCtrlForm.GetRuntimeVirtualSignature( subItem:BaseClassName, cdeBlock:Name ), NULL )
+                    IF runtimeSignature != NULL
+                        handlers:Append( cdeBlock:Name )
+                        handlers:Append( runtimeSignature )
                     // No Prototype ? Or this is a UserDef Method... Use the defined UDF Name
-                    IF String.IsNullOrEmpty( cdeBlock:EventHandlerPrototype ) .OR. ( !SELF:Settings:NameUDF .AND. cdeBlock:IsUserDef )
+                    ELSEIF String.IsNullOrEmpty( cdeBlock:EventHandlerPrototype ) .OR. ( !SELF:Settings:NameUDF .AND. cdeBlock:IsUserDef )
                         handlers:Append( cdeBlock:Name )
                         handlers:Append( "()" )
                     ELSE
@@ -2091,6 +2138,15 @@ BEGIN NAMESPACE VFPXPorterLib
             FormStartTypeFile := XPorterSettings.ReportListenerStartTypeFile
             FormEndTypeFile   := XPorterSettings.ReportListenerEndTypeFile
             FormInitTypeFile  := XPorterSettings.ReportListenerInitTypeFile
+
+        /// <summary>
+        /// Point the decoration elements to the non-visual class files (no WinForms dependencies)
+        /// </summary>
+        METHOD InitElementsNonVisual() AS VOID
+            FormPrefixFile    := XPorterSettings.NonVisualPrefixFile
+            FormStartTypeFile := XPorterSettings.NonVisualStartTypeFile
+            FormEndTypeFile   := XPorterSettings.NonVisualEndTypeFile
+            FormInitTypeFile  := XPorterSettings.NonVisualInitTypeFile
 
         /// <summary>
         /// Point the decoration elements to single Form file

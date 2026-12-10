@@ -239,6 +239,18 @@
     <None Include="Data\Templates\ReportListener\InitType.prg">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
+    <None Include="Data\Templates\NonVisual\EndType.prg">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Include="Data\Templates\NonVisual\InitType.prg">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Include="Data\Templates\NonVisual\prefix.prg">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Include="Data\Templates\NonVisual\StartType.prg">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Include="Data\Templates\ReportListener\EndType.prg">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>

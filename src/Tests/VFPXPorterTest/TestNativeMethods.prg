@@ -21,7 +21,7 @@ BEGIN NAMESPACE VFPXPorterTest
 
         [TestMethod];
         METHOD OtherBaseClassesUnchanged() AS VOID
-            // Forms, controls and ReportListener keep the vfp<Event> wiring until phases B and C
+            // Forms, controls and ReportListener keep the vfp<Event> wiring 
             FOREACH VAR baseClass IN <STRING>{ "form", "commandbutton", "reportlistener", "dataenvironment", "", NULL }
                 Assert.AreEqual( 0, XPorterCtrlForm.GetRuntimeVirtualMethods( baseClass ):Count, baseClass )
             NEXT

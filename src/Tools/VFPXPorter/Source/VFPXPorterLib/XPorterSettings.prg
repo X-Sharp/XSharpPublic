@@ -161,6 +161,13 @@ CLASS XPorterSettings
 	PUBLIC STATIC PROPERTY SingleNoContainerFormEndTypeFile			AS STRING GET XPorterSettings.SingleFolder + "\\endtypeNotContainer.prg"
 	PUBLIC STATIC PROPERTY SingleNoContainerFormInitTypeFile		AS STRING GET XPorterSettings.SingleFolder + "\\inittypeNotContainer.prg"
 
+	/// <summary>Templates for non-visual classes (XSharp.VFP.Custom based): no WinForms, defaults in _InitProperties().</summary>
+	PUBLIC STATIC PROPERTY NonVisualFolder			AS STRING GET XPorterSettings.TemplateFolder + "\\NonVisual"
+	PUBLIC STATIC PROPERTY NonVisualPrefixFile		AS STRING GET XPorterSettings.NonVisualFolder + "\\prefix.prg"
+	PUBLIC STATIC PROPERTY NonVisualStartTypeFile	AS STRING GET XPorterSettings.NonVisualFolder + "\\StartType.prg"
+	PUBLIC STATIC PROPERTY NonVisualEndTypeFile		AS STRING GET XPorterSettings.NonVisualFolder + "\\EndType.prg"
+	PUBLIC STATIC PROPERTY NonVisualInitTypeFile	AS STRING GET XPorterSettings.NonVisualFolder + "\\InitType.prg"
+
 	PUBLIC STATIC PROPERTY ReportListenerFolder			AS STRING GET XPorterSettings.TemplateFolder + "\\ReportListener"
 	PUBLIC STATIC PROPERTY ReportListenerPrefixFile		AS STRING GET XPorterSettings.ReportListenerFolder + "\\prefix.prg"
 	PUBLIC STATIC PROPERTY ReportListenerStartTypeFile	AS STRING GET XPorterSettings.ReportListenerFolder + "\\StartType.prg"

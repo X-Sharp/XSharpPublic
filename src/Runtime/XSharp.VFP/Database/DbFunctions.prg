@@ -13,12 +13,6 @@ USING System.Collections.Generic
 USING XSharp.RDD.Support
 USING XSharp.Internal
 
-/// <summary>Internal transaction nesting level.
-/// Incremented by BEGIN TRANSACTION, decremented
-/// by END TRANSACTION/ROLLBACK
-GLOBAL __FoxTnxLevel := 0 AS LONG
-
-/// </summary>
 /// <include file="VFPDocs.xml" path="Runtimefunctions/dbgetprop/*" />
 /// <seealso cref="DbSetProp" />
 /// <seealso cref="DbcDatabase" />
@@ -574,7 +568,7 @@ FUNCTION Seek(uExpression, uWorkarea, uOrder) AS LOGIC CLIPPER
 /// <include file="VFPDocs.xml" path="Runtimefunctions/txnlevel/*" />
 [FoxProFunction("TXNLEVEL", FoxFunctionCategory.Database, FoxEngine.SQL, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION TxnLevel( ) AS LONG
-    RETURN __FoxTnxLevel
+    RETURN XSharp.RDD.DbcTransactionCommands.TransactionLevel()
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/ismemofetched/*" />
 [FoxProFunction("ISMEMOFETCHED", FoxFunctionCategory.SQL, FoxEngine.SQL, FoxFunctionStatus.Partial, FoxCriticality.Medium)];

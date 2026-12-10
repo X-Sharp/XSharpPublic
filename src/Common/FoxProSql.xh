@@ -16,6 +16,11 @@
 
 #command __NOFOXPROSQL__ <any> => #error This Embedded SQL command is not (yet) supported: <(any)>
 
+// Transaction commands are scoped to the current data session.
+#command BEGIN TRANSACTION                                  => XSharp.RDD.DbcTransactionCommands.BeginTransaction()
+#command END TRANSACTION                                    => XSharp.RDD.DbcTransactionCommands.EndTransaction()
+#command ROLLBACK                                           => XSharp.RDD.DbcTransactionCommands.RollbackTransaction()
+
 // DDL Commands
 
 // SQL Alter Commands

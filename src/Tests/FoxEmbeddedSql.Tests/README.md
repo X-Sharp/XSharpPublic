@@ -1,5 +1,21 @@
 # Embedded SQL compatibility notes
 
+## DBC transactions
+
+`BEGIN TRANSACTION`, `END TRANSACTION`, and `ROLLBACK` are scoped to the current
+data session. `TXNLEVEL()` reports the nesting depth. Transactions can be nested
+up to five levels; ending a nested level keeps its changes in the parent, while
+rolling it back restores only that level. Modified record locks remain held
+until the outermost transaction ends. Pending record changes are flushed at
+transaction boundaries so nested savepoints and completion include hot records.
+
+Transactions journal writes to DBFVFP tables linked to one DBC. Free-table writes
+are immediate and are not rolled back. A write to a second DBC is rejected
+before it changes that table. `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE`, and
+view creation or removal are rejected during a transaction. Closing a DBC-backed
+workarea during a transaction rolls back the transaction. An interrupted
+transaction is recovered from its journal when the DBC is next opened.
+
 ## DEFAULT and CHECK in exchanged databases
 
 Visual FoxPro 9.0.7423 stores inclusive comparisons in CHECK expressions as

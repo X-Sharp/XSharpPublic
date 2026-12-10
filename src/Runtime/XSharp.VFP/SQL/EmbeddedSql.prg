@@ -25,10 +25,12 @@ FUNCTION __SqlResolveName(nameSource AS STRING) AS STRING
     RETURN name
 
 FUNCTION __SqlDropTable(sTable AS STRING, lRecycle := FALSE AS LOGIC) AS LOGIC
+    XSharp.RDD.DbcTransactionCommands.EnsureStructuralChangeAllowed()
     RETURN FoxEmbeddedSQL.DropTable(sTable, lRecycle)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
+    XSharp.RDD.DbcTransactionCommands.EnsureStructuralChangeAllowed()
     VAR parser := SQLParser.FromCommand(sCommand)
     IF !parser:ParseCreateViewStatement(OUT VAR viewContext)
         THROW Error{"Invalid CREATE VIEW command: " + parser:Error + CRLF + sCommand}
@@ -45,6 +47,7 @@ FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
     RETURN TRUE
 
 FUNCTION __SqlDropView(sView AS STRING) AS LOGIC
+    XSharp.RDD.DbcTransactionCommands.EnsureStructuralChangeAllowed()
     VAR areaScope := SqlWorkAreaScope.Capture()
     LOCAL viewAlias := AllTrim(sView) AS STRING
     TRY
@@ -284,6 +287,7 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlAlterTable(sCommand as STRING) AS LOGIC
+    XSharp.RDD.DbcTransactionCommands.EnsureStructuralChangeAllowed()
     var oContext := FoxEmbeddedSQL.ParseSqlAlter(sCommand)
     if (oContext != NULL)
         RETURN FoxEmbeddedSQL.SqlAlterTable(oContext)
@@ -300,6 +304,7 @@ FUNCTION __SqlCreateCursor(sCommand as STRING) AS LOGIC
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlCreateTable(sCommand as STRING) AS LOGIC
+    XSharp.RDD.DbcTransactionCommands.EnsureStructuralChangeAllowed()
     // FoxPro creates the table and keeps it open
     var oContext := FoxEmbeddedSQL.ParseSqlCreate(sCommand, FALSE)
     if (oContext != NULL)

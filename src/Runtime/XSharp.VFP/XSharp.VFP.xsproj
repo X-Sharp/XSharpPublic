@@ -26,6 +26,7 @@
   <ItemGroup>
     <ProjectReference Include="..\XSharp.Core\XSharp.Core.xsproj" />
     <ProjectReference Include="..\XSharp.Data\XSharp.Data.xsproj" />
+    <ProjectReference Include="..\XSharp.Rdd\XSharp.RDD.xsproj" />
     <ProjectReference Include="..\XSharp.RT\XSharp.RT.xsproj" />
   </ItemGroup>
   <Import Project="..\XmlDoc.Props" />

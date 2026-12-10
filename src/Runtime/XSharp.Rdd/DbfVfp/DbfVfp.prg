@@ -69,6 +69,13 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         LOCAL cFileName := SELF:_FileName AS STRING
         LOCAL cMemoName := "" AS STRING
 
+        TRY
+            DbcSessionTransactionManager.AreaClosing(SELF)
+        CATCH ex AS Exception
+            SELF:_dbfError(ex, Subcodes.ERDD_CLOSE_FILE, Gencode.EG_CLOSE, "DBFVFP.Close", FALSE)
+            RETURN FALSE
+        END TRY
+
         IF SELF:_Memo IS AbstractMemo VAR memo
             cMemoName := memo:FileName
         ENDIF
@@ -279,6 +286,12 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                 ENDIF
             ENDIF
             SELF:GoTop()
+            TRY
+                DbcSessionTransactionManager.AreaOpened(SELF)
+            CATCH ex AS Exception
+                SELF:_dbfError(ex, Subcodes.ERDD_OPEN_FILE, Gencode.EG_OPEN, "DBFVFP.Open", FALSE)
+                lOk := FALSE
+            END TRY
         ENDIF
         RETURN lOk
 
@@ -782,7 +795,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                 operationContext := DbcRiWriteContext{SELF, workareas:CurrentWorkareaNO}
                 ownsContext := TRUE
                 SELF:PrepareUpdateCascadeAreas(operationContext, SELF:GetCascadeTags(), HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
-                writeTransaction := DbcWriteTransaction{}:Begin(SELF:oDbcTable:Database:FileName, operationContext:GetParticipants())
+                writeTransaction := DbcSessionTransactionManager.BeginNestedOperation(SELF, operationContext:GetParticipants())
+                IF writeTransaction == NULL
+                    writeTransaction := DbcWriteTransaction{}:Begin(SELF:oDbcTable:Database:FileName, operationContext:GetParticipants())
+                ENDIF
                 ownsTransaction := TRUE
             ENDIF
             assignments()
@@ -801,7 +817,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                     operationContext := DbcRiWriteContext{SELF, workareas:CurrentWorkareaNO}
                     ownsContext := TRUE
                     SELF:PrepareUpdateCascadeAreas(operationContext, cascadeTags, HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
-                    writeTransaction := DbcWriteTransaction{}:Begin(SELF:oDbcTable:Database:FileName, operationContext:GetParticipants())
+                    writeTransaction := DbcSessionTransactionManager.BeginNestedOperation(SELF, operationContext:GetParticipants())
+                    IF writeTransaction == NULL
+                        writeTransaction := DbcWriteTransaction{}:Begin(SELF:oDbcTable:Database:FileName, operationContext:GetParticipants())
+                    ENDIF
                     ownsTransaction := TRUE
                 ENDIF
                 FOREACH VAR tag IN cascadeTags
@@ -878,6 +897,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                     TRY
                         IF ownsTransaction
                             writeTransaction?:Dispose()
+                            DbcSessionTransactionManager.RefreshAreaStreams()
                         ENDIF
                     FINALLY
                         TRY
@@ -1031,7 +1051,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                 RETURN TRUE
             ENDIF
             SELF:PrepareCascadeAreas(context, HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
-            transaction := DbcWriteTransaction{}:Begin(SELF:oDbcTable:Database:FileName, context:GetParticipants())
+            transaction := DbcSessionTransactionManager.BeginNestedOperation(SELF, context:GetParticipants())
+            IF transaction == NULL
+                transaction := DbcWriteTransaction{}:Begin(SELF:oDbcTable:Database:FileName, context:GetParticipants())
+            ENDIF
             VAR succeeded := SELF:DeleteRiRow(context)
             IF succeeded
                 transaction:Commit()
@@ -1048,6 +1071,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             TRY
                 IF transaction != NULL
                     transaction:Dispose()
+                    DbcSessionTransactionManager.RefreshAreaStreams()
                 ENDIF
             FINALLY
                 TRY
@@ -1758,7 +1782,9 @@ INTERNAL SEALED CLASS DbcRiWriteContext
             FOR VAR index := SELF:OpenedAreas:Count - 1 DOWNTO 0
                 VAR area := SELF:OpenedAreas[index]
                 workareas:CurrentWorkareaNO := area:Area
-                CoreDb.CloseArea()
+                IF !DbcSessionTransactionManager.DeferAreaClose(area)
+                    CoreDb.CloseArea()
+                ENDIF
             NEXT
         FINALLY
             workareas:CurrentWorkareaNO := SELF:PreviousWorkareaNo

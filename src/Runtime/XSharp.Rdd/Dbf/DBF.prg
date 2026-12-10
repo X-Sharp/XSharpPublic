@@ -110,6 +110,11 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             SELF:_dbfError( ERDD.READONLY, XSharp.Gencode.EG_READONLY )
             RETURN FALSE
         ENDIF
+        IF SELF IS DBFVFP VAR vfpArea .AND. !DbcSessionTransactionManager.CanWriteToArea(vfpArea)
+            SELF:_dbfError(InvalidOperationException{"A transaction cannot write to tables from more than one DBC."}, ;
+                Subcodes.ERDD_WRITE, XSharp.Gencode.EG_WRITE, "DBFVFP.Transaction", FALSE)
+            RETURN FALSE
+        ENDIF
         RETURN TRUE
 
 
@@ -615,11 +620,14 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                     IF recordNbr == 0
                         // Create a copy with ToArray() because _unlockRecord modifies the collection
                         FOREACH VAR nbr IN SELF:_Locks:ToArray()
-                            isOK := isOK .AND. SELF:_unlockRecord( nbr )
+                            IF !DbcSessionTransactionManager.ShouldRetainRecordLock(SELF, nbr)
+                                isOK := isOK .AND. SELF:_unlockRecord( nbr )
+                            ENDIF
                         NEXT
-                        SELF:_Locks:Clear()  // Should be useless as the record is removed from the list in _unlockRecord
                     ELSE
-                        isOK := SELF:_unlockRecord( recordNbr )
+                        IF !DbcSessionTransactionManager.ShouldRetainRecordLock(SELF, recordNbr)
+                            isOK := SELF:_unlockRecord( recordNbr )
+                        ENDIF
                     ENDIF
                 ENDIF
                 IF SELF:_fLocked  .AND. recordNbr == 0
@@ -748,6 +756,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         // Lock a record number. The Offset depends on the LockScheme
     PROTECTED METHOD _lockRecord( recordNbr AS DWORD ) AS LOGIC
         LOCAL locked AS LOGIC
+        LOCAL newlyLocked := !SELF:_Locks:Contains(recordNbr) AS LOGIC
         //
         IF ! SELF:IsOpen
             RETURN FALSE
@@ -757,6 +766,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         locked := SELF:_tryLock(iOffset, SELF:_lockScheme:RecordSize ,FALSE)
         IF locked
             SELF:_Locks:Add( recordNbr )
+            IF newlyLocked
+                DbcSessionTransactionManager.TrackRecordLock(SELF, recordNbr)
+            ENDIF
             // Force Re-Read
             SELF:_BufferValid := FALSE
             //? CurrentThreadId, "Locked record ", recordNbr
@@ -1586,6 +1598,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 isOK :=  _oStream:SafeWriteAt(offSet , SELF:_RecordBuffer)
 #endif
                 IF isOK
+                    DbcSessionTransactionManager.MarkRecordModified(SELF, SELF:_RecNo)
                     // Write Record
                     TRY
                         // Don't forget to Update Header (nkok: only if changed!)

@@ -22,8 +22,53 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Fact];
-        PUBLIC METHOD NestedRollbackMarksOuterScopeRollbackOnly() AS VOID
+        PUBLIC METHOD NestedRollbackPreservesOuterScopeChanges() AS VOID
             RunInEmbeddedSqlScope({ => TestDbcWriteTransactionNestedRollback() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD PublicTransactionCommandsSupportNestedRollback() AS VOID
+            RunInEmbeddedSqlScope({ => TestPublicTransactionCommandsSupportNestedRollback() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD PublicRollbackDiscardsPendingRecordChanges() AS VOID
+            RunInEmbeddedSqlScope({ => TestPublicRollbackDiscardsPendingRecordChanges() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TransactionCommandsRequireAnActiveScope() AS VOID
+            RunInEmbeddedSqlScope({ => TestTransactionCommandsRequireAnActiveScope() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD PublicTransactionCommandsEnforceNestingLimit() AS VOID
+            RunInEmbeddedSqlScope({ => TestPublicTransactionCommandsEnforceNestingLimit() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD PublicTransactionsRejectCrossDatabaseAndDdlWrites() AS VOID
+            RunInEmbeddedSqlScope({ => TestPublicTransactionsRejectCrossDatabaseAndDdlWrites() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD PublicRollbackRestoresDynamicallyEnlistedAreas() AS VOID
+            RunInEmbeddedSqlScope({ => TestPublicRollbackRestoresDynamicallyEnlistedAreas() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD ModifiedRecordLocksLastUntilOuterCompletion() AS VOID
+            RunInEmbeddedSqlScope({ => TestModifiedRecordLocksLastUntilOuterCompletion() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD ClosingATransactionWorkareaRollsBack() AS VOID
+            RunInEmbeddedSqlScope({ => TestClosingATransactionWorkareaRollsBack() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD FreeTableWritesRemainOutsideTransactions() AS VOID
+            RunInEmbeddedSqlScope({ => TestFreeTableWritesRemainOutsideTransactions() }, FALSE)
             RETURN
 
         [Fact];
@@ -134,6 +179,9 @@ FUNCTION TestDbcWriteTransactionNestedRollback() AS VOID
     Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "txn_rows", FALSE, FALSE))
     DbGoTop()
     transaction := BeginTestDbcWriteTransaction(databasePath)
+    FieldPut(1, 2)
+    FieldPut(2, "outer")
+    DbCommit()
     nested := BeginNestedTestDbcWriteTransaction(transaction)
     TRY
         FieldPut(1, 4)
@@ -145,8 +193,8 @@ FUNCTION TestDbcWriteTransactionNestedRollback() AS VOID
         transaction := NULL
 
         DbGoTop()
-        Xunit.Assert.Equal(1, (INT)FieldGet(1))
-        Xunit.Assert.Equal("before", AllTrim((STRING)FieldGet(2)))
+        Xunit.Assert.Equal(2, (INT)FieldGet(1))
+        Xunit.Assert.Equal("outer", AllTrim((STRING)FieldGet(2)))
         Xunit.Assert.False(File.Exists(databasePath + ".xsharp-txn"))
     FINALLY
         IF nested != NULL
@@ -156,6 +204,294 @@ FUNCTION TestDbcWriteTransactionNestedRollback() AS VOID
             CompleteTestDbcWriteTransaction(transaction, "Rollback")
         ENDIF
     END TRY
+    RETURN
+
+FUNCTION TestPublicTransactionCommandsSupportNestedRollback() AS VOID
+    LOCAL databasePath AS STRING
+    LOCAL tablePath AS STRING
+    databasePath := System.IO.Path.Combine(SetDefault(), "txn_public_nested.dbc")
+    tablePath := CreateDbcTransactionTestTable(databasePath)
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "txn_rows", FALSE, FALSE))
+    DbGoTop()
+
+    BEGIN TRANSACTION
+    Xunit.Assert.Equal(1, TxnLevel())
+    FieldPut(1, 2)
+    FieldPut(2, "outer")
+
+    BEGIN TRANSACTION
+    Xunit.Assert.Equal(2, TxnLevel())
+    FieldPut(1, 3)
+    FieldPut(2, "inner")
+    FieldPut(3, "inner memo")
+    ROLLBACK
+    Xunit.Assert.Equal(1, TxnLevel())
+    DbGoTop()
+    Xunit.Assert.Equal(2, (INT)FieldGet(1))
+    Xunit.Assert.Equal("outer", AllTrim((STRING)FieldGet(2)))
+    Xunit.Assert.Equal("original memo", (STRING)FieldGet(3))
+
+    BEGIN TRANSACTION
+    FieldPut(1, 5)
+    END TRANSACTION
+    Xunit.Assert.Equal(1, TxnLevel())
+    BEGIN TRANSACTION
+    FieldPut(1, 6)
+    ROLLBACK
+    DbGoTop()
+    Xunit.Assert.Equal(5, (INT)FieldGet(1))
+    FieldPut(2, "outer final")
+
+    END TRANSACTION
+    Xunit.Assert.Equal(0, TxnLevel())
+    USE IN txn_rows
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "txn_rows", FALSE, FALSE))
+    DbGoTop()
+    Xunit.Assert.Equal(5, (INT)FieldGet(1))
+    Xunit.Assert.Equal("outer final", AllTrim((STRING)FieldGet(2)))
+    Xunit.Assert.Equal("original memo", (STRING)FieldGet(3))
+    Xunit.Assert.True(DbSetOrder("txn_id"))
+    Xunit.Assert.True(DbSeek(5), "A nested commit should remain searchable after the outer commit")
+    Xunit.Assert.False(File.Exists(databasePath + ".xsharp-txn"))
+    RETURN
+
+FUNCTION TestPublicRollbackDiscardsPendingRecordChanges() AS VOID
+    LOCAL databasePath AS STRING
+    LOCAL tablePath AS STRING
+    databasePath := System.IO.Path.Combine(SetDefault(), "txn_public_pending_rollback.dbc")
+    tablePath := CreateDbcTransactionTestTable(databasePath)
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "txn_rows", FALSE, FALSE))
+    DbGoTop()
+
+    BEGIN TRANSACTION
+    FieldPut(1, 9)
+    FieldPut(2, "pending")
+    ROLLBACK
+    Xunit.Assert.Equal(0, TxnLevel())
+    DbCommit()
+    USE IN txn_rows
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "txn_rows", FALSE, FALSE))
+    DbGoTop()
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    Xunit.Assert.Equal("before", AllTrim((STRING)FieldGet(2)))
+    Xunit.Assert.False(File.Exists(databasePath + ".xsharp-txn"))
+    RETURN
+
+FUNCTION TestTransactionCommandsRequireAnActiveScope() AS VOID
+    LOCAL endRejected := FALSE AS LOGIC
+    LOCAL rollbackRejected := FALSE AS LOGIC
+    TRY
+        END TRANSACTION
+    CATCH
+        endRejected := TRUE
+    END TRY
+    TRY
+        ROLLBACK
+    CATCH
+        rollbackRejected := TRUE
+    END TRY
+    Xunit.Assert.True(endRejected, "END TRANSACTION must reject a missing transaction")
+    Xunit.Assert.True(rollbackRejected, "ROLLBACK must reject a missing transaction")
+    Xunit.Assert.Equal(0, TxnLevel())
+    RETURN
+
+FUNCTION TestPublicTransactionCommandsEnforceNestingLimit() AS VOID
+    LOCAL rejectedSixthLevel := FALSE AS LOGIC
+    BEGIN TRANSACTION
+    BEGIN TRANSACTION
+    BEGIN TRANSACTION
+    BEGIN TRANSACTION
+    BEGIN TRANSACTION
+    Xunit.Assert.Equal(5, TxnLevel())
+    TRY
+        BEGIN TRANSACTION
+    CATCH
+        rejectedSixthLevel := TRUE
+    END TRY
+    Xunit.Assert.True(rejectedSixthLevel, "A sixth transaction level must be rejected")
+    Xunit.Assert.Equal(5, TxnLevel())
+    ROLLBACK
+    ROLLBACK
+    ROLLBACK
+    ROLLBACK
+    ROLLBACK
+    Xunit.Assert.Equal(0, TxnLevel())
+    RETURN
+
+FUNCTION TestPublicTransactionsRejectCrossDatabaseAndDdlWrites() AS VOID
+    LOCAL firstDatabase AS STRING
+    LOCAL secondDatabase AS STRING
+    LOCAL firstTable AS STRING
+    LOCAL secondTable AS STRING
+    LOCAL secondArea AS XSharp.RDD.DBFVFP
+    LOCAL firstArea AS XSharp.RDD.DBFVFP
+    LOCAL crossDatabaseRejected := FALSE AS LOGIC
+    LOCAL ddlRejected := FALSE AS LOGIC
+    firstDatabase := System.IO.Path.Combine(SetDefault(), "txn_first.dbc")
+    secondDatabase := System.IO.Path.Combine(SetDefault(), "txn_second.dbc")
+    firstTable := CreateDbcTransactionTestTable(firstDatabase)
+    secondTable := CreateDbcTransactionTestTable(secondDatabase, "txn_second_rows")
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", firstTable, "txn_first", FALSE, FALSE))
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", secondTable, "txn_second", FALSE, FALSE))
+    firstArea := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:GetRDD(RuntimeState.Workareas:FindAlias("txn_first"))
+    secondArea := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:GetRDD(RuntimeState.Workareas:FindAlias("txn_second"))
+    Xunit.Assert.Equal(System.IO.Path.GetFullPath(firstDatabase), System.IO.Path.GetFullPath(firstArea:DbcName), StringComparer.OrdinalIgnoreCase)
+    Xunit.Assert.Equal(System.IO.Path.GetFullPath(secondDatabase), System.IO.Path.GetFullPath(secondArea:DbcName), StringComparer.OrdinalIgnoreCase)
+    DbSelectArea("txn_second")
+    DbGoTop()
+    Xunit.Assert.True((INT)FieldGet(1) == 1, "The second test table must start with its seed row")
+    Xunit.Assert.Equal("before", AllTrim((STRING)FieldGet(2)))
+    DbSelectArea("txn_first")
+    DbGoTop()
+
+    BEGIN TRANSACTION
+    Xunit.Assert.True(RLock())
+    FieldPut(1, 2)
+    FieldPut(2, "first")
+    DbCommit()
+    Xunit.Assert.True(File.Exists(firstDatabase + ".xsharp-txn"), "The first write should create the DBC journal")
+    TRY
+        DbSelectArea("txn_second")
+        DbGoTop()
+        Xunit.Assert.True(RLock())
+        FieldPut(1, 2)
+        FieldPut(2, "second")
+        crossDatabaseRejected := !secondArea:IsHot
+    CATCH
+        crossDatabaseRejected := TRUE
+    END TRY
+    Xunit.Assert.True(crossDatabaseRejected, "A transaction must reject a write to a second DBC")
+    Xunit.Assert.True(ReadDbfFirstRecordId(secondArea) == 1, "A rejected write must not alter the second DBC's DBF")
+    Xunit.Assert.Equal("before", AllTrim((STRING)secondArea:GetValue(2)))
+    TRY
+        CREATE TABLE txn_forbidden (id I)
+    CATCH
+        ddlRejected := TRUE
+    END TRY
+    Xunit.Assert.True(ddlRejected, "Structural SQL must be rejected during a transaction")
+    Xunit.Assert.Equal(1, TxnLevel())
+    DbSelectArea("txn_second")
+    ROLLBACK
+    Xunit.Assert.Equal(0, TxnLevel())
+
+    DbSelectArea("txn_first")
+    DbGoTop()
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    DbSelectArea("txn_second")
+    DbGoTop()
+    FieldPut(1, 1)
+    FieldPut(2, "before")
+    Xunit.Assert.True(DbCommit())
+    DbUnLock()
+    DbGoTop()
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    Xunit.Assert.Equal("before", AllTrim((STRING)FieldGet(2)))
+    RETURN
+
+FUNCTION TestPublicRollbackRestoresDynamicallyEnlistedAreas() AS VOID
+    LOCAL databasePath AS STRING
+    LOCAL firstTable AS STRING
+    LOCAL secondTable AS STRING
+    databasePath := System.IO.Path.Combine(SetDefault(), "txn_dynamic.dbc")
+    firstTable := CreateDbcTransactionTestTable(databasePath)
+    secondTable := CreateDbcTransactionTestTable(databasePath, "txn_second_rows", FALSE)
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", firstTable, "txn_first", FALSE, FALSE))
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", secondTable, "txn_second", FALSE, FALSE))
+
+    BEGIN TRANSACTION
+    DbSelectArea("txn_first")
+    DbGoTop()
+    FieldPut(1, 11)
+    FieldPut(2, "first changed")
+    FieldPut(3, "first changed memo")
+    DbCommit()
+    Xunit.Assert.True(File.Exists(databasePath + ".xsharp-txn"))
+
+    DbSelectArea("txn_second")
+    DbGoTop()
+    FieldPut(1, 12)
+    FieldPut(2, "second changed")
+    FieldPut(3, "second changed memo")
+    DbCommit()
+    ROLLBACK
+    Xunit.Assert.Equal(0, TxnLevel())
+
+    DbSelectArea("txn_first")
+    DbGoTop()
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    Xunit.Assert.Equal("before", AllTrim((STRING)FieldGet(2)))
+    Xunit.Assert.Equal("original memo", (STRING)FieldGet(3))
+    Xunit.Assert.True(DbSetOrder("txn_id"))
+    Xunit.Assert.True(DbSeek(1))
+    Xunit.Assert.False(DbSeek(11))
+
+    DbSelectArea("txn_second")
+    DbGoTop()
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    Xunit.Assert.Equal("before", AllTrim((STRING)FieldGet(2)))
+    Xunit.Assert.Equal("original memo", (STRING)FieldGet(3))
+    Xunit.Assert.True(DbSetOrder("txn_id"))
+    Xunit.Assert.True(DbSeek(1))
+    Xunit.Assert.False(DbSeek(12))
+    Xunit.Assert.False(File.Exists(databasePath + ".xsharp-txn"))
+    RETURN
+
+FUNCTION TestModifiedRecordLocksLastUntilOuterCompletion() AS VOID
+    LOCAL databasePath AS STRING
+    LOCAL tablePath AS STRING
+    LOCAL area AS XSharp.RDD.DBFVFP
+    databasePath := System.IO.Path.Combine(SetDefault(), "txn_locks.dbc")
+    tablePath := CreateDbcTransactionTestTable(databasePath)
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "txn_rows", TRUE, FALSE))
+    DbGoTop()
+    area := GetCurrentDbcTestArea()
+
+    BEGIN TRANSACTION
+    Xunit.Assert.True(RLock())
+    Xunit.Assert.True(GetTestDbfLocks(area):Contains(area:RecNo), "RLock should acquire the current record")
+    FieldPut(2, "locked")
+    DbCommit()
+    Xunit.Assert.True(DbUnLock(), "UnLock should not release a modified transaction record")
+    Xunit.Assert.True(GetTestDbfLocks(area):Contains(area:RecNo))
+    END TRANSACTION
+    Xunit.Assert.False(GetTestDbfLocks(area):Contains(area:RecNo))
+    RETURN
+
+FUNCTION TestClosingATransactionWorkareaRollsBack() AS VOID
+    LOCAL databasePath AS STRING
+    LOCAL tablePath AS STRING
+    databasePath := System.IO.Path.Combine(SetDefault(), "txn_close.dbc")
+    tablePath := CreateDbcTransactionTestTable(databasePath)
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "txn_rows", FALSE, FALSE))
+    DbGoTop()
+    BEGIN TRANSACTION
+    FieldPut(1, 8)
+    FieldPut(2, "closing")
+    DbCommit()
+    Xunit.Assert.Equal(1, TxnLevel())
+    USE IN txn_rows
+    Xunit.Assert.Equal(0, TxnLevel())
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "txn_rows", FALSE, FALSE))
+    DbGoTop()
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    Xunit.Assert.Equal("before", AllTrim((STRING)FieldGet(2)))
+    Xunit.Assert.False(File.Exists(databasePath + ".xsharp-txn"))
+    RETURN
+
+FUNCTION TestFreeTableWritesRemainOutsideTransactions() AS VOID
+    CREATE TABLE txn_free FREE (id I, label C(20))
+    INSERT INTO txn_free VALUES (1, "before")
+    DbCommit()
+    BEGIN TRANSACTION
+    FieldPut(1, 2)
+    FieldPut(2, "outside")
+    DbCommit()
+    ROLLBACK
+    Xunit.Assert.Equal(0, TxnLevel())
+    DbGoTop()
+    Xunit.Assert.Equal(2, (INT)FieldGet(1))
+    Xunit.Assert.Equal("outside", AllTrim((STRING)FieldGet(2)))
+    USE IN txn_free
     RETURN
 
 FUNCTION TestDbcWriteTransactionLifo() AS VOID
@@ -248,16 +584,19 @@ FUNCTION TestDbcWriteTransactionCrashRecovery(rejectOutsideParticipant AS LOGIC)
     Xunit.Assert.False(File.Exists(databasePath + ".xsharp-txn"))
     RETURN
 
-FUNCTION CreateDbcTransactionTestTable(databasePath AS STRING) AS STRING
-    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+FUNCTION CreateDbcTransactionTestTable(databasePath AS STRING, tableName := "txn_rows" AS STRING, ;
+    createDatabase := TRUE AS LOGIC) AS STRING
+    IF createDatabase
+        Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    ENDIF
     Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
     XSharp.RDD.Dbc.Select(System.IO.Path.GetFileNameWithoutExtension(databasePath))
-    CREATE TABLE txn_rows (id I, label C(20), notes M)
+    CREATE TABLE &tableName (id I, label C(20), notes M)
     INDEX ON id TAG txn_id
-    INSERT INTO txn_rows VALUES (1, "before", "original memo")
+    INSERT INTO &tableName VALUES (1, "before", "original memo")
     DbCommit()
     LOCAL tablePath := (STRING)DbInfo(DBI_FULLPATH) AS STRING
-    USE IN txn_rows
+    USE IN &tableName
     CLOSE DATABASES
     RETURN tablePath
 
@@ -295,6 +634,9 @@ FUNCTION GetCurrentDbcTestArea() AS XSharp.RDD.DBFVFP
 
 FUNCTION GetTestDbfAreaStream(area AS XSharp.RDD.DBFVFP) AS FileStream
     RETURN (FileStream)GetTestDbfField(area, "_oStream")
+
+FUNCTION GetTestDbfLocks(area AS XSharp.RDD.DBFVFP) AS List<DWORD>
+    RETURN (List<DWORD>)GetTestDbfField(area, "_Locks")
 
 FUNCTION GetTestDbfField(area AS XSharp.RDD.DBFVFP, fieldName AS STRING) AS OBJECT
     LOCAL type AS Type

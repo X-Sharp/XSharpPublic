@@ -21,7 +21,8 @@ BEGIN NAMESPACE XSharp.RDD
     /// The caller must enlist every workarea that can be changed before the first write.
     /// </summary>
     INTERNAL SEALED CLASS DbcWriteTransaction
-        PRIVATE CONST JournalVersion := 1 AS INT
+        PRIVATE CONST JournalVersion := 2 AS INT
+        INTERNAL CONST MaxParticipantCount := 4096 AS INT
 
         INTERNAL METHOD Begin(databasePath AS STRING, areas AS IRdd[]) AS DbcWriteTransactionScope
             IF String.IsNullOrWhiteSpace(databasePath)
@@ -38,7 +39,18 @@ BEGIN NAMESPACE XSharp.RDD
             RecoverDatabase(fullDatabasePath)
             RETURN DbcWriteTransactionScope{SELF, fullDatabasePath, SELF:NormalizeAreas(fullDatabasePath, areas)}
 
-        PRIVATE METHOD NormalizeAreas(databasePath AS STRING, areas AS IRdd[]) AS IRdd[]
+        INTERNAL METHOD BeginExplicit(databasePath AS STRING, area AS IRdd) AS DbcWriteTransactionScope
+            IF String.IsNullOrWhiteSpace(databasePath) .OR. area == NULL
+                THROW ArgumentException{"A DBC path and workarea are required."}
+            ENDIF
+            VAR fullDatabasePath := Path.GetFullPath(databasePath)
+            IF FileMutationRegistry.IsDatabaseActive(fullDatabasePath)
+                THROW InvalidOperationException{"A DBC transaction is already active."}
+            ENDIF
+            RecoverDatabase(fullDatabasePath)
+            RETURN DbcWriteTransactionScope{SELF, fullDatabasePath, SELF:NormalizeAreas(fullDatabasePath, {area}), FALSE, FALSE}
+
+        INTERNAL METHOD NormalizeAreas(databasePath AS STRING, areas AS IRdd[]) AS IRdd[]
             VAR unique := List<KeyValuePair<STRING,IRdd>>{}
             FOREACH VAR area IN areas
                 IF area == NULL
@@ -277,7 +289,8 @@ BEGIN NAMESPACE XSharp.RDD
                 IF magic:Length != 8 .OR. Encoding.ASCII:GetString(magic) != "XDBCTXN1"
                     THROW InvalidDataException{"Invalid DBC transaction journal header."}
                 ENDIF
-                IF reader:ReadInt32() != JournalVersion
+                VAR journalVersion := reader:ReadInt32()
+                IF journalVersion != 1 .AND. journalVersion != JournalVersion
                     THROW InvalidDataException{"Unsupported DBC transaction journal version."}
                 ENDIF
                 VAR databasePath := Path.GetFullPath(reader:ReadString())
@@ -286,7 +299,7 @@ BEGIN NAMESPACE XSharp.RDD
                     THROW InvalidDataException{"DBC transaction journal path does not match its file name."}
                 ENDIF
                 VAR fileCount := reader:ReadInt32()
-                IF fileCount < 1 .OR. fileCount > 4096
+                IF fileCount < 1 .OR. fileCount > MaxParticipantCount
                     THROW InvalidDataException{"Invalid DBC transaction participant count."}
                 ENDIF
                 FOR VAR index := 1 TO fileCount
@@ -324,6 +337,23 @@ BEGIN NAMESPACE XSharp.RDD
                             THROW InvalidDataException{"Invalid DBC transaction commit record."}
                         ENDIF
                         committed := TRUE
+                    ELSEIF payload[0] == 3
+                        IF committed
+                            THROW InvalidDataException{"Participant record follows DBC transaction commit."}
+                        ENDIF
+                        IF journalVersion < 2
+                            THROW InvalidDataException{"Unsupported DBC transaction participant record."}
+                        ENDIF
+                        VAR participantReader := BinaryReader{MemoryStream{payload}, Encoding.UTF8}
+                        participantReader:ReadByte()
+                        VAR participantPath := Path.GetFullPath(participantReader:ReadString())
+                        VAR participantLength := participantReader:ReadInt64()
+                        IF participantLength < 0 .OR. participantReader:BaseStream:Position != participantReader:BaseStream:Length .OR. ;
+                            !participants:Add(participantPath)
+                            participantReader:Dispose()
+                            THROW InvalidDataException{"Invalid DBC transaction participant record."}
+                        ENDIF
+                        participantReader:Dispose()
                     ELSEIF payload[0] == 1
                         IF committed
                             THROW InvalidDataException{"Undo record follows DBC transaction commit."}
@@ -417,13 +447,12 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL PROPERTY DatabasePath AS STRING AUTO
         INTERNAL PROPERTY Depth AS INT AUTO
         INTERNAL PROPERTY NestingLevel AS INT AUTO
-        INTERNAL PROPERTY RollbackOnly AS LOGIC AUTO
         INTERNAL PROPERTY IsRestoring AS LOGIC AUTO
         INTERNAL _journalPath AS STRING
         INTERNAL _journal AS FileStream
         INTERNAL _mutex AS Mutex
-        INTERNAL _areas AS IRdd[]
-        INTERNAL _areaLocks AS LOGIC[]
+        INTERNAL _areas AS List<IRdd>
+        PRIVATE _areaLocks AS HashSet<IRdd>
         INTERNAL _streams AS Dictionary<STRING,FileStream>
         INTERNAL _participantPaths AS List<STRING>
         INTERNAL _streamRegistrations AS List<IDisposable>
@@ -431,18 +460,27 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL _recordOffsets AS List<INT64>
         INTERNAL _completed AS LOGIC
         PRIVATE _journalSync AS OBJECT
-        PRIVATE _recordNumbers AS DWORD[]
-        PRIVATE _wasBof AS LOGIC[]
-        PRIVATE _wasEof AS LOGIC[]
+        PRIVATE _areaPositions AS Dictionary<IRdd,DbcTransactionAreaPosition>
+        PRIVATE _nestedScopes AS List<DbcWriteTransactionScope>
+        PRIVATE _lockAreas AS LOGIC
+        PRIVATE _registerStreams AS LOGIC
+        PRIVATE _undoStart AS INT
+        PRIVATE _savepointPositions AS Dictionary<IRdd,DbcTransactionAreaPosition>
 
-        INTERNAL CONSTRUCTOR(coordinator AS DbcWriteTransaction, databasePath AS STRING, areas AS IRdd[])
+        INTERNAL CONSTRUCTOR(coordinator AS DbcWriteTransaction, databasePath AS STRING, areas AS IRdd[], ;
+            lockAreas := TRUE AS LOGIC, registerStreams := TRUE AS LOGIC)
             SELF:Coordinator := coordinator
             SELF:Root := SELF
             SELF:IsRoot := TRUE
             SELF:DatabasePath := databasePath
             SELF:Depth := 1
             SELF:NestingLevel := 1
-            SELF:_areas := areas
+            SELF:_areas := List<IRdd>{}
+            SELF:_areaLocks := HashSet<IRdd>{}
+            SELF:_areaPositions := Dictionary<IRdd,DbcTransactionAreaPosition>{}
+            SELF:_nestedScopes := List<DbcWriteTransactionScope>{}
+            SELF:_lockAreas := lockAreas
+            SELF:_registerStreams := registerStreams
             SELF:_streams := Dictionary<STRING,FileStream>{StringComparer.OrdinalIgnoreCase}
             SELF:_participantPaths := List<STRING>{}
             SELF:_streamRegistrations := List<IDisposable>{}
@@ -471,27 +509,22 @@ BEGIN NAMESPACE XSharp.RDD
                         File.Delete(SELF:_journalPath)
                     ENDIF
                 ENDIF
-                SELF:_areaLocks := LOGIC[]{areas:Length}
-                SELF:_recordNumbers := DWORD[]{areas:Length}
-                SELF:_wasBof := LOGIC[]{areas:Length}
-                SELF:_wasEof := LOGIC[]{areas:Length}
                 LOCAL streamEntries := List<KeyValuePair<STRING,FileStream>>{} AS List<KeyValuePair<STRING,FileStream>>
                 VAR lockedPaths := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
                 FOR LOCAL areaIndex := 0 AS INT TO areas:Length - 1
                     VAR area := areas[areaIndex]
-                    SELF:_recordNumbers[areaIndex] := area:RecNo
-                    SELF:_wasBof[areaIndex] := area:BoF
-                    SELF:_wasEof[areaIndex] := area:EoF
+                    SELF:_areas:Add(area)
+                    SELF:_areaPositions:Add(area, DbcTransactionAreaPosition{area})
                     VAR areaPath := Path.GetFullPath((STRING)area:Info(DbInfo.DBI_FULLPATH, NULL))
-                    IF area:Shared .AND. lockedPaths:Add(areaPath) .AND. !(LOGIC)area:Info(DbInfo.DBI_ISFLOCK, NULL)
+                    IF lockAreas .AND. area:Shared .AND. lockedPaths:Add(areaPath) .AND. !(LOGIC)area:Info(DbInfo.DBI_ISFLOCK, NULL)
                         LOCAL lockInfo := DbLockInfo{} AS DbLockInfo
                         lockInfo:Method := DbLockInfo.LockMethod.File
                         IF !area:Lock(REF lockInfo) .OR. !lockInfo:Result
                             THROW IOException{"Could not lock DBC transaction participant: " + areaPath}
                         ENDIF
-                        SELF:_areaLocks[areaIndex] := TRUE
+                        SELF:_areaLocks:Add(area)
                     ENDIF
-                    IF !area:Flush()
+                    IF lockAreas .AND. !area:Flush()
                         THROW IOException{"Could not flush DBC transaction participant: " + areaPath}
                     ENDIF
                 NEXT
@@ -523,11 +556,13 @@ BEGIN NAMESPACE XSharp.RDD
                 File.Move(tempPath, SELF:_journalPath)
                 SELF:_journal := FileStream{SELF:_journalPath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read}
                 VAR seenStreams := HashSet<FileStream>{}
-                FOREACH VAR entry IN streamEntries
-                    IF seenStreams:Add(entry:Value)
-                        SELF:_streamRegistrations:Add(FileMutationRegistry.RegisterStream(entry:Value, SELF))
-                    ENDIF
-                NEXT
+                IF registerStreams
+                    FOREACH VAR entry IN streamEntries
+                        IF seenStreams:Add(entry:Value)
+                            SELF:_streamRegistrations:Add(FileMutationRegistry.RegisterStream(entry:Value, SELF))
+                        ENDIF
+                    NEXT
+                ENDIF
                 SELF:_databaseRegistration := FileMutationRegistry.RegisterDatabase(databasePath, SELF)
                 RETURN
             CATCH
@@ -546,6 +581,12 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:DatabasePath := SELF:Root:DatabasePath
             SELF:Root:Depth++
             SELF:NestingLevel := SELF:Root:Depth
+            SELF:_undoStart := SELF:Root:_recordOffsets:Count
+            SELF:_savepointPositions := Dictionary<IRdd,DbcTransactionAreaPosition>{}
+            FOREACH VAR area IN SELF:Root:_areas
+                SELF:_savepointPositions:Add(area, DbcTransactionAreaPosition{area})
+            NEXT
+            SELF:Root:_nestedScopes:Add(SELF)
             RETURN
 
         INTERNAL METHOD BeginNested() AS DbcWriteTransactionScope
@@ -554,10 +595,81 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             RETURN DbcWriteTransactionScope{SELF:Root}
 
+        INTERNAL METHOD ContainsArea(area AS IRdd) AS LOGIC
+            RETURN SELF:Root:_areas:Any({item => Object.ReferenceEquals(item, area)})
+
+        INTERNAL METHOD EnlistArea(area AS IRdd) AS VOID
+            VAR root := SELF:Root
+            IF root:_areas:Any({item => Object.ReferenceEquals(item, area)})
+                RETURN
+            ENDIF
+            root:Coordinator:NormalizeAreas(root:DatabasePath, {area})
+            IF root:_lockAreas .AND. !area:Flush()
+                THROW IOException{"Could not flush a DBC transaction participant before enlistment."}
+            ENDIF
+            VAR streams := root:Coordinator:CollectParticipantStreams({area})
+            VAR areaPath := Path.GetFullPath((STRING)area:Info(DbInfo.DBI_FULLPATH, NULL))
+            IF root:_lockAreas .AND. area:Shared .AND. !(LOGIC)area:Info(DbInfo.DBI_ISFLOCK, NULL)
+                IF !root:_areaLocks:Any({lockedArea => String.Equals( ;
+                    Path.GetFullPath((STRING)lockedArea:Info(DbInfo.DBI_FULLPATH, NULL)), areaPath, StringComparison.OrdinalIgnoreCase)})
+                    LOCAL lockInfo := DbLockInfo{} AS DbLockInfo
+                    lockInfo:Method := DbLockInfo.LockMethod.File
+                    IF !area:Lock(REF lockInfo) .OR. !lockInfo:Result
+                        THROW IOException{"Could not lock DBC transaction participant: " + areaPath}
+                    ENDIF
+                    root:_areaLocks:Add(area)
+                ENDIF
+            ENDIF
+
+            FOREACH VAR entry IN streams
+                VAR path := Path.GetFullPath(entry:Key)
+                IF !root:_participantPaths:Any({item => String.Equals(item, path, StringComparison.OrdinalIgnoreCase)})
+                    root:AppendParticipant(path, entry:Value:Length)
+                ENDIF
+                IF !root:_streams:ContainsKey(path)
+                    root:_streams:Add(path, entry:Value)
+                    IF root:_registerStreams
+                        root:_streamRegistrations:Add(FileMutationRegistry.RegisterStream(entry:Value, root))
+                    ENDIF
+                ENDIF
+            NEXT
+
+            root:_areas:Add(area)
+            root:_areaPositions:Add(area, DbcTransactionAreaPosition{area})
+            FOREACH VAR nestedScope IN root:_nestedScopes
+                IF !nestedScope:_savepointPositions:ContainsKey(area)
+                    nestedScope:_savepointPositions:Add(area, DbcTransactionAreaPosition{area})
+                ENDIF
+            NEXT
+            RETURN
+
+        PRIVATE METHOD AppendParticipant(path AS STRING, length AS INT64) AS VOID
+            VAR root := SELF:Root
+            BEGIN LOCK root:_journalSync
+                IF root:_participantPaths:Count >= DbcWriteTransaction.MaxParticipantCount
+                    THROW InvalidOperationException{"A DBC transaction cannot enlist more than 4096 files."}
+                ENDIF
+                VAR payloadStream := MemoryStream{}
+                VAR writer := BinaryWriter{payloadStream, Encoding.UTF8, TRUE}
+                writer:Write((BYTE)3)
+                writer:Write(path)
+                writer:Write(length)
+                writer:Flush()
+                DbcWriteTransaction.AppendFrame(root:_journal, payloadStream:ToArray())
+                root:_participantPaths:Add(path)
+                writer:Dispose()
+                payloadStream:Dispose()
+            END LOCK
+            RETURN
+
         PUBLIC METHOD BeforeWrite(path AS STRING, stream AS FileStream, position AS INT64, count AS LONG) AS VOID
             VAR root := SELF:Root
             IF root:IsRestoring .OR. count <= 0
                 RETURN
+            ENDIF
+            VAR fullPath := Path.GetFullPath(path)
+            IF !root:_participantPaths:Any({item => String.Equals(item, fullPath, StringComparison.OrdinalIgnoreCase)})
+                THROW InvalidDataException{"A DBC transaction write targeted a file that was not enlisted."}
             ENDIF
             VAR oldLength := stream:Length
             VAR available := Math.Max((INT64)0, Math.Min((INT64)count, oldLength - position))
@@ -629,9 +741,6 @@ BEGIN NAMESPACE XSharp.RDD
                     THROW IOException{"Could not flush a DBC transaction participant before commit."}
                 ENDIF
             NEXT
-            FOREACH VAR stream IN SELF:_streams:Values
-                stream:Flush(TRUE)
-            NEXT
             VAR payload := BYTE[]{2}
             DbcWriteTransaction.AppendFrame(SELF:_journal, payload)
             SELF:_journal:Dispose()
@@ -660,17 +769,18 @@ BEGIN NAMESPACE XSharp.RDD
                 VAR journal := DbcWriteTransaction.ReadJournal(SELF:_journalPath)
                 DbcWriteTransaction.RestoreJournal(SELF:_journalPath, journal:RecordOffsets, SELF:_streams)
                 FileMutationRegistry.CompleteRestore(notifications)
-                FOR LOCAL index := 0 AS INT TO SELF:_areas:Length - 1
+                FOR LOCAL index := 0 AS INT TO SELF:_areas:Count - 1
                     VAR area := SELF:_areas[index]
                     IF !area:Refresh()
                         THROW IOException{"Could not refresh a DBC transaction participant after rollback."}
                     ENDIF
-                    IF SELF:_wasEof[index]
+                    VAR position := SELF:_areaPositions[area]
+                    IF position:WasEof
                         area:GoTo(area:RecCount + 1)
-                    ELSEIF SELF:_wasBof[index]
+                    ELSEIF position:WasBof
                         area:GoTo(0)
                     ELSE
-                        area:GoTo(SELF:_recordNumbers[index])
+                        area:GoTo(position:RecordNumber)
                     ENDIF
                 NEXT
                 File.Delete(SELF:_journalPath)
@@ -696,9 +806,10 @@ BEGIN NAMESPACE XSharp.RDD
                 SELF:_streamRegistrations:Clear()
             ENDIF
             IF SELF:_areas != NULL .AND. SELF:_areaLocks != NULL
-                FOR VAR index := SELF:_areas:Length - 1 DOWNTO 0
-                    IF SELF:_areaLocks[index]
-                        SELF:_areas[index]:UnLock((DWORD)0)
+                FOR VAR index := SELF:_areas:Count - 1 DOWNTO 0
+                    VAR area := SELF:_areas[index]
+                    IF SELF:_areaLocks:Contains(area)
+                        area:UnLock((DWORD)0)
                     ENDIF
                 NEXT
             ENDIF
@@ -734,6 +845,24 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             RETURN
 
+        INTERNAL METHOD Abort() AS VOID
+            VAR root := SELF:Root
+            IF !root:IsRoot .OR. root:_completed
+                RETURN
+            ENDIF
+            TRY
+                root:RollbackJournal()
+            FINALLY
+                FOREACH VAR nestedScope IN root:_nestedScopes
+                    nestedScope:_completed := TRUE
+                NEXT
+                root:_nestedScopes:Clear()
+                root:Depth := 0
+                root:ReleaseResources()
+                root:_completed := TRUE
+            END TRY
+            RETURN
+
         PRIVATE METHOD Complete(commit AS LOGIC) AS VOID
             VAR root := SELF:Root
             IF root:_completed
@@ -744,9 +873,10 @@ BEGIN NAMESPACE XSharp.RDD
                     THROW InvalidOperationException{"Transaction scopes must be completed in stack order."}
                 ENDIF
                 IF !commit
-                    root:RollbackOnly := TRUE
+                    root:RollbackToCount(SELF:_undoStart, SELF:_savepointPositions)
                 ENDIF
                 root:Depth--
+                root:_nestedScopes:RemoveAt(root:_nestedScopes:Count - 1)
                 SELF:_completed := TRUE
                 RETURN
             ENDIF
@@ -754,7 +884,7 @@ BEGIN NAMESPACE XSharp.RDD
                 THROW InvalidOperationException{"Nested DBC transaction scopes must be completed before the outer scope."}
             ENDIF
             TRY
-                IF commit .AND. !root:RollbackOnly
+                IF commit
                     root:CommitJournal()
                 ELSE
                     root:RollbackJournal()
@@ -764,6 +894,53 @@ BEGIN NAMESPACE XSharp.RDD
                 root:_completed := TRUE
             END TRY
             SELF:_completed := TRUE
+            RETURN
+
+        INTERNAL METHOD RollbackToCount(undoCount AS INT, positions AS Dictionary<IRdd,DbcTransactionAreaPosition>) AS VOID
+            IF undoCount < 0 .OR. undoCount > SELF:_recordOffsets:Count
+                THROW ArgumentOutOfRangeException{nameof(undoCount)}
+            ENDIF
+            FOREACH VAR area IN SELF:_areas
+                IF !area:Flush()
+                    THROW IOException{"Could not flush a DBC transaction participant before rollback."}
+                ENDIF
+            NEXT
+            VAR notifications := FileMutationRegistry.PrepareRestore(SELF:_participantPaths)
+            IF SELF:_journal != NULL
+                SELF:_journal:Flush(TRUE)
+            ENDIF
+            SELF:IsRestoring := TRUE
+            TRY
+                VAR offsets := SELF:_recordOffsets:GetRange(undoCount, SELF:_recordOffsets:Count - undoCount)
+                DbcWriteTransaction.RestoreJournal(SELF:_journalPath, offsets, SELF:_streams)
+                FileMutationRegistry.CompleteRestore(notifications)
+                FOR LOCAL index := 0 AS INT TO SELF:_areas:Count - 1
+                    VAR area := SELF:_areas[index]
+                    IF !area:Refresh()
+                        THROW IOException{"Could not refresh a DBC transaction participant after rollback."}
+                    ENDIF
+                    IF positions:TryGetValue(area, OUT VAR position) .AND. position:WasEof
+                        area:GoTo(area:RecCount + 1)
+                    ELSEIF position != NULL .AND. position:WasBof
+                        area:GoTo(0)
+                    ELSEIF position != NULL
+                        area:GoTo(position:RecordNumber)
+                    ENDIF
+                NEXT
+            FINALLY
+                SELF:IsRestoring := FALSE
+            END TRY
+            RETURN
+    END CLASS
+
+    INTERNAL SEALED CLASS DbcTransactionAreaPosition
+        INTERNAL PROPERTY RecordNumber AS DWORD AUTO
+        INTERNAL PROPERTY WasBof AS LOGIC AUTO
+        INTERNAL PROPERTY WasEof AS LOGIC AUTO
+        INTERNAL CONSTRUCTOR(area AS IRdd)
+            SELF:RecordNumber := area:RecNo
+            SELF:WasBof := area:BoF
+            SELF:WasEof := area:EoF
             RETURN
     END CLASS
 

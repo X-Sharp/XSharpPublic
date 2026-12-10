@@ -1,8 +1,8 @@
 
 // Class ReportListener BaseClass   Reportlistener Class  Reportlistener
 BEGIN NAMESPACE XSharp.VFP.UI
-PARTIAL CLASS ReportListener  IMPLEMENTS IVFPObject
-#include "VFPObject.xh"
+PARTIAL CLASS ReportListener
+// Common VFP object members (Name, Class, BaseClass...) come from XSharp.VFP.Custom (see ReportListener.prg)
 
     PROPERTY ALLOWMODALMESSAGES AS USUAL AUTO
     PROPERTY CALLADJUSTOBJECTSIZE AS USUAL AUTO
@@ -52,7 +52,7 @@ METHOD UPDATESTATUS AS USUAL CLIPPER
 
 
 PUBLIC CONSTRUCTOR( InitParamsList PARAMS USUAL[] )
-    SUPER(  )
+    SUPER( InitParamsList )
 
 END CLASS
 END NAMESPACE      

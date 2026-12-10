@@ -169,23 +169,28 @@ namespace XSharp.Syntax.Bridge
             {
                 return null;
             }
-            var ctx = Enter<XP.AttributesContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.AttributesContext>(parent), lists.Node!, at), lists[0]!, at, XsRole.Attributes);
             foreach (var list in lists)
             {
-                var blk = Enter<XP.AttributeBlockContext>(ctx);
+                int blkAt = _pos;
+                var blk = Child(Enter<XP.AttributeBlockContext>(ctx), list, blkAt);
                 if (TypeOf(list.OpenBracketToken) == XSharpLexer.BRACKETED_STRING_CONST)
                 {
-                    // attributeBlock: String=BRACKETED_STRING_CONST (VO: the lexer makes [...] one token)
+                    // attributeBlock: String=BRACKETED_STRING_CONST (VO: the lexer makes [...] one token). The transformation
+                    // parses the string with ANTLR's parser, so the block has no origin.
                     blk.String = Match(blk, list.OpenBracketToken);
                     Exit(blk);
                     ctx._attributeBlock = blk;
                     ctx._AttrBlk.Add(blk);
                     continue;
                 }
+                Origin(blk, list, blkAt);
                 Match(blk, list.OpenBracketToken);
                 if (list.Target != null)
                 {
-                    var target = Enter<XP.AttributeTargetContext>(blk);
+                    int targetAt = _pos;
+                    var target = Child(Origin(Enter<XP.AttributeTargetContext>(blk), list.Target, targetAt), list.Target, targetAt);
                     target.Token = Match(target, list.Target.Identifier);
                     Match(target, list.Target.ColonToken);
                     blk.Target = Exit(target);
@@ -212,8 +217,9 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>attribute: Name=name (LPAREN (Params+=attributeParam (COMMA Params+=attributeParam)*)? RPAREN)?</c>.</summary>
         private XP.AttributeContext Attribute(ParserRuleContext parent, AttributeSyntax attr)
         {
-            var ctx = Enter<XP.AttributeContext>(parent);
-            ctx.Name = Name(ctx, attr.Name);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.AttributeContext>(parent), attr, at), attr, at);
+            ctx.Name = Child(Name(ctx, attr.Name), attr.Name, at);
             if (attr.ArgumentList != null)
             {
                 var al = attr.ArgumentList;
@@ -227,18 +233,19 @@ namespace XSharp.Syntax.Bridge
                     }
                     var a = args[i];
                     XP.AttributeParamContext p;
+                    int argAt = _pos;
                     if (a!.Name != null)
                     {
-                        var pp = Enter<XP.PropertyAttributeParamContext>(ctx);
-                        pp.Name = IdentifierName(pp, a.Name);
+                        var pp = Child(Origin(Enter<XP.PropertyAttributeParamContext>(ctx), a, argAt), a, argAt);
+                        pp.Name = Child(IdentifierName(pp, a.Name), a.Name, argAt);
                         pp.Op = AssignOperator(pp, a.AssignToken);
-                        pp.Expr = Expr(pp, a.Expression);
+                        pp.Expr = ChildExpr(pp, a.Expression);
                         p = Exit(pp);
                     }
                     else
                     {
-                        var ep = Enter<XP.ExprAttributeParamContext>(ctx);
-                        ep.Expr = Expr(ep, a.Expression);
+                        var ep = Child(Origin(Enter<XP.ExprAttributeParamContext>(ctx), a, argAt), a, argAt);
+                        ep.Expr = ChildExpr(ep, a.Expression);
                         p = Exit(ep);
                     }
                     ctx._attributeParam = p;
@@ -254,7 +261,8 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>parameterList: LPAREN (Params+=parameter (COMMA Params+=parameter)*)? RPAREN</c>.</summary>
         private XP.ParameterListContext ParameterList(ParserRuleContext parent, ParameterListSyntax list)
         {
-            var ctx = Enter<XP.ParameterListContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.ParameterListContext>(parent), list, at), list, at);
             Match(ctx, list.OpenParenToken);
             var ps = list.Parameters;
             for (int i = 0; i < ps.Count; i++)
@@ -277,7 +285,8 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.ParameterContext Parameter(ParserRuleContext parent, ParameterSyntax p)
         {
-            var ctx = Enter<XP.ParameterContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.ParameterContext>(parent), p, at), p, at);
             if (TypeOf(p.Identifier) == XSharpLexer.ELLIPSIS)
             {
                 ctx.Ellipsis = Match(ctx, p.Identifier);
@@ -285,16 +294,20 @@ namespace XSharp.Syntax.Bridge
             }
             ctx.Attributes = Attributes(ctx, p.AttributeLists);
             ctx.Self = MatchOpt(ctx, p.SelfKeyword);
-            ctx.Id = Identifier(ctx, p.Identifier);
+            int idAt = _pos;
+            ctx.Id = Child(Identifier(ctx, p.Identifier), p.Identifier, idAt);
             if (Present(p.AssignToken))
             {
                 ctx.Op = AssignOperator(ctx, p.AssignToken);
-                ctx.Default = Expr(ctx, p.DefaultValue!);
+                ctx.Default = ChildExpr(ctx, p.DefaultValue!);
             }
             if (Present(p.AsKeyword))
             {
-                ctx.Modifiers = ParameterDeclMods(ctx, p.AsKeyword, p.ConstKeyword);
-                ctx.Type = Datatype(ctx, p.Type!);
+                // the modifiers have no node: keyed by their token, lowered from the parameter
+                int modsAt = _pos;
+                ctx.Modifiers = Child(Origin(ParameterDeclMods(ctx, p.AsKeyword, p.ConstKeyword), p, at), p.AsKeyword, modsAt);
+                int typeAt = _pos;
+                ctx.Type = Child(Datatype(ctx, p.Type!), p.Type!, typeAt);
             }
             return Exit(ctx);
         }

@@ -1165,5 +1165,340 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Attributes, parameters and type parameters
+
+        /// <summary>The attribute lists of a declaration or parameter (a slot of its node: <see cref="XsOrigin.Items"/>).</summary>
+        private void LowerAttributes(XP.AttributesContext context, XsOrigin o)
+        {
+            var attributeLists = _pool.Allocate<AttributeListSyntax>();
+            foreach (var list in o.Items<XS.AttributeListSyntax>())
+            {
+                attributeLists.Add(o.Context<XP.AttributeBlockContext>(list).Get<AttributeListSyntax>());
+            }
+            context.PutList(attributeLists.ToList());
+            _pool.Free(attributeLists);
+        }
+
+        /// <summary>
+        /// A bracketed attribute block, without the attributes the transformation removed. A VO string block has no origin: it
+        /// is parsed by ANTLR's parser in <see cref="ExitAttributeBlock"/>.
+        /// </summary>
+        private void LowerAttributeBlock(XP.AttributeBlockContext context, XsOrigin o)
+        {
+            var list = o.Red<XS.AttributeListSyntax>();
+            var attributes = _pool.AllocateSeparated<AttributeSyntax>();
+            foreach (var a in list.Attributes)
+            {
+                var attrCtx = o.Context<XP.AttributeContext>(a);
+                if (attrCtx.Removed)
+                {
+                    continue;
+                }
+                if (attributes.Count > 0)
+                {
+                    attributes.AddSeparator(SyntaxFactory.CommaToken);
+                }
+                attributes.Add(attrCtx.Get<AttributeSyntax>());
+            }
+            context.Put(MakeAttributeList(
+                o.ContextOpt<XP.AttributeTargetContext>(list.Target)?.Get<AttributeTargetSpecifierSyntax>(),
+                attributes));
+            _pool.Free(attributes);
+        }
+
+        private void LowerAttributeTarget(XP.AttributeTargetContext context, XsOrigin o)
+        {
+            PutAttributeTarget(context, o.Token(o.Red<XS.AttributeTargetSpecifierSyntax>().Identifier));
+        }
+
+        private void LowerAttribute(XP.AttributeContext context, XsOrigin o)
+        {
+            var a = o.Red<XS.AttributeSyntax>();
+            var arguments = _pool.AllocateSeparated<AttributeArgumentSyntax>();
+            if (a.ArgumentList != null)
+            {
+                foreach (var arg in a.ArgumentList.Arguments)
+                {
+                    if (arguments.Count != 0)
+                    {
+                        arguments.AddSeparator(SyntaxFactory.CommaToken);
+                    }
+                    arguments.Add(o.Context<XP.AttributeParamContext>(arg).Get<AttributeArgumentSyntax>());
+                }
+            }
+            context.Put(_syntaxFactory.Attribute(
+                name: o.Context<XP.NameContext>(a.Name).Get<NameSyntax>(),
+                argumentList: MakeAttributeArgumentList(arguments)));
+            _pool.Free(arguments);
+        }
+
+        /// <summary>An attribute argument: <c>Name := expression</c> (propertyAttributeParam) or an expression (exprAttributeParam).</summary>
+        private void LowerAttributeParam(XP.AttributeParamContext context, XsOrigin o)
+        {
+            var arg = o.Red<XS.AttributeArgumentSyntax>();
+            var expr = o.Context<XP.ExpressionContext>(arg.Expression).Get<ExpressionSyntax>();
+            if (arg.Name != null)
+            {
+                context.Put(_syntaxFactory.AttributeArgument(
+                    _syntaxFactory.NameEquals(o.Context<XP.IdentifierNameContext>(arg.Name).Get<IdentifierNameSyntax>(),
+                        SyntaxFactory.EqualsToken),
+                    null,
+                    expr));
+            }
+            else
+            {
+                context.Put(_syntaxFactory.AttributeArgument(null, null, expr));
+            }
+        }
+
+        /// <summary>The text of a node as ANTLR's <c>GetText()</c> gives it: its tokens without trivia.</summary>
+        private static string TokenText(XsOrigin o, Microsoft.CodeAnalysis.SyntaxNode node)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var t in node.DescendantTokens())
+            {
+                sb.Append(o.Token(t)?.Text);
+            }
+            return sb.ToString();
+        }
+
+        private void LowerGlobalAttributes(XP.GlobalAttributesContext context, XsOrigin o)
+        {
+            var list = o.Red<XS.GlobalAttributeDeclarationSyntax>().AttributeList;
+            bool isAssembly = o.Token(list.Target.Identifier).Text.Equals("assembly", StringComparison.CurrentCultureIgnoreCase);
+            var attributes = _pool.AllocateSeparated<AttributeSyntax>();
+            foreach (var a in list.Attributes)
+            {
+                var attrCtx = o.Context<XP.AttributeContext>(a);
+                if (attributes.Count > 0)
+                {
+                    attributes.AddSeparator(SyntaxFactory.CommaToken);
+                }
+                // wildcards in AssemblyFileVersion and AssemblyInformationalVersion (see ExitGlobalAttributes)
+                if (isAssembly)
+                {
+                    var args = a.ArgumentList?.Arguments;
+                    int count = args?.Count ?? 0;
+                    ExpandVersionWildcard(attrCtx, TokenText(o, a.Name), count, count > 0 ? o.Token(args.Value[0].GetFirstToken()) : null);
+                }
+                attributes.Add(attrCtx.Get<AttributeSyntax>());
+            }
+            context.Put(MakeAttributeList(
+                o.Context<XP.GlobalAttributeTargetContext>(list.Target).Get<AttributeTargetSpecifierSyntax>(),
+                attributes));
+            _pool.Free(attributes);
+        }
+
+        private void LowerGlobalAttributeTarget(XP.GlobalAttributeTargetContext context, XsOrigin o)
+        {
+            PutGlobalAttributeTarget(context, o.Token(o.Red<XS.AttributeTargetSpecifierSyntax>().Identifier));
+        }
+
+        private static int ParameterCount(XsOrigin o) => o.Red<XS.ParameterListSyntax>().Parameters.Count;
+
+        private static bool IsEllipsis(XsOrigin o, XS.ParameterSyntax p) => o.Token(p.Identifier)?.Type == XP.ELLIPSIS;
+
+        /// <summary>
+        /// The parameters; an untyped one outside CLIPPER and ACCESS/ASSIGN gets the type of the next typed parameter, else USUAL
+        /// (see ExitParameterList).
+        /// </summary>
+        protected virtual void LowerParameterList(XP.ParameterListContext context, XsOrigin o)
+        {
+            var ps = o.Red<XS.ParameterListSyntax>().Parameters;
+            var @params = _pool.AllocateSeparated<ParameterSyntax>();
+            for (int i = 0; i < ps.Count; i++)
+            {
+                var p = ps[i];
+                var paramCtx = o.Context<XP.ParameterContext>(p);
+                var paramNode = paramCtx.Get<ParameterSyntax>();
+                bool isClipper = CurrentMember?.Data.HasClipperCallingConvention ?? false;
+                bool isProperty = CurrentMember?.Data.IsProperty ?? false;
+                if (o.Token(p.AsKeyword) == null && !IsEllipsis(o, p) &&
+                    !isClipper && !isProperty)
+                {
+                    var parType = "USUAL";
+                    XP.DatatypeContext dt = null;
+                    for (int j = i + 1; j < ps.Count; j++)
+                    {
+                        if (o.Token(ps[j].AsKeyword) != null)
+                        {
+                            dt = o.Context<XP.DatatypeContext>(ps[j].Type);
+                            break;
+                        }
+                    }
+                    if (dt != null)
+                    {
+                        parType = dt.GetText();
+                        var type = dt.Get<TypeSyntax>();
+                        paramNode = paramNode.Update(paramNode.AttributeLists, paramNode.Modifiers, type, paramNode.Identifier, paramNode.Default);
+                    }
+                    var callconv = "strict";
+                    if (CurrentMember is XP.IMemberWithCC mcc && mcc.CC != null)
+                    {
+                        callconv = mcc.CC.GetText();
+                    }
+                    _parseErrors.Add(new ParseErrorData(paramCtx, ErrorCode.WRN_ParameterMustBeTyped, o.Token(p.Identifier).Text, callconv, parType));
+                }
+
+                if (@params.Count > 0)
+                    @params.AddSeparator(SyntaxFactory.CommaToken);
+
+                @params.Add(paramNode);
+            }
+            context.Put(_syntaxFactory.ParameterList(
+                SyntaxFactory.OpenParenToken,
+                @params,
+                SyntaxFactory.CloseParenToken));
+            _pool.Free(@params);
+        }
+
+        /// <summary>The first parameter, typed and without SELF, of a method with [Extension] gets SELF (<see cref="SetExtensionSelf"/>).</summary>
+        private void LowerEnterParameter(XP.ParameterContext context, XsOrigin o)
+        {
+            var p = o.Red<XS.ParameterSyntax>();
+            if (o.Token(p.SelfKeyword) == null && o.Token(p.AsKeyword) != null &&
+                context.Parent is XP.ParameterListContext { XsOrigin: { } lo })
+            {
+                var ps = lo.Red<XS.ParameterListSyntax>().Parameters;
+                if (ps.Count > 0 && lo.Context<XP.ParameterContext>(ps[0]) == context)
+                {
+                    SetExtensionSelf(context);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The modifier tokens of a parameter (<see cref="ParameterModifierTokens(XP.ParameterDeclModsContext, bool)"/>) from the
+        /// parameter's node, the origin of its <c>parameterDeclMods</c>.
+        /// </summary>
+        private static List<IToken> ParameterModifierTokens(XsOrigin mo, XP.ParameterDeclModsContext mods)
+        {
+            var p = mo.Red<XS.ParameterSyntax>();
+            var self = mo.Token(p.SelfKeyword) ?? ((XP.ParameterContext)mods.Parent).ExtensionSelf;
+            return ParameterModifierTokens(new[] { mo.Token(p.AsKeyword) }, self, mods.IsParams);
+        }
+
+        private void LowerParameterDeclMods(XP.ParameterDeclModsContext context, XsOrigin o)
+        {
+            PutParameterModifiers(context, ParameterModifierTokens(o, context));
+        }
+
+        private void LowerParameter(XP.ParameterContext context, XsOrigin o)
+        {
+            var p = o.Red<XS.ParameterSyntax>();
+            var attributes = o.Attributes<XP.AttributesContext>(p.AttributeLists);
+            var mods = o.Token(p.AsKeyword) != null ? o.Context<XP.ParameterDeclModsContext>(p.AsKeyword) : null;
+            bool hasParamArrayAttribute = false;
+            var attributeList = getAttributes(attributes);
+            if (hasAttribute(attributeList, "ParamArray"))
+            {
+                hasParamArrayAttribute = true;
+                removeAttribute(attributes, "ParamArray");
+                attributeList = getAttributes(attributes);
+                // any AS, IS, REF or OUT becomes PARAMS, CONST stays
+                mods.IsParams = true;
+                PutParameterModifiers(mods, ParameterModifierTokens(mods.XsOrigin, mods));
+            }
+
+            var id = o.Token(p.Identifier);
+            if (id.Type == XP.ELLIPSIS)
+            {
+                context.Put(_syntaxFactory.Parameter(
+                    attributeLists: default,
+                    modifiers: default,
+                    type: null,
+                    identifier: id.SyntaxLiteralValue(_options), null));
+                return;
+            }
+            TypeSyntax type = _getParameterType(context);
+            type.XCanBeVoStruct = true;
+            if (mods != null)
+            {
+                foreach (var token in ParameterModifierTokens(mods.XsOrigin, mods))
+                {
+                    if (token.Type == XP.IS)
+                    {
+                        type.XVoIsDecl = true;
+                        break;
+                    }
+                }
+            }
+
+            var def = o.Token(p.AssignToken) != null ? o.Context<XP.ExpressionContext>(p.DefaultValue) : null;
+            var par = _syntaxFactory.Parameter(
+                attributeLists: attributeList,
+                modifiers: mods?.GetList<SyntaxToken>() ?? default,
+                type: type,
+                identifier: o.Context<XP.IdentifierContext>(p.Identifier).Get<SyntaxToken>(),
+                @default: def == null ? null : _syntaxFactory.EqualsValueClause(
+                    SyntaxFactory.EqualsToken,
+                    def.Get<ExpressionSyntax>()));
+
+            if (hasParamArrayAttribute)
+            {
+                par = par.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_ExplicitParamArrayOrCollection));
+            }
+            context.Put(par);
+        }
+
+        private void LowerTypeparameters(XP.TypeparametersContext context, XsOrigin o)
+        {
+            var parameters = _pool.AllocateSeparated<TypeParameterSyntax>();
+            foreach (var tp in o.Red<XS.TypeParameterListSyntax>().Parameters)
+            {
+                if (parameters.Count > 0)
+                    parameters.AddSeparator(SyntaxFactory.CommaToken);
+                parameters.Add(o.Context<XP.TypeparameterContext>(tp).Get<TypeParameterSyntax>());
+            }
+            context.Put(_syntaxFactory.TypeParameterList(SyntaxFactory.MakeToken(SyntaxKind.LessThanToken),
+                parameters,
+                SyntaxFactory.MakeToken(SyntaxKind.GreaterThanToken)));
+            _pool.Free(parameters);
+        }
+
+        private void LowerTypeparameter(XP.TypeparameterContext context, XsOrigin o)
+        {
+            var tp = o.Red<XS.TypeParameterSyntax>();
+            context.Put(_syntaxFactory.TypeParameter(
+                attributeLists: getAttributes(o.Attributes<XP.AttributesContext>(tp.AttributeLists)),
+                varianceKeyword: o.Token(tp.VarianceKeyword)?.SyntaxKeyword(),
+                identifier: o.Context<XP.IdentifierContext>(tp.Identifier).Get<SyntaxToken>()));
+        }
+
+        private void LowerConstraintsClause(XP.TypeparameterconstraintsclauseContext context, XsOrigin o)
+        {
+            var clause = o.Red<XS.TypeParameterConstraintClauseSyntax>();
+            var constraints = _pool.AllocateSeparated<TypeParameterConstraintSyntax>();
+            foreach (var c in clause.Constraints)
+            {
+                if (constraints.Count > 0)
+                    constraints.AddSeparator(SyntaxFactory.CommaToken);
+                constraints.Add(o.Context<XP.TypeparameterconstraintContext>(c).Get<TypeParameterConstraintSyntax>());
+            }
+            context.Put(_syntaxFactory.TypeParameterConstraintClause(
+                SyntaxFactory.MakeToken(SyntaxKind.WhereKeyword),
+                o.Context<XP.IdentifierNameContext>(clause.Name).Get<IdentifierNameSyntax>(),
+                SyntaxFactory.ColonToken,
+                constraints));
+            _pool.Free(constraints);
+        }
+
+        private void LowerTypeConstraint(XP.TypeConstraintContext context, XsOrigin o)
+        {
+            var t = o.Red<XS.TypeConstraintSyntax>();
+            context.Put(_syntaxFactory.TypeConstraint(o.ContextOpt<XP.TypeNameContext>(t.Type)?.Get<TypeSyntax>() ?? MissingType()));
+        }
+
+        private void LowerClassOrStructConstraint(XP.ClassOrStructConstraintContext context, XsOrigin o)
+        {
+            var key = o.Token(o.Red<XS.ClassOrStructConstraintSyntax>().Keyword);
+            context.Put(_syntaxFactory.ClassOrStructConstraint(
+                key.ConstraintKind(),
+                key.SyntaxKeyword(),
+                questionToken: null));
+        }
+
+        #endregion
     }
 }

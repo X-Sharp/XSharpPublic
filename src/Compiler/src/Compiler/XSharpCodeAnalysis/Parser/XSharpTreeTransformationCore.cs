@@ -4256,11 +4256,52 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         break;
                     }
                 }
-                ExitAttributeBlock(attrBlock);
+                PutAttributeBlock(attrBlock);
                 if (found)
                     break;
             }
-            ExitAttributes(attributes);
+            PutAttributes(attributes);
+        }
+
+        /// <summary>
+        /// The attribute lists of <c>attributes</c> from the results of its blocks. Also called again after an attribute was
+        /// removed (<see cref="removeAttribute"/>).
+        /// </summary>
+        private void PutAttributes(XP.AttributesContext context)
+        {
+            var attributeLists = _pool.Allocate<AttributeListSyntax>();
+            foreach (var attrBlkCtx in context._AttrBlk)
+            {
+                attributeLists.Add(attrBlkCtx.Get<AttributeListSyntax>());
+            }
+            context.PutList(attributeLists.ToList());
+            _pool.Free(attributeLists);
+        }
+
+        /// <summary>
+        /// The attribute list of an <c>attributeBlock</c> from the results of its attributes, without the removed ones. Also
+        /// called again after an attribute was removed (<see cref="removeAttribute"/>); for a VO string block, whose attributes
+        /// are not children of the block, the list is then empty.
+        /// </summary>
+        private void PutAttributeBlock(XP.AttributeBlockContext context)
+        {
+            var attributes = _pool.AllocateSeparated<AttributeSyntax>();
+            foreach (var attrCtx in context._Attributes)
+            {
+                if (attrCtx.Removed)
+                {
+                    continue;
+                }
+                if (attributes.Count > 0)
+                {
+                    attributes.AddSeparator(SyntaxFactory.CommaToken);
+                }
+                attributes.Add(attrCtx.Get<AttributeSyntax>());
+            }
+            context.Put(MakeAttributeList(
+                context.Target?.Get<AttributeTargetSpecifierSyntax>(),
+                attributes));
+            _pool.Free(attributes);
         }
 
         private static XP.IEntityContext GetMethodParent(XP.MethodContext context)
@@ -4659,6 +4700,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitTypeparameters([NotNull] XP.TypeparametersContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerTypeparameters(context, context.XsOrigin);
+                return;
+            }
             var parameters = _pool.AllocateSeparated<TypeParameterSyntax>();
             foreach (var tpCtx in context._TypeParams)
             {
@@ -4674,6 +4720,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitTypeparameter([NotNull] XP.TypeparameterContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerTypeparameter(context, context.XsOrigin);
+                return;
+            }
             context.Put(_syntaxFactory.TypeParameter(
                 attributeLists: getAttributes(context.Attributes),
                 varianceKeyword: context.VarianceKeyword?.SyntaxKeyword(),
@@ -4682,6 +4733,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitTypeparameterconstraintsclause([NotNull] XP.TypeparameterconstraintsclauseContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerConstraintsClause(context, context.XsOrigin);
+                return;
+            }
             var constraints = _pool.AllocateSeparated<TypeParameterConstraintSyntax>();
             foreach (var cCtx in context._Constraints)
             {
@@ -4699,11 +4755,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitTypeConstraint([NotNull] XP.TypeConstraintContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerTypeConstraint(context, context.XsOrigin);
+                return;
+            }
             context.Put(_syntaxFactory.TypeConstraint(context.Type?.Get<TypeSyntax>() ?? MissingType()));
         }
 
         public override void ExitClassOrStructConstraint([NotNull] XP.ClassOrStructConstraintContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerClassOrStructConstraint(context, context.XsOrigin);
+                return;
+            }
             context.Put(_syntaxFactory.ClassOrStructConstraint(
                 context.Key.ConstraintKind(),
                 context.Key.SyntaxKeyword(),
@@ -4828,17 +4894,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitAttributes([NotNull] XP.AttributesContext context)
         {
-            var attributeLists = _pool.Allocate<AttributeListSyntax>();
-            foreach (var attrBlkCtx in context._AttrBlk)
+            if (context.XsOrigin != null)
             {
-                attributeLists.Add(attrBlkCtx.Get<AttributeListSyntax>());
+                LowerAttributes(context, context.XsOrigin);
+                return;
             }
-            context.PutList(attributeLists.ToList());
-            _pool.Free(attributeLists);
+            PutAttributes(context);
         }
 
         public override void ExitAttributeBlock([NotNull] XP.AttributeBlockContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                // not for a VO string block, which has no origin
+                LowerAttributeBlock(context, context.XsOrigin);
+                return;
+            }
             if (context.String != null && context.CsNode == null)
             {
                 // take the string and parse it as an attribute block
@@ -4866,28 +4937,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     ParseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_BadAttributeArgument, source));
                 }
             }
-            var attributes = _pool.AllocateSeparated<AttributeSyntax>();
-            foreach (var attrCtx in context._Attributes)
-            {
-                if (attrCtx.Removed)
-                {
-                    continue;
-                }
-                if (attributes.Count > 0)
-                {
-                    attributes.AddSeparator(SyntaxFactory.CommaToken);
-                }
-                attributes.Add(attrCtx.Get<AttributeSyntax>());
-            }
-            context.Put(MakeAttributeList(
-                context.Target?.Get<AttributeTargetSpecifierSyntax>(),
-                attributes));
-            _pool.Free(attributes);
+            PutAttributeBlock(context);
         }
 
         public override void ExitAttributeTarget([NotNull] XP.AttributeTargetContext context)
         {
-            string target = context.Token.Text.ToLowerInvariant();
+            if (context.XsOrigin != null)
+            {
+                LowerAttributeTarget(context, context.XsOrigin);
+                return;
+            }
+            PutAttributeTarget(context, context.Token);
+        }
+
+        private void PutAttributeTarget(XP.AttributeTargetContext context, IToken token)
+        {
+            string target = token.Text.ToLowerInvariant();
             switch (target)
             {
                 // numeric values in the switch are the values of the AttributeTargets enum
@@ -4914,13 +4979,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     context.Put(_syntaxFactory.AttributeTargetSpecifier(id, SyntaxFactory.ColonToken));
                     break;
                 default:
-                    ParseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_UnexpectedToken, context.Token.Text));
+                    ParseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_UnexpectedToken, token.Text));
                     break;
             }
         }
 
         public override void ExitAttribute([NotNull] XP.AttributeContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerAttribute(context, context.XsOrigin);
+                return;
+            }
             var arguments = _pool.AllocateSeparated<AttributeArgumentSyntax>();
             if (context._Params != null)
             {
@@ -4941,6 +5011,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitPropertyAttributeParam([NotNull] XP.PropertyAttributeParamContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerAttributeParam(context, context.XsOrigin);
+                return;
+            }
             context.Put(_syntaxFactory.AttributeArgument(
                 _syntaxFactory.NameEquals(context.Name.Get<IdentifierNameSyntax>(),
                     SyntaxFactory.EqualsToken),
@@ -4950,11 +5025,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitExprAttributeParam([NotNull] XP.ExprAttributeParamContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerAttributeParam(context, context.XsOrigin);
+                return;
+            }
             context.Put(_syntaxFactory.AttributeArgument(null, null, context.Expr.Get<ExpressionSyntax>()));
         }
 
         public override void ExitGlobalAttributes([NotNull] XP.GlobalAttributesContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerGlobalAttributes(context, context.XsOrigin);
+                return;
+            }
             var attributes = _pool.AllocateSeparated<AttributeSyntax>();
             // process wild cards in the AssemblyVersionAttribute, AssemblyFileVersionAttribute and AssemblyInformationalVersionAttribute
             // [assembly: AssemblyVersionAttribute("1.0.*")]
@@ -4973,43 +5058,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // this also allows for non numeric versions for InformationalVersion
                 if (context.Target.Token.Text.Equals("assembly", StringComparison.CurrentCultureIgnoreCase))
                 {
-                    string[] names = {  "AssemblyFileVersionAttribute","AssemblyFileVersion",
-                                        "AssemblyInformationalVersionAttribute","AssemblyInformationalVersion"};
-
-                    string sSRef = "System.Reflection.";
-                    foreach (var name in names)
-                    {
-                        string ctxName = attrCtx.Name.GetText();
-                        if (XSharpString.Equals(ctxName, name) ||
-                            XSharpString.Equals(ctxName, sSRef + name))
-                        {
-                            // check to see if the attribute has a wild card
-                            if (attrCtx._Params.Count == 1 && attrCtx._Params[0].Start.Type == XP.STRING_CONST && attrCtx._Params[0].Start.Text.IndexOf('*') > 0)
-                            {
-                                string version = attrCtx._Params[0].Start.Text;
-                                if (version.StartsWith("\"") && version.EndsWith("\""))
-                                    version = version.Substring(1, version.Length - 2);
-                                System.Version vers;
-                                if (VersionHelper.TryParseAssemblyVersion(version, allowWildcard: true, version: out vers))
-                                {
-                                    var arguments = _pool.AllocateSeparated<AttributeArgumentSyntax>();
-                                    var newarg = _syntaxFactory.AttributeArgument(null, null, GenerateLiteral(vers.ToString()));
-                                    arguments.Add(newarg);
-
-                                    attrCtx.Put(_syntaxFactory.Attribute(attrCtx.Get<AttributeSyntax>().Name,
-                                        MakeAttributeArgumentList(arguments)));
-                                    _pool.Free(arguments);
-                                }
-                                if (_options.CommandLineArguments.CompilationOptions.Deterministic)
-                                {
-                                    var node = attrCtx.CsNode as AttributeSyntax;
-                                    node = node.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidVersionFormatDeterministic));
-                                    attrCtx.Put(node);
-                                }
-                            }
-                            break;
-                        }
-                    }
+                    ExpandVersionWildcard(attrCtx, attrCtx.Name.GetText(), attrCtx._Params.Count, attrCtx._Params.Count > 0 ? attrCtx._Params[0].Start : null);
                 }
                 attributes.Add(attrCtx.Get<AttributeSyntax>());
             }
@@ -5019,12 +5068,67 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _pool.Free(attributes);
         }
 
+        /// <summary>
+        /// An assembly attribute AssemblyFileVersion or AssemblyInformationalVersion whose only argument is a string with '*':
+        /// the version with the wildcard expanded replaces the argument (<paramref name="firstParamToken"/> is the first token of
+        /// the first argument, <paramref name="name"/> the attribute name as written).
+        /// </summary>
+        private void ExpandVersionWildcard(XP.AttributeContext attrCtx, string name, int paramCount, IToken firstParamToken)
+        {
+            string[] names = {  "AssemblyFileVersionAttribute","AssemblyFileVersion",
+                                "AssemblyInformationalVersionAttribute","AssemblyInformationalVersion"};
+
+            string sSRef = "System.Reflection.";
+            foreach (var n in names)
+            {
+                if (XSharpString.Equals(name, n) ||
+                    XSharpString.Equals(name, sSRef + n))
+                {
+                    // check to see if the attribute has a wild card
+                    if (paramCount == 1 && firstParamToken.Type == XP.STRING_CONST && firstParamToken.Text.IndexOf('*') > 0)
+                    {
+                        string version = firstParamToken.Text;
+                        if (version.StartsWith("\"") && version.EndsWith("\""))
+                            version = version.Substring(1, version.Length - 2);
+                        System.Version vers;
+                        if (VersionHelper.TryParseAssemblyVersion(version, allowWildcard: true, version: out vers))
+                        {
+                            var arguments = _pool.AllocateSeparated<AttributeArgumentSyntax>();
+                            var newarg = _syntaxFactory.AttributeArgument(null, null, GenerateLiteral(vers.ToString()));
+                            arguments.Add(newarg);
+
+                            attrCtx.Put(_syntaxFactory.Attribute(attrCtx.Get<AttributeSyntax>().Name,
+                                MakeAttributeArgumentList(arguments)));
+                            _pool.Free(arguments);
+                        }
+                        if (_options.CommandLineArguments.CompilationOptions.Deterministic)
+                        {
+                            var node = attrCtx.CsNode as AttributeSyntax;
+                            node = node.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidVersionFormatDeterministic));
+                            attrCtx.Put(node);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+
         public override void ExitGlobalAttributeTarget([NotNull] XP.GlobalAttributeTargetContext context)
         {
-            var text = context.Token.Text.ToLowerInvariant();
+            if (context.XsOrigin != null)
+            {
+                LowerGlobalAttributeTarget(context, context.XsOrigin);
+                return;
+            }
+            PutGlobalAttributeTarget(context, context.Token);
+        }
+
+        private void PutGlobalAttributeTarget(XP.GlobalAttributeTargetContext context, IToken token)
+        {
+            var text = token.Text.ToLowerInvariant();
             if (text != "assembly" && text != "module")
             {
-                ParseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_UnexpectedToken, context.Token.Text));
+                ParseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_UnexpectedToken, token.Text));
             }
             else
             {
@@ -5140,13 +5244,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void EnterParameterList([NotNull] XP.ParameterListContext context)
         {
-            if (context._Params?.Count > 0 && CurrentMember != null)
+            int count = context.XsOrigin != null ? ParameterCount(context.XsOrigin) : context._Params?.Count ?? 0;
+            if (count > 0 && CurrentMember != null)
             {
                 CurrentMember.Data.HasFormalParameters = true;
             }
         }
         public override void ExitParameterList([NotNull] XP.ParameterListContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerParameterList(context, context.XsOrigin);
+                return;
+            }
             var @params = _pool.AllocateSeparated<ParameterSyntax>();
             foreach (var paramCtx in context._Params)
             {
@@ -5213,10 +5323,25 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void EnterParameter([NotNull] XP.ParameterContext context)
         {
-            // The first parameter of a method with [Extension] and without SELF gets SELF. The attributes of the method
-            // are already transformed here; ExitMethod removes the attribute.
+            if (context.XsOrigin != null)
+            {
+                LowerEnterParameter(context, context.XsOrigin);
+                return;
+            }
             if (context.Self == null && context.Modifiers != null &&
-                context.Parent is XP.ParameterListContext list && list._Params.Count > 0 && list._Params[0] == context &&
+                context.Parent is XP.ParameterListContext list && list._Params.Count > 0 && list._Params[0] == context)
+            {
+                SetExtensionSelf(context);
+            }
+        }
+
+        /// <summary>
+        /// The first parameter, typed and without SELF, of a method with [Extension] gets SELF. The attributes of the method are
+        /// already transformed here; ExitMethod removes the attribute.
+        /// </summary>
+        private void SetExtensionSelf(XP.ParameterContext context)
+        {
+            if (context.Parent is XP.ParameterListContext list &&
                 list.Parent?.Parent is XP.MethodContext method && method.ParamList == list && !method.Data.IsProperty &&
                 method.Attributes != null && hasAttribute(getAttributes(method.Attributes), "Extension"))
             {
@@ -5226,6 +5351,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitParameter([NotNull] XP.ParameterContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerParameter(context, context.XsOrigin);
+                return;
+            }
             bool hasParamArrayAttribute = false;
             var attributeList = getAttributes(context.Attributes);
 
@@ -5236,7 +5366,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 attributeList = getAttributes(context.Attributes);
                 // any AS, IS, REF or OUT becomes PARAMS, CONST stays (see ParameterModifierTokens)
                 context.Modifiers.IsParams = true;
-                ExitParameterDeclMods(context.Modifiers);
+                PutParameterModifiers(context.Modifiers, ParameterModifierTokens(context.Modifiers));
             }
 
             if (context.Ellipsis != null)
@@ -5440,14 +5570,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// </summary>
         protected static List<IToken> ParameterModifierTokens(XP.ParameterDeclModsContext context, bool withExtensionSelf = true)
         {
-            var tokens = new List<IToken>(context._Tokens);
             var par = context.Parent as XP.ParameterContext;
-            var self = withExtensionSelf ? par?.SelfToken : par?.Self;
+            return ParameterModifierTokens(context._Tokens, withExtensionSelf ? par?.SelfToken : par?.Self, context.IsParams);
+        }
+
+        /// <summary>The modifier tokens of a parameter from its source tokens and its SELF (see above).</summary>
+        private static List<IToken> ParameterModifierTokens(IEnumerable<IToken> source, IToken self, bool isParams)
+        {
+            var tokens = new List<IToken>(source);
             if (self != null)
             {
                 tokens.Add(self);
             }
-            if (context.IsParams)
+            if (isParams)
             {
                 for (int i = 0; i < tokens.Count; i++)
                 {
@@ -5462,8 +5597,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitParameterDeclMods([NotNull] XP.ParameterDeclModsContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerParameterDeclMods(context, context.XsOrigin);
+                return;
+            }
+            PutParameterModifiers(context, ParameterModifierTokens(context));
+        }
+
+        /// <summary>
+        /// The C# modifiers of a parameter from its modifier tokens. Also called again when [ParamArray] turns them into PARAMS.
+        /// </summary>
+        private void PutParameterModifiers(XP.ParameterDeclModsContext context, List<IToken> tokens)
+        {
             SyntaxListBuilder modifiers = _pool.Allocate();
-            foreach (var m in ParameterModifierTokens(context))
+            foreach (var m in tokens)
             {
                 if (m.Type != XP.AS && m.Type != XP.IS)
                     modifiers.AddCheckUnique(m.SyntaxKeyword());

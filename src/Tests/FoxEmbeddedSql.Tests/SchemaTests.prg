@@ -637,6 +637,188 @@ FUNCTION TestParentRestrictions() AS VOID
     Xunit.Assert.Equal("ZZ", ((STRING)FieldGet(1)):TrimEnd())
     RETURN
 
+FUNCTION TestDeleteCascade() AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "delete_cascade.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("delete_cascade")
+    CREATE TABLE cascade_parent (id I PRIMARY KEY)
+    INSERT INTO cascade_parent VALUES (1)
+    INSERT INTO cascade_parent VALUES (2)
+    INSERT INTO cascade_parent VALUES (3)
+    CREATE TABLE cascade_child (id I PRIMARY KEY, pid I REFERENCES cascade_parent)
+    INSERT INTO cascade_child VALUES (10, 1)
+    INSERT INTO cascade_child VALUES (11, 1)
+    INSERT INTO cascade_child VALUES (12, 2)
+    INSERT INTO cascade_child VALUES (13, 2)
+    DELETE FROM cascade_child WHERE RECNO() = 4
+    CREATE TABLE cascade_grandchild (id I PRIMARY KEY, child_id I REFERENCES cascade_child)
+    INSERT INTO cascade_grandchild VALUES (100, 10)
+    INSERT INTO cascade_grandchild VALUES (101, 11)
+    INSERT INTO cascade_grandchild VALUES (102, 12)
+
+    VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+    VAR parent := database:FindTable("cascade_parent")
+    VAR child := database:FindTable("cascade_child")
+    VAR grandchild := database:FindTable("cascade_grandchild")
+    child:Relations[0]:RIInfo := "ICI"
+    grandchild:Relations[0]:RIInfo := "ICI"
+    parent:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_cascade_parent()")
+    child:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_cascade_child()")
+    VAR databaseDirectory := System.IO.Path.GetDirectoryName(databasePath)
+    VAR parentPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, parent:Path))
+    VAR childPath := System.IO.Path.Combine(System.IO.Path.GetDirectoryName(parentPath), child:Path)
+    VAR grandchildPath := System.IO.Path.Combine(System.IO.Path.GetDirectoryName(parentPath), grandchild:Path)
+    USE IN cascade_grandchild
+    USE IN cascade_child
+    USE IN cascade_parent
+
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", parentPath, "cascade_parent", FALSE, FALSE))
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", childPath, "cascade_child_existing", FALSE, FALSE))
+    SELECT cascade_child_existing
+    GO 3
+    VAR childArea := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+    SELECT cascade_parent
+    DELETE FROM cascade_parent WHERE id = 1
+    Xunit.Assert.Equal(3u, childArea:RecNo)
+    Xunit.Assert.Equal("CASCADE_PARENT", Alias(), StringComparer.OrdinalIgnoreCase)
+    Xunit.Assert.False(Used("cascade_grandchild"))
+    AssertNoRiCascadeWorkareas()
+
+    SELECT cascade_child_existing
+    GO 1
+    Xunit.Assert.True(Deleted())
+    GO 2
+    Xunit.Assert.True(Deleted())
+    GO 3
+    Xunit.Assert.False(Deleted())
+    GO 4
+    Xunit.Assert.True(Deleted())
+    SELECT cascade_parent
+    GO 1
+    Xunit.Assert.True(Deleted())
+    DELETE FROM cascade_parent WHERE id = 3
+    GO 3
+    Xunit.Assert.True(Deleted(), "A parent with no children should still be deleted")
+    DELETE FROM cascade_parent WHERE id = 2
+    SELECT cascade_child_existing
+    GO 3
+    Xunit.Assert.True(Deleted())
+
+    USE IN cascade_child_existing
+    USE IN cascade_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", childPath, "cascade_child_reopened", FALSE, FALSE))
+    Xunit.Assert.True(DbSetOrder("id"))
+    Xunit.Assert.True(DbSeek(10))
+    Xunit.Assert.True(Deleted())
+    Xunit.Assert.True(DbSeek(12))
+    Xunit.Assert.True(Deleted())
+    Xunit.Assert.True(DbSeek(13))
+    Xunit.Assert.True(Deleted())
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", grandchildPath, "cascade_grandchild_reopened", FALSE, FALSE))
+    Xunit.Assert.True(DbSetOrder("id"))
+    Xunit.Assert.True(DbSeek(100))
+    Xunit.Assert.True(Deleted())
+    Xunit.Assert.True(DbSeek(101))
+    Xunit.Assert.True(Deleted())
+    Xunit.Assert.True(DbSeek(102))
+    Xunit.Assert.True(Deleted())
+    USE IN cascade_child_reopened
+    USE IN cascade_grandchild_reopened
+
+    CREATE TABLE cascade_text_parent (code C(4) PRIMARY KEY)
+    INSERT INTO cascade_text_parent VALUES ("AB")
+    CREATE TABLE cascade_text_child (pcode C(6) REFERENCES cascade_text_parent)
+    INSERT INTO cascade_text_child VALUES ("AB")
+    VAR textParent := database:FindTable("cascade_text_parent")
+    VAR textChild := database:FindTable("cascade_text_child")
+    textChild:Relations[0]:RIInfo := "ICI"
+    textParent:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_cascade_text_parent()")
+    VAR textParentPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, textParent:Path))
+    VAR textChildPath := System.IO.Path.Combine(System.IO.Path.GetDirectoryName(textParentPath), textChild:Path)
+    USE IN cascade_text_child
+    USE IN cascade_text_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", textParentPath, "cascade_text_parent", FALSE, FALSE))
+    DELETE FROM cascade_text_parent WHERE code = "AB"
+    USE IN cascade_text_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", textChildPath, "cascade_text_child", FALSE, FALSE))
+    GO 1
+    Xunit.Assert.True(Deleted())
+    RETURN
+
+FUNCTION TestDeleteCascadeRollback() AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "delete_cascade_rollback.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("delete_cascade_rollback")
+    CREATE TABLE rollback_parent (id I PRIMARY KEY)
+    INSERT INTO rollback_parent VALUES (1)
+    INSERT INTO rollback_parent VALUES (2)
+    CREATE TABLE rollback_child (id I PRIMARY KEY, pid I REFERENCES rollback_parent)
+    INSERT INTO rollback_child VALUES (10, 1)
+    INSERT INTO rollback_child VALUES (20, 2)
+    INSERT INTO rollback_child VALUES (21, 2)
+    CREATE TABLE rollback_grandchild (child_id I REFERENCES rollback_child)
+    INSERT INTO rollback_grandchild VALUES (21)
+
+    VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+    VAR parent := database:FindTable("rollback_parent")
+    VAR child := database:FindTable("rollback_child")
+    VAR grandchild := database:FindTable("rollback_grandchild")
+    child:Relations[0]:RIInfo := "ICI"
+    grandchild:Relations[0]:RIInfo := "IRI"
+    parent:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_rollback_parent()")
+    child:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_rollback_child()")
+    VAR databaseDirectory := System.IO.Path.GetDirectoryName(databasePath)
+    VAR parentPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, parent:Path))
+    VAR childPath := System.IO.Path.Combine(System.IO.Path.GetDirectoryName(parentPath), child:Path)
+    USE IN rollback_grandchild
+    USE IN rollback_child
+    USE IN rollback_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", parentPath, "rollback_parent", FALSE, FALSE))
+
+    LOCAL rejected := FALSE AS LOGIC
+    TRY
+        DELETE FROM rollback_parent WHERE id > 0
+    CATCH ex AS Error
+        rejected := TRUE
+        Xunit.Assert.Contains("Delete restrict", ex:Message)
+    END TRY
+    Xunit.Assert.True(rejected, "Expected the grandchild Restrict rule to fail the cascade")
+    Xunit.Assert.Equal("ROLLBACK_PARENT", Alias(), StringComparer.OrdinalIgnoreCase)
+    SELECT rollback_parent
+    GO 1
+    Xunit.Assert.True(Deleted(), "The earlier parent row should stay committed")
+    GO 2
+    Xunit.Assert.False(Deleted(), "The failing parent row should be restored")
+    Xunit.Assert.False(Used("rollback_child"))
+    Xunit.Assert.False(Used("rollback_grandchild"))
+    Xunit.Assert.False(System.IO.File.Exists(databasePath + ".xsharp-txn"))
+    AssertNoRiCascadeWorkareas()
+
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", childPath, "rollback_child_check", FALSE, FALSE))
+    Xunit.Assert.True(DbSetOrder("id"))
+    Xunit.Assert.True(DbSeek(10))
+    Xunit.Assert.True(Deleted(), "The successful earlier cascade should stay committed")
+    Xunit.Assert.True(DbSeek(20))
+    Xunit.Assert.False(Deleted())
+    Xunit.Assert.True(DbSeek(21))
+    Xunit.Assert.False(Deleted())
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", System.IO.Path.Combine(databaseDirectory, grandchild:Path), ;
+        "rollback_grandchild_check", FALSE, FALSE))
+    GO 1
+    Xunit.Assert.False(Deleted())
+    RETURN
+
+FUNCTION AssertNoRiCascadeWorkareas() AS VOID
+    FOREACH VAR number IN RuntimeState.DataSession:OpenAliases:Values
+        IF RuntimeState.DataSession:GetRDD(number) IS XSharp.RDD.DBFVFP VAR area
+            Xunit.Assert.False(area:Alias:StartsWith("_RI", StringComparison.OrdinalIgnoreCase), ;
+                "A temporary cascade workarea was left open")
+        ENDIF
+    NEXT
+    RETURN
+
 FUNCTION TestCreateChecks() AS VOID
     // VFP stores inclusive comparisons in its catalog with the equals sign first.
     CREATE CURSOR stored_rule (qty I CHECK qty >= 0)

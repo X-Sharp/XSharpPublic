@@ -223,6 +223,14 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN
 
         INTERNAL METHOD HasLiveRiKey(value AS OBJECT) AS LOGIC
+            RETURN SELF:FindLiveRiRecords(value, NULL)
+
+        INTERNAL METHOD GetLiveRiRecords(value AS OBJECT) AS List<DWORD>
+            VAR records := List<DWORD>{}
+            SELF:FindLiveRiRecords(value, records)
+            RETURN records
+
+        PRIVATE METHOD FindLiveRiRecords(value AS OBJECT, records AS List<DWORD>) AS LOGIC
             VAR key := BYTE[]{SELF:_keySize}
             IF SELF:Candidate
                 SELF:EncodeCandidateValue(value, key)
@@ -243,16 +251,21 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:Header:UpdateWhenNeeded()
                 SELF:ClearStack()
                 VAR record := SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0)
+                LOCAL found := FALSE AS LOGIC
                 DO WHILE record != 0 .AND. SELF:__Compare(key, SELF:_currentvalue:Key, SELF:_keySize, 0, 0) == 0
                     IF SELF:_oRdd:IsLiveRecord(record)
-                        RETURN TRUE
+                        IF records == NULL
+                            RETURN TRUE
+                        ENDIF
+                        records:Add(record)
+                        found := TRUE
                     ENDIF
                     IF SELF:Candidate
                         EXIT
                     ENDIF
                     record := SELF:_getNextKey(SkipDirection.Forward)
                 ENDDO
-                RETURN FALSE
+                RETURN found
             FINALLY
                 previous:CopyTo(SELF:_currentvalue)
                 SELF:ClearStack()

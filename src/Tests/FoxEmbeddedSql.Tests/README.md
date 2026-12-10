@@ -64,10 +64,23 @@ On a copy of the VFP 9 TasTrade database, both runtimes rejected deletion of
 a customer referenced by an order. VFP reopened the database and read an
 unrelated customer field edited by X#.
 
-Cascades, self-relations, expression keys, custom triggers, and stored
-procedure execution remain outside this support. Each check observes the
-related table at the time of the write. It does not provide a transaction
-across tables or processes.
+### VFP Cascade Delete
+
+With the stock VFP RI Builder Delete trigger, DBFVFP follows Cascade policies
+through separate tables using direct Integer and fixed Character keys. Cascades
+continue recursively when each parent table has its matching stock Delete
+trigger. Deleted child records are skipped. Restrict rules still reject a
+deletion when a live child row references that parent.
+
+X# journals a root parent-record deletion and all of its cascaded child changes
+as one transaction. If a cascade step fails, the parent and cascaded changes for
+that record are rolled back. A multi-record SQL DELETE handles each parent row
+separately, so earlier successful rows remain deleted if a later row fails.
+
+Update cascades, self-relations, expression keys, custom triggers, and stored
+procedure execution remain outside this support. Restrict-only checks observe
+related tables at the time of the write and do not provide a transaction across
+tables or processes.
 
 ## String equality with SET ANSI and SET EXACT
 

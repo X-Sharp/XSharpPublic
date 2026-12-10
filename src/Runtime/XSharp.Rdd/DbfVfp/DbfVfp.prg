@@ -23,6 +23,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
     PRIVATE _restrictInsert AS DbcRelation[]
     PRIVATE _restrictUpdate AS KeyValuePair<DbcRelation,DbcTable>[]
     PRIVATE _restrictDelete AS KeyValuePair<DbcRelation,DbcTable>[]
+    PRIVATE _cascadeDelete AS KeyValuePair<DbcRelation,DbcTable>[]
     PRIVATE CONST RiUpdate := 0 AS INT
     PRIVATE CONST RiDelete := 1 AS INT
     PRIVATE CONST RiInsert := 2 AS INT
@@ -240,6 +241,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         SELF:_restrictInsert := NULL
         SELF:_restrictUpdate := NULL
         SELF:_restrictDelete := NULL
+        SELF:_cascadeDelete := NULL
         SELF:_riInsertTrigger := FALSE
         SELF:_riUpdateTrigger := FALSE
         SELF:_defaultBlocks := NULL
@@ -817,18 +819,25 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         ENDIF
         IF SELF:IsBuilderTrigger(table, DatabasePropertyType.DeleteTrigger, "delete")
             SELF:_restrictDelete := FindIncomingRestrictions(table, RiDelete)
+            SELF:_cascadeDelete := FindIncomingRules(table, RiDelete, c'C')
         ENDIF
         RETURN
 
     PRIVATE STATIC METHOD IsRiRestrict(relation AS DbcRelation, position AS INT) AS LOGIC
+        RETURN IsRiPolicy(relation, position, c'R')
+
+    PRIVATE STATIC METHOD IsRiPolicy(relation AS DbcRelation, position AS INT, policyValue AS CHAR) AS LOGIC
         VAR policy := relation:RIInfo
-        RETURN policy != NULL .AND. policy:Length == 3 .AND. Char.ToUpperInvariant(policy[position]) == c'R'
+        RETURN policy != NULL .AND. policy:Length == 3 .AND. Char.ToUpperInvariant(policy[position]) == Char.ToUpperInvariant(policyValue)
 
     PRIVATE STATIC METHOD FindIncomingRestrictions(table AS DbcTable, position AS INT) AS KeyValuePair<DbcRelation,DbcTable>[]
+        RETURN FindIncomingRules(table, position, c'R')
+
+    PRIVATE STATIC METHOD FindIncomingRules(table AS DbcTable, position AS INT, policy AS CHAR) AS KeyValuePair<DbcRelation,DbcTable>[]
         VAR rules := List<KeyValuePair<DbcRelation,DbcTable>>{}
         FOREACH VAR child IN table:Database:Tables
             FOREACH VAR relation IN child:Relations
-                IF IsRiRestrict(relation, position) .AND. ;
+                IF IsRiPolicy(relation, position, policy) .AND. ;
                     String.Equals(relation:ParentTable, table:ObjectName, StringComparison.OrdinalIgnoreCase)
                     rules:Add(KeyValuePair<DbcRelation,DbcTable>{relation, child})
                 ENDIF
@@ -837,6 +846,14 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         RETURN IIF(rules:Count == 0, NULL, rules:ToArray())
 
     OVERRIDE METHOD Delete() AS LOGIC
+        IF SELF:_cascadeDelete != NULL
+            VAR succeeded := SELF:DeleteWithCascade()
+            IF !succeeded .AND. RuntimeState.LastRddError == NULL
+                SELF:_dbfError(NULL, Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBFVFP.Delete", ;
+                    "Cascade delete failed for " + SELF:FileName, XSharp.Severity.ES_ERROR, FALSE)
+            ENDIF
+            RETURN succeeded
+        ENDIF
         IF SELF:_restrictDelete != NULL
             IF !SELF:_CheckReadOnlyWrite()
                 RETURN FALSE
@@ -852,6 +869,164 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             END TRY
         ENDIF
         RETURN SUPER:Delete()
+
+    PRIVATE METHOD DeleteWithCascade() AS LOGIC
+        VAR workareas := RuntimeState.DataSession
+        VAR context := DbcRiDeleteContext{SELF, workareas:CurrentWorkareaNO}
+        LOCAL transaction := NULL AS DbcWriteTransactionScope
+        LOCAL errorToRestore := NULL AS Exception
+        TRY
+            IF !SELF:_CheckReadOnlyWrite()
+                THROW Error{"Cascade delete is not allowed on the read-only parent table: " + SELF:FileName}
+            ENDIF
+            SELF:ForceRel()
+            IF !SELF:_readRecord() .OR. !SELF:_isValid .OR. SELF:_Deleted
+                IF !SUPER:Delete()
+                    THROW Error{"Could not delete parent record from " + SELF:FileName}
+                ENDIF
+                RETURN TRUE
+            ENDIF
+            SELF:PrepareCascadeAreas(context, HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
+            transaction := DbcWriteTransaction{}:Begin(SELF:oDbcTable:Database:FileName, context:GetParticipants())
+            VAR succeeded := SELF:DeleteRiRow(context)
+            IF succeeded
+                transaction:Commit()
+            ELSE
+                transaction:Rollback()
+                THROW Error{"Cascade delete did not complete for " + SELF:FileName}
+            ENDIF
+            RETURN succeeded
+        CATCH ex AS Exception
+            SELF:_dbfError(ex, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, "DBFVFP.Delete", FALSE)
+            errorToRestore := RuntimeState.LastRddError
+            RETURN FALSE
+        FINALLY
+            TRY
+                IF transaction != NULL
+                    transaction:Dispose()
+                ENDIF
+            FINALLY
+                TRY
+                    context:RestoreAndClose()
+                FINALLY
+                    IF errorToRestore != NULL
+                        RuntimeState.LastRddError := errorToRestore
+                    ENDIF
+                END TRY
+            END TRY
+        END TRY
+
+    PRIVATE METHOD PrepareCascadeAreas(context AS DbcRiDeleteContext, visited AS HashSet<STRING>) AS VOID
+        VAR path := Path.GetFullPath(SELF:FileName)
+        IF !visited:Add(path) .OR. SELF:_cascadeDelete == NULL
+            RETURN
+        ENDIF
+        VAR workareas := RuntimeState.DataSession
+        VAR previous := workareas:CurrentWorkareaNO
+        TRY
+            FOREACH VAR rule IN SELF:_cascadeDelete
+                VAR childPath := Path.GetFullPath(Path.Combine(Path.GetDirectoryName(rule:Value:Database:FileName), rule:Value:Path))
+                LOCAL childArea := context:FindArea(childPath) AS DBFVFP
+                LOCAL opened := FALSE AS LOGIC
+                IF childArea == NULL
+                    FOREACH VAR number IN workareas:OpenAliases:Values
+                        IF workareas:GetRDD(number) IS DBFVFP VAR fox .AND. ;
+                            String.Equals(Path.GetFullPath(fox:FileName), childPath, StringComparison.OrdinalIgnoreCase)
+                            childArea := fox
+                            EXIT
+                        ENDIF
+                    NEXT
+                ENDIF
+                IF childArea == NULL
+                    opened := CoreDb.UseArea(TRUE, "DBFVFP", childPath, "_RI" + Guid.NewGuid():ToString("N"):Substring(0, 7), TRUE, FALSE)
+                    IF !opened
+                        THROW Error{"Could not open cascade table: " + childPath}
+                    ENDIF
+                    childArea := (DBFVFP)workareas:CurrentWorkarea
+                ENDIF
+                context:AddArea(childArea, opened)
+                childArea:PrepareCascadeAreas(context, visited)
+                workareas:CurrentWorkareaNO := previous
+            NEXT
+        FINALLY
+            workareas:CurrentWorkareaNO := previous
+        END TRY
+        RETURN
+
+    PRIVATE METHOD DeleteRiRow(context AS DbcRiDeleteContext) AS LOGIC
+        VAR workareas := RuntimeState.DataSession
+        VAR previous := workareas:CurrentWorkareaNO
+        TRY
+            workareas:CurrentWorkareaNO := SELF:Area
+            IF !SELF:_CheckReadOnlyWrite()
+                THROW Error{"Cascade delete is not allowed on the read-only table: " + SELF:FileName}
+            ENDIF
+            SELF:ForceRel()
+            IF !SELF:_readRecord() .OR. !SELF:_isValid .OR. SELF:_Deleted
+                RETURN TRUE
+            ENDIF
+            VAR rowKey := Path.GetFullPath(SELF:FileName):ToUpperInvariant() + "|" + SELF:RecNo:ToString()
+            IF !context:VisitedRows:Add(rowKey)
+                RETURN TRUE
+            ENDIF
+            SELF:ValidateParentRestriction(SELF:_restrictDelete, FALSE)
+            IF !SELF:DeleteCascadeChildren(context)
+                THROW Error{"Cascade delete did not complete for " + SELF:FileName}
+            ENDIF
+            IF !SUPER:Delete()
+                THROW Error{"Could not delete record " + SELF:RecNo:ToString() + " from " + SELF:FileName}
+            ENDIF
+            RETURN TRUE
+        FINALLY
+            workareas:CurrentWorkareaNO := previous
+        END TRY
+
+    PRIVATE METHOD DeleteCascadeChildren(context AS DbcRiDeleteContext) AS LOGIC
+        IF SELF:_cascadeDelete == NULL
+            RETURN TRUE
+        ENDIF
+        FOREACH VAR rule IN SELF:_cascadeDelete
+            VAR parentTag := SELF:RequireRiTag(rule:Key:ParentTag)
+            VAR parentColumn := SELF:RequireRiColumn(parentTag)
+            IF !parentTag:Candidate
+                THROW Error{"Invalid referential integrity parent tag: " + parentTag:OrderName}
+            ENDIF
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+            ENDIF
+            VAR value := parentColumn:GetValue(SELF:_RecordBuffer)
+            IF value == NULL .OR. value == DBNull.Value
+                LOOP
+            ENDIF
+
+            VAR childPath := Path.GetFullPath(Path.Combine(Path.GetDirectoryName(rule:Value:Database:FileName), rule:Value:Path))
+            VAR childArea := context:FindArea(childPath)
+            IF childArea == NULL
+                THROW Error{"Cascade table was not enlisted: " + childPath}
+            ENDIF
+            IF !childArea:GoCold()
+                THROW Error{"Could not flush cascade table: " + childPath}
+            ENDIF
+            VAR childTag := childArea:RequireRiTag(rule:Key:ChildTag)
+            VAR childColumn := childArea:RequireRiColumn(childTag)
+            IF childTag:IsConditional .OR. (!childTag:Candidate .AND. childTag:Unique) .OR. ;
+                childColumn:FieldType != parentColumn:FieldType
+                THROW Error{"Incompatible referential integrity tag: " + rule:Key:ChildTag}
+            ENDIF
+            IF value IS STRING VAR text .AND. text:TrimEnd(c' '):Length > childColumn:Length
+                LOOP
+            ENDIF
+            VAR records := childTag:GetLiveRiRecords(value)
+            FOREACH VAR recordNumber IN records
+                IF !childArea:GoTo(recordNumber)
+                    THROW Error{"Could not read cascade record " + recordNumber:ToString() + " in " + childPath}
+                ENDIF
+                IF !childArea:DeleteRiRow(context)
+                    THROW Error{"Cascade delete failed for record " + recordNumber:ToString() + " in " + childPath}
+                ENDIF
+            NEXT
+        NEXT
+        RETURN TRUE
 
     PRIVATE METHOD ValidateParentRestriction(rules AS KeyValuePair<DbcRelation,DbcTable>[], editing AS LOGIC) AS VOID
         IF rules == NULL
@@ -1081,6 +1256,95 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             SELF:_NullColumn:PutValue(0, SELF:_RecordBuffer)
         ENDIF
         RETURN SUPER:_writeRecord()
+END CLASS
+
+INTERNAL SEALED CLASS DbcRiDeleteContext
+    INTERNAL PROPERTY RootArea AS DBFVFP AUTO
+    INTERNAL PROPERTY PreviousWorkareaNo AS DWORD AUTO
+    INTERNAL PROPERTY Areas AS Dictionary<STRING,DBFVFP> AUTO
+    INTERNAL PROPERTY Participants AS List<IRdd> AUTO
+    INTERNAL PROPERTY OpenedAreas AS List<DBFVFP> AUTO
+    INTERNAL PROPERTY Positions AS Dictionary<STRING,DbcRiDeletePosition> AUTO
+    INTERNAL PROPERTY VisitedRows AS HashSet<STRING> AUTO
+
+    INTERNAL CONSTRUCTOR(root AS DBFVFP, previousArea AS DWORD)
+        SELF:RootArea := root
+        SELF:PreviousWorkareaNo := previousArea
+        SELF:Areas := Dictionary<STRING,DBFVFP>{StringComparer.OrdinalIgnoreCase}
+        SELF:Participants := List<IRdd>{}
+        SELF:OpenedAreas := List<DBFVFP>{}
+        SELF:Positions := Dictionary<STRING,DbcRiDeletePosition>{StringComparer.OrdinalIgnoreCase}
+        SELF:VisitedRows := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        SELF:AddArea(root, FALSE)
+        RETURN
+
+    INTERNAL METHOD FindArea(path AS STRING) AS DBFVFP
+        IF SELF:Areas:TryGetValue(Path.GetFullPath(path), OUT VAR area)
+            RETURN area
+        ENDIF
+        RETURN NULL
+
+    INTERNAL METHOD AddArea(area AS DBFVFP, opened AS LOGIC) AS VOID
+        VAR path := Path.GetFullPath(area:FileName)
+        IF opened
+            SELF:OpenedAreas:Add(area)
+        ENDIF
+        IF !SELF:Areas:ContainsKey(path)
+            SELF:Areas:Add(path, area)
+            SELF:Participants:Add(area)
+            IF !Object.ReferenceEquals(area, SELF:RootArea) .AND. !opened
+                SELF:Positions:Add(path, DbcRiDeletePosition{area})
+            ENDIF
+        ENDIF
+        RETURN
+
+    INTERNAL METHOD GetParticipants() AS IRdd[]
+        VAR result := IRdd[]{SELF:Participants:Count}
+        FOR LOCAL index := 0 AS INT TO SELF:Participants:Count - 1
+            result[index] := SELF:Participants[index]
+        NEXT
+        RETURN result
+
+    INTERNAL METHOD RestoreAndClose() AS VOID
+        VAR workareas := RuntimeState.DataSession
+        TRY
+            FOREACH VAR position IN SELF:Positions:Values
+                workareas:CurrentWorkareaNO := position:Area:Area
+                position:Restore()
+            NEXT
+            FOR VAR index := SELF:OpenedAreas:Count - 1 DOWNTO 0
+                VAR area := SELF:OpenedAreas[index]
+                workareas:CurrentWorkareaNO := area:Area
+                CoreDb.CloseArea()
+            NEXT
+        FINALLY
+            workareas:CurrentWorkareaNO := SELF:PreviousWorkareaNo
+        END TRY
+        RETURN
+END CLASS
+
+INTERNAL SEALED CLASS DbcRiDeletePosition
+    INTERNAL PROPERTY Area AS DBFVFP AUTO
+    INTERNAL PROPERTY RecordNumber AS DWORD AUTO
+    INTERNAL PROPERTY WasBof AS LOGIC AUTO
+    INTERNAL PROPERTY WasEof AS LOGIC AUTO
+
+    INTERNAL CONSTRUCTOR(area AS DBFVFP)
+        SELF:Area := area
+        SELF:RecordNumber := area:RecNo
+        SELF:WasBof := area:BoF
+        SELF:WasEof := area:EoF
+        RETURN
+
+    INTERNAL METHOD Restore() AS VOID
+        IF SELF:WasEof
+            SELF:Area:GoTo(SELF:Area:RecCount + 1u)
+        ELSEIF SELF:WasBof
+            SELF:Area:GoTo(0u)
+        ELSE
+            SELF:Area:GoTo(SELF:RecordNumber)
+        ENDIF
+        RETURN
 END CLASS
 
 INTERNAL SEALED CLASS CandidateWriteLock IMPLEMENTS IDisposable

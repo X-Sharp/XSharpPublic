@@ -12,6 +12,9 @@ USING XSharp.VFP
 
 #include "FoxProSql.xh"
 
+// SQL UDC references are invisible to compile-time variable usage analysis.
+#pragma warnings disable: 9073, 219
+
 CLASS VfpCompatNameHolder
     PUBLIC cAlias := "" AS STRING
     PUBLIC cResultAlias := "" AS STRING
@@ -78,7 +81,6 @@ FUNCTION TestVfpCompatInsertDatabaseQualifiedTable() AS VOID
 #else
     THROW Exception{"INSERT INTO database!table (...) VALUES (...) does not compile; build with VFPCOMPAT_COMPILE_GAPS to see the error"}
 #endif
-    RETURN
 
 // ----------------------------------------------------------------------------
 // LIKE

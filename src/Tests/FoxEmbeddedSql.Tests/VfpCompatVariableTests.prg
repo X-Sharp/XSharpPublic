@@ -10,6 +10,9 @@ USING XSharp.VFP
 
 #include "FoxProSql.xh"
 
+// SQL UDC references are invisible to compile-time variable usage analysis.
+#pragma warnings disable: 9073, 219
+
 FUNCTION TestVfpCompatInsertLocalVariables() AS VOID
     VfpCompatCreateContacts()
     LOCAL nId := 97, cLast := "ParamTest", cFirst := "Tester", cCity := "TestCity", ;

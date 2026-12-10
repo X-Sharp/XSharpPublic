@@ -13,6 +13,9 @@ USING XSharp.VFP
 
 #include "FoxProSql.xh"
 
+// The SQL UDC binds field names at runtime, outside the compiler's local scope analysis.
+#pragma warnings disable: 9073
+
 CLASS VfpCompatMultiplierHolder
     PUBLIC Multiplier := 1 AS INT
 END CLASS

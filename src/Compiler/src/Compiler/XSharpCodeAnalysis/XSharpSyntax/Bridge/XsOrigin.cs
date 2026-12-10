@@ -68,6 +68,10 @@ namespace XSharp.Syntax.Bridge
             throw new InvalidOperationException("no context for " + (XsSyntaxKind)node.RawKind + " at ordinal " + ordinal);
         }
 
+        /// <summary>The context registered for a node occurrence, null when there is none.</summary>
+        internal XSharpParserRuleContext? TryContext(GreenNode node, int ordinal, XsRole role)
+            => _contexts.TryGetValue((node, ordinal, role), out var context) ? context : null;
+
         /// <summary>The stream token at <paramref name="ordinal"/>, EOF behind the last one.</summary>
         internal IToken Token(int ordinal) => ordinal < _tokens.Count ? _tokens[ordinal] : _eof;
 
@@ -173,6 +177,13 @@ namespace XSharp.Syntax.Bridge
         /// <summary>A context the bridge built for the node itself in a shape of its own (<see cref="XsRole"/>).</summary>
         internal T Own<T>(XsRole role) where T : XSharpParserRuleContext
             => (T)_table.Context(Green, Ordinal, role);
+
+        /// <summary>
+        /// The context of a child node that the bridge may have built no context for: an empty UDC statement whose end of
+        /// statement the bridge folds into the statement before it.
+        /// </summary>
+        internal T? TryContext<T>(SyntaxNode child) where T : XSharpParserRuleContext
+            => (T?)_table.TryContext(child.Green, OrdinalAt(child.FullSpan.Start), XsRole.Node);
 
         /// <summary>The context of a child node, null when the child is absent.</summary>
         internal T? ContextOpt<T>(SyntaxNode? child) where T : XSharpParserRuleContext

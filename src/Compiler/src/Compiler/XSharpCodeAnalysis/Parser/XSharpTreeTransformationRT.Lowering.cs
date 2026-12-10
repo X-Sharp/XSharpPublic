@@ -203,5 +203,76 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Blocks
+
+        private void LowerSeq(XP.SeqStmtContext context, XsOrigin o)
+        {
+            var sq = o.Red<XS.SequenceStatementSyntax>();
+            context.SetSequencePoint(o.Context<XP.EosContext>(sq.Eos));
+            var stmts = _pool.Allocate<StatementSyntax>();
+            var call = GenerateMethodCall(XSharpQualifiedFunctionNames.EnterSequence, true);
+            stmts.Add(GenerateExpressionStatement(call, context, true));
+            stmts.Add(MakeBlock(o.Context<XP.StatementBlockContext>(sq.Block).Get<BlockSyntax>()));
+            var tryBlock = MakeBlock(stmts);
+            stmts.Clear();
+            call = GenerateMethodCall(XSharpQualifiedFunctionNames.ExitSequence, true);
+            stmts.Add(GenerateExpressionStatement(call, context, true));
+            var finBlock = sq.Finally == null ? null : o.Context<XP.StatementBlockContext>(sq.Finally.Block);
+            if (finBlock != null)
+            {
+                finBlock.Start = o.Token(sq.Finally.FinallyKeyword);
+            }
+            var innerTry = _syntaxFactory.TryStatement(
+                attributeLists: default,
+                SyntaxFactory.MakeToken(SyntaxKind.TryKeyword),
+                 tryBlock,
+                 catches: default,
+                 _syntaxFactory.FinallyClause(SyntaxFactory.MakeToken(SyntaxKind.FinallyKeyword),
+                     MakeBlock(stmts)));
+            stmts.Clear();
+            stmts.Add(innerTry);
+            tryBlock = MakeBlock(stmts);
+            stmts.Clear();
+            CatchClauseSyntax catchClause;
+            FinallyClauseSyntax finallyClause = null;
+            if (sq.Recover != null)
+            {
+                catchClause = o.Context<XP.RecoverBlockContext>(sq.Recover).Get<CatchClauseSyntax>();
+            }
+            else
+            {
+                // generate a default catch block
+                // the code inside generateRecoverBlock
+                // also takes care of compiler option /vo17
+                var emptyStmt = GenerateEmptyStatement();
+                catchClause = generateRecoverBlock(context, MakeBlock(emptyStmt), null);
+            }
+            if (finBlock != null)
+            {
+                finallyClause = _syntaxFactory.FinallyClause(
+                 SyntaxFactory.MakeToken(SyntaxKind.FinallyKeyword),
+                 finBlock.Get<BlockSyntax>());
+            }
+            StatementSyntax outerTry = _syntaxFactory.TryStatement(
+                  attributeLists: default,
+                  SyntaxFactory.MakeToken(SyntaxKind.TryKeyword),
+                  tryBlock,
+                  catchClause,
+                  finallyClause);
+            context.Put(outerTry);
+            _pool.Free(stmts);
+        }
+
+        private void LowerRecover(XP.RecoverBlockContext context, XsOrigin o)
+        {
+            var rc = o.Red<XS.RecoverClauseSyntax>();
+            var id = o.Token(rc.Identifier) != null ? o.Context<XP.VaridentifierContext>(rc.Identifier, rc.Identifier) : null;
+            var catchClause = generateRecoverBlock(context, o.Context<XP.StatementBlockContext>(rc.Block).Get<BlockSyntax>(), id);
+            context.SetSequencePoint(o.Context<XP.EosContext>(rc.Eos));
+            context.Put(catchClause);
+        }
+
+        #endregion
     }
 }

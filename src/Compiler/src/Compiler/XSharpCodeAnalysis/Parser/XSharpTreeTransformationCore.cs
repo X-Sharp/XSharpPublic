@@ -6706,6 +6706,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitWithBlock([NotNull] XP.WithBlockContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerWith(context, context.XsOrigin);
+                return;
+            }
             var stmts = new List<StatementSyntax>();
             var expr = context.Expr.Get<ExpressionSyntax>();
             if (context.DataType != null)
@@ -6988,6 +6993,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitSwitchStmt([NotNull] XP.SwitchStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerSwitch(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.end);
             var sections = _pool.Allocate<SwitchSectionSyntax>();
             var emptyLabels = _pool.Allocate<SwitchLabelSyntax>();
@@ -7035,6 +7045,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitSwitchBlock([NotNull] XP.SwitchBlockContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerSwitchBlock(context, context.XsOrigin);
+                return;
+            }
             var labels = _pool.Allocate<SwitchLabelSyntax>();
             var kw = context.Key.SyntaxKeyword();
             var colon = SyntaxFactory.ColonToken;
@@ -7098,6 +7113,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitTryStmt([NotNull] XP.TryStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerTry(context, context.XsOrigin);
+                return;
+            }
             // Add default Catch block for try stmt without catch blocks
             context.SetSequencePoint(context.end);
             if (context._CatchBlock?.Count == 0 && context.FinBlock == null)
@@ -7132,6 +7152,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitCatchBlock([NotNull] XP.CatchBlockContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerCatch(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.end);
             CatchDeclarationSyntax decl = null;
             if (context.Type != null || context.Id != null)
@@ -7177,6 +7202,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Other Statements
         public override void ExitStatementBlock([NotNull] XP.StatementBlockContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerStatementBlock(context, context.XsOrigin);
+                return;
+            }
             List<StatementSyntax> statements = new List<StatementSyntax>();
             if (context._Stmts.Count > 0)
             {
@@ -7601,6 +7631,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitBlockStmt([NotNull] XP.BlockStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerBlock(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.end);
             StatementSyntax node = null;
             IToken token = context.Key;

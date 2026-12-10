@@ -547,14 +547,15 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.StatementContext Switch(ParserRuleContext parent, SwitchStatementSyntax sw)
         {
-            var ctx = Enter<XP.SwitchStmtContext>(parent);
+            var ctx = Origin(Enter<XP.SwitchStmtContext>(parent), sw, _pos);
             MatchOpt(ctx, sw.BeginKeyword);
             ctx.S = Match(ctx, sw.SwitchKeyword);
-            ctx.Expr = Expr(ctx, sw.Expression);
-            ctx.end = Eos(ctx, sw.Eos);
+            ctx.Expr = ChildExpr(ctx, sw.Expression);
+            ctx.end = ChildEos(ctx, sw.Eos);
             foreach (var s in sw.Sections)
             {
-                var sb = Enter<XP.SwitchBlockContext>(ctx);
+                int sAt = _pos;
+                var sb = Child(Origin(Enter<XP.SwitchBlockContext>(ctx), s, sAt), s, sAt);
                 if (Present(s.OtherwiseKeyword))
                 {
                     sb.Key = Match(sb, s.OtherwiseKeyword);
@@ -564,22 +565,24 @@ namespace XSharp.Syntax.Bridge
                     sb.Key = Match(sb, s.CaseKeyword);
                     if (Present(s.AsKeyword))
                     {
-                        sb.Id = Varidentifier(sb, default, default, s.Identifier);
+                        int idAt = _pos;
+                        sb.Id = Child(Varidentifier(sb, default, default, s.Identifier), s.Identifier!, idAt);
                         Match(sb, s.AsKeyword);
-                        sb.DataType = Datatype(sb, s.Type!);
+                        int typeAt = _pos;
+                        sb.DataType = Child(Datatype(sb, s.Type!), s.Type!, typeAt);
                     }
                     else
                     {
-                        sb.Const = Expr(sb, s.Value!);
+                        sb.Const = ChildExpr(sb, s.Value!);
                     }
                     if (Present(s.WhenKeyword))
                     {
                         sb.W = Match(sb, s.WhenKeyword);
-                        sb.whenexpr = Expr(sb, s.Filter!);
+                        sb.whenexpr = ChildExpr(sb, s.Filter!);
                     }
                 }
-                sb.end = Eos(sb, s.Eos);
-                sb.StmtBlk = StatementBlock(sb, s.Block);
+                sb.end = ChildEos(sb, s.Eos);
+                sb.StmtBlk = ChildBlock(sb, s.Block);
                 Exit(sb);
                 ctx._switchBlock = sb;
                 ctx._SwitchBlock.Add(sb);
@@ -691,16 +694,17 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>WITH Expr=expression (As=AS DataType=datatype foxclasslib?)? end=eos StmtBlk=statementBlock (e=END WITH? | e=ENDWITH) eos #withBlock</c>.</summary>
         private XP.StatementContext With(ParserRuleContext parent, WithStatementSyntax w)
         {
-            var ctx = Enter<XP.WithBlockContext>(parent);
+            var ctx = Origin(Enter<XP.WithBlockContext>(parent), w, _pos);
             Match(ctx, w.WithKeyword);
-            ctx.Expr = Expr(ctx, w.Expression);
+            ctx.Expr = ChildExpr(ctx, w.Expression);
             if (Present(w.AsKeyword))
             {
                 ctx.As = Match(ctx, w.AsKeyword);
-                ctx.DataType = Datatype(ctx, w.Type!);
+                int typeAt = _pos;
+                ctx.DataType = Child(Datatype(ctx, w.Type!), w.Type!, typeAt);
             }
-            ctx.end = Eos(ctx, w.Eos);
-            ctx.StmtBlk = StatementBlock(ctx, w.Block);
+            ctx.end = ChildEos(ctx, w.Eos);
+            ctx.StmtBlk = ChildBlock(ctx, w.Block);
             ctx.e = Match(ctx, w.End.EndKeyword);
             MatchOpt(ctx, w.End.TrailingToken);
             Eos(ctx, w.End.Eos);

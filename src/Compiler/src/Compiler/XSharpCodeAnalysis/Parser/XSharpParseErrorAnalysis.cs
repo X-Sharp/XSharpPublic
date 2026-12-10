@@ -132,7 +132,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitWithBlock([NotNull] XSharpParser.WithBlockContext context)
         {
-            CheckEmptyBlock(context, context.StmtBlk, "WITH block");
+            var o = context.XsOrigin;
+            var block = o != null ? Block(o, o.Red<XS.WithStatementSyntax>().Block) : context.StmtBlk;
+            CheckEmptyBlock(context, block, "WITH block");
         }
         public override void ExitRepeatStmt([NotNull] XSharpParser.RepeatStmtContext context)
         {
@@ -413,25 +415,44 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitTryStmt([NotNull] XSharpParser.TryStmtContext context)
         {
-            if (context._CatchBlock.Count == 0 && context.FinBlock == null)
+            var o = context.XsOrigin;
+            int catches;
+            XSharpParser.StatementBlockContext block, finBlock;
+            if (o != null)
+            {
+                var tr = o.Red<XS.TryStatementSyntax>();
+                catches = tr.Catches.Count;
+                block = Block(o, tr.Block);
+                finBlock = tr.Finally == null ? null : Block(o, tr.Finally.Block);
+            }
+            else
+            {
+                catches = context._CatchBlock.Count;
+                block = context.StmtBlk;
+                finBlock = context.FinBlock;
+            }
+            if (catches == 0 && finBlock == null)
             {
                 var errdata = new ParseErrorData(context, ErrorCode.WRN_TryWithoutCatch);
                 _parseErrors.Add(errdata);
             }
-            CheckEmptyBlock(context, context.StmtBlk, "TRY block");
+            CheckEmptyBlock(context, block, "TRY block");
 
-            if (context.FinBlock != null)
+            if (finBlock != null)
             {
-                CheckEmptyBlock(context.FinBlock, context.FinBlock, "FINALLY block");
+                CheckEmptyBlock(finBlock, finBlock, "FINALLY block");
             }
         }
         public override void ExitCatchBlock([NotNull] XSharpParser.CatchBlockContext context)
         {
-            CheckEmptyBlock(context, context.StmtBlk, "CATCH block");
+            var o = context.XsOrigin;
+            var block = o != null ? Block(o, o.Red<XS.CatchClauseSyntax>().Block) : context.StmtBlk;
+            CheckEmptyBlock(context, block, "CATCH block");
         }
         public override void ExitSwitchStmt([NotNull] XSharpParser.SwitchStmtContext context)
         {
-            if (context._SwitchBlock.Count == 0)
+            var o = context.XsOrigin;
+            if ((o != null ? o.Red<XS.SwitchStatementSyntax>().Sections.Count : context._SwitchBlock.Count) == 0)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_EmptyStatement, "SWITCH statement"));
             }
@@ -443,15 +464,44 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitSeqStmt([NotNull] XSharpParser.SeqStmtContext context)
         {
             NotInCore(context, "BEGIN SEQUENCE statement");
-            CheckEmptyBlock(context, context.StmtBlk, "BEGIN SEQUENCE statement");
-            if (context.FinBlock != null)
+            var o = context.XsOrigin;
+            XSharpParser.StatementBlockContext block, finBlock;
+            if (o != null)
             {
-                CheckEmptyBlock(context.FinBlock, context.FinBlock, "FINALLY block");
+                var sq = o.Red<XS.SequenceStatementSyntax>();
+                block = Block(o, sq.Block);
+                finBlock = sq.Finally == null ? null : Block(o, sq.Finally.Block);
+            }
+            else
+            {
+                block = context.StmtBlk;
+                finBlock = context.FinBlock;
+            }
+            CheckEmptyBlock(context, block, "BEGIN SEQUENCE statement");
+            if (finBlock != null)
+            {
+                CheckEmptyBlock(finBlock, finBlock, "FINALLY block");
             }
         }
 
         public override void ExitBlockStmt([NotNull] XSharpParser.BlockStmtContext context)
         {
+            var o = context.XsOrigin;
+            if (o != null)
+            {
+                var bs = o.Red<XS.BlockStatementSyntax>();
+                var key = o.Token(bs.Keyword);
+                var trailing = o.Token(bs.End.TrailingToken);
+                // the trailing token is a blockTokens rule after SCOPE, CHECKED, UNCHECKED and UNSAFE only
+                if (trailing != null && key.Type is XSharpLexer.SCOPE or XSharpLexer.CHECKED or XSharpLexer.UNCHECKED or XSharpLexer.UNSAFE
+                    && key.Type != trailing.Type)
+                {
+                    _parseErrors.Add(new ParseErrorData(o.Context<XSharpParser.BlockTokensContext>(bs.End.TrailingToken), ErrorCode.ERR_UnexpectedToken,
+                        trailing.Text));
+                }
+                CheckEmptyBlock(context, Block(o, bs.Block), key.Text + " block");
+                return;
+            }
             if (context.Key2 != null)
             {
                 if (context.Key1.Token.Type != context.Key2.Token.Type)
@@ -944,7 +994,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitRecoverBlock([NotNull] XSharpParser.RecoverBlockContext context)
         {
             NotInCore(context, "RECOVER USING block");
-            CheckEmptyBlock(context, context.StmtBlock, "RECOVER block");
+            var o = context.XsOrigin;
+            var block = o != null ? Block(o, o.Red<XS.RecoverClauseSyntax>().Block) : context.StmtBlock;
+            CheckEmptyBlock(context, block, "RECOVER block");
             return;
         }
 

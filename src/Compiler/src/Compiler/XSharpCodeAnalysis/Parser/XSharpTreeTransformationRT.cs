@@ -2308,6 +2308,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // without this option the behavior is like the behavior of Vulcan
             //
 
+            if (context.XsOrigin != null)
+            {
+                LowerSeq(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.end);
             var stmts = _pool.Allocate<StatementSyntax>();
             var call = GenerateMethodCall(XSharpQualifiedFunctionNames.EnterSequence, true);
@@ -2491,6 +2496,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitRecoverBlock([NotNull] XP.RecoverBlockContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerRecover(context, context.XsOrigin);
+                return;
+            }
             var catchClause = generateRecoverBlock(context, context.StmtBlock.Get<BlockSyntax>(), context.Id);
             context.SetSequencePoint(context.end);
             context.Put(catchClause);

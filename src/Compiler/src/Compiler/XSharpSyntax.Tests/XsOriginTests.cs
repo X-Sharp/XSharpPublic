@@ -202,6 +202,112 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void StatementBlock_EqualStatements()
+        {
+            // n := 1 twice: two equal statements, two contexts, in the order of the block
+            var fn = Bridge("FUNCTION F(n AS INT) AS VOID\r\nn := 1\r\nn := 1\r\n");
+            var ctx = All<XP.StatementBlockContext>(fn).First(b => b._Stmts.Count == 2);
+            var o = ctx.XsOrigin!;
+            var b = o.Red<StatementBlockSyntax>();
+            Assert.Equal(2, b.Statements.Count);
+            Assert.Same(ctx._Stmts[0], o.Context<XP.StatementContext>(b.Statements[0]));
+            Assert.Same(ctx._Stmts[1], o.Context<XP.StatementContext>(b.Statements[1]));
+            Assert.NotSame(ctx._Stmts[0], ctx._Stmts[1]);
+        }
+
+        [Fact]
+        public void Try_CatchesAndFinally()
+        {
+            var ctx = All<XP.TryStmtContext>(Bridge(
+                "FUNCTION F() AS VOID\r\nTRY\r\n? 1\r\nCATCH e AS System.Exception WHEN e != NULL\r\n? 2\r\nCATCH\r\nFINALLY\r\n? 3\r\nEND TRY\r\n")).Single();
+            var o = ctx.XsOrigin!;
+            var tr = o.Red<TryStatementSyntax>();
+            Assert.Same(ctx.StmtBlk, o.Context<XP.StatementBlockContext>(tr.Block));
+            Assert.Same(ctx.end, o.Context<XP.EosContext>(tr.Eos));
+            Assert.Same(ctx._CatchBlock[0], o.Context<XP.CatchBlockContext>(tr.Catches[0]));
+            Assert.Same(ctx._CatchBlock[1], o.Context<XP.CatchBlockContext>(tr.Catches[1]));
+            Assert.Same(ctx.FinBlock, o.Context<XP.StatementBlockContext>(tr.Finally!.Block));
+            Assert.Same(ctx.F, o.Token(tr.Finally.FinallyKeyword));
+            var cb = ctx._CatchBlock[0];
+            var c = cb.XsOrigin!.Red<CatchClauseSyntax>();
+            Assert.Same(cb.Id, cb.XsOrigin!.Context<XP.VaridentifierContext>(c.Identifier, c.Identifier));
+            Assert.Same(cb.Type, cb.XsOrigin!.Context<XP.DatatypeContext>(c.Type!));
+            Assert.Same(cb.whenexpr, cb.XsOrigin!.Context<XP.ExpressionContext>(c.Filter!));
+            Assert.Same(cb.W, cb.XsOrigin!.Token(c.WhenKeyword));
+            Assert.Empty(ctx._CatchBlock[1].StmtBlk._Stmts);
+        }
+
+        [Fact]
+        public void Sequence_RecoverUsing()
+        {
+            var ctx = All<XP.SeqStmtContext>(Bridge(
+                "FUNCTION F() AS VOID\r\nLOCAL u AS USUAL\r\nBEGIN SEQUENCE\r\n? 1\r\nRECOVER USING u\r\n? u\r\nFINALLY\r\n? 2\r\nEND SEQUENCE\r\n")).Single();
+            var o = ctx.XsOrigin!;
+            var sq = o.Red<SequenceStatementSyntax>();
+            Assert.Same(ctx.StmtBlk, o.Context<XP.StatementBlockContext>(sq.Block));
+            Assert.Same(ctx.RecoverBlock, o.Context<XP.RecoverBlockContext>(sq.Recover!));
+            Assert.Same(ctx.FinBlock, o.Context<XP.StatementBlockContext>(sq.Finally!.Block));
+            var rb = ctx.RecoverBlock;
+            var rc = rb.XsOrigin!.Red<RecoverClauseSyntax>();
+            Assert.Same(rb.Id, rb.XsOrigin!.Context<XP.VaridentifierContext>(rc.Identifier, rc.Identifier));
+            Assert.Same(rb.StmtBlock, rb.XsOrigin!.Context<XP.StatementBlockContext>(rc.Block));
+            Assert.Same(rb.end, rb.XsOrigin!.Context<XP.EosContext>(rc.Eos));
+        }
+
+        [Fact]
+        public void Switch_Sections()
+        {
+            var ctx = All<XP.SwitchStmtContext>(Bridge(
+                "FUNCTION F(o AS OBJECT) AS VOID\r\nSWITCH o\r\nCASE 1\r\nCASE 1 WHEN TRUE\r\n? 1\r\nCASE s AS STRING\r\n? s\r\nOTHERWISE\r\nEND SWITCH\r\n")).Single();
+            var o = ctx.XsOrigin!;
+            var sw = o.Red<SwitchStatementSyntax>();
+            Assert.Same(ctx.Expr, o.Context<XP.ExpressionContext>(sw.Expression));
+            Assert.Equal(4, sw.Sections.Count);
+            for (int i = 0; i < 4; i++)
+            {
+                Assert.Same(ctx._SwitchBlock[i], o.Context<XP.SwitchBlockContext>(sw.Sections[i]));
+            }
+            // CASE 1 twice: two equal constants, two contexts
+            var s0 = ctx._SwitchBlock[0];
+            var s1 = ctx._SwitchBlock[1];
+            Assert.Same(s0.Const, s0.XsOrigin!.Context<XP.ExpressionContext>(s0.XsOrigin!.Red<SwitchSectionSyntax>().Value!));
+            Assert.Same(s1.Const, s1.XsOrigin!.Context<XP.ExpressionContext>(s1.XsOrigin!.Red<SwitchSectionSyntax>().Value!));
+            Assert.NotSame(s0.Const, s1.Const);
+            Assert.Same(s1.whenexpr, s1.XsOrigin!.Context<XP.ExpressionContext>(s1.XsOrigin!.Red<SwitchSectionSyntax>().Filter!));
+            var s2 = ctx._SwitchBlock[2];
+            var t = s2.XsOrigin!.Red<SwitchSectionSyntax>();
+            Assert.Same(s2.Id, s2.XsOrigin!.Context<XP.VaridentifierContext>(t.Identifier, t.Identifier));
+            Assert.Same(s2.DataType, s2.XsOrigin!.Context<XP.DatatypeContext>(t.Type!));
+        }
+
+        [Fact]
+        public void With_AsType()
+        {
+            var ctx = All<XP.WithBlockContext>(Bridge("FUNCTION F(o AS OBJECT) AS VOID\r\nWITH o AS System.Text.StringBuilder\r\n? :Length\r\nEND WITH\r\n")).Single();
+            var o = ctx.XsOrigin!;
+            var w = o.Red<WithStatementSyntax>();
+            Assert.Same(ctx.Expr, o.Context<XP.ExpressionContext>(w.Expression));
+            Assert.Same(ctx.DataType, o.Context<XP.DatatypeContext>(w.Type!));
+            Assert.Same(ctx.StmtBlk, o.Context<XP.StatementBlockContext>(w.Block));
+        }
+
+        [Fact]
+        public void Block_KeysAndChildren()
+        {
+            var ctxs = All<XP.BlockStmtContext>(Bridge(
+                "FUNCTION F(o AS OBJECT) AS VOID\r\nBEGIN SCOPE\r\nEND SCOPE\r\nBEGIN LOCK o\r\nEND LOCK\r\nBEGIN USING VAR d := System.IO.MemoryStream{}\r\nEND USING\r\n")).ToList();
+            var scope = ctxs[0];
+            var bs = scope.XsOrigin!.Red<BlockStatementSyntax>();
+            Assert.Same(scope.Key1.Token, scope.XsOrigin!.Token(bs.Keyword));
+            Assert.Same(scope.Key2, scope.XsOrigin!.Context<XP.BlockTokensContext>(bs.End.TrailingToken));
+            var lck = ctxs[1];
+            Assert.Same(lck.Expr, lck.XsOrigin!.Context<XP.ExpressionContext>(lck.XsOrigin!.Red<BlockStatementSyntax>().Expression!));
+            var use = ctxs[2];
+            Assert.Same(use.VarDecl, use.XsOrigin!.Context<XP.VariableDeclarationContext>(use.XsOrigin!.Red<BlockStatementSyntax>().Declaration!));
+            Assert.Same(use.StmtBlk, use.XsOrigin!.Context<XP.StatementBlockContext>(use.XsOrigin!.Red<BlockStatementSyntax>().Block));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

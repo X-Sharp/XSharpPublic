@@ -123,6 +123,11 @@ BEGIN NAMESPACE VFPXPorterLib
         /// The list of Controls that are defined in Libraries that the Form/Control might depend on
         /// </summary>
         PROPERTY CustomControls AS Dictionary<STRING, SCXVCXItem> AUTO SET PRIVATE GET
+        /// <summary>
+        /// Header files (.h) copied during the current export, shared by all the files of a project
+        /// export (set by XPorterSCXVCX). A new, empty one when not set.
+        /// </summary>
+        PROPERTY Headers AS HeaderFiles AUTO
 
         /// <summary>
         /// Does this component contains a FormSet ?
@@ -475,6 +480,7 @@ BEGIN NAMESPACE VFPXPorterLib
             SELF:GenerateDataEnvironment( dataEnvItem, setDataEnv, declareDataEnv, cursorAliases )
             //
             dest:Write( SELF:FormPrefix )
+            dest:Write( SELF:GetClassIncludes( oneItem, dest ) )
             IF !String.IsNullOrEmpty( SELF:NamespaceDefinition )
                 dest.WriteLine("")
                 dest.WriteLine( "BEGIN NAMESPACE " + SELF:NamespaceDefinition )
@@ -636,6 +642,7 @@ BEGIN NAMESPACE VFPXPorterLib
             // Build DBC field property cache from the original (unmodified) DataEnvironment
             VAR dbcCache := DbcFieldCache{Path.GetDirectoryName(SELF:Settings:ItemsPath), orgDataEnvItem}
             dest:Write( SELF:DesignerPrefix )
+            dest:Write( SELF:GetClassIncludes( oneItem, dest ) )
             IF !String.IsNullOrEmpty( SELF:NamespaceDefinition )
                 dest.WriteLine("")
                 dest.WriteLine( "BEGIN NAMESPACE " + SELF:NamespaceDefinition )
@@ -839,6 +846,7 @@ BEGIN NAMESPACE VFPXPorterLib
             SELF:GenerateDataEnvironment( dataEnvItem, setDataEnv, declareDataEnv, cursorAliases )
             //
             dest:Write( SELF:FormPrefix )
+            dest:Write( SELF:GetClassIncludes( oneItem, dest ) )
             IF !String.IsNullOrEmpty( SELF:NamespaceDefinition )
                 dest.WriteLine("")
                 dest.WriteLine( "BEGIN NAMESPACE " + SELF:NamespaceDefinition )
@@ -1231,6 +1239,44 @@ BEGIN NAMESPACE VFPXPorterLib
             ENDIF
             RETURN Path.Combine(SELF:Settings:OutputPath, outFileName ) + ".prg"
         END METHOD
+
+        /// <summary>
+        /// The #include directive for the include file of a class (RESERVED8 of its VCX/SCX record),
+        /// with a path relative to the generated file; empty if the class has none.
+        /// </summary>
+        /// <remarks>
+        /// The include file name is relative to the VCX/SCX folder. The header is found in
+        /// Headers if the project export already copied it; otherwise it is copied next to
+        /// the generated file (single-file export, or header not listed in the PJX).
+        /// </remarks>
+        /// <param name="oneItem">The class (top-level record).</param>
+        /// <param name="dest">The writer of the generated file.</param>
+        PROTECTED METHOD GetClassIncludes( oneItem AS SCXVCXItem, dest AS StreamWriter ) AS STRING
+            VAR includeFile := IIF( oneItem:RESERVED8 == NULL, "", oneItem:RESERVED8:Trim( <CHAR>{ c' ', c'\0', c'"', c'''' } ) )
+            IF String.IsNullOrEmpty( includeFile )
+                RETURN ""
+            ENDIF
+            IF HeaderFiles.IsVfpStandardHeader( includeFile )
+                RETURN "// " + HeaderFiles.VfpStandardHeaderNote + " (" + includeFile + ")" + Environment.NewLine
+            ENDIF
+            VAR genFile := ( dest:BaseStream ASTYPE FileStream )?:Name
+            IF String.IsNullOrEmpty( genFile )
+                RETURN ""
+            ENDIF
+            VAR genFolder := Path.GetDirectoryName( genFile )
+            VAR source := Path.Combine( Path.GetDirectoryName( SELF:Settings:ItemsPath ), includeFile )
+            IF SELF:Headers == NULL
+                SELF:Headers := HeaderFiles{}
+            ENDIF
+            VAR header := SELF:Headers:Export( source, Path.Combine( genFolder, Path.GetFileName( includeFile ) ) )
+            // Headers copied just now belong to the project of this file
+            FOREACH VAR newFile IN SELF:Headers:TakeNewFiles()
+                SELF:GeneratedFiles:Add( GeneratedFile{ newFile, FileAction.DoNotCopy } )
+            NEXT
+            IF header == NULL
+                RETURN "// VFPXPorter: include file not found: " + includeFile + Environment.NewLine
+            ENDIF
+            RETURN e"#include \"" + GetRelativePath( genFolder, header ) + e"\"" + Environment.NewLine
 
         /// <summary>
         /// The class a library (VCX) class inherits from, as written after INHERIT.

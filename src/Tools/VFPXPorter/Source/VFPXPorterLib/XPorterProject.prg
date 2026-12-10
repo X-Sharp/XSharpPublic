@@ -140,8 +140,9 @@ BEGIN NAMESPACE VFPXPorterLib
                     LOCAL item AS PJXItem
                     //
                     item := PJXItem{}
-                    // Items can be Excluded from the Projects
-                    IF "dD":Contains( item:TYPE ) .OR. !item:EXCLUDE
+                    // Items can be Excluded from the Projects. Kept anyway: tables (data), and header
+                    // files, which VFP always marks as excluded because they are compiled in.
+                    IF "dD":Contains( item:TYPE ) .OR. !item:EXCLUDE .OR. XPorterProject.IsHeaderItem( item )
                         //
                         items:Add( item )
                     ENDIF
@@ -197,8 +198,20 @@ BEGIN NAMESPACE VFPXPorterLib
                 FOREACH dbf AS ProjectItem IN SELF:Project:FreeTables
                     XPorterLogger.Instance:Verbose( "  - " + dbf:Name )
                 NEXT
+                //
+                XPorterLogger.Instance:Information( "Headers : " + SELF:Project:Headers:Count:ToString() )
+                FOREACH header AS ProjectItem IN SELF:Project:Headers
+                    XPorterLogger.Instance:Verbose( "  - " + header:Name )
+                NEXT
             ENDIF
             RETURN success
+
+        /// <summary>
+        /// TRUE for a PJX text item (type T) that is a header file (.h), used by #include.
+        /// </summary>
+        PRIVATE STATIC METHOD IsHeaderItem( item AS PJXItem ) AS LOGIC
+            RETURN item:TYPE == "T" .AND. !String.IsNullOrEmpty( item:NAME ) .AND. ;
+                String.Compare( Path.GetExtension( item:NAME:Trim( <CHAR>{ c' ', c'\0' } ) ), ".h", TRUE ) == 0
 
         PRIVATE METHOD CreateVFPProject( items AS List<PJXItem> ) AS VFPProject
             LOCAL project AS VFPProject
@@ -256,6 +269,11 @@ BEGIN NAMESPACE VFPXPorterLib
                     CASE "R"
                         // Report (.FRX)
                         project:Reports:Add( pjItem )
+                    CASE "T"
+                        // Text file: only the #include headers are exported
+                        IF XPorterProject.IsHeaderItem( item )
+                            project:Headers:Add( pjItem )
+                        ENDIF
                 END
             NEXT
             RETURN project
@@ -289,6 +307,19 @@ BEGIN NAMESPACE VFPXPorterLib
                     ENDIF
                 NEXT
 
+                // Header files first: the code exported next includes them (#INCLUDE in code,
+                // per-class include file of the VCX/SCX records), and finds them through this registry
+                VAR headers := HeaderFiles{}
+                FOREACH header AS ProjectItem IN SELF:Project:Headers
+                    VAR headerName := header:Name:Trim( <CHAR>{ c' ', c'\0' } )
+                    VAR output := SELF:ComputeItemOutputFolder( headerName, "Code" )
+                    headers:Export( Path.Combine( SELF:Project:HomeDir, headerName ), ;
+                        Path.Combine( output, Path.GetFileName( headerName ) ) )
+                NEXT
+                FOREACH headerFile AS STRING IN headers:TakeNewFiles()
+                    SELF:GeneratedFiles:Add( GeneratedFile{ headerFile, FileAction.DoNotCopy } )
+                NEXT
+
                 // First, the Forms
                 FOREACH form AS ProjectItem IN SELF:Project:Forms
                     //
@@ -300,6 +331,7 @@ BEGIN NAMESPACE VFPXPorterLib
                     SELF:CurrentFileName := xPorter:FileName
                     XPorterLogger.Instance:Information( "Export Form " + Path.Combine( SELF:Project:HomeDir, form:Name))
                     xPorter:CustomControls := newControls
+                    xPorter:Headers := headers
                     result := xPorter:Export( doBackup )
                     XPorterLogger.Instance:Information( xPorter:ResultText )
                     IF (!result .AND. !SELF:Settings:IgnoreErrors) .OR. ( xPorter:Canceled )
@@ -328,6 +360,7 @@ BEGIN NAMESPACE VFPXPorterLib
                         SELF:CurrentFileName := xPorter:FileName
                         XPorterLogger.Instance:Information( "Export Lib " + libName )
                         xPorter:CustomControls := newControls
+                        xPorter:Headers := headers
                         result := xPorter:Export( doBackup )
                         XPorterLogger.Instance:Information( xPorter:ResultText )
                         IF (!result .AND. !SELF:Settings:IgnoreErrors) .OR. ( xPorter:Canceled )

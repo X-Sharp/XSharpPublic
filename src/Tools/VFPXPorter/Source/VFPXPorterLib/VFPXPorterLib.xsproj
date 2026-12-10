@@ -135,6 +135,7 @@
     <Compile Include="VFPXPorterMenu.prg" />
     <Compile Include="XPorterProject.prg" />
     <Compile Include="VFPXPorterReport.prg" />
+    <Compile Include="HeaderFiles.prg" />
     <Compile Include="ItemCode.prg" />
     <Compile Include="BaseItem.prg" />
     <Compile Include="DbcFieldCache.prg" />

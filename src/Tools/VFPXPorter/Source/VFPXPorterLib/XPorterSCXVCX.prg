@@ -26,6 +26,11 @@ BEGIN NAMESPACE VFPXPorterLib
         PROPERTY DependsOn AS HashSet<STRING> AUTO GET PRIVATE SET
         PROPERTY DefiningControls AS Dictionary<STRING, SCXVCXItem> AUTO GET PRIVATE SET
         PROPERTY CustomControls AS Dictionary<STRING, SCXVCXItem> AUTO
+        /// <summary>
+        /// Header files (.h) already copied by the project export (XPorterProject). NULL when this
+        /// file is exported alone: each Export() then starts with an empty one.
+        /// </summary>
+        PROPERTY Headers AS HeaderFiles AUTO
         PROPERTY GeneratedFiles AS List<GeneratedFile> AUTO GET PRIVATE SET
         PROPERTY NamespaceDefinition AS STRING AUTO GET PRIVATE SET
         NEW PROPERTY FileName AS STRING GET _fileName
@@ -91,6 +96,7 @@ BEGIN NAMESPACE VFPXPorterLib
             VAR xPorter := XPorterCtrlForm{ SELF:Settings }
             xPorter:Initialize( SELF:_fileName, SELF:_outPath )
             xPorter:Worker := SELF:_worker
+            xPorter:Headers := IIF( SELF:Headers != NULL, SELF:Headers, HeaderFiles{} )
             //
             IF SELF:_file:IsLibrary
                 // Set the NameSpace for the Library

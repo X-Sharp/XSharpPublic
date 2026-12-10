@@ -82,6 +82,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:NormalizeLegacyOperators()
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
+			SELF:QuoteIncludeDirectives()
 			SELF:FixCommandMacroArgs()
 			IF SELF:_convertStatement
 				SELF:ChangeStatement()
@@ -112,6 +113,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:NormalizeLegacyOperators()
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
+			SELF:QuoteIncludeDirectives()
 			SELF:FixCommandMacroArgs()
 			IF SELF:_convertStatement
 				SELF:ChangeStatement()
@@ -131,6 +133,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:NormalizeLegacyOperators()
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
+			SELF:QuoteIncludeDirectives()
 			SELF:FixCommandMacroArgs()
 			IF SELF:_convertStatement
 				SELF:ChangeStatement()
@@ -853,6 +856,15 @@ BEGIN NAMESPACE VFPXPorterLib
 		// when declaring an array (e.g. "DECLARE MyArray(10)") — that form must be left alone,
 		// so only statements with a standalone "IN" keyword (the DLL form's required clause,
 		// which may itself be on a ";"-continued line) are commented out.
+		/// <summary>
+		/// VFP accepts "#INCLUDE file.h"; X# needs the file name quoted: "#include ""file.h""".
+		/// An #include of FOXPRO.H is commented out: its constants are defined in XSharp.VFP.
+		/// </summary>
+		PRIVATE METHOD QuoteIncludeDirectives() AS VOID
+			FOR VAR i := 0 TO SELF:Source:Count - 1
+				SELF:Source[i] := HeaderFiles.ConvertIncludeLine( SELF:Source[i] )
+			NEXT
+
 		PRIVATE METHOD CommentDeclareStatements() AS VOID
 			LOCAL i := 0 AS INT
 			DO WHILE i < SELF:Source:Count

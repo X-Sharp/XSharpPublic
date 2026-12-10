@@ -71,6 +71,7 @@
     <Compile Include="TestCodeConverter.prg">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="TestHeaderFiles.prg" />
     <Compile Include="TestItemCode.prg" />
     <Compile Include="TestPropertiesMemo.prg" />
     <Compile Include="TestTemplateHelper.prg" />

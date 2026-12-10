@@ -5,6 +5,7 @@
 //
 #nullable disable
 
+using System;
 using System.Collections.Generic;
 using Antlr4.Runtime;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
@@ -364,6 +365,236 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     eos = c.Eos;
                     break;
             }
+        }
+
+        #endregion
+
+        #region Simple statements
+
+        private void LowerExpressionStmt(XP.ExpressionStmtContext context, XsOrigin o)
+        {
+            var es = o.Red<XS.ExpressionStatementSyntax>();
+            var exprs = new List<XP.ExpressionContext>(es.Expressions.Count);
+            foreach (var e in es.Expressions)
+            {
+                exprs.Add(o.Context<XP.ExpressionContext>(e));
+            }
+            context.SetSequencePoint(exprs[0].Start, exprs[0].Stop);
+            var stmt = HandleExpressionStmt(exprs);
+            context.Put(stmt);
+        }
+
+        /// <summary>
+        /// The returned expression's context of a RETURN statement; null for <c>RETURN</c> and <c>RETURN VOID</c>. VOID is an
+        /// expression node in the new tree and a token of the statement in ANTLR's (<c>Void=VOID</c>).
+        /// </summary>
+        protected static XP.ExpressionContext ReturnExpression(XsOrigin o, XS.ReturnStatementSyntax r, out bool isVoid)
+        {
+            isVoid = r.Expression switch
+            {
+                XS.PredefinedTypeSyntax v => o.Token(v.Keyword).Type == XSharpLexer.VOID,
+                XS.NameExpressionSyntax vn => o.Token(vn.Identifier).Type == XSharpLexer.VOID,
+                _ => false
+            };
+            return isVoid ? null : o.ContextOpt<XP.ExpressionContext>(r.Expression);
+        }
+
+        protected virtual void LowerReturn(XP.ReturnStmtContext context, XsOrigin o)
+        {
+            var r = o.Red<XS.ReturnStatementSyntax>();
+            context.SetSequencePoint(o.Context<XP.EosContext>(r.Eos));
+            var expr = ReturnExpression(o, r, out var isVoid)?.Get<ExpressionSyntax>();
+            var ent = CurrentMember;
+            if (isVoid && ent != null && !ent.Data.MustBeVoid)
+            {
+                expr = GenerateLiteral(0);
+            }
+            // / vo9 is handled in the Subclass
+            context.Put(GenerateReturn(expr, false, o.Token(r.ReturnKeyword)));
+        }
+
+        private void LowerYield(XP.YieldStmtContext context, XsOrigin o)
+        {
+            var y = o.Red<XS.YieldStatementSyntax>();
+            SyntaxKind kind;
+            ExpressionSyntax arg;
+            SyntaxToken token;
+            context.SetSequencePoint(o.Context<XP.EosContext>(y.Eos));
+            if (CurrentMember != null)
+                CurrentMember.Data.HasYield = true;
+            if (o.Token(y.ReturnKeyword) == null)  // yield exit or yield break
+            {
+                kind = SyntaxKind.YieldBreakStatement;
+                arg = null;
+                token = o.Token(y.BreakKeyword).SyntaxKeyword();
+            }
+            else                   // yield return
+            {
+                kind = SyntaxKind.YieldReturnStatement;
+                arg = o.ContextOpt<XP.ExpressionContext>(y.Expression)?.Get<ExpressionSyntax>();
+                token = o.Token(y.ReturnKeyword).SyntaxKeyword();
+            }
+            context.Put(_syntaxFactory.YieldStatement(kind, attributeLists: default,
+                                    o.Token(y.YieldKeyword).SyntaxKeyword(), token, arg,
+                SyntaxFactory.SemicolonToken));
+        }
+
+        /// <summary>The expressions' contexts of a <c>?</c> or <c>??</c> statement.</summary>
+        protected static List<XP.ExpressionContext> QoutExpressions(XsOrigin o, XS.QoutStatementSyntax q)
+        {
+            var exprs = new List<XP.ExpressionContext>(q.Expressions.Count);
+            foreach (var e in q.Expressions)
+            {
+                exprs.Add(o.Context<XP.ExpressionContext>(e));
+            }
+            return exprs;
+        }
+
+        protected virtual void LowerQout(XP.QoutStmtContext context, XsOrigin o)
+        {
+            var q = o.Red<XS.QoutStatementSyntax>();
+            var qTok = o.Token(q.QuestionToken);
+            var exprs = QoutExpressions(o, q);
+            ArgumentSyntax arg;
+            ExpressionSyntax expr;
+            // If Runtime included
+            // Simply generate call to Functions.QOut or QQOut
+            // This is done in VOTreeTransForm
+            context.SetSequencePoint(o.Context<XP.EosContext>(q.Eos));
+            if (!(exprs.Count > 0))
+            {
+                if (qTok.Type == XP.QMARK)
+                {
+                    expr = GenerateMethodCall(SystemQualifiedNames.WriteLine);
+                    context.Put(GenerateExpressionStatement(expr, context));
+                }
+                else
+                {
+                    context.Put(GenerateEmptyStatement());
+                }
+            }
+            else
+            {
+                // build list of arguments and a matching string.Format mask
+                // when single question mark, then start with newline
+                string mask = qTok.Type == XP.QMARK ? "\r\n" : String.Empty;
+                var args = new List<ArgumentSyntax>();
+                foreach (var eCtx in exprs)
+                {
+                    if (args.Count > 0)
+                    {
+                        mask += " ";
+                    }
+                    mask += "{" + args.Count.ToString() + "}";
+                    expr = eCtx.Get<ExpressionSyntax>();
+                    arg = MakeArgument(expr);
+                    args.Add(arg);
+                }
+                args.Insert(0, MakeArgument(GenerateLiteral(mask)));
+                // convert args to Array because the overload that receives a collection expects another kind of object
+                var arglist = _syntaxFactory.ArgumentList(
+                                SyntaxFactory.OpenParenToken,
+                                MakeSeparatedList<ArgumentSyntax>(args.ToArray()),
+                                SyntaxFactory.CloseParenToken);
+
+                expr = GenerateMethodCall(SystemQualifiedNames.Write, arglist);
+                context.Put(GenerateExpressionStatement(expr, context));
+            }
+        }
+
+        /// <summary>
+        /// The keyword, the expression (null when absent) and the end of statement of an EXIT, LOOP, BREAK or THROW statement:
+        /// one rule in ANTLR (<c>jumpStmt</c>), a jump and a throw statement in the new tree.
+        /// </summary>
+        internal static void JumpParts(XsOrigin o, out RedToken keyword, out XS.ExpressionSyntax expression, out RedToken eos)
+        {
+            switch (o.Red<XS.XsSyntaxNode>())
+            {
+                case XS.JumpStatementSyntax j:
+                    keyword = j.Keyword;
+                    expression = j.Expression;
+                    eos = j.Eos;
+                    break;
+                default:
+                    var t = (XS.ThrowStatementSyntax)o.Red<XS.XsSyntaxNode>();
+                    keyword = t.ThrowKeyword;
+                    expression = t.Expression;
+                    eos = t.Eos;
+                    break;
+            }
+        }
+
+        protected virtual void LowerJump(XP.JumpStmtContext context, XsOrigin o)
+        {
+            JumpParts(o, out var keyword, out var expression, out var eos);
+            var key = o.Token(keyword);
+            context.SetSequencePoint(o.Context<XP.EosContext>(eos));
+            switch (key.Type)
+            {
+                case XP.EXIT:
+                    context.Put(_syntaxFactory.BreakStatement(attributeLists: default, key.SyntaxKeyword(),
+                        SyntaxFactory.SemicolonToken));
+                    break;
+                case XP.LOOP:
+                    context.Put(_syntaxFactory.ContinueStatement(attributeLists: default, key.SyntaxKeyword(),
+                        SyntaxFactory.SemicolonToken));
+                    break;
+                case XP.BREAK:
+                    // Error already handled in ParseErrorAnalysis
+                    break;
+                case XP.THROW:
+                    context.Put(_syntaxFactory.ThrowStatement(attributeLists: default, key.SyntaxKeyword(),
+                        o.ContextOpt<XP.ExpressionContext>(expression).Get<ExpressionSyntax>(),
+                        SyntaxFactory.SemicolonToken));
+                    break;
+
+            }
+        }
+
+        private void LowerNop(XP.NopStmtContext context, XsOrigin o)
+        {
+            context.SetSequencePoint(o.Context<XP.EosContext>(o.Red<XS.NopStatementSyntax>().Eos));
+            context.Put(GenerateEmptyStatement());
+        }
+
+        private void LowerDo(XP.DoStmtContext context, XsOrigin o)
+        {
+            var d = o.Red<XS.DoStatementSyntax>();
+            var id = o.Context<XP.VaridentifierNameContext>(d.Identifier, d.MKeyword.Node != null ? d.MKeyword : d.Identifier);
+            var argListContext = o.Token(d.WithKeyword) != null ? o.Own<XP.ArgumentListContext>(XsRole.DoArguments) : null;
+            var name = id.Id.GetText();
+            var isAmp = o.Token(d.AmpToken) != null;
+            ArgumentListSyntax argList = GetArguments(argListContext);
+            // DO .. WITH ...,... passes arguments by reference
+            if (argList.Arguments.Count > 0 || isAmp)
+            {
+                var newargs = new List<ArgumentSyntax>();
+                for (int iArg = 0; iArg < argList.Arguments.Count; iArg++)
+                {
+                    var arg = argList.Arguments[iArg];
+                    var exp = arg.Expression;
+                    if (exp is IdentifierNameSyntax)
+                    {
+                        arg = MakeArgument(exp, true);
+                        context.HasRefArguments = true;
+                    }
+                    newargs.Add(arg);
+                }
+                if (isAmp)
+                {
+                    var funcName = MakeArgument(id.Get<ExpressionSyntax>());
+                    newargs.Insert(0, funcName);
+                    name = ReservedNames.CallClipFunc;
+                }
+                argList = MakeArgumentList(newargs.ToArray());
+                if (argListContext != null)
+                {
+                    argListContext.Put(argList);
+                }
+            }
+
+            var expr = GenerateMethodCall(name, argList);
+            context.Put(GenerateExpressionStatement(expr, context));
         }
 
         #endregion

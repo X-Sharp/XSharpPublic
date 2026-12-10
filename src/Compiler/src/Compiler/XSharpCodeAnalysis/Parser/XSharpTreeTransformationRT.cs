@@ -20,7 +20,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
     using Microsoft.CodeAnalysis.Syntax.InternalSyntax;
     using static LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
 
-    internal class XSharpTreeTransformationRT : XSharpTreeTransformationCore
+    internal partial class XSharpTreeTransformationRT : XSharpTreeTransformationCore
     {
         #region Fields
         private readonly string _errorType;
@@ -1886,6 +1886,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitJumpStmt([NotNull] XP.JumpStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerJump(context, context.XsOrigin);
+                return;
+            }
             if (context.Key.Type == XP.BREAK)
             {
                 ArgumentListSyntax args;
@@ -1908,6 +1913,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitQoutStmt([NotNull] XP.QoutStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerQout(context, context.XsOrigin);
+                return;
+            }
             // Simply generate call to Functions.QOut or QQOut
             // and pass list of expressions as argument
             ArgumentSyntax arg;
@@ -2616,6 +2626,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitReturnStmt([NotNull] XP.ReturnStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerReturn(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.end);
             if (context.IsInLambdaOrCodeBlock() || (IsScript && CurrentMember == null))
             {

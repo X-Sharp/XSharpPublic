@@ -7379,6 +7379,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitJumpStmt([NotNull] XP.JumpStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerJump(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.end);
             switch (context.Key.Type)
             {
@@ -7483,6 +7488,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitExpressionStmt([NotNull] XP.ExpressionStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerExpressionStmt(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context._Exprs[0].Start, context._Exprs[0].Stop);
             var stmt = HandleExpressionStmt(context._Exprs);
             context.Put(stmt);
@@ -7490,6 +7500,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitReturnStmt([NotNull] XP.ReturnStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerReturn(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.end);
             var expr = context.Expr?.Get<ExpressionSyntax>();
             var ent = CurrentMember;
@@ -7503,6 +7518,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitYieldStmt([NotNull] XP.YieldStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerYield(context, context.XsOrigin);
+                return;
+            }
             SyntaxKind kind;
             ExpressionSyntax arg;
             SyntaxToken token;
@@ -7528,6 +7548,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitQoutStmt([NotNull] XP.QoutStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerQout(context, context.XsOrigin);
+                return;
+            }
             ArgumentSyntax arg;
             ExpressionSyntax expr;
             // If Runtime included
@@ -7635,6 +7660,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitNopStmt([NotNull] XP.NopStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerNop(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.end);
             context.Put(GenerateEmptyStatement());
         }
@@ -8231,6 +8261,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitDoStmt([NotNull] XP.DoStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerDo(context, context.XsOrigin);
+                return;
+            }
             var name = context.Id.Id.GetText();
             var isAmp = context.Amp != null;
             ArgumentListSyntax argList = GetArguments(context.ArgList);

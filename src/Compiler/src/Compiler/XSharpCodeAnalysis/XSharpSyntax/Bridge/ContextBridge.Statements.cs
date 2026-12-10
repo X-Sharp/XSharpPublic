@@ -103,7 +103,7 @@ namespace XSharp.Syntax.Bridge
                     return Designation(parent, es, da, de);
                 case ExpressionStatementSyntax es:
                     {
-                        var ctx = Enter<XP.ExpressionStmtContext>(parent);
+                        var ctx = Origin(Enter<XP.ExpressionStmtContext>(parent), es, _pos);
                         var exprs = es.Expressions;
                         for (int i = 0; i < exprs.Count; i++)
                         {
@@ -111,11 +111,11 @@ namespace XSharp.Syntax.Bridge
                             {
                                 Match(ctx, exprs.GetSeparator(i - 1));
                             }
-                            var e = Expr(ctx, exprs[i]!);
+                            var e = ChildExpr(ctx, exprs[i]!);
                             ctx._expression = e;
                             ctx._Exprs.Add(e);
                         }
-                        ctx.end = Eos(ctx, es.Eos);
+                        ctx.end = ChildEos(ctx, es.Eos);
                         return Exit(ctx);
                     }
                 case LocalDeclarationStatementSyntax ld:
@@ -126,7 +126,7 @@ namespace XSharp.Syntax.Bridge
                     }
                 case ReturnStatementSyntax r:
                     {
-                        var ctx = Enter<XP.ReturnStmtContext>(parent);
+                        var ctx = Origin(Enter<XP.ReturnStmtContext>(parent), r, _pos);
                         ctx.R = Match(ctx, r.ReturnKeyword);
                         if (r.Expression is PredefinedTypeSyntax v && TypeOf(v.Keyword) == XSharpLexer.VOID)
                         {
@@ -138,14 +138,14 @@ namespace XSharp.Syntax.Bridge
                         }
                         else if (r.Expression != null)
                         {
-                            ctx.Expr = Expr(ctx, r.Expression);
+                            ctx.Expr = ChildExpr(ctx, r.Expression);
                         }
-                        ctx.end = Eos(ctx, r.Eos);
+                        ctx.end = ChildEos(ctx, r.Eos);
                         return Exit(ctx);
                     }
                 case QoutStatementSyntax q:
                     {
-                        var ctx = Enter<XP.QoutStmtContext>(parent);
+                        var ctx = Origin(Enter<XP.QoutStmtContext>(parent), q, _pos);
                         ctx.Q = Match(ctx, q.QuestionToken);
                         var exprs = q.Expressions;
                         for (int i = 0; i < exprs.Count; i++)
@@ -154,11 +154,11 @@ namespace XSharp.Syntax.Bridge
                             {
                                 Match(ctx, exprs.GetSeparator(i - 1));
                             }
-                            var e = Expr(ctx, exprs[i]!);
+                            var e = ChildExpr(ctx, exprs[i]!);
                             ctx._expression = e;
                             ctx._Exprs.Add(e);
                         }
-                        ctx.end = Eos(ctx, q.Eos);
+                        ctx.end = ChildEos(ctx, q.Eos);
                         return Exit(ctx);
                     }
                 case IfStatementSyntax ifs:
@@ -217,24 +217,24 @@ namespace XSharp.Syntax.Bridge
                     return DoCase(parent, dc);
                 case JumpStatementSyntax j:
                     {
-                        var ctx = Enter<XP.JumpStmtContext>(parent);
+                        var ctx = Origin(Enter<XP.JumpStmtContext>(parent), j, _pos);
                         ctx.Key = Match(ctx, j.Keyword);
                         if (j.Expression != null)
                         {
-                            ctx.Expr = Expr(ctx, j.Expression);
+                            ctx.Expr = ChildExpr(ctx, j.Expression);
                         }
-                        ctx.end = Eos(ctx, j.Eos);
+                        ctx.end = ChildEos(ctx, j.Eos);
                         return Exit(ctx);
                     }
                 case ThrowStatementSyntax th:
                     {
-                        var ctx = Enter<XP.JumpStmtContext>(parent);
+                        var ctx = Origin(Enter<XP.JumpStmtContext>(parent), th, _pos);
                         ctx.Key = Match(ctx, th.ThrowKeyword);
                         if (th.Expression != null)
                         {
-                            ctx.Expr = Expr(ctx, th.Expression);
+                            ctx.Expr = ChildExpr(ctx, th.Expression);
                         }
-                        ctx.end = Eos(ctx, th.Eos);
+                        ctx.end = ChildEos(ctx, th.Eos);
                         return Exit(ctx);
                     }
                 case SequenceStatementSyntax sq:
@@ -326,11 +326,11 @@ namespace XSharp.Syntax.Bridge
                     return Block(parent, bs);
                 case NopStatementSyntax nop:
                     {
-                        var ctx = Enter<XP.NopStmtContext>(parent);
+                        var ctx = Origin(Enter<XP.NopStmtContext>(parent), nop, _pos);
                         Match(ctx, nop.NopKeyword);
                         MatchOpt(ctx, nop.OpenParenToken);
                         MatchOpt(ctx, nop.CloseParenToken);
-                        ctx.end = Eos(ctx, nop.Eos);
+                        ctx.end = ChildEos(ctx, nop.Eos);
                         return Exit(ctx);
                     }
                 case MemvarDeclarationStatementSyntax mv:

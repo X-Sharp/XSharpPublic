@@ -6439,6 +6439,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Loop Statements
         public override void ExitWhileStmt([NotNull] XP.WhileStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerWhile(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.Expr);
             var whileKwd = context.w.SyntaxKeyword();
 
@@ -6454,6 +6459,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitRepeatStmt([NotNull] XP.RepeatStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerRepeat(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.end);
             context.Expr.SetSequencePoint();
             var doKwd = context.r.SyntaxKeyword();
@@ -6472,6 +6482,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitForStmt([NotNull] XP.ForStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerFor(context, context.XsOrigin);
+                return;
+            }
             ExpressionSyntax assignExpr, whileExpr, incrExpr, iterExpr, initExpr;
             context.SetSequencePoint(context.end);
             if (context.AssignExpr != null)
@@ -6630,6 +6645,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitForeachStmt([NotNull] XP.ForeachStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerForeach(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.end);
             context.Id.SetSequencePoint();
             context.Container.SetSequencePoint();
@@ -6741,25 +6761,71 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Conditional Statements
         public override void ExitIfStmt([NotNull] XP.IfStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerIf(context, context.XsOrigin);
+                return;
+            }
             if (context.el != null && context.ElseStmtBlk != null)
             {
                 context.ElseStmtBlk.Start = context.el;
             }
-            ExitConditionalStatement(context, context._IfBlocks, context.ElseStmtBlk);
+            ExitConditionalStatement(context, CondParts(context._IfBlocks), context.ElseStmtBlk);
         }
         public override void ExitCondBlock([NotNull] XP.CondBlockContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerCondBlock(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.st, context.end.Start);
             context.Start = context.st;
         }
 
         public override void ExitCaseStmt([NotNull] XP.CaseStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerCase(context, context.XsOrigin);
+                return;
+            }
             if (context.oth != null && context.OtherwiseStmtBlk != null)
             {
                 context.OtherwiseStmtBlk.Start = context.oth;
             }
-            ExitConditionalStatement(context, context._CaseBlocks, context.OtherwiseStmtBlk);
+            ExitConditionalStatement(context, CondParts(context._CaseBlocks), context.OtherwiseStmtBlk);
+        }
+
+        /// <summary>The parts of an IF or CASE block that <see cref="ExitConditionalStatement"/> lowers.</summary>
+        private sealed class CondPart
+        {
+            internal CondPart(XP.CondBlockContext block, XP.ExpressionContext cond, XP.StatementBlockContext stmtBlk, IToken start, IToken endStop)
+            {
+                Block = block;
+                Cond = cond;
+                StmtBlk = stmtBlk;
+                Start = start;
+                EndStop = endStop;
+            }
+            /// <summary>The block's context, which gets the lowered statement.</summary>
+            internal XP.CondBlockContext Block { get; }
+            internal XP.ExpressionContext Cond { get; }
+            internal XP.StatementBlockContext StmtBlk { get; }
+            /// <summary>The IF, ELSEIF or CASE keyword.</summary>
+            internal IToken Start { get; }
+            /// <summary>The end of statement after the condition.</summary>
+            internal IToken EndStop { get; }
+        }
+
+        private static List<CondPart> CondParts(IList<XP.CondBlockContext> blocks)
+        {
+            var parts = new List<CondPart>(blocks.Count);
+            foreach (var block in blocks)
+            {
+                parts.Add(new CondPart(block, block.Cond, block.StmtBlk, block.Start, block.end.Stop));
+            }
+            return parts;
         }
 
         private StatementSyntax wrapIfCondition(StatementSyntax stmt, ExpressionSyntax condition)
@@ -6773,11 +6839,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return stmt;
         }
 
-        private void CreateSimpleIfStatement(XSharpParserRuleContext context, XP.CondBlockContext ifcond, XP.StatementBlockContext elseBlock)
+        private void CreateSimpleIfStatement(XSharpParserRuleContext context, CondPart ifcond, XP.StatementBlockContext elseBlock)
         {
             var cond = ifcond.Cond.Get<ExpressionSyntax>();
             var ifblock = ifcond.StmtBlk.Get<StatementSyntax>();
-            ifcond.Put(ifblock);
+            ifcond.Block.Put(ifblock);
             ElseClauseSyntax elseClause = null;
             if (elseBlock != null)
             {
@@ -6788,7 +6854,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             context.Put(stmt);
         }
 
-        private void ExitConditionalStatement(XSharpParserRuleContext context, IList<XP.CondBlockContext> conditions,
+        private void ExitConditionalStatement(XSharpParserRuleContext context, IList<CondPart> conditions,
             XP.StatementBlockContext elseBlock)
         {
             // Convert CASE blocks and ELSEIF blocks to avoid nesting too deep which may cause a stack error
@@ -6850,7 +6916,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     break;
                 needLabel = true;
                 var cond = block.Cond.Get<ExpressionSyntax>();
-                block.Cond.SetSequencePoint(block.Start, block.end.Stop);
+                block.Cond.SetSequencePoint(block.Start, block.EndStop);
                 var stmts = new List<StatementSyntax>
                 {
                     block.StmtBlk.Get<StatementSyntax>(),
@@ -6858,7 +6924,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 };
                 stmt = GenerateIfStatement(cond, MakeBlock(stmts), null);
                 stmt = wrapIfCondition(stmt, cond);
-                block.Put(stmt);
+                block.Block.Put(stmt);
                 condStmts.Add(stmt);
             }
             // last block and else block
@@ -6869,14 +6935,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
                     var elseClause = GenerateElseClause(elseBlock.Get<StatementSyntax>());
                     var cond = last.Cond.Get<ExpressionSyntax>();
-                    last.Cond.SetSequencePoint(last.Start, last.end.Stop);
+                    last.Cond.SetSequencePoint(last.Start, last.EndStop);
                     var stmts = new List<StatementSyntax>
                     {
                         last.StmtBlk.Get<StatementSyntax>()
                     };
                     stmt = GenerateIfStatement(cond, MakeBlock(stmts), elseClause);
                     stmt = wrapIfCondition(stmt, cond);
-                    last.Put(stmt);
+                    last.Block.Put(stmt);
                     condStmts.Add(stmt);
                 }
                 else
@@ -6895,7 +6961,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 stmt = GenerateIfStatement(cond,
                         MakeBlock(stmts), null);
                 stmt = wrapIfCondition(stmt, cond);
-                last.Put(stmt);
+                last.Block.Put(stmt);
                 condStmts.Add(stmt);
             }
             if (needLabel || last == null)

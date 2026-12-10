@@ -11,7 +11,8 @@ using System.Linq.Expressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Antlr4.Runtime;
-using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
+using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+using XP =LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
 
 namespace XSharp.Syntax.Bridge
 {
@@ -44,6 +45,47 @@ namespace XSharp.Syntax.Bridge
             _tokens = tokens.Tokens;
             _eof = tokens.Eof;
             _options = options;
+            _table = new XsLowerTable(_tokens, _eof);
+        }
+
+        // ---------------------------------------------------------------- origins (families lowered from the new tree)
+
+        /// <summary>The children's contexts of the families the tree transformation lowers from the new tree.</summary>
+        private readonly XsLowerTable _table;
+
+        /// <summary>Links a context of a lowered family to its node, which starts at stream ordinal <paramref name="at"/>.</summary>
+        private T Origin<T>(T ctx, GreenNode node, int at) where T : XSharpParserRuleContext
+        {
+            ctx.XsOrigin = new XsOrigin(node, at, _table);
+            return ctx;
+        }
+
+        /// <summary>Registers a child context of a lowered family, built from <paramref name="node"/> at stream ordinal <paramref name="at"/>.</summary>
+        private T Child<T>(T ctx, GreenNode node, int at, XsRole role = XsRole.Node) where T : XSharpParserRuleContext
+        {
+            _table.Register(node, at, ctx, role);
+            return ctx;
+        }
+
+        /// <summary>An expression child of a lowered family.</summary>
+        private XP.ExpressionContext ChildExpr(ParserRuleContext parent, ExpressionSyntax expr)
+        {
+            int at = _pos;
+            return Child(Expr(parent, expr), expr, at);
+        }
+
+        /// <summary>An end-of-statement child of a lowered family.</summary>
+        private XP.EosContext ChildEos(ParserRuleContext parent, XsGreenToken eos)
+        {
+            int at = _pos;
+            return Child(Eos(parent, eos), eos, at);
+        }
+
+        /// <summary>A statement block child of a lowered family.</summary>
+        private XP.StatementBlockContext ChildBlock(ParserRuleContext parent, StatementBlockSyntax block)
+        {
+            int at = _pos;
+            return Child(StatementBlock(parent, block), block, at);
         }
 
         private bool IsVO => _options.Dialect == XSharpDialect.VO || _options.Dialect == XSharpDialect.Vulcan;

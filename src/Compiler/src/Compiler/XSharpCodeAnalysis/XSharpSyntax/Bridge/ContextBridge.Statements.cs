@@ -165,12 +165,12 @@ namespace XSharp.Syntax.Bridge
                     return If(parent, ifs);
                 case DoWhileStatementSyntax w:
                     {
-                        var ctx = Enter<XP.WhileStmtContext>(parent);
+                        var ctx = Origin(Enter<XP.WhileStmtContext>(parent), w, _pos);
                         MatchOpt(ctx, w.DoKeyword);
                         ctx.w = Match(ctx, w.WhileKeyword);
-                        ctx.Expr = Expr(ctx, w.Condition);
-                        ctx.end = Eos(ctx, w.Eos);
-                        ctx.StmtBlk = StatementBlock(ctx, w.Statements);
+                        ctx.Expr = ChildExpr(ctx, w.Condition);
+                        ctx.end = ChildEos(ctx, w.Eos);
+                        ctx.StmtBlk = ChildBlock(ctx, w.Statements);
                         ctx.e = Match(ctx, w.End.EndKeyword);
                         MatchOpt(ctx, w.End.TrailingToken);
                         Eos(ctx, w.End.Eos);
@@ -180,7 +180,7 @@ namespace XSharp.Syntax.Bridge
                     return For(parent, f);
                 case ForeachStatementSyntax fe:
                     {
-                        var ctx = Enter<XP.ForeachStmtContext>(parent);
+                        var ctx = Origin(Enter<XP.ForeachStmtContext>(parent), fe, _pos);
                         if (Present(fe.ForeachKeyword))
                         {
                             ctx.f = Match(ctx, fe.ForeachKeyword);
@@ -192,16 +192,19 @@ namespace XSharp.Syntax.Bridge
                         }
                         ctx.a = MatchOpt(ctx, fe.AwaitKeyword);
                         ctx.V = MatchOpt(ctx, fe.VarKeyword);
-                        ctx.Id = Varidentifier(ctx, fe.MKeyword, fe.MDotToken, fe.Identifier);
+                        // varidentifier: keyed by its identifier and its first token (the M of M.x, else the identifier)
+                        int idAt = _pos;
+                        ctx.Id = Child(Varidentifier(ctx, fe.MKeyword, fe.MDotToken, fe.Identifier), fe.Identifier!, idAt);
                         if (Present(fe.AsKeyword))
                         {
                             Match(ctx, fe.AsKeyword);
-                            ctx.Type = Datatype(ctx, fe.Type!);
+                            int typeAt = _pos;
+                            ctx.Type = Child(Datatype(ctx, fe.Type!), fe.Type!, typeAt);
                         }
                         Match(ctx, fe.InKeyword);
-                        ctx.Container = Expr(ctx, fe.Container);
-                        ctx.end = Eos(ctx, fe.Eos);
-                        ctx.StmtBlk = StatementBlock(ctx, fe.Statements);
+                        ctx.Container = ChildExpr(ctx, fe.Container);
+                        ctx.end = ChildEos(ctx, fe.Eos);
+                        ctx.StmtBlk = ChildBlock(ctx, fe.Statements);
                         ctx.e = Match(ctx, fe.End.EndKeyword);
                         if (Present(fe.End.TrailingToken))
                         {
@@ -310,12 +313,12 @@ namespace XSharp.Syntax.Bridge
                     }
                 case RepeatStatementSyntax rp:
                     {
-                        var ctx = Enter<XP.RepeatStmtContext>(parent);
+                        var ctx = Origin(Enter<XP.RepeatStmtContext>(parent), rp, _pos);
                         ctx.r = Match(ctx, rp.RepeatKeyword);
-                        ctx.end = Eos(ctx, rp.Eos);
-                        ctx.StmtBlk = StatementBlock(ctx, rp.Block);
+                        ctx.end = ChildEos(ctx, rp.Eos);
+                        ctx.StmtBlk = ChildBlock(ctx, rp.Block);
                         Match(ctx, rp.UntilKeyword);
-                        ctx.Expr = Expr(ctx, rp.Condition);
+                        ctx.Expr = ChildExpr(ctx, rp.Condition);
                         Eos(ctx, rp.UntilEos);
                         return Exit(ctx);
                     }
@@ -406,15 +409,19 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.StatementContext If(ParserRuleContext parent, IfStatementSyntax ifs)
         {
-            var ctx = Enter<XP.IfStmtContext>(parent);
+            int at = _pos;
+            var ctx = Origin(Enter<XP.IfStmtContext>(parent), ifs, at);
             ctx.i = Match(ctx, ifs.IfKeyword);
             var first = CondBlock(ctx, ctx.i, ifs.Condition, ifs.ThenKeyword, ifs.Eos, ifs.Statements);
+            Child(Origin(first, ifs, at), ifs, at, XsRole.FirstCondBlock);
             ctx._condBlock = first;
             ctx._IfBlocks.Add(first);
             foreach (var ei in ifs.ElseIfClauses)
             {
+                int clause = _pos;
                 ctx.e = Match(ctx, ei.ElseIfKeyword);
                 var cb = CondBlock(ctx, ctx.e, ei.Condition, ei.ThenKeyword, ei.Eos, ei.Statements);
+                Child(Origin(cb, ei, clause), ei, clause);
                 ctx._condBlock = cb;
                 ctx._IfBlocks.Add(cb);
             }
@@ -422,7 +429,7 @@ namespace XSharp.Syntax.Bridge
             {
                 ctx.el = Match(ctx, ifs.ElseClause.ElseKeyword);
                 Eos(ctx, ifs.ElseClause.Eos);
-                ctx.ElseStmtBlk = StatementBlock(ctx, ifs.ElseClause.Statements);
+                ctx.ElseStmtBlk = ChildBlock(ctx, ifs.ElseClause.Statements);
             }
             ctx.e = Match(ctx, ifs.End.EndKeyword);
             MatchOpt(ctx, ifs.End.TrailingToken);
@@ -435,10 +442,10 @@ namespace XSharp.Syntax.Bridge
         {
             var ctx = Enter<XP.CondBlockContext>(parent);
             ctx.st = st;
-            ctx.Cond = Expr(ctx, cond);
+            ctx.Cond = ChildExpr(ctx, cond);
             ctx.Then = MatchOpt(ctx, then);
-            ctx.end = Eos(ctx, eos);
-            ctx.StmtBlk = StatementBlock(ctx, block);
+            ctx.end = ChildEos(ctx, eos!);
+            ctx.StmtBlk = ChildBlock(ctx, block);
             return Exit(ctx);
         }
 
@@ -448,14 +455,17 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.StatementContext DoCase(ParserRuleContext parent, DoCaseStatementSyntax dc)
         {
-            var ctx = Enter<XP.CaseStmtContext>(parent);
+            int at = _pos;
+            var ctx = Origin(Enter<XP.CaseStmtContext>(parent), dc, at);
             Match(ctx, dc.DoKeyword);
             Match(ctx, dc.CaseKeyword);
             ctx.end = Eos(ctx, dc.Eos);
             foreach (var c in dc.CaseClauses)
             {
+                int clause = _pos;
                 ctx.c = Match(ctx, c.CaseKeyword);
                 var cb = CondBlock(ctx, ctx.c, c.Condition, default, c.Eos, c.Statements);
+                Child(Origin(cb, c, clause), c, clause);
                 ctx._condBlock = cb;
                 ctx._CaseBlocks.Add(cb);
             }
@@ -463,7 +473,7 @@ namespace XSharp.Syntax.Bridge
             {
                 ctx.oth = Match(ctx, dc.OtherwiseClause.OtherwiseKeyword);
                 ctx.end = Eos(ctx, dc.OtherwiseClause.Eos);
-                ctx.OtherwiseStmtBlk = StatementBlock(ctx, dc.OtherwiseClause.Statements);
+                ctx.OtherwiseStmtBlk = ChildBlock(ctx, dc.OtherwiseClause.Statements);
             }
             ctx.e = Match(ctx, dc.End.EndKeyword);
             MatchOpt(ctx, dc.End.TrailingToken);
@@ -479,24 +489,25 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.StatementContext For(ParserRuleContext parent, ForStatementSyntax f)
         {
-            var ctx = Enter<XP.ForStmtContext>(parent);
+            int at = _pos;
+            var ctx = Origin(Enter<XP.ForStmtContext>(parent), f, at);
             ctx.f = Match(ctx, f.ForKeyword);
             if (!Present(f.LocalKeyword) && !Present(f.VarKeyword) && TypeOf(f.AssignToken) == XSharpLexer.EQ)
             {
                 // FOR i = 1: '=' is no assignment operator of the expression rule, so ANTLR reads a comparison
                 var cmp = Enter<XP.BinaryExpressionContext>(ctx);
-                cmp.Left = Expr(cmp, f.Variable);
+                cmp.Left = ChildExpr(cmp, f.Variable);
                 cmp.Op = Match(cmp, f.AssignToken);
-                cmp.Right = Expr(cmp, f.InitialValue);
-                ctx.AssignExpr = Exit(cmp);
+                cmp.Right = ChildExpr(cmp, f.InitialValue);
+                ctx.AssignExpr = Child(Exit(cmp), f, at, XsRole.ForAssignment);
             }
             else if (!Present(f.LocalKeyword) && !Present(f.VarKeyword))
             {
                 var asg = Enter<XP.AssignmentExpressionContext>(ctx);
-                asg.Left = Expr(asg, f.Variable);
+                asg.Left = ChildExpr(asg, f.Variable);
                 asg.Op = Match(asg, f.AssignToken);
-                asg.Right = Expr(asg, f.InitialValue);
-                ctx.AssignExpr = Exit(asg);
+                asg.Right = ChildExpr(asg, f.InitialValue);
+                ctx.AssignExpr = Child(Exit(asg), f, at, XsRole.ForAssignment);
             }
             else
             {
@@ -517,24 +528,26 @@ namespace XSharp.Syntax.Bridge
                 {
                     throw Gap("forStmt", "iteration variable " + f.Variable.Kind);
                 }
-                ctx.ForIter = Identifier(ctx, iter.Identifier);
+                int iterAt = _pos;
+                ctx.ForIter = Child(Identifier(ctx, iter.Identifier), iter.Identifier, iterAt);
                 ctx.Op = AssignOperator(ctx, f.AssignToken);
-                ctx.Expr = Expr(ctx, f.InitialValue);
+                ctx.Expr = ChildExpr(ctx, f.InitialValue);
                 if (Present(f.AsKeyword))
                 {
                     Match(ctx, f.AsKeyword);
-                    ctx.Type = Datatype(ctx, f.Type!);
+                    int typeAt = _pos;
+                    ctx.Type = Child(Datatype(ctx, f.Type!), f.Type!, typeAt);
                 }
             }
             ctx.Dir = Match(ctx, f.ToKeyword);
-            ctx.FinalExpr = Expr(ctx, f.FinalValue);
+            ctx.FinalExpr = ChildExpr(ctx, f.FinalValue);
             if (Present(f.StepKeyword))
             {
                 Match(ctx, f.StepKeyword);
-                ctx.Step = Expr(ctx, f.StepValue!);
+                ctx.Step = ChildExpr(ctx, f.StepValue!);
             }
-            ctx.end = Eos(ctx, f.Eos);
-            ctx.StmtBlk = StatementBlock(ctx, f.Statements);
+            ctx.end = ChildEos(ctx, f.Eos);
+            ctx.StmtBlk = ChildBlock(ctx, f.Statements);
             ctx.e = Match(ctx, f.End.EndKeyword);
             if (Present(f.End.TrailingToken))
             {

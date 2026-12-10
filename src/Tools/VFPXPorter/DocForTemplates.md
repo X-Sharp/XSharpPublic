@@ -205,6 +205,21 @@ No placeholders — content is fixed.
 
 ---
 
+### Non-visual class templates (`NonVisual\`)
+
+Used for classes based on VFP `Custom` without child objects (`XPorterCtrlForm.IsNonVisualClass`): no WinForms code.
+The constructor only calls `SUPER( InitParamsList )`; the property defaults are assigned in an override of
+`_InitProperties()`, which `XSharp.VFP.Empty` calls before `Init()`, so `Init` sees them as in VFP.
+
+| File | Placeholders |
+|------|--------------|
+| `prefix.prg` | (none) |
+| `StartType.prg` | `<@formName@>`, `<@superName@>`, `<@childsDeclaration@>` |
+| `InitType.prg` | `<@formProps@>`, `<@userdefProps@>`, `<@EventHandlers@>` |
+| `EndType.prg` | (none) |
+
+---
+
 ### ReportListener templates (`ReportListener\`)
 
 | File | Placeholders |

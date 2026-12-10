@@ -74,6 +74,7 @@
     <Compile Include="TestHeaderFiles.prg" />
     <Compile Include="TestItemCode.prg" />
     <Compile Include="TestNativeMethods.prg" />
+    <Compile Include="TestPropertyAccessors.prg" />
     <Compile Include="TestPropertiesMemo.prg" />
     <Compile Include="TestTemplateHelper.prg" />
     <Compile Include="TestVSSDKProject.prg" />

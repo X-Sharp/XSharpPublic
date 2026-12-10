@@ -511,16 +511,8 @@ BEGIN NAMESPACE VFPXPorterLib
             //formProp := ""
             // Declaration of User-Defined Properties (If Any)
             VAR declaration := StringBuilder{}
-            IF oneItem:UserDefItems != NULL
-                FOREACH VAR userDefItem IN oneItem:UserDefItems
-                    // Here, only Field and FieldArray
-                    IF userDefItem:Kind != UserDefinition.ItemKind.Method
-                        declaration:Append( userDefItem:Declaration )
-                        declaration:Append(Environment.NewLine)
-                    ENDIF
-                NEXT
-
-            ENDIF
+            // Properties as X# PROPERTY (+ storage), arrays as fields
+            SELF:DeclareUserProperties( oneItem, declaration )
             // If this Form is a member of a FormSet, shadow the inherited ThisFormSet
             // property (typed as the generic runtime FormSet base) with one typed either
             // as OBJECT (late-bound, default) or as the real generated FormSet class
@@ -621,7 +613,7 @@ BEGIN NAMESPACE VFPXPorterLib
             IF oneItem:UserDefItems != NULL
                 VAR userdefProp := StringBuilder{}
                 userdefProp:Append(oneItem:ApplyPropertiesRules( FALSE, FALSE, 2 ))
-                formInitReplacements["userdefProps"] := userdefProp:ToString()
+                formInitReplacements["userdefProps"] := PropertyAccessors.RedirectDefaults( userdefProp:ToString(), SELF:GetStoredProperties( oneItem ) )
             ELSE
                 formInitReplacements["userdefProps"] := ""
             ENDIF
@@ -819,7 +811,7 @@ BEGIN NAMESPACE VFPXPorterLib
              IF oneItem:XPortedCode != NULL
                  formProp:Append( oneItem:CreateEventHandlers( FALSE, SELF:Settings  ) )
              ENDIF
-             designerInitReplacements["formProps"] := formProp:ToString()
+             designerInitReplacements["formProps"] := PropertyAccessors.RedirectDefaults( formProp:ToString(), SELF:GetStoredProperties( oneItem ) )
              code := StringBuilder{TemplateHelper.ReplaceAndValidate(SELF:DesignerInitType, "DesignerInitType", designerInitReplacements)}
              dest:Write( code:ToString() )
             //
@@ -987,15 +979,8 @@ BEGIN NAMESPACE VFPXPorterLib
                  declaration:Append(Environment.NewLine)
              NEXT
              // Declaration of User-Defined Properties (If Any)
-             IF oneItem:UserDefItems != NULL
-                 FOREACH VAR userDefItem IN oneItem:UserDefItems
-                     // Here, only Field and FieldArray
-                     IF userDefItem:Kind != UserDefinition.ItemKind.Method
-                         declaration:Append( userDefItem:Declaration )
-                         declaration:Append(Environment.NewLine)
-                     ENDIF
-                 NEXT
-             ENDIF
+             // Properties as X# PROPERTY (+ storage), arrays as fields
+             SELF:DeclareUserProperties( oneItem, declaration )
              singleFileStartReplacements["dataenvironment"] := declareDataEnv:ToString()
              singleFileStartReplacements["childsDeclaration"] := declaration:ToString()
              // Experimental CURSOR hint (still commented out — the CURSOR keyword is not yet implemented in the compiler)
@@ -1133,8 +1118,8 @@ BEGIN NAMESPACE VFPXPorterLib
              singleFileInitReplacements["childsInstantiate"] := instantiate:ToString()
              singleFileInitReplacements["childsInitialize"] := initChilds:ToString()
              singleFileInitReplacements["addChildsToParent"] := addCtrl:ToString()
-             singleFileInitReplacements["formProps"] := formProp:ToString()
-             singleFileInitReplacements["userdefProps"] := userdefProp:ToString()
+             singleFileInitReplacements["formProps"] := PropertyAccessors.RedirectDefaults( formProp:ToString(), SELF:GetStoredProperties( oneItem ) )
+             singleFileInitReplacements["userdefProps"] := PropertyAccessors.RedirectDefaults( userdefProp:ToString(), SELF:GetStoredProperties( oneItem ) )
              singleFileInitReplacements["setdataenvironment"] := IIF(dataEnvItem != NULL, setDataEnv:ToString(), "")
              singleFileInitReplacements["DoBindings"] := IIF(dataEnvItem != NULL, "DoBindings()", "")
 
@@ -1397,6 +1382,111 @@ BEGIN NAMESPACE VFPXPorterLib
             RETURN methods
 
         /// <summary>
+        /// User-defined properties (fields, not arrays) declared by the VCX ancestors of a class,
+        /// keyed by name; the nearest declaration wins.
+        /// </summary>
+        PROTECTED METHOD GetInheritedProperties( oneItem AS SCXVCXItem ) AS Dictionary<STRING, UserDefinition>
+            VAR props := Dictionary<STRING, UserDefinition>{ StringComparer.OrdinalIgnoreCase }
+            IF SELF:CustomControls == NULL
+                RETURN props
+            ENDIF
+            VAR visited := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
+            LOCAL current := oneItem AS SCXVCXItem
+            DO WHILE current != NULL .AND. !String.IsNullOrEmpty( current:ClassLocation )
+                VAR key := System.IO.Path.GetFileNameWithoutExtension( current:ClassLocation ):Replace(" ", "_") + "." + current:ClassName
+                IF !visited:Add( key ) .OR. !SELF:CustomControls:TryGetValue( key, OUT VAR parent )
+                    EXIT
+                ENDIF
+                IF parent:UserDefItems != NULL
+                    FOREACH VAR userDef IN parent:UserDefItems
+                        IF userDef:Kind == UserDefinition.ItemKind.Field .AND. !props:ContainsKey( userDef:Name )
+                            props:Add( userDef:Name, userDef )
+                        ENDIF
+                    NEXT
+                ENDIF
+                current := parent
+            ENDDO
+            RETURN props
+
+        /// <summary>
+        /// Names of the user-defined properties of a class or of its VCX ancestors: they have a storage field
+        /// (see PropertyAccessors).
+        /// </summary>
+        PROTECTED METHOD GetStoredProperties( oneItem AS SCXVCXItem ) AS HashSet<STRING>
+            VAR props := HashSet<STRING>{ SELF:GetInheritedProperties( oneItem ):Keys, StringComparer.OrdinalIgnoreCase }
+            IF oneItem:UserDefItems != NULL
+                FOREACH VAR userDef IN oneItem:UserDefItems
+                    IF userDef:Kind == UserDefinition.ItemKind.Field
+                        props:Add( userDef:Name )
+                    ENDIF
+                NEXT
+            ENDIF
+            RETURN props
+
+        /// <summary>
+        /// Names of the class-level methods of an item (user-defined and with code).
+        /// </summary>
+        PROTECTED STATIC METHOD GetClassMethodNames( oneItem AS SCXVCXItem ) AS List<STRING>
+            VAR names := List<STRING>{}
+            IF oneItem:UserDefItems != NULL
+                FOREACH VAR userDef IN oneItem:UserDefItems
+                    IF userDef:Kind == UserDefinition.ItemKind.Method
+                        names:Add( userDef:Name )
+                    ENDIF
+                NEXT
+            ENDIF
+            IF oneItem:XPortedCode != NULL
+                FOREACH cdeBlock AS EventCode IN oneItem:XPortedCode:Events
+                    IF !cdeBlock:Owner:IsChild
+                        names:Add( cdeBlock:Name )
+                    ENDIF
+                NEXT
+            ENDIF
+            RETURN names
+
+        /// <summary>
+        /// Declarations of the user-defined properties of a class: each one becomes an X# PROPERTY with a
+        /// storage field, calling its _access/_assign methods if any; arrays stay fields. A property of an
+        /// ancestor for which this class has an _access/_assign method is overridden. See PropertyAccessors.
+        /// </summary>
+        PROTECTED METHOD DeclareUserProperties( oneItem AS SCXVCXItem, declaration AS StringBuilder ) AS VOID
+            VAR accessors := PropertyAccessors.CollectAccessors( XPorterCtrlForm.GetClassMethodNames( oneItem ) )
+            VAR ownProps := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
+            IF oneItem:UserDefItems != NULL
+                FOREACH VAR userDefItem IN oneItem:UserDefItems
+                    IF userDefItem:Kind == UserDefinition.ItemKind.Field
+                        LOCAL flags AS INT
+                        accessors:TryGetValue( userDefItem:Name, OUT flags )
+                        declaration:Append( PropertyAccessors.PropertyDeclaration( userDefItem:Modifier:ToString(), userDefItem:Name, ;
+                            userDefItem:InferredType, _AND( flags, 1 ) != 0, _AND( flags, 2 ) != 0, userDefItem:Help ) )
+                        declaration:Append( Environment.NewLine )
+                        ownProps:Add( userDefItem:Name )
+                    ELSEIF userDefItem:Kind == UserDefinition.ItemKind.FieldArray
+                        declaration:Append( userDefItem:Declaration )
+                        declaration:Append( Environment.NewLine )
+                    ENDIF
+                NEXT
+            ENDIF
+            IF accessors:Count == 0
+                RETURN
+            ENDIF
+            VAR inherited := SELF:GetInheritedProperties( oneItem )
+            FOREACH VAR accessor IN accessors
+                IF ownProps:Contains( accessor:Key )
+                    LOOP
+                ENDIF
+                IF inherited:TryGetValue( accessor:Key, OUT VAR parentProp )
+                    declaration:Append( PropertyAccessors.OverrideDeclaration( parentProp:Modifier:ToString(), parentProp:Name, ;
+                        parentProp:InferredType, _AND( accessor:Value, 1 ) != 0, _AND( accessor:Value, 2 ) != 0 ) )
+                    declaration:Append( Environment.NewLine )
+                ELSE
+                    XPorterLogger.Instance:Warning( "DeclareUserProperties: '" + oneItem:Name + "." + accessor:Key + ;
+                        "' is not a user-defined property of this class or of its exported ancestors; " + ;
+                        "its _access/_assign method is exported but not called by the property." )
+                ENDIF
+            NEXT
+
+        /// <summary>
         /// Generate METHOD code for each EventHandler AND UserDef code
         /// </summary>
         /// <param name="subItem"></param>
@@ -1404,6 +1494,11 @@ BEGIN NAMESPACE VFPXPorterLib
         PROTECTED METHOD BuildEventHandlers( subItem AS BaseItem ) AS STRING
             VAR handlers := StringBuilder{}
             VAR thisObjectDecl := StringBuilder{}
+            // User-defined properties with a storage field (redirected to in their _access/_assign methods)
+            LOCAL storedProps := NULL AS HashSet<STRING>
+            IF subItem IS SCXVCXItem VAR scxItem
+                storedProps := SELF:GetStoredProperties( scxItem )
+            ENDIF
             IF subItem:XPortedCode != NULL
                 FOREACH cdeBlock AS EventCode IN subItem:XPortedCode:Events
                     //
@@ -1420,9 +1515,21 @@ BEGIN NAMESPACE VFPXPorterLib
                     // runtime's exact signature, whatever NameUDF says
                     VAR runtimeSignature := IIF( cdeBlock:IsUserDef .AND. !cdeBlock:Owner:IsChild, ;
                         XPorterCtrlForm.GetRuntimeVirtualSignature( subItem:BaseClassName, cdeBlock:Name ), NULL )
+                    // VFP <prop>_access/_assign method: renamed, called by the X# property (see PropertyAccessors)
+                    VAR accessorName := IIF( cdeBlock:Owner:IsChild, NULL, PropertyAccessors.RenamedAccessor( cdeBlock:Name ) )
+                    LOCAL accessorProp := NULL AS STRING
+                    IF accessorName != NULL .AND. storedProps != NULL
+                        PropertyAccessors.SplitAccessorName( cdeBlock:Name, OUT accessorProp, OUT VAR _ )
+                        IF !storedProps:Contains( accessorProp )
+                            accessorProp := NULL
+                        ENDIF
+                    ENDIF
                     IF runtimeSignature != NULL
                         handlers:Append( cdeBlock:Name )
                         handlers:Append( runtimeSignature )
+                    ELSEIF accessorName != NULL
+                        handlers:Append( accessorName )
+                        handlers:Append( "()" )
                     // No Prototype ? Or this is a UserDef Method... Use the defined UDF Name
                     ELSEIF String.IsNullOrEmpty( cdeBlock:EventHandlerPrototype ) .OR. ( !SELF:Settings:NameUDF .AND. cdeBlock:IsUserDef )
                         handlers:Append( cdeBlock:Name )
@@ -1487,6 +1594,9 @@ BEGIN NAMESPACE VFPXPorterLib
                             handlers:AppendLine( thisObjectDecl:ToString() )
                         ELSE
                             handlers:AppendLine( thisObjectDecl:ToString() )
+                            IF accessorProp != NULL
+                                line := PropertyAccessors.RedirectToStorage( line, accessorProp )
+                            ENDIF
                             handlers:AppendLine( line )
                         ENDIF
                     ENDIF
@@ -1499,6 +1609,9 @@ BEGIN NAMESPACE VFPXPorterLib
                             ENDIF
                         ENDIF
                         //
+                        IF accessorProp != NULL
+                            line := PropertyAccessors.RedirectToStorage( line, accessorProp )
+                        ENDIF
                         handlers:AppendLine(line)
                     NEXT
                     handlers:AppendLine()

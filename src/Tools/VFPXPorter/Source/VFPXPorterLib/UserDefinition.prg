@@ -90,6 +90,32 @@ BEGIN NAMESPACE VFPXPorterLib
 			RETURN
 
 
+		/// <summary>
+		/// X# type of a field, inferred from its initial value (USUAL when unknown).
+		/// </summary>
+		PROPERTY InferredType AS STRING
+			GET
+				LOCAL inferredType AS STRING
+				inferredType := "USUAL"
+				IF SELF:Kind == UserDefinition.ItemKind.Field .AND. !String.IsNullOrEmpty(SELF:InitialValue)
+					LOCAL v AS STRING
+					v := SELF:InitialValue:Trim()
+					IF String.Compare(v, ".T.", TRUE) == 0 .OR. String.Compare(v, ".F.", TRUE) == 0
+						inferredType := "LOGIC"
+					ELSEIF v:StartsWith(e"\"") .OR. v:StartsWith("'") .OR. v:StartsWith("[")
+						inferredType := "STRING"
+					ELSE
+						IF Int32.TryParse(v, OUT VAR _)
+							inferredType := "LONG"
+						ELSEIF Double.TryParse(v, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, OUT VAR _)
+							inferredType := "DOUBLE"
+						ENDIF
+					ENDIF
+				ENDIF
+				RETURN inferredType
+			END GET
+		END PROPERTY
+
 		PROPERTY Declaration AS STRING
 			GET
 				LOCAL declaration AS StringBuilder
@@ -117,25 +143,7 @@ BEGIN NAMESPACE VFPXPorterLib
 				IF SELF:Kind == UserDefinition.ItemKind.Method
 					declaration:Append("()")
 				ENDIF
-				// Infer type from initial value when available
-				LOCAL inferredType AS STRING
-				inferredType := "USUAL"
-				IF SELF:Kind == UserDefinition.ItemKind.Field .AND. !String.IsNullOrEmpty(SELF:InitialValue)
-					LOCAL v AS STRING
-					v := SELF:InitialValue:Trim()
-					IF String.Compare(v, ".T.", TRUE) == 0 .OR. String.Compare(v, ".F.", TRUE) == 0
-						inferredType := "LOGIC"
-					ELSEIF v:StartsWith(e"\"") .OR. v:StartsWith("'") .OR. v:StartsWith("[")
-						inferredType := "STRING"
-					ELSE
-						IF Int32.TryParse(v, OUT VAR _)
-							inferredType := "LONG"
-						ELSEIF Double.TryParse(v, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, OUT VAR _)
-							inferredType := "DOUBLE"
-						ENDIF
-					ENDIF
-				ENDIF
-				declaration:Append(" AS " + inferredType)
+				declaration:Append(" AS " + SELF:InferredType)
 				//
 				IF SELF:Kind != UserDefinition.ItemKind.Method .AND. ;
 					!String.IsNullOrEmpty(SELF:Help)

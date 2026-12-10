@@ -149,6 +149,25 @@ That's why *ShowInTaskBar* appears in the rules as *ShowInTaskbar*. (Note the lo
 >During export, the **This** will be turned to **ThisObject**, the parent 
 >
 
+#### User-defined properties and `_access` / `_assign` methods
+
+Each user-defined property of a class is exported as an X# `PROPERTY` with a storage field named `__<property>`:
+
+```xsharp
+PROTECTED __appname AS USUAL
+PUBLIC PROPERTY appname AS USUAL GET SELF:__appname SET SELF:appname_vfpassign( value )
+```
+
+- A VFP `<property>_access` / `<property>_assign` method is exported as `<property>_vfpaccess` / `<property>_vfpassign`,
+  and the property calls it. (The X# FoxPro dialect only strips these suffixes, which creates a method with the
+  same name as the property.)
+- Inside these two methods, `This.<property>` is the storage field, as in VFP.
+- Class defaults are written to the storage field: as in VFP, they do not call the `_assign` method.
+- Exported projects use `/vo3`, so properties are virtual: a subclass with an `_access`/`_assign` method for an
+  inherited property overrides it.
+- Not handled: `_access`/`_assign` methods of *native* properties (`Caption`, `QuietMode`, …): they are exported
+  but not called, and the log has a Warning. Arrays (`DIMENSION`) stay fields.
+
 #### Array access
 In X#, array elements are accessed using brackets [].  
 In VFP, it is possible to use parenthesis ().  

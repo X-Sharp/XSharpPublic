@@ -6015,6 +6015,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitDeclarationStmt([NotNull] XP.DeclarationStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerDeclarationStmt(context, context.XsOrigin);
+                return;
+            }
             context.PutList(context.Decl.GetList<StatementSyntax>());
         }
 
@@ -6033,6 +6038,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitCommonLocalDecl([NotNull] XP.CommonLocalDeclContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerCommonLocalDecl(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint();
             foreach (var lvCtx in context._LocalVars)
             {
@@ -6045,6 +6055,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitVarLocalDecl([NotNull] XP.VarLocalDeclContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerVarLocalDecl(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint();
             // do not make a block, otherwise locals will be scoped to that block!
             context.PutList(MakeList<StatementSyntax>(context._ImpliedVars));
@@ -6052,6 +6067,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitVarLocalDesignation([NotNull] XP.VarLocalDesignationContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerVarLocalDesignation(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint();
             var memberinit = _syntaxFactory.AssignmentExpression(
                 SyntaxKind.SimpleAssignmentExpression,
@@ -6064,6 +6084,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitTypeLocalDesignation([NotNull] XP.TypeLocalDesignationContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerTypeLocalDesignation(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint();
             var memberinit = _syntaxFactory.AssignmentExpression(
                 SyntaxKind.SimpleAssignmentExpression,
@@ -6381,6 +6406,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitImpliedvar([NotNull] XP.ImpliedvarContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerImpliedvar(context, context.XsOrigin);
+                return;
+            }
             bool isConst = context.Const != null;
             var parent = (XP.VarLocalDeclContext)context.Parent;
             bool isStatic = parent.Static != null;
@@ -6414,6 +6444,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitVariableDeclaration([NotNull] XP.VariableDeclarationContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerVariableDeclaration(context, context.XsOrigin);
+                return;
+            }
             context.Put(_syntaxFactory.VariableDeclaration(
                 context.Type?.Get<TypeSyntax>() ?? (context.Var != null ? _impliedType : MissingType()),
                 MakeSeparatedList<VariableDeclaratorSyntax>(context._Decl)
@@ -6422,6 +6457,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitVariableDeclarator([NotNull] XP.VariableDeclaratorContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerVariableDeclarator(context, context.XsOrigin);
+                return;
+            }
             var decl = _syntaxFactory.VariableDeclarator(
                 context.Id.Get<SyntaxToken>(),
                 null,
@@ -6431,6 +6471,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFieldStmt([NotNull] XP.FieldStmtContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerFieldStmt(context, context.XsOrigin);
+                return;
+            }
             context.Put(context.Decl.Get<StatementSyntax>());
         }
 
@@ -10716,6 +10761,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitDesignationTypeExpr([NotNull] XP.DesignationTypeExprContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerDesignationTypeExpr(context, context.XsOrigin);
+                return;
+            }
             var args = _pool.AllocateSeparated<ArgumentSyntax>();
             foreach (var loc in context._Locals)
             {
@@ -10729,6 +10779,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitLocalDesignation([NotNull] XP.LocalDesignationContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerLocalDesignation(context, context.XsOrigin);
+                return;
+            }
             VariableDesignationSyntax designation = GetDesignation(context.Id);
             var expression = _syntaxFactory.DeclarationExpression(context.Type.Get<TypeSyntax>(), designation);
             context.Put(expression);
@@ -10736,6 +10791,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitDesignationExpr([NotNull] XP.DesignationExprContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerDesignationExpr(context, context.XsOrigin);
+                return;
+            }
             var variables = _pool.AllocateSeparated<VariableDesignationSyntax>();
             foreach (var id in context._Ids)
             {

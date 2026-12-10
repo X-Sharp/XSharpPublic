@@ -131,6 +131,18 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Theory];
         [InlineData(FALSE)];
         [InlineData(TRUE)];
+        PUBLIC METHOD UpdateCascade(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestUpdateCascade() }, disableOptimizations)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD UpdateCascadeRollback() AS VOID
+            RunInEmbeddedSqlScope({ => TestUpdateCascadeRollback() }, FALSE)
+            RETURN
+
+        [Theory];
+        [InlineData(FALSE)];
+        [InlineData(TRUE)];
         PUBLIC METHOD RestrictInsert(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestRestrictInsert() }, disableOptimizations)
             RETURN

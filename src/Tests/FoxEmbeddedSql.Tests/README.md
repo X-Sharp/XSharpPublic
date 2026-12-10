@@ -77,10 +77,23 @@ as one transaction. If a cascade step fails, the parent and cascaded changes for
 that record are rolled back. A multi-record SQL DELETE handles each parent row
 separately, so earlier successful rows remain deleted if a later row fails.
 
-Update cascades, self-relations, expression keys, custom triggers, and stored
-procedure execution remain outside this support. Restrict-only checks observe
-related tables at the time of the write and do not provide a transaction across
-tables or processes.
+### VFP Cascade Update
+
+With the stock VFP RI Builder Update trigger, DBFVFP cascades parent-key changes
+through separate DBC tables for direct Integer and fixed Character keys. Cascades
+continue through additional tables when each affected parent table has its
+matching stock Update trigger. The parent tag must be a candidate tag, and the
+relationship tags must be direct, nonconditional field tags.
+
+X# journals the root parent-record update and its cascaded child changes as one
+transaction. If a cascade step fails, all changes for that parent row are rolled
+back. A multi-record SQL UPDATE handles each parent row separately, so earlier
+successful rows remain updated if a later row fails.
+
+Self-relations, expression keys, custom triggers, and stored procedure execution
+remain outside cascade support. Restrict-only checks observe related tables at
+the time of the write and do not provide a transaction across tables or
+processes. Nullable-key update behavior has not been verified against VFP 9.
 
 ## String equality with SET ANSI and SET EXACT
 

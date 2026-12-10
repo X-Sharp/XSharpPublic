@@ -637,6 +637,175 @@ FUNCTION TestParentRestrictions() AS VOID
     Xunit.Assert.Equal("ZZ", ((STRING)FieldGet(1)):TrimEnd())
     RETURN
 
+FUNCTION TestUpdateCascade() AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "update_cascade.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("update_cascade")
+    CREATE TABLE update_parent (id I PRIMARY KEY, label C(12))
+    INSERT INTO update_parent VALUES (1, "one")
+    INSERT INTO update_parent VALUES (2, "two")
+    INSERT INTO update_parent VALUES (3, "three")
+    CREATE TABLE update_child (id I PRIMARY KEY, pid I REFERENCES update_parent)
+    INSERT INTO update_child VALUES (10, 1)
+    INSERT INTO update_child VALUES (11, 1)
+    INSERT INTO update_child VALUES (12, 2)
+
+    VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+    VAR parent := database:FindTable("update_parent")
+    VAR child := database:FindTable("update_child")
+    child:Relations[0]:RIInfo := "CII"
+    parent:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_update_parent()")
+    VAR databaseDirectory := System.IO.Path.GetDirectoryName(databasePath)
+    VAR parentPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, parent:Path))
+    VAR childPath := System.IO.Path.Combine(System.IO.Path.GetDirectoryName(parentPath), child:Path)
+    USE IN update_child
+    USE IN update_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", parentPath, "update_parent", FALSE, FALSE))
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", childPath, "update_child_existing", FALSE, FALSE))
+    SELECT update_child_existing
+    GO 3
+    VAR childArea := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+    SELECT update_parent
+
+    UPDATE update_parent SET id = 5 WHERE id = 1
+    Xunit.Assert.True(String.Equals("UPDATE_PARENT", Alias(), StringComparison.OrdinalIgnoreCase))
+    Xunit.Assert.Equal(3u, childArea:RecNo)
+    AssertNoRiCascadeWorkareas()
+    childArea:GoTo(1)
+    Xunit.Assert.Equal(5, (INT)childArea:GetValue(2))
+    childArea:GoTo(2)
+    Xunit.Assert.Equal(5, (INT)childArea:GetValue(2))
+    childArea:GoTo(3)
+    Xunit.Assert.Equal(2, (INT)childArea:GetValue(2))
+
+    UPDATE update_parent SET label = "changed" WHERE id = 5
+    childArea:GoTo(1)
+    Xunit.Assert.True((INT)childArea:GetValue(2) == 5, "A non-key edit must not change child keys")
+    SELECT update_parent
+    GO 2
+    VAR parentArea := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+    Xunit.Assert.True(parentArea:PutValue(1, 6), "Direct RDD field updates must run the same cascade")
+    childArea:GoTo(3)
+    Xunit.Assert.Equal(6, (INT)childArea:GetValue(2))
+    UPDATE update_parent SET id = 4 WHERE id = 3
+    childArea:GoTo(3)
+    Xunit.Assert.True((INT)childArea:GetValue(2) == 6, "A parent without children must update normally")
+
+    CREATE TABLE update_text_parent (code C(4) PRIMARY KEY)
+    INSERT INTO update_text_parent VALUES ("AB")
+    CREATE TABLE update_text_child (pcode C(6) REFERENCES update_text_parent)
+    INSERT INTO update_text_child VALUES ("AB")
+    VAR textParent := database:FindTable("update_text_parent")
+    VAR textChild := database:FindTable("update_text_child")
+    textChild:Relations[0]:RIInfo := "CII"
+    textParent:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_update_text_parent()")
+    VAR textParentPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, textParent:Path))
+    VAR textChildPath := System.IO.Path.Combine(System.IO.Path.GetDirectoryName(textParentPath), textChild:Path)
+    USE IN update_text_child
+    USE IN update_text_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", textParentPath, "update_text_parent", FALSE, FALSE))
+    UPDATE update_text_parent SET code = "CD" WHERE code = "AB"
+    USE IN update_text_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", textChildPath, "update_text_child_check", FALSE, FALSE))
+    GO 1
+    Xunit.Assert.Equal("CD", ((STRING)FieldGet(1)):TrimEnd())
+    USE IN update_text_child_check
+
+    CREATE TABLE update_chain_parent (id I PRIMARY KEY)
+    INSERT INTO update_chain_parent VALUES (1)
+    CREATE TABLE update_chain_child (parent_id I PRIMARY KEY REFERENCES update_chain_parent)
+    INSERT INTO update_chain_child VALUES (1)
+    CREATE TABLE update_chain_grandchild (child_id I REFERENCES update_chain_child)
+    INSERT INTO update_chain_grandchild VALUES (1)
+    VAR chainParent := database:FindTable("update_chain_parent")
+    VAR chainChild := database:FindTable("update_chain_child")
+    VAR chainGrandchild := database:FindTable("update_chain_grandchild")
+    chainChild:Relations[0]:RIInfo := "CII"
+    chainGrandchild:Relations[0]:RIInfo := "CII"
+    chainParent:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_update_chain_parent()")
+    chainChild:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_update_chain_child()")
+    VAR chainParentPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, chainParent:Path))
+    VAR chainChildPath := System.IO.Path.Combine(System.IO.Path.GetDirectoryName(chainParentPath), chainChild:Path)
+    VAR chainGrandchildPath := System.IO.Path.Combine(System.IO.Path.GetDirectoryName(chainParentPath), chainGrandchild:Path)
+    USE IN update_chain_grandchild
+    USE IN update_chain_child
+    USE IN update_chain_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", chainParentPath, "update_chain_parent", FALSE, FALSE))
+    UPDATE update_chain_parent SET id = 7 WHERE id = 1
+    USE IN update_chain_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", chainChildPath, "update_chain_child_check", FALSE, FALSE))
+    GO 1
+    Xunit.Assert.Equal(7, (INT)FieldGet(1))
+    USE IN update_chain_child_check
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", chainGrandchildPath, "update_chain_grandchild_check", FALSE, FALSE))
+    GO 1
+    Xunit.Assert.Equal(7, (INT)FieldGet(1))
+    USE IN update_chain_grandchild_check
+    RETURN
+
+FUNCTION TestUpdateCascadeRollback() AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "update_cascade_rollback.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("update_cascade_rollback")
+    CREATE TABLE update_rollback_parent (id I PRIMARY KEY, note M)
+    INSERT INTO update_rollback_parent VALUES (1, "before one")
+    INSERT INTO update_rollback_parent VALUES (2, "before two")
+    CREATE TABLE update_rollback_good (id I PRIMARY KEY, pid I REFERENCES update_rollback_parent)
+    INSERT INTO update_rollback_good VALUES (10, 1)
+    INSERT INTO update_rollback_good VALUES (20, 2)
+    CREATE TABLE update_rollback_bad (id I PRIMARY KEY, pid I REFERENCES update_rollback_parent, CHECK pid != 12)
+    INSERT INTO update_rollback_bad VALUES (11, 1)
+    INSERT INTO update_rollback_bad VALUES (21, 2)
+
+    VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+    VAR parent := database:FindTable("update_rollback_parent")
+    VAR goodChild := database:FindTable("update_rollback_good")
+    VAR badChild := database:FindTable("update_rollback_bad")
+    goodChild:Relations[0]:RIInfo := "CII"
+    badChild:Relations[0]:RIInfo := "CII"
+    parent:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_update_rollback_parent()")
+    VAR databaseDirectory := System.IO.Path.GetDirectoryName(databasePath)
+    VAR parentPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, parent:Path))
+    VAR goodChildPath := System.IO.Path.Combine(System.IO.Path.GetDirectoryName(parentPath), goodChild:Path)
+    VAR badChildPath := System.IO.Path.Combine(System.IO.Path.GetDirectoryName(parentPath), badChild:Path)
+    USE IN update_rollback_bad
+    USE IN update_rollback_good
+    USE IN update_rollback_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", parentPath, "update_rollback_parent", FALSE, FALSE))
+    SELECT update_rollback_parent
+    LOCAL rejected := FALSE AS LOGIC
+    TRY
+        UPDATE update_rollback_parent SET id = id + 10, note = "changed" WHERE id > 0
+    CATCH
+        rejected := TRUE
+    END TRY
+    Xunit.Assert.True(rejected, "A failing descendant update must reject its root row")
+    GO 1
+    Xunit.Assert.Equal(11, (INT)FieldGet(1))
+    Xunit.Assert.Equal("changed", (STRING)FieldGet(2))
+    GO 2
+    Xunit.Assert.Equal(2, (INT)FieldGet(1))
+    Xunit.Assert.Equal("before two", (STRING)FieldGet(2))
+    Xunit.Assert.False(Used("update_rollback_good"))
+    Xunit.Assert.False(Used("update_rollback_bad"))
+    Xunit.Assert.False(System.IO.File.Exists(databasePath + ".xsharp-txn"))
+    AssertNoRiCascadeWorkareas()
+
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", goodChildPath, "update_rollback_good_check", FALSE, FALSE))
+    GO 1
+    Xunit.Assert.True((INT)FieldGet(2) == 11, "The earlier parent row and child update should remain committed")
+    GO 2
+    Xunit.Assert.True((INT)FieldGet(2) == 2, "The failing parent's child update should be rolled back")
+    USE IN update_rollback_good_check
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", badChildPath, "update_rollback_bad_check", FALSE, FALSE))
+    GO 1
+    Xunit.Assert.Equal(11, (INT)FieldGet(2))
+    GO 2
+    Xunit.Assert.Equal(2, (INT)FieldGet(2))
+    RETURN
+
 FUNCTION TestDeleteCascade() AS VOID
     VAR databasePath := System.IO.Path.Combine(SetDefault(), "delete_cascade.dbc")
     Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))

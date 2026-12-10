@@ -788,7 +788,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN FALSE
 
-        PRIVATE METHOD _keyUpdate(recordNo AS DWORD , lNewRecord AS LOGIC ) AS LOGIC
+        INTERNAL METHOD _keyUpdate(recordNo AS DWORD , lNewRecord AS LOGIC ) AS LOGIC
             TRY
                 IF SELF:Shared
                     SELF:Xlock()

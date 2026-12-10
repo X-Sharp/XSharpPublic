@@ -49,6 +49,13 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
      STATIC METHOD Close(session as DataSession) AS VOID
          var old := RuntimeState.SetDataSession(session)
          TRY
+             IF session:TransactionSession != NULL .AND. session:TransactionSession:Level > 0
+                 TRY
+                     session:TransactionSession:RollbackAll(session)
+                 CATCH ex AS Exception
+                     System.Diagnostics.Debug.WriteLine("Error in RollbackAll during CloseOneSession: "+ex:ToString())
+                 END TRY
+             ENDIF
              session:CloseAll()
          CATCH ex as Exception
              System.Diagnostics.Debug.WriteLine("Error in CloseOneSession: "+ex:ToString())
@@ -116,6 +123,8 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
     PUBLIC PROPERTY Id   AS INT AUTO GET PRIVATE SET
     /// <include file="XSharp.Core.Docs.xml" path="doc/DataSession.Name/*" />
     PUBLIC PROPERTY Name as STRING AUTO
+    /// <summary>Per-DataSession VFP transaction state.</summary>
+    PUBLIC PROPERTY TransactionSession AS VfpTransactionSession AUTO
     #endregion
     /// <include file="XSharp.Core.Docs.xml" path="doc/DataSession.ctor/*" />
     PUBLIC CONSTRUCTOR(cName as STRING)

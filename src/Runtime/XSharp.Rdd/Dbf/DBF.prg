@@ -424,6 +424,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                             IF isOK .AND. (SELF:_HeaderLocked .OR. indexWrite != NULL)
                                 isOK := SELF:GoCold()
                             ENDIF
+                            IF isOK
+                                SELF:_AdoptTransactionAppendLocks(nCount, ownsRecordLock)
+                            ENDIF
                         FINALLY
                             TRY
                                 indexWrite?:Dispose()
@@ -447,6 +450,21 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     PROTECTED VIRTUAL METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
         RETURN buffer
 
+    PROTECTED VIRTUAL METHOD _AdoptTransactionAppendLocks(newRecno AS DWORD, ownsRecordLock AS LOGIC) AS VOID
+        RETURN
+
+    PROTECTED VIRTUAL METHOD _HasTransactionRecordLock(recordNbr AS DWORD) AS LOGIC
+        RETURN FALSE
+
+    PROTECTED VIRTUAL METHOD _OnBeforeUnlockRecord(recordNbr AS DWORD) AS LOGIC
+        RETURN TRUE
+
+    PROTECTED VIRTUAL METHOD _HasTransactionHeaderLock() AS LOGIC
+        RETURN FALSE
+
+    PROTECTED VIRTUAL METHOD _OnBeforeUnlockHeader() AS LOGIC
+        RETURN TRUE
+
     PRIVATE METHOD _PrepareAutoIncrementRecord(exhaustedField OUT DbfAutoIncrementColumn) AS BYTE[]
         exhaustedField := NULL
         IF SELF:_autoIncrementColumns == NULL
@@ -465,7 +483,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         NEXT
         RETURN buffer
 
-    PRIVATE METHOD _UpdateRecCount(nCount AS DWORD) AS LOGIC
+    PROTECTED VIRTUAL METHOD _UpdateRecCount(nCount AS DWORD) AS LOGIC
         IF !SELF:_CheckReadOnlyWrite()
             RETURN FALSE
         ENDIF
@@ -543,6 +561,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     OVERRIDE METHOD HeaderLock( lockMode AS DbLockMode ) AS LOGIC
         //
         IF lockMode == DbLockMode.Lock .and. ! _HeaderLocked
+            IF SELF:_HasTransactionHeaderLock()
+                SELF:_HeaderLocked := TRUE
+                RETURN TRUE
+            ENDIF
             //? CurrentThreadId, "Start Header Lock", ProcName(1)
             LOCAL nTries := 0 AS LONG
             VAR timer := LockTimer{}
@@ -564,6 +586,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             RETURN SELF:_HeaderLocked
         ELSE
 
+            IF !SELF:_OnBeforeUnlockHeader()
+                SELF:_HeaderLocked := FALSE
+                RETURN TRUE
+            ENDIF
             TRY
                 //? CurrentThreadId, "Start Header UnLock",ProcName(1)
                 _oStream:SafeUnlock(SELF:_lockScheme:Offset, 1)
@@ -647,6 +673,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         LOCAL unlocked AS LOGIC
         IF ! SELF:IsOpen
             RETURN FALSE
+        ENDIF
+        IF !SELF:_OnBeforeUnlockRecord(recordNbr)
+            SELF:_Locks:Remove(recordNbr)
+            RETURN TRUE
         ENDIF
         VAR iOffset := SELF:_lockScheme:RecnoOffSet(recordNbr, SELF:_RecordLength , SELF:_HeaderLength )
         unlocked :=  _oStream:SafeUnlock(iOffset, SELF:_lockScheme:RecordSize)
@@ -742,6 +772,13 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         //
         IF ! SELF:IsOpen
             RETURN FALSE
+        ENDIF
+        IF SELF:_HasTransactionRecordLock(recordNbr)
+            IF !SELF:_Locks:Contains(recordNbr)
+                SELF:_Locks:Add(recordNbr)
+            ENDIF
+            SELF:_BufferValid := FALSE
+            RETURN TRUE
         ENDIF
 
         VAR iOffset := SELF:_lockScheme:RecnoOffSet(recordNbr, SELF:_RecordLength , SELF:_HeaderLength )
@@ -1032,7 +1069,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN isOK
 
         // Move to the End of file, and place a End-Of-File Marker (0x1A)
-    PROTECTED METHOD _putEndOfFileMarker() AS LOGIC
+    PROTECTED VIRTUAL METHOD _putEndOfFileMarker() AS LOGIC
         // According to DBASE.com Knowledge base :
         // The end of the file is marked by a single byte, with the end-of-file marker, an OEM code page character value of 26 (0x1A).
         VAR lOffset   := SELF:_getRecordPos(SELF:_RecCount +1)
@@ -1512,10 +1549,18 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
 
         // Read & Write
+    INTERNAL METHOD _InvalidateInputBuffer() AS VOID
+#ifdef INPUTBUFFER
+        IF SELF:_inBuffer != NULL_OBJECT
+            SELF:_inBuffer:Invalidate()
+        ENDIF
+#endif
+        RETURN
+
     INTERNAL METHOD _getRecordPos (recNo as INT64) as INT64
         return SELF:_HeaderLength + ( recNo -1) * SELF:_RecordLength
 
-    INTERNAL METHOD IsLiveRecord(record AS DWORD) AS LOGIC
+    INTERNAL VIRTUAL METHOD IsLiveRecord(record AS DWORD) AS LOGIC
         IF SELF:_Hot .AND. SELF:_RecNo == record
             RETURN !SELF:_Deleted
         ENDIF
@@ -1801,7 +1846,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ret := TRUE
         IF !SELF:_Hot
             BEGIN LOCK SELF
-                IF SELF:_Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains( SELF:RecNo )
+                IF SELF:_Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains( SELF:RecNo ) .AND. !SELF:_HasTransactionRecordLock(SELF:RecNo)
                     SELF:_dbfError( ERDD.UNLOCKED, XSharp.Gencode.EG_UNLOCKED )
                     ret := FALSE
                 ENDIF
@@ -2558,7 +2603,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         END GET
     END PROPERTY
 
-    PRIVATE METHOD _calculateRecCount()	AS DWORD
+    PROTECTED VIRTUAL METHOD _calculateRecCount()	AS DWORD
         LOCAL reccount := 0 AS DWORD
         //
         IF SELF:IsOpen

@@ -11,3 +11,5 @@
 [P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects, plus randomized optimized-versus-baseline tests.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [P2][SELECT] Make predicate errors consistent across WHERE, HAVING, and JOIN evaluation paths.
+[P2][TXN] Integrate row/table buffering (CURSORSETPROP("Buffering", 2..5), TABLEUPDATE(), TABLEREVERT(), OLDVAL(), CURVAL(), GETNEXTMODIFIED()) with active transactions.
+[P2][TXN] Add optional crash-recovery write-ahead staging for multi-table outermost END TRANSACTION durability across abrupt process termination.

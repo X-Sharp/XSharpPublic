@@ -24,6 +24,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 #endregion
         PRIVATE  _newPageAllocated := FALSE AS LOGIC
+        PRIVATE  _seenOverlayGen := -1 AS INT
         INTERNAL _hFile     AS IntPtr
         INTERNAL _stream    AS FileStream
         INTERNAL PROPERTY _OpenInfo	AS DbOpenInfo => SELF:_oRdd:OpenInfo
@@ -361,6 +362,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
             NEXT
             lOk := SELF:FlushPages() .and. lOk
+            IF SELF:GetActiveTxnOverlay(FALSE) != NULL
+                RETURN lOk
+            ENDIF
             IF XSharp.RuntimeState.GetValue<LOGIC>(Set.HardCommit)
                 _stream:Flush(TRUE)
             ELSE
@@ -412,13 +416,19 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
                 SELF:_PageList:Delete(nPage)
             ELSE
-                IF _stream:Length >= Int32.MaxValue
-                    var cMessage := "Maximum file size of 2 Gb for CDX file exceeded"
-                    DebOut32(cMessage)
-                    throw IOException{cMessage}
+                VAR overlay := SELF:GetActiveTxnOverlay(TRUE)
+                IF overlay != NULL
+                    nPage := overlay:AllocatePage(VfpTransactionManager.CurrentLevel)
+                    SELF:_seenOverlayGen := overlay:Generation
+                ELSE
+                    IF _stream:Length >= Int32.MaxValue
+                        var cMessage := "Maximum file size of 2 Gb for CDX file exceeded"
+                        DebOut32(cMessage)
+                        throw IOException{cMessage}
+                    ENDIF
+                    nPage   := (DWORD) _stream:Length
+                    _newPageAllocated := TRUE
                 ENDIF
-                nPage   := (DWORD) _stream:Length
-                _newPageAllocated := TRUE
             ENDIF
             RETURN nPage
 
@@ -438,12 +448,20 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
         METHOD Read(nPage AS DWORD, buffer AS BYTE[]) AS LOGIC
             SELF:ThrowIfNeedsLock()
+            VAR overlay := SELF:GetActiveTxnOverlay(FALSE)
+            IF overlay != NULL
+                RETURN overlay:TryRead(nPage, buffer, SELF:_stream)
+            ENDIF
             RETURN SELF:_stream:SafeReadAt(nPage, buffer, buffer:Length)
 
         METHOD Read(oPage AS CdxPage) AS LOGIC
             SELF:ThrowIfNeedsLock()
             IF SELF:_root != NULL
                 oPage:Generation := SELF:_root:RootVersion
+            ENDIF
+            VAR overlay := SELF:GetActiveTxnOverlay(FALSE)
+            IF overlay != NULL
+                RETURN overlay:TryRead(oPage:PageNo, oPage:Buffer, SELF:_stream)
             ENDIF
             RETURN SELF:_stream:SafeReadAt(oPage:PageNo, oPage:Buffer, oPage:Buffer:Length)
 
@@ -463,7 +481,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 THROW IOException{cMessage}
             ENDIF
             IF oPage:IsHot
-                isOk := SELF:_stream:SafeWriteAt(oPage:PageNo, oPage:Buffer, oPage:Buffer:Length)
+                VAR overlay := SELF:GetActiveTxnOverlay(TRUE)
+                IF overlay != NULL
+                    isOk := overlay:Write(oPage:PageNo, oPage:Buffer, VfpTransactionManager.CurrentLevel)
+                    SELF:_seenOverlayGen := overlay:Generation
+                ELSE
+                    isOk := SELF:_stream:SafeWriteAt(oPage:PageNo, oPage:Buffer, oPage:Buffer:Length)
+                ENDIF
             ELSE
                 isOk := TRUE
             ENDIF
@@ -592,9 +616,199 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN
 
+        INTERNAL METHOD GetActiveTxnOverlay(createIfMissing AS LOGIC) AS VfpTransactionCdxOverlay
+            IF SELF:_oRdd IS DBFVFP VAR vfp
+                RETURN vfp:GetActiveCdxOverlay(SELF, createIfMissing)
+            ENDIF
+            RETURN NULL
+
+        PRIVATE METHOD SyncOverlayGeneration(overlay AS VfpTransactionCdxOverlay) AS VOID
+            IF overlay != NULL .AND. SELF:_seenOverlayGen != overlay:Generation
+                SELF:RefreshFromCurrentStorage()
+                SELF:_seenOverlayGen := overlay:Generation
+            ENDIF
+            RETURN
+
+        INTERNAL METHOD RefreshFromCurrentStorage() AS VOID
+            IF SELF:_root == NULL .OR. SELF:_tagList == NULL
+                RETURN
+            ENDIF
+            SELF:_PageList:Clear()
+            SELF:_root:Read()
+            SELF:_tagList:Read()
+            SELF:_PageList:Add(SELF:_root)
+            SELF:_PageList:Add(SELF:_tagList)
+            IF SELF:Tags != NULL
+                FOREACH VAR tag IN SELF:Tags
+                    tag:RefreshFromHeader()
+                NEXT
+            ENDIF
+            RETURN
+
+        INTERNAL METHOD ReadDiskRootVersionDirect() AS DWORD
+            IF SELF:_stream == NULL
+                RETURN 0u
+            ENDIF
+            VAR buf := BYTE[]{CDXPAGE_SIZE}
+            IF !SELF:_stream:SafeReadAt(0, buf, buf:Length)
+                RETURN 0u
+            ENDIF
+            RETURN BitConverter.ToUInt32(buf, 8)
+
+        INTERNAL METHOD AcquireCommitXLock() AS VOID
+            IF !SELF:Shared
+                RETURN
+            ENDIF
+            BEGIN LOCK SELF
+                IF SELF:_exclusiveLocks == 0
+                    IF SELF:_useFoxLock
+                        SELF:_xLockFox()
+                    ELSE
+                        SELF:_xLockComix()
+                    ENDIF
+                ENDIF
+                SELF:_exclusiveLocks += 1
+            END LOCK
+            RETURN
+
+        INTERNAL METHOD ReleaseCommitXLock(updateRootVersion AS LOGIC) AS VOID
+            IF SELF:Shared
+                BEGIN LOCK SELF
+                    IF SELF:_exclusiveLocks > 0
+                        SELF:_exclusiveLocks -= 1
+                        IF SELF:_exclusiveLocks == 0
+                            IF updateRootVersion
+                                SELF:_UpdateRootVersion()
+                            ENDIF
+                            IF SELF:_useFoxLock
+                                SELF:_Unlock(FoxXLockOfs, FoxXLockLen)
+                            ELSE
+                                IF SELF:_xLockedInOne
+                                    SELF:_Unlock(ComixXLockOfs, ComixXLockLen + 1)
+                                ELSE
+                                    SELF:_Unlock(ComixXLockOfs, 1)
+                                    SELF:_Unlock(ComixSLockOfs, ComixXLockLen)
+                                ENDIF
+                            ENDIF
+                        ENDIF
+                    ENDIF
+                END LOCK
+            ELSEIF updateRootVersion
+                SELF:_UpdateRootVersion()
+            ENDIF
+            IF !updateRootVersion
+                SELF:_seenOverlayGen := -1
+            ENDIF
+            IF updateRootVersion .AND. SELF:_stream != NULL
+                IF XSharp.RuntimeState.GetValue<LOGIC>(Set.HardCommit)
+                    SELF:_stream:Flush(TRUE)
+                ELSE
+                    SELF:_stream:Flush(FALSE)
+                ENDIF
+            ENDIF
+            RETURN
+
+        INTERNAL METHOD CommitOverlayPagesDirect(pages AS Dictionary<DWORD, BYTE[]>) AS VOID
+            IF pages == NULL .OR. pages:Count == 0
+                RETURN
+            ENDIF
+            VAR offsets := pages:Keys:ToArray()
+            System.Array.Sort(offsets)
+            FOREACH VAR offset IN offsets
+                VAR slice := pages[offset]
+                IF !SELF:_stream:SafeWriteAt(offset, slice, slice:Length)
+                    THROW IOException{"Failed to write CDX page during transaction commit: " + SELF:FullPath}
+                ENDIF
+            NEXT
+            SELF:RefreshFromCurrentStorage()
+            SELF:_newPageAllocated := TRUE
+            RETURN
+
+        INTERNAL METHOD ValidateStagedCandidatesDirect(rdd AS DBFVFP, stagedRecords AS Dictionary<DWORD, BYTE[]>) AS VOID
+            IF SELF:Tags == NULL .OR. stagedRecords == NULL .OR. stagedRecords:Count == 0
+                RETURN
+            ENDIF
+            VAR candidateTags := List<CdxTag>{}
+            FOREACH VAR tag IN SELF:Tags
+                IF tag:Candidate
+                    candidateTags:Add(tag)
+                ENDIF
+            NEXT
+            IF candidateTags:Count == 0
+                RETURN
+            ENDIF
+            VAR session := RuntimeState.DataSession
+            VAR previousArea := session:CurrentWorkareaNO
+            VAR saved := rdd:_CaptureReplaySnapshot()
+            TRY
+                session:CurrentWorkareaNO := rdd:Area
+                VAR recNos := stagedRecords:Keys:ToArray()
+                System.Array.Sort(recNos)
+                FOREACH VAR recNo IN recNos
+                    rdd:_ApplyReplayBuffer(recNo, stagedRecords[recNo])
+                    FOREACH VAR tag IN candidateTags
+                        tag:ValidateCandidateForReplay(recNo, rdd, stagedRecords)
+                    NEXT
+                NEXT
+            FINALLY
+                rdd:_RestoreRecordBufferAfterReplay(saved)
+                session:CurrentWorkareaNO := previousArea
+            END TRY
+            RETURN
+
+        INTERNAL METHOD ReplayLogicalChangesDirect(rdd AS DBFVFP, originalRecords AS Dictionary<DWORD, BYTE[]>, ;
+            stagedRecords AS Dictionary<DWORD, BYTE[]>) AS VOID
+            IF SELF:Tags == NULL
+                RETURN
+            ENDIF
+            VAR session := RuntimeState.DataSession
+            VAR previousArea := session:CurrentWorkareaNO
+            VAR saved := rdd:_CaptureReplaySnapshot()
+            TRY
+                session:CurrentWorkareaNO := rdd:Area
+                IF originalRecords != NULL .AND. originalRecords:Count > 0
+                    VAR origRecs := originalRecords:Keys:ToArray()
+                    System.Array.Sort(origRecs)
+                    FOREACH VAR recNo IN origRecs
+                        rdd:_ApplyReplayBuffer(recNo, originalRecords[recNo])
+                        FOREACH VAR tag IN SELF:Tags
+                            tag:DeleteKeyForReplay(recNo)
+                        NEXT
+                    NEXT
+                ENDIF
+                IF stagedRecords != NULL .AND. stagedRecords:Count > 0
+                    VAR stagedRecs := stagedRecords:Keys:ToArray()
+                    System.Array.Sort(stagedRecs)
+                    FOREACH VAR recNo IN stagedRecs
+                        rdd:_ApplyReplayBuffer(recNo, stagedRecords[recNo])
+                        FOREACH VAR tag IN SELF:Tags
+                            tag:InsertKeyForReplay(recNo)
+                        NEXT
+                    NEXT
+                ENDIF
+                SELF:SavePages()
+                SELF:_newPageAllocated := TRUE
+            FINALLY
+                rdd:_RestoreRecordBufferAfterReplay(saved)
+                session:CurrentWorkareaNO := previousArea
+            END TRY
+            RETURN
+
         INTERNAL METHOD SLock() AS LOGIC
             SELF:_needsLock := FALSE
             IF !SELF:Shared
+                VAR nonSharedOverlay := SELF:GetActiveTxnOverlay(FALSE)
+                IF nonSharedOverlay != NULL
+                    SELF:SyncOverlayGeneration(nonSharedOverlay)
+                ENDIF
+                RETURN TRUE
+            ENDIF
+            VAR overlay := SELF:GetActiveTxnOverlay(FALSE)
+            IF overlay != NULL
+                BEGIN LOCK SELF
+                    SELF:_sharedLocks += 1
+                    SELF:SyncOverlayGeneration(overlay)
+                END LOCK
                 RETURN TRUE
             ENDIF
             //DebOut32( System.Threading.Thread.CurrentThread:Name+__ENTITY__ )
@@ -617,7 +831,25 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL METHOD TryReadLock() AS LOGIC
             IF !SELF:Shared
                 SELF:_needsLock := FALSE
+                VAR nonSharedOverlay := SELF:GetActiveTxnOverlay(FALSE)
+                IF nonSharedOverlay != NULL
+                    SELF:SyncOverlayGeneration(nonSharedOverlay)
+                ENDIF
                 RETURN TRUE
+            ENDIF
+            VAR overlay := SELF:GetActiveTxnOverlay(FALSE)
+            IF overlay != NULL
+                IF !System.Threading.Monitor.TryEnter(SELF)
+                    RETURN FALSE
+                ENDIF
+                TRY
+                    SELF:_sharedLocks += 1
+                    SELF:_needsLock := FALSE
+                    SELF:SyncOverlayGeneration(overlay)
+                    RETURN TRUE
+                FINALLY
+                    System.Threading.Monitor.Exit(SELF)
+                END TRY
             ENDIF
             IF !System.Threading.Monitor.TryEnter(SELF)
                 RETURN FALSE
@@ -655,6 +887,24 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF !SELF:Shared
                 RETURN TRUE
             ENDIF
+            IF SELF:_oRdd IS DBFVFP VAR vfp .AND. vfp:IsParticipatingInTransaction
+                VAR txn := vfp:GetActiveTxnTable(TRUE)
+                IF txn != NULL .AND. !txn:IsCommitting
+                    VAR overlay := vfp:GetActiveCdxOverlay(SELF, FALSE)
+                    IF overlay == NULL
+                        IF SELF:_exclusiveLocks == 0 .AND. SELF:_sharedLocks == 0
+                            SELF:SLock()
+                            SELF:UnLock()
+                        ENDIF
+                        overlay := vfp:GetActiveCdxOverlay(SELF, TRUE)
+                    ENDIF
+                    BEGIN LOCK SELF
+                        SELF:SyncOverlayGeneration(overlay)
+                        SELF:_exclusiveLocks += 1
+                    END LOCK
+                    RETURN TRUE
+                ENDIF
+            ENDIF
             //DebOut32( System.Threading.Thread.CurrentThread:Name+__ENTITY__ )
             BEGIN LOCK SELF
                 IF SELF:_exclusiveLocks == 0
@@ -682,6 +932,22 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL METHOD UnLock() AS VOID
             SELF:_needsLock := FALSE
             IF !SELF:Shared
+                RETURN
+            ENDIF
+            VAR overlay := SELF:GetActiveTxnOverlay(FALSE)
+            IF overlay != NULL
+                BEGIN LOCK SELF
+                    IF SELF:_sharedLocks > 0
+                        SELF:_sharedLocks -= 1
+                    ELSEIF SELF:_exclusiveLocks > 0
+                        SELF:_exclusiveLocks -= 1
+                        IF SELF:_exclusiveLocks == 0
+                            SELF:_UpdateRootVersion()
+                            SELF:_seenOverlayGen := overlay:Generation
+                        ENDIF
+                    ENDIF
+                END LOCK
+                _lastLockTick := System.Environment.TickCount
                 RETURN
             ENDIF
             //DebOut32( System.Threading.Thread.CurrentThread:Name+__ENTITY__ )
@@ -809,7 +1075,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_PageList:SetVersion(version)
 #endif
             SELF:_root:Write()
-            IF _newPageAllocated
+            IF _newPageAllocated .AND. SELF:GetActiveTxnOverlay(FALSE) == NULL
                 _stream:SafeSetLength(_stream:Length)
                 _newPageAllocated := FALSE
             ENDIF

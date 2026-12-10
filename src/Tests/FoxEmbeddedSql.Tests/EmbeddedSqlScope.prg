@@ -36,6 +36,7 @@ FUNCTION RunInEmbeddedSqlScope(work AS Action, disableOptimizations AS LOGIC) AS
     FINALLY
         TRY
             ErrorBlock(previousErrorBlock)
+            XSharp.RDD.VfpTransactionManager.RollbackAll()
             __VFPCloseDatabases(TRUE)
         FINALLY
             AppContext.SetSwitch(switchName, previousSwitch)

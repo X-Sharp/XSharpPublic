@@ -164,6 +164,14 @@ Embedded SQL expands `&variable` once the command reaches the SQL runtime. Chara
 
 Keep the command-routing keywords visible in source. For example, `SELECT &columns FROM (tableName) &tail` reaches the SQL parser, but a macro that supplies the initial `FROM` keyword may be handled by the ordinary FoxPro command rules. INSERT VALUES still passes its compiled value expressions directly.
 
+## Transactions
+
+`BEGIN TRANSACTION`, `END TRANSACTION`, `ROLLBACK`, `TXNLEVEL()`, `ISTRANSACTABLE()`, and `MAKETRANSACTABLE()` match Visual FoxPro 9.0.7423 semantics per `DataSession` up to nesting level 5 (raising errors 1590, 1591, and 1592 on nesting overflow or unmatched commands). DBC tables participate automatically; free tables (including `USE ... AGAIN` aliases in the same session) and temporary cursors participate after `MAKETRANSACTABLE()`.
+
+Writes on participating `DBFVFP` tables are staged in a per-`DataSession` copy-on-write overlay across DBF records, `RECCOUNT()`, CDX pages, and FPT memo blocks, providing Read Committed isolation across `DataSession`s, instant rollback, transaction-scoped OS record/header lock retention, and survival across close/reopen (`USE IN`, `CLOSE TABLES`, `CLOSE DATABASES`) within a transaction. `AUTOINC` counters advance without rolling back on `ROLLBACK`, and disallowed DDL/maintenance commands inside transactions raise error 1593 while allowing `CREATE CURSOR`, `CREATE TABLE ... FREE`, `REINDEX`, and non-transactable free-table operations.
+
+Row and table buffering (`TABLEUPDATE`/`TABLEREVERT`) remain unimplemented (`Buffering = 1`), and `MAKETRANSACTABLE()` rejects cursors with buffering above 1 (error 1579). Unlike VFP 9, which holds an exclusive CDX write lock during indexed writes inside a transaction, X# validates disk CDX `RootVersion` at outermost commit and replays logical key updates when another writer modified the index concurrently, avoiding reader/writer stalls across sessions while preserving Read Committed isolation and candidate uniqueness checks.
+
 ## X# Release 3.1 runtime compatibility (Release3.1-c83a098725 vs. dev-2e27055b38)
 
 The [reproducible probe harness](../RddCompatibilityProbe/README.md) compares runtime assemblies built from `origin/Release3.1` with `dev` on .NET Framework 4.7 and .NET 8. Baseline round trips were exercised in both create/read directions. The added focused fixtures were created by `dev` on .NET 8, then opened or written by both runtime lines on both target frameworks. Results below describe only the tested operations; they are not a guarantee for every RDD API or application schema.

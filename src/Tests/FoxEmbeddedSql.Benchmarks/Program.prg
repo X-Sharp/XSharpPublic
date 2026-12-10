@@ -93,6 +93,8 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SmallerLeftHash", { warmup, runs => SmallerLeftHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertSmall", { warmup, runs => RestrictInsertBenchmark(100, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionBatchCommit", { warmup, runs => TransactionBatchCommitBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRollback", { warmup, runs => TransactionRollbackBenchmark(warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
         IF benchmark:Key:IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
@@ -589,4 +591,74 @@ FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations A
         NEXT
         Console.WriteLine(i"  parents {parentRows}, restrict {enabled}, median {SampleMedian(samples):F3} ms per 1000 inserts")
     NEXT
+    RETURN
+
+FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "txn_commit_bench.dbc")
+    IF !XSharp.RDD.Dbc.Create(databasePath) .OR. !XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Could not create transaction commit benchmark database"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("txn_commit_bench")
+    CREATE TABLE txn_bench_tbl (id I PRIMARY KEY, grp I, txt C(24))
+    INDEX ON grp TAG grp
+    FOR LOCAL mode := 0 AS INT TO 1
+        VAR useTransaction := mode == 1
+        VAR samples := List<REAL8>{iterations}
+        VAR timer := Stopwatch{}
+        FOR LOCAL sample := -warmups TO iterations - 1
+            ZAP IN txn_bench_tbl
+            VAR baseId := (sample + warmups + 1) * 10000
+            timer:Restart()
+            IF useTransaction
+                BEGIN TRANSACTION
+            ENDIF
+            FOR LOCAL i := 1 AS INT TO 500
+                INSERT INTO txn_bench_tbl VALUES (baseId + i, i % 25, "row_" + AllTrim(Str(i)))
+            NEXT
+            UPDATE txn_bench_tbl SET txt = "updated" WHERE grp = 7
+            IF useTransaction
+                END TRANSACTION
+            ENDIF
+            timer:Stop()
+            IF RecCount("txn_bench_tbl") != 500 .OR. !Seek(baseId + 250, "txn_bench_tbl", "id")
+                THROW Exception{"Unexpected transaction commit benchmark state"}
+            ENDIF
+            IF sample >= 0
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        NEXT
+        VAR label := IIF(useTransaction, "Inside transaction", "Unbatched")
+        Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms (500 inserts + indexed update)")
+    NEXT
+    RETURN
+
+FUNCTION TransactionRollbackBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "txn_rb_bench.dbc")
+    IF !XSharp.RDD.Dbc.Create(databasePath) .OR. !XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Could not create transaction rollback benchmark database"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("txn_rb_bench")
+    CREATE TABLE txn_rb_tbl (id I PRIMARY KEY, val C(20), note M)
+    FOR LOCAL i := 1 AS INT TO 200
+        INSERT INTO txn_rb_tbl VALUES (i, "seed", "memo_seed")
+    NEXT
+    VAR samples := List<REAL8>{iterations}
+    VAR timer := Stopwatch{}
+    FOR LOCAL sample := -warmups TO iterations - 1
+        timer:Restart()
+        BEGIN TRANSACTION
+            FOR LOCAL i := 1 AS INT TO 300
+                INSERT INTO txn_rb_tbl VALUES (1000 + i, "staged", "memo_staged")
+            NEXT
+            UPDATE txn_rb_tbl SET val = "modified", note = "memo_mod" WHERE id <= 100
+        ROLLBACK
+        timer:Stop()
+        IF RecCount("txn_rb_tbl") != 200
+            THROW Exception{"Unexpected transaction rollback RecCount"}
+        ENDIF
+        IF sample >= 0
+            samples:Add(timer:Elapsed:TotalMilliseconds)
+        ENDIF
+    NEXT
+    Console.WriteLine(i"  Rollback median {SampleMedian(samples):F3} ms (300 inserts + 100 memo updates)")
     RETURN

@@ -13,10 +13,10 @@ USING System.Collections.Generic
 USING XSharp.RDD.Support
 USING XSharp.Internal
 
-/// <summary>Internal transaction nesting level.
-/// Incremented by BEGIN TRANSACTION, decremented
-/// by END TRANSACTION/ROLLBACK
-GLOBAL __FoxTnxLevel := 0 AS LONG
+USING XSharp.RDD
+USING System.Collections.Generic
+USING XSharp.RDD.Support
+USING XSharp.Internal
 
 /// </summary>
 /// <include file="VFPDocs.xml" path="Runtimefunctions/dbgetprop/*" />
@@ -574,7 +574,61 @@ FUNCTION Seek(uExpression, uWorkarea, uOrder) AS LOGIC CLIPPER
 /// <include file="VFPDocs.xml" path="Runtimefunctions/txnlevel/*" />
 [FoxProFunction("TXNLEVEL", FoxFunctionCategory.Database, FoxEngine.SQL, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION TxnLevel( ) AS LONG
-    RETURN __FoxTnxLevel
+    RETURN VfpTransactionManager.CurrentLevel
+
+/// <exclude />
+FUNCTION __VfpBeginTransaction() AS VOID
+    VfpTransactionManager.BeginTransaction()
+    RETURN
+
+/// <exclude />
+FUNCTION __VfpEndTransaction() AS VOID
+    VfpTransactionManager.EndTransaction()
+    RETURN
+
+/// <exclude />
+FUNCTION __VfpRollback() AS VOID
+    VfpTransactionManager.Rollback()
+    RETURN
+
+INTERNAL FUNCTION _ResolveTransactionArea(uArea AS USUAL, cFunction AS STRING) AS DWORD
+    IF IsNil(uArea)
+        RETURN RuntimeState.CurrentWorkarea
+    ELSEIF IsNumeric(uArea)
+        RETURN (DWORD) uArea
+    ELSEIF IsString(uArea)
+        VAR cAlias := ((STRING) uArea):Trim()
+        VAR nArea := RuntimeState.Workareas:FindAlias(cAlias)
+        IF nArea == 0
+            THROW VfpTransactionManager.CreateError(13u, "Alias '" + cAlias:ToUpperInvariant() + "' is not found.")
+        ENDIF
+        RETURN nArea
+    ENDIF
+    THROW Error.ArgumentError(cFunction, nameof(uArea), 1, {uArea})
+
+/// <include file="VFPDocs.xml" path="Runtimefunctions/istransactable/*" />
+[FoxProFunction("ISTRANSACTABLE", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
+FUNCTION IsTransactable( uArea := NIL AS USUAL ) AS LOGIC
+    VAR nArea := _ResolveTransactionArea(uArea, __FUNCTION__)
+    VAR oRdd := RuntimeState.Workareas:GetRDD(nArea)
+    IF oRdd == NULL_OBJECT
+        RETURN FALSE
+    ENDIF
+    RETURN VfpTransactionManager.IsRddTransactable(oRdd)
+
+/// <include file="VFPDocs.xml" path="Runtimefunctions/maketransactable/*" />
+[FoxProFunction("MAKETRANSACTABLE", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
+FUNCTION MakeTransactable( uArea := NIL AS USUAL ) AS LOGIC
+    VAR nArea := _ResolveTransactionArea(uArea, __FUNCTION__)
+    VAR oRdd := RuntimeState.Workareas:GetRDD(nArea)
+    IF oRdd == NULL_OBJECT
+        RETURN TRUE
+    ENDIF
+    VAR buff := _GetCursorProp(nArea, CursorProperty.Buffering)
+    IF buff IS INT VAR nBuff .AND. nBuff > 1
+        THROW VfpTransactionManager.CreateError(1579u, "Command cannot be issued on a table with cursors in table buffering mode.")
+    ENDIF
+    RETURN VfpTransactionManager.MakeRddTransactable(oRdd)
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/ismemofetched/*" />
 [FoxProFunction("ISMEMOFETCHED", FoxFunctionCategory.SQL, FoxEngine.SQL, FoxFunctionStatus.Partial, FoxCriticality.Medium)];

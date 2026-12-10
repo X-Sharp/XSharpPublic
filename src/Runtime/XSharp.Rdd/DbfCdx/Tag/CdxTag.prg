@@ -190,6 +190,91 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:GoTop()
             RETURN TRUE
 
+        INTERNAL METHOD RefreshFromHeader() AS VOID
+            SELF:_Header:Read()
+            SELF:_rootPage := SELF:_Header:RootPage
+            SELF:ClearStack()
+            RETURN
+
+        INTERNAL METHOD ValidateCandidateForReplay(recordNumber AS DWORD, rdd AS XSharp.RDD.DBFVFP, ;
+            stagedRecords AS Dictionary<DWORD, BYTE[]>) AS VOID
+            IF !SELF:Candidate
+                RETURN
+            ENDIF
+            VAR key := BYTE[]{SELF:_keySize}
+            SELF:EncodeCandidate(key)
+            VAR previous := RddKeyData{SELF:_keySize}
+            SELF:_currentvalue:CopyTo(previous)
+            SELF:ClearStack()
+            TRY
+                VAR found := SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0)
+                IF found != 0 .AND. found != recordNumber
+                    IF stagedRecords != NULL .AND. stagedRecords:TryGetValue(found, OUT VAR otherBytes)
+                        VAR savedBytes := rdd:_SwapRecordBufferForReplay(found, otherBytes)
+                        TRY
+                            VAR otherKey := BYTE[]{SELF:_keySize}
+                            SELF:EncodeCandidate(otherKey)
+                            IF SELF:__Compare(key, otherKey, SELF:_keySize, 0, 0) == 0
+                                SELF:RejectCandidate(1884u, "Uniqueness of index " + SELF:OrderName + " is violated.")
+                            ENDIF
+                        FINALLY
+                            rdd:_RestoreRecordBufferAfterReplay(savedBytes)
+                        END TRY
+                    ELSE
+                        SELF:RejectCandidate(1884u, "Uniqueness of index " + SELF:OrderName + " is violated.")
+                    ENDIF
+                ENDIF
+            FINALLY
+                previous:CopyTo(SELF:_currentvalue)
+                SELF:ClearStack()
+            END TRY
+            RETURN
+
+        INTERNAL METHOD DeleteKeyForReplay(recordNo AS DWORD) AS VOID
+            IF SELF:Custom
+                RETURN
+            ENDIF
+            SELF:_saveCurrentKey(recordNo, SELF:_currentvalue)
+            IF !SELF:_currentvalue:ForCond
+                RETURN
+            ENDIF
+            VAR recno := SELF:_goRecord(SELF:_currentvalue:Key, SELF:_keySize, recordNo)
+            IF recno == recordNo .AND. !SELF:Stack:Empty
+                VAR page := SELF:Stack:Top:Page
+                VAR pos := SELF:Stack:Top:Pos
+                SELF:DoAction(CdxAction.DeleteKey(page, pos))
+                SELF:ClearStack()
+                SELF:_Hot := TRUE
+            ENDIF
+            RETURN
+
+        INTERNAL METHOD InsertKeyForReplay(recordNo AS DWORD) AS VOID
+            IF SELF:Custom
+                RETURN
+            ENDIF
+            SELF:_saveCurrentKey(recordNo, SELF:_newvalue)
+            IF !SELF:_newvalue:ForCond
+                RETURN
+            ENDIF
+            SELF:ClearStack()
+            IF SELF:Unique
+                IF SELF:_locate(SELF:_newvalue:Key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, recordNo) == 0
+                    VAR page := SELF:Stack:Top:Page
+                    VAR pos := SELF:Stack:Top:Pos
+                    SELF:DoAction(CdxAction.InsertKey(page, pos, SELF:_newvalue:Recno, SELF:_newvalue:Key))
+                ENDIF
+            ELSE
+                SELF:_locate(SELF:_newvalue:Key, SELF:_keySize, SearchMode.Right, SELF:_rootPage, recordNo)
+                IF !SELF:Stack:Empty
+                    VAR page := SELF:Stack:Top:Page
+                    VAR pos := SELF:Stack:Top:Pos
+                    SELF:DoAction(CdxAction.InsertKey(page, pos, SELF:_newvalue:Recno, SELF:_newvalue:Key))
+                ENDIF
+            ENDIF
+            SELF:ClearStack()
+            SELF:_Hot := TRUE
+            RETURN
+
         INTERNAL METHOD ValidateCandidate(recordNumber AS DWORD) AS VOID
             VAR key := BYTE[]{SELF:_keySize}
             SELF:EncodeCandidate(key)

@@ -16,7 +16,7 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD
 /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFVFP/*" />
 [DebuggerDisplay("DBFVFP ({Alias,nq})")];
-CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
+CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransactableRdd
     PRIVATE CONST VFP_BACKLINKSIZE := 262 AS LONG
     PRIVATE oDbcTable       as DbcTable
     PRIVATE _hasWriteRules AS Nullable<LOGIC>
@@ -60,12 +60,233 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
     PUBLIC PROPERTY DbcName          AS STRING AUTO
     PUBLIC PROPERTY DbcPosition      AS INT GET DbfHeader.SIZE + SELF:_Fields:Length  * DbfField.SIZE +1
     INTERNAL PROPERTY DeleteOnClose  AS LOGIC AUTO
+    PUBLIC NEW PROPERTY FullPath     AS STRING GET SUPER:FullPath
+    PUBLIC PROPERTY IsDbcTable       AS LOGIC GET !String.IsNullOrEmpty(SELF:DbcName) .AND. !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.IsDBC)
+    PUBLIC PROPERTY IsTemporaryCursor AS LOGIC GET SELF:DeleteOnClose
+    PUBLIC PROPERTY IsTransactable   AS LOGIC GET SELF:IsDbcTable .OR. VfpTransactionManager.IsPathTransactable(SELF:FullPath)
+    INTERNAL PROPERTY IsParticipatingInTransaction AS LOGIC GET VfpTransactionManager.CurrentLevel > 0 .AND. SELF:IsTransactable
+
+    INTERNAL METHOD GetActiveTxnTable(createIfMissing AS LOGIC) AS VfpTransactionTable
+        IF VfpTransactionManager.CurrentLevel == 0 .OR. !SELF:IsTransactable
+            RETURN NULL
+        ENDIF
+        VAR session := VfpTransactionManager.CurrentSession
+        IF session == NULL
+            RETURN NULL
+        ENDIF
+        IF session:TryGetParticipant(SELF:FullPath, OUT VAR existing) .AND. existing IS VfpTransactionTable VAR table
+            IF table:IsCommitting
+                RETURN NULL
+            ENDIF
+            RETURN table
+        ENDIF
+        IF !createIfMissing
+            RETURN NULL
+        ENDIF
+        VAR created := VfpTransactionTable{RuntimeState.DataSession, SELF:FullPath, SELF:DeleteOnClose}
+        session:RegisterParticipant(created)
+        RETURN created
+
+    INTERNAL METHOD GetActiveCdxOverlay(bag AS CdxOrderBag, createIfMissing AS LOGIC) AS VfpTransactionCdxOverlay
+        VAR table := SELF:GetActiveTxnTable(createIfMissing)
+        IF table == NULL .OR. bag == NULL .OR. String.IsNullOrEmpty(bag:FullPath)
+            RETURN NULL
+        ENDIF
+        IF createIfMissing
+            RETURN table:GetOrCreateCdxOverlay(bag)
+        ENDIF
+        IF table:TryGetCdxOverlay(bag:FullPath, OUT VAR overlay)
+            RETURN overlay
+        ENDIF
+        RETURN NULL
+
+    PUBLIC METHOD FlushPendingTransactionRecord() AS LOGIC
+        RETURN SELF:GoCold()
+
+    PUBLIC METHOD DiscardPendingTransactionRecord() AS VOID
+        SELF:_Hot := FALSE
+        SELF:_NewRecord := FALSE
+        SELF:_BufferValid := FALSE
+        RETURN
+
+    PUBLIC METHOD RefreshAfterTransactionChange() AS VOID
+        SELF:_InvalidateInputBuffer()
+        SELF:_BufferValid := FALSE
+        SELF:_RecCount := SELF:_calculateRecCount()
+        IF SELF:_RecNo > SELF:_RecCount
+            SELF:_RecNo := SELF:_RecCount + 1
+            SELF:_SetEOF(TRUE)
+            SELF:_SetBOF(SELF:_RecCount == 0)
+            SELF:_isValid := FALSE
+        ENDIF
+        FOREACH VAR bag IN SELF:_indexList:Bags
+            bag:RefreshFromCurrentStorage()
+        NEXT
+        RETURN
+
+    PRIVATE METHOD HasOtherOpenAreaForSamePath() AS LOGIC
+        VAR session := RuntimeState.DataSession
+        IF session == NULL
+            RETURN FALSE
+        ENDIF
+        VAR targetPath := VfpTransactionSession.NormalizePath(SELF:FullPath)
+        FOREACH VAR areaNo IN session:OpenAliases:Values
+            VAR item := session:GetRDD(areaNo)
+            IF !Object.ReferenceEquals(item, SELF) .AND. item IS DBFVFP VAR other .AND. ;
+               String.Equals(VfpTransactionSession.NormalizePath(other:FullPath), targetPath, StringComparison.OrdinalIgnoreCase)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    INTERNAL METHOD _ReadCommittedRecordBytes(recNo AS DWORD) AS BYTE[]
+        IF !SELF:IsOpen .OR. recNo == 0
+            RETURN NULL
+        ENDIF
+        VAR bytes := BYTE[]{SELF:_RecordLength}
+        VAR offset := SELF:_getRecordPos(recNo)
+        IF !SELF:_oStream:SafeReadAt(offset, bytes, bytes:Length)
+            RETURN NULL
+        ENDIF
+        RETURN bytes
+
+    INTERNAL METHOD _WriteCommittedRecordDirect(recNo AS DWORD, bytes AS BYTE[]) AS LOGIC
+        IF !SELF:IsOpen .OR. bytes == NULL
+            RETURN FALSE
+        ENDIF
+        VAR offset := SELF:_getRecordPos(recNo)
+        SELF:_wasChanged := TRUE
+        RETURN SELF:_oStream:SafeWriteAt(offset, bytes, bytes:Length)
+
+    INTERNAL METHOD _CommitRecCountAndEofDirect(recCount AS DWORD) AS LOGIC
+        IF !SELF:_UpdateRecCount(recCount)
+            RETURN FALSE
+        ENDIF
+        RETURN SELF:_putEndOfFileMarker()
+
+    INTERNAL METHOD _FlushDbfStreamDirect() AS VOID
+        IF SELF:_oStream != NULL
+            IF XSharp.RuntimeState.GetValue<LOGIC>(Set.HardCommit)
+                SELF:_oStream:Flush(TRUE)
+            ELSE
+                SELF:_oStream:Flush(FALSE)
+            ENDIF
+        ENDIF
+        RETURN
+
+    INTERNAL METHOD InvalidateInputBuffer() AS VOID
+        SELF:_InvalidateInputBuffer()
+        RETURN
+
+    INTERNAL METHOD _UnlockRecordDirect(recordNbr AS DWORD) AS LOGIC
+        IF !SELF:IsOpen
+            SELF:_Locks:Remove(recordNbr)
+            RETURN TRUE
+        ENDIF
+        VAR iOffset := SELF:_lockScheme:RecnoOffSet(recordNbr, SELF:_RecordLength, SELF:_HeaderLength)
+        VAR unlocked := SELF:_oStream:SafeUnlock(iOffset, SELF:_lockScheme:RecordSize)
+        SELF:_Locks:Remove(recordNbr)
+        RETURN unlocked
+
+    INTERNAL METHOD _UnlockHeaderDirect() AS LOGIC
+        SELF:_HeaderLocked := FALSE
+        IF !SELF:IsOpen
+            RETURN TRUE
+        ENDIF
+        RETURN SELF:_oStream:SafeUnlock(SELF:_lockScheme:Offset, 1)
+
+    INTERNAL METHOD _CloseDirect() AS LOGIC
+        RETURN SUPER:Close()
+
+    INTERNAL METHOD _FindOrOpenBagForCommit(cdxPath AS STRING) AS CdxOrderBag
+        VAR normalized := VfpTransactionSession.NormalizePath(cdxPath)
+        FOREACH VAR bag IN SELF:_indexList:Bags
+            IF String.Equals(VfpTransactionSession.NormalizePath(bag:FullPath), normalized, StringComparison.OrdinalIgnoreCase)
+                RETURN bag
+            ENDIF
+        NEXT
+        VAR structuralPath := Path.ChangeExtension(SELF:FileName, CdxOrderBag.GetIndexExtFromDbfExt(SELF:FileName))
+        VAR isStructural := String.Equals(VfpTransactionSession.NormalizePath(structuralPath), normalized, StringComparison.OrdinalIgnoreCase)
+        VAR orderInfo := DbOrderInfo{}
+        orderInfo:BagName := cdxPath
+        IF SELF:_indexList:Add(orderInfo, isStructural)
+            FOREACH VAR bag IN SELF:_indexList:Bags
+                IF String.Equals(VfpTransactionSession.NormalizePath(bag:FullPath), normalized, StringComparison.OrdinalIgnoreCase)
+                    RETURN bag
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN NULL
+
+    INTERNAL METHOD _CaptureReplaySnapshot() AS VfpReplayRecordSnapshot
+        VAR snap := VfpReplayRecordSnapshot{}
+        snap:RecNo := SELF:_RecNo
+        snap:BufferValid := SELF:_BufferValid
+        snap:EoF := SELF:EoF
+        snap:BoF := SELF:BoF
+        snap:Deleted := SELF:_Deleted
+        snap:RecordBuffer := (BYTE[])SELF:_RecordBuffer:Clone()
+        RETURN snap
+
+    INTERNAL METHOD _SwapRecordBufferForReplay(recNo AS DWORD, bytes AS BYTE[]) AS VfpReplayRecordSnapshot
+        VAR snap := SELF:_CaptureReplaySnapshot()
+        SELF:_ApplyReplayBuffer(recNo, bytes)
+        RETURN snap
+
+    INTERNAL METHOD _ApplyReplayBuffer(recNo AS DWORD, bytes AS BYTE[]) AS VOID
+        SELF:_RecNo := recNo
+        Array.Copy(bytes, SELF:_RecordBuffer, SELF:_RecordLength)
+        SELF:_BufferValid := TRUE
+        SELF:_isValid := TRUE
+        SELF:_SetEOF(FALSE)
+        SELF:_SetBOF(FALSE)
+        SELF:_Deleted := (SELF:_RecordBuffer[0] == (BYTE)c'*')
+        IF SELF:_NullColumn != NULL
+            SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+        ENDIF
+        RETURN
+
+    INTERNAL METHOD _RestoreRecordBufferAfterReplay(snap AS VfpReplayRecordSnapshot) AS VOID
+        IF snap == NULL
+            RETURN
+        ENDIF
+        SELF:_RecNo := snap:RecNo
+        Array.Copy(snap:RecordBuffer, SELF:_RecordBuffer, SELF:_RecordLength)
+        SELF:_BufferValid := snap:BufferValid
+        SELF:_SetEOF(snap:EoF)
+        SELF:_SetBOF(snap:BoF)
+        SELF:_Deleted := snap:Deleted
+        IF SELF:_NullColumn != NULL
+            SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+        ENDIF
+        RETURN
 
     OVERRIDE METHOD Close() AS LOGIC
         LOCAL lOk AS LOGIC
         // This method deletes the temporary file after the file is closed
         LOCAL cFileName := SELF:_FileName AS STRING
         LOCAL cMemoName := "" AS STRING
+
+        IF SELF:DeleteOnClose
+            VAR session := VfpTransactionManager.CurrentSession
+            IF session != NULL
+                IF session:TryGetParticipant(cFileName, OUT VAR part)
+                    part:DiscardOnClose()
+                    session:RemoveParticipant(cFileName)
+                ENDIF
+                session:UnmarkPathTransactable(cFileName)
+            ENDIF
+        ELSE
+            VAR txn := SELF:GetActiveTxnTable(FALSE)
+            IF txn != NULL
+                SELF:GoCold()
+                IF txn:OwnsAnyLock(SELF) .OR. !SELF:HasOtherOpenAreaForSamePath()
+                    txn:ParkDetachedOwner(SELF)
+                    RETURN TRUE
+                ENDIF
+                RETURN SUPER:Close()
+            ENDIF
+        ENDIF
 
         IF SELF:_Memo IS AbstractMemo VAR memo
             cMemoName := memo:FileName
@@ -83,7 +304,8 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             IF File(cFileName)
                 FErase(FPathName())
             ENDIF
-
+        ELSEIF lOk
+            VfpTransactionManager.CurrentSession?:OnWorkareaClosed(RuntimeState.DataSession, cFileName, SELF)
         ENDIF
         RETURN lOk
 
@@ -242,6 +464,18 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         SELF:_riInsertTrigger := FALSE
         SELF:_riUpdateTrigger := FALSE
         SELF:_defaultBlocks := NULL
+        VAR session := VfpTransactionManager.CurrentSession
+        IF session != NULL
+            VAR candidatePath := info:FullName
+            IF String.IsNullOrEmpty(Path.GetExtension(candidatePath))
+                candidatePath := Path.ChangeExtension(candidatePath, _Extension)
+            ENDIF
+            IF session:TryGetParticipant(candidatePath, OUT VAR participant) .AND. ;
+               participant IS VfpTransactionTable VAR existingTxn .AND. ;
+               (!info:Shared .OR. existingTxn:HasExclusiveDetachedOwner())
+                existingTxn:ReleaseDetachedForExclusiveReopen()
+            ENDIF
+        ENDIF
         lOk := SUPER:Open(info)
         SELF:_lockScheme:Initialize( DbfLockingModel.FoxPro )
         XSharp.RuntimeState.AutoOpen := lOld
@@ -264,6 +498,9 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                 IF RuntimeState.LastRddError != NULL
                     lOk := FALSE
                 ENDIF
+            ENDIF
+            IF SELF:GetActiveTxnTable(FALSE) != NULL
+                SELF:RefreshAfterTransactionChange()
             ENDIF
             SELF:GoTop()
         ENDIF
@@ -424,10 +661,121 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         END SWITCH
         RETURN oResult
 
+    OVERRIDE PROTECTED METHOD _calculateRecCount() AS DWORD
+        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        IF txn != NULL .AND. txn:HasStagedRecCount
+            RETURN txn:StagedRecCount
+        ENDIF
+        RETURN SUPER:_calculateRecCount()
+
+    OVERRIDE PROTECTED METHOD _UpdateRecCount(nCount AS DWORD) AS LOGIC
+        VAR txn := SELF:GetActiveTxnTable(TRUE)
+        IF txn != NULL
+            IF !SELF:_CheckReadOnlyWrite()
+                RETURN FALSE
+            ENDIF
+            txn:StageRecCount(nCount, SUPER:_calculateRecCount(), VfpTransactionManager.CurrentLevel)
+            SELF:_RecCount := nCount
+            RETURN TRUE
+        ENDIF
+        RETURN SUPER:_UpdateRecCount(nCount)
+
+    OVERRIDE PROTECTED METHOD _putEndOfFileMarker() AS LOGIC
+        IF SELF:GetActiveTxnTable(FALSE) != NULL
+            RETURN TRUE
+        ENDIF
+        RETURN SUPER:_putEndOfFileMarker()
+
+    INTERNAL OVERRIDE METHOD IsLiveRecord(record AS DWORD) AS LOGIC
+        IF SELF:_Hot .AND. SELF:_RecNo == record
+            RETURN !SELF:_Deleted
+        ENDIF
+        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        IF txn != NULL .AND. txn:TryGetRecord(record, OUT VAR staged)
+            RETURN staged[0] != (BYTE)c'*'
+        ENDIF
+        RETURN SUPER:IsLiveRecord(record)
+
+    OVERRIDE METHOD Flush() AS LOGIC
+        IF SELF:GetActiveTxnTable(FALSE) != NULL
+            RETURN SELF:GoCold()
+        ENDIF
+        RETURN SUPER:Flush()
+
+    OVERRIDE METHOD GoHot() AS LOGIC
+        LOCAL ok := SUPER:GoHot() AS LOGIC
+        IF ok .AND. SELF:Shared .AND. SELF:IsParticipatingInTransaction
+            VAR txn := SELF:GetActiveTxnTable(TRUE)
+            IF txn != NULL .AND. !SELF:_fLocked .AND. SELF:_Locks:Contains(SELF:RecNo)
+                txn:AdoptRecordLock(SELF, SELF:RecNo)
+            ENDIF
+        ENDIF
+        RETURN ok
+
+    OVERRIDE PROTECTED METHOD _AdoptTransactionAppendLocks(newRecno AS DWORD, ownsRecordLock AS LOGIC) AS VOID
+        IF SELF:Shared .AND. SELF:IsParticipatingInTransaction
+            VAR txn := SELF:GetActiveTxnTable(TRUE)
+            IF txn != NULL
+                IF SELF:_HeaderLocked
+                    txn:AdoptHeaderLock(SELF)
+                ENDIF
+                IF ownsRecordLock .OR. SELF:_Locks:Contains(newRecno)
+                    txn:AdoptRecordLock(SELF, newRecno)
+                ENDIF
+            ENDIF
+        ENDIF
+        RETURN
+
+    OVERRIDE PROTECTED METHOD _HasTransactionRecordLock(recordNbr AS DWORD) AS LOGIC
+        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        RETURN txn != NULL .AND. txn:HasRecordLock(recordNbr)
+
+    OVERRIDE PROTECTED METHOD _OnBeforeUnlockRecord(recordNbr AS DWORD) AS LOGIC
+        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        IF txn != NULL .AND. txn:HasRecordLock(recordNbr)
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
+    OVERRIDE PROTECTED METHOD _HasTransactionHeaderLock() AS LOGIC
+        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        RETURN txn != NULL .AND. txn:HasHeaderLock
+
+    OVERRIDE PROTECTED METHOD _OnBeforeUnlockHeader() AS LOGIC
+        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        IF txn != NULL .AND. txn:HasHeaderLock
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
+    OVERRIDE METHOD HeaderLock(lockMode AS DbLockMode) AS LOGIC
+        IF lockMode == DbLockMode.Lock .AND. !SELF:_HeaderLocked
+            IF SELF:_HasTransactionHeaderLock()
+                SELF:_HeaderLocked := TRUE
+                RETURN TRUE
+            ENDIF
+            SELF:_HeaderLocked := SELF:_tryLock(SELF:_lockScheme:Offset, 1, FALSE)
+            RETURN SELF:_HeaderLocked
+        ENDIF
+        RETURN SUPER:HeaderLock(lockMode)
+
     OVERRIDE PROTECTED METHOD _readRecord() AS LOGIC
         LOCAL lOk AS LOGIC
         LOCAL lMustReadNull AS LOGIC
         lMustReadNull := ! SELF:_BufferValid
+        IF lMustReadNull .AND. !SELF:EoF .AND. SELF:RecNo <= SELF:_RecCount
+            VAR txn := SELF:GetActiveTxnTable(FALSE)
+            IF txn != NULL .AND. txn:TryGetRecord(SELF:_RecNo, OUT VAR staged)
+                Array.Copy(staged, SELF:_RecordBuffer, SELF:_RecordLength)
+                SELF:_BufferValid := TRUE
+                SELF:_isValid := TRUE
+                SELF:_Deleted := (SELF:_RecordBuffer[0] == (BYTE)c'*')
+                IF SELF:_NullColumn != NULL
+                    SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+                ENDIF
+                RETURN TRUE
+            ENDIF
+        ENDIF
         lOk := SUPER:_readRecord()
         IF lOk .AND. SELF:_NullColumn != NULL .AND. lMustReadNull
             SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
@@ -493,6 +841,15 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             IF SELF:_NullColumn != NULL .AND. !Object.ReferenceEquals(result, buffer)
                 SELF:_NullColumn:GetValue(result)
             ENDIF
+            IF memoBlocks != NULL .AND. SELF:IsParticipatingInTransaction
+                VAR txn := SELF:GetActiveTxnTable(TRUE)
+                IF txn != NULL
+                    VAR level := VfpTransactionManager.CurrentLevel
+                    FOREACH VAR blockNumber IN memoBlocks
+                        txn:TrackAllocatedMemo(blockNumber, level)
+                    NEXT
+                ENDIF
+            ENDIF
             RETURN result
         CATCH
             IF SELF:_NullColumn != NULL
@@ -554,6 +911,15 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             SELF:ValidateRestrictInsert(FALSE)
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_ruleBuffer)
+            ENDIF
+            IF SELF:_newMemoBlocks != NULL .AND. SELF:IsParticipatingInTransaction
+                VAR txn := SELF:GetActiveTxnTable(TRUE)
+                IF txn != NULL
+                    VAR level := VfpTransactionManager.CurrentLevel
+                    FOREACH VAR blockNumber IN SELF:_newMemoBlocks
+                        txn:TrackAllocatedMemo(blockNumber, level)
+                    NEXT
+                ENDIF
             ENDIF
             RETURN SELF:_ruleBuffer
         CATCH
@@ -697,9 +1063,32 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
     PRIVATE METHOD ReleaseRuleMemoBlocks(committed AS LOGIC) AS VOID
         IF SELF:_Memo IS FPTMemo VAR memo
             IF committed .AND. SELF:_oldMemoBlocks != NULL
+                IF SELF:IsParticipatingInTransaction
+                    VAR txn := SELF:GetActiveTxnTable(TRUE)
+                    IF txn != NULL
+                        VAR level := VfpTransactionManager.CurrentLevel
+                        IF SELF:_newMemoBlocks != NULL
+                            FOREACH VAR block IN SELF:_newMemoBlocks
+                                txn:TrackAllocatedMemo(block, level)
+                            NEXT
+                        ENDIF
+                        FOREACH VAR block IN SELF:_oldMemoBlocks
+                            txn:TrackReplacedMemo(block, level)
+                        NEXT
+                        RETURN
+                    ENDIF
+                ENDIF
                 FOREACH VAR block IN SELF:_oldMemoBlocks
                     memo:DeleteBlock(block)
                 NEXT
+            ELSEIF committed .AND. SELF:_newMemoBlocks != NULL .AND. SELF:IsParticipatingInTransaction
+                VAR txn := SELF:GetActiveTxnTable(TRUE)
+                IF txn != NULL
+                    VAR level := VfpTransactionManager.CurrentLevel
+                    FOREACH VAR block IN SELF:_newMemoBlocks
+                        txn:TrackAllocatedMemo(block, level)
+                    NEXT
+                ENDIF
             ELSEIF !committed .AND. SELF:_newMemoBlocks != NULL
                 FOREACH VAR block IN SELF:_newMemoBlocks
                     memo:DeleteBlock(block)
@@ -720,6 +1109,12 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             IF SELF:HasWriteRules .AND. !SELF:EoF
                 RETURN SELF:EditRecord({ => SELF:PutValue(nFldPos, value) })
             ENDIF
+            IF !SELF:EoF .AND. SELF:HasMemo .AND. SELF:IsParticipatingInTransaction
+                VAR memoColumn := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
+                IF memoColumn != NULL .AND. memoColumn:IsMemo
+                    RETURN SELF:PutMemoInTransaction(memoColumn, value)
+                ENDIF
+            ENDIF
             RETURN SUPER:PutValue(nFldPos, value)
         ENDIF
         VAR column := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
@@ -732,6 +1127,67 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
         ENDIF
         RETURN TRUE
+
+    PRIVATE METHOD PutMemoInTransaction(column AS DbfColumn, value AS OBJECT) AS LOGIC
+        IF !SELF:_CheckReadOnlyWrite()
+            RETURN FALSE
+        ENDIF
+        SELF:ForceRel()
+        IF !SELF:_readRecord()
+            RETURN FALSE
+        ENDIF
+        IF !SELF:_Hot .AND. !SELF:GoHot()
+            RETURN FALSE
+        ENDIF
+        VAR txn := SELF:GetActiveTxnTable(TRUE)
+        VAR level := VfpTransactionManager.CurrentLevel
+        IF column:GetValue(SELF:_RecordBuffer) IS LONG VAR oldBlock .AND. oldBlock > 0 .AND. txn != NULL
+            txn:TrackReplacedMemo(oldBlock, level)
+        ENDIF
+        VAR isNull := value == NULL .OR. value == DBNull.Value
+        IF isNull
+            RETURN column:PutValue(NULL, SELF:_RecordBuffer)
+        ENDIF
+        IF value IS STRING VAR text .AND. text:Length == 0
+            RETURN column:PutValue(0, SELF:_RecordBuffer)
+        ENDIF
+        LOCAL allocated := NULL AS List<INT>
+        VAR newBlock := SELF:AllocateStagedMemo(column, value, REF allocated)
+        IF txn != NULL
+            txn:TrackAllocatedMemo(newBlock, level)
+        ENDIF
+        RETURN column:PutValue(newBlock, SELF:_RecordBuffer)
+
+    OVERRIDE METHOD PutValueFile(nFldPos AS LONG, fileName AS STRING) AS LOGIC
+        IF SELF:IsParticipatingInTransaction .AND. !SELF:EoF .AND. SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen
+            IF !SELF:_CheckReadOnlyWrite()
+                RETURN FALSE
+            ENDIF
+            VAR column := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
+            IF column != NULL .AND. column:IsMemo
+                SELF:ForceRel()
+                IF !SELF:_readRecord()
+                    RETURN FALSE
+                ENDIF
+                IF !SELF:_Hot .AND. !SELF:GoHot()
+                    RETURN FALSE
+                ENDIF
+                VAR txn := SELF:GetActiveTxnTable(TRUE)
+                VAR level := VfpTransactionManager.CurrentLevel
+                IF column:GetValue(SELF:_RecordBuffer) IS LONG VAR oldBlock .AND. oldBlock > 0 .AND. txn != NULL
+                    txn:TrackReplacedMemo(oldBlock, level)
+                ENDIF
+                VAR newBlock := memo:_area:ReadBlockFromFile(0, fileName)
+                IF newBlock < 0
+                    RETURN FALSE
+                ENDIF
+                IF txn != NULL
+                    txn:TrackAllocatedMemo(newBlock, level)
+                ENDIF
+                RETURN column:PutValue(newBlock, SELF:_RecordBuffer)
+            ENDIF
+        ENDIF
+        RETURN SUPER:PutValueFile(nFldPos, fileName)
 
     PUBLIC METHOD EditRecord(assignments AS System.Action) AS LOGIC
         IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
@@ -987,7 +1443,25 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
     INTERNAL METHOD IsCursorCandidateTag(tag AS STRING) AS LOGIC
         RETURN SELF:OpenInfo:CursorCandidateTags != NULL .AND. SELF:OpenInfo:CursorCandidateTags:Contains(tag)
 
+    OVERRIDE METHOD Pack() AS LOGIC
+        IF VfpTransactionManager.CurrentLevel > 0 .AND. SELF:IsTransactable
+            SELF:_dbfError(NULL, 1593u, Gencode.EG_UNSUPPORTED, "DBFVFP.Pack", FALSE)
+            RETURN FALSE
+        ENDIF
+        RETURN SUPER:Pack()
+
+    OVERRIDE METHOD Zap() AS LOGIC
+        IF VfpTransactionManager.CurrentLevel > 0 .AND. SELF:IsTransactable
+            SELF:_dbfError(NULL, 1593u, Gencode.EG_UNSUPPORTED, "DBFVFP.Zap", FALSE)
+            RETURN FALSE
+        ENDIF
+        RETURN SUPER:Zap()
+
     OVERRIDE METHOD OrderCreate(info AS DbOrderCreateInfo) AS LOGIC
+        IF VfpTransactionManager.CurrentLevel > 0 .AND. SELF:IsTransactable
+            SELF:_dbfError(NULL, 1593u, Gencode.EG_UNSUPPORTED, "DBFVFP.OrderCreate", FALSE)
+            RETURN FALSE
+        ENDIF
         VAR created := SUPER:OrderCreate(info)
         IF created .AND. info:Candidate .AND. SELF:DeleteOnClose .AND. info:Order IS STRING VAR name
             IF SELF:OpenInfo:CursorCandidateTags == NULL
@@ -1018,6 +1492,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         RETURN
 
     OVERRIDE METHOD OrderDestroy(orderInfo AS DbOrderInfo) AS LOGIC
+        IF VfpTransactionManager.CurrentLevel > 0 .AND. SELF:IsTransactable
+            SELF:_dbfError(NULL, 1593u, Gencode.EG_UNSUPPORTED, "DBFVFP.OrderDestroy", FALSE)
+            RETURN FALSE
+        ENDIF
         IF SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .AND. tag:Candidate
             THROW Error{"Cannot remove a key constraint with an index command"}
         ENDIF
@@ -1070,7 +1548,24 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         IF SELF:_NullColumn != NULL .AND. ! SELF:_ReadOnly
             SELF:_NullColumn:PutValue(0, SELF:_RecordBuffer)
         ENDIF
+        VAR txn := SELF:GetActiveTxnTable(TRUE)
+        IF txn != NULL
+            IF !SELF:_CheckReadOnlyWrite()
+                RETURN FALSE
+            ENDIF
+            txn:StageRecord(SELF, SELF:_RecNo, SELF:_RecordBuffer, SELF:_NewRecord, VfpTransactionManager.CurrentLevel)
+            RETURN TRUE
+        ENDIF
         RETURN SUPER:_writeRecord()
+END CLASS
+
+INTERNAL SEALED CLASS VfpReplayRecordSnapshot
+    INTERNAL RecNo AS DWORD
+    INTERNAL BufferValid AS LOGIC
+    INTERNAL EoF AS LOGIC
+    INTERNAL BoF AS LOGIC
+    INTERNAL Deleted AS LOGIC
+    INTERNAL RecordBuffer AS BYTE[]
 END CLASS
 
 INTERNAL SEALED CLASS CandidateWriteLock IMPLEMENTS IDisposable

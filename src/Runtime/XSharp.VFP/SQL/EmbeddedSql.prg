@@ -60,6 +60,7 @@ FUNCTION __SqlDropTable(sTable AS STRING, lRecycle := FALSE AS LOGIC) AS LOGIC
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
+    VfpTransactionManager.ThrowIfInTransaction("CREATE VIEW")
     VAR parser := SQLParser.FromCommand(sCommand)
     IF !parser:ParseCreateViewStatement(OUT VAR viewContext)
         THROW Error{"Invalid CREATE VIEW command: " + parser:Error + CRLF + sCommand}
@@ -76,6 +77,7 @@ FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
     RETURN TRUE
 
 FUNCTION __SqlDropView(sView AS STRING) AS LOGIC
+    VfpTransactionManager.ThrowIfInTransaction("DROP VIEW")
     VAR areaScope := SqlWorkAreaScope.Capture()
     LOCAL viewAlias := AllTrim(sView) AS STRING
     TRY
@@ -513,6 +515,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR activeDbc := XSharp.RDD.DbcManager.ActiveDatabase
             LOCAL dbcTable := IIF(activeDbc != NULL_OBJECT, activeDbc:FindTable(trimmed), NULL_OBJECT) AS XSharp.RDD.DbcTable
             IF dbcTable != NULL_OBJECT
+                VfpTransactionManager.ThrowIfInTransaction("DROP TABLE")
                 VAR child := activeDbc:FindReferencingTable(dbcTable)
                 IF child != NULL
                     THROW CreateKeyError(1577u, "Table " + dbcTable:ObjectName + " is referenced in a relation.")
@@ -542,6 +545,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             IF !File.Exists(freePath)
                 THROW Error{"Could not drop table: " + sTable}
+            ENDIF
+            IF (openRdd != NULL .AND. VfpTransactionManager.IsRddTransactable(openRdd)) .OR. ;
+               VfpTransactionManager.IsPathTransactable(freePath)
+                VfpTransactionManager.ThrowIfInTransaction("DROP TABLE")
             ENDIF
             SqlTableFiles.CloseWorkAreasForPath(freePath)
             SqlTableFiles.DeleteTableFiles(freePath)
@@ -885,6 +892,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR aliasName := Path.GetFileNameWithoutExtension(table:Name)
         VAR tableName := IIF(String.IsNullOrEmpty(table:LongName), aliasName, table:LongName)
         VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+        IF database != NULL .AND. !table:Free
+            VfpTransactionManager.ThrowIfInTransaction("CREATE TABLE")
+        ENDIF
         VAR primary := keys:FirstOrDefault({key => key:Primary})
         IF (database == NULL .OR. table:Free)
             IF keys:Any({key => !String.IsNullOrEmpty(key:ParentTable)})
@@ -1378,6 +1388,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR oRdd := SqlWorkarea.TryGetRdd(table:Name)
             IF oRdd == NULL
                 THROW Error{"Table " + table:Name + " not found"}
+            ENDIF
+            IF VfpTransactionManager.IsRddTransactable(oRdd)
+                VfpTransactionManager.ThrowIfInTransaction("ALTER TABLE")
             ENDIF
             LOCAL column := table:ColumnInfo AS FoxColumnContext
             IF !String.IsNullOrEmpty(column:Foreign)

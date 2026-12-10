@@ -160,7 +160,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitDoStmt([NotNull] XSharpParser.DoStmtContext context)
         {
-            if (context.Amp != null)
+            var o = context.XsOrigin;
+            var amp = o != null ? o.Token(o.Red<XS.DoStatementSyntax>().AmpToken) : context.Amp;
+            if (amp != null)
             {
                 NotInCore(context, "DO Statement with procedure name inside variable");
             }
@@ -1207,7 +1209,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitJumpStmt([NotNull] XSharpParser.JumpStmtContext context)
         {
-            if (context.Key.Type == XSharpParser.BREAK)
+            var o = context.XsOrigin;
+            IToken key;
+            if (o != null)
+            {
+                XSharpTreeTransformationCore.JumpParts(o, out var keyword, out _, out _);
+                key = o.Token(keyword);
+            }
+            else
+            {
+                key = context.Key;
+            }
+            if (key.Type == XSharpParser.BREAK)
             {
                 NotInCore(context, "BREAK statement");
             }

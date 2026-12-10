@@ -628,7 +628,7 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>Y=YIELD R=RETURN (VOID | Expr=expression)? end=eos | Y=YIELD Break=(BREAK|EXIT) end=eos #yieldStmt</c>.</summary>
         private XP.StatementContext Yield(ParserRuleContext parent, YieldStatementSyntax y)
         {
-            var ctx = Enter<XP.YieldStmtContext>(parent);
+            var ctx = Origin(Enter<XP.YieldStmtContext>(parent), y, _pos);
             ctx.Y = Match(ctx, y.YieldKeyword);
             if (Present(y.ReturnKeyword))
             {
@@ -636,14 +636,14 @@ namespace XSharp.Syntax.Bridge
                 MatchOpt(ctx, y.VoidKeyword);
                 if (y.Expression != null)
                 {
-                    ctx.Expr = Expr(ctx, y.Expression);
+                    ctx.Expr = ChildExpr(ctx, y.Expression);
                 }
             }
             else
             {
                 ctx.Break = Match(ctx, y.BreakKeyword);
             }
-            ctx.end = Eos(ctx, y.Eos);
+            ctx.end = ChildEos(ctx, y.Eos);
             return Exit(ctx);
         }
 
@@ -710,16 +710,20 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>D=DO Amp=AMP? Id=varidentifierName (WITH ArgList=argumentList)? end=eos #doStmt</c>.</summary>
         private XP.StatementContext Do(ParserRuleContext parent, DoStatementSyntax d)
         {
-            var ctx = Enter<XP.DoStmtContext>(parent);
+            int at = _pos;
+            var ctx = Origin(Enter<XP.DoStmtContext>(parent), d, at);
             ctx.D = Match(ctx, d.DoKeyword);
             ctx.Amp = MatchOpt(ctx, d.AmpToken);
-            ctx.Id = VaridentifierName(ctx, d.MKeyword, d.MDotToken, d.Identifier);
+            // varidentifierName: keyed by its identifier and its first token (the M of M.x, else the identifier)
+            int idAt = _pos;
+            ctx.Id = Child(VaridentifierName(ctx, d.MKeyword, d.MDotToken, d.Identifier), d.Identifier, idAt);
             if (Present(d.WithKeyword))
             {
                 Match(ctx, d.WithKeyword);
-                ctx.ArgList = ArgumentList(ctx, d.Arguments);
+                // the argument list may be empty (no green node): keyed by the DO statement
+                ctx.ArgList = Child(ArgumentList(ctx, d.Arguments), d, at, XsRole.DoArguments);
             }
-            ctx.end = Eos(ctx, d.Eos);
+            ctx.end = ChildEos(ctx, d.Eos);
             return Exit(ctx);
         }
 

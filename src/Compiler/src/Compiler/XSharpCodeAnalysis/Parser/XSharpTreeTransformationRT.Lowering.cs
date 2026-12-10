@@ -1,0 +1,207 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+#nullable disable
+
+using System.Collections.Generic;
+using Antlr4.Runtime;
+using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
+using XS = XSharp.Syntax;
+using XsOrigin = XSharp.Syntax.Bridge.XsOrigin;
+
+namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
+{
+    using Microsoft.CodeAnalysis.Syntax.InternalSyntax;
+
+    /// <summary>
+    /// The runtime dialects' versions of the families lowered from the new parser's tree (see
+    /// <see cref="XSharpTreeTransformationCore"/>): the method of the context-based override, line for line, with the reads moved
+    /// to the X# node.
+    /// </summary>
+    internal partial class XSharpTreeTransformationRT
+    {
+        #region Simple statements
+
+        protected override void LowerJump(XP.JumpStmtContext context, XsOrigin o)
+        {
+            JumpParts(o, out var keyword, out var expression, out var eos);
+            if (o.Token(keyword).Type == XP.BREAK)
+            {
+                ArgumentListSyntax args;
+                context.SetSequencePoint(o.Context<XP.EosContext>(eos));
+                var exprContext = o.ContextOpt<XP.ExpressionContext>(expression);
+                if (exprContext != null)
+                    args = MakeArgumentList(MakeArgument(exprContext.Get<ExpressionSyntax>()));
+                else
+                    args = MakeArgumentList(MakeArgument(GenerateNIL()));
+                var expr = CreateObject(GenerateQualifiedName(_wrappedExceptionType), args);
+                context.Put(_syntaxFactory.ThrowStatement(attributeLists: default,
+                    SyntaxFactory.MakeToken(SyntaxKind.ThrowKeyword),
+                    expr,
+                        SyntaxFactory.SemicolonToken));
+            }
+            else
+            {
+                base.LowerJump(context, o);
+            }
+        }
+
+        protected override void LowerQout(XP.QoutStmtContext context, XsOrigin o)
+        {
+            var q = o.Red<XS.QoutStatementSyntax>();
+            var exprs = QoutExpressions(o, q);
+            // Simply generate call to Functions.QOut or QQOut
+            // and pass list of expressions as argument
+            ArgumentSyntax arg;
+            string methodName;
+            context.SetSequencePoint(o.Context<XP.EosContext>(q.Eos));
+            if (o.Token(q.QuestionToken).Type == XP.QQMARK)
+                methodName = XSharpQualifiedFunctionNames.QQout;
+            else
+                methodName = XSharpQualifiedFunctionNames.Qout;
+            ArgumentListSyntax args;
+            if (exprs.Count > 0)
+            {
+                var al = new List<ArgumentSyntax>();
+                foreach (var eCtx in exprs)
+                {
+                    arg = MakeArgument(eCtx.Get<ExpressionSyntax>());
+                    al.Add(arg);
+                }
+                args = MakeArgumentList(al.ToArray());
+            }
+            else
+            {
+                args = EmptyArgumentList();
+            }
+            var call = GenerateMethodCall(methodName, args, true);
+            context.Put(GenerateExpressionStatement(call, context));
+            return;
+        }
+
+        protected override void LowerReturn(XP.ReturnStmtContext context, XsOrigin o)
+        {
+            var r = o.Red<XS.ReturnStatementSyntax>();
+            context.SetSequencePoint(o.Context<XP.EosContext>(r.Eos));
+            if (context.IsInLambdaOrCodeBlock() || (IsScript && CurrentMember == null))
+            {
+                base.LowerReturn(context, o);
+                return;
+            }
+
+            var exprContext = ReturnExpression(o, r, out var isVoid);
+            var expr = exprContext?.CsNode as ExpressionSyntax;
+            // when / vo9 is enabled then add missing Expression
+            var ent = CurrentMember;
+            ErrorCode errcode = (ErrorCode)0;
+
+            if (ent != null)
+            {
+                // INIT and AXIT methods can not return values
+                // Allow RETURN VOID
+                if (isVoid && !ent.Data.MustBeVoid)
+                {
+                    expr = GenerateLiteral(0);
+                    errcode = ErrorCode.WRN_MissingReturnValue;
+                }
+                if (expr == null && _options.HasOption(CompilerOption.AllowMissingReturns, context, PragmaOptions) && !ent.Data.MustBeVoid)
+                {
+                    if (ent is XP.PropertyAccessorContext pac && pac.Key.Type == XSharpLexer.GET)
+                    {
+                        errcode = ErrorCode.WRN_MissingReturnValue;
+                    }
+                    else if (_options.Dialect != XSharpDialect.FoxPro)
+                    {
+                        errcode = ErrorCode.WRN_MissingReturnValue;
+                    }
+                    if (ent is XP.IMemberWithBodyContext ientbody)
+                    {
+                        TypeSyntax dataType;
+                        if (ent.Data.HasMissingReturnType)
+                        {
+                            dataType = _getMissingType();
+                        }
+                        else
+                        {
+                            if (ientbody.ReturnType != null)
+                                dataType = ientbody.ReturnType.Get<TypeSyntax>();
+                            else
+                                dataType = _getMissingType();
+                        }
+                        // calculate a new return value with a warning
+                        if (_options.Dialect == XSharpDialect.FoxPro && dataType.IsUsualType())
+                        {
+                            expr = GenerateLiteral(true);
+                        }
+                        else
+                        {
+                            expr = GetReturnExpression(dataType);
+                        }
+                    }
+                }
+                if (ent.Data.MustBeVoid && expr != null)
+                {
+                    // we cannot simply create an expression statement. Some expressions are not allowed as statement
+                    // for example
+                    // RETURN SELF:Field
+                    // We change that to
+                    // VAR Xs$Return := SELF:Field
+                    // RETURN
+
+                    if (ent.Data.IsInitAxit && exprContext is XP.PrimaryExpressionContext && exprContext.GetChild(0) is XP.SelfExpressionContext)
+                    {
+                        // allow return SELF and ignore SELF
+                        context.Put(GenerateReturn(null));
+                    }
+                    else
+                    {
+                        errcode = ErrorCode.WRN_NoReturnValueAllowed;
+                        if (exprContext.GetLiteralToken() == null) // no  literal so we must evaluate the expression
+                        {
+                            StatementSyntax stmt;
+                            if (expr.Kind == SyntaxKind.InvocationExpression)
+                            {
+                                stmt = GenerateExpressionStatement(expr, exprContext, false);
+                            }
+                            else
+                            {
+                                var declstmt = GenerateReturnVar(_impliedType, expr);
+                                declstmt.XGenerated = true;
+                                declstmt.XNode = context;
+                                stmt = declstmt;
+                            }
+                            var retstmt = GenerateReturn(null);
+                            retstmt.XNode = context;
+                            var block = MakeBlock(MakeList<StatementSyntax>(stmt, retstmt));
+                            context.Put(block);
+                        }
+                        else
+                        {
+                            var stmt = GenerateReturn(null);
+                            stmt.XNode = context;
+                            context.Put(stmt);
+                        }
+                    }
+                }
+                else
+                {
+                    var stmt = GenerateReturn(expr);
+                    stmt.XNode = context;
+                    context.Put(stmt);
+                }
+                if ((int)errcode != 0)
+                {
+                    var stmt = context.CsNode as StatementSyntax;
+                    stmt = stmt.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(errcode));
+                    stmt.XNode = context;
+                    context.Put(stmt);
+                }
+            }
+        }
+
+        #endregion
+    }
+}

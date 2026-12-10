@@ -115,6 +115,12 @@ namespace XSharp.Syntax.Bridge
         /// variable and the initial value apart in the new tree.
         /// </summary>
         ForAssignment,
+
+        /// <summary>
+        /// The <c>argumentList</c> after <c>DO proc WITH</c>: keyed by the DO statement, because an empty argument list has no
+        /// node of its own in the new tree.
+        /// </summary>
+        DoArguments,
     }
 
     /// <summary>

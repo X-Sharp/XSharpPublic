@@ -10,6 +10,8 @@ using Antlr4.Runtime;
 using Antlr4.Runtime.Misc;
 using Antlr4.Runtime.Tree;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+using XS = global::XSharp.Syntax;
+using XsOrigin = global::XSharp.Syntax.Bridge.XsOrigin;
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 {
@@ -47,6 +49,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 _parseErrors.Add(new ParseErrorData(body, ErrorCode.ERR_BlockBodyAndExpressionBody));
             }
         }
+        /// <summary>The context of a statement block of a node lowered from the new tree (<see cref="XsOrigin"/>).</summary>
+        private static XSharpParser.StatementBlockContext Block(XsOrigin o, XS.StatementBlockSyntax statements)
+            => o.Context<XSharpParser.StatementBlockContext>(statements);
+
         void CheckEmptyBlock(XSharpParserRuleContext context, XSharpParser.StatementBlockContext statements, string blockType)
         {
             if (statements != null && statements._Stmts.Count == 0)
@@ -120,7 +126,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitWhileStmt([NotNull] XSharpParser.WhileStmtContext context)
         {
-            CheckEmptyBlock(context, context.StmtBlk, "[DO] WHILE statement");
+            var o = context.XsOrigin;
+            var block = o != null ? Block(o, o.Red<XS.DoWhileStatementSyntax>().Statements) : context.StmtBlk;
+            CheckEmptyBlock(context, block, "[DO] WHILE statement");
         }
         public override void ExitWithBlock([NotNull] XSharpParser.WithBlockContext context)
         {
@@ -128,7 +136,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitRepeatStmt([NotNull] XSharpParser.RepeatStmtContext context)
         {
-            CheckEmptyBlock(context, context.StmtBlk, "REPEAT statement");
+            var o = context.XsOrigin;
+            var block = o != null ? Block(o, o.Red<XS.RepeatStatementSyntax>().Block) : context.StmtBlk;
+            CheckEmptyBlock(context, block, "REPEAT statement");
         }
 
         public override void ExitCallingconvention([NotNull] XSharpParser.CallingconventionContext context)
@@ -143,7 +153,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitForeachStmt([NotNull] XSharpParser.ForeachStmtContext context)
         {
-            CheckEmptyBlock(context, context.StmtBlk, "FOREACH statement");
+            var o = context.XsOrigin;
+            var block = o != null ? Block(o, o.Red<XS.ForeachStatementSyntax>().Statements) : context.StmtBlk;
+            CheckEmptyBlock(context, block, "FOREACH statement");
         }
 
         public override void ExitDoStmt([NotNull] XSharpParser.DoStmtContext context)
@@ -294,43 +306,108 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitForStmt([NotNull] XSharpParser.ForStmtContext context)
         {
             IToken Op = null;
-            if (context.AssignExpr is XSharpParser.BinaryExpressionContext)
+            XSharpParser.StatementBlockContext block;
+            var o = context.XsOrigin;
+            if (o != null)
             {
-                var bin = context.AssignExpr as XSharpParser.BinaryExpressionContext;
-                Op = bin.Op;
+                // the plain form's assignment operator; the declaration forms have none in ANTLR's tree (ForStmtContext.Op)
+                var f = o.Red<XS.ForStatementSyntax>();
+                if (f.LocalKeyword.Node == null && f.VarKeyword.Node == null)
+                {
+                    Op = o.Token(f.AssignToken);
+                }
+                block = Block(o, f.Statements);
             }
-            else if (context.AssignExpr is XSharpParser.AssignmentExpressionContext)
+            else
             {
-                var ass = context.AssignExpr as XSharpParser.AssignmentExpressionContext;
-                Op = ass.Op;
+                if (context.AssignExpr is XSharpParser.BinaryExpressionContext)
+                {
+                    var bin = context.AssignExpr as XSharpParser.BinaryExpressionContext;
+                    Op = bin.Op;
+                }
+                else if (context.AssignExpr is XSharpParser.AssignmentExpressionContext)
+                {
+                    var ass = context.AssignExpr as XSharpParser.AssignmentExpressionContext;
+                    Op = ass.Op;
+                }
+                block = context.StmtBlk;
             }
             if (Op != null && Op.Type != XSharpParser.ASSIGN_OP && !_options.HasOption(CompilerOption.AllowOldStyleAssignments, context, _pragmas))
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_AssignmentOperatorExpected));
             }
-            CheckEmptyBlock(context, context.StmtBlk, "FOR statement");
+            CheckEmptyBlock(context, block, "FOR statement");
         }
         public override void ExitIfStmt([NotNull] XSharpParser.IfStmtContext context)
         {
             // empty IF and ELSEIF are handled in the condblock
-            CheckEmptyBlock(context.ElseStmtBlk, context.ElseStmtBlk, "ELSE block");
+            var o = context.XsOrigin;
+            var elseClause = o?.Red<XS.IfStatementSyntax>().ElseClause;
+            var elseBlock = o == null ? context.ElseStmtBlk : elseClause != null ? Block(o, elseClause.Statements) : null;
+            CheckEmptyBlock(elseBlock, elseBlock, "ELSE block");
         }
         public override void ExitCaseStmt([NotNull] XSharpParser.CaseStmtContext context)
         {
             // empty CASE blocks are handled in the Exitcondblock method
-            if (context._CaseBlocks.Count == 0 && context.OtherwiseStmtBlk == null)
+            var o = context.XsOrigin;
+            int caseCount;
+            XSharpParser.StatementBlockContext otherwiseBlock;
+            if (o != null)
+            {
+                var dc = o.Red<XS.DoCaseStatementSyntax>();
+                caseCount = dc.CaseClauses.Count;
+                otherwiseBlock = dc.OtherwiseClause != null ? Block(o, dc.OtherwiseClause.Statements) : null;
+            }
+            else
+            {
+                caseCount = context._CaseBlocks.Count;
+                otherwiseBlock = context.OtherwiseStmtBlk;
+            }
+            if (caseCount == 0 && otherwiseBlock == null)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_EmptyStatement, "DO CASE statement"));
             }
-            CheckEmptyBlock(context.OtherwiseStmtBlk, context.OtherwiseStmtBlk, "OTHERWISE block");
+            CheckEmptyBlock(otherwiseBlock, otherwiseBlock, "OTHERWISE block");
         }
         public override void ExitCondBlock([NotNull] XSharpParser.CondBlockContext context)
         {
-            if (context.Then != null && context.st != null && context.st.Type == XSharpLexer.CASE)
+            IToken st, then;
+            XSharpParser.StatementBlockContext block;
+            var o = context.XsOrigin;
+            if (o != null)
             {
-                _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_UnexpectedToken, context.Then));
+                // the block's node: the ELSEIF or CASE clause, for the first IF block the IF statement; a CASE has no THEN
+                switch (o.Red<XS.XsSyntaxNode>())
+                {
+                    case XS.IfStatementSyntax i:
+                        st = o.Token(i.IfKeyword);
+                        then = o.Token(i.ThenKeyword);
+                        block = Block(o, i.Statements);
+                        break;
+                    case XS.ElseIfClauseSyntax e:
+                        st = o.Token(e.ElseIfKeyword);
+                        then = o.Token(e.ThenKeyword);
+                        block = Block(o, e.Statements);
+                        break;
+                    default:
+                        var c = (XS.CaseClauseSyntax)o.Red<XS.XsSyntaxNode>();
+                        st = o.Token(c.CaseKeyword);
+                        then = null;
+                        block = Block(o, c.Statements);
+                        break;
+                }
             }
-            CheckEmptyBlock(context, context.StmtBlk, context.st.Text + " block");
+            else
+            {
+                st = context.st;
+                then = context.Then;
+                block = context.StmtBlk;
+            }
+            if (then != null && st != null && st.Type == XSharpLexer.CASE)
+            {
+                _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_UnexpectedToken, then));
+            }
+            CheckEmptyBlock(context, block, st.Text + " block");
         }
         public override void ExitTryStmt([NotNull] XSharpParser.TryStmtContext context)
         {

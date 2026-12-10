@@ -1,0 +1,233 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+#nullable enable
+using System;
+using System.Collections.Generic;
+using Microsoft.CodeAnalysis;
+using Antlr4.Runtime;
+using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+
+namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
+{
+    public partial class XSharpParserRuleContext
+    {
+        /// <summary>
+        /// The new parser's node this context was bridged from, for the construct families the tree transformation lowers from the
+        /// new tree (<see cref="global::XSharp.Syntax.Bridge.XsOrigin"/>); null for contexts of ANTLR's parser and for families
+        /// still lowered from the context.
+        /// </summary>
+        internal global::XSharp.Syntax.Bridge.XsOrigin? XsOrigin;
+    }
+}
+
+namespace XSharp.Syntax.Bridge
+{
+    using XSharp.Syntax.InternalSyntax;
+
+    /// <summary>
+    /// What a bridged context's children are, per occurrence: the contexts the bridge built from the new tree's nodes, keyed by the
+    /// node, the ordinal of its first stream token and a role. The factory's green-node cache may hand out one green instance for
+    /// two equal nodes, which then stands for two contexts, so the node alone names no occurrence. The first stream token does, as
+    /// a red node's position does in Roslyn. An empty node has the token after it, which is the
+    /// <c>Start</c> (ANTLR's <c>LT(1)</c>) of its context too.
+    /// </summary>
+    internal sealed class XsLowerTable
+    {
+        private readonly IReadOnlyList<IToken> _tokens;
+        private readonly IToken _eof;
+        private readonly Dictionary<(GreenNode Node, int Ordinal, XsRole Role), XSharpParserRuleContext> _contexts =
+            new Dictionary<(GreenNode, int, XsRole), XSharpParserRuleContext>();
+
+        internal XsLowerTable(IReadOnlyList<IToken> tokens, IToken eof)
+        {
+            _tokens = tokens;
+            _eof = eof;
+        }
+
+        /// <summary>Registers the context built from <paramref name="node"/> at stream ordinal <paramref name="ordinal"/>.</summary>
+        internal void Register(GreenNode node, int ordinal, XSharpParserRuleContext context, XsRole role = XsRole.Node)
+        {
+            var key = (node, ordinal, role);
+            if (_contexts.ContainsKey(key))
+            {
+                // an internal error of the bridge: the file falls back to ANTLR (CompilerBridge.TryParse)
+                throw new InvalidOperationException("two contexts for one node occurrence: " + (XsSyntaxKind)node.RawKind + " at ordinal " + ordinal);
+            }
+            _contexts.Add(key, context);
+        }
+
+        internal XSharpParserRuleContext Context(GreenNode node, int ordinal, XsRole role)
+        {
+            if (_contexts.TryGetValue((node, ordinal, role), out var context))
+            {
+                return context;
+            }
+            throw new InvalidOperationException("no context for " + (XsSyntaxKind)node.RawKind + " at ordinal " + ordinal);
+        }
+
+        /// <summary>The stream token at <paramref name="ordinal"/>, EOF behind the last one.</summary>
+        internal IToken Token(int ordinal) => ordinal < _tokens.Count ? _tokens[ordinal] : _eof;
+
+        /// <summary>
+        /// The number of stream tokens a tree token at <paramref name="ordinal"/> stands for: two for a merged token ('>' '>' as
+        /// RSHIFT, ']' '[' as one RBRKT), none for a missing token, the zero-width OmittedExpressionToken and EOF, else one.
+        /// The same rule as the bridge's cursor (<c>ContextBridge.Skip</c>).
+        /// </summary>
+        internal int StreamTokens(GreenNode token, int ordinal)
+        {
+            var kind = (XsSyntaxKind)token.RawKind;
+            if (token.IsMissing || kind == XsSyntaxKind.OmittedExpressionToken || kind == XsSyntaxKind.EndOfFileToken || ordinal >= _tokens.Count)
+            {
+                return 0;
+            }
+            if (ordinal + 1 < _tokens.Count)
+            {
+                var first = _tokens[ordinal];
+                var second = _tokens[ordinal + 1];
+                if (token.Width > first.Text.Length && token.Width >= first.Text.Length + second.Text.Length &&
+                    ((kind == XsSyntaxKind.RSHIFT && first.Type == (int)XsSyntaxKind.GT && second.Type == (int)XsSyntaxKind.GT) ||
+                     (kind == XsSyntaxKind.RBRKT && first.Type == (int)XsSyntaxKind.RBRKT && second.Type == (int)XsSyntaxKind.LBRKT)))
+                {
+                    return 2;
+                }
+            }
+            return 1;
+        }
+    }
+
+    /// <summary>Which context of a node occurrence: the node's own, or one the bridge builds for it in a different shape.</summary>
+    internal enum XsRole : byte
+    {
+        /// <summary>The context built from the node.</summary>
+        Node,
+
+        /// <summary>
+        /// The <c>condBlock</c> of the first IF block, which has no node of its own in the new tree (the IF statement holds its
+        /// condition and statements).
+        /// </summary>
+        FirstCondBlock,
+
+        /// <summary>
+        /// The assignment (or, for <c>FOR i = 1</c>, the comparison) of a plain FOR statement: one expression in ANTLR, the
+        /// variable and the initial value apart in the new tree.
+        /// </summary>
+        ForAssignment,
+    }
+
+    /// <summary>
+    /// The new tree's node of a bridged context, for the tree transformation: the node (as a red node, so that its children have
+    /// positions), the stream ordinal of its first token, and the table of its children's contexts. A child's occurrence is its
+    /// position inside the node, turned into a stream ordinal by counting the node's tokens.
+    /// </summary>
+    internal sealed class XsOrigin
+    {
+        private readonly XsLowerTable _table;
+        private SyntaxNode? _red;
+        private int[]? _offsets;        // full start of each tree token, relative to the node
+        private int[]? _ordinals;       // stream ordinal of each tree token
+        private int _end;               // stream ordinal after the node
+
+        internal XsOrigin(GreenNode node, int ordinal, XsLowerTable table)
+        {
+            Green = node;
+            Ordinal = ordinal;
+            _table = table;
+        }
+
+        internal GreenNode Green { get; }
+
+        /// <summary>The stream ordinal of the node's first token.</summary>
+        internal int Ordinal { get; }
+
+        /// <summary>The node as a red node at position 0, typed.</summary>
+        internal T Red<T>() where T : SyntaxNode => (T)(_red ??= Green.CreateRed());
+
+        /// <summary>The stream token of a token of the node; null for an absent token.</summary>
+        internal IToken? Token(SyntaxToken token)
+            => token.Node == null || token.IsMissing ? null : _table.Token(OrdinalAt(token.FullSpan.Start));
+
+        /// <summary>The context the bridge built for a child node of the node.</summary>
+        internal T Context<T>(SyntaxNode child, XsRole role = XsRole.Node) where T : XSharpParserRuleContext
+            => (T)_table.Context(child.Green, OrdinalAt(child.FullSpan.Start), role);
+
+        /// <summary>The context the bridge built for a child token of the node (an identifier the grammar has a rule for).</summary>
+        internal T Context<T>(SyntaxToken child) where T : XSharpParserRuleContext
+            => (T)_table.Context(child.Node!, OrdinalAt(child.FullSpan.Start), XsRole.Node);
+
+        /// <summary>
+        /// The context the bridge built for a rule that spans several tokens of the node without a node of its own (a
+        /// varidentifier <c>M.x</c>): keyed by <paramref name="key"/>, starting at <paramref name="first"/>.
+        /// </summary>
+        internal T Context<T>(SyntaxToken key, SyntaxToken first) where T : XSharpParserRuleContext
+            => (T)_table.Context(key.Node!, OrdinalAt(first.FullSpan.Start), XsRole.Node);
+
+        /// <summary>A context the bridge built for the node itself in a shape of its own (<see cref="XsRole"/>).</summary>
+        internal T Own<T>(XsRole role) where T : XSharpParserRuleContext
+            => (T)_table.Context(Green, Ordinal, role);
+
+        /// <summary>The context of a child node, null when the child is absent.</summary>
+        internal T? ContextOpt<T>(SyntaxNode? child) where T : XSharpParserRuleContext
+            => child == null ? null : Context<T>(child);
+
+        /// <summary>
+        /// The stream ordinal of the first token at or after <paramref name="position"/> (relative to the node): the first token of
+        /// a child that starts there, the next token for an empty child, the token after the node behind its last token.
+        /// </summary>
+        internal int OrdinalAt(int position)
+        {
+            if (_offsets == null)
+            {
+                var offsets = new List<int>();
+                var ordinals = new List<int>();
+                int offset = 0;
+                int ordinal = Ordinal;
+                Collect(Green, offsets, ordinals, ref offset, ref ordinal);
+                _offsets = offsets.ToArray();
+                _ordinals = ordinals.ToArray();
+                _end = ordinal;
+            }
+            // the first token whose full start is at or after the position (the offsets are ascending)
+            int low = 0, high = _offsets.Length;
+            while (low < high)
+            {
+                int middle = (low + high) / 2;
+                if (_offsets[middle] < position)
+                {
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle;
+                }
+            }
+            return low < _offsets.Length ? _ordinals![low] : _end;
+        }
+
+        private void Collect(GreenNode node, List<int> offsets, List<int> ordinals, ref int offset, ref int ordinal)
+        {
+            if (node.IsToken)
+            {
+                int count = _table.StreamTokens(node, ordinal);
+                if (count > 0)
+                {
+                    offsets.Add(offset);
+                    ordinals.Add(ordinal);
+                }
+                offset += node.FullWidth;
+                ordinal += count;
+                return;
+            }
+            for (int i = 0; i < node.SlotCount; i++)
+            {
+                var slot = node.GetSlot(i);
+                if (slot != null)
+                {
+                    Collect(slot, offsets, ordinals, ref offset, ref ordinal);
+                }
+            }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
 [P2][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics and numeric/currency precision (Decimal accumulation in SUM/AVG).
-[P1][DDL/DML] Extend DBC referential integrity to expression keys.
+[P1][DDL/DML] Support Cascade Update for expression keys where the child value can be assigned safely.
 [P2][DDL/DML] Allow CREATE TABLE to declare a self-referential REFERENCES relation.
 [P2][DDL/DML] Implement CREATE TABLE/CURSOR CODEPAGE = n and FROM ARRAY.
 [P3][DDL/DML] Decide whether to support the CREATE DBF synonym or document the limitation.

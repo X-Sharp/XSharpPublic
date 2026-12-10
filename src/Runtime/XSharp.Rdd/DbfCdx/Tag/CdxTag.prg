@@ -230,18 +230,22 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:FindLiveRiRecords(value, records)
             RETURN records
 
+        INTERNAL METHOD RiKeysEqual(leftValue AS OBJECT, rightValue AS OBJECT) AS LOGIC
+            IF leftValue == NULL .OR. leftValue == DBNull.Value
+                RETURN rightValue == NULL .OR. rightValue == DBNull.Value
+            ENDIF
+            IF rightValue == NULL .OR. rightValue == DBNull.Value
+                RETURN FALSE
+            ENDIF
+            VAR leftKey := BYTE[]{SELF:_keySize}
+            VAR rightKey := BYTE[]{SELF:_keySize}
+            SELF:EncodeRiSearchKey(leftValue, leftKey)
+            SELF:EncodeRiSearchKey(rightValue, rightKey)
+            RETURN SELF:__Compare(leftKey, rightKey, SELF:_keySize, 0, 0) == 0
+
         PRIVATE METHOD FindLiveRiRecords(value AS OBJECT, records AS List<DWORD>) AS LOGIC
             VAR key := BYTE[]{SELF:_keySize}
-            IF SELF:Candidate
-                SELF:EncodeCandidateValue(value, key)
-            ELSE
-                IF value IS STRING VAR textKey
-                    value := textKey:TrimEnd(c' '):PadRight(SELF:_keySize - IIF(SELF:_NullableKey, 1, 0))
-                ENDIF
-                IF !SELF:_ToString(value, SELF:_keySize, key)
-                    THROW Error{"Invalid referential integrity key for tag " + SELF:OrderName}
-                ENDIF
-            ENDIF
+            SELF:EncodeRiSearchKey(value, key)
             VAR previous := RddKeyData{SELF:_keySize}
             SELF:_currentvalue:CopyTo(previous)
             IF !SELF:_bag:TryReadLock()
@@ -271,6 +275,19 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:ClearStack()
                 SELF:UnLock()
             END TRY
+
+        PRIVATE METHOD EncodeRiSearchKey(value AS OBJECT, key AS BYTE[]) AS VOID
+            IF SELF:Candidate
+                SELF:EncodeCandidateValue(value, key)
+            ELSE
+                IF value IS STRING VAR textKey
+                    value := textKey:TrimEnd(c' '):PadRight(SELF:_keySize - IIF(SELF:_NullableKey, 1, 0))
+                ENDIF
+                IF !SELF:_ToString(value, SELF:_keySize, key)
+                    THROW Error{"Invalid referential integrity key for tag " + SELF:OrderName}
+                ENDIF
+            ENDIF
+            RETURN
 
         PRIVATE METHOD EncodeCandidate(buffer AS BYTE[]) AS LOGIC
             LOCAL value AS OBJECT

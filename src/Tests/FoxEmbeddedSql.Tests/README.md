@@ -48,10 +48,11 @@ outside this support. Tables without that metadata, including databases created 
 X# with plain REFERENCES declarations, keep their previous write behavior.
 X# reads the rule as catalog metadata and leaves the DBC and its stored code intact.
 
-This support covers direct Integer and fixed Character keys on separate and
-self-referential tables. Missing or deleted parents and NULL child keys raise
-error 1539. A blank Character child key can match a blank parent key.
-Self-relation behavior is covered by the X# tests but has not yet been compared
+This support covers direct Integer and fixed Character keys plus expression
+tags. Tests cover Character, Numeric, Date, and Logical expression keys, along
+with direct Currency and DateTime keys. Missing or deleted parents and NULL
+child keys raise error 1539. A blank Character child key can match a blank
+parent key. Expression-key and self-relation behavior has not yet been compared
 with VFP 9.
 
 ### VFP Restrict Update and Delete
@@ -59,8 +60,9 @@ with VFP 9.
 DBFVFP reads the Update, Delete, and Insert policies in existing DBC relations.
 With the corresponding stock VFP RI Builder trigger, it rejects a parent key
 change or deletion while a live child record references the old key. Deleted
-child records do not block these operations. The checks use direct Integer
-and fixed Character keys on separate and self-referential tables.
+child records do not block these operations. The checks support direct and
+expression tags with matching key types on separate tables. Direct Integer and
+fixed Character keys are also tested on self-referential tables.
 
 On a copy of the VFP 9 TasTrade database, both runtimes rejected deletion of
 a customer referenced by an order. VFP reopened the database and read an
@@ -69,12 +71,15 @@ unrelated customer field edited by X#.
 ### VFP Cascade Delete
 
 With the stock VFP RI Builder Delete trigger, DBFVFP follows Cascade policies
-through separate and self-referential tables using direct Integer and fixed
-Character keys. Cascades continue when each affected table has its matching
-stock Delete trigger. Deleted child records are skipped. Restrict rules still
-reject a deletion when a live child row references that parent. Self-loops and
-cycles terminate after each record has been visited once; this cycle behavior
-has not been compared with VFP 9.
+through separate and self-referential tables using direct or expression tags
+with matching key types. Tests cover Character, Numeric, Date, and Logical
+expression keys, plus direct Currency and DateTime keys. Cascades continue when
+each affected table has its matching stock Delete trigger. Deleted child
+records are skipped. Restrict rules still reject a deletion when a live child
+row references that parent. Self-loops and cycles terminate after each record
+has been visited once; this cycle behavior has not been compared with VFP 9.
+Expression-key and self-relation cascade behavior has not yet been compared
+with VFP 9.
 
 X# journals a root parent-record deletion and all of its cascaded child changes
 as one transaction. If a cascade step fails, the parent and cascaded changes for
@@ -95,13 +100,16 @@ transaction. If a cascade step fails, all changes for that parent row are rolled
 back. A multi-record SQL UPDATE handles each parent row separately, so earlier
 successful rows remain updated if a later row fails.
 
-Expression keys, custom triggers, and stored procedure execution remain outside
-cascade support. Restrict-only checks observe related tables at the time of the
-write and do not provide a transaction across tables or processes. Nullable-key
-update behavior has not been verified against VFP 9. VFP 9 can create a
-self-referential `REFERENCES` relation in `CREATE TABLE`; X#'s embedded SQL
-currently requires the referenced table to exist before that statement, so
-self-referential DBC relations must be created elsewhere.
+Cascade Update remains limited to direct, nonconditional field tags. Updating
+an arbitrary child expression cannot be applied safely because the expression
+does not identify which underlying field value to write. Custom triggers and
+stored procedure execution remain outside RI support. Restrict-only checks
+observe related tables at the time of the write and do not provide a transaction
+across tables or processes. Nullable-key update behavior has not been verified
+against VFP 9. VFP 9 can create a self-referential `REFERENCES` relation in
+`CREATE TABLE`; X#'s embedded SQL currently requires the referenced table to
+exist before that statement, so self-referential DBC relations must be created
+elsewhere.
 
 ## String equality with SET ANSI and SET EXACT
 

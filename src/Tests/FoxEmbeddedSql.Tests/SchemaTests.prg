@@ -1258,6 +1258,294 @@ FUNCTION TestSelfReferentialRi() AS VOID
     AssertNoRiCascadeWorkareas()
     RETURN
 
+FUNCTION TestExpressionKeyRi() AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "expression_ri.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("expression_ri")
+    CREATE TABLE expression_parent (id I PRIMARY KEY, code C(8) UNIQUE, amount N(10,2) UNIQUE, ;
+        work_date D UNIQUE, stamp T UNIQUE, price Y UNIQUE, enabled L UNIQUE)
+    INSERT INTO expression_parent VALUES (1, "ab", 2.5, DATE(), DATETIME(), 4.25, FALSE)
+    INSERT INTO expression_parent VALUES (2, "cd", 3.5, DATE() + 1, DATETIME():AddDays(1), 5.25, TRUE)
+    CreateExpressionRiCandidateTag("code_expr", "UPPER(code)")
+    CreateExpressionRiCandidateTag("amt_expr", "amount + 1")
+    CreateExpressionRiCandidateTag("date_expr", "work_date + 1")
+    CreateExpressionRiCandidateTag("en_expr", "!enabled")
+
+    CREATE TABLE expression_child_code (id I PRIMARY KEY, keyvalue C(8) NULL REFERENCES expression_parent TAG code)
+    CREATE TABLE expression_child_amount (id I PRIMARY KEY, keyvalue N(10,2) NULL REFERENCES expression_parent TAG amount)
+    CREATE TABLE expression_child_date (id I PRIMARY KEY, keyvalue D NULL REFERENCES expression_parent TAG work_date)
+    CREATE TABLE expression_child_stamp (id I PRIMARY KEY, keyvalue T NULL REFERENCES expression_parent TAG stamp)
+    CREATE TABLE expression_child_price (id I PRIMARY KEY, keyvalue Y NULL REFERENCES expression_parent TAG price)
+    CREATE TABLE expression_child_enabled (id I PRIMARY KEY, keyvalue L NULL REFERENCES expression_parent TAG enabled)
+    INSERT INTO expression_child_code (id, keyvalue) SELECT 1, code FROM expression_parent WHERE id = 1
+    INSERT INTO expression_child_amount (id, keyvalue) SELECT 1, amount FROM expression_parent WHERE id = 1
+    INSERT INTO expression_child_date (id, keyvalue) SELECT 1, work_date FROM expression_parent WHERE id = 1
+    INSERT INTO expression_child_stamp (id, keyvalue) SELECT 1, stamp FROM expression_parent WHERE id = 1
+    INSERT INTO expression_child_price (id, keyvalue) SELECT 1, price FROM expression_parent WHERE id = 1
+    INSERT INTO expression_child_enabled (id, keyvalue) SELECT 1, enabled FROM expression_parent WHERE id = 1
+
+    SELECT expression_child_code
+    INDEX ON UPPER(keyvalue) TAG ref_expr
+    SELECT expression_child_amount
+    INDEX ON keyvalue + 1 TAG ref_expr
+    SELECT expression_child_date
+    INDEX ON keyvalue + 1 TAG ref_expr
+    SELECT expression_child_stamp
+    SELECT expression_child_enabled
+    INDEX ON !keyvalue TAG ref_expr
+
+    VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+    VAR parent := database:FindTable("expression_parent")
+    VAR codeChild := database:FindTable("expression_child_code")
+    VAR amountChild := database:FindTable("expression_child_amount")
+    VAR dateChild := database:FindTable("expression_child_date")
+    VAR stampChild := database:FindTable("expression_child_stamp")
+    VAR priceChild := database:FindTable("expression_child_price")
+    VAR enabledChild := database:FindTable("expression_child_enabled")
+    MarkRiCandidateTag(parent, "code_expr")
+    MarkRiCandidateTag(parent, "amt_expr")
+    MarkRiCandidateTag(parent, "date_expr")
+    MarkRiCandidateTag(parent, "en_expr")
+    SetExpressionRiRelation(codeChild, "code_expr", "ref_expr", "RRR")
+    SetExpressionRiRelation(amountChild, "amt_expr", "ref_expr", "IIR")
+    SetExpressionRiRelation(dateChild, "date_expr", "ref_expr", "IIR")
+    SetExpressionRiRelation(stampChild, "stamp", "keyvalue", "IIR")
+    SetExpressionRiRelation(priceChild, "price", "keyvalue", "IIR")
+    SetExpressionRiRelation(enabledChild, "en_expr", "ref_expr", "IIR")
+    parent:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_expression_parent()")
+    parent:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_expression_parent()")
+    FOREACH VAR child IN <XSharp.RDD.DbcTable>{codeChild, amountChild, dateChild, stampChild, priceChild, enabledChild}
+        child:Properties:Add(XSharp.RDD.DatabasePropertyType.InsertTrigger, "__ri_insert_" + child:ObjectName + "()")
+        child:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_" + child:ObjectName + "()")
+    NEXT
+
+    VAR databaseDirectory := System.IO.Path.GetDirectoryName(databasePath)
+    VAR parentPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, parent:Path))
+    VAR codePath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, codeChild:Path))
+    VAR amountPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, amountChild:Path))
+    VAR datePath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, dateChild:Path))
+    VAR stampPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, stampChild:Path))
+    VAR pricePath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, priceChild:Path))
+    VAR enabledPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, enabledChild:Path))
+    DELETE FROM expression_parent WHERE id = 2
+    USE IN expression_child_code
+    USE IN expression_child_amount
+    USE IN expression_child_date
+    USE IN expression_child_stamp
+    USE IN expression_child_price
+    USE IN expression_child_enabled
+    USE IN expression_parent
+
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", codePath, "expression_child_code", FALSE, FALSE))
+    INSERT INTO expression_child_code VALUES (2, "aB")
+    INSERT INTO expression_child_code (id, keyvalue) SELECT 3, code FROM expression_parent WHERE id = 1
+    LOCAL codeMissingRejected := FALSE AS LOGIC
+    TRY
+        INSERT INTO expression_child_code VALUES (4, "ZZ")
+    CATCH ex AS Error
+        codeMissingRejected := TRUE
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    Xunit.Assert.True(codeMissingRejected, "A missing expression key parent should be rejected")
+    LOCAL codeDeletedRejected := FALSE AS LOGIC
+    TRY
+        INSERT INTO expression_child_code VALUES (5, "cd")
+    CATCH ex AS Error
+        codeDeletedRejected := TRUE
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    Xunit.Assert.True(codeDeletedRejected, "A deleted expression key parent should be rejected")
+    UPDATE expression_child_code SET keyvalue = "aB" WHERE id = 1
+    TRY
+        UPDATE expression_child_code SET keyvalue = "ZZ" WHERE id = 1
+        Xunit.Assert.True(FALSE, "An expression-key child update with no parent should fail")
+    CATCH ex AS Error
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    GO 1
+    VAR codeArea := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+    RuntimeState.LastRddError := NULL
+    Xunit.Assert.False(codeArea:PutValue(2, "ZZ"), "Direct RDD updates must enforce expression-key Restrict Insert")
+    Xunit.Assert.Equal(1539u, ((Error)RuntimeState.LastRddError):SubCode)
+    RuntimeState.LastRddError := NULL
+    Xunit.Assert.Equal("aB", ((STRING)FieldGet(2)):TrimEnd())
+    USE IN expression_child_code
+
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", amountPath, "expression_child_amount", FALSE, FALSE))
+    INSERT INTO expression_child_amount (id, keyvalue) SELECT 2, amount FROM expression_parent WHERE id = 1
+    LOCAL amountRejected := FALSE AS LOGIC
+    TRY
+        INSERT INTO expression_child_amount VALUES (3, 99)
+    CATCH ex AS Error
+        amountRejected := TRUE
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    Xunit.Assert.True(amountRejected, "An unmatched numeric expression key should be rejected")
+    USE IN expression_child_amount
+
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", datePath, "expression_child_date", FALSE, FALSE))
+    INSERT INTO expression_child_date (id, keyvalue) SELECT 2, work_date FROM expression_parent WHERE id = 1
+    LOCAL dateRejected := FALSE AS LOGIC
+    TRY
+        INSERT INTO expression_child_date VALUES (3, DATE() - 5)
+    CATCH ex AS Error
+        dateRejected := TRUE
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    Xunit.Assert.True(dateRejected, "An unmatched date expression key should be rejected")
+    USE IN expression_child_date
+
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", stampPath, "expression_child_stamp", FALSE, FALSE))
+    INSERT INTO expression_child_stamp (id, keyvalue) SELECT 2, stamp FROM expression_parent WHERE id = 1
+    LOCAL stampRejected := FALSE AS LOGIC
+    TRY
+        INSERT INTO expression_child_stamp VALUES (3, DATETIME():AddDays(5))
+    CATCH ex AS Error
+        stampRejected := TRUE
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    Xunit.Assert.True(stampRejected, "An unmatched datetime expression key should be rejected")
+    USE IN expression_child_stamp
+
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", pricePath, "expression_child_price", FALSE, FALSE))
+    INSERT INTO expression_child_price (id, keyvalue) SELECT 2, price FROM expression_parent WHERE id = 1
+    LOCAL priceRejected := FALSE AS LOGIC
+    TRY
+        INSERT INTO expression_child_price VALUES (3, 99)
+    CATCH ex AS Error
+        priceRejected := TRUE
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    Xunit.Assert.True(priceRejected, "An unmatched currency expression key should be rejected")
+    USE IN expression_child_price
+
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", enabledPath, "expression_child_enabled", FALSE, FALSE))
+    INSERT INTO expression_child_enabled (id, keyvalue) SELECT 2, enabled FROM expression_parent WHERE id = 1
+    LOCAL enabledRejected := FALSE AS LOGIC
+    TRY
+        INSERT INTO expression_child_enabled VALUES (3, TRUE)
+    CATCH ex AS Error
+        enabledRejected := TRUE
+        Xunit.Assert.Equal(1539u, ex:SubCode)
+    END TRY
+    Xunit.Assert.True(enabledRejected, "An unmatched logical expression key should be rejected")
+    USE IN expression_child_enabled
+
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", parentPath, "expression_parent", FALSE, FALSE))
+    UPDATE expression_parent SET code = "aB" WHERE id = 1
+    LOCAL parentUpdateRejected := FALSE AS LOGIC
+    TRY
+        UPDATE expression_parent SET code = "ZZ" WHERE id = 1
+    CATCH ex AS Error
+        parentUpdateRejected := TRUE
+        Xunit.Assert.Contains("Update restrict", ex:Message)
+    END TRY
+    Xunit.Assert.True(parentUpdateRejected, "A referenced expression key update should be restricted")
+    SELECT expression_parent
+    GO 1
+    VAR parentArea := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+    RuntimeState.LastRddError := NULL
+    Xunit.Assert.False(parentArea:PutValue(2, "ZZ"), "Direct RDD parent updates must enforce expression-key Restrict Update")
+    RuntimeState.LastRddError := NULL
+    LOCAL parentDeleteRejected := FALSE AS LOGIC
+    TRY
+        DELETE FROM expression_parent WHERE id = 1
+    CATCH ex AS Error
+        parentDeleteRejected := TRUE
+        Xunit.Assert.Contains("Delete restrict", ex:Message)
+    END TRY
+    Xunit.Assert.True(parentDeleteRejected, "A parent with expression-key children should be restricted")
+    GO 1
+    Xunit.Assert.Equal("aB", ((STRING)FieldGet(2)):TrimEnd())
+    Xunit.Assert.False(Deleted())
+    AssertNoRiCascadeWorkareas()
+
+    FOREACH VAR child IN <XSharp.RDD.DbcTable>{codeChild, amountChild, dateChild, stampChild, priceChild, enabledChild}
+        SetExpressionRiPolicy(child, "ICI")
+    NEXT
+    USE IN expression_parent
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", parentPath, "expression_parent", FALSE, FALSE))
+    DELETE FROM expression_parent WHERE id = 1
+    Xunit.Assert.True(Deleted())
+    AssertNoRiCascadeWorkareas()
+
+    AssertExpressionRowsDeleted(codePath, "expression_child_code", 3u)
+    AssertExpressionRowsDeleted(amountPath, "expression_child_amount", 2u)
+    AssertExpressionRowsDeleted(datePath, "expression_child_date", 2u)
+    AssertExpressionRowsDeleted(stampPath, "expression_child_stamp", 2u)
+    AssertExpressionRowsDeleted(pricePath, "expression_child_price", 2u)
+    AssertExpressionRowsDeleted(enabledPath, "expression_child_enabled", 2u)
+    USE IN expression_parent
+
+    CREATE TABLE expression_self_parent (id I PRIMARY KEY)
+    CREATE TABLE expression_self (id I PRIMARY KEY, parent_id I NULL REFERENCES expression_self_parent)
+    INSERT INTO expression_self VALUES (1, NULL)
+    INSERT INTO expression_self VALUES (2, 1)
+    INSERT INTO expression_self VALUES (3, 2)
+    CreateExpressionRiCandidateTag("id_expr", "id + 1")
+    INDEX ON parent_id + 1 TAG par_expr
+    VAR selfTable := database:FindTable("expression_self")
+    MarkRiCandidateTag(selfTable, "id_expr")
+    VAR selfRelation := selfTable:Relations[0]
+    selfRelation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedTable, selfTable:ObjectName)
+    selfRelation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedTag, "id_expr")
+    selfRelation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedChild, "par_expr")
+    selfRelation:RIInfo := "ICI"
+    selfTable:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_expression_self()")
+    VAR selfPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, selfTable:Path))
+    USE IN expression_self
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", selfPath, "expression_self", FALSE, FALSE))
+    DELETE FROM expression_self WHERE id = 1
+    FOR LOCAL recordNumber := 1 AS DWORD TO 3u
+        GO recordNumber
+        Xunit.Assert.True(Deleted(), "Expression-key cascade delete should work for self-relations")
+    NEXT
+    AssertNoRiCascadeWorkareas()
+    RETURN
+
+FUNCTION SetExpressionRiRelation(table AS XSharp.RDD.DbcTable, parentTag AS STRING, childTag AS STRING, policy AS STRING) AS VOID
+    VAR relation := table:Relations[0]
+    relation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedTag, parentTag)
+    relation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedChild, childTag)
+    relation:RIInfo := policy
+    RETURN
+
+FUNCTION SetExpressionRiPolicy(table AS XSharp.RDD.DbcTable, policy AS STRING) AS VOID
+    VAR relation := table:Relations[0]
+    relation:RIInfo := policy
+    RETURN
+
+FUNCTION MarkRiCandidateTag(table AS XSharp.RDD.DbcTable, tagName AS STRING) AS VOID
+    VAR index := XSharp.RDD.DbcIndex{}
+    index:ObjectName := tagName
+    index:Properties:Add(XSharp.RDD.DatabasePropertyType.IsUnique, TRUE)
+    table:Indexes:Add(index)
+    RETURN
+
+FUNCTION CreateExpressionRiCandidateTag(tagName AS STRING, expression AS STRING) AS VOID
+    VAR info := XSharp.RDD.Support.DbOrderCreateInfo{}
+    info:BagName := System.IO.Path.ChangeExtension((STRING)DbInfo(DBI_FULLPATH), ".cdx")
+    info:Order := tagName
+    info:Expression := expression
+    info:Candidate := TRUE
+    VAR rdd := (XSharp.RDD.IRdd)RuntimeState.Workareas:CurrentWorkarea
+    IF !rdd:OrderCreate(info)
+        THROW Exception{"Could not create candidate tag " + tagName}
+    ENDIF
+    RETURN
+
+FUNCTION AssertExpressionRowsDeleted(path AS STRING, tableName AS STRING, expectedRecordCount AS DWORD) AS VOID
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", path, "ri_expression_check", FALSE, FALSE))
+    VAR recordCount := (DWORD)RecCount()
+    Xunit.Assert.Equal(expectedRecordCount, recordCount)
+    FOR LOCAL recordNumber := 1 AS DWORD TO recordCount
+        GO recordNumber
+        Xunit.Assert.True(Deleted(), "Expression-key cascade delete should delete " + tableName)
+    NEXT
+    DbCloseArea()
+    RETURN
+
 FUNCTION SetSelfRelation(table AS XSharp.RDD.DbcTable, policy AS STRING, parentTag := "id" AS STRING) AS VOID
     FOREACH VAR relation IN table:Relations
         relation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedTable, table:ObjectName)

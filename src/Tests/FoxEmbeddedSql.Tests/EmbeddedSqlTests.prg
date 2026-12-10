@@ -154,6 +154,13 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RunInEmbeddedSqlScope({ => TestSelfReferentialRi() }, disableOptimizations)
             RETURN
 
+        [Theory];
+        [InlineData(FALSE)];
+        [InlineData(TRUE)];
+        PUBLIC METHOD ExpressionKeyRi(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestExpressionKeyRi() }, disableOptimizations)
+            RETURN
+
         [Fact];
         PUBLIC METHOD CreateChecks() AS VOID
             RunInEmbeddedSqlScope({ => TestCreateChecks() }, FALSE)

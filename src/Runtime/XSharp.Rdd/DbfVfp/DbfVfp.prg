@@ -1241,14 +1241,13 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         TRY
             FOREACH VAR rule IN SELF:_cascadeDelete
                 VAR parentTag := SELF:RequireRiTag(rule:Key:ParentTag)
-                VAR parentColumn := SELF:RequireRiColumn(parentTag)
                 IF !parentTag:Candidate
                     THROW Error{"Invalid referential integrity parent tag: " + parentTag:OrderName}
                 ENDIF
                 IF SELF:_NullColumn != NULL
                     SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
                 ENDIF
-                VAR value := parentColumn:GetValue(SELF:_RecordBuffer)
+                VAR value := SELF:GetRiKeyValue(parentTag, SELF:_RecordBuffer)
                 IF value == NULL .OR. value == DBNull.Value
                     LOOP
                 ENDIF
@@ -1263,12 +1262,12 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                     THROW Error{"Could not flush cascade table: " + childPath}
                 ENDIF
                 VAR childTag := childArea:RequireRiTag(rule:Key:ChildTag)
-                VAR childColumn := childArea:RequireRiColumn(childTag)
+                VAR childColumn := childArea:FindRiColumn(childTag)
                 IF childTag:IsConditional .OR. (!childTag:Candidate .AND. childTag:Unique) .OR. ;
-                    childColumn:FieldType != parentColumn:FieldType
+                    childTag:KeyType != parentTag:KeyType
                     THROW Error{"Incompatible referential integrity tag: " + rule:Key:ChildTag}
                 ENDIF
-                IF value IS STRING VAR text .AND. text:TrimEnd(c' '):Length > childColumn:Length
+                IF childColumn != NULL .AND. value IS STRING VAR text .AND. text:TrimEnd(c' '):Length > childColumn:Length
                     LOOP
                 ENDIF
                 VAR records := childTag:GetLiveRiRecords(value)
@@ -1313,21 +1312,23 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         ENDIF
         FOREACH VAR rule IN rules
             VAR tag := SELF:RequireRiTag(rule:Key:ParentTag)
-            VAR column := SELF:RequireRiColumn(tag)
             IF !tag:Candidate
                 THROW Error{"Invalid referential integrity parent tag: " + tag:OrderName}
             ENDIF
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
             ENDIF
-            VAR original := column:GetValue(SELF:_RecordBuffer)
+            VAR original := SELF:GetRiKeyValue(tag, SELF:_RecordBuffer)
             IF original == NULL .OR. original == DBNull.Value
                 LOOP
             ENDIF
-            IF editing .AND. Object.Equals(original, SELF:GetValue(column:Ordinal))
-                LOOP
+            IF editing
+                VAR staged := SELF:GetRiKeyValue(tag, SELF:_ruleBuffer)
+                IF tag:RiKeysEqual(original, staged)
+                    LOOP
+                ENDIF
             ENDIF
-            IF SELF:HasRiMatch(rule:Value, rule:Key:ChildTag, column, original, FALSE)
+            IF SELF:HasRiMatch(rule:Value, rule:Key:ChildTag, tag, original, FALSE)
                 THROW Error{IIF(editing, "Update", "Delete") + " restrict rule violated for " + SELF:oDbcTable:ObjectName + "."}
             ENDIF
         NEXT
@@ -1343,18 +1344,17 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         ENDIF
         FOREACH VAR relation IN SELF:_restrictInsert
             VAR childTag := SELF:RequireRiTag(relation:ChildTag)
-            VAR childColumn := SELF:RequireRiColumn(childTag)
-            VAR value := SELF:GetValue(childColumn:Ordinal)
+            VAR value := SELF:GetRiKeyValue(childTag, SELF:_ruleBuffer)
             IF editing
                 IF SELF:_NullColumn != NULL
                     SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
                 ENDIF
-                VAR oldValue := childColumn:GetValue(SELF:_RecordBuffer)
-                IF Object.Equals(value, oldValue)
+                VAR oldValue := SELF:GetRiKeyValue(childTag, SELF:_RecordBuffer)
+                IF childTag:RiKeysEqual(value, oldValue)
                     LOOP
                 ENDIF
             ENDIF
-            IF value == NULL .OR. value == DBNull.Value .OR. !SELF:HasRiParent(relation, childColumn, value)
+            IF value == NULL .OR. value == DBNull.Value .OR. !SELF:HasRiParent(relation, childTag, value)
                 VAR failure := Error{"Insert restrict rule violated for " + SELF:oDbcTable:ObjectName + "."}
                 failure:SubCode := 1539u
                 THROW failure
@@ -1382,18 +1382,45 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         THROW Error{"Missing structural tag for referential integrity: " + name}
 
     PRIVATE METHOD RequireRiColumn(tag AS CdxTag) AS DbfColumn
-        VAR column := SELF:_GetColumn(SELF:FieldIndex(tag:Expression:Trim())) ASTYPE DbfColumn
+        VAR column := SELF:FindRiColumn(tag)
         IF column == NULL .OR. (column:FieldType != DbFieldType.Integer .AND. column:FieldType != DbFieldType.Character)
             THROW Error{"Unsupported referential integrity key: " + tag:Expression}
         ENDIF
         RETURN column
 
-    PRIVATE METHOD HasRiParent(relation AS DbcRelation, childColumn AS DbfColumn, value AS OBJECT) AS LOGIC
+    PRIVATE METHOD FindRiColumn(tag AS CdxTag) AS DbfColumn
+        VAR fieldNumber := SELF:FieldIndex(tag:Expression:Trim())
+        IF fieldNumber <= 0
+            RETURN NULL
+        ENDIF
+        RETURN SELF:_GetColumn(fieldNumber) ASTYPE DbfColumn
+
+    PRIVATE METHOD GetRiKeyValue(tag AS CdxTag, recordBuffer AS BYTE[]) AS OBJECT
+        VAR column := SELF:FindRiColumn(tag)
+        IF column != NULL
+            RETURN column:GetValue(recordBuffer)
+        ENDIF
+        VAR previousRuleBuffer := SELF:_ruleBuffer
+        VAR workareas := RuntimeState.DataSession
+        VAR previousWorkarea := workareas:CurrentWorkareaNO
+        SELF:_ruleBuffer := recordBuffer
+        TRY
+            workareas:CurrentWorkareaNO := SELF:Area
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(recordBuffer)
+            ENDIF
+            RETURN SELF:EvalBlock(tag:KeyCodeBlock)
+        FINALLY
+            SELF:_ruleBuffer := previousRuleBuffer
+            workareas:CurrentWorkareaNO := previousWorkarea
+        END TRY
+
+    PRIVATE METHOD HasRiParent(relation AS DbcRelation, childTag AS CdxTag, value AS OBJECT) AS LOGIC
         VAR database := SELF:oDbcTable:Database
         VAR parent := database:FindTable(relation:ParentTable)
-        RETURN SELF:HasRiMatch(parent, relation:ParentTag, childColumn, value, TRUE)
+        RETURN SELF:HasRiMatch(parent, relation:ParentTag, childTag, value, TRUE)
 
-    PRIVATE METHOD HasRiMatch(table AS DbcTable, tagName AS STRING, sourceColumn AS DbfColumn, value AS OBJECT, requireCandidate AS LOGIC) AS LOGIC
+    PRIVATE METHOD HasRiMatch(table AS DbcTable, tagName AS STRING, sourceTag AS CdxTag, value AS OBJECT, requireCandidate AS LOGIC) AS LOGIC
         IF table == NULL
             THROW Error{"Missing table in referential integrity rule for " + SELF:oDbcTable:ObjectName}
         ENDIF
@@ -1425,12 +1452,12 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                 THROW Error{"Could not flush referential integrity table: " + path}
             ENDIF
             VAR tag := target:RequireRiTag(tagName)
-            VAR column := target:RequireRiColumn(tag)
             IF (requireCandidate .AND. !tag:Candidate) .OR. tag:IsConditional .OR. ;
-                (!tag:Candidate .AND. tag:Unique) .OR. column:FieldType != sourceColumn:FieldType
+                (!tag:Candidate .AND. tag:Unique) .OR. tag:KeyType != sourceTag:KeyType
                 THROW Error{"Incompatible referential integrity tag: " + tagName}
             ENDIF
-            IF value IS STRING VAR text .AND. text:TrimEnd(c' '):Length > column:Length
+            VAR column := target:FindRiColumn(tag)
+            IF column != NULL .AND. value IS STRING VAR text .AND. text:TrimEnd(c' '):Length > column:Length
                 RETURN FALSE
             ENDIF
             RETURN tag:HasLiveRiKey(value)

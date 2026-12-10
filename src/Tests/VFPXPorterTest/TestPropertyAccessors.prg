@@ -68,6 +68,24 @@ BEGIN NAMESPACE VFPXPorterTest
             Assert.AreEqual( expected, PropertyAccessors.RedirectDefaults( code, stored ) )
             Assert.AreEqual( code, PropertyAccessors.RedirectDefaults( code, HashSet<STRING>{} ) )
 
+        [TestMethod];
+        METHOD VfpValueToLiteral() AS VOID
+            // VFP stores property defaults as text: anything not a number/logical/date/expression is a string
+            Assert.AreEqual( e"\"GDI+ FFC Library\"", PropertyAccessors.VfpValueToLiteral( "GDI+ FFC Library" ) )
+            Assert.AreEqual( e"\"\"", PropertyAccessors.VfpValueToLiteral( "Nil" ), "empty value" )
+            Assert.AreEqual( e"\"\"", PropertyAccessors.VfpValueToLiteral( "  " ) )
+            FOREACH VAR kept IN <STRING>{ ".T.", ".f.", ".NULL.", "-16777216", "3.5", "0x1F", "('')", "(inlist(_VFP.StartMode,0,4))", "{^2026-01-01}" }
+                Assert.AreEqual( kept, PropertyAccessors.VfpValueToLiteral( kept ), kept )
+            NEXT
+            // Already a VFP string literal: kept (ThermCaption = [m.cMessage + ...] is used with EVALUATE())
+            FOREACH VAR literal IN <STRING>{ "[m.cMessage + " + e"\" \"" + "]", e"\"abc\"", "'abc'" }
+                Assert.AreEqual( literal, PropertyAccessors.VfpValueToLiteral( literal ), literal )
+            NEXT
+            Assert.AreEqual( e"\"[a] + [b]\"", PropertyAccessors.VfpValueToLiteral( "[a] + [b]" ), "not one literal" )
+            Assert.AreEqual( e"'say \"hi\"'", PropertyAccessors.VfpValueToLiteral( e"say \"hi\"" ) )
+            Assert.AreEqual( e"e\"it's \\\"x\\\"\"", PropertyAccessors.VfpValueToLiteral( e"it's \"x\"" ) )
+            Assert.AreEqual( e"e\"C:\\\\temp\"", PropertyAccessors.VfpValueToLiteral( "C:\temp" ) )
+
     END CLASS
 
 END NAMESPACE

@@ -122,16 +122,70 @@ STATIC CLASS PropertyAccessors
 
     /// <summary>
     /// Default values (lines "SELF:&lt;prop&gt; := value") of user-defined properties are written to their
-    /// storage: VFP does not call the _assign method for them.
+    /// storage: VFP does not call the _assign method for them. Their value, raw VFP text, becomes an X#
+    /// literal (see VfpValueToLiteral).
     /// </summary>
     PUBLIC STATIC METHOD RedirectDefaults( code AS STRING, storedProperties AS ICollection<STRING> ) AS STRING
         IF String.IsNullOrEmpty( code ) .OR. storedProperties == NULL .OR. storedProperties:Count == 0
             RETURN code
         ENDIF
-        RETURN Regex.Replace( code, "(?m)^(\s*)SELF:([A-Za-z_][A-Za-z0-9_]*)(\s*:=)", ;
+        RETURN Regex.Replace( code, "(?m)^([ \t]*)SELF:([A-Za-z_][A-Za-z0-9_]*)([ \t]*:=[ \t]*)([^\r\n]*)", ;
             { m => IIF( storedProperties:Contains( m:Groups[2]:Value ), ;
-                m:Groups[1]:Value + "SELF:" + PropertyAccessors.StorageName( m:Groups[2]:Value ) + m:Groups[3]:Value, ;
+                m:Groups[1]:Value + "SELF:" + PropertyAccessors.StorageName( m:Groups[2]:Value ) + m:Groups[3]:Value + ;
+                    PropertyAccessors.VfpValueToLiteral( m:Groups[4]:Value ), ;
                 m:Value ) } )
+
+    /// <summary>
+    /// The default value of a user-defined property, as stored by VFP (text), as an X# expression.
+    /// VFP keeps numbers, logicals, .NULL., dates ({...}) and expressions (entered as "=expr", stored as "(expr)");
+    /// anything else is a character value: "GDI+ FFC Library" is the string "GDI+ FFC Library".
+    /// An empty value (exported as Nil) is an empty string.
+    /// </summary>
+    /// <summary>
+    /// TRUE for a value already written as one VFP string literal: "...", '...' or [...], without the
+    /// closing delimiter inside (e.g. ThermCaption = [m.cMessage + ...], used with EVALUATE()).
+    /// </summary>
+    PRIVATE STATIC METHOD IsDelimitedString( value AS STRING ) AS LOGIC
+        IF value:Length < 2
+            RETURN FALSE
+        ENDIF
+        LOCAL closing AS CHAR
+        SWITCH value[0]
+        CASE c'"'
+            closing := c'"'
+        CASE c'\''
+            closing := c'\''
+        CASE c'['
+            closing := c']'
+        OTHERWISE
+            RETURN FALSE
+        END SWITCH
+        RETURN value[value:Length - 1] == closing .AND. value:IndexOf( closing, 1 ) == value:Length - 1
+
+    PUBLIC STATIC METHOD VfpValueToLiteral( vfpValue AS STRING ) AS STRING
+        VAR value := IIF( vfpValue == NULL, "", vfpValue:Trim() )
+        IF value:Length == 0 .OR. String.Compare( value, "Nil", TRUE ) == 0
+            RETURN e"\"\""
+        ENDIF
+        IF Regex.IsMatch( value, "^(?i:\.T\.|\.F\.|\.NULL\.|NULL)$" ) ;
+            .OR. Regex.IsMatch( value, "^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$" ) ;
+            .OR. Regex.IsMatch( value, "^0[xX][0-9A-Fa-f]+$" ) ;
+            .OR. ( value:StartsWith( "(" ) .AND. value:EndsWith( ")" ) ) ;
+            .OR. ( value:StartsWith( "{" ) .AND. value:EndsWith( "}" ) ) ;
+            .OR. PropertyAccessors.IsDelimitedString( value )
+            RETURN value
+        ENDIF
+        // Character value
+        IF value:IndexOfAny( <CHAR>{ c'\r', c'\n', c'\t', c'\\' } ) < 0
+            IF value:IndexOf( c'"' ) < 0
+                RETURN e"\"" + value + e"\""
+            ENDIF
+            IF value:IndexOf( c'\'' ) < 0
+                RETURN "'" + value + "'"
+            ENDIF
+        ENDIF
+        VAR escaped := value:Replace( "\", "\\" ):Replace( e"\"", e"\\\"" ):Replace( e"\r", "\r" ):Replace( e"\n", "\n" ):Replace( e"\t", "\t" )
+        RETURN e"e\"" + escaped + e"\""
 
 END CLASS
 

@@ -163,6 +163,9 @@ PUBLIC PROPERTY appname AS USUAL GET SELF:__appname SET SELF:appname_vfpassign( 
   same name as the property.)
 - Inside these two methods, `This.<property>` is the storage field, as in VFP.
 - Class defaults are written to the storage field: as in VFP, they do not call the `_assign` method.
+- VFP stores a default as text: a value that is not a number, a logical, `.NULL.`, a `{date}`, an `(expression)`
+  or an already delimited string is a character value and is exported quoted (`GDI+ FFC Library` -> `"GDI+ FFC Library"`).
+  An empty value becomes `""`.
 - Exported projects use `/vo3`, so properties are virtual: a subclass with an `_access`/`_assign` method for an
   inherited property overrides it.
 - Not handled: `_access`/`_assign` methods of *native* properties (`Caption`, `QuietMode`, …): they are exported

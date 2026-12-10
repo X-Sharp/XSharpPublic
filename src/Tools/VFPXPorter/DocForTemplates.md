@@ -12,13 +12,13 @@ Data\Templates\
   Designer\        — designer partial class (two-file mode)
   Form\            — form partial class (two-file mode)
   SingleFile\      — combined class (one-file mode, container and non-container variants)
-  ReportListener\  — classes derived from ReportListener (no WinForms dependency)
+  NonVisual\       — non-visual classes (Custom, ReportListener): no WinForms dependency
   Menu\            — VFP menu export
   Others\          — application entry point
   Tools\           — support files copied into every project
 ```
 
-Designer, Form, SingleFile and ReportListener contain up to four files assembled in order:
+Designer, Form, SingleFile and NonVisual contain up to four files assembled in order:
 
 | File | Role |
 |------|------|
@@ -75,10 +75,10 @@ Two variants exist within SingleFile:
   `InitTypeNotContainer`, `EndTypeNotContainer`) — for simple objects with no child
   controls. Omits the container-specific infrastructure.
 
-### ReportListener mode
+### Non-visual mode
 
-Items whose class or base class is `ReportListener` use the `ReportListener\` templates
-instead (no WinForms base, no designer).
+Classes based on VFP `Custom` or `ReportListener`, without child objects, use the `NonVisual\` templates
+instead (no WinForms base, no designer). Both runtime classes inherit `XSharp.VFP.Custom`.
 
 ---
 
@@ -207,7 +207,7 @@ No placeholders — content is fixed.
 
 ### Non-visual class templates (`NonVisual\`)
 
-Used for classes based on VFP `Custom` without child objects (`XPorterCtrlForm.IsNonVisualClass`): no WinForms code.
+Used for classes based on VFP `Custom` or `ReportListener` without child objects (`XPorterCtrlForm.IsNonVisualClass`): no WinForms code.
 The constructor only calls `SUPER( InitParamsList )`; the property defaults are assigned in an override of
 `_InitProperties()`, which `XSharp.VFP.Empty` calls before `Init()`, so `Init` sees them as in VFP.
 
@@ -217,15 +217,6 @@ The constructor only calls `SUPER( InitParamsList )`; the property defaults are 
 | `StartType.prg` | `<@formName@>`, `<@superName@>`, `<@childsDeclaration@>` |
 | `InitType.prg` | `<@formProps@>`, `<@userdefProps@>`, `<@EventHandlers@>` |
 | `EndType.prg` | (none) |
-
----
-
-### ReportListener templates (`ReportListener\`)
-
-| File | Placeholders |
-|------|--------------|
-| `StartType.prg` | `<@formName@>`, `<@superName@>`, `<@childsDeclaration@>` |
-| `InitType.prg` | `<@formProps@>`, `<@userdefProps@>`, `<@EventHandlers@>` |
 
 ---
 
@@ -300,13 +291,13 @@ template processing occurs. They are also added to the generated `.xsproj`.
 | `<@childsInstantiate@>` | Designer/InitType, SingleFile/InitType* | `SELF:ctrl := Type{}` lines |
 | `<@childsInitialize@>` | Designer/InitType, SingleFile/InitType* | Control property assignment lines |
 | `<@addChildsToParent@>` | Designer/InitType, SingleFile/InitType* | `SELF:Controls:Add(...)` lines |
-| `<@formProps@>` | Designer/InitType, SingleFile/InitType*, ReportListener/InitType | Form/container property lines |
-| `<@userdefProps@>` | Form/InitType, SingleFile/InitType*, ReportListener/InitType | User-defined property assignments |
+| `<@formProps@>` | Designer/InitType, SingleFile/InitType*, NonVisual/InitType | Form/container property lines |
+| `<@userdefProps@>` | Form/InitType, SingleFile/InitType*, NonVisual/InitType | User-defined property assignments |
 | `<@DoBindings@>` | Form/InitType, SingleFile/InitType | `DoBindings()` or empty |
 | `<@InitContainers@>` | Form/InitType, SingleFile/InitType | Custom control child event wiring |
 | `<@InitGrids@>` | Form/InitType, SingleFile/InitType | Grid column property lines |
 | `<@setdataenvironment@>` | Form/InitType, SingleFile/InitType | DataEnvironment + Cursors init block |
-| `<@EventHandlers@>` | Form/InitType, SingleFile/InitType*, ReportListener/InitType | All generated METHOD blocks |
+| `<@EventHandlers@>` | Form/InitType, SingleFile/InitType*, NonVisual/InitType | All generated METHOD blocks |
 | `<@MenuName@>` | Menu/MenuContainer | Menu class name |
 | `<@MenuInit@>` | Menu/MenuContainer | Menu structure initialisation |
 | `<@MenuCode@>` | Menu/MenuContainer | Menu action handler methods |

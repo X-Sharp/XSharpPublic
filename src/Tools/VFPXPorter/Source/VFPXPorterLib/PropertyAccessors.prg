@@ -126,13 +126,22 @@ STATIC CLASS PropertyAccessors
     /// literal (see VfpValueToLiteral).
     /// </summary>
     PUBLIC STATIC METHOD RedirectDefaults( code AS STRING, storedProperties AS ICollection<STRING> ) AS STRING
+        RETURN PropertyAccessors.RedirectDefaults( code, storedProperties, storedProperties )
+
+    /// <summary>
+    /// As RedirectDefaults( code, storedProperties ), but only the values of userDefinedProperties are converted
+    /// to X# literals: the values of native properties (with a storage field because of their _access/_assign
+    /// methods) have already been converted by the PropRules.
+    /// </summary>
+    PUBLIC STATIC METHOD RedirectDefaults( code AS STRING, storedProperties AS ICollection<STRING>, userDefinedProperties AS ICollection<STRING> ) AS STRING
         IF String.IsNullOrEmpty( code ) .OR. storedProperties == NULL .OR. storedProperties:Count == 0
             RETURN code
         ENDIF
         RETURN Regex.Replace( code, "(?m)^([ \t]*)SELF:([A-Za-z_][A-Za-z0-9_]*)([ \t]*:=[ \t]*)([^\r\n]*)", ;
             { m => IIF( storedProperties:Contains( m:Groups[2]:Value ), ;
                 m:Groups[1]:Value + "SELF:" + PropertyAccessors.StorageName( m:Groups[2]:Value ) + m:Groups[3]:Value + ;
-                    PropertyAccessors.VfpValueToLiteral( m:Groups[4]:Value ), ;
+                    IIF( userDefinedProperties != NULL .AND. userDefinedProperties:Contains( m:Groups[2]:Value ), ;
+                        PropertyAccessors.VfpValueToLiteral( m:Groups[4]:Value ), m:Groups[4]:Value ), ;
                 m:Value ) } )
 
     /// <summary>

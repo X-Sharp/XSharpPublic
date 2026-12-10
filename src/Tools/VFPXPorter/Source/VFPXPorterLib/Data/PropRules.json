@@ -433,6 +433,14 @@
     "FontShadow": ""
   },
 
+  "reportlistener": {
+    "Top": "Top",
+    "Left": "Left",
+    "Width": "Width",
+    "Height": "Height",
+    "Location": "",
+    "Size": ""
+  },
   "custom": {
     "Top": "Top",
     "Left": "Left",

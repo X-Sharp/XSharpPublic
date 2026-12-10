@@ -168,11 +168,6 @@ CLASS XPorterSettings
 	PUBLIC STATIC PROPERTY NonVisualEndTypeFile		AS STRING GET XPorterSettings.NonVisualFolder + "\\EndType.prg"
 	PUBLIC STATIC PROPERTY NonVisualInitTypeFile	AS STRING GET XPorterSettings.NonVisualFolder + "\\InitType.prg"
 
-	PUBLIC STATIC PROPERTY ReportListenerFolder			AS STRING GET XPorterSettings.TemplateFolder + "\\ReportListener"
-	PUBLIC STATIC PROPERTY ReportListenerPrefixFile		AS STRING GET XPorterSettings.ReportListenerFolder + "\\prefix.prg"
-	PUBLIC STATIC PROPERTY ReportListenerStartTypeFile	AS STRING GET XPorterSettings.ReportListenerFolder + "\\StartType.prg"
-	PUBLIC STATIC PROPERTY ReportListenerEndTypeFile	AS STRING GET XPorterSettings.ReportListenerFolder + "\\EndType.prg"
-	PUBLIC STATIC PROPERTY ReportListenerInitTypeFile	AS STRING GET XPorterSettings.ReportListenerFolder + "\\InitType.prg"
 
     #endregion
 

@@ -445,10 +445,8 @@ BEGIN NAMESPACE VFPXPorterLib
             // Where do we write
             LOCAL dest AS StreamWriter
             dest := StreamWriter{ fileName }
-            // First Export the Window — skip template init for ReportListener (already set by caller)
-            IF entity:Item:IsReportListener
-                NOP
-            ELSEIF XPorterCtrlForm.IsNonVisualClass( entity:Item )
+            // First Export the Window
+            IF XPorterCtrlForm.IsNonVisualClass( entity:Item )
                 SELF:InitElementsNonVisual()
             ELSE
                 IF XPorterCtrlForm.GetRuntimeVirtualMethods( entity:Item:BaseClassName ):Count > 0
@@ -613,7 +611,7 @@ BEGIN NAMESPACE VFPXPorterLib
             IF oneItem:UserDefItems != NULL
                 VAR userdefProp := StringBuilder{}
                 userdefProp:Append(oneItem:ApplyPropertiesRules( FALSE, FALSE, 2 ))
-                formInitReplacements["userdefProps"] := PropertyAccessors.RedirectDefaults( userdefProp:ToString(), SELF:GetStoredProperties( oneItem ) )
+                formInitReplacements["userdefProps"] := PropertyAccessors.RedirectDefaults( userdefProp:ToString(), SELF:GetStoredProperties( oneItem ), SELF:GetUserDefinedProperties( oneItem ) )
             ELSE
                 formInitReplacements["userdefProps"] := ""
             ENDIF
@@ -811,7 +809,7 @@ BEGIN NAMESPACE VFPXPorterLib
              IF oneItem:XPortedCode != NULL
                  formProp:Append( oneItem:CreateEventHandlers( FALSE, SELF:Settings  ) )
              ENDIF
-             designerInitReplacements["formProps"] := PropertyAccessors.RedirectDefaults( formProp:ToString(), SELF:GetStoredProperties( oneItem ) )
+             designerInitReplacements["formProps"] := PropertyAccessors.RedirectDefaults( formProp:ToString(), SELF:GetStoredProperties( oneItem ), SELF:GetUserDefinedProperties( oneItem ) )
              code := StringBuilder{TemplateHelper.ReplaceAndValidate(SELF:DesignerInitType, "DesignerInitType", designerInitReplacements)}
              dest:Write( code:ToString() )
             //
@@ -1118,8 +1116,8 @@ BEGIN NAMESPACE VFPXPorterLib
              singleFileInitReplacements["childsInstantiate"] := instantiate:ToString()
              singleFileInitReplacements["childsInitialize"] := initChilds:ToString()
              singleFileInitReplacements["addChildsToParent"] := addCtrl:ToString()
-             singleFileInitReplacements["formProps"] := PropertyAccessors.RedirectDefaults( formProp:ToString(), SELF:GetStoredProperties( oneItem ) )
-             singleFileInitReplacements["userdefProps"] := PropertyAccessors.RedirectDefaults( userdefProp:ToString(), SELF:GetStoredProperties( oneItem ) )
+             singleFileInitReplacements["formProps"] := PropertyAccessors.RedirectDefaults( formProp:ToString(), SELF:GetStoredProperties( oneItem ), SELF:GetUserDefinedProperties( oneItem ) )
+             singleFileInitReplacements["userdefProps"] := PropertyAccessors.RedirectDefaults( userdefProp:ToString(), SELF:GetStoredProperties( oneItem ), SELF:GetUserDefinedProperties( oneItem ) )
              singleFileInitReplacements["setdataenvironment"] := IIF(dataEnvItem != NULL, setDataEnv:ToString(), "")
              singleFileInitReplacements["DoBindings"] := IIF(dataEnvItem != NULL, "DoBindings()", "")
 
@@ -1333,24 +1331,55 @@ BEGIN NAMESPACE VFPXPorterLib
             ENDIF
             RETURN NULL
 
-        // Virtual methods of the runtime class for a VFP base class, with their signatures (see XSharp.VFP\Classes\Custom.prg)
+        // Virtual methods of the runtime class for a VFP base class, with their signatures
+        // (see XSharp.VFP\Classes\Custom.prg and XSharp.VFP.UI\ReportListener.prg, which inherits Custom)
         PRIVATE STATIC METHOD GetRuntimeVirtualSignatures( baseClassName AS STRING ) AS Dictionary<STRING, STRING>
-            IF String.Compare( baseClassName, "custom", TRUE ) == 0
-                VAR signatures := Dictionary<STRING, STRING>{ StringComparer.OrdinalIgnoreCase }
-                signatures:Add( "Init", "() AS USUAL CLIPPER" )
-                signatures:Add( "Destroy", "() AS USUAL" )
-                signatures:Add( "Error", "() AS USUAL CLIPPER" )
-                RETURN signatures
+            VAR isListener := String.Compare( baseClassName, "reportlistener", TRUE ) == 0
+            IF String.Compare( baseClassName, "custom", TRUE ) != 0 .AND. !isListener
+                RETURN NULL
+            ENDIF
+            VAR signatures := Dictionary<STRING, STRING>{ StringComparer.OrdinalIgnoreCase }
+            signatures:Add( "Init", "() AS USUAL CLIPPER" )
+            signatures:Add( "Destroy", "() AS USUAL" )
+            signatures:Add( "Error", "() AS USUAL CLIPPER" )
+            IF isListener
+                // VFP events and methods of the ReportListener (all CLIPPER, virtual: the runtime builds with /vo3)
+                FOREACH VAR name IN <STRING>{ "LoadReport", "UnloadReport", "BeforeReport", "AfterReport", "BeforeBand", "AfterBand", ;
+                    "EvaluateContents", "AdjustObjectSize", "Render", "CancelReport", "ClearStatus", "DoMessage", "DoStatus", ;
+                    "GetPageHeight", "GetPageWidth", "IncludePageInOutput", "OnPreviewClose", "OutputPage", "PrintCachedPages", ;
+                    "SupportsListenerType", "UpdateStatus" }
+                    signatures:Add( name, "() AS USUAL CLIPPER" )
+                NEXT
+            ENDIF
+            RETURN signatures
+
+        /// <summary>
+        /// Native properties of the runtime class for a VFP base class (virtual, so an exported class can override
+        /// them for its _access/_assign methods), with their X# type; NULL if none is known.
+        /// </summary>
+        PUBLIC STATIC METHOD GetRuntimeNativeProperties( baseClassName AS STRING ) AS Dictionary<STRING, STRING>
+            IF String.Compare( baseClassName, "reportlistener", TRUE ) == 0
+                // XSharp.VFP.UI\Generated\ReportListener.generated.prg
+                VAR props := Dictionary<STRING, STRING>{ StringComparer.OrdinalIgnoreCase }
+                FOREACH VAR name IN <STRING>{ "AllowModalMessages", "CallAdjustObjectSize", "CallEvaluateContents", "CommandClauses", ;
+                    "CurrentDataSession", "CurrentPass", "DynamicLineHeight", "FRXDataSession", "GDIPlusGraphics", "ListenerType", ;
+                    "OutputPageCount", "OutputType", "PreviewContainer", "PrintJobName", "QuietMode", "SendGDIPlusImage", "TwoPassProcess" }
+                    props:Add( name, "USUAL" )
+                NEXT
+                props:Add( "PageNo", "LONG" )
+                props:Add( "PageTotal", "LONG" )
+                RETURN props
             ENDIF
             RETURN NULL
 
         /// <summary>
         /// TRUE for a class exported with the NonVisual templates: based on a runtime class that inherits
-        /// XSharp.VFP.Empty (property defaults in _InitProperties, Init() called by its constructor) and
-        /// without child objects (not supported by these templates yet).
+        /// XSharp.VFP.Custom (custom, reportlistener: property defaults in _InitProperties, Init() called by its
+        /// constructor) and without child objects (not supported by these templates yet).
         /// </summary>
         PUBLIC STATIC METHOD IsNonVisualClass( item AS BaseItem ) AS LOGIC
-            RETURN item != NULL .AND. String.Compare( item:BaseClassName, "custom", TRUE ) == 0 .AND. item:Childs:Count == 0
+            RETURN item != NULL .AND. item:Childs:Count == 0 .AND. ;
+                ( String.Compare( item:BaseClassName, "custom", TRUE ) == 0 .OR. String.Compare( item:BaseClassName, "reportlistener", TRUE ) == 0 )
 
         /// <summary>
         /// Names of the methods declared (user-defined) by the VCX ancestors of a library class.
@@ -1382,21 +1411,33 @@ BEGIN NAMESPACE VFPXPorterLib
             RETURN methods
 
         /// <summary>
+        /// The VCX ancestors of a class that are exported with it (found in CustomControls), nearest first.
+        /// </summary>
+        PROTECTED METHOD GetExportedAncestors( oneItem AS SCXVCXItem ) AS List<SCXVCXItem>
+            VAR ancestors := List<SCXVCXItem>{}
+            IF SELF:CustomControls == NULL
+                RETURN ancestors
+            ENDIF
+            VAR visited := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
+            LOCAL current := oneItem AS SCXVCXItem
+            DO WHILE current != NULL .AND. !String.IsNullOrEmpty( current:ClassLocation )
+                // CustomControls keys are "<vcx>.<class>" (SCXVCXEntity.AnalyzeItem)
+                VAR key := System.IO.Path.GetFileNameWithoutExtension( current:ClassLocation ):Replace(" ", "_") + "." + current:ClassName
+                IF !visited:Add( key ) .OR. !SELF:CustomControls:TryGetValue( key, OUT VAR parent )
+                    EXIT
+                ENDIF
+                ancestors:Add( parent )
+                current := parent
+            ENDDO
+            RETURN ancestors
+
+        /// <summary>
         /// User-defined properties (fields, not arrays) declared by the VCX ancestors of a class,
         /// keyed by name; the nearest declaration wins.
         /// </summary>
         PROTECTED METHOD GetInheritedProperties( oneItem AS SCXVCXItem ) AS Dictionary<STRING, UserDefinition>
             VAR props := Dictionary<STRING, UserDefinition>{ StringComparer.OrdinalIgnoreCase }
-            IF SELF:CustomControls == NULL
-                RETURN props
-            ENDIF
-            VAR visited := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
-            LOCAL current := oneItem AS SCXVCXItem
-            DO WHILE current != NULL .AND. !String.IsNullOrEmpty( current:ClassLocation )
-                VAR key := System.IO.Path.GetFileNameWithoutExtension( current:ClassLocation ):Replace(" ", "_") + "." + current:ClassName
-                IF !visited:Add( key ) .OR. !SELF:CustomControls:TryGetValue( key, OUT VAR parent )
-                    EXIT
-                ENDIF
+            FOREACH VAR parent IN SELF:GetExportedAncestors( oneItem )
                 IF parent:UserDefItems != NULL
                     FOREACH VAR userDef IN parent:UserDefItems
                         IF userDef:Kind == UserDefinition.ItemKind.Field .AND. !props:ContainsKey( userDef:Name )
@@ -1404,15 +1445,46 @@ BEGIN NAMESPACE VFPXPorterLib
                         ENDIF
                     NEXT
                 ENDIF
-                current := parent
-            ENDDO
+            NEXT
             RETURN props
+
+        /// <summary>
+        /// Native properties of the runtime base class that have an _access/_assign method in the class
+        /// (includeSelf) or in its exported VCX ancestors: the first such class declares a storage field for them.
+        /// </summary>
+        PROTECTED METHOD GetNativeAccessorProperties( oneItem AS SCXVCXItem, includeSelf AS LOGIC ) AS HashSet<STRING>
+            VAR result := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
+            VAR natives := XPorterCtrlForm.GetRuntimeNativeProperties( oneItem:BaseClassName )
+            IF natives == NULL
+                RETURN result
+            ENDIF
+            VAR items := SELF:GetExportedAncestors( oneItem )
+            IF includeSelf
+                items:Insert( 0, oneItem )
+            ENDIF
+            FOREACH VAR item IN items
+                FOREACH VAR accessor IN PropertyAccessors.CollectAccessors( XPorterCtrlForm.GetClassMethodNames( item ) )
+                    IF natives:ContainsKey( accessor:Key )
+                        result:Add( accessor:Key )
+                    ENDIF
+                NEXT
+            NEXT
+            RETURN result
 
         /// <summary>
         /// Names of the user-defined properties of a class or of its VCX ancestors: they have a storage field
         /// (see PropertyAccessors).
         /// </summary>
         PROTECTED METHOD GetStoredProperties( oneItem AS SCXVCXItem ) AS HashSet<STRING>
+            VAR props := SELF:GetUserDefinedProperties( oneItem )
+            // Native properties with an _access/_assign method also get a storage field
+            props:UnionWith( SELF:GetNativeAccessorProperties( oneItem, TRUE ) )
+            RETURN props
+
+        /// <summary>
+        /// Names of the user-defined properties of a class and of its VCX ancestors.
+        /// </summary>
+        PROTECTED METHOD GetUserDefinedProperties( oneItem AS SCXVCXItem ) AS HashSet<STRING>
             VAR props := HashSet<STRING>{ SELF:GetInheritedProperties( oneItem ):Keys, StringComparer.OrdinalIgnoreCase }
             IF oneItem:UserDefItems != NULL
                 FOREACH VAR userDef IN oneItem:UserDefItems
@@ -1471,13 +1543,26 @@ BEGIN NAMESPACE VFPXPorterLib
                 RETURN
             ENDIF
             VAR inherited := SELF:GetInheritedProperties( oneItem )
+            VAR natives := XPorterCtrlForm.GetRuntimeNativeProperties( oneItem:BaseClassName )
+            VAR nativesInAncestors := SELF:GetNativeAccessorProperties( oneItem, FALSE )
             FOREACH VAR accessor IN accessors
                 IF ownProps:Contains( accessor:Key )
                     LOOP
                 ENDIF
+                VAR hasAccess := _AND( accessor:Value, 1 ) != 0
+                VAR hasAssign := _AND( accessor:Value, 2 ) != 0
                 IF inherited:TryGetValue( accessor:Key, OUT VAR parentProp )
                     declaration:Append( PropertyAccessors.OverrideDeclaration( parentProp:Modifier:ToString(), parentProp:Name, ;
-                        parentProp:InferredType, _AND( accessor:Value, 1 ) != 0, _AND( accessor:Value, 2 ) != 0 ) )
+                        parentProp:InferredType, hasAccess, hasAssign ) )
+                    declaration:Append( Environment.NewLine )
+                ELSEIF natives != NULL .AND. natives:TryGetValue( accessor:Key, OUT VAR nativeType )
+                    // Native property of the runtime class (e.g. ReportListener.QuietMode): the first exported class
+                    // with an _access/_assign method declares the storage, the next ones override its property
+                    IF nativesInAncestors:Contains( accessor:Key )
+                        declaration:Append( PropertyAccessors.OverrideDeclaration( "PUBLIC", accessor:Key, nativeType, hasAccess, hasAssign ) )
+                    ELSE
+                        declaration:Append( PropertyAccessors.PropertyDeclaration( "PUBLIC", accessor:Key, nativeType, hasAccess, hasAssign, NULL ) )
+                    ENDIF
                     declaration:Append( Environment.NewLine )
                 ELSE
                     XPorterLogger.Instance:Warning( "DeclareUserProperties: '" + oneItem:Name + "." + accessor:Key + ;
@@ -2243,14 +2328,6 @@ BEGIN NAMESPACE VFPXPorterLib
             FormEndTypeFile			:= XPorterSettings.FormEndTypeFile
             FormInitTypeFile		:= XPorterSettings.FormInitTypeFile
 
-        /// <summary>
-        /// Point the decoration elements to ReportListener file (no WinForms dependencies)
-        /// </summary>
-        METHOD InitElementsReportListener() AS VOID
-            FormPrefixFile    := XPorterSettings.ReportListenerPrefixFile
-            FormStartTypeFile := XPorterSettings.ReportListenerStartTypeFile
-            FormEndTypeFile   := XPorterSettings.ReportListenerEndTypeFile
-            FormInitTypeFile  := XPorterSettings.ReportListenerInitTypeFile
 
         /// <summary>
         /// Point the decoration elements to the non-visual class files (no WinForms dependencies)

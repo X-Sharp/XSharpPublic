@@ -168,8 +168,20 @@ PUBLIC PROPERTY appname AS USUAL GET SELF:__appname SET SELF:appname_vfpassign( 
   An empty value becomes `""`.
 - Exported projects use `/vo3`, so properties are virtual: a subclass with an `_access`/`_assign` method for an
   inherited property overrides it.
-- Not handled: `_access`/`_assign` methods of *native* properties (`Caption`, `QuietMode`, …): they are exported
+- Native properties of `ReportListener` (`QuietMode`, `OutputType`, `ListenerType`, …) are handled the same way: the
+  first exported class with an `_access`/`_assign` for one declares its storage, its subclasses override the property.
+- Not handled: `_access`/`_assign` methods of the native properties of other classes (`Caption`, …): they are exported
   but not called, and the log has a Warning. Arrays (`DIMENSION`) stay fields.
+
+#### Non-visual classes (Custom, ReportListener)
+
+Classes based on `Custom` or `ReportListener` inherit `XSharp.VFP.Custom` (directly, or through
+`XSharp.VFP.UI.ReportListener`), as in VFP:
+
+- `Init`, `Destroy`, `Error` and, for a ReportListener, its events (`LoadReport`, `BeforeReport`, `BeforeBand`, `Render`,
+  `EvaluateContents`, …) keep their VFP name and override the runtime's virtual methods; `DODEFAULT()` calls the parent's.
+- The constructor of the runtime class calls `Init()` with the creation parameters, after the property defaults
+  (assigned in `_InitProperties()`).
 
 #### Array access
 In X#, array elements are accessed using brackets [].  

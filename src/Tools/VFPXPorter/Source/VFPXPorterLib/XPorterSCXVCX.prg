@@ -116,9 +116,8 @@ BEGIN NAMESPACE VFPXPorterLib
                 // CustomControls first: ProcessAttachedCode needs the library classes to find inherited methods
                 xPorter:CustomControls := SELF:CustomControls
                 xPorter:ProcessAttachedCode( entity )
-                IF entity:Item:IsReportListener
-                    // non-UI class: single file, no WinForms templates
-                    xPorter:InitElementsReportListener()
+                IF XPorterCtrlForm.IsNonVisualClass( entity:Item )
+                    // non-UI class (custom, reportlistener): single file, NonVisual templates
                     lOk := xPorter:ExportAsSingleFile( entity )
                 ELSEIF entity:Item:IsForm .OR. entity:Item:IsContainer .OR. entity:Item:IsPage
                     // file.prg & file.designer.prg

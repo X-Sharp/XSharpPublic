@@ -97,6 +97,8 @@ BEGIN NAMESPACE VFPXPorterTest
             Assert.AreEqual( 0, doc:SelectNodes( "/Project/PropertyGroup/OutputName" ):Count )
             Assert.AreEqual( 0, doc:SelectNodes( "/Project/PropertyGroup/ProjectGuid" ):Count )
             Assert.AreEqual( "FoxPro", Value( doc, "/Project/PropertyGroup/Dialect" ) )
+            // All methods virtual, as in VFP: subclass methods override the parent's
+            Assert.AreEqual( "true", Value( doc, "/Project/PropertyGroup/Vo3" ) )
 
         [TestMethod];
         METHOD InstalledAssembliesOnNetFramework() AS VOID

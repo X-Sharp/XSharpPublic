@@ -74,23 +74,77 @@ BEGIN NAMESPACE VFPXPorterLib
 		/// </param>
 		/// </summary>
 		METHOD InitPropertiesDict( cTextBlock AS STRING ) AS VOID
-			// Assume it is "list" of lines, each one with "propname=value"
-			VAR lines := cTextBlock:Split( <CHAR>{'\r', '\n'} )
-			//
-			FOREACH VAR textLine IN lines
-				//				VAR elements := textLine:Split( <CHAR>{'='} )
-				//				//
-				//				IF elements:Length >= 2
-				//					SELF:PropertiesDict:Add( elements[1]:Trim(), IIF( String.IsNullOrEmpty(elements[2]:Trim()), "Nil", elements[2]:Trim()))
-				//				ENDIF
-				//
-				VAR eqPos := textLine:IndexOf('=')
-				IF eqPos > -1
-					VAR propName := textLine:Substring(0, eqPos ):Trim()
-					VAR propValue := textLine:Substring( eqPos + 1 ):Trim()
-					SELF:PropertiesDict:Add( propName, IIF( String.IsNullOrEmpty(propValue), "Nil", propValue ) )
+			FOREACH VAR prop IN SCXVCXItem.ParsePropertiesMemo( cTextBlock )
+				IF SELF:PropertiesDict:ContainsKey( prop:Key )
+					// Keep the last value, but say so: a duplicate must not lose the whole file
+					XPorterLogger.Instance:Warning( "InitPropertiesDict: property '" + prop:Key + "' defined twice in '" + SELF:Name + "'; the last value is kept" )
 				ENDIF
+				SELF:PropertiesDict[ prop:Key ] := IIF( String.IsNullOrEmpty( prop:Value ), "Nil", prop:Value )
 			NEXT
+
+		/// <summary>
+		/// Split a VFP PROPERTIES memo into (name, value) pairs, in order.
+		/// </summary>
+		/// <remarks>
+		/// Each property is a line "name = value". A value too long for one line (more than 255
+		/// characters, or containing line breaks, e.g. the _MemberData XML) is stored by VFP as
+		/// "name = " + 517 x CHR(1) + its length on 8 characters + the value itself; such a value is
+		/// read using the length, so its own line breaks are kept and not taken for other properties.
+		/// </remarks>
+		/// <param name="cTextBlock">The PROPERTIES memo.</param>
+		PUBLIC STATIC METHOD ParsePropertiesMemo( cTextBlock AS STRING ) AS List<KeyValuePair<STRING, STRING>>
+			VAR result := List<KeyValuePair<STRING, STRING>>{}
+			IF String.IsNullOrEmpty( cTextBlock )
+				RETURN result
+			ENDIF
+			LOCAL pos := 0 AS INT
+			VAR len := cTextBlock:Length
+			DO WHILE pos < len
+				// Skip line breaks between properties
+				IF cTextBlock[pos] == c'\r' .OR. cTextBlock[pos] == c'\n'
+					pos++
+					LOOP
+				ENDIF
+				VAR eol := cTextBlock:IndexOfAny( <CHAR>{ c'\r', c'\n' }, pos )
+				IF eol < 0
+					eol := len
+				ENDIF
+				VAR eqPos := cTextBlock:IndexOf( c'=', pos, eol - pos )
+				IF eqPos < 0
+					pos := eol
+					LOOP
+				ENDIF
+				VAR propName := cTextBlock:Substring( pos, eqPos - pos ):Trim()
+				// Value start, after the blanks following "="
+				VAR valueStart := eqPos + 1
+				DO WHILE valueStart < eol .AND. cTextBlock[valueStart] == c' '
+					valueStart++
+				ENDDO
+				LOCAL longLength := -1 AS INT
+				IF valueStart + LongValueMarkerLength + 8 <= len .AND. cTextBlock[valueStart] == LongValueMarker
+					VAR markers := 0
+					DO WHILE markers < LongValueMarkerLength .AND. cTextBlock[valueStart + markers] == LongValueMarker
+						markers++
+					ENDDO
+					IF markers == LongValueMarkerLength
+						Int32.TryParse( cTextBlock:Substring( valueStart + markers, 8 ):Trim(), OUT longLength )
+					ENDIF
+				ENDIF
+				IF longLength >= 0
+					VAR dataStart := valueStart + LongValueMarkerLength + 8
+					longLength := Math.Min( longLength, len - dataStart )
+					result:Add( KeyValuePair<STRING, STRING>{ propName, cTextBlock:Substring( dataStart, longLength ) } )
+					pos := dataStart + longLength
+				ELSE
+					result:Add( KeyValuePair<STRING, STRING>{ propName, cTextBlock:Substring( eqPos + 1, eol - eqPos - 1 ):Trim() } )
+					pos := eol
+				ENDIF
+			ENDDO
+			RETURN result
+
+		// VFP long property value: "name = " + 517 x CHR(1) + length (8 chars) + value
+		PRIVATE CONST LongValueMarker := c'\x01' AS CHAR
+		PRIVATE CONST LongValueMarkerLength := 517 AS INT
 
 		/// <summary>
 		/// Add to the List of Properties some special ones, like _currentobject_ as SELF

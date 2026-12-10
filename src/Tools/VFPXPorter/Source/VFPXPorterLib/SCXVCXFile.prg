@@ -95,8 +95,8 @@ BEGIN NAMESPACE VFPXPorterLib
                 ENDDO
             CATCH e AS Exception
                 success := FALSE
-                XPorterLogger.Instance:Error( "Process DBF" )
-                XPorterLogger.Instance:Error( e.Message)
+                XPorterLogger.Instance:Error( "Process DBF: cannot read '" + SELF:_fileName + "' (record " + RecNo():ToString() + "): " + e:Message )
+                XPorterLogger.Instance:Error( e:ToString() )
             FINALLY
                 DbCloseArea()
             END TRY
@@ -231,8 +231,8 @@ BEGIN NAMESPACE VFPXPorterLib
                     //
                 CATCH e AS Exception
                     success := FALSE
-                    XPorterLogger.Instance:Error( "Process Enum" )
-                    XPorterLogger.Instance:Error( e.Message )
+                    XPorterLogger.Instance:Error( "Process Enum: '" + SELF:_fileName + "'" )
+                    XPorterLogger.Instance:Error( e:ToString() )
                 END TRY
             ENDIF
             RETURN success

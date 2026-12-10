@@ -261,6 +261,19 @@ BEGIN NAMESPACE VFPXPorterLib
             subItem:ConvertClassName( typeList )
             // Extract the code, and split it to Events
             subItem:XPortedCode := ItemCode{ subItem, isChild }
+            // A class whose parent is defined in a VCX can override methods declared by that parent
+            // (or a further ancestor). These are methods, like the class's own user-defined ones: they
+            // keep their name (so calls and DODEFAULT() reach them), instead of becoming renamed handlers.
+            IF !isChild
+                VAR inherited := SELF:GetInheritedMethods( subItem )
+                IF inherited:Count > 0
+                    FOREACH cdeBlock AS EventCode IN subItem:XPortedCode:Events
+                        IF !cdeBlock:IsUserDef .AND. inherited:Contains( cdeBlock:Name )
+                            cdeBlock:IsUserDef := TRUE
+                        ENDIF
+                    NEXT
+                ENDIF
+            ENDIF
             // Set of Rules
             LOCAL evtRules AS Dictionary<STRING,STRING[]>
             // Use the Rendering ClassName in order to get the Events name
@@ -388,7 +401,7 @@ BEGIN NAMESPACE VFPXPorterLib
             CATCH e AS Exception
                 lOk := FALSE
                 XPorterLogger.Instance:Error("ExportAsWindowAndDesigner: Failed to export window form")
-                XPorterLogger.Instance:Error("Exception: " + e:Message)
+                XPorterLogger.Instance:Error("Exception: " + e:ToString())
             FINALLY
                 dest:Close()
             END TRY
@@ -406,7 +419,7 @@ BEGIN NAMESPACE VFPXPorterLib
                 CATCH e AS Exception
                     lOk := FALSE
                     XPorterLogger.Instance:Error("ExportAsWindowAndDesigner: Failed to export designer for form")
-                    XPorterLogger.Instance:Error("Exception: " + e:Message)
+                    XPorterLogger.Instance:Error("Exception: " + e:ToString())
                 FINALLY
                     dest:Close()
                 END TRY
@@ -433,7 +446,7 @@ BEGIN NAMESPACE VFPXPorterLib
             CATCH e AS Exception
                 lOk := FALSE
                 XPorterLogger.Instance:Error("ExportAsSingleFile: Failed to export single file form")
-                XPorterLogger.Instance:Error("Exception: " + e:Message)
+                XPorterLogger.Instance:Error("Exception: " + e:ToString())
             FINALLY
                 dest:Close()
             END TRY
@@ -923,30 +936,7 @@ BEGIN NAMESPACE VFPXPorterLib
              // Build replacements for FormStartType
              VAR singleFileStartReplacements := Dictionary<STRING, STRING>{}
              singleFileStartReplacements["formName"] := SELF:GetFormClassName( oneItem )
-             // superName is the PARENT class (what this VCX class inherits FROM), not the class
-             // being defined.  oneItem.ClassName is the user-defined name (e.g. "ccheckbox");
-             // the actual parent is oneItem.BaseClassName (e.g. "checkbox").
-             // If it maps to a standard VFP control we fully-qualify it with XSharp.VFP.UI so
-             // the compiler doesn't accidentally resolve to System.Windows.Forms.CheckBox etc.
-             LOCAL vcxSuperName AS STRING
-             VAR vcxBaseKey := oneItem:BaseClassName
-             IF SELF:_typeList:ContainsKey(vcxBaseKey)
-                 // Standard VFP control — use the converted .NET name, fully qualified.
-                 LOCAL vcxBaseData AS STRING[]
-                 vcxBaseData := SELF:_typeList[vcxBaseKey]
-                 vcxSuperName := vcxBaseData[1]
-                 IF !String.IsNullOrEmpty(XPorterSettings.SuppportLib)
-                     vcxSuperName := XPorterSettings.SuppportLib + "." + vcxSuperName
-                 ENDIF
-             ELSEIF !String.IsNullOrEmpty(oneItem:ClassLocation)
-                 // User-defined parent class from another VCX — namespace = VCX filename.
-                 VAR vcxNs := System.IO.Path.GetFileNameWithoutExtension(oneItem:ClassLocation):Replace(" ", "_")
-                 vcxSuperName := vcxNs + "." + vcxBaseKey
-             ELSE
-                 // Fallback: use BaseClassName as-is (may produce a warning at compile time).
-                 vcxSuperName := vcxBaseKey
-             ENDIF
-             singleFileStartReplacements["superName"] := vcxSuperName
+             singleFileStartReplacements["superName"] := SELF:GetLibraryClassParent( oneItem )
              // Declaration of Childrens (Sub-Controls)
              VAR declaration := StringBuilder{}
              FOREACH VAR subItem IN oneItem:Childs
@@ -1241,6 +1231,63 @@ BEGIN NAMESPACE VFPXPorterLib
             ENDIF
             RETURN Path.Combine(SELF:Settings:OutputPath, outFileName ) + ".prg"
         END METHOD
+
+        /// <summary>
+        /// The class a library (VCX) class inherits from, as written after INHERIT.
+        /// </summary>
+        /// <remarks>
+        /// In a VCX record, CLASS (ClassName) is the PARENT class and CLASSLOC (ClassLocation) the VCX
+        /// that defines it; BASECLASS is the native VFP class at the root of the hierarchy.
+        /// - Parent defined in a VCX: "&lt;vcx&gt;.&lt;prefix&gt;&lt;ClassName&gt;", the name that library class is
+        ///   exported with (same rule as FullyQualifiedName), so the VFP hierarchy is kept.
+        /// - Parent is a native VFP class: its XSharp.VFP.UI counterpart from TypeConvert.json, fully
+        ///   qualified so it does not resolve to a System.Windows.Forms class of the same name.
+        /// - Otherwise the native class name as-is (e.g. "custom").
+        /// </remarks>
+        PROTECTED METHOD GetLibraryClassParent( oneItem AS SCXVCXItem ) AS STRING
+            IF !String.IsNullOrEmpty( oneItem:ClassLocation )
+                VAR vcxNs := System.IO.Path.GetFileNameWithoutExtension( oneItem:ClassLocation ):Replace(" ", "_")
+                RETURN vcxNs + "." + XPorterSettings.ClassNamePrefix + oneItem:ClassName
+            ENDIF
+            // Native parent: ClassName may already be converted by ConvertClassName(), BaseClassName never is
+            VAR baseKey := oneItem:BaseClassName
+            IF SELF:_typeList:ContainsKey( baseKey )
+                VAR parentName := SELF:_typeList[baseKey][1]
+                IF !String.IsNullOrEmpty( XPorterSettings.SuppportLib )
+                    parentName := XPorterSettings.SuppportLib + "." + parentName
+                ENDIF
+                RETURN parentName
+            ENDIF
+            RETURN baseKey
+
+        /// <summary>
+        /// Names of the methods declared (user-defined) by the VCX ancestors of a library class.
+        /// A method of the class with one of these names overrides the ancestor's method: it must
+        /// keep its name, not be exported as a renamed event handler.
+        /// </summary>
+        PROTECTED METHOD GetInheritedMethods( oneItem AS SCXVCXItem ) AS HashSet<STRING>
+            VAR methods := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
+            IF SELF:CustomControls == NULL
+                RETURN methods
+            ENDIF
+            VAR visited := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
+            LOCAL current := oneItem AS SCXVCXItem
+            DO WHILE current != NULL .AND. !String.IsNullOrEmpty( current:ClassLocation )
+                // CustomControls keys are "<vcx>.<class>" (SCXVCXEntity.AnalyzeItem)
+                VAR key := System.IO.Path.GetFileNameWithoutExtension( current:ClassLocation ):Replace(" ", "_") + "." + current:ClassName
+                IF !visited:Add( key ) .OR. !SELF:CustomControls:TryGetValue( key, OUT VAR parent )
+                    EXIT
+                ENDIF
+                IF parent:UserDefItems != NULL
+                    FOREACH VAR userDef IN parent:UserDefItems
+                        IF userDef:Kind == UserDefinition.ItemKind.Method
+                            methods:Add( userDef:Name )
+                        ENDIF
+                    NEXT
+                ENDIF
+                current := parent
+            ENDDO
+            RETURN methods
 
         /// <summary>
         /// Generate METHOD code for each EventHandler AND UserDef code

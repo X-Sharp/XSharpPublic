@@ -351,6 +351,9 @@ CLASS VSProject
         switches:Add( KeyValuePair<STRING, STRING>{ "MemVar", "true" } )
         switches:Add( KeyValuePair<STRING, STRING>{ "AllowOldStyleAssignments", "true" } )
         switches:Add( KeyValuePair<STRING, STRING>{ "Allowdot", "true" } )
+        // All methods virtual, as in VFP: a method of a subclass overrides the parent's, also when
+        // the parent's own code calls it (thisObject.Method())
+        switches:Add( KeyValuePair<STRING, STRING>{ "Vo3", "true" } )
         switches:Add( KeyValuePair<STRING, STRING>{ "Vo9", "true" } )
         switches:Add( KeyValuePair<STRING, STRING>{ "Vo15", "true" } )
         switches:Add( KeyValuePair<STRING, STRING>{ "Ins", "true" } )

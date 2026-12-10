@@ -115,6 +115,9 @@
     <None Include="Data\Templates\Tools\VFPCmd.xh">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
+    <None Include="Data\Templates\Tools\VFPCreateObject.prg">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Include="Data\Templates\Menu\MenuContainer.prg">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>

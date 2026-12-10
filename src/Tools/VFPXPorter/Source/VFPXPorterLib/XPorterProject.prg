@@ -151,7 +151,7 @@ BEGIN NAMESPACE VFPXPorterLib
             CATCH ex AS Exception
                 success := FALSE
                 XPorterLogger.Instance:Error("LoadProject: Failed to process PJX file: " + SELF:pjxFilePath)
-                XPorterLogger.Instance:Error("Exception: " + ex:Message)
+                XPorterLogger.Instance:Error("Exception: " + ex:ToString())
             FINALLY
                 DbCloseArea()
             END TRY
@@ -463,7 +463,7 @@ BEGIN NAMESPACE VFPXPorterLib
                                         // Log any trouble
                                         XPorterLogger.Instance:Error("ExportProject: Failed to copy file: " + orgFile)
                                         XPorterLogger.Instance:Error("Destination: " + destFile)
-                                        XPorterLogger.Instance:Error("Exception: " + e:Message)
+                                        XPorterLogger.Instance:Error("Exception: " + e:ToString())
                                     END TRY
                                 ELSE
                                     XPorterLogger.Instance:Information( "Unknown file " + orgFile )
@@ -589,7 +589,7 @@ BEGIN NAMESPACE VFPXPorterLib
             CATCH e AS Exception
                 //
                 XPorterLogger.Instance:Error("ExportProject: Failed to complete project export")
-                XPorterLogger.Instance:Error("Exception: " + e.Message)
+                XPorterLogger.Instance:Error("Exception: " + e:ToString())
                 THROW e
             FINALLY
                 XPorterLogger.CloseLogger()

@@ -84,6 +84,9 @@ BEGIN NAMESPACE VFPXPorterLib
             IF !SELF:Analyze( doBackup )
                 RETURN lOk
             ENDIF
+            // Classes of this file are parents of other classes of this file: make them known even when
+            // the file is exported alone (CustomControls otherwise only holds what the caller collected)
+            SELF:CustomControls:AddRangeNewOnly<STRING,SCXVCXItem>( SELF:DefiningControls )
             // Ok, so Analysis has been done and is ok
             VAR xPorter := XPorterCtrlForm{ SELF:Settings }
             xPorter:Initialize( SELF:_fileName, SELF:_outPath )
@@ -104,8 +107,9 @@ BEGIN NAMESPACE VFPXPorterLib
             xPorter:ResetProgress(totalItems)
             FOREACH VAR entity IN SELF:_file:Entities
                 //
-                xPorter:ProcessAttachedCode( entity )
+                // CustomControls first: ProcessAttachedCode needs the library classes to find inherited methods
                 xPorter:CustomControls := SELF:CustomControls
+                xPorter:ProcessAttachedCode( entity )
                 IF entity:Item:IsReportListener
                     // non-UI class: single file, no WinForms templates
                     xPorter:InitElementsReportListener()

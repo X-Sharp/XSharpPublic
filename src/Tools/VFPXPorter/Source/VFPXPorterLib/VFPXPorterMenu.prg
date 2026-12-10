@@ -80,7 +80,7 @@ BEGIN NAMESPACE VFPXPorterLib
             CATCH e AS Exception
                 success := FALSE
                 XPorterLogger.Instance:Error("Analyze: Failed to analyze menu file: " + SELF:Settings:ItemsPath)
-                XPorterLogger.Instance:Error("Exception: " + e.Message)
+                XPorterLogger.Instance:Error("Exception: " + e:ToString())
             FINALLY
                 DbCloseArea()
             END TRY

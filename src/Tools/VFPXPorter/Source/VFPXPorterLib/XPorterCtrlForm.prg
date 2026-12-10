@@ -271,6 +271,10 @@ BEGIN NAMESPACE VFPXPorterLib
             // keep their name (so calls and DODEFAULT() reach them), instead of becoming renamed handlers.
             IF !isChild
                 VAR inherited := SELF:GetInheritedMethods( subItem )
+                // Native methods that the runtime base class declares as virtual: the class's code
+                // overrides them under their VFP name (DODEFAULT() then reaches the parent's code), and
+                // no vfp<Event> wiring is needed (the runtime calls them itself).
+                inherited:UnionWith( XPorterCtrlForm.GetRuntimeVirtualMethods( subItem:BaseClassName ) )
                 IF inherited:Count > 0
                     FOREACH cdeBlock AS EventCode IN subItem:XPortedCode:Events
                         IF !cdeBlock:IsUserDef .AND. inherited:Contains( cdeBlock:Name )
@@ -1305,6 +1309,23 @@ BEGIN NAMESPACE VFPXPorterLib
                 RETURN parentName
             ENDIF
             RETURN baseKey
+
+        /// <summary>
+        /// The VFP native methods that the runtime class for a VFP base class declares as virtual and
+        /// calls itself, so exported code must override them (same name), not wire them by name.
+        /// </summary>
+        /// <param name="baseClassName">The root VFP base class (BASECLASS), e.g. "custom".</param>
+        /// <remarks>
+        /// Phase A of 13_NATIVE_METHODS_EVENTS_PLAN: XSharp.VFP.Custom (constructor calls Init(),
+        /// destructor calls Destroy(); Error() is virtual). ReportListener and the UI classes follow
+        /// when the runtime declares their native methods virtual (phases B and C).
+        /// </remarks>
+        PUBLIC STATIC METHOD GetRuntimeVirtualMethods( baseClassName AS STRING ) AS HashSet<STRING>
+            VAR methods := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
+            IF String.Compare( baseClassName, "custom", TRUE ) == 0
+                methods:UnionWith( <STRING>{ "Init", "Destroy", "Error" } )
+            ENDIF
+            RETURN methods
 
         /// <summary>
         /// Names of the methods declared (user-defined) by the VCX ancestors of a library class.

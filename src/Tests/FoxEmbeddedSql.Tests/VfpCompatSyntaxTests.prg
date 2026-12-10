@@ -12,6 +12,9 @@ USING XSharp.VFP
 
 #include "FoxProSql.xh"
 
+// SQL UDC references are invisible to compile-time variable usage analysis.
+#pragma warnings disable: 9073, 219
+
 CLASS VfpCompatNameHolder
     PUBLIC cAlias := "" AS STRING
     PUBLIC cResultAlias := "" AS STRING
@@ -66,19 +69,13 @@ FUNCTION TestVfpCompatInsertNameExpressionWithColumns() AS VOID
     RETURN
 
 // database!table names a table of a database.
-// The statement does not compile with the current FoxProSql.xh, so it is only
-// built with /p:DefineConstants=VFPCOMPAT_COMPILE_GAPS.
 FUNCTION TestVfpCompatInsertDatabaseQualifiedTable() AS VOID
-#ifdef VFPCOMPAT_COMPILE_GAPS
     VfpCompatCreateCustomers()
+    DbCloseArea("Customers")
     INSERT INTO CompatDb!Customers (CustomerID, CustomerFirstName, IsActive) ;
         VALUES (99, 'DbcBang', .T.)
     SELECT CustomerFirstName, IsActive FROM Customers WHERE CustomerID = 99 INTO CURSOR cVfyBangIns
     VerifyTable(1, "INSERT INTO database!table", TRUE, { {"DbcBang", .T.} })
-#else
-    THROW Exception{"INSERT INTO database!table (...) VALUES (...) does not compile; build with VFPCOMPAT_COMPILE_GAPS to see the error"}
-#endif
-    RETURN
 
 // ----------------------------------------------------------------------------
 // LIKE

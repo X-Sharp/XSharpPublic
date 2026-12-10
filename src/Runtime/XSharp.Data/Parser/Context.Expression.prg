@@ -399,18 +399,45 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
                String.Equals(SELF:Table, "m", StringComparison.OrdinalIgnoreCase) .AND. ;
                (tableAliases == NULL .OR. !tableAliases:ContainsKey(SELF:Table))
 
+    METHOD TryResolveQualifier(tableAliases AS IDictionary<STRING,STRING>, tableName OUT STRING) AS LOGIC
+        tableName := NULL
+        IF String.IsNullOrEmpty(SELF:Table)
+            RETURN FALSE
+        ENDIF
+        IF tableAliases IS SqlAliasScope VAR aliasScope .AND. ;
+           aliasScope:TryResolveQualifiedTable(SELF:Table, OUT tableName, OUT VAR _)
+            RETURN TRUE
+        ENDIF
+        IF tableAliases != NULL
+            IF tableAliases:TryGetValue(SELF:Table, OUT tableName)
+                RETURN TRUE
+            ENDIF
+            FOREACH VAR candidate IN tableAliases:Values
+                IF String.Equals(candidate, SELF:Table, StringComparison.OrdinalIgnoreCase)
+                    tableName := candidate
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ENDIF
+        IF SqlWorkarea.TryGetRdd(SELF:Table) != NULL
+            tableName := SELF:Table
+            RETURN TRUE
+        ENDIF
+        RETURN FALSE
+
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
+        IF !String.IsNullOrEmpty(Table) .AND. !SELF:IsMemoryVariable(tableAliases) .AND. ;
+           !SELF:TryResolveQualifier(tableAliases, OUT VAR _)
+            SELF:RenderString(sb)
+            RETURN
+        ENDIF
         IF Tokens != NULL .AND. Tokens:Count > 0
             sb:Append(Tokens[0]:Leadingws)
         ENDIF
         IF !String.IsNullOrEmpty(Table)
             // If we have a table qualifier, convert TABLE.FIELD to TABLE->FIELD
             LOCAL tableName AS STRING
-            IF tableAliases IS SqlAliasScope VAR aliasScope
-                IF !aliasScope:TryResolveQualifiedTable(Table, OUT tableName, OUT VAR _)
-                    tableName := Table
-                ENDIF
-            ELSEIF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT tableName)
+            IF !SELF:TryResolveQualifier(tableAliases, OUT tableName)
                 tableName := Table
             ENDIF
             sb:Append(tableName)
@@ -453,15 +480,9 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         VAR result := List<STRING>{}
         // If we have a table qualifier, add that table to dependencies
         IF !String.IsNullOrEmpty(Table)
-            LOCAL tableName AS STRING
-            IF tableAliases IS SqlAliasScope VAR aliasScope
-                IF !aliasScope:TryResolveQualifiedTable(Table, OUT tableName, OUT VAR _)
-                    tableName := Table
-                ENDIF
-            ELSEIF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT tableName)
-                tableName := Table
+            IF SELF:TryResolveQualifier(tableAliases, OUT VAR tableName)
+                result:Add(tableName)
             ENDIF
-            result:Add(tableName)
         ELSEIF tableAliases IS SqlAliasScope VAR aliasScope
             VAR ambiguousTables := List<STRING>{}
             IF aliasScope:TryResolveUnqualifiedTable(Name, OUT VAR scopedTable, OUT VAR _, FALSE, ambiguousTables)

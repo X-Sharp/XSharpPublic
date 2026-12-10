@@ -270,10 +270,11 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             IF aliasScope:TryResolveField(nameExpr, OUT VAR _, OUT VAR scopeDepth, FALSE)
                 RETURN scopeDepth == 0
             ENDIF
-            RETURN !String.IsNullOrEmpty(nameExpr:Table)
+            RETURN !String.IsNullOrEmpty(nameExpr:Table) .AND. ;
+                   nameExpr:TryResolveQualifier(context:TableAliases, OUT VAR _)
         ENDIF
         IF !String.IsNullOrEmpty(nameExpr:Table)
-            RETURN TRUE
+            RETURN nameExpr:TryResolveQualifier(context:TableAliases, OUT VAR _)
         ENDIF
         IF selectCtx == NULL .OR. selectCtx:TableList == NULL
             RETURN FALSE

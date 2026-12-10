@@ -11,6 +11,3 @@
 [P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects, plus randomized optimized-versus-baseline tests.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [P2][SELECT] Make predicate errors consistent across WHERE, HAVING, and JOIN evaluation paths.
-[P1][SELECT] Resolve var.property in SQL expressions as a property access when the left part is not an open alias or a table of the query; VFP 9 returns 277.50 for score * oHolder.Multiplier, X# raises Invalid fieldname MULTIPLIER (VfpCompat ColumnObjectPropertyOfLocal, JoinObjectPropertyInExpression).
-[P2][DDL/DML] Accept database!table in INSERT INTO; the FoxProSql.xh INSERT rules accept only a single name or a name expression, so the statement does not compile (VfpCompat InsertDatabaseQualifiedTable).
-[P2][DDL/DML] Make CREATE DATABASE open the new database and make it current, and OPEN DATABASE make the opened database current, as VFP 9 does; without it a following CREATE TABLE creates a free table with truncated field names (VfpCompat CreateAndOpenDatabaseMakeItCurrent).

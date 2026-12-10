@@ -10,6 +10,9 @@ USING XSharp.VFP
 
 #include "FoxProSql.xh"
 
+// The SQL UDC binds field names at runtime, outside the compiler's local scope analysis.
+#pragma warnings disable: 9073
+
 FUNCTION TestVfpCompatInsertColumnList() AS VOID
     VfpCompatCreateContacts()
     INSERT INTO Contacts (id, lastname, firstname, city, country, active) ;

@@ -36,10 +36,13 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcManager.Open/*" />
         STATIC METHOD Open(cFileName as STRING, lShared as LOGIC, lReadOnly as LOGIC,lValidate AS LOGIC) AS LOGIC
-            IF DbcManager.FindDatabase(cFileName) != NULL_OBJECT
-                RETURN FALSE
+            VAR existing := DbcManager.FindDatabase(cFileName)
+            IF existing != NULL_OBJECT
+                DbcManager.Activate(existing)
+                RETURN TRUE
             ENDIF
-            RETURN DbcManager.DoForDatabase({ =>
+            LOCAL opened AS LOGIC
+            opened := DbcManager.DoForDatabase({ =>
                 local lOk := FALSE as LOGIC
                 lOk := CoreDb.UseArea(TRUE, "DBFVFP",cFileName, "", lShared,lReadOnly)
                 local oValue := NULL as OBJECT
@@ -70,6 +73,13 @@ BEGIN NAMESPACE XSharp.RDD
                 ENDIF
                 RETURN lOk
                 })
+            IF opened
+                VAR database := DbcManager.FindDatabase(cFileName)
+                IF database != NULL_OBJECT
+                    DbcManager.Activate(database)
+                ENDIF
+            ENDIF
+            RETURN opened
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcManager.ValidateStructure/*" />
         STATIC METHOD ValidateStructure() AS LOGIC
@@ -807,8 +817,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcManager.FindDatabase/*" />
         STATIC METHOD FindDatabase(cFileName as STRING) AS DbcDatabase
+            LOCAL normalizedFileName := System.IO.Path.GetFullPath(cFileName) AS STRING
             FOREACH var oDb in Databases
-                IF String.Compare(oDb:FileName, cFileName, TRUE) == 0
+                IF String.Compare(System.IO.Path.GetFullPath(oDb:FileName), normalizedFileName, TRUE) == 0
                     RETURN oDb
                 ENDIF
             NEXT
@@ -861,7 +872,8 @@ BEGIN NAMESPACE XSharp.RDD
             IF FindDatabase(cFileName) != NULL_OBJECT
                 RETURN FALSE
             ENDIF
-            RETURN DbcManager.DoForDatabase({ =>
+            LOCAL created AS LOGIC
+            created := DbcManager.DoForDatabase({ =>
                 LOCAL lOk as LOGIC
                 LOCAL lOpen AS LOGIC
                 LOCAL cIndex as STRING
@@ -906,6 +918,10 @@ BEGIN NAMESPACE XSharp.RDD
                 ENDIF
                 RETURN lOk
                 })
+            IF !created
+                RETURN FALSE
+            ENDIF
+            RETURN DbcManager.Open(cFileName, FALSE, FALSE, FALSE)
 
 
         PRIVATE STATIC METHOD _writeRecord(data AS OBJECT[], preserveLocks := FALSE AS LOGIC) AS VOID

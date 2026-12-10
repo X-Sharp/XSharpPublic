@@ -563,7 +563,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         if (_par.Modifiers != null)
                         {
                             string mod = "";
-                            foreach (var m in _par.Modifiers._Tokens)
+                            foreach (var m in ParameterModifierTokens(_par.Modifiers, withExtensionSelf: false))
                             {
                                 if (m.Type != XP.AS)
                                     mod += m.Text + " ";
@@ -3702,7 +3702,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var id = context.Id.Get<SyntaxToken>();
             // check for a property with a just a set accessor and no get accessor
             // when its body is empty then we cannot generate a property so we have to add
-            // the get accessor as well
+            // the get accessor as well (it is added to the accessor list below; _LineAccessors stays as parsed)
+            XP.PropertyLineAccessorContext generatedGet = null;
             if (!isInInterface)
             {
                 if (context._LineAccessors?.Count == 1)
@@ -3723,7 +3724,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             semicolonToken: SyntaxFactory.SemicolonToken);
                         decl = decl.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.WRN_GeneratingGetAccessor));
                         newAccessor.Put(decl);
-                        context._LineAccessors.Add(newAccessor);
+                        generatedGet = newAccessor;
                     }
                 }
             }
@@ -3758,7 +3759,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             else if (context._LineAccessors != null && context._LineAccessors.Count > 0)
             {
-                list = MakeList<AccessorDeclarationSyntax>(context._LineAccessors);
+                IEnumerable<XP.PropertyLineAccessorContext> lineAccessors = context._LineAccessors;
+                if (generatedGet != null)
+                {
+                    lineAccessors = lineAccessors.Append(generatedGet);
+                }
+                list = MakeList<AccessorDeclarationSyntax>(lineAccessors);
             }
             else
             {
@@ -4228,11 +4234,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         protected void removeAttribute(XP.AttributesContext attributes, string attributeName)
         {
+            // the attribute is marked as removed (ExitAttributeBlock leaves it out); the attribute contexts stay
             bool found = false;
             foreach (var attrBlock in attributes._AttrBlk)
             {
                 foreach (var attr in attrBlock._Attributes)
                 {
+                    if (attr.Removed)
+                    {
+                        continue;
+                    }
                     var name = attr.Name.GetText();
                     var pos = name.LastIndexOf('.');
                     if (pos > 0)
@@ -4240,7 +4251,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     if (XSharpString.Equals(name, attributeName) ||
                         XSharpString.Equals(name, attributeName + "Attribute"))
                     {
-                        attrBlock._Attributes.Remove(attr);
+                        attr.Removed = true;
                         found = true;
                         break;
                     }
@@ -4329,13 +4340,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         if (hasAttribute(attributes, "Extension"))
                         {
                             hasExtensionAttribute = true;
-                            var par = context.ParamList._Params[0];
-                            par.Self = new XSharpToken(XSharpLexer.SELF, "SELF");
-                            hasSelf = true;
-                            par.Modifiers._Tokens.Add(par.Self);
-                            ExitParameterDeclMods(par.Modifiers);
-                            ExitParameter(par);
-                            ExitParameterList(context.ParamList);
+                            // the first parameter already got SELF in EnterParameter (not when it has no type)
+                            hasSelf = context.ParamList._Params[0].ExtensionSelf != null;
                             removeAttribute(context.Attributes, "Extension");
                             attributes = getAttributes(context.Attributes);
                         }
@@ -4445,7 +4451,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (context.ParamList != null && context.ParamList._Params.Count > 0)
             {
                 var par = context.ParamList._Params[0];
-                if (par.Modifiers != null && par.Modifiers._Tokens.Any(t => t.Type == XSharpParser.SELF))
+                if (par.Modifiers != null && ParameterModifierTokens(par.Modifiers).Any(t => t.Type == XSharpParser.SELF))
                 {
                     if (context.Modifiers is null || !context.Modifiers._Tokens.Any(t => t.Type == XSharpParser.STATIC))
                     {
@@ -4863,6 +4869,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var attributes = _pool.AllocateSeparated<AttributeSyntax>();
             foreach (var attrCtx in context._Attributes)
             {
+                if (attrCtx.Removed)
+                {
+                    continue;
+                }
                 if (attributes.Count > 0)
                 {
                     attributes.AddSeparator(SyntaxFactory.CommaToken);
@@ -5174,14 +5184,6 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _pool.Free(@params);
         }
 
-        public override void EnterParameter([NotNull] XP.ParameterContext context)
-        {
-            if (context.Self != null)
-            {
-                context.Modifiers._Tokens.Add(context.Self);
-            }
-        }
-
         protected XP.DatatypeContext _getNextParameterDataType([NotNull] XP.ParameterContext context)
         {
             var list = (XP.ParameterListContext)context.Parent;
@@ -5209,6 +5211,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return type;
         }
 
+        public override void EnterParameter([NotNull] XP.ParameterContext context)
+        {
+            // The first parameter of a method with [Extension] and without SELF gets SELF. The attributes of the method
+            // are already transformed here; ExitMethod removes the attribute.
+            if (context.Self == null && context.Modifiers != null &&
+                context.Parent is XP.ParameterListContext list && list._Params.Count > 0 && list._Params[0] == context &&
+                list.Parent?.Parent is XP.MethodContext method && method.ParamList == list && !method.Data.IsProperty &&
+                method.Attributes != null && hasAttribute(getAttributes(method.Attributes), "Extension"))
+            {
+                context.ExtensionSelf = new XSharpToken(XSharpLexer.SELF, "SELF");
+            }
+        }
+
         public override void ExitParameter([NotNull] XP.ParameterContext context)
         {
             bool hasParamArrayAttribute = false;
@@ -5219,15 +5234,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 hasParamArrayAttribute = true;
                 removeAttribute(context.Attributes, "ParamArray");
                 attributeList = getAttributes(context.Attributes);
-                foreach (XSharpToken t in context.Modifiers._Tokens)
-                {
-                    // replace any AS, IS, REF or OUT with PARAMS. Leave CONST
-                    if (t.Type != XP.CONST)
-                    {
-                        t.Type = XP.PARAMS;
-                        t.Text = "PARAMS";
-                    }
-                }
+                // any AS, IS, REF or OUT becomes PARAMS, CONST stays (see ParameterModifierTokens)
+                context.Modifiers.IsParams = true;
                 ExitParameterDeclMods(context.Modifiers);
             }
 
@@ -5244,7 +5252,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             type.XCanBeVoStruct = true;
             if (context.Modifiers != null && context.Modifiers._Tokens != null)
             {
-                foreach (var token in context.Modifiers._Tokens)
+                foreach (var token in ParameterModifierTokens(context.Modifiers))
                 {
                     if (token.Type == XP.IS)
                     {
@@ -5349,6 +5357,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             SyntaxListBuilder modifiers = _pool.Allocate();
             AddUniqueModifiers(modifiers, context._Tokens, false, false);
+            if (context.ExternToken != null)
+            {
+                AddUniqueModifiers(modifiers, new[] { context.ExternToken }, false, false);
+            }
             // STATIC FUNCTION is implemented as INTERNAL and will be moved to a special class
             if (modifiers.Any((int)SyntaxKind.StaticKeyword))
             {
@@ -5417,10 +5429,41 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _pool.Free(modifiers);
         }
 
+        private static readonly XSharpToken s_paramsToken = new XSharpToken(XP.PARAMS, "PARAMS");
+        private static readonly XSharpToken s_internalToken = new XSharpToken(XSharpLexer.INTERNAL, "INTERNAL");
+
+        /// <summary>
+        /// The modifier tokens of a parameter: the source tokens, then SELF (from the source or added for [Extension]). With
+        /// [ParamArray] every token except CONST reads as PARAMS. The source tokens are not changed.
+        /// Without <paramref name="withExtensionSelf"/> only a SELF from the source is included (for __SIG__, which is
+        /// expanded inside the method body, before the [Extension] attribute was handled).
+        /// </summary>
+        protected static List<IToken> ParameterModifierTokens(XP.ParameterDeclModsContext context, bool withExtensionSelf = true)
+        {
+            var tokens = new List<IToken>(context._Tokens);
+            var par = context.Parent as XP.ParameterContext;
+            var self = withExtensionSelf ? par?.SelfToken : par?.Self;
+            if (self != null)
+            {
+                tokens.Add(self);
+            }
+            if (context.IsParams)
+            {
+                for (int i = 0; i < tokens.Count; i++)
+                {
+                    if (tokens[i].Type != XP.CONST)
+                    {
+                        tokens[i] = s_paramsToken;
+                    }
+                }
+            }
+            return tokens;
+        }
+
         public override void ExitParameterDeclMods([NotNull] XP.ParameterDeclModsContext context)
         {
             SyntaxListBuilder modifiers = _pool.Allocate();
-            foreach (var m in context._Tokens)
+            foreach (var m in ParameterModifierTokens(context))
             {
                 if (m.Type != XP.AS && m.Type != XP.IS)
                     modifiers.AddCheckUnique(m.SyntaxKeyword());
@@ -5432,17 +5475,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitVotypeModifiers([NotNull] XP.VotypeModifiersContext context)
         {
+            // STATIC VOSTRUCT/UNION is INTERNAL; the source tokens stay
             IList<IToken> tokens = context._Tokens;
             if (tokens != null)
             {
-                foreach (XSharpToken t in tokens)
-                {
-                    if (t.Type == XSharpLexer.STATIC)
-                    {
-                        t.Type = XSharpLexer.INTERNAL;
-                        t.Text = "INTERNAL";
-                    }
-                }
+                tokens = tokens.Select(t => t.Type == XSharpLexer.STATIC ? s_internalToken : t).ToList();
             }
 
             HandleDefaultTypeModifiers(context, tokens, true);
@@ -5750,7 +5787,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             //context.Data.MustBeVoid = context.T.Type == XP.PROCEDURE;
             if (context.Modifiers != null && _tokenFactory != null)
             {
-                context.Modifiers._Tokens.Add(_tokenFactory.Create(XP.EXTERN, ""));
+                // read after the source modifiers in ExitFuncprocModifiers; the source tokens stay
+                context.Modifiers.ExternToken = _tokenFactory.Create(XP.EXTERN, "");
             }
         }
 

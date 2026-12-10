@@ -979,6 +979,293 @@ FUNCTION TestDeleteCascadeRollback() AS VOID
     Xunit.Assert.False(Deleted())
     RETURN
 
+FUNCTION TestSelfReferentialRi() AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "self_ri.dbc")
+    Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
+    Xunit.Assert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("self_ri")
+    CREATE TABLE self_ri_parent (id I PRIMARY KEY)
+
+    CREATE TABLE self_insert (id I PRIMARY KEY, parent_id I NULL REFERENCES self_ri_parent)
+    INSERT INTO self_insert VALUES (1, NULL)
+    INSERT INTO self_insert VALUES (8, NULL)
+    DELETE FROM self_insert WHERE id = 8
+    VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+    VAR insertTable := database:FindTable("self_insert")
+    SetSelfRelation(insertTable, "IIR")
+    insertTable:Properties:Add(XSharp.RDD.DatabasePropertyType.InsertTrigger, "__ri_insert_self_insert()")
+    insertTable:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_self_insert()")
+    VAR databaseDirectory := System.IO.Path.GetDirectoryName(databasePath)
+    VAR insertPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, insertTable:Path))
+    USE IN self_insert
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", insertPath, "self_insert", FALSE, FALSE))
+    INSERT INTO self_insert VALUES (2, 1)
+    FOREACH VAR invalidParent IN <INT>{8, 99}
+        LOCAL rejected := FALSE AS LOGIC
+        TRY
+            INSERT INTO self_insert VALUES (invalidParent + 10, invalidParent)
+        CATCH AS Error
+            rejected := TRUE
+        END TRY
+        Xunit.Assert.True(rejected, "Self-referential Restrict Insert should reject a missing or deleted parent")
+    NEXT
+    LOCAL nullRejected := FALSE AS LOGIC
+    TRY
+        INSERT INTO self_insert VALUES (30, NULL)
+    CATCH AS Error
+        nullRejected := TRUE
+    END TRY
+    Xunit.Assert.True(nullRejected, "Self-referential Restrict Insert should preserve NULL-key behavior")
+    Xunit.Assert.Equal("SELF_INSERT", Alias(), StringComparer.OrdinalIgnoreCase)
+    AssertNoRiCascadeWorkareas()
+    USE IN self_insert
+
+    CREATE TABLE self_restrict (id I PRIMARY KEY, parent_id I NULL REFERENCES self_ri_parent)
+    INSERT INTO self_restrict VALUES (1, NULL)
+    INSERT INTO self_restrict VALUES (2, 1)
+    INSERT INTO self_restrict VALUES (3, 2)
+    INSERT INTO self_restrict VALUES (4, NULL)
+    INSERT INTO self_restrict VALUES (5, 4)
+    DELETE FROM self_restrict WHERE id = 5
+    VAR restrictTable := database:FindTable("self_restrict")
+    SetSelfRelation(restrictTable, "RRI")
+    restrictTable:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_self_restrict()")
+    restrictTable:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_self_restrict()")
+    VAR restrictPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, restrictTable:Path))
+    USE IN self_restrict
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", restrictPath, "self_restrict", FALSE, FALSE))
+    SELECT self_restrict
+    LOCAL rejectedUpdate := FALSE AS LOGIC
+    TRY
+        UPDATE self_restrict SET id = 9 WHERE id = 1
+    CATCH AS Error
+        rejectedUpdate := TRUE
+    END TRY
+    Xunit.Assert.True(rejectedUpdate, "A referenced self key update should be restricted")
+    LOCAL rejectedDelete := FALSE AS LOGIC
+    TRY
+        DELETE FROM self_restrict WHERE id = 1
+    CATCH AS Error
+        rejectedDelete := TRUE
+    END TRY
+    Xunit.Assert.True(rejectedDelete, "A self key with live children should be restricted")
+    Xunit.Assert.True(DbSetOrder("id"))
+    Xunit.Assert.True(DbSeek(1))
+    VAR restrictArea := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+    RuntimeState.LastRddError := NULL
+    Xunit.Assert.False(restrictArea:PutValue(1, 9), "Direct RDD updates should enforce self Restrict Update")
+    RuntimeState.LastRddError := NULL
+    Xunit.Assert.False(restrictArea:Delete(), "Direct RDD deletes should enforce self Restrict Delete")
+    RuntimeState.LastRddError := NULL
+    UPDATE self_restrict SET id = 40 WHERE id = 4
+    DELETE FROM self_restrict WHERE id = 40
+    Xunit.Assert.True(DbSeek(1))
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    Xunit.Assert.False(Deleted())
+    AssertNoRiCascadeWorkareas()
+    USE IN self_restrict
+
+    CREATE TABLE self_update (id I PRIMARY KEY, parent_id I NULL REFERENCES self_ri_parent, note M)
+    INSERT INTO self_update VALUES (1, NULL, "root")
+    INSERT INTO self_update VALUES (2, 1, "child")
+    INSERT INTO self_update VALUES (3, 2, "grandchild")
+    INSERT INTO self_update VALUES (4, 1, "sibling")
+    INSERT INTO self_update VALUES (6, 6, "self")
+    VAR updateTable := database:FindTable("self_update")
+    SetSelfRelation(updateTable, "CII")
+    updateTable:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_self_update()")
+    VAR updatePath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, updateTable:Path))
+    USE IN self_update
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", updatePath, "self_update", FALSE, FALSE))
+    SELECT self_update
+    GO 4
+    VAR updateArea := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+    VAR previousWorkarea := RuntimeState.Workareas:CurrentWorkareaNO
+    UPDATE self_update SET id = 10, note = "root changed" WHERE id = 1
+    Xunit.Assert.Equal(previousWorkarea, RuntimeState.Workareas:CurrentWorkareaNO)
+    Xunit.Assert.True(Object.ReferenceEquals(updateArea, RuntimeState.Workareas:CurrentWorkarea))
+    GO 1
+    Xunit.Assert.Equal(10, (INT)FieldGet(1))
+    Xunit.Assert.Equal("root changed", ((STRING)FieldGet(3)):TrimEnd())
+    GO 2
+    Xunit.Assert.Equal(10, (INT)FieldGet(2))
+    GO 3
+    Xunit.Assert.Equal(2, (INT)FieldGet(2))
+    GO 4
+    Xunit.Assert.Equal(10, (INT)FieldGet(2))
+    GO 5
+    Xunit.Assert.Equal(6, (INT)FieldGet(1))
+    VAR selfRecord := updateArea:RecNo
+    VAR selfUpdateArea := RuntimeState.Workareas:CurrentWorkarea
+    Xunit.Assert.True(selfUpdateArea:PutValue(1, 60), "Direct RDD updates should cascade self references")
+    Xunit.Assert.Equal(selfRecord, updateArea:RecNo)
+    Xunit.Assert.Equal(60, (INT)FieldGet(2))
+    GO 2
+    VAR directUpdateArea := RuntimeState.Workareas:CurrentWorkarea
+    Xunit.Assert.True(directUpdateArea:PutValue(1, 20), "Direct RDD parent updates should cascade to self children")
+    GO 3
+    Xunit.Assert.Equal(20, (INT)FieldGet(2))
+    AssertNoRiCascadeWorkareas()
+    USE IN self_update
+
+    CREATE TABLE self_update_fail (id I PRIMARY KEY, parent_id I NULL REFERENCES self_ri_parent, note M, CHECK parent_id != 9)
+    INSERT INTO self_update_fail VALUES (1, NULL, "before")
+    INSERT INTO self_update_fail VALUES (2, 1, "child")
+    INSERT INTO self_update_fail VALUES (3, 1, "sibling")
+    VAR failUpdateTable := database:FindTable("self_update_fail")
+    SetSelfRelation(failUpdateTable, "CII")
+    failUpdateTable:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_self_update_fail()")
+    VAR failUpdatePath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, failUpdateTable:Path))
+    USE IN self_update_fail
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", failUpdatePath, "self_update_fail", FALSE, FALSE))
+    LOCAL cascadeUpdateRejected := FALSE AS LOGIC
+    TRY
+        UPDATE self_update_fail SET id = 9, note = "changed" WHERE id = 1
+    CATCH AS Error
+        cascadeUpdateRejected := TRUE
+    END TRY
+    Xunit.Assert.True(cascadeUpdateRejected, "A self cascade failing a child CHECK should reject the root update")
+    GO 1
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    Xunit.Assert.Equal("before", ((STRING)FieldGet(3)):TrimEnd())
+    GO 2
+    Xunit.Assert.Equal(1, (INT)FieldGet(2))
+    GO 3
+    Xunit.Assert.Equal(1, (INT)FieldGet(2))
+    Xunit.Assert.False(System.IO.File.Exists(databasePath + ".xsharp-txn"))
+    AssertNoRiCascadeWorkareas()
+    USE IN self_update_fail
+
+    CREATE TABLE self_char_parent (code C(4) PRIMARY KEY)
+    CREATE TABLE self_char (code C(4) PRIMARY KEY, parent C(6) NULL REFERENCES self_char_parent TAG code)
+    INSERT INTO self_char VALUES ("AB", NULL)
+    INSERT INTO self_char VALUES ("CD", "AB")
+    INSERT INTO self_char VALUES ("EF", "CD")
+    INSERT INTO self_char VALUES ("GH", "GH")
+    VAR charTable := database:FindTable("self_char")
+    SetSelfRelation(charTable, "CII", "code")
+    charTable:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_self_char()")
+    VAR charPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, charTable:Path))
+    USE IN self_char
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", charPath, "self_char", FALSE, FALSE))
+    UPDATE self_char SET code = "XY" WHERE code = "AB"
+    GO 1
+    Xunit.Assert.Equal("XY", ((STRING)FieldGet(1)):TrimEnd())
+    GO 2
+    Xunit.Assert.Equal("XY", ((STRING)FieldGet(2)):TrimEnd())
+    GO 3
+    Xunit.Assert.Equal("CD", ((STRING)FieldGet(2)):TrimEnd())
+    UPDATE self_char SET code = "QR" WHERE code = "GH"
+    GO 4
+    Xunit.Assert.Equal("QR", ((STRING)FieldGet(1)):TrimEnd())
+    Xunit.Assert.Equal("QR", ((STRING)FieldGet(2)):TrimEnd())
+    AssertNoRiCascadeWorkareas()
+    USE IN self_char
+
+    CREATE TABLE self_delete (id I PRIMARY KEY, parent_id I NULL REFERENCES self_ri_parent)
+    INSERT INTO self_delete VALUES (1, NULL)
+    INSERT INTO self_delete VALUES (2, 1)
+    INSERT INTO self_delete VALUES (3, 2)
+    INSERT INTO self_delete VALUES (4, 1)
+    INSERT INTO self_delete VALUES (10, 11)
+    INSERT INTO self_delete VALUES (11, 10)
+    INSERT INTO self_delete VALUES (20, 20)
+    VAR deleteTable := database:FindTable("self_delete")
+    SetSelfRelation(deleteTable, "ICI")
+    deleteTable:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_self_delete()")
+    VAR deletePath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, deleteTable:Path))
+    USE IN self_delete
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", deletePath, "self_delete", FALSE, FALSE))
+    SELECT self_delete
+    GO 7
+    VAR deleteArea := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+    DELETE FROM self_delete WHERE id = 1
+    Xunit.Assert.Equal("SELF_DELETE", Alias(), StringComparer.OrdinalIgnoreCase)
+    Xunit.Assert.True(Object.ReferenceEquals(deleteArea, RuntimeState.Workareas:CurrentWorkarea))
+    FOR LOCAL recordNumber := 1 AS DWORD TO 4u
+        GO recordNumber
+        Xunit.Assert.True(Deleted(), "A descendant of a deleted self parent should be deleted")
+    NEXT
+    DELETE FROM self_delete WHERE id = 10
+    GO 5
+    Xunit.Assert.True(Deleted(), "A self cascade should terminate and delete a two-row cycle")
+    GO 6
+    Xunit.Assert.True(Deleted())
+    Xunit.Assert.True(DbSeek(20))
+    VAR deleteRecord := deleteArea:RecNo
+    Xunit.Assert.True(deleteArea:Delete(), "Direct RDD self-delete should cascade")
+    Xunit.Assert.Equal(deleteRecord, deleteArea:RecNo)
+    GO 7
+    Xunit.Assert.True(Deleted(), "A self cascade should delete a self-referencing row once")
+    AssertNoRiCascadeWorkareas()
+    USE IN self_delete
+
+    CREATE TABLE self_delete_rollback (id I PRIMARY KEY, cpid I NULL REFERENCES self_ri_parent, ;
+        rpid I NULL REFERENCES self_ri_parent)
+    INSERT INTO self_delete_rollback VALUES (1, NULL, NULL)
+    INSERT INTO self_delete_rollback VALUES (2, 1, NULL)
+    INSERT INTO self_delete_rollback VALUES (3, 1, NULL)
+    INSERT INTO self_delete_rollback VALUES (4, 3, 3)
+    VAR rollbackTable := database:FindTable("self_delete_rollback")
+    FOREACH VAR relation IN rollbackTable:Relations
+        relation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedTable, rollbackTable:ObjectName)
+        relation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedTag, "id")
+        IF String.Equals(relation:ChildTag, "cpid", StringComparison.OrdinalIgnoreCase)
+            relation:RIInfo := "ICI"
+        ELSEIF String.Equals(relation:ChildTag, "rpid", StringComparison.OrdinalIgnoreCase)
+            relation:RIInfo := "IRI"
+        ENDIF
+    NEXT
+    rollbackTable:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_self_delete_rollback()")
+    VAR rollbackPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, rollbackTable:Path))
+    USE IN self_delete_rollback
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", rollbackPath, "self_delete_rollback", FALSE, FALSE))
+    LOCAL cascadeDeleteRejected := FALSE AS LOGIC
+    TRY
+        DELETE FROM self_delete_rollback WHERE id = 1
+    CATCH AS Error
+        cascadeDeleteRejected := TRUE
+    END TRY
+    Xunit.Assert.True(cascadeDeleteRejected, "A descendant Restrict rule should fail the self cascade")
+    FOR LOCAL recordNumber := 1 AS DWORD TO 4u
+        GO recordNumber
+        Xunit.Assert.False(Deleted(), "A failed self cascade should roll back earlier descendant deletes")
+    NEXT
+    Xunit.Assert.False(System.IO.File.Exists(databasePath + ".xsharp-txn"))
+    AssertNoRiCascadeWorkareas()
+    USE IN self_delete_rollback
+
+    CREATE TABLE self_deep (id I PRIMARY KEY, parent_id I NULL REFERENCES self_ri_parent)
+    INSERT INTO self_deep VALUES (1, NULL)
+    FOR LOCAL key := 2 AS INT TO 1200
+        INSERT INTO self_deep VALUES (key, key - 1)
+    NEXT
+    VAR deepTable := database:FindTable("self_deep")
+    SetSelfRelation(deepTable, "ICI")
+    deepTable:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_self_deep()")
+    VAR deepPath := System.IO.Path.GetFullPath(System.IO.Path.Combine(databaseDirectory, deepTable:Path))
+    USE IN self_deep
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", deepPath, "self_deep", FALSE, FALSE))
+    DELETE FROM self_deep WHERE id = 1
+    LOCAL liveRecords := 0 AS INT
+    FOR LOCAL recordNumber := 1 AS DWORD TO 1200u
+        GO recordNumber
+        IF !Deleted()
+            liveRecords++
+        ENDIF
+    NEXT
+    Xunit.Assert.Equal(0, liveRecords)
+    AssertNoRiCascadeWorkareas()
+    RETURN
+
+FUNCTION SetSelfRelation(table AS XSharp.RDD.DbcTable, policy AS STRING, parentTag := "id" AS STRING) AS VOID
+    FOREACH VAR relation IN table:Relations
+        relation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedTable, table:ObjectName)
+        relation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedTag, parentTag)
+        relation:RIInfo := policy
+    NEXT
+    RETURN
+
 FUNCTION AssertNoRiCascadeWorkareas() AS VOID
     FOREACH VAR number IN RuntimeState.DataSession:OpenAliases:Values
         IF RuntimeState.DataSession:GetRDD(number) IS XSharp.RDD.DBFVFP VAR area

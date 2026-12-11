@@ -45,6 +45,16 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN _tags
 
+        INTERNAL METHOD FindTagPage(tagName AS STRING) AS DWORD
+            FOR VAR index := 0 TO SELF:NumKeys - 1
+                VAR bytes := SELF:GetKey(index)
+                VAR name := SELF:RDD:_GetString(bytes, 0, bytes:Length):TrimEnd(<CHAR>{'\0'}):Trim()
+                IF String.Equals(name, tagName, StringComparison.OrdinalIgnoreCase)
+                    RETURN SELF:GetRecno(index)
+                ENDIF
+            NEXT
+            THROW Error{"Missing index tag: " + tagName}
+
         INTERNAL PROPERTY Tags AS IList<CdxTag> GET _tags
 
         INTERNAL OVERRIDE METHOD Initialize(keyLength AS WORD) AS VOID
@@ -96,10 +106,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 LOCAL action := SELF:Add(tag:Header:PageNo, bytes) AS CdxAction
                 IF action:Type == CdxActionType.ExpandRecnos
                     VAR leaves := SELF:GetKeys()
-                    LOCAL stream    AS Stream
-                    LOCAL fileSize  AS DWORD
-                    stream   := FGetStream(_bag:_hFile)
-                    fileSize := (DWORD) stream:Length
+                    VAR fileSize := (DWORD)_bag:Stream:Length
                     SELF:SetRecordBits(fileSize)
                     SELF:SetKeys(leaves, 0, leaves:Count)
                     action := SELF:Add(tag:Header:PageNo, bytes)

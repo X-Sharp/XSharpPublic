@@ -190,6 +190,34 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:GoTop()
             RETURN TRUE
 
+        INTERNAL METHOD CopyForTransactionRebuild(bag AS CdxOrderBag) AS CdxTag
+            VAR copy := CdxTag{bag}
+            copy:_orderName := SELF:_orderName
+            copy:_KeyExpr := SELF:_KeyExpr
+            copy:_ForExpr := SELF:_ForExpr
+            copy:_keySize := SELF:_keySize
+            copy:_Unique := SELF:_Unique
+            copy:_Custom := SELF:_Custom
+            copy:_Conditional := SELF:_Conditional
+            copy:_Descending := SELF:_Descending
+            copy:_NullableKey := SELF:_NullableKey
+            copy:_Ansi := SELF:_Ansi
+            copy:Candidate := SELF:Candidate
+            copy:_Collation := SELF:_Collation
+            IF !copy:EvaluateExpressions(FALSE)
+                THROW Error{"Could not compile index tag " + SELF:OrderName}
+            ENDIF
+            copy:AllocateBuffers()
+            RETURN copy
+
+        INTERNAL METHOD RebindTransactionHeader(pageNumber AS DWORD) AS VOID
+            IF SELF:_Header:PageNo != pageNumber
+                SELF:Page := pageNumber
+                SELF:_Header := CdxTagHeader{SELF:_bag, pageNumber, SELF:OrderName, SELF}
+            ENDIF
+            SELF:RefreshFromHeader()
+            RETURN
+
         INTERNAL METHOD RefreshFromHeader() AS VOID
             SELF:_Header:Read()
             SELF:_rootPage := SELF:_Header:RootPage

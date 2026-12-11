@@ -496,6 +496,14 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         RuntimeState.SetDataSession(ds2)
                         INSERT INTO iso2 VALUES (3, "three_ds2", "m3_ds2")
                         RuntimeState.SetDataSession(ds1)
+                        RuntimeState.LastRddError := NULL
+                        TRY
+                            XunitAssert.False(Seek(10, "iso1", "id"))
+                            XunitAssert.NotNull(RuntimeState.LastRddError)
+                        CATCH ex AS Error
+                            XunitAssert.Contains("committed index changed", ex:Message)
+                        END TRY
+                        XunitAssert.Equal(1, TxnLevel())
                     END TRANSACTION
 
                     XunitAssert.True(Seek(10, "iso1", "id"))
@@ -790,6 +798,62 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     XunitAssert.True(DbPack())
                     XunitAssert.True(DbZap())
                 ROLLBACK
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD ReindexStagesAllBagsAndSurvivesNestedRollback() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                OpenTestDbc("reindex_db")
+                CREATE TABLE rebuild_rows (id I PRIMARY KEY, weight I)
+                INSERT INTO rebuild_rows VALUES (1, 10)
+                INSERT INTO rebuild_rows VALUES (2, 20)
+                INDEX ON weight TAG weight OF weights.cdx
+                VAR tablePath := Path.Combine(SetDefault(), "rebuild_rows.dbf")
+                BEGIN TRANSACTION
+                    UPDATE rebuild_rows SET id = 4, weight = 40 WHERE id = 1
+                    BEGIN TRANSACTION
+                        UPDATE rebuild_rows SET id = 5, weight = 50 WHERE id = 4
+                        DbSelectArea("rebuild_rows")
+                        XunitAssert.True(OrdListRebuild())
+                        XunitAssert.True(Seek(50, "rebuild_rows", "weight"))
+                    ROLLBACK
+                    XunitAssert.False(Seek(50, "rebuild_rows", "weight"))
+                    XunitAssert.True(Seek(40, "rebuild_rows", "weight"))
+                    XunitAssert.True(OrdListRebuild())
+                    UPDATE rebuild_rows SET weight = 41 WHERE id = 4
+                END TRANSACTION
+                DbCloseArea("rebuild_rows")
+                DbUseArea(TRUE, "DBFVFP", tablePath, "rebuild_rows", FALSE, FALSE)
+                XunitAssert.True(Seek(4, "rebuild_rows", "id"))
+                XunitAssert.True(OrdListAdd(Path.Combine(SetDefault(), "weights.cdx")))
+                XunitAssert.True(Seek(41, "rebuild_rows", "weight"))
+                XunitAssert.False(Seek(50, "rebuild_rows", "weight"))
+                VAR journal := TYPEOF(XSharp.RDD.DBFVFP):Assembly:GetType("XSharp.RDD.VfpCommitJournal", TRUE)
+                VAR hook := journal:GetMethod("SetCommitFault", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                BEGIN TRANSACTION
+                    UPDATE rebuild_rows SET id = 6, weight = 60 WHERE id = 4
+                    XunitAssert.True(OrdListRebuild())
+                SetCommitFault(hook, { fileName, restoring =>
+                    IF !restoring .AND. String.Equals(Path.GetFileName(fileName), "weights.cdx", StringComparison.OrdinalIgnoreCase)
+                        THROW IOException{"Injected nonstructural CDX publication failure"}
+                    ENDIF
+                })
+                TRY
+                    XunitAssert.Throws<IOException>({ =>
+                        END TRANSACTION
+                    })
+                FINALLY
+                    SetCommitFault(hook, NULL)
+                END TRY
+                XunitAssert.Equal(0, TxnLevel())
+                DbCloseArea("rebuild_rows")
+                DbUseArea(TRUE, "DBFVFP", tablePath, "rebuild_rows", FALSE, FALSE)
+                XunitAssert.True(OrdListAdd(Path.Combine(SetDefault(), "weights.cdx")))
+                XunitAssert.True(Seek(4, "rebuild_rows", "id"))
+                XunitAssert.True(Seek(41, "rebuild_rows", "weight"))
+                XunitAssert.False(Seek(6, "rebuild_rows", "id"))
+                XunitAssert.False(Seek(60, "rebuild_rows", "weight"))
             }, FALSE)
             RETURN
 

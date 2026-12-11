@@ -94,6 +94,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertSmall", { warmup, runs => RestrictInsertBenchmark(100, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionBatchCommit", { warmup, runs => TransactionBatchCommitBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionReindex", { warmup, runs => TransactionReindexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRollback", { warmup, runs => TransactionRollbackBenchmark(warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
@@ -640,6 +641,36 @@ FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS V
             Console.WriteLine(i"  END TRANSACTION median {SampleMedian(commitSamples):F3} ms")
         ENDIF
     NEXT
+    RETURN
+
+FUNCTION TransactionReindexBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE TABLE rebuild_bench FREE (id I, grp I, description C(48))
+    FOR VAR row := 1 TO 5000
+        INSERT INTO rebuild_bench VALUES (row, row % 17, "description " + row:ToString())
+    NEXT
+    INDEX ON id TAG id
+    INDEX ON grp TAG grp
+    IF !MakeTransactable("rebuild_bench")
+        THROW InvalidOperationException{"Could not register the rebuild benchmark table"}
+    ENDIF
+    VAR samples := List<REAL8>{iterations}
+    VAR timer := Stopwatch{}
+    FOR VAR sample := -warmups TO iterations - 1
+        BEGIN TRANSACTION
+        timer:Restart()
+        IF !OrdListRebuild()
+            THROW InvalidOperationException{"Transactional REINDEX failed"}
+        ENDIF
+        END TRANSACTION
+        timer:Stop()
+        IF !Seek(4979, "rebuild_bench", "id") .OR. !Seek(3, "rebuild_bench", "grp")
+            THROW InvalidOperationException{"Could not find keys in rebuilt indexes"}
+        ENDIF
+        IF sample >= 0
+            samples:Add(timer:Elapsed:TotalMilliseconds)
+        ENDIF
+    NEXT
+    Console.WriteLine(i"  Transactional REINDEX and commit median {SampleMedian(samples):F3} ms (5000 rows, two tags)")
     RETURN
 
 FUNCTION TransactionRollbackBenchmark(warmups AS INT, iterations AS INT) AS VOID

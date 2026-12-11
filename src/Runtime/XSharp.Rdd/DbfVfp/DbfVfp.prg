@@ -154,7 +154,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
             SELF:_isValid := FALSE
         ENDIF
         FOREACH VAR bag IN SELF:_indexList:Bags
-            bag:RefreshFromCurrentStorage()
+            bag:RefreshAfterTransactionChange()
         NEXT
         RETURN
 
@@ -522,6 +522,11 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
             IF session:TryGetParticipant(candidatePath, OUT VAR participant) .AND. ;
                participant IS VfpTransactionTable VAR existingTxn .AND. ;
                (!info:Shared .OR. existingTxn:HasExclusiveDetachedOwner())
+                IF existingTxn:HasRebuiltIndexes
+                    XSharp.RuntimeState.AutoOpen := lOld
+                    SELF:_dbfError(ERDD.SHARED, Gencode.EG_SHARED)
+                    RETURN FALSE
+                ENDIF
                 existingTxn:ReleaseDetachedForExclusiveReopen()
             ENDIF
         ENDIF
@@ -1658,6 +1663,43 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
             END TRY
         ENDIF
         RETURN
+
+    OVERRIDE METHOD OrderListRebuild() AS LOGIC
+        IF !SELF:IsParticipatingInTransaction .OR. SELF:Shared .OR. SELF:ReadOnly
+            RETURN SUPER:OrderListRebuild()
+        ENDIF
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        IF !SELF:GoCold()
+            RETURN FALSE
+        ENDIF
+        VAR replacements := Dictionary<CdxOrderBag, FileStream>{}
+        VAR previous := SELF:_CaptureReplaySnapshot()
+        TRY
+            FOREACH VAR bag IN SELF:_indexList:Bags
+                replacements:Add(bag, bag:BuildTransactionReplacement())
+            NEXT
+            VAR transaction := SELF:GetActiveTxnTable(TRUE)
+            VAR level := VfpTransactionManager.CurrentLevel
+            FOREACH VAR entry IN replacements
+                transaction:StageRebuiltIndex(entry:Key, entry:Value, level)
+            NEXT
+            replacements:Clear()
+            FOREACH VAR bag IN SELF:_indexList:Bags
+                bag:RefreshFromCurrentStorage()
+            NEXT
+            RETURN TRUE
+        CATCH ex AS Exception
+            SELF:_dbfError(ex, Subcodes.EDB_CREATEINDEX, Gencode.EG_CORRUPTION, "REINDEX", FALSE)
+            RETURN FALSE
+        FINALLY
+            FOREACH VAR stream IN replacements:Values
+                stream:Dispose()
+            NEXT
+            SELF:_RestoreRecordBufferAfterReplay(previous)
+        END TRY
 
     OVERRIDE METHOD Seek(seekInfo AS DbSeekInfo) AS LOGIC
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)

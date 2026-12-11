@@ -97,18 +97,27 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
     END STRUCTURE
 
-    INTERNAL SEALED CLASS VfpCommitJournal
+    INTERNAL STRUCTURE VfpBeforeImage
+        INTERNAL Stream AS FileStream
+        INTERNAL Offset AS INT64
+        INTERNAL Bytes AS BYTE[]
+        INTERNAL SpoolOffset AS INT64
+        INTERNAL Count AS INT
+    END STRUCTURE
+
+    INTERNAL SEALED CLASS VfpCommitJournal IMPLEMENTS IDisposable
         [ThreadStatic];
         PRIVATE STATIC CommitFault AS Action<STRING, LOGIC>
 
         INTERNAL STATIC METHOD SetCommitFault(callback AS Action<STRING, LOGIC>) AS VOID
             CommitFault := callback
             RETURN
-        PRIVATE INITONLY _entries := List<Tuple<FileStream, INT64, BYTE[]>>{} AS List<Tuple<FileStream, INT64, BYTE[]>>
+        PRIVATE INITONLY _entries := List<VfpBeforeImage>{} AS List<VfpBeforeImage>
+        PRIVATE _spool AS FileStream
         PRIVATE INITONLY _lengths := Dictionary<FileStream, INT64>{} AS Dictionary<FileStream, INT64>
         PRIVATE INITONLY _resize := HashSet<FileStream>{} AS HashSet<FileStream>
 
-        INTERNAL METHOD Capture(stream AS FileStream, offset AS INT64, length AS INT64) AS VOID
+        INTERNAL METHOD Capture(stream AS FileStream, offset AS INT64, length AS INT64, spool := FALSE AS LOGIC) AS VOID
             CommitFault?:Invoke(stream:Name, FALSE)
             VAR currentLength := stream:Length
             IF !SELF:_lengths:ContainsKey(stream)
@@ -123,16 +132,36 @@ BEGIN NAMESPACE XSharp.RDD
                 IF !stream:SafeReadAt(offset, bytes, available)
                     THROW IOException{"Could not read transaction before-image: " + stream:Name}
                 ENDIF
-                SELF:_entries:Add(Tuple.Create(stream, offset, bytes))
+                VAR entry := VfpBeforeImage{} {Stream := stream, Offset := offset, Count := available}
+                IF spool
+                    IF SELF:_spool == NULL
+                        VAR name := Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
+                        SELF:_spool := FileStream{name, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose}
+                    ENDIF
+                    entry:SpoolOffset := SELF:_spool:Length
+                    IF !SELF:_spool:SafeWriteAt(entry:SpoolOffset, bytes, available)
+                        THROW IOException{"Could not save an index before-image: " + stream:Name}
+                    ENDIF
+                ELSE
+                    entry:Bytes := bytes
+                ENDIF
+                SELF:_entries:Add(entry)
             ENDIF
             RETURN
 
         INTERNAL METHOD Restore() AS VOID
             FOR VAR index := SELF:_entries:Count - 1 DOWNTO 0
                 VAR entry := SELF:_entries[index]
-                CommitFault?:Invoke(entry:Item1:Name, TRUE)
-                IF !entry:Item1:SafeWriteAt(entry:Item2, entry:Item3, entry:Item3:Length)
-                    THROW IOException{"Could not restore transaction before-image: " + entry:Item1:Name}
+                CommitFault?:Invoke(entry:Stream:Name, TRUE)
+                VAR bytes := entry:Bytes
+                IF bytes == NULL
+                    bytes := BYTE[]{entry:Count}
+                    IF !SELF:_spool:SafeReadAt(entry:SpoolOffset, bytes, entry:Count)
+                        THROW IOException{"Could not read the saved index before-image: " + entry:Stream:Name}
+                    ENDIF
+                ENDIF
+                IF !entry:Stream:SafeWriteAt(entry:Offset, bytes, entry:Count)
+                    THROW IOException{"Could not restore transaction before-image: " + entry:Stream:Name}
                 ENDIF
             NEXT
             FOREACH VAR stream IN SELF:_resize
@@ -141,6 +170,10 @@ BEGIN NAMESPACE XSharp.RDD
             FOREACH VAR stream IN SELF:_lengths:Keys
                 stream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
             NEXT
+            RETURN
+        PUBLIC METHOD Dispose() AS VOID
+            SELF:_spool?.Dispose()
+            SELF:_spool := NULL
             RETURN
     END CLASS
 
@@ -179,6 +212,7 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL PROPERTY Pages AS Dictionary<DWORD, BYTE[]> GET SELF:_pages
         INTERNAL PROPERTY NeedsLogicalReplay AS LOGIC AUTO
         INTERNAL PROPERTY PreparedBag AS CdxOrderBag AUTO
+        INTERNAL PROPERTY Replacement AS FileStream AUTO
 
         INTERNAL CONSTRUCTOR(canonicalPath AS STRING, baseRootVersion AS DWORD, initialLength AS INT64)
             SELF:_canonicalPath := canonicalPath
@@ -199,6 +233,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN undo
 
         INTERNAL METHOD TryRead(offset AS DWORD, buffer AS BYTE[], stream AS FileStream) AS LOGIC
+            stream := SELF:Replacement ?? stream
             VAR remaining := buffer:Length
             VAR dstOffset := 0
             VAR curOffset := offset
@@ -305,6 +340,7 @@ BEGIN NAMESPACE XSharp.RDD
 
     INTERNAL SEALED CLASS VfpTxnLevelFrame
         INTERNAL PriorRecords AS Dictionary<DWORD, BYTE[]>
+        INTERNAL PriorRebuilds AS Dictionary<STRING, VfpTransactionCdxOverlay>
         INTERNAL SavedRecCount AS LOGIC
         INTERNAL PriorHasStagedRecCount AS LOGIC
         INTERNAL PriorStagedRecCount AS DWORD
@@ -319,6 +355,7 @@ BEGIN NAMESPACE XSharp.RDD
 
         INTERNAL METHOD Clear() AS VOID
             SELF:PriorRecords:Clear()
+            SELF:PriorRebuilds?.Clear()
             SELF:SavedRecCount := FALSE
             SELF:PriorHasStagedRecCount := FALSE
             SELF:PriorStagedRecCount := 0
@@ -347,6 +384,7 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE _preparedRdd AS DBFVFP
         PRIVATE _journal AS VfpCommitJournal
         PRIVATE _publicationGate AS VfpPublicationGate
+        PRIVATE _rebuildStreams AS List<FileStream>
 
         PUBLIC PROPERTY CanonicalPath AS STRING GET SELF:_canonicalPath
         PUBLIC PROPERTY IsTemporary AS LOGIC GET SELF:_isTemporary
@@ -441,6 +479,37 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             RETURN overlay
 
+        INTERNAL PROPERTY HasRebuiltIndexes AS LOGIC GET SELF:_cdxOverlays:Values:Any({overlay => overlay:Replacement != NULL})
+
+        INTERNAL METHOD StageRebuiltIndex(bag AS CdxOrderBag, stream AS FileStream, level AS INT) AS VOID
+            VAR path := VfpTransactionSession.NormalizePath(bag:FullPath)
+            VAR frame := SELF:GetOrCreateFrame(level)
+            IF frame:PriorRebuilds == NULL
+                frame:PriorRebuilds := Dictionary<STRING, VfpTransactionCdxOverlay>{StringComparer.OrdinalIgnoreCase}
+            ENDIF
+            SELF:_cdxOverlays:TryGetValue(path, OUT VAR previous)
+            IF !frame:PriorRebuilds:ContainsKey(path)
+                frame:PriorRebuilds:Add(path, previous)
+            ENDIF
+            VAR version := IIF(previous != NULL, previous:BaseRootVersion, bag:ReadDiskRootVersionDirect(TRUE))
+            VAR overlay := VfpTransactionCdxOverlay{path, version, stream:Length}
+            overlay:Replacement := stream
+            SELF:_cdxOverlays[path] := overlay
+            IF SELF:_rebuildStreams == NULL
+                SELF:_rebuildStreams := List<FileStream>{}
+            ENDIF
+            SELF:_rebuildStreams:Add(stream)
+            RETURN
+
+        PRIVATE METHOD DisposeRebuilds() AS VOID
+            IF SELF:_rebuildStreams != NULL
+                FOREACH VAR stream IN SELF:_rebuildStreams
+                    stream:Dispose()
+                NEXT
+                SELF:_rebuildStreams := NULL
+            ENDIF
+            RETURN
+
         INTERNAL METHOD HasRecordLock(recNo AS DWORD) AS LOGIC
             RETURN SELF:_lockedRecords:ContainsKey(recNo)
 
@@ -512,6 +581,17 @@ BEGIN NAMESPACE XSharp.RDD
                 FOREACH VAR blk IN child:ReplacedMemoBlocks
                     parent:ReplacedMemoBlocks:Add(blk)
                 NEXT
+                IF child:PriorRebuilds != NULL
+                    IF parent:PriorRebuilds == NULL
+                        parent:PriorRebuilds := Dictionary<STRING, VfpTransactionCdxOverlay>{StringComparer.OrdinalIgnoreCase}
+                    ENDIF
+                    FOREACH VAR entry IN child:PriorRebuilds
+                        entry:Value?:OnCommitNestedLevel(level)
+                        IF !parent:PriorRebuilds:ContainsKey(entry:Key)
+                            parent:PriorRebuilds:Add(entry:Key, entry:Value)
+                        ENDIF
+                    NEXT
+                ENDIF
                 child:Clear()
             ENDIF
             FOREACH VAR overlay IN SELF:_cdxOverlays:Values
@@ -543,6 +623,15 @@ BEGIN NAMESPACE XSharp.RDD
                         memo:Flush()
                     ENDIF
                 ENDIF
+                IF frame:PriorRebuilds != NULL
+                    FOREACH VAR entry IN frame:PriorRebuilds
+                        IF entry:Value == NULL
+                            SELF:_cdxOverlays:Remove(entry:Key)
+                        ELSE
+                            SELF:_cdxOverlays[entry:Key] := entry:Value
+                        ENDIF
+                    NEXT
+                ENDIF
                 frame:Clear()
             ENDIF
             FOREACH VAR overlay IN SELF:_cdxOverlays:Values
@@ -555,6 +644,9 @@ BEGIN NAMESPACE XSharp.RDD
                 SELF:_hasStagedRecCount := FALSE
                 SELF:_stagedRecCount := 0
                 SELF:_cdxOverlays:Clear()
+                SELF:DisposeRebuilds()
+                SELF:_journal?.Dispose()
+                SELF:_journal := NULL
                 SELF:ReleaseAllLocks()
                 SELF:CloseDetachedOwners()
             ENDIF
@@ -613,6 +705,9 @@ BEGIN NAMESPACE XSharp.RDD
                 overlay:PreparedBag := bag
                 overlay:NeedsLogicalReplay := bag:ReadDiskRootVersionDirect(TRUE) != overlay:BaseRootVersion
                 IF overlay:NeedsLogicalReplay
+                    IF overlay:Replacement != NULL
+                        THROW IOException{"Index changed while its rebuild was staged: " + overlay:CanonicalPath}
+                    ENDIF
                     bag:RefreshFromCurrentStorage()
                     bag:ValidateStagedCandidatesDirect(rdd, SELF:_stagedRecords)
                 ENDIF
@@ -704,8 +799,10 @@ BEGIN NAMESPACE XSharp.RDD
             CATCH ex AS Exception
                 System.Diagnostics.Debug.WriteLine(ex:ToString())
             FINALLY
+                SELF:_journal?.Dispose()
                 SELF:_journal := NULL
                 SELF:_preparedRdd := NULL
+                SELF:DisposeRebuilds()
                 SELF:ReleaseAllLocks()
                 SELF:CloseDetachedOwners()
             END TRY
@@ -717,6 +814,9 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_hasStagedRecCount := FALSE
             SELF:_stagedRecCount := 0
             SELF:_cdxOverlays:Clear()
+            SELF:DisposeRebuilds()
+            SELF:_journal?.Dispose()
+            SELF:_journal := NULL
             FOR LOCAL i := 0 AS INT TO SELF:_levels:Length - 1
                 SELF:_levels[i]?:Clear()
             NEXT

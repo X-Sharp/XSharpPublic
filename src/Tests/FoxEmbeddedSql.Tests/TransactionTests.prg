@@ -524,6 +524,47 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD ExclusiveHotCloseCommitsWithoutReopen() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                OpenTestDbc("hot_close_db")
+                CREATE TABLE hot_close (id I, name C(12))
+                INSERT INTO hot_close VALUES (1, "original")
+                DbSelectArea("hot_close")
+                VAR tablePath := (STRING)DbInfo(DBI_FULLPATH)
+                DbCloseArea("hot_close")
+                DbUseArea(TRUE, "DBFVFP", tablePath, "hot_close", FALSE, FALSE)
+                DbGoTo(1)
+                BEGIN TRANSACTION
+                    FieldPut(2, "committed")
+                    XunitAssert.True(DbCloseArea("hot_close"))
+                END TRANSACTION
+                DbUseArea(TRUE, "DBFVFP", tablePath, "hot_close", FALSE, FALSE)
+                DbGoTo(1)
+                XunitAssert.Equal("committed", AllTrim((STRING)FieldGet(2)))
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD FailedMemoImportPreservesCommittedMemo() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                OpenTestDbc("memo_failure_db")
+                CREATE TABLE memo_failure (id I, note M)
+                INSERT INTO memo_failure VALUES (1, "original")
+                DbSelectArea("memo_failure")
+                DbGoTo(1)
+                BEGIN TRANSACTION
+                    VAR source := Path.Combine(SetDefault(), "missing_memo_source.txt")
+                    XunitAssert.False(RuntimeState.DataSession:CurrentWorkarea:PutValueFile(2, source))
+                END TRANSACTION
+                VAR tablePath := (STRING)DbInfo(DBI_FULLPATH)
+                DbCloseArea("memo_failure")
+                DbUseArea(TRUE, "DBFVFP", tablePath, "memo_failure", FALSE, FALSE)
+                DbGoTo(1)
+                XunitAssert.Equal("original", (STRING)FieldGet(2))
+            }, FALSE)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD CloseAndReopenMidTransaction() AS VOID
             RunInEmbeddedSqlScope({ =>
                 OpenTestDbc("close_db")

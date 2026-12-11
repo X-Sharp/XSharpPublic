@@ -439,14 +439,14 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             SELF:_isCommitting := TRUE
             TRY
-                FOREACH VAR overlay IN SELF:_cdxOverlays:Values
+                FOREACH VAR overlay IN SELF:_cdxOverlays:Values:OrderBy({item => item:CanonicalPath}, StringComparer.OrdinalIgnoreCase)
                     overlay:NeedsLogicalReplay := FALSE
                     VAR bag := rdd:_FindOrOpenBagForCommit(overlay:CanonicalPath)
                     IF bag == NULL
                         THROW Error{"Could not open index bag for transaction commit: " + overlay:CanonicalPath}
                     ENDIF
-                    overlay:PreparedBag := bag
                     bag:AcquireCommitXLock()
+                    overlay:PreparedBag := bag
                     VAR diskVersion := bag:ReadDiskRootVersionDirect()
                     IF diskVersion != overlay:BaseRootVersion
                         overlay:NeedsLogicalReplay := TRUE
@@ -512,15 +512,17 @@ BEGIN NAMESPACE XSharp.RDD
                 FOREACH VAR overlay IN SELF:_cdxOverlays:Values
                     VAR bag := overlay:PreparedBag ?? rdd:_FindOrOpenBagForCommit(overlay:CanonicalPath)
                     IF bag != NULL
+                        LOCAL published := FALSE AS LOGIC
                         TRY
                             IF !overlay:NeedsLogicalReplay
                                 bag:CommitOverlayPagesDirect(overlay:Pages)
                             ELSE
                                 bag:ReplayLogicalChangesDirect(rdd, SELF:_originalRecords, SELF:_stagedRecords)
                             ENDIF
+                            published := TRUE
                         FINALLY
-                            bag:ReleaseCommitXLock(TRUE)
                             overlay:PreparedBag := NULL
+                            bag:ReleaseCommitXLock(published)
                         END TRY
                     ENDIF
                 NEXT

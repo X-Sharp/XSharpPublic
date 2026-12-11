@@ -661,11 +661,15 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             BEGIN LOCK SELF
                 IF SELF:_exclusiveLocks == 0
-                    IF SELF:_useFoxLock
-                        SELF:_xLockFox()
-                    ELSE
-                        SELF:_xLockComix()
-                    ENDIF
+                    VAR offset := IIF(SELF:_useFoxLock, FoxXLockOfs, ComixXLockOfs)
+                    VAR length := IIF(SELF:_useFoxLock, FoxXLockLen, ComixXLockLen + 1)
+                    VAR timer := LockTimer{}
+                    timer:Start()
+                    DO WHILE !SELF:_stream:SafeLock(offset, length)
+                        timer:TimeOut(SELF:FullPath, offset, length)
+                        System.Threading.Thread.Sleep(1)
+                    ENDDO
+                    SELF:_xLockedInOne := !SELF:_useFoxLock
                 ENDIF
                 SELF:_exclusiveLocks += 1
             END LOCK
@@ -677,19 +681,22 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     IF SELF:_exclusiveLocks > 0
                         SELF:_exclusiveLocks -= 1
                         IF SELF:_exclusiveLocks == 0
-                            IF updateRootVersion
-                                SELF:_UpdateRootVersion()
-                            ENDIF
-                            IF SELF:_useFoxLock
-                                SELF:_Unlock(FoxXLockOfs, FoxXLockLen)
-                            ELSE
-                                IF SELF:_xLockedInOne
-                                    SELF:_Unlock(ComixXLockOfs, ComixXLockLen + 1)
-                                ELSE
-                                    SELF:_Unlock(ComixXLockOfs, 1)
-                                    SELF:_Unlock(ComixSLockOfs, ComixXLockLen)
+                            TRY
+                                IF updateRootVersion
+                                    SELF:_UpdateRootVersion()
                                 ENDIF
-                            ENDIF
+                            FINALLY
+                                IF SELF:_useFoxLock
+                                    SELF:_Unlock(FoxXLockOfs, FoxXLockLen)
+                                ELSE
+                                    IF SELF:_xLockedInOne
+                                        SELF:_Unlock(ComixXLockOfs, ComixXLockLen + 1)
+                                    ELSE
+                                        SELF:_Unlock(ComixXLockOfs, 1)
+                                        SELF:_Unlock(ComixSLockOfs, ComixXLockLen)
+                                    ENDIF
+                                ENDIF
+                            END TRY
                         ENDIF
                     ENDIF
                 END LOCK

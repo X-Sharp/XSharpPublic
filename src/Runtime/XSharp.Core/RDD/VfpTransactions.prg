@@ -125,31 +125,40 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN
             ENDIF
 
-            VAR participants := List<IVfpTransactionParticipant>{SELF:_participants:Values}
-            VAR prepared := List<IVfpTransactionParticipant>{participants:Count}
+            VAR participants := SELF:_participants:Values:OrderBy({participant => participant:CanonicalPath}, StringComparer.OrdinalIgnoreCase):ToArray()
+            VAR prepared := List<IVfpTransactionParticipant>{participants:Length}
             TRY
                 FOREACH VAR participant IN participants
                     participant:PrepareCommit()
                     prepared:Add(participant)
                 NEXT
             CATCH
-                FOREACH VAR participant IN prepared
-                    TRY
-                        participant:AbortPrepare()
-                    CATCH
-                        NOP
-                    END TRY
-                NEXT
+                SELF:AbortPreparedParticipants(prepared)
                 THROW
             END TRY
 
-            FOREACH VAR participant IN participants
-                participant:Commit()
-            NEXT
+            TRY
+                FOREACH VAR participant IN participants
+                    participant:Commit()
+                NEXT
+            CATCH
+                SELF:AbortPreparedParticipants(prepared)
+                THROW
+            END TRY
             SELF:_participants:Clear()
             SELF:_level := 0
             SELF:RefreshOpenWorkareas(session)
             SELF:PruneClosedTransactablePaths(session)
+            RETURN
+
+        PRIVATE METHOD AbortPreparedParticipants(prepared AS List<IVfpTransactionParticipant>) AS VOID
+            FOR VAR index := prepared:Count - 1 DOWNTO 0
+                TRY
+                    prepared[index]:AbortPrepare()
+                CATCH
+                    NOP
+                END TRY
+            NEXT
             RETURN
 
         PUBLIC METHOD Rollback(session AS DataSession) AS VOID
@@ -201,8 +210,12 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             FOREACH VAR rdd IN session:OpenRDDs:Values:ToArray()
                 VAR tx := SELF:IsParticipatingRdd(rdd)
-                IF tx != NULL
-                    tx:FlushPendingTransactionRecord()
+                IF tx != NULL .AND. !tx:FlushPendingTransactionRecord()
+                    VAR failure := RuntimeState.LastRddError
+                    IF failure != NULL
+                        THROW failure
+                    ENDIF
+                    THROW Error{"Could not flush transaction record for " + tx:FullPath}
                 ENDIF
             NEXT
             RETURN

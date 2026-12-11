@@ -277,9 +277,11 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
                 session:UnmarkPathTransactable(cFileName)
             ENDIF
         ELSE
+            IF SELF:IsParticipatingInTransaction .AND. !SELF:GoCold()
+                RETURN FALSE
+            ENDIF
             VAR txn := SELF:GetActiveTxnTable(FALSE)
             IF txn != NULL
-                SELF:GoCold()
                 IF txn:OwnsAnyLock(SELF) .OR. !SELF:HasOtherOpenAreaForSamePath()
                     txn:ParkDetachedOwner(SELF)
                     RETURN TRUE
@@ -1141,22 +1143,33 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         ENDIF
         VAR txn := SELF:GetActiveTxnTable(TRUE)
         VAR level := VfpTransactionManager.CurrentLevel
-        IF column:GetValue(SELF:_RecordBuffer) IS LONG VAR oldBlock .AND. oldBlock > 0 .AND. txn != NULL
-            txn:TrackReplacedMemo(oldBlock, level)
+        VAR oldValue := column:GetValue(SELF:_RecordBuffer)
+        LOCAL newBlock := 0 AS INT
+        LOCAL replacement := NULL AS OBJECT
+        IF value != NULL .AND. value != DBNull.Value
+            IF !(value IS STRING VAR text .AND. text:Length == 0)
+                LOCAL allocated := NULL AS List<INT>
+                newBlock := SELF:AllocateStagedMemo(column, value, REF allocated)
+            ENDIF
+            replacement := newBlock
         ENDIF
-        VAR isNull := value == NULL .OR. value == DBNull.Value
-        IF isNull
-            RETURN column:PutValue(NULL, SELF:_RecordBuffer)
+        RETURN SELF:StageMemoPointer(column, replacement, oldValue, newBlock, txn, level)
+
+    PRIVATE METHOD StageMemoPointer(column AS DbfColumn, replacement AS OBJECT, oldValue AS OBJECT, ;
+        newBlock AS INT, txn AS VfpTransactionTable, level AS INT) AS LOGIC
+        IF !column:PutValue(replacement, SELF:_RecordBuffer)
+            IF newBlock > 0 .AND. SELF:_Memo IS FPTMemo VAR memo
+                memo:DeleteBlock(newBlock)
+            ENDIF
+            RETURN FALSE
         ENDIF
-        IF value IS STRING VAR text .AND. text:Length == 0
-            RETURN column:PutValue(0, SELF:_RecordBuffer)
-        ENDIF
-        LOCAL allocated := NULL AS List<INT>
-        VAR newBlock := SELF:AllocateStagedMemo(column, value, REF allocated)
         IF txn != NULL
             txn:TrackAllocatedMemo(newBlock, level)
+            IF oldValue IS LONG VAR oldBlock
+                txn:TrackReplacedMemo(oldBlock, level)
+            ENDIF
         ENDIF
-        RETURN column:PutValue(newBlock, SELF:_RecordBuffer)
+        RETURN TRUE
 
     OVERRIDE METHOD PutValueFile(nFldPos AS LONG, fileName AS STRING) AS LOGIC
         IF SELF:IsParticipatingInTransaction .AND. !SELF:EoF .AND. SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen
@@ -1174,17 +1187,12 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
                 ENDIF
                 VAR txn := SELF:GetActiveTxnTable(TRUE)
                 VAR level := VfpTransactionManager.CurrentLevel
-                IF column:GetValue(SELF:_RecordBuffer) IS LONG VAR oldBlock .AND. oldBlock > 0 .AND. txn != NULL
-                    txn:TrackReplacedMemo(oldBlock, level)
-                ENDIF
+                VAR oldValue := column:GetValue(SELF:_RecordBuffer)
                 VAR newBlock := memo:_area:ReadBlockFromFile(0, fileName)
                 IF newBlock < 0
                     RETURN FALSE
                 ENDIF
-                IF txn != NULL
-                    txn:TrackAllocatedMemo(newBlock, level)
-                ENDIF
-                RETURN column:PutValue(newBlock, SELF:_RecordBuffer)
+                RETURN SELF:StageMemoPointer(column, newBlock, oldValue, newBlock, txn, level)
             ENDIF
         ENDIF
         RETURN SUPER:PutValueFile(nFldPos, fileName)

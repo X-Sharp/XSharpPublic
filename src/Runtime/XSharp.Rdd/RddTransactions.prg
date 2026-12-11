@@ -150,18 +150,23 @@ BEGIN NAMESPACE XSharp.RDD
 
     INTERNAL SEALED CLASS DbCommitJournal IMPLEMENTS IDisposable
         [ThreadStatic];
-        PRIVATE STATIC CommitFault AS Action<STRING, LOGIC>
+        PRIVATE STATIC StorageFault AS Action<STRING, STRING>
 
-        INTERNAL STATIC METHOD SetCommitFault(callback AS Action<STRING, LOGIC>) AS VOID
-            CommitFault := callback
+        INTERNAL STATIC METHOD SetStorageFault(callback AS Action<STRING, STRING>) AS VOID
+            StorageFault := callback
             RETURN
+
+        INTERNAL STATIC METHOD Probe(operation AS STRING, path AS STRING) AS VOID
+            StorageFault?:Invoke(operation, path)
+            RETURN
+
         PRIVATE INITONLY _entries := List<DbBeforeImage>{} AS List<DbBeforeImage>
         PRIVATE _spool AS FileStream
         PRIVATE INITONLY _lengths := Dictionary<FileStream, INT64>{} AS Dictionary<FileStream, INT64>
         PRIVATE INITONLY _resize := HashSet<FileStream>{} AS HashSet<FileStream>
 
         INTERNAL METHOD Capture(stream AS FileStream, offset AS INT64, length AS INT64, spool := FALSE AS LOGIC) AS VOID
-            CommitFault?:Invoke(stream:Name, FALSE)
+            Probe("capture", stream:Name)
             VAR currentLength := stream:Length
             IF !SELF:_lengths:ContainsKey(stream)
                 SELF:_lengths:Add(stream, currentLength)
@@ -181,6 +186,7 @@ BEGIN NAMESPACE XSharp.RDD
                         VAR name := Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
                         SELF:_spool := FileStream{name, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose}
                     ENDIF
+                    Probe("spool", stream:Name)
                     entry:SpoolOffset := SELF:_spool:Length
                     IF !SELF:_spool:SafeWriteAt(entry:SpoolOffset, bytes, available)
                         THROW IOException{"Could not save an index before-image: " + stream:Name}
@@ -195,7 +201,7 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL METHOD Restore() AS VOID
             FOR VAR index := SELF:_entries:Count - 1 DOWNTO 0
                 VAR entry := SELF:_entries[index]
-                CommitFault?:Invoke(entry:Stream:Name, TRUE)
+                Probe("restore", entry:Stream:Name)
                 VAR bytes := entry:Bytes
                 IF bytes == NULL
                     bytes := BYTE[]{entry:Count}
@@ -208,6 +214,7 @@ BEGIN NAMESPACE XSharp.RDD
                 ENDIF
             NEXT
             FOREACH VAR stream IN SELF:_resize
+                Probe("truncate", stream:Name)
                 stream:SetLength(SELF:_lengths[stream])
             NEXT
             FOREACH VAR stream IN SELF:_lengths:Keys

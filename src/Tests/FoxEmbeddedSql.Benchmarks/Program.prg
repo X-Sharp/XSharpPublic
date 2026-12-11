@@ -99,6 +99,8 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionReindex", { warmup, runs => TransactionReindexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRollback", { warmup, runs => TransactionRollbackBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionDriverPaths", { warmup, runs => TransactionDriverPaths(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionSingleDatabase", { warmup, runs => TransactionDatabaseBatch(FALSE, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionMultiDatabase", { warmup, runs => TransactionDatabaseBatch(TRUE, warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
         IF benchmark:Key:IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
@@ -879,5 +881,72 @@ FUNCTION TransactionDriverPaths(warmups AS INT, iterations AS INT) AS VOID
             Console.WriteLine(i"  DBFVFP 500 staged seeks {SampleMedian(readTimes):F3}, nested rollback with nine aliases {SampleMedian(updateTimes):F3} ms")
         ENDIF
         CLOSE TABLES
+    NEXT
+    RETURN
+
+FUNCTION TransactionDatabaseBatch(multiple AS LOGIC, warmups AS INT, iterations AS INT) AS VOID
+    FOR VAR n := 1 TO 4
+        IF multiple .OR. n == 1
+            VAR name := "benchdb" + n:ToString()
+            VAR path := System.IO.Path.Combine(SetDefault(), name + ".dbc")
+            IF !XSharp.RDD.Dbc.Create(path) .OR. !XSharp.RDD.Dbc.Open(path, FALSE, FALSE, FALSE)
+                THROW Exception{"Cannot create " + name}
+            ENDIF
+            XSharp.RDD.Dbc.Select(name)
+        ENDIF
+        SWITCH n
+        CASE 1
+            CREATE TABLE batch1 (id I PRIMARY KEY, note M)
+        CASE 2
+            CREATE TABLE batch2 (id I PRIMARY KEY, note M)
+        CASE 3
+            CREATE TABLE batch3 (id I PRIMARY KEY, note M)
+        OTHERWISE
+            CREATE TABLE batch4 (id I PRIMARY KEY, note M)
+        END SWITCH
+    NEXT
+    VAR timer := Stopwatch{}
+    FOR VAR mode := 0 TO 2
+        VAR samples := List<REAL8>{}
+        FOR VAR sample := -warmups TO iterations - 1
+            FOR VAR n := 1 TO 4
+                DbSelectArea("batch" + n:ToString())
+                DbZap()
+            NEXT
+            timer:Restart()
+            VAR batches := IIF(mode == 0, 25, 1)
+            VAR depth := IIF(mode == 2, 5, 1)
+            FOR VAR batch := 1 TO batches
+                FOR VAR level := 1 TO depth
+                    BEGIN TRANSACTION
+                NEXT
+                FOR VAR n := 1 TO 4
+                    DbSelectArea("batch" + n:ToString())
+                    FOR VAR row := 1 TO IIF(mode == 0, 1, 250)
+                        DbAppend()
+                        FieldPut(1, batch * 1000 + row)
+                        FieldPut(2, "memo" + row:ToString())
+                    NEXT
+                NEXT
+                FOR VAR level := 1 TO depth
+                    IF mode == 2
+                        ROLLBACK
+                    ELSE
+                        END TRANSACTION
+                    ENDIF
+                NEXT
+            NEXT
+            timer:Stop()
+            FOR VAR n := 1 TO 4
+                IF (INT)RecCount("batch" + n:ToString()) != IIF(mode == 2, 0, IIF(mode == 0, 25, 250))
+                    THROW Exception{"Incorrect database batch size"}
+                ENDIF
+            NEXT
+            IF sample >= 0
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        NEXT
+        VAR label := IIF(mode == 0, "25 small commits", IIF(mode == 1, "1000 memo inserts and commit", "1000 memo inserts and five-level rollback"))
+        Console.WriteLine(i"  Four tables, {label} {SampleMedian(samples):F3} ms")
     NEXT
     RETURN

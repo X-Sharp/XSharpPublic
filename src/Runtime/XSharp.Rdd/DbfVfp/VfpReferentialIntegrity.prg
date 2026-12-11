@@ -483,21 +483,23 @@ END CLASS
             SELF:OrdinaryWriter?.ClearRiWriteScope()
             FOR VAR index := SELF:_locks:Count - 1 DOWNTO 0
                 VAR bag := SELF:_locks[index]
-                cleanup:Run({ => bag:ReleaseCommitXLock(FALSE) })
+                cleanup:Run({ => bag:ReleaseCommitXLock() })
             NEXT
             SELF:_locks:Clear()
             VAR previous := SELF:_session:CurrentWorkareaNO
             TRY
-                FOREACH VAR area IN SELF:_opened
+                FOR VAR index := SELF:_opened:Count - 1 DOWNTO 0
+                    VAR area := SELF:_opened[index]
                     TRY
-                        IF !SELF:_session:CloseArea(area)
+                        IF SELF:_session:CloseArea(area)
+                            SELF:_opened:RemoveAt(index)
+                        ELSE
                             cleanup:Add(IOException{"Could not close RI dependency workarea " + area:ToString()})
                         ENDIF
                     CATCH ex AS Exception
                         cleanup:Add(ex)
                     END TRY
                 NEXT
-                SELF:_opened:Clear()
             FINALLY
                 SELF:_session:CurrentWorkareaNO := previous
             END TRY
@@ -571,8 +573,8 @@ END CLASS
         PUBLIC OVERRIDE METHOD AbortPrepare() AS VOID
             TRY
                 SELF:_riScope?:Dispose()
-            FINALLY
                 SELF:_riScope := NULL
+            FINALLY
                 SELF:_riChecks := NULL
                 SUPER:AbortPrepare()
             END TRY

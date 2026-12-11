@@ -3,6 +3,8 @@ USING System.Collections.Generic
 USING System.IO
 USING XSharp.RDD
 USING XSharp.RDD.Enums
+USING System.Diagnostics
+USING System.Threading
 USING Xunit
 USING XunitAssert := Xunit.Assert
 
@@ -11,7 +13,137 @@ USING XunitAssert := Xunit.Assert
 BEGIN NAMESPACE FoxEmbeddedSql.Tests
 
 
+    INTERNAL SEALED CLASS TransactionWorker IMPLEMENTS IDisposable
+        PRIVATE INITONLY _process AS Process
+        PRIVATE INITONLY _ready AS EventWaitHandle
+
+        INTERNAL CONSTRUCTOR(role AS STRING, signal AS STRING)
+            SELF:_ready := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + role + "ready"}
+            VAR executable := Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "FoxEmbeddedSql.TransactionWorker.exe")
+            VAR args := role + " " + Chr(34) + Environment.CurrentDirectory + Chr(34) + " " + signal
+            VAR info := ProcessStartInfo{executable, args}
+            info:UseShellExecute := FALSE
+            info:CreateNoWindow := TRUE
+            info:RedirectStandardError := TRUE
+            SELF:_process := Process.Start(info)
+
+        INTERNAL METHOD WaitReady() AS VOID
+            VAR timer := Stopwatch.StartNew()
+            DO WHILE !SELF:_ready:WaitOne(100)
+                IF SELF:_process:HasExited
+                    THROW Exception{SELF:_process:StandardError:ReadToEnd()}
+                ENDIF
+                IF timer:ElapsedMilliseconds > 20000
+                    THROW TimeoutException{"Worker did not finish staging"}
+                ENDIF
+            ENDDO
+            RETURN
+
+        INTERNAL METHOD Finish() AS INT
+            XunitAssert.True(SELF:_process:WaitForExit(30000), "Worker did not exit")
+            XunitAssert.True(SELF:_process:ExitCode != 1, SELF:_process:StandardError:ReadToEnd())
+            RETURN SELF:_process:ExitCode
+
+        PUBLIC METHOD Dispose() AS VOID
+            IF !SELF:_process:HasExited
+                SELF:_process:Kill()
+                SELF:_process:WaitForExit(5000)
+            ENDIF
+            SELF:_process:Dispose()
+            SELF:_ready:Dispose()
+            RETURN
+    END CLASS
+
     PUBLIC CLASS TransactionConcurrencyTests
+
+        [Fact];
+        PUBLIC METHOD IndependentProcessesSerializeRelatedCommits() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR signal := "XSharp" + Guid.NewGuid():ToString("N")
+                USING VAR startCommit := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + "go"}
+                USING VAR setup := TransactionWorker{"setup", signal}
+                XunitAssert.Equal(0, setup:Finish())
+                USING VAR parent := TransactionWorker{"parent", signal}
+                USING VAR child := TransactionWorker{"child", signal}
+                parent:WaitReady()
+                child:WaitReady()
+                startCommit:Set()
+                VAR first := parent:Finish()
+                VAR second := child:Finish()
+                XunitAssert.True((first == 0 .AND. second == 2) .OR. (first == 2 .AND. second == 0))
+                DbUseArea(TRUE, "DBFVFP", Path.Combine(SetDefault(), "ri_parent.dbf"), "verify_parent", FALSE, FALSE)
+                DbGoTo(1)
+                XunitAssert.Equal(first == 0, Deleted())
+                DbUseArea(TRUE, "DBFVFP", Path.Combine(SetDefault(), "ri_child.dbf"), "verify_child", FALSE, FALSE)
+                XunitAssert.Equal(IIF(second == 0, 1, 0), (INT)RecCount())
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TerminationBeforePublicationReleasesProtection() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE shared_rows FREE (id I, note M)
+                INDEX ON id TAG id CANDIDATE
+                INSERT INTO shared_rows VALUES (1, "original")
+                CLOSE TABLES
+                VAR signal := "XSharp" + Guid.NewGuid():ToString("N")
+                USING VAR startCommit := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + "go"}
+                VAR writer := TransactionWorker{"stage", signal}
+                TRY
+                    writer:WaitReady()
+                    USING VAR reader := TransactionWorker{"observe", signal}
+                    XunitAssert.Equal(0, reader:Finish())
+                FINALLY
+                    writer:Dispose()
+                END TRY
+                DbUseArea(TRUE, "DBFVFP", Path.Combine(SetDefault(), "shared_rows.dbf"), "verify_rows", TRUE, FALSE)
+                XunitAssert.True(DbRLock(1))
+                XunitAssert.True(Seek(1, "verify_rows", "id"))
+                XunitAssert.Equal("original", (STRING)FieldGet(2))
+                XunitAssert.False(Seek(101, "verify_rows", "id"))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(2), InlineData(4), InlineData(8)];
+        PUBLIC METHOD IndependentWritersRebaseIndexesAndPreserveMemos(count AS INT) AS VOID
+            IF count > 2 .AND. Environment.GetEnvironmentVariable("XSHARP_TXN_STRESS") != "1"
+                RETURN
+            ENDIF
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE shared_rows FREE (id I, note M)
+                INDEX ON id TAG id CANDIDATE
+                FOR VAR row := 1 TO count
+                    INSERT INTO shared_rows VALUES (row, "original")
+                NEXT
+                CLOSE TABLES
+                VAR signal := "XSharp" + Guid.NewGuid():ToString("N")
+                USING VAR startCommit := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + "go"}
+                VAR writers := List<TransactionWorker>{}
+                TRY
+                    FOR VAR row := 1 TO count
+                        writers:Add(TransactionWorker{"writer" + row:ToString(), signal})
+                    NEXT
+                    FOREACH VAR writer IN writers
+                        writer:WaitReady()
+                    NEXT
+                    startCommit:Set()
+                    FOREACH VAR writer IN writers
+                        XunitAssert.Equal(0, writer:Finish())
+                    NEXT
+                FINALLY
+                    FOREACH VAR writer IN writers
+                        writer:Dispose()
+                    NEXT
+                END TRY
+                DbUseArea(TRUE, "DBFVFP", Path.Combine(SetDefault(), "shared_rows.dbf"), "verify_rows", FALSE, FALSE)
+                FOR VAR row := 1 TO count
+                    XunitAssert.True(Seek(100 + row, "verify_rows", "id"))
+                    XunitAssert.Equal("worker" + row:ToString(), (STRING)FieldGet(2))
+                    XunitAssert.False(Seek(row, "verify_rows", "id"))
+                NEXT
+            }, FALSE)
+            RETURN
+
 
         [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, TRUE)];
         PUBLIC METHOD RetainedLocksExpireAcrossAliases(commitChanges AS LOGIC, fileLock AS LOGIC) AS VOID
@@ -70,6 +202,30 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData(TRUE, TRUE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(FALSE, FALSE)];
+        PUBLIC METHOD ReopenPreservesOriginalSharingMode(initialShared AS LOGIC, requestedShared AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE parked_rows FREE (id I)
+                INSERT INTO parked_rows VALUES (1)
+                VAR tablePath := (STRING)DbInfo(DBI_FULLPATH)
+                DbCloseArea()
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "original", initialShared, FALSE))
+                XunitAssert.True(MakeTransactable())
+                BEGIN TRANSACTION
+                    DbGoTo(1)
+                    XunitAssert.True(DbRLock())
+                    FieldPut(1, 2)
+                    XunitAssert.True(DbCloseArea("original"))
+                    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "reopened", requestedShared, FALSE))
+                    XunitAssert.Equal(initialShared, (LOGIC)DbInfo(DBI_SHARED))
+                    DbGoTo(1)
+                    XunitAssert.Equal(2, (INT)FieldGet(1))
+                ROLLBACK
+                DbGoTo(1)
+                XunitAssert.Equal(1, (INT)FieldGet(1))
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD FailedExclusiveReopenPreservesSharedOwner() AS VOID
             RunInEmbeddedSqlScope({ =>
@@ -83,6 +239,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     DbGoTo(1)
                     XunitAssert.True(DbRLock())
                     FieldPut(1, 2)
+                    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "reader", TRUE, TRUE))
                     XunitAssert.True(DbCloseArea("original"))
                     TRY
                         DbUseArea(TRUE, "DBFVFP", tablePath, "denied", FALSE, FALSE)
@@ -90,7 +247,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         XunitAssert.True(ex:SubCode != 0)
                     END TRY
                     XunitAssert.False(Used("denied"))
-                    DbUseArea(TRUE, "DBFVFP", tablePath, "reader", TRUE, TRUE)
+                    DbSelectArea("reader")
                     DbGoTo(1)
                     XunitAssert.Equal(2, (INT)FieldGet(1))
                 END TRANSACTION

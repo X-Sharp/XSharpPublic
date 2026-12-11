@@ -49,12 +49,15 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
      STATIC METHOD Close(session as DataSession) AS VOID
          var old := RuntimeState.SetDataSession(session)
          TRY
-             IF session:TransactionSession != NULL .AND. session:TransactionSession:Level > 0
+             IF session:TransactionSession != NULL .AND. session:TransactionSession:NeedsShutdown
                  TRY
+                     IF session:TransactionSession:CleanupPending .AND. !session:TransactionSession:RecoveryPending
+                         session:TransactionSession:RetryCleanup()
+                     ENDIF
                      session:TransactionSession:RollbackAll()
                  CATCH ex AS Exception
                      System.Diagnostics.Debug.WriteLine("Error in RollbackAll during CloseOneSession: "+ex:ToString())
-                     IF session:TransactionSession:Level > 0
+                     IF session:TransactionSession:NeedsShutdown
                          RETURN
                      ENDIF
                  END TRY
@@ -81,7 +84,7 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
                 CASE ThreadState.Stopped
                     // Close session
                     Close(session)
-                    IF session:TransactionSession != NULL .AND. session:TransactionSession:Level > 0
+                    IF session:TransactionSession != NULL .AND. session:TransactionSession:NeedsShutdown
                         LOOP
                     ENDIF
                     if deleted == null

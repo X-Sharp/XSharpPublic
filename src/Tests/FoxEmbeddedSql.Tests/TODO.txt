@@ -11,5 +11,11 @@
 [P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects, plus randomized optimized-versus-baseline tests.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [P2][SELECT] Make predicate errors consistent across WHERE, HAVING, and JOIN evaluation paths.
-[P2][TXN] Integrate row/table buffering (CURSORSETPROP("Buffering", 2..5), TABLEUPDATE(), TABLEREVERT(), OLDVAL(), CURVAL(), GETNEXTMODIFIED()) with active transactions.
-[P2][TXN] Add optional crash-recovery write-ahead staging for multi-table outermost END TRANSACTION durability across abrupt process termination.
+[P2][TXN] Milestone 2: Implement VFP optimistic and pessimistic row and table buffering (CURSORSETPROP("Buffering", 2..5)).
+[P2][TXN] Milestone 2: Implement TABLEUPDATE(), TABLEREVERT(), OLDVAL(), CURVAL(), GETNEXTMODIFIED() and GETFLDSTATE().
+[P2][TXN] Milestone 2: Integrate buffering with transactions, conflict detection, nested rollback and SQL WITH (BUFFERING ...).
+[P2][TXN] Milestone 3: Implement optional persistent write-ahead journaling for crash-safe multi-table transaction publication.
+[P2][TXN] Milestone 3: Implement automatic recovery of interrupted transactions before affected tables become accessible.
+[P2][TXN] Milestone 3: Verify durability and recovery through forced process termination and simulated storage failures.
+[P3][TXN][X#] Extend explicit MAKETRANSACTABLE() support to DBF, DBFFPT and DBFCDX while preserving existing behavior by default.
+[P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.

@@ -28,6 +28,9 @@ PARTIAL CLASS DBFCDX
         END GET
     END PROPERTY
 
+    INTERNAL VIRTUAL METHOD KeepRecordLock(recordNumber AS DWORD, committed AS LOGIC) AS LOGIC
+        RETURN FALSE
+
     INTERNAL METHOD ForgetBorrowedLock(recordNumber AS DWORD) AS VOID
         SELF:_Locks:Remove(recordNumber)
         RETURN
@@ -52,6 +55,7 @@ PARTIAL CLASS DBFCDX
         IF !SELF:_UpdateRecCount(recCount)
             RETURN FALSE
         ENDIF
+        DbCommitJournal.Probe("eof", SELF:FullPath)
         RETURN SELF:_putEndOfFileMarker()
 
     INTERNAL METHOD _FlushDbfStreamDirect() AS VOID
@@ -79,7 +83,9 @@ PARTIAL CLASS DBFCDX
         ENDIF
         VAR iOffset := SELF:_lockScheme:RecnoOffSet(recordNbr, SELF:_RecordLength, SELF:_HeaderLength)
         VAR unlocked := SELF:_oStream:SafeUnlock(iOffset, SELF:_lockScheme:RecordSize)
-        SELF:_Locks:Remove(recordNbr)
+        IF unlocked
+            SELF:_Locks:Remove(recordNbr)
+        ENDIF
         RETURN unlocked
 
     INTERNAL METHOD _UnlockHeaderDirect() AS LOGIC
@@ -439,10 +445,10 @@ END CLASS
             ENDIF
             RETURN
 
-        INTERNAL METHOD TakeExclusiveOwner() AS DBFCDX
+        INTERNAL METHOD TakeParkedOwner(requestShared AS LOGIC) AS DBFCDX
             FOR VAR index := 0 TO SELF:_detachedOwners:Count - 1
                 VAR owner := SELF:_detachedOwners[index]
-                IF !owner:Shared
+                IF !owner:Shared .OR. !requestShared
                     SELF:_detachedOwners:RemoveAt(index)
                     RETURN owner
                 ENDIF
@@ -492,17 +498,8 @@ END CLASS
             RETURN
 
         PUBLIC METHOD OnRollbackLevel(level AS INT) AS VOID
-            IF level > 1
-                SELF:RestoreLevel(level)
-                RETURN
-            ENDIF
-            SELF:_finalized := TRUE
-            VAR cleanup := DbCleanup{}
-            cleanup:Run({ => SELF:RestoreLevel(level) })
-            SELF:ReleaseResources(cleanup)
-            RETURN
-
-        PRIVATE METHOD RestoreLevel(level AS INT) AS VOID
+            // Restore logical state first. Keep the frame until every table has succeeded.
+            DbCommitJournal.Probe("undo", SELF:_canonicalPath)
             VAR frame := SELF:_levels[level - 1]
             IF frame != NULL
                 FOREACH VAR entry IN frame:PriorRecords
@@ -516,15 +513,6 @@ END CLASS
                     SELF:_hasStagedRecCount := frame:PriorHasStagedRecCount
                     SELF:_stagedRecCount := frame:PriorStagedRecCount
                 ENDIF
-                IF frame:AllocatedMemoBlocks:Count > 0
-                    VAR rdd := SELF:FindWritableRdd()
-                    IF rdd != NULL .AND. rdd:Memo IS FPTMemo VAR memo .AND. memo:IsOpen
-                        FOREACH VAR blk IN frame:AllocatedMemoBlocks
-                            memo:DeleteBlock(blk)
-                        NEXT
-                        memo:Flush()
-                    ENDIF
-                ENDIF
                 IF frame:PriorRebuilds != NULL
                     FOREACH VAR entry IN frame:PriorRebuilds
                         IF entry:Value == NULL
@@ -534,11 +522,22 @@ END CLASS
                         ENDIF
                     NEXT
                 ENDIF
-                frame:Clear()
             ENDIF
             FOREACH VAR overlay IN SELF:_cdxOverlays:Values
                 overlay:OnRollbackLevel(level)
             NEXT
+            RETURN
+
+        PUBLIC METHOD CompleteRollback(level AS INT) AS VOID
+            VAR frame := SELF:_levels[level - 1]
+            IF frame != NULL
+                SELF:FreeMemos(frame:AllocatedMemoBlocks)
+                frame:Clear()
+            ENDIF
+            IF level == 1
+                SELF:_finalized := TRUE
+                SELF:ReleaseResources(DbCleanup{})
+            ENDIF
             RETURN
 
         PUBLIC METHOD PrepareCommit(context AS DbCommitContext) AS VOID
@@ -569,6 +568,7 @@ END CLASS
                     IF !(rdd:Memo IS FPTMemo VAR memo) .OR. !memo:IsOpen .OR. memo:_oStream == NULL
                         THROW IOException{"Could not flush transaction memo file: " + SELF:_canonicalPath}
                     ENDIF
+                    DbCommitJournal.Probe("memo.flush", SELF:_canonicalPath)
                     memo:_oStream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
                 ENDIF
                 FOREACH VAR overlay IN SELF:_cdxOverlays:Values
@@ -615,6 +615,7 @@ END CLASS
                 FOREACH VAR recNo IN sortedRecs
                     VAR bytes := SELF:_stagedRecords[recNo]
                     SELF:_journal:Capture(rdd:Stream, rdd:_getRecordPos(recNo), bytes:Length)
+                    DbCommitJournal.Probe("record", SELF:_canonicalPath)
                     IF !rdd:_WriteCommittedRecordDirect(recNo, bytes)
                         THROW IOException{"Failed to commit DBF record for " + SELF:_canonicalPath}
                     ENDIF
@@ -623,10 +624,12 @@ END CLASS
                     SELF:_journal:Capture(rdd:Stream, 0, DbfHeader.SIZE)
                     VAR eofOffset := rdd:_getRecordPos((INT64)SELF:_stagedRecCount + 1)
                     SELF:_journal:Capture(rdd:Stream, eofOffset, Math.Max((INT64)1, rdd:Stream:Length - eofOffset))
+                    DbCommitJournal.Probe("header", SELF:_canonicalPath)
                     IF !rdd:_CommitRecCountAndEofDirect(SELF:_stagedRecCount)
                         THROW IOException{"Failed to commit DBF record count for " + SELF:_canonicalPath}
                     ENDIF
                 ENDIF
+                DbCommitJournal.Probe("dbf.flush", SELF:_canonicalPath)
                 rdd:_FlushDbfStreamDirect()
                 FOREACH VAR overlay IN SELF:_cdxOverlays:Values
                     VAR bag := overlay:PreparedBag
@@ -661,14 +664,27 @@ END CLASS
             RETURN
 
         PRIVATE METHOD ReleaseReplacedMemos() AS VOID
-            VAR frame := SELF:_levels[0]
-            IF frame != NULL .AND. frame:ReplacedMemoBlocks:Count > 0 .AND. ;
-                SELF:_preparedRdd:Memo IS FPTMemo VAR memo .AND. memo:IsOpen
-                FOREACH VAR block IN frame:ReplacedMemoBlocks
-                    memo:DeleteBlock(block)
-                NEXT
-                memo:Flush()
+            IF SELF:_levels[0] != NULL
+                SELF:FreeMemos(SELF:_levels[0]:ReplacedMemoBlocks)
             ENDIF
+            RETURN
+
+        PRIVATE METHOD FreeMemos(blocks AS HashSet<INT>) AS VOID
+            IF blocks:Count == 0
+                RETURN
+            ENDIF
+            VAR rdd := SELF:FindWritableRdd()
+            IF rdd == NULL .OR. !(rdd:Memo IS FPTMemo VAR memo) .OR. !memo:IsOpen
+                THROW IOException{"Missing memo handle for " + SELF:_canonicalPath}
+            ENDIF
+            FOREACH VAR block IN blocks:ToArray()
+                DbCommitJournal.Probe("memo.delete", SELF:_canonicalPath)
+                IF !memo:_area:DeleteBlock(block)
+                    THROW IOException{"Failed to release memo block for " + SELF:_canonicalPath}
+                ENDIF
+                blocks:Remove(block)
+            NEXT
+            memo:Flush()
             RETURN
 
         PUBLIC METHOD DiscardOnClose() AS VOID
@@ -682,26 +698,35 @@ END CLASS
             SELF:_cdxOverlays:Clear()
             SELF:_preparedRdd := NULL
             IF SELF:_journal != NULL
-                cleanup:Run({ => SELF:_journal:Dispose() })
-                SELF:_journal := NULL
+                cleanup:Run({ =>
+                    SELF:_journal:Dispose()
+                    SELF:_journal := NULL
+                })
             ENDIF
             IF SELF:_rebuildStreams != NULL
-                FOREACH VAR stream IN SELF:_rebuildStreams
-                    cleanup:Run({ => stream:Dispose() })
+                FOREACH VAR stream IN SELF:_rebuildStreams:ToArray()
+                    cleanup:Run({ =>
+                        stream:Dispose()
+                        SELF:_rebuildStreams:Remove(stream)
+                    })
                 NEXT
-                SELF:_rebuildStreams := NULL
             ENDIF
             SELF:ReleaseAllLocks(cleanup)
-            FOREACH VAR owner IN SELF:_detachedOwners
+            // A retry can still require the parked stream for locks or memo blocks.
+            cleanup:Check()
+            FOREACH VAR owner IN SELF:_detachedOwners:ToArray()
                 TRY
-                    IF !owner:_CloseDirect()
-                        cleanup:Add(IOException{"Could not close detached table " + SELF:_canonicalPath})
+                    IF owner:Stream != NULL
+                        DbCommitJournal.Probe("close", SELF:_canonicalPath)
+                        IF !owner:_CloseDirect() .AND. owner:Stream != NULL
+                            THROW IOException{"Could not close detached table " + SELF:_canonicalPath}
+                        ENDIF
                     ENDIF
+                    SELF:_detachedOwners:Remove(owner)
                 CATCH ex AS Exception
                     cleanup:Add(ex)
                 END TRY
             NEXT
-            SELF:_detachedOwners:Clear()
             cleanup:Check()
             RETURN
 
@@ -740,33 +765,40 @@ END CLASS
             ENDIF
             IF SELF:_fileLockOwner != NULL
                 TRY
+                    DbCommitJournal.Probe("unlock.file", SELF:_canonicalPath)
                     IF !SELF:_fileLockOwner:ReleaseFileProtection()
-                        cleanup:Add(IOException{"Could not release file lock on " + SELF:_canonicalPath})
+                        THROW IOException{"Could not release file lock on " + SELF:_canonicalPath}
                     ENDIF
+                    SELF:_fileLockOwner := NULL
                 CATCH ex AS Exception
                     cleanup:Add(ex)
                 END TRY
-                SELF:_fileLockOwner := NULL
             ENDIF
-            FOREACH VAR entry IN SELF:_lockedRecords
+            FOREACH VAR entry IN SELF:_lockedRecords:ToArray()
                 TRY
-                    IF !entry:Value:_UnlockRecordDirect(entry:Key)
-                        cleanup:Add(IOException{"Could not release record lock on " + SELF:_canonicalPath})
+                    IF entry:Value:KeepRecordLock(entry:Key, SELF:_session:TransactionSession:LastOutcome == DbTransactionOutcome.Committed)
+                        SELF:_lockedRecords:Remove(entry:Key)
+                        LOOP
                     ENDIF
+                    DbCommitJournal.Probe("unlock.record", SELF:_canonicalPath)
+                    IF !entry:Value:_UnlockRecordDirect(entry:Key)
+                        THROW IOException{"Could not release record lock on " + SELF:_canonicalPath}
+                    ENDIF
+                    SELF:_lockedRecords:Remove(entry:Key)
                 CATCH ex AS Exception
                     cleanup:Add(ex)
                 END TRY
             NEXT
-            SELF:_lockedRecords:Clear()
             IF SELF:_headerLockOwner != NULL
                 TRY
+                    DbCommitJournal.Probe("unlock.header", SELF:_canonicalPath)
                     IF !SELF:_headerLockOwner:_UnlockHeaderDirect()
-                        cleanup:Add(IOException{"Could not release header lock on " + SELF:_canonicalPath})
+                        THROW IOException{"Could not release header lock on " + SELF:_canonicalPath}
                     ENDIF
+                    SELF:_headerLockOwner := NULL
                 CATCH ex AS Exception
                     cleanup:Add(ex)
                 END TRY
-                SELF:_headerLockOwner := NULL
             ENDIF
             RETURN
     END CLASS

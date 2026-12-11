@@ -24,7 +24,9 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD Commit() AS VOID
         METHOD RestoreCommit() AS VOID
         METHOD CompleteCommit() AS VOID
+        // Undo is retryable. Release storage only after every participant has undone the level.
         METHOD OnRollbackLevel(level AS INT) AS VOID
+        METHOD CompleteRollback(level AS INT) AS VOID
         METHOD DiscardOnClose() AS VOID
     END INTERFACE
 
@@ -70,16 +72,20 @@ BEGIN NAMESPACE XSharp.RDD
             NEXT
             RETURN
 
-        INTERNAL METHOD ReleaseAll(errors AS List<Exception>) AS VOID
+        INTERNAL METHOD ReleaseAll(session AS DbTransactionSession, errors AS List<Exception>) AS VOID
             DO WHILE SELF:_release:Count > 0
-                TRY
-                    SELF:_release:Pop():Invoke()
-                CATCH ex AS Exception
-                    errors:Add(ex)
-                END TRY
+                session:RunCleanup(SELF:_release:Pop(), errors)
             ENDDO
             RETURN
     END CLASS
+
+    /// <summary>Result of the outer transaction, independent of cleanup failures.</summary>
+    ENUM DbTransactionOutcome
+        MEMBER None
+        MEMBER Committed
+        MEMBER RolledBack
+        MEMBER RecoveryPending
+    END ENUM
 
     INTERNAL ENUM DbTransactionPhase
         MEMBER Idle
@@ -113,6 +119,11 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE INITONLY _owner AS DataSession
         PRIVATE _phase AS DbTransactionPhase
         PRIVATE _context AS DbCommitContext
+        PRIVATE _pendingUndo AS List<IDbTransactionParticipant>
+        PRIVATE _undoTargets AS IDbTransactionParticipant[]
+        PRIVATE _cancelAll AS LOGIC
+        PRIVATE _retry AS List<Action>
+        PRIVATE _outcome AS DbTransactionOutcome
 
         PUBLIC CONSTRUCTOR(owner AS DataSession)
             SELF:_owner := owner
@@ -121,7 +132,39 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC PROPERTY Level AS INT GET SELF:_level
-        PUBLIC PROPERTY RecoveryPending AS LOGIC GET SELF:_pendingRecovery != NULL
+        PUBLIC PROPERTY RecoveryPending AS LOGIC GET SELF:_pendingRecovery != NULL .OR. SELF:_pendingUndo != NULL
+        PUBLIC PROPERTY LastOutcome AS DbTransactionOutcome GET IIF(SELF:RecoveryPending, DbTransactionOutcome.RecoveryPending, SELF:_outcome)
+        PUBLIC PROPERTY CleanupPending AS LOGIC GET SELF:_retry != NULL
+        INTERNAL PROPERTY NeedsShutdown AS LOGIC GET SELF:_level > 0 .OR. SELF:CleanupPending
+
+        INTERNAL METHOD RunCleanup(operation AS Action, errors AS List<Exception>) AS VOID
+            TRY
+                operation()
+            CATCH ex AS Exception
+                SELF:_retry ??= List<Action>{}
+                SELF:_retry:Add(operation)
+                errors:Add(ex)
+            END TRY
+            RETURN
+
+        PUBLIC METHOD RetryCleanup() AS VOID
+            SELF:CheckActive()
+            IF SELF:_retry == NULL
+                RETURN
+            ENDIF
+            SELF:_phase := DbTransactionPhase.Finalizing
+            VAR pending := SELF:_retry
+            SELF:_retry := NULL
+            VAR errors := List<Exception>{}
+            TRY
+                FOREACH VAR operation IN pending
+                    SELF:RunCleanup(operation, errors)
+                NEXT
+            FINALLY
+                SELF:FinishTransition()
+            END TRY
+            ReportErrors(errors, NULL)
+            RETURN
 
         PUBLIC STATIC METHOD NormalizePath(path AS STRING) AS STRING
             IF String.IsNullOrWhiteSpace(path)
@@ -168,7 +211,7 @@ BEGIN NAMESPACE XSharp.RDD
             IF participant == NULL .OR. String.IsNullOrWhiteSpace(participant:CanonicalPath)
                 THROW ArgumentException{"Transaction participants require a table path."}
             ENDIF
-            IF SELF:_level == 0 .OR. SELF:_context != NULL .OR. SELF:_phase == DbTransactionPhase.Finalizing
+            IF SELF:_level == 0 .OR. SELF:_context != NULL .OR. SELF:RecoveryPending .OR. SELF:_phase == DbTransactionPhase.Finalizing
                 THROW Error{"Cannot register a participant outside an active transaction."}
             ENDIF
             SELF:_participants:Add(NormalizePath(participant:CanonicalPath), participant)
@@ -182,7 +225,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PRIVATE METHOD CheckActive() AS VOID
-            IF SELF:_pendingRecovery != NULL
+            IF SELF:RecoveryPending
                 THROW Error{"Transaction recovery requires ROLLBACK."}
             ENDIF
             IF SELF:_phase != DbTransactionPhase.Active .AND. SELF:_phase != DbTransactionPhase.Idle
@@ -191,7 +234,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PRIVATE METHOD FinishTransition() AS VOID
-            IF SELF:_pendingRecovery != NULL
+            IF SELF:RecoveryPending
                 SELF:_phase := DbTransactionPhase.RecoveryPending
             ELSE
                 SELF:_phase := IIF(SELF:_level == 0, DbTransactionPhase.Idle, DbTransactionPhase.Active)
@@ -199,7 +242,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC METHOD BeginTransaction() AS VOID
-            SELF:CheckActive()
+            SELF:RetryCleanup()
             IF SELF:_level >= MaxNestingLevel
                 THROW DbTransactionManager.CreateError(1590u, "BEGIN TRANSACTION command failed.  Nesting level is too deep.")
             ENDIF
@@ -208,6 +251,9 @@ BEGIN NAMESPACE XSharp.RDD
                 SELF:FlushOpenWorkareas()
                 IF SELF:_participants:Count != 0
                     SELF:BeginNestedLevel()
+                ENDIF
+                IF SELF:_level == 0
+                    SELF:_outcome := DbTransactionOutcome.None
                 ENDIF
                 SELF:_level += 1
             FINALLY
@@ -223,13 +269,10 @@ BEGIN NAMESPACE XSharp.RDD
                     participants[index]:OnBeginLevel(level)
                 CATCH original AS Exception
                     VAR errors := List<Exception>{}
-                    FOR VAR started := index DOWNTO 0
-                        TRY
-                            participants[started]:OnRollbackLevel(level)
-                        CATCH ex AS Exception
-                            errors:Add(ex)
-                        END TRY
-                    NEXT
+                    // Only participants reached by this BEGIN own the incomplete level.
+                    SELF:_level := level
+                    SELF:_undoTargets := participants:Take(index + 1):ToArray()
+                    SELF:UndoLevels(errors)
                     ReportErrors(errors, original)
                     THROW
                 END TRY
@@ -237,7 +280,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC METHOD EndTransaction() AS VOID
-            SELF:CheckActive()
+            SELF:RetryCleanup()
             IF SELF:_level <= 0
                 THROW DbTransactionManager.CreateError(1591u, "END TRANSACTION command cannot be issued without a corresponding BEGIN TRANSACTION command.")
             ENDIF
@@ -258,9 +301,8 @@ BEGIN NAMESPACE XSharp.RDD
                     CATCH original AS Exception
                         // A partially merged level cannot be rolled back in isolation.
                         VAR errors := List<Exception>{}
-                        DO WHILE SELF:_level > 0
-                            SELF:UndoLevel(errors)
-                        ENDDO
+                        SELF:_cancelAll := TRUE
+                        SELF:UndoLevels(errors)
                         ReportErrors(errors, original)
                         THROW
                     END TRY
@@ -308,6 +350,7 @@ BEGIN NAMESPACE XSharp.RDD
             // Publication is irreversible now. Never leave a published transaction active.
             SELF:_phase := DbTransactionPhase.Finalizing
             VAR errors := List<Exception>{}
+            SELF:_outcome := DbTransactionOutcome.Committed
             SELF:FinishParticipants(participants, prepared, TRUE, errors)
             SELF:_participants:Clear()
             SELF:_level := 0
@@ -316,18 +359,15 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PRIVATE METHOD FinishParticipants(participants AS IDbTransactionParticipant[], count AS INT, committed AS LOGIC, errors AS List<Exception>) AS VOID
-            SELF:_context?:ReleaseAll(errors)
+            SELF:_context?:ReleaseAll(SELF, errors)
             SELF:_context := NULL
             FOR VAR index := count - 1 DOWNTO 0
-                TRY
-                    IF committed
-                        participants[index]:CompleteCommit()
-                    ELSE
-                        participants[index]:AbortPrepare()
-                    ENDIF
-                CATCH ex AS Exception
-                    errors:Add(ex)
-                END TRY
+                VAR participant := participants[index]
+                IF committed
+                    SELF:RunCleanup({ => participant:CompleteCommit() }, errors)
+                ELSE
+                    SELF:RunCleanup({ => participant:AbortPrepare() }, errors)
+                ENDIF
             NEXT
             RETURN
 
@@ -356,13 +396,13 @@ BEGIN NAMESPACE XSharp.RDD
                 SELF:_pendingRecovery := NULL
             ENDIF
             SELF:FinishParticipants(participants, prepared, FALSE, errors)
-            SELF:UndoLevel(errors)
+            SELF:UndoLevels(errors)
             ReportErrors(errors, original)
             RETURN
 
         PUBLIC METHOD Rollback() AS VOID
             IF SELF:_phase != DbTransactionPhase.RecoveryPending
-                SELF:CheckActive()
+                SELF:RetryCleanup()
             ENDIF
             IF SELF:_level <= 0
                 THROW DbTransactionManager.CreateError(1592u, "ROLLBACK command cannot be issued without a corresponding BEGIN TRANSACTION command.")
@@ -375,17 +415,50 @@ BEGIN NAMESPACE XSharp.RDD
             END TRY
             RETURN
 
-        PRIVATE METHOD UndoLevel(errors AS List<Exception>) AS VOID
+        PRIVATE METHOD UndoLevels(errors AS List<Exception>) AS VOID
             SELF:_phase := DbTransactionPhase.Recovering
-            SELF:SynchronizeWorkareas(FALSE, errors)
-            FOREACH VAR participant IN SELF:_participants:Values:ToArray()
+            DO WHILE SELF:_level > 0
+                SELF:UndoLevel(errors)
+                IF SELF:RecoveryPending .OR. !SELF:_cancelAll
+                    EXIT
+                ENDIF
+            ENDDO
+            IF SELF:_level == 0
+                SELF:_cancelAll := FALSE
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD UndoLevel(errors AS List<Exception>) AS VOID
+            VAR level := SELF:_level
+            VAR pending := SELF:_pendingUndo
+            IF pending == NULL
+                IF SELF:_undoTargets == NULL
+                    SELF:SynchronizeWorkareas(FALSE, errors)
+                    SELF:_undoTargets := SELF:_participants:Values:ToArray()
+                ENDIF
+                pending := List<IDbTransactionParticipant>{SELF:_undoTargets}
+            ENDIF
+            FOR VAR index := pending:Count - 1 DOWNTO 0
                 TRY
-                    participant:OnRollbackLevel(SELF:_level)
+                    pending[index]:OnRollbackLevel(level)
+                    pending:RemoveAt(index)
                 CATCH ex AS Exception
                     errors:Add(ex)
                 END TRY
             NEXT
+            IF pending:Count != 0
+                SELF:_pendingUndo := pending
+                RETURN
+            ENDIF
+            SELF:_pendingUndo := NULL
             SELF:_level -= 1
+            IF SELF:_level == 0
+                SELF:_outcome := DbTransactionOutcome.RolledBack
+            ENDIF
+            FOREACH VAR participant IN SELF:_undoTargets
+                SELF:RunCleanup({ => participant:CompleteRollback(level) }, errors)
+            NEXT
+            SELF:_undoTargets := NULL
             IF SELF:_level == 0
                 SELF:_participants:Clear()
             ENDIF
@@ -436,6 +509,10 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN NULL
 
         INTERNAL METHOD CanClose(area AS DWORD) AS LOGIC
+            IF SELF:CleanupPending .AND. SELF:_phase != DbTransactionPhase.Finalizing .AND. SELF:_phase != DbTransactionPhase.Recovering
+                RuntimeState.LastRddError := Error{"Transaction cleanup requires RetryCleanup()."}
+                RETURN FALSE
+            ENDIF
             IF SELF:RecoveryPending
                 RuntimeState.LastRddError := Error{"Transaction recovery requires ROLLBACK."}
                 RETURN FALSE
@@ -475,15 +552,15 @@ BEGIN NAMESPACE XSharp.RDD
             FOREACH VAR rdd IN SELF:_owner:OpenRDDs:Values
                 VAR tx := SELF:IsParticipatingRdd(rdd)
                 IF tx != NULL
-                    TRY
-                        IF refresh
-                            tx:RefreshAfterTransactionChange()
-                        ELSE
+                    IF refresh
+                        SELF:RunCleanup({ => tx:RefreshAfterTransactionChange() }, errors)
+                    ELSE
+                        TRY
                             tx:DiscardPendingTransactionRecord()
-                        ENDIF
-                    CATCH ex AS Exception
-                        errors:Add(ex)
-                    END TRY
+                        CATCH ex AS Exception
+                            errors:Add(ex)
+                        END TRY
+                    ENDIF
                 ENDIF
             NEXT
             RETURN
@@ -527,6 +604,24 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN IIF(session != NULL, session:Level, 0)
             END GET
         END PROPERTY
+
+        PUBLIC STATIC PROPERTY LastOutcome AS DbTransactionOutcome
+            GET
+                VAR session := CurrentSession
+                RETURN IIF(session == NULL, DbTransactionOutcome.None, session:LastOutcome)
+            END GET
+        END PROPERTY
+
+        PUBLIC STATIC PROPERTY CleanupPending AS LOGIC
+            GET
+                VAR session := CurrentSession
+                RETURN session != NULL .AND. session:CleanupPending
+            END GET
+        END PROPERTY
+
+        PUBLIC STATIC METHOD RetryCleanup() AS VOID
+            CurrentSession?:RetryCleanup()
+            RETURN
 
         PUBLIC STATIC METHOD GetOrCreateSession() AS DbTransactionSession
             VAR dataSession := RuntimeState.DataSession

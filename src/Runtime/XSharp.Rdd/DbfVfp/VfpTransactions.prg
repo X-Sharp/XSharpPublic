@@ -61,7 +61,18 @@ PARTIAL CLASS DBFVFP
         session:RegisterParticipant(created)
         RETURN created
 
+    PRIVATE _initialRecordLocks AS HashSet<DWORD>
+    PRIVATE _initialFileLock AS LOGIC
+
+    INTERNAL OVERRIDE METHOD KeepRecordLock(recordNumber AS DWORD, committed AS LOGIC) AS LOGIC
+        RETURN SELF:_Locks:Contains(recordNumber) .AND. (committed .OR. ;
+            (SELF:_initialRecordLocks != NULL .AND. SELF:_initialRecordLocks:Contains(recordNumber)))
+
     PUBLIC METHOD FlushPendingTransactionRecord() AS LOGIC
+        IF DbTransactionManager.CurrentLevel == 0 .AND. SELF:Shared
+            SELF:_initialFileLock := SELF:_fLocked
+            SELF:_initialRecordLocks := IIF(SELF:_Locks:Count == 0, NULL, HashSet<DWORD>{SELF:_Locks})
+        ENDIF
         // Cold aliases have no work and must not contend with a related publisher.
         IF !SELF:_Hot
             RETURN TRUE
@@ -76,6 +87,16 @@ PARTIAL CLASS DBFVFP
         RETURN
 
     PUBLIC METHOD RefreshAfterTransactionChange() AS VOID
+        IF DbTransactionManager.CurrentLevel == 0
+            IF SELF:_fLocked .AND. !SELF:_initialFileLock .AND. DbTransactionManager.LastOutcome == DbTransactionOutcome.RolledBack
+                IF !SELF:ReleaseFileProtection()
+                    THROW System.IO.IOException{"Could not release file lock on " + SELF:FullPath}
+                ENDIF
+                SELF:_fLocked := FALSE
+            ENDIF
+            SELF:_initialRecordLocks := NULL
+            SELF:_initialFileLock := FALSE
+        ENDIF
         // Another publisher can reserve the table between completion and refresh.
         USING VAR lease := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, TRUE)
         SELF:_InvalidateInputBuffer()
@@ -140,8 +161,8 @@ PARTIAL CLASS DBFVFP
         ENDIF
         RETURN
 
-    // A parked exclusive handle is the only protection for staged records.
-    // Reattach it rather than closing the file between two opens.
+    // VFP preserves the original sharing mode when reopening a staged table.
+    // Keep the parked handle and its protection across an exclusive request.
     PRIVATE METHOD TryReopenTransactionTable(info AS DbOpenInfo, reopened OUT LOGIC) AS LOGIC
         reopened := FALSE
         VAR session := DbTransactionManager.CurrentSession
@@ -155,13 +176,14 @@ PARTIAL CLASS DBFVFP
         IF !session:TryGetParticipant(path, OUT VAR participant) .OR. !(participant IS DbfVfpTransactionTable VAR txn)
             RETURN FALSE
         ENDIF
-        VAR owner := (DBFVFP)txn:TakeExclusiveOwner()
+        VAR owner := (DBFVFP)txn:TakeParkedOwner(info:Shared)
         IF owner == NULL
             IF info:Shared
                 RETURN FALSE
             ENDIF
         ELSE
-            IF owner:ReadOnly == info:ReadOnly .AND. !txn:HasRebuiltIndexes
+            IF owner:ReadOnly == info:ReadOnly .AND. !txn:HasRebuiltIndexes .AND. ;
+                    (!owner:Shared .OR. !owner:HasOtherOpenAreaForSamePath())
                 VAR oldAlias := owner:Alias
                 owner:Alias := info:Alias
                 IF RuntimeState.DataSession:SetArea(info:Workarea, owner)

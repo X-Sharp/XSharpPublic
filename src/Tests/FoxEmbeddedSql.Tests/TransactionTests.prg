@@ -40,16 +40,6 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             END TRY
             RETURN
 
-        PRIVATE STATIC METHOD CommitFaultHook() AS System.Reflection.MethodInfo
-            VAR journal := TYPEOF(DBFVFP):Assembly:GetType("XSharp.RDD.DbCommitJournal", TRUE)
-            RETURN journal:GetMethod("SetCommitFault", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
-
-        PRIVATE STATIC METHOD SetCommitFault(hook AS System.Reflection.MethodInfo, callback AS Action<STRING, LOGIC>) AS VOID
-            VAR arguments := OBJECT[]{1}
-            arguments:SetValue(callback, 0)
-            hook:Invoke(NULL, arguments)
-            RETURN
-
         PRIVATE STATIC METHOD OpenTestDbc(name AS STRING) AS STRING
             VAR dbPath := Path.Combine(SetDefault(), name + ".dbc")
             XunitAssert.True(Dbc.Create(dbPath))
@@ -428,8 +418,8 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             }, disableOptimizations)
             RETURN
 
-        PRIVATE STATIC METHOD CreateRiPair() AS STRING
-            VAR database := OpenTestDbc("commit_ri")
+        INTERNAL STATIC METHOD CreateRiPair(name := "commit_ri" AS STRING) AS STRING
+            VAR database := OpenTestDbc(name)
             CREATE TABLE ri_parent (id C(8) PRIMARY KEY)
             INSERT INTO ri_parent VALUES ("one")
             INSERT INTO ri_parent VALUES ("two")
@@ -664,22 +654,21 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 VAR version := ReadCdxVersion(indexPath)
                 VAR session := RuntimeState.DataSession
                 VAR openCount := session:OpenAliases:Count
-                VAR hook := CommitFaultHook()
                 BEGIN TRANSACTION
                     INSERT INTO ri_child VALUES (1, "two")
-                VAR fault := (Action<STRING, LOGIC>){fileName, restoring =>
-                    IF !restoring .AND. String.Equals(Path.GetFileName(fileName), "ri_child.cdx", StringComparison.OrdinalIgnoreCase)
+                VAR fault := (Action<STRING, STRING>){operation, fileName =>
+                    IF operation == "capture" .AND. String.Equals(Path.GetFileName(fileName), "ri_child.cdx", StringComparison.OrdinalIgnoreCase)
                         THROW IOException{"Injected RI publication failure"}
                     ENDIF
                 }
                 TRY
-                    SetCommitFault(hook, fault)
+                    TransactionFault.Install(fault)
                     VAR failure := XunitAssert.Throws<IOException>({ =>
                         END TRANSACTION
                     })
                     XunitAssert.Contains("Injected RI publication failure", failure:Message)
                 FINALLY
-                    SetCommitFault(hook, NULL)
+                    TransactionFault.Install(NULL)
                 END TRY
                 XunitAssert.Equal(0, TxnLevel())
                 XunitAssert.Equal(openCount, session:OpenAliases:Count)
@@ -901,7 +890,6 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 DbUseArea(TRUE, "DBFVFP", secondPath, "second_publish", TRUE, FALSE)
                 VAR writer := RuntimeState.DataSession
                 VAR observer := DataSession{"publication observer"}
-                VAR hook := CommitFaultHook()
                 TRY
                     RuntimeState.SetDataSession(observer)
                     DbUseArea(TRUE, "DBFVFP", firstPath, "observer", TRUE, TRUE)
@@ -912,8 +900,8 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         UPDATE first_publish SET id = 2, note = "replacement" WHERE id = 1
                         UPDATE second_publish SET id = 2 WHERE id = 1
                     LOCAL didObserve := FALSE AS LOGIC
-                    VAR inspect := (Action<STRING, LOGIC>){fileName, restoring =>
-                        IF !restoring .AND. !didObserve .AND. String.Equals(Path.GetFileName(fileName), ;
+                    VAR inspect := (Action<STRING, STRING>){operation, fileName =>
+                        IF operation == "capture" .AND. !didObserve .AND. String.Equals(Path.GetFileName(fileName), ;
                             "second_publish.dbf", StringComparison.OrdinalIgnoreCase)
                             VAR worker := System.Threading.Tasks.Task.Run<LOGIC>({ =>
                                 VAR previous := RuntimeState.SetDataSession(observer)
@@ -931,14 +919,14 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                             didObserve := worker:Result
                         ENDIF
                     }
-                    SetCommitFault(hook, inspect)
+                    TransactionFault.Install(inspect)
                     END TRANSACTION
                     XunitAssert.True(didObserve)
                     RuntimeState.SetDataSession(observer)
                     XunitAssert.True(Seek(2, "observer", "id"))
                     XunitAssert.Equal("replacement", (STRING)FieldGet(2))
                 FINALLY
-                    SetCommitFault(hook, NULL)
+                    TransactionFault.Install(NULL)
                     RuntimeState.SetDataSession(observer)
                     observer:CloseAll()
                     RuntimeState.SetDataSession(writer)
@@ -954,20 +942,19 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 CREATE TABLE second_table (id I)
                 INSERT INTO first_table VALUES (1, "original")
                 INSERT INTO second_table VALUES (1)
-                VAR hook := CommitFaultHook()
                 BEGIN TRANSACTION
                     UPDATE first_table SET id = 2, note = "replacement" WHERE id = 1
                     INSERT INTO first_table VALUES (3, "new")
                     UPDATE second_table SET id = 2 WHERE id = 1
-                VAR fault := (Action<STRING, LOGIC>){fileName, restoring =>
-                    IF restoring .AND. failRecovery
+                VAR fault := (Action<STRING, STRING>){operation, fileName =>
+                    IF operation == "restore" .AND. failRecovery
                         THROW IOException{"Injected restoration failure"}
                     ENDIF
-                    IF !restoring .AND. String.Equals(Path.GetFileName(fileName), "second_table.dbf", StringComparison.OrdinalIgnoreCase)
+                    IF operation == "capture" .AND. String.Equals(Path.GetFileName(fileName), "second_table.dbf", StringComparison.OrdinalIgnoreCase)
                         THROW IOException{"Injected second-table publication failure"}
                     ENDIF
                 }
-                SetCommitFault(hook, fault)
+                TransactionFault.Install(fault)
                 TRY
                     IF failRecovery
                         XunitAssert.Throws<AggregateException>({ =>
@@ -981,7 +968,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         })
                     ENDIF
                 FINALLY
-                    SetCommitFault(hook, NULL)
+                    TransactionFault.Install(NULL)
                 END TRY
                 IF failRecovery
                     ROLLBACK
@@ -1179,12 +1166,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 XunitAssert.True(OrdListAdd(Path.Combine(SetDefault(), "weights.cdx")))
                 XunitAssert.True(Seek(41, "rebuild_rows", "weight"))
                 XunitAssert.False(Seek(50, "rebuild_rows", "weight"))
-                VAR hook := CommitFaultHook()
                 BEGIN TRANSACTION
                     UPDATE rebuild_rows SET id = 6, weight = 60 WHERE id = 4
                     XunitAssert.True(OrdListRebuild())
-                SetCommitFault(hook, { fileName, restoring =>
-                    IF !restoring .AND. String.Equals(Path.GetFileName(fileName), "weights.cdx", StringComparison.OrdinalIgnoreCase)
+                TransactionFault.Install({ operation, fileName =>
+                    IF operation == "capture" .AND. String.Equals(Path.GetFileName(fileName), "weights.cdx", StringComparison.OrdinalIgnoreCase)
                         THROW IOException{"Injected nonstructural CDX publication failure"}
                     ENDIF
                 })
@@ -1193,7 +1179,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         END TRANSACTION
                     })
                 FINALLY
-                    SetCommitFault(hook, NULL)
+                    TransactionFault.Install(NULL)
                 END TRY
                 XunitAssert.Equal(0, TxnLevel())
                 DbCloseArea("rebuild_rows")

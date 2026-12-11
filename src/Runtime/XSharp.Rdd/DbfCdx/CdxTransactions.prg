@@ -440,7 +440,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
         INTERNAL METHOD AcquireForCommit(context AS DbCommitContext) AS VOID
             SELF:AcquireCommitXLock()
-            context:OnRelease({ => SELF:ReleaseCommitXLock(FALSE) })
+            context:OnRelease({ =>
+                DbCommitJournal.Probe("unlock.cdx", SELF:FullPath)
+                SELF:ReleaseCommitXLock()
+            })
             RETURN
 
         INTERNAL METHOD AcquireCommitXLock() AS VOID
@@ -463,44 +466,22 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             END LOCK
             RETURN
 
-        INTERNAL METHOD ReleaseCommitXLock(updateRootVersion AS LOGIC) AS VOID
-            IF SELF:Shared
-                BEGIN LOCK SELF
-                    IF SELF:_exclusiveLocks > 0
-                        SELF:_exclusiveLocks -= 1
-                        IF SELF:_exclusiveLocks == 0
-                            TRY
-                                IF updateRootVersion
-                                    SELF:_UpdateRootVersion()
-                                ENDIF
-                            FINALLY
-                                IF SELF:_useFoxLock
-                                    SELF:_Unlock(FoxXLockOfs, FoxXLockLen)
-                                ELSE
-                                    IF SELF:_xLockedInOne
-                                        SELF:_Unlock(ComixXLockOfs, ComixXLockLen + 1)
-                                    ELSE
-                                        SELF:_Unlock(ComixXLockOfs, 1)
-                                        SELF:_Unlock(ComixSLockOfs, ComixXLockLen)
-                                    ENDIF
-                                ENDIF
-                            END TRY
+        INTERNAL METHOD ReleaseCommitXLock() AS VOID
+            BEGIN LOCK SELF
+                IF SELF:Shared .AND. SELF:_exclusiveLocks > 0
+                    // AcquireCommitXLock takes one contiguous range. Leave the last
+                    // reference intact on failure so cleanup can retry the unlock.
+                    IF SELF:_exclusiveLocks == 1 .AND. SELF:_stream != NULL .AND. SELF:_stream:CanRead
+                        VAR offset := IIF(SELF:_useFoxLock, FoxXLockOfs, ComixXLockOfs)
+                        VAR length := IIF(SELF:_useFoxLock, FoxXLockLen, ComixXLockLen + 1)
+                        IF !SELF:_Unlock(offset, length)
+                            THROW IOException{"Failed to release index lock on " + SELF:FullPath}
                         ENDIF
                     ENDIF
-                END LOCK
-            ELSEIF updateRootVersion
-                SELF:_UpdateRootVersion()
-            ENDIF
-            IF !updateRootVersion
-                SELF:_seenOverlayGen := -1
-            ENDIF
-            IF updateRootVersion .AND. SELF:_stream != NULL
-                IF XSharp.RuntimeState.GetValue<LOGIC>(Set.HardCommit)
-                    SELF:_stream:Flush(TRUE)
-                ELSE
-                    SELF:_stream:Flush(FALSE)
+                    SELF:_exclusiveLocks -= 1
                 ENDIF
-            ENDIF
+                SELF:_seenOverlayGen := -1
+            END LOCK
             RETURN
 
         INTERNAL METHOD WriteCommitPages(overlay AS CdxTransactionOverlay, journal AS DbCommitJournal) AS VOID
@@ -508,12 +489,16 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_commitJournal := journal
             TRY
                 IF overlay:Replacement != NULL
+                    DbCommitJournal.Probe("cdx.replace", SELF:FullPath)
                     SELF:PublishReplacement(overlay:Replacement, overlay:VirtualLength)
                     SELF:RefreshFromCurrentStorage()
                 ENDIF
+                DbCommitJournal.Probe("cdx.pages", SELF:FullPath)
                 SELF:CommitOverlayPagesDirect(overlay:Pages)
+                DbCommitJournal.Probe("cdx.root", SELF:FullPath)
                 SELF:_root:RootVersion := version
                 SELF:_UpdateRootVersion()
+                DbCommitJournal.Probe("cdx.flush", SELF:FullPath)
                 SELF:_stream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
             FINALLY
                 SELF:_commitJournal := NULL

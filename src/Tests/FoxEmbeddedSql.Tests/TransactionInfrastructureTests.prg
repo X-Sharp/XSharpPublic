@@ -86,6 +86,9 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             SELF:Record("undo")
             RETURN
 
+        PUBLIC METHOD CompleteRollback(level AS INT) AS VOID
+            RETURN
+
         PUBLIC METHOD DiscardOnClose() AS VOID
             SELF:Record("discard")
             RETURN
@@ -161,6 +164,13 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 XunitAssert.Equal(0, session:Level)
                 XunitAssert.True(log:Contains("finishB"))
                 XunitAssert.False(log:Contains("undoB"))
+                XunitAssert.True(session:CleanupPending)
+                first:RejectRefresh := FALSE
+                log:Clear()
+                session:RetryCleanup()
+                XunitAssert.False(session:CleanupPending)
+                XunitAssert.Empty(log)
+                XunitAssert.Equal(2, first:RefreshCount)
                 XunitAssert.Equal(1, second:RefreshCount)
                 XunitAssert.ThrowsAny<Exception>({ => session:Rollback() })
             FINALLY
@@ -223,7 +233,13 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             XunitAssert.Equal(phase == "write", log:Contains("restoreA"))
             XunitAssert.Equal(log:Contains("lockA"), log:Contains("releaseA"))
             XunitAssert.Equal(log:Contains("lockB") .AND. phase != "lock", log:Contains("releaseB"))
+            XunitAssert.Equal(IIF(published, DbTransactionOutcome.Committed, DbTransactionOutcome.RolledBack), session:LastOutcome)
+            XunitAssert.Equal(published, session:CleanupPending)
+            second:FailAt := NULL
+            log:Clear()
             session:BeginTransaction()
+            XunitAssert.Equal(IIF(published, phase + "B", ""), String.Join(" ", log))
+            XunitAssert.False(session:CleanupPending)
             session:EndTransaction()
             RETURN
 
@@ -260,6 +276,27 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             session:EndTransaction()
             XunitAssert.Equal(0, session:Level)
             XunitAssert.True(log:Contains("writeA"))
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD FailedUndoRetainsLevelAndRetriesOnlyFailedParticipant() AS VOID
+            VAR log := List<STRING>{}
+            VAR session := StartPair(log, OUT VAR second)
+            session:BeginTransaction()
+            second:FailAt := "undo"
+            XunitAssert.ThrowsAny<AggregateException>({ => session:Rollback() })
+            XunitAssert.Equal(2, session:Level)
+            XunitAssert.Equal(DbTransactionOutcome.RecoveryPending, session:LastOutcome)
+            XunitAssert.ThrowsAny<Exception>({ => session:EndTransaction() })
+            XunitAssert.ThrowsAny<Exception>({ => session:BeginTransaction() })
+            log:Clear()
+            second:FailAt := NULL
+            session:Rollback()
+            XunitAssert.Equal("undoB", String.Join(" ", log))
+            XunitAssert.Equal(1, session:Level)
+            XunitAssert.Equal(DbTransactionOutcome.None, session:LastOutcome)
+            session:EndTransaction()
+            XunitAssert.Equal(DbTransactionOutcome.Committed, session:LastOutcome)
             RETURN
 
         [Fact];

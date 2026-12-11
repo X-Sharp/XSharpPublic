@@ -1523,6 +1523,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 XS.FieldDeclarationSyntax fd => fd.Modifiers,
                 XS.OperatorDeclarationSyntax od => od.Modifiers,
                 XS.EventDeclarationSyntax ev => ev.Modifiers,
+                XS.PropertyDeclarationSyntax pd => pd.Modifiers,
                 XS.AccessorDeclarationSyntax a => a.Modifiers,
                 _ => throw new InvalidOperationException("no modifiers in " + node.GetType().Name),
             };
@@ -2016,18 +2017,31 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             PutEvent(context, parts);
         }
 
-        /// <summary>The parts of a single line accessor node (<see cref="AccessorParts"/>).</summary>
+        /// <summary>
+        /// The parts of a single line or AUTO accessor node (<see cref="AccessorParts"/>): the expression of a property's GET,
+        /// the expression list of the other keys.
+        /// </summary>
         private static AccessorParts LineAccessorParts(XsOrigin o)
         {
             var a = o.Red<XS.AccessorDeclarationSyntax>();
-            return new AccessorParts
+            var parts = new AccessorParts
             {
                 Key = o.Token(a.Keyword),
                 Attributes = o.Attributes<XP.AttributesContext>(a.AttributeLists),
                 Modifiers = a.Modifiers.Count > 0 ? o.Own<XP.AccessorModifiersContext>(XsRole.Modifiers) : null,
-                ExprList = a.Expressions.Count > 0 ? o.Own<XP.ExpressionListContext>(XsRole.ExpressionList) : null,
             };
+            if (a.Expressions.Count > 0)
+            {
+                if (IsGetKey(parts.Key))
+                    parts.Expr = o.Context<XP.ExpressionContext>(a.Expressions[0]!);
+                else
+                    parts.ExprList = o.Own<XP.ExpressionListContext>(XsRole.ExpressionList);
+            }
+            return parts;
         }
+
+        /// <summary>GET or the UDC separator of a single line GET accessor: its accessor has one expression.</summary>
+        private static bool IsGetKey(IToken key) => key.Type == XSharpLexer.GET || key.Type == XSharpLexer.UDCSEP;
 
         /// <summary>The parts of a multi line accessor node (<see cref="AccessorParts"/>): a body or an expression body.</summary>
         private static AccessorParts BlockAccessorParts(XsOrigin o)
@@ -2067,6 +2081,129 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // >> is one token of the new tree (its second '>' the next stream token) or two
             parts.Gt = (XsSyntaxKind)op.OperatorToken.RawKind == XsSyntaxKind.RSHIFT ? o.SecondToken(op.OperatorToken) : o.Token(op.SecondGreaterThanToken);
             PutOperator(context, parts);
+        }
+
+        #endregion
+
+        #region Properties
+
+        /// <summary>The modifier tokens of a property node, null without modifiers.</summary>
+        private static List<IToken> PropertyModifierTokens(XsOrigin o)
+            => o.Red<XS.PropertyDeclarationSyntax>().Modifiers.Count > 0 ? ModifierTokens(o) : null;
+
+        /// <summary>The end of statement of a single line or AUTO property node; null for a multi line property.</summary>
+        private static IToken PropertyEnd(XsOrigin o)
+        {
+            var p = o.Red<XS.PropertyDeclarationSyntax>();
+            return o.Token(p.AutoKeyword) != null || p.LineAccessors.Count > 0 ? o.Token(p.Eos) : null;
+        }
+
+        private void LowerProperty(XP.PropertyContext context, XsOrigin o)
+        {
+            var p = o.Red<XS.PropertyDeclarationSyntax>();
+            var parts = new PropertyParts
+            {
+                Keyword = o.Token(p.PropertyKeyword),
+                Attributes = o.Attributes<XP.AttributesContext>(p.AttributeLists),
+                Modifiers = p.Modifiers.Count > 0 ? o.Own<XP.MemberModifiersContext>(XsRole.Modifiers) : null,
+                ExplicitIface = p.ExplicitInterface != null ? o.Context<XP.NameDotContext>(p.ExplicitInterface) : null,
+                ParamList = o.ContextOpt<XP.PropertyParameterListContext>(p.ParameterList),
+                ParamCount = p.ParameterList?.Parameters.Count ?? 0,
+                Type = o.ContextOpt<XP.DatatypeContext>(p.Type),
+                Auto = o.Token(p.AutoKeyword),
+                End = PropertyEnd(o),
+            };
+            var id = o.Token(p.Identifier);
+            if (id.Type == XSharpLexer.SELF)
+                parts.Self = id;
+            else
+                parts.Id = o.Context<XP.IdentifierContext>(p.Identifier);
+            if (parts.Auto != null)
+            {
+                var accessors = new List<XP.PropertyAutoAccessorContext>(p.LineAccessors.Count);
+                foreach (var a in p.LineAccessors)
+                {
+                    accessors.Add(o.Context<XP.PropertyAutoAccessorContext>(a));
+                }
+                parts.AutoAccessors = accessors;
+                parts.Initializer = o.ContextOpt<XP.ExpressionContext>(p.Initializer);
+            }
+            else if (p.LineAccessors.Count > 0)
+            {
+                var accessors = new List<XP.PropertyLineAccessorContext>(p.LineAccessors.Count);
+                foreach (var a in p.LineAccessors)
+                {
+                    accessors.Add(o.Context<XP.PropertyLineAccessorContext>(a));
+                }
+                parts.LineAccessors = accessors;
+                var first = p.LineAccessors[0]!;
+                parts.SetOnly = p.LineAccessors.Count == 1 && o.Token(first.Keyword).Type == XSharpLexer.SET && first.Expressions.Count == 0;
+            }
+            else
+            {
+                // the accessors after the first line
+                parts.Multi = o.Context<XP.EosContext>(p.Eos);
+                var accessors = new List<XP.PropertyAccessorContext>(p.Accessors.Count);
+                foreach (var a in p.Accessors)
+                {
+                    accessors.Add(o.Context<XP.PropertyAccessorContext>(a));
+                }
+                parts.Accessors = accessors;
+            }
+            PutProperty(context, parts);
+        }
+
+        /// <summary>The <c>parameter</c> contexts of a property's parameter list node.</summary>
+        private static List<XP.ParameterContext> PropertyParameters(XsOrigin o)
+        {
+            var list = o.Red<XS.BaseParameterListSyntax>();
+            var parameters = new List<XP.ParameterContext>(list.Parameters.Count);
+            foreach (var p in list.Parameters)
+            {
+                parameters.Add(o.Context<XP.ParameterContext>(p));
+            }
+            return parameters;
+        }
+
+        /// <summary>
+        /// A single line accessor of a property. An empty SET gets a body when the property is not EXTERN, ABSTRACT or in an
+        /// interface and one of its first two line accessors is a GET with an expression.
+        /// </summary>
+        private void LowerPropertyLineAccessor(XP.PropertyLineAccessorContext context, XsOrigin o)
+        {
+            var property = (XP.PropertyContext)context.Parent;
+            var po = property.XsOrigin;
+            var p = po.Red<XS.PropertyDeclarationSyntax>();
+            var modifiers = PropertyModifierTokens(po) ?? new List<IToken>();
+            var isExtern = modifiers.Any(t => t.Type == XSharpLexer.EXTERN);
+            var isAbstract = modifiers.Any(t => t.Type == XSharpLexer.ABSTRACT);
+            // the tokens of the property's accessors are read through the property's origin
+            bool HasGetExpr(XS.AccessorDeclarationSyntax a) => IsGetKey(po.Token(a.Keyword)) && a.Expressions.Count > 0;
+            var setNeedsBody = !isExtern && !isAbstract && !property.isInInterface() && p.LineAccessors.Count > 1 &&
+                (HasGetExpr(p.LineAccessors[0]!) || HasGetExpr(p.LineAccessors[1]!));
+            PutPropertyLineAccessor(context, LineAccessorParts(o), setNeedsBody);
+        }
+
+        /// <summary>The keyword of an accessor node.</summary>
+        private static IToken AccessorKey(XsOrigin o) => o.Token(o.Red<XS.AccessorDeclarationSyntax>().Keyword);
+
+        /// <summary>The parts of a multi line property accessor node: <see cref="BlockAccessorParts"/> and its last end of statement.</summary>
+        private static AccessorParts PropertyAccessorParts(XsOrigin o)
+        {
+            var a = o.Red<XS.AccessorDeclarationSyntax>();
+            var parts = BlockAccessorParts(o);
+            if (a.End != null)
+                parts.End = o.Context<XP.EosContext>(a.End.Eos);
+            else if (o.Token(a.Eos) != null)
+                parts.End = o.Context<XP.EosContext>(a.Eos);
+            return parts;
+        }
+
+        /// <summary>A property in a class: the property's declaration, its sequence point ending at a single line property's end.</summary>
+        private static void LowerClsproperty(XP.ClspropertyContext context, XsOrigin o)
+        {
+            context.SetSequencePoint(PropertyEnd(o));
+            context.Put(o.Own<XSharpParserRuleContext>(XsRole.Node).Get<MemberDeclarationSyntax>());
         }
 
         #endregion

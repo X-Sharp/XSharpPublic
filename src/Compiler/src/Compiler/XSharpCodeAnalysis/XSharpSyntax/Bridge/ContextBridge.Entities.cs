@@ -978,7 +978,8 @@ namespace XSharp.Syntax.Bridge
             var ctx = Child(ClassMemberAlternative(parent, member), member, at, XsRole.Member);
             if (ctx is XP.ClsmethodContext || ctx is XP.ClsctorContext || ctx is XP.ClsdtorContext || ctx is XP.NestedClassContext
                 || ctx is XP.NestedStructureContext || ctx is XP.NestedInterfaceContext || ctx is XP.NestedEnumContext
-                || ctx is XP.NestedDelegateContext || ctx is XP.ClsvarsContext || ctx is XP.ClsoperatorContext || ctx is XP.NestedEventContext)
+                || ctx is XP.NestedDelegateContext || ctx is XP.ClsvarsContext || ctx is XP.ClsoperatorContext || ctx is XP.NestedEventContext
+                || ctx is XP.ClspropertyContext)
             {
                 Origin(ctx, member, at);
             }
@@ -1269,26 +1270,32 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.PropertyContext Property(ParserRuleContext parent, PropertyDeclarationSyntax p)
         {
-            var ctx = Enter<XP.PropertyContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.PropertyContext>(parent), p, at), p, at);
             ctx.Attributes = Attributes(ctx, p.AttributeLists);
             if (p.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.MemberModifiersContext>(ctx, p.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.MemberModifiersContext>(ctx, p.Modifiers), p, at), p, at, XsRole.Modifiers);
             }
             ctx.P = Match(ctx, p.PropertyKeyword);
-            ctx.ExplicitIface = ExplicitIface(ctx, p.ExplicitInterface);
+            if (p.ExplicitInterface != null)
+            {
+                int ifaceAt = _pos;
+                ctx.ExplicitIface = Child(ExplicitIface(ctx, p.ExplicitInterface)!, p.ExplicitInterface, ifaceAt);
+            }
             if (TypeOf(p.Identifier) == XSharpLexer.SELF)
             {
                 ctx.Self = Match(ctx, p.Identifier);
             }
             else
             {
-                ctx.Id = Identifier(ctx, p.Identifier);
+                ctx.Id = ChildIdentifier(ctx, p.Identifier);
             }
             if (p.ParameterList != null)
             {
                 // propertyParameterList: L=LBRKT (Params+=parameter (COMMA Params+=parameter)*)? R=RBRKT | L=LPAREN ... R=RPAREN
-                var pl = Enter<XP.PropertyParameterListContext>(ctx);
+                int plAt = _pos;
+                var pl = Child(Origin(Enter<XP.PropertyParameterListContext>(ctx), p.ParameterList, plAt), p.ParameterList, plAt);
                 var (open, close) = p.ParameterList is BracketedParameterListSyntax bp
                     ? (bp.OpenBracketToken, bp.CloseBracketToken)
                     : (((ParameterListSyntax)p.ParameterList).OpenParenToken, ((ParameterListSyntax)p.ParameterList).CloseParenToken);
@@ -1310,18 +1317,19 @@ namespace XSharp.Syntax.Bridge
             if (Present(p.AsKeyword))
             {
                 Match(ctx, p.AsKeyword);
-                ctx.Type = Datatype(ctx, p.Type!);
+                ctx.Type = ChildDatatype(ctx, p.Type!);
             }
             if (Present(p.AutoKeyword))
             {
                 ctx.Auto = Match(ctx, p.AutoKeyword);
                 foreach (var acc in p.LineAccessors)
                 {
-                    var a = Enter<XP.PropertyAutoAccessorContext>(ctx);
+                    int accAt = _pos;
+                    var a = Child(Origin(Enter<XP.PropertyAutoAccessorContext>(ctx), acc, accAt), acc, accAt);
                     a.Attributes = Attributes(a, acc.AttributeLists);
                     if (acc.Modifiers.Count > 0)
                     {
-                        a.Modifiers = TokenSet<XP.AccessorModifiersContext>(a, acc.Modifiers);
+                        a.Modifiers = Child(Origin(TokenSet<XP.AccessorModifiersContext>(a, acc.Modifiers), acc, accAt), acc, accAt, XsRole.Modifiers);
                     }
                     a.Key = Match(a, acc.Keyword);
                     Exit(a);
@@ -1331,7 +1339,7 @@ namespace XSharp.Syntax.Bridge
                 if (Present(p.AssignToken))
                 {
                     ctx.Op = AssignOperator(ctx, p.AssignToken);
-                    ctx.Initializer = Expr(ctx, p.Initializer!);
+                    ctx.Initializer = ChildExpr(ctx, p.Initializer!);
                 }
                 ctx.end = Match(ctx, p.Eos);
                 return Exit(ctx);
@@ -1340,11 +1348,12 @@ namespace XSharp.Syntax.Bridge
             {
                 foreach (var acc in p.LineAccessors)
                 {
-                    var a = Enter<XP.PropertyLineAccessorContext>(ctx);
+                    int accAt = _pos;
+                    var a = Child(Origin(Enter<XP.PropertyLineAccessorContext>(ctx), acc, accAt), acc, accAt);
                     a.Attributes = Attributes(a, acc.AttributeLists);
                     if (acc.Modifiers.Count > 0)
                     {
-                        a.Modifiers = TokenSet<XP.AccessorModifiersContext>(a, acc.Modifiers);
+                        a.Modifiers = Child(Origin(TokenSet<XP.AccessorModifiersContext>(a, acc.Modifiers), acc, accAt), acc, accAt, XsRole.Modifiers);
                     }
                     a.Key = Match(a, acc.Keyword);
                     var exprs = acc.Expressions;
@@ -1361,7 +1370,7 @@ namespace XSharp.Syntax.Bridge
                             {
                                 throw Gap("propertyLineAccessor", "GET with a list");
                             }
-                            a.Expr = Expr(a, exprs[0]!);
+                            a.Expr = ChildExpr(a, exprs[0]!);
                         }
                         else
                         {
@@ -1376,7 +1385,7 @@ namespace XSharp.Syntax.Bridge
                                 el._expression = e;
                                 el._Exprs.Add(e);
                             }
-                            a.ExprList = Exit(el);
+                            a.ExprList = Child(Exit(el), acc, accAt, XsRole.ExpressionList);
                         }
                     }
                     Exit(a);
@@ -1386,32 +1395,33 @@ namespace XSharp.Syntax.Bridge
                 ctx.end = Match(ctx, p.Eos);
                 return Exit(ctx);
             }
-            ctx.Multi = Eos(ctx, p.Eos);
+            ctx.Multi = ChildEos(ctx, p.Eos);
             foreach (var acc in p.Accessors)
             {
-                var a = Enter<XP.PropertyAccessorContext>(ctx);
+                int accAt = _pos;
+                var a = Child(Origin(Enter<XP.PropertyAccessorContext>(ctx), acc, accAt), acc, accAt);
                 a.Attributes = Attributes(a, acc.AttributeLists);
                 if (acc.Modifiers.Count > 0)
                 {
-                    a.Modifiers = TokenSet<XP.AccessorModifiersContext>(a, acc.Modifiers);
+                    a.Modifiers = Child(Origin(TokenSet<XP.AccessorModifiersContext>(a, acc.Modifiers), acc, accAt), acc, accAt, XsRole.Modifiers);
                 }
                 a.Key = Match(a, acc.Keyword);
                 if (acc.ExpressionBody != null)
                 {
                     Match(a, acc.ExpressionBody.ArrowToken);
-                    a.ExpressionBody = Expr(a, acc.ExpressionBody.Expression);
+                    a.ExpressionBody = ChildExpr(a, acc.ExpressionBody.Expression);
                 }
                 else
                 {
                     a.end = Eos(a, acc.Eos);
-                    a.StmtBlk = StatementBlock(a, acc.Body!);
+                    a.StmtBlk = ChildBlock(a, acc.Body!);
                     if (acc.End == null)
                     {
                         throw Gap("propertyAccessor", "no END");
                     }
                     Match(a, acc.End.EndKeyword);
                     a.Key2 = MatchOpt(a, acc.End.TrailingToken);
-                    a.end = Eos(a, acc.End.Eos);
+                    a.end = ChildEos(a, acc.End.Eos);
                     Exit(a);
                     ctx._propertyAccessor = a;
                     ctx._Accessors.Add(a);
@@ -1419,7 +1429,7 @@ namespace XSharp.Syntax.Bridge
                 }
                 if (Present(acc.Eos))
                 {
-                    a.end = Eos(a, acc.Eos);
+                    a.end = ChildEos(a, acc.Eos);
                 }
                 Exit(a);
                 ctx._propertyAccessor = a;

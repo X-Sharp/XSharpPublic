@@ -3580,6 +3580,32 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 ExprList = context.ExprList,
             };
 
+            internal static AccessorParts Of(XP.PropertyAutoAccessorContext context) => new AccessorParts
+            {
+                Key = context.Key,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+            };
+
+            internal static AccessorParts Of(XP.PropertyLineAccessorContext context) => new AccessorParts
+            {
+                Key = context.Key,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                ExprList = context.ExprList,
+                Expr = context.Expr,
+            };
+
+            internal static AccessorParts Of(XP.PropertyAccessorContext context) => new AccessorParts
+            {
+                Key = context.Key,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                ExpressionBody = context.ExpressionBody,
+                StmtBlk = context.StmtBlk,
+                End = context.end,
+            };
+
             internal static AccessorParts Of(XP.EventAccessorContext context) => new AccessorParts
             {
                 Key = context.Key,
@@ -3963,20 +3989,78 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void EnterProperty([NotNull] XP.PropertyContext context)
         {
             context.Data.IsProperty = true;
-            CheckVirtualOverride(context, context.Modifiers?._Tokens);
+            CheckVirtualOverride(context, context.XsOrigin != null ? PropertyModifierTokens(context.XsOrigin) : context.Modifiers?._Tokens);
         }
+
+        /// <summary>The parts of a property, read from the context (ANTLR) or from the declaration node.</summary>
+        protected sealed class PropertyParts
+        {
+            internal IToken Keyword;
+            /// <summary>The end of the first line of a multi line property.</summary>
+            internal XP.EosContext Multi;
+            /// <summary>The end of statement of a single line or AUTO property.</summary>
+            internal IToken End;
+            internal XP.AttributesContext Attributes;
+            internal XP.MemberModifiersContext Modifiers;
+            internal XP.NameDotContext ExplicitIface;
+            internal IToken Self;
+            internal XP.IdentifierContext Id;
+            internal XP.PropertyParameterListContext ParamList;
+            internal int ParamCount;
+            internal XP.DatatypeContext Type;
+            internal IToken Auto;
+            internal IList<XP.PropertyAutoAccessorContext> AutoAccessors;
+            internal XP.ExpressionContext Initializer;
+            internal IList<XP.PropertyLineAccessorContext> LineAccessors;
+            internal IList<XP.PropertyAccessorContext> Accessors;
+            /// <summary>A single SET line accessor without expressions: a GET accessor is generated.</summary>
+            internal bool SetOnly;
+
+            internal static PropertyParts Of(XP.PropertyContext context) => new PropertyParts
+            {
+                Keyword = context.P,
+                Multi = context.Multi,
+                End = context.end,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                ExplicitIface = context.ExplicitIface,
+                Self = context.Self,
+                Id = context.Id,
+                ParamList = context.ParamList,
+                ParamCount = context.ParamList?._Params.Count ?? 0,
+                Type = context.Type,
+                Auto = context.Auto,
+                AutoAccessors = context._AutoAccessors,
+                Initializer = context.Initializer,
+                LineAccessors = context._LineAccessors,
+                Accessors = context._Accessors,
+                SetOnly = context._LineAccessors?.Count == 1 && context._LineAccessors[0].Key.Type == XSharpLexer.SET
+                    && context._LineAccessors[0].ExprList == null,
+            };
+        }
+
         public override void ExitProperty([NotNull] XP.PropertyContext context)
         {
-            if (context.Multi != null)
-                context.SetSequencePoint(context.P, context.Multi.Start);
+            if (context.XsOrigin != null)
+            {
+                LowerProperty(context, context.XsOrigin);
+                return;
+            }
+            PutProperty(context, PropertyParts.Of(context));
+        }
+
+        private void PutProperty(XP.PropertyContext context, PropertyParts parts)
+        {
+            if (parts.Multi != null)
+                context.SetSequencePoint(parts.Keyword, parts.Multi.Start);
             else
-                context.SetSequencePoint(context.P, context.end);
+                context.SetSequencePoint(parts.Keyword, parts.End);
             var isInInterface = context.isInInterface();
             var isInStruct = context.isInStructure();
-            var isAuto = context.Auto != null;
-            var isMulti = context.Multi != null;
-            var mods = context.Modifiers?.GetList<SyntaxToken>() ?? DefaultMethodModifiers(context, false);
-            if (context.ExplicitIface != null)
+            var isAuto = parts.Auto != null;
+            var isMulti = parts.Multi != null;
+            var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? DefaultMethodModifiers(context, false);
+            if (parts.ExplicitIface != null)
             {
                 var m = _pool.Allocate();
                 foreach (var mod in mods)
@@ -3990,42 +4074,36 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var isExtern = mods.Any((int)SyntaxKind.ExternKeyword);
             var type = getReturnType(context);
             type.XCanBeVoStruct = true;
-            var atts = getAttributes(context.Attributes);
-            var id = context.Id.Get<SyntaxToken>();
+            var atts = getAttributes(parts.Attributes);
+            var id = parts.Id.Get<SyntaxToken>();
             // check for a property with a just a set accessor and no get accessor
             // when its body is empty then we cannot generate a property so we have to add
             // the get accessor as well (it is added to the accessor list below; _LineAccessors stays as parsed)
             XP.PropertyLineAccessorContext generatedGet = null;
-            if (!isInInterface)
+            if (!isInInterface && parts.SetOnly)
             {
-                if (context._LineAccessors?.Count == 1)
-                {
-                    var accessor = context._LineAccessors[0];
-                    if (accessor.Key.Type == XSharpLexer.SET && accessor.ExprList == null)
-                    {
-                        // If there is a property with just a SET Accessor then create a Get Accessor
-                        var newAccessor = new XP.PropertyLineAccessorContext(context, 0);
-                        newAccessor.CopyFrom(accessor);
-                        newAccessor.Key = new XSharpToken(XSharpLexer.GET, "GET");
-                        var decl = _syntaxFactory.AccessorDeclaration(SyntaxKind.GetAccessorDeclaration,
-                            attributeLists: default,
-                            modifiers: default,
-                            keyword: SyntaxFactory.Identifier("get"),
-                            body: null,
-                            expressionBody: null,
-                            semicolonToken: SyntaxFactory.SemicolonToken);
-                        decl = decl.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.WRN_GeneratingGetAccessor));
-                        newAccessor.Put(decl);
-                        generatedGet = newAccessor;
-                    }
-                }
+                // If there is a property with just a SET Accessor then create a Get Accessor
+                var accessor = parts.LineAccessors[0];
+                var newAccessor = new XP.PropertyLineAccessorContext(context, 0);
+                newAccessor.CopyFrom(accessor);
+                newAccessor.Key = new XSharpToken(XSharpLexer.GET, "GET");
+                var decl = _syntaxFactory.AccessorDeclaration(SyntaxKind.GetAccessorDeclaration,
+                    attributeLists: default,
+                    modifiers: default,
+                    keyword: SyntaxFactory.Identifier("get"),
+                    body: null,
+                    expressionBody: null,
+                    semicolonToken: SyntaxFactory.SemicolonToken);
+                decl = decl.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.WRN_GeneratingGetAccessor));
+                newAccessor.Put(decl);
+                generatedGet = newAccessor;
             }
             SyntaxList<AccessorDeclarationSyntax> list;
             if (isAuto)
             {
-                if (context._AutoAccessors.Count > 0)
+                if (parts.AutoAccessors.Count > 0)
                 {
-                    list = MakeList<AccessorDeclarationSyntax>(context._AutoAccessors);
+                    list = MakeList<AccessorDeclarationSyntax>(parts.AutoAccessors);
                 }
                 else
                 {
@@ -4049,9 +4127,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                     semicolonToken: SyntaxFactory.SemicolonToken));
                 }
             }
-            else if (context._LineAccessors != null && context._LineAccessors.Count > 0)
+            else if (parts.LineAccessors != null && parts.LineAccessors.Count > 0)
             {
-                IEnumerable<XP.PropertyLineAccessorContext> lineAccessors = context._LineAccessors;
+                IEnumerable<XP.PropertyLineAccessorContext> lineAccessors = parts.LineAccessors;
                 if (generatedGet != null)
                 {
                     lineAccessors = lineAccessors.Append(generatedGet);
@@ -4060,11 +4138,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             else
             {
-                list = MakeList<AccessorDeclarationSyntax>(context._Accessors);
+                list = MakeList<AccessorDeclarationSyntax>(parts.Accessors);
             }
             var accessorList = MakeAccessorList(list.Nodes);
-            var explicitIf = context.ExplicitIface == null ? null : _syntaxFactory.ExplicitInterfaceSpecifier(
-                        name: context.ExplicitIface.Get<NameSyntax>(),
+            var explicitIf = parts.ExplicitIface == null ? null : _syntaxFactory.ExplicitInterfaceSpecifier(
+                        name: parts.ExplicitIface.Get<NameSyntax>(),
                         dotToken: SyntaxFactory.DotToken);
 
             // check the accessor list. if none of the Gets/Sets have a body then generate a warning
@@ -4093,12 +4171,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     accessorList = accessorList.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.WRN_GetSetMustHaveBody));
                 }
             }
-            if (context.ParamList == null || context.ParamList._Params.Count == 0)
+            if (parts.ParamList == null || parts.ParamCount == 0)
             {
-                var initValue = context.Initializer.Get<ExpressionSyntax>();
+                var initValue = parts.Initializer.Get<ExpressionSyntax>();
                 if (initValue == null && (isAuto || emulateAuto) && !isInStruct)
                 {
-                    initValue = GenerateInitializer(context.Type, false);
+                    initValue = GenerateInitializer(parts.Type, false);
                 }
                 var initializer = initValue == null ? null :
                     _syntaxFactory.EqualsValueClause(SyntaxFactory.EqualsToken, initValue);
@@ -4120,9 +4198,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // Make sure that a property with the name "Item" is treated as a SELF property
                 // There is a lot of code in Roslyn that checks for this
                 string thisName = "";
-                if (context.Self == null)
+                if (parts.Self == null)
                 {
-                    thisName = context.Id?.Start.Text;
+                    thisName = parts.Id?.Start.Text;
                     if (XSharpString.Equals(thisName, "Item"))
                         thisName = "";
                     if (string.Equals(thisName, "SELF", StringComparison.OrdinalIgnoreCase))
@@ -4134,7 +4212,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     type: type,
                     explicitInterfaceSpecifier: explicitIf,
                     thisKeyword: SyntaxFactory.MakeToken(SyntaxKind.ThisKeyword, thisName),
-                    parameterList: context.ParamList?.Get<BracketedParameterListSyntax>(),
+                    parameterList: parts.ParamList?.Get<BracketedParameterListSyntax>(),
                     accessorList: accessorList,
                     expressionBody: null, // Can we do an indexer with an expression body and no accessors ?
                     semicolonToken: SyntaxFactory.SemicolonToken);
@@ -4203,10 +4281,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitPropertyParameterList([NotNull] XP.PropertyParameterListContext context)
         {
+            PutPropertyParameterList(context, context.XsOrigin != null ? PropertyParameters(context.XsOrigin) : context._Params);
+        }
+
+        private void PutPropertyParameterList(XP.PropertyParameterListContext context, IList<XP.ParameterContext> parameters)
+        {
             var @params = _pool.AllocateSeparated<ParameterSyntax>();
-            if (context._Params.Count > 0)
+            if (parameters.Count > 0)
             {
-                foreach (var paramCtx in context._Params)
+                foreach (var paramCtx in parameters)
                 {
                     if (@params.Count > 0)
                         @params.AddSeparator(SyntaxFactory.CommaToken);
@@ -4222,10 +4305,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitPropertyAutoAccessor([NotNull] XP.PropertyAutoAccessorContext context)
         {
-            context.Put(_syntaxFactory.AccessorDeclaration(context.Key.AccessorKind(),
-                attributeLists: getAttributes(context.Attributes),
-                modifiers: context.Modifiers?.GetList<SyntaxToken>() ?? default,
-                keyword: context.Key.SyntaxKeyword(),
+            PutPropertyAutoAccessor(context, context.XsOrigin != null ? LineAccessorParts(context.XsOrigin) : AccessorParts.Of(context));
+        }
+
+        private void PutPropertyAutoAccessor(XP.PropertyAutoAccessorContext context, AccessorParts parts)
+        {
+            context.Put(_syntaxFactory.AccessorDeclaration(parts.Key.AccessorKind(),
+                attributeLists: getAttributes(parts.Attributes),
+                modifiers: parts.Modifiers?.GetList<SyntaxToken>() ?? default,
+                keyword: parts.Key.SyntaxKeyword(),
                 body: null,
                 expressionBody: null,
                 semicolonToken: SyntaxFactory.SemicolonToken));
@@ -4233,46 +4321,58 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitPropertyLineAccessor([NotNull] XP.PropertyLineAccessorContext context)
         {
-            bool forceBody = false;
-            int type = context.Key.Type;
+            if (context.XsOrigin != null)
+            {
+                LowerPropertyLineAccessor(context, context.XsOrigin);
+                return;
+            }
             var property = context.Parent as XP.PropertyContext;
             var isExtern = property.Modifiers?.EXTERN().Length > 0;
             var isAbstract = property.Modifiers?.ABSTRACT().Length > 0;
+            // an empty SET gets a body when the other line accessor is a GET with an expression
+            var setNeedsBody = !isExtern && !isAbstract && !property.isInInterface() && property._LineAccessors.Count > 1 &&
+                (property._LineAccessors[0].Expr != null || property._LineAccessors[1].Expr != null);
+            PutPropertyLineAccessor(context, AccessorParts.Of(context), setNeedsBody);
+        }
+
+        private void PutPropertyLineAccessor(XP.PropertyLineAccessorContext context, AccessorParts parts, bool setNeedsBody)
+        {
+            bool forceBody = false;
+            int type = parts.Key.Type;
             if (type == XP.SET)
             {
-                if (context.ExprList == null)
+                if (parts.ExprList == null)
                 {
-                    if (!isExtern && !isAbstract && !property.isInInterface() && property._LineAccessors.Count > 1 &&
-                        (property._LineAccessors[0].Expr != null || property._LineAccessors[1].Expr != null))
+                    if (setNeedsBody)
                     {
                         forceBody = true;
                     }
                 }
                 else
                 {
-                    context.ExprList.SetSequencePoint();
+                    parts.ExprList.SetSequencePoint();
                 }
             }
 
-            if ((type == XP.GET || type == XP.UDCSEP) && context.Expr != null)
+            if ((type == XP.GET || type == XP.UDCSEP) && parts.Expr != null)
             {
-                context.Expr.SetSequencePoint();
+                parts.Expr.SetSequencePoint();
             }
-            var attList = getAttributes(context.Attributes);
-            var mods = context.Modifiers?.GetList<SyntaxToken>() ?? default;
-            var key = context.Key.SyntaxKeyword();
-            var kind = context.Key.AccessorKind();
+            var attList = getAttributes(parts.Attributes);
+            var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? default;
+            var key = parts.Key.SyntaxKeyword();
+            var kind = parts.Key.AccessorKind();
             ArrowExpressionClauseSyntax expressionBody = null;
             BlockSyntax body = null;
             if (type == XP.GET || type == XP.UDCSEP)
             {
-                expressionBody = GetExpressionBody(context.Expr);
+                expressionBody = GetExpressionBody(parts.Expr);
             }
             else // SET
             {
-                if (context.ExprList != null)
+                if (parts.ExprList != null)
                 {
-                    body = MakeBlock(context.ExprList.GetList<StatementSyntax>());
+                    body = MakeBlock(parts.ExprList.GetList<StatementSyntax>());
                 }
                 else if (forceBody)
                 {
@@ -4489,29 +4589,35 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void EnterPropertyAccessor([NotNull] XP.PropertyAccessorContext context)
         {
-            context.Data.MustBeVoid = context.Key.Type == XP.SET;
+            var key = context.XsOrigin != null ? AccessorKey(context.XsOrigin) : context.Key;
+            context.Data.MustBeVoid = key.Type == XP.SET;
         }
 
         public override void ExitPropertyAccessor([NotNull] XP.PropertyAccessorContext context)
         {
-            context.SetSequencePoint(context.end);
-            var attributes = getAttributes(context.Attributes);
+            PutPropertyAccessor(context, context.XsOrigin != null ? PropertyAccessorParts(context.XsOrigin) : AccessorParts.Of(context));
+        }
+
+        private void PutPropertyAccessor(XP.PropertyAccessorContext context, AccessorParts parts)
+        {
+            context.SetSequencePoint(parts.End);
+            var attributes = getAttributes(parts.Attributes);
             ParameterListSyntax parameters = null;
-            var nobody = context.ExpressionBody != null;
+            var nobody = parts.ExpressionBody != null;
             var body = nobody ? null : processEntityBody(context);
-            var expressionBody = GetExpressionBody(context.ExpressionBody);
+            var expressionBody = GetExpressionBody(parts.ExpressionBody);
             var parent = context.Parent as XP.PropertyContext;
             var returnType = getReturnType(parent);
             ImplementClipperAndPSZ(context, ref attributes, ref parameters, ref body, ref returnType);
-            if (body != null && context.Key.Type == XSharpLexer.GET)
+            if (body != null && parts.Key.Type == XSharpLexer.GET)
             {
-                body = AddMissingReturnStatement(body, context.StmtBlk, returnType);
+                body = AddMissingReturnStatement(body, parts.StmtBlk, returnType);
             }
 
-            context.Put(_syntaxFactory.AccessorDeclaration(context.Key.AccessorKind(),
+            context.Put(_syntaxFactory.AccessorDeclaration(parts.Key.AccessorKind(),
                 attributeLists: attributes,
-                modifiers: context.Modifiers?.GetList<SyntaxToken>() ?? default,
-                keyword: context.Key.SyntaxKeyword(),
+                modifiers: parts.Modifiers?.GetList<SyntaxToken>() ?? default,
+                keyword: parts.Key.SyntaxKeyword(),
                 body: body,
                 expressionBody: expressionBody,
                 semicolonToken: SyntaxFactory.SemicolonToken));
@@ -5208,6 +5314,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitClsproperty([NotNull] XP.ClspropertyContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerClsproperty(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.Member.end);
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
         }

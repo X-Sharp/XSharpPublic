@@ -394,6 +394,100 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void Parameter_AttributesBlocksAndArguments()
+        {
+            var p = All<XP.ParameterContext>(Bridge(
+                "FUNCTION F([param: NotNull] [Foo(1, Bar := 2)] x AS INT) AS VOID\r\n", "Core")).Single();
+            var s = p.XsOrigin!.Red<ParameterSyntax>();
+            var attrs = p.Attributes;
+            Assert.Same(attrs, p.XsOrigin!.Attributes<XP.AttributesContext>(s.AttributeLists));
+            var lists = attrs.XsOrigin!.Items<AttributeListSyntax>().ToList();
+            Assert.Equal(2, lists.Count);
+            Assert.Same(attrs._AttrBlk[0], attrs.XsOrigin!.Context<XP.AttributeBlockContext>(lists[0]));
+            Assert.Same(attrs._AttrBlk[1], attrs.XsOrigin!.Context<XP.AttributeBlockContext>(lists[1]));
+            var blk = attrs._AttrBlk[0];
+            var list = blk.XsOrigin!.Red<AttributeListSyntax>();
+            Assert.Same(blk.Target, blk.XsOrigin!.ContextOpt<XP.AttributeTargetContext>(list.Target));
+            Assert.Same(blk._Attributes[0], blk.XsOrigin!.Context<XP.AttributeContext>(list.Attributes[0]));
+            Assert.Null(attrs._AttrBlk[1].Target);
+            var attr = attrs._AttrBlk[1]._Attributes[0];
+            var a = attr.XsOrigin!.Red<AttributeSyntax>();
+            Assert.Same(attr.Name, attr.XsOrigin!.Context<XP.NameContext>(a.Name));
+            Assert.Same(attr._Params[0], attr.XsOrigin!.Context<XP.AttributeParamContext>(a.ArgumentList!.Arguments[0]));
+            Assert.Same(attr._Params[1], attr.XsOrigin!.Context<XP.AttributeParamContext>(a.ArgumentList!.Arguments[1]));
+            var prop = (XP.PropertyAttributeParamContext)attr._Params[1];
+            var arg = prop.XsOrigin!.Red<AttributeArgumentSyntax>();
+            Assert.Same(prop.Name, prop.XsOrigin!.Context<XP.IdentifierNameContext>(arg.Name!));
+            Assert.Same(prop.Expr, prop.XsOrigin!.Context<XP.ExpressionContext>(arg.Expression));
+            var expr = (XP.ExprAttributeParamContext)attr._Params[0];
+            Assert.Same(expr.Expr, expr.XsOrigin!.Context<XP.ExpressionContext>(expr.XsOrigin!.Red<AttributeArgumentSyntax>().Expression));
+        }
+
+        [Fact]
+        public void ParameterList_ParametersAndParts()
+        {
+            // the parameterDeclMods context has the parameter's node as its origin and is keyed by the AS/REF token
+            var lists = All<XP.ParameterListContext>(Bridge(
+                "FUNCTION F(a := 1 AS INT, b REF INT, c) AS VOID\r\nFUNCTION G(x AS INT, ...) AS VOID\r\n")).ToList();
+            var o = lists[0].XsOrigin!;
+            var ps = o.Red<ParameterListSyntax>().Parameters;
+            Assert.Equal(3, ps.Count);
+            for (int i = 0; i < ps.Count; i++)
+            {
+                Assert.Same(lists[0]._Params[i], o.Context<XP.ParameterContext>(ps[i]));
+            }
+            var p0 = lists[0]._Params[0];
+            var s = p0.XsOrigin!.Red<ParameterSyntax>();
+            Assert.Same(p0.Id, p0.XsOrigin!.Context<XP.IdentifierContext>(s.Identifier));
+            Assert.Same(p0.Default, p0.XsOrigin!.Context<XP.ExpressionContext>(s.DefaultValue!));
+            Assert.Same(p0.Modifiers, p0.XsOrigin!.Context<XP.ParameterDeclModsContext>(s.AsKeyword));
+            Assert.Same(p0.Type, p0.XsOrigin!.Context<XP.DatatypeContext>(s.Type!));
+            Assert.Same(p0.XsOrigin!.Green, p0.Modifiers.XsOrigin!.Green);
+            var p1 = lists[0]._Params[1];
+            Assert.Same(p1.Modifiers, p1.XsOrigin!.Context<XP.ParameterDeclModsContext>(p1.XsOrigin!.Red<ParameterSyntax>().AsKeyword));
+            var p2 = lists[0]._Params[2];
+            Assert.Null(p2.Modifiers);
+            Assert.Null(p2.XsOrigin!.Token(p2.XsOrigin!.Red<ParameterSyntax>().AsKeyword));
+            var e = lists[1]._Params[1];
+            Assert.Same(e.Ellipsis, e.XsOrigin!.Token(e.XsOrigin!.Red<ParameterSyntax>().Identifier));
+        }
+
+        [Fact]
+        public void TypeParameters_AndConstraints()
+        {
+            var tree = Bridge("CLASS Gen<[Foo] IN T, U> WHERE T IS CLASS, NEW() WHERE U IS System.IComparable\r\nEND CLASS\r\n");
+            var tps = All<XP.TypeparametersContext>(tree).Single();
+            var list = tps.XsOrigin!.Red<TypeParameterListSyntax>();
+            Assert.Same(tps._TypeParams[0], tps.XsOrigin!.Context<XP.TypeparameterContext>(list.Parameters[0]));
+            Assert.Same(tps._TypeParams[1], tps.XsOrigin!.Context<XP.TypeparameterContext>(list.Parameters[1]));
+            var tp = tps._TypeParams[0];
+            var s = tp.XsOrigin!.Red<TypeParameterSyntax>();
+            Assert.Same(tp.Id, tp.XsOrigin!.Context<XP.IdentifierContext>(s.Identifier));
+            Assert.Same(tp.VarianceKeyword, tp.XsOrigin!.Token(s.VarianceKeyword));
+            Assert.Same(tp.Attributes, tp.XsOrigin!.Attributes<XP.AttributesContext>(s.AttributeLists));
+            var clauses = All<XP.TypeparameterconstraintsclauseContext>(tree).ToList();
+            var c = clauses[0].XsOrigin!.Red<TypeParameterConstraintClauseSyntax>();
+            Assert.Same(clauses[0].Name, clauses[0].XsOrigin!.Context<XP.IdentifierNameContext>(c.Name));
+            Assert.Same(clauses[0]._Constraints[0], clauses[0].XsOrigin!.Context<XP.TypeparameterconstraintContext>(c.Constraints[0]));
+            Assert.Same(clauses[0]._Constraints[1], clauses[0].XsOrigin!.Context<XP.TypeparameterconstraintContext>(c.Constraints[1]));
+            var cs = (XP.ClassOrStructConstraintContext)clauses[0]._Constraints[0];
+            Assert.Same(cs.Key, cs.XsOrigin!.Token(cs.XsOrigin!.Red<ClassOrStructConstraintSyntax>().Keyword));
+            Assert.NotNull(clauses[0]._Constraints[1].XsOrigin);
+            var tc = (XP.TypeConstraintContext)clauses[1]._Constraints[0];
+            Assert.Same(tc.Type, tc.XsOrigin!.Context<XP.TypeNameContext>(tc.XsOrigin!.Red<TypeConstraintSyntax>().Type));
+        }
+
+        [Fact]
+        public void GlobalAttributes_TargetAndAttributes()
+        {
+            var g = All<XP.GlobalAttributesContext>(Bridge(
+                "[assembly: System.Reflection.AssemblyFileVersion(\"1.2.*\")]\r\nFUNCTION F() AS VOID\r\n")).Single();
+            var list = g.XsOrigin!.Red<GlobalAttributeDeclarationSyntax>().AttributeList;
+            Assert.Same(g.Target, g.XsOrigin!.Context<XP.GlobalAttributeTargetContext>(list.Target!));
+            Assert.Same(g._Attributes[0], g.XsOrigin!.Context<XP.AttributeContext>(list.Attributes[0]));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

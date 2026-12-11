@@ -52,7 +52,8 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>typeparameters: LT TypeParams+=typeparameter (COMMA attributes? TypeParams+=typeparameter)* GT</c>.</summary>
         private XP.TypeparametersContext TypeParameters(ParserRuleContext parent, TypeParameterListSyntax list)
         {
-            var ctx = Enter<XP.TypeparametersContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.TypeparametersContext>(parent), list, at), list, at);
             Match(ctx, list.LessThanToken);
             var ps = list.Parameters;
             for (int i = 0; i < ps.Count; i++)
@@ -66,10 +67,12 @@ namespace XSharp.Syntax.Bridge
                         throw Gap("typeparameters", "attributes on a later type parameter");
                     }
                 }
-                var tp = Enter<XP.TypeparameterContext>(ctx);
+                int tpAt = _pos;
+                var tp = Child(Origin(Enter<XP.TypeparameterContext>(ctx), ps[i]!, tpAt), ps[i]!, tpAt);
                 tp.Attributes = Attributes(tp, ps[i]!.AttributeLists);
                 tp.VarianceKeyword = MatchOpt(tp, ps[i]!.VarianceKeyword);
-                tp.Id = Identifier(tp, ps[i]!.Identifier);
+                int idAt = _pos;
+                tp.Id = Child(Identifier(tp, ps[i]!.Identifier), ps[i]!.Identifier, idAt);
                 Exit(tp);
                 ctx._typeparameter = tp;
                 ctx._TypeParams.Add(tp);
@@ -91,9 +94,11 @@ namespace XSharp.Syntax.Bridge
         {
             foreach (var clause in clauses)
             {
-                var ctx = Enter<XP.TypeparameterconstraintsclauseContext>(parent);
+                int at = _pos;
+                var ctx = Child(Origin(Enter<XP.TypeparameterconstraintsclauseContext>(parent), clause, at), clause, at);
                 Match(ctx, clause.WhereKeyword);
-                ctx.Name = IdentifierName(ctx, clause.Name);
+                int nameAt = _pos;
+                ctx.Name = Child(IdentifierName(ctx, clause.Name), clause.Name, nameAt);
                 Match(ctx, clause.IsKeyword);
                 var cs = clause.Constraints;
                 for (int i = 0; i < cs.Count; i++)
@@ -103,18 +108,19 @@ namespace XSharp.Syntax.Bridge
                         Match(ctx, cs.GetSeparator(i - 1));
                     }
                     XP.TypeparameterconstraintContext c;
+                    int cAt = _pos;
                     switch (cs[i])
                     {
                         case ClassOrStructConstraintSyntax k:
                             {
-                                var x = Enter<XP.ClassOrStructConstraintContext>(ctx);
+                                var x = Child(Origin(Enter<XP.ClassOrStructConstraintContext>(ctx), k, cAt), k, cAt);
                                 x.Key = Match(x, k.Keyword);
                                 c = Exit(x);
                                 break;
                             }
                         case ConstructorConstraintSyntax n:
                             {
-                                var x = Enter<XP.ConstructorConstraintContext>(ctx);
+                                var x = Child(Origin(Enter<XP.ConstructorConstraintContext>(ctx), n, cAt), n, cAt);
                                 Match(x, n.NewKeyword);
                                 Match(x, n.OpenParenToken);
                                 Match(x, n.CloseParenToken);
@@ -123,8 +129,8 @@ namespace XSharp.Syntax.Bridge
                             }
                         case TypeConstraintSyntax t:
                             {
-                                var x = Enter<XP.TypeConstraintContext>(ctx);
-                                x.Type = TypeName(x, t.Type);
+                                var x = Child(Origin(Enter<XP.TypeConstraintContext>(ctx), t, cAt), t, cAt);
+                                x.Type = Child(TypeName(x, t.Type), t.Type, cAt);
                                 c = Exit(x);
                                 break;
                             }
@@ -145,14 +151,16 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>globalAttributes: LBRKT Target=globalAttributeTarget Attributes+=attribute (COMMA Attributes+=attribute)* RBRKT EOS</c>.</summary>
         private void GlobalAttributes(ParserRuleContext parent, GlobalAttributeDeclarationSyntax g)
         {
-            var ctx = Enter<XP.GlobalAttributesContext>(parent);
+            int at = _pos;
+            var ctx = Origin(Enter<XP.GlobalAttributesContext>(parent), g, at);
             var list = g.AttributeList;
             Match(ctx, list.OpenBracketToken);
             if (list.Target == null)
             {
                 throw Gap("globalAttributes", "no target");
             }
-            var target = Enter<XP.GlobalAttributeTargetContext>(ctx);
+            int targetAt = _pos;
+            var target = Child(Origin(Enter<XP.GlobalAttributeTargetContext>(ctx), list.Target, targetAt), list.Target, targetAt);
             target.Token = Match(target, list.Target.Identifier);
             Match(target, list.Target.ColonToken);
             ctx.Target = Exit(target);

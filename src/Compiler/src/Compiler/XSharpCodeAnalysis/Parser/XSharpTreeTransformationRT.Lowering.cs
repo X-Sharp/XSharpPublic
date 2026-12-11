@@ -274,5 +274,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Parameters
+
+        /// <summary>The parameters, each first with its default value encoded (<see cref="VisitParameter"/>, see ExitParameterList).</summary>
+        protected override void LowerParameterList(XP.ParameterListContext context, XsOrigin o)
+        {
+            foreach (var p in o.Red<XS.ParameterListSyntax>().Parameters)
+            {
+                VisitParameter(o.Context<XP.ParameterContext>(p));
+            }
+            base.LowerParameterList(context, o);
+        }
+
+        #endregion
     }
 }

@@ -2977,6 +2977,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitParameterList([NotNull] XP.ParameterListContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerParameterList(context, context.XsOrigin);
+                return;
+            }
             // Visit each of the parameters so we can determine if there
             // is a default.
             foreach (var param in context._Params)

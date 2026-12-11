@@ -794,6 +794,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitParameter([NotNull] XSharpParser.ParameterContext context)
         {
+            if (context.XsOrigin is { } o)
+            {
+                // __ARGLIST must be the last parameter
+                var p = o.Red<global::XSharp.Syntax.ParameterSyntax>();
+                if (o.Token(p.Identifier)?.Type == XSharpParser.ELLIPSIS && context.Parent is XSharpParser.ParameterListContext { XsOrigin: { } lo })
+                {
+                    var ps = lo.Red<global::XSharp.Syntax.ParameterListSyntax>().Parameters;
+                    if (lo.Context<XSharpParser.ParameterContext>(ps[ps.Count - 1]) != context)
+                    {
+                        _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_VarargsLast));
+                    }
+                }
+                return;
+            }
             if (context.Ellipsis != null)
             {
                 var parlist = context.Parent as XSharpParser.ParameterListContext;

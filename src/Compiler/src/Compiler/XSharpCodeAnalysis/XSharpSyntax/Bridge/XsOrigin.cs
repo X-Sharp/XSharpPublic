@@ -131,6 +131,13 @@ namespace XSharp.Syntax.Bridge
         /// contexts are built from the statement node.
         /// </summary>
         Declaration,
+
+        /// <summary>
+        /// The <c>attributes</c> of a declaration or parameter: keyed by the first attribute list, because the lists are a slot
+        /// of the declaration and have no node of their own (one list is its own node, keyed with <see cref="Node"/> for its
+        /// <c>attributeBlock</c>).
+        /// </summary>
+        Attributes,
     }
 
     /// <summary>
@@ -194,6 +201,29 @@ namespace XSharp.Syntax.Bridge
         /// <summary>The context of a child node, null when the child is absent.</summary>
         internal T? ContextOpt<T>(SyntaxNode? child) where T : XSharpParserRuleContext
             => child == null ? null : Context<T>(child);
+
+        /// <summary>The <c>attributes</c> context of a child list of attribute lists, null when the list is empty.</summary>
+        internal T? Attributes<T>(Microsoft.CodeAnalysis.SyntaxList<global::XSharp.Syntax.AttributeListSyntax> lists) where T : XSharpParserRuleContext
+            => lists.Count == 0 ? null : Context<T>(lists[0], XsRole.Attributes);
+
+        /// <summary>
+        /// The nodes of a node that is a list (the origin of a context built from a slot that holds a list): its elements, or the
+        /// node itself when the list has one element (then the element is the node).
+        /// </summary>
+        internal IEnumerable<T> Items<T>() where T : SyntaxNode
+        {
+            if (Green.IsList)
+            {
+                foreach (var child in Red<SyntaxNode>().ChildNodes())
+                {
+                    yield return (T)child;
+                }
+            }
+            else
+            {
+                yield return Red<T>();
+            }
+        }
 
         /// <summary>
         /// The stream ordinal of the first token at or after <paramref name="position"/> (relative to the node): the first token of

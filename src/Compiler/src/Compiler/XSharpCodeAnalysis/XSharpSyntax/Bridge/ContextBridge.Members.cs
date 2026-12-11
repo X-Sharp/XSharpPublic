@@ -657,7 +657,7 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.VariableDeclarationContext VariableDeclaration(ParserRuleContext parent, VariableDeclarationSyntax v)
         {
-            var ctx = Enter<XP.VariableDeclarationContext>(parent);
+            var ctx = Origin(Enter<XP.VariableDeclarationContext>(parent), v, _pos);
             MatchOpt(ctx, v.LocalKeyword);
             if (Present(v.VarKeyword))
             {
@@ -675,10 +675,11 @@ namespace XSharp.Syntax.Bridge
                 {
                     throw Gap("variableDeclarator", "form");
                 }
-                var vd = Enter<XP.VariableDeclaratorContext>(ctx);
-                vd.Id = Varidentifier(vd, d.MKeyword, d.MDotToken, d.Identifier);
+                int vdAt = _pos;
+                var vd = Child(Origin(Enter<XP.VariableDeclaratorContext>(ctx), d, vdAt), d, vdAt);
+                vd.Id = Child(Varidentifier(vd, d.MKeyword, d.MDotToken, d.Identifier), d.Identifier, vdAt);
                 vd.Op = AssignOperator(vd, d.AssignToken);
-                vd.Expr = Expr(vd, d.Initializer!);
+                vd.Expr = ChildExpr(vd, d.Initializer!);
                 Exit(vd);
                 ctx._variableDeclarator = vd;
                 ctx._Decl.Add(vd);
@@ -686,7 +687,8 @@ namespace XSharp.Syntax.Bridge
             if (Present(v.AsKeyword))
             {
                 Match(ctx, v.AsKeyword);
-                ctx.Type = Datatype(ctx, v.Type!);
+                int typeAt = _pos;
+                ctx.Type = Child(Datatype(ctx, v.Type!), v.Type!, typeAt);
             }
             return Exit(ctx);
         }

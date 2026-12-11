@@ -969,5 +969,201 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Local declarations
+
+        private void LowerDeclarationStmt(XP.DeclarationStmtContext context, XsOrigin o)
+        {
+            context.PutList(o.Own<XP.LocaldeclContext>(XsRole.Declaration).GetList<StatementSyntax>());
+        }
+
+        /// <summary>
+        /// LOCAL, STATIC LOCAL: the declarators' <c>localvar</c> contexts. A <c>localvar</c> itself is lowered from its context
+        /// (<see cref="VisitLocalvar"/>): the type propagated from the next declarator and the corrections of the runtime dialects
+        /// are written to the context, and the binder reads them there.
+        /// </summary>
+        private void LowerCommonLocalDecl(XP.CommonLocalDeclContext context, XsOrigin o)
+        {
+            var ld = o.Red<XS.LocalDeclarationStatementSyntax>();
+            context.SetSequencePoint();
+            var localVars = new List<XP.LocalvarContext>(ld.Declarators.Count);
+            foreach (var d in ld.Declarators)
+            {
+                var lvCtx = o.Context<XP.LocalvarContext>(d);
+                localVars.Add(lvCtx);
+                lvCtx.SetSequencePoint();
+                VisitLocalvar(lvCtx);
+            }
+            // do not make a block, otherwise locals will be scoped to that block!
+            context.PutList(MakeList<StatementSyntax>(localVars));
+        }
+
+        private void LowerVarLocalDecl(XP.VarLocalDeclContext context, XsOrigin o)
+        {
+            var ld = o.Red<XS.LocalDeclarationStatementSyntax>();
+            context.SetSequencePoint();
+            var impliedVars = new List<XP.ImpliedvarContext>(ld.Declarators.Count);
+            foreach (var d in ld.Declarators)
+            {
+                impliedVars.Add(o.Context<XP.ImpliedvarContext>(d));
+            }
+            // do not make a block, otherwise locals will be scoped to that block!
+            context.PutList(MakeList<StatementSyntax>(impliedVars));
+        }
+
+        /// <summary>
+        /// VAR, LOCAL IMPLIED, USING VAR: a declarator. STATIC and USING are read from the declaration statement, the node of the
+        /// <c>varLocalDecl</c> parent.
+        /// </summary>
+        private void LowerImpliedvar(XP.ImpliedvarContext context, XsOrigin o)
+        {
+            var d = o.Red<XS.VariableDeclaratorSyntax>();
+            var po = ((XP.VarLocalDeclContext)context.Parent).XsOrigin;
+            var ld = po.Red<XS.LocalDeclarationStatementSyntax>();
+            bool isConst = false;
+            foreach (var mod in d.Modifiers)
+            {
+                isConst |= o.Token(mod).Type == XSharpLexer.CONST;
+            }
+            bool isStatic = false;
+            foreach (var k in ld.Keywords)
+            {
+                isStatic |= po.Token(k).Type == XSharpLexer.STATIC;
+            }
+            var usingKwd = po.Token(ld.UsingKeyword);
+            bool isUsing = usingKwd != null;
+            context.SetSequencePoint();
+            var variables = _pool.AllocateSeparated<VariableDeclaratorSyntax>();
+            var id = o.Context<XP.VaridentifierContext>(d.Identifier, d.MKeyword.Node != null ? d.MKeyword : d.Identifier);
+            var name = id.GetText();
+            var field = CurrentMember?.Data.GetField(name);
+            if (field != null && !field.IsLocal)
+            {
+                ParseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_MemvarFieldWithSameName, name));
+            }
+            var expression = o.ContextOpt<XP.ExpressionContext>(d.Initializer);
+            var variable = _syntaxFactory.VariableDeclarator(id.Get<SyntaxToken>(), null,
+                (expression == null) ? null :
+                _syntaxFactory.EqualsValueClause(SyntaxFactory.EqualsToken, expression.Get<ExpressionSyntax>()));
+            context.Put(variable);
+            variables.Add(variable);
+            if (isConst)
+                ParseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_ImplicitlyTypedVariableCannotBeConst));
+            if (isStatic)
+                ParseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_ImplicitlyTypedVariableCannotBeStatic));
+            context.Put(_syntaxFactory.LocalDeclarationStatement(
+                        attributeLists: default,
+                        awaitKeyword: null,
+                        usingKeyword: isUsing ? usingKwd.SyntaxKeyword() : null,
+                        modifiers: default,
+                _syntaxFactory.VariableDeclaration(_impliedType, variables),
+                SyntaxFactory.SemicolonToken));
+            _pool.Free(variables);
+        }
+
+        /// <summary>
+        /// The assignment of a deconstruction (VAR (a, b) := ..., LOCAL (a AS INT, b AS STRING) := ...): an assignment to a
+        /// declaration expression in the new tree, a local declaration in ANTLR's.
+        /// </summary>
+        private static XS.AssignmentExpressionSyntax DesignationAssignment(XsOrigin o)
+            => (XS.AssignmentExpressionSyntax)o.Red<XS.ExpressionStatementSyntax>().Expressions[0];
+
+        private void LowerVarLocalDesignation(XP.VarLocalDesignationContext context, XsOrigin o)
+        {
+            var asg = DesignationAssignment(o);
+            context.SetSequencePoint();
+            var memberinit = _syntaxFactory.AssignmentExpression(
+                SyntaxKind.SimpleAssignmentExpression,
+                o.Context<XP.DesignationExprContext>(asg.Left).Get<ExpressionSyntax>(),
+                SyntaxFactory.EqualsToken,
+                o.Context<XP.ExpressionContext>(asg.Right).Get<ExpressionSyntax>());
+            var decl = GenerateExpressionStatement(memberinit, context);
+            context.PutList(MakeList<StatementSyntax>(decl));
+        }
+
+        private void LowerTypeLocalDesignation(XP.TypeLocalDesignationContext context, XsOrigin o)
+        {
+            var asg = DesignationAssignment(o);
+            context.SetSequencePoint();
+            var memberinit = _syntaxFactory.AssignmentExpression(
+                SyntaxKind.SimpleAssignmentExpression,
+                o.Context<XP.DesignationTypeExprContext>(asg.Left).Get<ExpressionSyntax>(),
+                SyntaxFactory.EqualsToken,
+                o.Context<XP.ExpressionContext>(asg.Right).Get<ExpressionSyntax>());
+            var decl = GenerateExpressionStatement(memberinit, context);
+            context.PutList(MakeList<StatementSyntax>(decl));
+        }
+
+        private void LowerDesignationTypeExpr(XP.DesignationTypeExprContext context, XsOrigin o)
+        {
+            var de = o.Red<XS.DeclarationExpressionSyntax>();
+            var args = _pool.AllocateSeparated<ArgumentSyntax>();
+            foreach (var v in de.Variables)
+            {
+                if (args.Count > 0)
+                    args.AddSeparator(SyntaxFactory.CommaToken);
+                var expr = o.Context<XP.LocalDesignationContext>(v).Get<DeclarationExpressionSyntax>();
+                args.Add(MakeArgument(expr));
+            }
+            context.Put(_syntaxFactory.TupleExpression(SyntaxFactory.OpenParenToken, args, SyntaxFactory.CloseParenToken));
+            _pool.Free(args);
+        }
+
+        private void LowerLocalDesignation(XP.LocalDesignationContext context, XsOrigin o)
+        {
+            var v = o.Red<XS.VariableDeclaratorSyntax>();
+            VariableDesignationSyntax designation = GetDesignation(o.Context<XP.VaridentifierContext>(v.Identifier,
+                v.MKeyword.Node != null ? v.MKeyword : v.Identifier));
+            var expression = _syntaxFactory.DeclarationExpression(o.Context<XP.DatatypeContext>(v.Type).Get<TypeSyntax>(), designation);
+            context.Put(expression);
+        }
+
+        private void LowerDesignationExpr(XP.DesignationExprContext context, XsOrigin o)
+        {
+            var de = o.Red<XS.DeclarationExpressionSyntax>();
+            var variables = _pool.AllocateSeparated<VariableDesignationSyntax>();
+            foreach (var v in de.Variables)
+            {
+                if (variables.Count > 0)
+                    variables.AddSeparator(SyntaxFactory.CommaToken);
+                variables.Add(GetDesignation(o.Context<XP.VaridentifierContext>(v.Identifier,
+                    v.MKeyword.Node != null ? v.MKeyword : v.Identifier)));
+            }
+            var varDesign = _syntaxFactory.ParenthesizedVariableDesignation(SyntaxFactory.OpenParenToken, variables, SyntaxFactory.CloseParenToken);
+            _pool.Free(variables);
+            context.Put(_syntaxFactory.DeclarationExpression(_impliedType, varDesign));
+        }
+
+        /// <summary>BEGIN USING and BEGIN FIXED: the declaration.</summary>
+        private void LowerVariableDeclaration(XP.VariableDeclarationContext context, XsOrigin o)
+        {
+            var v = o.Red<XS.VariableDeclarationSyntax>();
+            var decls = new List<XP.VariableDeclaratorContext>(v.Declarators.Count);
+            foreach (var d in v.Declarators)
+            {
+                decls.Add(o.Context<XP.VariableDeclaratorContext>(d));
+            }
+            context.Put(_syntaxFactory.VariableDeclaration(
+                o.ContextOpt<XP.DatatypeContext>(v.Type)?.Get<TypeSyntax>() ?? (o.Token(v.VarKeyword) != null ? _impliedType : MissingType()),
+                MakeSeparatedList<VariableDeclaratorSyntax>(decls)
+                ));
+        }
+
+        private void LowerVariableDeclarator(XP.VariableDeclaratorContext context, XsOrigin o)
+        {
+            var d = o.Red<XS.VariableDeclaratorSyntax>();
+            var decl = _syntaxFactory.VariableDeclarator(
+                o.Context<XP.VaridentifierContext>(d.Identifier, d.MKeyword.Node != null ? d.MKeyword : d.Identifier).Get<SyntaxToken>(),
+                null,
+                _syntaxFactory.EqualsValueClause(SyntaxFactory.EqualsToken, o.Context<XP.ExpressionContext>(d.Initializer).Get<ExpressionSyntax>()));
+            context.Put(decl);
+        }
+
+        private void LowerFieldStmt(XP.FieldStmtContext context, XsOrigin o)
+        {
+            context.Put(o.Own<XP.FielddeclContext>(XsRole.Declaration).Get<StatementSyntax>());
+        }
+
+        #endregion
     }
 }

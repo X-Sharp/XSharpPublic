@@ -121,8 +121,9 @@ namespace XSharp.Syntax.Bridge
                     }
                 case LocalDeclarationStatementSyntax ld:
                     {
-                        var ctx = Enter<XP.DeclarationStmtContext>(parent);
-                        ctx.Decl = LocalDecl(ctx, ld);
+                        int at = _pos;
+                        var ctx = Origin(Enter<XP.DeclarationStmtContext>(parent), ld, at);
+                        ctx.Decl = Child(LocalDecl(ctx, ld), ld, at, XsRole.Declaration);
                         return Exit(ctx);
                     }
                 case ReturnStatementSyntax r:
@@ -383,8 +384,9 @@ namespace XSharp.Syntax.Bridge
                     return Yield(parent, y);
                 case FieldStatementSyntax fs:
                     {
-                        var ctx = Enter<XP.FieldStmtContext>(parent);
-                        var decl = Enter<XP.FielddeclContext>(ctx);
+                        int at = _pos;
+                        var ctx = Origin(Enter<XP.FieldStmtContext>(parent), fs, at);
+                        var decl = Child(Enter<XP.FielddeclContext>(ctx), fs, at, XsRole.Declaration);
                         Match(decl, fs.FieldKeyword);
                         var fields = fs.Fields;
                         for (int i = 0; i < fields.Count; i++)
@@ -623,7 +625,10 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.StatementContext Designation(ParserRuleContext parent, ExpressionStatementSyntax es, AssignmentExpressionSyntax asg, DeclarationExpressionSyntax de)
         {
-            var stmt = Enter<XP.DeclarationStmtContext>(parent);
+            // the statement, its localdecl and the designation all start at the first keyword: keyed by the expression statement
+            // (with a role for the localdecl) and by the declaration expression
+            int at = _pos;
+            var stmt = Origin(Enter<XP.DeclarationStmtContext>(parent), es, at);
             bool typed = false;
             for (int i = 0; i < de.Variables.Count; i++)
             {
@@ -632,12 +637,12 @@ namespace XSharp.Syntax.Bridge
             XP.LocaldeclContext decl;
             if (!typed)
             {
-                var ctx = Enter<XP.VarLocalDesignationContext>(stmt);
+                var ctx = Origin(Enter<XP.VarLocalDesignationContext>(stmt), es, at);
                 foreach (var k in de.Keywords)
                 {
                     Match(ctx, k);
                 }
-                var d = Enter<XP.DesignationExprContext>(ctx);
+                var d = Child(Origin(Enter<XP.DesignationExprContext>(ctx), de, at), de, at);
                 Match(d, de.OpenParenToken);
                 for (int i = 0; i < de.Variables.Count; i++)
                 {
@@ -646,25 +651,26 @@ namespace XSharp.Syntax.Bridge
                         Match(d, de.Variables.GetSeparator(i - 1));
                     }
                     var v = de.Variables[i];
-                    var id = Varidentifier(d, v!.MKeyword, v.MDotToken, v.Identifier);
+                    int idAt = _pos;
+                    var id = Child(Varidentifier(d, v!.MKeyword, v.MDotToken, v.Identifier), v.Identifier, idAt);
                     d._varidentifier = id;
                     d._Ids.Add(id);
                 }
                 Match(d, de.CloseParenToken);
                 ctx.Designation = Exit(d);
                 ctx.Op = AssignOperator(ctx, asg.OperatorToken);
-                ctx.Expression = Expr(ctx, asg.Right);
-                ctx.end = Eos(ctx, es.Eos);
+                ctx.Expression = ChildExpr(ctx, asg.Right);
+                ctx.end = ChildEos(ctx, es.Eos);
                 decl = Exit(ctx);
             }
             else
             {
-                var ctx = Enter<XP.TypeLocalDesignationContext>(stmt);
+                var ctx = Origin(Enter<XP.TypeLocalDesignationContext>(stmt), es, at);
                 foreach (var k in de.Keywords)
                 {
                     Match(ctx, k);
                 }
-                var d = Enter<XP.DesignationTypeExprContext>(ctx);
+                var d = Child(Origin(Enter<XP.DesignationTypeExprContext>(ctx), de, at), de, at);
                 Match(d, de.OpenParenToken);
                 for (int i = 0; i < de.Variables.Count; i++)
                 {
@@ -673,10 +679,12 @@ namespace XSharp.Syntax.Bridge
                         Match(d, de.Variables.GetSeparator(i - 1));
                     }
                     var v = de.Variables[i];
-                    var ld = Enter<XP.LocalDesignationContext>(d);
-                    ld.Id = Varidentifier(ld, v!.MKeyword, v.MDotToken, v.Identifier);
+                    int vAt = _pos;
+                    var ld = Child(Origin(Enter<XP.LocalDesignationContext>(d), v!, vAt), v!, vAt);
+                    ld.Id = Child(Varidentifier(ld, v!.MKeyword, v.MDotToken, v.Identifier), v.Identifier, vAt);
                     Match(ld, v.AsKeyword);
-                    ld.Type = Datatype(ld, v.Type!);
+                    int typeAt = _pos;
+                    ld.Type = Child(Datatype(ld, v.Type!), v.Type!, typeAt);
                     Exit(ld);
                     d._localDesignation = ld;
                     d._Locals.Add(ld);
@@ -684,11 +692,11 @@ namespace XSharp.Syntax.Bridge
                 Match(d, de.CloseParenToken);
                 ctx.DesignationType = Exit(d);
                 ctx.Op = AssignOperator(ctx, asg.OperatorToken);
-                ctx.Expression = Expr(ctx, asg.Right);
-                ctx.end = Eos(ctx, es.Eos);
+                ctx.Expression = ChildExpr(ctx, asg.Right);
+                ctx.end = ChildEos(ctx, es.Eos);
                 decl = Exit(ctx);
             }
-            stmt.Decl = decl;
+            stmt.Decl = Child(decl, es, at, XsRole.Declaration);
             return Exit(stmt);
         }
 
@@ -709,7 +717,7 @@ namespace XSharp.Syntax.Bridge
                 {
                     throw Gap("localdecl", "USING without VAR/IMPLIED");
                 }
-                var ctx = Enter<XP.CommonLocalDeclContext>(parent);
+                var ctx = Origin(Enter<XP.CommonLocalDeclContext>(parent), ld, _pos);
                 foreach (var k in ld.Keywords)
                 {
                     var t = Match(ctx, k);
@@ -724,16 +732,17 @@ namespace XSharp.Syntax.Bridge
                     {
                         Match(ctx, decls.GetSeparator(i - 1));
                     }
-                    var lv = Localvar(ctx, decls[i]!);
+                    int lvAt = _pos;
+                    var lv = Child(Localvar(ctx, decls[i]!), decls[i]!, lvAt);
                     ctx._localvar = lv;
                     ctx._LocalVars.Add(lv);
                 }
-                ctx.end = Eos(ctx, ld.Eos);
+                ctx.end = ChildEos(ctx, ld.Eos);
                 return Exit(ctx);
             }
             else
             {
-                var ctx = Enter<XP.VarLocalDeclContext>(parent);
+                var ctx = Origin(Enter<XP.VarLocalDeclContext>(parent), ld, _pos);
                 if (Present(ld.UsingKeyword))
                 {
                     ctx.Using = Match(ctx, ld.UsingKeyword);
@@ -753,7 +762,8 @@ namespace XSharp.Syntax.Bridge
                         Match(ctx, decls.GetSeparator(i - 1));
                     }
                     var d = decls[i];
-                    var iv = Enter<XP.ImpliedvarContext>(ctx);
+                    int ivAt = _pos;
+                    var iv = Child(Origin(Enter<XP.ImpliedvarContext>(ctx), d!, ivAt), d!, ivAt);
                     foreach (var mod in d!.Modifiers)
                     {
                         if (TypeOf(mod) != XSharpLexer.CONST)
@@ -762,9 +772,10 @@ namespace XSharp.Syntax.Bridge
                         }
                         iv.Const = Match(iv, mod);
                     }
-                    iv.Id = Varidentifier(iv, d.MKeyword, d.MDotToken, d.Identifier);
+                    int idAt = _pos;
+                    iv.Id = Child(Varidentifier(iv, d.MKeyword, d.MDotToken, d.Identifier), d.Identifier, idAt);
                     iv.Op = AssignOperator(iv, d.AssignToken);
-                    iv.Expression = Expr(iv, d.Initializer!);
+                    iv.Expression = ChildExpr(iv, d.Initializer!);
                     if (Present(d.AsKeyword) || Present(d.OpenBracketToken))
                     {
                         throw Gap("impliedvar", "type or dimension");
@@ -773,7 +784,7 @@ namespace XSharp.Syntax.Bridge
                     ctx._impliedvar = iv;
                     ctx._ImpliedVars.Add(iv);
                 }
-                ctx.end = Eos(ctx, ld.Eos);
+                ctx.end = ChildEos(ctx, ld.Eos);
                 return Exit(ctx);
             }
         }

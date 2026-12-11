@@ -592,14 +592,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitDesignationTypeExpr([NotNull] XSharpParser.DesignationTypeExprContext context)
         {
-            if (context._Locals.Count < 2)
+            var o = context.XsOrigin;
+            if ((o != null ? o.Red<XS.DeclarationExpressionSyntax>().Variables.Count : context._Locals.Count) < 2)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_TupleTooFewElements));
             }
         }
         public override void ExitDesignationExpr([NotNull] XSharpParser.DesignationExprContext context)
         {
-            if (context._Ids.Count < 2)
+            var o = context.XsOrigin;
+            if ((o != null ? o.Red<XS.DeclarationExpressionSyntax>().Variables.Count : context._Ids.Count) < 2)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_TupleTooFewElements));
             }

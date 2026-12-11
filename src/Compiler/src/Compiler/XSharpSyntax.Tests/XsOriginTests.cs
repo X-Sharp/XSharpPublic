@@ -308,6 +308,92 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void Local_EqualDeclarators()
+        {
+            // a := 1 twice: two equal declarators, two localvar contexts
+            var stmt = All<XP.DeclarationStmtContext>(Bridge("FUNCTION F() AS VOID\r\nLOCAL a := 1, a := 1 AS INT\r\n")).Single();
+            var decl = (XP.CommonLocalDeclContext)stmt.Decl;
+            Assert.Same(decl, stmt.XsOrigin!.Own<XP.LocaldeclContext>(XsRole.Declaration));
+            var o = decl.XsOrigin!;
+            var ld = o.Red<LocalDeclarationStatementSyntax>();
+            Assert.Equal(2, ld.Declarators.Count);
+            Assert.Same(decl._LocalVars[0], o.Context<XP.LocalvarContext>(ld.Declarators[0]!));
+            Assert.Same(decl._LocalVars[1], o.Context<XP.LocalvarContext>(ld.Declarators[1]!));
+            Assert.NotSame(decl._LocalVars[0], decl._LocalVars[1]);
+            Assert.Same(decl.end, o.Context<XP.EosContext>(ld.Eos));
+        }
+
+        [Fact]
+        public void Var_ImpliedvarsAndUsing()
+        {
+            var ctxs = All<XP.VarLocalDeclContext>(Bridge(
+                "FUNCTION F() AS VOID\r\nVAR x := 1, y := 1\r\nUSING VAR m := System.IO.MemoryStream{}\r\n")).ToList();
+            var v = ctxs[0];
+            var o = v.XsOrigin!;
+            var ld = o.Red<LocalDeclarationStatementSyntax>();
+            for (int i = 0; i < 2; i++)
+            {
+                var iv = v._ImpliedVars[i];
+                Assert.Same(iv, o.Context<XP.ImpliedvarContext>(ld.Declarators[i]!));
+                var d = iv.XsOrigin!.Red<VariableDeclaratorSyntax>();
+                Assert.Same(iv.Id, iv.XsOrigin!.Context<XP.VaridentifierContext>(d.Identifier, d.Identifier));
+                Assert.Same(iv.Expression, iv.XsOrigin!.Context<XP.ExpressionContext>(d.Initializer!));
+            }
+            Assert.NotSame(v._ImpliedVars[0].Expression, v._ImpliedVars[1].Expression);
+            var u = ctxs[1];
+            Assert.Same(u.Using, u.XsOrigin!.Token(u.XsOrigin!.Red<LocalDeclarationStatementSyntax>().UsingKeyword));
+        }
+
+        [Fact]
+        public void Designation_VarAndTyped()
+        {
+            var stmts = All<XP.DeclarationStmtContext>(Bridge(
+                "FUNCTION F() AS VOID\r\nVAR (a, b) := (1, 2)\r\nLOCAL (c AS INT, d AS STRING) := (3, \"x\")\r\n")).ToList();
+            var vd = (XP.VarLocalDesignationContext)stmts[0].Decl;
+            Assert.Same(vd, stmts[0].XsOrigin!.Own<XP.LocaldeclContext>(XsRole.Declaration));
+            var asg = (AssignmentExpressionSyntax)vd.XsOrigin!.Red<ExpressionStatementSyntax>().Expressions[0]!;
+            Assert.Same(vd.Designation, vd.XsOrigin!.Context<XP.DesignationExprContext>(asg.Left));
+            Assert.Same(vd.Expression, vd.XsOrigin!.Context<XP.ExpressionContext>(asg.Right));
+            var de = vd.Designation.XsOrigin!.Red<DeclarationExpressionSyntax>();
+            Assert.Same(vd.Designation._Ids[1], vd.Designation.XsOrigin!.Context<XP.VaridentifierContext>(de.Variables[1]!.Identifier, de.Variables[1]!.Identifier));
+            var td = (XP.TypeLocalDesignationContext)stmts[1].Decl;
+            var tasg = (AssignmentExpressionSyntax)td.XsOrigin!.Red<ExpressionStatementSyntax>().Expressions[0]!;
+            var dt = td.DesignationType;
+            Assert.Same(dt, td.XsOrigin!.Context<XP.DesignationTypeExprContext>(tasg.Left));
+            var tde = dt.XsOrigin!.Red<DeclarationExpressionSyntax>();
+            for (int i = 0; i < 2; i++)
+            {
+                var loc = dt._Locals[i];
+                Assert.Same(loc, dt.XsOrigin!.Context<XP.LocalDesignationContext>(tde.Variables[i]!));
+                var v = loc.XsOrigin!.Red<VariableDeclaratorSyntax>();
+                Assert.Same(loc.Id, loc.XsOrigin!.Context<XP.VaridentifierContext>(v.Identifier, v.Identifier));
+                Assert.Same(loc.Type, loc.XsOrigin!.Context<XP.DatatypeContext>(v.Type!));
+            }
+        }
+
+        [Fact]
+        public void VariableDeclaration_DeclaratorAndType()
+        {
+            var use = All<XP.BlockStmtContext>(Bridge(
+                "FUNCTION F() AS VOID\r\nBEGIN USING LOCAL d := System.IO.MemoryStream{} AS System.IO.MemoryStream\r\nEND USING\r\n")).Single();
+            var vd = use.VarDecl;
+            var v = vd.XsOrigin!.Red<VariableDeclarationSyntax>();
+            Assert.Same(vd.Type, vd.XsOrigin!.Context<XP.DatatypeContext>(v.Type!));
+            var dc = vd._Decl[0];
+            Assert.Same(dc, vd.XsOrigin!.Context<XP.VariableDeclaratorContext>(v.Declarators[0]!));
+            var d = dc.XsOrigin!.Red<VariableDeclaratorSyntax>();
+            Assert.Same(dc.Id, dc.XsOrigin!.Context<XP.VaridentifierContext>(d.Identifier, d.Identifier));
+            Assert.Same(dc.Expr, dc.XsOrigin!.Context<XP.ExpressionContext>(d.Initializer!));
+        }
+
+        [Fact]
+        public void Field_Declaration()
+        {
+            var ctx = All<XP.FieldStmtContext>(Bridge("FUNCTION F() AS VOID\r\nFIELD a, b IN c\r\n")).Single();
+            Assert.Same(ctx.Decl, ctx.XsOrigin!.Own<XP.FielddeclContext>(XsRole.Declaration));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

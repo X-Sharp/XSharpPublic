@@ -154,9 +154,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         expression:ForEachChild({ child => ValidateSubqueryExpressionQualifiers(child, innerAliases, outerScope) })
         RETURN
 
-    PRIVATE STATIC METHOD ContainsScalarSubquery(expression AS SqlExpressionContext) AS LOGIC
-        RETURN SqlExpressionAnalysis.Analyze(expression):ContainsScalarOrQuantifiedSubquery
-
     PRIVATE STATIC METHOD ValidateNestedSubqueries(expression AS SqlExpressionContext, ;
         parentScope AS SqlCorrelationScope) AS VOID
         IF expression == NULL

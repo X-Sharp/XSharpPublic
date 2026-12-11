@@ -1,0 +1,318 @@
+﻿// Copyright (c) XSharp B.V. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+
+USING System.Collections.Generic
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+
+BEGIN NAMESPACE XSharp.VFP
+
+INTERNAL CLASS SqlDmlTargetInfo
+    INTERNAL TargetAlias AS STRING
+    INTERNAL TargetArea AS STRING
+    INTERNAL TargetSourceIndex AS INT
+END CLASS
+
+INTERNAL CLASS SqlDmlPlan
+    INTERNAL WherePlan AS SqlExpressionPlan
+    INTERNAL WhereNeedsSubqueryRefresh AS LOGIC
+    INTERNAL HasCorrelatedSubquery AS LOGIC
+    INTERNAL CanUseBitmap := TRUE AS LOGIC
+    INTERNAL SubqueryResults AS SqlSubqueryResultStore
+    INTERNAL OuterScope AS SqlCorrelationScope
+
+    INTERNAL CONSTRUCTOR(subqueryResults AS SqlSubqueryResultStore, outerScope AS SqlCorrelationScope)
+        SELF:SubqueryResults := subqueryResults
+        SELF:OuterScope := outerScope
+        RETURN
+END CLASS
+
+INTERNAL CLASS SqlDmlSources
+    INTERNAL Context AS FoxSelectContext
+    INTERNAL TargetIndex AS INT
+    INTERNAL Rows AS List<LONG[]>
+    INTERNAL ByTarget AS Dictionary<LONG, List<LONG[]>>
+    INTERNAL Rdds AS IRdd[]
+    INTERNAL Lookup AS SqlJoinHashLookup
+    INTERNAL OuterState AS SqlOuterJoinRuntimeState
+END CLASS
+
+PARTIAL STATIC CLASS FoxEmbeddedSQL
+
+    PRIVATE STATIC METHOD GetDmlSourceAlias(sourceContext AS FoxSelectContext, sourceIndex AS INT) AS STRING
+        IF sourceContext:SourceAliases != NULL .AND. sourceIndex < sourceContext:SourceAliases:Count .AND. ;
+           !String.IsNullOrEmpty(sourceContext:SourceAliases[sourceIndex])
+            RETURN sourceContext:SourceAliases[sourceIndex]
+        ENDIF
+        RETURN (STRING)sourceContext:TableList[sourceIndex]
+
+    PRIVATE STATIC METHOD ResolveDmlTarget(targetName AS STRING, sourceContext AS FoxSelectContext, ;
+        commandName AS STRING, validateOuterJoinRules AS LOGIC) AS SqlDmlTargetInfo
+        VAR info := SqlDmlTargetInfo{}
+        info:TargetAlias := AllTrim(targetName)
+        info:TargetArea := info:TargetAlias
+        info:TargetSourceIndex := -1
+
+        IF sourceContext == NULL
+            RETURN info
+        ENDIF
+        IF String.IsNullOrEmpty(info:TargetAlias)
+            IF sourceContext:TableList:Count != 1
+                THROW Error{commandName + " without an explicit target requires exactly one source"}
+            ENDIF
+            VAR singleAlias := GetDmlSourceAlias(sourceContext, 0)
+            IF sourceContext:DerivedTables:ContainsKey(singleAlias)
+                THROW Error{"VFP " + commandName + " cannot target a derived table result"}
+            ENDIF
+            info:TargetAlias := singleAlias
+            info:TargetArea := (STRING)sourceContext:TableList[0]
+            info:TargetSourceIndex := 0
+            RETURN info
+        ENDIF
+        IF !sourceContext:TableAliases:TryGetValue(info:TargetAlias, OUT VAR targetSourceName)
+            RETURN info
+        ENDIF
+        IF sourceContext:DerivedTables:ContainsKey(info:TargetAlias)
+            THROW Error{"VFP " + commandName + " cannot target a derived table result"}
+        ENDIF
+
+        info:TargetArea := targetSourceName
+        FOR LOCAL sourceIndex := 0 AS INT TO sourceContext:TableList:Count - 1
+            IF String.Equals(GetDmlSourceAlias(sourceContext, sourceIndex), info:TargetAlias, StringComparison.OrdinalIgnoreCase)
+                info:TargetSourceIndex := sourceIndex
+                EXIT
+            ENDIF
+        NEXT
+        IF info:TargetSourceIndex < 0
+            THROW Error{commandName + " target alias was not found in its FROM source list"}
+        ENDIF
+
+        IF validateOuterJoinRules
+            ValidateUpdateTargetOuterJoinRules(sourceContext, info:TargetSourceIndex)
+        ENDIF
+        RETURN info
+
+    PRIVATE STATIC METHOD PrepareDmlSources(sourceContext AS FoxSelectContext, ;
+        targetInfo AS SqlDmlTargetInfo, commandName AS STRING, derivedPrefix AS STRING, ;
+        whereClause AS SqlExpressionContext, derivedScope AS SqlDerivedTableScope, ;
+        sourceWorkAreaScope AS SqlSourceWorkAreaScope, ;
+        executionContext OUT FoxSelectContext, outerRuntimeState OUT SqlOuterJoinRuntimeState, ;
+        aliases OUT Dictionary<STRING,STRING>, sourceRows OUT List<LONG[]>) AS VOID
+        executionContext := NULL
+        outerRuntimeState := NULL
+        aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
+        sourceRows := List<LONG[]>{}
+
+        IF !OpenArea(targetInfo:TargetArea)
+            THROW Error{"Could not open " + commandName + " target table: " + targetInfo:TargetArea}
+        ENDIF
+        aliases[targetInfo:TargetAlias] := targetInfo:TargetArea
+
+        IF sourceContext == NULL
+            RETURN
+        ENDIF
+
+        derivedScope:Materialize(derivedPrefix, FALSE, ;
+            { query => ExpandDatabaseViews(query, HashSet<STRING>{StringComparer.OrdinalIgnoreCase}) }, ;
+            commandName + " derived table did not produce a result cursor")
+
+        LOCAL reservedWorkAreas := IIF(targetInfo:TargetSourceIndex < 0, <STRING>{targetInfo:TargetArea}, NULL) AS IEnumerable<STRING>
+        sourceWorkAreaScope:OpenDuplicateSources(reservedWorkAreas, targetInfo:TargetSourceIndex)
+
+        FOR LOCAL sourceIndex := 0 AS INT TO sourceContext:TableList:Count - 1
+            VAR sourceName := (STRING)sourceContext:TableList[sourceIndex]
+            IF !OpenArea(sourceName)
+                THROW Error{"Could not open " + commandName + " source table: " + sourceName}
+            ENDIF
+        NEXT
+
+        FOREACH VAR aliasEntry IN sourceContext:TableAliases
+            aliases[aliasEntry:Key] := aliasEntry:Value
+        NEXT
+        IF targetInfo:TargetSourceIndex >= 0
+            targetInfo:TargetArea := sourceContext:TableAliases[targetInfo:TargetAlias]
+            aliases[targetInfo:TargetAlias] := targetInfo:TargetArea
+        ENDIF
+
+        // Single-table statements (including aliased single-table FROM target t) use the fast single-table path.
+        IF sourceContext:TableList:Count == 1 .AND. targetInfo:TargetSourceIndex == 0
+            RETURN
+        ENDIF
+
+        executionContext := sourceContext
+        IF HasOuterJoin(sourceContext)
+            outerRuntimeState := CreateOuterJoinRuntimeState(sourceContext, targetInfo:TargetSourceIndex, NULL)
+        ENDIF
+
+        LOCAL previousWhere := executionContext:WhereClause AS SqlExpressionContext
+        TRY
+            IF whereClause != NULL .AND. previousWhere == NULL .AND. ;
+               (targetInfo:TargetSourceIndex >= 0 .OR. !SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery)
+                executionContext:WhereClause := whereClause
+            ENDIF
+            sourceRows := BuildLeftJoinRows(executionContext, TRUE, outerRuntimeState)
+        FINALLY
+            executionContext:WhereClause := previousWhere
+        END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD BuildDmlSources(context AS FoxSelectContext, rows AS List<LONG[]>, ;
+        target AS SqlDmlTargetInfo, whereClause AS SqlExpressionContext, aliases AS Dictionary<STRING,STRING>, ;
+        plan AS SqlDmlPlan, outerState := NULL AS SqlOuterJoinRuntimeState) AS SqlDmlSources
+        VAR sources := SqlDmlSources{}
+        sources:Context := context
+        sources:TargetIndex := target:TargetSourceIndex
+        sources:Rows := rows
+        sources:OuterState := outerState
+        sources:Rdds := SqlWorkarea.ResolveRdds(context:TableList)
+        IF sources:TargetIndex >= 0
+            // Preserve FROM order within each target record's bucket.
+            sources:ByTarget := BuildSourceRowsByTargetRecord(rows, sources:TargetIndex)
+        ELSE
+            sources:Lookup := TryCreateDmlSourceLookup(whereClause, target, context, rows, aliases, plan:CanUseBitmap)
+        ENDIF
+        RETURN sources
+
+    // Leave the first match positioned for UPDATE assignments. DELETE only
+    // needs existence and records its matches before applying deletions.
+    PRIVATE STATIC METHOD MatchDmlSource(sources AS SqlDmlSources, targetRdd AS IRdd, ;
+        targetRecord AS LONG, whereClause AS SqlExpressionContext, plan AS SqlDmlPlan) AS LOGIC
+        IF sources:Lookup != NULL
+            VAR firstSource := sources:Rdds[1]
+            FOREACH VAR sourceRecord IN sources:Lookup:FindMatches()
+                firstSource:GoTo((DWORD)sourceRecord)
+                IF EvaluateDmlWhere(targetRdd, targetRecord, whereClause, plan)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+            RETURN FALSE
+        ENDIF
+
+        VAR rows := sources:Rows
+        IF sources:ByTarget != NULL .AND. !sources:ByTarget:TryGetValue(targetRecord, OUT rows)
+            RETURN FALSE
+        ENDIF
+        IF whereClause == NULL .AND. !(plan IS SqlUpdatePlan)
+            RETURN rows:Count > 0
+        ENDIF
+        FOREACH VAR row IN rows
+            IF sources:TargetIndex >= 0 .AND. plan IS SqlUpdatePlan .AND. ;
+               IsUnmatchedRightJoinTarget(sources:Context, sources:TargetIndex, row)
+                LOOP
+            ENDIF
+            PositionJoinSources(sources:Context:TableList, sources:Rdds, row, sources:OuterState)
+            IF EvaluateDmlWhere(targetRdd, targetRecord, whereClause, plan)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD BuildSourceRowsByTargetRecord(sourceRows AS List<LONG[]>, ;
+        targetSourceIndex AS INT) AS Dictionary<LONG, List<LONG[]>>
+        VAR index := Dictionary<LONG, List<LONG[]>>{}
+        FOREACH VAR sourceRow IN sourceRows
+            VAR recordNumber := sourceRow[targetSourceIndex + 1]
+            IF !index:TryGetValue(recordNumber, OUT VAR bucket)
+                bucket := List<LONG[]>{}
+                index[recordNumber] := bucket
+            ENDIF
+            bucket:Add(sourceRow)
+        NEXT
+        RETURN index
+
+    PRIVATE STATIC METHOD TryCreateDmlSourceLookup(whereClause AS SqlExpressionContext, ;
+        targetInfo AS SqlDmlTargetInfo, executionContext AS FoxSelectContext, sourceRows AS List<LONG[]>, ;
+        aliases AS Dictionary<STRING,STRING>, canUseBitmap AS LOGIC) AS SqlJoinHashLookup
+        IF whereClause == NULL .OR. targetInfo:TargetSourceIndex >= 0 .OR. executionContext:TableList:Count != 1 .OR. ;
+           sourceRows:Count == 0 .OR. !canUseBitmap .OR. !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled()
+            RETURN NULL
+        ENDIF
+        VAR sourceArea := (STRING)executionContext:TableList[0]
+        IF Select(sourceArea) == Select(targetInfo:TargetArea)
+            RETURN NULL
+        ENDIF
+
+        VAR records := List<LONG>{sourceRows:Count}
+        FOREACH VAR row IN sourceRows
+            records:Add(row[1])
+        NEXT
+        VAR outerTables := List<STRING>{1}
+        outerTables:Add(targetInfo:TargetArea)
+        VAR lookup := TryCreateJoinHashLookup(NULL, whereClause, TRUE, aliases, outerTables, sourceArea, records)
+        IF lookup != NULL
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
+        ENDIF
+        RETURN lookup
+
+    PRIVATE STATIC METHOD PrepareDmlWhere(whereClause AS SqlExpressionContext, plan AS SqlDmlPlan, ;
+        evaluationContext AS SqlExpressionEvaluationContext, hasSetSubquery := FALSE AS LOGIC) AS VOID
+        IF whereClause == NULL
+            RETURN
+        ENDIF
+        IF SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery
+            IF hasSetSubquery
+                THROW Error{"VFP UPDATE cannot combine a SET subquery with a WHERE subquery"}
+            ENDIF
+            ValidateNestedSubqueries(whereClause, plan:OuterScope)
+            plan:HasCorrelatedSubquery := HasCorrelatedInSubquery(whereClause, plan:OuterScope)
+            VAR mode := IIF(plan:HasCorrelatedSubquery .OR. plan IS SqlUpdatePlan, ;
+                SqlSubqueryPreparationMode.DeferCorrelated, SqlSubqueryPreparationMode.ExecuteImmediately)
+            plan:WhereNeedsSubqueryRefresh := PrepareSubqueryExpression(whereClause, plan:OuterScope, ;
+                mode, plan:SubqueryResults)
+        ENDIF
+        plan:CanUseBitmap := plan:CanUseBitmap .AND. !plan:WhereNeedsSubqueryRefresh .AND. ;
+            IsSafeForOuterBitmapPruning(whereClause, plan:OuterScope, plan:SubqueryResults)
+        plan:WherePlan := SqlExpressionExecutor.CompilePredicate(whereClause, evaluationContext)
+        RETURN
+
+    PRIVATE STATIC METHOD DmlCandidates(whereClause AS SqlExpressionContext, recordCount AS LONG, ;
+        aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan) AS RecordBitmap
+        IF whereClause != NULL .AND. plan:CanUseBitmap .AND. RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
+            VAR bitmap := QueryOptimizer.OptimizeQuery(whereClause, recordCount, aliases, TRUE)
+            IF !bitmap:IsAllMatch()
+                RETURN bitmap
+            ENDIF
+        ENDIF
+        RETURN NULL
+
+    PRIVATE STATIC METHOD NextVisibleTarget(targetRdd AS IRdd, candidates AS RecordBitmap, ;
+        recordCount AS LONG, respectDeleted AS LOGIC, recordNumber REF LONG) AS LOGIC
+        DO WHILE recordNumber < recordCount
+            recordNumber++
+            IF candidates != NULL
+                recordNumber := candidates:NextMatch(recordNumber)
+                IF recordNumber <= 0
+                    RETURN FALSE
+                ENDIF
+            ENDIF
+            IF PositionVisibleSqlRecord(targetRdd, recordNumber, respectDeleted)
+                RETURN TRUE
+            ENDIF
+        ENDDO
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD PositionDmlTarget(targetRdd AS IRdd, targetRecord AS LONG) AS VOID
+        SqlWorkarea.SelectAreaFast(targetRdd:Area)
+        IF (LONG)targetRdd:RecNo != targetRecord
+            targetRdd:GoTo((DWORD)targetRecord)
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD EvaluateDmlWhere(targetRdd AS IRdd, targetRecord AS LONG, ;
+        whereClause AS SqlExpressionContext, plan AS SqlDmlPlan) AS LOGIC
+        IF whereClause == NULL
+            RETURN TRUE
+        ENDIF
+        PositionDmlTarget(targetRdd, targetRecord)
+        IF plan:WhereNeedsSubqueryRefresh
+            PrepareSubqueryExpression(whereClause, plan:OuterScope, SqlSubqueryPreparationMode.RefreshCorrelated, ;
+                plan:SubqueryResults)
+        ENDIF
+        RETURN plan:WherePlan:Evaluate() == SqlTriState.True
+
+END CLASS
+END NAMESPACE

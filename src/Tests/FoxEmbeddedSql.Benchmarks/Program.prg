@@ -41,6 +41,10 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
 
     // A list keeps the display and execution order the same.
     LOCAL benchmarks := List<KeyValuePair<STRING, Action<INT, INT>>>{} AS List<KeyValuePair<STRING, Action<INT, INT>>>
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ResidualScan", { warmup, runs => ResidualScanBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RepeatedSelect", { warmup, runs => RepeatedSelectBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DenseDml", { warmup, runs => DenseDmlBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DuplicateSourceDml", { warmup, runs => DuplicateSourceDmlBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SourceAndSchemaSetup", { warmup, runs => SourceAndSchemaSetupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StreamingProjection", { warmup, runs => StreamingProjectionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseOptimization", { warmup, runs => SparseOptimizationBenchmark(warmup, runs) }})
@@ -150,6 +154,13 @@ FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT
     disableOptimizations AS LOGIC, verifyResult AS Action, captureDiagnostics AS Func<LOGIC, Action>) AS REAL8
     AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, disableOptimizations)
     LOCAL samples := List<REAL8>{iterations} AS List<REAL8>
+    VAR allocations := List<REAL8>{iterations}
+    // The .NET 4.7 reference assemblies predate this optional runtime counter.
+    VAR counter := typeof(GC):GetMethod("GetAllocatedBytesForCurrentThread")
+    LOCAL allocated := NULL AS Func<INT64>
+    IF counter != NULL
+        allocated := (Func<INT64>)counter:CreateDelegate(typeof(Func<INT64>))
+    ENDIF
     LOCAL timer := Stopwatch{} AS Stopwatch
     FOR VAR sample := -warmups TO iterations - 1
         LOCAL verifyDiagnostics := NULL AS Action
@@ -158,10 +169,14 @@ FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT
         ENDIF
 
         TRY
+            VAR before := IIF(allocated == NULL, 0L, allocated())
             timer:Restart()
             __SqlSelect(query)
             timer:Stop()
             IF sample >= 0
+                IF allocated != NULL
+                    allocations:Add((REAL8)(allocated() - before))
+                ENDIF
                 samples:Add(timer:Elapsed:TotalMilliseconds)
             ENDIF
             IF !Used(resultAlias)
@@ -179,6 +194,10 @@ FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT
         END TRY
     NEXT
 
+    IF allocations:Count > 0
+        VAR label := IIF(disableOptimizations, "Baseline", "Optimized")
+        Console.WriteLine(i"  {label} median {SampleMedian(allocations):F0} allocated bytes")
+    ENDIF
     RETURN SampleMedian(samples)
 
 FUNCTION SampleMedian(samples AS List<REAL8>) AS REAL8
@@ -948,5 +967,73 @@ FUNCTION TransactionDatabaseBatch(multiple AS LOGIC, warmups AS INT, iterations 
         NEXT
         VAR label := IIF(mode == 0, "25 small commits", IIF(mode == 1, "1000 memo inserts and commit", "1000 memo inserts and five-level rollback"))
         Console.WriteLine(i"  Four tables, {label} {SampleMedian(samples):F3} ms")
+    NEXT
+    RETURN
+
+FUNCTION DenseDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR dense_rows (Id I, Qty I)
+    FOR VAR n := 1 TO 2000
+        DbAppend()
+        FieldPut(1, n)
+    NEXT
+    MeasureDmlPair(warmups, iterations, FALSE)
+    RETURN
+
+FUNCTION DuplicateSourceDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR duplicate_source (Id I, Qty I)
+    CREATE CURSOR dense_rows (Id I, Qty I)
+    FOR VAR n := 1 TO 200
+        INSERT INTO dense_rows VALUES (n, 0)
+        INSERT INTO duplicate_source VALUES (n, 1)
+        INSERT INTO duplicate_source VALUES (n, 2)
+    NEXT
+    MeasureDmlPair(warmups, iterations, TRUE)
+    RETURN
+
+STATIC FUNCTION MeasureDmlPair(warmups AS INT, iterations AS INT, multi AS LOGIC) AS VOID
+    LOCAL count := IIF(multi, 200, 2000) AS INT
+    VAR timer := Stopwatch{}
+    FOREACH VAR disabled IN <LOGIC>{FALSE, TRUE}
+        AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, disabled)
+        VAR updates := List<REAL8>{iterations}
+        VAR deletes := List<REAL8>{iterations}
+        FOR VAR sample := -warmups TO iterations - 1
+            DbSelectArea("dense_rows")
+            timer:Restart()
+            IF multi
+                UPDATE dense_rows SET Qty = duplicate_source.Qty FROM duplicate_source ;
+                    WHERE dense_rows.Id = duplicate_source.Id
+            ELSE
+                UPDATE dense_rows SET Qty = 1 WHERE Id > 0
+            ENDIF
+            timer:Stop()
+            IF _TALLY != count
+                THROW Exception{"Unexpected UPDATE tally"}
+            ENDIF
+            IF sample >= 0
+                updates:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            DbGoTop()
+            IF (INT)FieldGet(2) != 1
+                THROW Exception{"Expected the first matching value"}
+            ENDIF
+            timer:Restart()
+            IF multi
+                DELETE dense_rows FROM duplicate_source WHERE dense_rows.Id = duplicate_source.Id
+            ELSE
+                DELETE FROM dense_rows WHERE Qty = 1
+            ENDIF
+            timer:Stop()
+            IF _TALLY != count
+                THROW Exception{"Unexpected DELETE tally"}
+            ENDIF
+            IF sample >= 0
+                deletes:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            RECALL ALL
+            UPDATE dense_rows SET Qty = 0
+        NEXT
+        VAR label := IIF(disabled, "Baseline", "Optimized")
+        Console.WriteLine(i"  {label} UPDATE {SampleMedian(updates):F3} ms, DELETE {SampleMedian(deletes):F3} ms")
     NEXT
     RETURN

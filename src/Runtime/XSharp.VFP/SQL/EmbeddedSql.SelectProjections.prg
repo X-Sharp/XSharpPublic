@@ -1506,6 +1506,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR derivedScope := SqlDerivedTableScope{context}
         VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{context}
         VAR openedTables := List<STRING>{}
+        LOCAL statementFailure := NULL AS Exception
         TRY
             derivedScope:Materialize("CVDT", TRUE)
             sourceWorkAreaScope:OpenDuplicateSources()
@@ -1541,16 +1542,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 aliases:Add(projection:Alias)
             NEXT
             RETURN ResolveSelectProjectionNames(expressions, aliases)
+        CATCH failure AS Exception
+            statementFailure := failure
+            THROW
         FINALLY
-            FOR LOCAL i := openedTables:Count - 1 AS INT DOWNTO 0
-                VAR rdd := SqlWorkarea.TryGetRdd(openedTables[i])
-                IF rdd != NULL
-                    RuntimeState.Workareas:CloseArea(rdd:Area)
-                ENDIF
-            NEXT
-            sourceWorkAreaScope:Dispose()
-            derivedScope:Dispose()
-            areaScope:Restore()
+            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, TRUE, NULL, openedTables)
         END TRY
 END CLASS
 

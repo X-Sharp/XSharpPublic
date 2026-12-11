@@ -1,0 +1,246 @@
+﻿USING System
+USING System.Collections.Generic
+USING XSharp.Parsers
+USING Xunit
+
+#include "FoxProSql.xh"
+
+BEGIN NAMESPACE FoxEmbeddedSql.Tests
+
+    PUBLIC CLASS SqlExecutionTests
+        [Theory];
+        [InlineData(42, FALSE)];
+        [InlineData(42, TRUE)];
+        [InlineData(719, FALSE)];
+        [InlineData(719, TRUE)];
+        PUBLIC METHOD CandidateTraversal(seed AS INT, ordered AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => CheckCandidateTraversal(seed, ordered) }, FALSE)
+            RETURN
+
+        [Theory];
+        [InlineData(FALSE)];
+        [InlineData(TRUE)];
+        PUBLIC METHOD DmlCandidates(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => CheckDmlCandidates() }, disabled)
+            RETURN
+
+        [Theory];
+        [InlineData("SELECT id FROM src WHERE id = 1 ORDER")];
+        [InlineData("SELECT id FROM src WHERE id = 1 GROUP")];
+        [InlineData("SELECT id FROM src ORDER BY")];
+        [InlineData("SELECT id FROM src GROUP BY")];
+        [InlineData("UPDATE src SET id = 1 WHERE")];
+        [InlineData("DELETE FROM src WHERE")];
+        PUBLIC METHOD MissingOperand(command AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ => CheckMissingOperand(command) }, FALSE)
+            RETURN
+
+        [Theory];
+        [InlineData(FALSE)];
+        [InlineData(TRUE)];
+        PUBLIC METHOD PredicateFailures(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => CheckPredicateFailures() }, disabled)
+            RETURN
+
+        [Theory];
+        [InlineData(FALSE)];
+        [InlineData(TRUE)];
+        PUBLIC METHOD AlterPreservesCursorRules(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => CheckAlterCursorRules() }, disabled)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD FailedSchemaMutation() AS VOID
+            RunInEmbeddedSqlScope({ => CheckFailedSchemaMutation() }, FALSE)
+            RETURN
+    END CLASS
+
+END NAMESPACE
+
+STATIC FUNCTION CheckMissingOperand(command AS STRING) AS VOID
+    VAR parser := SQLParser.FromCommand(command)
+    LOCAL accepted AS LOGIC
+    TRY
+        DO CASE
+        CASE command:StartsWith("UPDATE")
+            accepted := parser:ParseUpdateStatement(OUT VAR _)
+        CASE command:StartsWith("DELETE")
+            accepted := parser:ParseDeleteStatement(OUT VAR _)
+        OTHERWISE
+            accepted := parser:ParseSelectStatement(OUT VAR _)
+        ENDCASE
+    CATCH AS ArgumentException
+        RETURN
+    END TRY
+    IF accepted
+        THROW Exception{"Unexpectedly accepted " + command}
+    ENDIF
+    RETURN
+
+STATIC FUNCTION CheckCandidateTraversal(seed AS INT, ordered AS LOGIC) AS VOID
+    CREATE CURSOR scanrows (Id I, Grp I, Units I)
+    VAR generator := Random{seed}
+    FOR VAR n := 1 TO 120
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, generator:Next(5))
+        FieldPut(3, generator:Next(4))
+    NEXT
+    IF !DbCreateOrder("GroupTag",, "Grp")
+        THROW Exception{"Could not index scanrows"}
+    ENDIF
+    IF !ordered
+        OrdSetFocus(0)
+    ENDIF
+    IF seed == 719
+        DbSetFilter("Id > 10")
+    ENDIF
+    FOREACH VAR condition IN <STRING>{"Grp = 2 AND Units = 1", "Grp = 2 OR Units = 1", ;
+            "NOT (Grp = 2)", "Grp = 9", "Grp >= 0", "Grp IN (2, 4) AND Units > 1"}
+        VAR baseline := ScanCandidateIds(condition, TRUE)
+        VAR optimized := ScanCandidateIds(condition, FALSE)
+        IF baseline != optimized
+            THROW Exception{"Different record order or source position for " + condition}
+        ENDIF
+    NEXT
+    RETURN
+
+STATIC FUNCTION ScanCandidateIds(condition AS STRING, disabled AS LOGIC) AS STRING
+    AppContext.SetSwitch(XSharp.VFP.EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, disabled)
+    DbSelectArea("scanrows")
+    DbGoTop()
+    __SqlSelect("SELECT Id FROM scanrows WHERE " + condition + " INTO CURSOR scanresult")
+    VAR ids := List<INT>{}
+    DbGoTop()
+    DO WHILE !Eof()
+        ids:Add((INT)FieldGet(1))
+        DbSkip()
+    ENDDO
+    DbCloseArea()
+    DbSelectArea("scanrows")
+    RETURN String.Join(",", ids) + "/" + RecNo():ToString()
+
+STATIC FUNCTION CheckDmlCandidates() AS VOID
+    CREATE CURSOR dmlrows (Id I, Grp I, Units I)
+    INSERT INTO dmlrows VALUES (1, 2, 0)
+    INSERT INTO dmlrows VALUES (2, 2, 1)
+    INSERT INTO dmlrows VALUES (3, 3, 1)
+    IF !DbCreateOrder("GroupTag",, "Grp")
+        THROW Exception{"Could not index dmlrows"}
+    ENDIF
+    OrdSetFocus(0)
+    DbGoTop()
+    UPDATE dmlrows SET Units = 9 WHERE Grp = 2 AND Units = 1
+    IF _TALLY != 1 .OR. RecNo() != 2
+        THROW Exception{"UPDATE must apply the residual and retain the last match"}
+    ENDIF
+    DELETE FROM dmlrows WHERE Grp = 9
+    IF _TALLY != 0 .OR. RecNo() != 2
+        THROW Exception{"Empty DELETE must preserve position"}
+    ENDIF
+    DELETE FROM dmlrows WHERE Grp = 2 AND Units = 0
+    IF _TALLY != 1 .OR. RecNo() != 1
+        THROW Exception{"DELETE must apply the residual and retain the last match"}
+    ENDIF
+    SetDeleted(TRUE)
+    SELECT Id, Units FROM dmlrows ORDER BY Id INTO CURSOR dmlresult
+    VerifyTable(2, "DML survivors", TRUE, {{2, 9}, {3, 1}})
+    RETURN
+
+STATIC FUNCTION CheckPredicateFailures() AS VOID
+    CREATE CURSOR bad_pred (Id I, Qty I NULL)
+    INSERT INTO bad_pred VALUES (1, .NULL.)
+    CREATE CURSOR probe_rows (ProbeId I)
+    INSERT INTO probe_rows VALUES (1)
+    DbSelectArea("bad_pred")
+    DbSetFilter("Id = 1")
+    VAR originalArea := Select()
+    // These clauses currently propagate a failing CAST. Preserve that boundary
+    // independently of the policies for ON and non-aggregate HAVING.
+    FOREACH VAR command IN <STRING>{ ;
+            "SELECT Id FROM bad_pred WHERE CAST(Qty AS I NOT NULL) = 1 INTO CURSOR failed_pred", ;
+            "SELECT COUNT(*) AS Total FROM bad_pred GROUP BY Qty HAVING CAST(Qty AS I NOT NULL) = 1 INTO CURSOR failed_pred", ;
+            "UPDATE bad_pred SET Id = 2 WHERE CAST(Qty AS I NOT NULL) = 1", ;
+            "DELETE FROM bad_pred WHERE CAST(Qty AS I NOT NULL) = 1"}
+        LOCAL caught := FALSE AS LOGIC
+        TRY
+            DO CASE
+            CASE command:StartsWith("UPDATE")
+                __SqlUpdate(command)
+            CASE command:StartsWith("DELETE")
+                __SqlDelete(command)
+            OTHERWISE
+                __SqlSelect(command)
+            ENDCASE
+        CATCH failure AS Exception
+            IF !failure:ToString():Contains("CAST expression does not accept NULL")
+                THROW
+            ENDIF
+            caught := TRUE
+        END TRY
+        IF !caught .OR. Used("failed_pred") .OR. Select() != originalArea .OR. DbFilter() != "Id = 1"
+            THROW Exception{"Unexpected failure or leaked state for " + command}
+        ENDIF
+        DbGoTop()
+        IF Deleted() .OR. FieldGet(1) != 1
+            THROW Exception{"Failed predicate mutated a record"}
+        ENDIF
+    NEXT
+    SELECT Id FROM bad_pred HAVING CAST(Qty AS I NOT NULL) = 1 INTO CURSOR row_having
+    VerifyTable(0, "Row HAVING rejects a failed predicate", TRUE)
+    SELECT b.Id FROM bad_pred b JOIN probe_rows p ON CAST(b.Qty AS I NOT NULL) = p.ProbeId INTO CURSOR inner_fail
+    VerifyTable(0, "Inner join rejects a failed predicate", TRUE)
+    SELECT b.Id FROM bad_pred b LEFT JOIN probe_rows p ON CAST(b.Qty AS I NOT NULL) = p.ProbeId INTO CURSOR outer_fail
+    VerifyTable(1, "Left join preserves the unmatched row", TRUE, {{1}})
+    RETURN
+
+STATIC FUNCTION CheckFailedSchemaMutation() AS VOID
+    CREATE TABLE restore_rows FREE (Id I, Notes M)
+    INSERT INTO restore_rows VALUES (1, "original")
+    LOCAL rejected := FALSE AS LOGIC
+    TRY
+        ALTER TABLE restore_rows ADD COLUMN Id I
+    CATCH AS Exception
+        rejected := TRUE
+    END TRY
+    IF !rejected .OR. !Used("restore_rows")
+        THROW Exception{"A duplicate column must leave the original table open"}
+    ENDIF
+    DbSelectArea("restore_rows")
+    DbGoTop()
+    IF FCount() != 2 .OR. RecCount() != 1 .OR. FieldGet(2) != "original"
+        THROW Exception{"Failed ALTER damaged the table or its memo"}
+    ENDIF
+    ALTER TABLE restore_rows ADD COLUMN Extra I
+    SELECT Id, Notes, Extra FROM restore_rows INTO CURSOR restored
+    VerifyTable(1, "A subsequent ALTER should still work", TRUE, {{1, "original", 0}})
+    RETURN
+
+STATIC FUNCTION CheckAlterCursorRules() AS VOID
+    CREATE CURSOR rule_rows (Qty I CHECK Qty < 10 ERROR "upper bound", ;
+        CHECK Qty >= 0 ERROR "lower bound")
+    INSERT INTO rule_rows VALUES (3)
+    ALTER TABLE rule_rows ADD COLUMN Extra I
+    TRY
+        UPDATE rule_rows SET Qty = -1
+        Xunit.Assert.True(FALSE, "Expected the original record rule after ADD COLUMN")
+    CATCH failure AS Error
+        Xunit.Assert.Equal(1583u, failure:SubCode)
+    END TRY
+    ALTER TABLE rule_rows DROP COLUMN Extra
+    TRY
+        INSERT INTO rule_rows VALUES (-1)
+        Xunit.Assert.True(FALSE, "Expected the original record rule after DROP COLUMN")
+    CATCH failure AS Error
+        Xunit.Assert.Equal(1583u, failure:SubCode)
+    END TRY
+    TRY
+        UPDATE rule_rows SET Qty = 12
+        Xunit.Assert.True(FALSE, "Expected the original field rule after DROP COLUMN")
+    CATCH failure AS Error
+        Xunit.Assert.Equal(1582u, failure:SubCode)
+    END TRY
+    INSERT INTO rule_rows VALUES (4)
+    SELECT Qty FROM rule_rows ORDER BY Qty INTO CURSOR ruleResult
+    VerifyTable(2, "Valid rows survive both ALTER operations", TRUE, {{3}, {4}})
+    RETURN

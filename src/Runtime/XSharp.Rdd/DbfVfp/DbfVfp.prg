@@ -178,17 +178,6 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
     INTERNAL METHOD GetCommittedRecordCount() AS DWORD
         RETURN SUPER:_calculateRecCount()
 
-    INTERNAL METHOD _ReadCommittedRecordBytes(recNo AS DWORD) AS BYTE[]
-        IF !SELF:IsOpen .OR. recNo == 0
-            RETURN NULL
-        ENDIF
-        VAR bytes := BYTE[]{SELF:_RecordLength}
-        VAR offset := SELF:_getRecordPos(recNo)
-        IF !SELF:_oStream:SafeReadAt(offset, bytes, bytes:Length)
-            RETURN NULL
-        ENDIF
-        RETURN bytes
-
     INTERNAL METHOD _WriteCommittedRecordDirect(recNo AS DWORD, bytes AS BYTE[]) AS LOGIC
         IF !SELF:IsOpen .OR. bytes == NULL
             RETURN FALSE
@@ -274,24 +263,6 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         snap:Deleted := SELF:_Deleted
         snap:RecordBuffer := (BYTE[])SELF:_RecordBuffer:Clone()
         RETURN snap
-
-    INTERNAL METHOD _SwapRecordBufferForReplay(recNo AS DWORD, bytes AS BYTE[]) AS VfpReplayRecordSnapshot
-        VAR snap := SELF:_CaptureReplaySnapshot()
-        SELF:_ApplyReplayBuffer(recNo, bytes)
-        RETURN snap
-
-    INTERNAL METHOD _ApplyReplayBuffer(recNo AS DWORD, bytes AS BYTE[]) AS VOID
-        SELF:_RecNo := recNo
-        Array.Copy(bytes, SELF:_RecordBuffer, SELF:_RecordLength)
-        SELF:_BufferValid := TRUE
-        SELF:_isValid := TRUE
-        SELF:_SetEOF(FALSE)
-        SELF:_SetBOF(FALSE)
-        SELF:_Deleted := (SELF:_RecordBuffer[0] == (BYTE)c'*')
-        IF SELF:_NullColumn != NULL
-            SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
-        ENDIF
-        RETURN
 
     INTERNAL METHOD _RestoreRecordBufferAfterReplay(snap AS VfpReplayRecordSnapshot) AS VOID
         IF snap == NULL
@@ -874,7 +845,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
             THROW Error{"Recursive append in a CHECK rule"}
         ENDIF
-        RETURN SELF:_AppendRecord(lReleaseLock, supplied)
+        RETURN SELF:AppendWithTransactionCheckpoint(lReleaseLock, supplied)
 
     PROTECTED OVERRIDE METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
         IF SELF:HasWriteRules
@@ -975,7 +946,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
             THROW Error{"Recursive append in a CHECK rule"}
         ENDIF
-        RETURN SUPER:Append(lReleaseLock)
+        RETURN SELF:AppendWithTransactionCheckpoint(lReleaseLock, NULL)
 
     PUBLIC METHOD AppendValues(assignments AS System.Action) AS LOGIC
         IF SELF:_ruleBuffer != NULL .OR. SELF:_appendValues != NULL
@@ -984,9 +955,35 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         SELF:_appendValues := Dictionary<INT,OBJECT>{}
         TRY
             assignments()
-            RETURN SELF:_AppendRecord(TRUE, NULL)
+            RETURN SELF:AppendWithTransactionCheckpoint(TRUE, NULL)
         FINALLY
             SELF:_appendValues := NULL
+        END TRY
+
+    PRIVATE METHOD AppendWithTransactionCheckpoint(releaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+        IF !SELF:IsParticipatingInTransaction
+            RETURN SELF:_AppendRecord(releaseLock, supplied)
+        ENDIF
+        IF !SELF:GoCold()
+            RETURN FALSE
+        ENDIF
+        VAR transaction := SELF:GetActiveTxnTable(TRUE)
+        VAR ownsScope := transaction:BeginOperation()
+        VAR saved := SELF:_CaptureReplaySnapshot()
+        LOCAL accepted := FALSE AS LOGIC
+        TRY
+            accepted := SELF:_AppendRecord(releaseLock, supplied) .AND. SELF:GoCold()
+            RETURN accepted
+        FINALLY
+            IF ownsScope
+                transaction:FinishOperation(accepted)
+                IF !accepted
+                    SELF:_Hot := FALSE
+                    SELF:_NewRecord := FALSE
+                    SELF:_RecCount := SELF:_calculateRecCount()
+                    SELF:_RestoreRecordBufferAfterReplay(saved)
+                ENDIF
+            ENDIF
         END TRY
 
     PRIVATE METHOD PrepareCheckedAppend(buffer AS BYTE[]) AS BYTE[]
@@ -1326,6 +1323,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         SELF:_ruleBuffer := (BYTE[])SELF:_RecordBuffer:Clone()
         LOCAL committed := FALSE AS LOGIC
         LOCAL publishing := FALSE AS LOGIC
+        VAR transactionRecord := IIF(SELF:IsParticipatingInTransaction, SELF:_CaptureReplaySnapshot(), NULL)
         LOCAL indexWrite := NULL AS IDisposable
         TRY
             assignments()
@@ -1364,6 +1362,11 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
             SELF:_ruleBuffer := NULL
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+            ENDIF
+            IF !committed .AND. publishing .AND. transactionRecord != NULL
+                SELF:_Hot := FALSE
+                SELF:_RestoreRecordBufferAfterReplay(transactionRecord)
+                publishing := FALSE
             ENDIF
             IF committed .OR. !publishing
                 SELF:ReleaseRuleMemoBlocks(committed)
@@ -1741,7 +1744,22 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
             RETURN NULL
         ENDIF
         USING VAR lease := operation
-        RETURN SUPER:OrderInfo(ordinal, info)
+        IF !SELF:IsParticipatingInTransaction .OR. ;
+            (ordinal != (DWORD)DbOrder_Info.DBOI_KEYADD .AND. ordinal != (DWORD)DbOrder_Info.DBOI_KEYDELETE)
+            RETURN SUPER:OrderInfo(ordinal, info)
+        ENDIF
+        VAR transaction := SELF:GetActiveTxnTable(TRUE)
+        VAR ownsScope := transaction:BeginOperation()
+        LOCAL accepted := FALSE AS LOGIC
+        TRY
+            VAR result := SUPER:OrderInfo(ordinal, info)
+            accepted := result IS LOGIC VAR ok .AND. ok
+            RETURN result
+        FINALLY
+            IF ownsScope
+                transaction:FinishOperation(accepted)
+            ENDIF
+        END TRY
 
     OVERRIDE METHOD GetValueFile(position AS LONG, fileName AS STRING) AS LOGIC
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
@@ -1758,7 +1776,20 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         IF SELF:_validatingRule
             THROW Error{"A CHECK rule cannot move or flush its own record"}
         ENDIF
-        RETURN SUPER:GoCold()
+        IF !SELF:_Hot .OR. !SELF:IsParticipatingInTransaction
+            RETURN SUPER:GoCold()
+        ENDIF
+        VAR transaction := SELF:GetActiveTxnTable(TRUE)
+        VAR ownsScope := transaction:BeginOperation()
+        LOCAL accepted := FALSE AS LOGIC
+        TRY
+            accepted := SUPER:GoCold()
+            RETURN accepted
+        FINALLY
+            IF ownsScope
+                transaction:FinishOperation(accepted)
+            ENDIF
+        END TRY
 
     OVERRIDE PROTECTED METHOD _writeRecord() AS LOGIC
         // Write VFP Null flags, if any
@@ -1770,7 +1801,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
             IF !SELF:_CheckReadOnlyWrite()
                 RETURN FALSE
             ENDIF
-            txn:StageRecord(SELF, SELF:_RecNo, SELF:_RecordBuffer, SELF:_NewRecord, VfpTransactionManager.CurrentLevel)
+            txn:StageRecord(SELF:_RecNo, SELF:_RecordBuffer, VfpTransactionManager.CurrentLevel)
             RETURN TRUE
         ENDIF
         RETURN SUPER:_writeRecord()

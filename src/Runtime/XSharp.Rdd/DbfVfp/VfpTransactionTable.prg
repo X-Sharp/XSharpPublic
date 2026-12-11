@@ -195,6 +195,15 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
     END CLASS
 
+    INTERNAL STRUCTURE VfpCdxKeyChange
+        INTERNAL TagName AS STRING
+        INTERNAL Definition AS STRING
+        INTERNAL RecordNumber AS DWORD
+        INTERNAL Level AS INT
+        INTERNAL OldKey AS BYTE[]
+        INTERNAL NewKey AS BYTE[]
+    END STRUCTURE
+
     INTERNAL SEALED CLASS VfpTransactionCdxOverlay
         PRIVATE CONST PAGE_SIZE := 512 AS INT
 
@@ -207,10 +216,50 @@ BEGIN NAMESPACE XSharp.RDD
 
         INTERNAL PROPERTY CanonicalPath AS STRING GET SELF:_canonicalPath
         INTERNAL PROPERTY BaseRootVersion AS DWORD GET SELF:_baseRootVersion
+        INTERNAL PROPERTY BaseLength AS INT64 AUTO
         INTERNAL PROPERTY VirtualLength AS INT64 GET SELF:_virtualLength
         INTERNAL PROPERTY Generation AS INT GET SELF:_generation
         INTERNAL PROPERTY Pages AS Dictionary<DWORD, BYTE[]> GET SELF:_pages
-        INTERNAL PROPERTY NeedsLogicalReplay AS LOGIC AUTO
+        INTERNAL PROPERTY Changes AS List<VfpCdxKeyChange> GET SELF:_changes
+        INTERNAL PROPERTY NeedsMaterialization AS LOGIC AUTO
+        PRIVATE INITONLY _changes := List<VfpCdxKeyChange>{} AS List<VfpCdxKeyChange>
+        PRIVATE _rebased AS LOGIC
+
+        PRIVATE _operationPages AS Dictionary<DWORD, BYTE[]>
+        PRIVATE _operationLength AS INT64
+        PRIVATE _operationChanges AS INT
+
+        INTERNAL METHOD BeginOperation() AS VOID
+            SELF:_operationPages := Dictionary<DWORD, BYTE[]>{}
+            SELF:_operationLength := SELF:_virtualLength
+            SELF:_operationChanges := SELF:_changes:Count
+            RETURN
+
+        INTERNAL METHOD FinishOperation(accepted AS LOGIC) AS VOID
+            IF !accepted
+                FOREACH VAR entry IN SELF:_operationPages
+                    IF entry:Value == NULL
+                        SELF:_pages:Remove(entry:Key)
+                    ELSE
+                        SELF:_pages[entry:Key] := entry:Value
+                    ENDIF
+                NEXT
+                SELF:_virtualLength := SELF:_operationLength
+                SELF:_changes:RemoveRange(SELF:_operationChanges, SELF:_changes:Count - SELF:_operationChanges)
+                SELF:_generation += 1
+            ENDIF
+            SELF:_operationPages := NULL
+            RETURN
+
+        INTERNAL METHOD InstallRebasedView(view AS VfpTransactionCdxOverlay) AS VOID
+            SELF:_baseRootVersion := view:BaseRootVersion
+            SELF:BaseLength := view:BaseLength
+            SELF:_virtualLength := view:VirtualLength
+            SELF:_pages := view:Pages
+            SELF:_generation += 1
+            SELF:_rebased := TRUE
+            SELF:NeedsMaterialization := FALSE
+            RETURN
         INTERNAL PROPERTY PreparedBag AS CdxOrderBag AUTO
         INTERNAL PROPERTY Replacement AS FileStream AUTO
 
@@ -218,6 +267,7 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_canonicalPath := canonicalPath
             SELF:_baseRootVersion := baseRootVersion
             SELF:_virtualLength := initialLength
+            SELF:BaseLength := initialLength
             SELF:_generation := 1
             SELF:_pages := Dictionary<DWORD, BYTE[]>{}
             SELF:_levelUndo := VfpCdxLevelUndo[]{VfpTransactionSession.MaxNestingLevel}
@@ -268,6 +318,10 @@ BEGIN NAMESPACE XSharp.RDD
                         undo:PriorPages[curOffset] := NULL
                     ENDIF
                 ENDIF
+                IF SELF:_operationPages != NULL .AND. !SELF:_operationPages:ContainsKey(curOffset)
+                    SELF:_pages:TryGetValue(curOffset, OUT VAR operationPage)
+                    SELF:_operationPages:Add(curOffset, operationPage)
+                ENDIF
                 VAR copy := BYTE[]{PAGE_SIZE}
                 System.Array.Copy(buffer, srcOffset, copy, 0, sliceSize)
                 SELF:_pages[curOffset] := copy
@@ -301,6 +355,13 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN pageNo
 
         INTERNAL METHOD OnCommitNestedLevel(level AS INT) AS VOID
+            FOR VAR index := 0 TO SELF:_changes:Count - 1
+                VAR change := SELF:_changes[index]
+                IF change:Level == level
+                    change:Level := level - 1
+                    SELF:_changes[index] := change
+                ENDIF
+            NEXT
             VAR child := SELF:_levelUndo[level - 1]
             IF child == NULL
                 RETURN
@@ -319,6 +380,10 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         INTERNAL METHOD OnRollbackLevel(level AS INT) AS VOID
+            VAR removed := SELF:_changes:RemoveAll({change => change:Level == level})
+            IF SELF:_rebased .AND. removed > 0
+                SELF:NeedsMaterialization := TRUE
+            ENDIF
             VAR undo := SELF:_levelUndo[level - 1]
             IF undo == NULL
                 RETURN
@@ -370,7 +435,6 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE _canonicalPath AS STRING
         PRIVATE _isTemporary AS LOGIC
         PRIVATE _stagedRecords AS Dictionary<DWORD, BYTE[]>
-        PRIVATE _originalRecords AS Dictionary<DWORD, BYTE[]>
         PRIVATE _hasStagedRecCount AS LOGIC
         PRIVATE _committedRecCount AS DWORD
         PRIVATE _stagedRecCount AS DWORD
@@ -397,7 +461,6 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_canonicalPath := VfpTransactionSession.NormalizePath(canonicalPath)
             SELF:_isTemporary := isTemporary
             SELF:_stagedRecords := Dictionary<DWORD, BYTE[]>{}
-            SELF:_originalRecords := Dictionary<DWORD, BYTE[]>{}
             SELF:_levels := VfpTxnLevelFrame[]{VfpTransactionSession.MaxNestingLevel}
             SELF:_cdxOverlays := Dictionary<STRING, VfpTransactionCdxOverlay>{StringComparer.OrdinalIgnoreCase}
             SELF:_lockedRecords := Dictionary<DWORD, DBFVFP>{}
@@ -416,14 +479,80 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL METHOD TryGetRecord(recNo AS DWORD, recordBytes OUT BYTE[]) AS LOGIC
             RETURN SELF:_stagedRecords:TryGetValue(recNo, OUT recordBytes)
 
-        INTERNAL METHOD StageRecord(rdd AS DBFVFP, recNo AS DWORD, recordBytes AS BYTE[], isNewRecord AS LOGIC, level AS INT) AS VOID
-            IF !isNewRecord .AND. !SELF:_originalRecords:ContainsKey(recNo) .AND. ;
-               (!SELF:_hasStagedRecCount .OR. recNo <= SELF:_committedRecCount)
-                VAR original := rdd:_ReadCommittedRecordBytes(recNo)
-                IF original != NULL
-                    SELF:_originalRecords[recNo] := original
+        PRIVATE _operationOverlays AS HashSet<VfpTransactionCdxOverlay>
+        PRIVATE _operationBags AS HashSet<CdxOrderBag>
+        PRIVATE _operationRecords AS Dictionary<DWORD, BYTE[]>
+        PRIVATE _operationCount AS DWORD
+        PRIVATE _operationCommittedCount AS DWORD
+        PRIVATE _operationHasCount AS LOGIC
+        PRIVATE _operationAllocatedMemo AS List<INT>
+        PRIVATE _operationReplacedMemo AS List<INT>
+
+        INTERNAL METHOD BeginOperation() AS LOGIC
+            IF SELF:_operationOverlays != NULL
+                RETURN FALSE
+            ENDIF
+            SELF:_operationOverlays := HashSet<VfpTransactionCdxOverlay>{}
+            SELF:_operationRecords := Dictionary<DWORD, BYTE[]>{}
+            SELF:_operationBags := HashSet<CdxOrderBag>{}
+            SELF:_operationCount := SELF:_stagedRecCount
+            SELF:_operationCommittedCount := SELF:_committedRecCount
+            SELF:_operationHasCount := SELF:_hasStagedRecCount
+            RETURN TRUE
+
+        INTERNAL METHOD TrackIndexOperation(bag AS CdxOrderBag, overlay AS VfpTransactionCdxOverlay) AS VOID
+            IF SELF:_operationOverlays != NULL
+                SELF:_operationBags:Add(bag)
+                IF SELF:_operationOverlays:Add(overlay)
+                    overlay:BeginOperation()
                 ENDIF
             ENDIF
+            RETURN
+
+        INTERNAL METHOD FinishOperation(accepted AS LOGIC) AS VOID
+            TRY
+                FOREACH VAR overlay IN SELF:_operationOverlays
+                    overlay:FinishOperation(accepted)
+                NEXT
+                IF !accepted
+                    FOREACH VAR bag IN SELF:_operationBags
+                        bag:DiscardTransactionPages()
+                    NEXT
+                    FOREACH VAR entry IN SELF:_operationRecords
+                        IF entry:Value == NULL
+                            SELF:_stagedRecords:Remove(entry:Key)
+                        ELSE
+                            SELF:_stagedRecords[entry:Key] := entry:Value
+                        ENDIF
+                    NEXT
+                    SELF:_stagedRecCount := SELF:_operationCount
+                    SELF:_committedRecCount := SELF:_operationCommittedCount
+                    SELF:_hasStagedRecCount := SELF:_operationHasCount
+                    VAR frame := SELF:GetOrCreateFrame(VfpTransactionManager.CurrentLevel)
+                    IF SELF:_operationReplacedMemo != NULL
+                        frame:ReplacedMemoBlocks:ExceptWith(SELF:_operationReplacedMemo)
+                    ENDIF
+                    IF SELF:_operationAllocatedMemo != NULL
+                        VAR rdd := SELF:FindWritableRdd()
+                        IF rdd != NULL .AND. rdd:Memo IS FPTMemo VAR memo .AND. memo:IsOpen
+                            FOREACH VAR block IN SELF:_operationAllocatedMemo
+                                IF memo:_area:DeleteBlock(block)
+                                    frame:AllocatedMemoBlocks:Remove(block)
+                                ENDIF
+                            NEXT
+                        ENDIF
+                    ENDIF
+                ENDIF
+            FINALLY
+                SELF:_operationAllocatedMemo := NULL
+                SELF:_operationReplacedMemo := NULL
+                SELF:_operationBags := NULL
+                SELF:_operationOverlays := NULL
+                SELF:_operationRecords := NULL
+            END TRY
+            RETURN
+
+        INTERNAL METHOD StageRecord(recNo AS DWORD, recordBytes AS BYTE[], level AS INT) AS VOID
             VAR frame := SELF:GetOrCreateFrame(level)
             IF !frame:PriorRecords:ContainsKey(recNo)
                 IF SELF:_stagedRecords:TryGetValue(recNo, OUT VAR prevBytes)
@@ -431,6 +560,10 @@ BEGIN NAMESPACE XSharp.RDD
                 ELSE
                     frame:PriorRecords[recNo] := NULL
                 ENDIF
+            ENDIF
+            IF SELF:_operationRecords != NULL .AND. !SELF:_operationRecords:ContainsKey(recNo)
+                SELF:_stagedRecords:TryGetValue(recNo, OUT VAR operationRecord)
+                SELF:_operationRecords:Add(recNo, operationRecord)
             ENDIF
             SELF:_stagedRecords[recNo] := (BYTE[])recordBytes:Clone()
             RETURN
@@ -451,13 +584,23 @@ BEGIN NAMESPACE XSharp.RDD
 
         INTERNAL METHOD TrackAllocatedMemo(blockNo AS INT, level AS INT) AS VOID
             IF blockNo > 0 .AND. level >= 1
-                SELF:GetOrCreateFrame(level):AllocatedMemoBlocks:Add(blockNo)
+                IF SELF:GetOrCreateFrame(level):AllocatedMemoBlocks:Add(blockNo) .AND. SELF:_operationOverlays != NULL
+                    IF SELF:_operationAllocatedMemo == NULL
+                        SELF:_operationAllocatedMemo := List<INT>{}
+                    ENDIF
+                    SELF:_operationAllocatedMemo:Add(blockNo)
+                ENDIF
             ENDIF
             RETURN
 
         INTERNAL METHOD TrackReplacedMemo(blockNo AS INT, level AS INT) AS VOID
             IF blockNo > 0 .AND. level >= 1
-                SELF:GetOrCreateFrame(level):ReplacedMemoBlocks:Add(blockNo)
+                IF SELF:GetOrCreateFrame(level):ReplacedMemoBlocks:Add(blockNo) .AND. SELF:_operationOverlays != NULL
+                    IF SELF:_operationReplacedMemo == NULL
+                        SELF:_operationReplacedMemo := List<INT>{}
+                    ENDIF
+                    SELF:_operationReplacedMemo:Add(blockNo)
+                ENDIF
             ENDIF
             RETURN
 
@@ -472,7 +615,7 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL METHOD GetOrCreateCdxOverlay(bag AS CdxOrderBag) AS VfpTransactionCdxOverlay
             VAR normalized := VfpTransactionSession.NormalizePath(bag:FullPath)
             IF !SELF:_cdxOverlays:TryGetValue(normalized, OUT VAR overlay)
-                VAR baseRootVersion := bag:ReadDiskRootVersionDirect()
+                VAR baseRootVersion := bag:ReadDiskRootVersionDirect(TRUE)
                 VAR streamLen := IIF(bag:Stream != NULL, bag:Stream:Length, 0L)
                 overlay := VfpTransactionCdxOverlay{normalized, baseRootVersion, streamLen}
                 SELF:_cdxOverlays[normalized] := overlay
@@ -493,6 +636,7 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             VAR version := IIF(previous != NULL, previous:BaseRootVersion, bag:ReadDiskRootVersionDirect(TRUE))
             VAR overlay := VfpTransactionCdxOverlay{path, version, stream:Length}
+            overlay:BaseLength := bag:Stream:Length
             overlay:Replacement := stream
             SELF:_cdxOverlays[path] := overlay
             IF SELF:_rebuildStreams == NULL
@@ -605,7 +749,6 @@ BEGIN NAMESPACE XSharp.RDD
                 FOREACH VAR entry IN frame:PriorRecords
                     IF entry:Value == NULL
                         SELF:_stagedRecords:Remove(entry:Key)
-                        SELF:_originalRecords:Remove(entry:Key)
                     ELSE
                         SELF:_stagedRecords[entry:Key] := entry:Value
                     ENDIF
@@ -640,7 +783,6 @@ BEGIN NAMESPACE XSharp.RDD
             IF level == 1
                 SELF:_finalized := TRUE
                 SELF:_stagedRecords:Clear()
-                SELF:_originalRecords:Clear()
                 SELF:_hasStagedRecCount := FALSE
                 SELF:_stagedRecCount := 0
                 SELF:_cdxOverlays:Clear()
@@ -691,26 +833,19 @@ BEGIN NAMESPACE XSharp.RDD
                     IF locks:ContainsKey(overlay:CanonicalPath)
                         THROW Error{"Index bag is shared by multiple transaction tables: " + overlay:CanonicalPath}
                     ENDIF
-                    locks:Add(overlay:CanonicalPath, { => SELF:PrepareIndex(overlay, bag, rdd) })
+                    locks:Add(overlay:CanonicalPath, { => SELF:PrepareIndex(overlay, bag) })
                 NEXT
             FINALLY
                 SELF:_isCommitting := FALSE
             END TRY
             RETURN
 
-        PRIVATE METHOD PrepareIndex(overlay AS VfpTransactionCdxOverlay, bag AS CdxOrderBag, rdd AS DBFVFP) AS VOID
+        PRIVATE METHOD PrepareIndex(overlay AS VfpTransactionCdxOverlay, bag AS CdxOrderBag) AS VOID
             SELF:_isCommitting := TRUE
             TRY
                 bag:AcquireCommitXLock()
                 overlay:PreparedBag := bag
-                overlay:NeedsLogicalReplay := bag:ReadDiskRootVersionDirect(TRUE) != overlay:BaseRootVersion
-                IF overlay:NeedsLogicalReplay
-                    IF overlay:Replacement != NULL
-                        THROW IOException{"Index changed while its rebuild was staged: " + overlay:CanonicalPath}
-                    ENDIF
-                    bag:RefreshFromCurrentStorage()
-                    bag:ValidateStagedCandidatesDirect(rdd, SELF:_stagedRecords)
-                ENDIF
+                bag:PrepareTransactionView(overlay)
             FINALLY
                 SELF:_isCommitting := FALSE
             END TRY
@@ -728,7 +863,6 @@ BEGIN NAMESPACE XSharp.RDD
                         END TRY
                         overlay:PreparedBag := NULL
                     ENDIF
-                    overlay:NeedsLogicalReplay := FALSE
                 NEXT
             FINALLY
                 SELF:_isCommitting := FALSE
@@ -761,7 +895,7 @@ BEGIN NAMESPACE XSharp.RDD
                 rdd:_FlushDbfStreamDirect()
                 FOREACH VAR overlay IN SELF:_cdxOverlays:Values
                     VAR bag := overlay:PreparedBag
-                    bag:WriteCommitPages(overlay, rdd, SELF:_originalRecords, SELF:_stagedRecords, SELF:_journal)
+                    bag:WriteCommitPages(overlay, SELF:_journal)
                 NEXT
             FINALLY
                 SELF:_isCommitting := FALSE
@@ -810,7 +944,6 @@ BEGIN NAMESPACE XSharp.RDD
 
         PUBLIC METHOD DiscardOnClose() AS VOID
             SELF:_stagedRecords:Clear()
-            SELF:_originalRecords:Clear()
             SELF:_hasStagedRecCount := FALSE
             SELF:_stagedRecCount := 0
             SELF:_cdxOverlays:Clear()

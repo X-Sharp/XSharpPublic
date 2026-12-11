@@ -94,6 +94,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertSmall", { warmup, runs => RestrictInsertBenchmark(100, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionBatchCommit", { warmup, runs => TransactionBatchCommitBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionCdxRebase", { warmup, runs => TransactionCdxRebaseBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionReindex", { warmup, runs => TransactionReindexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRollback", { warmup, runs => TransactionRollbackBenchmark(warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
@@ -641,6 +642,57 @@ FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS V
             Console.WriteLine(i"  END TRANSACTION median {SampleMedian(commitSamples):F3} ms")
         ENDIF
     NEXT
+    RETURN
+
+FUNCTION TransactionCdxRebaseBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "rebase_bench.dbc")
+    IF !XSharp.RDD.Dbc.Create(databasePath) .OR. !XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Could not create the rebase benchmark database"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("rebase_bench")
+    CREATE TABLE rebase_rows (id I PRIMARY KEY)
+    FOR VAR row := 1 TO 5000
+        INSERT INTO rebase_rows VALUES (row)
+    NEXT
+    CLOSE TABLES
+    VAR tablePath := System.IO.Path.Combine(SetDefault(), "rebase_rows.dbf")
+    DbUseArea(TRUE, "DBFVFP", tablePath, "rebase_rows", TRUE, FALSE)
+    VAR writer := RuntimeState.DataSession
+    VAR concurrentWriter := XSharp.RDD.DataSession{"rebase benchmark writer"}
+    TRY
+        RuntimeState.SetDataSession(concurrentWriter)
+        DbUseArea(TRUE, "DBFVFP", tablePath, "rebase_other", TRUE, FALSE)
+        RuntimeState.SetDataSession(writer)
+        FOR VAR mode := 0 TO 1
+            VAR samples := List<REAL8>{iterations}
+            VAR timer := Stopwatch{}
+            FOR VAR sample := -warmups TO iterations - 1
+                BEGIN TRANSACTION
+                UPDATE rebase_rows SET id = id + 100000 WHERE id BETWEEN 100 AND 199
+                IF mode == 1
+                    VAR added := 10000 + sample + warmups
+                    RuntimeState.SetDataSession(concurrentWriter)
+                    INSERT INTO rebase_other VALUES (added)
+                    RuntimeState.SetDataSession(writer)
+                ENDIF
+                timer:Restart()
+                IF !Seek(100199, "rebase_rows", "id")
+                    THROW InvalidOperationException{"Staged key missing during CDX rebase benchmark"}
+                ENDIF
+                timer:Stop()
+                ROLLBACK
+                IF sample >= 0
+                    samples:Add(timer:Elapsed:TotalMilliseconds)
+                ENDIF
+            NEXT
+            VAR label := IIF(mode == 0, "Unchanged version", "Forced rebase")
+            Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms (100 staged key changes)")
+        NEXT
+    FINALLY
+        RuntimeState.SetDataSession(concurrentWriter)
+        concurrentWriter:CloseAll()
+        RuntimeState.SetDataSession(writer)
+    END TRY
     RETURN
 
 FUNCTION TransactionReindexBenchmark(warmups AS INT, iterations AS INT) AS VOID

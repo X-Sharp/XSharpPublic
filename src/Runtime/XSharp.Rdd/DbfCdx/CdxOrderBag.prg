@@ -25,6 +25,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 #endregion
         PRIVATE  _newPageAllocated := FALSE AS LOGIC
         PRIVATE _commitJournal AS VfpCommitJournal
+        PRIVATE _replayOverlay AS VfpTransactionCdxOverlay
+        PRIVATE _seenOverlay AS VfpTransactionCdxOverlay
         PRIVATE _rebuildScratch AS LOGIC
         PRIVATE _transactionReadHeld AS LOGIC
         PRIVATE  _seenOverlayGen := -1 AS INT
@@ -455,6 +457,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ELSE
                 VAR overlay := SELF:GetActiveTxnOverlay(TRUE)
                 IF overlay != NULL
+                    SELF:TrackTransactionOperation(overlay)
                     nPage := overlay:AllocatePage(VfpTransactionManager.CurrentLevel)
                     SELF:_seenOverlayGen := overlay:Generation
                 ELSE
@@ -520,6 +523,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF oPage:IsHot
                 VAR overlay := SELF:GetActiveTxnOverlay(TRUE)
                 IF overlay != NULL
+                    SELF:TrackTransactionOperation(overlay)
                     isOk := overlay:Write(oPage:PageNo, oPage:Buffer, VfpTransactionManager.CurrentLevel)
                     SELF:_seenOverlayGen := overlay:Generation
                 ELSE
@@ -661,14 +665,42 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN
 
         INTERNAL METHOD GetActiveTxnOverlay(createIfMissing AS LOGIC) AS VfpTransactionCdxOverlay
+            IF SELF:_replayOverlay != NULL
+                RETURN SELF:_replayOverlay
+            ENDIF
             IF !SELF:_rebuildScratch .AND. SELF:_oRdd IS DBFVFP VAR vfp
                 RETURN vfp:GetActiveCdxOverlay(SELF, createIfMissing)
             ENDIF
             RETURN NULL
 
+        INTERNAL METHOD TrackTransactionOperation(overlay AS VfpTransactionCdxOverlay) AS VOID
+            IF SELF:_replayOverlay == NULL .AND. SELF:_oRdd IS DBFVFP VAR fox
+                fox:GetActiveTxnTable(FALSE)?:TrackIndexOperation(SELF, overlay)
+            ENDIF
+            RETURN
+
+        INTERNAL METHOD DiscardTransactionPages() AS VOID
+            SELF:_seenOverlay := NULL
+            SELF:_PageList:Clear()
+            RETURN
+
+        INTERNAL METHOD TrackTransactionMutation() AS VOID
+            VAR overlay := SELF:GetActiveTxnOverlay(TRUE)
+            IF overlay != NULL
+                IF !SELF:Shared
+                    SELF:SyncOverlayGeneration(overlay)
+                ENDIF
+                SELF:TrackTransactionOperation(overlay)
+            ENDIF
+            RETURN
+
         PRIVATE METHOD SyncOverlayGeneration(overlay AS VfpTransactionCdxOverlay) AS VOID
-            IF overlay != NULL .AND. SELF:_seenOverlayGen != overlay:Generation
+            IF overlay != NULL .AND. (!Object.ReferenceEquals(SELF:_seenOverlay, overlay) .OR. SELF:_seenOverlayGen != overlay:Generation)
+                IF SELF:Shared .AND. SELF:_oRdd IS DBFVFP VAR fox
+                    fox:InvalidateInputBuffer()
+                ENDIF
                 SELF:RefreshFromCurrentStorage()
+                SELF:_seenOverlay := overlay
                 SELF:_seenOverlayGen := overlay:Generation
             ENDIF
             RETURN
@@ -680,18 +712,21 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN
 
-        INTERNAL METHOD RefreshFromCurrentStorage() AS VOID
+        INTERNAL METHOD RefreshFromCurrentStorage(requireValid := FALSE AS LOGIC) AS VOID
             IF SELF:_root == NULL .OR. SELF:_tagList == NULL
                 RETURN
             ENDIF
             SELF:_PageList:Clear()
-            SELF:_root:Read()
-            SELF:_tagList:Read()
+            VAR rootRead := SELF:_root:Read()
+            VAR tagsRead := SELF:_tagList:Read()
+            IF requireValid .AND. (!rootRead .OR. !tagsRead)
+                THROW IOException{"Could not read the committed index headers: " + SELF:FullPath}
+            ENDIF
             SELF:_PageList:Add(SELF:_root)
             SELF:_PageList:Add(SELF:_tagList)
             IF SELF:Tags != NULL
                 FOREACH VAR tag IN SELF:Tags
-                    tag:RebindTransactionHeader(SELF:_tagList:FindTagPage(tag:OrderName))
+                    tag:RebindTransactionHeader(SELF:_tagList:FindTagPage(tag:OrderName), requireValid)
                 NEXT
             ENDIF
             RETURN
@@ -766,23 +801,16 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN
 
-        INTERNAL METHOD WriteCommitPages(overlay AS VfpTransactionCdxOverlay, rdd AS DBFVFP, ;
-            originalRecords AS Dictionary<DWORD, BYTE[]>, stagedRecords AS Dictionary<DWORD, BYTE[]>, journal AS VfpCommitJournal) AS VOID
+        INTERNAL METHOD WriteCommitPages(overlay AS VfpTransactionCdxOverlay, journal AS VfpCommitJournal) AS VOID
             VAR version := SELF:ReadDiskRootVersionDirect(TRUE)
             SELF:_commitJournal := journal
             TRY
-                IF overlay:NeedsLogicalReplay
-                    SELF:ReplayLogicalChangesDirect(rdd, originalRecords, stagedRecords)
-                ELSE
-                    IF overlay:Replacement != NULL
-                        SELF:PublishReplacement(overlay:Replacement, overlay:VirtualLength)
-                        SELF:RefreshFromCurrentStorage()
-                    ENDIF
-                    SELF:CommitOverlayPagesDirect(overlay:Pages)
-                ENDIF
                 IF overlay:Replacement != NULL
-                    SELF:_root:RootVersion := version
+                    SELF:PublishReplacement(overlay:Replacement, overlay:VirtualLength)
+                    SELF:RefreshFromCurrentStorage()
                 ENDIF
+                SELF:CommitOverlayPagesDirect(overlay:Pages)
+                SELF:_root:RootVersion := version
                 SELF:_UpdateRootVersion()
                 SELF:_stream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
             FINALLY
@@ -832,73 +860,63 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_newPageAllocated := TRUE
             RETURN
 
-        INTERNAL METHOD ValidateStagedCandidatesDirect(rdd AS DBFVFP, stagedRecords AS Dictionary<DWORD, BYTE[]>) AS VOID
-            IF SELF:Tags == NULL .OR. stagedRecords == NULL .OR. stagedRecords:Count == 0
+        INTERNAL METHOD PrepareTransactionView(overlay AS VfpTransactionCdxOverlay) AS VOID
+            VAR version := SELF:ReadDiskRootVersionDirect(TRUE)
+            VAR length := SELF:_stream:Length
+            IF !overlay:NeedsMaterialization .AND. version == overlay:BaseRootVersion .AND. length == overlay:BaseLength
                 RETURN
             ENDIF
-            VAR candidateTags := List<CdxTag>{}
-            FOREACH VAR tag IN SELF:Tags
-                IF tag:Candidate
-                    candidateTags:Add(tag)
-                ENDIF
-            NEXT
-            IF candidateTags:Count == 0
-                RETURN
+            IF overlay:Replacement != NULL
+                THROW Error{"The committed index changed while a rebuild was staged: " + SELF:FullPath}
             ENDIF
-            VAR session := RuntimeState.DataSession
-            VAR previousArea := session:CurrentWorkareaNO
-            VAR saved := rdd:_CaptureReplaySnapshot()
+            VAR view := VfpTransactionCdxOverlay{overlay:CanonicalPath, version, length}
+            VAR candidates := Dictionary<CdxTag, Dictionary<DWORD, VfpCdxKeyChange>>{}
+            VAR savedKeys := Dictionary<CdxTag, RddKeyData>{}
+            SELF:_replayOverlay := view
             TRY
-                session:CurrentWorkareaNO := rdd:Area
-                VAR recNos := stagedRecords:Keys:ToArray()
-                System.Array.Sort(recNos)
-                FOREACH VAR recNo IN recNos
-                    rdd:_ApplyReplayBuffer(recNo, stagedRecords[recNo])
-                    FOREACH VAR tag IN candidateTags
-                        tag:ValidateCandidateForReplay(recNo, rdd, stagedRecords)
+                SELF:RefreshFromCurrentStorage(TRUE)
+                FOREACH VAR change IN overlay:Changes
+                    VAR tag := SELF:_FindTagByName(change:TagName)
+                    IF tag == NULL .OR. !String.Equals(tag:ReplayDefinition, change:Definition, StringComparison.Ordinal)
+                        THROW Error{"Index tag definition changed during transaction: " + change:TagName}
+                    ENDIF
+                    IF !savedKeys:ContainsKey(tag)
+                        savedKeys:Add(tag, tag:SaveReplayKey())
+                    ENDIF
+                    IF tag:Candidate
+                        IF !candidates:TryGetValue(tag, OUT VAR records)
+                            records := Dictionary<DWORD, VfpCdxKeyChange>{}
+                            candidates:Add(tag, records)
+                        ENDIF
+                        IF records:TryGetValue(change:RecordNumber, OUT VAR netChange)
+                            netChange:NewKey := change:NewKey
+                            records[change:RecordNumber] := netChange
+                        ELSE
+                            records:Add(change:RecordNumber, change)
+                        ENDIF
+                    ELSE
+                        tag:ApplyRecordedKeyChange(change, TRUE, TRUE)
+                    ENDIF
+                NEXT
+                FOREACH VAR entry IN candidates
+                    FOREACH VAR change IN entry:Value:Values
+                        entry:Key:ApplyRecordedKeyChange(change, TRUE, FALSE)
+                    NEXT
+                    FOREACH VAR change IN entry:Value:Values
+                        entry:Key:ApplyRecordedKeyChange(change, FALSE, TRUE)
                     NEXT
                 NEXT
-            FINALLY
-                rdd:_RestoreRecordBufferAfterReplay(saved)
-                session:CurrentWorkareaNO := previousArea
-            END TRY
-            RETURN
-
-        INTERNAL METHOD ReplayLogicalChangesDirect(rdd AS DBFVFP, originalRecords AS Dictionary<DWORD, BYTE[]>, ;
-            stagedRecords AS Dictionary<DWORD, BYTE[]>) AS VOID
-            IF SELF:Tags == NULL
-                RETURN
-            ENDIF
-            VAR session := RuntimeState.DataSession
-            VAR previousArea := session:CurrentWorkareaNO
-            VAR saved := rdd:_CaptureReplaySnapshot()
-            TRY
-                session:CurrentWorkareaNO := rdd:Area
-                IF originalRecords != NULL .AND. originalRecords:Count > 0
-                    VAR origRecs := originalRecords:Keys:ToArray()
-                    System.Array.Sort(origRecs)
-                    FOREACH VAR recNo IN origRecs
-                        rdd:_ApplyReplayBuffer(recNo, originalRecords[recNo])
-                        FOREACH VAR tag IN SELF:Tags
-                            tag:DeleteKeyForReplay(recNo)
-                        NEXT
-                    NEXT
+                IF !SELF:SavePages()
+                    THROW IOException{"Could not materialize index pages: " + SELF:FullPath}
                 ENDIF
-                IF stagedRecords != NULL .AND. stagedRecords:Count > 0
-                    VAR stagedRecs := stagedRecords:Keys:ToArray()
-                    System.Array.Sort(stagedRecs)
-                    FOREACH VAR recNo IN stagedRecs
-                        rdd:_ApplyReplayBuffer(recNo, stagedRecords[recNo])
-                        FOREACH VAR tag IN SELF:Tags
-                            tag:InsertKeyForReplay(recNo)
-                        NEXT
-                    NEXT
-                ENDIF
-                SELF:SavePages()
-                SELF:_newPageAllocated := TRUE
+                overlay:InstallRebasedView(view)
             FINALLY
-                rdd:_RestoreRecordBufferAfterReplay(saved)
-                session:CurrentWorkareaNO := previousArea
+                FOREACH VAR saved IN savedKeys
+                    saved:Key:RestoreReplayKey(saved:Value)
+                NEXT
+                SELF:_replayOverlay := NULL
+                SELF:_seenOverlay := NULL
+                SELF:_PageList:Clear()
             END TRY
             RETURN
 
@@ -929,8 +947,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN
 
         PRIVATE METHOD SyncLockedTransactionOverlay(overlay AS VfpTransactionCdxOverlay) AS VOID
-            IF SELF:ReadDiskRootVersionDirect(TRUE) != overlay:BaseRootVersion
-                THROW Error{"The committed index changed during the transaction: " + SELF:FullPath}
+            IF SELF:_sharedLocks == 0 .AND. SELF:_exclusiveLocks == 0
+                SELF:PrepareTransactionView(overlay)
             ENDIF
             SELF:SyncOverlayGeneration(overlay)
             RETURN
@@ -1094,7 +1112,6 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         ELSEIF SELF:_exclusiveLocks > 0
                             SELF:_exclusiveLocks -= 1
                             IF SELF:_exclusiveLocks == 0
-                                SELF:_UpdateRootVersion()
                                 SELF:_seenOverlayGen := overlay:Generation
                             ENDIF
                         ENDIF

@@ -754,18 +754,35 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN result
 
 
+        PRIVATE METHOD RecordKeyChange(recordNo AS DWORD, oldKey AS BYTE[], newKey AS BYTE[]) AS VOID
+            VAR overlay := SELF:_bag:GetActiveTxnOverlay(TRUE)
+            IF overlay != NULL
+                SELF:_bag.TrackTransactionOperation(overlay)
+                VAR change := VfpCdxKeyChange{} {TagName := SELF:OrderName, Definition := SELF:ReplayDefinition, ;
+                    RecordNumber := recordNo, Level := VfpTransactionManager.CurrentLevel, ;
+                    OldKey := (BYTE[])oldKey?:Clone(), NewKey := (BYTE[])newKey?:Clone()}
+                overlay:Changes:Add(change)
+            ENDIF
+            RETURN
+
         INTERNAL METHOD AddKey(recordNo AS DWORD) AS LOGIC
-            IF ! SELF:_Custom
+            IF !SELF:_Custom
                 RETURN FALSE
+            ENDIF
+            IF SELF:_oRdd IS DBFVFP VAR fox .AND. fox:IsParticipatingInTransaction
+                RETURN SELF:ChangeCustomTransactionKey(recordNo, TRUE)
             ENDIF
             SELF:_saveCurrentKey(recordNo, SELF:_newvalue)
             SELF:_locate(SELF:_newvalue:Key, SELF:_keySize, SearchMode.Right, SELF:_rootPage, recordNo)
             VAR page := SELF:Stack:Top:Page
-            VAR pos  := SELF:Stack:Top:Pos
+            VAR pos := SELF:Stack:Top:Pos
             SELF:DoAction(CdxAction.InsertKey(page, pos, SELF:_newvalue:Recno, SELF:_newvalue:Key))
             RETURN TRUE
 
         INTERNAL METHOD SetCustom() AS LOGIC
+            IF SELF:_oRdd IS DBFVFP VAR fox .AND. fox:IsParticipatingInTransaction
+                THROW VfpTransactionManager.CreateError(1593u, "Command cannot be issued within a transaction.")
+            ENDIF
             IF SELF:Candidate
                 THROW Error{"Cannot convert a key constraint to a custom tag"}
             ENDIF
@@ -775,25 +792,65 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN lOld
 
         INTERNAL METHOD DeleteKey(recordNo AS DWORD) AS LOGIC
-            IF ! SELF:_Custom
+            IF !SELF:_Custom
                 RETURN FALSE
             ENDIF
+            IF SELF:_oRdd IS DBFVFP VAR fox .AND. fox:IsParticipatingInTransaction
+                RETURN SELF:ChangeCustomTransactionKey(recordNo, FALSE)
+            ENDIF
             SELF:_saveCurrentKey(recordNo, SELF:_currentvalue)
-            VAR recno := SELF:_goRecord(SELF:_currentvalue:Key, SELF:_keySize, recordNo)
-            IF recno == recordNo
+            VAR found := SELF:_goRecord(SELF:_currentvalue:Key, SELF:_keySize, recordNo)
+            IF found == recordNo
                 VAR page := SELF:Stack:Top:Page
-                VAR pos  := SELF:Stack:Top:Pos
+                VAR pos := SELF:Stack:Top:Pos
                 SELF:DoAction(CdxAction.DeleteKey(page, pos))
                 RETURN TRUE
             ENDIF
             RETURN FALSE
+
+        PRIVATE METHOD ChangeCustomTransactionKey(recordNo AS DWORD, add AS LOGIC) AS LOGIC
+            LOCAL locked := FALSE AS LOGIC
+            TRY
+                IF SELF:Shared
+                    locked := SELF:Xlock()
+                    IF !locked
+                        RETURN FALSE
+                    ENDIF
+                ENDIF
+                SELF:_bag:TrackTransactionMutation()
+                SELF:_saveCurrentKey(recordNo, SELF:_newvalue)
+                VAR key := SELF:_newvalue:Key
+                IF !add .AND. SELF:_goRecord(key, SELF:_keySize, recordNo) != recordNo
+                    RETURN FALSE
+                ENDIF
+                VAR oldKey := IIF(add, NULL, key)
+                VAR newKey := IIF(add, key, NULL)
+                VAR change := VfpCdxKeyChange{} {RecordNumber := recordNo, OldKey := oldKey, NewKey := newKey}
+                SELF:ApplyRecordedKeyChange(change, !add, add)
+                IF !SELF:_bag:SavePages()
+                    RETURN FALSE
+                ENDIF
+                SELF:RecordKeyChange(recordNo, oldKey, newKey)
+                RETURN TRUE
+            FINALLY
+                IF locked
+                    SELF:UnLock()
+                ENDIF
+            END TRY
+
 
         INTERNAL METHOD _keyUpdate(recordNo AS DWORD , lNewRecord AS LOGIC ) AS LOGIC
             TRY
                 IF SELF:Shared
                     SELF:Xlock()
                 ENDIF
-                //? System.Threading.Thread.CurrentThread.ManagedThreadId:ToString(), "Keyupdate", recordNo
+                VAR transactional := SELF:_oRdd IS DBFVFP VAR fox .AND. fox:IsParticipatingInTransaction
+                IF transactional
+                    IF SELF:Custom
+                        RETURN TRUE
+                    ENDIF
+                    SELF:_bag:TrackTransactionMutation()
+                ENDIF
                 SELF:_saveCurrentKey(recordNo, SELF:_newvalue)
                 IF lNewRecord .AND. ! _newvalue:ForCond
                     // New record and it does not meet the for condition, so no need to update or delete anything
@@ -807,6 +864,18 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     IF ! changed
                         changed := SELF:__Compare(SELF:_newvalue:Key, SELF:_currentvalue:Key, SELF:_keySize,recordNo, recordNo) != 0
                     ENDIF
+                ENDIF
+                LOCAL oldTxnKey := NULL AS BYTE[]
+                LOCAL newTxnKey := NULL AS BYTE[]
+                IF transactional .AND. (lNewRecord .OR. changed)
+                    IF !lNewRecord .AND. SELF:_currentvalue:ForCond
+                        oldTxnKey := (BYTE[])SELF:_currentvalue:Key:Clone()
+                    ENDIF
+                    IF SELF:_newvalue:ForCond
+                        newTxnKey := (BYTE[])SELF:_newvalue:Key:Clone()
+                    ENDIF
+                ENDIF
+                IF !lNewRecord
                     IF changed
                         SELF:Stack:Clear()
                     ENDIF
@@ -855,8 +924,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:ClearStack()
                     SELF:_Hot := TRUE
                 ENDIF
+                IF !SELF:OrderBag:SavePages()
+                    RETURN FALSE
+                ENDIF
+                IF oldTxnKey != NULL .OR. newTxnKey != NULL
+                    SELF:RecordKeyChange(recordNo, oldTxnKey, newTxnKey)
+                ENDIF
                 SELF:_newvalue:CopyTo(SELF:_currentvalue)
-                SELF:OrderBag:SavePages()
                 RETURN TRUE
             FINALLY
                 IF SELF:Shared

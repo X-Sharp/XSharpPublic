@@ -431,6 +431,8 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 CREATE TABLE iso_t (id I PRIMARY KEY, val C(12), note M)
                 INSERT INTO iso_t VALUES (1, "one", "m1")
                 INSERT INTO iso_t VALUES (2, "two", "m2")
+                INDEX ON id TAG manualid CUSTOM
+                INDEX ON id TAG highkeys FOR id >= 10
                 VAR tablePath := Path.Combine(Path.GetDirectoryName(Dbc()), "iso_t.dbf")
                 DbCloseArea("iso_t")
 
@@ -496,13 +498,16 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         RuntimeState.SetDataSession(ds2)
                         INSERT INTO iso2 VALUES (3, "three_ds2", "m3_ds2")
                         RuntimeState.SetDataSession(ds1)
-                        RuntimeState.LastRddError := NULL
-                        TRY
-                            XunitAssert.False(Seek(10, "iso1", "id"))
-                            XunitAssert.NotNull(RuntimeState.LastRddError)
-                        CATCH ex AS Error
-                            XunitAssert.Contains("committed index changed", ex:Message)
-                        END TRY
+                        XunitAssert.True(Seek(10, "iso1", "id"))
+                        XunitAssert.True(Seek(3, "iso1", "id"), "Committed key 3 on writer alias")
+                        VAR foundOnAlias := Seek(3, "iso1_b", "id")
+                        VAR aliasCount := RecCount("iso1_b")
+                        VAR aliasRecord := RecNo("iso1_b")
+                        VAR aliasEof := Eof("iso1_b")
+                        VAR aliasKey := ("iso1_b")->FieldGet(1)
+                        XunitAssert.True(foundOnAlias, i"Committed key 3 on second alias. Count {aliasCount}, recno {aliasRecord}, EOF {aliasEof}, key {aliasKey}, error {RuntimeState.LastRddError}")
+                        XunitAssert.True(Seek(10, "iso1_b", "highkeys"))
+                        XunitAssert.False(Seek(1, "iso1", "id"))
                         XunitAssert.Equal(1, TxnLevel())
                     END TRANSACTION
 
@@ -515,12 +520,57 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     XunitAssert.True(Seek(3, "iso2", "id"))
                     RuntimeState.SetDataSession(ds1)
 
+                    BEGIN TRANSACTION
+                        UPDATE iso1 SET id = 30 WHERE id = 3
+                        BEGIN TRANSACTION
+                            UPDATE iso1 SET id = 31 WHERE id = 30
+                            RuntimeState.SetDataSession(ds2)
+                            INSERT INTO iso2 VALUES (4, "four_ds2", "m4_ds2")
+                            FOR VAR recordIndex := 1 TO 600
+                                INSERT INTO iso2 VALUES (1000 + recordIndex * 100, "split", "memo")
+                            NEXT
+                            RuntimeState.SetDataSession(ds1)
+                            XunitAssert.True(Seek(31, "iso1_b", "id"))
+                            XunitAssert.True(Seek(4, "iso1", "id"))
+                            XunitAssert.True(Seek(61000, "iso1_b", "highkeys"))
+                        ROLLBACK
+                        XunitAssert.True(Seek(30, "iso1", "id"))
+                        XunitAssert.False(Seek(31, "iso1_b", "id"))
+                        XunitAssert.True(Seek(4, "iso1_b", "id"))
+                    END TRANSACTION
+                    XunitAssert.True(Seek(30, "iso1", "id"))
+
+                    BEGIN TRANSACTION
+                        XunitAssert.True(Seek(30, "iso1", "id"))
+                        DbSelectArea("iso1")
+                        XunitAssert.True((LOGIC)OrdKeyAdd("manualid"))
+                        RuntimeState.SetDataSession(ds2)
+                        INSERT INTO iso2 VALUES (7, "seven_ds2", "m7_ds2")
+                        RuntimeState.SetDataSession(ds1)
+                        XunitAssert.True(Seek(30, "iso1", "manualid"))
+                        XunitAssert.True(Seek(7, "iso1_b", "id"))
+                    END TRANSACTION
+                    XunitAssert.True(Seek(30, "iso1_b", "manualid"))
+
+                    BEGIN TRANSACTION
+                        UPDATE iso1 SET id = 80 WHERE id = 10
+                        UPDATE iso1 SET id = 81 WHERE id = 80
+                        RuntimeState.SetDataSession(ds2)
+                        INSERT INTO iso2 VALUES (80, "other_writer", "m80")
+                        RuntimeState.SetDataSession(ds1)
+                        XunitAssert.True(Seek(81, "iso1", "id"))
+                        XunitAssert.True(Seek(80, "iso1", "id"))
+                    ROLLBACK
+                    XunitAssert.True(Seek(10, "iso1", "id"))
+
                     // 3. Concurrent candidate key conflict detected at PrepareCommit (Error 1884) ends the transaction.
                     BEGIN TRANSACTION
                         UPDATE iso1 SET id = 20 WHERE id = 10
                         RuntimeState.SetDataSession(ds2)
                         INSERT INTO iso2 VALUES (20, "conflict", "mc")
                         RuntimeState.SetDataSession(ds1)
+                        ExpectErrorCode(1884u, { => Seek(20, "iso1", "id") })
+                        XunitAssert.Equal(1, TxnLevel())
                         ExpectErrorCode(1884u, { =>
                             END TRANSACTION
                         })
@@ -533,6 +583,33 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     ds2:CloseAll()
                     RuntimeState.SetDataSession(ds1)
                 END TRY
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD LaterTagFailurePreservesEarlierStagedKeys() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                OpenTestDbc("rebase_failure")
+                CREATE TABLE rebase_failure_rows (id I PRIMARY KEY)
+                INSERT INTO rebase_failure_rows VALUES (1)
+                INSERT INTO rebase_failure_rows VALUES (2)
+                INDEX ON 100 / (9 - id) TAG checked
+                BEGIN TRANSACTION
+                    UPDATE rebase_failure_rows SET id = 4 WHERE id = 1
+                    LOCAL failed := FALSE AS LOGIC
+                    TRY
+                        UPDATE rebase_failure_rows SET id = 9 WHERE id = 2
+                    CATCH AS Error
+                        failed := TRUE
+                    END TRY
+                    XunitAssert.True(failed)
+                    XunitAssert.True(Seek(4, "rebase_failure_rows", "id"))
+                    XunitAssert.True(Seek(2, "rebase_failure_rows", "id"))
+                    XunitAssert.False(Seek(9, "rebase_failure_rows", "id"))
+                END TRANSACTION
+                XunitAssert.True(Seek(4, "rebase_failure_rows", "id"))
+                XunitAssert.True(Seek(2, "rebase_failure_rows", "id"))
+                XunitAssert.False(Seek(9, "rebase_failure_rows", "id"))
             }, FALSE)
             RETURN
 

@@ -4071,12 +4071,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitConstructor([NotNull] XP.ConstructorContext context)
         {
-            context.SetSequencePoint(context.end);
-            var attributes = getAttributes(context.Attributes);
-            var parameters = getParameters(context.ParamList);
-            var nobody = context.ExpressionBody != null;
+            if (context.XsOrigin != null)
+            {
+                LowerConstructor(context, context.XsOrigin);
+                return;
+            }
+            PutConstructor(context, MemberParts.Of(context));
+        }
+
+        /// <summary>The C# constructor of a CONSTRUCTOR from its parts (<see cref="MemberParts"/>).</summary>
+        private void PutConstructor(XP.ConstructorContext context, MemberParts parts)
+        {
+            context.SetSequencePoint(parts.End);
+            var attributes = getAttributes(parts.Attributes);
+            var parameters = getParameters(parts.ParamList);
+            var nobody = parts.ExpressionBody != null;
             var body = nobody ? null : processEntityBody(context);
-            var mods = context.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
+            var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
             TypeSyntax returnType = null;
             ImplementClipperAndPSZ(context, ref attributes, ref parameters, ref body, ref returnType);
             // no return statement needed  in CONSTRUCTOR
@@ -4084,9 +4095,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             bool missingParent = false;
             bool genClass = false;
             var parentId = getParentId(context);
-            if (parentId == null && context.ClassId != null)
+            if (parentId == null && parts.ClassId != null)
             {
-                parentId = context.ClassId.Get<SyntaxToken>();
+                parentId = parts.ClassId.Get<SyntaxToken>();
                 genClass = true;
             }
             if (parentId == null)
@@ -4094,19 +4105,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 parentId = SyntaxFactory.MakeIdentifier("unknown");
                 missingParent = true;
             }
-            var expressionBody = GetExpressionBody(context.ExpressionBody);
+            var expressionBody = GetExpressionBody(parts.ExpressionBody);
             var ctor = _syntaxFactory.ConstructorDeclaration(
                 attributeLists: attributes,
                 modifiers: mods,
                 identifier: parentId,
                 parameterList: parameters,
-                initializer: createInitializer(context.Chain),
+                initializer: createInitializer(parts.Chain),
                 body: body,
                 expressionBody: expressionBody,
-                semicolonToken: (context.StmtBlk?._Stmts?.Count > 0) ? null : SyntaxFactory.SemicolonToken);
-            if (context.Chain != null)
+                semicolonToken: (parts.StmtBlk?._Stmts?.Count > 0) ? null : SyntaxFactory.SemicolonToken);
+            if (parts.Chain != null)
             {
-                context.Chain.SetSequencePoint();
+                parts.Chain.SetSequencePoint();
             }
 
             if (missingParent)
@@ -4115,7 +4126,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             if (!ctor.ContainsDiagnostics && genClass)
             {
-                var cls = GenerateClassWrapper(context.ClassId.Get<SyntaxToken>(), ctor);
+                var cls = GenerateClassWrapper(parts.ClassId.Get<SyntaxToken>(), ctor);
                 context.Put(cls);
             }
             else
@@ -4130,16 +4141,27 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitDestructor([NotNull] XP.DestructorContext context)
         {
-            context.SetSequencePoint(context.end);
+            if (context.XsOrigin != null)
+            {
+                LowerDestructor(context, context.XsOrigin);
+                return;
+            }
+            PutDestructor(context, MemberParts.Of(context));
+        }
+
+        /// <summary>The C# destructor of a DESTRUCTOR from its parts (<see cref="MemberParts"/>).</summary>
+        private void PutDestructor(XP.DestructorContext context, MemberParts parts)
+        {
+            context.SetSequencePoint(parts.End);
             // no return statement needed in DESTRUCTOR
             // body = AddMissingReturnStatement(body, context.StmtBlk, null);
             bool missingParent = false;
             bool genClass = false;
-            var nobody = context.ExpressionBody != null;
+            var nobody = parts.ExpressionBody != null;
             var parentId = getParentId(context);
-            if (parentId == null && context.ClassId != null)
+            if (parentId == null && parts.ClassId != null)
             {
-                parentId = context.ClassId.Get<SyntaxToken>();
+                parentId = parts.ClassId.Get<SyntaxToken>();
                 genClass = true;
             }
             if (parentId == null)
@@ -4148,23 +4170,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 missingParent = true;
             }
             var body = nobody ? null : processEntityBody(context);
-            var expressionBody = GetExpressionBody(context.ExpressionBody);
+            var expressionBody = GetExpressionBody(parts.ExpressionBody);
             var dtor = _syntaxFactory.DestructorDeclaration(
-                attributeLists: getAttributes(context.Attributes),
-                modifiers: context.Modifiers?.GetList<SyntaxToken>() ?? default,
+                attributeLists: getAttributes(parts.Attributes),
+                modifiers: parts.Modifiers?.GetList<SyntaxToken>() ?? default,
                 tildeToken: SyntaxFactory.MakeToken(SyntaxKind.TildeToken),
                 identifier: parentId,
                 parameterList: EmptyParameterList(),
                 body: body,
                 expressionBody: expressionBody,
-                semicolonToken: (context.StmtBlk != null) ? null : SyntaxFactory.SemicolonToken);
+                semicolonToken: (parts.StmtBlk != null) ? null : SyntaxFactory.SemicolonToken);
             if (missingParent)
             {
                 dtor = dtor.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_ParserError, "Missing CLASS clause"));
             }
             if (!dtor.ContainsDiagnostics && genClass)
             {
-                var cls = GenerateClassWrapper(context.ClassId.Get<SyntaxToken>(), dtor);
+                var cls = GenerateClassWrapper(parts.ClassId.Get<SyntaxToken>(), dtor);
                 context.Put(cls);
             }
             else
@@ -4204,10 +4226,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void EnterMethod([NotNull] XP.MethodContext context)
         {
-            context.RealType = context.T.Token.Type;
+            if (context.XsOrigin != null)
+            {
+                LowerEnterMethod(context, context.XsOrigin);
+                return;
+            }
+            SetMethodData(context, context.T.Token.Type, context.Modifiers?._Tokens);
+        }
+
+        /// <summary>METHOD, ACCESS or ASSIGN (the method's real type) and the method's explicit OVERRIDE and VIRTUAL.</summary>
+        private static void SetMethodData(XP.MethodContext context, int realType, IList<IToken> modifiers)
+        {
+            context.RealType = realType;
             context.Data.MustBeVoid = context.RealType == XP.ASSIGN;
             context.Data.IsProperty = context.RealType != XP.METHOD;
-            CheckVirtualOverride(context, context.Modifiers?._Tokens);
+            CheckVirtualOverride(context, modifiers);
         }
 
         protected static bool hasAttribute(SyntaxList<AttributeListSyntax> attributes, string attributeName)
@@ -4329,19 +4362,30 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitMethod([NotNull] XP.MethodContext context)
         {
-            context.SetSequencePoint(context.T.Start, context.end.Stop);
-            var idName = context.Id.Get<SyntaxToken>();
+            if (context.XsOrigin != null)
+            {
+                LowerMethod(context, context.XsOrigin);
+                return;
+            }
+            PutMethod(context, MemberParts.Of(context));
+        }
+
+        /// <summary>The C# method of a METHOD, ACCESS or ASSIGN from its parts (<see cref="MemberParts"/>).</summary>
+        private void PutMethod(XP.MethodContext context, MemberParts parts)
+        {
+            context.SetSequencePoint(parts.Keyword, parts.End.Stop);
+            var idName = parts.Id.Get<SyntaxToken>();
             var isInInterface = context.isInInterface();
-            var mods = context.Modifiers?.GetList<SyntaxToken>() ?? DefaultMethodModifiers(context, context.TypeParameters != null);
+            var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? DefaultMethodModifiers(context, parts.TypeParameters != null);
             var isExtern = mods.Any((int)SyntaxKind.ExternKeyword);
             var isAbstract = mods.Any((int)SyntaxKind.AbstractKeyword);
             var isStatic = mods.Any((int)SyntaxKind.StaticKeyword);
-            var hasNoBody = isExtern || isAbstract | context.Sig.ExpressionBody != null;
+            var hasNoBody = isExtern || isAbstract | parts.ExpressionBody != null;
             if (isInInterface)
             {
-                hasNoBody = context.StmtBlk == null || context.StmtBlk._Stmts.Count == 0;
+                hasNoBody = parts.StmtBlk == null || parts.StmtBlk._Stmts.Count == 0;
             }
-            var expressionBody = GetExpressionBody(context.Sig.ExpressionBody);
+            var expressionBody = GetExpressionBody(parts.ExpressionBody);
             if (_options.Dialect == XSharpDialect.FoxPro)
             {
                 var mName = idName.Text;
@@ -4355,7 +4399,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 idName = SyntaxFactory.MakeIdentifier(mName);
             }
-            var attributes = getAttributes(context.Attributes);
+            var attributes = getAttributes(parts.Attributes);
             bool hasExtensionAttribute = false;
             if (context.Data.IsProperty)
             {
@@ -4373,18 +4417,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // Check for Extension Attribute. When found then set the self token for the first parameter
                 // and generate the parameters again
 
-                if (context.ParamList?._Params.Count > 0)
+                if (parts.FirstParam != null)
                 {
-                    bool hasSelf = context.ParamList?._Params[0].Self != null;
+                    bool hasSelf = parts.FirstParamSelf != null;
                     if (attributes.Count > 0 && !hasSelf)
                     {
                         if (hasAttribute(attributes, "Extension"))
                         {
                             hasExtensionAttribute = true;
                             // the first parameter already got SELF in EnterParameter (not when it has no type)
-                            hasSelf = context.ParamList._Params[0].ExtensionSelf != null;
-                            removeAttribute(context.Attributes, "Extension");
-                            attributes = getAttributes(context.Attributes);
+                            hasSelf = parts.FirstParam.ExtensionSelf != null;
+                            removeAttribute(parts.Attributes, "Extension");
+                            attributes = getAttributes(parts.Attributes);
                         }
                     }
 
@@ -4398,7 +4442,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                 }
             }
-            if (context.ExplicitIface != null)
+            if (parts.ExplicitIface != null)
             {
                 var mTemp = _pool.Allocate();
                 foreach (var mod in mods)
@@ -4426,14 +4470,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 mods = m1.ToList<SyntaxToken>();
                 _pool.Free(m1);
             }
-            var parameters = getParameters(context.ParamList);
+            var parameters = getParameters(parts.ParamList);
             if (isExtern)
             {
                 parameters = UpdateVODLLParameters(parameters);
             }
 
             var body = hasNoBody ? null : processEntityBody(context);
-            var returnType = context.ReturnType?.Get<TypeSyntax>();
+            var returnType = parts.ReturnType?.Get<TypeSyntax>();
             if (returnType == null)
             {
                 if (context.RealType == XP.ASSIGN)
@@ -4458,7 +4502,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             ImplementClipperAndPSZ(context, ref attributes, ref parameters, ref body, ref returnType);
             if (body != oldBody)
             {
-                context.StmtBlk.Put(body);
+                parts.StmtBlk.Put(body);
             }
             if (context.RealType == XP.ASSIGN)
             {
@@ -4466,42 +4510,41 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // So do not add missing returns
                 returnType = VoidType;
             }
-            else if (context.StmtBlk != null && !hasNoBody)
+            else if (parts.StmtBlk != null && !hasNoBody)
             {
-                body = AddMissingReturnStatement(body, context.StmtBlk, returnType);
+                body = AddMissingReturnStatement(body, parts.StmtBlk, returnType);
             }
             MemberDeclarationSyntax m = _syntaxFactory.MethodDeclaration(
                 attributeLists: attributes,
                 modifiers: mods,
                 returnType: returnType,
-                explicitInterfaceSpecifier: context.ExplicitIface == null ? null : _syntaxFactory.ExplicitInterfaceSpecifier(
-                    name: context.ExplicitIface.Get<NameSyntax>(),
+                explicitInterfaceSpecifier: parts.ExplicitIface == null ? null : _syntaxFactory.ExplicitInterfaceSpecifier(
+                    name: parts.ExplicitIface.Get<NameSyntax>(),
                     dotToken: SyntaxFactory.DotToken),
                 identifier: idName,
-                typeParameterList: getTypeParameters(context.TypeParameters),
+                typeParameterList: getTypeParameters(parts.TypeParameters),
                 parameterList: parameters,
-                constraintClauses: getTypeConstraints(context._ConstraintsClauses),
+                constraintClauses: getTypeConstraints(parts.Constraints),
                 body: body,
                 expressionBody: expressionBody,
-                semicolonToken: (!hasNoBody && context.StmtBlk != null) ? null : SyntaxFactory.SemicolonToken);
+                semicolonToken: (!hasNoBody && parts.StmtBlk != null) ? null : SyntaxFactory.SemicolonToken);
             if (hasExtensionAttribute)
             {
                 m = m.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_ExplicitExtension));
             }
             // method should have static modifier when it has a SELF parameter
-            if (context.ParamList != null && context.ParamList._Params.Count > 0)
+            if (parts.FirstParam != null)
             {
-                var par = context.ParamList._Params[0];
-                if (par.Modifiers != null && ParameterModifierTokens(par.Modifiers).Any(t => t.Type == XSharpParser.SELF))
+                if (parts.FirstParamSelfModifier)
                 {
-                    if (context.Modifiers is null || !context.Modifiers._Tokens.Any(t => t.Type == XSharpParser.STATIC))
+                    if (parts.ModifierTokens is null || !parts.ModifierTokens.Any(t => t.Type == XSharpParser.STATIC))
                     {
                         m = m.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_BadExtensionMeth));
                     }
                 }
             }
             bool separateMethod = false;
-            if (context.ClassId != null)
+            if (parts.ClassId != null)
             {
                 bool GenClass = true;
                 if (context.isInClass())
@@ -4512,7 +4555,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     {
                         parentName = parent.Name;
                         string className;
-                        className = context.ClassId.GetText();
+                        className = parts.ClassName;
                         if (XSharpString.Compare(parentName, className) != 0)
                         {
                             m = m.WithAdditionalDiagnostics(
@@ -4535,7 +4578,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         // and add this context as child
                         // This is needed because our code in the XSharpLanguageParser that merges properties expects Class_Context nodes
                         var cls = new XP.Class_Context(parent, 0);
-                        cls.Id = context.ClassId;
+                        cls.Id = parts.ClassId;
                         cls.Start = context.Start;
                         cls.Stop = context.Stop;
                         parent.children.Remove(context);
@@ -4549,13 +4592,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         var prop = GenerateVoProperty(vop, cls);
                         mem = prop;
                         GlobalEntities.HasPartialType = true;
-                        m = GenerateClassWrapper(context.ClassId.Get<SyntaxToken>(), mem);
+                        m = GenerateClassWrapper(parts.ClassId.Get<SyntaxToken>(), mem);
                         cls.Put(m);
                     }
                     else
                     {
                         mem = m;
-                        m = GenerateClassWrapper(context.ClassId.Get<SyntaxToken>(), mem);
+                        m = GenerateClassWrapper(parts.ClassId.Get<SyntaxToken>(), mem);
                         context.Put(m);
                     }
                     ce.Free();
@@ -4572,7 +4615,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             if (context.Data.IsProperty && !separateMethod)
             {
-                if (context.Data.HasClipperCallingConvention && context.CC != null)
+                if (context.Data.HasClipperCallingConvention && parts.CC != null)
                 {
                     m = m.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(
                                     ErrorCode.ERR_NoClipperCallingConventionForAccessAssign));
@@ -5489,7 +5532,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitConstructorModifiers([NotNull] XP.ConstructorModifiersContext context)
         {
             SyntaxListBuilder modifiers = _pool.Allocate();
-            AddUniqueModifiers(modifiers, context._Tokens, false, false);
+            AddUniqueModifiers(modifiers, context.XsOrigin != null ? ModifierTokens(context.XsOrigin) : context._Tokens, false, false);
             if (!modifiers.Any((int)SyntaxKind.StaticKeyword))
                 modifiers.FixDefaultVisibility();
             context.PutList(modifiers.ToList<SyntaxToken>());
@@ -5498,7 +5541,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitDestructorModifiers([NotNull] XP.DestructorModifiersContext context)
         {
-            HandleDefaultTypeModifiers(context, context._Tokens, true);
+            HandleDefaultTypeModifiers(context, context.XsOrigin != null ? ModifierTokens(context.XsOrigin) : context._Tokens, true);
         }
         public override void ExitFuncprocModifiers([NotNull] XP.FuncprocModifiersContext context)
         {
@@ -5556,15 +5599,26 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitMemberModifiers([NotNull] XP.MemberModifiersContext context)
         {
-            SyntaxListBuilder modifiers = _pool.Allocate();
+            if (context.XsOrigin != null)
+            {
+                LowerMemberModifiers(context, context.XsOrigin);
+                return;
+            }
             bool genericParent = false;
             // Membermodifiers are used for Methods and Properties
             if (context.Parent is XP.MethodContext mc)
             {
                 genericParent = mc.TypeParameters != null || mc._ConstraintsClauses.Count > 0;
             }
+            PutMemberModifiers(context, context._Tokens, genericParent);
+        }
+
+        /// <summary>The modifiers of a method or property; a generic method is not made virtual or override.</summary>
+        private void PutMemberModifiers(XP.MemberModifiersContext context, IList<IToken> tokens, bool genericParent)
+        {
+            SyntaxListBuilder modifiers = _pool.Allocate();
             bool isInInterface = context.isInInterface();
-            AddUniqueModifiers(modifiers, context._Tokens, false, isInInterface);
+            AddUniqueModifiers(modifiers, tokens, false, isInInterface);
             if (!isInInterface)
             {
                 bool enforceOverride = _options.HasOption(CompilerOption.EnforceOverride, context, PragmaOptions);
@@ -5690,7 +5744,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// </summary>
         protected sealed class MemberParts
         {
-            /// <summary>FUNCTION or PROCEDURE.</summary>
+            /// <summary>The declaration's keyword: FUNCTION, PROCEDURE, METHOD, ACCESS, ASSIGN, CONSTRUCTOR or DESTRUCTOR.</summary>
             internal IToken Keyword;
             internal IToken InitExit;
             internal XP.AttributesContext Attributes;
@@ -5706,6 +5760,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             internal XP.ExpressionContext ExpressionBody;
             internal XP.EosContext End;
             internal XP.StatementBlockContext StmtBlk;
+            /// <summary>The source modifier tokens of a method, null without modifiers.</summary>
+            internal IList<IToken> ModifierTokens;
+            internal XP.NameDotContext ExplicitIface;
+            internal XP.IdentifierContext ClassId;
+            internal string ClassName;
+            internal XP.ConstructorchainContext Chain;
+            /// <summary>The first parameter of a method, null without parameters.</summary>
+            internal XP.ParameterContext FirstParam;
+            /// <summary>The SELF written before the first parameter's name.</summary>
+            internal IToken FirstParamSelf;
+            /// <summary>The first parameter's modifiers include SELF, written or given by [Extension].</summary>
+            internal bool FirstParamSelfModifier;
 
             internal static MemberParts Of(XP.FuncprocContext context)
             {
@@ -5732,6 +5798,55 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 };
                 return parts.WithSignature(context.Sig);
             }
+
+            internal static MemberParts Of(XP.MethodContext context)
+            {
+                var parts = new MemberParts
+                {
+                    Keyword = context.T.Token,
+                    Attributes = context.Attributes,
+                    Modifiers = context.Modifiers,
+                    ModifierTokens = context.Modifiers?._Tokens,
+                    ExplicitIface = context.ExplicitIface,
+                    ClassId = context.ClassId,
+                    ClassName = context.ClassId?.GetText(),
+                    End = context.end,
+                    StmtBlk = context.StmtBlk,
+                };
+                if (context.ParamList?._Params.Count > 0)
+                {
+                    var par = context.ParamList._Params[0];
+                    parts.FirstParam = par;
+                    parts.FirstParamSelf = par.Self;
+                    parts.FirstParamSelfModifier = par.Modifiers != null && ParameterModifierTokens(par.Modifiers).Any(t => t.Type == XSharpParser.SELF);
+                }
+                return parts.WithSignature(context.Sig);
+            }
+
+            internal static MemberParts Of(XP.ConstructorContext context) => new MemberParts
+            {
+                Keyword = context.c1,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                ParamList = context.ParamList,
+                CC = context.CallingConvention,
+                ClassId = context.ClassId,
+                ExpressionBody = context.ExpressionBody,
+                End = context.end,
+                Chain = context.Chain,
+                StmtBlk = context.StmtBlk,
+            };
+
+            internal static MemberParts Of(XP.DestructorContext context) => new MemberParts
+            {
+                Keyword = context.d1,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                ClassId = context.ClassId,
+                ExpressionBody = context.ExpressionBody,
+                End = context.end,
+                StmtBlk = context.StmtBlk,
+            };
 
             private MemberParts WithSignature(XP.SignatureContext sig)
             {

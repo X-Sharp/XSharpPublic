@@ -12,6 +12,7 @@ using Antlr4.Runtime.Tree;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using XS = XSharp.Syntax;
 using XsOrigin = XSharp.Syntax.Bridge.XsOrigin;
+using XsRole = XSharp.Syntax.Bridge.XsRole;
 using XsSignature = XSharp.Syntax.Bridge.XsSignature;
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
@@ -753,18 +754,32 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitConstructor([NotNull] XSharpParser.ConstructorContext context)
         {
-            if (context.Modifiers?.EXTERN().Length > 0)
+            if (context.XsOrigin is { } o)
             {
-                if (context.StmtBlk._Stmts?.Count > 0)
+                var c = o.Red<XS.ConstructorDeclarationSyntax>();
+                CheckConstructor(context, c.Modifiers.Count > 0 ? ModifierTokens(o, c.Modifiers) : null, Block(o, c.Body), o.Token(c.ConstructorKeyword),
+                    c.ExpressionBody != null ? o.Context<XSharpParser.ExpressionContext>(c.ExpressionBody.Expression) : null);
+                return;
+            }
+            CheckConstructor(context, context.Modifiers?._Tokens, context.StmtBlk, context.c1, context.ExpressionBody);
+        }
+
+        private void CheckConstructor(XSharpParser.ConstructorContext context, IList<IToken> modifiers, XSharpParser.StatementBlockContext stmtBlk,
+            IToken keyword, XSharpParser.ExpressionContext expressionBody)
+        {
+            if (HasToken(modifiers, XSharpParser.EXTERN))
+            {
+                if (stmtBlk._Stmts?.Count > 0)
                 {
-                    _parseErrors.Add(new ParseErrorData(context.StmtBlk, ErrorCode.ERR_ExternHasBody, "Constructor"));
+                    _parseErrors.Add(new ParseErrorData(stmtBlk, ErrorCode.ERR_ExternHasBody, "Constructor"));
                 }
             }
-            if (context.isInInterface() && context.Modifiers?.STATIC().Length == 0)
+            // only with modifiers, none of them STATIC
+            if (context.isInInterface() && modifiers != null && !HasToken(modifiers, XSharpParser.STATIC))
             {
-                _parseErrors.Add(new ParseErrorData(context.c1, ErrorCode.ERR_InterfacesCantContainConstructors));
+                _parseErrors.Add(new ParseErrorData(keyword, ErrorCode.ERR_InterfacesCantContainConstructors));
             }
-            CheckExpressionBodyStatements(context.ExpressionBody, context.Statements);
+            CheckExpressionBodyStatements(expressionBody, stmtBlk);
         }
         public override void ExitOperator_([NotNull] XSharpParser.Operator_Context context)
         {
@@ -856,18 +871,31 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitDestructor([NotNull] XSharpParser.DestructorContext context)
         {
-            if (context.Modifiers?.EXTERN().Length > 0)
+            if (context.XsOrigin is { } o)
             {
-                if (context.StmtBlk?._Stmts?.Count > 0)
+                var d = o.Red<XS.DestructorDeclarationSyntax>();
+                CheckDestructor(context, d.Modifiers.Count > 0 ? ModifierTokens(o, d.Modifiers) : null, Block(o, d.Body), o.Token(d.DestructorKeyword),
+                    d.ExpressionBody != null ? o.Context<XSharpParser.ExpressionContext>(d.ExpressionBody.Expression) : null);
+                return;
+            }
+            CheckDestructor(context, context.Modifiers?._Tokens, context.StmtBlk, context.d1, context.ExpressionBody);
+        }
+
+        private void CheckDestructor(XSharpParser.DestructorContext context, IList<IToken> modifiers, XSharpParser.StatementBlockContext stmtBlk,
+            IToken keyword, XSharpParser.ExpressionContext expressionBody)
+        {
+            if (HasToken(modifiers, XSharpParser.EXTERN))
+            {
+                if (stmtBlk?._Stmts?.Count > 0)
                 {
-                    _parseErrors.Add(new ParseErrorData(context.StmtBlk, ErrorCode.ERR_ExternHasBody, "Destructor"));
+                    _parseErrors.Add(new ParseErrorData(stmtBlk, ErrorCode.ERR_ExternHasBody, "Destructor"));
                 }
             }
             if (context.isInInterface())
             {
-                _parseErrors.Add(new ParseErrorData(context.d1, ErrorCode.ERR_InterfacesCantContainConstructors));
+                _parseErrors.Add(new ParseErrorData(keyword, ErrorCode.ERR_InterfacesCantContainConstructors));
             }
-            CheckExpressionBodyStatements(context.ExpressionBody, context.Statements);
+            CheckExpressionBodyStatements(expressionBody, stmtBlk);
         }
 
         public override void ExitParameter([NotNull] XSharpParser.ParameterContext context)
@@ -929,15 +957,35 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitMethod([NotNull] XSharpParser.MethodContext context)
         {
-            var t = context.T.Token as XSharpToken;
-
-            var isInInterface = context.isInInterface();
-            var isExtern = context.Modifiers?.EXTERN().Length > 0;
-            var isAbstract = context.Modifiers?.ABSTRACT().Length > 0;
-            var hasbody = context.StmtBlk != null && context.StmtBlk._Stmts.Count > 0;
-            if (context.T2 != null && context.T2.Token.Type != t.Type)
+            if (context.XsOrigin is { } o)
             {
-                _parseErrors.Add(new ParseErrorData(context.T2, ErrorCode.ERR_SyntaxError, t.Text));
+                var m = o.Red<XS.MethodDeclarationSyntax>();
+                CheckMethod(context, o.Token(m.Keyword), m.End != null ? o.Token(m.End.TrailingToken) : null,
+                    m.Modifiers.Count > 0 ? ModifierTokens(o, m.Modifiers) : null,
+                    m.Modifiers.Count > 0 ? o.Own<XSharpParser.MemberModifiersContext>(XsRole.Modifiers) : null, Block(o, m.Body), o.Token(m.Identifier).Text,
+                    m.TypeParameterList != null || m.ConstraintClauses.Count > 0);
+                return;
+            }
+            CheckMethod(context, context.T.Token, context.T2?.Token, context.Modifiers?._Tokens, context.Modifiers, context.StmtBlk, context.Sig.Id.GetText(),
+                context.Sig != null && (context.Sig.TypeParameters != null || context.Sig._ConstraintsClauses?.Count > 0));
+        }
+
+        /// <summary>The modifier tokens of a declaration node.</summary>
+        private static List<IToken> ModifierTokens(XsOrigin o, Microsoft.CodeAnalysis.SyntaxTokenList modifiers)
+            => modifiers.Select(m => o.Token(m)).ToList();
+
+        private static bool HasToken(IList<IToken> tokens, int type) => tokens != null && tokens.Any(t => t.Type == type);
+
+        private void CheckMethod(XSharpParser.MethodContext context, IToken t, IToken t2, IList<IToken> modifiers, XSharpParser.MemberModifiersContext modifiersContext,
+            XSharpParser.StatementBlockContext stmtBlk, string name, bool generic)
+        {
+            var isInInterface = context.isInInterface();
+            var isExtern = HasToken(modifiers, XSharpParser.EXTERN);
+            var isAbstract = HasToken(modifiers, XSharpParser.ABSTRACT);
+            var hasbody = stmtBlk != null && stmtBlk._Stmts.Count > 0;
+            if (t2 != null && t2.Type != t.Type)
+            {
+                _parseErrors.Add(new ParseErrorData(t2, ErrorCode.ERR_SyntaxError, t.Text));
 
             }
             //if (isInInterface && hasbody)
@@ -950,7 +998,6 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             //}
             if (isInInterface && _options.VoInitAxitMethods)
             {
-                var name = context.Sig.Id.GetText();
                 if (string.Equals(name, "init", System.StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(name, "axit", System.StringComparison.OrdinalIgnoreCase))
                 {
@@ -962,24 +1009,24 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 if (isExtern)
                 {
-                    _parseErrors.Add(new ParseErrorData(context.Modifiers, ErrorCode.ERR_AbstractAndExtern, "Method"));
+                    _parseErrors.Add(new ParseErrorData(modifiersContext, ErrorCode.ERR_AbstractAndExtern, "Method"));
                 }
                 if (hasbody)
                 {
-                    _parseErrors.Add(new ParseErrorData(context.StmtBlk, ErrorCode.ERR_AbstractHasBody, "Method"));
+                    _parseErrors.Add(new ParseErrorData(stmtBlk, ErrorCode.ERR_AbstractHasBody, "Method"));
                 }
             }
             else if (isExtern)
             {
                 if (hasbody)
                 {
-                    _parseErrors.Add(new ParseErrorData(context.StmtBlk, ErrorCode.ERR_ExternHasBody, "Method"));
+                    _parseErrors.Add(new ParseErrorData(stmtBlk, ErrorCode.ERR_ExternHasBody, "Method"));
                 }
             }
-            if (context.T.Token.Type == XSharpParser.ASSIGN || context.T.Token.Type == XSharpParser.ACCESS)
+            if (t.Type == XSharpParser.ASSIGN || t.Type == XSharpParser.ACCESS)
             {
                 // no type parameters on access and assign
-                if (context.Sig != null && (context.Sig.TypeParameters != null || context.Sig._ConstraintsClauses?.Count > 0))
+                if (generic)
                 {
                     _parseErrors.Add(new ParseErrorData(context, ErrorCode.Err_TypeParametersAccessAssign));
                 }

@@ -1746,13 +1746,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitConstructor([NotNull] XP.ConstructorContext context)
         {
-            var mods = context.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
+            var parts = context.XsOrigin != null ? ConstructorParts(context.XsOrigin) : MemberParts.Of(context);
+            var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
             if (mods.Any((int)SyntaxKind.StaticKeyword))
             {
                 context.Data.HasClipperCallingConvention = false;
             }
-            var ctor = createConstructor(context, mods, context.Attributes, context.ParamList, context.StmtBlk, context,
-                context.Chain, context.Chain?.ArgList);
+            var ctor = createConstructor(context, mods, parts.Attributes, parts.ParamList, parts.StmtBlk, context,
+                parts.Chain, parts.Chain?.ArgList);
             if (ctor != null)
             {
                 context.Put(ctor);
@@ -1766,9 +1767,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitDestructor([NotNull] XP.DestructorContext context)
         {
-            var modifiers = context.Modifiers?.GetList<SyntaxToken>() ?? default;
+            var parts = context.XsOrigin != null ? DestructorParts(context.XsOrigin) : MemberParts.Of(context);
+            var modifiers = parts.Modifiers?.GetList<SyntaxToken>() ?? default;
             var dtor = createDestructor(context, modifiers,
-                context.Attributes, context.StmtBlk, context, context.isInInterface(), context.LocalFunctions);
+                parts.Attributes, parts.StmtBlk, context, context.isInInterface(), context.LocalFunctions);
             if (dtor != null)
             {
                 context.Put(dtor);
@@ -1797,18 +1799,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (context.Data.IsInitAxit)
             {
-                var idName = context.Id.GetText();
+                var parts = context.XsOrigin != null ? MethodParts(context.XsOrigin) : MemberParts.Of(context);
+                var idName = parts.Name;
                 if (XSharpString.Equals(idName, XSharpIntrinsicNames.InitMethod))
                 {
                     // Convert method to constructor
-                    var mods = context.Modifiers?.GetList<SyntaxToken>() ?? MakeList<SyntaxToken>(SyntaxFactory.MakeToken(SyntaxKind.PublicKeyword));
+                    var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? MakeList<SyntaxToken>(SyntaxFactory.MakeToken(SyntaxKind.PublicKeyword));
                     var ctor = createConstructor(context,
-                        mods, context.Attributes, context.ParamList, context.StmtBlk, context, null, null);
+                        mods, parts.Attributes, parts.ParamList, parts.StmtBlk, context, null, null);
                     if (ctor != null)
                     {
-                        if (!context.isInClass() && context.ClassId != null)
+                        if (!context.isInClass() && parts.ClassId != null)
                         {
-                            var cls = GenerateClassWrapper(context.ClassId.Get<SyntaxToken>(), ctor);
+                            var cls = GenerateClassWrapper(parts.ClassId.Get<SyntaxToken>(), ctor);
                             context.Put(cls);
                         }
                         else
@@ -1825,14 +1828,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 else if (XSharpString.Equals(idName, XSharpIntrinsicNames.AxitMethod))
                 {
                     // Convert method to destructor
-                    var mods = context.Modifiers?.GetList<SyntaxToken>() ?? default;
+                    var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? default;
                     var dtor = createDestructor(context,
-                        mods, context.Attributes, context.StmtBlk, context, false, context.LocalFunctions);
+                        mods, parts.Attributes, parts.StmtBlk, context, false, context.LocalFunctions);
                     if (dtor != null)
                     {
-                        if (!context.isInClass() && context.ClassId != null)
+                        if (!context.isInClass() && parts.ClassId != null)
                         {
-                            var cls = GenerateClassWrapper(context.ClassId.Get<SyntaxToken>(), dtor);
+                            var cls = GenerateClassWrapper(parts.ClassId.Get<SyntaxToken>(), dtor);
                             context.Put(cls);
                         }
                         else
@@ -4163,7 +4166,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void EnterMethod([NotNull] XP.MethodContext context)
         {
             base.EnterMethod(context);
-            Check4ClipperCC(context, context.ParamList?._Params, context.CC?.Convention, context.ReturnType);
+            if (context.XsOrigin != null)
+            {
+                var (parameters, convention, returnType) = ClipperInputs(context.XsOrigin);
+                Check4ClipperCC(context, parameters, convention, returnType);
+            }
+            else
+            {
+                Check4ClipperCC(context, context.ParamList?._Params, context.CC?.Convention, context.ReturnType);
+            }
             switch (context.RealType)
             {
                 case XP.ACCESS:
@@ -4174,7 +4185,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 case XP.METHOD:
                     if (_options.VoInitAxitMethods && !context.isInInterface())
                     {
-                        var idName = context.Id.GetText();
+                        var idName = context.XsOrigin != null ? MethodName(context.XsOrigin) : context.Id.GetText();
                         if (XSharpString.Equals(idName, XSharpIntrinsicNames.InitMethod)
                             || XSharpString.Equals(idName, XSharpIntrinsicNames.AxitMethod))
                         {
@@ -4202,6 +4213,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void EnterConstructor([NotNull] XP.ConstructorContext context)
         {
             base.EnterConstructor(context);
+            if (context.XsOrigin != null)
+            {
+                var (parameters, convention, _) = ClipperInputs(context.XsOrigin);
+                Check4ClipperCC(context, parameters, convention, null);
+                return;
+            }
             Check4ClipperCC(context, context.ParamList?._Params, context.CC?.Convention, null);
         }
 

@@ -129,10 +129,12 @@ ABSTRACT CLASS XSharp.RDD.Workareas
         Thread              := System.Threading.Thread.CurrentThread
 #endif
 
+    PROTECTED VIRTUAL METHOD CanClose(area AS DWORD) AS LOGIC
+        RETURN TRUE
+
     /// <include file="XSharp.Core.Docs.xml" path="doc/Workareas.CloseAll/*" />
     PUBLIC METHOD CloseAll() AS LOGIC
-        IF SELF IS DataSession VAR session .AND. session:TransactionSession != NULL .AND. session:TransactionSession:RecoveryPending
-            RuntimeState.LastRddError := Error{"Transaction recovery requires ROLLBACK."}
+        IF !SELF:CanClose(0)
             RETURN FALSE
         ENDIF
         LOCAL lResult := TRUE AS LOGIC
@@ -181,8 +183,7 @@ ABSTRACT CLASS XSharp.RDD.Workareas
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/Workareas.CloseArea/*" />
     PUBLIC METHOD CloseArea( nArea AS DWORD) AS LOGIC
-        IF SELF IS DataSession VAR session .AND. session:TransactionSession != NULL .AND. session:TransactionSession:RecoveryPending
-            RuntimeState.LastRddError := Error{"Transaction recovery requires ROLLBACK."}
+        IF !SELF:CanClose(nArea)
             RETURN FALSE
         ENDIF
         LOCAL lResult := FALSE AS LOGIC

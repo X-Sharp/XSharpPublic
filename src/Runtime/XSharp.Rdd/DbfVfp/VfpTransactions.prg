@@ -1,0 +1,593 @@
+﻿//
+// Copyright (c) B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING XSharp.RDD.Enums
+USING XSharp.RDD.CDX
+USING XSharp.RDD.Support
+USING System.IO
+USING System.Collections.Generic
+USING System.Diagnostics
+USING System.Linq
+USING STATIC XSharp.Conversions
+
+BEGIN NAMESPACE XSharp.RDD
+PARTIAL CLASS DBFVFP
+    PRIVATE _publicationGeneration AS INT
+    PUBLIC PROPERTY AutoEnlist AS LOGIC GET SELF:IsDbcTable
+    PUBLIC PROPERTY IsTemporaryCursor AS LOGIC GET SELF:DeleteOnClose
+    PUBLIC PROPERTY IsTransactable   AS LOGIC GET SELF:IsDbcTable .OR. DbTransactionManager.IsPathTransactable(SELF:FullPath)
+    INTERNAL OVERRIDE PROPERTY IsParticipatingInTransaction AS LOGIC GET DbTransactionManager.CurrentLevel > 0 .AND. SELF:IsTransactable
+
+    PRIVATE METHOD TryOpenPublicationAccess(lease OUT DbPublicationAccess) AS LOGIC
+        lease := DbPublicationAccess{}
+        IF SELF:CheckRecoveryPending()
+            RETURN FALSE
+        ENDIF
+        IF !SELF:IsOpen .OR. String.IsNullOrEmpty(SELF:FullPath)
+            RETURN TRUE
+        ENDIF
+        VAR gate := SELF:PublicationGate
+        IF !gate:Enter(RuntimeState.DataSession, OUT lease)
+            SELF:_dbfError(NULL, Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR, "Transaction publication in progress", FALSE)
+            RETURN FALSE
+        ENDIF
+        IF SELF:_publicationGeneration != gate:Generation
+            SELF:_publicationGeneration := gate:Generation
+            IF !SELF:_Hot
+                SELF:_BufferValid := FALSE
+                SELF:_InvalidateInputBuffer()
+            ENDIF
+        ENDIF
+        RETURN TRUE
+
+    INTERNAL OVERRIDE METHOD GetActiveTxnTable(createIfMissing AS LOGIC) AS DbfTransactionTable
+        VAR session := DbTransactionManager.CurrentSession
+        IF session == NULL .OR. session:Level == 0 .OR. !SELF:IsTransactable
+            RETURN NULL
+        ENDIF
+        IF session:TryGetParticipant(SELF:FullPath, OUT VAR existing) .AND. existing IS DbfTransactionTable VAR table
+            IF table:IsCommitting
+                RETURN NULL
+            ENDIF
+            RETURN table
+        ENDIF
+        IF !createIfMissing
+            RETURN NULL
+        ENDIF
+        VAR created := DbfVfpTransactionTable{RuntimeState.DataSession, SELF:FullPath, SELF:DeleteOnClose}
+        session:RegisterParticipant(created)
+        RETURN created
+
+    PUBLIC METHOD FlushPendingTransactionRecord() AS LOGIC
+        // Cold aliases have no work and must not contend with a related publisher.
+        IF !SELF:_Hot
+            RETURN TRUE
+        ENDIF
+        USING VAR lease := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, TRUE)
+        RETURN SELF:GoCold()
+
+    PUBLIC METHOD DiscardPendingTransactionRecord() AS VOID
+        SELF:_Hot := FALSE
+        SELF:_NewRecord := FALSE
+        SELF:_BufferValid := FALSE
+        RETURN
+
+    PUBLIC METHOD RefreshAfterTransactionChange() AS VOID
+        // Another publisher can reserve the table between completion and refresh.
+        USING VAR lease := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, TRUE)
+        SELF:_InvalidateInputBuffer()
+        SELF:_BufferValid := FALSE
+        SELF:_RecCount := SELF:_calculateRecCount()
+        IF SELF:_RecNo > SELF:_RecCount
+            SELF:_RecNo := SELF:_RecCount + 1
+            SELF:_SetEOF(TRUE)
+            SELF:_SetBOF(SELF:_RecCount == 0)
+            SELF:_isValid := FALSE
+        ENDIF
+        FOREACH VAR bag IN SELF:_indexList:Bags
+            bag:RefreshAfterTransactionChange()
+        NEXT
+        RETURN
+
+    PRIVATE METHOD HasOtherOpenAreaForSamePath(writable := FALSE AS LOGIC) AS LOGIC
+        VAR session := RuntimeState.DataSession
+        IF session == NULL
+            RETURN FALSE
+        ENDIF
+        VAR targetPath := SELF:FullPath
+        FOREACH VAR areaNo IN session:OpenAliases:Values
+            VAR item := session:GetRDD(areaNo)
+            IF !Object.ReferenceEquals(item, SELF) .AND. item IS DBFVFP VAR other .AND. (!writable .OR. !other:ReadOnly) .AND. ;
+               String.Equals(other:FullPath, targetPath, StringComparison.OrdinalIgnoreCase)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    INTERNAL OVERRIDE METHOD _CloseDirect() AS LOGIC
+        // A detached alias misses the session refresh. Never flush staged EOF or pages.
+        SELF:_RecCount := SELF:GetCommittedRecordCount()
+        FOREACH VAR bag IN SELF:_indexList:Bags
+            bag:DiscardTransactionPages()
+        NEXT
+        RETURN SUPER:Close()
+
+    INTERNAL METHOD _CaptureReplaySnapshot() AS VfpReplayRecordSnapshot
+        VAR snap := VfpReplayRecordSnapshot{}
+        snap:RecNo := SELF:_RecNo
+        snap:BufferValid := SELF:_BufferValid
+        snap:EoF := SELF:EoF
+        snap:BoF := SELF:BoF
+        snap:Deleted := SELF:_Deleted
+        snap:RecordBuffer := (BYTE[])SELF:_RecordBuffer:Clone()
+        RETURN snap
+
+    INTERNAL METHOD _RestoreRecordBufferAfterReplay(snap AS VfpReplayRecordSnapshot) AS VOID
+        IF snap == NULL
+            RETURN
+        ENDIF
+        SELF:_RecNo := snap:RecNo
+        Array.Copy(snap:RecordBuffer, SELF:_RecordBuffer, SELF:_RecordLength)
+        SELF:_BufferValid := snap:BufferValid
+        SELF:_SetEOF(snap:EoF)
+        SELF:_SetBOF(snap:BoF)
+        SELF:_Deleted := snap:Deleted
+        IF SELF:_NullColumn != NULL
+            SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+        ENDIF
+        RETURN
+
+    // A parked exclusive handle is the only protection for staged records.
+    // Reattach it rather than closing the file between two opens.
+    PRIVATE METHOD TryReopenTransactionTable(info AS DbOpenInfo, reopened OUT LOGIC) AS LOGIC
+        reopened := FALSE
+        VAR session := DbTransactionManager.CurrentSession
+        IF session == NULL .OR. session:Level == 0
+            RETURN FALSE
+        ENDIF
+        VAR path := info:FullName
+        IF String.IsNullOrEmpty(System.IO.Path.GetExtension(path))
+            path := System.IO.Path.ChangeExtension(path, _Extension)
+        ENDIF
+        IF !session:TryGetParticipant(path, OUT VAR participant) .OR. !(participant IS DbfVfpTransactionTable VAR txn)
+            RETURN FALSE
+        ENDIF
+        VAR owner := (DBFVFP)txn:TakeExclusiveOwner()
+        IF owner == NULL
+            IF info:Shared
+                RETURN FALSE
+            ENDIF
+        ELSE
+            IF owner:ReadOnly == info:ReadOnly .AND. !txn:HasRebuiltIndexes
+                VAR oldAlias := owner:Alias
+                owner:Alias := info:Alias
+                IF RuntimeState.DataSession:SetArea(info:Workarea, owner)
+                    owner:OpenInfo:Alias := info:Alias
+                    owner:OpenInfo:Workarea := info:Workarea
+                    owner:ClearFilter()
+                    owner:ClearScope()
+                    owner:ClearRel()
+                    owner:_indexList:CurrentOrder := NULL
+                    owner:RefreshAfterTransactionChange()
+                    reopened := owner:GoTop()
+                    RETURN TRUE
+                ENDIF
+                owner:Alias := oldAlias
+            ENDIF
+            txn:ParkDetachedOwner(owner)
+        ENDIF
+        SELF:_dbfError(ERDD.SHARED, Gencode.EG_SHARED)
+        RETURN TRUE
+
+    OVERRIDE METHOD Close() AS LOGIC
+        IF SELF:IsRiLookup
+            RETURN SUPER:Close()
+        ENDIF
+        LOCAL lOk AS LOGIC
+        // This method deletes the temporary file after the file is closed
+        LOCAL cFileName := SELF:_FileName AS STRING
+        LOCAL cMemoName := "" AS STRING
+
+        IF SELF:DeleteOnClose .AND. SELF:HasOtherOpenAreaForSamePath()
+            RETURN SUPER:Close()
+        ENDIF
+        IF SELF:DeleteOnClose
+            VAR session := DbTransactionManager.CurrentSession
+            IF session != NULL
+                IF session:TryGetParticipant(cFileName, OUT VAR part)
+                    part:DiscardOnClose()
+                    session:RemoveParticipant(cFileName)
+                ENDIF
+                session:UnmarkPathTransactable(cFileName)
+            ENDIF
+        ELSE
+            IF SELF:IsParticipatingInTransaction .AND. !SELF:GoCold()
+                RETURN FALSE
+            ENDIF
+            VAR txn := SELF:GetActiveTxnTable(FALSE)
+            IF txn != NULL
+                IF txn:OwnsAnyLock(SELF) .OR. !SELF:HasOtherOpenAreaForSamePath(TRUE)
+                    txn:ParkDetachedOwner(SELF)
+                    RETURN TRUE
+                ENDIF
+                RETURN SUPER:Close()
+            ENDIF
+        ENDIF
+
+        IF SELF:_Memo IS AbstractMemo VAR memo
+            cMemoName := memo:FileName
+        ENDIF
+        lOk := SUPER:Close()
+        IF lOk .and. SELF:DeleteOnClose
+            IF File(cFileName)
+                FErase(FPathName())
+            ENDIF
+            IF ! String.IsNullOrEmpty(cMemoName) .AND. File(cMemoName)
+                FErase(FPathName())
+            ENDIF
+            // delete production index
+            cFileName := System.IO.Path.ChangeExtension(cFileName, "cdx")
+            IF File(cFileName)
+                FErase(FPathName())
+            ENDIF
+        ELSEIF lOk
+            DbTransactionManager.CurrentSession?:OnWorkareaClosed(cFileName, SELF)
+        ENDIF
+        RETURN lOk
+
+    OVERRIDE PROTECTED METHOD _calculateRecCount() AS DWORD
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN SELF:_RecCount
+        ENDIF
+        USING VAR lease := operation
+        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        IF txn != NULL .AND. txn:HasStagedRecCount
+            RETURN txn:StagedRecCount
+        ENDIF
+        RETURN SUPER:_calculateRecCount()
+
+    OVERRIDE PROTECTED METHOD _UpdateRecCount(nCount AS DWORD) AS LOGIC
+        VAR txn := SELF:GetActiveTxnTable(TRUE)
+        IF txn != NULL
+            IF !SELF:_CheckReadOnlyWrite()
+                RETURN FALSE
+            ENDIF
+            txn:StageRecCount(nCount, SUPER:_calculateRecCount(), DbTransactionManager.CurrentLevel)
+            SELF:_RecCount := nCount
+            RETURN TRUE
+        ENDIF
+        RETURN SUPER:_UpdateRecCount(nCount)
+
+    OVERRIDE PROTECTED METHOD _putEndOfFileMarker() AS LOGIC
+        IF SELF:GetActiveTxnTable(FALSE) != NULL
+            RETURN TRUE
+        ENDIF
+        RETURN SUPER:_putEndOfFileMarker()
+
+    INTERNAL OVERRIDE METHOD IsLiveRecord(record AS DWORD) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        IF SELF:_Hot .AND. SELF:_RecNo == record
+            RETURN !SELF:_Deleted
+        ENDIF
+        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        IF txn != NULL .AND. txn:TryGetRecord(record, OUT VAR staged)
+            RETURN staged[0] != (BYTE)c'*'
+        ENDIF
+        RETURN SUPER:IsLiveRecord(record)
+
+    OVERRIDE METHOD Flush() AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        IF SELF:GetActiveTxnTable(FALSE) != NULL
+            RETURN SELF:GoCold()
+        ENDIF
+        RETURN SUPER:Flush()
+
+    PRIVATE METHOD CheckRecoveryPending() AS LOGIC
+        VAR transaction := DbTransactionManager.CurrentSession
+        IF transaction != NULL .AND. transaction:RecoveryPending
+            SELF:_dbfError(NULL, 1593u, Gencode.EG_UNSUPPORTED, "Transaction recovery requires ROLLBACK.", FALSE)
+            RETURN TRUE
+        ENDIF
+        RETURN FALSE
+
+    OVERRIDE METHOD GoHot() AS LOGIC
+        IF SELF:CheckRecoveryPending()
+            RETURN FALSE
+        ENDIF
+        LOCAL ok := SUPER:GoHot() AS LOGIC
+        IF ok .AND. SELF:Shared .AND. SELF:IsParticipatingInTransaction
+            VAR txn := SELF:GetActiveTxnTable(TRUE)
+            IF txn != NULL .AND. !SELF:_fLocked .AND. !txn:HasFileLock .AND. SELF:_Locks:Contains(SELF:RecNo)
+                txn:AdoptRecordLock(SELF, SELF:RecNo)
+            ENDIF
+        ENDIF
+        RETURN ok
+
+    OVERRIDE PROTECTED METHOD _OnAppendLocked(newRecno AS DWORD, ownsRecordLock AS LOGIC) AS VOID
+        IF SELF:Shared .AND. SELF:IsParticipatingInTransaction
+            VAR txn := SELF:GetActiveTxnTable(TRUE)
+            IF txn != NULL
+                IF SELF:_HeaderLocked
+                    txn:AdoptHeaderLock(SELF)
+                ENDIF
+                IF !txn:HasFileLock .AND. (ownsRecordLock .OR. SELF:_Locks:Contains(newRecno))
+                    txn:AdoptRecordLock(SELF, newRecno)
+                ENDIF
+            ENDIF
+        ENDIF
+        RETURN
+
+    OVERRIDE PROTECTED METHOD _HasRetainedRecordLock(recordNbr AS DWORD, borrow AS LOGIC) AS LOGIC
+        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        IF txn == NULL .OR. (!txn:HasRecordLock(recordNbr) .AND. !txn:HasFileLock)
+            RETURN FALSE
+        ENDIF
+        IF borrow
+            txn:BorrowRecordLock(SELF, recordNbr)
+        ENDIF
+        RETURN TRUE
+
+    OVERRIDE PROTECTED METHOD _lockFile() AS LOGIC
+        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        IF txn != NULL .AND. txn:ReclaimFileLock(SELF)
+            RETURN TRUE
+        ENDIF
+        RETURN SUPER:_lockFile()
+
+    OVERRIDE PROTECTED METHOD _unlockFile() AS LOGIC
+        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        IF txn == NULL
+            RETURN SUPER:_unlockFile()
+        ENDIF
+        txn:RetainFileLock(SELF)
+        RETURN TRUE
+
+    OVERRIDE PROTECTED METHOD _HasRetainedHeaderLock() AS LOGIC
+        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        RETURN txn != NULL .AND. txn:HasHeaderLock
+
+    OVERRIDE PROTECTED METHOD _AcquireHeaderLock() AS LOGIC
+        RETURN SELF:_tryLock(SELF:_lockScheme:Offset, 1, FALSE)
+
+    PRIVATE METHOD AppendWithTransactionCheckpoint(releaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+        IF !SELF:IsParticipatingInTransaction
+            RETURN SELF:_AppendRecord(releaseLock, supplied)
+        ENDIF
+        IF !SELF:GoCold()
+            RETURN FALSE
+        ENDIF
+        VAR transaction := SELF:GetActiveTxnTable(TRUE)
+        VAR ownsScope := transaction:BeginOperation()
+        VAR saved := SELF:_CaptureReplaySnapshot()
+        LOCAL accepted := FALSE AS LOGIC
+        TRY
+            accepted := SELF:_AppendRecord(releaseLock, supplied) .AND. SELF:GoCold()
+            RETURN accepted
+        FINALLY
+            IF ownsScope
+                transaction:FinishOperation(accepted)
+                IF !accepted
+                    SELF:_Hot := FALSE
+                    SELF:_NewRecord := FALSE
+                    SELF:_RecCount := SELF:_calculateRecCount()
+                    SELF:_RestoreRecordBufferAfterReplay(saved)
+                ENDIF
+            ENDIF
+        END TRY
+
+    PRIVATE METHOD TrackMemoChanges(allocated AS List<INT>, replaced := NULL AS HashSet<INT>) AS LOGIC
+        IF allocated == NULL .AND. replaced == NULL
+            RETURN FALSE
+        ENDIF
+        VAR txn := SELF:GetActiveTxnTable(TRUE)
+        IF txn == NULL
+            RETURN FALSE
+        ENDIF
+        VAR level := DbTransactionManager.CurrentLevel
+        IF allocated != NULL
+            FOREACH VAR block IN allocated
+                txn:TrackAllocatedMemo(block, level)
+            NEXT
+        ENDIF
+        IF replaced != NULL
+            FOREACH VAR block IN replaced
+                txn:TrackReplacedMemo(block, level)
+            NEXT
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE METHOD PutMemoInTransaction(column AS DbfColumn, value AS OBJECT) AS LOGIC
+        IF !SELF:_CheckReadOnlyWrite()
+            RETURN FALSE
+        ENDIF
+        SELF:ForceRel()
+        IF !SELF:_readRecord()
+            RETURN FALSE
+        ENDIF
+        IF !SELF:_Hot .AND. !SELF:GoHot()
+            RETURN FALSE
+        ENDIF
+        VAR txn := SELF:GetActiveTxnTable(TRUE)
+        VAR level := DbTransactionManager.CurrentLevel
+        VAR oldValue := column:GetValue(SELF:_RecordBuffer)
+        LOCAL newBlock := 0 AS INT
+        LOCAL replacement := NULL AS OBJECT
+        IF value != NULL .AND. value != DBNull.Value
+            IF !(value IS STRING VAR text .AND. text:Length == 0)
+                LOCAL allocated := NULL AS List<INT>
+                newBlock := SELF:AllocateStagedMemo(column, value, REF allocated)
+            ENDIF
+            replacement := newBlock
+        ENDIF
+        RETURN SELF:StageMemoPointer(column, replacement, oldValue, newBlock, txn, level)
+
+    PRIVATE METHOD StageMemoPointer(column AS DbfColumn, replacement AS OBJECT, oldValue AS OBJECT, ;
+        newBlock AS INT, txn AS DbfTransactionTable, level AS INT) AS LOGIC
+        IF !column:PutValue(replacement, SELF:_RecordBuffer)
+            IF newBlock > 0 .AND. SELF:_Memo IS FPTMemo VAR memo
+                memo:DeleteBlock(newBlock)
+            ENDIF
+            RETURN FALSE
+        ENDIF
+        IF txn != NULL
+            txn:TrackAllocatedMemo(newBlock, level)
+            IF oldValue IS LONG VAR oldBlock
+                txn:TrackReplacedMemo(oldBlock, level)
+            ENDIF
+        ENDIF
+        RETURN TRUE
+
+    OVERRIDE METHOD PutValueFile(nFldPos AS LONG, fileName AS STRING) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        IF SELF:CheckRecoveryPending()
+            RETURN FALSE
+        ENDIF
+        IF SELF:IsParticipatingInTransaction .AND. !SELF:EoF .AND. SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen
+            IF !SELF:_CheckReadOnlyWrite()
+                RETURN FALSE
+            ENDIF
+            VAR column := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
+            IF column != NULL .AND. column:IsMemo
+                SELF:ForceRel()
+                IF !SELF:_readRecord()
+                    RETURN FALSE
+                ENDIF
+                IF !SELF:_Hot .AND. !SELF:GoHot()
+                    RETURN FALSE
+                ENDIF
+                VAR txn := SELF:GetActiveTxnTable(TRUE)
+                VAR level := DbTransactionManager.CurrentLevel
+                VAR oldValue := column:GetValue(SELF:_RecordBuffer)
+                VAR newBlock := memo:_area:ReadBlockFromFile(0, fileName)
+                IF newBlock < 0
+                    RETURN FALSE
+                ENDIF
+                RETURN SELF:StageMemoPointer(column, newBlock, oldValue, newBlock, txn, level)
+            ENDIF
+        ENDIF
+        RETURN SUPER:PutValueFile(nFldPos, fileName)
+
+    OVERRIDE METHOD OrderListRebuild() AS LOGIC
+        IF !SELF:IsParticipatingInTransaction .OR. SELF:Shared .OR. SELF:ReadOnly
+            RETURN SUPER:OrderListRebuild()
+        ENDIF
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        IF !SELF:GoCold()
+            RETURN FALSE
+        ENDIF
+        VAR replacements := Dictionary<CdxOrderBag, FileStream>{}
+        VAR previous := SELF:_CaptureReplaySnapshot()
+        TRY
+            FOREACH VAR bag IN SELF:_indexList:Bags
+                replacements:Add(bag, bag:BuildTransactionReplacement())
+            NEXT
+            VAR transaction := SELF:GetActiveTxnTable(TRUE)
+            VAR level := DbTransactionManager.CurrentLevel
+            FOREACH VAR entry IN replacements
+                transaction:StageRebuiltIndex(entry:Key, entry:Value, level)
+            NEXT
+            replacements:Clear()
+            FOREACH VAR bag IN SELF:_indexList:Bags
+                bag:RefreshFromCurrentStorage()
+            NEXT
+            RETURN TRUE
+        CATCH ex AS Exception
+            SELF:_dbfError(ex, Subcodes.EDB_CREATEINDEX, Gencode.EG_CORRUPTION, "REINDEX", FALSE)
+            RETURN FALSE
+        FINALLY
+            FOREACH VAR stream IN replacements:Values
+                stream:Dispose()
+            NEXT
+            SELF:_RestoreRecordBufferAfterReplay(previous)
+        END TRY
+
+    OVERRIDE METHOD Seek(seekInfo AS DbSeekInfo) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:Seek(seekInfo)
+
+    OVERRIDE METHOD GoTop() AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:GoTop()
+
+    OVERRIDE METHOD GoBottom() AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:GoBottom()
+
+    OVERRIDE METHOD GoTo(recordNumber AS DWORD) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:GoTo(recordNumber)
+
+    OVERRIDE METHOD SkipRaw(count AS LONG) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:SkipRaw(count)
+
+    OVERRIDE METHOD OrderInfo(ordinal AS DWORD, info AS DbOrderInfo) AS OBJECT
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN NULL
+        ENDIF
+        USING VAR lease := operation
+        IF !SELF:IsParticipatingInTransaction .OR. ;
+            (ordinal != (DWORD)DbOrder_Info.DBOI_KEYADD .AND. ordinal != (DWORD)DbOrder_Info.DBOI_KEYDELETE)
+            RETURN SUPER:OrderInfo(ordinal, info)
+        ENDIF
+        VAR transaction := SELF:GetActiveTxnTable(TRUE)
+        VAR ownsScope := transaction:BeginOperation()
+        LOCAL accepted := FALSE AS LOGIC
+        TRY
+            VAR result := SUPER:OrderInfo(ordinal, info)
+            accepted := result IS LOGIC VAR ok .AND. ok
+            RETURN result
+        FINALLY
+            IF ownsScope
+                transaction:FinishOperation(accepted)
+            ENDIF
+        END TRY
+
+    OVERRIDE METHOD GetValueFile(position AS LONG, fileName AS STRING) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:GetValueFile(position, fileName)
+END CLASS
+
+INTERNAL SEALED CLASS VfpReplayRecordSnapshot
+    INTERNAL RecNo AS DWORD
+    INTERNAL BufferValid AS LOGIC
+    INTERNAL EoF AS LOGIC
+    INTERNAL BoF AS LOGIC
+    INTERNAL Deleted AS LOGIC
+    INTERNAL RecordBuffer AS BYTE[]
+END CLASS
+
+END NAMESPACE

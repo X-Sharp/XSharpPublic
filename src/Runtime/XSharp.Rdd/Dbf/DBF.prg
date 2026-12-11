@@ -425,7 +425,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                                 isOK := SELF:GoCold()
                             ENDIF
                             IF isOK
-                                SELF:_AdoptTransactionAppendLocks(nCount, ownsRecordLock)
+                                SELF:_OnAppendLocked(nCount, ownsRecordLock)
                             ENDIF
                         FINALLY
                             TRY
@@ -450,20 +450,14 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     PROTECTED VIRTUAL METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
         RETURN buffer
 
-    PROTECTED VIRTUAL METHOD _AdoptTransactionAppendLocks(newRecno AS DWORD, ownsRecordLock AS LOGIC) AS VOID
+    PROTECTED VIRTUAL METHOD _OnAppendLocked(newRecno AS DWORD, ownsRecordLock AS LOGIC) AS VOID
         RETURN
 
-    PROTECTED VIRTUAL METHOD _HasTransactionRecordLock(recordNbr AS DWORD) AS LOGIC
+    PROTECTED VIRTUAL METHOD _HasRetainedRecordLock(recordNbr AS DWORD, borrow AS LOGIC) AS LOGIC
         RETURN FALSE
 
-    PROTECTED VIRTUAL METHOD _OnBeforeUnlockRecord(recordNbr AS DWORD) AS LOGIC
-        RETURN TRUE
-
-    PROTECTED VIRTUAL METHOD _HasTransactionHeaderLock() AS LOGIC
+    PROTECTED VIRTUAL METHOD _HasRetainedHeaderLock() AS LOGIC
         RETURN FALSE
-
-    PROTECTED VIRTUAL METHOD _OnBeforeUnlockHeader() AS LOGIC
-        RETURN TRUE
 
     PRIVATE METHOD _PrepareAutoIncrementRecord(exhaustedField OUT DbfAutoIncrementColumn) AS BYTE[]
         exhaustedField := NULL
@@ -556,37 +550,31 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         END LOCK
         RETURN isOK
 
+    PROTECTED VIRTUAL METHOD _AcquireHeaderLock() AS LOGIC
+        VAR timer := LockTimer{}
+        timer:Start()
+        DO WHILE !SELF:_tryLock(SELF:_lockScheme:Offset, 1, FALSE)
+            IF timer:TimeOut(SELF:FullPath, SELF:_lockScheme:Offset, 1)
+                RETURN FALSE
+            ENDIF
+            System.Threading.Thread.Sleep(1)
+        ENDDO
+        RETURN TRUE
+
         // Place a lock on the Header. The "real" offset locked depends on the Lock Scheme, defined by the DBF Type
     /// <inheritdoc />
     OVERRIDE METHOD HeaderLock( lockMode AS DbLockMode ) AS LOGIC
         //
         IF lockMode == DbLockMode.Lock .and. ! _HeaderLocked
-            IF SELF:_HasTransactionHeaderLock()
+            IF SELF:_HasRetainedHeaderLock()
                 SELF:_HeaderLocked := TRUE
                 RETURN TRUE
             ENDIF
-            //? CurrentThreadId, "Start Header Lock", ProcName(1)
-            LOCAL nTries := 0 AS LONG
-            VAR timer := LockTimer{}
-            timer:Start()
-            DO WHILE TRUE
-                ++nTries
-                SELF:_HeaderLocked := SELF:_tryLock( SELF:_lockScheme:Offset, 1,FALSE)
-                IF ! SELF:_HeaderLocked
-                    IF timer:TimeOut(SELF:FullPath, SELF:_lockScheme:Offset, 1)
-                        RETURN FALSE
-                    ENDIF
-                    System.Threading.Thread.Sleep(1)
-
-                ELSE
-                    EXIT
-                ENDIF
-            ENDDO
-            //? CurrentThreadId, "Header Lock", SELF:_HeaderLocked , "tries", nTries
+            SELF:_HeaderLocked := SELF:_AcquireHeaderLock()
             RETURN SELF:_HeaderLocked
         ELSE
 
-            IF !SELF:_OnBeforeUnlockHeader()
+            IF SELF:_HasRetainedHeaderLock()
                 SELF:_HeaderLocked := FALSE
                 RETURN TRUE
             ENDIF
@@ -653,7 +641,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN isOK
 
         // Unlock file. The Offset depends on the LockScheme
-    PROTECT METHOD _unlockFile( ) AS LOGIC
+    PROTECTED VIRTUAL METHOD _unlockFile( ) AS LOGIC
         LOCAL unlocked AS LOGIC
         //
         IF ! SELF:IsOpen
@@ -674,7 +662,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF ! SELF:IsOpen
             RETURN FALSE
         ENDIF
-        IF !SELF:_OnBeforeUnlockRecord(recordNbr)
+        IF SELF:_HasRetainedRecordLock(recordNbr, FALSE)
             SELF:_Locks:Remove(recordNbr)
             RETURN TRUE
         ENDIF
@@ -689,7 +677,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN unlocked
 
         // Lock the file. The Offset depends on the LockScheme
-    PROTECT METHOD _lockFile( ) AS LOGIC
+    PROTECTED VIRTUAL METHOD _lockFile( ) AS LOGIC
         LOCAL locked AS LOGIC
         IF ! SELF:IsOpen
             RETURN FALSE
@@ -773,7 +761,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF ! SELF:IsOpen
             RETURN FALSE
         ENDIF
-        IF SELF:_HasTransactionRecordLock(recordNbr)
+        IF SELF:_HasRetainedRecordLock(recordNbr, TRUE)
             IF !SELF:_Locks:Contains(recordNbr)
                 SELF:_Locks:Add(recordNbr)
             ENDIF
@@ -1846,7 +1834,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ret := TRUE
         IF !SELF:_Hot
             BEGIN LOCK SELF
-                IF SELF:_Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains( SELF:RecNo ) .AND. !SELF:_HasTransactionRecordLock(SELF:RecNo)
+                IF SELF:_Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains( SELF:RecNo ) .AND. !SELF:_HasRetainedRecordLock(SELF:RecNo, FALSE)
                     SELF:_dbfError( ERDD.UNLOCKED, XSharp.Gencode.EG_UNLOCKED )
                     ret := FALSE
                 ENDIF

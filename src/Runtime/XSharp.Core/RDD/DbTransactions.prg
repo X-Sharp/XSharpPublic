@@ -1,0 +1,589 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING System.IO
+USING System.Linq
+
+BEGIN NAMESPACE XSharp.RDD
+
+    /// <summary>Participant in a DataSession-scoped database transaction.</summary>
+    INTERFACE IDbTransactionParticipant
+        PROPERTY CanonicalPath AS STRING GET
+        PROPERTY IsTemporary AS LOGIC GET
+        METHOD OnBeginLevel(level AS INT) AS VOID
+        METHOD OnCommitNestedLevel(level AS INT) AS VOID
+        METHOD PrepareCommit(context AS DbCommitContext) AS VOID
+        METHOD RegisterDependencies(context AS DbCommitContext) AS VOID
+        METHOD ValidateCommit() AS VOID
+        METHOD AbortPrepare() AS VOID
+        METHOD Commit() AS VOID
+        METHOD RestoreCommit() AS VOID
+        METHOD CompleteCommit() AS VOID
+        METHOD OnRollbackLevel(level AS INT) AS VOID
+        METHOD DiscardOnClose() AS VOID
+    END INTERFACE
+
+    // Resources are registered before acquisition. Participants register their own
+    // writes first, so a dependency on the same path reuses the writer's lock.
+    SEALED CLASS DbCommitContext
+        PRIVATE INITONLY _reservations := SortedDictionary<STRING, Action>{StringComparer.OrdinalIgnoreCase} AS SortedDictionary<STRING, Action>
+        PRIVATE INITONLY _locks := SortedDictionary<STRING, Action>{StringComparer.OrdinalIgnoreCase} AS SortedDictionary<STRING, Action>
+        PRIVATE INITONLY _release := Stack<Action>{} AS Stack<Action>
+        PRIVATE INITONLY _targets := Dictionary<STRING, IRdd>{StringComparer.OrdinalIgnoreCase} AS Dictionary<STRING, IRdd>
+
+        PUBLIC METHOD RegisterTarget(path AS STRING, rdd AS IRdd) AS VOID
+            SELF:_targets:Add(path, rdd)
+            RETURN
+
+        PUBLIC METHOD TryGetTarget(path AS STRING, target OUT IRdd) AS LOGIC
+            RETURN SELF:_targets:TryGetValue(path, OUT target)
+
+        PUBLIC METHOD Reserve(path AS STRING, acquire AS Action) AS VOID
+            IF !SELF:_reservations:ContainsKey(path)
+                SELF:_reservations:Add(path, acquire)
+            ENDIF
+            RETURN
+
+        PUBLIC METHOD RegisterLock(path AS STRING, acquire AS Action, dependency := FALSE AS LOGIC) AS VOID
+            IF dependency .AND. SELF:_locks:ContainsKey(path)
+                RETURN
+            ENDIF
+            SELF:_locks:Add(path, acquire)
+            RETURN
+
+        // Register immediately after acquiring a resource, before any fallible I/O.
+        PUBLIC METHOD OnRelease(releaseResource AS Action) AS VOID
+            SELF:_release:Push(releaseResource)
+            RETURN
+
+        INTERNAL METHOD Acquire() AS VOID
+            FOREACH VAR reserveTable IN SELF:_reservations:Values
+                reserveTable()
+            NEXT
+            FOREACH VAR acquireLock IN SELF:_locks:Values
+                acquireLock()
+            NEXT
+            RETURN
+
+        INTERNAL METHOD ReleaseAll(errors AS List<Exception>) AS VOID
+            DO WHILE SELF:_release:Count > 0
+                TRY
+                    SELF:_release:Pop():Invoke()
+                CATCH ex AS Exception
+                    errors:Add(ex)
+                END TRY
+            ENDDO
+            RETURN
+    END CLASS
+
+    INTERNAL ENUM DbTransactionPhase
+        MEMBER Idle
+        MEMBER Active
+        MEMBER Preparing
+        MEMBER Publishing
+        MEMBER Recovering
+        MEMBER RecoveryPending
+        MEMBER Finalizing
+    END ENUM
+
+    /// <summary>RDD capability interface for database transaction coordination.</summary>
+    INTERFACE IDbTransactableRdd
+        PROPERTY AutoEnlist AS LOGIC GET
+        PROPERTY FullPath AS STRING GET
+        PROPERTY IsTemporaryCursor AS LOGIC GET
+        METHOD FlushPendingTransactionRecord() AS LOGIC
+        METHOD DiscardPendingTransactionRecord() AS VOID
+        METHOD RefreshAfterTransactionChange() AS VOID
+    END INTERFACE
+
+    /// <summary>Coordinates VFP-compatible transaction nesting and participants for a DataSession.</summary>
+    CLASS DbTransactionSession
+        PUBLIC CONST MaxNestingLevel := 5 AS INT
+
+        PRIVATE _level := 0 AS INT
+        PRIVATE _pendingRecovery AS IDbTransactionParticipant[]
+        PRIVATE INITONLY _transactablePaths AS HashSet<STRING>
+        PRIVATE INITONLY _participants AS Dictionary<STRING, IDbTransactionParticipant>
+
+        PRIVATE INITONLY _owner AS DataSession
+        PRIVATE _phase AS DbTransactionPhase
+        PRIVATE _context AS DbCommitContext
+
+        PUBLIC CONSTRUCTOR(owner AS DataSession)
+            SELF:_owner := owner
+            SELF:_transactablePaths := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+            SELF:_participants := Dictionary<STRING, IDbTransactionParticipant>{StringComparer.OrdinalIgnoreCase}
+            RETURN
+
+        PUBLIC PROPERTY Level AS INT GET SELF:_level
+        PUBLIC PROPERTY RecoveryPending AS LOGIC GET SELF:_pendingRecovery != NULL
+
+        PUBLIC STATIC METHOD NormalizePath(path AS STRING) AS STRING
+            IF String.IsNullOrWhiteSpace(path)
+                RETURN ""
+            ENDIF
+            RETURN System.IO.Path.GetFullPath(path)
+
+        PUBLIC METHOD IsPathTransactable(path AS STRING) AS LOGIC
+            IF SELF:_transactablePaths:Count == 0
+                RETURN FALSE
+            ENDIF
+            IF SELF:_transactablePaths:Contains(path)
+                RETURN TRUE
+            ENDIF
+            VAR normalized := NormalizePath(path)
+            IF normalized:Length == 0
+                RETURN FALSE
+            ENDIF
+            RETURN SELF:_transactablePaths:Contains(normalized)
+
+        PUBLIC METHOD MarkPathTransactable(path AS STRING) AS VOID
+            VAR normalized := NormalizePath(path)
+            IF normalized:Length > 0
+                SELF:_transactablePaths:Add(normalized)
+            ENDIF
+            RETURN
+
+        PUBLIC METHOD UnmarkPathTransactable(path AS STRING) AS VOID
+            VAR normalized := NormalizePath(path)
+            IF normalized:Length > 0
+                SELF:_transactablePaths:Remove(normalized)
+            ENDIF
+            RETURN
+
+        PUBLIC METHOD TryGetParticipant(path AS STRING, participant OUT IDbTransactionParticipant) AS LOGIC
+            IF SELF:_participants:Count == 0 .OR. String.IsNullOrEmpty(path)
+                participant := NULL
+                RETURN FALSE
+            ENDIF
+            RETURN SELF:_participants:TryGetValue(path, OUT participant) .OR. ;
+                SELF:_participants:TryGetValue(NormalizePath(path), OUT participant)
+
+        PUBLIC METHOD RegisterParticipant(participant AS IDbTransactionParticipant) AS VOID
+            IF participant == NULL .OR. String.IsNullOrWhiteSpace(participant:CanonicalPath)
+                THROW ArgumentException{"Transaction participants require a table path."}
+            ENDIF
+            IF SELF:_level == 0 .OR. SELF:_context != NULL .OR. SELF:_phase == DbTransactionPhase.Finalizing
+                THROW Error{"Cannot register a participant outside an active transaction."}
+            ENDIF
+            SELF:_participants:Add(NormalizePath(participant:CanonicalPath), participant)
+            RETURN
+
+        PUBLIC METHOD RemoveParticipant(path AS STRING) AS VOID
+            VAR normalized := NormalizePath(path)
+            IF normalized:Length > 0
+                SELF:_participants:Remove(normalized)
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD CheckActive() AS VOID
+            IF SELF:_pendingRecovery != NULL
+                THROW Error{"Transaction recovery requires ROLLBACK."}
+            ENDIF
+            IF SELF:_phase != DbTransactionPhase.Active .AND. SELF:_phase != DbTransactionPhase.Idle
+                THROW Error{"A transaction operation is already in progress."}
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD FinishTransition() AS VOID
+            IF SELF:_pendingRecovery != NULL
+                SELF:_phase := DbTransactionPhase.RecoveryPending
+            ELSE
+                SELF:_phase := IIF(SELF:_level == 0, DbTransactionPhase.Idle, DbTransactionPhase.Active)
+            ENDIF
+            RETURN
+
+        PUBLIC METHOD BeginTransaction() AS VOID
+            SELF:CheckActive()
+            IF SELF:_level >= MaxNestingLevel
+                THROW DbTransactionManager.CreateError(1590u, "BEGIN TRANSACTION command failed.  Nesting level is too deep.")
+            ENDIF
+            SELF:_phase := DbTransactionPhase.Preparing
+            TRY
+                SELF:FlushOpenWorkareas()
+                IF SELF:_participants:Count != 0
+                    SELF:BeginNestedLevel()
+                ENDIF
+                SELF:_level += 1
+            FINALLY
+                SELF:FinishTransition()
+            END TRY
+            RETURN
+
+        PRIVATE METHOD BeginNestedLevel() AS VOID
+            VAR level := SELF:_level + 1
+            VAR participants := SELF:_participants:Values:ToArray()
+            FOR VAR index := 0 TO participants:Length - 1
+                TRY
+                    participants[index]:OnBeginLevel(level)
+                CATCH original AS Exception
+                    VAR errors := List<Exception>{}
+                    FOR VAR started := index DOWNTO 0
+                        TRY
+                            participants[started]:OnRollbackLevel(level)
+                        CATCH ex AS Exception
+                            errors:Add(ex)
+                        END TRY
+                    NEXT
+                    ReportErrors(errors, original)
+                    THROW
+                END TRY
+            NEXT
+            RETURN
+
+        PUBLIC METHOD EndTransaction() AS VOID
+            SELF:CheckActive()
+            IF SELF:_level <= 0
+                THROW DbTransactionManager.CreateError(1591u, "END TRANSACTION command cannot be issued without a corresponding BEGIN TRANSACTION command.")
+            ENDIF
+            SELF:_phase := DbTransactionPhase.Preparing
+            TRY
+                TRY
+                    SELF:FlushOpenWorkareas()
+                CATCH original AS Exception
+                    SELF:CancelCommit(original, NULL, 0)
+                    THROW
+                END TRY
+                IF SELF:_level > 1
+                    TRY
+                        FOREACH VAR participant IN SELF:_participants:Values
+                            participant:OnCommitNestedLevel(SELF:_level)
+                        NEXT
+                        SELF:_level -= 1
+                    CATCH original AS Exception
+                        // A partially merged level cannot be rolled back in isolation.
+                        VAR errors := List<Exception>{}
+                        DO WHILE SELF:_level > 0
+                            SELF:UndoLevel(errors)
+                        ENDDO
+                        ReportErrors(errors, original)
+                        THROW
+                    END TRY
+                ELSE
+                    SELF:Publish()
+                ENDIF
+            FINALLY
+                SELF:FinishTransition()
+            END TRY
+            RETURN
+
+        PRIVATE METHOD Publish() AS VOID
+            VAR participants := SELF:_participants:Values:OrderBy({item => item:CanonicalPath}, StringComparer.OrdinalIgnoreCase):ToArray()
+            VAR context := DbCommitContext{}
+            SELF:_context := context
+            VAR prepared := 0
+            TRY
+                FOREACH VAR participant IN participants
+                    prepared += 1
+                    participant:PrepareCommit(context)
+                NEXT
+                FOREACH VAR participant IN participants
+                    participant:RegisterDependencies(context)
+                NEXT
+                context:Acquire()
+                FOREACH VAR participant IN participants
+                    participant:ValidateCommit()
+                NEXT
+            CATCH original AS Exception
+                SELF:CancelCommit(original, participants, prepared)
+                THROW
+            END TRY
+
+            SELF:_phase := DbTransactionPhase.Publishing
+            TRY
+                FOREACH VAR participant IN participants
+                    participant:Commit()
+                NEXT
+            CATCH original AS Exception
+                SELF:_pendingRecovery := participants
+                SELF:CancelCommit(original, participants, prepared)
+                THROW
+            END TRY
+
+            // Publication is irreversible now. Never leave a published transaction active.
+            SELF:_phase := DbTransactionPhase.Finalizing
+            VAR errors := List<Exception>{}
+            SELF:FinishParticipants(participants, prepared, TRUE, errors)
+            SELF:_participants:Clear()
+            SELF:_level := 0
+            SELF:RefreshAfterChange(errors)
+            ReportErrors(errors, NULL)
+            RETURN
+
+        PRIVATE METHOD FinishParticipants(participants AS IDbTransactionParticipant[], count AS INT, committed AS LOGIC, errors AS List<Exception>) AS VOID
+            SELF:_context?:ReleaseAll(errors)
+            SELF:_context := NULL
+            FOR VAR index := count - 1 DOWNTO 0
+                TRY
+                    IF committed
+                        participants[index]:CompleteCommit()
+                    ELSE
+                        participants[index]:AbortPrepare()
+                    ENDIF
+                CATCH ex AS Exception
+                    errors:Add(ex)
+                END TRY
+            NEXT
+            RETURN
+
+        PRIVATE STATIC METHOD ReportErrors(errors AS List<Exception>, original AS Exception) AS VOID
+            IF errors:Count > 0
+                IF original != NULL
+                    errors:Insert(0, original)
+                ENDIF
+                THROW AggregateException{"Transaction recovery or cleanup failed.", errors}
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD CancelCommit(original AS Exception, participants AS IDbTransactionParticipant[], prepared AS INT) AS VOID
+            SELF:_phase := DbTransactionPhase.Recovering
+            VAR errors := List<Exception>{}
+            IF SELF:_pendingRecovery != NULL
+                // Keep all resources until every before-image has been restored.
+                FOR VAR index := participants:Length - 1 DOWNTO 0
+                    TRY
+                        participants[index]:RestoreCommit()
+                    CATCH ex AS Exception
+                        errors:Add(ex)
+                    END TRY
+                NEXT
+                ReportErrors(errors, original)
+                SELF:_pendingRecovery := NULL
+            ENDIF
+            SELF:FinishParticipants(participants, prepared, FALSE, errors)
+            SELF:UndoLevel(errors)
+            ReportErrors(errors, original)
+            RETURN
+
+        PUBLIC METHOD Rollback() AS VOID
+            IF SELF:_phase != DbTransactionPhase.RecoveryPending
+                SELF:CheckActive()
+            ENDIF
+            IF SELF:_level <= 0
+                THROW DbTransactionManager.CreateError(1592u, "ROLLBACK command cannot be issued without a corresponding BEGIN TRANSACTION command.")
+            ENDIF
+            TRY
+                VAR pending := SELF:_pendingRecovery
+                SELF:CancelCommit(NULL, pending, IIF(pending == NULL, 0, pending:Length))
+            FINALLY
+                SELF:FinishTransition()
+            END TRY
+            RETURN
+
+        PRIVATE METHOD UndoLevel(errors AS List<Exception>) AS VOID
+            SELF:_phase := DbTransactionPhase.Recovering
+            SELF:SynchronizeWorkareas(FALSE, errors)
+            FOREACH VAR participant IN SELF:_participants:Values:ToArray()
+                TRY
+                    participant:OnRollbackLevel(SELF:_level)
+                CATCH ex AS Exception
+                    errors:Add(ex)
+                END TRY
+            NEXT
+            SELF:_level -= 1
+            IF SELF:_level == 0
+                SELF:_participants:Clear()
+            ENDIF
+            SELF:RefreshAfterChange(errors)
+            RETURN
+
+        PRIVATE METHOD RefreshAfterChange(errors AS List<Exception>) AS VOID
+            IF SELF:_level == 0
+                SELF:PruneClosedTransactablePaths()
+            ENDIF
+            SELF:SynchronizeWorkareas(TRUE, errors)
+            RETURN
+
+        PUBLIC METHOD RollbackAll() AS VOID
+            VAR errors := List<Exception>{}
+            DO WHILE SELF:_level > 0
+                VAR before := SELF:_level
+                TRY
+                    SELF:Rollback()
+                CATCH ex AS Exception
+                    errors:Add(ex)
+                    IF SELF:_level == before
+                        EXIT
+                    ENDIF
+                END TRY
+            ENDDO
+            ReportErrors(errors, NULL)
+            RETURN
+
+        PUBLIC METHOD OnWorkareaClosed(path AS STRING, closingRdd := NULL AS IDbTransactableRdd) AS VOID
+            VAR normalized := NormalizePath(path)
+            IF normalized:Length == 0
+                RETURN
+            ENDIF
+            IF SELF:_level == 0 .OR. !SELF:_participants:ContainsKey(normalized)
+                IF !SELF:HasOpenWorkareaForPath(normalized, closingRdd)
+                    SELF:_transactablePaths:Remove(normalized)
+                ENDIF
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD IsParticipatingRdd(rdd AS IRdd) AS IDbTransactableRdd
+            IF rdd IS IDbTransactableRdd VAR tx
+                IF tx:AutoEnlist .OR. SELF:IsPathTransactable(tx:FullPath)
+                    RETURN tx
+                ENDIF
+            ENDIF
+            RETURN NULL
+
+        INTERNAL METHOD CanClose(area AS DWORD) AS LOGIC
+            IF SELF:RecoveryPending
+                RuntimeState.LastRddError := Error{"Transaction recovery requires ROLLBACK."}
+                RETURN FALSE
+            ENDIF
+            IF SELF:_level == 0 .OR. SELF:_phase != DbTransactionPhase.Active
+                RETURN TRUE
+            ENDIF
+            // Flush before Workareas starts removing aliases. A rejected record must
+            // leave the workarea available for correction or rollback.
+            TRY
+                IF area == 0
+                    SELF:FlushOpenWorkareas()
+                ELSE
+                    VAR tx := SELF:IsParticipatingRdd(SELF:_owner:GetRDD(area))
+                    RETURN tx == NULL .OR. tx:IsTemporaryCursor .OR. tx:FlushPendingTransactionRecord()
+                ENDIF
+            CATCH ex AS Exception
+                RuntimeState.LastRddError := ex
+                RETURN FALSE
+            END TRY
+            RETURN TRUE
+
+        PRIVATE METHOD FlushOpenWorkareas() AS VOID
+            FOREACH VAR rdd IN SELF:_owner:OpenRDDs:Values
+                VAR tx := SELF:IsParticipatingRdd(rdd)
+                IF tx != NULL .AND. !tx:FlushPendingTransactionRecord()
+                    VAR failure := RuntimeState.LastRddError
+                    IF failure != NULL
+                        THROW failure
+                    ENDIF
+                    THROW Error{"Could not flush transaction record for " + tx:FullPath}
+                ENDIF
+            NEXT
+            RETURN
+
+        PRIVATE METHOD SynchronizeWorkareas(refresh AS LOGIC, errors AS List<Exception>) AS VOID
+            FOREACH VAR rdd IN SELF:_owner:OpenRDDs:Values
+                VAR tx := SELF:IsParticipatingRdd(rdd)
+                IF tx != NULL
+                    TRY
+                        IF refresh
+                            tx:RefreshAfterTransactionChange()
+                        ELSE
+                            tx:DiscardPendingTransactionRecord()
+                        ENDIF
+                    CATCH ex AS Exception
+                        errors:Add(ex)
+                    END TRY
+                ENDIF
+            NEXT
+            RETURN
+
+        PRIVATE METHOD HasOpenWorkareaForPath(normalizedPath AS STRING, excluding := NULL AS IDbTransactableRdd) AS LOGIC
+            FOREACH VAR rdd IN SELF:_owner:OpenRDDs:Values
+                IF !Object.ReferenceEquals(rdd, excluding) .AND. rdd IS IDbTransactableRdd VAR tx .AND. ;
+                   String.Equals(tx:FullPath, normalizedPath, StringComparison.OrdinalIgnoreCase)
+                    RETURN TRUE
+                ENDIF
+            NEXT
+            RETURN FALSE
+
+        PRIVATE METHOD PruneClosedTransactablePaths() AS VOID
+            IF SELF:_transactablePaths:Count == 0
+                RETURN
+            ENDIF
+            VAR toRemove := List<STRING>{}
+            FOREACH VAR path IN SELF:_transactablePaths
+                IF !SELF:HasOpenWorkareaForPath(path)
+                    toRemove:Add(path)
+                ENDIF
+            NEXT
+            FOREACH VAR path IN toRemove
+                SELF:_transactablePaths:Remove(path)
+            NEXT
+            RETURN
+    END CLASS
+
+    /// <summary>Static entry points for DataSession-scoped database transactions.</summary>
+    STATIC CLASS DbTransactionManager
+        PUBLIC STATIC PROPERTY CurrentSession AS DbTransactionSession
+            GET
+                RETURN RuntimeState.DataSession?:TransactionSession
+            END GET
+        END PROPERTY
+
+        PUBLIC STATIC PROPERTY CurrentLevel AS INT
+            GET
+                VAR session := CurrentSession
+                RETURN IIF(session != NULL, session:Level, 0)
+            END GET
+        END PROPERTY
+
+        PUBLIC STATIC METHOD GetOrCreateSession() AS DbTransactionSession
+            VAR dataSession := RuntimeState.DataSession
+            IF dataSession:TransactionSession == NULL
+                dataSession:TransactionSession := DbTransactionSession{dataSession}
+            ENDIF
+            RETURN dataSession:TransactionSession
+
+        PUBLIC STATIC METHOD BeginTransaction() AS VOID
+            GetOrCreateSession():BeginTransaction()
+            RETURN
+
+        PUBLIC STATIC METHOD EndTransaction() AS VOID
+            GetOrCreateSession():EndTransaction()
+            RETURN
+
+        PUBLIC STATIC METHOD Rollback() AS VOID
+            GetOrCreateSession():Rollback()
+            RETURN
+
+        PUBLIC STATIC METHOD RollbackAll() AS VOID
+            VAR dataSession := RuntimeState.DataSession
+            VAR session := dataSession?:TransactionSession
+            IF session != NULL .AND. session:Level > 0
+                session:RollbackAll()
+            ENDIF
+            RETURN
+
+        PUBLIC STATIC METHOD IsPathTransactable(path AS STRING) AS LOGIC
+            VAR session := CurrentSession
+            RETURN session != NULL .AND. session:IsPathTransactable(path)
+
+        PUBLIC STATIC METHOD IsRddTransactable(rdd AS IRdd) AS LOGIC
+            IF rdd IS IDbTransactableRdd VAR tx
+                RETURN tx:AutoEnlist .OR. IsPathTransactable(tx:FullPath)
+            ENDIF
+            RETURN FALSE
+
+        PUBLIC STATIC METHOD MakeRddTransactable(rdd AS IRdd) AS LOGIC
+            IF rdd IS IDbTransactableRdd VAR tx
+                IF !tx:AutoEnlist
+                    GetOrCreateSession():MarkPathTransactable(tx:FullPath)
+                ENDIF
+                RETURN TRUE
+            ENDIF
+            RETURN FALSE
+
+        PUBLIC STATIC METHOD CreateError(subCode AS DWORD, message AS STRING) AS Error
+            VAR failure := Error{message}
+            failure:SubCode := subCode
+            RETURN failure
+
+        PUBLIC STATIC METHOD ThrowIfInTransaction(commandName := "" AS STRING) AS VOID
+            IF CurrentLevel > 0
+                THROW CreateError(1593u, "Command cannot be issued within a transaction.")
+            ENDIF
+            RETURN
+    END CLASS
+
+END NAMESPACE

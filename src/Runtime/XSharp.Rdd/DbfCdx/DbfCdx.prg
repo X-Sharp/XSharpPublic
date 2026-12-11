@@ -28,7 +28,7 @@ BEGIN NAMESPACE XSharp.RDD
     // Only adds Order Handling
     /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFCDX/*" />
     [DebuggerDisplay("DBFCDX ({Alias,nq})")];
-    CLASS DBFCDX INHERIT DBFFPT
+    PARTIAL CLASS DBFCDX INHERIT DBFFPT
         INTERNAL _indexList  AS CdxOrderBagList
         INTERNAL _dirtyRead AS LOGIC
         INTERNAL PROPERTY CurrentOrder AS CdxTag GET _indexList:CurrentOrder
@@ -758,6 +758,3 @@ BEGIN NAMESPACE XSharp.RDD
     END CLASS
 
 END NAMESPACE
-
-
-

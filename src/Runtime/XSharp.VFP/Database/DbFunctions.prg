@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -574,21 +574,21 @@ FUNCTION Seek(uExpression, uWorkarea, uOrder) AS LOGIC CLIPPER
 /// <include file="VFPDocs.xml" path="Runtimefunctions/txnlevel/*" />
 [FoxProFunction("TXNLEVEL", FoxFunctionCategory.Database, FoxEngine.SQL, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION TxnLevel( ) AS LONG
-    RETURN VfpTransactionManager.CurrentLevel
+    RETURN DbTransactionManager.CurrentLevel
 
 /// <exclude />
 FUNCTION __VfpBeginTransaction() AS VOID
-    VfpTransactionManager.BeginTransaction()
+    DbTransactionManager.BeginTransaction()
     RETURN
 
 /// <exclude />
 FUNCTION __VfpEndTransaction() AS VOID
-    VfpTransactionManager.EndTransaction()
+    DbTransactionManager.EndTransaction()
     RETURN
 
 /// <exclude />
 FUNCTION __VfpRollback() AS VOID
-    VfpTransactionManager.Rollback()
+    DbTransactionManager.Rollback()
     RETURN
 
 INTERNAL FUNCTION _ResolveTransactionArea(uArea AS USUAL, cFunction AS STRING) AS DWORD
@@ -600,7 +600,7 @@ INTERNAL FUNCTION _ResolveTransactionArea(uArea AS USUAL, cFunction AS STRING) A
         VAR cAlias := ((STRING) uArea):Trim()
         VAR nArea := RuntimeState.Workareas:FindAlias(cAlias)
         IF nArea == 0
-            THROW VfpTransactionManager.CreateError(13u, "Alias '" + cAlias:ToUpperInvariant() + "' is not found.")
+            THROW DbTransactionManager.CreateError(13u, "Alias '" + cAlias:ToUpperInvariant() + "' is not found.")
         ENDIF
         RETURN nArea
     ENDIF
@@ -614,7 +614,7 @@ FUNCTION IsTransactable( uArea := NIL AS USUAL ) AS LOGIC
     IF oRdd == NULL_OBJECT
         RETURN FALSE
     ENDIF
-    RETURN VfpTransactionManager.IsRddTransactable(oRdd)
+    RETURN DbTransactionManager.IsRddTransactable(oRdd)
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/maketransactable/*" />
 [FoxProFunction("MAKETRANSACTABLE", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -626,9 +626,9 @@ FUNCTION MakeTransactable( uArea := NIL AS USUAL ) AS LOGIC
     ENDIF
     VAR buff := _GetCursorProp(nArea, CursorProperty.Buffering)
     IF buff IS INT VAR nBuff .AND. nBuff > 1
-        THROW VfpTransactionManager.CreateError(1579u, "Command cannot be issued on a table with cursors in table buffering mode.")
+        THROW DbTransactionManager.CreateError(1579u, "Command cannot be issued on a table with cursors in table buffering mode.")
     ENDIF
-    RETURN VfpTransactionManager.MakeRddTransactable(oRdd)
+    RETURN DbTransactionManager.MakeRddTransactable(oRdd)
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/ismemofetched/*" />
 [FoxProFunction("ISMEMOFETCHED", FoxFunctionCategory.SQL, FoxEngine.SQL, FoxFunctionStatus.Partial, FoxCriticality.Medium)];
@@ -718,4 +718,3 @@ FUNCTION DbTrans(wTarget, aStruct, cbForCondition, cbWhileCondition, nNext, nRec
 [NeedsAccessToLocals(FALSE)];
 FUNCTION DbJoin(cAlias, cTargetFile, acFields, cbForCondition, lNoOpt) AS LOGIC CLIPPER
     RETURN XSharp.RT.Functions.DbJoin(_Args())
-

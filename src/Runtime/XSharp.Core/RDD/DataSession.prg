@@ -51,10 +51,10 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
          TRY
              IF session:TransactionSession != NULL .AND. session:TransactionSession:Level > 0
                  TRY
-                     session:TransactionSession:RollbackAll(session)
+                     session:TransactionSession:RollbackAll()
                  CATCH ex AS Exception
                      System.Diagnostics.Debug.WriteLine("Error in RollbackAll during CloseOneSession: "+ex:ToString())
-                     IF session:TransactionSession:RecoveryPending
+                     IF session:TransactionSession:Level > 0
                          RETURN
                      ENDIF
                  END TRY
@@ -81,7 +81,7 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
                 CASE ThreadState.Stopped
                     // Close session
                     Close(session)
-                    IF session:TransactionSession != NULL .AND. session:TransactionSession:RecoveryPending
+                    IF session:TransactionSession != NULL .AND. session:TransactionSession:Level > 0
                         LOOP
                     ENDIF
                     if deleted == null
@@ -129,8 +129,11 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
     PUBLIC PROPERTY Id   AS INT AUTO GET PRIVATE SET
     /// <include file="XSharp.Core.Docs.xml" path="doc/DataSession.Name/*" />
     PUBLIC PROPERTY Name as STRING AUTO
-    /// <summary>Per-DataSession VFP transaction state.</summary>
-    PUBLIC PROPERTY TransactionSession AS VfpTransactionSession AUTO
+    PROTECTED OVERRIDE METHOD CanClose(area AS DWORD) AS LOGIC
+        RETURN SELF:TransactionSession == NULL .OR. SELF:TransactionSession:CanClose(area)
+
+    /// <summary>Per-DataSession transaction state.</summary>
+    PUBLIC PROPERTY TransactionSession AS DbTransactionSession AUTO
     #endregion
     /// <include file="XSharp.Core.Docs.xml" path="doc/DataSession.ctor/*" />
     PUBLIC CONSTRUCTOR(cName as STRING)

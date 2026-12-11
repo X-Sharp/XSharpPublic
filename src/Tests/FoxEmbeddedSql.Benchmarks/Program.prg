@@ -98,6 +98,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionCdxRebase", { warmup, runs => TransactionCdxRebaseBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionReindex", { warmup, runs => TransactionReindexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRollback", { warmup, runs => TransactionRollbackBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionDriverPaths", { warmup, runs => TransactionDriverPaths(warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
         IF benchmark:Key:IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
@@ -774,4 +775,109 @@ FUNCTION TransactionRollbackBenchmark(warmups AS INT, iterations AS INT) AS VOID
         ENDIF
     NEXT
     Console.WriteLine(i"  Rollback median {SampleMedian(samples):F3} ms (300 inserts + 100 memo updates)")
+    RETURN
+
+FUNCTION TransactionDriverPaths(warmups AS INT, iterations AS INT) AS VOID
+    FOREACH VAR driver IN <STRING>{"DBF", "DBFCDX", "DBFVFP"}
+        VAR path := System.IO.Path.Combine(SetDefault(), driver + "_paths.dbf")
+        IF !DbCreate(path, {{"ID", "N", 8, 0}}, driver, TRUE, "paths")
+            THROW Exception{"Cannot create " + driver}
+        ENDIF
+        VAR indexed := driver != "DBF"
+        IF indexed
+            INDEX ON id TAG byid
+        ENDIF
+        DbCloseArea()
+        DbUseArea(TRUE, driver, path, "paths", TRUE, FALSE)
+        VAR appendTimes := List<REAL8>{}
+        VAR readTimes := List<REAL8>{}
+        VAR updateTimes := List<REAL8>{}
+        VAR timer := Stopwatch{}
+        FOR VAR sample := -warmups TO iterations - 1
+            VAR startId := RecCount()
+            timer:Restart()
+            FOR VAR row := 1 TO 500
+                DbAppend()
+                FieldPut(1, startId + row)
+            NEXT
+            DbCommit()
+            DbUnlock()
+            timer:Stop()
+            IF RecCount() != startId + 500
+                THROW Exception{"Unexpected append count"}
+            ENDIF
+            IF sample >= 0
+                appendTimes:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            timer:Restart()
+            FOR VAR row := 1 TO 500
+                IF indexed
+                    IF !Seek(startId + row, "paths", "byid")
+                        THROW Exception{"Missing key"}
+                    ENDIF
+                ELSE
+                    DbGoTo(startId + row)
+                ENDIF
+                IF (INT)FieldGet(1) != startId + row
+                    THROW Exception{"Unexpected record"}
+                ENDIF
+            NEXT
+            timer:Stop()
+            IF sample >= 0
+                readTimes:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            timer:Restart()
+            FOR VAR row := 1 TO 500
+                DbGoTo(startId + row)
+                IF !RLock()
+                    THROW Exception{"Missing record lock"}
+                ENDIF
+                FieldPut(1, -(startId + row))
+                DbUnlock()
+            NEXT
+            timer:Stop()
+            IF sample >= 0
+                updateTimes:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        NEXT
+        Console.WriteLine(i"  {driver} shared 500 rows, append {SampleMedian(appendTimes):F3}, read {SampleMedian(readTimes):F3}, update {SampleMedian(updateTimes):F3} ms")
+        IF driver == "DBFVFP"
+            MakeTransactable()
+            FOR VAR number := 1 TO 8
+                DbUseArea(TRUE, driver, path, "other" + number:ToString(), TRUE, FALSE)
+            NEXT
+            DbSelectArea("paths")
+            readTimes:Clear()
+            updateTimes:Clear()
+            FOR VAR sample := -warmups TO iterations - 1
+                BEGIN TRANSACTION
+                BEGIN TRANSACTION
+                DbGoTo(1)
+                IF !RLock()
+                    THROW Exception{"Cannot lock staged row"}
+                ENDIF
+                FieldPut(1, 1)
+                DbCommit()
+                timer:Restart()
+                FOR VAR row := 1 TO 500
+                    IF !Seek(IIF(row == 1, 1, -row), "paths", "byid")
+                        THROW Exception{"Missing staged key"}
+                    ENDIF
+                NEXT
+                timer:Stop()
+                IF sample >= 0
+                    readTimes:Add(timer:Elapsed:TotalMilliseconds)
+                ENDIF
+                timer:Restart()
+                ROLLBACK
+                ROLLBACK
+                timer:Stop()
+                IF sample >= 0
+                    updateTimes:Add(timer:Elapsed:TotalMilliseconds)
+                ENDIF
+            NEXT
+            Console.WriteLine(i"  DBFVFP 500 staged seeks {SampleMedian(readTimes):F3}, nested rollback with nine aliases {SampleMedian(updateTimes):F3} ms")
+        ENDIF
+        CLOSE TABLES
+    NEXT
     RETURN

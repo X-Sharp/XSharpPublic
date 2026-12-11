@@ -40,6 +40,10 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             END TRY
             RETURN
 
+        PRIVATE STATIC METHOD CommitFaultHook() AS System.Reflection.MethodInfo
+            VAR journal := TYPEOF(DBFVFP):Assembly:GetType("XSharp.RDD.DbCommitJournal", TRUE)
+            RETURN journal:GetMethod("SetCommitFault", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+
         PRIVATE STATIC METHOD SetCommitFault(hook AS System.Reflection.MethodInfo, callback AS Action<STRING, LOGIC>) AS VOID
             VAR arguments := OBJECT[]{1}
             arguments:SetValue(callback, 0)
@@ -660,8 +664,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 VAR version := ReadCdxVersion(indexPath)
                 VAR session := RuntimeState.DataSession
                 VAR openCount := session:OpenAliases:Count
-                VAR journal := TYPEOF(XSharp.RDD.DBFVFP):Assembly:GetType("XSharp.RDD.VfpCommitJournal", TRUE)
-                VAR hook := journal:GetMethod("SetCommitFault", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                VAR hook := CommitFaultHook()
                 BEGIN TRANSACTION
                     INSERT INTO ri_child VALUES (1, "two")
                 VAR fault := (Action<STRING, LOGIC>){fileName, restoring =>
@@ -898,8 +901,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 DbUseArea(TRUE, "DBFVFP", secondPath, "second_publish", TRUE, FALSE)
                 VAR writer := RuntimeState.DataSession
                 VAR observer := DataSession{"publication observer"}
-                VAR journal := TYPEOF(XSharp.RDD.DBFVFP):Assembly:GetType("XSharp.RDD.VfpCommitJournal", TRUE)
-                VAR hook := journal:GetMethod("SetCommitFault", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                VAR hook := CommitFaultHook()
                 TRY
                     RuntimeState.SetDataSession(observer)
                     DbUseArea(TRUE, "DBFVFP", firstPath, "observer", TRUE, TRUE)
@@ -917,6 +919,8 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                                 VAR previous := RuntimeState.SetDataSession(observer)
                                 TRY
                                     VAR rdd := observer:CurrentWorkarea
+                                    // Synchronizing an unchanged alias must not read the publishing table.
+                                    XunitAssert.True(((IDbTransactableRdd)rdd):FlushPendingTransactionRecord())
                                     VAR value := rdd:GetValue(2)
                                     RETURN value == NULL .AND. RuntimeState.LastRddError != NULL
                                 FINALLY
@@ -950,8 +954,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 CREATE TABLE second_table (id I)
                 INSERT INTO first_table VALUES (1, "original")
                 INSERT INTO second_table VALUES (1)
-                VAR journal := TYPEOF(XSharp.RDD.DBFVFP):Assembly:GetType("XSharp.RDD.VfpCommitJournal", TRUE)
-                VAR hook := journal:GetMethod("SetCommitFault", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                VAR hook := CommitFaultHook()
                 BEGIN TRANSACTION
                     UPDATE first_table SET id = 2, note = "replacement" WHERE id = 1
                     INSERT INTO first_table VALUES (3, "new")
@@ -1176,8 +1179,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 XunitAssert.True(OrdListAdd(Path.Combine(SetDefault(), "weights.cdx")))
                 XunitAssert.True(Seek(41, "rebuild_rows", "weight"))
                 XunitAssert.False(Seek(50, "rebuild_rows", "weight"))
-                VAR journal := TYPEOF(XSharp.RDD.DBFVFP):Assembly:GetType("XSharp.RDD.VfpCommitJournal", TRUE)
-                VAR hook := journal:GetMethod("SetCommitFault", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                VAR hook := CommitFaultHook()
                 BEGIN TRANSACTION
                     UPDATE rebuild_rows SET id = 6, weight = 60 WHERE id = 4
                     XunitAssert.True(OrdListRebuild())

@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -754,22 +754,11 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN result
 
 
-        PRIVATE METHOD RecordKeyChange(recordNo AS DWORD, oldKey AS BYTE[], newKey AS BYTE[]) AS VOID
-            VAR overlay := SELF:_bag:GetActiveTxnOverlay(TRUE)
-            IF overlay != NULL
-                SELF:_bag.TrackTransactionOperation(overlay)
-                VAR change := VfpCdxKeyChange{} {TagName := SELF:OrderName, Definition := SELF:ReplayDefinition, ;
-                    RecordNumber := recordNo, Level := VfpTransactionManager.CurrentLevel, ;
-                    OldKey := (BYTE[])oldKey?:Clone(), NewKey := (BYTE[])newKey?:Clone()}
-                overlay:Changes:Add(change)
-            ENDIF
-            RETURN
-
         INTERNAL METHOD AddKey(recordNo AS DWORD) AS LOGIC
             IF !SELF:_Custom
                 RETURN FALSE
             ENDIF
-            IF SELF:_oRdd IS DBFVFP VAR fox .AND. fox:IsParticipatingInTransaction
+            IF SELF:_oRdd:IsParticipatingInTransaction
                 RETURN SELF:ChangeCustomTransactionKey(recordNo, TRUE)
             ENDIF
             SELF:_saveCurrentKey(recordNo, SELF:_newvalue)
@@ -780,8 +769,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN TRUE
 
         INTERNAL METHOD SetCustom() AS LOGIC
-            IF SELF:_oRdd IS DBFVFP VAR fox .AND. fox:IsParticipatingInTransaction
-                THROW VfpTransactionManager.CreateError(1593u, "Command cannot be issued within a transaction.")
+            IF SELF:_oRdd:RejectTransactionCommand("CdxTag.SetCustom")
+                RETURN FALSE
             ENDIF
             IF SELF:Candidate
                 THROW Error{"Cannot convert a key constraint to a custom tag"}
@@ -795,7 +784,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF !SELF:_Custom
                 RETURN FALSE
             ENDIF
-            IF SELF:_oRdd IS DBFVFP VAR fox .AND. fox:IsParticipatingInTransaction
+            IF SELF:_oRdd:IsParticipatingInTransaction
                 RETURN SELF:ChangeCustomTransactionKey(recordNo, FALSE)
             ENDIF
             SELF:_saveCurrentKey(recordNo, SELF:_currentvalue)
@@ -808,43 +797,12 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN FALSE
 
-        PRIVATE METHOD ChangeCustomTransactionKey(recordNo AS DWORD, add AS LOGIC) AS LOGIC
-            LOCAL locked := FALSE AS LOGIC
-            TRY
-                IF SELF:Shared
-                    locked := SELF:Xlock()
-                    IF !locked
-                        RETURN FALSE
-                    ENDIF
-                ENDIF
-                SELF:_bag:TrackTransactionMutation()
-                SELF:_saveCurrentKey(recordNo, SELF:_newvalue)
-                VAR key := SELF:_newvalue:Key
-                IF !add .AND. SELF:_goRecord(key, SELF:_keySize, recordNo) != recordNo
-                    RETURN FALSE
-                ENDIF
-                VAR oldKey := IIF(add, NULL, key)
-                VAR newKey := IIF(add, key, NULL)
-                VAR change := VfpCdxKeyChange{} {RecordNumber := recordNo, OldKey := oldKey, NewKey := newKey}
-                SELF:ApplyRecordedKeyChange(change, !add, add)
-                IF !SELF:_bag:SavePages()
-                    RETURN FALSE
-                ENDIF
-                SELF:RecordKeyChange(recordNo, oldKey, newKey)
-                RETURN TRUE
-            FINALLY
-                IF locked
-                    SELF:UnLock()
-                ENDIF
-            END TRY
-
-
         INTERNAL METHOD _keyUpdate(recordNo AS DWORD , lNewRecord AS LOGIC ) AS LOGIC
             TRY
                 IF SELF:Shared
                     SELF:Xlock()
                 ENDIF
-                VAR transactional := SELF:_oRdd IS DBFVFP VAR fox .AND. fox:IsParticipatingInTransaction
+                VAR transactional := SELF:_oRdd:IsParticipatingInTransaction
                 IF transactional
                     IF SELF:Custom
                         RETURN TRUE
@@ -960,6 +918,3 @@ BEGIN NAMESPACE XSharp.RDD.CDX
     END CLASS
 
 END NAMESPACE
-
-
-

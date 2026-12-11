@@ -190,86 +190,11 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:GoTop()
             RETURN TRUE
 
-        INTERNAL METHOD CopyForTransactionRebuild(bag AS CdxOrderBag) AS CdxTag
-            VAR copy := CdxTag{bag}
-            copy:_orderName := SELF:_orderName
-            copy:_KeyExpr := SELF:_KeyExpr
-            copy:_ForExpr := SELF:_ForExpr
-            copy:_keySize := SELF:_keySize
-            copy:_Unique := SELF:_Unique
-            copy:_Custom := SELF:_Custom
-            copy:_Conditional := SELF:_Conditional
-            copy:_Descending := SELF:_Descending
-            copy:_NullableKey := SELF:_NullableKey
-            copy:_Ansi := SELF:_Ansi
-            copy:Candidate := SELF:Candidate
-            copy:_Collation := SELF:_Collation
-            IF !copy:EvaluateExpressions(FALSE)
-                THROW Error{"Could not compile index tag " + SELF:OrderName}
-            ENDIF
-            copy:AllocateBuffers()
-            RETURN copy
-
-        INTERNAL METHOD RebindTransactionHeader(pageNumber AS DWORD, requireValid AS LOGIC) AS VOID
-            IF SELF:_Header:PageNo != pageNumber
-                SELF:Page := pageNumber
-                SELF:_Header := CdxTagHeader{SELF:_bag, pageNumber, SELF:OrderName, SELF}
-            ENDIF
-            SELF:RefreshFromHeader(requireValid)
-            RETURN
-
         INTERNAL METHOD RefreshFromHeader(requireValid := FALSE AS LOGIC) AS VOID
             IF !SELF:_Header:Read() .AND. requireValid
                 THROW Error{"Could not read index tag header: " + SELF:OrderName}
             ENDIF
             SELF:_rootPage := SELF:_Header:RootPage
-            SELF:ClearStack()
-            RETURN
-
-        INTERNAL PROPERTY ReplayDefinition AS STRING GET ;
-            i"{SELF:_Header:Options}|{SELF:_Header:Descending}|{SELF:_Header:KeySize}|{SELF:_Header:KeyExpression}|{SELF:_Header:ForExpression}|{SELF:_Header:VFPCollation}"
-
-        INTERNAL METHOD SaveReplayKey() AS RddKeyData
-            VAR saved := RddKeyData{SELF:_keySize}
-            SELF:_currentvalue:CopyTo(saved)
-            RETURN saved
-
-        INTERNAL METHOD RestoreReplayKey(saved AS RddKeyData) AS VOID
-            saved:CopyTo(SELF:_currentvalue)
-            SELF:ClearStack()
-            RETURN
-
-        INTERNAL METHOD ApplyRecordedKeyChange(change AS VfpCdxKeyChange, removeOld AS LOGIC, addNew AS LOGIC) AS VOID
-            VAR recordNumber := change:RecordNumber
-            SELF:ClearStack()
-            IF removeOld .AND. change:OldKey != NULL
-                VAR found := SELF:_goRecord(change:OldKey, SELF:_keySize, recordNumber)
-                IF found == recordNumber .AND. !SELF:Stack:Empty
-                    VAR position := SELF:Stack:Top
-                    SELF:DoAction(CdxAction.DeleteKey(position:Page, position:Pos))
-                ENDIF
-                SELF:ClearStack()
-            ENDIF
-            IF addNew .AND. change:NewKey != NULL
-                IF SELF:Unique .OR. SELF:Candidate
-                    VAR found := SELF:_locate(change:NewKey, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0)
-                    IF found != 0
-                        IF SELF:Candidate .AND. found != recordNumber
-                            SELF:RejectCandidate(1884u, "Uniqueness of index " + SELF:OrderName + " is violated.")
-                        ENDIF
-                        SELF:ClearStack()
-                        RETURN
-                    ENDIF
-                ENDIF
-                IF !SELF:Unique
-                    SELF:_locate(change:NewKey, SELF:_keySize, SearchMode.Right, SELF:_rootPage, recordNumber)
-                ENDIF
-                IF SELF:Stack:Empty
-                    THROW Error{"Could not locate index key for " + SELF:OrderName}
-                ENDIF
-                VAR position := SELF:Stack:Top
-                SELF:DoAction(CdxAction.InsertKey(position:Page, position:Pos, recordNumber, change:NewKey))
-            ENDIF
             SELF:ClearStack()
             RETURN
 
@@ -324,7 +249,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             TRY
                 IF locked
-                    SELF:_bag:RefreshRiView()
+                    SELF:_bag:RefreshOverlay()
                 ENDIF
                 SELF:Header:UpdateWhenNeeded()
                 SELF:ClearStack()

@@ -121,6 +121,9 @@
     <None Include="Data\Templates\Tools\VFPError.prg">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
+    <None Include="Data\Templates\Tools\VFPDll.prg">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Include="Data\Templates\Menu\MenuContainer.prg">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
@@ -139,6 +142,7 @@
     <Compile Include="XPorterProject.prg" />
     <Compile Include="VFPXPorterReport.prg" />
     <Compile Include="HeaderFiles.prg" />
+    <Compile Include="DllDeclarations.prg" />
     <Compile Include="PropertyAccessors.prg" />
     <Compile Include="ItemCode.prg" />
     <Compile Include="BaseItem.prg" />

@@ -72,6 +72,7 @@
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="TestHeaderFiles.prg" />
+    <Compile Include="TestDllDeclarations.prg" />
     <Compile Include="TestItemCode.prg" />
     <Compile Include="TestNativeMethods.prg" />
     <Compile Include="TestPropertyAccessors.prg" />

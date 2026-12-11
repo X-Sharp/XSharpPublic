@@ -188,6 +188,25 @@ In `LPARAMETERS`, `PARAMETERS`, `LOCAL` and `PUBLIC`, VFP type names (`AS Intege
 parameter is `.F.`. X# would enforce them (an omitted `INT` parameter is `0`) or not know them, so the exporter writes
 `AS USUAL` instead. Class names (`AS Form`) are kept.
 
+#### DLL functions (DECLARE ... IN)
+
+VFP declares DLL functions with a `DECLARE ... IN` statement that runs inside the code. X# only accepts `DECLARE` at
+file level, cannot pass an untyped variable by reference (`f(@n)`) to a typed parameter, and marshals strings as text
+where VFP passes their bytes. So the exporter:
+
+- comments the statements out in the code (`//DLL DECLARE ...`);
+- writes one `<Project>.DllDeclarations.prg` per project with, for each function used by that project, a
+  `DECLARE ... AS __dll_<Name>` and an `INTERNAL FUNCTION <Name>(...) AS USUAL CLIPPER` wrapper with the VFP name (or its
+  `AS` alias). The wrapper converts the arguments like VFP, passes strings as bytes (Windows code page, binary buffers
+  survive) and copies the values passed with `@` back (`VFPDll.prg`, copied into the project);
+- finds the real DLL and entry point when exporting, as VFP does when the statement runs: `WIN32API` means kernel32,
+  gdi32, user32, mpr and advapi32, and the `A` (ANSI) entry point is used when the name has none (`CreateIC` ->
+  `CreateICA`). A function not found on the export machine is kept as written, with a warning in the log;
+- merges a function declared several times: a parameter is by reference if any declaration passes it with `@`; other
+  differences keep the first declaration, with a warning.
+
+A `string @` parameter gets the whole buffer back, with the length of the string that was passed, as in VFP.
+
 #### Non-visual classes (Custom, ReportListener)
 
 Classes based on `Custom` or `ReportListener` inherit `XSharp.VFP.Custom` (directly, or through

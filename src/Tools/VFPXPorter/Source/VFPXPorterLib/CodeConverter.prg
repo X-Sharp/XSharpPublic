@@ -848,13 +848,13 @@ BEGIN NAMESPACE VFPXPorterLib
 
 		// Comments out every physical line from startIndex to endIndex (inclusive),
 		// preserving each line's own indentation.
-		PRIVATE METHOD CommentLines( startIndex AS INT, endIndex AS INT ) AS VOID
+		PRIVATE METHOD CommentLines( startIndex AS INT, endIndex AS INT, prefix := "// " AS STRING ) AS VOID
 			LOCAL i AS INT
 			FOR i := startIndex TO endIndex
 				LOCAL line := SELF:Source[i] AS STRING
 				LOCAL trimmed := line:TrimStart() AS STRING
 				LOCAL indent := line:Substring(0, line:Length - trimmed:Length) AS STRING
-				SELF:Source[i] := indent + "// " + trimmed
+				SELF:Source[i] := indent + prefix + trimmed
 			NEXT
 
 		// Comments out EXTERNAL declarations (EXTERNAL PROCEDURE/FUNCTION/ARRAY/CLASS ...).
@@ -967,7 +967,8 @@ BEGIN NAMESPACE VFPXPorterLib
 						ENDIF
 					NEXT
 					IF hasIn
-						SELF:CommentLines(i, endIndex)
+						// Marked: DllDeclarations generates the X# declaration and wrapper of the function
+						SELF:CommentLines(i, endIndex, DllDeclarations.Marker)
 					ENDIF
 					i := endIndex + 1
 				ELSE

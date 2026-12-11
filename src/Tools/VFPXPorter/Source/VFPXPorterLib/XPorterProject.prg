@@ -87,6 +87,18 @@ BEGIN NAMESPACE VFPXPorterLib
         PROPERTY CurrentFileName AS STRING AUTO GET PRIVATE SET
 
         /// <summary>
+        /// Full paths of the compiled .prg files among generated files.
+        /// </summary>
+        PRIVATE STATIC METHOD CompiledFiles( files AS IEnumerable<GeneratedFile> ) AS List<STRING>
+            VAR result := List<STRING>{}
+            FOREACH VAR f IN files
+                IF f:Action == FileAction.Compile .AND. f:FileName:EndsWith( ".prg", StringComparison.OrdinalIgnoreCase )
+                    result:Add( f:FileName )
+                ENDIF
+            NEXT
+            RETURN result
+
+        /// <summary>
         /// Preprocessor symbol that enables the USING of a generated namespace in VFPXPorter.xh:
         /// VFPX_NS_ followed by the namespace, with every character other than a letter, digit or '_' replaced by '_'.
         /// </summary>
@@ -970,6 +982,12 @@ BEGIN NAMESPACE VFPXPorterLib
                             NEXT
                         ENDIF
 
+                        // DLL functions declared in this library's code (VFP DECLARE ... IN)
+                        VAR libDllFile := DllDeclarations.WriteForProject( libName, libFolder, XPorterProject.CompiledFiles( _libFilesByVCX[libPath] ) )
+                        IF libDllFile != NULL
+                            xsLib:AddFile( GetRelativePath( libFolder, libDllFile ), "" )
+                        ENDIF
+
                         // USINGs of the shared header: this library's namespace and those of its (indirect) dependencies
                         FOREACH VAR ns IN SELF:VisibleLibraryNamespaces( libPath )
                             xsLib:Defines:Add( XPorterProject.NamespaceDefine( ns ) )
@@ -998,6 +1016,10 @@ BEGIN NAMESPACE VFPXPorterLib
                             ENDIF
                         ENDIF
                     NEXT
+                    VAR libsDllFile := DllDeclarations.WriteForProject( "ClassLibraries", SELF:outputPath, XPorterProject.CompiledFiles( SELF:GeneratedLibFiles ) )
+                    IF libsDllFile != NULL
+                        xsLibs:AddFile( GetRelativePath( SELF:outputPath, libsDllFile ), "" )
+                    ENDIF
                     FOREACH VAR ns IN SELF:_libNamespaceByVCX:Values:Distinct()
                         xsLibs:Defines:Add( XPorterProject.NamespaceDefine( ns ) )
                     NEXT
@@ -1033,6 +1055,11 @@ BEGIN NAMESPACE VFPXPorterLib
             FOREACH prj AS VSProject IN vcxProjects:Values
                 xsProj:ProjectReferenceList:Add( prj )
             NEXT
+            // DLL functions declared in the code of the main project (VFP DECLARE ... IN)
+            VAR dllFile := DllDeclarations.WriteForProject( projectName, SELF:outputPath, XPorterProject.CompiledFiles( SELF:GeneratedFiles ) )
+            IF dllFile != NULL
+                xsProj:AddFile( GetRelativePath( SELF:outputPath, dllFile ), "" )
+            ENDIF
             // The main project sees every generated namespace
             FOREACH VAR ns IN SELF:_generatedNamespaces
                 xsProj:Defines:Add( XPorterProject.NamespaceDefine( ns ) )

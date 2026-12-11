@@ -598,5 +598,376 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Blocks
+
+        /// <summary>
+        /// The statements' contexts of a statement block: one per statement, except an empty UDC statement that the bridge folds into
+        /// the end of statement before it.
+        /// </summary>
+        internal static List<XP.StatementContext> BlockStatements(XsOrigin o)
+        {
+            var b = o.Red<XS.StatementBlockSyntax>();
+            var stmts = new List<XP.StatementContext>(b.Statements.Count);
+            foreach (var s in b.Statements)
+            {
+                var stmt = s is XS.UdcStatementSyntax u && u.Tokens.Count == 0
+                    ? o.TryContext<XP.StatementContext>(s)
+                    : o.Context<XP.StatementContext>(s);
+                if (stmt != null)
+                {
+                    stmts.Add(stmt);
+                }
+            }
+            return stmts;
+        }
+
+        private void LowerStatementBlock(XP.StatementBlockContext context, XsOrigin o)
+        {
+            var stmtContexts = BlockStatements(o);
+            List<StatementSyntax> statements = new List<StatementSyntax>();
+            if (stmtContexts.Count > 0)
+            {
+                context.SetSequencePoint(stmtContexts[0].Stop);
+            }
+            foreach (var stmtCtx in stmtContexts)
+            {
+                // Sometimes we generate more than 1 C# statement for a xBase statement
+                if (stmtCtx.CsNode is Microsoft.CodeAnalysis.Syntax.InternalSyntax.SyntaxList<StatementSyntax> list)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        var stmt = list[i];
+                        statements.Add(stmt);
+                    }
+                }
+                else
+                {
+                    statements.Add(stmtCtx.Get<StatementSyntax>());
+                }
+            }
+            if (CurrentMember != null && CurrentMember.Data.HasDimVar)
+            {
+                // Check for LOCAL DIM arrays and change them to Fixed statements
+                statements = CheckForLocalDimArrays(statements);
+            }
+            context.Put(MakeBlock(statements));
+        }
+
+        private void LowerWith(XP.WithBlockContext context, XsOrigin o)
+        {
+            var w = o.Red<XS.WithStatementSyntax>();
+            var stmts = new List<StatementSyntax>();
+            var expr = o.Context<XP.ExpressionContext>(w.Expression).Get<ExpressionSyntax>();
+            if (w.Type != null)
+            {
+                expr = MakeCastTo(o.Context<XP.DatatypeContext>(w.Type).Get<TypeSyntax>(), expr);
+            }
+            var declstmt = GenerateLocalDecl(context.VarName, _impliedType, expr);
+            if (_options.Dialect == XSharpDialect.FoxPro)
+            {
+                // For FoxPro we add a Push of the local to stack in the runtime
+                // and at the end of the block we pop that variable back off
+                // by doing that the variable is also available in code called from within the block
+                // we could only do that when external code is called. That is an optimization that we can do later.
+                // to make sure that that happens we also add a try finally
+                // begin scope
+                // local oWithObj := <Expression>
+                //    try
+                //       push oWithObj
+                //       [original block]
+                //    finally
+                //       pop
+                //    end try
+                // end scope
+                var args = MakeArgumentList(MakeArgument(GenerateSimpleName(context.VarName)));
+                var mcall = GenerateMethodCall(ReservedNames.FoxPushWithBlock, args, true);
+                stmts.Add(GenerateExpressionStatement(mcall, context, true));
+                BlockSyntax block = o.Context<XP.StatementBlockContext>(w.Block).Get<BlockSyntax>();
+                stmts.AddRange(block.Statements.Nodes);
+                var tryblock = MakeBlock(stmts);
+                stmts.Clear();
+                mcall = GenerateMethodCall(ReservedNames.FoxPopWithBlock, true);
+                stmts.Add(GenerateExpressionStatement(mcall, context, true));
+                var finallyblock = MakeBlock(stmts);
+                var finkwd = SyntaxFactory.MakeToken(SyntaxKind.FinallyKeyword);
+                var trykwd = SyntaxFactory.MakeToken(SyntaxKind.TryKeyword);
+                var finallyClause = _syntaxFactory.FinallyClause(finkwd, finallyblock);
+                var trystmt = _syntaxFactory.TryStatement(default, trykwd, tryblock, default, finallyClause);
+                stmts.Clear();
+                stmts.Add(declstmt);
+                stmts.Add(trystmt);
+            }
+            else
+            {
+                stmts.Add(declstmt);
+                BlockSyntax block = o.Context<XP.StatementBlockContext>(w.Block).Get<BlockSyntax>();
+                stmts.AddRange(block.Statements.Nodes);
+            }
+            context.Put(MakeBlock(stmts));
+        }
+
+        private void LowerSwitch(XP.SwitchStmtContext context, XsOrigin o)
+        {
+            var sw = o.Red<XS.SwitchStatementSyntax>();
+            context.SetSequencePoint(o.Context<XP.EosContext>(sw.Eos));
+            var sections = _pool.Allocate<SwitchSectionSyntax>();
+            var emptyLabels = _pool.Allocate<SwitchLabelSyntax>();
+            int count = sw.Sections.Count;
+            for (int iSection = 0; iSection < count; iSection++)
+            {
+                var section = sw.Sections[iSection];
+                var switchBlkCtx = o.Context<XP.SwitchBlockContext>(section);
+                // check for block with empty statement list
+                // And concatenate it with the next switch block
+                // but not the last block
+                var sectionSyntax = switchBlkCtx.Get<SwitchSectionSyntax>();
+                if (sectionSyntax.Statements.Count == 0 && iSection != count - 1)
+                {
+                    emptyLabels.Add(sectionSyntax.Labels[0]);
+                }
+                else
+                {
+                    if (emptyLabels.Count != 0)
+                    {
+                        // create new labels for sectionSyntax that include the preceding labels
+                        emptyLabels.Add(sectionSyntax.Labels[0]);
+                        sectionSyntax = _syntaxFactory.SwitchSection(emptyLabels, sectionSyntax.Statements);
+                    }
+                    if (ContainsExitStatement(BlockStatements(o, section.Block)))
+                    {
+                        sectionSyntax = sectionSyntax.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_ExitInsideSwitchStatementNotAllowed));
+                    }
+                    sections.Add(sectionSyntax);
+                    emptyLabels.Clear();
+                }
+            }
+
+            StatementSyntax switchStmt = _syntaxFactory.SwitchStatement(
+                attributeLists: default,
+                o.Token(sw.SwitchKeyword).SyntaxKeyword(),
+                SyntaxFactory.OpenParenToken,
+                o.Context<XP.ExpressionContext>(sw.Expression).Get<ExpressionSyntax>(),
+                SyntaxFactory.CloseParenToken,
+                SyntaxFactory.OpenBraceToken,
+                sections,
+                SyntaxFactory.CloseBraceToken);
+
+            context.Put(switchStmt);
+            _pool.Free(sections);
+            _pool.Free(emptyLabels);
+        }
+
+        /// <summary>The statements' contexts of a child statement block of the node.</summary>
+        private static List<XP.StatementContext> BlockStatements(XsOrigin o, XS.StatementBlockSyntax block)
+            => BlockStatements(o.Context<XP.StatementBlockContext>(block).XsOrigin);
+
+        private void LowerSwitchBlock(XP.SwitchBlockContext context, XsOrigin o)
+        {
+            var s = o.Red<XS.SwitchSectionSyntax>();
+            var labels = _pool.Allocate<SwitchLabelSyntax>();
+            var kw = o.Token(s.OtherwiseKeyword.Node != null ? s.OtherwiseKeyword : s.CaseKeyword).SyntaxKeyword();
+            var colon = SyntaxFactory.ColonToken;
+            context.SetSequencePoint(o.Context<XP.EosContext>(s.Eos));
+            var whenexpr = o.ContextOpt<XP.ExpressionContext>(s.Filter);
+            SwitchLabelSyntax label;
+            if (kw.Kind == SyntaxKind.CaseKeyword)
+            {
+                if (s.Value != null)
+                {
+                    var expr = o.Context<XP.ExpressionContext>(s.Value).Get<ExpressionSyntax>();
+                    if (whenexpr != null)
+                    {
+                        var whenClause = _syntaxFactory.WhenClause(o.Token(s.WhenKeyword).SyntaxKeyword(), whenexpr.Get<ExpressionSyntax>());
+                        var pattern = _syntaxFactory.ConstantPattern(expr);
+                        label = _syntaxFactory.CasePatternSwitchLabel(kw, pattern, whenClause, colon);
+                    }
+                    else
+                    {
+                        label = _syntaxFactory.CaseSwitchLabel(kw, expr, colon);
+                    }
+                }
+                else
+                {
+                    VariableDesignationSyntax designation = GetDesignation(o.Context<XP.VaridentifierContext>(s.Identifier, s.Identifier));
+                    var type = o.Context<XP.DatatypeContext>(s.Type).Get<TypeSyntax>();
+                    var node = _syntaxFactory.DeclarationPattern(type, designation);
+                    WhenClauseSyntax whenClause = null;
+                    if (whenexpr != null)
+                    {
+                        whenClause = _syntaxFactory.WhenClause(o.Token(s.WhenKeyword).SyntaxKeyword(), whenexpr.Get<ExpressionSyntax>());
+                    }
+                    label = _syntaxFactory.CasePatternSwitchLabel(kw, node, whenClause, colon);
+                }
+            }
+            else
+            {
+                label = _syntaxFactory.DefaultSwitchLabel(kw, SyntaxFactory.ColonToken);
+            }
+            labels.Add(label);
+            var stmts = _pool.Allocate<StatementSyntax>();
+            var blockStmts = BlockStatements(o, s.Block);
+            if (blockStmts.Count > 0)
+            {
+                stmts.Add(o.Context<XP.StatementBlockContext>(s.Block).Get<BlockSyntax>());
+                if (NeedsBreak(blockStmts))
+                {
+                    var brk = _syntaxFactory.BreakStatement(attributeLists: default, SyntaxFactory.MakeToken(SyntaxKind.BreakKeyword),
+                        SyntaxFactory.SemicolonToken);
+                    brk.XGenerated = true;
+                    brk.XNode = blockStmts[blockStmts.Count - 1];
+                    stmts.Add(brk);
+                }
+            }
+            context.Put(_syntaxFactory.SwitchSection(labels, stmts));
+            _pool.Free(labels);
+            _pool.Free(stmts);
+        }
+
+        private void LowerTry(XP.TryStmtContext context, XsOrigin o)
+        {
+            var tr = o.Red<XS.TryStatementSyntax>();
+            // Add default Catch block for try stmt without catch blocks
+            context.SetSequencePoint(o.Context<XP.EosContext>(tr.Eos));
+            var catchBlocks = new List<XP.CatchBlockContext>(tr.Catches.Count);
+            foreach (var c in tr.Catches)
+            {
+                catchBlocks.Add(o.Context<XP.CatchBlockContext>(c));
+            }
+            var finBlock = tr.Finally == null ? null : o.Context<XP.StatementBlockContext>(tr.Finally.Block);
+            if (catchBlocks.Count == 0 && finBlock == null)
+            {
+                var cb = FixPosition(new XP.CatchBlockContext(context, 0), context.Stop);
+                cb.StmtBlk = FixPosition(new XP.StatementBlockContext(cb, 0), context.Stop);
+                this.ExitStatementBlock(cb.StmtBlk);
+                this.ExitCatchBlock(cb);
+                context._CatchBlock.Add(cb);
+                catchBlocks.Add(cb);
+            }
+            var catches = _pool.Allocate<CatchClauseSyntax>();
+            foreach (var catchCtx in catchBlocks)
+            {
+                catches.Add(catchCtx.Get<CatchClauseSyntax>());
+            }
+            var trykwd = o.Token(tr.TryKeyword).SyntaxKeyword();
+            var f = tr.Finally == null ? null : o.Token(tr.Finally.FinallyKeyword);
+            var finkwd = f?.SyntaxKeyword();
+            if (f != null && finBlock != null)
+            {
+                finBlock.Start = f;
+            }
+            StatementSyntax tryStmt = _syntaxFactory.TryStatement(
+                attributeLists: default,
+                trykwd,
+                o.Context<XP.StatementBlockContext>(tr.Block).Get<BlockSyntax>(),
+                catches,
+                finBlock == null ? null : _syntaxFactory.FinallyClause(finkwd,
+                    finBlock.Get<BlockSyntax>()));
+            _pool.Free(catches);
+            context.Put(tryStmt);
+        }
+
+        private void LowerCatch(XP.CatchBlockContext context, XsOrigin o)
+        {
+            var c = o.Red<XS.CatchClauseSyntax>();
+            context.SetSequencePoint(o.Context<XP.EosContext>(c.Eos));
+            CatchDeclarationSyntax decl = null;
+            var hasId = o.Token(c.Identifier) != null;
+            if (c.Type != null || hasId)
+            {
+                SyntaxToken id = null;
+                TypeSyntax type;
+                if (hasId)
+                {
+                    id = o.Context<XP.VaridentifierContext>(c.Identifier, c.MKeyword.Node != null ? c.MKeyword : c.Identifier).Get<SyntaxToken>();
+                }
+                if (c.Type != null)
+                {
+                    type = o.Context<XP.DatatypeContext>(c.Type).Get<TypeSyntax>();
+                }
+                else
+                {
+                    type = GenerateQualifiedName("System.Exception");
+                }
+                decl = _syntaxFactory.CatchDeclaration(
+                    SyntaxFactory.OpenParenToken,
+                    type,
+                    id,
+                    SyntaxFactory.CloseParenToken);
+            }
+            CatchFilterClauseSyntax filter = null;
+            if (c.Filter != null)
+            {
+                filter = _syntaxFactory.CatchFilterClause(
+                    o.Token(c.WhenKeyword).SyntaxKeyword(),
+                    SyntaxFactory.OpenParenToken,
+                    o.Context<XP.ExpressionContext>(c.Filter).Get<ExpressionSyntax>(),
+                    SyntaxFactory.CloseParenToken);
+            }
+
+            context.Put(_syntaxFactory.CatchClause(SyntaxFactory.MakeToken(SyntaxKind.CatchKeyword),
+                decl,
+                filter,
+                o.Context<XP.StatementBlockContext>(c.Block).Get<BlockSyntax>()));
+        }
+
+        private void LowerBlock(XP.BlockStmtContext context, XsOrigin o)
+        {
+            var bs = o.Red<XS.BlockStatementSyntax>();
+            context.SetSequencePoint(o.Context<XP.EosContext>(bs.Eos));
+            StatementSyntax node = null;
+            IToken token = o.Token(bs.Keyword);
+            var block = o.Context<XP.StatementBlockContext>(bs.Block);
+            if (token != null)
+            {
+                switch (token.Type)
+                {
+                    case XP.SCOPE:
+                        node = block.Get<BlockSyntax>();
+                        break;
+                    case XP.LOCK:
+                        node = MakeLock(o.Context<XP.ExpressionContext>(bs.Expression).Get<ExpressionSyntax>(),
+                            block.Get<BlockSyntax>(), token);
+                        break;
+                    case XP.UNSAFE:
+                        node = _syntaxFactory.UnsafeStatement(attributeLists: default, token.SyntaxKeyword(),
+                            block.Get<BlockSyntax>());
+                        break;
+                    case XP.CHECKED:
+                    case XP.UNCHECKED:
+                        var kind = token.Type == XP.CHECKED ? SyntaxKind.CheckedStatement : SyntaxKind.UncheckedStatement;
+                        node = _syntaxFactory.CheckedStatement(kind, attributeLists: default,
+                            token.SyntaxKeyword(),
+                            block.Get<BlockSyntax>());
+                        break;
+                    case XP.FIXED:
+                        node = _syntaxFactory.FixedStatement(attributeLists: default, token.SyntaxKeyword(),
+                               SyntaxFactory.OpenParenToken,
+                               o.ContextOpt<XP.VariableDeclarationContext>(bs.Declaration)?.Get<VariableDeclarationSyntax>(),
+                               SyntaxFactory.CloseParenToken,
+                            block.Get<BlockSyntax>());
+                        break;
+                    case XP.USING:
+                        node = _syntaxFactory.UsingStatement(attributeLists: default,
+                               awaitKeyword: o.Token(bs.AwaitKeyword)?.SyntaxKeyword(),
+                               token.SyntaxKeyword(),
+                               SyntaxFactory.OpenParenToken,
+                               o.ContextOpt<XP.VariableDeclarationContext>(bs.Declaration)?.Get<VariableDeclarationSyntax>(),
+                               bs.Declaration != null ? null : o.ContextOpt<XP.ExpressionContext>(bs.Expression)?.Get<ExpressionSyntax>(),
+                               SyntaxFactory.CloseParenToken,
+                               block.Get<BlockSyntax>());
+                        break;
+                    default:
+                        // what else;
+                        break;
+                }
+            }
+            if (node != null)
+            {
+                context.Put(node);
+            }
+        }
+
+        #endregion
     }
 }

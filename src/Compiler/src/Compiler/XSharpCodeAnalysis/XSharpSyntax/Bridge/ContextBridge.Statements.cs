@@ -61,14 +61,15 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>statementBlock: (Stmts+=statement)*</c>.</summary>
         private XP.StatementBlockContext StatementBlock(ParserRuleContext parent, StatementBlockSyntax block)
         {
-            var ctx = Enter<XP.StatementBlockContext>(parent);
+            var ctx = Origin(Enter<XP.StatementBlockContext>(parent), block, _pos);
             foreach (var stmt in block.Statements)
             {
                 if (StrayEos(stmt))
                 {
                     continue;
                 }
-                var s = Statement(ctx, stmt);
+                int at = _pos;
+                var s = Child(Statement(ctx, stmt), stmt, at);
                 ctx._statement = s;
                 ctx._Stmts.Add(s);
             }
@@ -239,30 +240,33 @@ namespace XSharp.Syntax.Bridge
                     }
                 case SequenceStatementSyntax sq:
                     {
-                        var ctx = Enter<XP.SeqStmtContext>(parent);
+                        var ctx = Origin(Enter<XP.SeqStmtContext>(parent), sq, _pos);
                         Match(ctx, sq.BeginKeyword);
                         Match(ctx, sq.SequenceKeyword);
-                        ctx.end = Eos(ctx, sq.Eos);
-                        ctx.StmtBlk = StatementBlock(ctx, sq.Block);
+                        ctx.end = ChildEos(ctx, sq.Eos);
+                        ctx.StmtBlk = ChildBlock(ctx, sq.Block);
                         if (sq.Recover != null)
                         {
                             var rc = sq.Recover;
+                            // the recoverBlock starts after RECOVER, its node at RECOVER
+                            int rcAt = _pos;
                             Match(ctx, rc.RecoverKeyword);
-                            var rb = Enter<XP.RecoverBlockContext>(ctx);
+                            var rb = Child(Origin(Enter<XP.RecoverBlockContext>(ctx), rc, rcAt), rc, rcAt);
                             if (Present(rc.UsingKeyword))
                             {
                                 Match(rb, rc.UsingKeyword);
-                                rb.Id = Varidentifier(rb, default, default, rc.Identifier);
+                                int idAt = _pos;
+                                rb.Id = Child(Varidentifier(rb, default, default, rc.Identifier), rc.Identifier!, idAt);
                             }
-                            rb.end = Eos(rb, rc.Eos);
-                            rb.StmtBlock = StatementBlock(rb, rc.Block);
+                            rb.end = ChildEos(rb, rc.Eos);
+                            rb.StmtBlock = ChildBlock(rb, rc.Block);
                             ctx.RecoverBlock = Exit(rb);
                         }
                         if (sq.Finally != null)
                         {
                             ctx.F = Match(ctx, sq.Finally.FinallyKeyword);
                             Eos(ctx, sq.Finally.Eos);
-                            ctx.FinBlock = StatementBlock(ctx, sq.Finally.Block);
+                            ctx.FinBlock = ChildBlock(ctx, sq.Finally.Block);
                         }
                         ctx.e = Match(ctx, sq.End.EndKeyword);
                         MatchOpt(ctx, sq.End.TrailingToken);
@@ -271,31 +275,35 @@ namespace XSharp.Syntax.Bridge
                     }
                 case TryStatementSyntax tr:
                     {
-                        var ctx = Enter<XP.TryStmtContext>(parent);
+                        var ctx = Origin(Enter<XP.TryStmtContext>(parent), tr, _pos);
                         ctx.T = Match(ctx, tr.TryKeyword);
-                        ctx.end = Eos(ctx, tr.Eos);
-                        ctx.StmtBlk = StatementBlock(ctx, tr.Block);
+                        ctx.end = ChildEos(ctx, tr.Eos);
+                        ctx.StmtBlk = ChildBlock(ctx, tr.Block);
                         foreach (var c in tr.Catches)
                         {
+                            // the catchBlock starts after CATCH, its node at CATCH
+                            int cAt = _pos;
                             Match(ctx, c.CatchKeyword);
-                            var cb = Enter<XP.CatchBlockContext>(ctx);
+                            var cb = Child(Origin(Enter<XP.CatchBlockContext>(ctx), c, cAt), c, cAt);
                             MatchOpt(cb, c.ToKeyword);
                             if (Present(c.Identifier))
                             {
-                                cb.Id = Varidentifier(cb, c.MKeyword, c.MDotToken, c.Identifier);
+                                int idAt = _pos;
+                                cb.Id = Child(Varidentifier(cb, c.MKeyword, c.MDotToken, c.Identifier), c.Identifier!, idAt);
                             }
                             if (Present(c.AsKeyword))
                             {
                                 Match(cb, c.AsKeyword);
-                                cb.Type = Datatype(cb, c.Type!);
+                                int typeAt = _pos;
+                                cb.Type = Child(Datatype(cb, c.Type!), c.Type!, typeAt);
                             }
                             if (Present(c.WhenKeyword))
                             {
                                 cb.W = Match(cb, c.WhenKeyword);
-                                cb.whenexpr = Expr(cb, c.Filter!);
+                                cb.whenexpr = ChildExpr(cb, c.Filter!);
                             }
-                            cb.end = Eos(cb, c.Eos);
-                            cb.StmtBlk = StatementBlock(cb, c.Block);
+                            cb.end = ChildEos(cb, c.Eos);
+                            cb.StmtBlk = ChildBlock(cb, c.Block);
                             Exit(cb);
                             ctx._catchBlock = cb;
                             ctx._CatchBlock.Add(cb);
@@ -304,7 +312,7 @@ namespace XSharp.Syntax.Bridge
                         {
                             ctx.F = Match(ctx, tr.Finally.FinallyKeyword);
                             Eos(ctx, tr.Finally.Eos);
-                            ctx.FinBlock = StatementBlock(ctx, tr.Finally.Block);
+                            ctx.FinBlock = ChildBlock(ctx, tr.Finally.Block);
                         }
                         ctx.e = Match(ctx, tr.End.EndKeyword);
                         MatchOpt(ctx, tr.End.TrailingToken);
@@ -560,7 +568,7 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>blockStmt</c>: BEGIN LOCK / USING / FIXED / SCOPE / CHECKED / UNCHECKED / UNSAFE.</summary>
         private XP.StatementContext Block(ParserRuleContext parent, BlockStatementSyntax bs)
         {
-            var ctx = Enter<XP.BlockStmtContext>(parent);
+            var ctx = Origin(Enter<XP.BlockStmtContext>(parent), bs, _pos);
             Match(ctx, bs.BeginKeyword);
             int key = TypeOf(bs.Keyword);
             bool tokens = key == XSharpLexer.SCOPE || key == XSharpLexer.CHECKED || key == XSharpLexer.UNCHECKED || key == XSharpLexer.UNSAFE;
@@ -576,23 +584,26 @@ namespace XSharp.Syntax.Bridge
                 ctx.a = MatchOpt(ctx, bs.AwaitKeyword);
                 if (bs.Declaration != null)
                 {
-                    ctx.VarDecl = VariableDeclaration(ctx, bs.Declaration);
+                    int declAt = _pos;
+                    ctx.VarDecl = Child(VariableDeclaration(ctx, bs.Declaration), bs.Declaration, declAt);
                 }
                 else if (bs.Expression != null)
                 {
-                    ctx.Expr = Expr(ctx, bs.Expression);
+                    ctx.Expr = ChildExpr(ctx, bs.Expression);
                 }
             }
-            ctx.end = Eos(ctx, bs.Eos);
-            ctx.StmtBlk = StatementBlock(ctx, bs.Block);
+            ctx.end = ChildEos(ctx, bs.Eos);
+            ctx.StmtBlk = ChildBlock(ctx, bs.Block);
             ctx.e = Match(ctx, bs.End.EndKeyword);
             if (Present(bs.End.TrailingToken))
             {
                 if (tokens)
                 {
+                    // the blockTokens after END: an error location of the parse error analysis
+                    int keyAt = _pos;
                     var bt = Enter<XP.BlockTokensContext>(ctx);
                     bt.Token = Match(bt, bs.End.TrailingToken);
-                    ctx.Key2 = Exit(bt);
+                    ctx.Key2 = Child(Exit(bt), bs.End.TrailingToken!, keyAt);
                 }
                 else
                 {

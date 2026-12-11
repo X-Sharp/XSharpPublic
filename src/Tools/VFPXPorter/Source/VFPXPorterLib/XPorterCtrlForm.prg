@@ -1664,12 +1664,13 @@ BEGIN NAMESPACE VFPXPorterLib
                         line := cdeBlock:Source[0]
                         IF line:TrimStart():ToUpper():StartsWith("LPARAMETERS") .OR. line:TrimStart():ToUpper():StartsWith("PARAMETERS")
                             handlers:AppendLine( line )
-                            IF line:EndsWith(";") // Continued line ?
+                            IF CodeConverter.IsContinuedLine( line ) // Continued line ? (";" may be followed by an && comment)
                                 VAR i := 1
+                                start := cdeBlock:Source:Count  // all lines are parameters, unless a line ends the statement
                                 WHILE i < cdeBlock:Source:Count
                                     line := cdeBlock:Source[i]
                                     handlers:AppendLine( line )
-                                    IF !line:EndsWith(";")
+                                    IF !CodeConverter.IsContinuedLine( line )
                                         start := i+1 // Skip the lines we have already put
                                         EXIT
                                     ENDIF

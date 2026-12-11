@@ -173,6 +173,14 @@ PUBLIC PROPERTY appname AS USUAL GET SELF:__appname SET SELF:appname_vfpassign( 
 - Not handled: `_access`/`_assign` methods of the native properties of other classes (`Caption`, …): they are exported
   but not called, and the log has a Warning. Arrays (`DIMENSION`) stay fields.
 
+#### VFP commands handled by VFPCmd.xh
+
+- `ERROR nError [, cText]` and `ERROR cText` throw a `XSharp.VFP.UI.VFPErrorException` (`VFPError.prg`, copied into the
+  project): `ErrorNo` is the VFP error number (1098 for a text), `Message` and `Details` are filled in. A variable named
+  `error` is not affected.
+- `CAST( x AS O )`: the X# `CAST` rule does not list the Object type; a temporary rule turns it into `(OBJECT) x`.
+  The other `CAST` types are handled by X# itself.
+
 #### Non-visual classes (Custom, ReportListener)
 
 Classes based on `Custom` or `ReportListener` inherit `XSharp.VFP.Custom` (directly, or through

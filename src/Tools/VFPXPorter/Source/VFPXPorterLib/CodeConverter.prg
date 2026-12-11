@@ -454,6 +454,32 @@ BEGIN NAMESPACE VFPXPorterLib
 				RETURN beforeAmp + "(" + varname + " + e" + q + escaped + q + ")" + rest
 			ENDIF
 
+		/// <summary>
+		/// TRUE when a VFP source line continues on the next line: it ends with ';', possibly followed by
+		/// an inline "&&" comment and blanks (e.g. "	tnSize ;   && size in points").
+		/// </summary>
+		PUBLIC STATIC METHOD IsContinuedLine( line AS STRING ) AS LOGIC
+			IF String.IsNullOrEmpty( line )
+				RETURN FALSE
+			ENDIF
+			VAR code := line
+			// Remove an inline comment, unless "&&" is inside a string
+			LOCAL quote := '\0' AS CHAR
+			FOR VAR i := 0 TO line:Length - 2
+				VAR c := line[i]
+				IF quote != '\0'
+					IF c == quote
+						quote := '\0'
+					ENDIF
+				ELSEIF c == '"' .OR. c == '\'' .OR. c == '['
+					quote := IIF( c == '[', ']', c )
+				ELSEIF c == '&' .AND. line[i+1] == '&'
+					code := line:Substring( 0, i )
+					EXIT
+				ENDIF
+			NEXT
+			RETURN code:TrimEnd():EndsWith( ";" )
+
 		// Returns TRUE when 'text' starts with 'keyword' (case-insensitive) at a word boundary,
 		// i.e. the character after the keyword is not a letter, digit, or underscore.
 		PRIVATE STATIC METHOD StartsWithKeyword(text AS STRING, keyword AS STRING) AS LOGIC

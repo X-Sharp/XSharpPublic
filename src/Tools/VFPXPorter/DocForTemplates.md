@@ -274,6 +274,7 @@ template processing occurs. They are also added to the generated `.xsproj`.
 | `VFPCmd.xh` | VFP command compatibility UDCs (unsupported commands become `#warning`) |
 | `VFPXMenu.xh` | UDCs for procedural menu commands (`DEFINE MENU/PAD/POPUP/BAR`, `ON PAD/BAR/SELECTION`, `ACTIVATE`, `RELEASE`, `SET SYSMENU`, …) mapped to `XSharp.VFP.UI` `MenuCommands` |
 | `VFPCreateObject.prg` | `CreateObject` support (runtime fallback for class-name prefix) |
+| `VFPError.prg` | VFP `ERROR` command support (`VFPErrorException` with `ErrorNo`, `Details`…), used by the `ERROR` rule of `VFPCmd.xh` |
 | `Helpers.prg` | Small runtime helpers used by generated code |
 | `XSharp.VFP.UI.dll` | The VFP.UI runtime library itself |
 

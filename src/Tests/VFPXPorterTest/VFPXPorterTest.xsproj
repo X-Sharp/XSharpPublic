@@ -77,6 +77,7 @@
     <Compile Include="TestPropertyAccessors.prg" />
     <Compile Include="TestPropertiesMemo.prg" />
     <Compile Include="TestTemplateHelper.prg" />
+    <Compile Include="TestCodeContinuation.prg" />
     <Compile Include="TestVSSDKProject.prg" />
     <Compile Include="TestVSSlnxSolution.prg" />
     <Compile Include="TestXPorterSCXVCX.prg" />

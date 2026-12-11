@@ -68,6 +68,15 @@
 #command ON ERROR [<(something1)>] [<(somethingn)>];
 => __XPORTERWARNIN__ <(udc)>
 
+// CAST( x AS O ): the CAST rule of FoxProCmd.xh does not list the Object type (temporary, until the compiler
+// supports CAST itself)
+#translate CAST ( <expression> AS <type:O,OBJECT> [NOT] [NULL] ) => ((OBJECT) (<expression>))
+
+// ERROR nErrorNumber [, cMessageText] | ERROR cMessageText : raise a VFP error (see VFPError.prg)
+// A variable named "error" (error = x, error := x) is not matched.
+#command ERROR <nError> [, <uDetails>] ;
+=> XSharp.VFP.UI.__VFPError.Raise( <nError> [, <uDetails>] )
+
 #command MODIFY PROJECT [<(something1)>] [<(somethingn)>];
 => __XPORTERWARNIN__ <(udc)>
 

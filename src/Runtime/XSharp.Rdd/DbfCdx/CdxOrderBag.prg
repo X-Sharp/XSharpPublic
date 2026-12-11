@@ -24,6 +24,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 #endregion
         PRIVATE  _newPageAllocated := FALSE AS LOGIC
+        PRIVATE _commitJournal AS VfpCommitJournal
         PRIVATE  _seenOverlayGen := -1 AS INT
         INTERNAL _hFile     AS IntPtr
         INTERNAL _stream    AS FileStream
@@ -486,7 +487,11 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     isOk := overlay:Write(oPage:PageNo, oPage:Buffer, VfpTransactionManager.CurrentLevel)
                     SELF:_seenOverlayGen := overlay:Generation
                 ELSE
+                    SELF:_commitJournal?:Capture(SELF:_stream, oPage:PageNo, oPage:Buffer:Length)
                     isOk := SELF:_stream:SafeWriteAt(oPage:PageNo, oPage:Buffer, oPage:Buffer:Length)
+                    IF !isOk .AND. SELF:_commitJournal != NULL
+                        THROW IOException{"Failed to write CDX page: " + SELF:FullPath}
+                    ENDIF
                 ENDIF
             ELSE
                 isOk := TRUE
@@ -645,15 +650,15 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN
 
-        INTERNAL METHOD ReadDiskRootVersionDirect() AS DWORD
-            IF SELF:_stream == NULL
-                RETURN 0u
+        INTERNAL METHOD ReadDiskRootVersionDirect(requireValid := FALSE AS LOGIC) AS DWORD
+            VAR buffer := BYTE[]{CDXPAGE_SIZE}
+            IF SELF:_stream != NULL .AND. SELF:_stream:SafeReadAt(0, buffer, buffer:Length)
+                RETURN BitConverter.ToUInt32(buffer, 8)
             ENDIF
-            VAR buf := BYTE[]{CDXPAGE_SIZE}
-            IF !SELF:_stream:SafeReadAt(0, buf, buf:Length)
-                RETURN 0u
+            IF requireValid
+                THROW IOException{"Could not read the CDX root version: " + SELF:FullPath}
             ENDIF
-            RETURN BitConverter.ToUInt32(buf, 8)
+            RETURN 0u
 
         INTERNAL METHOD AcquireCommitXLock() AS VOID
             IF !SELF:Shared
@@ -715,7 +720,23 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN
 
-        INTERNAL METHOD CommitOverlayPagesDirect(pages AS Dictionary<DWORD, BYTE[]>) AS VOID
+        INTERNAL METHOD WriteCommitPages(overlay AS VfpTransactionCdxOverlay, rdd AS DBFVFP, ;
+            originalRecords AS Dictionary<DWORD, BYTE[]>, stagedRecords AS Dictionary<DWORD, BYTE[]>, journal AS VfpCommitJournal) AS VOID
+            SELF:_commitJournal := journal
+            TRY
+                IF overlay:NeedsLogicalReplay
+                    SELF:ReplayLogicalChangesDirect(rdd, originalRecords, stagedRecords)
+                ELSE
+                    SELF:CommitOverlayPagesDirect(overlay:Pages)
+                ENDIF
+                SELF:_UpdateRootVersion()
+                SELF:_stream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+            FINALLY
+                SELF:_commitJournal := NULL
+            END TRY
+            RETURN
+
+        PRIVATE METHOD CommitOverlayPagesDirect(pages AS Dictionary<DWORD, BYTE[]>) AS VOID
             IF pages == NULL .OR. pages:Count == 0
                 RETURN
             ENDIF
@@ -723,6 +744,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             System.Array.Sort(offsets)
             FOREACH VAR offset IN offsets
                 VAR slice := pages[offset]
+                SELF:_commitJournal:Capture(SELF:_stream, offset, slice:Length)
                 IF !SELF:_stream:SafeWriteAt(offset, slice, slice:Length)
                     THROW IOException{"Failed to write CDX page during transaction commit: " + SELF:FullPath}
                 ENDIF

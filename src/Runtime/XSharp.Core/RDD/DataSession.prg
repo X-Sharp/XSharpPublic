@@ -54,6 +54,9 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
                      session:TransactionSession:RollbackAll(session)
                  CATCH ex AS Exception
                      System.Diagnostics.Debug.WriteLine("Error in RollbackAll during CloseOneSession: "+ex:ToString())
+                     IF session:TransactionSession:RecoveryPending
+                         RETURN
+                     ENDIF
                  END TRY
              ENDIF
              session:CloseAll()
@@ -78,6 +81,9 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
                 CASE ThreadState.Stopped
                     // Close session
                     Close(session)
+                    IF session:TransactionSession != NULL .AND. session:TransactionSession:RecoveryPending
+                        LOOP
+                    ENDIF
                     if deleted == null
                         deleted := List<DataSession>{}
                     endif

@@ -66,6 +66,40 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
     PUBLIC PROPERTY IsTransactable   AS LOGIC GET SELF:IsDbcTable .OR. VfpTransactionManager.IsPathTransactable(SELF:FullPath)
     INTERNAL PROPERTY IsParticipatingInTransaction AS LOGIC GET VfpTransactionManager.CurrentLevel > 0 .AND. SELF:IsTransactable
 
+    PRIVATE _publicationGate AS VfpPublicationGate
+    PRIVATE _publicationGeneration AS INT
+
+    INTERNAL PROPERTY PublicationGate AS VfpPublicationGate
+        GET
+            IF SELF:_publicationGate == NULL
+                SELF:_publicationGate := VfpPublicationGate.ForPath(VfpTransactionSession.NormalizePath(SELF:FullPath))
+            ENDIF
+            RETURN SELF:_publicationGate
+        END GET
+    END PROPERTY
+
+    PRIVATE METHOD TryOpenPublicationAccess(lease OUT VfpPublicationAccess) AS LOGIC
+        lease := VfpPublicationAccess{}
+        IF SELF:CheckRecoveryPending()
+            RETURN FALSE
+        ENDIF
+        IF !SELF:IsOpen .OR. String.IsNullOrEmpty(SELF:FullPath)
+            RETURN TRUE
+        ENDIF
+        VAR gate := SELF:PublicationGate
+        IF !gate:Enter(RuntimeState.DataSession, OUT lease)
+            SELF:_dbfError(NULL, Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR, "Transaction publication in progress", FALSE)
+            RETURN FALSE
+        ENDIF
+        IF SELF:_publicationGeneration != gate:Generation
+            SELF:_publicationGeneration := gate:Generation
+            IF !SELF:_Hot
+                SELF:_BufferValid := FALSE
+                SELF:_InvalidateInputBuffer()
+            ENDIF
+        ENDIF
+        RETURN TRUE
+
     INTERNAL METHOD GetActiveTxnTable(createIfMissing AS LOGIC) AS VfpTransactionTable
         IF VfpTransactionManager.CurrentLevel == 0 .OR. !SELF:IsTransactable
             RETURN NULL
@@ -139,6 +173,11 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         NEXT
         RETURN FALSE
 
+    INTERNAL PROPERTY HoldsFileWriteProtection AS LOGIC GET !SELF:Shared .OR. SELF:_fLocked
+
+    INTERNAL METHOD GetCommittedRecordCount() AS DWORD
+        RETURN SUPER:_calculateRecCount()
+
     INTERNAL METHOD _ReadCommittedRecordBytes(recNo AS DWORD) AS BYTE[]
         IF !SELF:IsOpen .OR. recNo == 0
             RETURN NULL
@@ -172,6 +211,14 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
                 SELF:_oStream:Flush(FALSE)
             ENDIF
         ENDIF
+        RETURN
+
+    INTERNAL METHOD ReloadAfterFailedPublication() AS VOID
+        IF !SELF:_Header:Read()
+            THROW IOException{"Could not reload restored DBF header: " + SELF:FullPath}
+        ENDIF
+        SELF:_InvalidateInputBuffer()
+        SELF:_BufferValid := FALSE
         RETURN
 
     INTERNAL METHOD InvalidateInputBuffer() AS VOID
@@ -664,6 +711,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         RETURN oResult
 
     OVERRIDE PROTECTED METHOD _calculateRecCount() AS DWORD
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN SELF:_RecCount
+        ENDIF
+        USING VAR lease := operation
         VAR txn := SELF:GetActiveTxnTable(FALSE)
         IF txn != NULL .AND. txn:HasStagedRecCount
             RETURN txn:StagedRecCount
@@ -689,6 +740,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         RETURN SUPER:_putEndOfFileMarker()
 
     INTERNAL OVERRIDE METHOD IsLiveRecord(record AS DWORD) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
         IF SELF:_Hot .AND. SELF:_RecNo == record
             RETURN !SELF:_Deleted
         ENDIF
@@ -699,12 +754,27 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         RETURN SUPER:IsLiveRecord(record)
 
     OVERRIDE METHOD Flush() AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
         IF SELF:GetActiveTxnTable(FALSE) != NULL
             RETURN SELF:GoCold()
         ENDIF
         RETURN SUPER:Flush()
 
+    PRIVATE METHOD CheckRecoveryPending() AS LOGIC
+        VAR transaction := VfpTransactionManager.CurrentSession
+        IF transaction != NULL .AND. transaction:RecoveryPending
+            SELF:_dbfError(NULL, 1593u, Gencode.EG_UNSUPPORTED, "Transaction recovery requires ROLLBACK.", FALSE)
+            RETURN TRUE
+        ENDIF
+        RETURN FALSE
+
     OVERRIDE METHOD GoHot() AS LOGIC
+        IF SELF:CheckRecoveryPending()
+            RETURN FALSE
+        ENDIF
         LOCAL ok := SUPER:GoHot() AS LOGIC
         IF ok .AND. SELF:Shared .AND. SELF:IsParticipatingInTransaction
             VAR txn := SELF:GetActiveTxnTable(TRUE)
@@ -762,6 +832,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         RETURN SUPER:HeaderLock(lockMode)
 
     OVERRIDE PROTECTED METHOD _readRecord() AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
         LOCAL lOk AS LOGIC
         LOCAL lMustReadNull AS LOGIC
         lMustReadNull := ! SELF:_BufferValid
@@ -785,6 +859,13 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         RETURN lOk
 
     OVERRIDE METHOD AppendWithSuppliedFields(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        IF SELF:CheckRecoveryPending()
+            RETURN FALSE
+        ENDIF
         IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
             THROW Error{"Recursive append in a CHECK rule"}
         ENDIF
@@ -879,6 +960,13 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
     END PROPERTY
 
     OVERRIDE METHOD Append(lReleaseLock AS LOGIC) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        IF SELF:CheckRecoveryPending()
+            RETURN FALSE
+        ENDIF
         IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
             THROW Error{"Recursive append in a CHECK rule"}
         ENDIF
@@ -1004,6 +1092,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         RETURN
 
     OVERRIDE METHOD GetValue(nFldPos AS LONG) AS OBJECT
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN NULL
+        ENDIF
+        USING VAR lease := operation
         IF SELF:_ruleBuffer == NULL
             RETURN SUPER:GetValue(nFldPos)
         ENDIF
@@ -1100,6 +1192,13 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         RETURN
 
     OVERRIDE METHOD PutValue(nFldPos AS LONG, value AS OBJECT) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        IF SELF:CheckRecoveryPending()
+            RETURN FALSE
+        ENDIF
         IF SELF:_validatingRule
             THROW Error{"A CHECK rule cannot write its own record"}
         ENDIF
@@ -1172,6 +1271,13 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         RETURN TRUE
 
     OVERRIDE METHOD PutValueFile(nFldPos AS LONG, fileName AS STRING) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        IF SELF:CheckRecoveryPending()
+            RETURN FALSE
+        ENDIF
         IF SELF:IsParticipatingInTransaction .AND. !SELF:EoF .AND. SELF:_Memo IS FPTMemo VAR memo .AND. memo:IsOpen
             IF !SELF:_CheckReadOnlyWrite()
                 RETURN FALSE
@@ -1198,6 +1304,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         RETURN SUPER:PutValueFile(nFldPos, fileName)
 
     PUBLIC METHOD EditRecord(assignments AS System.Action) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
         IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
             THROW Error{"Recursive record edit in a CHECK rule"}
         ENDIF
@@ -1291,6 +1401,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         RETURN IIF(rules:Count == 0, NULL, rules:ToArray())
 
     OVERRIDE METHOD Delete() AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
         IF SELF:_restrictDelete != NULL
             IF !SELF:_CheckReadOnlyWrite()
                 RETURN FALSE
@@ -1545,7 +1659,60 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IVfpTransacta
         ENDIF
         RETURN
 
+    OVERRIDE METHOD Seek(seekInfo AS DbSeekInfo) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:Seek(seekInfo)
+
+    OVERRIDE METHOD GoTop() AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:GoTop()
+
+    OVERRIDE METHOD GoBottom() AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:GoBottom()
+
+    OVERRIDE METHOD GoTo(recordNumber AS DWORD) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:GoTo(recordNumber)
+
+    OVERRIDE METHOD SkipRaw(count AS LONG) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:SkipRaw(count)
+
+    OVERRIDE METHOD OrderInfo(ordinal AS DWORD, info AS DbOrderInfo) AS OBJECT
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN NULL
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:OrderInfo(ordinal, info)
+
+    OVERRIDE METHOD GetValueFile(position AS LONG, fileName AS STRING) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:GetValueFile(position, fileName)
+
     OVERRIDE METHOD GoCold() AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
         IF SELF:_validatingRule
             THROW Error{"A CHECK rule cannot move or flush its own record"}
         ENDIF

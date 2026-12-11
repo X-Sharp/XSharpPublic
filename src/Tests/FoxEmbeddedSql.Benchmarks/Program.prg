@@ -605,6 +605,8 @@ FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS V
         VAR useTransaction := mode == 1
         VAR samples := List<REAL8>{iterations}
         VAR timer := Stopwatch{}
+        VAR commitSamples := List<REAL8>{iterations}
+        VAR commitTimer := Stopwatch{}
         FOR LOCAL sample := -warmups TO iterations - 1
             ZAP IN txn_bench_tbl
             VAR baseId := (sample + warmups + 1) * 10000
@@ -617,7 +619,12 @@ FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS V
             NEXT
             UPDATE txn_bench_tbl SET txt = "updated" WHERE grp = 7
             IF useTransaction
+                commitTimer:Restart()
                 END TRANSACTION
+                commitTimer:Stop()
+                IF sample >= 0
+                    commitSamples:Add(commitTimer:Elapsed:TotalMilliseconds)
+                ENDIF
             ENDIF
             timer:Stop()
             IF RecCount("txn_bench_tbl") != 500 .OR. !Seek(baseId + 250, "txn_bench_tbl", "id")
@@ -629,6 +636,9 @@ FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS V
         NEXT
         VAR label := IIF(useTransaction, "Inside transaction", "Unbatched")
         Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms (500 inserts + indexed update)")
+        IF useTransaction
+            Console.WriteLine(i"  END TRANSACTION median {SampleMedian(commitSamples):F3} ms")
+        ENDIF
     NEXT
     RETURN
 

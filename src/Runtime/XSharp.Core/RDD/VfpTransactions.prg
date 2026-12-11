@@ -17,9 +17,11 @@ BEGIN NAMESPACE XSharp.RDD
         PROPERTY IsTemporary AS LOGIC GET
         METHOD OnBeginLevel(level AS INT) AS VOID
         METHOD OnCommitNestedLevel(level AS INT) AS VOID
-        METHOD PrepareCommit() AS VOID
+        METHOD PrepareCommit(locks AS SortedDictionary<STRING, Action>) AS VOID
         METHOD AbortPrepare() AS VOID
         METHOD Commit() AS VOID
+        METHOD RestoreCommit() AS VOID
+        METHOD CompleteCommit() AS VOID
         METHOD OnRollbackLevel(level AS INT) AS VOID
         METHOD DiscardOnClose() AS VOID
     END INTERFACE
@@ -39,6 +41,7 @@ BEGIN NAMESPACE XSharp.RDD
         PUBLIC CONST MaxNestingLevel := 5 AS INT
 
         PRIVATE _level := 0 AS INT
+        PRIVATE _pendingRecovery AS IVfpTransactionParticipant[]
         PRIVATE INITONLY _transactablePaths AS HashSet<STRING>
         PRIVATE INITONLY _participants AS Dictionary<STRING, IVfpTransactionParticipant>
 
@@ -48,6 +51,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC PROPERTY Level AS INT GET SELF:_level
+        PUBLIC PROPERTY RecoveryPending AS LOGIC GET SELF:_pendingRecovery != NULL
 
         PUBLIC STATIC METHOD NormalizePath(path AS STRING) AS STRING
             IF String.IsNullOrWhiteSpace(path)
@@ -102,6 +106,9 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC METHOD BeginTransaction(session AS DataSession) AS VOID
+            IF SELF:_pendingRecovery != NULL
+                THROW Error{"Transaction recovery requires ROLLBACK."}
+            ENDIF
             IF SELF:_level >= MaxNestingLevel
                 THROW VfpTransactionManager.CreateError(1590u, "BEGIN TRANSACTION command failed.  Nesting level is too deep.")
             ENDIF
@@ -116,7 +123,15 @@ BEGIN NAMESPACE XSharp.RDD
             IF SELF:_level <= 0
                 THROW VfpTransactionManager.CreateError(1591u, "END TRANSACTION command cannot be issued without a corresponding BEGIN TRANSACTION command.")
             ENDIF
-            SELF:FlushOpenWorkareas(session)
+            IF SELF:_pendingRecovery != NULL
+                THROW Error{"Transaction recovery requires ROLLBACK."}
+            ENDIF
+            TRY
+                SELF:FlushOpenWorkareas(session)
+            CATCH
+                SELF:Rollback(session)
+                THROW
+            END TRY
             IF SELF:_level > 1
                 FOREACH VAR participant IN SELF:_participants:Values:ToArray()
                     participant:OnCommitNestedLevel(SELF:_level)
@@ -127,13 +142,18 @@ BEGIN NAMESPACE XSharp.RDD
 
             VAR participants := SELF:_participants:Values:OrderBy({participant => participant:CanonicalPath}, StringComparer.OrdinalIgnoreCase):ToArray()
             VAR prepared := List<IVfpTransactionParticipant>{participants:Length}
+            VAR locks := SortedDictionary<STRING, Action>{StringComparer.OrdinalIgnoreCase}
             TRY
                 FOREACH VAR participant IN participants
-                    participant:PrepareCommit()
                     prepared:Add(participant)
+                    participant:PrepareCommit(locks)
+                NEXT
+                FOREACH VAR acquire IN locks:Values
+                    acquire()
                 NEXT
             CATCH
                 SELF:AbortPreparedParticipants(prepared)
+                SELF:Rollback(session)
                 THROW
             END TRY
 
@@ -141,10 +161,18 @@ BEGIN NAMESPACE XSharp.RDD
                 FOREACH VAR participant IN participants
                     participant:Commit()
                 NEXT
-            CATCH
-                SELF:AbortPreparedParticipants(prepared)
+            CATCH original AS Exception
+                SELF:_pendingRecovery := participants
+                TRY
+                    SELF:Rollback(session)
+                CATCH recovery AS Exception
+                    THROW AggregateException{"Transaction publication and recovery failed.", original, recovery}
+                END TRY
                 THROW
             END TRY
+            FOREACH VAR participant IN participants
+                participant:CompleteCommit()
+            NEXT
             SELF:_participants:Clear()
             SELF:_level := 0
             SELF:RefreshOpenWorkareas(session)
@@ -164,6 +192,13 @@ BEGIN NAMESPACE XSharp.RDD
         PUBLIC METHOD Rollback(session AS DataSession) AS VOID
             IF SELF:_level <= 0
                 THROW VfpTransactionManager.CreateError(1592u, "ROLLBACK command cannot be issued without a corresponding BEGIN TRANSACTION command.")
+            ENDIF
+            IF SELF:_pendingRecovery != NULL
+                FOR VAR index := SELF:_pendingRecovery:Length - 1 DOWNTO 0
+                    SELF:_pendingRecovery[index]:RestoreCommit()
+                NEXT
+                SELF:AbortPreparedParticipants(List<IVfpTransactionParticipant>{SELF:_pendingRecovery})
+                SELF:_pendingRecovery := NULL
             ENDIF
             SELF:DiscardOpenWorkareas(session)
             VAR participants := List<IVfpTransactionParticipant>{SELF:_participants:Values}

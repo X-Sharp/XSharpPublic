@@ -40,6 +40,12 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             END TRY
             RETURN
 
+        PRIVATE STATIC METHOD SetCommitFault(hook AS System.Reflection.MethodInfo, callback AS Action<STRING, LOGIC>) AS VOID
+            VAR arguments := OBJECT[]{1}
+            arguments:SetValue(callback, 0)
+            hook:Invoke(NULL, arguments)
+            RETURN
+
         PRIVATE STATIC METHOD OpenTestDbc(name AS STRING) AS STRING
             VAR dbPath := Path.Combine(SetDefault(), name + ".dbc")
             XunitAssert.True(Dbc.Create(dbPath))
@@ -501,7 +507,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     XunitAssert.True(Seek(3, "iso2", "id"))
                     RuntimeState.SetDataSession(ds1)
 
-                    // 3. Concurrent candidate key conflict detected at PrepareCommit (Error 1884) leaves txn rollbackable!
+                    // 3. Concurrent candidate key conflict detected at PrepareCommit (Error 1884) ends the transaction.
                     BEGIN TRANSACTION
                         UPDATE iso1 SET id = 20 WHERE id = 10
                         RuntimeState.SetDataSession(ds2)
@@ -510,8 +516,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         ExpectErrorCode(1884u, { =>
                             END TRANSACTION
                         })
-                        XunitAssert.Equal(1, TxnLevel())
-                    ROLLBACK
+                    XunitAssert.Equal(0, TxnLevel())
                     XunitAssert.True(Seek(10, "iso1", "id"))
                     XunitAssert.True(Seek(20, "iso1", "id"))
                 FINALLY
@@ -520,6 +525,117 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     ds2:CloseAll()
                     RuntimeState.SetDataSession(ds1)
                 END TRY
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD OtherSessionCannotReadPartiallyPublishedTable() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                OpenTestDbc("publication_db")
+                CREATE TABLE first_publish (id I PRIMARY KEY, note M)
+                CREATE TABLE second_publish (id I)
+                INSERT INTO first_publish VALUES (1, "original")
+                INSERT INTO second_publish VALUES (1)
+                CLOSE TABLES
+                VAR firstPath := Path.Combine(SetDefault(), "first_publish.dbf")
+                VAR secondPath := Path.Combine(SetDefault(), "second_publish.dbf")
+                DbUseArea(TRUE, "DBFVFP", firstPath, "first_publish", TRUE, FALSE)
+                DbUseArea(TRUE, "DBFVFP", secondPath, "second_publish", TRUE, FALSE)
+                VAR writer := RuntimeState.DataSession
+                VAR observer := DataSession{"publication observer"}
+                VAR journal := TYPEOF(XSharp.RDD.DBFVFP):Assembly:GetType("XSharp.RDD.VfpCommitJournal", TRUE)
+                VAR hook := journal:GetMethod("SetCommitFault", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                TRY
+                    RuntimeState.SetDataSession(observer)
+                    DbUseArea(TRUE, "DBFVFP", firstPath, "observer", TRUE, TRUE)
+                    DbGoTo(1)
+                    XunitAssert.Equal("original", (STRING)FieldGet(2))
+                    RuntimeState.SetDataSession(writer)
+                    BEGIN TRANSACTION
+                        UPDATE first_publish SET id = 2, note = "replacement" WHERE id = 1
+                        UPDATE second_publish SET id = 2 WHERE id = 1
+                    LOCAL didObserve := FALSE AS LOGIC
+                    VAR inspect := (Action<STRING, LOGIC>){fileName, restoring =>
+                        IF !restoring .AND. !didObserve .AND. String.Equals(Path.GetFileName(fileName), ;
+                            "second_publish.dbf", StringComparison.OrdinalIgnoreCase)
+                            VAR worker := System.Threading.Tasks.Task.Run<LOGIC>({ =>
+                                VAR previous := RuntimeState.SetDataSession(observer)
+                                TRY
+                                    VAR rdd := observer:CurrentWorkarea
+                                    VAR value := rdd:GetValue(2)
+                                    RETURN value == NULL .AND. RuntimeState.LastRddError != NULL
+                                FINALLY
+                                    RuntimeState.SetDataSession(previous)
+                                END TRY
+                            })
+                            XunitAssert.True(worker:Wait(5000))
+                            didObserve := worker:Result
+                        ENDIF
+                    }
+                    SetCommitFault(hook, inspect)
+                    END TRANSACTION
+                    XunitAssert.True(didObserve)
+                    RuntimeState.SetDataSession(observer)
+                    XunitAssert.True(Seek(2, "observer", "id"))
+                    XunitAssert.Equal("replacement", (STRING)FieldGet(2))
+                FINALLY
+                    SetCommitFault(hook, NULL)
+                    RuntimeState.SetDataSession(observer)
+                    observer:CloseAll()
+                    RuntimeState.SetDataSession(writer)
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD FailedCommitRestoresEarlierTableAndIndex(failRecovery AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                OpenTestDbc("failed_commit_db")
+                CREATE TABLE first_table (id I PRIMARY KEY, note M)
+                CREATE TABLE second_table (id I)
+                INSERT INTO first_table VALUES (1, "original")
+                INSERT INTO second_table VALUES (1)
+                VAR journal := TYPEOF(XSharp.RDD.DBFVFP):Assembly:GetType("XSharp.RDD.VfpCommitJournal", TRUE)
+                VAR hook := journal:GetMethod("SetCommitFault", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                BEGIN TRANSACTION
+                    UPDATE first_table SET id = 2, note = "replacement" WHERE id = 1
+                    INSERT INTO first_table VALUES (3, "new")
+                    UPDATE second_table SET id = 2 WHERE id = 1
+                VAR fault := (Action<STRING, LOGIC>){fileName, restoring =>
+                    IF restoring .AND. failRecovery
+                        THROW IOException{"Injected restoration failure"}
+                    ENDIF
+                    IF !restoring .AND. String.Equals(Path.GetFileName(fileName), "second_table.dbf", StringComparison.OrdinalIgnoreCase)
+                        THROW IOException{"Injected second-table publication failure"}
+                    ENDIF
+                }
+                SetCommitFault(hook, fault)
+                TRY
+                    IF failRecovery
+                        XunitAssert.Throws<AggregateException>({ =>
+                            END TRANSACTION
+                        })
+                        XunitAssert.Equal(1, TxnLevel())
+                        XunitAssert.False(DbCloseArea("first_table"))
+                    ELSE
+                        XunitAssert.Throws<IOException>({ =>
+                            END TRANSACTION
+                        })
+                    ENDIF
+                FINALLY
+                    SetCommitFault(hook, NULL)
+                END TRY
+                IF failRecovery
+                    ROLLBACK
+                ENDIF
+                XunitAssert.Equal(0, TxnLevel())
+                CLOSE TABLES
+                DbUseArea(TRUE, "DBFVFP", Path.Combine(SetDefault(), "first_table.dbf"), "first_table", FALSE, FALSE)
+                XunitAssert.Equal(1, (INT)RecCount())
+                XunitAssert.False(Seek(2, "first_table", "id"))
+                XunitAssert.False(Seek(3, "first_table", "id"))
+                XunitAssert.True(Seek(1, "first_table", "id"))
+                XunitAssert.Equal("original", (STRING)FieldGet(2))
             }, FALSE)
             RETURN
 

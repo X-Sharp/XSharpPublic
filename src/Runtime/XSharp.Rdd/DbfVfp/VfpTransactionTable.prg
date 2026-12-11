@@ -16,6 +16,134 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.RDD
 
+    INTERNAL SEALED CLASS VfpPublicationGate
+        PRIVATE STATIC INITONLY _gates := Dictionary<STRING, WeakReference<VfpPublicationGate>>{StringComparer.OrdinalIgnoreCase} AS Dictionary<STRING, WeakReference<VfpPublicationGate>>
+        PRIVATE STATIC _registrations AS INT
+        PRIVATE _owner AS DataSession
+        PRIVATE _active AS INT
+        INTERNAL PROPERTY Generation AS INT AUTO GET PRIVATE SET
+
+        INTERNAL STATIC METHOD ForPath(path AS STRING) AS VfpPublicationGate
+            BEGIN LOCK _gates
+                IF _gates:TryGetValue(path, OUT VAR existing) .AND. existing:TryGetTarget(OUT VAR gate)
+                    RETURN gate
+                ENDIF
+                _registrations += 1
+                IF _registrations == 256
+                    _registrations := 0
+                    VAR expired := List<STRING>{}
+                    FOREACH VAR entry IN _gates
+                        IF !entry:Value:TryGetTarget(OUT VAR _)
+                            expired:Add(entry:Key)
+                        ENDIF
+                    NEXT
+                    FOREACH VAR key IN expired
+                        _gates:Remove(key)
+                    NEXT
+                ENDIF
+                VAR created := VfpPublicationGate{}
+                _gates[path] := WeakReference<VfpPublicationGate>{created}
+                RETURN created
+            END LOCK
+
+        INTERNAL METHOD Enter(session AS DataSession, lease OUT VfpPublicationAccess) AS LOGIC
+            lease := VfpPublicationAccess{}
+            BEGIN LOCK SELF
+                IF SELF:_owner != NULL
+                    RETURN Object.ReferenceEquals(SELF:_owner, session)
+                ENDIF
+                SELF:_active += 1
+                lease := VfpPublicationAccess{SELF}
+            END LOCK
+            RETURN TRUE
+
+        INTERNAL METHOD Leave() AS VOID
+            BEGIN LOCK SELF
+                SELF:_active -= 1
+                System.Threading.Monitor.PulseAll(SELF)
+            END LOCK
+            RETURN
+
+        INTERNAL METHOD Reserve(session AS DataSession, path AS STRING) AS VOID
+            VAR timer := LockTimer{}
+            timer:Start()
+            BEGIN LOCK SELF
+                DO WHILE SELF:_owner != NULL .OR. SELF:_active != 0
+                    timer:TimeOut(path, 0, 0)
+                    System.Threading.Monitor.Wait(SELF, 10)
+                ENDDO
+                SELF:_owner := session
+            END LOCK
+            RETURN
+
+        INTERNAL METHOD Release() AS VOID
+            BEGIN LOCK SELF
+                SELF:Generation += 1
+                SELF:_owner := NULL
+                System.Threading.Monitor.PulseAll(SELF)
+            END LOCK
+            RETURN
+    END CLASS
+
+    INTERNAL STRUCTURE VfpPublicationAccess IMPLEMENTS IDisposable
+        PRIVATE _gate AS VfpPublicationGate
+
+        INTERNAL CONSTRUCTOR(gate AS VfpPublicationGate)
+            SELF:_gate := gate
+            RETURN
+
+        PUBLIC METHOD Dispose() AS VOID
+            SELF:_gate?:Leave()
+            RETURN
+    END STRUCTURE
+
+    INTERNAL SEALED CLASS VfpCommitJournal
+        [ThreadStatic];
+        PRIVATE STATIC CommitFault AS Action<STRING, LOGIC>
+
+        INTERNAL STATIC METHOD SetCommitFault(callback AS Action<STRING, LOGIC>) AS VOID
+            CommitFault := callback
+            RETURN
+        PRIVATE INITONLY _entries := List<Tuple<FileStream, INT64, BYTE[]>>{} AS List<Tuple<FileStream, INT64, BYTE[]>>
+        PRIVATE INITONLY _lengths := Dictionary<FileStream, INT64>{} AS Dictionary<FileStream, INT64>
+        PRIVATE INITONLY _resize := HashSet<FileStream>{} AS HashSet<FileStream>
+
+        INTERNAL METHOD Capture(stream AS FileStream, offset AS INT64, length AS INT64) AS VOID
+            CommitFault?:Invoke(stream:Name, FALSE)
+            VAR currentLength := stream:Length
+            IF !SELF:_lengths:ContainsKey(stream)
+                SELF:_lengths:Add(stream, currentLength)
+            ENDIF
+            IF offset + length > currentLength
+                SELF:_resize:Add(stream)
+            ENDIF
+            VAR available := (INT)Math.Max((INT64)0, Math.Min(length, currentLength - offset))
+            IF available > 0
+                VAR bytes := BYTE[]{available}
+                IF !stream:SafeReadAt(offset, bytes, available)
+                    THROW IOException{"Could not read transaction before-image: " + stream:Name}
+                ENDIF
+                SELF:_entries:Add(Tuple.Create(stream, offset, bytes))
+            ENDIF
+            RETURN
+
+        INTERNAL METHOD Restore() AS VOID
+            FOR VAR index := SELF:_entries:Count - 1 DOWNTO 0
+                VAR entry := SELF:_entries[index]
+                CommitFault?:Invoke(entry:Item1:Name, TRUE)
+                IF !entry:Item1:SafeWriteAt(entry:Item2, entry:Item3, entry:Item3:Length)
+                    THROW IOException{"Could not restore transaction before-image: " + entry:Item1:Name}
+                ENDIF
+            NEXT
+            FOREACH VAR stream IN SELF:_resize
+                stream:SetLength(SELF:_lengths[stream])
+            NEXT
+            FOREACH VAR stream IN SELF:_lengths:Keys
+                stream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+            NEXT
+            RETURN
+    END CLASS
+
     INTERNAL SEALED CLASS VfpCdxLevelUndo
         INTERNAL PriorPages AS Dictionary<DWORD, BYTE[]>
         INTERNAL HasPriorLength AS LOGIC
@@ -216,6 +344,9 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE _detachedOwners AS List<DBFVFP>
         PRIVATE _isCommitting AS LOGIC
         PRIVATE _finalized AS LOGIC
+        PRIVATE _preparedRdd AS DBFVFP
+        PRIVATE _journal AS VfpCommitJournal
+        PRIVATE _publicationGate AS VfpPublicationGate
 
         PUBLIC PROPERTY CanonicalPath AS STRING GET SELF:_canonicalPath
         PUBLIC PROPERTY IsTemporary AS LOGIC GET SELF:_isTemporary
@@ -429,34 +560,62 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             RETURN
 
-        PUBLIC METHOD PrepareCommit() AS VOID
-            IF SELF:_cdxOverlays:Count == 0
-                RETURN
-            ENDIF
+        PUBLIC METHOD PrepareCommit(locks AS SortedDictionary<STRING, Action>) AS VOID
             VAR rdd := SELF:FindWritableRdd()
-            IF rdd == NULL
+            IF rdd == NULL .OR. rdd:ReadOnly
                 THROW Error{"No writable handle available to commit transaction for " + SELF:_canonicalPath}
             ENDIF
+            VAR gate := rdd:PublicationGate
+            gate:Reserve(SELF:_session, SELF:_canonicalPath)
+            SELF:_publicationGate := gate
+            SELF:_preparedRdd := rdd
+            SELF:_journal := VfpCommitJournal{}
             SELF:_isCommitting := TRUE
             TRY
-                FOREACH VAR overlay IN SELF:_cdxOverlays:Values:OrderBy({item => item:CanonicalPath}, StringComparer.OrdinalIgnoreCase)
-                    overlay:NeedsLogicalReplay := FALSE
+                IF !rdd:HoldsFileWriteProtection
+                    FOREACH VAR record IN SELF:_stagedRecords:Keys
+                        IF !SELF:_lockedRecords:ContainsKey(record)
+                            THROW IOException{"Transaction lost its record lock: " + SELF:_canonicalPath}
+                        ENDIF
+                    NEXT
+                    IF SELF:_hasStagedRecCount .AND. !SELF:HasHeaderLock
+                        THROW IOException{"Transaction lost its append lock: " + SELF:_canonicalPath}
+                    ENDIF
+                ENDIF
+                IF SELF:_hasStagedRecCount .AND. rdd:GetCommittedRecordCount() != SELF:_committedRecCount
+                    THROW IOException{"Committed record count changed during transaction: " + SELF:_canonicalPath}
+                ENDIF
+                IF SELF:_levels[0] != NULL .AND. SELF:_levels[0]:AllocatedMemoBlocks:Count > 0
+                    IF !(rdd:Memo IS FPTMemo VAR memo) .OR. !memo:IsOpen .OR. memo:_oStream == NULL
+                        THROW IOException{"Could not flush transaction memo file: " + SELF:_canonicalPath}
+                    ENDIF
+                    memo:_oStream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+                ENDIF
+                FOREACH VAR overlay IN SELF:_cdxOverlays:Values
                     VAR bag := rdd:_FindOrOpenBagForCommit(overlay:CanonicalPath)
                     IF bag == NULL
                         THROW Error{"Could not open index bag for transaction commit: " + overlay:CanonicalPath}
                     ENDIF
-                    bag:AcquireCommitXLock()
-                    overlay:PreparedBag := bag
-                    VAR diskVersion := bag:ReadDiskRootVersionDirect()
-                    IF diskVersion != overlay:BaseRootVersion
-                        overlay:NeedsLogicalReplay := TRUE
-                        bag:RefreshFromCurrentStorage()
-                        bag:ValidateStagedCandidatesDirect(rdd, SELF:_stagedRecords)
+                    IF locks:ContainsKey(overlay:CanonicalPath)
+                        THROW Error{"Index bag is shared by multiple transaction tables: " + overlay:CanonicalPath}
                     ENDIF
+                    locks:Add(overlay:CanonicalPath, { => SELF:PrepareIndex(overlay, bag, rdd) })
                 NEXT
-            CATCH
-                SELF:AbortPrepare()
-                THROW
+            FINALLY
+                SELF:_isCommitting := FALSE
+            END TRY
+            RETURN
+
+        PRIVATE METHOD PrepareIndex(overlay AS VfpTransactionCdxOverlay, bag AS CdxOrderBag, rdd AS DBFVFP) AS VOID
+            SELF:_isCommitting := TRUE
+            TRY
+                bag:AcquireCommitXLock()
+                overlay:PreparedBag := bag
+                overlay:NeedsLogicalReplay := bag:ReadDiskRootVersionDirect(TRUE) != overlay:BaseRootVersion
+                IF overlay:NeedsLogicalReplay
+                    bag:RefreshFromCurrentStorage()
+                    bag:ValidateStagedCandidatesDirect(rdd, SELF:_stagedRecords)
+                ENDIF
             FINALLY
                 SELF:_isCommitting := FALSE
             END TRY
@@ -476,78 +635,79 @@ BEGIN NAMESPACE XSharp.RDD
                     ENDIF
                     overlay:NeedsLogicalReplay := FALSE
                 NEXT
-            CATCH
-                SELF:AbortPrepare()
-                THROW
+            FINALLY
+                SELF:_isCommitting := FALSE
+                SELF:_publicationGate?:Release()
+                SELF:_publicationGate := NULL
+            END TRY
+            RETURN
+
+        PUBLIC METHOD Commit() AS VOID
+            VAR rdd := SELF:_preparedRdd
+            SELF:_isCommitting := TRUE
+            TRY
+                VAR sortedRecs := SELF:_stagedRecords:Keys:ToArray()
+                System.Array.Sort(sortedRecs)
+                FOREACH VAR recNo IN sortedRecs
+                    VAR bytes := SELF:_stagedRecords[recNo]
+                    SELF:_journal:Capture(rdd:Stream, rdd:_getRecordPos(recNo), bytes:Length)
+                    IF !rdd:_WriteCommittedRecordDirect(recNo, bytes)
+                        THROW IOException{"Failed to commit DBF record for " + SELF:_canonicalPath}
+                    ENDIF
+                NEXT
+                IF SELF:_hasStagedRecCount
+                    SELF:_journal:Capture(rdd:Stream, 0, DbfHeader.SIZE)
+                    VAR eofOffset := rdd:_getRecordPos((INT64)SELF:_stagedRecCount + 1)
+                    SELF:_journal:Capture(rdd:Stream, eofOffset, Math.Max((INT64)1, rdd:Stream:Length - eofOffset))
+                    IF !rdd:_CommitRecCountAndEofDirect(SELF:_stagedRecCount)
+                        THROW IOException{"Failed to commit DBF record count for " + SELF:_canonicalPath}
+                    ENDIF
+                ENDIF
+                rdd:_FlushDbfStreamDirect()
+                FOREACH VAR overlay IN SELF:_cdxOverlays:Values
+                    VAR bag := overlay:PreparedBag
+                    bag:WriteCommitPages(overlay, rdd, SELF:_originalRecords, SELF:_stagedRecords, SELF:_journal)
+                NEXT
             FINALLY
                 SELF:_isCommitting := FALSE
             END TRY
             RETURN
 
-        PUBLIC METHOD Commit() AS VOID
-            VAR rdd := SELF:FindWritableRdd()
-            IF rdd == NULL
-                SELF:AbortPrepare()
-                THROW Error{"No writable handle available to commit transaction for " + SELF:_canonicalPath}
-            ENDIF
-            SELF:_isCommitting := TRUE
-            TRY
-                IF SELF:_stagedRecords:Count > 0
-                    VAR sortedRecs := SELF:_stagedRecords:Keys:ToArray()
-                    System.Array.Sort(sortedRecs)
-                    FOREACH VAR recNo IN sortedRecs
-                        IF !rdd:_WriteCommittedRecordDirect(recNo, SELF:_stagedRecords[recNo])
-                            THROW Error{"Failed to commit DBF record " + recNo:ToString() + " for " + SELF:_canonicalPath}
-                        ENDIF
+        PUBLIC METHOD RestoreCommit() AS VOID
+            IF SELF:_journal != NULL
+                SELF:_isCommitting := TRUE
+                TRY
+                    SELF:_journal:Restore()
+                    SELF:_preparedRdd:ReloadAfterFailedPublication()
+                    FOREACH VAR overlay IN SELF:_cdxOverlays:Values
+                        overlay:PreparedBag:RefreshFromCurrentStorage()
                     NEXT
-                ENDIF
-                IF SELF:_hasStagedRecCount
-                    IF !rdd:_CommitRecCountAndEofDirect(SELF:_stagedRecCount)
-                        THROW Error{"Failed to commit DBF record count for " + SELF:_canonicalPath}
-                    ENDIF
-                ENDIF
-                rdd:_FlushDbfStreamDirect()
-                rdd:InvalidateInputBuffer()
+                FINALLY
+                    SELF:_isCommitting := FALSE
+                END TRY
+            ENDIF
+            RETURN
 
-                FOREACH VAR overlay IN SELF:_cdxOverlays:Values
-                    VAR bag := overlay:PreparedBag ?? rdd:_FindOrOpenBagForCommit(overlay:CanonicalPath)
-                    IF bag != NULL
-                        LOCAL published := FALSE AS LOGIC
-                        TRY
-                            IF !overlay:NeedsLogicalReplay
-                                bag:CommitOverlayPagesDirect(overlay:Pages)
-                            ELSE
-                                bag:ReplayLogicalChangesDirect(rdd, SELF:_originalRecords, SELF:_stagedRecords)
-                            ENDIF
-                            published := TRUE
-                        FINALLY
-                            overlay:PreparedBag := NULL
-                            bag:ReleaseCommitXLock(published)
-                        END TRY
-                    ENDIF
-                NEXT
-
-                VAR frame0 := SELF:_levels[0]
-                IF frame0 != NULL
-                    IF frame0:ReplacedMemoBlocks:Count > 0 .AND. rdd:Memo IS FPTMemo VAR memo .AND. memo:IsOpen
-                        FOREACH VAR blk IN frame0:ReplacedMemoBlocks
-                            memo:DeleteBlock(blk)
-                        NEXT
+        PUBLIC METHOD CompleteCommit() AS VOID
+            SELF:_finalized := TRUE
+            SELF:AbortPrepare()
+            TRY
+                VAR frame := SELF:_levels[0]
+                IF frame != NULL .AND. SELF:_preparedRdd:Memo IS FPTMemo VAR memo .AND. memo:IsOpen
+                    FOREACH VAR block IN frame:ReplacedMemoBlocks
+                        memo:DeleteBlock(block)
+                    NEXT
+                    IF frame:ReplacedMemoBlocks:Count > 0
                         memo:Flush()
                     ENDIF
-                    frame0:Clear()
                 ENDIF
-
-                SELF:_stagedRecords:Clear()
-                SELF:_originalRecords:Clear()
-                SELF:_hasStagedRecCount := FALSE
-                SELF:_stagedRecCount := 0
-                SELF:_cdxOverlays:Clear()
-                SELF:_finalized := TRUE
+            CATCH ex AS Exception
+                System.Diagnostics.Debug.WriteLine(ex:ToString())
             FINALLY
+                SELF:_journal := NULL
+                SELF:_preparedRdd := NULL
                 SELF:ReleaseAllLocks()
                 SELF:CloseDetachedOwners()
-                SELF:_isCommitting := FALSE
             END TRY
             RETURN
 

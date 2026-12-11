@@ -203,6 +203,13 @@ class XSharp.VFP.PropertyContainer IMPLEMENTS IEnumerable<NameValuePair>
         return props:GetEnumerator()
     method HasProperty(cPropertyName as string) as logic
         return _Properties:ContainsKey(cPropertyName)
+
+    /// <summary>Returns the descriptor of a property (compile-time or added with AddProperty), or NULL.</summary>
+    method GetDescriptor(cPropertyName as string) as PropertyDescriptor
+        if _Properties:TryGetValue(cPropertyName, out var desc)
+            return desc
+        endif
+        return null
 end class
 
 public class XSharp.VFP.PropertyDescriptor

@@ -252,11 +252,6 @@ FUNCTION PARAMETERS( )
 RETURN NIL
 
 [Obsolete( "This function will not be supported" )];
-[FoxProFunction("PEMSTATUS", FoxFunctionCategory.ClassAndObject, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.High)];
-FUNCTION PEMSTATUS( )
-RETURN NIL
-
-[Obsolete( "This function will not be supported" )];
 [FoxProFunction("PRINTSTATUS", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.RuntimeCore, FoxFunctionStatus.NotSupported, FoxCriticality.Low)];
 FUNCTION PRINTSTATUS( )
 RETURN NIL

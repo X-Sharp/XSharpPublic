@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Antlr4.Runtime;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
@@ -14,6 +15,7 @@ using XS = XSharp.Syntax;
 using XsOrigin = XSharp.Syntax.Bridge.XsOrigin;
 using XsRole = XSharp.Syntax.Bridge.XsRole;
 using XsSignature = XSharp.Syntax.Bridge.XsSignature;
+using XsSyntaxKind = XSharp.Syntax.XsSyntaxKind;
 using RedToken = Microsoft.CodeAnalysis.SyntaxToken;
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
@@ -1518,6 +1520,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 XS.TypeDeclarationSyntax t => t.Modifiers,
                 XS.DelegateDeclarationSyntax dd => dd.Modifiers,
                 XS.EnumDeclarationSyntax e => e.Modifiers,
+                XS.FieldDeclarationSyntax fd => fd.Modifiers,
+                XS.OperatorDeclarationSyntax od => od.Modifiers,
+                XS.EventDeclarationSyntax ev => ev.Modifiers,
+                XS.AccessorDeclarationSyntax a => a.Modifiers,
                 _ => throw new InvalidOperationException("no modifiers in " + node.GetType().Name),
             };
             var tokens = new List<IToken>(modifiers.Count);
@@ -1648,8 +1654,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         private void LowerMemberModifiers(XP.MemberModifiersContext context, XsOrigin o)
         {
-            var m = o.Red<XS.MethodDeclarationSyntax>();
-            PutMemberModifiers(context, ModifierTokens(o), m.TypeParameterList != null || m.ConstraintClauses.Count > 0);
+            // the modifiers of a method, an event or a property; only a method can be generic
+            var m = o.Red<Microsoft.CodeAnalysis.SyntaxNode>() as XS.MethodDeclarationSyntax;
+            PutMemberModifiers(context, ModifierTokens(o), m != null && (m.TypeParameterList != null || m.ConstraintClauses.Count > 0));
         }
 
         /// <summary>The name of a method node.</summary>
@@ -1746,7 +1753,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             PutDestructor(context, DestructorParts(o));
         }
 
-        /// <summary>A method, constructor or destructor in a class: the member's declaration, its sequence point ending at its first line.</summary>
+        /// <summary>A method, constructor, destructor or operator in a class: the member's declaration, its sequence point ending at its first line.</summary>
         private static void LowerMemberWrapper(XP.ClassmemberContext context, XsOrigin o)
         {
             var eos = o.Red<Microsoft.CodeAnalysis.SyntaxNode>() switch
@@ -1754,6 +1761,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 XS.MethodDeclarationSyntax m => m.Eos,
                 XS.ConstructorDeclarationSyntax c => c.Eos,
                 XS.DestructorDeclarationSyntax d => d.Eos,
+                XS.OperatorDeclarationSyntax op => op.Eos,
                 var node => throw new InvalidOperationException("no member wrapper for " + node.GetType().Name),
             };
             context.SetSequencePoint(o.Context<XP.EosContext>(eos));
@@ -1764,7 +1772,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         #region Types, namespaces and usings
 
-        /// <summary>A type nested in a class: the type's declaration.</summary>
+        /// <summary>A type or an event nested in a class: its declaration.</summary>
         private static void LowerNestedType(XP.ClassmemberContext context, XsOrigin o)
         {
             context.Put(o.Own<XSharpParserRuleContext>(XsRole.Node).Get<MemberDeclarationSyntax>());
@@ -1932,6 +1940,133 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 entities.Add(o.Context<XP.EntityContext>(m, XsRole.Member));
             }
             _exitNamespace(context, TokenText(o, n.Name), entities);
+        }
+
+        #endregion
+
+        #region Fields, events and operators
+
+        /// <summary>A class variable declaration in a class: its fields are added to the class, the declaration itself has a result only after an error.</summary>
+        private static void LowerClsvars(XP.ClsvarsContext context, XsOrigin o)
+        {
+            var member = o.Own<XSharpParserRuleContext>(XsRole.Node);
+            if (member.CsNode != null)
+                context.Put(member.Get<MemberDeclarationSyntax>());
+        }
+
+        private void LowerClassvars(XP.ClassvarsContext context, XsOrigin o)
+        {
+            var f = o.Red<XS.FieldDeclarationSyntax>();
+            var tokens = ModifierTokens(o);
+            PutClassvars(context, o.Attributes<XP.AttributesContext>(f.AttributeLists), o.Own<XP.ClassvarModifiersContext>(XsRole.Modifiers),
+                tokens, tokens.Any(t => t.Type == XP.FIXED), Classvars(o));
+        }
+
+        /// <summary>
+        /// The <c>classvar</c> contexts of a field declaration's declarators. A <c>classvar</c> is lowered from its context
+        /// (<see cref="VisitClassvar"/>): the type propagated from the next declarator is written to the context.
+        /// </summary>
+        private static List<XP.ClassvarContext> Classvars(XsOrigin o)
+        {
+            var f = o.Red<XS.FieldDeclarationSyntax>();
+            var vars = new List<XP.ClassvarContext>(f.Declarators.Count);
+            foreach (var d in f.Declarators)
+            {
+                vars.Add(o.Context<XP.ClassvarContext>(d));
+            }
+            return vars;
+        }
+
+        /// <summary>The modifier tokens of an event node, null without modifiers.</summary>
+        private static List<IToken> EventModifierTokens(XsOrigin o)
+            => o.Red<XS.EventDeclarationSyntax>().Modifiers.Count > 0 ? ModifierTokens(o) : null;
+
+        private void LowerEvent(XP.Event_Context context, XsOrigin o)
+        {
+            var e = o.Red<XS.EventDeclarationSyntax>();
+            var parts = new EventParts
+            {
+                Keyword = o.Token(e.EventKeyword),
+                Attributes = o.Attributes<XP.AttributesContext>(e.AttributeLists),
+                Modifiers = e.Modifiers.Count > 0 ? o.Own<XP.MemberModifiersContext>(XsRole.Modifiers) : null,
+                ExplicitIface = e.ExplicitInterface != null ? o.Context<XP.NameDotContext>(e.ExplicitInterface) : null,
+                Id = o.Context<XP.IdentifierContext>(e.Identifier),
+            };
+            if (e.Accessors.Count > 0)
+            {
+                // ADD and REMOVE blocks after the first line
+                parts.Multi = o.Context<XP.EosContext>(e.Eos);
+                var accessors = new List<XP.EventAccessorContext>(e.Accessors.Count);
+                foreach (var a in e.Accessors)
+                {
+                    accessors.Add(o.Context<XP.EventAccessorContext>(a));
+                }
+                parts.Accessors = accessors;
+            }
+            else
+            {
+                parts.End = o.Token(e.Eos);
+                var accessors = new List<XP.EventLineAccessorContext>(e.LineAccessors.Count);
+                foreach (var a in e.LineAccessors)
+                {
+                    accessors.Add(o.Context<XP.EventLineAccessorContext>(a));
+                }
+                parts.LineAccessors = accessors;
+            }
+            PutEvent(context, parts);
+        }
+
+        /// <summary>The parts of a single line accessor node (<see cref="AccessorParts"/>).</summary>
+        private static AccessorParts LineAccessorParts(XsOrigin o)
+        {
+            var a = o.Red<XS.AccessorDeclarationSyntax>();
+            return new AccessorParts
+            {
+                Key = o.Token(a.Keyword),
+                Attributes = o.Attributes<XP.AttributesContext>(a.AttributeLists),
+                Modifiers = a.Modifiers.Count > 0 ? o.Own<XP.AccessorModifiersContext>(XsRole.Modifiers) : null,
+                ExprList = a.Expressions.Count > 0 ? o.Own<XP.ExpressionListContext>(XsRole.ExpressionList) : null,
+            };
+        }
+
+        /// <summary>The parts of a multi line accessor node (<see cref="AccessorParts"/>): a body or an expression body.</summary>
+        private static AccessorParts BlockAccessorParts(XsOrigin o)
+        {
+            var a = o.Red<XS.AccessorDeclarationSyntax>();
+            return new AccessorParts
+            {
+                Key = o.Token(a.Keyword),
+                Attributes = o.Attributes<XP.AttributesContext>(a.AttributeLists),
+                Modifiers = a.Modifiers.Count > 0 ? o.Own<XP.AccessorModifiersContext>(XsRole.Modifiers) : null,
+                ExpressionBody = a.ExpressionBody != null ? o.Context<XP.ExpressionContext>(a.ExpressionBody.Expression) : null,
+                StmtBlk = a.Body != null ? o.Context<XP.StatementBlockContext>(a.Body) : null,
+            };
+        }
+
+        private void LowerOperator(XP.Operator_Context context, XsOrigin o)
+        {
+            var op = o.Red<XS.OperatorDeclarationSyntax>();
+            var parts = new OperatorParts
+            {
+                End = o.Context<XP.EosContext>(op.Eos),
+                Attributes = o.Attributes<XP.AttributesContext>(op.AttributeLists),
+                Modifiers = op.Modifiers.Count > 0 ? o.Own<XP.OperatorModifiersContext>(XsRole.Modifiers) : null,
+                ParamList = o.Context<XP.ParameterListContext>(op.ParameterList),
+                ExpressionBody = op.ExpressionBody != null ? o.Context<XP.ExpressionContext>(op.ExpressionBody.Expression) : null,
+                StmtBlk = o.Context<XP.StatementBlockContext>(op.Body),
+            };
+            int kind = o.Token(op.OperatorToken).Type;
+            if (kind == XSharpLexer.IMPLICIT || kind == XSharpLexer.EXPLICIT)
+            {
+                parts.Conversion = o.Context<XP.ConversionOpsContext>(op.OperatorToken);
+            }
+            else
+            {
+                parts.Operation = o.Context<XP.OverloadedOpsContext>(op.OperatorToken);
+            }
+            // >> is one token of the new tree (its second '>' the next stream token) or two
+            parts.Gt = (XsSyntaxKind)op.OperatorToken.RawKind == XsSyntaxKind.RSHIFT ? o.SecondToken(op.OperatorToken) : o.Token(op.SecondGreaterThanToken);
+            PutOperator(context, parts);
         }
 
         #endregion

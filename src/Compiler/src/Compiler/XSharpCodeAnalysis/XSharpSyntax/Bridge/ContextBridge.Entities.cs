@@ -978,7 +978,7 @@ namespace XSharp.Syntax.Bridge
             var ctx = Child(ClassMemberAlternative(parent, member), member, at, XsRole.Member);
             if (ctx is XP.ClsmethodContext || ctx is XP.ClsctorContext || ctx is XP.ClsdtorContext || ctx is XP.NestedClassContext
                 || ctx is XP.NestedStructureContext || ctx is XP.NestedInterfaceContext || ctx is XP.NestedEnumContext
-                || ctx is XP.NestedDelegateContext)
+                || ctx is XP.NestedDelegateContext || ctx is XP.ClsvarsContext || ctx is XP.ClsoperatorContext || ctx is XP.NestedEventContext)
             {
                 Origin(ctx, member, at);
             }
@@ -1084,9 +1084,10 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>classvars: (Attributes=attributes)? Modifiers=classvarModifiers Vars+=classvar (COMMA Vars+=classvar)* eos</c>.</summary>
         private XP.ClassvarsContext Classvars(ParserRuleContext parent, FieldDeclarationSyntax f)
         {
-            var ctx = Enter<XP.ClassvarsContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.ClassvarsContext>(parent), f, at), f, at);
             ctx.Attributes = Attributes(ctx, f.AttributeLists);
-            ctx.Modifiers = TokenSet<XP.ClassvarModifiersContext>(ctx, f.Modifiers);
+            ctx.Modifiers = Child(Origin(TokenSet<XP.ClassvarModifiersContext>(ctx, f.Modifiers), f, at), f, at, XsRole.Modifiers);
             var decls = f.Declarators;
             for (int i = 0; i < decls.Count; i++)
             {
@@ -1094,7 +1095,10 @@ namespace XSharp.Syntax.Bridge
                 {
                     Match(ctx, decls.GetSeparator(i - 1));
                 }
-                var cv = Classvar(ctx, decls[i]!);
+                // a classvar is lowered from its context (the type of the next declarator is propagated to it), registered by its
+                // declarator so that the declaration finds it
+                int cvAt = _pos;
+                var cv = Child(Classvar(ctx, decls[i]!), decls[i]!, cvAt);
                 ctx._classvar = cv;
                 ctx._Vars.Add(cv);
             }

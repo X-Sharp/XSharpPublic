@@ -82,6 +82,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:NormalizeLegacyOperators()
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
+			SELF:ConvertDeclarationTypes()
 			SELF:QuoteIncludeDirectives()
 			SELF:FixCommandMacroArgs()
 			IF SELF:_convertStatement
@@ -113,6 +114,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:NormalizeLegacyOperators()
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
+			SELF:ConvertDeclarationTypes()
 			SELF:QuoteIncludeDirectives()
 			SELF:FixCommandMacroArgs()
 			IF SELF:_convertStatement
@@ -133,6 +135,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:NormalizeLegacyOperators()
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
+			SELF:ConvertDeclarationTypes()
 			SELF:QuoteIncludeDirectives()
 			SELF:FixCommandMacroArgs()
 			IF SELF:_convertStatement
@@ -838,7 +841,7 @@ BEGIN NAMESPACE VFPXPorterLib
 		// logical statement starting at startIndex.
 		PRIVATE METHOD FindLogicalStatementEnd( startIndex AS INT ) AS INT
 			LOCAL i := startIndex AS INT
-			DO WHILE i < SELF:Source:Count .AND. SELF:Source[i]:TrimEnd():EndsWith(";")
+			DO WHILE i < SELF:Source:Count .AND. CodeConverter.IsContinuedLine( SELF:Source[i] )
 				i++
 			ENDDO
 			RETURN Math.Min( i, SELF:Source:Count - 1 )
@@ -882,6 +885,60 @@ BEGIN NAMESPACE VFPXPorterLib
 		// when declaring an array (e.g. "DECLARE MyArray(10)") — that form must be left alone,
 		// so only statements with a standalone "IN" keyword (the DLL form's required clause,
 		// which may itself be on a ";"-continued line) are commented out.
+		/// <summary>
+		/// VFP type names in LPARAMETERS / PARAMETERS / LOCAL / PUBLIC declarations ("tnSize AS Integer") are only
+		/// IntelliSense hints in VFP: nothing is enforced and an omitted parameter is .F.. X# would enforce them (an
+		/// omitted INT parameter is 0) or not know them (Integer, Number...), so they become AS USUAL.
+		/// Continued lines (";") are handled; strings and && comments are left alone.
+		/// </summary>
+		PRIVATE METHOD ConvertDeclarationTypes() AS VOID
+			LOCAL i := 0 AS INT
+			DO WHILE i < SELF:Source:Count
+				VAR trimmed := SELF:Source[i]:TrimStart():ToUpperInvariant()
+				IF StartsWithKeyword( trimmed, "LPARAMETERS" ) .OR. StartsWithKeyword( trimmed, "PARAMETERS" ) .OR. ;
+						StartsWithKeyword( trimmed, "LOCAL" ) .OR. StartsWithKeyword( trimmed, "PUBLIC" )
+					VAR endIndex := SELF:FindLogicalStatementEnd( i )
+					FOR VAR j := i TO endIndex
+						SELF:Source[j] := CodeConverter.ConvertDeclarationTypesInLine( SELF:Source[j] )
+					NEXT
+					i := endIndex + 1
+				ELSE
+					i++
+				ENDIF
+			ENDDO
+
+		PRIVATE STATIC _vfpTypeClause := System.Text.RegularExpressions.Regex{ ;
+			"\bAS\s+(INTEGER|INT|NUMBER|ARRAY|NUMERIC|LOGICAL|BOOLEAN|CHARACTER|STRING|DATE|DATETIME|CURRENCY|DOUBLE|SINGLE|FLOAT|LONG|OBJECT|VARIANT|MEMO|BINARY|BLOB|VARBINARY|VARCHAR|GENERAL)\b(\s+OF\s+[^,;]+)?", ;
+			System.Text.RegularExpressions.RegexOptions.IgnoreCase } AS System.Text.RegularExpressions.Regex
+
+		/// <summary>
+		/// Replaces "AS <VFP type> [OF <library>]" by "AS USUAL" in the code part of one line of a declaration
+		/// (see <see cref="ConvertDeclarationTypes" />). Text in strings or after an && comment is not changed.
+		/// </summary>
+		PUBLIC STATIC METHOD ConvertDeclarationTypesInLine( line AS STRING ) AS STRING
+			IF String.IsNullOrEmpty( line )
+				RETURN line
+			ENDIF
+			// Split off an && comment (outside strings)
+			LOCAL code := line AS STRING
+			LOCAL comment := "" AS STRING
+			LOCAL quote := '\0' AS CHAR
+			FOR VAR k := 0 TO line:Length - 2
+				VAR c := line[k]
+				IF quote != '\0'
+					IF c == quote
+						quote := '\0'
+					ENDIF
+				ELSEIF c == '"' .OR. c == '\'' .OR. c == '['
+					quote := IIF( c == '[', ']', c )
+				ELSEIF c == '&' .AND. line[k+1] == '&'
+					code := line:Substring( 0, k )
+					comment := line:Substring( k )
+					EXIT
+				ENDIF
+			NEXT
+			RETURN _vfpTypeClause:Replace( code, "AS USUAL" ) + comment
+
 		/// <summary>
 		/// VFP accepts "#INCLUDE file.h"; X# needs the file name quoted: "#include ""file.h""".
 		/// An #include of FOXPRO.H is commented out: its constants are defined in XSharp.VFP.

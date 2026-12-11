@@ -1,5 +1,5 @@
 ﻿// TestCodeContinuation.prg
-// Tests for CodeConverter.IsContinuedLine (VFP ";" continuation followed by an && comment)
+// Tests for CodeConverter: IsContinuedLine (";" followed by an && comment) and VFP declaration types
 
 USING System
 USING Microsoft.VisualStudio.TestTools.UnitTesting
@@ -31,6 +31,26 @@ BEGIN NAMESPACE VFPXPorterTest
             Assert.IsFalse( CodeConverter.IsContinuedLine( e"x = \"a && b ;\"" ) )
             Assert.IsTrue( CodeConverter.IsContinuedLine( "x = 'a && b' + ;" ) )
             Assert.IsTrue( CodeConverter.IsContinuedLine( "x = [a && b] + ; && comment" ) )
+
+        [TestMethod];
+        METHOD DeclarationTypesBecomeUsual() AS VOID
+            // VFP type names are hints only (an omitted parameter is .F.): they become AS USUAL
+            Assert.AreEqual( "lparameters tx AS USUAL,ty AS USUAL", CodeConverter.ConvertDeclarationTypesInLine( "lparameters tx as number,ty as Integer" ) )
+            Assert.AreEqual( e"\t, tnSize AS USUAL ;\t\t&& size as integer", CodeConverter.ConvertDeclarationTypesInLine( e"\t, tnSize as Number ;\t\t&& size as integer" ) )
+            Assert.AreEqual( "local loObj AS USUAL, lnX AS USUAL", CodeConverter.ConvertDeclarationTypesInLine( "local loObj as Object of mylib.vcx, lnX as Long" ) )
+            Assert.AreEqual( "lparameters taArray AS USUAL", CodeConverter.ConvertDeclarationTypesInLine( "lparameters taArray as array" ) )
+            // Class names are kept
+            Assert.AreEqual( "local loForm as Form", CodeConverter.ConvertDeclarationTypesInLine( "local loForm as Form" ) )
+
+        [TestMethod];
+        METHOD DeclarationTypesOnContinuedLines() AS VOID
+            // Through the converter: every line of a continued LPARAMETERS, not other statements
+            VAR cvt := CodeConverter{ FALSE, FALSE, FALSE, FALSE, FALSE }
+            cvt:ProcessProcedure( e"lparameters tcAlias as string ;  && the alias\r\n\t, tnCols as Integer\r\nx = y as integer", "test" )
+            VAR result := cvt:ToString()
+            StringAssert.Contains( result, "lparameters tcAlias AS USUAL ;  && the alias" )
+            StringAssert.Contains( result, ", tnCols AS USUAL" )
+            StringAssert.Contains( result, "x = y as integer" )
 
     END CLASS
 

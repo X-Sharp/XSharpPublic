@@ -471,7 +471,7 @@ PARTIAL CLASS SQLParser
 
     PRIVATE METHOD ParsePrimaryExpression() AS SqlExpressionContext
         IF SELF:Eos() .OR. SELF:La1 == XTokenType.RPAREN .OR. SELF:La1 == XTokenType.COMMA .OR. ;
-           SELF:CompareOp() .OR. SELF:CombineOp()
+           SELF:La1 == XTokenType.ALIAS .OR. SELF:CompareOp() .OR. SELF:CombineOp()
             THROW ArgumentException{"Expected expression", "SQLParser"}
         ENDIF
 
@@ -523,7 +523,7 @@ PARTIAL CLASS SQLParser
                 THROW ArgumentException{"Expected expression before SELECT join modifier", "SQLParser"}
             ENDIF
             VAR idTokens := List<XToken>{}
-            DO WHILE SELF:La2 == XTokenType.DOT .AND. SELF:La3 == XTokenType.ID
+            DO WHILE (SELF:La2 == XTokenType.DOT .OR. SELF:La2 == XTokenType.ALIAS) .AND. SELF:La3 == XTokenType.ID
                 idTokens:Add(SELF:ConsumeAndGet())
                 idTokens:Add(SELF:ConsumeAndGet())
             ENDDO

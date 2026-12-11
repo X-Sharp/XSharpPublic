@@ -654,6 +654,115 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void Type_PartsAndMembers()
+        {
+            // a class member is the classmember context of the member's node (role Member); the member's own context is its child
+            var root = Bridge(
+                "BEGIN NAMESPACE N\r\n" +
+                "[System.Serializable];\r\n" +
+                "PUBLIC PARTIAL CLASS A.B<T> INHERIT System.Object IMPLEMENTS System.IDisposable WHERE T IS NEW()\r\n" +
+                "METHOD Dispose() AS VOID\r\n" +
+                "CLASS Inner\r\nEND CLASS\r\n" +
+                "END CLASS\r\n" +
+                "END NAMESPACE\r\n" +
+                "INTERFACE I INHERIT System.IDisposable\r\nEND INTERFACE\r\n" +
+                "RECORD STRUCTURE S(X AS INT) IMPLEMENTS System.ICloneable\r\nEND STRUCTURE\r\n");
+            var ns = All<XP.Namespace_Context>(root).Single();
+            var on = ns.XsOrigin!;
+            var n = on.Red<NamespaceDeclarationSyntax>();
+            Assert.Same(ns.Name, on.Context<XP.NameContext>(n.Name));
+            Assert.Same(ns.e, on.Context<XP.EosContext>(n.Eos));
+            Assert.Same(ns._Entities[0], on.Context<XP.EntityContext>(n.Members[0], XsRole.Member));
+
+            var ctx = All<XP.Class_Context>(root).First();
+            var o = ctx.XsOrigin!;
+            var t = o.Red<TypeDeclarationSyntax>();
+            Assert.Same(ns._Entities[0], ctx.Parent);
+            Assert.Same(ctx.C, o.Token(t.Keyword));
+            Assert.Same(ctx.Attributes, o.Attributes<XP.AttributesContext>(t.AttributeLists));
+            Assert.Same(ctx.Modifiers, o.Own<XP.ClassModifiersContext>(XsRole.Modifiers));
+            Assert.Same(o.Green, ctx.Modifiers.XsOrigin!.Green);
+            Assert.Same(ctx.Namespace, o.Context<XP.NameDotContext>(t.NamePrefix!));
+            Assert.Same(ctx.Id, o.Context<XP.IdentifierContext>(t.Identifier));
+            Assert.Same(ctx.TypeParameters, o.Context<XP.TypeparametersContext>(t.TypeParameterList!));
+            Assert.Same(ctx.BaseType, o.Context<XP.DatatypeContext>(t.BaseTypes[0]));
+            Assert.Same(ctx._Implements[0], o.Context<XP.DatatypeContext>(t.Interfaces[0]));
+            Assert.Same(ctx._ConstraintsClauses[0], o.Context<XP.TypeparameterconstraintsclauseContext>(t.ConstraintClauses[0]));
+            Assert.Same(ctx.e, o.Context<XP.EosContext>(t.Eos));
+            Assert.Equal(2, ctx._Members.Count);
+            var method = Assert.IsType<XP.ClsmethodContext>(ctx._Members[0]);
+            Assert.Same(method, o.Context<XP.ClassmemberContext>(t.Members[0], XsRole.Member));
+            Assert.Same(method.Member, o.Context<XP.MethodContext>(t.Members[0]));
+            Assert.Same(method.Member, method.XsOrigin!.Own<XSharpParserRuleContext>(XsRole.Node));
+            var nested = Assert.IsType<XP.NestedClassContext>(ctx._Members[1]);
+            Assert.Same(nested.Member, o.Context<XP.Class_Context>(t.Members[1]));
+
+            var i = All<XP.Interface_Context>(root).Single();
+            var oi = i.XsOrigin!;
+            Assert.Null(i.Modifiers);
+            Assert.Same(i._Parents[0], oi.Context<XP.DatatypeContext>(oi.Red<TypeDeclarationSyntax>().BaseTypes[0]));
+
+            var s = All<XP.Structure_Context>(root).Single();
+            var os = s.XsOrigin!;
+            var ts = os.Red<TypeDeclarationSyntax>();
+            Assert.Same(s.R, os.Token(ts.RecordKeyword));
+            Assert.Same(s.S, os.Token(ts.Keyword));
+            Assert.Same(s.ParamList, os.Context<XP.ParameterListContext>(ts.ParameterList!));
+            Assert.Same(s._Implements[0], os.Context<XP.DatatypeContext>(ts.Interfaces[0]));
+        }
+
+        [Fact]
+        public void DelegateEnumUsing_Parts()
+        {
+            var root = Bridge(
+                "USING SC := System.Console\r\n" +
+                "USING STATIC System.Math\r\n" +
+                "INTERNAL DELEGATE D<T>(a AS T) AS T WHERE T IS STRUCT\r\n" +
+                "DELEGATE L(a, b) CLIPPER\r\n" +
+                "ENUM E AS BYTE\r\n[System.Obsolete];\r\nA := 1\r\nB\r\nEND ENUM\r\n");
+            var usings = All<XP.Using_Context>(root).ToList();
+            var ou = usings[0].XsOrigin!;
+            var u = ou.Red<UsingDirectiveSyntax>();
+            Assert.Same(usings[0].Alias, ou.Context<XP.IdentifierNameContext>(u.Alias!));
+            Assert.Same(usings[0].Name, ou.Context<XP.NameContext>(u.Name));
+            Assert.Same(usings[1].Static, usings[1].XsOrigin!.Token(usings[1].XsOrigin!.Red<UsingDirectiveSyntax>().StaticKeyword));
+            Assert.Null(usings[1].Alias);
+
+            var delegates = All<XP.Delegate_Context>(root).ToList();
+            var d = delegates[0];
+            var od = d.XsOrigin!;
+            var dd = od.Red<DelegateDeclarationSyntax>();
+            Assert.Same(d.D, od.Token(dd.DelegateKeyword));
+            Assert.Same(d.Modifiers, od.Own<XP.ClassModifiersContext>(XsRole.Modifiers));
+            Assert.Same(d.Id, od.Context<XP.IdentifierContext>(dd.Identifier));
+            Assert.Same(d.TypeParameters, od.Context<XP.TypeparametersContext>(dd.TypeParameterList!));
+            Assert.Same(d.ParamList, od.Context<XP.ParameterListContext>(dd.ParameterList!));
+            Assert.Same(d.Type, od.Context<XP.DatatypeContext>(dd.ReturnType!));
+            Assert.Same(d._ConstraintsClauses[0], od.Context<XP.TypeparameterconstraintsclauseContext>(dd.ConstraintClauses[0]));
+            Assert.Same(d.e, od.Token(dd.Eos));
+            var l = delegates[1];
+            var ol = l.XsOrigin!;
+            Assert.Null(l.Type);
+            Assert.Same(l.CallingConvention, ol.Context<XP.CallingconventionContext>(ol.Red<DelegateDeclarationSyntax>().CallingConvention!));
+            Assert.Same(ol.Green, l.CallingConvention.XsOrigin!.Green);
+
+            var e = All<XP.Enum_Context>(root).Single();
+            var oe = e.XsOrigin!;
+            var en = oe.Red<EnumDeclarationSyntax>();
+            Assert.Same(e.Type, oe.Context<XP.DatatypeContext>(en.BaseType!));
+            Assert.Same(e.e, oe.Context<XP.EosContext>(en.Eos));
+            Assert.Equal(2, e._Members.Count);
+            var m = e._Members[0];
+            var om = m.XsOrigin!;
+            var em = om.Red<EnumMemberDeclarationSyntax>();
+            Assert.Same(m, oe.Context<XP.EnummemberContext>(en.Members[0]));
+            Assert.Same(m.Attributes, om.Attributes<XP.AttributesContext>(em.AttributeLists));
+            Assert.Same(m.Id, om.Context<XP.IdentifierContext>(em.Identifier));
+            Assert.Same(m.Expr, om.Context<XP.ExpressionContext>(em.Value!));
+            Assert.Null(e._Members[1].Expr);
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

@@ -50,10 +50,11 @@ namespace XSharp.Syntax.Bridge
             return src;
         }
 
-        /// <summary>XSharp.g4 <c>entity</c>.</summary>
+        /// <summary>XSharp.g4 <c>entity</c>, registered by its declaration: a namespace lowered from the new tree reads it from there.</summary>
         private XP.EntityContext Entity(ParserRuleContext parent, MemberDeclarationSyntax member)
         {
-            var entity = Enter<XP.EntityContext>(parent);
+            int at = _pos;
+            var entity = Child(Enter<XP.EntityContext>(parent), member, at, XsRole.Member);
             switch (member)
             {
                 case UsingDirectiveSyntax u:
@@ -374,17 +375,20 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>using_: (Global=GLOBAL)? USING (Static=STATIC)? (Unsafe=UNSAFE)? (Alias=identifierName Op=assignoperator)? Name=name EOS</c>.</summary>
         private void Using(ParserRuleContext parent, UsingDirectiveSyntax u)
         {
-            var ctx = Enter<XP.Using_Context>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.Using_Context>(parent), u, at), u, at);
             ctx.Global = MatchOpt(ctx, u.GlobalKeyword);
             Match(ctx, u.UsingKeyword);
             ctx.Static = MatchOpt(ctx, u.StaticKeyword);
             ctx.Unsafe = MatchOpt(ctx, u.UnsafeKeyword);
             if (u.Alias != null)
             {
-                ctx.Alias = IdentifierName(ctx, u.Alias);
+                int aliasAt = _pos;
+                ctx.Alias = Child(IdentifierName(ctx, u.Alias), u.Alias, aliasAt);
                 ctx.Op = AssignOperator(ctx, u.AliasAssignToken);
             }
-            ctx.Name = Name(ctx, u.Name);
+            int nameAt = _pos;
+            ctx.Name = Child(Name(ctx, u.Name), u.Name, nameAt);
             Match(ctx, u.Eos);
             Exit(ctx);
         }
@@ -546,11 +550,13 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private void Namespace(ParserRuleContext parent, NamespaceDeclarationSyntax n)
         {
-            var ctx = Enter<XP.Namespace_Context>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.Namespace_Context>(parent), n, at), n, at);
             MatchOpt(ctx, n.BeginKeyword);
             Match(ctx, n.NamespaceKeyword);
-            ctx.Name = Name(ctx, n.Name);
-            ctx.e = Eos(ctx, n.Eos);
+            int nameAt = _pos;
+            ctx.Name = Child(Name(ctx, n.Name), n.Name, nameAt);
+            ctx.e = ChildEos(ctx, n.Eos);
             foreach (var member in n.Members)
             {
                 Unit(ctx, member, () => Entity(ctx, member), entity =>
@@ -762,17 +768,15 @@ namespace XSharp.Syntax.Bridge
             {
                 throw Gap("type", "no END");
             }
+            int at = _pos;
             switch (t.Kind)
             {
                 case XsSyntaxKind.ClassDeclaration:
                 case XsSyntaxKind.RecordDeclaration:
                     {
-                        var ctx = Enter<XP.Class_Context>(parent);
+                        var ctx = Child(Origin(Enter<XP.Class_Context>(parent), t, at), t, at);
                         ctx.Attributes = Attributes(ctx, t.AttributeLists);
-                        if (t.Modifiers.Count > 0)
-                        {
-                            ctx.Modifiers = TokenSet<XP.ClassModifiersContext>(ctx, t.Modifiers);
-                        }
+                        ctx.Modifiers = TypeModifiers(ctx, t, t.Modifiers, at);
                         if (Present(t.RecordKeyword))
                         {
                             ctx.R = Match(ctx, t.RecordKeyword);
@@ -781,11 +785,8 @@ namespace XSharp.Syntax.Bridge
                         {
                             ctx.C = Match(ctx, t.Keyword);
                         }
-                        if (t.NamePrefix != null)
-                        {
-                            ctx.Namespace = NameDot(ctx, t.NamePrefix, t.NamePrefixDot);
-                        }
-                        ctx.Id = Identifier(ctx, t.Identifier);
+                        ctx.Namespace = TypeNamePrefix(ctx, t.NamePrefix, t.NamePrefixDot);
+                        ctx.Id = ChildIdentifier(ctx, t.Identifier);
                         if (t.TypeParameterList != null)
                         {
                             ctx.TypeParameters = TypeParameters(ctx, t.TypeParameterList);
@@ -801,25 +802,15 @@ namespace XSharp.Syntax.Bridge
                             {
                                 throw Gap("class_", "base type count");
                             }
-                            ctx.BaseType = Datatype(ctx, t.BaseTypes[0]!);
+                            ctx.BaseType = ChildDatatype(ctx, t.BaseTypes[0]!);
                         }
                         if (Present(t.ImplementsKeyword))
                         {
                             Match(ctx, t.ImplementsKeyword);
-                            var impl = t.Interfaces;
-                            for (int i = 0; i < impl.Count; i++)
-                            {
-                                if (i > 0)
-                                {
-                                    Match(ctx, impl.GetSeparator(i - 1));
-                                }
-                                var dt = Datatype(ctx, impl[i]!);
-                                ctx._datatype = dt;
-                                ctx._Implements.Add(dt);
-                            }
+                            TypeList(ctx, t.Interfaces, ctx._Implements, dt => ctx._datatype = dt);
                         }
                         ConstraintClauses(ctx, t.ConstraintClauses, ctx._ConstraintsClauses, c => ctx._typeparameterconstraintsclause = c);
-                        ctx.e = Eos(ctx, t.Eos);
+                        ctx.e = ChildEos(ctx, t.Eos);
                         Members(ctx, t.Members, ctx._Members, m => ctx._classmember = m);
                         Match(ctx, t.End!.EndKeyword);
                         var trailing = t.End.TrailingToken;
@@ -836,19 +827,13 @@ namespace XSharp.Syntax.Bridge
                     }
                 case XsSyntaxKind.StructureDeclaration:
                     {
-                        var ctx = Enter<XP.Structure_Context>(parent);
+                        var ctx = Child(Origin(Enter<XP.Structure_Context>(parent), t, at), t, at);
                         ctx.Attributes = Attributes(ctx, t.AttributeLists);
-                        if (t.Modifiers.Count > 0)
-                        {
-                            ctx.Modifiers = TokenSet<XP.ClassModifiersContext>(ctx, t.Modifiers);
-                        }
+                        ctx.Modifiers = TypeModifiers(ctx, t, t.Modifiers, at);
                         ctx.R = MatchOpt(ctx, t.RecordKeyword);
                         ctx.S = Match(ctx, t.Keyword);
-                        if (t.NamePrefix != null)
-                        {
-                            ctx.Namespace = NameDot(ctx, t.NamePrefix, t.NamePrefixDot);
-                        }
-                        ctx.Id = Identifier(ctx, t.Identifier);
+                        ctx.Namespace = TypeNamePrefix(ctx, t.NamePrefix, t.NamePrefixDot);
+                        ctx.Id = ChildIdentifier(ctx, t.Identifier);
                         if (t.TypeParameterList != null)
                         {
                             ctx.TypeParameters = TypeParameters(ctx, t.TypeParameterList);
@@ -864,20 +849,10 @@ namespace XSharp.Syntax.Bridge
                         if (Present(t.ImplementsKeyword))
                         {
                             Match(ctx, t.ImplementsKeyword);
-                            var impl = t.Interfaces;
-                            for (int i = 0; i < impl.Count; i++)
-                            {
-                                if (i > 0)
-                                {
-                                    Match(ctx, impl.GetSeparator(i - 1));
-                                }
-                                var dt = Datatype(ctx, impl[i]!);
-                                ctx._datatype = dt;
-                                ctx._Implements.Add(dt);
-                            }
+                            TypeList(ctx, t.Interfaces, ctx._Implements, dt => ctx._datatype = dt);
                         }
                         ConstraintClauses(ctx, t.ConstraintClauses, ctx._ConstraintsClauses, c => ctx._typeparameterconstraintsclause = c);
-                        ctx.e = Eos(ctx, t.Eos);
+                        ctx.e = ChildEos(ctx, t.Eos);
                         Members(ctx, t.Members, ctx._Members, m => ctx._classmember = m);
                         Match(ctx, t.End!.EndKeyword);
                         Match(ctx, t.End.TrailingToken);
@@ -886,18 +861,12 @@ namespace XSharp.Syntax.Bridge
                     }
                 case XsSyntaxKind.InterfaceDeclaration:
                     {
-                        var ctx = Enter<XP.Interface_Context>(parent);
+                        var ctx = Child(Origin(Enter<XP.Interface_Context>(parent), t, at), t, at);
                         ctx.Attributes = Attributes(ctx, t.AttributeLists);
-                        if (t.Modifiers.Count > 0)
-                        {
-                            ctx.Modifiers = TokenSet<XP.ClassModifiersContext>(ctx, t.Modifiers);
-                        }
+                        ctx.Modifiers = TypeModifiers(ctx, t, t.Modifiers, at);
                         ctx.I = Match(ctx, t.Keyword);
-                        if (t.NamePrefix != null)
-                        {
-                            ctx.Namespace = NameDot(ctx, t.NamePrefix, t.NamePrefixDot);
-                        }
-                        ctx.Id = Identifier(ctx, t.Identifier);
+                        ctx.Namespace = TypeNamePrefix(ctx, t.NamePrefix, t.NamePrefixDot);
+                        ctx.Id = ChildIdentifier(ctx, t.Identifier);
                         if (t.TypeParameterList != null)
                         {
                             ctx.TypeParameters = TypeParameters(ctx, t.TypeParameterList);
@@ -916,19 +885,10 @@ namespace XSharp.Syntax.Bridge
                                 throw Gap("interface_", "parent keyword");
                             }
                             Match(ctx, keyword);
-                            for (int i = 0; i < parents.Count; i++)
-                            {
-                                if (i > 0)
-                                {
-                                    Match(ctx, parents.GetSeparator(i - 1));
-                                }
-                                var dt = Datatype(ctx, parents[i]!);
-                                ctx._datatype = dt;
-                                ctx._Parents.Add(dt);
-                            }
+                            TypeList(ctx, parents, ctx._Parents, dt => ctx._datatype = dt);
                         }
                         ConstraintClauses(ctx, t.ConstraintClauses, ctx._ConstraintsClauses, c => ctx._typeparameterconstraintsclause = c);
-                        ctx.e = Eos(ctx, t.Eos);
+                        ctx.e = ChildEos(ctx, t.Eos);
                         Members(ctx, t.Members, ctx._Members, m => ctx._classmember = m);
                         Match(ctx, t.End!.EndKeyword);
                         Match(ctx, t.End.TrailingToken);
@@ -937,6 +897,61 @@ namespace XSharp.Syntax.Bridge
                     }
                 default:
                     throw Gap(t, "type kind");
+            }
+        }
+
+        /// <summary>
+        /// The <c>classModifiers</c> of a type, delegate or enum, null without modifiers: built from the declaration node, whose
+        /// modifier tokens are a slot without a node of its own.
+        /// </summary>
+        private XP.ClassModifiersContext? TypeModifiers(ParserRuleContext parent, GreenNode declaration,
+            CoreSyntax.SyntaxList<XsGreenToken> modifiers, int at)
+        {
+            if (modifiers.Count == 0)
+            {
+                return null;
+            }
+            return Child(Origin(TokenSet<XP.ClassModifiersContext>(parent, modifiers), declaration, at), declaration, at, XsRole.Modifiers);
+        }
+
+        /// <summary>The <c>Namespace=nameDot</c> prefix of a type name (<c>CLASS A.B.C</c>), null without one; registered by its name.</summary>
+        private XP.NameDotContext? TypeNamePrefix(ParserRuleContext parent, NameSyntax? prefix, XsGreenToken? dot)
+        {
+            if (prefix == null)
+            {
+                return null;
+            }
+            int at = _pos;
+            return Child(NameDot(parent, prefix, dot), prefix, at);
+        }
+
+        /// <summary>An identifier child of a lowered family, registered by its token.</summary>
+        private XP.IdentifierContext ChildIdentifier(ParserRuleContext parent, XsGreenToken? token)
+        {
+            int at = _pos;
+            return Child(Identifier(parent, token), token!, at);
+        }
+
+        /// <summary>A datatype child of a lowered family.</summary>
+        private XP.DatatypeContext ChildDatatype(ParserRuleContext parent, TypeSyntax type)
+        {
+            int at = _pos;
+            return Child(Datatype(parent, type), type, at);
+        }
+
+        /// <summary>The comma separated base types or interfaces of a type, each a datatype child.</summary>
+        private void TypeList(ParserRuleContext parent, CoreSyntax.SeparatedSyntaxList<TypeSyntax> types, IList<XP.DatatypeContext> list,
+            Action<XP.DatatypeContext> last)
+        {
+            for (int i = 0; i < types.Count; i++)
+            {
+                if (i > 0)
+                {
+                    Match(parent, types.GetSeparator(i - 1));
+                }
+                var dt = ChildDatatype(parent, types[i]!);
+                last(dt);
+                list.Add(dt);
             }
         }
 
@@ -953,8 +968,24 @@ namespace XSharp.Syntax.Bridge
             }
         }
 
-        /// <summary>XSharp.g4 <c>classmember</c>.</summary>
+        /// <summary>
+        /// XSharp.g4 <c>classmember</c>, registered by its declaration: a type lowered from the new tree reads its members from
+        /// there. The alternatives whose member is lowered from the new tree are lowered themselves.
+        /// </summary>
         private XP.ClassmemberContext ClassMember(ParserRuleContext parent, MemberDeclarationSyntax member)
+        {
+            int at = _pos;
+            var ctx = Child(ClassMemberAlternative(parent, member), member, at, XsRole.Member);
+            if (ctx is XP.ClsmethodContext || ctx is XP.ClsctorContext || ctx is XP.ClsdtorContext || ctx is XP.NestedClassContext
+                || ctx is XP.NestedStructureContext || ctx is XP.NestedInterfaceContext || ctx is XP.NestedEnumContext
+                || ctx is XP.NestedDelegateContext)
+            {
+                Origin(ctx, member, at);
+            }
+            return ctx;
+        }
+
+        private XP.ClassmemberContext ClassMemberAlternative(ParserRuleContext parent, MemberDeclarationSyntax member)
         {
             switch (member)
             {

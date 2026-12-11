@@ -217,11 +217,6 @@ FUNCTION MEMORY( )
 RETURN NIL
 
 [Obsolete( "This function will not be supported" )];
-[FoxProFunction("MESSAGE", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.High)];
-FUNCTION MESSAGE( )
-RETURN NIL
-
-[Obsolete( "This function will not be supported" )];
 [FoxProFunction("MROW", FoxFunctionCategory.UIAndWindow, FoxEngine.UI, FoxFunctionStatus.NotSupported, FoxCriticality.Medium)];
 FUNCTION MROW( )
 RETURN NIL
@@ -234,11 +229,6 @@ RETURN NIL
 [Obsolete( "This function will not be supported" )];
 [FoxProFunction("OBJTOCLIENT", FoxFunctionCategory.UIAndWindow, FoxEngine.UI, FoxFunctionStatus.NotSupported, FoxCriticality.Medium)];
 FUNCTION OBJTOCLIENT( )
-RETURN NIL
-
-[Obsolete( "This function will not be supported" )];
-[FoxProFunction("ON", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.High)];
-FUNCTION ON( )
 RETURN NIL
 
 [Obsolete( "This function will not be supported" )];

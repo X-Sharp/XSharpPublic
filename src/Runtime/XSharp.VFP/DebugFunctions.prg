@@ -48,6 +48,18 @@ FUNCTION Program( nLevel, lShowSignature) AS USUAL CLIPPER
     endif
     return ""
 
+/// <include file="VFPRuntimeDocs.xml" path="Runtimefunctions/message/*" />
+// In X#: the runtime does not keep VFP's "last error" yet, so MESSAGE() and MESSAGE(1) return an empty string.
+[FoxProFunction("MESSAGE", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.LanguageCore, FoxFunctionStatus.Partial, FoxCriticality.High)];
+FUNCTION Message( nExpression := NIL AS USUAL ) AS STRING
+    RETURN ""
+
+/// <include file="VFPRuntimeDocs.xml" path="Runtimefunctions/on/*" />
+// In X#: ON ERROR, ON KEY, ON SHUTDOWN... are not supported, so no command is ever set and ON() returns an empty string.
+[FoxProFunction("ON", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.LanguageCore, FoxFunctionStatus.Partial, FoxCriticality.High)];
+FUNCTION On( cOnCommand AS STRING, cKeyLabelName := "" AS STRING ) AS STRING
+    RETURN ""
+
 /// <include file="VFPDocs.xml" path="Runtimefunctions/lineno/*" />
 [FoxProFunction("LINENO", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Low)];
 FUNCTION LineNo(nPos := 0 AS USUAL) AS LONG

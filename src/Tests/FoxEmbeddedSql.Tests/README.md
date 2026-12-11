@@ -65,9 +65,14 @@ a customer referenced by an order. VFP reopened the database and read an
 unrelated customer field edited by X#.
 
 Cascades, self-relations, expression keys, custom triggers, and stored
-procedure execution remain outside this support. Each check observes the
-related table at the time of the write. It does not provide a transaction
-across tables or processes.
+procedure execution remain outside this support.
+
+DBFVFP checks these rules when editing records and rechecks the final staged
+changes before the outermost transaction commits. The commit combines staged
+changes with the latest committed records. It holds the affected structural
+CDX locks through publication or recovery. Ordinary DBFVFP writes use the
+same locking protocol, including when a pending deletion is flushed. Writers
+in separate X# processes must use the same CDX locking mode.
 
 ## String equality with SET ANSI and SET EXACT
 

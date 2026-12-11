@@ -93,6 +93,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SmallerLeftHash", { warmup, runs => SmallerLeftHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertSmall", { warmup, runs => RestrictInsertBenchmark(100, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRiCommit", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionBatchCommit", { warmup, runs => TransactionBatchCommitBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionCdxRebase", { warmup, runs => TransactionCdxRebaseBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionReindex", { warmup, runs => TransactionReindexBenchmark(warmup, runs) }})
@@ -558,7 +559,7 @@ FUNCTION DeleteMultiSourceHashBenchmark(warmups AS INT, iterations AS INT) AS VO
     RETURN
 
 
-FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations AS INT) AS VOID
+FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations AS INT, transactional := FALSE AS LOGIC) AS VOID
     VAR databasePath := System.IO.Path.Combine(SetDefault(), "ri_bench.dbc")
     IF !XSharp.RDD.Dbc.Create(databasePath) .OR. !XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE)
         THROW InvalidOperationException{"Could not create RI benchmark database"}
@@ -580,8 +581,13 @@ FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations A
                 THROW InvalidOperationException{"Could not reopen RI benchmark child"}
             ENDIF
         ENDIF
+        VAR initialCount := (INT)RecCount("ri_child")
         VAR samples := List<REAL8>{}
+        VAR commitSamples := List<REAL8>{}
         FOR LOCAL run := 1 AS INT TO warmups + iterations
+            IF transactional
+                BEGIN TRANSACTION
+            ENDIF
             VAR timer := Stopwatch.StartNew()
             FOR LOCAL row := 1 AS INT TO 1000
                 INSERT INTO ri_child VALUES (parentRows)
@@ -590,8 +596,22 @@ FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations A
             IF run > warmups
                 samples:Add(timer:Elapsed.TotalMilliseconds)
             ENDIF
+            IF transactional
+                timer:Restart()
+                END TRANSACTION
+                timer:Stop()
+                IF run > warmups
+                    commitSamples:Add(timer:Elapsed.TotalMilliseconds)
+                ENDIF
+            ENDIF
         NEXT
+        IF (INT)RecCount("ri_child") != initialCount + 1000 * (warmups + iterations)
+            THROW InvalidOperationException{"Incorrect RI benchmark row count"}
+        ENDIF
         Console.WriteLine(i"  parents {parentRows}, restrict {enabled}, median {SampleMedian(samples):F3} ms per 1000 inserts")
+        IF transactional
+            Console.WriteLine(i"  parents {parentRows}, restrict {enabled}, median commit {SampleMedian(commitSamples):F3} ms")
+        ENDIF
     NEXT
     RETURN
 

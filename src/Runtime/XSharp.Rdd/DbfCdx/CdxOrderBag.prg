@@ -734,7 +734,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL METHOD ReadDiskRootVersionDirect(requireValid := FALSE AS LOGIC) AS DWORD
             VAR buffer := BYTE[]{CDXPAGE_SIZE}
             IF SELF:_stream != NULL .AND. SELF:_stream:SafeReadAt(0, buffer, buffer:Length)
-                RETURN BitConverter.ToUInt32(buffer, 8)
+                RETURN CdxFileHeader.ReadRootVersion(buffer)
             ENDIF
             IF requireValid
                 THROW IOException{"Could not read the CDX root version: " + SELF:FullPath}
@@ -989,6 +989,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             END LOCK
             RETURN TRUE
 
+
+        INTERNAL METHOD RefreshRiView() AS VOID
+            VAR overlay := SELF:GetActiveTxnOverlay(FALSE)
+            IF overlay != NULL
+                SELF:SyncOverlayGeneration(overlay)
+            ENDIF
+            RETURN
 
         // RI can probe a parent while the child holds its own write lock.
         // Do not wait on a lock that may in turn depend on that child lock.

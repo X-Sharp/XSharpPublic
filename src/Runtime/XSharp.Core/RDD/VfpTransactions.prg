@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -24,6 +24,14 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD CompleteCommit() AS VOID
         METHOD OnRollbackLevel(level AS INT) AS VOID
         METHOD DiscardOnClose() AS VOID
+    END INTERFACE
+
+    /// <summary>Optional referential integrity checks performed under the commit locks.</summary>
+    INTERFACE IVfpRiTransactionParticipant
+        PROPERTY PreparedRdd AS IRdd GET
+        METHOD PrepareRiCommit(gates AS SortedDictionary<STRING, Action>, locks AS SortedDictionary<STRING, Action>, ;
+            targets AS Dictionary<STRING, IRdd>) AS VOID
+        METHOD ValidateCommit() AS VOID
     END INTERFACE
 
     /// <summary>RDD capability interface for VFP transaction coordination.</summary>
@@ -143,13 +151,29 @@ BEGIN NAMESPACE XSharp.RDD
             VAR participants := SELF:_participants:Values:OrderBy({participant => participant:CanonicalPath}, StringComparer.OrdinalIgnoreCase):ToArray()
             VAR prepared := List<IVfpTransactionParticipant>{participants:Length}
             VAR locks := SortedDictionary<STRING, Action>{StringComparer.OrdinalIgnoreCase}
+            VAR gates := SortedDictionary<STRING, Action>{StringComparer.OrdinalIgnoreCase}
+            VAR targets := Dictionary<STRING, IRdd>{StringComparer.OrdinalIgnoreCase}
+            VAR validators := List<IVfpRiTransactionParticipant>{}
             TRY
                 FOREACH VAR participant IN participants
                     prepared:Add(participant)
                     participant:PrepareCommit(locks)
+                    IF participant IS IVfpRiTransactionParticipant VAR validator
+                        targets:Add(participant:CanonicalPath, validator:PreparedRdd)
+                        validators:Add(validator)
+                    ENDIF
+                NEXT
+                FOREACH VAR validator IN validators
+                    validator:PrepareRiCommit(gates, locks, targets)
+                NEXT
+                FOREACH VAR reserve IN gates:Values
+                    reserve()
                 NEXT
                 FOREACH VAR acquire IN locks:Values
                     acquire()
+                NEXT
+                FOREACH VAR validator IN validators
+                    validator:ValidateCommit()
                 NEXT
             CATCH
                 SELF:AbortPreparedParticipants(prepared)
@@ -197,8 +221,9 @@ BEGIN NAMESPACE XSharp.RDD
                 FOR VAR index := SELF:_pendingRecovery:Length - 1 DOWNTO 0
                     SELF:_pendingRecovery[index]:RestoreCommit()
                 NEXT
-                SELF:AbortPreparedParticipants(List<IVfpTransactionParticipant>{SELF:_pendingRecovery})
+                VAR recovered := SELF:_pendingRecovery
                 SELF:_pendingRecovery := NULL
+                SELF:AbortPreparedParticipants(List<IVfpTransactionParticipant>{recovered})
             ENDIF
             SELF:DiscardOpenWorkareas(session)
             VAR participants := List<IVfpTransactionParticipant>{SELF:_participants:Values}

@@ -47,6 +47,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
     INTERNAL PROPERTY RootVersion AS DWORD GET SELF:_GetDWordLE(CDXFILEHEADER_VERSION) SET SELF:_SetDWordLE(CDXFILEHEADER_VERSION, value)
 
+    INTERNAL STATIC METHOD ReadRootVersion(buffer AS BYTE[]) AS DWORD
+        RETURN ReadDWordLE(buffer, CDXFILEHEADER_VERSION)
+
         METHOD Initialize() AS VOID
             SELF:FreeList   := 0
             SELF:KeySize    := 10

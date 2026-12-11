@@ -411,7 +411,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
             enddo
             RETURN SELF:_oRdd:RecNo
-        PRIVATE METHOD _getNextKey(moveDirection AS SkipDirection ) AS DWORD
+        PRIVATE METHOD _getNextKey(moveDirection AS SkipDirection, repairBranches := TRUE AS LOGIC) AS DWORD
             LOCAL page  AS CdxTreePage
             LOCAL node  AS CdxPageNode
             // No page loaded ?
@@ -425,7 +425,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:CurrentStack:Pos++
                 node:Pos := SELF:CurrentStack:Pos
                 IF node:Pos < page:NumKeys .AND. node:ChildPageNo != 0
-                    RETURN SELF:_locate(NULL, 0, SearchMode.Top, node:ChildPageNo,0)
+                    RETURN SELF:_locate(NULL, 0, SearchMode.Top, node:ChildPageNo, 0, repairBranches)
                 ENDIF
                 // Once we are at the bottom level then we simply skip forward using the Right Pointers
                 IF SELF:CurrentStack:Pos == page:NumKeys
@@ -438,13 +438,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         VAR rightPtr := page:RightPtr
                         VAR newpage := SELF:GetPage(rightPtr)
 
-                        SELF:Stack:Replace(page, newpage, 0)
                         // Normally we should not find empty pages, but if we do, we simply skip them.
                         DO WHILE newpage:NumKeys == 0 .AND. newpage:HasRight
                             rightPtr := newpage:RightPtr
                             newpage := SELF:GetPage(rightPtr)
                         ENDDO
                         IF newpage:NumKeys > 0
+                            SELF:Stack:Replace(page, newpage, 0)
                             node    := newpage[0]
                             SELF:_saveCurrentRecord(node)
                             RETURN node:Recno
@@ -466,7 +466,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 RETURN node:Recno
             ENDIF
             IF node:ChildPageNo != 0
-                RETURN SELF:_locate(NULL, 0, SearchMode.Bottom, node:ChildPageNo,0)
+                RETURN SELF:_locate(NULL, 0, SearchMode.Bottom, node:ChildPageNo, 0, repairBranches)
             ENDIF
             IF SELF:CurrentStack:Pos == 0
                 IF page:HasLeft
@@ -478,7 +478,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:ClearStack()
                     RETURN 0
                 ENDIF
-                RETURN SELF:_getNextKey(SkipDirection.Backward)
+                RETURN SELF:_getNextKey(SkipDirection.Backward, repairBranches)
             ENDIF
             SELF:CurrentStack:Pos--
             node:Pos := SELF:CurrentStack:Pos
@@ -896,7 +896,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                RETURN isFixed
 
 
-        PRIVATE METHOD _locate(keyBuffer AS BYTE[] , keyLength AS LONG , searchMode AS SearchMode , pageOffset AS DWORD, recNo AS DWORD) AS DWORD
+        PRIVATE METHOD _locate(keyBuffer AS BYTE[] , keyLength AS LONG , searchMode AS SearchMode , pageOffset AS DWORD, recNo AS DWORD, ;
+                repairBranches := TRUE AS LOGIC) AS DWORD
             LOCAL foundPos  AS WORD
             LOCAL page      AS CdxTreePage
             LOCAL nodeCount AS WORD
@@ -910,6 +911,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             //Load the page at pageOffset
             page := SELF:GetPage(pageOffset)
             IF page == NULL
+                IF !repairBranches
+                    THROW System.IO.IOException{"Could not read the CDX page for tag " + SELF:OrderName}
+                ENDIF
                 SELF:ClearStack()
                 RETURN 0
             ENDIF
@@ -919,6 +923,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                _DebOut32("DBFCDX Detected empty page "+ page:PageNoX)
             ENDIF
             IF (nodeCount == 0 .AND. page IS CdxBranchPage VAR branch)
+               IF !repairBranches
+                   THROW System.IO.IOException{"Empty CDX branch for tag " + SELF:OrderName}
+               ENDIF
                VAR isFixed := SELF:FixBrokenBranches(branch)
                IF ! isFixed
                   SELF:_UpdateError(NULL, "CdxTag._locate","Found Branch Page with 0 keys and no Siblings")
@@ -996,7 +1003,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             // Add info in the stack
 
             IF atEOF .AND. searchMode != SearchMode.Bottom
-                SELF:_locateKey(NULL, 0, SearchMode.Bottom,0)
+                IF repairBranches
+                    SELF:_locateKey(NULL, 0, SearchMode.Bottom,0)
+                ENDIF
                 RETURN 0
             ENDIF
 
@@ -1005,7 +1014,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 #ifdef TESTCDX
                     //bPage:ValidateLevel()
                 #endif
-                RETURN SELF:_locate(keyBuffer, keyLength, searchMode, node:ChildPageNo,recNo)
+                RETURN SELF:_locate(keyBuffer, keyLength, searchMode, node:ChildPageNo, recNo, repairBranches)
             ENDIF
 
             IF foundPos < nodeCount .AND. foundPos >= 0

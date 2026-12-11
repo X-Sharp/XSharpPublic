@@ -1,4 +1,4 @@
-// TransactionTests.prg
+﻿// TransactionTests.prg
 //
 // Comprehensive VFP 9-compatible transaction tests.
 
@@ -422,6 +422,276 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 DbGoTo(1)
                 XunitAssert.Throws<XSharp.RDD.RddError>({ => DbDelete() })
             }, disableOptimizations)
+            RETURN
+
+        PRIVATE STATIC METHOD CreateRiPair() AS STRING
+            VAR database := OpenTestDbc("commit_ri")
+            CREATE TABLE ri_parent (id C(8) PRIMARY KEY)
+            INSERT INTO ri_parent VALUES ("one")
+            INSERT INTO ri_parent VALUES ("two")
+            CREATE TABLE ri_child (id I PRIMARY KEY, parent_id C(5) NULL REFERENCES ri_parent)
+            CLOSE TABLES
+            VAR child := DbcManager.ActiveDatabase:FindTable("ri_child")
+            child:Relations[0]:RIInfo := "RRR"
+            child:Properties:Add(DatabasePropertyType.InsertTrigger, "__ri_insert_ri_child()")
+            child:Properties:Add(DatabasePropertyType.UpdateTrigger, "__ri_update_ri_child()")
+            VAR parent := DbcManager.ActiveDatabase:FindTable("ri_parent")
+            parent:Properties:Add(DatabasePropertyType.UpdateTrigger, "__ri_update_ri_parent()")
+            parent:Properties:Add(DatabasePropertyType.DeleteTrigger, "__ri_delete_ri_parent()")
+            RETURN Path.GetDirectoryName(database)
+
+        PRIVATE STATIC METHOD OpenRiTable(directory AS STRING, name AS STRING) AS VOID
+            XunitAssert.True(DbUseArea(TRUE, "DBFVFP", Path.Combine(directory, name + ".dbf"), name, TRUE, FALSE))
+            RETURN
+
+        PRIVATE STATIC METHOD StageRiParentChange(editing AS LOGIC) AS VOID
+            IF editing
+                UPDATE ri_parent SET id = "three" WHERE id = "one"
+            ELSE
+                DELETE FROM ri_parent WHERE id = "one"
+            ENDIF
+            RETURN
+
+        PRIVATE STATIC METHOD ExpectRiParentFailure(work AS Action, editing AS LOGIC) AS VOID
+            VAR failure := XunitAssert.ThrowsAny<Exception>(work)
+            XunitAssert.Contains(IIF(editing, "Update restrict", "Delete restrict"), failure:ToString())
+            RETURN
+
+        [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD ConcurrentRiCommitsRejectTheSecondWriter(childFirst AS LOGIC, editing AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR directory := CreateRiPair()
+                VAR parentWriter := RuntimeState.DataSession
+                VAR childWriter := DataSession{"RI child writer"}
+                OpenRiTable(directory, "ri_parent")
+                OpenRiTable(directory, "ri_child")
+                DbSelectArea("ri_parent")
+                TRY
+                    BEGIN TRANSACTION
+                        StageRiParentChange(editing)
+                    RuntimeState.SetDataSession(childWriter)
+                    OpenRiTable(directory, "ri_child")
+                    BEGIN TRANSACTION
+                    BEGIN TRANSACTION
+                        INSERT INTO ri_child VALUES (1, "one")
+                    END TRANSACTION
+                    IF childFirst
+                        END TRANSACTION
+                        RuntimeState.SetDataSession(parentWriter)
+                        ExpectRiParentFailure({ =>
+                            END TRANSACTION
+                        }, editing)
+                    ELSE
+                        RuntimeState.SetDataSession(parentWriter)
+                        END TRANSACTION
+                        RuntimeState.SetDataSession(childWriter)
+                        ExpectErrorCode(1539u, { =>
+                            END TRANSACTION
+                        })
+                    ENDIF
+                    XunitAssert.Equal(0, TxnLevel())
+                    RuntimeState.SetDataSession(childWriter)
+                    XunitAssert.Equal(IIF(childFirst, 1, 0), (INT)RecCount("ri_child"))
+                    // A second insert must be able to acquire both bags after failure.
+                    INSERT INTO ri_child VALUES (2, "two")
+                    RuntimeState.SetDataSession(parentWriter)
+                    XunitAssert.Equal(0, TxnLevel())
+                    DbSelectArea("ri_parent")
+                    DbGoTo(1)
+                    XunitAssert.Equal(!childFirst .AND. !editing, Deleted())
+                    XunitAssert.Equal(IIF(!childFirst .AND. editing, "three", "one"), AllTrim((STRING)FieldGet(1)))
+                FINALLY
+                    RuntimeState.SetDataSession(childWriter)
+                    childWriter:CloseAll()
+                    RuntimeState.SetDataSession(parentWriter)
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD RiHotDeleteRechecksAfterAnotherThreadInsertsChild(transactionalChild AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR directory := CreateRiPair()
+                OpenRiTable(directory, "ri_parent")
+                DbGoTo(1)
+                XunitAssert.True(DbRLock())
+                XunitAssert.True(DbDelete())
+                VAR childWriter := DataSession{"RI concurrent insert"}
+                VAR worker := System.Threading.Tasks.Task.Run({ =>
+                    VAR previous := RuntimeState.SetDataSession(childWriter)
+                    TRY
+                        OpenRiTable(directory, "ri_child")
+                        IF transactionalChild
+                            BEGIN TRANSACTION
+                        ENDIF
+                        INSERT INTO ri_child VALUES (1, "one")
+                        IF transactionalChild
+                            END TRANSACTION
+                        ENDIF
+                    FINALLY
+                        childWriter:CloseAll()
+                        RuntimeState.SetDataSession(previous)
+                    END TRY
+                })
+                XunitAssert.True(worker:Wait(10000))
+                ExpectRddErrorCode(Subcodes.ERDD_DATATYPE, { => DbCommit() })
+                XunitAssert.Contains("Delete restrict", RuntimeState.LastRddError:ToString())
+                DbGoTo(1)
+                XunitAssert.False(Deleted())
+                OpenRiTable(directory, "ri_child")
+                XunitAssert.Equal(1, (INT)RecCount("ri_child"))
+            }, FALSE)
+            RETURN
+
+        PRIVATE STATIC METHOD TryPublishRiSession(session AS DataSession, ready AS System.Threading.Barrier) AS Exception
+            VAR previous := RuntimeState.SetDataSession(session)
+            LOCAL result := NULL AS Exception
+            TRY
+                XunitAssert.Equal(1, TxnLevel())
+                XunitAssert.True(ready:SignalAndWait(10000))
+                TRY
+                    END TRANSACTION
+                CATCH failure AS Exception
+                    result := failure
+                END TRY
+            FINALLY
+                RuntimeState.SetDataSession(previous)
+            END TRY
+            RETURN result
+
+        [Fact];
+        PUBLIC METHOD ConcurrentRiPublishersSerializeOnRelatedIndexes() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR directory := CreateRiPair()
+                VAR parentWriter := RuntimeState.DataSession
+                VAR childWriter := DataSession{"RI parallel child"}
+                OpenRiTable(directory, "ri_parent")
+                BEGIN TRANSACTION
+                    StageRiParentChange(FALSE)
+                TRY
+                    RuntimeState.SetDataSession(childWriter)
+                    OpenRiTable(directory, "ri_child")
+                    BEGIN TRANSACTION
+                        INSERT INTO ri_child VALUES (1, "one")
+                    RuntimeState.SetDataSession(parentWriter)
+                    USING VAR ready := System.Threading.Barrier{2}
+                    VAR parent := System.Threading.Tasks.Task.Run<Exception>({ => TryPublishRiSession(parentWriter, ready) })
+                    VAR child := System.Threading.Tasks.Task.Run<Exception>({ => TryPublishRiSession(childWriter, ready) })
+                    XunitAssert.True(System.Threading.Tasks.Task.WaitAll(<System.Threading.Tasks.Task>{parent, child}, 20000))
+                    DbSelectArea("ri_parent")
+                    DbGoTo(1)
+                    VAR isRemoved := Deleted()
+                    RuntimeState.SetDataSession(childWriter)
+                    VAR childCount := (INT)RecCount("ri_child")
+                    RuntimeState.SetDataSession(parentWriter)
+                    XunitAssert.True(parent:Result != NULL .OR. child:Result != NULL, i"Both returned success, parent deleted {isRemoved}, child count {childCount}")
+                    IF parent:Result == NULL
+                        VAR rejected := XunitAssert.IsAssignableFrom<Error>(child:Result)
+                        XunitAssert.Equal(1539u, rejected:SubCode)
+                    ELSE
+                        XunitAssert.Null(child:Result)
+                        XunitAssert.Contains("Delete restrict", parent:Result:ToString())
+                    ENDIF
+                    XunitAssert.Equal(0, TxnLevel())
+                    DbSelectArea("ri_parent")
+                    DbGoTo(1)
+                    XunitAssert.Equal(parent:Result == NULL, Deleted())
+                    RuntimeState.SetDataSession(childWriter)
+                    XunitAssert.Equal(0, TxnLevel())
+                    XunitAssert.Equal(IIF(parent:Result == NULL, 0, 1), (INT)RecCount("ri_child"))
+                FINALLY
+                    RuntimeState.SetDataSession(childWriter)
+                    childWriter:CloseAll()
+                    RuntimeState.SetDataSession(parentWriter)
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD RiCommitValidatesSurvivingChangesOnly() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR directory := CreateRiPair()
+                VAR writer := RuntimeState.DataSession
+                VAR parentWriter := DataSession{"RI ordinary delete"}
+                OpenRiTable(directory, "ri_child")
+                INSERT INTO ri_child VALUES (1, "two")
+                TRY
+                    BEGIN TRANSACTION
+                        ExpectErrorCode(1539u, { =>
+                            INSERT INTO ri_child VALUES (2, NULL)
+                        })
+                        UPDATE ri_child SET parent_id = "one" WHERE id = 1
+                        UPDATE ri_child SET parent_id = "two" WHERE id = 1
+                        INSERT INTO ri_child VALUES (3, "one")
+                        DELETE FROM ri_child WHERE id = 3
+                    RuntimeState.SetDataSession(parentWriter)
+                    OpenRiTable(directory, "ri_parent")
+                    DELETE FROM ri_parent WHERE id = "one"
+                    RuntimeState.SetDataSession(writer)
+                    END TRANSACTION
+                    DbSelectArea("ri_child")
+                    DbGoTo(1)
+                    XunitAssert.Equal("two", AllTrim((STRING)FieldGet(2)))
+                    XunitAssert.True(Seek(3, "ri_child", "id"))
+                    XunitAssert.True(Deleted())
+                    ExpectErrorCode(1539u, { =>
+                        INSERT INTO ri_child VALUES (4, "one")
+                    })
+                FINALLY
+                    RuntimeState.SetDataSession(parentWriter)
+                    parentWriter:CloseAll()
+                    RuntimeState.SetDataSession(writer)
+                END TRY
+            }, FALSE)
+            RETURN
+
+        PRIVATE STATIC METHOD ReadCdxVersion(path AS STRING) AS INT
+            USING VAR stream := File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+            stream:Position := 8
+            USING VAR reader := BinaryReader{stream}
+            RETURN System.Net.IPAddress.NetworkToHostOrder(reader:ReadInt32())
+
+        [Fact];
+        PUBLIC METHOD RiCommitRecoveryReleasesHiddenDependency() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR directory := CreateRiPair()
+                OpenRiTable(directory, "ri_child")
+                VAR indexPath := Path.Combine(directory, "ri_child.cdx")
+                VAR version := ReadCdxVersion(indexPath)
+                VAR session := RuntimeState.DataSession
+                VAR openCount := session:OpenAliases:Count
+                VAR journal := TYPEOF(XSharp.RDD.DBFVFP):Assembly:GetType("XSharp.RDD.VfpCommitJournal", TRUE)
+                VAR hook := journal:GetMethod("SetCommitFault", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                BEGIN TRANSACTION
+                    INSERT INTO ri_child VALUES (1, "two")
+                VAR fault := (Action<STRING, LOGIC>){fileName, restoring =>
+                    IF !restoring .AND. String.Equals(Path.GetFileName(fileName), "ri_child.cdx", StringComparison.OrdinalIgnoreCase)
+                        THROW IOException{"Injected RI publication failure"}
+                    ENDIF
+                }
+                TRY
+                    SetCommitFault(hook, fault)
+                    VAR failure := XunitAssert.Throws<IOException>({ =>
+                        END TRANSACTION
+                    })
+                    XunitAssert.Contains("Injected RI publication failure", failure:Message)
+                FINALLY
+                    SetCommitFault(hook, NULL)
+                END TRY
+                XunitAssert.Equal(0, TxnLevel())
+                XunitAssert.Equal(openCount, session:OpenAliases:Count)
+                XunitAssert.Equal(version, ReadCdxVersion(indexPath))
+                XunitAssert.Equal(0, (INT)RecCount("ri_child"))
+                BEGIN TRANSACTION
+                    INSERT INTO ri_child VALUES (1, "two")
+                END TRANSACTION
+                XunitAssert.True(Seek(1, "ri_child", "id"))
+                XunitAssert.Equal(version + 1, ReadCdxVersion(indexPath))
+                BEGIN TRANSACTION
+                    UPDATE ri_child SET parent_id = "one" WHERE id = 1
+                END TRANSACTION
+                XunitAssert.Equal(version + 2, ReadCdxVersion(indexPath))
+            }, FALSE)
             RETURN
 
         [Fact];

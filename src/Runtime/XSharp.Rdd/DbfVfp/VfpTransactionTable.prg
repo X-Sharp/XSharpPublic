@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -15,6 +15,129 @@ USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.RDD
+
+    INTERNAL SEALED CLASS VfpRiScope IMPLEMENTS IDisposable
+        PRIVATE INITONLY _targets AS Dictionary<STRING, IRdd>
+        PRIVATE INITONLY _session AS DataSession
+        PRIVATE INITONLY _waitForPublication AS LOGIC
+        PRIVATE INITONLY _gates := List<VfpPublicationGate>{} AS List<VfpPublicationGate>
+        PRIVATE INITONLY _opened := List<DWORD>{} AS List<DWORD>
+        PRIVATE INITONLY _locks := List<CdxOrderBag>{} AS List<CdxOrderBag>
+        INTERNAL OrdinaryWriter AS DBFVFP
+        INTERNAL WriterLock AS CandidateWriteLock
+
+        INTERNAL CONSTRUCTOR(targets AS Dictionary<STRING, IRdd>, waitForPublication := FALSE AS LOGIC)
+            SELF:_targets := targets
+            SELF:_waitForPublication := waitForPublication
+            SELF:_session := RuntimeState.DataSession
+
+        INTERNAL METHOD Resolve(table AS DbcTable) AS DBFVFP
+            VAR path := TablePath(table)
+            IF SELF:_targets:TryGetValue(path, OUT VAR existing)
+                RETURN (DBFVFP)existing
+            ENDIF
+            VAR target := OpenTarget(path, SELF:_session, OUT VAR opened, SELF:_waitForPublication)
+            IF opened != 0
+                SELF:_opened:Add(opened)
+            ENDIF
+            SELF:_targets:Add(path, target)
+            RETURN target
+
+        INTERNAL STATIC METHOD TablePath(table AS DbcTable) AS STRING
+            RETURN VfpTransactionSession.NormalizePath(Path.Combine(Path.GetDirectoryName(table:Database:FileName), table:Path))
+
+        INTERNAL STATIC METHOD OpenTarget(path AS STRING, session AS DataSession, opened OUT DWORD, waitForPublication := FALSE AS LOGIC) AS DBFVFP
+            opened := 0
+            FOREACH VAR number IN session:OpenAliases:Values
+                IF session:GetRDD(number) IS DBFVFP VAR fox .AND. ;
+                    String.Equals(fox:FullPath, path, StringComparison.OrdinalIgnoreCase)
+                    RETURN fox
+                ENDIF
+            NEXT
+            VAR previous := session:CurrentWorkareaNO
+            USING VAR lease := VfpPublicationGate.ForPath(path):OpenRiAccess(session, path, waitForPublication)
+            TRY
+                IF !CoreDb.UseArea(TRUE, "DBFVFP", path, "_RI" + Guid.NewGuid():ToString("N"):Substring(0, 7), TRUE, TRUE)
+                    THROW Error{"Could not open referential integrity table: " + path}
+                ENDIF
+                VAR target := (DBFVFP)session:CurrentWorkarea
+                target:IsRiLookup := TRUE
+                opened := target:Area
+                RETURN target
+            FINALLY
+                session:CurrentWorkareaNO := previous
+            END TRY
+
+        INTERNAL METHOD RegisterCommitTable(rdd AS DBFVFP, gates AS SortedDictionary<STRING, Action>) AS VOID
+            VAR path := VfpTransactionSession.NormalizePath(rdd:FullPath)
+            IF !gates:ContainsKey(path)
+                gates:Add(path, { => SELF:ReserveDependency(rdd:PublicationGate, path) })
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD ReserveDependency(gate AS VfpPublicationGate, path AS STRING) AS VOID
+            gate:Reserve(SELF:_session, path)
+            SELF:_gates:Add(gate)
+            RETURN
+
+        INTERNAL METHOD RegisterCommitBag(bag AS CdxOrderBag, locks AS SortedDictionary<STRING, Action>) AS VOID
+            VAR path := VfpTransactionSession.NormalizePath(bag:FullPath)
+            IF !locks:ContainsKey(path)
+                locks:Add(path, { => SELF:AcquireDependency(bag) })
+            ENDIF
+            RETURN
+
+        INTERNAL METHOD AcquireDependency(bag AS CdxOrderBag) AS VOID
+            IF bag:Shared
+                bag:AcquireCommitXLock()
+                SELF:_locks:Add(bag)
+                // The dependency may have opened while another process was publishing it.
+                bag:RefreshFromCurrentStorage(TRUE)
+            ENDIF
+            RETURN
+
+        PUBLIC METHOD Dispose() AS VOID
+            TRY
+                SELF:WriterLock?:Dispose()
+            FINALLY
+                SELF:OrdinaryWriter?.ClearRiWriteScope()
+                FOR VAR index := SELF:_locks:Count - 1 DOWNTO 0
+                    SELF:_locks[index]:ReleaseCommitXLock(FALSE)
+                NEXT
+                FOR VAR index := SELF:_gates:Count - 1 DOWNTO 0
+                    SELF:_gates[index]:Release()
+                NEXT
+                VAR previous := SELF:_session:CurrentWorkareaNO
+                TRY
+                    FOREACH VAR area IN SELF:_opened
+                        SELF:_session:CloseArea(area)
+                    NEXT
+                FINALLY
+                    SELF:_session:CurrentWorkareaNO := previous
+                END TRY
+            END TRY
+            RETURN
+    END CLASS
+
+    INTERNAL SEALED CLASS VfpRiCheck
+        INTERNAL INITONLY Table AS DbcTable
+        INTERNAL INITONLY SourceTag AS STRING
+        INTERNAL INITONLY TargetTag AS STRING
+        INTERNAL INITONLY FieldType AS DbFieldType
+        INTERNAL INITONLY Value AS OBJECT
+        INTERNAL INITONLY RequiresParent AS LOGIC
+        INTERNAL INITONLY Editing AS LOGIC
+
+        INTERNAL CONSTRUCTOR(table AS DbcTable, sourceTag AS STRING, targetTag AS STRING, fieldType AS DbFieldType, ;
+                value AS OBJECT, requiresParent AS LOGIC, editing AS LOGIC)
+            SELF:Table := table
+            SELF:SourceTag := sourceTag
+            SELF:TargetTag := targetTag
+            SELF:FieldType := fieldType
+            SELF:Value := value
+            SELF:RequiresParent := requiresParent
+            SELF:Editing := editing
+    END CLASS
 
     INTERNAL SEALED CLASS VfpPublicationGate
         PRIVATE STATIC INITONLY _gates := Dictionary<STRING, WeakReference<VfpPublicationGate>>{StringComparer.OrdinalIgnoreCase} AS Dictionary<STRING, WeakReference<VfpPublicationGate>>
@@ -56,6 +179,21 @@ BEGIN NAMESPACE XSharp.RDD
                 lease := VfpPublicationAccess{SELF}
             END LOCK
             RETURN TRUE
+
+        INTERNAL METHOD OpenRiAccess(session AS DataSession, path AS STRING, waitForPublication AS LOGIC) AS VfpPublicationAccess
+            VAR timer := LockTimer{}
+            timer:Start()
+            LOCAL lease AS VfpPublicationAccess
+            BEGIN LOCK SELF
+                DO WHILE !SELF:Enter(session, OUT lease)
+                    IF !waitForPublication
+                        THROW RddError{Error{"Referential integrity table is busy: " + path}, Gencode.EG_LOCK_ERROR, Subcodes.ERDD_WRITE_LOCK}
+                    ENDIF
+                    timer:TimeOut(path, 0, 0)
+                    System.Threading.Monitor.Wait(SELF, 10)
+                ENDDO
+            END LOCK
+            RETURN lease
 
         INTERNAL METHOD Leave() AS VOID
             BEGIN LOCK SELF
@@ -430,7 +568,7 @@ BEGIN NAMESPACE XSharp.RDD
     END CLASS
 
     /// <summary>Buffers uncommitted DBF, CDX, FPT, and lock state for a DBFVFP table in one DataSession.</summary>
-    INTERNAL SEALED CLASS VfpTransactionTable IMPLEMENTS IVfpTransactionParticipant
+    INTERNAL SEALED CLASS VfpTransactionTable IMPLEMENTS IVfpTransactionParticipant, IVfpRiTransactionParticipant
         PRIVATE _session AS DataSession
         PRIVATE _canonicalPath AS STRING
         PRIVATE _isTemporary AS LOGIC
@@ -446,6 +584,8 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE _isCommitting AS LOGIC
         PRIVATE _finalized AS LOGIC
         PRIVATE _preparedRdd AS DBFVFP
+        PRIVATE _riScope AS VfpRiScope
+        PRIVATE _riChecks AS List<VfpRiCheck>
         PRIVATE _journal AS VfpCommitJournal
         PRIVATE _publicationGate AS VfpPublicationGate
         PRIVATE _rebuildStreams AS List<FileStream>
@@ -799,9 +939,6 @@ BEGIN NAMESPACE XSharp.RDD
             IF rdd == NULL .OR. rdd:ReadOnly
                 THROW Error{"No writable handle available to commit transaction for " + SELF:_canonicalPath}
             ENDIF
-            VAR gate := rdd:PublicationGate
-            gate:Reserve(SELF:_session, SELF:_canonicalPath)
-            SELF:_publicationGate := gate
             SELF:_preparedRdd := rdd
             SELF:_journal := VfpCommitJournal{}
             SELF:_isCommitting := TRUE
@@ -840,6 +977,54 @@ BEGIN NAMESPACE XSharp.RDD
             END TRY
             RETURN
 
+        PUBLIC PROPERTY PreparedRdd AS IRdd GET SELF:_preparedRdd
+
+        PUBLIC METHOD PrepareRiCommit(gates AS SortedDictionary<STRING, Action>, locks AS SortedDictionary<STRING, Action>, ;
+                targets AS Dictionary<STRING, IRdd>) AS VOID
+            IF !gates:ContainsKey(SELF:_canonicalPath)
+                gates:Add(SELF:_canonicalPath, { => SELF:ReservePublication() })
+            ENDIF
+            VAR rdd := SELF:_preparedRdd
+            IF !rdd:HasRiRules .OR. SELF:_stagedRecords:Count == 0
+                RETURN
+            ENDIF
+            SELF:_riChecks := List<VfpRiCheck>{}
+            VAR committedCount := rdd:GetCommittedRecordCount()
+            VAR original := BYTE[]{rdd:RiRecordLength}
+            FOREACH VAR entry IN SELF:_stagedRecords
+                LOCAL before := NULL AS BYTE[]
+                IF entry:Key <= committedCount
+                    rdd:ReadRiRecord(entry:Key, original)
+                    before := original
+                ENDIF
+                rdd:CollectRiChecks(before, entry:Value, SELF:_riChecks)
+            NEXT
+            IF SELF:_riChecks:Count != 0
+                SELF:_riScope := VfpRiScope{targets, TRUE}
+                SELF:_riScope:RegisterCommitBag(rdd:RequireRiTag(SELF:_riChecks[0]:SourceTag):OrderBag, locks)
+                VAR dependencies := HashSet<DbcTable>{}
+                FOREACH VAR check IN SELF:_riChecks
+                    IF dependencies:Add(check:Table)
+                        VAR target := SELF:_riScope:Resolve(check:Table)
+                        SELF:_riScope:RegisterCommitTable(target, gates)
+                        SELF:_riScope:RegisterCommitBag(target:RequireRiTag(check:TargetTag):OrderBag, locks)
+                    ENDIF
+                NEXT
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD ReservePublication() AS VOID
+            VAR gate := SELF:_preparedRdd:PublicationGate
+            gate:Reserve(SELF:_session, SELF:_canonicalPath)
+            SELF:_publicationGate := gate
+            RETURN
+
+        PUBLIC METHOD ValidateCommit() AS VOID
+            IF SELF:_riScope != NULL
+                SELF:_preparedRdd:ValidateRiChecks(SELF:_riChecks, SELF:_riScope, TRUE)
+            ENDIF
+            RETURN
+
         PRIVATE METHOD PrepareIndex(overlay AS VfpTransactionCdxOverlay, bag AS CdxOrderBag) AS VOID
             SELF:_isCommitting := TRUE
             TRY
@@ -866,7 +1051,13 @@ BEGIN NAMESPACE XSharp.RDD
                 NEXT
             FINALLY
                 SELF:_isCommitting := FALSE
-                SELF:_publicationGate?:Release()
+                TRY
+                    SELF:_riScope?:Dispose()
+                FINALLY
+                    SELF:_riScope := NULL
+                    SELF:_riChecks := NULL
+                    SELF:_publicationGate?:Release()
+                END TRY
                 SELF:_publicationGate := NULL
             END TRY
             RETURN

@@ -68,6 +68,23 @@ BEGIN NAMESPACE VFPXPorterTest
             Assert.AreEqual( "System.Data.DataSetExtensions", ((XmlElement) refs[0]):GetAttribute( "Include" ) )
 
         [TestMethod];
+        METHOD NamespaceDefines() AS VOID
+            // VFPXPorter.xh writes "#ifdef VFPX_NS_<ns> / USING <ns> / #endif"; each project defines the symbols
+            // of the namespaces it can see
+            Assert.AreEqual( "VFPX_NS__gdiplus", XPorterProject.NamespaceDefine( "_gdiplus" ) )
+            Assert.AreEqual( "VFPX_NS_My_Lib_v2", XPorterProject.NamespaceDefine( "My.Lib-v2" ) )
+            VAR prj := VSSDKProject{ "MyApp", "net472", XSharpReferenceMode.NuGet, "3.1.0" }
+            Assert.AreEqual( "VFP2XS", prj:DefineConstants( "VFP2XS" ) )
+            prj:Defines:Add( "VFPX_NS_listener" )
+            prj:Defines:Add( "VFPX_NS__gdiplus" )
+            Assert.AreEqual( "VFP2XS;DEBUG;VFPX_NS_listener;VFPX_NS__gdiplus", prj:DefineConstants( "VFP2XS;DEBUG" ) )
+            VAR projectFile := Path.Combine( SELF:folder, "MyApp.xsproj" )
+            prj:Save( projectFile, "" )
+            VAR doc := XmlDocument{}
+            doc:Load( projectFile )
+            Assert.AreEqual( "$(DefineConstants);VFP2XS;VFPX_NS_listener;VFPX_NS__gdiplus", Value( doc, "/Project/PropertyGroup/DefineConstants" ) )
+
+        [TestMethod];
         METHOD WritesItemsAndProjectReference() AS VOID
             VAR doc := SELF:SaveSample( "net472", XSharpReferenceMode.NuGet )
             Assert.AreEqual( "Form", Value( doc, "/Project/ItemGroup/Compile[@Include='form1.prg']/SubType" ) )

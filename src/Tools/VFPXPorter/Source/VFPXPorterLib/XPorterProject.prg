@@ -71,6 +71,12 @@ BEGIN NAMESPACE VFPXPorterLib
         // Populated during ExportProject(); consumed by GenerateSolution() when SeparateLibraryProjects=TRUE.
         PRIVATE _libFilesByVCX AS Dictionary<STRING, List<GeneratedFile>>
 
+        // Per-VCX namespace: absolute VCX path -> namespace of its generated classes (see NamespaceDefine).
+        PRIVATE _libNamespaceByVCX AS Dictionary<STRING, STRING>
+
+        // All generated namespaces (forms and libraries), in export order.
+        PRIVATE _generatedNamespaces AS List<STRING>
+
         PROPERTY ReferenceFiles AS List<Reference> AUTO
 
         PROPERTY SaveAsXIDE AS LOGIC AUTO
@@ -79,6 +85,45 @@ BEGIN NAMESPACE VFPXPorterLib
         PROPERTY StartBlock AS STRING GET File.ReadAllText( StartBlockFile )
 
         PROPERTY CurrentFileName AS STRING AUTO GET PRIVATE SET
+
+        /// <summary>
+        /// Preprocessor symbol that enables the USING of a generated namespace in VFPXPorter.xh:
+        /// VFPX_NS_ followed by the namespace, with every character other than a letter, digit or '_' replaced by '_'.
+        /// </summary>
+        PUBLIC STATIC METHOD NamespaceDefine( nameSpace AS STRING ) AS STRING
+            VAR sb := System.Text.StringBuilder{ "VFPX_NS_" }
+            FOREACH c AS CHAR IN nameSpace
+                sb:Append( IIF( Char.IsLetterOrDigit( c ) .OR. c == '_', c, '_' ) )
+            NEXT
+            RETURN sb:ToString()
+
+        /// <summary>
+        /// Namespaces visible from the project of a library: its own and those of the libraries it depends on,
+        /// directly or not (its ProjectReferences, and theirs).
+        /// </summary>
+        PRIVATE METHOD VisibleLibraryNamespaces( libPath AS STRING ) AS List<STRING>
+            VAR result := List<STRING>{}
+            VAR seen := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
+            VAR todo := Stack<STRING>{}
+            todo:Push( libPath )
+            DO WHILE todo:Count > 0
+                VAR current := todo:Pop()
+                IF !seen:Add( current )
+                    LOOP
+                ENDIF
+                IF SELF:_libNamespaceByVCX:ContainsKey( current )
+                    VAR ns := SELF:_libNamespaceByVCX[current]
+                    IF !result:Contains( ns )
+                        result:Add( ns )
+                    ENDIF
+                ENDIF
+                IF SELF:_vcxDependencies:ContainsKey( current )
+                    FOREACH dep AS STRING IN SELF:_vcxDependencies[current]
+                        todo:Push( dep )
+                    NEXT
+                ENDIF
+            ENDDO
+            RETURN result
 
         CONSTRUCTOR( projectFullFilePath AS STRING, destinationRootFolder AS STRING )
             //
@@ -94,6 +139,8 @@ BEGIN NAMESPACE VFPXPorterLib
             SELF:ReferenceLibFiles := List<Reference>{}
             SELF:_vcxDependencies := Dictionary<STRING, HashSet<STRING>>{ StringComparer.OrdinalIgnoreCase }
             SELF:_libFilesByVCX   := Dictionary<STRING, List<GeneratedFile>>{ StringComparer.OrdinalIgnoreCase }
+            SELF:_libNamespaceByVCX := Dictionary<STRING, STRING>{ StringComparer.OrdinalIgnoreCase }
+            SELF:_generatedNamespaces := List<STRING>{}
             SELF:SaveAsXIDE := FALSE
             //
 
@@ -370,6 +417,7 @@ BEGIN NAMESPACE VFPXPorterLib
                         IF result
                             IF !String.IsNullOrEmpty( xPorter:NamespaceDefinition )
                                 generatedNamespaces:Add( xPorter:NamespaceDefinition )
+                                SELF:_libNamespaceByVCX[libName] := xPorter:NamespaceDefinition
                             ENDIF
                             SELF:GeneratedLibFiles:AddRange( xPorter:GeneratedFiles )
                             // Bucket files by VCX for per-library project generation
@@ -558,9 +606,15 @@ BEGIN NAMESPACE VFPXPorterLib
                                 //
                                 headerText += Environment.NewLine
                                 headerText += Environment.NewLine + "// VFPXPorter - Generated Namespaces"
+                                headerText += Environment.NewLine + "// Each project defines VFPX_NS_<namespace> for the namespaces it can see (its own and"
+                                headerText += Environment.NewLine + "// those of the projects it references), so a USING never names an unknown namespace."
                                 FOREACH VAR definition IN uniqueNamespaces
+                                    headerText += Environment.NewLine + "#ifdef " + XPorterProject.NamespaceDefine( definition )
                                     headerText += Environment.NewLine + comment + "USING " + definition
+                                    headerText += Environment.NewLine + "#endif"
                                 NEXT
+                                SELF:_generatedNamespaces:Clear()
+                                SELF:_generatedNamespaces:AddRange( uniqueNamespaces )
                                 headerText += Environment.NewLine
                                 // Class name prefix, available to UDCs (DO FORM, CreateObject, ...) as a
                                 // compile-time constant. Emitted even when empty ("") so the UDCs always
@@ -916,6 +970,11 @@ BEGIN NAMESPACE VFPXPorterLib
                             NEXT
                         ENDIF
 
+                        // USINGs of the shared header: this library's namespace and those of its (indirect) dependencies
+                        FOREACH VAR ns IN SELF:VisibleLibraryNamespaces( libPath )
+                            xsLib:Defines:Add( XPorterProject.NamespaceDefine( ns ) )
+                        NEXT
+
                         // StandardDefs relative to this library's subfolder so VFPXPorter.xh resolves
                         VAR libProjPath := Path.Combine( libFolder, libName + ".xsproj" )
                         xsLib:Save( libProjPath, xsLib:FormatStandardDefs( vfpxporterPath, libFolder ) )
@@ -938,6 +997,9 @@ BEGIN NAMESPACE VFPXPorterLib
                                 xsLibs:AddFile( GetRelativePath( SELF:outputPath, codeFile:FileName ), codeFile:Type, GetRelativePath( SELF:outputPath, codeFile:DependsOn ) )
                             ENDIF
                         ENDIF
+                    NEXT
+                    FOREACH VAR ns IN SELF:_libNamespaceByVCX:Values:Distinct()
+                        xsLibs:Defines:Add( XPorterProject.NamespaceDefine( ns ) )
                     NEXT
                     VAR libProjPath := Path.Combine( SELF:outputPath, "ClassLibraries.xsproj" )
                     xsLibs:Save( libProjPath, xsLibs:FormatStandardDefs( vfpxporterPath, SELF:outputPath ) )
@@ -970,6 +1032,10 @@ BEGIN NAMESPACE VFPXPorterLib
             ENDIF
             FOREACH prj AS VSProject IN vcxProjects:Values
                 xsProj:ProjectReferenceList:Add( prj )
+            NEXT
+            // The main project sees every generated namespace
+            FOREACH VAR ns IN SELF:_generatedNamespaces
+                xsProj:Defines:Add( XPorterProject.NamespaceDefine( ns ) )
             NEXT
             xsProj:Save( projectPath, xsProj:FormatStandardDefs( vfpxporterPath, SELF:outputPath ) )
 

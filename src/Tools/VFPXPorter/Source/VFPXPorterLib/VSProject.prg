@@ -26,6 +26,12 @@ CLASS VSProject
 
     PROPERTY ProjectReferenceList AS List<VSProject> AUTO
 
+    /// <summary>
+    /// Extra preprocessor symbols of the project, added after VFP2XS (e.g. the VFPX_NS_xxx symbols that enable the
+    /// USING of the namespaces this project can see, in the shared VFPXPorter.xh).
+    /// </summary>
+    PROPERTY Defines AS List<STRING> AUTO
+
     PROPERTY Name AS STRING AUTO
 
     PROPERTY IsLibrary AS LOGIC
@@ -76,6 +82,7 @@ CLASS VSProject
         SELF:ReferenceList := List<Reference>{}
         SELF:GUID := System.Guid.NewGuid().ToString("B"):ToUpper()
         SELF:ProjectReferenceList := List<VSProject>{}
+        SELF:Defines := List<STRING>{}
         SELF:IsLibrary := FALSE
         SELF:ProjectType := ProjectType.WindowsExe
         // Default value; XPorterProject.CreateVSProject() sets it from XPorterSettings.FrameworkVersion
@@ -259,7 +266,7 @@ CLASS VSProject
         SELF:CreateElement(parent, "EmitDebugInformation","False")
         SELF:CreateElement(parent, "DebugType","pdbonly")
         SELF:CreateElement(parent, "Optimize", "True")
-        SELF:CreateElement(parent, "DefineConstants","VFP2XS;TRACE")
+        SELF:CreateElement(parent, "DefineConstants", SELF:DefineConstants( "VFP2XS;TRACE" ) )
         SELF:AddConfigCommon(parent)
 
 
@@ -272,8 +279,17 @@ CLASS VSProject
         SELF:CreateElement(parent, "EmitDebugInformation","True")
         SELF:CreateElement(parent, "DebugType","full")
         SELF:CreateElement(parent, "Optimize", "false")
-        SELF:CreateElement(parent, "DefineConstants","VFP2XS;DEBUG;TRACE")
+        SELF:CreateElement(parent, "DefineConstants", SELF:DefineConstants( "VFP2XS;DEBUG;TRACE" ) )
         SELF:AddConfigCommon(parent)
+
+    /// <summary>
+    /// The given symbols followed by the project's <see cref="Defines" />, separated by ';'.
+    /// </summary>
+    PUBLIC METHOD DefineConstants( baseSymbols AS STRING ) AS STRING
+        IF SELF:Defines == NULL .OR. SELF:Defines:Count == 0
+            RETURN baseSymbols
+        ENDIF
+        RETURN baseSymbols + ";" + String.Join( ";", SELF:Defines )
 
     PROTECTED METHOD CreateElement(parent AS XmlNode, name as STRING, strValue := NULL as STRING) AS XmlElement
         LOCAL node AS XmlElement

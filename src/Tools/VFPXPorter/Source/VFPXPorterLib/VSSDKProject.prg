@@ -156,7 +156,7 @@ CLASS VSSDKProject INHERIT VSProject
         IF !String.IsNullOrEmpty( stdDef )
             SELF:CreateElement( props, "StandardDefs", stdDef )
         ENDIF
-        SELF:CreateElement( props, "DefineConstants", "$(DefineConstants);VFP2XS" )
+        SELF:CreateElement( props, "DefineConstants", SELF:DefineConstants( "$(DefineConstants);VFP2XS" ) )
         SELF:CreateElement( props, "DisabledWarnings", "XS9025;XS9043" )
         //
         IF SELF:EffectiveXSharpReferences == XSharpReferenceMode.NuGet

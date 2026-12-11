@@ -1118,6 +1118,28 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         public partial class FuncprocModifiersContext
         {
             public bool IsStaticVisible { get; set; }
+            /// <summary>The EXTERN modifier the transformation adds to a <c>_DLL</c> declaration (not a source token).</summary>
+            public IToken ExternToken { get; set; }
+        }
+
+        public partial class ParameterContext
+        {
+            /// <summary>The SELF the transformation adds to the first parameter of a method with [Extension] (not a source token).</summary>
+            public IToken ExtensionSelf { get; set; }
+            /// <summary>SELF from the source or added for [Extension].</summary>
+            public IToken SelfToken => Self ?? ExtensionSelf;
+        }
+
+        public partial class ParameterDeclModsContext
+        {
+            /// <summary>The parameter has [ParamArray]: every modifier except CONST becomes PARAMS.</summary>
+            public bool IsParams { get; set; }
+        }
+
+        public partial class AttributeContext
+        {
+            /// <summary>The transformation removed this attribute ([ParamArray], [Extension]); it is left out of its block.</summary>
+            public bool Removed { get; set; }
         }
 
         public partial class VounionContext : ITypeContext

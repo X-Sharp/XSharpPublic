@@ -14,6 +14,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
         STATIC CONSTRUCTOR
             XSharp.RuntimeState.Dialect := XSharpDialect.FoxPro
+            RegisterFoxMemVarSupport()
         END CONSTRUCTOR
 
         PRIVATE METHOD CreateTestCursor() AS VOID

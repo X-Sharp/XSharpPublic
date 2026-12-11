@@ -159,6 +159,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
         [Fact, Trait("Category", "DBF")];
 		METHOD TestDBFFunction() AS VOID
+            SELECT 0    // a free work area; earlier tests may leave cursors open
             VAR cDbf := DBF()
             Assert.Equal("", cDbf)
         END METHOD

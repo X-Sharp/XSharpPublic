@@ -190,6 +190,14 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:GoTop()
             RETURN TRUE
 
+        INTERNAL METHOD RefreshFromHeader(requireValid := FALSE AS LOGIC) AS VOID
+            IF !SELF:_Header:Read() .AND. requireValid
+                THROW Error{"Could not read index tag header: " + SELF:OrderName}
+            ENDIF
+            SELF:_rootPage := SELF:_Header:RootPage
+            SELF:ClearStack()
+            RETURN
+
         INTERNAL METHOD ValidateCandidate(recordNumber AS DWORD) AS VOID
             VAR key := BYTE[]{SELF:_keySize}
             SELF:EncodeCandidate(key)
@@ -222,7 +230,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             NEXT
             RETURN
 
-        INTERNAL METHOD HasLiveRiKey(value AS OBJECT) AS LOGIC
+        INTERNAL METHOD HasLiveRiKey(value AS OBJECT, locked AS LOGIC, parentKey AS LOGIC) AS LOGIC
             VAR key := BYTE[]{SELF:_keySize}
             IF SELF:Candidate
                 SELF:EncodeCandidateValue(value, key)
@@ -236,27 +244,43 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             VAR previous := RddKeyData{SELF:_keySize}
             SELF:_currentvalue:CopyTo(previous)
-            IF !SELF:_bag:TryReadLock()
+            IF !locked .AND. !SELF:_bag:TryReadLock()
                 THROW Error{"Referential integrity index is busy: " + SELF:OrderName}
             ENDIF
             TRY
+                IF locked
+                    SELF:_bag:RefreshOverlay()
+                ENDIF
                 SELF:Header:UpdateWhenNeeded()
                 SELF:ClearStack()
-                VAR record := SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0)
-                DO WHILE record != 0 .AND. SELF:__Compare(key, SELF:_currentvalue:Key, SELF:_keySize, 0, 0) == 0
-                    IF SELF:_oRdd:IsLiveRecord(record)
+                VAR record := SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0, FALSE)
+                DO WHILE record != 0
+                    // The workarea can still be at EOF, where navigation does not update _currentvalue.
+                    VAR position := SELF:CurrentStack
+                    IF SELF:__Compare(key, position:Page[position:Pos]:KeyBytes, SELF:_keySize, 0, 0) != 0
+                        EXIT
+                    ENDIF
+                    LOCAL live AS LOGIC
+                    IF locked .AND. SELF:_oRdd IS DBFVFP VAR fox
+                        live := fox:IsPublishedRiRecord(record, parentKey)
+                    ELSE
+                        live := SELF:_oRdd:IsLiveRecord(record)
+                    ENDIF
+                    IF live
                         RETURN TRUE
                     ENDIF
                     IF SELF:Candidate
                         EXIT
                     ENDIF
-                    record := SELF:_getNextKey(SkipDirection.Forward)
+                    record := SELF:_getNextKey(SkipDirection.Forward, FALSE)
                 ENDDO
                 RETURN FALSE
             FINALLY
                 previous:CopyTo(SELF:_currentvalue)
                 SELF:ClearStack()
-                SELF:UnLock()
+                IF !locked
+                    SELF:UnLock()
+                ENDIF
             END TRY
 
         PRIVATE METHOD EncodeCandidate(buffer AS BYTE[]) AS LOGIC

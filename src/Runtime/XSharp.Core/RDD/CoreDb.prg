@@ -1649,7 +1649,9 @@ CLASS XSharp.CoreDb
                 area := oSession:CurrentWorkareaNO
             ENDIF
             IF ret
-                oSession:CloseArea(area)
+                IF !oSession:CloseArea(area) .AND. oSession:GetRDD(area) != NULL
+                    RETURN FALSE
+                ENDIF
                 LOCAL oRdd := CoreDb.CreateRDDInstance( rddType, cAlias ) AS IRdd
 
                 IF oRdd == NULL
@@ -1676,7 +1678,9 @@ CLASS XSharp.CoreDb
                         TRY
                             RuntimeState.LastRddError := NULL
                             ret := oRdd:Open( dboi )
-                            RAISE FileOpen oRdd:Info(DbInfo.DBI_FULLPATH,NULL)
+                            IF ret
+                                RAISE FileOpen oSession:GetRDD(uiArea):Info(DbInfo.DBI_FULLPATH,NULL)
+                            ENDIF
 
                         CATCH e AS Exception
                             Fail(e)

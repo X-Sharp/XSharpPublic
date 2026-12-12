@@ -100,5 +100,10 @@
 // SQL Select command
 #command SELECT <*selectbeforefrom*> FROM <*selectafterfrom*> => __SqlSelect(<"udc">)
 
+// Transaction Commands
+#command BEGIN TRANSACTION => __VfpBeginTransaction()
+#command END TRANSACTION   => __VfpEndTransaction()
+#command ROLLBACK          => __VfpRollback()
+
    #endif
 // EOF

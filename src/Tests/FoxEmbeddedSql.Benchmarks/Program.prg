@@ -41,6 +41,10 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
 
     // A list keeps the display and execution order the same.
     LOCAL benchmarks := List<KeyValuePair<STRING, Action<INT, INT>>>{} AS List<KeyValuePair<STRING, Action<INT, INT>>>
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ResidualScan", { warmup, runs => ResidualScanBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RepeatedSelect", { warmup, runs => RepeatedSelectBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DenseDml", { warmup, runs => DenseDmlBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DuplicateSourceDml", { warmup, runs => DuplicateSourceDmlBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SourceAndSchemaSetup", { warmup, runs => SourceAndSchemaSetupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StreamingProjection", { warmup, runs => StreamingProjectionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseOptimization", { warmup, runs => SparseOptimizationBenchmark(warmup, runs) }})
@@ -93,6 +97,14 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SmallerLeftHash", { warmup, runs => SmallerLeftHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertSmall", { warmup, runs => RestrictInsertBenchmark(100, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRiCommit", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionBatchCommit", { warmup, runs => TransactionBatchCommitBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionCdxRebase", { warmup, runs => TransactionCdxRebaseBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionReindex", { warmup, runs => TransactionReindexBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRollback", { warmup, runs => TransactionRollbackBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionDriverPaths", { warmup, runs => TransactionDriverPaths(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionSingleDatabase", { warmup, runs => TransactionDatabaseBatch(FALSE, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionMultiDatabase", { warmup, runs => TransactionDatabaseBatch(TRUE, warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
         IF benchmark:Key:IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
@@ -142,6 +154,13 @@ FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT
     disableOptimizations AS LOGIC, verifyResult AS Action, captureDiagnostics AS Func<LOGIC, Action>) AS REAL8
     AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, disableOptimizations)
     LOCAL samples := List<REAL8>{iterations} AS List<REAL8>
+    VAR allocations := List<REAL8>{iterations}
+    // The .NET 4.7 reference assemblies predate this optional runtime counter.
+    VAR counter := typeof(GC):GetMethod("GetAllocatedBytesForCurrentThread")
+    LOCAL allocated := NULL AS Func<INT64>
+    IF counter != NULL
+        allocated := (Func<INT64>)counter:CreateDelegate(typeof(Func<INT64>))
+    ENDIF
     LOCAL timer := Stopwatch{} AS Stopwatch
     FOR VAR sample := -warmups TO iterations - 1
         LOCAL verifyDiagnostics := NULL AS Action
@@ -150,10 +169,14 @@ FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT
         ENDIF
 
         TRY
+            VAR before := IIF(allocated == NULL, 0L, allocated())
             timer:Restart()
             __SqlSelect(query)
             timer:Stop()
             IF sample >= 0
+                IF allocated != NULL
+                    allocations:Add((REAL8)(allocated() - before))
+                ENDIF
                 samples:Add(timer:Elapsed:TotalMilliseconds)
             ENDIF
             IF !Used(resultAlias)
@@ -171,6 +194,10 @@ FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT
         END TRY
     NEXT
 
+    IF allocations:Count > 0
+        VAR label := IIF(disableOptimizations, "Baseline", "Optimized")
+        Console.WriteLine(i"  {label} median {SampleMedian(allocations):F0} allocated bytes")
+    ENDIF
     RETURN SampleMedian(samples)
 
 FUNCTION SampleMedian(samples AS List<REAL8>) AS REAL8
@@ -554,7 +581,7 @@ FUNCTION DeleteMultiSourceHashBenchmark(warmups AS INT, iterations AS INT) AS VO
     RETURN
 
 
-FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations AS INT) AS VOID
+FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations AS INT, transactional := FALSE AS LOGIC) AS VOID
     VAR databasePath := System.IO.Path.Combine(SetDefault(), "ri_bench.dbc")
     IF !XSharp.RDD.Dbc.Create(databasePath) .OR. !XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE)
         THROW InvalidOperationException{"Could not create RI benchmark database"}
@@ -576,8 +603,13 @@ FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations A
                 THROW InvalidOperationException{"Could not reopen RI benchmark child"}
             ENDIF
         ENDIF
+        VAR initialCount := (INT)RecCount("ri_child")
         VAR samples := List<REAL8>{}
+        VAR commitSamples := List<REAL8>{}
         FOR LOCAL run := 1 AS INT TO warmups + iterations
+            IF transactional
+                BEGIN TRANSACTION
+            ENDIF
             VAR timer := Stopwatch.StartNew()
             FOR LOCAL row := 1 AS INT TO 1000
                 INSERT INTO ri_child VALUES (parentRows)
@@ -586,7 +618,422 @@ FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations A
             IF run > warmups
                 samples:Add(timer:Elapsed.TotalMilliseconds)
             ENDIF
+            IF transactional
+                timer:Restart()
+                END TRANSACTION
+                timer:Stop()
+                IF run > warmups
+                    commitSamples:Add(timer:Elapsed.TotalMilliseconds)
+                ENDIF
+            ENDIF
         NEXT
+        IF (INT)RecCount("ri_child") != initialCount + 1000 * (warmups + iterations)
+            THROW InvalidOperationException{"Incorrect RI benchmark row count"}
+        ENDIF
         Console.WriteLine(i"  parents {parentRows}, restrict {enabled}, median {SampleMedian(samples):F3} ms per 1000 inserts")
+        IF transactional
+            Console.WriteLine(i"  parents {parentRows}, restrict {enabled}, median commit {SampleMedian(commitSamples):F3} ms")
+        ENDIF
+    NEXT
+    RETURN
+
+FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "txn_commit_bench.dbc")
+    IF !XSharp.RDD.Dbc.Create(databasePath) .OR. !XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Could not create transaction commit benchmark database"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("txn_commit_bench")
+    CREATE TABLE txn_bench_tbl (id I PRIMARY KEY, grp I, txt C(24))
+    INDEX ON grp TAG grp
+    FOR LOCAL mode := 0 AS INT TO 1
+        VAR useTransaction := mode == 1
+        VAR samples := List<REAL8>{iterations}
+        VAR timer := Stopwatch{}
+        VAR commitSamples := List<REAL8>{iterations}
+        VAR commitTimer := Stopwatch{}
+        FOR LOCAL sample := -warmups TO iterations - 1
+            ZAP IN txn_bench_tbl
+            VAR baseId := (sample + warmups + 1) * 10000
+            timer:Restart()
+            IF useTransaction
+                BEGIN TRANSACTION
+            ENDIF
+            FOR LOCAL i := 1 AS INT TO 500
+                INSERT INTO txn_bench_tbl VALUES (baseId + i, i % 25, "row_" + AllTrim(Str(i)))
+            NEXT
+            UPDATE txn_bench_tbl SET txt = "updated" WHERE grp = 7
+            IF useTransaction
+                commitTimer:Restart()
+                END TRANSACTION
+                commitTimer:Stop()
+                IF sample >= 0
+                    commitSamples:Add(commitTimer:Elapsed:TotalMilliseconds)
+                ENDIF
+            ENDIF
+            timer:Stop()
+            IF RecCount("txn_bench_tbl") != 500 .OR. !Seek(baseId + 250, "txn_bench_tbl", "id")
+                THROW Exception{"Unexpected transaction commit benchmark state"}
+            ENDIF
+            IF sample >= 0
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        NEXT
+        VAR label := IIF(useTransaction, "Inside transaction", "Unbatched")
+        Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms (500 inserts + indexed update)")
+        IF useTransaction
+            Console.WriteLine(i"  END TRANSACTION median {SampleMedian(commitSamples):F3} ms")
+        ENDIF
+    NEXT
+    RETURN
+
+FUNCTION TransactionCdxRebaseBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "rebase_bench.dbc")
+    IF !XSharp.RDD.Dbc.Create(databasePath) .OR. !XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Could not create the rebase benchmark database"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("rebase_bench")
+    CREATE TABLE rebase_rows (id I PRIMARY KEY)
+    FOR VAR row := 1 TO 5000
+        INSERT INTO rebase_rows VALUES (row)
+    NEXT
+    CLOSE TABLES
+    VAR tablePath := System.IO.Path.Combine(SetDefault(), "rebase_rows.dbf")
+    DbUseArea(TRUE, "DBFVFP", tablePath, "rebase_rows", TRUE, FALSE)
+    VAR writer := RuntimeState.DataSession
+    VAR concurrentWriter := XSharp.RDD.DataSession{"rebase benchmark writer"}
+    TRY
+        RuntimeState.SetDataSession(concurrentWriter)
+        DbUseArea(TRUE, "DBFVFP", tablePath, "rebase_other", TRUE, FALSE)
+        RuntimeState.SetDataSession(writer)
+        FOR VAR mode := 0 TO 1
+            VAR samples := List<REAL8>{iterations}
+            VAR timer := Stopwatch{}
+            FOR VAR sample := -warmups TO iterations - 1
+                BEGIN TRANSACTION
+                UPDATE rebase_rows SET id = id + 100000 WHERE id BETWEEN 100 AND 199
+                IF mode == 1
+                    VAR added := 10000 + sample + warmups
+                    RuntimeState.SetDataSession(concurrentWriter)
+                    INSERT INTO rebase_other VALUES (added)
+                    RuntimeState.SetDataSession(writer)
+                ENDIF
+                timer:Restart()
+                IF !Seek(100199, "rebase_rows", "id")
+                    THROW InvalidOperationException{"Staged key missing during CDX rebase benchmark"}
+                ENDIF
+                timer:Stop()
+                ROLLBACK
+                IF sample >= 0
+                    samples:Add(timer:Elapsed:TotalMilliseconds)
+                ENDIF
+            NEXT
+            VAR label := IIF(mode == 0, "Unchanged version", "Forced rebase")
+            Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms (100 staged key changes)")
+        NEXT
+    FINALLY
+        RuntimeState.SetDataSession(concurrentWriter)
+        concurrentWriter:CloseAll()
+        RuntimeState.SetDataSession(writer)
+    END TRY
+    RETURN
+
+FUNCTION TransactionReindexBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE TABLE rebuild_bench FREE (id I, grp I, description C(48))
+    FOR VAR row := 1 TO 5000
+        INSERT INTO rebuild_bench VALUES (row, row % 17, "description " + row:ToString())
+    NEXT
+    INDEX ON id TAG id
+    INDEX ON grp TAG grp
+    IF !MakeTransactable("rebuild_bench")
+        THROW InvalidOperationException{"Could not register the rebuild benchmark table"}
+    ENDIF
+    VAR samples := List<REAL8>{iterations}
+    VAR timer := Stopwatch{}
+    FOR VAR sample := -warmups TO iterations - 1
+        BEGIN TRANSACTION
+        timer:Restart()
+        IF !OrdListRebuild()
+            THROW InvalidOperationException{"Transactional REINDEX failed"}
+        ENDIF
+        END TRANSACTION
+        timer:Stop()
+        IF !Seek(4979, "rebuild_bench", "id") .OR. !Seek(3, "rebuild_bench", "grp")
+            THROW InvalidOperationException{"Could not find keys in rebuilt indexes"}
+        ENDIF
+        IF sample >= 0
+            samples:Add(timer:Elapsed:TotalMilliseconds)
+        ENDIF
+    NEXT
+    Console.WriteLine(i"  Transactional REINDEX and commit median {SampleMedian(samples):F3} ms (5000 rows, two tags)")
+    RETURN
+
+FUNCTION TransactionRollbackBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "txn_rb_bench.dbc")
+    IF !XSharp.RDD.Dbc.Create(databasePath) .OR. !XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Could not create transaction rollback benchmark database"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("txn_rb_bench")
+    CREATE TABLE txn_rb_tbl (id I PRIMARY KEY, val C(20), note M)
+    FOR LOCAL i := 1 AS INT TO 200
+        INSERT INTO txn_rb_tbl VALUES (i, "seed", "memo_seed")
+    NEXT
+    VAR samples := List<REAL8>{iterations}
+    VAR timer := Stopwatch{}
+    FOR LOCAL sample := -warmups TO iterations - 1
+        timer:Restart()
+        BEGIN TRANSACTION
+            FOR LOCAL i := 1 AS INT TO 300
+                INSERT INTO txn_rb_tbl VALUES (1000 + i, "staged", "memo_staged")
+            NEXT
+            UPDATE txn_rb_tbl SET val = "modified", note = "memo_mod" WHERE id <= 100
+        ROLLBACK
+        timer:Stop()
+        IF RecCount("txn_rb_tbl") != 200
+            THROW Exception{"Unexpected transaction rollback RecCount"}
+        ENDIF
+        IF sample >= 0
+            samples:Add(timer:Elapsed:TotalMilliseconds)
+        ENDIF
+    NEXT
+    Console.WriteLine(i"  Rollback median {SampleMedian(samples):F3} ms (300 inserts + 100 memo updates)")
+    RETURN
+
+FUNCTION TransactionDriverPaths(warmups AS INT, iterations AS INT) AS VOID
+    FOREACH VAR driver IN <STRING>{"DBF", "DBFCDX", "DBFVFP"}
+        VAR path := System.IO.Path.Combine(SetDefault(), driver + "_paths.dbf")
+        IF !DbCreate(path, {{"ID", "N", 8, 0}}, driver, TRUE, "paths")
+            THROW Exception{"Cannot create " + driver}
+        ENDIF
+        VAR indexed := driver != "DBF"
+        IF indexed
+            INDEX ON id TAG byid
+        ENDIF
+        DbCloseArea()
+        DbUseArea(TRUE, driver, path, "paths", TRUE, FALSE)
+        VAR appendTimes := List<REAL8>{}
+        VAR readTimes := List<REAL8>{}
+        VAR updateTimes := List<REAL8>{}
+        VAR timer := Stopwatch{}
+        FOR VAR sample := -warmups TO iterations - 1
+            VAR startId := RecCount()
+            timer:Restart()
+            FOR VAR row := 1 TO 500
+                DbAppend()
+                FieldPut(1, startId + row)
+            NEXT
+            DbCommit()
+            DbUnlock()
+            timer:Stop()
+            IF RecCount() != startId + 500
+                THROW Exception{"Unexpected append count"}
+            ENDIF
+            IF sample >= 0
+                appendTimes:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            timer:Restart()
+            FOR VAR row := 1 TO 500
+                IF indexed
+                    IF !Seek(startId + row, "paths", "byid")
+                        THROW Exception{"Missing key"}
+                    ENDIF
+                ELSE
+                    DbGoTo(startId + row)
+                ENDIF
+                IF (INT)FieldGet(1) != startId + row
+                    THROW Exception{"Unexpected record"}
+                ENDIF
+            NEXT
+            timer:Stop()
+            IF sample >= 0
+                readTimes:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            timer:Restart()
+            FOR VAR row := 1 TO 500
+                DbGoTo(startId + row)
+                IF !RLock()
+                    THROW Exception{"Missing record lock"}
+                ENDIF
+                FieldPut(1, -(startId + row))
+                DbUnlock()
+            NEXT
+            timer:Stop()
+            IF sample >= 0
+                updateTimes:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        NEXT
+        Console.WriteLine(i"  {driver} shared 500 rows, append {SampleMedian(appendTimes):F3}, read {SampleMedian(readTimes):F3}, update {SampleMedian(updateTimes):F3} ms")
+        IF driver == "DBFVFP"
+            MakeTransactable()
+            FOR VAR number := 1 TO 8
+                DbUseArea(TRUE, driver, path, "other" + number:ToString(), TRUE, FALSE)
+            NEXT
+            DbSelectArea("paths")
+            readTimes:Clear()
+            updateTimes:Clear()
+            FOR VAR sample := -warmups TO iterations - 1
+                BEGIN TRANSACTION
+                BEGIN TRANSACTION
+                DbGoTo(1)
+                IF !RLock()
+                    THROW Exception{"Cannot lock staged row"}
+                ENDIF
+                FieldPut(1, 1)
+                DbCommit()
+                timer:Restart()
+                FOR VAR row := 1 TO 500
+                    IF !Seek(IIF(row == 1, 1, -row), "paths", "byid")
+                        THROW Exception{"Missing staged key"}
+                    ENDIF
+                NEXT
+                timer:Stop()
+                IF sample >= 0
+                    readTimes:Add(timer:Elapsed:TotalMilliseconds)
+                ENDIF
+                timer:Restart()
+                ROLLBACK
+                ROLLBACK
+                timer:Stop()
+                IF sample >= 0
+                    updateTimes:Add(timer:Elapsed:TotalMilliseconds)
+                ENDIF
+            NEXT
+            Console.WriteLine(i"  DBFVFP 500 staged seeks {SampleMedian(readTimes):F3}, nested rollback with nine aliases {SampleMedian(updateTimes):F3} ms")
+        ENDIF
+        CLOSE TABLES
+    NEXT
+    RETURN
+
+FUNCTION TransactionDatabaseBatch(multiple AS LOGIC, warmups AS INT, iterations AS INT) AS VOID
+    FOR VAR n := 1 TO 4
+        IF multiple .OR. n == 1
+            VAR name := "benchdb" + n:ToString()
+            VAR path := System.IO.Path.Combine(SetDefault(), name + ".dbc")
+            IF !XSharp.RDD.Dbc.Create(path) .OR. !XSharp.RDD.Dbc.Open(path, FALSE, FALSE, FALSE)
+                THROW Exception{"Cannot create " + name}
+            ENDIF
+            XSharp.RDD.Dbc.Select(name)
+        ENDIF
+        SWITCH n
+        CASE 1
+            CREATE TABLE batch1 (id I PRIMARY KEY, note M)
+        CASE 2
+            CREATE TABLE batch2 (id I PRIMARY KEY, note M)
+        CASE 3
+            CREATE TABLE batch3 (id I PRIMARY KEY, note M)
+        OTHERWISE
+            CREATE TABLE batch4 (id I PRIMARY KEY, note M)
+        END SWITCH
+    NEXT
+    VAR timer := Stopwatch{}
+    FOR VAR mode := 0 TO 2
+        VAR samples := List<REAL8>{}
+        FOR VAR sample := -warmups TO iterations - 1
+            FOR VAR n := 1 TO 4
+                DbSelectArea("batch" + n:ToString())
+                DbZap()
+            NEXT
+            timer:Restart()
+            VAR batches := IIF(mode == 0, 25, 1)
+            VAR depth := IIF(mode == 2, 5, 1)
+            FOR VAR batch := 1 TO batches
+                FOR VAR level := 1 TO depth
+                    BEGIN TRANSACTION
+                NEXT
+                FOR VAR n := 1 TO 4
+                    DbSelectArea("batch" + n:ToString())
+                    FOR VAR row := 1 TO IIF(mode == 0, 1, 250)
+                        DbAppend()
+                        FieldPut(1, batch * 1000 + row)
+                        FieldPut(2, "memo" + row:ToString())
+                    NEXT
+                NEXT
+                FOR VAR level := 1 TO depth
+                    IF mode == 2
+                        ROLLBACK
+                    ELSE
+                        END TRANSACTION
+                    ENDIF
+                NEXT
+            NEXT
+            timer:Stop()
+            FOR VAR n := 1 TO 4
+                IF (INT)RecCount("batch" + n:ToString()) != IIF(mode == 2, 0, IIF(mode == 0, 25, 250))
+                    THROW Exception{"Incorrect database batch size"}
+                ENDIF
+            NEXT
+            IF sample >= 0
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        NEXT
+        VAR label := IIF(mode == 0, "25 small commits", IIF(mode == 1, "1000 memo inserts and commit", "1000 memo inserts and five-level rollback"))
+        Console.WriteLine(i"  Four tables, {label} {SampleMedian(samples):F3} ms")
+    NEXT
+    RETURN
+
+FUNCTION DenseDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR dense_rows (Id I, Qty I)
+    FOR VAR n := 1 TO 2000
+        DbAppend()
+        FieldPut(1, n)
+    NEXT
+    MeasureDmlPair(warmups, iterations, FALSE)
+    RETURN
+
+FUNCTION DuplicateSourceDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR duplicate_source (Id I, Qty I)
+    CREATE CURSOR dense_rows (Id I, Qty I)
+    FOR VAR n := 1 TO 200
+        INSERT INTO dense_rows VALUES (n, 0)
+        INSERT INTO duplicate_source VALUES (n, 1)
+        INSERT INTO duplicate_source VALUES (n, 2)
+    NEXT
+    MeasureDmlPair(warmups, iterations, TRUE)
+    RETURN
+
+STATIC FUNCTION MeasureDmlPair(warmups AS INT, iterations AS INT, multi AS LOGIC) AS VOID
+    LOCAL count := IIF(multi, 200, 2000) AS INT
+    VAR timer := Stopwatch{}
+    FOREACH VAR disabled IN <LOGIC>{FALSE, TRUE}
+        AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, disabled)
+        VAR updates := List<REAL8>{iterations}
+        VAR deletes := List<REAL8>{iterations}
+        FOR VAR sample := -warmups TO iterations - 1
+            DbSelectArea("dense_rows")
+            timer:Restart()
+            IF multi
+                UPDATE dense_rows SET Qty = duplicate_source.Qty FROM duplicate_source ;
+                    WHERE dense_rows.Id = duplicate_source.Id
+            ELSE
+                UPDATE dense_rows SET Qty = 1 WHERE Id > 0
+            ENDIF
+            timer:Stop()
+            IF _TALLY != count
+                THROW Exception{"Unexpected UPDATE tally"}
+            ENDIF
+            IF sample >= 0
+                updates:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            DbGoTop()
+            IF (INT)FieldGet(2) != 1
+                THROW Exception{"Expected the first matching value"}
+            ENDIF
+            timer:Restart()
+            IF multi
+                DELETE dense_rows FROM duplicate_source WHERE dense_rows.Id = duplicate_source.Id
+            ELSE
+                DELETE FROM dense_rows WHERE Qty = 1
+            ENDIF
+            timer:Stop()
+            IF _TALLY != count
+                THROW Exception{"Unexpected DELETE tally"}
+            ENDIF
+            IF sample >= 0
+                deletes:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+            RECALL ALL
+            UPDATE dense_rows SET Qty = 0
+        NEXT
+        VAR label := IIF(disabled, "Baseline", "Optimized")
+        Console.WriteLine(i"  {label} UPDATE {SampleMedian(updates):F3} ms, DELETE {SampleMedian(deletes):F3} ms")
     NEXT
     RETURN

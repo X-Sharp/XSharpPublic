@@ -35,11 +35,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL METHOD Slock AS LOGIC
             var result := SELF:_bag:SLock()
             SELF:Header:UpdateWhenNeeded()
+            SELF:_rootPage := SELF:Header:RootPage
             RETURN result
 
         INTERNAL METHOD Xlock AS LOGIC
             var result := SELF:_bag:XLock()
             SELF:Header:UpdateWhenNeeded()
+            SELF:_rootPage := SELF:Header:RootPage
             RETURN result
 
         INTERNAL METHOD UnLock AS LOGIC

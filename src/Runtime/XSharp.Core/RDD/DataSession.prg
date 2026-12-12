@@ -49,6 +49,19 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
      STATIC METHOD Close(session as DataSession) AS VOID
          var old := RuntimeState.SetDataSession(session)
          TRY
+             IF session:TransactionSession != NULL .AND. session:TransactionSession:NeedsShutdown
+                 TRY
+                     IF session:TransactionSession:CleanupPending .AND. !session:TransactionSession:RecoveryPending
+                         session:TransactionSession:RetryCleanup()
+                     ENDIF
+                     session:TransactionSession:RollbackAll()
+                 CATCH ex AS Exception
+                     System.Diagnostics.Debug.WriteLine("Error in RollbackAll during CloseOneSession: "+ex:ToString())
+                     IF session:TransactionSession:NeedsShutdown
+                         RETURN
+                     ENDIF
+                 END TRY
+             ENDIF
              session:CloseAll()
          CATCH ex as Exception
              System.Diagnostics.Debug.WriteLine("Error in CloseOneSession: "+ex:ToString())
@@ -71,6 +84,9 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
                 CASE ThreadState.Stopped
                     // Close session
                     Close(session)
+                    IF session:TransactionSession != NULL .AND. session:TransactionSession:NeedsShutdown
+                        LOOP
+                    ENDIF
                     if deleted == null
                         deleted := List<DataSession>{}
                     endif
@@ -116,6 +132,11 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
     PUBLIC PROPERTY Id   AS INT AUTO GET PRIVATE SET
     /// <include file="XSharp.Core.Docs.xml" path="doc/DataSession.Name/*" />
     PUBLIC PROPERTY Name as STRING AUTO
+    PROTECTED OVERRIDE METHOD CanClose(area AS DWORD) AS LOGIC
+        RETURN SELF:TransactionSession == NULL .OR. SELF:TransactionSession:CanClose(area)
+
+    /// <summary>Per-DataSession transaction state.</summary>
+    PUBLIC PROPERTY TransactionSession AS DbTransactionSession AUTO
     #endregion
     /// <include file="XSharp.Core.Docs.xml" path="doc/DataSession.ctor/*" />
     PUBLIC CONSTRUCTOR(cName as STRING)

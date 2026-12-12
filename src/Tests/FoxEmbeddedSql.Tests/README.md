@@ -65,9 +65,14 @@ a customer referenced by an order. VFP reopened the database and read an
 unrelated customer field edited by X#.
 
 Cascades, self-relations, expression keys, custom triggers, and stored
-procedure execution remain outside this support. Each check observes the
-related table at the time of the write. It does not provide a transaction
-across tables or processes.
+procedure execution remain outside this support.
+
+DBFVFP checks these rules when editing records and rechecks the final staged
+changes before the outermost transaction commits. The commit combines staged
+changes with the latest committed records. It holds the affected structural
+CDX locks through publication or recovery. Ordinary DBFVFP writes use the
+same locking protocol, including when a pending deletion is flushed. Writers
+in separate X# processes must use the same CDX locking mode.
 
 ## String equality with SET ANSI and SET EXACT
 
@@ -163,6 +168,33 @@ Rebuild direct Currency or DateTime tags created by older X# versions with REIND
 Embedded SQL expands `&variable` once the command reaches the SQL runtime. Character variables can supply names or SQL fragments, with an optional dot marking the end of the variable name. Name positions such as `FROM` and `INTO CURSOR` can also evaluate a parenthesized character expression as a single name.
 
 Keep the command-routing keywords visible in source. For example, `SELECT &columns FROM (tableName) &tail` reaches the SQL parser, but a macro that supplies the initial `FROM` keyword may be handled by the ordinary FoxPro command rules. INSERT VALUES still passes its compiled value expressions directly.
+
+## Transactions
+
+Each `DataSession` has one transaction spanning all participating `DBFVFP` tables. Tables in any open DBC participate automatically, including tables opened after `BEGIN TRANSACTION`. Switching databases does not change the transaction. Free tables and temporary cursors opt in with `MAKETRANSACTABLE()`. Aliases of the same physical table in that session share staged changes. Writes to unenrolled tables survive rollback. Other RDDs do not participate.
+
+`TXNLEVEL()` supports five levels. A nested `END TRANSACTION` merges changes into its parent. A nested `ROLLBACK` discards the current level. Errors 1590, 1591 and 1592 signal overflow or unmatched commands. DBF records, record counts, CDX pages and memo references are staged until outer commit. `AUTOINC` counters advance even on rollback. Restricted DDL and maintenance operations raise error 1593. X# permits `CREATE CURSOR`, `CREATE TABLE ... FREE`, `REINDEX` and operations on unenrolled free tables.
+
+DBFVFP retains physical write protection through the outer transaction, including after an explicit unlock. An alias borrowing a lock loses that borrowed lock on commit or rollback. Explicit locks held before the transaction can survive both outcomes. A lock acquired for an edit within the transaction survives commit if still held and is released on rollback. Closing and reopening a staged table preserves its original sharing mode. An exclusive request can fail if another alias remains open. To change the sharing mode, close and reopen the table after the transaction ends.
+
+### Handling failures
+
+The outer commit prepares all tables and indexes before publishing changes. If publication fails, X# restores DBF records, file lengths, CDX pages and original memo references. Inspect `XSharp.RDD.DbTransactionManager.LastOutcome` in the same session after an error.
+
+- `Committed` means publication completed. Replaying the writes could duplicate them.
+- `RolledBack` means the outer transaction was undone.
+- `RecoveryPending` means restoration or logical rollback failed. Correct the underlying problem and issue `ROLLBACK` again. The affected level remains active until recovery succeeds.
+- `None` means no outer outcome is available. Check `TXNLEVEL()` for an active parent.
+
+If `CleanupPending` is true, call `DbTransactionManager.RetryCleanup()` after recovery to retry unfinished resource releases or workarea refreshes. This does not repeat publication. A new transaction also retries pending cleanup before it starts.
+
+Other DBFVFP sessions in the same process can receive a lock error during publication or recovery. Separate processes coordinate writes through file, record and index locks. The in-process publication guard cannot prevent external readers from observing part of a multi-table commit. The undo journal is temporary. Process termination during publication or restoration can leave files inconsistent and requires external recovery.
+
+Row and table buffering (`TABLEUPDATE`/`TABLEREVERT`) remain unimplemented (`Buffering = 1`), and `MAKETRANSACTABLE()` rejects cursors with buffering above 1 (error 1579). X# allows concurrent index writers. When the committed CDX root version changes, indexed access and commit rebuild the staged view from the current bag and the staged key changes. A candidate-key collision reports error 1884. The session can roll back after an indexed-access conflict. A conflict at outermost commit cancels that transaction.
+
+### Transaction verification
+
+The embedded SQL suite runs deterministic nested transactions against an in-memory model with 10 seeds and 500 operations per seed. Set `XSHARP_TXN_STRESS=1` for 100 seeds of 5,000 operations, 10,000 transaction cycles, a 100,000-row batch and concurrent writers in two, four and eight processes. The test project builds the worker executable automatically. Use the benchmark filter `Transaction` to compare single-DBC and multi-DBC workloads.
 
 ## X# Release 3.1 runtime compatibility (Release3.1-c83a098725 vs. dev-2e27055b38)
 

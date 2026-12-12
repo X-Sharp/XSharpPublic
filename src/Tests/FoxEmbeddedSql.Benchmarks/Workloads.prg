@@ -868,3 +868,25 @@ FUNCTION InMemoryCorrelatedInBenchmark(warmups AS INT, iterations AS INT) AS VOI
     DbCloseArea("imci_inner")
     DbCloseArea("imci_outer")
     RETURN
+
+FUNCTION ResidualScanBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR residual_rows (Id I, Grp I, Flag I)
+    FOR VAR n := 1 TO 10000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, n % 5)
+        FieldPut(3, n % 4)
+    NEXT
+    INDEX ON Grp TAG group_tag
+    OrdSetFocus(0)
+    ReportBenchmark("SELECT COUNT(*) AS Matches FROM residual_rows WHERE Grp = 2 AND Flag = 1 INTO CURSOR ResidualResult", ;
+        "ResidualResult", warmups, iterations, { => VerifyResultCount(500) }, TRUE)
+    RETURN
+
+FUNCTION RepeatedSelectBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    // Empty sources isolate planning and cursor setup from result volume.
+    CREATE CURSOR planning_rows (Id I, Grp I)
+    ReportBenchmark("SELECT COUNT(*) AS Matches FROM planning_rows a JOIN planning_rows b ON a.Grp = b.Grp " + ;
+        "WHERE a.Id BETWEEN 10 AND 50 AND b.Id > 2 INTO CURSOR PlanningResult", ;
+        "PlanningResult", warmups, iterations, { => VerifyResultCount(0) }, TRUE)
+    RETURN

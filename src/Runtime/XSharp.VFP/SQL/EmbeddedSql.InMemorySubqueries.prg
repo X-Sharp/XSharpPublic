@@ -1,0 +1,355 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING System.Linq
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+
+BEGIN NAMESPACE XSharp.VFP
+
+PARTIAL STATIC CLASS FoxEmbeddedSQL
+    PRIVATE STATIC METHOD NormalizeInMemorySubqueryValue(value AS USUAL) AS USUAL
+        RETURN IIF(IsNil(value) .OR. value:IsNull, USUAL{DBNull.Value}, value)
+
+    PRIVATE STATIC METHOD HasUngroupedInnerColumnOutsideAggregate(expression AS SqlExpressionContext, ;
+        innerAliases AS IDictionary<STRING,STRING>, innerTable AS STRING, innerRdd AS IRdd, ;
+        insideAggregate := FALSE AS LOGIC) AS LOGIC
+        IF expression == NULL .OR. insideAggregate
+            RETURN FALSE
+        ENDIF
+        IF expression IS SqlAggregateExpressionContext
+            RETURN FALSE
+        ENDIF
+        IF expression IS SqlNameExpressionContext VAR field .AND. !field:IsMemoryVariable(innerAliases)
+            IF !String.IsNullOrEmpty(field:Table)
+                IF innerAliases != NULL .AND. innerAliases:TryGetValue(field:Table, OUT VAR resolved) .AND. ;
+                   String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase)
+                    RETURN TRUE
+                ENDIF
+                RETURN FALSE
+            ENDIF
+            RETURN innerRdd != NULL .AND. innerRdd:FieldIndex(field:Name) > 0
+        ENDIF
+        LOCAL found := FALSE AS LOGIC
+        expression:ForEachChild({ child => ;
+            found := found .OR. HasUngroupedInnerColumnOutsideAggregate(child, innerAliases, innerTable, innerRdd, FALSE) })
+        RETURN found
+
+    PRIVATE STATIC METHOD IsSimpleInMemorySubquery(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
+        ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
+        IF !SqlOptimizationsEnabled() .OR. query == NULL .OR. ;
+           query:TableList:Count != 1 .OR. query:DerivedTables:Count != 0 .OR. ;
+           query:Joins:Count != 0 .OR. query:GroupByItems:Count != 0 .OR. query:HavingClause != NULL .OR. ;
+           query:OrderByClause:Count != 0 .OR. (!ignoreUnionBranches .AND. query:UnionBranches:Count != 0) .OR. ;
+           query:TopExpression != NULL .OR. !String.IsNullOrEmpty(query:TopCount)
+            RETURN FALSE
+        ENDIF
+        VAR rawInnerTable := (STRING)query:TableList[0]
+        IF !Used(rawInnerTable)
+            RETURN FALSE
+        ENDIF
+        IF query:WhereClause != NULL .AND. ContainsInSubqueryExpression(query:WhereClause)
+            RETURN FALSE
+        ENDIF
+        IF kind == SqlInMemorySubqueryKind.Exists
+            RETURN !query:SelectList:Any({ item => ContainsInSubqueryExpression(item) })
+        ENDIF
+        IF query:SelectList:Count != 1
+            RETURN FALSE
+        ENDIF
+        VAR projExpr := query:SelectList[0]
+        RETURN projExpr != NULL .AND. !(projExpr IS SqlWildcardExpressionContext) .AND. ;
+               !ContainsInSubqueryExpression(projExpr)
+
+    PRIVATE STATIC METHOD TryBuildInMemorySubqueryPlan(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
+        aliasScope AS SqlAliasScope, innerTable AS STRING, innerRdd AS IRdd, ;
+        inheritedNulls AS Dictionary<STRING,LOGIC>, existingFieldDef AS SqlFieldDefinition, ;
+        plan OUT SqlInMemorySubqueryPlan) AS LOGIC
+        plan := NULL
+        IF kind == SqlInMemorySubqueryKind.Exists
+            ValidateExistsProjection(query, aliasScope)
+        ENDIF
+
+        LOCAL evalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, NULL, inheritedNulls} AS SqlExpressionEvaluationContext
+        LOCAL valuePlan := NULL AS SqlExpressionPlan
+        LOCAL aggContext := NULL AS SqlSelectAggregationContext
+        LOCAL groupScope := NULL AS SqlGroupEvaluationScope
+        LOCAL inferredFieldDef := existingFieldDef AS SqlFieldDefinition
+
+        IF kind != SqlInMemorySubqueryKind.Exists
+            VAR projExpr := query:SelectList[0]
+            VAR aggregates := List<SqlAggregateExpressionContext>{}
+            CollectAggregates(projExpr, aggregates)
+            IF kind == SqlInMemorySubqueryKind.ValueList
+                IF aggregates:Count > 0
+                    RETURN FALSE
+                ENDIF
+                TRY
+                    valuePlan := SqlExpressionExecutor.CompileValue(projExpr, evalContext)
+                CATCH AS Exception
+                    RETURN FALSE
+                END TRY
+            ELSE
+                IF aggregates:Count > 0 .AND. ;
+                   HasUngroupedInnerColumnOutsideAggregate(projExpr, query:TableAliases, innerTable, innerRdd)
+                    RETURN FALSE
+                ENDIF
+                IF inferredFieldDef == NULL
+                    inferredFieldDef := InferScalarProjectionFieldDefinition(projExpr, aliasScope, query:DerivedTables)
+                ENDIF
+                IF inferredFieldDef == NULL
+                    RETURN FALSE
+                ENDIF
+                IF aggregates:Count > 0
+                    aggContext := PrepareSelectAggregation(query, evalContext, FALSE)
+                    groupScope := SqlGroupEvaluationScope{query, aggContext}
+                    VAR groupEvalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, groupScope, inheritedNulls}
+                    TRY
+                        valuePlan := SqlExpressionExecutor.CompileValue(projExpr, groupEvalContext)
+                    CATCH AS Exception
+                        RETURN FALSE
+                    END TRY
+                ELSE
+                    TRY
+                        valuePlan := SqlExpressionExecutor.CompileValue(projExpr, evalContext)
+                    CATCH AS Exception
+                        RETURN FALSE
+                    END TRY
+                ENDIF
+            ENDIF
+            IF valuePlan == NULL
+                RETURN FALSE
+            ENDIF
+        ENDIF
+
+        LOCAL wherePlan := NULL AS SqlExpressionPlan
+        LOCAL innerBitmap := NULL AS RecordBitmap
+        IF query:WhereClause != NULL
+            TRY
+                wherePlan := SqlExpressionExecutor.CompilePredicate(query:WhereClause, evalContext)
+            CATCH AS Exception
+                IF kind == SqlInMemorySubqueryKind.Exists
+                    THROW
+                ENDIF
+                RETURN FALSE
+            END TRY
+            LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
+            IF recordCount > 0 .AND. RuntimeState.Optimize .AND. ;
+               !ContainsPotentiallyVolatileExpression(query:WhereClause)
+                VAR candidateBitmap := QueryOptimizer.OptimizeQuery(query:WhereClause, ;
+                    recordCount, aliasScope, TRUE, innerTable)
+                IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
+                    innerBitmap := candidateBitmap
+                ENDIF
+            ENDIF
+        ENDIF
+
+        plan := SqlInMemorySubqueryPlan{} { ;
+            InnerTable := innerTable, ;
+            WherePlan := wherePlan, ;
+            ValuePlan := valuePlan, ;
+            AggregationContext := aggContext, ;
+            GroupScope := groupScope, ;
+            InferredFieldDefinition := inferredFieldDef, ;
+            IsDistinct := query:IsDistinct, ;
+            InnerBitmap := innerBitmap }
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD TryExecuteSimpleSubqueryInMemory(query AS FoxSelectContext, kind AS SqlInMemorySubqueryKind, ;
+        outerScope AS SqlCorrelationScope, correlated AS LOGIC, result AS SqlSubqueryResult, ;
+        ignoreUnionBranches := FALSE AS LOGIC) AS LOGIC
+        IF result:InMemoryPlanUnavailable .OR. !IsSimpleInMemorySubquery(query, kind, ignoreUnionBranches)
+            RETURN FALSE
+        ENDIF
+
+        VAR rawInnerTable := (STRING)query:TableList[0]
+        LOCAL collides := correlated .AND. outerScope != NULL .AND. ;
+            outerScope:CollectAllTableNames():Contains(rawInnerTable) AS LOGIC
+
+        IF !collides
+            VAR cachedPlan := result:InMemoryPlan
+            IF cachedPlan == NULL
+                IF !SqlWorkAreaScope.TryEnter(rawInnerTable, OUT VAR buildAreaScope, OUT VAR buildRdd)
+                    RETURN FALSE
+                ENDIF
+                TRY
+                    VAR aliasScope := SqlAliasScope{query:TableAliases, IIF(correlated, outerScope?:AliasScope, NULL)}
+                    LOCAL liveNulls := IIF(correlated, outerScope?:NullExtendedTables, NULL) AS Dictionary<STRING,LOGIC>
+                    IF !TryBuildInMemorySubqueryPlan(query, kind, aliasScope, rawInnerTable, buildRdd, ;
+                        liveNulls, result:ResultFieldDefinition, OUT cachedPlan)
+                        result:InMemoryPlanUnavailable := TRUE
+                        RETURN FALSE
+                    ENDIF
+                    result:InMemoryPlan := cachedPlan
+                FINALLY
+                    buildAreaScope:Restore()
+                END TRY
+            ENDIF
+            RETURN RunInMemorySubqueryScan(cachedPlan, kind, result)
+        ENDIF
+
+        VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{query}
+        TRY
+            sourceWorkAreaScope:OpenDuplicateSources(outerScope:CollectAllTableNames())
+            VAR inheritedNulls := outerScope:BuildInheritedNullExtendedTables(query:TableList)
+            VAR innerTable := (STRING)query:TableList[0]
+            VAR aliasScope := SqlAliasScope{query:TableAliases, outerScope:AliasScope}
+            IF !SqlWorkAreaScope.TryEnter(innerTable, OUT VAR areaScope, OUT VAR innerRdd)
+                RETURN FALSE
+            ENDIF
+            LOCAL savedRecNo := (LONG)innerRdd:RecNo AS LONG
+            LOCAL wasBof := innerRdd:BoF AS LOGIC
+            LOCAL wasEof := innerRdd:EoF AS LOGIC
+            TRY
+                IF !TryBuildInMemorySubqueryPlan(query, kind, aliasScope, innerTable, innerRdd, ;
+                    inheritedNulls, result:ResultFieldDefinition, OUT VAR ephemeralPlan)
+                    RETURN FALSE
+                ENDIF
+                RETURN RunInMemorySubqueryScanCore(ephemeralPlan, innerRdd, kind, result)
+            FINALLY
+                RestoreRecordPosition(innerRdd, savedRecNo, wasBof, wasEof)
+                areaScope:Restore()
+            END TRY
+        FINALLY
+            sourceWorkAreaScope:Dispose()
+        END TRY
+
+    PRIVATE STATIC METHOD RunInMemorySubqueryScan(plan AS SqlInMemorySubqueryPlan, kind AS SqlInMemorySubqueryKind, ;
+        result AS SqlSubqueryResult) AS LOGIC
+        IF !SqlWorkAreaScope.TryEnter(plan:InnerTable, OUT VAR areaScope, OUT VAR innerRdd)
+            RETURN FALSE
+        ENDIF
+        LOCAL savedRecNo := (LONG)innerRdd:RecNo AS LONG
+        LOCAL wasBof := innerRdd:BoF AS LOGIC
+        LOCAL wasEof := innerRdd:EoF AS LOGIC
+        TRY
+            RETURN RunInMemorySubqueryScanCore(plan, innerRdd, kind, result)
+        FINALLY
+            RestoreRecordPosition(innerRdd, savedRecNo, wasBof, wasEof)
+            areaScope:Restore()
+        END TRY
+
+    PRIVATE STATIC METHOD RunInMemorySubqueryScanCore(plan AS SqlInMemorySubqueryPlan, innerRdd AS IRdd, ;
+        kind AS SqlInMemorySubqueryKind, result AS SqlSubqueryResult) AS LOGIC
+        LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
+        VAR bitmap := plan:InnerBitmap
+        LOCAL emptyByBitmap := bitmap != NULL .AND. bitmap:NextMatch(1) == 0 AS LOGIC
+
+        LOCAL aggGroup := NULL AS SqlAggregateGroup
+        IF kind == SqlInMemorySubqueryKind.Scalar .AND. plan:AggregationContext != NULL
+            aggGroup := SqlAggregateGroup{USUAL[]{0}, plan:AggregationContext:Aggregates, ;
+                plan:AggregationContext:CurrencyAggregates, 0}
+        ENDIF
+
+        LOCAL foundExists := FALSE AS LOGIC
+        LOCAL hasScalarValue := FALSE AS LOGIC
+        LOCAL scalarValue := USUAL{DBNull.Value} AS USUAL
+        LOCAL values := NULL AS List<USUAL>
+        LOCAL distinctValues := NULL AS HashSet<USUAL>
+        IF kind == SqlInMemorySubqueryKind.ValueList
+            values := List<USUAL>{}
+            IF plan:IsDistinct
+                distinctValues := HashSet<USUAL>{SqlEqualityValueComparer.Instance}
+            ENDIF
+        ENDIF
+
+        IF recordCount > 0 .AND. !emptyByBitmap
+            LOCAL respectDeleted := SetDeleted() AS LOGIC
+            LOCAL useDirectBitmap := bitmap != NULL .AND. SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) AS LOGIC
+            VAR predicate := plan:WherePlan
+
+            IF useDirectBitmap
+                LOCAL nextRec := bitmap:NextMatch(1) AS LONG
+                DO WHILE nextRec > 0
+                    innerRdd:GoTo((DWORD)nextRec)
+                    IF !innerRdd:EoF .AND. (!respectDeleted .OR. !innerRdd:Deleted) .AND. ;
+                       (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
+                        IF AccumulateInMemorySubqueryRow(plan, kind, aggGroup, REF foundExists, ;
+                            REF hasScalarValue, REF scalarValue, values, distinctValues)
+                            EXIT
+                        ENDIF
+                    ENDIF
+                    nextRec := bitmap:NextMatch(nextRec + 1)
+                ENDDO
+            ELSE
+                innerRdd:GoTop()
+                DO WHILE !innerRdd:EoF
+                    LOCAL currentRec := (LONG)innerRdd:RecNo AS LONG
+                    IF (bitmap == NULL .OR. bitmap:GetMatchState(currentRec) == RecordBitmap.RecordMatchState.Match) .AND. ;
+                       (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
+                        IF AccumulateInMemorySubqueryRow(plan, kind, aggGroup, REF foundExists, ;
+                            REF hasScalarValue, REF scalarValue, values, distinctValues)
+                            EXIT
+                        ENDIF
+                    ENDIF
+                    innerRdd:Skip(1)
+                ENDDO
+            ENDIF
+        ENDIF
+
+        SWITCH kind
+        CASE SqlInMemorySubqueryKind.Exists
+            result:HasRows := foundExists
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryExistsExecutions)
+        CASE SqlInMemorySubqueryKind.Scalar
+            IF plan:AggregationContext != NULL
+                plan:GroupScope:CurrentGroup := aggGroup
+                result:Value := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())
+            ELSE
+                result:Value := IIF(hasScalarValue, scalarValue, USUAL{DBNull.Value})
+            ENDIF
+            IF result:ResultFieldDefinition == NULL
+                result:ResultFieldDefinition := plan:InferredFieldDefinition
+            ENDIF
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryScalarExecutions)
+        CASE SqlInMemorySubqueryKind.ValueList
+            result:Values := values
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.InMemoryValueListExecutions)
+        END SWITCH
+        result:IsPrepared := TRUE
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD AccumulateInMemorySubqueryRow(plan AS SqlInMemorySubqueryPlan, ;
+        kind AS SqlInMemorySubqueryKind, aggGroup AS SqlAggregateGroup, foundExists REF LOGIC, ;
+        hasScalarValue REF LOGIC, scalarValue REF USUAL, values AS List<USUAL>, ;
+        distinctValues AS HashSet<USUAL>) AS LOGIC
+        SWITCH kind
+        CASE SqlInMemorySubqueryKind.Exists
+            foundExists := TRUE
+            RETURN TRUE
+        CASE SqlInMemorySubqueryKind.Scalar
+            IF aggGroup != NULL
+                UpdateGroup(aggGroup, plan:AggregationContext)
+                RETURN FALSE
+            ENDIF
+            VAR val := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())
+            IF hasScalarValue
+                IF !plan:IsDistinct .OR. !SqlEqualityValueComparer.Instance:Equals(scalarValue, val)
+                    THROW Error{"Scalar subquery returned more than one record"}
+                ENDIF
+            ELSE
+                hasScalarValue := TRUE
+                scalarValue := val
+            ENDIF
+            RETURN FALSE
+        CASE SqlInMemorySubqueryKind.ValueList
+            VAR val := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())
+            IF distinctValues == NULL .OR. distinctValues:Add(val)
+                values:Add(val)
+            ENDIF
+            RETURN FALSE
+        END SWITCH
+        RETURN FALSE
+
+END CLASS
+END NAMESPACE

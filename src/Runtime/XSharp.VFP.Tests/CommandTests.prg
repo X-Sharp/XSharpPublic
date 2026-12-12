@@ -109,6 +109,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.True(Used("TestTable2"))
                 XSharp.CoreDb.CloseAll()
             FINALLY
+                XSharp.CoreDb.CloseAll()
+                SET DEFAULT TO (cOldDir)
                 System.IO.Directory.SetCurrentDirectory(cOldDir)
                 TRY
                     System.IO.Directory.Delete(cTempPath, TRUE)

@@ -7,6 +7,8 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
     <Name>FoxEmbeddedSql.Benchmarks</Name>
     <IncludePaths>$(MSBuildThisFileDirectory)..\..\Common;$(IncludePaths)</IncludePaths>
+    <StandardDefs>$(MSBuildThisFileDirectory)..\..\Common\XSharpDefs.xh</StandardDefs>
+    <XscEnvironment>INCLUDE=$(MSBuildThisFileDirectory)..\..\Common</XscEnvironment>
     <Dialect>FoxPro</Dialect>
     <Allowdot>True</Allowdot>
     <NamedArgs>False</NamedArgs>

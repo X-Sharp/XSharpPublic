@@ -8,6 +8,42 @@
 [P2][OPTIMIZER] Explore independent indexed OR arms beyond two-source comma joins with a top-level two-arm disjunction.
 [P2][OPTIMIZER] Add optimization-level reporting and rule-level explanations for rejected plans.
 [P3][OPTIMIZER] Decide whether to match the SYS(3054) interface or document the reporting difference.
-[P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects, plus randomized optimized-versus-baseline tests.
+[P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [P2][SELECT] Make predicate errors consistent across WHERE, HAVING, and JOIN evaluation paths.
+[P1][VFP] Automate VFP 9 reference capture and replay versioned results in the SQL suite without requiring VFP at test time.
+[P1][SELECT] Verify VFP rounding, overflow, numeric promotion and empty or all-NULL aggregates across expression and aggregate evaluation.
+[P1][SELECT] Verify padding, case, accents and code-page handling across comparisons, DISTINCT, GROUP BY, hash joins and index seeks.
+[P1][OPTIMIZER] Audit exception handlers so evaluation, storage and resource failures cannot silently become missing rows or unsafe fallback plans.
+[P1][TESTS] Expand seeded optimized-versus-baseline SELECT tests to nested predicates, NULLs, joins, subqueries, aggregates, TOP and DISTINCT across SET options and index types.
+[P1][TESTS] Compare optimized and baseline UPDATE/DELETE effects on records, indexes, errors, _TALLY and work areas, including transactional overlays.
+[P1][TESTS] Verify optimizer parity for result schemas, defined ordering, duplicate counts, volatile function calls, errors and source state.
+[P1][DDL/DML] Verify VFP partial-write behavior, locks, _TALLY and record positions after mid-statement INSERT, UPDATE and DELETE failures inside and outside transactions.
+[P1][TESTS] Inject CHECK, memo, index and storage failures during multi-row DML and verify DBF, FPT and CDX consistency after reopening.
+[P1][TESTS] Interrupt CREATE, ALTER and DROP during staging, file replacement, DBC updates, reopening and recovery, then verify data and metadata preservation.
+[P1][DDL/DML] Detect unsupported DBC integrity policies and explicitly report when declared rules cannot be enforced.
+[P1][TESTS] Exercise cyclic and multiple DBC dependencies, nullable keys, concurrent parent/child writes and rollback after failed cascades.
+[P1][TXN] Define and test cross-process reader visibility during multi-table publication and recovery, including external VFP readers.
+[P2][TXN] Milestone 3: Verify repeated recovery after interruption of recovery itself across DBF, FPT, CDX and participating catalogs.
+[P1][TESTS] Fuzz malformed and deeply nested SQL, macro expansion and long expression lists for bounded execution, safe rejection and cleanup.
+[P1][TESTS] Run long-lived success and failure workloads and check memory, handles, temporary files, locks, work areas and session state for leaks.
+[P1][TESTS] Stress concurrent SQL readers, writers and schema changes across sessions and processes with indexed and memo tables.
+[P1][TESTS] Run the embedded SQL suite and transaction worker on .NET 8 alongside .NET Framework 4.7.
+[P1][CI] Build SQL tests and benchmarks warning-free with the repository compiler and run the embedded SQL suite on relevant pull requests.
+[P2][CI] Schedule extended transaction stress (XSHARP_TXN_STRESS=1), seeded SQL differential tests and resource leak checks.
+[P2][TESTS] Verify mixed X#/VFP access and cross-version database round trips with representative application schemas before releases.
+[P2][OPTIMIZER] Add opt-in execution diagnostics for chosen indexes, candidate and scanned rows, residual checks, joins, subqueries, materialization and runtime costs.
+[P2][BENCHMARKS] Measure large, wide and skewed workloads under concurrency, tracking tail latency, allocations, peak memory, temporary I/O and lock contention.
+[P2][CI] Track benchmark trends on stable runners and flag reproducible time or memory regressions.
+[P2][SELECT] Reduce intermediate materialization for outer and grouped joins, multi-source DML and subqueries, including early exit for eligible TOP and EXISTS queries.
+[P2][SELECT] Implement bounded TOP-N sorting with correct ties and evaluate disk spilling for large sorts, DISTINCT, UNION, grouping and hash joins.
+[P2][OPTIMIZER] Use measured selectivity, row width, probe counts and memory costs to improve scan, seek, join order and materialization choices.
+[P2][DOCS] Publish deployment limits, transaction isolation and recovery procedures, migration guidance and release verification criteria.
+[P2][TXN] Milestone 2: Implement VFP optimistic and pessimistic row and table buffering (CURSORSETPROP("Buffering", 2..5)).
+[P2][TXN] Milestone 2: Implement TABLEUPDATE(), TABLEREVERT(), OLDVAL(), CURVAL(), GETNEXTMODIFIED() and GETFLDSTATE().
+[P2][TXN] Milestone 2: Integrate buffering with transactions, conflict detection, nested rollback and SQL WITH (BUFFERING ...).
+[P2][TXN] Milestone 3: Implement optional persistent write-ahead journaling for crash-safe multi-table transaction publication.
+[P2][TXN] Milestone 3: Implement automatic recovery of interrupted transactions before affected tables become accessible.
+[P2][TXN] Milestone 3: Verify durability and recovery through forced process termination and simulated storage failures.
+[P3][TXN][X#] Extend explicit MAKETRANSACTABLE() support to DBF, DBFFPT and DBFCDX while preserving existing behavior by default.
+[P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.

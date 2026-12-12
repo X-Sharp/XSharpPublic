@@ -36,6 +36,10 @@ FUNCTION RunInEmbeddedSqlScope(work AS Action, disableOptimizations AS LOGIC) AS
     FINALLY
         TRY
             ErrorBlock(previousErrorBlock)
+            IF XSharp.RDD.DbTransactionManager.CleanupPending
+                XSharp.RDD.DbTransactionManager.RetryCleanup()
+            ENDIF
+            XSharp.RDD.DbTransactionManager.RollbackAll()
             __VFPCloseDatabases(TRUE)
         FINALLY
             AppContext.SetSwitch(switchName, previousSwitch)

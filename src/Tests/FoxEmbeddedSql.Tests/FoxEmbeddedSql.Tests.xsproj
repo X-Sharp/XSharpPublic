@@ -25,6 +25,7 @@
     <LB>True</LB>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\FoxEmbeddedSql.TransactionWorker\FoxEmbeddedSql.TransactionWorker.xsproj" />
     <ProjectReference Include="..\..\Runtime\MacroCompiler\XSharp.MacroCompiler.csproj" />
     <ProjectReference Include="..\..\Runtime\XSharp.Core\XSharp.Core.xsproj" />
     <ProjectReference Include="..\..\Runtime\XSharp.Data\XSharp.Data.xsproj" />

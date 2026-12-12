@@ -16,18 +16,10 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD
 /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFVFP/*" />
 [DebuggerDisplay("DBFVFP ({Alias,nq})")];
-CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
+PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTransactableRdd
     PRIVATE CONST VFP_BACKLINKSIZE := 262 AS LONG
     PRIVATE oDbcTable       as DbcTable
     PRIVATE _hasWriteRules AS Nullable<LOGIC>
-    PRIVATE _restrictInsert AS DbcRelation[]
-    PRIVATE _restrictUpdate AS KeyValuePair<DbcRelation,DbcTable>[]
-    PRIVATE _restrictDelete AS KeyValuePair<DbcRelation,DbcTable>[]
-    PRIVATE CONST RiUpdate := 0 AS INT
-    PRIVATE CONST RiDelete := 1 AS INT
-    PRIVATE CONST RiInsert := 2 AS INT
-    PRIVATE _riInsertTrigger AS LOGIC
-    PRIVATE _riUpdateTrigger AS LOGIC
     PRIVATE _recordRuleProperties AS DatabasePropertyCollection
     PRIVATE _ruleBuffer AS BYTE[]
     PRIVATE _appendValues AS Dictionary<INT,OBJECT>
@@ -60,33 +52,8 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
     PUBLIC PROPERTY DbcName          AS STRING AUTO
     PUBLIC PROPERTY DbcPosition      AS INT GET DbfHeader.SIZE + SELF:_Fields:Length  * DbfField.SIZE +1
     INTERNAL PROPERTY DeleteOnClose  AS LOGIC AUTO
-
-    OVERRIDE METHOD Close() AS LOGIC
-        LOCAL lOk AS LOGIC
-        // This method deletes the temporary file after the file is closed
-        LOCAL cFileName := SELF:_FileName AS STRING
-        LOCAL cMemoName := "" AS STRING
-
-        IF SELF:_Memo IS AbstractMemo VAR memo
-            cMemoName := memo:FileName
-        ENDIF
-        lOk := SUPER:Close()
-        IF lOk .and. SELF:DeleteOnClose
-            IF File(cFileName)
-                FErase(FPathName())
-            ENDIF
-            IF ! String.IsNullOrEmpty(cMemoName) .AND. File(cMemoName)
-                FErase(FPathName())
-            ENDIF
-            // delete production index
-            cFileName := System.IO.Path.ChangeExtension(cFileName, "cdx")
-            IF File(cFileName)
-                FErase(FPathName())
-            ENDIF
-
-        ENDIF
-        RETURN lOk
-
+    PUBLIC NEW PROPERTY FullPath     AS STRING GET SUPER:FullPath
+    PUBLIC PROPERTY IsDbcTable       AS LOGIC GET !String.IsNullOrEmpty(SELF:DbcName) .AND. !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.IsDBC)
     OVERRIDE METHOD Create( openInfo AS DbOpenInfo ) AS LOGIC
         LOCAL isOk AS LOGIC
         var aFieldCopy := SELF:_Fields // Save the fields, because the parent Create() will remove the flags
@@ -227,6 +194,9 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
     OVERRIDE METHOD Open ( info AS DbOpenInfo) AS LOGIC
         LOCAL lOk AS LOGIC
         LOCAL lOld AS LOGIC
+        IF SELF:TryReopenTransactionTable(info, OUT VAR reopened)
+            RETURN reopened
+        ENDIF
         // Delay auto open until after we have read the DBC name and we have read the long fieldnames
         lOld := XSharp.RuntimeState.AutoOpen
         XSharp.RuntimeState.AutoOpen := FALSE
@@ -242,9 +212,12 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         SELF:_riInsertTrigger := FALSE
         SELF:_riUpdateTrigger := FALSE
         SELF:_defaultBlocks := NULL
-        lOk := SUPER:Open(info)
-        SELF:_lockScheme:Initialize( DbfLockingModel.FoxPro )
-        XSharp.RuntimeState.AutoOpen := lOld
+        TRY
+            lOk := SUPER:Open(info)
+            SELF:_lockScheme:Initialize(DbfLockingModel.FoxPro)
+        FINALLY
+            XSharp.RuntimeState.AutoOpen := lOld
+        END TRY
         IF lOk
             IF SELF:_Header:Version:IsVfp()
                 SELF:_ReadDbcInfo()
@@ -264,6 +237,9 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
                 IF RuntimeState.LastRddError != NULL
                     lOk := FALSE
                 ENDIF
+            ENDIF
+            IF SELF:GetActiveTxnTable(FALSE) != NULL
+                SELF:RefreshAfterTransactionChange()
             ENDIF
             SELF:GoTop()
         ENDIF
@@ -425,9 +401,26 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         RETURN oResult
 
     OVERRIDE PROTECTED METHOD _readRecord() AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
         LOCAL lOk AS LOGIC
         LOCAL lMustReadNull AS LOGIC
         lMustReadNull := ! SELF:_BufferValid
+        IF lMustReadNull .AND. !SELF:EoF .AND. SELF:RecNo <= SELF:_RecCount
+            VAR txn := SELF:GetActiveTxnTable(FALSE)
+            IF txn != NULL .AND. txn:TryGetRecord(SELF:_RecNo, OUT VAR staged)
+                Array.Copy(staged, SELF:_RecordBuffer, SELF:_RecordLength)
+                SELF:_BufferValid := TRUE
+                SELF:_isValid := TRUE
+                SELF:_Deleted := (SELF:_RecordBuffer[0] == (BYTE)c'*')
+                IF SELF:_NullColumn != NULL
+                    SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
+                ENDIF
+                RETURN TRUE
+            ENDIF
+        ENDIF
         lOk := SUPER:_readRecord()
         IF lOk .AND. SELF:_NullColumn != NULL .AND. lMustReadNull
             SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
@@ -435,10 +428,17 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         RETURN lOk
 
     OVERRIDE METHOD AppendWithSuppliedFields(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        IF SELF:CheckRecoveryPending()
+            RETURN FALSE
+        ENDIF
         IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
             THROW Error{"Recursive append in a CHECK rule"}
         ENDIF
-        RETURN SELF:_AppendRecord(lReleaseLock, supplied)
+        RETURN SELF:AppendWithTransactionCheckpoint(lReleaseLock, supplied)
 
     PROTECTED OVERRIDE METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
         IF SELF:HasWriteRules
@@ -493,6 +493,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             IF SELF:_NullColumn != NULL .AND. !Object.ReferenceEquals(result, buffer)
                 SELF:_NullColumn:GetValue(result)
             ENDIF
+            SELF:TrackMemoChanges(memoBlocks)
             RETURN result
         CATCH
             IF SELF:_NullColumn != NULL
@@ -520,10 +521,17 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
     END PROPERTY
 
     OVERRIDE METHOD Append(lReleaseLock AS LOGIC) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        IF SELF:CheckRecoveryPending()
+            RETURN FALSE
+        ENDIF
         IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
             THROW Error{"Recursive append in a CHECK rule"}
         ENDIF
-        RETURN SUPER:Append(lReleaseLock)
+        RETURN SELF:AppendWithTransactionCheckpoint(lReleaseLock, NULL)
 
     PUBLIC METHOD AppendValues(assignments AS System.Action) AS LOGIC
         IF SELF:_ruleBuffer != NULL .OR. SELF:_appendValues != NULL
@@ -532,7 +540,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         SELF:_appendValues := Dictionary<INT,OBJECT>{}
         TRY
             assignments()
-            RETURN SELF:_AppendRecord(TRUE, NULL)
+            RETURN SELF:AppendWithTransactionCheckpoint(TRUE, NULL)
         FINALLY
             SELF:_appendValues := NULL
         END TRY
@@ -555,6 +563,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_ruleBuffer)
             ENDIF
+            SELF:TrackMemoChanges(SELF:_newMemoBlocks)
             RETURN SELF:_ruleBuffer
         CATCH
             SELF:ReleaseRuleMemoBlocks(FALSE)
@@ -636,6 +645,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         RETURN
 
     OVERRIDE METHOD GetValue(nFldPos AS LONG) AS OBJECT
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN NULL
+        ENDIF
+        USING VAR lease := operation
         IF SELF:_ruleBuffer == NULL
             RETURN SUPER:GetValue(nFldPos)
         ENDIF
@@ -696,11 +709,13 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
 
     PRIVATE METHOD ReleaseRuleMemoBlocks(committed AS LOGIC) AS VOID
         IF SELF:_Memo IS FPTMemo VAR memo
-            IF committed .AND. SELF:_oldMemoBlocks != NULL
-                FOREACH VAR block IN SELF:_oldMemoBlocks
-                    memo:DeleteBlock(block)
-                NEXT
-            ELSEIF !committed .AND. SELF:_newMemoBlocks != NULL
+            IF committed
+                IF !SELF:TrackMemoChanges(SELF:_newMemoBlocks, SELF:_oldMemoBlocks) .AND. SELF:_oldMemoBlocks != NULL
+                    FOREACH VAR block IN SELF:_oldMemoBlocks
+                        memo:DeleteBlock(block)
+                    NEXT
+                ENDIF
+            ELSEIF SELF:_newMemoBlocks != NULL
                 FOREACH VAR block IN SELF:_newMemoBlocks
                     memo:DeleteBlock(block)
                 NEXT
@@ -709,6 +724,13 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         RETURN
 
     OVERRIDE METHOD PutValue(nFldPos AS LONG, value AS OBJECT) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        IF SELF:CheckRecoveryPending()
+            RETURN FALSE
+        ENDIF
         IF SELF:_validatingRule
             THROW Error{"A CHECK rule cannot write its own record"}
         ENDIF
@@ -719,6 +741,12 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             ENDIF
             IF SELF:HasWriteRules .AND. !SELF:EoF
                 RETURN SELF:EditRecord({ => SELF:PutValue(nFldPos, value) })
+            ENDIF
+            IF !SELF:EoF .AND. SELF:HasMemo .AND. SELF:IsParticipatingInTransaction
+                VAR memoColumn := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
+                IF memoColumn != NULL .AND. memoColumn:IsMemo
+                    RETURN SELF:PutMemoInTransaction(memoColumn, value)
+                ENDIF
             ENDIF
             RETURN SUPER:PutValue(nFldPos, value)
         ENDIF
@@ -734,6 +762,10 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         RETURN TRUE
 
     PUBLIC METHOD EditRecord(assignments AS System.Action) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
         IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
             THROW Error{"Recursive record edit in a CHECK rule"}
         ENDIF
@@ -747,6 +779,7 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         SELF:_ruleBuffer := (BYTE[])SELF:_RecordBuffer:Clone()
         LOCAL committed := FALSE AS LOGIC
         LOCAL publishing := FALSE AS LOGIC
+        VAR transactionRecord := IIF(SELF:IsParticipatingInTransaction, SELF:_CaptureReplaySnapshot(), NULL)
         LOCAL indexWrite := NULL AS IDisposable
         TRY
             assignments()
@@ -786,194 +819,16 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
             ENDIF
+            IF !committed .AND. publishing .AND. transactionRecord != NULL
+                SELF:_Hot := FALSE
+                SELF:_RestoreRecordBufferAfterReplay(transactionRecord)
+                publishing := FALSE
+            ENDIF
             IF committed .OR. !publishing
                 SELF:ReleaseRuleMemoBlocks(committed)
             ENDIF
             SELF:_newMemoBlocks := NULL
             SELF:_oldMemoBlocks := NULL
-        END TRY
-
-    PRIVATE METHOD LoadRiRules(table AS DbcTable) AS VOID
-        VAR updateTrigger := SELF:IsBuilderTrigger(table, DatabasePropertyType.UpdateTrigger, "update")
-        IF table:Relations:Any({ relation => IsRiRestrict(relation, RiInsert) })
-            SELF:_riInsertTrigger := SELF:IsBuilderTrigger(table, DatabasePropertyType.InsertTrigger, "insert")
-            SELF:_riUpdateTrigger := updateTrigger
-            IF SELF:_riInsertTrigger .OR. SELF:_riUpdateTrigger
-                SELF:_restrictInsert := table:Relations:Where({ relation => IsRiRestrict(relation, RiInsert) }):ToArray()
-            ENDIF
-        ENDIF
-        IF updateTrigger
-            SELF:_restrictUpdate := FindIncomingRestrictions(table, RiUpdate)
-        ENDIF
-        IF SELF:IsBuilderTrigger(table, DatabasePropertyType.DeleteTrigger, "delete")
-            SELF:_restrictDelete := FindIncomingRestrictions(table, RiDelete)
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD IsRiRestrict(relation AS DbcRelation, position AS INT) AS LOGIC
-        VAR policy := relation:RIInfo
-        RETURN policy != NULL .AND. policy:Length == 3 .AND. Char.ToUpperInvariant(policy[position]) == c'R'
-
-    PRIVATE STATIC METHOD FindIncomingRestrictions(table AS DbcTable, position AS INT) AS KeyValuePair<DbcRelation,DbcTable>[]
-        VAR rules := List<KeyValuePair<DbcRelation,DbcTable>>{}
-        FOREACH VAR child IN table:Database:Tables
-            FOREACH VAR relation IN child:Relations
-                IF IsRiRestrict(relation, position) .AND. ;
-                    String.Equals(relation:ParentTable, table:ObjectName, StringComparison.OrdinalIgnoreCase)
-                    rules:Add(KeyValuePair<DbcRelation,DbcTable>{relation, child})
-                ENDIF
-            NEXT
-        NEXT
-        RETURN IIF(rules:Count == 0, NULL, rules:ToArray())
-
-    OVERRIDE METHOD Delete() AS LOGIC
-        IF SELF:_restrictDelete != NULL
-            IF !SELF:_CheckReadOnlyWrite()
-                RETURN FALSE
-            ENDIF
-            SELF:ForceRel()
-            TRY
-                IF SELF:_readRecord() .AND. SELF:_isValid .AND. !SELF:_Deleted
-                    SELF:ValidateParentRestriction(SELF:_restrictDelete, FALSE)
-                ENDIF
-            CATCH ex AS Exception
-                SELF:_dbfError(ex, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, "DBFVFP.Delete", FALSE)
-                RETURN FALSE
-            END TRY
-        ENDIF
-        RETURN SUPER:Delete()
-
-    PRIVATE METHOD ValidateParentRestriction(rules AS KeyValuePair<DbcRelation,DbcTable>[], editing AS LOGIC) AS VOID
-        IF rules == NULL
-            RETURN
-        ENDIF
-        FOREACH VAR rule IN rules
-            VAR tag := SELF:RequireRiTag(rule:Key:ParentTag)
-            VAR column := SELF:RequireRiColumn(tag)
-            IF !tag:Candidate
-                THROW Error{"Invalid referential integrity parent tag: " + tag:OrderName}
-            ENDIF
-            IF SELF:_NullColumn != NULL
-                SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
-            ENDIF
-            VAR original := column:GetValue(SELF:_RecordBuffer)
-            IF original == NULL .OR. original == DBNull.Value
-                LOOP
-            ENDIF
-            IF editing .AND. Object.Equals(original, SELF:GetValue(column:Ordinal))
-                LOOP
-            ENDIF
-            IF SELF:HasRiMatch(rule:Value, rule:Key:ChildTag, column, original, FALSE)
-                THROW Error{IIF(editing, "Update", "Delete") + " restrict rule violated for " + SELF:oDbcTable:ObjectName + "."}
-            ENDIF
-        NEXT
-        RETURN
-
-    PRIVATE METHOD IsBuilderTrigger(table AS DbcTable, propertyId AS DatabasePropertyType, operation AS STRING) AS LOGIC
-        VAR trigger := table:Properties:GetValue<STRING>(propertyId)
-        RETURN String.Equals(trigger?:Trim(), "__ri_" + operation + "_" + table:ObjectName:Replace(c' ', c'_') + "()", StringComparison.OrdinalIgnoreCase)
-
-    PRIVATE METHOD ValidateRestrictInsert(editing AS LOGIC) AS VOID
-        IF !IIF(editing, SELF:_riUpdateTrigger, SELF:_riInsertTrigger)
-            RETURN
-        ENDIF
-        FOREACH VAR relation IN SELF:_restrictInsert
-            VAR childTag := SELF:RequireRiTag(relation:ChildTag)
-            VAR childColumn := SELF:RequireRiColumn(childTag)
-            VAR value := SELF:GetValue(childColumn:Ordinal)
-            IF editing
-                IF SELF:_NullColumn != NULL
-                    SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
-                ENDIF
-                VAR oldValue := childColumn:GetValue(SELF:_RecordBuffer)
-                IF Object.Equals(value, oldValue)
-                    LOOP
-                ENDIF
-            ENDIF
-            IF value == NULL .OR. value == DBNull.Value .OR. !SELF:HasRiParent(relation, childColumn, value)
-                VAR failure := Error{"Insert restrict rule violated for " + SELF:oDbcTable:ObjectName + "."}
-                failure:SubCode := 1539u
-                THROW failure
-            ENDIF
-        NEXT
-        RETURN
-
-    PRIVATE METHOD RequireRiTag(name AS STRING) AS CdxTag
-        IF !SELF:_indexList:Bags:Any({ bag => bag:Structural })
-            VAR previous := SELF:_indexList:CurrentOrder
-            TRY
-                SELF:OpenStructuralIndex()
-            FINALLY
-                SELF:_indexList:CurrentOrder := previous
-            END TRY
-        ENDIF
-        FOREACH VAR bag IN SELF:_indexList:Bags
-            IF bag:Structural
-                VAR tag := bag:Tags:FirstOrDefault({ item => String.Equals(item:OrderName, name, StringComparison.OrdinalIgnoreCase) })
-                IF tag != NULL
-                    RETURN tag
-                ENDIF
-            ENDIF
-        NEXT
-        THROW Error{"Missing structural tag for referential integrity: " + name}
-
-    PRIVATE METHOD RequireRiColumn(tag AS CdxTag) AS DbfColumn
-        VAR column := SELF:_GetColumn(SELF:FieldIndex(tag:Expression:Trim())) ASTYPE DbfColumn
-        IF column == NULL .OR. (column:FieldType != DbFieldType.Integer .AND. column:FieldType != DbFieldType.Character)
-            THROW Error{"Unsupported referential integrity key: " + tag:Expression}
-        ENDIF
-        RETURN column
-
-    PRIVATE METHOD HasRiParent(relation AS DbcRelation, childColumn AS DbfColumn, value AS OBJECT) AS LOGIC
-        VAR database := SELF:oDbcTable:Database
-        VAR parent := database:FindTable(relation:ParentTable)
-        RETURN SELF:HasRiMatch(parent, relation:ParentTag, childColumn, value, TRUE)
-
-    PRIVATE METHOD HasRiMatch(table AS DbcTable, tagName AS STRING, sourceColumn AS DbfColumn, value AS OBJECT, requireCandidate AS LOGIC) AS LOGIC
-        IF table == NULL .OR. table:ObjectID == SELF:oDbcTable:ObjectID
-            THROW Error{"Missing or self-referencing table in referential integrity rule for " + SELF:oDbcTable:ObjectName}
-        ENDIF
-        VAR path := Path.GetFullPath(Path.Combine(Path.GetDirectoryName(table:Database:FileName), table:Path))
-        VAR areas := RuntimeState.DataSession
-        VAR previous := areas:CurrentWorkareaNO
-        LOCAL opened := FALSE AS LOGIC
-        TRY
-            LOCAL target := NULL AS DBFVFP
-            FOREACH VAR number IN areas:OpenAliases:Values
-                IF areas:GetRDD(number) IS DBFVFP VAR fox .AND. ;
-                    String.Equals(fox:FileName, path, StringComparison.OrdinalIgnoreCase)
-                    target := fox
-                    EXIT
-                ENDIF
-            NEXT
-            IF target == NULL
-                opened := CoreDb.UseArea(TRUE, "DBFVFP", path, "_RI" + Guid.NewGuid():ToString("N"):Substring(0, 7), TRUE, TRUE)
-                IF !opened
-                    THROW Error{"Could not open referential integrity table: " + path}
-                ENDIF
-                target := (DBFVFP)areas:CurrentWorkarea
-            ENDIF
-            IF !requireCandidate .AND. !target:GoCold()
-                THROW Error{"Could not flush referential integrity table: " + path}
-            ENDIF
-            VAR tag := target:RequireRiTag(tagName)
-            VAR column := target:RequireRiColumn(tag)
-            IF (requireCandidate .AND. !tag:Candidate) .OR. tag:IsConditional .OR. ;
-                (!tag:Candidate .AND. tag:Unique) .OR. column:FieldType != sourceColumn:FieldType
-                THROW Error{"Incompatible referential integrity tag: " + tagName}
-            ENDIF
-            IF value IS STRING VAR text .AND. text:TrimEnd(c' '):Length > column:Length
-                RETURN FALSE
-            ENDIF
-            RETURN tag:HasLiveRiKey(value)
-        FINALLY
-            TRY
-                IF opened
-                    CoreDb.CloseArea()
-                ENDIF
-            FINALLY
-                areas:CurrentWorkareaNO := previous
-            END TRY
         END TRY
 
     INTERNAL METHOD IsPrimaryTag(tag AS STRING) AS LOGIC
@@ -987,7 +842,22 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
     INTERNAL METHOD IsCursorCandidateTag(tag AS STRING) AS LOGIC
         RETURN SELF:OpenInfo:CursorCandidateTags != NULL .AND. SELF:OpenInfo:CursorCandidateTags:Contains(tag)
 
+    OVERRIDE METHOD Pack() AS LOGIC
+        IF SELF:RejectTransactionCommand("DBFVFP.Pack")
+            RETURN FALSE
+        ENDIF
+        RETURN SUPER:Pack()
+
+    OVERRIDE METHOD Zap() AS LOGIC
+        IF SELF:RejectTransactionCommand("DBFVFP.Zap")
+            RETURN FALSE
+        ENDIF
+        RETURN SUPER:Zap()
+
     OVERRIDE METHOD OrderCreate(info AS DbOrderCreateInfo) AS LOGIC
+        IF SELF:RejectTransactionCommand("DBFVFP.OrderCreate")
+            RETURN FALSE
+        ENDIF
         VAR created := SUPER:OrderCreate(info)
         IF created .AND. info:Candidate .AND. SELF:DeleteOnClose .AND. info:Order IS STRING VAR name
             IF SELF:OpenInfo:CursorCandidateTags == NULL
@@ -1018,6 +888,9 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         RETURN
 
     OVERRIDE METHOD OrderDestroy(orderInfo AS DbOrderInfo) AS LOGIC
+        IF SELF:RejectTransactionCommand("DBFVFP.OrderDestroy")
+            RETURN FALSE
+        ENDIF
         IF SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .AND. tag:Candidate
             THROW Error{"Cannot remove a key constraint with an index command"}
         ENDIF
@@ -1033,6 +906,16 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
 
     PROTECTED OVERRIDE METHOD _BeginAppendIndexWrite() AS IDisposable
         SELF:EnsureStructuralIndex()
+        IF SELF:HasRiRules .AND. !SELF:IsParticipatingInTransaction
+            IF SELF:_ruleBuffer == NULL
+                RETURN SELF:BeginRiWrite(NULL)
+            ENDIF
+            VAR checks := List<VfpRiCheck>{}
+            SELF:CollectRiChecks(SELF:_RecordBuffer, SELF:_ruleBuffer, checks)
+            IF checks:Count != 0
+                RETURN SELF:BeginRiWrite(checks)
+            ENDIF
+        ENDIF
         VAR bag := SELF:CandidateBag()
         IF bag == NULL
             RETURN NULL
@@ -1060,15 +943,49 @@ CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules
         RETURN
 
     OVERRIDE METHOD GoCold() AS LOGIC
+        IF SELF:IsRiLookup
+            RETURN TRUE
+        ENDIF
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
         IF SELF:_validatingRule
             THROW Error{"A CHECK rule cannot move or flush its own record"}
         ENDIF
-        RETURN SUPER:GoCold()
+        IF !SELF:_Hot
+            RETURN SUPER:GoCold()
+        ENDIF
+        IF !SELF:IsParticipatingInTransaction
+            IF SELF:_riWriteScope == NULL .AND. SELF:HasRiRules
+                RETURN SELF:GoColdWithRi()
+            ENDIF
+            RETURN SUPER:GoCold()
+        ENDIF
+        VAR transaction := SELF:GetActiveTxnTable(TRUE)
+        VAR ownsScope := transaction:BeginOperation()
+        LOCAL accepted := FALSE AS LOGIC
+        TRY
+            accepted := SUPER:GoCold()
+            RETURN accepted
+        FINALLY
+            IF ownsScope
+                transaction:FinishOperation(accepted)
+            ENDIF
+        END TRY
 
     OVERRIDE PROTECTED METHOD _writeRecord() AS LOGIC
         // Write VFP Null flags, if any
         IF SELF:_NullColumn != NULL .AND. ! SELF:_ReadOnly
             SELF:_NullColumn:PutValue(0, SELF:_RecordBuffer)
+        ENDIF
+        VAR txn := SELF:GetActiveTxnTable(TRUE)
+        IF txn != NULL
+            IF !SELF:_CheckReadOnlyWrite()
+                RETURN FALSE
+            ENDIF
+            txn:StageRecord(SELF:_RecNo, SELF:_RecordBuffer, DbTransactionManager.CurrentLevel)
+            RETURN TRUE
         ENDIF
         RETURN SUPER:_writeRecord()
 END CLASS
@@ -1087,4 +1004,3 @@ INTERNAL SEALED CLASS CandidateWriteLock IMPLEMENTS IDisposable
 END CLASS
 
 END NAMESPACE
-

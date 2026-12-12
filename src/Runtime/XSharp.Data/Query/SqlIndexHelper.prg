@@ -364,6 +364,14 @@ PUBLIC STATIC CLASS SqlIndexHelper
             areaScope:Restore()
         END TRY
 
+    // The calling optimizer scope restores the previous order after the seek.
+    INTERNAL STATIC METHOD TryActivateCoveredOrder(tagMatch AS SqlIndexTagMatch, savedOrder AS LONG, ;
+        recordCount AS LONG) AS LOGIC
+        IF tagMatch:OrderNumber != savedOrder
+            DbSetOrder(tagMatch:OrderNumber)
+        ENDIF
+        RETURN HasValidKeyCoverage(tagMatch, recordCount)
+
     /// <summary>
     /// Verifies that the active matched tag has valid key coverage for Rushmore
     /// candidate generation (complete physical coverage for unfiltered tags;

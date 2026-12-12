@@ -1,0 +1,297 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING XSharp.Data
+USING XSharp.Parsers
+USING XSharp.Internal
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+USING XSharp.Data.Query
+USING System.Collections.Generic
+USING System.Globalization
+USING System.IO
+USING System.Linq
+USING System.Text
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlInsertMemVar(sTable AS STRING) AS LOGIC
+    // FoxPro opens the table when needed and keeps it open.
+    // FoxPro only writes memvars/locals that exist and uses optimistic type conversions.
+    IF !FoxEmbeddedSQL.OpenArea(sTable)
+        RETURN FALSE
+    ENDIF
+    VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT FROM MEMVAR target")
+    FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => FoxEmbeddedSQL.TryGetInsertMemVar(targetRdd:GetField(position), OUT VAR _) }, { =>
+        LOCAL nMax := targetRdd:FieldCount AS LONG
+        FOR LOCAL nFld := 1 AS LONG TO nMax
+            VAR fieldInfo := targetRdd:GetField(nFld)
+            IF FoxEmbeddedSQL.TryGetInsertMemVar(fieldInfo, OUT VAR value)
+                FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, fieldInfo, value, FALSE)
+            ENDIF
+        NEXT
+    })
+    FoxEmbeddedSQL.SetSqlTally(1)
+    RETURN Used()
+
+FUNCTION __SqlInsertFromObject(sTable AS STRING, oValues AS OBJECT) AS LOGIC
+    // FoxPro opens the table when needed and keeps it open.
+    // Enumerates properties from Empty, VFP subclasses, or .NET/X# objects and writes
+    // matching fields using optimistic type conversions.
+    IF oValues == NULL_OBJECT
+        THROW Error{"INSERT FROM NAME requires a non-null object"}
+    ENDIF
+    IF !FoxEmbeddedSQL.OpenArea(sTable)
+        RETURN FALSE
+    ENDIF
+    VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT FROM NAME target")
+    LOCAL propertyNames := NULL AS List<STRING>
+    LOCAL supplied AS System.Predicate<INT>
+    IF oValues IS XSharp.VFP.Empty VAR eValue
+        supplied := { position => eValue:Properties:Any({ prop => targetRdd:FieldIndex(prop:Name) == position }) }
+    ELSE
+        propertyNames := FoxEmbeddedSQL.CollectObjectPropertyNames(oValues)
+        supplied := { position => propertyNames:Any({ name => targetRdd:FieldIndex(name) == position }) }
+    ENDIF
+    FoxEmbeddedSQL.AppendInsertRow(targetRdd, supplied, { =>
+        IF oValues IS XSharp.VFP.Empty VAR emptyValue
+            FOREACH VAR prop IN emptyValue:Properties
+                VAR pos := targetRdd:FieldIndex(prop:Name)
+                IF pos > 0
+                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, pos, targetRdd:GetField(pos), prop:Value, FALSE)
+                ENDIF
+            NEXT
+        ELSE
+            FOREACH VAR propName IN propertyNames
+                VAR pos := targetRdd:FieldIndex(propName)
+                IF pos > 0
+                    VAR propValue := IVarGet(oValues, propName)
+                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, pos, targetRdd:GetField(pos), propValue, FALSE)
+                ENDIF
+            NEXT
+        ENDIF
+    })
+    FoxEmbeddedSQL.SetSqlTally(1)
+    RETURN Used()
+
+FUNCTION __SqlInsertFromArray(sTable AS STRING, aValues AS ARRAY) AS LOGIC
+    // FoxPro opens the table when needed and keeps it open.
+    // Supports 1D arrays, multi-dimensional __FoxArray, and nested 2D arrays.
+    IF aValues == NULL_ARRAY
+        THROW Error{"INSERT FROM ARRAY requires a non-null array"}
+    ENDIF
+    IF !FoxEmbeddedSQL.OpenArea(sTable)
+        RETURN FALSE
+    ENDIF
+    VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT FROM ARRAY target")
+    LOCAL fieldCount := targetRdd:FieldCount AS LONG
+    LOCAL insertedCount := 0 AS LONG
+
+    IF aValues IS __FoxArray VAR foxArr .AND. foxArr:MultiDimensional
+        LOCAL rowCount := foxArr:Rows AS LONG
+        LOCAL colCount := Math.Min(fieldCount, foxArr:Columns) AS LONG
+        FOR LOCAL row := 1 AS LONG TO rowCount
+            FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => position <= colCount }, { =>
+                FOR LOCAL col := 1 AS LONG TO colCount
+                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, col, targetRdd:GetField(col), ;
+                        foxArr[row, col], FALSE)
+                NEXT
+            })
+            insertedCount++
+        NEXT
+    ELSEIF ALen(aValues) > 0 .AND. IsArray(aValues[1])
+        LOCAL rowCount := (LONG)ALen(aValues) AS LONG
+        FOR LOCAL row := 1 AS LONG TO rowCount
+            VAR rowElement := aValues[(DWORD)row]
+            IF !IsArray(rowElement)
+                THROW Error{__VfpStr(VFPErrors.VFP_MULTI_DIM_EXPECTED, nameof(aValues))}
+            ENDIF
+            LOCAL rowValues := (ARRAY)rowElement AS ARRAY
+            LOCAL colCount := (LONG)Math.Min((DWORD)fieldCount, ALen(rowValues)) AS LONG
+            FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => position <= colCount }, { =>
+                FOR LOCAL col := 1 AS LONG TO colCount
+                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, col, targetRdd:GetField(col), ;
+                        rowValues[(DWORD)col], FALSE)
+                NEXT
+            })
+            insertedCount++
+        NEXT
+    ELSE
+        LOCAL nMax := (LONG)Math.Min((DWORD)fieldCount, ALen(aValues)) AS LONG
+        FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => position <= nMax }, { =>
+            FOR LOCAL nFld := 1 AS LONG TO nMax
+                FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, targetRdd:GetField(nFld), ;
+                    aValues[(DWORD)nFld], FALSE)
+            NEXT
+        })
+        insertedCount := 1
+    ENDIF
+
+    FoxEmbeddedSQL.SetSqlTally(insertedCount)
+    RETURN Used()
+
+FUNCTION __SqlInsertValues(sTable AS STRING, aFields AS ARRAY, aValues AS ARRAY) AS LOGIC
+    // FoxPro opens the table when needed and keeps it open.
+    IF !FoxEmbeddedSQL.OpenArea(sTable)
+        RETURN FALSE
+    ENDIF
+    VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT VALUES target")
+    LOCAL explicitColumnCount := (LONG)ALen(aFields) AS LONG
+    LOCAL valueCount := (LONG)ALen(aValues) AS LONG
+    IF explicitColumnCount > 0
+        IF valueCount != explicitColumnCount
+            THROW Error{"The number of VALUES does not match the number of INSERT columns"}
+        ENDIF
+    ELSEIF valueCount > targetRdd:FieldCount
+        THROW Error{"Too many values specified for INSERT INTO " + sTable}
+    ELSEIF valueCount < targetRdd:FieldCount
+        THROW Error{"Not enough values specified for INSERT INTO " + sTable}
+    ENDIF
+    VAR columns := FoxEmbeddedSQL.BindInsertColumns(targetRdd, aFields, valueCount)
+
+    FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => columns:Any({ col => col:Key == position }) }, { =>
+        FOR LOCAL i := 1 AS LONG TO valueCount
+            FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, columns[i]:Key, columns[i]:Value, ;
+                aValues[(DWORD)i], TRUE)
+        NEXT
+    })
+    FoxEmbeddedSQL.SetSqlTally(1)
+    RETURN TRUE
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, sSelect AS STRING) AS LOGIC
+    VAR areaScope := SqlWorkAreaScope.Capture()
+    LOCAL resultAlias := SqlTemporaryNames.NewAlias("SQLINSERT") AS STRING
+    LOCAL resultPath := "" AS STRING
+    LOCAL insertedCount := 0 AS LONG
+
+    TRY
+        VAR selectContext := FoxEmbeddedSQL.ParseSqlSelect(sSelect)
+        IF selectContext == NULL
+            THROW Error{"Invalid SELECT clause in INSERT command: " + sSelect}
+        ENDIF
+        selectContext:TargetCursor := resultAlias
+        FoxEmbeddedSQL.ExecuteSelect(selectContext)
+        VAR resultRdd := SqlWorkarea.TryGetRdd(resultAlias)
+        IF resultRdd == NULL
+            THROW Error{"INSERT SELECT did not produce a result cursor"}
+        ENDIF
+        resultPath := (STRING)resultRdd:Info(DBI_FULLPATH, NULL)
+
+        IF !FoxEmbeddedSQL.OpenArea(sTable)
+            THROW Error{"Could not open INSERT target: " + sTable}
+        ENDIF
+        VAR targetRdd := SqlWorkarea.GetRddRequired(sTable, "INSERT SELECT target")
+
+        LOCAL resultColumnCount := resultRdd:FieldCount AS LONG
+        LOCAL targetColumnCount := IIF(ALen(aFields) > 0, (LONG)ALen(aFields), targetRdd:FieldCount) AS LONG
+        IF resultColumnCount != targetColumnCount
+            THROW Error{"The number of SELECT values doesn't match the number of INSERT columns"}
+        ENDIF
+
+        VAR columns := FoxEmbeddedSQL.BindInsertColumns(targetRdd, aFields, targetColumnCount)
+
+        LOCAL rowCount := (LONG)resultRdd:RecCount AS LONG
+        IF rowCount > 0
+            LOCAL values := USUAL[]{resultColumnCount} AS USUAL[]
+            resultRdd:GoTop()
+            FOR LOCAL rowIndex := 1 AS LONG TO rowCount
+                FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
+                    values[columnIndex] := USUAL{resultRdd:GetValue(columnIndex)}
+                NEXT
+
+                FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => columns:Any({ col => col:Key == position }) }, { =>
+                    FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
+                        FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, columns[columnIndex]:Key, ;
+                            columns[columnIndex]:Value, values[columnIndex], TRUE)
+                    NEXT
+                })
+                insertedCount++
+
+                IF rowIndex < rowCount
+                    resultRdd:Skip(1)
+                ENDIF
+            NEXT
+        ENDIF
+        FoxEmbeddedSQL.SetSqlTally(insertedCount)
+        RETURN TRUE
+    FINALLY
+        SqlTableFiles.CloseAndDeleteCursor(resultAlias, resultPath)
+        areaScope:Restore()
+    END TRY
+
+PARTIAL STATIC CLASS FoxEmbeddedSQL
+
+    INTERNAL STATIC METHOD BindInsertColumns(targetRdd AS IRdd, fields AS ARRAY, count AS INT) AS KeyValuePair<INT,RddFieldInfo>[]
+        VAR columns := KeyValuePair<INT,RddFieldInfo>[]{count}
+        LOCAL hasExplicitColumns := ALen(fields) > 0 AS LOGIC
+        FOR LOCAL i := 1 AS INT TO count
+            LOCAL position := i AS INT
+            IF hasExplicitColumns
+                LOCAL name := (STRING)fields[(DWORD)i] AS STRING
+                position := targetRdd:FieldIndex(name)
+                IF position == 0
+                    THROW Error{"INSERT target column not found: " + name}
+                ENDIF
+            ENDIF
+            columns[i] := KeyValuePair<INT,RddFieldInfo>{position, targetRdd:GetField(position)}
+        NEXT
+        RETURN columns
+
+    INTERNAL STATIC METHOD AppendInsertRow(rdd AS IRdd, supplied AS System.Predicate<INT>, assignments AS System.Action) AS VOID
+        IF rdd IS IVfpWriteRules VAR rules .AND. rules:HasWriteRules
+            RuntimeState.LastRddError := NULL
+            IF !rules:AppendValues(assignments)
+                SqlWorkarea.ThrowRddError("DbAppend", rdd:Alias)
+            ENDIF
+            rdd:UnLock(0)
+            RETURN
+        ENDIF
+        SqlWorkarea.AppendChecked(rdd, TRUE, supplied)
+        TRY
+            assignments()
+        FINALLY
+            rdd:UnLock(0)
+        END TRY
+        RETURN
+
+    INTERNAL STATIC METHOD WriteInsertFieldValue(targetRdd AS IRdd, fieldPos AS INT, ;
+        fieldInfo AS RddFieldInfo, rawValue AS USUAL, preserveNullConstraint := FALSE AS LOGIC) AS VOID
+        IF preserveNullConstraint .AND. rawValue:IsNull
+            SqlWorkarea.PutValueChecked(targetRdd, fieldPos, NULL)
+            RETURN
+        ENDIF
+        VAR converted := ConvertForField(fieldInfo, rawValue)
+        SqlWorkarea.PutValueChecked(targetRdd, fieldPos, IIF(converted:IsNull, NULL, (OBJECT)converted))
+        RETURN
+
+    INTERNAL STATIC METHOD CollectObjectPropertyNames(oValues AS OBJECT) AS List<STRING>
+        VAR names := List<STRING>{}
+        VAR seen := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        IF oValues IS XSharp.IDynamicProperties VAR dynamicProperties
+            AddObjectMemberNames(dynamicProperties:GetPropertyNames():Select({name => name:ToUpper()}), seen, names)
+        ENDIF
+        AddObjectMemberNames(OOPHelpers.IVarNames(oValues:GetType()), seen, names)
+        RETURN names
+
+    PRIVATE STATIC METHOD AddObjectMemberNames(members AS IEnumerable<STRING>, seen AS HashSet<STRING>, ;
+        names AS List<STRING>) AS VOID
+        IF members == NULL
+            RETURN
+        ENDIF
+        FOREACH VAR name IN members
+            IF !String.IsNullOrEmpty(name) .AND. seen:Add(name)
+                names:Add(name)
+            ENDIF
+        NEXT
+        RETURN
+
+    STATIC METHOD TryGetInsertMemVar(field AS RddFieldInfo, value OUT USUAL) AS LOGIC
+        IF !String.IsNullOrEmpty(field:Alias) .AND. XSharp.MemVar.TryGet(field:Alias, OUT value)
+            RETURN !IsNil(value)
+        ENDIF
+        RETURN XSharp.MemVar.TryGet(field:Name, OUT value) .AND. !IsNil(value)
+
+END CLASS

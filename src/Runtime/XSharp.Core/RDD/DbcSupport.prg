@@ -146,6 +146,7 @@ BEGIN NAMESPACE XSharp.RDD
         /// <returns><c>.T.</c> on success; <c>.F.</c> on failure (error stored in
         /// <c>RuntimeState.LastRddError</c>).</returns>
         STATIC METHOD AddTable(cFileName AS STRING, cLongName AS STRING) AS LOGIC
+            DbTransactionManager.ThrowIfInTransaction("ADD TABLE")
             // Resolve extension + full path before reading field names
             IF String.IsNullOrEmpty(System.IO.Path.GetExtension(cFileName))
                 cFileName := System.IO.Path.ChangeExtension(cFileName, ".DBF")
@@ -195,6 +196,7 @@ BEGIN NAMESPACE XSharp.RDD
         /// </param>
         /// <returns><c>.T.</c> on success; <c>.F.</c> otherwise.</returns>
         STATIC METHOD AddTable(cFileName AS STRING, cLongName AS STRING, aLongFieldNames AS List<STRING>) AS LOGIC
+            DbTransactionManager.ThrowIfInTransaction("ADD TABLE")
             RETURN AddTable(cFileName, cLongName, aLongFieldNames, FALSE)
 
         PRIVATE STATIC METHOD AddTable(cFileName AS STRING, cLongName AS STRING, aLongFieldNames AS List<STRING>, ;
@@ -571,6 +573,7 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <summary>Registers a local SQL view and its projected field names in the active DBC.</summary>
         PUBLIC STATIC METHOD AddView(cName AS STRING, sSelect AS STRING, aFieldNames AS List<STRING>) AS LOGIC
+            DbTransactionManager.ThrowIfInTransaction("CREATE VIEW")
             LOCAL oActiveDbc := DbcManager.ActiveDatabase AS DbcDatabase
             IF oActiveDbc == NULL_OBJECT
                 Fail(Error{"CREATE VIEW: no active database (use SET DATABASE TO first)"})
@@ -614,6 +617,7 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <summary>Removes a view's catalog record and child field records without touching source tables.</summary>
         PUBLIC STATIC METHOD RemoveView(cName AS STRING) AS LOGIC
+            DbTransactionManager.ThrowIfInTransaction("DROP VIEW")
             LOCAL oActiveDbc := DbcManager.ActiveDatabase AS DbcDatabase
             IF oActiveDbc == NULL_OBJECT
                 Fail(Error{"DROP VIEW: no active database (use SET DATABASE TO first)"})
@@ -681,6 +685,7 @@ BEGIN NAMESPACE XSharp.RDD
         /// </param>
         /// <returns><c>.T.</c> on success; <c>.F.</c> otherwise.</returns>
         STATIC METHOD RemoveTable(cName AS STRING, lDelete AS LOGIC, lRecycle AS LOGIC) AS LOGIC
+            DbTransactionManager.ThrowIfInTransaction("REMOVE TABLE")
             LOCAL oActiveDbc := DbcManager.ActiveDatabase AS DbcDatabase
             IF oActiveDbc == NULL_OBJECT
                 Fail(Error{"REMOVE TABLE: no active database (use SET DATABASE TO first)"})
@@ -774,6 +779,7 @@ BEGIN NAMESPACE XSharp.RDD
         /// <param name="cNewName">New logical name to assign.</param>
         /// <returns><c>.T.</c> on success; <c>.F.</c> otherwise.</returns>
         STATIC METHOD RenameTable(cOldName AS STRING, cNewName AS STRING) AS LOGIC
+            DbTransactionManager.ThrowIfInTransaction("RENAME TABLE")
             LOCAL oActiveDbc := DbcManager.ActiveDatabase AS DbcDatabase
             IF oActiveDbc == NULL_OBJECT
                 Fail(Error{"RENAME TABLE: no active database (use SET DATABASE TO first)"})
@@ -869,6 +875,7 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcManager.CreateDatabase/*" />
         STATIC METHOD CreateDatabase(cFileName as STRING) AS LOGIC
+            DbTransactionManager.ThrowIfInTransaction("CREATE DATABASE")
             IF FindDatabase(cFileName) != NULL_OBJECT
                 RETURN FALSE
             ENDIF
@@ -1463,6 +1470,7 @@ STATIC CLASS XSharp.RDD.Dbc
         RETURN oDb
 
     STATIC METHOD Delete(cDatabaseName as STRING, lDeleteTables as LOGIC, lRecycle as LOGIC) AS LOGIC
+        DbTransactionManager.ThrowIfInTransaction("DELETE DATABASE")
 //         LOCAL lOpen := FALSE as LOGIC
 //         local cTables   AS List<String>
 //         cFileName := DbcManager.ExtendDbName(cFileName)

@@ -901,6 +901,62 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void DefineGlobalDll_Parts()
+        {
+            var root = Bridge(
+                "STATIC DEFINE cOne := 1 AS INT\r\n" +
+                "[System.Obsolete];\r\nPUBLIC GLOBAL gA := 1, gB AS INT\r\n" +
+                "STATIC gS AS LOGIC\r\n" +
+                "STATIC _DLL FUNCTION Lstr(s AS PSZ) AS INT STRICT:Kernel32.dll.lstrlenA@4 ANSI\r\n");
+            var d = All<XP.VodefineContext>(root).Single();
+            var od = d.XsOrigin!;
+            var dd = od.Red<DefineDeclarationSyntax>();
+            Assert.Same(d.D, od.Token(dd.DefineKeyword));
+            Assert.Same(d.end, od.Token(dd.Eos));
+            Assert.Same(d.Modifiers, od.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers));
+            Assert.Same(d.Id, od.Context<XP.IdentifierContext>(dd.Identifier));
+            Assert.Same(d.Expr, od.Context<XP.ExpressionContext>(dd.Value));
+            Assert.Same(d.DataType, od.Context<XP.DatatypeContext>(dd.Type!));
+
+            var globals = All<XP.VoglobalContext>(root).ToList();
+            var g = globals[0];
+            var og = g.XsOrigin!;
+            var gd = og.Red<GlobalDeclarationSyntax>();
+            Assert.Same(g.Attributes, og.Attributes<XP.AttributesContext>(gd.AttributeLists));
+            Assert.Same(g.Modifiers, og.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers));
+            Assert.Same(g.end, og.Token(gd.Eos));
+            Assert.Equal(2, g._Vars.Count);
+            Assert.Same(g._Vars[1], og.Context<XP.ClassvarContext>(gd.Declarators[1]));
+            // a classvar is lowered from its context
+            Assert.Null(g._Vars[1].XsOrigin);
+            var s = globals[1];
+            var os = s.XsOrigin!;
+            var sd = os.Red<GlobalDeclarationSyntax>();
+            // STATIC without GLOBAL: the STATIC is the declaration's one modifier
+            Assert.Null(s.Modifiers);
+            Assert.Same(s.Static, os.Token(sd.Modifiers[0]));
+
+            var dll = All<XP.VodllContext>(root).Single();
+            var ol = dll.XsOrigin!;
+            var ld = ol.Red<DllDeclarationSyntax>();
+            Assert.Same(dll.Modifiers, ol.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers));
+            Assert.Same(dll.T.Token, ol.Token(ld.Keyword));
+            Assert.Same(dll.Id, ol.Context<XP.IdentifierContext>(ld.Identifier));
+            Assert.Same(dll.ParamList, ol.Context<XP.ParameterListContext>(ld.ParameterList!));
+            Assert.Same(dll.ParamList._Params[0], ol.Context<XP.ParameterContext>(ld.ParameterList!.Parameters[0]));
+            Assert.Same(dll.Type, ol.Context<XP.DatatypeContext>(ld.ReturnType!));
+            // the calling convention has no node of its own: its context is registered by its token
+            Assert.Same(dll.CallingConvention, ol.Context<XP.DllcallconvContext>(ld.CallingConvention));
+            var t = ld.Target!;
+            Assert.Same(dll.Dll.Start, ol.Token(t.DllName));
+            Assert.Same(dll.Extension.Start, ol.Token(t.Extension));
+            Assert.Same(dll.Entrypoint.Start, ol.Token(t.EntryPoint));
+            Assert.Same(dll.Address, ol.Token(t.AddressToken));
+            Assert.Same(dll.Number, ol.Token(t.Number));
+            Assert.Same(dll.CharSet, ol.Token(t.CharSet));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

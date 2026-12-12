@@ -6537,26 +6537,58 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         #region VO Compatible Global types and fields
 
+        /// <summary>The parts of a DEFINE, from the context (ANTLR path) or from the node.</summary>
+        protected sealed class DefineParts
+        {
+            internal IToken D;
+            internal IToken End;
+            internal XP.FuncprocModifiersContext Modifiers;
+            internal XP.IdentifierContext Id;
+            internal XP.ExpressionContext Expr;
+            internal XP.DatatypeContext DataType;
+
+            internal static DefineParts Of(XP.VodefineContext context) => new DefineParts
+            {
+                D = context.D,
+                End = context.end,
+                Modifiers = context.Modifiers,
+                Id = context.Id,
+                Expr = context.Expr,
+                DataType = context.DataType,
+            };
+        }
+
         public override void ExitVodefine([NotNull] XP.VodefineContext context)
         {
-            context.SetSequencePoint(context.D, context.end);
+            if (context.XsOrigin != null)
+            {
+                LowerVodefine(context, context.XsOrigin);
+                return;
+            }
+            PutVodefine(context, DefineParts.Of(context));
+        }
+
+        /// <summary>The C# field of a DEFINE from its parts (<see cref="DefineParts"/>), added to the globals.</summary>
+        private void PutVodefine(XP.VodefineContext context, DefineParts parts)
+        {
+            context.SetSequencePoint(parts.D, parts.End);
             var variables = _pool.AllocateSeparated<VariableDeclaratorSyntax>();
-            var expr = context.Expr.Get<ExpressionSyntax>();
-            variables.Add(GenerateVariable(context.Id.Get<SyntaxToken>(), MakeChecked(expr, false)));
+            var expr = parts.Expr.Get<ExpressionSyntax>();
+            variables.Add(GenerateVariable(parts.Id.Get<SyntaxToken>(), MakeChecked(expr, false)));
             var isConst = false;
             // always process the expression to determine if it is a const
-            var type = GetExpressionType(context.Expr, ref isConst);
-            if (context.DataType != null)
+            var type = GetExpressionType(parts.Expr, ref isConst);
+            if (parts.DataType != null)
             {
-                type = context.DataType?.Get<TypeSyntax>();
+                type = parts.DataType?.Get<TypeSyntax>();
                 isConst = false;
             }
             if (type.IsVoidPtr())
             {
                 isConst = false;
-                if (context.Expr.IsVoCast())
+                if (parts.Expr.IsVoCast())
                 {
-                    var pec = context.Expr as XP.PrimaryExpressionContext;
+                    var pec = parts.Expr as XP.PrimaryExpressionContext;
                     var cast = pec.Expr as XP.VoCastExpressionContext;
                     if (cast.IsPtrCastZero())
 					{
@@ -6566,13 +6598,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             var list = _pool.Allocate();
             SyntaxList<SyntaxToken> modifiers = null;
-            if (context.Modifiers != null)
+            if (parts.Modifiers != null)
             {
                 // We are not including the "STATIC" modifier here. If there is any diagnostics attached
                 // to this modifier, we will attach that to the Const Keyword that we are adding
                 // This may happen if we have STATIC STATIC DEFINE Foo := 123 AS LONG
                 DiagnosticInfo[] diags = null;
-                foreach (var m in context.Modifiers.GetList<SyntaxToken>())
+                foreach (var m in parts.Modifiers.GetList<SyntaxToken>())
                 {
                     if (m.Kind != SyntaxKind.StaticKeyword)
                         list.Add(m);
@@ -6628,10 +6660,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void EnterVoglobal([NotNull] XP.VoglobalContext context)
         {
+            // a classvar is lowered from its context: the type of the next declarator is written to it
+            var vars = context.XsOrigin != null ? GlobalVars(context.XsOrigin) : context._Vars;
             XP.DatatypeContext t = null;
-            for (var i = context._Vars.Count - 1; i >= 0; i--)
+            for (var i = vars.Count - 1; i >= 0; i--)
             {
-                var locCtx = context._Vars[i];
+                var locCtx = vars[i];
                 if (locCtx.DataType != null)
                     t = locCtx.DataType;
                 else if (t != null)
@@ -6639,21 +6673,52 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
+        /// <summary>The parts of a GLOBAL or STATIC GLOBAL, from the context (ANTLR path) or from the node.</summary>
+        protected sealed class GlobalParts
+        {
+            internal IToken End;
+            /// <summary>The STATIC of a global declared without GLOBAL.</summary>
+            internal IToken Static;
+            internal XP.FuncprocModifiersContext Modifiers;
+            internal XP.AttributesContext Attributes;
+            internal IList<XP.ClassvarContext> Vars;
+
+            internal static GlobalParts Of(XP.VoglobalContext context) => new GlobalParts
+            {
+                End = context.end,
+                Static = context.Static,
+                Modifiers = context.Modifiers,
+                Attributes = context.Attributes,
+                Vars = context._Vars,
+            };
+        }
+
         public override void ExitVoglobal([NotNull] XP.VoglobalContext context)
         {
-            context.SetSequencePoint(context.end);
-            SyntaxList<SyntaxToken> mods;
-            if (context.Static == null)
+            if (context.XsOrigin != null)
             {
-                mods = context.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility(false, SyntaxKind.StaticKeyword);
+                LowerVoglobal(context, context.XsOrigin);
+                return;
+            }
+            PutVoglobal(context, GlobalParts.Of(context));
+        }
+
+        /// <summary>The C# fields of a GLOBAL from its parts (<see cref="GlobalParts"/>), added to the globals.</summary>
+        private void PutVoglobal(XP.VoglobalContext context, GlobalParts parts)
+        {
+            context.SetSequencePoint(parts.End);
+            SyntaxList<SyntaxToken> mods;
+            if (parts.Static == null)
+            {
+                mods = parts.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility(false, SyntaxKind.StaticKeyword);
             }
             else
             {
                 mods = TokenListWithDefaultVisibility(false, SyntaxKind.StaticKeyword, SyntaxKind.InternalKeyword);
             }
             bool isFixed = false;
-            var atts = getAttributes(context.Attributes);
-            foreach (var varCtx in context._Vars)
+            var atts = getAttributes(parts.Attributes);
+            foreach (var varCtx in parts.Vars)
             {
                 VisitClassvar(varCtx, isFixed);
                 var vardecl = varCtx.Get<VariableDeclarationSyntax>();
@@ -6672,11 +6737,55 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             // No need to set the MustBeVoid flag. _DLL PROCEDURE  has no statement list
             //context.Data.MustBeVoid = context.T.Type == XP.PROCEDURE;
-            if (context.Modifiers != null && _tokenFactory != null)
+            var modifiers = context.XsOrigin != null ? VodllParts(context.XsOrigin).Modifiers : context.Modifiers;
+            if (modifiers != null && _tokenFactory != null)
             {
                 // read after the source modifiers in ExitFuncprocModifiers; the source tokens stay
-                context.Modifiers.ExternToken = _tokenFactory.Create(XP.EXTERN, "");
+                modifiers.ExternToken = _tokenFactory.Create(XP.EXTERN, "");
             }
+        }
+
+        /// <summary>The parts of a _DLL FUNCTION or _DLL PROCEDURE, from the context (ANTLR path) or from the node.</summary>
+        internal sealed class DllParts
+        {
+            internal XP.AttributesContext Attributes;
+            internal XP.FuncprocModifiersContext Modifiers;
+            /// <summary>FUNCTION or PROCEDURE.</summary>
+            internal IToken Keyword;
+            internal XP.IdentifierContext Id;
+            internal XP.ParameterListContext ParamList;
+            /// <summary>The parameters, null without a parameter list.</summary>
+            internal IList<XP.ParameterContext> Parameters;
+            internal XP.DatatypeContext Type;
+            internal XP.DllcallconvContext CallingConvention;
+            internal IToken Convention;
+            internal IToken Dll;
+            internal IToken Extension;
+            internal IToken Ordinal;
+            internal IToken Entrypoint;
+            internal IToken Address;
+            internal IToken Number;
+            internal IToken CharSet;
+
+            internal static DllParts Of(XP.VodllContext context) => new DllParts
+            {
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                Keyword = context.T.Token,
+                Id = context.Id,
+                ParamList = context.ParamList,
+                Parameters = context.ParamList?._Params,
+                Type = context.Type,
+                CallingConvention = context.CallingConvention,
+                Convention = context.CallingConvention?.Cc,
+                Dll = context.Dll?.Start,
+                Extension = context.Extension?.Start,
+                Ordinal = context.Ordinal,
+                Entrypoint = context.Entrypoint?.Start,
+                Address = context.Address,
+                Number = context.Number,
+                CharSet = context.CharSet,
+            };
         }
 
         internal virtual ParameterListSyntax UpdateVODLLParameters(ParameterListSyntax parameters)
@@ -6695,12 +6804,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return attrib;
 
         }
-        private AttributeSyntax _dllImportAttribute(XP.VodllContext context, ExpressionSyntax dllExpr, ExpressionSyntax entrypointExpr)
+        private AttributeSyntax _dllImportAttribute(DllParts parts, ExpressionSyntax dllExpr, ExpressionSyntax entrypointExpr)
         {
             AttributeArgumentSyntax charset;
             SyntaxToken id;
             bool hasPsz = false;
-            foreach (var param in context.ParamList._Params)
+            foreach (var param in parts.Parameters)
             {
                 if (param.Type != null && param.Type.Start.Type == XP.PSZ)
                 {
@@ -6709,10 +6818,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
             }
             string cs = null;
-            if (context.CharSet != null)
+            if (parts.CharSet != null)
             {
                 // convert to 1 Upper char and lower chars
-                cs = context.CharSet.Text;
+                cs = parts.CharSet.Text;
                 cs = cs.Substring(0, 1).ToUpperInvariant() + cs.Substring(1).ToLowerInvariant();
             }
             else
@@ -6749,8 +6858,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 attribs.Add(_syntaxFactory.AttributeArgument(GenerateNameEquals("ExactSpelling"), null, GenerateLiteral(false)));
             }
             attribs.Add(_syntaxFactory.AttributeArgument(GenerateNameEquals("SetLastError"), null, GenerateLiteral(true)));
-            if (context.CallingConvention != null)
-                attribs.Add(context.CallingConvention.Get<AttributeArgumentSyntax>());
+            if (parts.CallingConvention != null)
+                attribs.Add(parts.CallingConvention.Get<AttributeArgumentSyntax>());
             return _syntaxFactory.Attribute(
                 name: GenerateQualifiedName(SystemQualifiedNames.DllImport),
                 argumentList: MakeAttributeArgumentList(MakeSeparatedList(attribs.ToArray())));
@@ -6758,35 +6867,41 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitVodll([NotNull] XP.VodllContext context)
         {
+            PutVodll(context, context.XsOrigin != null ? VodllParts(context.XsOrigin) : DllParts.Of(context));
+        }
+
+        /// <summary>The C# extern method of a _DLL declaration from its parts (<see cref="DllParts"/>).</summary>
+        private void PutVodll(XP.VodllContext context, DllParts parts)
+        {
             // todo: declare and process attributes
-            string dllName = context.Dll.GetText();
-            if (context.Extension != null)
+            string dllName = parts.Dll.Text;
+            if (parts.Extension != null)
             {
-                dllName += "." + context.Extension.GetText();
+                dllName += "." + parts.Extension.Text;
             }
             ExpressionSyntax dllExpr = GenerateLiteral(dllName);
             ExpressionSyntax entrypointExpr;
             string entrypoint;
-            entrypoint = context.Entrypoint.GetText();
-            if (context.Entrypoint.STRING_CONST() != null)
+            entrypoint = parts.Entrypoint.Text;
+            if (parts.Entrypoint.Type == XP.STRING_CONST)
             {
                 entrypoint = entrypoint.Substring(1, entrypoint.Length - 2);
             }
             // the whole string from entrypointExpr - @int is the entrypoint
-            if (context.Address != null && context.Number != null)
+            if (parts.Address != null && parts.Number != null)
             {
-                entrypoint = entrypoint + context.Address.Text + context.Number.Text;
+                entrypoint = entrypoint + parts.Address.Text + parts.Number.Text;
             }
             entrypointExpr = GenerateLiteral(entrypoint);
 
-            var returnType = context.Type?.Get<TypeSyntax>() ?? (context.T.Token.Type == XP.FUNCTION ? _getMissingType() : VoidType);
+            var returnType = parts.Type?.Get<TypeSyntax>() ?? (parts.Keyword.Type == XP.FUNCTION ? _getMissingType() : VoidType);
             returnType.XCanBeVoStruct = true;
 
-            var parameters = getParameters(context.ParamList);
+            var parameters = getParameters(parts.ParamList);
             parameters = UpdateVODLLParameters(parameters);
-            var modifiers = context.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility(false, SyntaxKind.StaticKeyword, SyntaxKind.ExternKeyword);
+            var modifiers = parts.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility(false, SyntaxKind.StaticKeyword, SyntaxKind.ExternKeyword);
             var attributes = MakeSeparatedList(_unmanagedCodeAttribute(),
-                                                _dllImportAttribute(context, dllExpr, entrypointExpr)
+                                                _dllImportAttribute(parts, dllExpr, entrypointExpr)
                                               );
 
             var attList = MakeList(MakeAttributeList(target: null, attributes: attributes));
@@ -6796,7 +6911,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 modifiers: modifiers,
                 returnType: returnType,
                 explicitInterfaceSpecifier: null,
-                identifier: context.Id.Get<SyntaxToken>(),
+                identifier: parts.Id.Get<SyntaxToken>(),
                 typeParameterList: null,
                 parameterList: parameters,
                 constraintClauses: default,

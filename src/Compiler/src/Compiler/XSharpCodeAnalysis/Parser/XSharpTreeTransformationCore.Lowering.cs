@@ -1525,6 +1525,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 XS.EventDeclarationSyntax ev => ev.Modifiers,
                 XS.PropertyDeclarationSyntax pd => pd.Modifiers,
                 XS.AccessorDeclarationSyntax a => a.Modifiers,
+                XS.DefineDeclarationSyntax de => de.Modifiers,
+                XS.GlobalDeclarationSyntax g => g.Modifiers,
+                XS.DllDeclarationSyntax dll => dll.Modifiers,
                 _ => throw new InvalidOperationException("no modifiers in " + node.GetType().Name),
             };
             var tokens = new List<IToken>(modifiers.Count);
@@ -2204,6 +2207,91 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             context.SetSequencePoint(PropertyEnd(o));
             context.Put(o.Own<XSharpParserRuleContext>(XsRole.Node).Get<MemberDeclarationSyntax>());
+        }
+
+        #endregion
+
+        #region DEFINE, GLOBAL and _DLL
+
+        private void LowerVodefine(XP.VodefineContext context, XsOrigin o)
+        {
+            var d = o.Red<XS.DefineDeclarationSyntax>();
+            PutVodefine(context, new DefineParts
+            {
+                D = o.Token(d.DefineKeyword),
+                End = o.Token(d.Eos),
+                Modifiers = d.Modifiers.Count > 0 ? o.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers) : null,
+                Id = o.Context<XP.IdentifierContext>(d.Identifier),
+                Expr = o.Context<XP.ExpressionContext>(d.Value),
+                DataType = o.Token(d.AsKeyword) != null ? o.Context<XP.DatatypeContext>(d.Type) : null,
+            });
+        }
+
+        /// <summary>
+        /// The <c>classvar</c> contexts of a global's declarators. A <c>classvar</c> is lowered from its context
+        /// (<see cref="VisitClassvar"/>): the type propagated from the next declarator is written to the context.
+        /// </summary>
+        private static List<XP.ClassvarContext> GlobalVars(XsOrigin o)
+        {
+            var g = o.Red<XS.GlobalDeclarationSyntax>();
+            var vars = new List<XP.ClassvarContext>(g.Declarators.Count);
+            foreach (var v in g.Declarators)
+            {
+                vars.Add(o.Context<XP.ClassvarContext>(v));
+            }
+            return vars;
+        }
+
+        private void LowerVoglobal(XP.VoglobalContext context, XsOrigin o)
+        {
+            var g = o.Red<XS.GlobalDeclarationSyntax>();
+            // GLOBAL with its modifiers, or STATIC without GLOBAL (the modifier list is this STATIC)
+            var isGlobal = o.Token(g.GlobalKeyword) != null;
+            PutVoglobal(context, new GlobalParts
+            {
+                End = o.Token(g.Eos),
+                Static = isGlobal ? null : o.Token(g.Modifiers[0]),
+                Modifiers = isGlobal && g.Modifiers.Count > 0 ? o.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers) : null,
+                Attributes = o.Attributes<XP.AttributesContext>(g.AttributeLists),
+                Vars = GlobalVars(o),
+            });
+        }
+
+        /// <summary>The parts of a _DLL declaration node.</summary>
+        internal static DllParts VodllParts(XsOrigin o)
+        {
+            var d = o.Red<XS.DllDeclarationSyntax>();
+            var t = d.Target;
+            var parts = new DllParts
+            {
+                Attributes = o.Attributes<XP.AttributesContext>(d.AttributeLists),
+                Modifiers = d.Modifiers.Count > 0 ? o.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers) : null,
+                Keyword = o.Token(d.Keyword),
+                Id = o.Context<XP.IdentifierContext>(d.Identifier),
+                ParamList = o.ContextOpt<XP.ParameterListContext>(d.ParameterList),
+                Type = o.Token(d.AsKeyword) != null ? o.Context<XP.DatatypeContext>(d.ReturnType) : null,
+                Convention = o.Token(d.CallingConvention),
+                Dll = o.Token(t.DllName),
+                Extension = o.Token(t.Extension),
+                Ordinal = o.Token(t.Ordinal),
+                Entrypoint = o.Token(t.EntryPoint),
+                Address = o.Token(t.AddressToken),
+                Number = o.Token(t.Number),
+                CharSet = o.Token(t.CharSet),
+            };
+            if (parts.Convention != null)
+            {
+                parts.CallingConvention = o.Context<XP.DllcallconvContext>(d.CallingConvention);
+            }
+            if (d.ParameterList != null)
+            {
+                parts.Parameters = new List<XP.ParameterContext>(d.ParameterList.Parameters.Count);
+                foreach (var p in d.ParameterList.Parameters)
+                {
+                    parts.Parameters.Add(o.Context<XP.ParameterContext>(p));
+                }
+            }
+            return parts;
         }
 
         #endregion

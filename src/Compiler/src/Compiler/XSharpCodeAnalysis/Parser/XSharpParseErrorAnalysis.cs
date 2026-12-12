@@ -827,34 +827,35 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitVodll([NotNull] XSharpParser.VodllContext context)
         {
-            if (context.Attributes != null)
+            var parts = context.XsOrigin != null ? XSharpTreeTransformationCore.VodllParts(context.XsOrigin) : XSharpTreeTransformationCore.DllParts.Of(context);
+            if (parts.Attributes != null)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_Unsupported, "Adding Attributes to a _DLL declaration"));
             }
 
-            if (context.Ordinal != null)
+            if (parts.Ordinal != null)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_InvalidDLLEntryPoint,
-                    "A numeric entrypoint (" + context.Ordinal.Text.Substring(1) + ") is not supported in .Net"));
+                    "A numeric entrypoint (" + parts.Ordinal.Text.Substring(1) + ") is not supported in .Net"));
             }
-            if (context.Address != null || context.Number != null)
+            if (parts.Address != null || parts.Number != null)
             {
-                if (context.Address == null || context.Number == null)
+                if (parts.Address == null || parts.Number == null)
                 {
                     _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_InvalidDLLEntryPoint, "Both the @ sign and the number must be specified"));
                 }
-                else if (context.Address.StartIndex > context.Entrypoint.stop.StopIndex + 1
-                    || context.Number.StartIndex > context.Address.StopIndex + 1)
+                else if (parts.Address.StartIndex > parts.Entrypoint.StopIndex + 1
+                    || parts.Number.StartIndex > parts.Address.StopIndex + 1)
                 {
                     _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_InvalidDLLEntryPoint, "No spaces allowed in entrypoint name"));
                 }
             }
-            if (context.CharSet != null)
+            if (parts.CharSet != null)
             {
-                var text = context.CharSet.Text.ToUpperInvariant();
+                var text = parts.CharSet.Text.ToUpperInvariant();
                 if (text != "AUTO" && text != "ANSI" && text != "UNICODE")
                 {
-                    _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_UnExpectedExpected, context.CharSet.Text, "AUTO', 'ANSI' or 'UNICODE"));
+                    _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_UnExpectedExpected, parts.CharSet.Text, "AUTO', 'ANSI' or 'UNICODE"));
                 }
             }
         }

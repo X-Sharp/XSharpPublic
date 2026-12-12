@@ -1923,11 +1923,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         var id = token.Text;
                         if (_symbolDefines.ContainsKey(id))
                         {
-                            var tokens = _symbolDefines[id];
-                            foreach (var t in tokens)
-                            {
-                                expandedTokens.Add(new XSharpPPToken(t, t, true));
-                            }
+                            expandIfDefine(id, expandedTokens, new HashSet<string>(_symbolDefines.Comparer));
                         }
                         else if (_macroDefines.ContainsKey(id))
                         {
@@ -1967,6 +1963,27 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 condition = EvaluateTokens(expandedTokens, ifToken);
             }
             _defStates.Push(condition);
+        }
+
+        /// <summary>
+        /// Adds the value of a define to the tokens of an #if expression. A define whose value is another define
+        /// (#define MODE RAW, #define RAW 0) is expanded until its final value, as in normal code.
+        /// </summary>
+        private void expandIfDefine(string id, List<IToken> expandedTokens, HashSet<string> active)
+        {
+            active.Add(id);
+            foreach (var t in _symbolDefines[id])
+            {
+                if ((t.IsIdentifier() || t.IsKeyword()) && _symbolDefines.ContainsKey(t.Text) && !active.Contains(t.Text))
+                {
+                    expandIfDefine(t.Text, expandedTokens, active);
+                }
+                else
+                {
+                    expandedTokens.Add(new XSharpPPToken(t, t, true));
+                }
+            }
+            active.Remove(id);
         }
 
         bool EvaluateTokens(List<IToken> tokens, XSharpToken ifToken)

@@ -18,8 +18,8 @@ PARTIAL CLASS DBFVFP
     PRIVATE _restrictInsert AS DbcRelation[]
     PRIVATE _riWriteScope AS VfpRiScope
     INTERNAL PROPERTY IsRiLookup AS LOGIC AUTO
-    PRIVATE _restrictUpdate AS KeyValuePair<DbcRelation,DbcTable>[]
-    PRIVATE _restrictDelete AS KeyValuePair<DbcRelation,DbcTable>[]
+    PRIVATE _riUpdates AS KeyValuePair<DbcRelation,DbcTable>[]
+    PRIVATE _riDeletes AS KeyValuePair<DbcRelation,DbcTable>[]
     PRIVATE CONST RiUpdate := 0 AS INT
     PRIVATE CONST RiDelete := 1 AS INT
     PRIVATE CONST RiInsert := 2 AS INT
@@ -27,30 +27,47 @@ PARTIAL CLASS DBFVFP
     PRIVATE _riUpdateTrigger AS LOGIC
     PRIVATE METHOD LoadRiRules(table AS DbcTable) AS VOID
         VAR updateTrigger := SELF:IsBuilderTrigger(table, DatabasePropertyType.UpdateTrigger, "update")
-        IF table:Relations:Any({ relation => IsRiRestrict(relation, RiInsert) })
+        IF table:Relations:Any({ relation => HasRiPolicy(relation, RiInsert) })
             SELF:_riInsertTrigger := SELF:IsBuilderTrigger(table, DatabasePropertyType.InsertTrigger, "insert")
             SELF:_riUpdateTrigger := updateTrigger
             IF SELF:_riInsertTrigger .OR. SELF:_riUpdateTrigger
-                SELF:_restrictInsert := table:Relations:Where({ relation => IsRiRestrict(relation, RiInsert) }):ToArray()
+                SELF:_restrictInsert := table:Relations:Where({ relation => HasRiPolicy(relation, RiInsert) }):ToArray()
             ENDIF
         ENDIF
         IF updateTrigger
-            SELF:_restrictUpdate := FindIncomingRestrictions(table, RiUpdate)
+            SELF:_riUpdates := FindIncomingRules(table, RiUpdate)
+            SELF:_cascadeUpdate := SELF:_riUpdates != NULL .AND. SELF:_riUpdates:Any({ item => NeedsCascade(item:Key, table, RiUpdate) })
         ENDIF
         IF SELF:IsBuilderTrigger(table, DatabasePropertyType.DeleteTrigger, "delete")
-            SELF:_restrictDelete := FindIncomingRestrictions(table, RiDelete)
+            SELF:_riDeletes := FindIncomingRules(table, RiDelete)
+            SELF:_cascadeDelete := SELF:_riDeletes != NULL .AND. SELF:_riDeletes:Any({ item => NeedsCascade(item:Key, table, RiDelete) })
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD IsRiRestrict(relation AS DbcRelation, position AS INT) AS LOGIC
-        VAR policy := relation:RIInfo
-        RETURN policy != NULL .AND. policy:Length == 3 .AND. Char.ToUpperInvariant(policy[position]) == c'R'
+    PRIVATE STATIC METHOD NeedsCascade(relation AS DbcRelation, table AS DbcTable, position AS INT) AS LOGIC
+        RETURN relation:RIInfo:Length == 3 .AND. (Char.ToUpperInvariant(relation:RIInfo[position]) == c'C' .OR. table:Relations:Contains(relation))
 
-    PRIVATE STATIC METHOD FindIncomingRestrictions(table AS DbcTable, position AS INT) AS KeyValuePair<DbcRelation,DbcTable>[]
+    PRIVATE STATIC METHOD HasRiPolicy(relation AS DbcRelation, position AS INT) AS LOGIC
+        VAR policy := relation:RIInfo
+        RETURN !String.IsNullOrWhiteSpace(policy) .AND. (policy:Length != 3 .OR. Char.ToUpperInvariant(policy[position]) != c'I')
+
+    PRIVATE STATIC METHOD IsCascade(relation AS DbcRelation, position AS INT) AS LOGIC
+        VAR policy := relation:RIInfo
+        IF policy:Length == 3
+            VAR action := Char.ToUpperInvariant(policy[position])
+            IF action == c'R'
+                RETURN FALSE
+            ELSEIF action == c'C' .AND. position != RiInsert
+                RETURN TRUE
+            ENDIF
+        ENDIF
+        THROW Error{"Unsupported referential integrity policy: " + policy}
+
+    PRIVATE STATIC METHOD FindIncomingRules(table AS DbcTable, position AS INT) AS KeyValuePair<DbcRelation,DbcTable>[]
         VAR rules := List<KeyValuePair<DbcRelation,DbcTable>>{}
         FOREACH VAR child IN table:Database:Tables
             FOREACH VAR relation IN child:Relations
-                IF IsRiRestrict(relation, position) .AND. ;
+                IF HasRiPolicy(relation, position) .AND. ;
                     String.Equals(relation:ParentTable, table:ObjectName, StringComparison.OrdinalIgnoreCase)
                     rules:Add(KeyValuePair<DbcRelation,DbcTable>{relation, child})
                 ENDIF
@@ -59,18 +76,28 @@ PARTIAL CLASS DBFVFP
         RETURN IIF(rules:Count == 0, NULL, rules:ToArray())
 
     OVERRIDE METHOD Delete() AS LOGIC
+        IF SELF:_cascade == NULL .AND. SELF:_cascadeDelete
+            RETURN SELF:RunCascade({ => SELF:DeleteCore() })
+        ENDIF
+        RETURN SELF:DeleteCore()
+
+    PRIVATE METHOD DeleteCore() AS LOGIC
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
-        IF SELF:_restrictDelete != NULL
+        IF SELF:_riDeletes != NULL
             IF !SELF:_CheckReadOnlyWrite()
                 RETURN FALSE
             ENDIF
             SELF:ForceRel()
             TRY
                 IF SELF:_readRecord() .AND. SELF:_isValid .AND. !SELF:_Deleted
-                    SELF:ValidateParentRestriction(SELF:_restrictDelete, FALSE)
+                    IF SELF:_cascade != NULL
+                        SELF:_cascade:Collect(SELF, SELF:_RecordBuffer, NULL)
+                    ELSE
+                        SELF:ValidateParentRestriction(SELF:_riDeletes, FALSE)
+                    ENDIF
                 ENDIF
             CATCH ex AS Exception
                 SELF:_ReportVfpWriteError(ex, "DBFVFP.Delete")
@@ -83,23 +110,10 @@ PARTIAL CLASS DBFVFP
         IF rules == NULL
             RETURN
         ENDIF
-        FOREACH VAR rule IN rules
-            VAR tag := SELF:RequireRiTag(rule:Key:ParentTag)
-            VAR column := SELF:RequireRiColumn(tag)
-            IF !tag:Candidate
-                THROW Error{"Invalid referential integrity parent tag: " + tag:OrderName}
-            ENDIF
-            IF SELF:_NullColumn != NULL
-                SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
-            ENDIF
-            VAR original := column:GetValue(SELF:_RecordBuffer)
-            IF original == NULL .OR. original == DBNull.Value
-                LOOP
-            ENDIF
-            IF editing .AND. Object.Equals(original, SELF:GetValue(column:Ordinal))
-                LOOP
-            ENDIF
-            IF SELF:HasRiMatch(rule:Value, rule:Key:ChildTag, column, original, FALSE)
+        VAR checks := List<VfpRiCheck>{}
+        SELF:CollectParentRiChecks(rules, SELF:_RecordBuffer, SELF:_ruleBuffer, checks, editing)
+        FOREACH VAR check IN checks
+            IF SELF:HasRiMatch(check:Table, check:TargetTag, check:FieldType, check:Value, FALSE)
                 SELF:RejectRiParent(editing)
             ENDIF
         NEXT
@@ -115,18 +129,16 @@ PARTIAL CLASS DBFVFP
         ENDIF
         FOREACH VAR relation IN SELF:_restrictInsert
             VAR childTag := SELF:RequireRiTag(relation:ChildTag)
-            VAR childColumn := SELF:RequireRiColumn(childTag)
-            VAR value := SELF:GetValue(childColumn:Ordinal)
+            IsCascade(relation, RiInsert)
+            VAR fieldType := SELF:RiType(childTag)
+            VAR value := SELF:ReadRiValue(childTag, SELF:_ruleBuffer)
             IF editing
-                IF SELF:_NullColumn != NULL
-                    SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
-                ENDIF
-                VAR oldValue := childColumn:GetValue(SELF:_RecordBuffer)
+                VAR oldValue := SELF:ReadRiValue(childTag, SELF:_RecordBuffer)
                 IF Object.Equals(value, oldValue)
                     LOOP
                 ENDIF
             ENDIF
-            IF value == NULL .OR. value == DBNull.Value .OR. !SELF:HasRiParent(relation, childColumn, value)
+            IF value == NULL .OR. value == DBNull.Value .OR. !SELF:HasRiParent(relation, fieldType, value)
                 SELF:RejectRiChild()
             ENDIF
         NEXT
@@ -139,22 +151,45 @@ PARTIAL CLASS DBFVFP
         ENDIF
         THROW Error{"Missing structural tag for referential integrity: " + name}
 
-    PRIVATE METHOD RequireRiColumn(tag AS CdxTag) AS DbfColumn
-        VAR column := SELF:_GetColumn(SELF:FieldIndex(tag:Expression:Trim())) ASTYPE DbfColumn
-        IF column == NULL .OR. (column:FieldType != DbFieldType.Integer .AND. column:FieldType != DbFieldType.Character)
-            THROW Error{"Unsupported referential integrity key: " + tag:Expression}
+    PRIVATE METHOD RiType(tag AS CdxTag) AS DbFieldType
+        IF tag:IsConditional .OR. (!tag:Candidate .AND. tag:Unique)
+            THROW Error{"Incompatible referential integrity tag: " + tag:OrderName}
         ENDIF
-        RETURN column
+        IF tag:RiField > 0
+            VAR column := (DbfColumn)SELF:_GetColumn(tag:RiField)
+            IF !column:IsMemo
+                RETURN column:FieldType
+            ENDIF
+        ELSE
+            SWITCH tag:KeyType
+            CASE __UsualType.String
+                RETURN DbFieldType.Character
+            CASE __UsualType.Long
+                RETURN DbFieldType.Integer
+            CASE __UsualType.Date
+                RETURN DbFieldType.Date
+            CASE __UsualType.Float
+            CASE __UsualType.Real8
+                RETURN DbFieldType.Number
+            END SWITCH
+        ENDIF
+        THROW Error{"Unsupported referential integrity key: " + tag:Expression}
 
-    PRIVATE METHOD HasRiParent(relation AS DbcRelation, childColumn AS DbfColumn, value AS OBJECT) AS LOGIC
+    PRIVATE METHOD HasRiParent(relation AS DbcRelation, fieldType AS DbFieldType, value AS OBJECT) AS LOGIC
         VAR database := SELF:oDbcTable:Database
         VAR parent := database:FindTable(relation:ParentTable)
-        RETURN SELF:HasRiMatch(parent, relation:ParentTag, childColumn, value, TRUE)
+        IF parent == SELF:oDbcTable
+            VAR tag := SELF:RequireRiTag(relation:ParentTag)
+            IF tag:Candidate .AND. SELF:RiType(tag) == fieldType .AND. SameRiValue(value, SELF:ReadRiValue(tag, SELF:_ruleBuffer))
+                RETURN TRUE
+            ENDIF
+        ENDIF
+        RETURN SELF:HasRiMatch(parent, relation:ParentTag, fieldType, value, TRUE)
 
-    PRIVATE METHOD HasRiMatch(table AS DbcTable, tagName AS STRING, sourceColumn AS DbfColumn, value AS OBJECT, requireCandidate AS LOGIC) AS LOGIC
+    PRIVATE METHOD HasRiMatch(table AS DbcTable, tagName AS STRING, sourceType AS DbFieldType, value AS OBJECT, requireCandidate AS LOGIC) AS LOGIC
         SELF:RequireRiTable(table)
         IF SELF:_riWriteScope != NULL
-            RETURN SELF:_riWriteScope:Resolve(table):ProbeRiKey(tagName, sourceColumn:FieldType, value, requireCandidate, TRUE)
+            RETURN SELF:_riWriteScope:Resolve(table):ProbeRiKey(tagName, sourceType, value, requireCandidate, TRUE)
         ENDIF
         VAR areas := RuntimeState.DataSession
         VAR previous := areas:CurrentWorkareaNO
@@ -163,7 +198,7 @@ PARTIAL CLASS DBFVFP
             IF !requireCandidate .AND. !target:GoCold()
                 THROW Error{"Could not flush referential integrity table: " + target:FullPath}
             ENDIF
-            RETURN target:ProbeRiKey(tagName, sourceColumn:FieldType, value, requireCandidate, FALSE)
+            RETURN target:ProbeRiKey(tagName, sourceType, value, requireCandidate, FALSE)
         FINALLY
             TRY
                 IF opened != 0
@@ -175,28 +210,27 @@ PARTIAL CLASS DBFVFP
         END TRY
 
     PRIVATE METHOD RequireRiTable(table AS DbcTable) AS VOID
-        IF table == NULL .OR. table:ObjectID == SELF:oDbcTable:ObjectID
-            THROW Error{"Missing or self-referencing table in referential integrity rule for " + SELF:oDbcTable:ObjectName}
+        IF table == NULL
+            THROW Error{"Missing table in referential integrity rule for " + SELF:oDbcTable:ObjectName}
         ENDIF
         RETURN
 
-    PRIVATE METHOD ProbeRiKey(tagName AS STRING, sourceType AS DbFieldType, value AS OBJECT, requireCandidate AS LOGIC, locked AS LOGIC) AS LOGIC
+    INTERNAL METHOD ProbeRiKey(tagName AS STRING, sourceType AS DbFieldType, value AS OBJECT, requireCandidate AS LOGIC, locked AS LOGIC, matches := NULL AS List<DWORD>) AS LOGIC
         VAR tag := SELF:RequireRiTag(tagName)
-        VAR column := SELF:RequireRiColumn(tag)
-        IF (requireCandidate .AND. !tag:Candidate) .OR. tag:IsConditional .OR. ;
-            (!tag:Candidate .AND. tag:Unique) .OR. column:FieldType != sourceType
+        VAR fieldType := SELF:RiType(tag)
+        IF (requireCandidate .AND. !tag:Candidate) .OR. fieldType != sourceType
             THROW Error{"Incompatible referential integrity tag: " + tagName}
         ENDIF
-        IF value IS STRING VAR text .AND. text:TrimEnd(c' '):Length > column:Length
+        IF value IS STRING VAR text .AND. text:TrimEnd(c' '):Length > tag:RiWidth
             RETURN FALSE
         ENDIF
         IF locked
             RETURN tag:HasLiveRiKey(value, TRUE, requireCandidate)
         ENDIF
         USING VAR lease := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, FALSE)
-        RETURN tag:HasLiveRiKey(value, FALSE, requireCandidate)
+        RETURN tag:HasLiveRiKey(value, FALSE, requireCandidate, matches)
 
-    INTERNAL PROPERTY HasRiRules AS LOGIC GET SELF:_restrictInsert != NULL .OR. SELF:_restrictUpdate != NULL .OR. SELF:_restrictDelete != NULL
+    INTERNAL PROPERTY HasRiRules AS LOGIC GET SELF:_restrictInsert != NULL .OR. SELF:_riUpdates != NULL .OR. SELF:_riDeletes != NULL
 
     INTERNAL PROPERTY RiRecordLength AS INT GET SELF:_RecordLength
 
@@ -206,11 +240,27 @@ PARTIAL CLASS DBFVFP
         ENDIF
         RETURN
 
-    PRIVATE METHOD ReadRiValue(column AS DbfColumn, buffer AS BYTE[]) AS OBJECT
-        IF SELF:_NullColumn != NULL
-            SELF:_NullColumn:GetValue(buffer)
+    PRIVATE METHOD ReadRiValue(tag AS CdxTag, buffer AS BYTE[]) AS OBJECT
+        IF tag:RiField > 0
+            IF SELF:_NullColumn != NULL
+                SELF:_NullColumn:GetValue(buffer)
+            ENDIF
+            RETURN ((DbfColumn)SELF:_GetColumn(tag:RiField)):GetValue(buffer)
         ENDIF
-        RETURN column:GetValue(buffer)
+        VAR saved := SELF:_ruleBuffer
+        VAR validating := SELF:_validatingRule
+        VAR session := RuntimeState.DataSession
+        VAR previous := session:CurrentWorkareaNO
+        TRY
+            SELF:_ruleBuffer := buffer
+            session:CurrentWorkareaNO := SELF:Area
+            SELF:_validatingRule := TRUE
+            RETURN tag:RiValue()
+        FINALLY
+            SELF:_validatingRule := validating
+            SELF:_ruleBuffer := saved
+            session:CurrentWorkareaNO := previous
+        END TRY
 
     PRIVATE STATIC METHOD IsRiLive(buffer AS BYTE[]) AS LOGIC
         RETURN buffer != NULL .AND. buffer[0] != (BYTE)c'*'
@@ -234,19 +284,21 @@ PARTIAL CLASS DBFVFP
         TRY
             IF isLive .AND. IIF(wasLive, SELF:_riUpdateTrigger, SELF:_riInsertTrigger)
                 FOREACH VAR relation IN SELF:_restrictInsert
-                    VAR column := SELF:RequireRiColumn(SELF:RequireRiTag(relation:ChildTag))
-                    VAR value := SELF:ReadRiValue(column, after)
-                    IF !wasLive .OR. !Object.Equals(value, SELF:ReadRiValue(column, before))
+                    IsCascade(relation, RiInsert)
+                    VAR tag := SELF:RequireRiTag(relation:ChildTag)
+                    VAR fieldType := SELF:RiType(tag)
+                    VAR value := SELF:ReadRiValue(tag, after)
+                    IF !wasLive .OR. !Object.Equals(value, SELF:ReadRiValue(tag, before))
                         VAR parent := SELF:oDbcTable:Database:FindTable(relation:ParentTable)
                         SELF:RequireRiTable(parent)
-                        checks:Add(VfpRiCheck{parent, relation:ChildTag, relation:ParentTag, column:FieldType, value, TRUE, wasLive})
+                        checks:Add(VfpRiCheck{parent, relation:ChildTag, relation:ParentTag, fieldType, value, TRUE, wasLive})
                     ENDIF
                 NEXT
             ENDIF
             IF wasLive
-                SELF:CollectParentRiChecks(SELF:_restrictUpdate, before, after, checks, TRUE)
+                SELF:CollectParentRiChecks(SELF:_riUpdates, before, after, checks, TRUE)
                 IF !isLive
-                    SELF:CollectParentRiChecks(SELF:_restrictDelete, before, after, checks, FALSE)
+                    SELF:CollectParentRiChecks(SELF:_riDeletes, before, after, checks, FALSE)
                 ENDIF
             ENDIF
         FINALLY
@@ -262,37 +314,39 @@ PARTIAL CLASS DBFVFP
             RETURN
         ENDIF
         FOREACH VAR rule IN rules
+            VAR cascade := IsCascade(rule:Key, IIF(editing, RiUpdate, RiDelete))
             VAR tag := SELF:RequireRiTag(rule:Key:ParentTag)
-            VAR column := SELF:RequireRiColumn(tag)
+            VAR fieldType := SELF:RiType(tag)
             IF !tag:Candidate
                 THROW Error{"Invalid referential integrity parent tag: " + tag:OrderName}
             ENDIF
-            VAR original := SELF:ReadRiValue(column, before)
+            VAR original := SELF:ReadRiValue(tag, before)
             IF original == NULL .OR. original == DBNull.Value
                 LOOP
             ENDIF
             // A key changed before a deletion was removed by the update.
-            VAR changed := after != NULL .AND. !Object.Equals(original, SELF:ReadRiValue(column, after))
+            VAR replacement := IIF(after == NULL, NULL, SELF:ReadRiValue(tag, after))
+            VAR changed := after != NULL .AND. !Object.Equals(original, replacement)
             IF changed == editing
                 SELF:RequireRiTable(rule:Value)
-                checks:Add(VfpRiCheck{rule:Value, rule:Key:ParentTag, rule:Key:ChildTag, column:FieldType, original, FALSE, editing})
+                checks:Add(VfpRiCheck{rule:Value, rule:Key:ParentTag, rule:Key:ChildTag, fieldType, original, FALSE, editing, cascade, replacement})
             ENDIF
         NEXT
         RETURN
 
-    INTERNAL METHOD ValidateRiChecks(checks AS List<VfpRiCheck>, scope AS VfpRiScope, staged AS LOGIC) AS VOID
-        VAR seen := IIF(staged, HashSet<ValueTuple<DbcTable, STRING, STRING, OBJECT, LOGIC>>{}, NULL)
+    INTERNAL METHOD ValidateRiChecks(checks AS List<VfpRiCheck>, scope AS VfpRiScope, staged AS LOGIC, locked := TRUE AS LOGIC) AS VOID
+        VAR seen := IIF(staged .AND. checks:Count > 1, HashSet<ValueTuple<DbcTable, STRING, STRING, OBJECT, LOGIC>>{}, NULL)
         FOREACH VAR check IN checks
             IF seen != NULL .AND. !seen:Add(ValueTuple.Create(check:Table, check:SourceTag, check:TargetTag, check:Value, check:RequiresParent))
                 LOOP
             ENDIF
             IF check:RequiresParent
                 IF check:Value == NULL .OR. check:Value == DBNull.Value .OR. ;
-                    !scope:Resolve(check:Table):ProbeRiKey(check:TargetTag, check:FieldType, check:Value, TRUE, TRUE)
+                    !scope:Resolve(check:Table):ProbeRiKey(check:TargetTag, check:FieldType, check:Value, TRUE, locked)
                     SELF:RejectRiChild()
                 ENDIF
-            ELSEIF (!staged .OR. !SELF:ProbeRiKey(check:SourceTag, check:FieldType, check:Value, TRUE, TRUE)) .AND. ;
-                    scope:Resolve(check:Table):ProbeRiKey(check:TargetTag, check:FieldType, check:Value, FALSE, TRUE)
+            ELSEIF (!staged .OR. !SELF:ProbeRiKey(check:SourceTag, check:FieldType, check:Value, TRUE, locked)) .AND. ;
+                    scope:Resolve(check:Table):ProbeRiKey(check:TargetTag, check:FieldType, check:Value, FALSE, locked)
                 SELF:RejectRiParent(check:Editing)
             ENDIF
         NEXT
@@ -355,7 +409,9 @@ PARTIAL CLASS DBFVFP
     PRIVATE METHOD AddRiDependency(scope AS VfpRiScope, bags AS SortedDictionary<STRING, CdxOrderBag>, table AS DbcTable) AS VOID
         SELF:RequireRiTable(table)
         VAR bag := scope:Resolve(table):StructuralRiBag()
-        bags[bag:FullPath] := bag
+        IF !bags:ContainsKey(bag:FullPath)
+            bags:Add(bag:FullPath, bag)
+        ENDIF
         RETURN
 
     INTERNAL METHOD ClearRiWriteScope() AS VOID
@@ -406,13 +462,17 @@ END CLASS
             ENDIF
             SELF:_session := RuntimeState.DataSession
 
-        INTERNAL METHOD Resolve(table AS DbcTable) AS DBFVFP
+        INTERNAL METHOD Bind(rdd AS DBFVFP) AS VOID
+            SELF:_targets[rdd:FullPath] := rdd
+            RETURN
+
+        INTERNAL METHOD Resolve(table AS DbcTable, writable := FALSE AS LOGIC) AS DBFVFP
             VAR path := TablePath(table)
             LOCAL existing AS IRdd
             IF IIF(SELF:_context != NULL, SELF:_context:TryGetTarget(path, OUT existing), SELF:_targets:TryGetValue(path, OUT existing))
                 RETURN (DBFVFP)existing
             ENDIF
-            VAR target := OpenTarget(path, SELF:_session, OUT VAR opened, SELF:_context != NULL)
+            VAR target := OpenTarget(path, SELF:_session, OUT VAR opened, SELF:_context != NULL, writable)
             IF opened != 0
                 SELF:_opened:Add(opened)
             ENDIF
@@ -426,22 +486,29 @@ END CLASS
         INTERNAL STATIC METHOD TablePath(table AS DbcTable) AS STRING
             RETURN DbTransactionSession.NormalizePath(Path.Combine(Path.GetDirectoryName(table:Database:FileName), table:Path))
 
-        INTERNAL STATIC METHOD OpenTarget(path AS STRING, session AS DataSession, opened OUT DWORD, waitForPublication := FALSE AS LOGIC) AS DBFVFP
+        INTERNAL STATIC METHOD OpenTarget(path AS STRING, session AS DataSession, opened OUT DWORD, waitForPublication := FALSE AS LOGIC, writable := FALSE AS LOGIC) AS DBFVFP
             opened := 0
+            LOCAL readOnlyArea := NULL AS DBFVFP
             FOREACH VAR number IN session:OpenAliases:Values
                 IF session:GetRDD(number) IS DBFVFP VAR fox .AND. ;
                     String.Equals(fox:FullPath, path, StringComparison.OrdinalIgnoreCase)
-                    RETURN fox
+                    IF !writable .OR. !fox:ReadOnly
+                        RETURN fox
+                    ENDIF
+                    readOnlyArea := fox
                 ENDIF
             NEXT
+            IF readOnlyArea != NULL
+                RETURN readOnlyArea
+            ENDIF
             VAR previous := session:CurrentWorkareaNO
             USING VAR lease := DbPublicationGate.ForPath(path):OpenAccess(session, path, waitForPublication)
             TRY
-                IF !CoreDb.UseArea(TRUE, "DBFVFP", path, "_RI" + Guid.NewGuid():ToString("N"):Substring(0, 7), TRUE, TRUE)
+                IF !CoreDb.UseArea(TRUE, "DBFVFP", path, "_RI" + Guid.NewGuid():ToString("N"):Substring(0, 7), TRUE, !writable)
                     THROW Error{"Could not open referential integrity table: " + path}
                 ENDIF
                 VAR target := (DBFVFP)session:CurrentWorkarea
-                target:IsRiLookup := TRUE
+                target:IsRiLookup := !writable
                 opened := target:Area
                 RETURN target
             FINALLY
@@ -511,9 +578,11 @@ END CLASS
         INTERNAL INITONLY Value AS OBJECT
         INTERNAL INITONLY RequiresParent AS LOGIC
         INTERNAL INITONLY Editing AS LOGIC
+        INTERNAL INITONLY Cascade AS LOGIC
+        INTERNAL INITONLY Replacement AS OBJECT
 
         INTERNAL CONSTRUCTOR(table AS DbcTable, sourceTag AS STRING, targetTag AS STRING, fieldType AS DbFieldType, ;
-                value AS OBJECT, requiresParent AS LOGIC, editing AS LOGIC)
+                value AS OBJECT, requiresParent AS LOGIC, editing AS LOGIC, cascade := FALSE AS LOGIC, replacement := NULL AS OBJECT)
             SELF:Table := table
             SELF:SourceTag := sourceTag
             SELF:TargetTag := targetTag
@@ -521,6 +590,8 @@ END CLASS
             SELF:Value := value
             SELF:RequiresParent := requiresParent
             SELF:Editing := editing
+            SELF:Cascade := cascade
+            SELF:Replacement := replacement
     END CLASS
 
     INTERNAL SEALED CLASS DbfVfpTransactionTable INHERIT DbfTransactionTable

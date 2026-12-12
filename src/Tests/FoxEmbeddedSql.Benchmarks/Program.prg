@@ -95,6 +95,10 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinIndexLookup", { warmup, runs => LeftJoinIndexLookupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedJoinHash", { warmup, runs => GroupedJoinHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SmallerLeftHash", { warmup, runs => SmallerLeftHashBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCascadeHierarchy", { warmup, runs => RiHierarchyBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCascadeSparse", { warmup, runs => RiCascadeBenchmark(warmup, runs, FALSE, 10) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCascadeDense", { warmup, runs => RiCascadeBenchmark(warmup, runs, FALSE, 1000) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCascadeExpression", { warmup, runs => RiCascadeBenchmark(warmup, runs, TRUE, 1000) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertSmall", { warmup, runs => RestrictInsertBenchmark(100, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRiCommit", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs, TRUE) }})
@@ -583,6 +587,115 @@ FUNCTION DeleteMultiSourceHashBenchmark(warmups AS INT, iterations AS INT) AS VO
     NEXT
     RETURN
 
+
+FUNCTION RiHierarchyBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "hierarchy_bench.dbc")
+    IF !XSharp.RDD.Dbc.Create(databasePath) .OR. !XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Could not create hierarchy benchmark database"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("hierarchy_bench")
+    CREATE TABLE rootkey (id I PRIMARY KEY)
+    CREATE TABLE nodes (id I PRIMARY KEY, pid I REFERENCES rootkey)
+    VAR path := (STRING)DbInfo(DBI_FULLPATH)
+    FOR LOCAL row := 1 AS INT TO 500
+        VAR previous := row - 1
+        INSERT INTO nodes VALUES (row, previous)
+    NEXT
+    USE IN nodes
+    VAR table := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("nodes")
+    table:Relations[0]:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedTable, "nodes")
+    table:Relations[0]:RIInfo := "ICI"
+    table:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_nodes()")
+    IF !DbUseArea(TRUE, "DBFVFP", path, "nodes", FALSE, FALSE)
+        THROW InvalidOperationException{"Could not reopen cascade hierarchy"}
+    ENDIF
+    VAR samples := List<REAL8>{}
+    FOR LOCAL run := 1 AS INT TO warmups + iterations
+        BEGIN TRANSACTION
+        VAR timer := Stopwatch.StartNew()
+        DELETE FROM nodes WHERE id = 1
+        timer:Stop()
+        IF run > warmups
+            samples:Add(timer:Elapsed.TotalMilliseconds)
+        ENDIF
+        GO 500
+        IF !Deleted()
+            THROW InvalidOperationException{"Incomplete hierarchy deletion"}
+        ENDIF
+        ROLLBACK
+    NEXT
+    Console.WriteLine(i"  500 levels, median delete {SampleMedian(samples):F3} ms")
+    RETURN
+
+FUNCTION RiCascadeBenchmark(warmups AS INT, iterations AS INT, expression AS LOGIC, fanout AS INT) AS VOID
+    VAR databasePath := System.IO.Path.Combine(SetDefault(), "cascade_bench.dbc")
+    IF !XSharp.RDD.Dbc.Create(databasePath) .OR. !XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Could not create cascade benchmark database"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("cascade_bench")
+    CREATE TABLE rp (id C(6) PRIMARY KEY)
+    VAR path := (STRING)DbInfo(DBI_FULLPATH)
+    INSERT INTO rp VALUES ("KEY001")
+    INSERT INTO rp VALUES ("OTHER")
+    CREATE TABLE rc (pid C(6) REFERENCES rp)
+    VAR db := XSharp.RDD.DbcManager.ActiveDatabase
+    VAR relation := db:FindTable("rc"):Relations[0]
+    IF expression
+        INDEX ON UPPER(pid) TAG normalized
+        relation:Properties:Add(XSharp.RDD.DatabasePropertyType.RelatedChild, "normalized")
+    ENDIF
+    FOR LOCAL row := 1 AS INT TO 10000
+        VAR key := IIF(row <= fanout, "KEY001", "OTHER")
+        INSERT INTO rc VALUES (key)
+    NEXT
+    relation:RIInfo := "CCI"
+    USE IN rp
+    VAR parent := db:FindTable("rp")
+    parent:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_rp()")
+    parent:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_rp()")
+    IF !DbUseArea(TRUE, "DBFVFP", path, "rp", FALSE, FALSE)
+        THROW InvalidOperationException{"Could not reopen cascade parent"}
+    ENDIF
+    VAR updates := List<REAL8>{}
+    VAR deletes := List<REAL8>{}
+    VAR commits := List<REAL8>{}
+    FOR LOCAL run := 1 AS INT TO warmups + iterations
+        BEGIN TRANSACTION
+        VAR timer := Stopwatch.StartNew()
+        UPDATE rp SET id = "KEY002" WHERE id = "KEY001"
+        timer:Stop()
+        IF run > warmups
+            updates:Add(timer:Elapsed.TotalMilliseconds)
+        ENDIF
+        SELECT rc
+        GO 1
+        IF (STRING)FieldGet(1) != "KEY002"
+            THROW InvalidOperationException{"Cascade update failed"}
+        ENDIF
+        timer:Restart()
+        DELETE FROM rp WHERE id = "KEY002"
+        timer:Stop()
+        IF run > warmups
+            deletes:Add(timer:Elapsed.TotalMilliseconds)
+        ENDIF
+        SELECT rc
+        GO 1
+        IF !Deleted()
+            THROW InvalidOperationException{"Cascade delete failed"}
+        ENDIF
+        ROLLBACK
+        BEGIN TRANSACTION
+        UPDATE rp SET id = "KEY002" WHERE id = "KEY001"
+        timer:Restart()
+        END TRANSACTION
+        timer:Stop()
+        IF run > warmups
+            commits:Add(timer:Elapsed.TotalMilliseconds)
+        ENDIF
+        UPDATE rp SET id = "KEY001" WHERE id = "KEY002"
+    NEXT
+    Console.WriteLine(i"  {fanout} of 10000 children, median update {SampleMedian(updates):F3} ms, delete {SampleMedian(deletes):F3} ms, update commit {SampleMedian(commits):F3} ms")
+    RETURN
 
 FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations AS INT, transactional := FALSE AS LOGIC) AS VOID
     VAR databasePath := System.IO.Path.Combine(SetDefault(), "ri_bench.dbc")

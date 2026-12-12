@@ -208,8 +208,11 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
         SELF:_predicates := NULL
         SELF:oDbcTable := NULL
         SELF:_restrictInsert := NULL
-        SELF:_restrictUpdate := NULL
-        SELF:_restrictDelete := NULL
+        SELF:_cascadeUpdate := FALSE
+        SELF:_cascadeDelete := FALSE
+        SELF:_riMappings := NULL
+        SELF:_riUpdates := NULL
+        SELF:_riDeletes := NULL
         SELF:_riInsertTrigger := FALSE
         SELF:_riUpdateTrigger := FALSE
         SELF:_defaultBlocks := NULL
@@ -526,7 +529,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
                 SELF:_hasWriteRules := !String.IsNullOrWhiteSpace(SELF:RecordRuleProperties?:GetValue<STRING>(DatabasePropertyType.RuleExpression)) .OR. ;
                     (SELF:_Fields != NULL .AND. SELF:_Fields:Any({ field => field != NULL .AND. !String.IsNullOrWhiteSpace(field:RuleExpression) }))
             ENDIF
-            RETURN SELF:_hasWriteRules:Value .OR. SELF:_riInsertTrigger .OR. SELF:_riUpdateTrigger .OR. SELF:_restrictUpdate != NULL .OR. SELF:CandidateBag() != NULL
+            RETURN SELF:_hasWriteRules:Value .OR. SELF:_riInsertTrigger .OR. SELF:_riUpdateTrigger .OR. SELF:_riUpdates != NULL .OR. SELF:CandidateBag() != NULL
         END GET
     END PROPERTY
 
@@ -734,6 +737,12 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
         RETURN
 
     OVERRIDE METHOD PutValue(nFldPos AS LONG, value AS OBJECT) AS LOGIC
+        // EditCore takes its own publication lease. Release it before an implicit
+        // cascade transaction reserves this table for publication.
+        IF SELF:_cascadeUpdate .AND. SELF:_cascade == NULL .AND. SELF:_ruleBuffer == NULL .AND. ;
+                SELF:_appendValues == NULL .AND. !SELF:_validatingRule .AND. !SELF:EoF
+            RETURN SELF:EditRecord({ => SELF:PutValue(nFldPos, value) })
+        ENDIF
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF
@@ -772,6 +781,12 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
         RETURN TRUE
 
     PUBLIC METHOD EditRecord(assignments AS System.Action) AS LOGIC
+        IF SELF:_cascade == NULL .AND. SELF:_cascadeUpdate
+            RETURN SELF:RunCascade({ => SELF:EditCore(assignments) })
+        ENDIF
+        RETURN SELF:EditCore(assignments)
+
+    PRIVATE METHOD EditCore(assignments AS System.Action) AS LOGIC
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF
@@ -799,8 +814,12 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
             SELF:CheckRecordRule()
             indexWrite := SELF:_BeginAppendIndexWrite()
             SELF:ValidateCandidateKeys(SELF:RecNo)
-            SELF:ValidateRestrictInsert(TRUE)
-            SELF:ValidateParentRestriction(SELF:_restrictUpdate, TRUE)
+            IF SELF:_cascade == NULL
+                SELF:ValidateRestrictInsert(TRUE)
+                SELF:ValidateParentRestriction(SELF:_riUpdates, TRUE)
+            ELSE
+                SELF:_cascade:Collect(SELF, SELF:_RecordBuffer, SELF:_ruleBuffer)
+            ENDIF
             VAR candidate := SELF:_ruleBuffer
             SELF:_ruleBuffer := NULL
             IF SELF:_NullColumn != NULL

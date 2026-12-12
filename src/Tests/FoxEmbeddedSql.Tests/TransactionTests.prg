@@ -451,10 +451,12 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             XunitAssert.Contains(IIF(editing, "Update restrict", "Delete restrict"), failure:ToString())
             RETURN
 
-        [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, TRUE)];
-        PUBLIC METHOD ConcurrentRiCommitsRejectTheSecondWriter(childFirst AS LOGIC, editing AS LOGIC) AS VOID
+        [Theory, InlineData(FALSE, FALSE, "RRR"), InlineData(TRUE, FALSE, "RRR"), InlineData(FALSE, TRUE, "RRR"), InlineData(TRUE, TRUE, "RRR"), ;
+            InlineData(FALSE, FALSE, "CCR"), InlineData(TRUE, FALSE, "CCR"), InlineData(FALSE, TRUE, "CCR"), InlineData(TRUE, TRUE, "CCR")];
+        PUBLIC METHOD ConcurrentRiCommitsRejectTheSecondWriter(childFirst AS LOGIC, editing AS LOGIC, policy AS STRING) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR directory := CreateRiPair()
+                DbcManager.ActiveDatabase:FindTable("ri_child"):Relations[0]:RIInfo := policy
                 VAR parentWriter := RuntimeState.DataSession
                 VAR childWriter := DataSession{"RI child writer"}
                 OpenRiTable(directory, "ri_parent")

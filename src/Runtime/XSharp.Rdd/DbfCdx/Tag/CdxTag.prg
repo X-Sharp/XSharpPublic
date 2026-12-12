@@ -265,7 +265,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             NEXT
             RETURN
 
-        INTERNAL METHOD HasLiveRiKey(value AS OBJECT, locked AS LOGIC, parentKey AS LOGIC) AS LOGIC
+        INTERNAL METHOD HasLiveRiKey(value AS OBJECT, locked AS LOGIC, parentKey AS LOGIC, matches := NULL AS System.Collections.Generic.List<DWORD>) AS LOGIC
             VAR key := BYTE[]{SELF:_keySize}
             IF SELF:Candidate
                 SELF:EncodeCandidateValue(value, key)
@@ -302,14 +302,17 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         live := SELF:_oRdd:IsLiveRecord(record)
                     ENDIF
                     IF live
-                        RETURN TRUE
+                        IF matches == NULL
+                            RETURN TRUE
+                        ENDIF
+                        matches:Add(record)
                     ENDIF
                     IF SELF:Candidate
                         EXIT
                     ENDIF
                     record := SELF:_getNextKey(SkipDirection.Forward, FALSE)
                 ENDDO
-                RETURN FALSE
+                RETURN matches != NULL .AND. matches:Count != 0
             FINALLY
                 previous:CopyTo(SELF:_currentvalue)
                 SELF:ClearStack()
@@ -318,14 +321,17 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
             END TRY
 
-        PRIVATE METHOD EncodeCandidate(buffer AS BYTE[]) AS LOGIC
-            LOCAL value AS OBJECT
+        INTERNAL METHOD RiValue() AS OBJECT
             IF SELF:_SingleField >= 0
-                value := SELF:_oRdd:GetValue(SELF:_SingleField + 1)
-            ELSE
-                value := SELF:_oRdd:EvalBlock(SELF:_KeyCodeBlock)
+                RETURN SELF:_oRdd:GetValue(SELF:_SingleField + 1)
             ENDIF
-            RETURN SELF:EncodeCandidateValue(value, buffer)
+            RETURN SELF:_oRdd:EvalBlock(SELF:_KeyCodeBlock)
+
+        INTERNAL PROPERTY RiField AS INT GET SELF:_SingleField + 1
+        INTERNAL PROPERTY RiWidth AS INT GET (SELF:_keySize - IIF(SELF:_NullableKey, 1, 0)) / IIF(SELF:Candidate .AND. SELF:_Collation != NULL, 2, 1)
+
+        PRIVATE METHOD EncodeCandidate(buffer AS BYTE[]) AS LOGIC
+            RETURN SELF:EncodeCandidateValue(SELF:RiValue(), buffer)
 
         PRIVATE METHOD EncodeCandidateValue(value AS OBJECT, buffer AS BYTE[]) AS LOGIC
             IF value == NULL .OR. value == DBNull.Value

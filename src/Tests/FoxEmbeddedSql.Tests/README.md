@@ -50,8 +50,7 @@ outside this support. Tables without that metadata, including databases created 
 X# with plain REFERENCES declarations, keep their previous write behavior.
 X# reads the rule as catalog metadata and leaves the DBC and its stored code intact.
 
-This support covers direct Integer and fixed Character keys on separate
-tables. Missing or deleted parents and NULL child keys raise error 1539.
+Missing or deleted parents and NULL child keys raise error 1539.
 A blank Character child key can match a blank parent key.
 
 ### VFP Restrict Update and Delete
@@ -59,15 +58,45 @@ A blank Character child key can match a blank parent key.
 DBFVFP reads the Update, Delete, and Insert policies in existing DBC relations.
 With the corresponding stock VFP RI Builder trigger, it rejects a parent key
 change or deletion while a live child record references the old key. Deleted
-child records do not block these operations. The checks use direct Integer
-and fixed Character keys on separate tables.
+child records do not block these operations.
 
 On a copy of the VFP 9 TasTrade database, both runtimes rejected deletion of
 a customer referenced by an order. VFP reopened the database and read an
 unrelated customer field edited by X#.
 
-Cascades, self-relations, expression keys, custom triggers, and stored
-procedure execution remain outside this support.
+### VFP Cascade Update and Delete
+
+DBFVFP follows stock RI Builder update and delete triggers with a Cascade
+policy. A parent key change updates live children matching the old key.
+Deleting the parent marks matching children deleted. Each parent change and
+its dependent writes succeed or roll back together. Inside a transaction,
+an unsuccessful cascade preserves earlier successful operations. A concurrent
+change that would leave an orphan can still cause the outer commit to fail.
+
+On a private copy of TasTrade, Visual FoxPro 9.0.0.7423 updated 12 products
+when one category key changed. Deleting one order removed its live line
+item. Both statements reported `_TALLY = 1`. The embedded SQL tests also
+count only the parent rows directly affected by the statement.
+
+Relationships can refer to the same table and can span several levels.
+The checks use structural CDX tags with a candidate parent key. Direct Integer
+and fixed Character keys and record-local character expressions are supported.
+A matching child tag can be used for restrictions or deletion even when its
+expression cannot be assigned during an update.
+
+For a character parent key, VFP's RI Builder splits the new value into
+substrings for the fields in the child expression. For example, with a
+two-character region and four-character code, `UPPER(region) + code` maps
+`FR1234` to `FR` and `1234`. Supported fixed-width terms include character
+fields, `UPPER`, `LOWER`, `STR`, `DTOC`, `DTOS` and `TTOC`. The conversion
+must reproduce the new key under the current date and numeric settings.
+
+VFP's builder warns that generated expression updates may produce unexpected
+results. DBFVFP rejects ambiguous or lossy assignments, including repeated
+fields and unsupported transformations, and rolls back the cascade.
+Custom triggers and stored procedure execution remain unsupported. The
+database format is unchanged and no migration is required. Older writers
+may ignore these policies, so use RI-aware writers for protected tables.
 
 DBFVFP checks these rules when editing records and rechecks the final staged
 changes before the outermost transaction commits. The commit combines staged

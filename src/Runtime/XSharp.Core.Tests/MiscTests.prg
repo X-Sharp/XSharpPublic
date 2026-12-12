@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -12,7 +12,12 @@ USING XUnit
 
 BEGIN NAMESPACE XSharp.Core.Tests
 
-	PUBLIC CLASS MiscTests
+    [CollectionDefinition("Runtime settings", DisableParallelization := TRUE)];
+    PUBLIC CLASS RuntimeSettingsCollection
+    END CLASS
+
+    [Collection("Runtime settings")];
+    PUBLIC CLASS MiscTests
 
 		//[Fact];
 		//METHOD AsSymbolTest() as void
@@ -87,45 +92,36 @@ BEGIN NAMESPACE XSharp.Core.Tests
 
 		[Fact, Trait("Category", "Misc")];
 		METHOD SetGetDefaultTest() AS VOID
-         LOCAL cDefault AS STRING
-			cDefault := GetDefault()
-         // VO does not complain about incorrect folder names
-        LOCAL eDialect := RuntimeState.Dialect AS XSharpDialect
-         RuntimeState.Dialect := XSharpDialect.VO
-			SetDefault("C:\test\")
-			Assert.Equal("C:\test\", GetDefault())
-			SetDefault("c:\notexist\")
-			Assert.Equal("c:\notexist\", GetDefault())
-			SetDefault("c:\test")
-			Assert.Equal("c:\test\", GetDefault())
-			SetDefault("c:\nested\test")
-			Assert.Equal("c:\nested\test\", GetDefault())
-			SetDefault("c:\")
-         Assert.Equal("c:\", GetDefault())
-         // FoxPro throws exceptions for incorrect folder names
-            RuntimeState.Dialect := XSharpDialect.FoxPro
-            System.IO.Directory.CreateDirectory("C:\test" )
-			SetDefault("C:\test\")
-         Assert.Equal("C:\TEST", GetDefault())
-         Assert.Throws<Error>({ => SetDefault("c:\notexist\")})
-			SetDefault("c:\test")
-			Assert.Equal("C:\TEST", GetDefault())
+            VAR oldDefault := GetDefault()
+            VAR oldDirectory := Environment.CurrentDirectory
+            VAR oldDialect := RuntimeState.Dialect
+            VAR folder := System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid():ToString("N"))
+            VAR missing := System.IO.Path.Combine(folder, "missing")
+            VAR root := System.IO.Path.GetPathRoot(folder)
+            System.IO.Directory.CreateDirectory(folder)
+            TRY
+                RuntimeState.Dialect := XSharpDialect.VO
+                FOREACH VAR path IN <STRING>{folder, missing, missing + "\nested", root}
+                    SetDefault(path)
+                    Assert.Equal(path:TrimEnd(c'\\') + "\", GetDefault())
+                    SetDefault(GetDefault())
+                    Assert.Equal(path:TrimEnd(c'\\') + "\", GetDefault())
+                NEXT
 
-			SetDefault("C:\test\")
-			Assert.Equal("C:\TEST", GetDefault())
-
-			SetDefault("c:\test") // duplicate test, because using SetDefault() in succession could lead to incorrect results
-			Assert.Equal("C:\TEST", GetDefault())
-
-			//Assert.Equal("C:", Set("DEFAULT"))
-			//Assert.Equal("C:\TEST", Set("DIRECTORY"))
-
-			Assert.Throws<Error>({ => SetDefault("c:\doesnotexist\test")})
-			SetDefault("c:\")
-			Assert.Equal("C:\", GetDefault())
-			SetDefault(cDefault)
-         RuntimeState.Dialect := eDialect
-		RETURN
+                RuntimeState.Dialect := XSharpDialect.FoxPro
+                FOREACH VAR path IN <STRING>{folder + "\", folder, folder, root}
+                    SetDefault(path)
+                    Assert.Equal(IIF(path == root, root, folder):ToUpperInvariant(), GetDefault())
+                    Assert.Throws<Error>({ => SetDefault(missing) })
+                    Assert.Throws<Error>({ => SetDefault(missing + "\nested") })
+                NEXT
+            FINALLY
+                RuntimeState.Dialect := oldDialect
+                SetDefault(oldDefault)
+                Environment.CurrentDirectory := oldDirectory
+                System.IO.Directory.Delete(folder)
+            END TRY
+        RETURN
 		//[Fact];
 		//METHOD DiskFreeTest() as void
 			//Assert.Equal(true,DiskFree()>0)

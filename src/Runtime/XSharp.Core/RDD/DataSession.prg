@@ -24,7 +24,13 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
     [SD.DebuggerBrowsable(SD.DebuggerBrowsableState.Collapsed)] ;
     PROTECTED STATIC timer       AS System.Timers.Timer
     /// <include file="XSharp.Core.Docs.xml" path="doc/DataSession.Sessions/*" />
-    PUBLIC STATIC PROPERTY Sessions   AS DataSession[] GET sessions:ToArray()
+    PUBLIC STATIC PROPERTY Sessions   AS DataSession[]
+        GET
+            BEGIN LOCK sessions
+                RETURN sessions:ToArray()
+            END LOCK
+        END GET
+    END PROPERTY
     #endregion
     #region Static methods
     STATIC CONSTRUCTOR

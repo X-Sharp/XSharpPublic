@@ -1,5 +1,6 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -49,8 +50,9 @@ namespace XSharp.MacroCompiler
         static NamespaceSymbol Global = null;
         static List<ContainerSymbol> Usings = null;
         static List<ContainerSymbol> RuntimeFunctions = null;
-        static Dictionary<Type, TypeSymbol> TypeCache = null;
-        static HashSet<Assembly> LoadedAssemblies = new HashSet<Assembly>();
+        static ConcurrentDictionary<Type, TypeSymbol> TypeCache = null;
+        static readonly HashSet<Assembly> LoadedAssemblies = new HashSet<Assembly>();
+        static readonly ConcurrentQueue<Assembly> PendingAssemblies = new ConcurrentQueue<Assembly>();
 
         internal static StringComparer LookupComparer = StringComparer.OrdinalIgnoreCase;
 
@@ -81,11 +83,16 @@ namespace XSharp.MacroCompiler
         protected Binder(Type objectType, Type delegateType, MacroOptions options)
         {
             Debug.Assert(delegateType == null || delegateType.IsSubclassOf(typeof(Delegate)));
-            if (TypeCache == null)
+            lock (LoadedAssemblies)
             {
-                lock (LoadedAssemblies)
-                    if (TypeCache == null)
-                        BuildIndex();
+                if (TypeCache == null)
+                    BuildIndex();
+
+                while (PendingAssemblies.TryDequeue(out var assembly))
+                {
+                    if (LoadedAssemblies.Add(assembly))
+                        UpdateIndex(assembly);
+                }
             }
             ObjectType = FindType(objectType);
             DelegateType = delegateType;
@@ -127,17 +134,13 @@ namespace XSharp.MacroCompiler
 
         private static void AssemblyLoadEventHandler(object sender, AssemblyLoadEventArgs args)
         {
-            lock (LoadedAssemblies)
-            {
-                if (TypeCache != null && !args.LoadedAssembly.IsDynamic && !LoadedAssemblies.Contains(args.LoadedAssembly))
-                {
-                    LoadedAssemblies.Add(args.LoadedAssembly);
-                    UpdateIndex(args.LoadedAssembly);
-                }
-            }
+            // The loader may hold a framework lock needed by reflection or tracing
+            // during BuildIndex. Never wait for the binder from this callback.
+            if (!args.LoadedAssembly.IsDynamic)
+                PendingAssemblies.Enqueue(args.LoadedAssembly);
         }
 
-        static void UpdateTypeCache(NamespaceSymbol global, Dictionary<Type, TypeSymbol> typeCache, Assembly a)
+        static void UpdateTypeCache(NamespaceSymbol global, ConcurrentDictionary<Type, TypeSymbol> typeCache, Assembly a)
         {
             if (!XSharp.RuntimeState.MacroCompilerIncludeAssemblyInCache(a))
             {
@@ -290,12 +293,12 @@ namespace XSharp.MacroCompiler
                 }
             }
         }
-        static internal void BuildIndex()
+        static void BuildIndex()
         {
             var global = new NamespaceSymbol();
             var usings = new List<ContainerSymbol>();
             var rtFuncs = new List<ContainerSymbol>();
-            var typeCache = new Dictionary<Type, TypeSymbol>();
+            var typeCache = new ConcurrentDictionary<Type, TypeSymbol>();
 
             var usedSymbols = new HashSet<ContainerSymbol>();
 
@@ -348,21 +351,19 @@ namespace XSharp.MacroCompiler
         static void UpdateIndex(Assembly a)
         {
             UpdateTypeCache(Global, TypeCache, a);
-            if (Usings != null)
-                UpdateUsings(Usings, RuntimeFunctions, a);
+            // Existing binders may still be enumerating the previous lists.
+            var usings = new List<ContainerSymbol>(Usings);
+            var functions = new List<ContainerSymbol>(RuntimeFunctions);
+            UpdateUsings(usings, functions, a);
+            Usings = usings;
+            RuntimeFunctions = functions;
         }
 
         internal static TypeSymbol FindType(Type t)
         {
             if (t == null)
                 return null;
-            TypeSymbol v;
-            if (!TypeCache.TryGetValue(t, out v))
-            {
-                v = new TypeSymbol(t);
-                TypeCache[t] = v;
-            }
-            return v;
+            return TypeCache.GetOrAdd(t, type => new TypeSymbol(type));
         }
 
         internal static TypeSymbol NullableType(TypeSymbol t)
@@ -483,13 +484,11 @@ namespace XSharp.MacroCompiler
         {
             Symbol v = Global.Lookup(name);
 
-            // prevent "Collection was modified" error
-            foreach (var u in Usings.ToArray())
+            foreach (var u in Usings)
                 v = Symbol.Join(v, u.Lookup(name));
             if (!v.HasFunctions())
             {
-                // prevent "Collection was modified" error
-                foreach (var u in RuntimeFunctions.ToArray())
+                foreach (var u in RuntimeFunctions)
                     v = Symbol.Join(v, u.Lookup(name));
             }
             return v;

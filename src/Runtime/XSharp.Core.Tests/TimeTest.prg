@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.  
 // Licensed under the Apache License, Version 2.0.  
 // See License.txt in the project root for license information.
@@ -10,7 +10,18 @@ USING System.Text
 USING XUnit
 
 BEGIN NAMESPACE XSharp.Core.Tests
-	CLASS TimeTests
+    [Collection("Runtime settings")];
+    CLASS TimeTests IMPLEMENTS IDisposable
+        PRIVATE INITONLY oldAmPm := GetAmPm() AS LOGIC
+        PRIVATE INITONLY oldAM := GetAMExt() AS STRING
+        PRIVATE INITONLY oldPM := GetPMExt() AS STRING
+
+        PUBLIC METHOD Dispose() AS VOID
+            SetAmPm(oldAmPm)
+            SetAMExt(oldAM)
+            SetPMExt(oldPM)
+        END METHOD
+
 
 	[Fact, Trait("Category", "Time")];
 	METHOD AmPmTest() AS VOID
@@ -44,10 +55,14 @@ BEGIN NAMESPACE XSharp.Core.Tests
 		[Fact, Trait("Category", "Time")];
 		METHOD SecondsTest() AS VOID
 			LOCAL r81, r82 AS REAL8
-			r81 := Seconds()
-			System.Threading.Thread.Sleep(1000)
-			r82 := Seconds()
-			Assert.True(r82 >= r81 + 1.0)
+            VAR before := DateTime.Now
+            r81 := Seconds()
+            VAR after := DateTime.Now
+            // Seconds() rounds to hundredths and resets at midnight.
+            VAR elapsed := (after - before):TotalSeconds
+            VAR delta := Math.Abs(r81 - before:TimeOfDay:TotalSeconds)
+            Assert.True(Math.Min(delta, 86400.0 - delta) <= elapsed + 0.01)
+            Assert.InRange(r81, 0.0, 86400.0)
 			r81 := Secs("12:00:00")
 			r82 := Secs("12:00:01")
 			Assert.True(r82 == r81 + 1.0)
@@ -77,24 +92,20 @@ BEGIN NAMESPACE XSharp.Core.Tests
 
 		[Fact, Trait("Category", "Time")];
 		METHOD TimeTest() AS VOID
-			LOCAL cTime1 AS STRING
-			LOCAL cTime2 AS STRING
-			SetAmPm(FALSE)
-			cTime1 := Time()
-			cTime2 := Time24()
-			Assert.Equal(cTime1, cTIme2)
-			SetAmPm(TRUE)
-			SetAMExt("")
-			SetPMExt("")
-			cTime1 := Time()
-			// can't control the time of the day the test is run
-			IF cTime2 > "13:00:00" .or. cTime2:StartsWith("00")
-				Assert.NotEqual(cTime1, cTIme2)
-			ELSE
-				Assert.Equal(cTime1, cTIme2)
-			ENDIF
-
-		RETURN
+            SetAMExt("")
+            SetPMExt("")
+            FOREACH VAR useAmPm IN <LOGIC>{FALSE, TRUE}
+                SetAmPm(useAmPm)
+                VAR before := Time24()
+                VAR actual := Time()
+                VAR after := Time24()
+                IF useAmPm
+                    before := AmPm(before)
+                    after := AmPm(after)
+                ENDIF
+                Assert.True(actual == before .OR. actual == after)
+            NEXT
+        RETURN
 
 	END CLASS
 END NAMESPACE

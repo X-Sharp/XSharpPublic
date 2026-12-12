@@ -46,45 +46,45 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 XSharp.CoreDb.CloseAll()
 
                 cOutFile := Path.GetTempFileName()
-                LOCAL lcFileVar := cOutFile AS STRING
 
-                DIR *.dbf TO FILE (lcFileVar)
+                DIR *.dbf TO FILE (cOutFile)
                 cContent := File.ReadAllText(cOutFile)
                 Assert.True(cContent:Contains("NORMALTEST.DBF"))
                 Assert.True(cContent:Contains("2"))
                 Assert.True(cContent:Contains("Database Table/DBF files"))
 
-                DIR *. TO FILE (lcFileVar)
+                DIR *. TO FILE (cOutFile)
                 cContent := File.ReadAllText(cOutFile)
                 Assert.True(cContent:Contains("NOEXTENSIONFILE"))
 
-                DIR LIKE *.* TO FILE (lcFileVar)
+                DIR LIKE *.* TO FILE (cOutFile)
                 cContent := File.ReadAllText(cOutFile)
                 Assert.True(cContent:Contains("README.TXT"))
                 Assert.True(cContent:Contains("files found."))
 
-                DIR TO FILE (lcFileVar)
+                DIR TO FILE (cOutFile)
                 cContent := File.ReadAllText(cOutFile)
                 Assert.True(cContent:Contains("NORMALTEST.DBF"))
 
-                LOCAL lcSubFolder := "SubTest" AS STRING
-                Directory.CreateDirectory(Path.Combine(cTempPath, lcSubFolder))
+                VAR lcSubFolder := "SubTest"
+                VAR subDir := System.IO.Directory.CreateDirectory(Path.Combine(cTempPath, lcSubFolder))
 
-                DIR (lcSubFolder + "\*.dbf") TO FILE (lcFileVar)
+                Assert.True(subDir:Exists)
+                DIR (lcSubFolder + "\*.dbf") TO FILE (cOutFile)
                 cContent := File.ReadAllText(cOutFile)
                 Assert.True(cContent:Contains("No matching files found."))
 
             FINALLY
                 XSharp.CoreDb.CloseAll()
                 SET DEFAULT TO (cOldDir)
-                Directory.SetCurrentDirectory(cOldDir)
+                System.IO.Directory.SetCurrentDirectory(cOldDir)
 
                 IF File.Exists(cOutFile)
                     File.Delete(cOutFile)
                 ENDIF
 
                 IF Directory.Exists(cTempPath)
-                    Directory.Delete(cTempPath, TRUE)
+                    System.IO.Directory.Delete(cTempPath, TRUE)
                 ENDIF
             END TRY
         RETURN

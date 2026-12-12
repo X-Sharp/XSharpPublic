@@ -25,6 +25,13 @@ namespace Microsoft.CodeAnalysis
 
         void GetSpans(IToken start, IToken end, out FileLinePositionSpan lineSpan, out TextSpan sourceSpan)
         {
+            // After a syntax error the parser may leave a rule without a stop token, or with a stop token
+            // before its start token (an unterminated DO CASE for example). A negative width throws in
+            // TextSpan and the compiler stopped with FailFast while reporting the syntax error.
+            if (end == null || end.StopIndex < start.StartIndex)
+            {
+                end = start;
+            }
             if (start.Type == XSharpLexer.EOF && end.Type == XSharpLexer.EOF)
             {
                 var lp = new LinePosition(0, 0);

@@ -201,19 +201,21 @@ INTERNAL FUNCTION _TimeString( h AS DWORD, m AS DWORD, s AS DWORD, lAMPM AS LOGI
 
 
 
+STATIC FUNCTION _ExpandEpochYear(year AS DWORD) AS DWORD
+    VAR century := XSharp.RuntimeState.EpochCent
+    IF year >= XSharp.RuntimeState.EpochYear
+        century -= 100
+    ENDIF
+    RETURN century + year
+
 /// <include file="XSharp.Core.Docs.xml" path="doc/ConDateTime/*" />
 FUNCTION ConDateTime(dwY AS DWORD,dwM AS DWORD,dwDay AS DWORD) AS DateTime
     IF dwM == 0 .OR. dwDay == 0
         RETURN DateTime.MinValue
     ENDIF
     IF dwY < 100
-		LOCAL lAfter AS LOGIC
-		lAfter := dwY > XSharp.RuntimeState.EpochYear
-		dwY += XSharp.RuntimeState.EpochCent
-		IF lAfter
-			dwY -= 100
-		ENDIF
-   ENDIF
+        dwY := _ExpandEpochYear(dwY)
+    ENDIF
    TRY
 	    RETURN DateTime{(INT) dwY,(INT) dwM,(INT) dwDay}
    CATCH
@@ -454,14 +456,7 @@ FUNCTION SToDt(cDate AS STRING) AS DateTime
 			    LOCAL dwY AS DWORD
 			    dwY := UInt32.Parse(cDate:Substring(0,4))
 
-			    // same code as in ConDate(), probably better adjust SToD() to use ConDate() directly
-			    LOCAL lAfter AS LOGIC
-			    lAfter := dwY > XSharp.RuntimeState.EpochYear
-			    dwY += XSharp.RuntimeState.EpochCent
-			    IF lAfter
-				    dwY -= 100
-			    ENDIF
-
+                dwY := _ExpandEpochYear(dwY)
 			    cDate := dwY:ToString():PadLeft(4 , c'0') + cDate:Substring(4)
     		END IF
 	    	convertedDate := DateTime.ParseExact(cDate, "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture)

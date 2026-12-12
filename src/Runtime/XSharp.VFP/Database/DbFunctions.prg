@@ -145,11 +145,25 @@ FUNCTION __DbFieldList(aFields AS ARRAY, lIncludeMemo AS LOGIC) AS ARRAY
 
 FUNCTION __DbFieldWild(includedFields, excludedFields, lIncludeMemo) AS ARRAY CLIPPER
     var fields := __DbFieldListHelper({}, includedFields, excludedFields, lIncludeMemo)
-    LOCAL acFields := {} AS ARRAY
+    LOCAL acFields := XSharp.VFP.FieldWildArray{includedFields, excludedFields} AS ARRAY
     foreach var cField in fields
         AAdd(acFields, cField)
     NEXT
     RETURN acFields
+
+/// <summary>
+/// The result of FIELDS LIKE / FIELDS EXCEPT (__DbFieldWild). It remembers the patterns, so SCATTER and GATHER
+/// can add the memo fields when their MEMO clause is not right after the FIELDS clause
+/// (SCATTER MEMO NAME oData FIELDS EXCEPT cField).
+/// </summary>
+INTERNAL CLASS XSharp.VFP.FieldWildArray INHERIT __Array
+    INTERNAL PROPERTY Included AS STRING AUTO GET PRIVATE SET
+    INTERNAL PROPERTY Excluded AS STRING AUTO GET PRIVATE SET
+    INTERNAL CONSTRUCTOR(uIncluded AS USUAL, uExcluded AS USUAL)
+        SUPER()
+        SELF:Included := IIF(IsString(uIncluded), (STRING) uIncluded, "")
+        SELF:Excluded := IIF(IsString(uExcluded), (STRING) uExcluded, "")
+END CLASS
 
 INTERNAL FUNCTION __DbFieldListHelper(aFieldList AS ARRAY, cIncludedFields AS STRING, cExcludedFields AS STRING, lIncludeMemo AS LOGIC) AS IList<String>
     var aFields   := List<String>{}	// Contains aFieldList in UPPER case

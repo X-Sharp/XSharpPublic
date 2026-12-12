@@ -232,6 +232,184 @@ FUNCTION __VfpCount(cbFor, cbWhile, nNext, nRecord, lRest, lNoOpt) AS LONG CLIPP
     RETURN _TALLY
 
 /// <exclude/>
+INTERNAL STATIC CLASS VfpCalculateState
+    [ThreadStatic];
+    STATIC INTERNAL Results AS ARRAY
+    [ThreadStatic];
+    STATIC INTERNAL NextResult AS LONG
+END CLASS
+
+/// <exclude/>
+// CALCULATE: aItems holds {cName, cbExpression [, nRate, nInitial]} per aggregate (see FoxProCmd.xh).
+// Like VFP: NULL values are ignored (CNT() counts the records), STD() and VAR() are the population values,
+// SUM(), MAX() and MIN() of an empty scope give the blank value of the expression's type, MAX() and MIN()
+// give .NULL. when all values are NULL, and _TALLY is the number of records in the scope.
+// With TO ARRAY, uTarget is the array: it is enlarged when needed, and returned.
+FUNCTION __VfpCalculate(uTarget, aItems, cbFor, cbWhile, nNext, nRecord, lRest, lNoOpt, uArea) AS USUAL CLIPPER
+    LOCAL aList   := aItems AS ARRAY
+    LOCAL nItems  := (LONG) ALen(aList) AS LONG
+    LOCAL aNames  := STRING[]{nItems} AS STRING[]
+    LOCAL aBlocks := CODEBLOCK[]{nItems} AS CODEBLOCK[]
+    LOCAL aValues := USUAL[]{nItems} AS USUAL[]
+    LOCAL aHas    := LOGIC[]{nItems} AS LOGIC[]
+    LOCAL aCount  := LONG[]{nItems} AS LONG[]
+    LOCAL aMean   := REAL8[]{nItems} AS REAL8[]
+    LOCAL aM2     := REAL8[]{nItems} AS REAL8[]
+    LOCAL aRate   := REAL8[]{nItems} AS REAL8[]
+    LOCAL nRecords := 0 AS LONG
+    LOCAL nOldArea := 0 AS DWORD
+    LOCAL lArea   := FALSE AS LOGIC
+    FOR VAR i := 1 TO nItems
+        LOCAL aItem := aList[i] AS ARRAY
+        aNames[i] := Upper(aItem[1])
+        IF IsCodeBlock(aItem[2])
+            aBlocks[i] := aItem[2]
+        ENDIF
+        IF aNames[i] == "NPV"
+            aRate[i] := aItem[3]
+            aMean[i] := IIF(IsNumeric(aItem[4]), (REAL8) aItem[4], 0.0)   // NPV: initial value, not discounted
+        ENDIF
+    NEXT
+    IF ! IsNil(uArea) .AND. ! (IsString(uArea) .AND. String.IsNullOrWhiteSpace(uArea))
+        nOldArea := VoDbGetSelect()
+        lArea    := TRUE
+        IF IsString(uArea) .AND. Int32.TryParse((STRING) uArea, OUT VAR nArea)
+            uArea := nArea
+        ENDIF
+        DbSelectArea(uArea)
+    ENDIF
+    TRY
+        LOCAL cbAction AS CODEBLOCK
+        cbAction := {||
+            nRecords += 1
+            FOR VAR i := 1 TO nItems
+                IF aBlocks[i] == NULL
+                    LOOP
+                ENDIF
+                LOCAL uValue := Eval(aBlocks[i]) AS USUAL
+                IF IsNull(uValue)
+                    LOOP
+                ENDIF
+                SWITCH aNames[i]
+                CASE "SUM"
+                CASE "AVG"
+                    aValues[i] := IIF(aHas[i], aValues[i] + uValue, uValue)
+                    aCount[i]  += 1
+                CASE "MAX"
+                    IF ! aHas[i] .OR. uValue > aValues[i]
+                        aValues[i] := uValue
+                    ENDIF
+                CASE "MIN"
+                    IF ! aHas[i] .OR. uValue < aValues[i]
+                        aValues[i] := uValue
+                    ENDIF
+                CASE "STD"
+                CASE "VAR"
+                    // Welford's algorithm
+                    LOCAL nValue := (REAL8) uValue AS REAL8
+                    aCount[i] += 1
+                    LOCAL nDelta := nValue - aMean[i] AS REAL8
+                    aMean[i] += nDelta / aCount[i]
+                    aM2[i]   += nDelta * (nValue - aMean[i])
+                CASE "NPV"
+                    aCount[i] += 1
+                    aMean[i]  += (REAL8) uValue / Math.Pow(1.0 + aRate[i], aCount[i])
+                END SWITCH
+                aHas[i] := TRUE
+            NEXT
+            RETURN TRUE                 // DbEval() stops when the action returns FALSE
+            }
+        DbEval(cbAction, cbFor, cbWhile, nNext, nRecord, lRest, lNoOpt)
+        LOCAL aResult := ArrayNew((DWORD) nItems) AS ARRAY
+        FOR VAR i := 1 TO nItems
+            LOCAL uResult AS USUAL
+            SWITCH aNames[i]
+            CASE "CNT"
+                uResult := nRecords
+            CASE "SUM"
+            CASE "MAX"
+            CASE "MIN"
+                IF aHas[i]
+                    uResult := aValues[i]
+                ELSEIF nRecords > 0 .AND. aNames[i] != "SUM"
+                    uResult := DBNull.Value                 // only NULL values
+                ELSE
+                    uResult := __VfpCalculateBlank(aBlocks[i])
+                ENDIF
+            CASE "AVG"
+                uResult := IIF(aHas[i], aValues[i] / aCount[i], 0)
+            CASE "STD"
+                uResult := IIF(aHas[i], Math.Sqrt(aM2[i] / aCount[i]), 0.0)
+            CASE "VAR"
+                uResult := IIF(aHas[i], aM2[i] / aCount[i], 0.0)
+            CASE "NPV"
+                uResult := aMean[i]
+            OTHERWISE
+                uResult := NIL
+            END SWITCH
+            aResult[i] := uResult
+        NEXT
+        _TALLY := nRecords
+        VfpCalculateState.Results    := aResult
+        VfpCalculateState.NextResult := 0
+        IF IsArray(uTarget)
+            LOCAL aTarget := uTarget AS ARRAY
+            IF ALen(aTarget) < (DWORD) nItems
+                IF aTarget IS __FoxArray VAR aFox
+                    aFox:ReDim((DWORD) nItems)
+                ELSE
+                    ASize(aTarget, (DWORD) nItems)
+                ENDIF
+            ENDIF
+            FOR VAR i := 1 TO nItems
+                aTarget[i] := aResult[i]
+            NEXT
+            RETURN aTarget
+        ENDIF
+        RETURN __FoxArray{aResult}
+    FINALLY
+        IF lArea
+            VoDbSetSelect((INT) nOldArea)
+        ENDIF
+    END TRY
+
+/// <exclude/>
+// The blank value of the type of the expression (SUM, MAX and MIN of an empty scope), as VFP returns it
+INTERNAL FUNCTION __VfpCalculateBlank(cbExpression AS CODEBLOCK) AS USUAL
+    LOCAL uBlank := 0 AS USUAL
+    IF cbExpression != NULL
+        LOCAL nRecord := RecNo() AS DWORD
+        TRY
+            IF ! Eof()
+                DbGoto(LastRec() + 1)
+            ENDIF
+            VAR uValue := Eval(cbExpression)
+            IF UsualType(uValue) == (DWORD) __UsualType.Currency
+                uBlank := (CURRENCY) 0                  // EmptyUsual() gives a Decimal
+            ELSEIF ! IsNull(uValue) .AND. ! IsNil(uValue)
+                uBlank := EmptyUsual(UsualType(uValue))
+            ENDIF
+        CATCH
+            NOP
+        FINALLY
+            IF RecNo() != nRecord
+                DbGoto(nRecord)
+            ENDIF
+        END TRY
+    ENDIF
+    RETURN uBlank
+
+/// <exclude/>
+// CALCULATE .. TO <var1>, <var2>: the next result of the last CALCULATE
+FUNCTION __VfpCalculateResult() AS USUAL
+    LOCAL aResult := VfpCalculateState.Results AS ARRAY
+    VfpCalculateState.NextResult += 1
+    IF aResult != NULL .AND. VfpCalculateState.NextResult <= (LONG) ALen(aResult)
+        RETURN aResult[VfpCalculateState.NextResult]
+    ENDIF
+    RETURN NIL
+
+/// <exclude/>
 FUNCTION __VfpDelete(cbFor, cbWhile, nNext, nRecord, lRest, lNoOpt) AS LONG CLIPPER
     LOCAL nCount := 0 AS LONG
     // _TALLY counts the records actually deleted: a record that was already
@@ -276,6 +454,107 @@ FUNCTION __VfpRecallRecord() AS LOGIC
         _TALLY := 0
     ENDIF
     RETURN __DbRecall()
+
+/// <exclude/>
+FUNCTION __VfpAppendBlank() AS LOGIC
+    RuntimeState.LastRddError := NULL
+    VAR appended := DbAppend()
+    IF !appended .AND. RuntimeState.LastRddError IS XSharp.Error VAR error .AND. ;
+       (error:Gencode == XSharp.Gencode.EG_DATATYPE .OR. ;
+        error:SubCode == 1539u .OR. error:SubCode == 1582u .OR. error:SubCode == 1583u .OR. error:SubCode == 1884u)
+        THROW error
+    ENDIF
+    RETURN appended
+
+/// <exclude/>
+FUNCTION __VfpEditRow(assignments AS System.Action) AS VOID
+    VAR rdd := RuntimeState.Workareas:CurrentWorkarea
+    IF rdd IS XSharp.RDD.IDbWriteRules VAR rules .AND. rules:HasWriteRules
+        LOCAL ownsLock := rdd:Shared .AND. !(LOGIC)rdd:RecInfo(DBRI_LOCKED, NULL, NULL) AS LOGIC
+        IF ownsLock
+            DbAutoLock()
+        ENDIF
+        TRY
+            IF !rules:EditRecord(assignments)
+                THROW RuntimeState.LastRddError ?? Error{"Could not update " + rdd:Alias}
+            ENDIF
+        FINALLY
+            IF ownsLock
+                rdd:UnLock(rdd:RecNo)
+            ENDIF
+        END TRY
+    ELSE
+        DbAutoLock()
+        TRY
+            assignments()
+        FINALLY
+            DbAutoUnLock()
+        END TRY
+    ENDIF
+    RETURN
+
+FUNCTION __VfpReplaceRow(assignments AS CODEBLOCK) AS LOGIC
+    __VfpEditRow({ =>
+        assignments:Eval()
+    })
+    RETURN TRUE
+
+FUNCTION __VfpFieldSet(cField AS STRING, uValue AS USUAL) AS USUAL
+    RETURN ReplaceHelpers.FieldSet(cField, uValue, FALSE)
+
+/// <exclude/>
+FUNCTION __VfpFieldSetAdd(cField AS STRING, uValue AS USUAL) AS USUAL
+    RETURN ReplaceHelpers.FieldSet(cField, uValue, TRUE)
+
+// REPLACE accepts a field with an alias (alias.field or alias->field).
+// The scope is checked in the selected work area, and the value goes to the
+// current record of the work area of the alias, like in VFP
+INTERNAL STATIC CLASS ReplaceHelpers
+    INTERNAL STATIC METHOD FieldSet(cField AS STRING, uValue AS USUAL, lAdditive AS LOGIC) AS USUAL
+        LOCAL nPos := cField:IndexOf("->") AS INT
+        LOCAL nLen := 2 AS INT
+        IF nPos < 0
+            nPos := cField:IndexOf(c'.')
+            nLen := 1
+        ENDIF
+        IF nPos < 0
+            RETURN Write(cField, uValue, lAdditive)
+        ENDIF
+        VAR cAlias := cField:Substring(0, nPos):Trim()
+        VAR cName  := cField:Substring(nPos + nLen):Trim()
+        VAR nArea  := RuntimeState.Workareas:FindAlias(cAlias)
+        IF nArea == 0
+            THROW Error.VoDbError(EG_ARG, EDB_BADALIAS, "REPLACE", nameof(cField), 1, <OBJECT>{cAlias})
+        ENDIF
+        IF nArea == RuntimeState.CurrentWorkarea
+            RETURN Write(cName, uValue, lAdditive)
+        ENDIF
+        // With the selected work area at EOF there is no record in the scope,
+        // and VFP does not write anything
+        IF Eof()
+            RETURN uValue
+        ENDIF
+        // The rule only locks the record of the selected work area
+        RETURN (nArea)->(WriteLocked(cName, uValue, lAdditive))
+    END METHOD
+
+    PRIVATE STATIC METHOD WriteLocked(cName AS STRING, uValue AS USUAL, lAdditive AS LOGIC) AS USUAL
+        DbAutoLock()
+        TRY
+            RETURN Write(cName, uValue, lAdditive)
+        FINALLY
+            DbAutoUnLock()
+        END TRY
+    END METHOD
+
+    PRIVATE STATIC METHOD Write(cName AS STRING, uValue AS USUAL, lAdditive AS LOGIC) AS USUAL
+        IF lAdditive .AND. FieldPos(cName) != 0
+            RETURN __FieldSetAdd(cName, uValue, TRUE)
+        ENDIF
+        // __FieldSet raises the error when the field does not exist
+        RETURN __FieldSet(cName, uValue)
+    END METHOD
+END CLASS
 
 /// <exclude/>
 /// <summary>

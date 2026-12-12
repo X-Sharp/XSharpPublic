@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -17,7 +17,7 @@ USING System.Diagnostics
 BEGIN NAMESPACE XSharp.RDD.CDX
     /// <include file="XSharp.RDD.Docs.xml" path="doc/CdxOrderBag/*" />
     [DebuggerDisplay("{FullPath,nq} {Tags.Count} tags")];
-    INTERNAL SEALED CLASS CdxOrderBag INHERIT BaseIndex
+    INTERNAL SEALED PARTIAL CLASS CdxOrderBag INHERIT BaseIndex
 #region constants
     INTERNAL CONST CDX_EXTENSION := ".CDX" AS STRING
     INTERNAL CONST MAX_TAGNAME_LEN := 10 AS LONG
@@ -102,6 +102,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             VAR oTag := SELF:_FindTagByName(cTag)
             VAR lOk := TRUE
             IF oTag != NULL_OBJECT
+                IF oTag:Candidate
+                    THROW Error{"Cannot replace key constraint tag " + cTag}
+                ENDIF
                 VAR last := SELF:_tagList:Tags:Count == 1
                 SELF:Destroy(oTag)
                 IF last
@@ -113,7 +116,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             lOk := oTag:Create(info)
             IF lOk
                 // Read the tag from disk to get all the normal stuff
-                oTag  := CdxTag{SELF,oTag:Header:PageNo, oTag:OrderName}
+                oTag  := CdxTag{SELF, oTag:Header:PageNo, oTag:OrderName, oTag:Candidate, oTag:Custom}
                 SELF:AddTag(oTag)
             ELSE
                 IF SELF:Tags:Count == 0
@@ -239,17 +242,20 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF SELF:_stream != NULL_OBJECT
                 SELF:FullPath := SELF:_stream:Name
             ENDIF
-            // Allocate Root Page
+            RETURN SELF:InitializeEmptyBag()
+
+        PRIVATE METHOD InitializeEmptyBag() AS LOGIC
             _root   := CdxFileHeader{SELF}
             _root:Initialize()
             _PageList:Add(_root)
-            SELF:Write(_root)
+            IF !SELF:Write(_root)
+                RETURN FALSE
+            ENDIF
             // taglist page
             VAR buffer := SELF:AllocBuffer()
             _tagList := CdxTagList{SELF,  _root:RootPage, buffer, _root:KeySize}
             _tagList:InitBlank(NULL)
-            SELF:Write(_tagList)
-            RETURN TRUE
+            RETURN SELF:Write(_tagList)
 
         METHOD _FindTagByName(cName AS STRING) AS CdxTag
             IF SELF:Tags != NULL
@@ -358,6 +364,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
             NEXT
             lOk := SELF:FlushPages() .and. lOk
+            IF SELF:GetActiveTxnOverlay(FALSE) != NULL
+                RETURN lOk
+            ENDIF
             IF XSharp.RuntimeState.GetValue<LOGIC>(Set.HardCommit)
                 _stream:Flush(TRUE)
             ELSE
@@ -409,13 +418,18 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
                 SELF:_PageList:Delete(nPage)
             ELSE
-                IF _stream:Length >= Int32.MaxValue
-                    var cMessage := "Maximum file size of 2 Gb for CDX file exceeded"
-                    DebOut32(cMessage)
-                    throw IOException{cMessage}
+                VAR overlay := SELF:GetActiveTxnOverlay(TRUE)
+                IF overlay != NULL
+                    nPage := SELF:AllocateOverlayPage(overlay)
+                ELSE
+                    IF _stream:Length >= Int32.MaxValue
+                        var cMessage := "Maximum file size of 2 Gb for CDX file exceeded"
+                        DebOut32(cMessage)
+                        throw IOException{cMessage}
+                    ENDIF
+                    nPage   := (DWORD) _stream:Length
+                    _newPageAllocated := TRUE
                 ENDIF
-                nPage   := (DWORD) _stream:Length
-                _newPageAllocated := TRUE
             ENDIF
             RETURN nPage
 
@@ -435,12 +449,20 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
         METHOD Read(nPage AS DWORD, buffer AS BYTE[]) AS LOGIC
             SELF:ThrowIfNeedsLock()
+            VAR overlay := SELF:GetActiveTxnOverlay(FALSE)
+            IF overlay != NULL
+                RETURN overlay:TryRead(nPage, buffer, SELF:_stream)
+            ENDIF
             RETURN SELF:_stream:SafeReadAt(nPage, buffer, buffer:Length)
 
         METHOD Read(oPage AS CdxPage) AS LOGIC
             SELF:ThrowIfNeedsLock()
             IF SELF:_root != NULL
                 oPage:Generation := SELF:_root:RootVersion
+            ENDIF
+            VAR overlay := SELF:GetActiveTxnOverlay(FALSE)
+            IF overlay != NULL
+                RETURN overlay:TryRead(oPage:PageNo, oPage:Buffer, SELF:_stream)
             ENDIF
             RETURN SELF:_stream:SafeReadAt(oPage:PageNo, oPage:Buffer, oPage:Buffer:Length)
 
@@ -460,7 +482,16 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 THROW IOException{cMessage}
             ENDIF
             IF oPage:IsHot
-                isOk := SELF:_stream:SafeWriteAt(oPage:PageNo, oPage:Buffer, oPage:Buffer:Length)
+                VAR overlay := SELF:GetActiveTxnOverlay(TRUE)
+                IF overlay != NULL
+                    isOk := SELF:WriteOverlayPage(overlay, oPage)
+                ELSE
+                    SELF:_commitJournal?:Capture(SELF:_stream, oPage:PageNo, oPage:Buffer:Length)
+                    isOk := SELF:_stream:SafeWriteAt(oPage:PageNo, oPage:Buffer, oPage:Buffer:Length)
+                    IF !isOk .AND. SELF:_commitJournal != NULL
+                        THROW IOException{"Failed to write CDX page: " + SELF:FullPath}
+                    ENDIF
+                ENDIF
             ELSE
                 isOk := TRUE
             ENDIF
@@ -533,6 +564,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
         INTERNAL PROPERTY LockNeedsRefresh AS LOGIC
             GET
+                IF SELF:GetActiveTxnOverlay(FALSE) != NULL
+                    RETURN TRUE
+                ENDIF
                 VAR refresh := XSharp.RuntimeState.GetValue<REAL8>(Set.Refresh)
                 IF refresh <= 0
                     RETURN TRUE
@@ -592,7 +626,12 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL METHOD SLock() AS LOGIC
             SELF:_needsLock := FALSE
             IF !SELF:Shared
+                SELF:RefreshOverlay()
                 RETURN TRUE
+            ENDIF
+            VAR overlay := SELF:GetActiveTxnOverlay(FALSE)
+            IF overlay != NULL
+                RETURN SELF:LockOverlay(overlay, TRUE)
             ENDIF
             //DebOut32( System.Threading.Thread.CurrentThread:Name+__ENTITY__ )
             BEGIN LOCK SELF
@@ -609,26 +648,78 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN TRUE
 
 
+
+        // RI can probe a parent while the child holds its own write lock.
+        // Do not wait on a lock that may in turn depend on that child lock.
+        INTERNAL METHOD TryReadLock() AS LOGIC
+            IF !SELF:Shared
+                SELF:_needsLock := FALSE
+                SELF:RefreshOverlay()
+                RETURN TRUE
+            ENDIF
+            VAR overlay := SELF:GetActiveTxnOverlay(FALSE)
+            IF overlay != NULL
+                RETURN SELF:LockOverlay(overlay, FALSE)
+            ENDIF
+            IF !System.Threading.Monitor.TryEnter(SELF)
+                RETURN FALSE
+            ENDIF
+            TRY
+                IF SELF:_sharedLocks != 0 .OR. SELF:_exclusiveLocks != 0
+                    SELF:_sharedLocks += 1
+                    RETURN TRUE
+                ENDIF
+                IF SELF:_useFoxLock
+                    IF !SELF:_stream:SafeLock(FoxSLockOfs, FoxSLockLen)
+                        RETURN FALSE
+                    ENDIF
+                ELSE
+                    SELF:_sLockOffSet := SELF:randNum()
+                    IF !SELF:_stream:SafeLock(_OR(ComixSLockOfs, SELF:_sLockOffSet), 1)
+                        RETURN FALSE
+                    ENDIF
+                ENDIF
+                SELF:_sharedLocks := 1
+                SELF:_needsLock := FALSE
+                TRY
+                    SELF:CheckForChangedBag()
+                CATCH
+                    SELF:UnLock()
+                    THROW
+                END TRY
+                RETURN TRUE
+            FINALLY
+                System.Threading.Monitor.Exit(SELF)
+            END TRY
+
         INTERNAL METHOD XLock() AS LOGIC
             SELF:_needsLock := FALSE
             IF !SELF:Shared
                 RETURN TRUE
             ENDIF
+            IF SELF:TryLockOverlayForWrite()
+                RETURN TRUE
+            ENDIF
             //DebOut32( System.Threading.Thread.CurrentThread:Name+__ENTITY__ )
             BEGIN LOCK SELF
-                SELF:_exclusiveLocks += 1
-                IF SELF:_exclusiveLocks == 1
+                IF SELF:_exclusiveLocks == 0
                     IF _useFoxLock
                         SELF:_xLockFox()
                     ELSE
                         SELF:_xLockComix()
                     ENDIF
-                    IF SELF:CheckForChangedBag()
+                ENDIF
+                SELF:_exclusiveLocks += 1
+                TRY
+                    IF SELF:_exclusiveLocks == 1 .AND. SELF:CheckForChangedBag()
                         FOREACH VAR oTag IN SELF:Tags
                             oTag:Stack:Clear()
                         NEXT
                     ENDIF
-                ENDIF
+                CATCH
+                    SELF:UnLock()
+                    THROW
+                END TRY
             END LOCK
             RETURN TRUE
 
@@ -636,6 +727,11 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL METHOD UnLock() AS VOID
             SELF:_needsLock := FALSE
             IF !SELF:Shared
+                RETURN
+            ENDIF
+            VAR overlay := SELF:GetActiveTxnOverlay(FALSE)
+            IF overlay != NULL
+                SELF:UnlockOverlay(overlay)
                 RETURN
             ENDIF
             //DebOut32( System.Threading.Thread.CurrentThread:Name+__ENTITY__ )
@@ -720,7 +816,12 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF ! SELF:_stream:SafeLock(ComixXLockOfs, ComixXLockLen+1)
                 SELF:_xLockedInOne := FALSE
                 SELF:_LockRetry(ComixXLockOfs, 1,"X")
-                SELF:_LockRetry(ComixSLockOfs, ComixXLockLen,"X")
+                TRY
+                    SELF:_LockRetry(ComixSLockOfs, ComixXLockLen,"X")
+                CATCH
+                    SELF:_Unlock(ComixXLockOfs, 1)
+                    THROW
+                END TRY
             ELSE
                 SELF:_xLockedInOne := TRUE
             ENDIF
@@ -758,7 +859,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_PageList:SetVersion(version)
 #endif
             SELF:_root:Write()
-            IF _newPageAllocated
+            IF _newPageAllocated .AND. SELF:GetActiveTxnOverlay(FALSE) == NULL
                 _stream:SafeSetLength(_stream:Length)
                 _newPageAllocated := FALSE
             ENDIF
@@ -773,11 +874,3 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
     END CLASS
 END NAMESPACE
-
-
-
-
-
-
-
-

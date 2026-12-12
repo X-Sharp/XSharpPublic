@@ -1,0 +1,356 @@
+# Embedded SQL compatibility notes
+
+## DEFAULT and CHECK in exchanged databases
+
+Visual FoxPro 9.0.7423 stores inclusive comparisons in CHECK expressions as
+`=>` and `=<`. X# accepts both spellings when loading stored rules. In a
+database created by VFP, X# applied numeric and memo defaults and raised 1582
+for a field rule and 1583 for a record rule, with the original error text. VFP
+also applied defaults and enforced both rules when it opened the X# database
+in the equivalent test with a character field in place of the memo.
+
+New SQL-created DBFVFP memo fields use VFP's four-byte block pointer. DBFVFP
+continues to read and write existing X# tables with ten-byte memo pointers,
+and `ALTER TABLE` preserves the stored widths of existing memo fields. A new
+memo field added by `ALTER TABLE` uses four bytes. DBFDBT, DBFNTX, and DBFCDX
+keep their existing ten-byte default.
+
+Legacy ten-byte DBFVFP tables need an explicit conversion before VFP can open
+them. Create a replacement table with the same columns and append the old
+records with `APPEND FROM OldTable`; new memo declarations use four-byte
+pointers. Recreate indexes and DBC metadata as needed, validate the replacement,
+then swap it into place. No migration is needed to keep using the legacy table
+with X#.
+
+## UNIQUE constraints on free tables
+
+Matching Visual FoxPro 9, `DBFVFP` interprets CDX flag `0x04` on structural CDX files as a `Candidate` (`UNIQUE`) index tag for both database-bound tables and free tables. `CREATE TABLE ... FREE (... UNIQUE)` and `INDEX ON ... CANDIDATE` persist the candidate constraint and enforce error `1884` on duplicates after reopening. Non-VFP drivers (`DBFCDX` and Comix-compatible drivers) continue to treat CDX flag `0x04` as a Comix `Custom` tag.
+
+**Migration note for legacy X# `DBFVFP` applications:** If an existing X# application created a Comix custom tag (`OrdCondSet` with `Custom := TRUE`) inside a structural CDX opened with `DBFVFP`, reopening that tag under `DBFVFP` now treats it as a candidate tag. Migrate such tables either by opening them with `DBFCDX`, or by moving custom tags into a non-structural CDX bag and rebuilding the structural CDX.
+
+## Failed SQL writes on DBFVFP
+
+A multi-row statement stops at the first write failure. Earlier successful
+rows remain changed. An explicit transaction stays active, so the caller
+can commit those rows or roll them back. A failed cascade rolls back the
+parent change and all its dependent writes together. An outer commit that
+fails during publication follows the separate transaction recovery rules.
+
+The following results were observed on Visual FoxPro 9.0.0.7423 with a
+duplicate key on the second row. The same UPDATE and INSERT SELECT counts
+were observed with a field CHECK failure. Record lock conflicts in a second
+VFP process produced error 130 for both UPDATE and DELETE.
+
+| Failure | `_TALLY` | Target position |
+|---|---|---|
+| UPDATE or DELETE during a write | Previous value | Failing row |
+| INSERT SELECT | Rows inserted | Last successful insert, if any |
+| INSERT FROM ARRAY | Rows attempted, including the rejected row | EOF |
+| INSERT VALUES, FROM MEMVAR or FROM NAME with a duplicate key | Previous value | EOF |
+
+DBFVFP stages SQL field assignments together even on tables without
+constraints. This deliberately differs from VFP when evaluating a later
+assignment fails. For example, VFP left the first assignment in place
+when a subsequent `CAST(... AS I NOT NULL)` raised error 2159 on an
+unconstrained cursor. X# discards both assignments on the failing row.
+Direct field writes retain their existing behavior.
+
+These guarantees cover validation failures and recoverable transaction
+errors. An ordinary statement has no durable undo journal. Use an explicit
+transaction when all rows must commit together and roll back on error.
+
+## Persistent relationships and referential integrity
+
+CREATE TABLE stores FOREIGN KEY and REFERENCES relationships in the DBC and
+creates structural CDX tags. NODUP makes the child tag a candidate tag.
+Like VFP, defining a relationship alone does not enforce parent existence or
+restrict parent updates and deletes. Removing a referenced parent table raises error 1577.
+Remove the referencing child table first.
+
+Visual FoxPro 9 opened the X# database and reported the expected child table,
+parent table, and tags through ADBOBJECTS. X# read the same relationship from
+a database created by Visual FoxPro 9.
+
+### Detecting unsupported RI policies
+
+Use `DBFVFP.GetRiDiagnostics(DbcManager.ActiveDatabase)` to inspect an open
+catalog. It returns an array of `VfpRiDiagnostic` entries for problematic
+operations, including the parent and child tables and tags, the declared
+policy, trigger classification, reason and `BlocksWrite`. An empty result
+means no catalog issues were found. The check reads relationship metadata
+without opening the related DBF files. Structural tags and key compatibility
+are checked separately when a rule needs them.
+
+```xsharp
+FOREACH VAR issue IN DBFVFP.GetRiDiagnostics(DbcManager.ActiveDatabase)
+    Console.WriteLine(issue:ToString())
+NEXT
+```
+
+The three RIInfo positions describe parent Update, parent Delete and child
+Insert. Child key edits use the Insert policy with the child's Update trigger.
+Each operation is checked independently. Empty policies and Ignore (`I`)
+do not activate enforcement. Restrict (`R`) applies to all three positions.
+Cascade (`C`) applies only to parent Update and Delete.
+
+Visual FoxPro 9.0.0.7423 allowed writes with `RRR` and no triggers. DBFVFP
+likewise reports missing triggers without blocking those writes. VFP runs
+custom trigger code, so a custom trigger can allow or reject the operation.
+DBFVFP cannot execute that code. For safety, it now rejects writes covered
+by a custom trigger and a declared RI action, including edits to non-key
+fields. A malformed policy with an active trigger also blocks the affected
+operation. These failures use `EG_UNSUPPORTED` and `ERDD_UNSUPPORTED`.
+Unrelated custom triggers retain their existing behavior.
+
+DBFVFP identifies stock RI Builder calls by their trigger expression.
+It cannot verify the stored procedure body. Before using an affected
+database, review the diagnostics and regenerate stock RI Builder triggers
+in VFP where their behavior matches the intended rules. Keep using VFP
+for operations requiring custom logic. Reopen the catalog and tables after
+changing policies or triggers. No file format conversion is required.
+
+### VFP Restrict Insert
+
+DBFVFP enforces Restrict Insert automatically for existing DBC relations with
+an insert Restrict policy and the corresponding stock VFP RI Builder trigger.
+It checks staged child appends and edits that change a child key, using the
+matching trigger for each operation. Raw record writes and bulk transfers are
+outside this support. Plain REFERENCES declarations without RI policies keep their previous
+write behavior.
+X# reads the rule as catalog metadata and leaves the DBC and its stored code intact.
+
+Missing or deleted parents and NULL child keys raise error 1539.
+A blank Character child key can match a blank parent key.
+
+### VFP Restrict Update and Delete
+
+DBFVFP reads the Update, Delete, and Insert policies in existing DBC relations.
+With the corresponding stock VFP RI Builder trigger, it rejects a parent key
+change or deletion while a live child record references the old key. Deleted
+child records do not block these operations.
+
+On a copy of the VFP 9 TasTrade database, both runtimes rejected deletion of
+a customer referenced by an order. VFP reopened the database and read an
+unrelated customer field edited by X#.
+
+### VFP Cascade Update and Delete
+
+DBFVFP follows stock RI Builder update and delete triggers with a Cascade
+policy. A parent key change updates live children matching the old key.
+Deleting the parent marks matching children deleted. Each parent change and
+its dependent writes succeed or roll back together. Inside a transaction,
+an unsuccessful cascade preserves earlier successful operations. A concurrent
+change that would leave an orphan can still cause the outer commit to fail.
+
+On a private copy of TasTrade, Visual FoxPro 9.0.0.7423 updated 12 products
+when one category key changed. Deleting one order removed its live line
+item. Both statements reported `_TALLY = 1`. The embedded SQL tests also
+count only the parent rows directly affected by the statement.
+
+Relationships can refer to the same table and can span several levels.
+The checks use structural CDX tags with a candidate parent key. Direct Integer
+and fixed Character keys and record-local character expressions are supported.
+A matching child tag can be used for restrictions or deletion even when its
+expression cannot be assigned during an update.
+
+For a character parent key, VFP's RI Builder splits the new value into
+substrings for the fields in the child expression. For example, with a
+two-character region and four-character code, `UPPER(region) + code` maps
+`FR1234` to `FR` and `1234`. Supported fixed-width terms include character
+fields, `UPPER`, `LOWER`, `STR`, `DTOC`, `DTOS` and `TTOC`. The conversion
+must reproduce the new key under the current date and numeric settings.
+
+VFP's builder warns that generated expression updates may produce unexpected
+results. DBFVFP rejects ambiguous or lossy assignments, including repeated
+fields and unsupported transformations, and rolls back the cascade.
+Custom triggers and stored procedure execution remain unsupported. The
+database format is unchanged and no migration is required. Older writers
+may ignore these policies, so use RI-aware writers for protected tables.
+
+DBFVFP checks these rules when editing records and rechecks the final staged
+changes before the outermost transaction commits. The commit combines staged
+changes with the latest committed records. It holds the affected structural
+CDX locks through publication or recovery. Ordinary DBFVFP writes use the
+same locking protocol, including when a pending deletion is flushed. Writers
+in separate X# processes must use the same CDX locking mode.
+
+## String equality with SET ANSI and SET EXACT
+
+Visual FoxPro 9.0.7423 defaults to `SET ANSI OFF` and `SET EXACT OFF`. For SQL `=`, `SET ANSI OFF` compares through the length of the shorter string, so `AB` matches `ABC` in either operand order. `SET ANSI ON` compares after padding the shorter string with blanks, so `AB` matches `AB` stored in a wider character field. xBase expressions such as `COUNT FOR` and `SET FILTER` use `SET EXACT` for this comparison.
+
+With `AB` and `ABC` stored in a `C(6)` field, VFP returned these results.
+
+| SET ANSI | SET EXACT | SQL `txt = "AB"` | xBase `COUNT FOR txt = "AB"` |
+|---|---|---|---|
+| OFF | OFF | Both rows | 2 |
+| OFF | ON | Both rows | 1 |
+| ON | OFF | `AB` only | 2 |
+| ON | ON | `AB` only | 1 |
+
+### Two-table reproduction
+
+```foxpro
+CREATE CURSOR lhs (id I, txt C(6))
+INSERT INTO lhs VALUES (1, "AB")
+INSERT INTO lhs VALUES (2, "ABC")
+CREATE CURSOR rhs (rid I)
+INSERT INTO rhs VALUES (9)
+
+SET ANSI OFF
+SET EXACT ON
+SELECT lhs.id FROM lhs, rhs ;
+    WHERE lhs.txt = "AB" AND rhs.rid = 9 ;
+    ORDER BY lhs.id INTO CURSOR cmp_result
+
+SELECT lhs
+COUNT FOR txt = "AB" TO lnCount
+```
+
+VFP and X# return IDs 1 and 2 with optimization enabled or disabled. In VFP, the xBase count is 1. Embedded SELECT uses index-based candidate pruning and evaluates remaining predicates with SQL comparison rules.
+
+## Ties at the ordered TOP cutoff
+
+X# includes every row tied on the `ORDER BY` keys at the cutoff for both `TOP n` and `TOP n PERCENT`. In Visual FoxPro 9.0.7423, `SET ENGINEBEHAVIOR` controls that behavior. Modes 70-80 include ties, and modes 81-90 stop at the requested row count. VFP 9 defaults to mode 90.
+
+For five rows with scores `100, 90, 90, 80, 70`, both `TOP 2` and `TOP 40 PERCENT` with `ORDER BY Score DESC` give these results.
+
+| Runtime mode | Scores returned |
+|---|---|
+| X# | `100, 90, 90` |
+| VFP 9, `SET ENGINEBEHAVIOR 80` | `100, 90, 90` |
+| VFP 9, default mode 90 | `100, 90` |
+
+An engine-mode compatibility setting and bounded sorting for ordered `TOP` are deferred.
+
+## Implicit MACHINE ordering of grouped text
+
+Grouping treats trailing spaces as padding and keeps tabs significant. With `AB` and `AB` followed by a tab stored in a `C(6)` column, Visual FoxPro 9.0.7423 placed the tab group first when `GROUP BY` had no `ORDER BY`. X# sorts the trimmed byte keys and places the shorter `AB` key first. This implicit ordering difference is deferred.
+
+## Work areas for automatically opened SELECT sources
+
+X# closes DBF work areas opened by SELECT when execution finishes or fails, including when a later source cannot be opened. Work areas already open before SELECT stay open on source acquisition failure.
+
+In a VFP 9 check, a successful SELECT into a cursor left the automatically opened DBF alias open. A SELECT with an unknown field in its WHERE clause raised error 1806, left the DBF alias open, and kept the caller's work area selected. X# releases the DBF in both cases. When a source is missing, X# intentionally throws a runtime error and cleans up previously opened sources rather than displaying an interactive file picker dialog.
+
+## Default SELECT cursor alias and TOP extensions
+
+When a `SELECT` omits an `INTO` clause, X# writes results to a read-write cursor named `QUERYRESULT` instead of opening VFP 9's interactive browse/read-only `Query` cursor. This behavior is retained for X# compatibility.
+
+X# also allows `TOP n` / `TOP n PERCENT` without an `ORDER BY` clause (taking rows in scan order) and allows per-branch `TOP` clauses inside `UNION` queries as intentional extensions beyond VFP 9's stricter syntax rules.
+
+X# also accepts expressions in `GROUP BY` and `ORDER BY`, including `ORDER BY` expressions that are not in the SELECT list. Visual FoxPro 9.0 rejects them (errors 1806 and 1808) and accepts only result columns, by name, alias or position.
+
+## Unsupported SELECT output, display, and buffering options
+
+In Visual FoxPro 9, `SELECT` supports interactive console/print output clauses (`TO FILE ... [ADDITIVE]`, `TO PRINTER [PROMPT]`, `TO SCREEN`), interactive display options (`PREFERENCE`, `NOCONSOLE`, `PLAIN`, `NOWAIT`), and per-table `WITH (BUFFERING = lExpr)` to read uncommitted buffered changes.
+
+X# explicitly rejects the following options with runtime/parser errors rather than ignoring them:
+
+- `TO FILE`, `TO PRINTER`, `TO SCREEN`, `PREFERENCE`, `NOCONSOLE`, `PLAIN`, and `NOWAIT` are rejected as unsupported interactive/output options. These words remain usable as ordinary column names, table names, and explicit `AS` aliases.
+- Per-table `WITH (BUFFERING = lExpr)` is accepted on `SELECT` `FROM`/`JOIN` table sources when `lExpr` evaluates to `.F.` (matching X#'s direct unbuffered work-area reads). Expressions evaluating to `.T.` are unconditionally rejected because RDD table and row buffering (`TABLEUPDATE`/`TABLEREVERT`) are not implemented. Non-logical values, non-`BUFFERING` `WITH (...)` hints, and `WITH (BUFFERING = ...)` on derived tables, join groups, `UPDATE`, or `DELETE` are also rejected.
+
+## AUTOINC seed and step
+
+CREATE TABLE and CREATE CURSOR persist AUTOINC seeds and steps for nonnullable integer columns. NEXTVALUE accepts signed decimal integer literals, including zero and negative seeds. STEP accepts integer literals from 1 through 255. Both default to 1.
+
+VFP 9 also evaluates expressions in these clauses, including caller variables, and truncates fractional numeric values. X# requires integer literals.
+
+An append fails with numeric overflow if advancing a 32-bit AUTOINC counter would exceed its representable range. As observed in VFP 9.0.0000.7423, the failed append adds no row and leaves the work area at EOF. Counters reserved before the exhausted column advance in field order. The exhausted counter and later counters retain their values.
+
+## Direct CDX tags on Currency and DateTime fields
+
+Direct DBFVFP tags use signed scaled Currency keys and DateTime keys that include the time of day. X# opened tags written by Visual FoxPro 9.0.7423 and matched the reference results for signed Currency seeks, a soft-seek miss, NULL ordering, and duplicate DateTime keys on the same day. Visual FoxPro also opened X#-generated tags and found the expected Currency and DateTime records.
+
+Rebuild direct Currency or DateTime tags created by older X# versions with REINDEX before relying on their ordering or seeks. Embedded SQL continues to evaluate these predicates without direct Currency or DateTime seek pruning.
+
+## Dynamic SQL names and macro text
+
+Embedded SQL expands `&variable` once the command reaches the SQL runtime. Character variables can supply names or SQL fragments, with an optional dot marking the end of the variable name. Name positions such as `FROM` and `INTO CURSOR` can also evaluate a parenthesized character expression as a single name.
+
+Keep the command-routing keywords visible in source. For example, `SELECT &columns FROM (tableName) &tail` reaches the SQL parser, but a macro that supplies the initial `FROM` keyword may be handled by the ordinary FoxPro command rules. INSERT VALUES still passes its compiled value expressions directly.
+
+## Shared DBFVFP locking
+
+**Deployment requirement.** Stop all writers and close their tables before
+upgrading. Deploy the corrected runtime to every X# DBFVFP application that
+shares these files, then reopen the databases. Older DBFVFP writers can lock
+a different byte for the same record and overwrite a concurrent change.
+Recompile FoxPro applications using the updated command definitions for
+`UNLOCK RECORD 0`. No table conversion or index rebuild is needed.
+
+Native Visual FoxPro 9.0.0.7423 and DBFVFP use the header lock byte
+`0x7FFFFFFE` for VFP tables and for older FoxPro tables with a structural
+CDX. Record locks count down from this byte by record number. The file
+lock covers the header and the record lock range for the table layout.
+Older FoxPro tables without a structural CDX use `0x40000000` and the
+physical record offset. A separate CDX does not change this selection.
+The DBF, DBFNTX and DBFCDX drivers retain their own locking schemes.
+
+`RLOCK("0", "customers")` reserves the header against competing appends.
+`UNLOCK RECORD 0 IN customers` releases just that reservation. Ordinary
+`UNLOCK` releases all locks for the selected table. An append can reuse
+an explicit header or file lock. A transaction can retain the underlying
+lock until the outermost commit or rollback.
+
+These locks coordinate writers. Readers can still access locked tables.
+Use FoxPro CDX locking when sharing indexes with VFP. The VFP runtime
+enables it by default.
+
+## Transactions
+
+Each `DataSession` has one transaction spanning all participating `DBFVFP` tables. Tables in any open DBC participate automatically, including tables opened after `BEGIN TRANSACTION`. Switching databases does not change the transaction. Free tables and temporary cursors opt in with `MAKETRANSACTABLE()`. Aliases of the same physical table in that session share staged changes. Writes to unenrolled tables survive rollback. Other RDDs do not participate.
+
+`TXNLEVEL()` supports five levels. A nested `END TRANSACTION` merges changes into its parent. A nested `ROLLBACK` discards the current level. Errors 1590, 1591 and 1592 signal overflow or unmatched commands. DBF records, record counts, CDX pages and memo references are staged until outer commit. `AUTOINC` counters advance even on rollback. Restricted DDL and maintenance operations raise error 1593. X# permits `CREATE CURSOR`, `CREATE TABLE ... FREE`, `REINDEX` and operations on unenrolled free tables.
+
+DBFVFP retains physical write protection through the outer transaction, including after an explicit unlock. An alias borrowing a lock loses that borrowed lock on commit or rollback. Explicit locks held before the transaction can survive both outcomes. A lock acquired for an edit within the transaction survives commit if still held and is released on rollback. Closing and reopening a staged table preserves its original sharing mode. An exclusive request can fail if another alias remains open. To change the sharing mode, close and reopen the table after the transaction ends.
+
+### Handling failures
+
+The outer commit prepares all tables and indexes before publishing changes. If publication fails, X# restores DBF records, file lengths, CDX pages and original memo references. Inspect `XSharp.RDD.DbTransactionManager.LastOutcome` in the same session after an error.
+
+- `Committed` means publication completed. Replaying the writes could duplicate them.
+- `RolledBack` means the outer transaction was undone.
+- `RecoveryPending` means restoration or logical rollback failed. Correct the underlying problem and issue `ROLLBACK` again. The affected level remains active until recovery succeeds.
+- `None` means no outer outcome is available. Check `TXNLEVEL()` for an active parent.
+
+If `CleanupPending` is true, call `DbTransactionManager.RetryCleanup()` after recovery to retry unfinished resource releases or workarea refreshes. This does not repeat publication. A new transaction also retries pending cleanup before it starts.
+
+Other DBFVFP sessions in the same process can receive a lock error during publication or recovery. Separate processes coordinate writes through file, record and index locks. The in-process publication guard cannot prevent external readers from observing part of a multi-table commit. The undo journal is temporary. Process termination during publication or restoration can leave files inconsistent and requires external recovery.
+
+Row and table buffering (`TABLEUPDATE`/`TABLEREVERT`) remain unimplemented (`Buffering = 1`), and `MAKETRANSACTABLE()` rejects cursors with buffering above 1 (error 1579). X# allows concurrent index writers. When the committed CDX root version changes, indexed access and commit rebuild the staged view from the current bag and the staged key changes. A candidate-key collision reports error 1884. The session can roll back after an indexed-access conflict. A conflict at outermost commit cancels that transaction.
+
+### Transaction verification
+
+The embedded SQL suite runs deterministic nested transactions against an in-memory model with 10 seeds and 500 operations per seed. Set `XSHARP_TXN_STRESS=1` for 100 seeds of 5,000 operations, 10,000 transaction cycles, a 100,000-row batch and concurrent writers in two, four and eight processes. The test project builds the worker executable automatically. Use the benchmark filter `Transaction` to compare single-DBC and multi-DBC workloads.
+
+## X# Release 3.1 runtime compatibility (Release3.1-c83a098725 vs. dev-2e27055b38)
+
+The [reproducible probe harness](../RddCompatibilityProbe/README.md) compares runtime assemblies built from `origin/Release3.1` with `dev` on .NET Framework 4.7 and .NET 8. Baseline round trips were exercised in both create/read directions. The added focused fixtures were created by `dev` on .NET 8, then opened or written by both runtime lines on both target frameworks. Results below describe only the tested operations; they are not a guarantee for every RDD API or application schema.
+
+Severity is based on migration feasibility: **High** means no safe migration or workaround is known; **Medium** means a schema or application change, coordinated rollout, or validation of unverified behavior is needed; **Low** means no database migration is needed or the workaround is straightforward. No current row is High because each documented difference has an avoidance or mitigation path.
+
+| Severity | Module / feature | R-3.1 ↔ dev result | Migration guidance |
+|---|---|---|---|
+| Medium | DBFVFP memo pointer layout | New SQL-created DBFVFP memo fields use VFP's four-byte binary pointer; existing ten-byte fields remain supported by `dev`. R-3.1's `DbfMemoColumn` has a four-byte binary read/write path, but the probe did not test cross-version use of these newly created tables. | No R-3.1 migration is established as necessary; validate the four-byte layout before mixed-version writes. To retain ten-byte fields intentionally, use `DbCreate` with memo length 10. For VFP exchange, create a four-byte replacement and copy records. |
+| Medium | DBFVFP DBC CDX tags on long field names | Both runtimes read and seek the `dev`-created DBC tag. R-3.1 throws `ArgumentException` from `CdxTag._getFieldValue` while appending; the subsequent check does not find the expected third row. `dev` append and cross-version read pass. | Do not let R-3.1 write these tables. Check record/index consistency after a failed append, then rebuild the tag or move writers to `dev`. Shorten the indexed field name where possible. |
+| Medium | DBFVFP free-table CDX tags on long field names | For a free table with a `UNIQUE long_code_value` tag, `DbUseArea` did not return within five seconds on either runtime line or target framework. The probe could not reach row reads, so this is not a version-specific result. | Avoid relying on this schema until it is checked against an actual application table. Shorten the field name or use DBC metadata, then rebuild and verify the tag. |
+| Medium | DBFVFP CHECK metadata | R-3.1 accepts an invalid value. The earlier probe timed out on `dev` in both target frameworks. Fresh focused tests against rebuilt `dev` Debug and Release runtimes on .NET Framework 4.7 reject an invalid direct `FieldPut`, preserve the appended row and its defaults, and allow a valid retry. Current .NET 8 behavior was not retested. | Keep application validation for R-3.1 writers. Current `dev` behavior is verified on .NET Framework 4.7; recheck .NET 8 before relying on it there. No schema conversion is established. |
+| Medium | DBFVFP short-name DBC candidate/unique tags | Normal appends and cross-version reads pass. R-3.1 rejects the tested duplicate key. The earlier probe timed out on `dev` in both target frameworks. Fresh focused tests against rebuilt `dev` Debug and Release runtimes on .NET Framework 4.7 reject the duplicate, preserve the appended row and prior fields, and allow a valid retry. Current .NET 8 behavior was not retested. | No database-file migration. Current `dev` behavior is verified on .NET Framework 4.7; recheck .NET 8 before relying on it there. |
+| Medium | DBFVFP free-table candidate tags | `dev` treats structural CDX flag `0x04` under `DBFVFP` as a candidate tag matching VFP 9 and rejects duplicates after reopen (`1884`); R-3.1 did not recognize free-table candidate tags after reopen and accepted duplicates. `DBFCDX` retains Comix custom semantics in both lines. | Keep R-3.1 writers off free-table candidate keys, or upgrade all writers to `dev`. Legacy X# `DBFVFP` applications storing Comix custom tags in structural CDXs should switch to `DBFCDX` or move custom tags to a non-structural CDX bag. |
+| Medium | DBFVFP nullable integer CDX tags | `dev` found a non-NULL key. R-3.1 threw `IndexOutOfRangeException` when seeking that key in the `dev`-created nullable tag. `DbSeek(NULL)` returned false in both. | Keep R-3.1 readers off nullable-key tags. If R-3.1 must remain, make the indexed field nonnullable after validating the data, then rebuild the tag; otherwise update the reader. |
+| Medium | DBFVFP Currency/DateTime CDX tags | The focused cross-version seek probe did not complete cleanly: R-3.1 missed the Currency key in a `dev`-created tag, and the seek did not return within the probe timeout in `dev`. The DateTime seek was inconclusive. | Treat mixed-version Y/T tag seeks as unsafe until checked with the application's schema. Rebuild direct Currency/DateTime tags created by older X# versions with `REINDEX` before relying on them in `dev`. |
+| Medium | DBFVFP AUTOINC exhaustion | Normal seeded/stepped writes passed. At the signed 32-bit boundary, R-3.1 inserted a row and wrapped the counter to `Int32.MinValue`; `dev` kept the row count unchanged and did not wrap the exhausted counter. | Before upgrading, find counters near `Int32.MaxValue`. Stop R-3.1 writes before exhaustion, adjust the next value after validating uniqueness, or migrate to a wider key. |
+| Medium | DBC RI trigger enforcement | Both runtime lines opened the tested DBC and read its `RIINFO` relation metadata. The probe could not persist the stock insert-trigger property through the public DBC object API, so cross-version trigger enforcement remains unverified. | Do not assume R-3.1 writes are protected by `dev` RI rules. Keep old writers off RI-protected tables until the application's actual VFP-built DBC and trigger are tested. |
+| Medium | DBC property memo rewrite | An in-memory field-property change through the public DBC object API did not persist, so this path did not exercise the serializer rewrite. | Avoid editing DBC properties with an older runtime until a real `DbSetProp` or application property-write path is verified. No file migration is established. |
+| Medium | RDD read-only error path | The focused append-on-read-only probe timed out with both runtime lines on both target frameworks. This is inconclusive and may reflect the probe's append path. | No migration conclusion. Verify this path with the application's actual RDD calls before relying on error signaling. |
+| Low | DBF | Basic record read/write round trips passed in both directions on both target frameworks. | No migration for the tested field types and operations. |
+| Low | DBFCDX | Basic indexed and memo round trips passed in both directions. A mixed R-3.1/dev writer run appended 25 rows from each process on both target frameworks; all 52 rows and keys were verified. | No migration for the tested ordinary tags. |
+| Low | DBFNTX | Basic read/write, index, and memo round trips passed in both directions on both target frameworks. | No migration for the tested operations. |
+| Low | DBFVFP free tables and DBCs without RI metadata | Basic read/write round trips passed in both directions. | No migration when the application does not use the differences below. |
+| Low | DBFVFP Varchar values | R-3.1 trims a trailing tab when reading a Varchar value; `dev` preserves it. The stored field remains readable in both. | Normalize trailing tabs if their distinction matters to the application, or update all readers together. |
+| Low | DBFVFP long field names without an index | R-3.1 reads and writes by field position, but `FieldName()` returns the truncated physical name while the DBC keeps the logical name. | No file migration for positional access. Update code that compares `FieldName()` or shorten names if older code depends on the returned name. |
+| Low | DBFVFP DEFAULT metadata | `dev` writes default values on append. R-3.1 ignores DEFAULT; a `dev` reader sees the missing values after an R-3.1 append. | R-3.1 writers must provide default values explicitly, or upgrade all writers before relying on DBC defaults. No file migration for valid existing rows. |
+| Low | DBC relation removal | `dev` rejects dropping a parent table while a child relation references it. R-3.1 allowed the drop. | Remove the child relation before dropping its parent. Do not use R-3.1 to perform this operation if the relation must remain valid. |
+| Low | Temporary cursor candidate rollback | The `dev` probe restored the original cursor's candidate constraint after a failed cursor replacement. This is transient cursor state, not a persisted database format. | No database migration. Recreate cursor constraints in code when running on R-3.1 if the application depends on this behavior. |
+
+For DBFVFP databases that use none of the marked differences, the tested baseline paths need no migration. Before enabling mixed-version writes for DEFAULT/CHECK rules, candidate keys, long-name indexes, nullable or Currency/DateTime tags, AUTOINC counters near exhaustion, or RI metadata, validate the actual schema and write workload. The focused CHECK and candidate-key recovery tests cover freshly rebuilt `dev` runtimes on .NET Framework 4.7; the earlier .NET 8 stall results need a fresh probe before being cleared.

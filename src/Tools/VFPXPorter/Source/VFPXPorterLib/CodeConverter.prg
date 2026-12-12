@@ -23,6 +23,8 @@ BEGIN NAMESPACE VFPXPorterLib
 		PRIVATE _convertStatement AS LOGIC
 		PRIVATE _convertStatementOnlyIfLast AS LOGIC
 		PRIVATE _expandWithEndWith AS LOGIC
+		PRIVATE _expandElif AS LOGIC
+		PRIVATE _disableFunctionIf AS LOGIC
 		PRIVATE _lineContent AS SortedDictionary<INT,STRING>
 
 
@@ -40,12 +42,14 @@ BEGIN NAMESPACE VFPXPorterLib
 		PROPERTY AliasTypeCollisions AS List<STRING> AUTO
 
 
-		CONSTRUCTOR( ko AS LOGIC, cvtThisObject AS LOGIC, cvtStatement AS LOGIC, cvtOnlyIfLast AS LOGIC, expandWith := TRUE AS LOGIC )
+		CONSTRUCTOR( ko AS LOGIC, cvtThisObject AS LOGIC, cvtStatement AS LOGIC, cvtOnlyIfLast AS LOGIC, expandWith := TRUE AS LOGIC, expandElif := TRUE AS LOGIC, disableFunctionIf := TRUE AS LOGIC )
 			SELF:_keepOriginal := ko
 			SELF:_convertThisObject := cvtThisObject
 			SELF:_convertStatement := cvtStatement
 			SELF:_convertStatementOnlyIfLast := cvtOnlyIfLast
 			SELF:_expandWithEndWith := expandWith
+			SELF:_expandElif := expandElif
+			SELF:_disableFunctionIf := disableFunctionIf
 			// We will store the line Number where we need to add comments
 			// These are sorted in Reverse Order ( Greatest -> Lowest )
 			SELF:_lineContent := SortedDictionary<INT,STRING>{ ReverseInt{} }
@@ -76,12 +80,20 @@ BEGIN NAMESPACE VFPXPorterLib
 			// ENDIF
 			SELF:_lineContent:Clear()
 			//
+			IF SELF:_expandElif
+				CodeConverter.ExpandElif( SELF:Source )
+			ENDIF
+			IF SELF:_disableFunctionIf
+				CodeConverter.DisableFunctionIf( SELF:Source )
+			ENDIF
 			IF SELF:_expandWithEndWith
 				SELF:ExpandWithEndWith()
 			ENDIF
 			SELF:NormalizeLegacyOperators()
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
+			SELF:ConvertDeclarationTypes()
+			SELF:QuoteIncludeDirectives()
 			SELF:FixCommandMacroArgs()
 			IF SELF:_convertStatement
 				SELF:ChangeStatement()
@@ -106,12 +118,20 @@ BEGIN NAMESPACE VFPXPorterLib
 		PUBLIC METHOD ProcessProcedure( sourceCode AS STRING, procedureName AS STRING ) AS VOID
 			SELF:Source := ReadSource(sourceCode)
 			SELF:CheckForProcedureName(procedureName)
+			IF SELF:_expandElif
+				CodeConverter.ExpandElif( SELF:Source )
+			ENDIF
+			IF SELF:_disableFunctionIf
+				CodeConverter.DisableFunctionIf( SELF:Source )
+			ENDIF
 			IF SELF:_expandWithEndWith
 				SELF:ExpandWithEndWith()
 			ENDIF
 			SELF:NormalizeLegacyOperators()
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
+			SELF:ConvertDeclarationTypes()
+			SELF:QuoteIncludeDirectives()
 			SELF:FixCommandMacroArgs()
 			IF SELF:_convertStatement
 				SELF:ChangeStatement()
@@ -125,12 +145,20 @@ BEGIN NAMESPACE VFPXPorterLib
 		// logic that ProcessEvent uses. Caller sets Source on return.
 		PUBLIC METHOD ProcessMenuCode( sourceCode AS STRING ) AS VOID
 			SELF:Source := ReadSource(sourceCode)
+			IF SELF:_expandElif
+				CodeConverter.ExpandElif( SELF:Source )
+			ENDIF
+			IF SELF:_disableFunctionIf
+				CodeConverter.DisableFunctionIf( SELF:Source )
+			ENDIF
 			IF SELF:_expandWithEndWith
 				SELF:ExpandWithEndWith()
 			ENDIF
 			SELF:NormalizeLegacyOperators()
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
+			SELF:ConvertDeclarationTypes()
+			SELF:QuoteIncludeDirectives()
 			SELF:FixCommandMacroArgs()
 			IF SELF:_convertStatement
 				SELF:ChangeStatement()
@@ -451,8 +479,107 @@ BEGIN NAMESPACE VFPXPorterLib
 				RETURN beforeAmp + "(" + varname + " + e" + q + escaped + q + ")" + rest
 			ENDIF
 
+		/// <summary>
+		/// Rewrites the VFP #ELIF directive, which X# does not support, as #ELSE followed by a nested #IF:
+		/// "#IF a / #ELIF b / #ELSE / #ENDIF" becomes "#IF a / #ELSE / #IF b / #ELSE / #ENDIF / #ENDIF".
+		/// Each #ELIF opens one more #IF, so the #ENDIF of the block is repeated once per #ELIF.
+		/// An #ELIF without an open #IF is left as it is.
+		/// </summary>
+		/// <returns>TRUE when at least one #ELIF was rewritten.</returns>
+		PUBLIC STATIC METHOD ExpandElif( lines AS IList<STRING> ) AS LOGIC
+			// One entry per open #IF/#IFDEF/#IFNDEF: the number of #ELIF found in it
+			VAR openIfs := Stack<INT>{}
+			LOCAL changed := FALSE AS LOGIC
+			LOCAL i := 0 AS INT
+			DO WHILE i < lines:Count
+				VAR line := lines[i]
+				VAR text := IIF( line == NULL, "", line:TrimStart() )
+				VAR indent := IIF( line == NULL, "", line:Substring( 0, line:Length - text:Length ) )
+				IF text:StartsWith( "#" )
+					// VFP accepts blanks between # and the directive name
+					VAR directive := "#" + text:Substring( 1 ):TrimStart()
+					IF StartsWithKeyword( directive, "#IF" ) .OR. StartsWithKeyword( directive, "#IFDEF" ) .OR. StartsWithKeyword( directive, "#IFNDEF" )
+						openIfs:Push( 0 )
+					ELSEIF StartsWithKeyword( directive, "#ELIF" ) .AND. openIfs:Count > 0
+						VAR lower := directive:StartsWith( "#elif" )
+						VAR condition := directive:Substring( 5 )
+						lines[i] := indent + IIF( lower, "#else", "#ELSE" )
+						i++
+						lines:Insert( i, indent + IIF( lower, "#if", "#IF" ) + condition )
+						openIfs:Push( openIfs:Pop() + 1 )
+						changed := TRUE
+					ELSEIF StartsWithKeyword( directive, "#ENDIF" ) .AND. openIfs:Count > 0
+						VAR extra := openIfs:Pop()
+						VAR endifText := directive:Substring( 0, 6 )
+						FOR VAR j := 1 TO extra
+							i++
+							lines:Insert( i, indent + endifText )
+						NEXT
+					ENDIF
+				ENDIF
+				i++
+			ENDDO
+			RETURN changed
+
+		/// <summary>
+		/// TRUE when a VFP source line continues on the next line: it ends with ';', possibly followed by
+		/// an inline "&&" comment and blanks (e.g. "	tnSize ;   && size in points").
+		/// </summary>
+		PUBLIC STATIC METHOD IsContinuedLine( line AS STRING ) AS LOGIC
+			IF String.IsNullOrEmpty( line )
+				RETURN FALSE
+			ENDIF
+			VAR code := line
+			// Remove an inline comment, unless "&&" is inside a string
+			LOCAL quote := '\0' AS CHAR
+			FOR VAR i := 0 TO line:Length - 2
+				VAR c := line[i]
+				IF quote != '\0'
+					IF c == quote
+						quote := '\0'
+					ENDIF
+				ELSEIF c == '"' .OR. c == '\'' .OR. c == '['
+					quote := IIF( c == '[', ']', c )
+				ELSEIF c == '&' .AND. line[i+1] == '&'
+					code := line:Substring( 0, i )
+					EXIT
+				ENDIF
+			NEXT
+			RETURN code:TrimEnd():EndsWith( ";" )
+
 		// Returns TRUE when 'text' starts with 'keyword' (case-insensitive) at a word boundary,
 		// i.e. the character after the keyword is not a letter, digit, or underscore.
+		/// <summary>
+		/// VFP evaluates #IF conditions when compiling, including function calls such as #IF "4" $ OS();
+		/// the X# preprocessor only knows defines and literals. Such a #IF becomes #IF .F. (as VFP 9 does with
+		/// this OS() test on current Windows), with the original condition in a comment, and a warning is logged.
+		/// </summary>
+		/// <returns>The number of #IF lines that were changed.</returns>
+		PUBLIC STATIC METHOD DisableFunctionIf( lines AS IList<STRING> ) AS INT
+			LOCAL changed := 0 AS INT
+			FOR VAR i := 0 TO lines:Count - 1
+				VAR line := lines[i]
+				VAR text := IIF( line == NULL, "", line:TrimStart() )
+				IF ! text:StartsWith( "#" )
+					LOOP
+				ENDIF
+				VAR directive := "#" + text:Substring( 1 ):TrimStart()
+				IF ! StartsWithKeyword( directive, "#IF" )
+					LOOP
+				ENDIF
+				VAR condition := directive:Substring( 3 )
+				// a name followed by "(", outside the string literals (AND, OR and NOT are operators)
+				VAR withoutStrings := System.Text.RegularExpressions.Regex.Replace( condition, e"\"[^\"]*\"|'[^']*'", "" )
+				IF System.Text.RegularExpressions.Regex.IsMatch( withoutStrings, "\b(?!(?:AND|OR|NOT)\b)[A-Za-z_][A-Za-z0-9_]*\s*\(", System.Text.RegularExpressions.RegexOptions.IgnoreCase )
+					VAR indent := line:Substring( 0, line:Length - text:Length )
+					VAR keyword := directive:Substring( 0, 3 )
+					lines[i] := indent + keyword + " .F.  // VFPXPorter: was " + text:TrimEnd()
+					XPorterLogger.Instance:Warning( "#IF with a function call (X# cannot evaluate it) changed to #IF .F.: " + text:Trim() )
+					changed++
+				ENDIF
+			NEXT
+			RETURN changed
+
 		PRIVATE STATIC METHOD StartsWithKeyword(text AS STRING, keyword AS STRING) AS LOGIC
 			IF text:Length < keyword:Length
 				RETURN FALSE
@@ -809,20 +936,20 @@ BEGIN NAMESPACE VFPXPorterLib
 		// logical statement starting at startIndex.
 		PRIVATE METHOD FindLogicalStatementEnd( startIndex AS INT ) AS INT
 			LOCAL i := startIndex AS INT
-			DO WHILE i < SELF:Source:Count .AND. SELF:Source[i]:TrimEnd():EndsWith(";")
+			DO WHILE i < SELF:Source:Count .AND. CodeConverter.IsContinuedLine( SELF:Source[i] )
 				i++
 			ENDDO
 			RETURN Math.Min( i, SELF:Source:Count - 1 )
 
 		// Comments out every physical line from startIndex to endIndex (inclusive),
 		// preserving each line's own indentation.
-		PRIVATE METHOD CommentLines( startIndex AS INT, endIndex AS INT ) AS VOID
+		PRIVATE METHOD CommentLines( startIndex AS INT, endIndex AS INT, prefix := "// " AS STRING ) AS VOID
 			LOCAL i AS INT
 			FOR i := startIndex TO endIndex
 				LOCAL line := SELF:Source[i] AS STRING
 				LOCAL trimmed := line:TrimStart() AS STRING
 				LOCAL indent := line:Substring(0, line:Length - trimmed:Length) AS STRING
-				SELF:Source[i] := indent + "// " + trimmed
+				SELF:Source[i] := indent + prefix + trimmed
 			NEXT
 
 		// Comments out EXTERNAL declarations (EXTERNAL PROCEDURE/FUNCTION/ARRAY/CLASS ...).
@@ -853,6 +980,70 @@ BEGIN NAMESPACE VFPXPorterLib
 		// when declaring an array (e.g. "DECLARE MyArray(10)") — that form must be left alone,
 		// so only statements with a standalone "IN" keyword (the DLL form's required clause,
 		// which may itself be on a ";"-continued line) are commented out.
+		/// <summary>
+		/// Types in LPARAMETERS / PARAMETERS / LOCAL / PUBLIC declarations ("tnSize AS Integer", "toBrush AS Brush",
+		/// "loXML AS MSXML2.DOMDocument") are only IntelliSense hints in VFP: nothing is enforced and an omitted
+		/// parameter is .F.. X# would enforce them (an omitted INT parameter is 0) or not know them (Integer, Number,
+		/// VFP class or COM names...), so they all become AS USUAL.
+		/// Continued lines (";") are handled; strings and && comments are left alone.
+		/// </summary>
+		PRIVATE METHOD ConvertDeclarationTypes() AS VOID
+			LOCAL i := 0 AS INT
+			DO WHILE i < SELF:Source:Count
+				VAR trimmed := SELF:Source[i]:TrimStart():ToUpperInvariant()
+				IF StartsWithKeyword( trimmed, "LPARAMETERS" ) .OR. StartsWithKeyword( trimmed, "PARAMETERS" ) .OR. ;
+						StartsWithKeyword( trimmed, "LOCAL" ) .OR. StartsWithKeyword( trimmed, "PUBLIC" )
+					VAR endIndex := SELF:FindLogicalStatementEnd( i )
+					FOR VAR j := i TO endIndex
+						SELF:Source[j] := CodeConverter.ConvertDeclarationTypesInLine( SELF:Source[j] )
+					NEXT
+					i := endIndex + 1
+				ELSE
+					i++
+				ENDIF
+			ENDDO
+
+		PRIVATE STATIC _vfpTypeClause := System.Text.RegularExpressions.Regex{ ;
+			"\bAS\s+(?!USUAL\b)[A-Z_][A-Z0-9_]*(\.[A-Z_][A-Z0-9_]*)*\b(\s+OF\s+[^,;]+)?", ;
+			System.Text.RegularExpressions.RegexOptions.IgnoreCase } AS System.Text.RegularExpressions.Regex
+
+		/// <summary>
+		/// Replaces "AS <type or class> [OF <library>]" by "AS USUAL" in the code part of one line of a declaration
+		/// (see <see cref="ConvertDeclarationTypes" />). Text in strings or after an && comment is not changed.
+		/// </summary>
+		PUBLIC STATIC METHOD ConvertDeclarationTypesInLine( line AS STRING ) AS STRING
+			IF String.IsNullOrEmpty( line )
+				RETURN line
+			ENDIF
+			// Split off an && comment (outside strings)
+			LOCAL code := line AS STRING
+			LOCAL comment := "" AS STRING
+			LOCAL quote := '\0' AS CHAR
+			FOR VAR k := 0 TO line:Length - 2
+				VAR c := line[k]
+				IF quote != '\0'
+					IF c == quote
+						quote := '\0'
+					ENDIF
+				ELSEIF c == '"' .OR. c == '\'' .OR. c == '['
+					quote := IIF( c == '[', ']', c )
+				ELSEIF c == '&' .AND. line[k+1] == '&'
+					code := line:Substring( 0, k )
+					comment := line:Substring( k )
+					EXIT
+				ENDIF
+			NEXT
+			RETURN _vfpTypeClause:Replace( code, "AS USUAL" ) + comment
+
+		/// <summary>
+		/// VFP accepts "#INCLUDE file.h"; X# needs the file name quoted: "#include ""file.h""".
+		/// An #include of FOXPRO.H is commented out: its constants are defined in XSharp.VFP.
+		/// </summary>
+		PRIVATE METHOD QuoteIncludeDirectives() AS VOID
+			FOR VAR i := 0 TO SELF:Source:Count - 1
+				SELF:Source[i] := HeaderFiles.ConvertIncludeLine( SELF:Source[i] )
+			NEXT
+
 		PRIVATE METHOD CommentDeclareStatements() AS VOID
 			LOCAL i := 0 AS INT
 			DO WHILE i < SELF:Source:Count
@@ -872,7 +1063,8 @@ BEGIN NAMESPACE VFPXPorterLib
 						ENDIF
 					NEXT
 					IF hasIn
-						SELF:CommentLines(i, endIndex)
+						// Marked: DllDeclarations generates the X# declaration and wrapper of the function
+						SELF:CommentLines(i, endIndex, DllDeclarations.Marker)
 					ENDIF
 					i := endIndex + 1
 				ELSE

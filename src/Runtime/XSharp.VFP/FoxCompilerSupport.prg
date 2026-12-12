@@ -17,6 +17,7 @@ USING System.Reflection
 /// <exclude />
 PROCEDURE RegisterFoxMemVarSupport AS VOID INIT3
     oVFPErrorMessage := __VfpStr
+    DbRuleEvaluation.CompilePredicate := FoxEmbeddedSQL.CompileCheckPredicate
     XSharp.RuntimeState.DialectChanged += DialectChanged
     InitFoxState()
 RETURN

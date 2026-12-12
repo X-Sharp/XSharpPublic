@@ -52,7 +52,7 @@ CREATE TABLE | DBF TableName1 [NAME LongTableName] [FREE]
 DbCreateTable()
 ================
 Receives the whole CREATE TABLE command, parses it and creates the file with DbCreate().
-For now the PRIMARY KEY, FOREIGN Key, REFERENCES etc are ignored.
+FOREIGN KEY and REFERENCES create persistent DBC relationships. They do not install RI triggers.
 Shoult the table be added to the DBC?
 --------------------------------------------------------------------------------
 ALTER TABLE TableName1 ADD | ALTER [COLUMN] FieldName1 

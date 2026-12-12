@@ -71,6 +71,12 @@ BEGIN NAMESPACE VFPXPorterLib
         // Populated during ExportProject(); consumed by GenerateSolution() when SeparateLibraryProjects=TRUE.
         PRIVATE _libFilesByVCX AS Dictionary<STRING, List<GeneratedFile>>
 
+        // Per-VCX namespace: absolute VCX path -> namespace of its generated classes (see NamespaceDefine).
+        PRIVATE _libNamespaceByVCX AS Dictionary<STRING, STRING>
+
+        // All generated namespaces (forms and libraries), in export order.
+        PRIVATE _generatedNamespaces AS List<STRING>
+
         PROPERTY ReferenceFiles AS List<Reference> AUTO
 
         PROPERTY SaveAsXIDE AS LOGIC AUTO
@@ -79,6 +85,57 @@ BEGIN NAMESPACE VFPXPorterLib
         PROPERTY StartBlock AS STRING GET File.ReadAllText( StartBlockFile )
 
         PROPERTY CurrentFileName AS STRING AUTO GET PRIVATE SET
+
+        /// <summary>
+        /// Full paths of the compiled .prg files among generated files.
+        /// </summary>
+        PRIVATE STATIC METHOD CompiledFiles( files AS IEnumerable<GeneratedFile> ) AS List<STRING>
+            VAR result := List<STRING>{}
+            FOREACH VAR f IN files
+                IF f:Action == FileAction.Compile .AND. f:FileName:EndsWith( ".prg", StringComparison.OrdinalIgnoreCase )
+                    result:Add( f:FileName )
+                ENDIF
+            NEXT
+            RETURN result
+
+        /// <summary>
+        /// Preprocessor symbol that enables the USING of a generated namespace in VFPXPorter.xh:
+        /// VFPX_NS_ followed by the namespace, with every character other than a letter, digit or '_' replaced by '_'.
+        /// </summary>
+        PUBLIC STATIC METHOD NamespaceDefine( nameSpace AS STRING ) AS STRING
+            VAR sb := System.Text.StringBuilder{ "VFPX_NS_" }
+            FOREACH c AS CHAR IN nameSpace
+                sb:Append( IIF( Char.IsLetterOrDigit( c ) .OR. c == '_', c, '_' ) )
+            NEXT
+            RETURN sb:ToString()
+
+        /// <summary>
+        /// Namespaces visible from the project of a library: its own and those of the libraries it depends on,
+        /// directly or not (its ProjectReferences, and theirs).
+        /// </summary>
+        PRIVATE METHOD VisibleLibraryNamespaces( libPath AS STRING ) AS List<STRING>
+            VAR result := List<STRING>{}
+            VAR seen := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
+            VAR todo := Stack<STRING>{}
+            todo:Push( libPath )
+            DO WHILE todo:Count > 0
+                VAR current := todo:Pop()
+                IF !seen:Add( current )
+                    LOOP
+                ENDIF
+                IF SELF:_libNamespaceByVCX:ContainsKey( current )
+                    VAR ns := SELF:_libNamespaceByVCX[current]
+                    IF !result:Contains( ns )
+                        result:Add( ns )
+                    ENDIF
+                ENDIF
+                IF SELF:_vcxDependencies:ContainsKey( current )
+                    FOREACH dep AS STRING IN SELF:_vcxDependencies[current]
+                        todo:Push( dep )
+                    NEXT
+                ENDIF
+            ENDDO
+            RETURN result
 
         CONSTRUCTOR( projectFullFilePath AS STRING, destinationRootFolder AS STRING )
             //
@@ -94,6 +151,8 @@ BEGIN NAMESPACE VFPXPorterLib
             SELF:ReferenceLibFiles := List<Reference>{}
             SELF:_vcxDependencies := Dictionary<STRING, HashSet<STRING>>{ StringComparer.OrdinalIgnoreCase }
             SELF:_libFilesByVCX   := Dictionary<STRING, List<GeneratedFile>>{ StringComparer.OrdinalIgnoreCase }
+            SELF:_libNamespaceByVCX := Dictionary<STRING, STRING>{ StringComparer.OrdinalIgnoreCase }
+            SELF:_generatedNamespaces := List<STRING>{}
             SELF:SaveAsXIDE := FALSE
             //
 
@@ -140,8 +199,9 @@ BEGIN NAMESPACE VFPXPorterLib
                     LOCAL item AS PJXItem
                     //
                     item := PJXItem{}
-                    // Items can be Excluded from the Projects
-                    IF "dD":Contains( item:TYPE ) .OR. !item:EXCLUDE
+                    // Items can be Excluded from the Projects. Kept anyway: tables (data), and header
+                    // files, which VFP always marks as excluded because they are compiled in.
+                    IF "dD":Contains( item:TYPE ) .OR. !item:EXCLUDE .OR. XPorterProject.IsHeaderItem( item )
                         //
                         items:Add( item )
                     ENDIF
@@ -151,7 +211,7 @@ BEGIN NAMESPACE VFPXPorterLib
             CATCH ex AS Exception
                 success := FALSE
                 XPorterLogger.Instance:Error("LoadProject: Failed to process PJX file: " + SELF:pjxFilePath)
-                XPorterLogger.Instance:Error("Exception: " + ex:Message)
+                XPorterLogger.Instance:Error("Exception: " + ex:ToString())
             FINALLY
                 DbCloseArea()
             END TRY
@@ -197,8 +257,20 @@ BEGIN NAMESPACE VFPXPorterLib
                 FOREACH dbf AS ProjectItem IN SELF:Project:FreeTables
                     XPorterLogger.Instance:Verbose( "  - " + dbf:Name )
                 NEXT
+                //
+                XPorterLogger.Instance:Information( "Headers : " + SELF:Project:Headers:Count:ToString() )
+                FOREACH header AS ProjectItem IN SELF:Project:Headers
+                    XPorterLogger.Instance:Verbose( "  - " + header:Name )
+                NEXT
             ENDIF
             RETURN success
+
+        /// <summary>
+        /// TRUE for a PJX text item (type T) that is a header file (.h), used by #include.
+        /// </summary>
+        PRIVATE STATIC METHOD IsHeaderItem( item AS PJXItem ) AS LOGIC
+            RETURN item:TYPE == "T" .AND. !String.IsNullOrEmpty( item:NAME ) .AND. ;
+                String.Compare( Path.GetExtension( item:NAME:Trim( <CHAR>{ c' ', c'\0' } ) ), ".h", TRUE ) == 0
 
         PRIVATE METHOD CreateVFPProject( items AS List<PJXItem> ) AS VFPProject
             LOCAL project AS VFPProject
@@ -256,6 +328,11 @@ BEGIN NAMESPACE VFPXPorterLib
                     CASE "R"
                         // Report (.FRX)
                         project:Reports:Add( pjItem )
+                    CASE "T"
+                        // Text file: only the #include headers are exported
+                        IF XPorterProject.IsHeaderItem( item )
+                            project:Headers:Add( pjItem )
+                        ENDIF
                 END
             NEXT
             RETURN project
@@ -289,6 +366,19 @@ BEGIN NAMESPACE VFPXPorterLib
                     ENDIF
                 NEXT
 
+                // Header files first: the code exported next includes them (#INCLUDE in code,
+                // per-class include file of the VCX/SCX records), and finds them through this registry
+                VAR headers := HeaderFiles{}{ ExpandElif := SELF:Settings:ExpandElif, DisableFunctionIf := SELF:Settings:DisableFunctionIf }
+                FOREACH header AS ProjectItem IN SELF:Project:Headers
+                    VAR headerName := header:Name:Trim( <CHAR>{ c' ', c'\0' } )
+                    VAR output := SELF:ComputeItemOutputFolder( headerName, "Code" )
+                    headers:Export( Path.Combine( SELF:Project:HomeDir, headerName ), ;
+                        Path.Combine( output, Path.GetFileName( headerName ) ) )
+                NEXT
+                FOREACH headerFile AS STRING IN headers:TakeNewFiles()
+                    SELF:GeneratedFiles:Add( GeneratedFile{ headerFile, FileAction.DoNotCopy } )
+                NEXT
+
                 // First, the Forms
                 FOREACH form AS ProjectItem IN SELF:Project:Forms
                     //
@@ -300,6 +390,7 @@ BEGIN NAMESPACE VFPXPorterLib
                     SELF:CurrentFileName := xPorter:FileName
                     XPorterLogger.Instance:Information( "Export Form " + Path.Combine( SELF:Project:HomeDir, form:Name))
                     xPorter:CustomControls := newControls
+                    xPorter:Headers := headers
                     result := xPorter:Export( doBackup )
                     XPorterLogger.Instance:Information( xPorter:ResultText )
                     IF (!result .AND. !SELF:Settings:IgnoreErrors) .OR. ( xPorter:Canceled )
@@ -328,6 +419,7 @@ BEGIN NAMESPACE VFPXPorterLib
                         SELF:CurrentFileName := xPorter:FileName
                         XPorterLogger.Instance:Information( "Export Lib " + libName )
                         xPorter:CustomControls := newControls
+                        xPorter:Headers := headers
                         result := xPorter:Export( doBackup )
                         XPorterLogger.Instance:Information( xPorter:ResultText )
                         IF (!result .AND. !SELF:Settings:IgnoreErrors) .OR. ( xPorter:Canceled )
@@ -337,6 +429,7 @@ BEGIN NAMESPACE VFPXPorterLib
                         IF result
                             IF !String.IsNullOrEmpty( xPorter:NamespaceDefinition )
                                 generatedNamespaces:Add( xPorter:NamespaceDefinition )
+                                SELF:_libNamespaceByVCX[libName] := xPorter:NamespaceDefinition
                             ENDIF
                             SELF:GeneratedLibFiles:AddRange( xPorter:GeneratedFiles )
                             // Bucket files by VCX for per-library project generation
@@ -388,7 +481,7 @@ BEGIN NAMESPACE VFPXPorterLib
                                     // LOCAL aliasTypeCollisions AS List<STRING>
                                     // aliasTypeCollisions := JsonConvert.DeserializeObject<List<STRING>>( File.ReadAllText(XPorterSettings.AliasTypeCollisionsFile) )
                                     // Now, copy
-                                    VAR converter := CodeConverter{ SELF:Settings:KeepOriginal, FALSE, SELF:Settings:ConvertStatement, SELF:Settings:ConvertStatementOnlyIfLast, SELF:Settings:ExpandWithEndWith }
+                                    VAR converter := CodeConverter{ SELF:Settings:KeepOriginal, FALSE, SELF:Settings:ConvertStatement, SELF:Settings:ConvertStatementOnlyIfLast, SELF:Settings:ExpandWithEndWith, SELF:Settings:ExpandElif, SELF:Settings:DisableFunctionIf }
                                     converter:Statements := sttmnts
                                     converter:ColorProperties := colorProps
                                     // converter:AliasTypeCollisions := aliasTypeCollisions
@@ -463,7 +556,7 @@ BEGIN NAMESPACE VFPXPorterLib
                                         // Log any trouble
                                         XPorterLogger.Instance:Error("ExportProject: Failed to copy file: " + orgFile)
                                         XPorterLogger.Instance:Error("Destination: " + destFile)
-                                        XPorterLogger.Instance:Error("Exception: " + e:Message)
+                                        XPorterLogger.Instance:Error("Exception: " + e:ToString())
                                     END TRY
                                 ELSE
                                     XPorterLogger.Instance:Information( "Unknown file " + orgFile )
@@ -525,9 +618,15 @@ BEGIN NAMESPACE VFPXPorterLib
                                 //
                                 headerText += Environment.NewLine
                                 headerText += Environment.NewLine + "// VFPXPorter - Generated Namespaces"
+                                headerText += Environment.NewLine + "// Each project defines VFPX_NS_<namespace> for the namespaces it can see (its own and"
+                                headerText += Environment.NewLine + "// those of the projects it references), so a USING never names an unknown namespace."
                                 FOREACH VAR definition IN uniqueNamespaces
+                                    headerText += Environment.NewLine + "#ifdef " + XPorterProject.NamespaceDefine( definition )
                                     headerText += Environment.NewLine + comment + "USING " + definition
+                                    headerText += Environment.NewLine + "#endif"
                                 NEXT
+                                SELF:_generatedNamespaces:Clear()
+                                SELF:_generatedNamespaces:AddRange( uniqueNamespaces )
                                 headerText += Environment.NewLine
                                 // Class name prefix, available to UDCs (DO FORM, CreateObject, ...) as a
                                 // compile-time constant. Emitted even when empty ("") so the UDCs always
@@ -589,7 +688,7 @@ BEGIN NAMESPACE VFPXPorterLib
             CATCH e AS Exception
                 //
                 XPorterLogger.Instance:Error("ExportProject: Failed to complete project export")
-                XPorterLogger.Instance:Error("Exception: " + e.Message)
+                XPorterLogger.Instance:Error("Exception: " + e:ToString())
                 THROW e
             FINALLY
                 XPorterLogger.CloseLogger()
@@ -883,6 +982,17 @@ BEGIN NAMESPACE VFPXPorterLib
                             NEXT
                         ENDIF
 
+                        // DLL functions declared in this library's code (VFP DECLARE ... IN)
+                        VAR libDllFile := DllDeclarations.WriteForProject( libName, libFolder, XPorterProject.CompiledFiles( _libFilesByVCX[libPath] ) )
+                        IF libDllFile != NULL
+                            xsLib:AddFile( GetRelativePath( libFolder, libDllFile ), "" )
+                        ENDIF
+
+                        // USINGs of the shared header: this library's namespace and those of its (indirect) dependencies
+                        FOREACH VAR ns IN SELF:VisibleLibraryNamespaces( libPath )
+                            xsLib:Defines:Add( XPorterProject.NamespaceDefine( ns ) )
+                        NEXT
+
                         // StandardDefs relative to this library's subfolder so VFPXPorter.xh resolves
                         VAR libProjPath := Path.Combine( libFolder, libName + ".xsproj" )
                         xsLib:Save( libProjPath, xsLib:FormatStandardDefs( vfpxporterPath, libFolder ) )
@@ -905,6 +1015,13 @@ BEGIN NAMESPACE VFPXPorterLib
                                 xsLibs:AddFile( GetRelativePath( SELF:outputPath, codeFile:FileName ), codeFile:Type, GetRelativePath( SELF:outputPath, codeFile:DependsOn ) )
                             ENDIF
                         ENDIF
+                    NEXT
+                    VAR libsDllFile := DllDeclarations.WriteForProject( "ClassLibraries", SELF:outputPath, XPorterProject.CompiledFiles( SELF:GeneratedLibFiles ) )
+                    IF libsDllFile != NULL
+                        xsLibs:AddFile( GetRelativePath( SELF:outputPath, libsDllFile ), "" )
+                    ENDIF
+                    FOREACH VAR ns IN SELF:_libNamespaceByVCX:Values:Distinct()
+                        xsLibs:Defines:Add( XPorterProject.NamespaceDefine( ns ) )
                     NEXT
                     VAR libProjPath := Path.Combine( SELF:outputPath, "ClassLibraries.xsproj" )
                     xsLibs:Save( libProjPath, xsLibs:FormatStandardDefs( vfpxporterPath, SELF:outputPath ) )
@@ -937,6 +1054,15 @@ BEGIN NAMESPACE VFPXPorterLib
             ENDIF
             FOREACH prj AS VSProject IN vcxProjects:Values
                 xsProj:ProjectReferenceList:Add( prj )
+            NEXT
+            // DLL functions declared in the code of the main project (VFP DECLARE ... IN)
+            VAR dllFile := DllDeclarations.WriteForProject( projectName, SELF:outputPath, XPorterProject.CompiledFiles( SELF:GeneratedFiles ) )
+            IF dllFile != NULL
+                xsProj:AddFile( GetRelativePath( SELF:outputPath, dllFile ), "" )
+            ENDIF
+            // The main project sees every generated namespace
+            FOREACH VAR ns IN SELF:_generatedNamespaces
+                xsProj:Defines:Add( XPorterProject.NamespaceDefine( ns ) )
             NEXT
             xsProj:Save( projectPath, xsProj:FormatStandardDefs( vfpxporterPath, SELF:outputPath ) )
 

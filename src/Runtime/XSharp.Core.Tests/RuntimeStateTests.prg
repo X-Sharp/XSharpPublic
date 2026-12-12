@@ -1,4 +1,4 @@
-// RuntimeStateTests.prg
+﻿// RuntimeStateTests.prg
 // Unit tests for XSharp.Core RuntimeState (src/Runtime/XSharp.Core/State/State.prg)
 // Requires: xunit (NuGet), XSharp.Core reference
 
@@ -8,6 +8,7 @@ USING XSharp
 
 BEGIN NAMESPACE XSharp.Core.Tests
 
+    [Collection("Runtime settings")];
     PUBLIC CLASS RuntimeStateTests
 
         // ─────────────────────────────────────────────
@@ -143,7 +144,11 @@ BEGIN NAMESPACE XSharp.Core.Tests
             LOCAL oCaptured AS StateChangedEventArgs
             oCaptured := NULL
             LOCAL oHandler AS XSharp.StateChanged
-            oHandler := StateChanged{ { e => oCaptured := e } }
+            oHandler := StateChanged{ { e =>
+                IF e:Setting == XSharp.Set.Deleted
+                    oCaptured := e
+                ENDIF
+            }}
             RuntimeState.StateChanged += oHandler
             LOCAL lOld AS LOGIC
             lOld := RuntimeState.Deleted
@@ -162,7 +167,11 @@ BEGIN NAMESPACE XSharp.Core.Tests
             LOCAL oCaptured AS StateChangedEventArgs
             oCaptured := NULL
             LOCAL oHandler AS XSharp.StateChanged
-            oHandler := StateChanged{ { e => oCaptured := e } }
+            oHandler := StateChanged{ { e =>
+                IF e:Setting == XSharp.Set.Exact
+                    oCaptured := e
+                ENDIF
+            }}
             LOCAL lOld AS LOGIC
             lOld := RuntimeState.Exact
             RuntimeState.Exact := FALSE
@@ -186,6 +195,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
         PUBLIC METHOD DialectChangedEvent_IsFired_WhenDialectChanges() AS VOID
             LOCAL oOldDialect AS XSharpDialect
             oOldDialect := RuntimeState.Dialect
+            VAR target := IIF(oOldDialect == XSharpDialect.FoxPro, XSharpDialect.Core, XSharpDialect.FoxPro)
             LOCAL capturedOld AS XSharpDialect
             LOCAL capturedNew AS XSharpDialect
             LOCAL bFired AS LOGIC
@@ -199,10 +209,10 @@ BEGIN NAMESPACE XSharp.Core.Tests
             }}
             RuntimeState.DialectChanged += oHandler
             TRY
-                RuntimeState.Dialect := XSharpDialect.FoxPro
+                RuntimeState.Dialect := target
                 Assert.True(bFired)
                 Assert.Equal(oOldDialect,         capturedOld)
-                Assert.Equal(XSharpDialect.FoxPro, capturedNew)
+                Assert.Equal(target, capturedNew)
             FINALLY
                 RuntimeState.DialectChanged -= oHandler
                 RuntimeState.Dialect := oOldDialect
@@ -211,6 +221,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
 
         [Fact];
         PUBLIC METHOD DialectChangedEvent_NotFired_WhenSameDialect() AS VOID
+            VAR oldDialect := RuntimeState.Dialect
             RuntimeState.Dialect := XSharpDialect.Core
             LOCAL bFired AS LOGIC
             bFired := FALSE
@@ -222,6 +233,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
                 Assert.False(bFired)
             FINALLY
                 RuntimeState.DialectChanged -= oHandler
+                RuntimeState.Dialect := oldDialect
             END TRY
         END METHOD
 

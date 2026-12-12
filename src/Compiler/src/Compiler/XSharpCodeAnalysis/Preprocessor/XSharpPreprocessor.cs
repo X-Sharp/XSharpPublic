@@ -1923,11 +1923,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         var id = token.Text;
                         if (_symbolDefines.ContainsKey(id))
                         {
-                            var tokens = _symbolDefines[id];
-                            foreach (var t in tokens)
-                            {
-                                expandedTokens.Add(new XSharpPPToken(t, t, true));
-                            }
+                            expandIfDefine(id, expandedTokens, new HashSet<string>(_symbolDefines.Comparer));
                         }
                         else if (_macroDefines.ContainsKey(id))
                         {
@@ -1967,6 +1963,27 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 condition = EvaluateTokens(expandedTokens, ifToken);
             }
             _defStates.Push(condition);
+        }
+
+        /// <summary>
+        /// Adds the value of a define to the tokens of an #if expression. A define whose value is another define
+        /// (#define MODE RAW, #define RAW 0) is expanded until its final value, as in normal code.
+        /// </summary>
+        private void expandIfDefine(string id, List<IToken> expandedTokens, HashSet<string> active)
+        {
+            active.Add(id);
+            foreach (var t in _symbolDefines[id])
+            {
+                if ((t.IsIdentifier() || t.IsKeyword()) && _symbolDefines.ContainsKey(t.Text) && !active.Contains(t.Text))
+                {
+                    expandIfDefine(t.Text, expandedTokens, active);
+                }
+                else
+                {
+                    expandedTokens.Add(new XSharpPPToken(t, t, true));
+                }
+            }
+            active.Remove(id);
         }
 
         bool EvaluateTokens(List<IToken> tokens, XSharpToken ifToken)
@@ -2474,20 +2491,31 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             line = result;
                         }
                     }
-                    if (_hasTransrules && line.Count > 0)
+                    // SQL-text commands capture expressions for the runtime SQL parser.
+                    // Ordinary FoxPro translations must run after that text is stringized.
+                    if (_hasCommandrules && line.Count > 0 && _options.Dialect == XSharpDialect.FoxPro &&
+                        doProcessCommands(line, out var sqlResult, sqlTextOnly: true))
                     {
-                        if (doProcessTranslates(line, out result))
-                        {
-                            changed = true;
-                            line = result;
-                        }
+                        changed = true;
+                        line = result = sqlResult;
                     }
-                    if (_hasCommandrules && line.Count > 0)
+                    else
                     {
-                        if (doProcessCommands(line, out result))
+                        if (_hasTransrules && line.Count > 0)
                         {
-                            changed = true;
-                            line = result;
+                            if (doProcessTranslates(line, out result))
+                            {
+                                changed = true;
+                                line = result;
+                            }
+                        }
+                        if (_hasCommandrules && line.Count > 0)
+                        {
+                            if (doProcessCommands(line, out result))
+                            {
+                                changed = true;
+                                line = result;
+                            }
                         }
                     }
                     if (changed && result != null && result.Count > 0)
@@ -2719,7 +2747,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             result.Add(current);
             return result;
         }
-        private bool doProcessCommands(IList<XSharpToken> line, out IList<XSharpToken> result)
+        private bool doProcessCommands(IList<XSharpToken> line, out IList<XSharpToken> result, bool sqlTextOnly = false)
         {
             Debug.Assert(line?.Count > 0);
             line = stripWs(line);
@@ -2731,7 +2759,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             while (true)
             {
                 var rule = _cmdRules.FindMatchingRule(result, out var matchInfo);
-                if (rule == null)
+                if (rule == null || (sqlTextOnly && !rule.CapturesEmbeddedSqlText))
                 {
                     // nothing to do, so exit. Leave changed the way it is. This does not have to be the first iteration
                     break;
@@ -2751,6 +2779,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     result.Clear();
                     return false;
                 }
+                if (sqlTextOnly)
+                    break;
+
                 // the UDC may have introduced a new semi colon and created more than one sub statement
                 // so check to see and then process every statement
                 var cmds = splitCommands(result, out var separators);

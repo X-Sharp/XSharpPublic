@@ -278,12 +278,6 @@ FUNCTION ADir(ArrayName AS USUAL, cFileSkeleton := "" AS STRING, cAttribute := "
                 ((ARRAY)ArrayName)[i] := aFile
             NEXT
         ENDIF
-    ELSE
-        IF ArrayName IS __FoxArray VAR foxArray
-            foxArray:ReDim(0, 0)
-        ELSEIF ArrayName IS ARRAY VAR arr
-            XSharp.RT.Functions.ASize(arr, 0)
-        ENDIF
     ENDIF
 
     RETURN (INT) nFiles

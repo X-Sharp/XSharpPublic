@@ -140,6 +140,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     _options.HasOption(CompilerOption.FoxCursorSupport, context, PragmaOptions)))
             {
                 context.foxFlags |= XP.FoxFlags.MemberAccess;
+                if (context.AreaName == "M")
+                {
+                    // M.Name can be a parameter: register the access, so the locals for the
+                    // Clipper calling convention parameters are generated (see EnterNameExpression)
+                    RegisterParamAccess(context.Name.GetText());
+                }
                 if (context.Parent is not AccessMemberContext && CurrentMember != null)
                 {
                     var cb = GetCodeBlock(context);

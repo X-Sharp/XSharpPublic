@@ -1613,6 +1613,10 @@ CLASS XSharp.CoreDb
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.UseArea_3/*" />
     STATIC METHOD UseArea(lNew AS LOGIC,rddType AS System.Type,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC) AS LOGIC
+        RETURN CoreDb.UseArea(lNew, rddType, cName, cAlias, lShare, lReadOnly, NULL, NULL)
+
+    STATIC METHOD UseArea(lNew AS LOGIC,rddType AS System.Type,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC, ;
+        restoreCursorSchema AS System.Action<IRdd>, cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL ret   := FALSE AS LOGIC
         LOCAL area  := 0    AS DWORD
@@ -1645,7 +1649,9 @@ CLASS XSharp.CoreDb
                 area := oSession:CurrentWorkareaNO
             ENDIF
             IF ret
-                oSession:CloseArea(area)
+                IF !oSession:CloseArea(area) .AND. oSession:GetRDD(area) != NULL
+                    RETURN FALSE
+                ENDIF
                 LOCAL oRdd := CoreDb.CreateRDDInstance( rddType, cAlias ) AS IRdd
 
                 IF oRdd == NULL
@@ -1664,13 +1670,17 @@ CLASS XSharp.CoreDb
                     dboi:ReadOnly    := lReadOnly
                     dboi:Alias       := cAlias
                     dboi:Workarea    := uiArea
+                    dboi:RestoreCursorSchema := restoreCursorSchema
+                    dboi:CursorCandidateTags := cursorCandidateTags
                     oRdd:Alias        := cAlias
                     ret := oSession:SetArea(uiArea, oRdd)
                     IF (ret)
                         TRY
                             RuntimeState.LastRddError := NULL
                             ret := oRdd:Open( dboi )
-                            RAISE FileOpen oRdd:Info(DbInfo.DBI_FULLPATH,NULL)
+                            IF ret
+                                RAISE FileOpen oSession:GetRDD(uiArea):Info(DbInfo.DBI_FULLPATH,NULL)
+                            ENDIF
 
                         CATCH e AS Exception
                             Fail(e)

@@ -1,0 +1,970 @@
+﻿USING System
+USING System.Collections.Generic
+USING System.Diagnostics
+USING XSharp.VFP
+
+#include "FoxProSql.xh"
+
+FUNCTION SourceAndSchemaSetupBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR setup_left (Id I, A C(4), B C(4), C1 C(4), D1 C(4), E C(4), F1 C(4), G C(4))
+    CREATE CURSOR setup_right (Id I, A C(4), B C(4), C1 C(4), D1 C(4), E C(4), F1 C(4), G C(4))
+    INSERT INTO setup_left VALUES (1, "a", "b", "c", "d", "e", "f", "g")
+    INSERT INTO setup_right VALUES (1, "a", "b", "c", "d", "e", "f", "g")
+
+    ReportBenchmark("SELECT l.*, r.* FROM setup_left l JOIN setup_right r ON l.Id = r.Id INTO CURSOR SetupResult", ;
+        "SetupResult", warmups, iterations, { => VerifySourceAndSchemaSetup() }, FALSE)
+    RETURN
+
+STATIC FUNCTION VerifySourceAndSchemaSetup() AS VOID
+    VerifyResultCount(1)
+    IF FCount() != 16
+        THROW Exception{"Unexpected wildcard field count"}
+    ENDIF
+    RETURN
+
+FUNCTION StreamingProjectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR stream_bench (Id I, Label C(16))
+    FOR LOCAL rowIndex := 1 AS INT TO 20000
+        INSERT INTO stream_bench VALUES (rowIndex, "projection")
+    NEXT
+
+    ReportBenchmark("SELECT Id, Label FROM stream_bench INTO CURSOR StreamResult", ;
+        "StreamResult", warmups, iterations, { => VerifyStreamingProjection() }, FALSE)
+    RETURN
+
+STATIC FUNCTION VerifyStreamingProjection() AS VOID
+    IF _TALLY != 20000 .OR. RecCount() != 20000 .OR. (INT)FieldGet(1) != 1
+        THROW Exception{"Unexpected streaming projection result"}
+    ENDIF
+    DbGoBottom()
+    IF (INT)FieldGet(1) != 20000
+        THROW Exception{"Unexpected final streaming projection row"}
+    ENDIF
+    RETURN
+
+FUNCTION SparseOptimizationBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR sparse_left (Id N(5), MatchFlag N(1))
+    CREATE CURSOR sparse_right (Id N(5), MatchFlag N(1))
+
+    FOR LOCAL rowIndex := 1 AS INT TO 100
+        INSERT INTO sparse_left VALUES (rowIndex, IIF(rowIndex <= 2, 1, 0))
+        INSERT INTO sparse_right VALUES (rowIndex, IIF(rowIndex <= 2, 1, 0))
+    NEXT
+
+    LOCAL query := "SELECT COUNT(*) AS PairCount FROM sparse_left a CROSS JOIN sparse_right b WHERE a.MatchFlag = 1 AND b.MatchFlag = 1 INTO CURSOR SparseResult" AS STRING
+
+    ReportBenchmark(query, "SparseResult", warmups, iterations, ;
+        { => VerifyResultCount(4) }, TRUE)
+    RETURN
+
+FUNCTION CorrelatedInOptimizationBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR correlated_bench_parent (Id I NULL)
+    CREATE CURSOR correlated_bench_child (Id I NULL)
+    FOR LOCAL rowIndex := 1 AS INT TO 200
+        INSERT INTO correlated_bench_parent VALUES (rowIndex)
+        INSERT INTO correlated_bench_child VALUES (rowIndex)
+    NEXT
+
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM correlated_bench_parent p WHERE p.Id IN (SELECT c.Id FROM correlated_bench_child c WHERE c.Id = p.Id) INTO CURSOR CorrelatedBenchResult" AS STRING
+
+    ReportBenchmark(query, "CorrelatedBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(200) }, TRUE, { disabled => CheckOptimizerCounter("CorrelatedInPlans") })
+    RETURN
+
+FUNCTION MembershipBitmapBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR bm_bench_outer (Id I)
+    CREATE CURSOR bm_bench_inner (Id I)
+    FOR LOCAL rowIndex := 1 AS INT TO 80
+        INSERT INTO bm_bench_outer VALUES (rowIndex)
+    NEXT
+    INSERT INTO bm_bench_inner VALUES (1)
+    INSERT INTO bm_bench_inner VALUES (2)
+
+    LOCAL query := "SELECT COUNT(*) AS Matches FROM bm_bench_outer p WHERE p.Id IN (SELECT i.Id FROM bm_bench_inner i) AND EXISTS (SELECT e.Id FROM bm_bench_inner e WHERE e.Id = p.Id) INTO CURSOR BmBenchResult" AS STRING
+
+    ReportBenchmark(query, "BmBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(2) }, TRUE, { disabled => CheckMembershipCounters(disabled) })
+    RETURN
+
+FUNCTION RushmoreMultiTagBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_bench_tbl (Id I, Category I, Score I, Tag C(10))
+    FOR LOCAL rowIndex := 1 AS INT TO 2000
+        INSERT INTO rm_bench_tbl VALUES (rowIndex, rowIndex % 100, rowIndex, "T" + AllTrim(Str(rowIndex % 10)))
+    NEXT
+    DbSelectArea("rm_bench_tbl")
+    IF !DbCreateOrder("CatTag",, "Category") .OR. !DbCreateOrder("ScoreTag",, "Score")
+        THROW Exception{"Failed to create Rushmore benchmark orders"}
+    ENDIF
+    // No active order: exercises multi-tag Rushmore discovery, index-only
+    // bitmap construction, and direct RecordBitmap.NextMatch + DbGoto skips.
+    OrdSetFocus(0)
+
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_bench_tbl WHERE Category = 42 AND Score >= 1500 INTO CURSOR RmMultiTagBenchResult" AS STRING
+
+    ReportBenchmark(query, "RmMultiTagBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(5) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 2) })
+    RETURN
+
+FUNCTION RushmoreNegatedResidualBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_negated_bench (Bucket I, Units I)
+    FOR LOCAL rowIndex := 1 AS INT TO 20000
+        INSERT INTO rm_negated_bench VALUES (rowIndex % 100, IIF(rowIndex <= 10000, 0, 1))
+    NEXT
+    DbSelectArea("rm_negated_bench")
+    IF !DbCreateOrder("BucketTag",, "Bucket")
+        THROW Exception{"Failed to create the negated residual benchmark order"}
+    ENDIF
+    OrdSetFocus(0)
+
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_negated_bench " + ;
+        "WHERE Bucket = 42 AND NOT (Bucket = 42 AND Units = 1) INTO CURSOR RmNegatedBenchResult" AS STRING
+
+    ReportBenchmark(query, "RmNegatedBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(100) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 1) })
+    RETURN
+
+FUNCTION RushmoreStandaloneNotBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_not_bench (Bucket I, Units I)
+    FOR LOCAL rowIndex := 1 AS INT TO 20000
+        INSERT INTO rm_not_bench VALUES (IIF(rowIndex <= 18000, 42, 43), IIF(rowIndex <= 17000, 1, 0))
+    NEXT
+    DbSelectArea("rm_not_bench")
+    IF !DbCreateOrder("BucketTag",, "Bucket")
+        THROW Exception{"Failed to create the standalone NOT benchmark order"}
+    ENDIF
+    OrdSetFocus(0)
+    DbGoTop()
+
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_not_bench " + ;
+        "WHERE NOT (Bucket = 42 AND Units = 1) INTO CURSOR RmNotBenchResult" AS STRING
+    ReportBenchmark(query, "RmNotBenchResult", warmups, iterations, { => VerifyResultCount(3000) }, ;
+        TRUE, { disabled => CheckOptimizerCounter("NegatedBitmapPlans") })
+    RETURN
+
+FUNCTION RushmoreIndexedOrBenchmark(indexedMatches AS INT, warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_or_bench (Bucket I, Units I)
+    FOR LOCAL rowIndex := 1 AS INT TO 20000
+        INSERT INTO rm_or_bench VALUES (IIF(rowIndex <= indexedMatches, 42, 43), IIF(rowIndex == 20000, 1, 0))
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_or_bench " + ;
+        "WHERE Bucket = 42 OR Units = 1 INTO CURSOR RmOrBenchResult" AS STRING
+    LOCAL verify := { => VerifyResultCount(indexedMatches + 1) } AS Action
+    LOCAL scanTime := MeasureBenchmark(query, "RmOrBenchResult", warmups, iterations, FALSE, verify, NULL) AS REAL8
+    Console.WriteLine(i"  No-index median {scanTime:F3} ms")
+    DbSelectArea("rm_or_bench")
+    IF !DbCreateOrder("BucketTag",, "Bucket")
+        THROW Exception{"Failed to create the OR benchmark order"}
+    ENDIF
+    OrdSetFocus(0)
+    DbGoTop()
+    IF indexedMatches >= 5000
+        ReportBenchmark(query, "RmOrBenchResult", warmups, iterations, verify, ;
+            TRUE, { disabled => CheckOptimizerCounter("IndexedOrPlans") })
+    ELSE
+        ReportBenchmark(query, "RmOrBenchResult", warmups, iterations, verify, TRUE, NULL)
+    ENDIF
+    RETURN
+
+FUNCTION RushmoreTypedOrBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    LOCAL savedAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+    CREATE CURSOR rm_typed_or (Qty N(8,2) NULL, DayVal D NULL, Label C(2), Units I)
+    TRY
+        RuntimeState.SetValue(Set.SqlAnsi, TRUE)
+        FOR LOCAL rowIndex := 1 AS INT TO 20000
+            LOCAL denseKey := rowIndex <= 18000 AS LOGIC
+            INSERT INTO rm_typed_or VALUES (IIF(denseKey, 1.25, 2.5), ;
+                IIF(denseKey, {^2024-01-02}, {^2024-01-03}), IIF(denseKey, "AB", "AC"), ;
+                IIF(rowIndex == 20000, 1, 0))
+        NEXT
+        DbSelectArea("rm_typed_or")
+        IF !DbCreateOrder("QtyTag",, "Qty") .OR. !DbCreateOrder("DayTag",, "DayVal") .OR. ;
+           !DbCreateOrder("LabelTag",, "Label")
+            THROW Exception{"Failed to create typed OR orders"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+        FOREACH VAR predicate IN <STRING>{"Qty = 1.25", "DayVal = {^2024-01-02}", "Label = 'AB'"}
+            Console.WriteLine("  " + predicate)
+            LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_typed_or WHERE " + predicate + ;
+                " OR Units = 1 INTO CURSOR RmTypedOrResult" AS STRING
+            ReportBenchmark(query, "RmTypedOrResult", warmups, iterations, { => VerifyResultCount(18001) }, ;
+                TRUE, { disabled => CheckOptimizerCounter("IndexedOrPlans") })
+        NEXT
+    FINALLY
+        RuntimeState.SetValue(Set.SqlAnsi, savedAnsi)
+        USE IN rm_typed_or
+    END TRY
+    RETURN
+
+FUNCTION RushmoreBetweenRangeBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_between_bench (Id I, Score I, DayVal D)
+    TRY
+        FOR LOCAL rowIndex := 1 AS INT TO 20000
+            INSERT INTO rm_between_bench VALUES (rowIndex, rowIndex, SToD("20240101") + (rowIndex % 1000))
+        NEXT
+        DbSelectArea("rm_between_bench")
+        IF !DbCreateOrder("ScoreTag",, "Score") .OR. !DbCreateOrder("DayTag",, "DayVal")
+            THROW Exception{"Failed to create BETWEEN benchmark orders"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+
+        Console.WriteLine("  Score BETWEEN 10000 AND 10050")
+        LOCAL betweenQuery := "SELECT COUNT(*) AS MatchCount FROM rm_between_bench " + ;
+            "WHERE Score BETWEEN 10000 AND 10050 INTO CURSOR RmBetweenBenchResult" AS STRING
+        ReportBenchmark(betweenQuery, "RmBetweenBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(51) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "BoundedRangeScans", 1) })
+
+        Console.WriteLine("  Score >= 10000 AND Score <= 10050")
+        LOCAL collapsedQuery := "SELECT COUNT(*) AS MatchCount FROM rm_between_bench " + ;
+            "WHERE Score >= 10000 AND Score <= 10050 INTO CURSOR RmBetweenBenchResult" AS STRING
+        ReportBenchmark(collapsedQuery, "RmBetweenBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(51) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "BoundedRangeScans", 1) })
+
+        Console.WriteLine("  DayVal BETWEEN January 22 noon AND January 23 noon")
+        LOCAL dateQuery := "SELECT COUNT(*) AS MatchCount FROM rm_between_bench " + ;
+            "WHERE DayVal BETWEEN {^2024-01-22 12:00:00} AND {^2024-01-23 12:00:00} INTO CURSOR RmBetweenBenchResult" AS STRING
+        ReportBenchmark(dateQuery, "RmBetweenBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(20) }, TRUE, { disabled => CheckDateRangeWork(disabled) })
+    FINALLY
+        IF Used("rm_between_bench")
+            USE IN rm_between_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION CheckDateRangeWork(disabled AS LOGIC) AS Action
+    VAR checkBounded := CheckQueryDiagnostic(disabled, "BoundedRangeScans", 1)
+    VAR previous := QueryOptimizerDiagnostic("IndexRangeEntriesScanned")
+    RETURN { => VerifyDateRangeWork(checkBounded, previous, disabled) }
+
+FUNCTION VerifyDateRangeWork(checkBounded AS Action, previous AS INT, disabled AS LOGIC) AS VOID
+    checkBounded()
+    VAR scanned := QueryOptimizerDiagnostic("IndexRangeEntriesScanned") - previous
+    IF (disabled .AND. scanned != 0) .OR. (!disabled .AND. (scanned < 20 .OR. scanned > 21))
+        THROW Exception{i"Unexpected number of Date index entries scanned: {scanned}"}
+    ENDIF
+    RETURN
+
+FUNCTION RushmoreInListBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_in_bench (Id I, Category I)
+    TRY
+        FOR LOCAL rowIndex := 1 AS INT TO 20000
+            INSERT INTO rm_in_bench VALUES (rowIndex, rowIndex % 1000)
+        NEXT
+        DbSelectArea("rm_in_bench")
+        IF !DbCreateOrder("CatTag",, "Category")
+            THROW Exception{"Failed to create IN list benchmark order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_in_bench " + ;
+            "WHERE Category IN (7, 19, 42, 73) INTO CURSOR RmInBenchResult" AS STRING
+        ReportBenchmark(query, "RmInBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(80) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "InListSeeks", 1) })
+    FINALLY
+        IF Used("rm_in_bench")
+            USE IN rm_in_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION RushmoreLikePrefixBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_like_bench (Id I, Code C(10))
+    TRY
+        FOR LOCAL rowIndex := 1 AS INT TO 20000
+            LOCAL bucket := (rowIndex % 500):ToString("D3") AS STRING
+            INSERT INTO rm_like_bench VALUES (rowIndex, "P" + bucket + "_" + (rowIndex % 100):ToString("D2"))
+        NEXT
+        DbSelectArea("rm_like_bench")
+        IF !DbCreateOrder("CodeTag",, "Code")
+            THROW Exception{"Failed to create LIKE prefix benchmark order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_like_bench " + ;
+            "WHERE Code LIKE 'P042%' INTO CURSOR RmLikeBenchResult" AS STRING
+        ReportBenchmark(query, "RmLikeBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(40) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "LikePrefixSeeks", 1) })
+    FINALLY
+        IF Used("rm_like_bench")
+            USE IN rm_like_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION CheckQueryDiagnostic(disabled AS LOGIC, name AS STRING, expectedEnabled AS INT) AS Action
+    LOCAL previous := QueryOptimizerDiagnostic(name) AS INT
+    LOCAL expected := IIF(disabled, 0, expectedEnabled) AS INT
+    RETURN { => VerifyQueryDiagnostic(name, previous, expected) }
+
+FUNCTION VerifyQueryDiagnostic(name AS STRING, previous AS INT, expected AS INT) AS VOID
+    LOCAL actual := QueryOptimizerDiagnostic(name) - previous AS INT
+    IF actual != expected
+        THROW Exception{i"Expected {expected} {name}, got {actual}"}
+    ENDIF
+    RETURN
+
+FUNCTION IndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR idx_join_bench_left (Id I, JoinId I)
+    CREATE CURSOR idx_join_bench_right (JoinId I, Val I, Active L)
+    FOR LOCAL rowIndex := 1 AS INT TO 200
+        INSERT INTO idx_join_bench_left VALUES (rowIndex, rowIndex)
+    NEXT
+    FOR LOCAL rowIndex := 1 AS INT TO 400
+        INSERT INTO idx_join_bench_right VALUES (rowIndex, rowIndex * 10, (rowIndex % 2) == 0)
+    NEXT
+    DbSelectArea("idx_join_bench_right")
+    IF !DbCreateOrder("JoinIdTag",, "JoinId")
+        THROW Exception{"Failed to create index join benchmark order"}
+    ENDIF
+    OrdSetFocus("JoinIdTag")
+
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM idx_join_bench_left lhs INNER JOIN idx_join_bench_right rhs ON lhs.JoinId = rhs.JoinId AND rhs.Active = .T. INTO CURSOR IdxJoinBenchResult" AS STRING
+
+    ReportBenchmark(query, "IdxJoinBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(100) }, TRUE, { disabled => CheckOptimizerCounter("IndexJoins") })
+    RETURN
+
+FUNCTION JoinWhereBitmapIndexJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR jw_bench_orders (Id I, CustId I, Score I)
+    CREATE CURSOR jw_bench_customers (Id I, Tier I)
+    TRY
+        FOR LOCAL i := 1 AS INT TO 400
+            INSERT INTO jw_bench_orders VALUES (i, i, i)
+        NEXT
+        FOR LOCAL i := 1 AS INT TO 800
+            INSERT INTO jw_bench_customers VALUES (i, i % 5)
+        NEXT
+        DbSelectArea("jw_bench_orders")
+        IF !DbCreateOrder("ScoreTag",, "Score")
+            THROW Exception{"Failed to create jw_bench_orders index"}
+        ENDIF
+        OrdSetFocus(0)
+        DbSelectArea("jw_bench_customers")
+        IF !DbCreateOrder("IdTag",, "Id")
+            THROW Exception{"Failed to create jw_bench_customers index"}
+        ENDIF
+        // No active order: exercises Rushmore BETWEEN + multi-tag zero-prescan IndexJoin.
+        OrdSetFocus(0)
+
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM jw_bench_orders o " + ;
+            "INNER JOIN jw_bench_customers c ON o.CustId = c.Id " + ;
+            "WHERE o.Score BETWEEN 200 AND 210 INTO CURSOR JwBenchResult" AS STRING
+        ReportBenchmark(query, "JwBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(11) }, TRUE, { disabled => CheckJoinWhereCounters(disabled) })
+
+        Console.WriteLine("  Indexed cross-table OR")
+        LOCAL orQuery := "SELECT COUNT(*) AS MatchCount FROM jw_bench_orders o " + ;
+            "INNER JOIN jw_bench_customers c ON o.CustId = c.Id " + ;
+            "WHERE (o.Score BETWEEN 200 AND 210 AND c.Id BETWEEN 200 AND 210) " + ;
+            "OR (o.Score BETWEEN 300 AND 310 AND c.Id BETWEEN 300 AND 310) INTO CURSOR JwBenchResult" AS STRING
+        ReportBenchmark(orQuery, "JwBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(22) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "CrossTableOrCandidatePlans", 1) })
+
+        Console.WriteLine("  Independent indexed OR arms")
+        LOCAL independentQuery := "SELECT COUNT(*) AS MatchCount FROM jw_bench_orders o, jw_bench_customers c " + ;
+            "WHERE o.Score = 200 OR c.Id = 300 INTO CURSOR JwBenchResult" AS STRING
+        ReportBenchmark(independentQuery, "JwBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(1199) }, TRUE, { disabled => CheckQueryDiagnostic(disabled, "IndependentCrossTableOrPlans", 1) })
+
+        Console.WriteLine("  Dense independent OR arms")
+        LOCAL denseQuery := "SELECT COUNT(*) AS MatchCount FROM jw_bench_orders o, jw_bench_customers c " + ;
+            "WHERE o.Score <= 200 OR c.Id <= 400 INTO CURSOR JwBenchResult" AS STRING
+        ReportBenchmark(denseQuery, "JwBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(240000) }, TRUE, { disabled => CheckQueryDiagnostic(TRUE, "IndependentCrossTableOrPlans", 1) })
+    FINALLY
+        IF Used("jw_bench_orders")
+            USE IN jw_bench_orders
+        ENDIF
+        IF Used("jw_bench_customers")
+            USE IN jw_bench_customers
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION CheckJoinWhereCounters(disabled AS LOGIC) AS Action
+    LOCAL idxPrev := SqlOptimizationCount("IndexJoins") AS INT
+    LOCAL prePrev := SqlOptimizationCount("WherePrefilteredJoins") AS INT
+    RETURN { =>
+        VerifySqlOptimization("IndexJoins", idxPrev)
+        VerifySqlOptimization("WherePrefilteredJoins", prePrev)
+    }
+
+FUNCTION CommaEquiJoinHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR comma_bench_l (Id I, KeyId I)
+    CREATE CURSOR comma_bench_r (KeyId I, Val I)
+    TRY
+        FOR LOCAL i := 1 AS INT TO 300
+            INSERT INTO comma_bench_l VALUES (i, i)
+            INSERT INTO comma_bench_r VALUES (i, i * 3)
+        NEXT
+
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM comma_bench_l l, comma_bench_r r " + ;
+            "WHERE l.KeyId = r.KeyId INTO CURSOR CommaBenchResult" AS STRING
+        ReportBenchmark(query, "CommaBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(300) }, TRUE, { disabled => CheckOptimizerCounter("HashJoins") })
+    FINALLY
+        IF Used("comma_bench_l")
+            USE IN comma_bench_l
+        ENDIF
+        IF Used("comma_bench_r")
+            USE IN comma_bench_r
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION CardinalityHashOverIndexBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR card_bench_outer (Id I, LookupId I)
+    CREATE CURSOR card_bench_inner (LookupId I, Label C(8))
+    TRY
+        FOR LOCAL i := 1 AS INT TO 2000
+            INSERT INTO card_bench_outer VALUES (i, (i % 40) + 1)
+        NEXT
+        FOR LOCAL i := 1 AS INT TO 40
+            INSERT INTO card_bench_inner VALUES (i, "L" + AllTrim(Str(i)))
+        NEXT
+        DbSelectArea("card_bench_inner")
+        IF !DbCreateOrder("LookupTag",, "LookupId")
+            THROW Exception{"Failed to create card_bench_inner index"}
+        ENDIF
+        OrdSetFocus("LookupTag")
+
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM card_bench_outer o " + ;
+            "INNER JOIN card_bench_inner i ON o.LookupId = i.LookupId INTO CURSOR CardBenchResult" AS STRING
+        ReportBenchmark(query, "CardBenchResult", warmups, iterations, ;
+            { => VerifyResultCount(2000) }, TRUE, { disabled => CheckOptimizerCounter("HashJoins") })
+    FINALLY
+        IF Used("card_bench_outer")
+            USE IN card_bench_outer
+        ENDIF
+        IF Used("card_bench_inner")
+            USE IN card_bench_inner
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION AutoIncHashJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR autoinc_bench_parent (Id I AUTOINC, Name C(10), Tag C(4))
+    CREATE CURSOR autoinc_bench_child (ParentId I, Val I)
+    FOR LOCAL rowIndex := 1 AS INT TO 250
+        INSERT INTO autoinc_bench_parent(Name, Tag) VALUES ("P" + AllTrim(Str(rowIndex)), "A")
+        INSERT INTO autoinc_bench_child VALUES (rowIndex, rowIndex * 5)
+    NEXT
+
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM autoinc_bench_parent p INNER JOIN autoinc_bench_child c ON p.Id = c.ParentId INTO CURSOR AutoIncHashBenchResult" AS STRING
+
+    ReportBenchmark(query, "AutoIncHashBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(250) }, TRUE, { disabled => CheckOptimizerCounter("HashJoins") })
+    RETURN
+
+FUNCTION GroupedExpressionBenchmark(warmups AS INT, iterations AS INT, useCurrency := FALSE AS LOGIC, implicitOrder := FALSE AS LOGIC) AS VOID
+    IF useCurrency
+        CREATE CURSOR grp_bench_tbl (GrpKey C(16), Val Y)
+    ELSE
+        CREATE CURSOR grp_bench_tbl (GrpKey C(16), Val I)
+    ENDIF
+    FOR LOCAL g := 1 AS INT TO 500
+        LOCAL lbl := IIF(g % 2 == 0, "O'Grp" + AllTrim(Str(g)), "Grp" + AllTrim(Str(g))) AS STRING
+        INSERT INTO grp_bench_tbl VALUES (lbl, g)
+        INSERT INTO grp_bench_tbl VALUES (lbl, g * 2)
+        INSERT INTO grp_bench_tbl VALUES (lbl, g * 3)
+    NEXT
+
+    LOCAL query := "SELECT GrpKey, SUM(Val) AS TotalVal, AVG(Val) AS AvgVal, COUNT(*) AS Cnt FROM grp_bench_tbl GROUP BY GrpKey HAVING SUM(Val) >= 300" AS STRING
+    IF !implicitOrder
+        query += " ORDER BY TotalVal DESC"
+    ENDIF
+    query += " INTO CURSOR GrpBenchResult"
+
+    ReportBenchmark(query, "GrpBenchResult", warmups, iterations, { => VerifyGroupedResult(implicitOrder) }, FALSE)
+    RETURN
+
+FUNCTION GroupedPaddedTextBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR grp_padded_bench (GrpKey C(64))
+    TRY
+        FOR LOCAL groupIndex := 1 AS INT TO 100
+            LOCAL label := "Group" + groupIndex:ToString() AS STRING
+            FOR LOCAL repeatIndex := 1 AS INT TO 100
+                INSERT INTO grp_padded_bench VALUES (label)
+            NEXT
+        NEXT
+        LOCAL query := "SELECT GrpKey, COUNT(*) AS Hits FROM grp_padded_bench " + ;
+            "GROUP BY GrpKey ORDER BY GrpKey INTO CURSOR GrpBenchResult" AS STRING
+        ReportBenchmark(query, "GrpBenchResult", warmups, iterations, { => VerifyPaddedGroups() }, FALSE)
+    FINALLY
+        IF Used("grp_padded_bench")
+            USE IN grp_padded_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION VerifyPaddedGroups() AS VOID
+    IF RecCount() != 100
+        THROW Exception{"Expected 100 padded text groups"}
+    ENDIF
+    DbGoTop()
+    DO WHILE !Eof()
+        IF (LONG)FieldGet(2) != 100
+            THROW Exception{"Expected 100 rows per padded text group"}
+        ENDIF
+        DbSkip()
+    ENDDO
+    RETURN
+
+FUNCTION VerifyGroupedResult(implicitOrder AS LOGIC) AS VOID
+    IF RecCount() != 451
+        THROW Exception{"Expected 451 groups, got " + RecCount():ToString()}
+    ENDIF
+    DbGoTop()
+    IF implicitOrder
+        LOCAL previous := "" AS STRING
+        DO WHILE !Eof()
+            VAR key := (STRING)FieldGet(1)
+            IF String.CompareOrdinal(previous, key) >= 0
+                THROW Exception{"Grouped benchmark returned keys out of order"}
+            ENDIF
+            previous := key
+            DbSkip()
+        ENDDO
+    ELSEIF (LONG)FieldGet(2) != 3000 .OR. (LONG)FieldGet(4) != 3
+        THROW Exception{"Grouped expression benchmark returned an unexpected top group"}
+    ENDIF
+    RETURN
+
+FUNCTION VerifyResultCount(expected AS INT) AS VOID
+    IF RecCount() != 1
+        THROW Exception{"Expected a single aggregate row"}
+    ENDIF
+    DbGoTop()
+    LOCAL actual := (INT)FieldGet(1) AS INT
+    IF actual != expected
+        THROW Exception{i"Expected aggregate count {expected}, got {actual}"}
+    ENDIF
+    RETURN
+
+// Capture counters before executing SQL and validate their deltas after timing.
+FUNCTION CheckOptimizerCounter(name AS STRING) AS Action
+    LOCAL previous := SqlOptimizationCount(name) AS INT
+    RETURN { => VerifySqlOptimization(name, previous) }
+
+FUNCTION CheckMembershipCounters(disabled AS LOGIC) AS Action
+    IF disabled
+        RETURN NULL
+    ENDIF
+    LOCAL bitmaps := SqlOptimizationCount("MembershipBitmaps") AS INT
+    LOCAL candidates := SqlOptimizationCount("MembershipCandidates") AS INT
+    LOCAL scanned := SqlOptimizationCount("MembershipScanned") AS INT
+    RETURN { => VerifyMembershipCounters(bitmaps, candidates, scanned) }
+
+FUNCTION VerifyMembershipCounters(bitmaps AS INT, candidates AS INT, scanned AS INT) AS VOID
+    VerifySqlOptimization("MembershipBitmaps", bitmaps)
+    IF SqlOptimizationCount("MembershipCandidates") - candidates != 2 .OR. ;
+       SqlOptimizationCount("MembershipScanned") - scanned != 80
+        THROW Exception{"Expected the membership bitmap to select 2 of 80 candidate rows"}
+    ENDIF
+    RETURN
+
+FUNCTION CheckRushmoreSeeks(disabled AS LOGIC, enabledSeeks AS INT) AS Action
+    LOCAL previous := QueryOptimizerIndexSeekCount() AS INT
+    LOCAL expected := IIF(disabled, 0, enabledSeeks) AS INT
+    RETURN { => VerifyRushmoreSeeks(previous, expected) }
+
+FUNCTION VerifyRushmoreSeeks(previous AS INT, expected AS INT) AS VOID
+    LOCAL seeks := QueryOptimizerIndexSeekCount() - previous AS INT
+    IF seeks != expected
+        THROW Exception{i"Expected {expected} Rushmore index seeks, got {seeks}"}
+    ENDIF
+    RETURN
+
+FUNCTION RushmoreExpressionIndexBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_expr_bench (Id I, Name C(16))
+    TRY
+        FOR LOCAL i := 1 AS INT TO 20000
+            INSERT INTO rm_expr_bench VALUES (i, IIF(i % 1000 == 42, "Smith           ", "User" + PadL(AllTrim(Str(i)), 6, "0") + "      "))
+        NEXT
+        DbSelectArea("rm_expr_bench")
+        IF !DbCreateOrder("UNameTag",, "UPPER(Name)")
+            THROW Exception{"Failed to create UPPER(Name) benchmark order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+        PRIVATE pcBenchName := "smith"
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_expr_bench WHERE UPPER(Name) = UPPER(m.pcBenchName) INTO CURSOR RmExprBenchResult" AS STRING
+        ReportBenchmark(query, "RmExprBenchResult", warmups, iterations, { => VerifyResultCount(20) }, ;
+            TRUE, { disabled => CheckQueryDiagnostic(disabled, "ExpressionIndexSeeks", 1) })
+    FINALLY
+        IF Used("rm_expr_bench")
+            USE IN rm_expr_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION RushmoreCompositePrefixBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_comp_bench (Id I, Dept C(4), Code C(6))
+    TRY
+        FOR LOCAL i := 1 AS INT TO 20000
+            LOCAL dept := IIF(i % 1000 == 7, "ENG ", "D" + PadL(AllTrim(Str(i % 50)), 3, "0")) AS STRING
+            INSERT INTO rm_comp_bench VALUES (i, dept, PadL(AllTrim(Str(i)), 6, "0"))
+        NEXT
+        DbSelectArea("rm_comp_bench")
+        IF !DbCreateOrder("DeptCode",, "Dept + Code")
+            THROW Exception{"Failed to create Dept + Code benchmark order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_comp_bench WHERE Dept = 'ENG' INTO CURSOR RmCompBenchResult" AS STRING
+        ReportBenchmark(query, "RmCompBenchResult", warmups, iterations, { => VerifyResultCount(20) }, ;
+            TRUE, { disabled => CheckQueryDiagnostic(disabled, "CompositePrefixSeeks", 1) })
+    FINALLY
+        IF Used("rm_comp_bench")
+            USE IN rm_comp_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION RushmoreIsNullIndexBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_null_bench (Id I, ShipDate D NULL)
+    TRY
+        FOR LOCAL i := 1 AS INT TO 20000
+            LOCAL vShip := IIF(i % 1000 == 1, (USUAL).NULL., (USUAL)({^2024-01-01} + (i % 365))) AS USUAL
+            INSERT INTO rm_null_bench VALUES (i, vShip)
+        NEXT
+        DbSelectArea("rm_null_bench")
+        IF !DbCreateOrder("ShipTag",, "ShipDate")
+            THROW Exception{"Failed to create ShipDate nullable benchmark order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbGoTop()
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_null_bench WHERE ShipDate IS NULL INTO CURSOR RmNullBenchResult" AS STRING
+        ReportBenchmark(query, "RmNullBenchResult", warmups, iterations, { => VerifyResultCount(20) }, ;
+            TRUE, { disabled => CheckQueryDiagnostic(disabled, "NullIndexScans", 1) })
+    FINALLY
+        IF Used("rm_null_bench")
+            USE IN rm_null_bench
+        ENDIF
+    END TRY
+    RETURN
+
+FUNCTION UnindexedAnsiJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR bench_ansi_left (Id I, Code C(6))
+    CREATE CURSOR bench_ansi_right (Id I)
+    VAR previousAnsi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+    VAR previousExact := Set(_SET_EXACT)
+    TRY
+        FOR LOCAL i := 1 AS INT TO 200
+            INSERT INTO bench_ansi_left VALUES (i, IIF(i % 2 == 0, "ABC", "AB"))
+            INSERT INTO bench_ansi_right VALUES (i)
+        NEXT
+        RuntimeState.SetValue(Set.SqlAnsi, FALSE)
+        Set(_SET_EXACT, TRUE)
+        ReportBenchmark("SELECT COUNT(*) AS MatchCount FROM bench_ansi_left l, bench_ansi_right r " + ;
+            "WHERE l.Code = 'AB' AND r.Id = 1 INTO CURSOR bench_ansi_result", ;
+            "bench_ansi_result", warmups, iterations, { => VerifyResultCount(200) }, TRUE)
+    FINALLY
+        Set(_SET_EXACT, previousExact)
+        RuntimeState.SetValue(Set.SqlAnsi, previousAnsi)
+        USE IN bench_ansi_right
+        USE IN bench_ansi_left
+    END TRY
+    RETURN
+
+FUNCTION PureFunctionPrefilteredJoinBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR rm_pf_left (Id I, Region C(4))
+    CREATE CURSOR rm_pf_right (Id I, LeftId I, Note C(12))
+    TRY
+        FOR LOCAL i := 1 AS INT TO 400
+            INSERT INTO rm_pf_left VALUES (i, IIF(i <= 25, "EU  ", "US  "))
+        NEXT
+        FOR LOCAL i := 1 AS INT TO 800
+            INSERT INTO rm_pf_right VALUES (i, i, IIF(i % 2 == 0, "Active      ", "            "))
+        NEXT
+        DbSelectArea("rm_pf_left")
+        IF !DbCreateOrder("RegTag",, "Region")
+            THROW Exception{"Failed to create rm_pf_left Region order"}
+        ENDIF
+        OrdSetFocus(0)
+        DbSelectArea("rm_pf_right")
+        IF !DbCreateOrder("LIdTag",, "LeftId")
+            THROW Exception{"Failed to create rm_pf_right LeftId order"}
+        ENDIF
+        OrdSetFocus(0)
+        LOCAL query := "SELECT COUNT(*) AS MatchCount FROM rm_pf_left l INNER JOIN rm_pf_right r ON l.Id = r.LeftId " + ;
+            "WHERE l.Region = 'EU' AND !EMPTY(r.Note) INTO CURSOR RmPfJoinBenchResult" AS STRING
+        ReportBenchmark(query, "RmPfJoinBenchResult", warmups, iterations, { => VerifyResultCount(12) }, ;
+            TRUE, { disabled => CheckOptimizerCounter("WherePrefilteredJoins") })
+    FINALLY
+        IF Used("rm_pf_left")
+            USE IN rm_pf_left
+        ENDIF
+        IF Used("rm_pf_right")
+            USE IN rm_pf_right
+        ENDIF
+    END TRY
+    RETURN
+
+
+FUNCTION TinyJoinCrossoverBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR tiny_bench_l (Id I)
+    CREATE CURSOR tiny_bench_r (Id I)
+    FOR VAR key := 1 TO 4
+        INSERT INTO tiny_bench_l VALUES (key)
+        INSERT INTO tiny_bench_r VALUES (key)
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM tiny_bench_l l JOIN tiny_bench_r r ON l.Id = r.Id" AS STRING
+    LOCAL destination := " INTO CURSOR tiny_bench_res" AS STRING
+    Console.WriteLine("  Unindexed 4 x 4")
+    ReportBenchmark(query + destination, "tiny_bench_res", warmups, iterations, { => VerifyResultCount(4) }, TRUE)
+    DbSelectArea("tiny_bench_r")
+    IF !DbCreateOrder("IdTag",, "Id")
+        THROW Exception{"Could not create tiny join benchmark index"}
+    ENDIF
+    OrdSetFocus(0)
+    Console.WriteLine("  Indexed 4 x 4")
+    ReportBenchmark(query + destination, "tiny_bench_res", warmups, iterations, { => VerifyResultCount(4) }, TRUE)
+    FOR VAR key := 5 TO 28
+        INSERT INTO tiny_bench_r VALUES (key)
+    NEXT
+    Console.WriteLine("  Bitmap-prefiltered 4 x 4")
+    ReportBenchmark(query + " WHERE r.Id <= 4" + destination, "tiny_bench_res", warmups, iterations, ;
+        { => VerifyResultCount(4) }, TRUE)
+    Console.WriteLine("  Indexed 4 x 28")
+    ReportBenchmark(query + destination, "tiny_bench_res", warmups, iterations, { => VerifyResultCount(4) }, TRUE)
+    RETURN
+
+FUNCTION SmallerLeftHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR small_hash_l (K I)
+    FOR VAR i := 1 TO 32
+        INSERT INTO small_hash_l VALUES (i)
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM small_hash_l l JOIN small_hash_r r ON l.K = r.K INTO CURSOR SmallHashResult" AS STRING
+    FOR VAR dense := 0 TO 1
+        CREATE CURSOR small_hash_r (K I)
+        FOR VAR i := 1 TO 30000
+            VAR key := IIF(dense == 0, i, (i % 32) + 1)
+            INSERT INTO small_hash_r VALUES (key)
+        NEXT
+        LOCAL expected := IIF(dense == 0, 32, 30000) AS INT
+        Console.WriteLine(IIF(dense == 0, "  Sparse matches", "  Dense matches"))
+        ReportBenchmark(query, "SmallHashResult", warmups, iterations, ;
+            { => VerifyResultCount(expected) }, FALSE, { disabled => CheckOptimizerCounter("LeftBuildHashJoins") })
+        DbCloseArea("small_hash_r")
+    NEXT
+    RETURN
+
+FUNCTION UnqualifiedCorrelatedExistsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR uce_parent (CustId I)
+    CREATE CURSOR uce_child (Cid I, Active L)
+    FOR VAR i := 1 TO 200
+        INSERT INTO uce_parent VALUES (i)
+        INSERT INTO uce_child VALUES (i, (i % 4) == 0)
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM uce_parent WHERE EXISTS (SELECT 1 FROM uce_child WHERE Cid = CustId AND Active) INTO CURSOR UceBenchResult" AS STRING
+    ReportBenchmark(query, "UceBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(50) }, TRUE, { disabled => CheckOptimizerCounter("CorrelatedExistsPlans") })
+    DbCloseArea("uce_child")
+    DbCloseArea("uce_parent")
+    RETURN
+
+FUNCTION CorrelatedUnionExistsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR cue_parent (Id I, Code C(6))
+    CREATE CURSOR cue_left (Cid I, Active L)
+    CREATE CURSOR cue_right (Code C(6), Active L)
+    FOR VAR i := 1 TO 120
+        LOCAL code := "C" + PadL(AllTrim(Str(i)), 5, "0") AS STRING
+        INSERT INTO cue_parent VALUES (i, code)
+        INSERT INTO cue_left VALUES (i, (i % 4) == 0)
+        INSERT INTO cue_right VALUES (code, (i % 6) == 0)
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM cue_parent p WHERE EXISTS (" + ;
+        "SELECT 1 FROM cue_left l WHERE l.Cid = p.Id AND l.Active UNION " + ;
+        "SELECT 1 FROM cue_right r WHERE r.Code = p.Code AND r.Active) INTO CURSOR CueBenchResult" AS STRING
+    ReportBenchmark(query, "CueBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(40) }, TRUE, { disabled => CheckOptimizerCounter("CorrelatedExistsPlans") })
+    DbCloseArea("cue_right")
+    DbCloseArea("cue_left")
+    DbCloseArea("cue_parent")
+    RETURN
+
+FUNCTION CorrelatedUnionInBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR cui_parent (Id I, Code C(6), TargetVal I)
+    CREATE CURSOR cui_left (Cid I, Val I)
+    CREATE CURSOR cui_right (Code C(6), Val I)
+    FOR VAR i := 1 TO 120
+        LOCAL code := "C" + PadL(AllTrim(Str(i)), 5, "0") AS STRING
+        INSERT INTO cui_parent VALUES (i, code, i * 10)
+        INSERT INTO cui_left VALUES (i, IIF((i % 3) == 0, i * 10, -1))
+        INSERT INTO cui_right VALUES (code, IIF((i % 5) == 0, i * 10, -2))
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM cui_parent p WHERE p.TargetVal IN (" + ;
+        "SELECT l.Val FROM cui_left l WHERE l.Cid = p.Id UNION " + ;
+        "SELECT r.Val FROM cui_right r WHERE r.Code = p.Code) INTO CURSOR CuiBenchResult" AS STRING
+    ReportBenchmark(query, "CuiBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(56) }, TRUE, { disabled => CheckOptimizerCounter("CorrelatedInPlans") })
+    DbCloseArea("cui_right")
+    DbCloseArea("cui_left")
+    DbCloseArea("cui_parent")
+    RETURN
+
+FUNCTION CorrelatedUnionScalarMemoBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR cusm_parent (Id I, K1 I, K2 I)
+    CREATE CURSOR cusm_left (K1 I, Amt I)
+    CREATE CURSOR cusm_right (K2 I, Amt I)
+    FOR VAR i := 1 TO 120
+        LOCAL key := ((i - 1) % 10) + 1 AS INT
+        INSERT INTO cusm_parent VALUES (i, key, key + 100)
+    NEXT
+    FOR VAR k := 1 TO 10
+        INSERT INTO cusm_left VALUES (k, k * 10)
+        INSERT INTO cusm_left VALUES (k, k * 20)
+        INSERT INTO cusm_right VALUES (k + 100, k * 30)
+    NEXT
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM cusm_parent p WHERE (" + ;
+        "SELECT SUM(l.Amt) FROM cusm_left l WHERE l.K1 = p.K1 GROUP BY l.K1 UNION " + ;
+        "SELECT SUM(r.Amt) FROM cusm_right r WHERE r.K2 = p.K2 GROUP BY r.K2) >= 150 INTO CURSOR CusmBenchResult" AS STRING
+    ReportBenchmark(query, "CusmBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(72) }, TRUE, { disabled => CheckOptimizerCounter("CorrelatedScalarCachePlans") })
+    DbCloseArea("cusm_right")
+    DbCloseArea("cusm_left")
+    DbCloseArea("cusm_parent")
+    RETURN
+
+FUNCTION InMemoryCorrelatedScalarBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR imcs_outer (Id I, MinAmt I, Discount I)
+    CREATE CURSOR imcs_inner (Id I, Status C(6), Amt I)
+    FOR VAR i := 1 TO 150
+        INSERT INTO imcs_outer VALUES (i, (i % 15) * 10, 5)
+        INSERT INTO imcs_inner VALUES (i, IIF((i % 5) == 0, "OPEN  ", "CLOSED"), i)
+    NEXT
+    DbSelectArea("imcs_inner")
+    IF !DbCreateOrder("StatusTag",, "Status")
+        THROW Exception{"Failed to create imcs_inner Status index"}
+    ENDIF
+    OrdSetFocus(0)
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM imcs_outer o WHERE (" + ;
+        "SELECT MAX(i.Amt) - o.Discount FROM imcs_inner i WHERE i.Status = 'OPEN' AND i.Amt > o.MinAmt) >= 100 INTO CURSOR ImcsBenchResult" AS STRING
+    ReportBenchmark(query, "ImcsBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(150) }, TRUE, { disabled => CheckOptimizerCounter("InMemoryScalarExecutions") })
+    DbCloseArea("imcs_inner")
+    DbCloseArea("imcs_outer")
+    RETURN
+
+FUNCTION InMemoryCorrelatedInBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR imci_outer (Id I, MinAmt I, TargetVal I)
+    CREATE CURSOR imci_inner (Id I, Status C(6), Amt I, TagVal I)
+    FOR VAR i := 1 TO 150
+        INSERT INTO imci_outer VALUES (i, (i % 15) * 10, i)
+        INSERT INTO imci_inner VALUES (i, IIF((i % 5) == 0, "OPEN  ", "CLOSED"), i, i)
+    NEXT
+    DbSelectArea("imci_inner")
+    IF !DbCreateOrder("StatusTag",, "Status")
+        THROW Exception{"Failed to create imci_inner Status index"}
+    ENDIF
+    OrdSetFocus(0)
+    LOCAL query := "SELECT COUNT(*) AS MatchCount FROM imci_outer o WHERE o.TargetVal IN (" + ;
+        "SELECT i.TagVal FROM imci_inner i WHERE i.Status = 'OPEN' AND i.Amt >= o.MinAmt) INTO CURSOR ImciBenchResult" AS STRING
+    ReportBenchmark(query, "ImciBenchResult", warmups, iterations, ;
+        { => VerifyResultCount(21) }, TRUE, { disabled => CheckOptimizerCounter("InMemoryValueListExecutions") })
+    DbCloseArea("imci_inner")
+    DbCloseArea("imci_outer")
+    RETURN
+
+FUNCTION ResidualScanBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR residual_rows (Id I, Grp I, Flag I)
+    FOR VAR n := 1 TO 10000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, n % 5)
+        FieldPut(3, n % 4)
+    NEXT
+    INDEX ON Grp TAG group_tag
+    OrdSetFocus(0)
+    ReportBenchmark("SELECT COUNT(*) AS Matches FROM residual_rows WHERE Grp = 2 AND Flag = 1 INTO CURSOR ResidualResult", ;
+        "ResidualResult", warmups, iterations, { => VerifyResultCount(500) }, TRUE)
+    RETURN
+
+FUNCTION RepeatedSelectBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    // Empty sources isolate planning and cursor setup from result volume.
+    CREATE CURSOR planning_rows (Id I, Grp I)
+    ReportBenchmark("SELECT COUNT(*) AS Matches FROM planning_rows a JOIN planning_rows b ON a.Grp = b.Grp " + ;
+        "WHERE a.Id BETWEEN 10 AND 50 AND b.Id > 2 INTO CURSOR PlanningResult", ;
+        "PlanningResult", warmups, iterations, { => VerifyResultCount(0) }, TRUE)
+    RETURN
+
+FUNCTION PointEqualitySeekBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR pt_seek (Id I, Val I)
+    FOR LOCAL rowNumber := 1 AS INT TO 20000
+        DbAppend()
+        FieldPut(1, rowNumber)
+        FieldPut(2, rowNumber * 3)
+    NEXT
+    DbSelectArea("pt_seek")
+    IF !DbCreateOrder("IdTag",, "Id")
+        THROW Exception{"Failed to create PointEqualitySeek index"}
+    ENDIF
+    OrdSetFocus(0)
+
+    LOCAL query := "SELECT COUNT(*) AS Matches FROM pt_seek WHERE Id = 17500 INTO CURSOR PtSeekResult" AS STRING
+    ReportBenchmark(query, "PtSeekResult", warmups, iterations, ;
+        { => VerifyResultCount(1) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 1) })
+    DbCloseArea("pt_seek")
+    RETURN
+
+FUNCTION NotDeletedFilteredSeekBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    LOCAL savedDeleted := SetDeleted() AS LOGIC
+    TRY
+        CREATE CURSOR nd_seek (Id I, Val I)
+        FOR LOCAL rowNumber := 1 AS INT TO 20000
+            DbAppend()
+            FieldPut(1, rowNumber)
+            FieldPut(2, rowNumber * 3)
+            IF rowNumber % 10 == 0
+                DbDelete()
+            ENDIF
+        NEXT
+        DbSelectArea("nd_seek")
+        OrdCondSet("!DELETED()", {|| !Deleted()})
+        IF !DbCreateOrder("IdNoDel",, "Id")
+            THROW Exception{"Failed to create FOR !DELETED() index"}
+        ENDIF
+        OrdCondSet()
+        OrdSetFocus(0)
+        SetDeleted(TRUE)
+
+        LOCAL query := "SELECT COUNT(*) AS Matches FROM nd_seek WHERE Id = 17505 INTO CURSOR NdSeekResult" AS STRING
+        ReportBenchmark(query, "NdSeekResult", warmups, iterations, ;
+            { => VerifyResultCount(1) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 1) })
+        DbCloseArea("nd_seek")
+    FINALLY
+        SetDeleted(savedDeleted)
+    END TRY
+    RETURN
+
+FUNCTION WideTableInsertBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR samples := List<REAL8>{iterations}
+    VAR timer := Stopwatch{}
+    FOR LOCAL sample := -warmups TO iterations - 1
+        CREATE CURSOR wide_ins (C1 I, C2 I, C3 I, C4 I, C5 I, C6 I, C7 I, C8 I, C9 I, C10 I, ;
+            C11 I, C12 I, C13 I, C14 I, C15 I, C16 I, C17 I, C18 I, C19 I, C20 I)
+        TRY
+            timer:Restart()
+            FOR LOCAL rowNum := 1 AS INT TO 1000
+                INSERT INTO wide_ins (C1, C3, C5, C7, C9, C11, C13, C15, C17, C19) ;
+                    VALUES (rowNum, rowNum + 1, rowNum + 2, rowNum + 3, rowNum + 4, ;
+                            rowNum + 5, rowNum + 6, rowNum + 7, rowNum + 8, rowNum + 9)
+            NEXT
+            timer:Stop()
+            IF RecCount() != 1000
+                THROW Exception{"Unexpected WideTableInsert row count"}
+            ENDIF
+            IF sample >= 0
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        FINALLY
+            DbCloseArea("wide_ins")
+        END TRY
+    NEXT
+    Console.WriteLine(i"  Median {SampleMedian(samples):F3} ms (1000 rows x 20 cols)")
+    RETURN

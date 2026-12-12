@@ -40,6 +40,25 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         internal int _firstOptionalMatchToken = -1;
         internal bool hasMultiKeys => _matchtokens.Length > 0 && _matchtokens[0].RuleTokenType == PPTokenType.MatchRestricted;
         private readonly CSharpParseOptions _options;
+        internal bool CapturesEmbeddedSqlText
+        {
+            get
+            {
+                foreach (var result in _resulttokens)
+                {
+                    if (!result.IsToken)
+                        return false;
+                    if (string.IsNullOrWhiteSpace(result.Token.Text) || result.Token.Text.Trim() == ";")
+                        continue;
+
+                    return result.Token.Text.ToUpperInvariant() is
+                        "__SQLSELECT" or "__SQLUPDATE" or "__SQLDELETE" or "__SQLINSERTFROMSQL" or
+                        "__SQLCREATETABLE" or "__SQLCREATECURSOR" or "__SQLCREATEVIEW" or "__SQLALTERTABLE";
+                }
+                return false;
+            }
+        }
+
         internal PPUDCType Type { get { return _type; } }
         internal bool isCommand => _type == PPUDCType.Command || _type == PPUDCType.XCommand || _type == PPUDCType.YCommand;
 
@@ -1211,6 +1230,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             FIELD-><fldN> := <valN>]  }, __EBCB(<for>), __EBCB(<whl>), <nxt>, <rcd>, <.rst.>)
 
                      **/
+                    if (mchild.IsOptional && iChild < optional.Length - 1)
+                    {
+                        // An optional child that is not there, followed by other children, such as [TO] in
+                        // SET RELATION [TO <key1> INTO <(alias1)> [, [TO] <keyn> INTO <(aliasn)>]]:
+                        // skip it and match the next children (TO a INTO b, c INTO d).
+                        iChild += 1;
+                        continue;
+                    }
                     if (!mchild.IsOptional && !wasmatched)
                     {
                         // the comma is not optional. But do not mark the comma as not found when there no repeat group at all

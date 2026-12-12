@@ -1,4 +1,4 @@
-///////////////////////////////////////////////////////////////////////////
+﻿///////////////////////////////////////////////////////////////////////////
 // FoxProCmd.xh
 //
 // XSharp FoxPro Preprocessor Directives
@@ -33,6 +33,15 @@
 // __TextEnd has to be marked with NeedsAccessToLocals() to make sure it can
 // expand LOCAL variables.
 
+// TEXT without TO: the lines go to the TEXTMERGE output (the screen, the file in _TEXT and the
+// SET TEXTMERGE TO MEMVAR variable). __TextOutEnd writes that variable, so it needs write access to locals.
+#xcommand  TEXT [<tm:TEXTMERGE>] [<noshow:NOSHOW>] [FLAGS <flags>] [PRETEXT <expression> ]      ;
+      =>  __TextInit( iif(<.tm.>,TRUE, SetTextMerge()), <.noshow.>, iif(<.flags.>, <!flags!>, 0), <!expression!>  ) ;;
+      #if <.tm.> .and. ! __MEMVAR__  ;;
+      #error TEXTMERGE support requires the /memvar compiler option ;;
+      #endif ;;
+      #text __TextOutLine, __TextOutEnd
+
 #xcommand  TEXT TO <varname> [<tm:TEXTMERGE>] [<noshow:NOSHOW>] [FLAGS <flags>] [PRETEXT <expression> ]      ;
       =>  __TextInit( iif(<.tm.>,TRUE, SetTextMerge()), <.noshow.>, iif(<.flags.>, <!flags!>, 0), <!expression!>  ) ;;
       #if <.tm.> .and. ! __MEMVAR__  ;;
@@ -47,8 +56,23 @@
       #endif ;;
       #text += <varname>, ,__TextLine  , __TextEnd
 
-// todo
-// SET TEXTMERGE [TO [FileName] MEMVAR VarName [ADDITIVE]]
+// SET TEXTMERGE [ON | OFF] [TO [FileName | MEMVAR VarName] [ADDITIVE]] [WINDOW WindowName] [SHOW | NOSHOW]
+// is in FoxProSet.xh
+
+// ERASE FileName [RECYCLE | NORECYCLE] and DELETE FILE FileName [RECYCLE | NORECYCLE]
+// The file name may contain the wildcards * and ?.
+// The clause may also come from a macro: ERASE (cFile) &cClause. The file name must then be in parentheses,
+// otherwise (cFile) &cClause is read as one expression with the bitwise & operator.
+// These are #xcommand rules: the generic ERASE and DELETE FILE rules in XSharpDefs.xh are #xcommand rules too,
+// and #command rules are only tried after the #xcommand rules (they are found with the first 4 letters).
+#xcommand ERASE <(file)>                          => __VFPErase( <(file)>, .F. )
+#xcommand ERASE <(file)> RECYCLE                  => __VFPErase( <(file)>, .T. )
+#xcommand ERASE <(file)> NORECYCLE                => __VFPErase( <(file)>, .F. )
+#xcommand ERASE ( <file> ) &<clause>              => __VFPErase( <file>, <clause> )
+#xcommand DELETE FILE <(file)>                    => __VFPErase( <(file)>, .F. )
+#xcommand DELETE FILE <(file)> RECYCLE            => __VFPErase( <(file)>, .T. )
+#xcommand DELETE FILE <(file)> NORECYCLE          => __VFPErase( <(file)>, .F. )
+#xcommand DELETE FILE ( <file> ) &<clause>        => __VFPErase( <file>, <clause> )
 
 // We ignore the SET BELL TO <file> command since we do not support WAV
 #command SET BELL TO [<*any*>] =>
@@ -73,21 +97,26 @@
 #translate __FOXFIELDS__ EXCEPT <%exclude%>  LIKE <%include%>   => ;
            __FOXFIELDS__ LIKE <include>    EXCEPT <exclude>
 
+// The FIELDS, BLANK and MEMO clauses may come before or after TO, NAME and MEMVAR
+// (the FIELDS rule at the end of this file moves FIELDS to the end of the command).
+// The preprocessor accepts optional clauses in any order only at the end of a rule, so before TO, NAME and MEMVAR
+// MEMO has a second place, to accept both MEMO BLANK and BLANK MEMO.
+
 // scatter to array
-#command SCATTER [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<blank: BLANK>] [<memo: MEMO>] TO <arrayName> ;
-          => <arrayName> := __ScatterArray( <arrayName>, iif( <.fldlist.>, <!fldlist!>, <!fldwild!>), <.blank.>, <.memo.> )
+#command SCATTER [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<memo0: MEMO>] [<blank: BLANK>] [<memo: MEMO>] TO <arrayName> [<blank2: BLANK>] [<memo2: MEMO>] [__FOXLIST__ <fldlist2>] [__FOXWILD__ <fldwild2> ] ;
+          => <arrayName> := __ScatterArray( <arrayName>, IIF( <.fldlist.>, <!fldlist!>, IIF( <.fldwild.>, <!fldwild!>, IIF( <.fldlist2.>, <!fldlist2!>, <!fldwild2!>))), <.blank.> .OR. <.blank2.>, <.memo0.> .OR. <.memo.> .OR. <.memo2.> )
 
 // Note that the objectName parameter is passed as a string because objectName may not have been created yet (when it is a MEMVAR).
 // For SCATTER NAME to work with LOCALS and the ADDITIVE clause we have marked __ScatterObject with the
 // attribute that it needs access to locals
 
-#command SCATTER [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<blank: BLANK>] NAME <objectName> [<add: ADDITIVE>] [<memo: MEMO>] ;
-          => <objectName> := __ScatterObject( IIF( <.fldlist.>, <!fldlist!>, <!fldwild!>), <.blank.> , <"objectName">,  <.add.>, <.memo.>)
+#command SCATTER [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<memo0: MEMO>] [<blank: BLANK>] [<memo: MEMO>] NAME <objectName> [<add: ADDITIVE>] [<blank2: BLANK>] [<memo2: MEMO>] [__FOXLIST__ <fldlist2>] [__FOXWILD__ <fldwild2> ] ;
+          => <objectName> := __ScatterObject( IIF( <.fldlist.>, <!fldlist!>, IIF( <.fldwild.>, <!fldwild!>, IIF( <.fldlist2.>, <!fldlist2!>, <!fldwild2!>))), <.blank.> .OR. <.blank2.>, <"objectName">,  <.add.>, <.memo0.> .OR. <.memo.> .OR. <.memo2.>)
 
 
 // SCATTER MemVar must be last. DO NOT USE TO MEMBER !
-#command SCATTER [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<blank: BLANK>] [<memo: MEMO>] MEMVAR ;
-          =>  __ScatterMemVar( IIF( <.fldlist.>, <!fldlist!>, <!fldwild!>), <.blank.>, <.memo.> )
+#command SCATTER [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<memo0: MEMO>] [<blank: BLANK>] [<memo: MEMO>] MEMVAR [<blank2: BLANK>] [<memo2: MEMO>] [__FOXLIST__ <fldlist2>] [__FOXWILD__ <fldwild2> ] ;
+          =>  __ScatterMemVar( IIF( <.fldlist.>, <!fldlist!>, IIF( <.fldwild.>, <!fldwild!>, IIF( <.fldlist2.>, <!fldlist2!>, <!fldwild2!>))), <.blank.> .OR. <.blank2.>, <.memo0.> .OR. <.memo.> .OR. <.memo2.> )
 
 
 #command GATHER FROM <arrayName> [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<memo: MEMO>]  ;
@@ -198,6 +227,38 @@
          [<noopt: NOOPTIMIZE>]                                          ;
       => <xvar> := __VfpCount( <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.> )
 
+// CALCULATE <list> [ALL | NEXT n | RECORD n | REST] [FOR ..] [WHILE ..] [TO <vars> | TO ARRAY <arr>]
+//           [NOOPTIMIZE] [IN <area>]
+// VFP only accepts the aggregate functions below as items of the list. Each item is marked with
+// __VFPCALC_, and the #translate rules turn it into {cName, {|| <expr>} [, nRate, nInitial]}, so the names
+// do not clash with functions such as MAX() and MIN(). The results are returned in the order of the list.
+#translate __VFPCALC_ SUM( <x> )            => {"SUM", {|| <x>}}
+#translate __VFPCALC_ AVG( <x> )            => {"AVG", {|| <x>}}
+#translate __VFPCALC_ CNT( )                => {"CNT", NIL}
+#translate __VFPCALC_ MAX( <x> )            => {"MAX", {|| <x>}}
+#translate __VFPCALC_ MIN( <x> )            => {"MIN", {|| <x>}}
+#translate __VFPCALC_ STD( <x> )            => {"STD", {|| <x>}}
+#translate __VFPCALC_ VAR( <x> )            => {"VAR", {|| <x>}}
+#translate __VFPCALC_ NPV( <r>, <x> )       => {"NPV", {|| <x>}, <r>, 0}
+#translate __VFPCALC_ NPV( <r>, <x>, <i> )  => {"NPV", {|| <x>}, <r>, <i>}
+
+#command CALCULATE <x1> [, <xn>]                                         ;
+         [ALL]                                                          ;
+         [<rest:REST>]                                                  ;
+         [NEXT <nnext>]                                                 ;
+         [RECORD <rec>]                                                 ;
+         [FOR <lfor>]                                                   ;
+         [WHILE <lwhile>]                                               ;
+         [TO ARRAY <arr>]                                               ;
+         [TO <v1> [, <vN>]]                                             ;
+         [<noopt: NOOPTIMIZE>]                                          ;
+         [IN <area>]                                                    ;
+      => [<arr> := ] __VfpCalculate( <arr>,                             ;
+               { __VFPCALC_ <x1> [, __VFPCALC_ <xn>] },                 ;
+               <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>, <(area)> ) ;
+       [; <v1> := __VfpCalculateResult() ]                              ;
+       [; <vN> := __VfpCalculateResult() ]
+
 // SUM / AVERAGE — the VO rules in dbcmd.xh never update _TALLY. Copied here
 // because a UDC cannot wrap another one; the only change is the last line.
 #command SUM  <x1> [, <xn>]                                             ;
@@ -268,7 +329,13 @@
 
 #xcommand WAIT CLEAR => __VfpWaitClear()
 
+// The message may also come after the WINDOW and NOWAIT clauses: WAIT WINDOW NOWAIT cMessage
+// (NOCLEAR is matched before the message, so WAIT WINDOW NOWAIT NOCLEAR is not read as a message)
+#xcommand WAIT [<win:WINDOW> [AT <nRow>, <nCol>]] NOWAIT [<nclr:NOCLEAR>] <msg> [<nclr2:NOCLEAR>] [TIMEOUT <secs>] ;
+    => __VfpWait(<msg>, <.win.>, <!nRow!>, <!nCol!>, TRUE, <.nclr.> .OR. <.nclr2.>, <!secs!>)
+
 // Commands with IN clause, commands without are defined in DBCMD.XH
+#command APPEND BLANK => __VfpAppendBlank()
 
 #command REINDEX           IN <(a)>          => (<(a)>) -> (OrdListRebuild())
 #command SET ORDER TO <n>  IN <(a)>          => (<(a)>) -> (DbSetOrder( <n> ))  // No overload with area param
@@ -277,7 +344,9 @@
 #command PACK              IN  <(a)>                      => (<(a)>) -> (DbPack())
 #command ZAP               IN  <(a)>                      => (<(a)>) -> (DbZap())
 #command COMMIT            IN  <(a)>                    => (<(a)>) -> (DbCommit())
-#command UNLOCK [RECORD <rcd>] IN  <(a)>    => (<(a)>) -> (DbUnLock(<rcd>))
+#command UNLOCK IN <(a)>                    => (<(a)>) -> (DbUnLock())
+#command UNLOCK RECORD <rcd>                => __VfpUnlockRecord(<rcd>)
+#command UNLOCK RECORD <rcd> IN <(a)>       => __VfpUnlockRecord(<rcd>, <(a)>)
 
 #command GOTO <n>  		   IN <(a)>     => (<(a)>)->(DbGoto(<n>))
 #command GO [RECORD] <n>   IN <(a)>     => (<(a)>)->(DbGoto(<n>))
@@ -311,7 +380,7 @@
          IN <(a)>                                                       ;
                                                                         ;
       => (<(a)>)->(DbEval(                                              ;
-                 {||DbAutoLock(), __FieldSet(<(f1)>,<x1>) [, __FieldSet(<(fn)>, <xn>)], DbAutoUnLock()},    ;
+                 {|| __VfpReplaceRow({|| __VfpFieldSet(<(f1)>,<x1>) [, __VfpFieldSet(<(fn)>, <xn>)] }) }, ;
                  <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>;
                )); _TALLY := RuntimeState.Tally
 
@@ -331,10 +400,7 @@
            [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
            [<REST:REST>] [<noopt:NOOPTIMIZE>] [all]                           ;
         => DbEval(                                                             ;
-               {|| DbAutoLock(),                                               ;
-                   __FieldSet(<(f1)>, <x1>)                                   ;
-                   [, __FieldSet(<(fn)>, <xn>)],                              ;
-                   DbAutoUnLock() },                                          ;
+               {|| __VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <x1>) [, __VfpFieldSet(<(fn)>, <xn>)] }) }, ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              ); _TALLY := RuntimeState.Tally
 
@@ -343,9 +409,7 @@
            [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
            [<REST:REST>] [<noopt:NOOPTIMIZE>] [ALL]                           ;
         => DbEval(                                                             ;
-               {|| DbAutoLock(),                                               ;
-                   __FieldSetAdd(<(f1)>, <x1>, .T.),                          ;
-                   DbAutoUnLock() },                                          ;
+               {|| __VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <x1>) }) }, ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              ); _TALLY := RuntimeState.Tally
 
@@ -353,22 +417,18 @@
 // Note: no nested optional ADDITIVE inside the repeated clause: the preprocessor
 // drops the whole output repetition when the nested marker has no matches
 #command REPLACE <(f1)> WITH <v1> [, <(fn)> WITH <vN>]                     ;
-      => DbAutoLock(); __FieldSet(<(f1)>, <v1>)                            ;
-         [; __FieldSet(<(fn)>, <vN>)]; DbAutoUnLock(); _TALLY := 1
+      => __VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]}); _TALLY := 1
 
 // Single record, single field with ADDITIVE — current record only
 #command REPLACE <(f1)> WITH <v1> ADDITIVE                                 ;
-      => DbAutoLock(); __FieldSetAdd(<(f1)>, <v1>, .T.); DbAutoUnLock(); _TALLY := 1
+      => __VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <v1>)}); _TALLY := 1
 
 // Scoped REPLACE IN workarea
 #command REPLACE <(f1)> WITH <x1> [, <(fn)> WITH <xn>]                        ;
            [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
            [<REST:REST>] IN <(a)> [<noopt:NOOPTIMIZE>] [ALL]                ;
         => (<(a)>)->(DbEval(                                              ;
-               {|| DbAutoLock(),                                               ;
-                   __FieldSet(<(f1)>, <x1>)                                   ;
-                   [, __FieldSet(<(fn)>, <xn>)],                              ;
-                   DbAutoUnLock() },                                          ;
+               {|| __VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <x1>) [, __VfpFieldSet(<(fn)>, <xn>)] }) }, ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              )); _TALLY := RuntimeState.Tally
 
@@ -377,9 +437,7 @@
            [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
            [<REST:REST>] IN <(a)> [<noopt:NOOPTIMIZE>] [all]                ;
         => (<(a)>)->(DbEval(                                              ;
-               {|| DbAutoLock(),                                               ;
-                   __FieldSetAdd(<(f1)>, <x1>, .T.),                          ;
-                   DbAutoUnLock() },                                          ;
+               {|| __VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <x1>) }) }, ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              )); _TALLY := RuntimeState.Tally
 
@@ -473,19 +531,15 @@
 // Single record operations with IN Clause
 #command REPLACE <(f1)> WITH <v1> [, <(fN)> WITH <vN> ]                 ;
           IN  <(a)>                                             ;
-         => DbAutoLockArea(<(a)>), __FieldSetWa(<(a)>, <(f1)>,<v1>) [,__FieldSetWa(<(a)>,<(fn)>,<vN>)], DbAutoUnLockArea(<(a)>); _TALLY := 1
+         => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>,<v1>) [, __VfpFieldSet(<(fn)>,<vN>)]})); _TALLY := 1
 
 // Single record REPLACE IN workarea — current record only (VFP default)
 #command REPLACE <(f1)> WITH <v1> [, <(fn)> WITH <vN>] IN <(a)>            ;
-      => DbAutoLockArea(<(a)>),                                            ;
-         (<(a)>)->(__FieldSet(<(f1)>, <v1>) [, __FieldSet(<(fn)>, <vN>)]), ;
-         DbAutoUnLockArea(<(a)>); _TALLY := 1
+      => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]})); _TALLY := 1
 
 // Single record, single field with ADDITIVE, IN workarea — current record only
 #command REPLACE <(f1)> WITH <v1> ADDITIVE IN <(a)>                        ;
-      => DbAutoLockArea(<(a)>),                                            ;
-         (<(a)>)->(__FieldSetAdd(<(f1)>, <v1>, .T.)),                      ;
-         DbAutoUnLockArea(<(a)>); _TALLY := 1
+      => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <v1>)})); _TALLY := 1
 
 #command DELETE IN <(a)> => (<(a)>)->(__VfpDeleteRecord())
 #command DELETE => __VfpDeleteRecord()
@@ -617,6 +671,12 @@
 
 #command END SCAN => DbContinue(); ENDDO
 #command ENDSCAN => DbContinue(); ENDDO
+
+// FOR EACH .. FOXOBJECT: in VFP the clause makes the loop variable a VFP object instead of a COM object;
+// it has no meaning in X#, so it is dropped. FOR EACH m.<var>: the m. prefix is dropped (the loop
+// variable is always a variable).
+#command FOR EACH <x> IN <c> FOXOBJECT          => FOR EACH <x> IN <c>
+#command FOR EACH M.<x> IN <c> [FOXOBJECT]      => FOR EACH <x> IN <c>
 
 
 #command COPY TO ARRAY <arrayName>   ;

@@ -101,10 +101,11 @@ FUNCTION IsExclusive( uArea, nType) AS LOGIC CLIPPER
 
     VAR nOldArea := RuntimeState.CurrentWorkarea
     RuntimeState.CurrentWorkarea := nArea
-
-    VAR lResult := !(LOGIC) DbInfo(DBI_SHARED)
-    RuntimeState.CurrentWorkarea := nOldArea
-    RETURN lResult
+    TRY
+        RETURN !(LOGIC) DbInfo(DBI_SHARED)
+    FINALLY
+        RuntimeState.CurrentWorkarea := nOldArea
+    END TRY
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/isreadonly/*" />
 [FoxProFunction("ISREADONLY", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -122,11 +123,11 @@ FUNCTION IsReadOnly( uArea ) AS LOGIC CLIPPER
 
     VAR nOldArea := RuntimeState.CurrentWorkarea
     RuntimeState.CurrentWorkarea := nArea
-
-    VAR lResult := (LOGIC) DbInfo(DBI_READONLY)
-    RuntimeState.CurrentWorkarea := nOldArea
-
-    RETURN lResult
+    TRY
+        RETURN (LOGIC) DbInfo(DBI_READONLY)
+    FINALLY
+        RuntimeState.CurrentWorkarea := nOldArea
+    END TRY
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/isrlocked/*" />
 [FoxProFunction("ISRLOCKED", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -297,43 +298,57 @@ FUNCTION IndexSeek( eExpression , lMovePointer , uArea, uIndex) AS LOGIC CLIPPER
 
     VAR nOldArea := RuntimeState.CurrentWorkarea
     VAR lResult := FALSE
-    RuntimeState.CurrentWorkarea := nOldArea
+    RuntimeState.CurrentWorkarea := nArea
     TRY
+        IF !Used()
+            RETURN FALSE
+        ENDIF
         VAR cOldOrder := ""
         VAR cOldBag := ""
         VAR lChangeOrder := FALSE
-
-        IF !IsNil(uIndex)
-            cOldOrder := OrdName()
-            cOldBag := ""
-            OrdSetFocus(uIndex)
-            lChangeOrder := TRUE
-        ENDIF
-
         LOCAL nOldRecno := 0 AS DWORD
         VAR lWasBof := FALSE
+        VAR lWasEof := FALSE
 
         IF !lMovePointer
             nOldRecno := RecNo()
             lWasBof := Bof()
+            lWasEof := Eof()
         ENDIF
 
-        lResult := DbSeek(eExpression)
+        IF !IsNil(uIndex)
+            cOldOrder := OrdName()
+            cOldBag := OrdBagName()
+            OrdSetFocus(uIndex)
+            lChangeOrder := TRUE
+        ENDIF
 
-        IF !lMovePointer
-            IF lWasBof
-                DbGoTop()
-                IF RecCount() > 0
-                    DbSkip(-1)
+        TRY
+            lResult := DbSeek(eExpression)
+        FINALLY
+            IF lChangeOrder
+                IF String.IsNullOrEmpty(cOldOrder)
+                    OrdSetFocus(0)
+                ELSE
+                    OrdSetFocus(cOldOrder, cOldBag)
                 ENDIF
-            ELSE
-                DbGoto(nOldRecno)
             ENDIF
-        ENDIF
-
-        IF lChangeOrder
-            OrdSetFocus(cOldOrder, cOldBag)
-        ENDIF
+            IF !lMovePointer
+                IF lWasBof
+                    DbGoTop()
+                    IF RecCount() > 0
+                        DbSkip(-1)
+                    ENDIF
+                ELSEIF lWasEof
+                    DbGoBottom()
+                    IF RecCount() > 0
+                        DbSkip(1)
+                    ENDIF
+                ELSE
+                    DbGoto(nOldRecno)
+                ENDIF
+            ENDIF
+        END TRY
     FINALLY
         RuntimeState.CurrentWorkarea := nOldArea
     END TRY
@@ -377,9 +392,8 @@ INTERNAL FUNCTION _GetWorkareaCargo(nArea AS DWORD) AS _WorkareaCargo
 
 INTERNAL FUNCTION _GetFldStateFromCargo(nArea AS DWORD, nField AS INT) AS BYTE
     VAR cargo := _GetWorkareaCargo(nArea)
-    LOCAL b as BYTE
-    if cargo:fldState:TryGetValue(nField, OUT b)
-        return b
+    IF cargo:fldState:TryGetValue(nField, OUT VAR b)
+        RETURN b
     ENDIF
     RETURN 1
 
@@ -411,22 +425,27 @@ INTERNAL STATIC CLASS _CursorPropDefaults
     END CONSTRUCTOR
 
     INTERNAL STATIC METHOD GetDefault(prop AS CursorProperty) AS OBJECT
-        LOCAL result AS OBJECT
-        IF _defaults:TryGetValue(prop, OUT result)
-            return result
+        IF RuntimeState.DataSession != NULL .AND. ;
+           RuntimeState.DataSession:TryGetCursorPropertyDefault(prop, OUT VAR sessionVal)
+            RETURN sessionVal
+        ENDIF
+        IF _defaults:TryGetValue(prop, OUT VAR result)
+            RETURN result
         ENDIF
         RETURN NIL
     END METHOD
 
     INTERNAL STATIC METHOD SetDefault(prop AS CursorProperty, oValue AS OBJECT) AS VOID
-        _defaults[prop] := oValue
+        IF RuntimeState.DataSession != NULL
+            RuntimeState.DataSession:SetCursorPropertyDefault(prop, oValue)
+        ENDIF
+        RETURN
     END METHOD
 END CLASS
 
 INTERNAL FUNCTION _GetCursorProp(nArea AS DWORD, prop AS CursorProperty) AS OBJECT
     VAR cargo := _GetWorkareaCargo(nArea)
-    LOCAL result AS OBJECT
-    if cargo:cursorProps:TryGetValue(prop, OUT result)
+    IF cargo:cursorProps:TryGetValue(prop, OUT VAR result)
         RETURN result
     ENDIF
 
@@ -532,6 +551,10 @@ FUNCTION CursorGetProp(cProperty, uArea) AS USUAL CLIPPER
         CASE CursorProperty.SourceName
             RETURN DbInfo(DBI_FULLPATH)
         CASE CursorProperty.Database
+            VAR oRdd := RuntimeState.Workareas:GetRDD(nArea)
+            IF oRdd IS IDbCatalogLink VAR link
+                RETURN link:CatalogName ?? ""
+            ENDIF
             RETURN ""
         CASE CursorProperty.SQL
             RETURN ""
@@ -573,21 +596,29 @@ FUNCTION KeyMatch(eIndexKey , nIndexNumber , uArea)  AS LOGIC CLIPPER
         VAR nOldRec := RecNo()
         VAR cOldOrder := ""
         VAR cOldBag := ""
+        VAR lChangeOrder := FALSE
         VAR lResult := FALSE
 
         IF !IsNil(nIndexNumber)
             cOldOrder := OrdName()
             cOldBag := OrdBagName()
             OrdSetFocus(nIndexNumber)
+            lChangeOrder := TRUE
         ENDIF
 
-        DbSeek(eIndexKey)
-        lResult := Found()
-
-        IF !IsNil(nIndexNumber)
-            OrdSetFocus(cOldOrder, cOldBag)
-        ENDIF
-        DbGoto(nOldRec)
+        TRY
+            DbSeek(eIndexKey)
+            lResult := Found()
+        FINALLY
+            IF lChangeOrder
+                IF String.IsNullOrEmpty(cOldOrder)
+                    OrdSetFocus(0)
+                ELSE
+                    OrdSetFocus(cOldOrder, cOldBag)
+                ENDIF
+            ENDIF
+            DbGoto(nOldRec)
+        END TRY
 
         RETURN lResult
     }, false, __FUNCTION__, 3)
@@ -617,8 +648,7 @@ END FUNCTION
 [FoxArrayInputParameter(1)];
 [FoxProFunction("ATAGINFO", FoxFunctionCategory.Database, FoxEngine.WorkArea, ;
     FoxFunctionStatus.Partial, FoxCriticality.High, ;
-    "PRIMARY tags are reported as CANDIDATE and BINARY tags as REGULAR: the first lives in the DBC and the second in the tag " + ;
-    "signature byte, and the RDD exposes neither")];
+    "BINARY tags are reported as REGULAR")];
 FUNCTION ATagInfo (ArrayName AS USUAL, cCDXName := NIL AS USUAL, uArea := NIL AS USUAL) AS INT
     LOCAL aFoxArray AS __FoxArray
     LOCAL nArea AS DWORD
@@ -680,7 +710,10 @@ INTERNAL STATIC CLASS FoxTagInfo
         RETURN aTags:Count
 
     INTERNAL STATIC METHOD TypeName(cTag AS STRING) AS STRING
-        IF (LOGIC) DbOrderInfo(DBOI_CUSTOM, NIL, cTag)
+        IF (LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_PRIMARY, NIL, cTag)
+            RETURN "PRIMARY"
+        ENDIF
+        IF (LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CANDIDATE, NIL, cTag)
             RETURN "CANDIDATE"
         ENDIF
         IF (LOGIC) DbOrderInfo(DBOI_UNIQUE, NIL, cTag)

@@ -25,13 +25,13 @@
 // SQL Create Commands
 #command CREATE <tbl:TABLE,DBF> <*clauses*>                 => __SqlCreateTable(<"udc">)
 #command CREATE CURSOR <*clauses*>                          => __SqlCreateCursor(<"udc">)
-#command CREATE [SQL] VIEW <(cView)> [<remote:REMOTE>] ;
-    [CONNECTION <(cConn)>] [<share:SHARE>] ;
-    [AS  <*sqlstatement*>]                                  => __NOFOXPROSQL__ <(udc)> //  XSharp.RDD.Dbc.CreateView( <(cView)>, <cConn>, <.remote.>, <.share.>, <(sqlstatement)>)
+#command CREATE [SQL] VIEW <*clauses*>                     => __SqlCreateView(<"udc">)
 
 // SQL Drop Commands
-#command DROP TABLE <*clauses*>                             => __NOFOXPROSQL__ <(udc)> // __SqlDropTable(<"udc">)
-#command DROP VIEW <*clauses*>                              => __NOFOXPROSQL__ <(udc)> // __SqlDropView(<"udc">)
+// Precedence: most-specific forms defined last = tried first.
+#command DROP TABLE <(table)>                               => __SqlDropTable(__SqlResolveName(<"table">))
+#command DROP TABLE <(table)> RECYCLE                       => __SqlDropTable(__SqlResolveName(<"table">), .T.)
+#command DROP VIEW <(view)>                                 => __SqlDropView(__SqlResolveName(<"view">))
 
 
 // DML Commands
@@ -41,67 +41,69 @@
 
 #command INSERT [INTO] [<*any*>] => #error <(udc)> : Missing FROM or VALUES clause
 
-#command INSERT INTO <(table)> FROM MEMVAR => ;
-    __SqlInsertMemVar(<"table"> )
+// Database-qualified DBC table targets. Keep this before the general name rules.
+#command INSERT INTO <(database)>!<(table)> ( <(f1)> [, <(fn)> ] ) VALUES ( <(v1)> [, <(vn)> ] ) => ;
+    __SqlInsertValues(__SqlResolveDbcInsertTarget(<"database">, <"table">), ;
+        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, { <v1> [, <vn> ] })
 
-#command INSERT INTO <(table)> [( <(f1)> [, <(fn)> ] )]  VALUES (  <(v1)> [, <(vn)> ] )     => ;
-    __SqlInsertValues(<"table"> , { <"f1"> [, <"fn"> ] },  { <v1> [, <vn> ] } )
+#command INSERT INTO <(table)> FROM MEMVAR => ;
+    __SqlInsertMemVar(__SqlResolveName(<"table">) )
+
+#command INSERT INTO <(table)> VALUES ( <(v1)> [, <(vn)> ] ) => ;
+    __SqlInsertValues(__SqlResolveName(<"table">) , {}, { <v1> [, <vn> ] } )
+
+#command INSERT INTO <(table)> ( <(f1)> [, <(fn)> ] ) VALUES ( <(v1)> [, <(vn)> ] ) => ;
+    __SqlInsertValues(__SqlResolveName(<"table">) , { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, { <v1> [, <vn> ] } )
 
 #command INSERT INTO <(table)>  FROM ARRAY <ArrayName>   => ;
-    __SqlInsertFromArray( <"table">,  <ArrayName>)
+    __SqlInsertFromArray( __SqlResolveName(<"table">),  <ArrayName>)
 
 #command INSERT INTO <(table)> FROM NAME <ObjectName>   => ;
-    __SqlInsertFromObject(<"table"> , <ObjectName> )
+    __SqlInsertFromObject(__SqlResolveName(<"table">) , <ObjectName> )
 
-#command INSERT INTO <(table)> [( <(f1)> [, <(fn)> ] )] <s:SELECT> <*moreclauses*>   => ;
-    __NOFOXPROSQL__ "SELECT Clause not yet available for INSERT command"`  // __SqlInsertFromSQL(<"udc">, <"table"> , { <"f1"> [, <"fn"> ] },  <"s">+" "+<"moreclauses"> )
+#command INSERT INTO <(table)> <s:SELECT> <*moreclauses*> => ;
+    __SqlInsertFromSQL(<"udc">, __SqlResolveName(<"table">) , {}, <"s">+" "+<"moreclauses"> )
 
-// SQL Delete, mapped to normal delete. DELETE - SQL always works on the whole
-// table, so the scope is ALL: without the WHERE clause every record is deleted,
-// with it every record that matches. Without ALL, DELETE FROM <table> would fall
-// into the single record DELETE IN <table> rule and delete the current record only.
-// ALL goes after the FOR clause because the scoped DELETE ... IN rule does not
-// accept it in front of FOR. _TALLY counts the rows that matched, the already
-// deleted ones included.
-#command DELETE [<*clauses*>] WHERE [<*moreclauses*>] => DELETE <clauses> FOR <moreclauses>
-#command DELETE <*target*> FROM <(a)> [<*clauses*>] => DELETE <clauses> ALL IN <target> ; _TALLY := RuntimeState.Tally
-#command DELETE FROM <(a)> [<*clauses*>] => DELETE <clauses> ALL IN <a> ; _TALLY := RuntimeState.Tally
+#command INSERT INTO <(table)> ( <(f1)> [, <(fn)> ] ) <s:SELECT> <*moreclauses*> => ;
+    __SqlInsertFromSQL(<"udc">, __SqlResolveName(<"table">) , { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, <"s">+" "+<"moreclauses"> )
 
-// Delete with Join or Subselect is not supported
-#command DELETE [<*clauses*>] <s:SELECT,JOIN> <*moreclauses*> => __NOFOXPROSQL__ <(udc)>
+// A parenthesized target followed by a column list needs distinct match markers.
+#command INSERT INTO ( <nameExpr> ) ( <(f1)> [, <(fn)> ] ) VALUES ( <(v1)> [, <(vn)> ] ) => ;
+    __SqlInsertValues(__SqlResolveName("(" + <"nameExpr"> + ")"), ;
+        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, { <v1> [, <vn> ] })
 
+#command INSERT INTO ( <nameExpr> ) ( <(f1)> [, <(fn)> ] ) <s:SELECT> <*moreclauses*> => ;
+    __SqlInsertFromSQL(<"udc">, __SqlResolveName("(" + <"nameExpr"> + ")"), ;
+        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, <"s">+" "+<"moreclauses">)
 
-#command UPDATE <(a)> SET <(f1)> = <x1> [, <(fn)> = <xn>]               ;
-         [WHERE <lfor>]                                                   ;
-      => (<(a)>)->(DbEval(                                              ;
-                 {||DbAutoLock(), __FieldSet(<(f1)>,<x1>) [, __FieldSet(<(fn)>, <xn>)], DbAutoUnLock()},    ;
-                 <{lfor}>))
+#command INSERT INTO & <nameVar> [.] ( <(f1)> [, <(fn)> ] ) VALUES ( <(v1)> [, <(vn)> ] ) => ;
+    __SqlInsertValues(__SqlResolveName("&" + <"nameVar">), ;
+        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, { <v1> [, <vn> ] })
 
-// Update with Join or Subselect is not supported
-#command UPDATE [<*clauses*>] <x:SELECT,JOIN> <*moreclauses*> => __NOFOXPROSQL__ <(udc)>
+#command INSERT INTO & <nameVar> [.] ( <(f1)> [, <(fn)> ] ) <s:SELECT> <*moreclauses*> => ;
+    __SqlInsertFromSQL(<"udc">, __SqlResolveName("&" + <"nameVar">), ;
+        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, <"s">+" "+<"moreclauses">)
 
+// Preserve the X# procedural DELETE WHERE spelling.
+#command DELETE WHERE <*predicate*> => DELETE FOR <predicate>
 
-// SQL Select commands. Separate commands for TO and 3 different INTO variations
+// SQL DELETE may name its target separately from the source list.
+#command DELETE <*target*> FROM <*sources*> => __SqlDelete(<"udc">)
+#command DELETE FROM <*sources*> => __SqlDelete(<"udc">)
 
-#command SELECT <*columnClauses*> FROM <*TableList*>           ;
-    [WITH (BUFFERING = <lExpr> ) ]                             ;
-    [WHERE <*WhereConditions*> ]                               ;
-    [GROUP BY <*ColumnList*> [HAVING <*HavingConditions*>] ]   ;
-    [UNION [ALL] <*SelectCommand*>]                            ;
-    [ORDER BY <*orderByList*>]                                 ;
-    [TO <dest:FILE,PRINTER,SCREEN> <*extraoptions*>]        => ;
-    __NOFOXPROSQL__ <(udc)> //__FoxSqlSelect(<"udc">,<"dest">,<"extraoptions">
+// Explicit JOIN syntax is not accepted by VFP9 for DELETE.
+#command DELETE [<*clauses*>] JOIN <*moreclauses*> => __NOFOXPROSQL__ <(udc)>
 
-#command SELECT <*columnClauses*> FROM <*TableList*>           ;
-    [WITH (BUFFERING = <lExpr> ) ]                             ;
-    [WHERE <*WhereConditions*> ]                               ;
-    [GROUP BY <*ColumnList*> [HAVING <*HavingConditions*>] ]   ;
-    [UNION [ALL] <*SelectCommand*>]                            ;
-    [ORDER BY <*orderByList*>]                                 ;
-    INTO <dest:ARRAY,CURSOR,TABLE> <NAME> ;
-	[<cursoropt:NOFILTER,READWRITE>]  ;
-	[DATABASE <DatabaseName> [NAME <LongName>] ] =>;
-    __NOFOXPROSQL__ <(udc)>  // __FoxSqlSelectSpecial(<"udc">, <(dest)>, <(Name)>, <cursoropt>,<DatabaseName>,<LongName>)
+// Route SQL UPDATE through the embedded runtime.
+#command UPDATE <*tableName*> SET <*setclauses*> => __SqlUpdate(<"udc">)
+
+// SQL Select command
+#command SELECT <*selectbeforefrom*> FROM <*selectafterfrom*> => __SqlSelect(<"udc">)
+
+// Transaction Commands
+#command BEGIN TRANSACTION => __VfpBeginTransaction()
+#command END TRANSACTION   => __VfpEndTransaction()
+#command ROLLBACK          => __VfpRollback()
 
    #endif
 // EOF

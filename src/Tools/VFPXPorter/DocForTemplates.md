@@ -12,13 +12,13 @@ Data\Templates\
   Designer\        — designer partial class (two-file mode)
   Form\            — form partial class (two-file mode)
   SingleFile\      — combined class (one-file mode, container and non-container variants)
-  ReportListener\  — classes derived from ReportListener (no WinForms dependency)
+  NonVisual\       — non-visual classes (Custom, ReportListener): no WinForms dependency
   Menu\            — VFP menu export
   Others\          — application entry point
   Tools\           — support files copied into every project
 ```
 
-Designer, Form, SingleFile and ReportListener contain up to four files assembled in order:
+Designer, Form, SingleFile and NonVisual contain up to four files assembled in order:
 
 | File | Role |
 |------|------|
@@ -75,10 +75,10 @@ Two variants exist within SingleFile:
   `InitTypeNotContainer`, `EndTypeNotContainer`) — for simple objects with no child
   controls. Omits the container-specific infrastructure.
 
-### ReportListener mode
+### Non-visual mode
 
-Items whose class or base class is `ReportListener` use the `ReportListener\` templates
-instead (no WinForms base, no designer).
+Classes based on VFP `Custom` or `ReportListener`, without child objects, use the `NonVisual\` templates
+instead (no WinForms base, no designer). Both runtime classes inherit `XSharp.VFP.Custom`.
 
 ---
 
@@ -205,12 +205,18 @@ No placeholders — content is fixed.
 
 ---
 
-### ReportListener templates (`ReportListener\`)
+### Non-visual class templates (`NonVisual\`)
+
+Used for classes based on VFP `Custom` or `ReportListener` without child objects (`XPorterCtrlForm.IsNonVisualClass`): no WinForms code.
+The constructor only calls `SUPER( InitParamsList )`; the property defaults are assigned in an override of
+`_InitProperties()`, which `XSharp.VFP.Empty` calls before `Init()`, so `Init` sees them as in VFP.
 
 | File | Placeholders |
 |------|--------------|
+| `prefix.prg` | (none) |
 | `StartType.prg` | `<@formName@>`, `<@superName@>`, `<@childsDeclaration@>` |
 | `InitType.prg` | `<@formProps@>`, `<@userdefProps@>`, `<@EventHandlers@>` |
+| `EndType.prg` | (none) |
 
 ---
 
@@ -236,7 +242,7 @@ The template generates **two classes** from a single MNX:
 ### Others (`Others\VFPStart.prg`)
 
 The application entry point (`FUNCTION Start`), written once per project export.
-It creates `_Screen` and `_vfp`, sets the start-up target on `_Screen`, then runs
+It assigns `_Screen` and `_vfp`, sets the start-up target on `_Screen`, then runs
 `Application.Run(_Screen)`. Exactly one of the three placeholders is filled, depending
 on the PJX main item:
 
@@ -246,13 +252,10 @@ on the PJX main item:
 | `<@startform@>` | a form | `ClassNamePrefix` + form name — launched as `StartForm` |
 | `<@startmenu@>` | a `.mnx` | `ClassNamePrefix` + menu name — launched as `StartMenu` |
 
-Fixed globals emitted unconditionally:
-
-```xsharp
-GLOBAL _Screen AS XSharp.VFP.UI.MainWindow
-GLOBAL _vfp   AS XSharp.VFP.UI.Application
-GLOBAL _MSYSMENU AS XSharp.VFP.UI.Menu
-```
+`_Screen`, `_vfp` and `_MSYSMENU` are not declared here: they are `GLOBAL`s of the runtime
+(`XSharp.VFP.UI`, `SystemVariables.prg`), so the exported class libraries see the same variables.
+Do not declare them again in a project: such a `GLOBAL` would hide the runtime one, and the libraries
+would see `NULL`.
 
 ---
 
@@ -268,6 +271,8 @@ template processing occurs. They are also added to the generated `.xsproj`.
 | `VFPCmd.xh` | VFP command compatibility UDCs (unsupported commands become `#warning`) |
 | `VFPXMenu.xh` | UDCs for procedural menu commands (`DEFINE MENU/PAD/POPUP/BAR`, `ON PAD/BAR/SELECTION`, `ACTIVATE`, `RELEASE`, `SET SYSMENU`, …) mapped to `XSharp.VFP.UI` `MenuCommands` |
 | `VFPCreateObject.prg` | `CreateObject` support (runtime fallback for class-name prefix) |
+| `VFPDll.prg` | Conversions used by the generated DLL function wrappers (`<Project>.DllDeclarations.prg`, see ExportAdvices): numbers, strings as bytes, `@` buffers |
+| `VFPError.prg` | VFP `ERROR` command support (`VFPErrorException` with `ErrorNo`, `Details`…), used by the `ERROR` rule of `VFPCmd.xh` |
 | `Helpers.prg` | Small runtime helpers used by generated code |
 | `XSharp.VFP.UI.dll` | The VFP.UI runtime library itself |
 
@@ -285,13 +290,13 @@ template processing occurs. They are also added to the generated `.xsproj`.
 | `<@childsInstantiate@>` | Designer/InitType, SingleFile/InitType* | `SELF:ctrl := Type{}` lines |
 | `<@childsInitialize@>` | Designer/InitType, SingleFile/InitType* | Control property assignment lines |
 | `<@addChildsToParent@>` | Designer/InitType, SingleFile/InitType* | `SELF:Controls:Add(...)` lines |
-| `<@formProps@>` | Designer/InitType, SingleFile/InitType*, ReportListener/InitType | Form/container property lines |
-| `<@userdefProps@>` | Form/InitType, SingleFile/InitType*, ReportListener/InitType | User-defined property assignments |
+| `<@formProps@>` | Designer/InitType, SingleFile/InitType*, NonVisual/InitType | Form/container property lines |
+| `<@userdefProps@>` | Form/InitType, SingleFile/InitType*, NonVisual/InitType | User-defined property assignments |
 | `<@DoBindings@>` | Form/InitType, SingleFile/InitType | `DoBindings()` or empty |
 | `<@InitContainers@>` | Form/InitType, SingleFile/InitType | Custom control child event wiring |
 | `<@InitGrids@>` | Form/InitType, SingleFile/InitType | Grid column property lines |
 | `<@setdataenvironment@>` | Form/InitType, SingleFile/InitType | DataEnvironment + Cursors init block |
-| `<@EventHandlers@>` | Form/InitType, SingleFile/InitType*, ReportListener/InitType | All generated METHOD blocks |
+| `<@EventHandlers@>` | Form/InitType, SingleFile/InitType*, NonVisual/InitType | All generated METHOD blocks |
 | `<@MenuName@>` | Menu/MenuContainer | Menu class name |
 | `<@MenuInit@>` | Menu/MenuContainer | Menu structure initialisation |
 | `<@MenuCode@>` | Menu/MenuContainer | Menu action handler methods |

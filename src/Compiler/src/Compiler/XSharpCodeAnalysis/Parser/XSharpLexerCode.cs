@@ -214,6 +214,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         bool _beginOfStatement = true;
         bool _onTextLine = false;
         XSharpToken _lastToken = new(NL);
+        XSharpToken _previousToken = new(NL);
         readonly IList<ParseErrorData> _lexErrors = new List<ParseErrorData>();
         readonly IList<XSharpToken> _trivia = new List<XSharpToken>();
 
@@ -1005,7 +1006,10 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         private void setLastToken(XSharpToken t)
         {
             if (t.Channel == TokenConstants.DefaultChannel)
+            {
+                _previousToken = _lastToken;
                 _lastToken = t;
+            }
         }
 
         public override IToken NextToken()
@@ -1076,6 +1080,10 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                         }
                         switch (LastToken)
                         {
+                            case ID when _currentLineIsPreprocessorDefinition && _previousToken.Type == PP_DEFINE && !ModernSyntax:
+                                // #define CHARS [?*<>|] : the value of the define is a string, not an index
+                                parseString();
+                                break;
                             case ID:
                             case RPAREN:
                             case RCURLY:

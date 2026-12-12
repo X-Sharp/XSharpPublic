@@ -4,6 +4,8 @@
 // See License.txt in the project root for license information.
 //
 USING XSharp.RDD.Support
+USING XSharp.RDD
+USING XSharp.RDD.Enums
 USING XSharp.Internal
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/eof/*" />
 [FoxProFunction("EOF", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -170,7 +172,17 @@ FUNCTION RLock(uArg1, uArg2) AS LOGIC CLIPPER
 
     // 2 parameters => RLock(recordNumber, workArea | tableAlias)
     IF IsString(uArg1)
-        RETURN XSharp.RT.Functions.RLock((STRING)uArg1, uArg2)
+        VAR previous := DbGetSelect()
+        TRY
+            DbSelectArea(uArg2)
+            VAR rdd := RuntimeState.Workareas:CurrentWorkarea
+            IF rdd IS IVfpHeaderLock VAR header
+                RETURN LockVfpRecords(rdd, header, (STRING)uArg1)
+            ENDIF
+            RETURN XSharp.RT.Functions.RLock((STRING)uArg1, uArg2)
+        FINALLY
+            DbSetSelect(previous)
+        END TRY
     ENDIF
 
     RETURN FALSE
@@ -179,3 +191,57 @@ FUNCTION RLock(uArg1, uArg2) AS LOGIC CLIPPER
 [FoxProFunction("LUPDATE", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION LUpdate(uArea IN USUAL) AS DATE
     RETURN XSharp.RT.Functions.LUpdate(uArea)
+
+STATIC FUNCTION LockVfpRecords(rdd AS IRdd, header AS IVfpHeaderLock, records AS STRING) AS LOGIC
+    VAR acquired := System.Collections.Generic.List<DWORD>{}
+    VAR lockedHeader := FALSE
+    VAR success := FALSE
+    TRY
+        FOREACH VAR item IN records:Split(c',')
+            IF !Int32.TryParse(item, OUT VAR number) .OR. number < 0
+                RETURN FALSE
+            ENDIF
+            IF number == 0
+                IF !header:HasExplicitHeaderLock
+                    IF !header:SetExplicitHeaderLock(TRUE)
+                        RETURN FALSE
+                    ENDIF
+                    lockedHeader := TRUE
+                ENDIF
+            ELSEIF !(LOGIC)rdd:RecInfo(DBRI_LOCKED, number, NULL)
+                VAR info := DbLockInfo{}
+                info:Method := DbLockInfo.LockMethod.Multiple
+                info:RecId := number
+                IF !rdd:Lock(REF info)
+                    RETURN FALSE
+                ENDIF
+                acquired:Add((DWORD)number)
+            ENDIF
+        NEXT
+        success := TRUE
+        RETURN TRUE
+    FINALLY
+        IF !success
+            FOREACH VAR number IN acquired
+                rdd:UnLock(number)
+            NEXT
+            IF lockedHeader
+                header:SetExplicitHeaderLock(FALSE)
+            ENDIF
+        ENDIF
+    END TRY
+
+/// <exclude />
+FUNCTION __VfpUnlockRecord(record AS INT, area := NIL AS USUAL) AS LOGIC
+    VAR previous := DbGetSelect()
+    TRY
+        IF !IsNil(area)
+            DbSelectArea(area)
+        ENDIF
+        IF record == 0 .AND. RuntimeState.Workareas:CurrentWorkarea IS IVfpHeaderLock VAR header
+            RETURN header:SetExplicitHeaderLock(FALSE)
+        ENDIF
+        RETURN XSharp.RT.Functions.DbUnLock(record)
+    FINALLY
+        DbSetSelect(previous)
+    END TRY

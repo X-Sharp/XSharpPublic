@@ -81,6 +81,8 @@ Format of the generated `.xsproj` and solution files. An invalid value prints a 
 | `-generateOnlyHandledEvent` | **on** | Only emit event handlers listed in `EventRules.json`. |
 | `-removeSet` | on | Remove the `Set_` prefix from event handler names. |
 | `-expandWithEndWith` | off | Expand `WITH ... ENDWITH` blocks (fix for nested `WITH`). |
+| `-expandElif` | **on** | Rewrite `#ELIF` (not supported by X#) as `#ELSE` followed by a nested `#IF`, with one more `#ENDIF` at the end of the block. |
+| `-disableFunctionIf` | **on** | A `#IF` whose condition calls a function (VFP evaluates it when compiling, for example `#IF "4" $ OS()`; X# cannot) becomes `#IF .F.`, with the original condition in a comment. |
 | `-nameUDF` | off | Use the XPorter-built name for user-defined methods. |
 | `-modifier:<mod>` | `PUBLIC` | Access modifier for generated fields: `PUBLIC`, `PROTECTED`, or `PRIVATE`. |
 | `-classNamePrefix:<prefix>` | *(empty)* | Prefix added to every exported class name, to avoid collisions between VFP class names and cursor aliases (e.g. `Vfp_Customers`). |

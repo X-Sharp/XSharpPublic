@@ -1,0 +1,503 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING System.Linq
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+
+BEGIN NAMESPACE XSharp.VFP
+
+PARTIAL STATIC CLASS FoxEmbeddedSQL
+
+    PRIVATE STATIC METHOD CanOptimizeSubqueries() AS LOGIC
+        RETURN RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
+
+    PRIVATE STATIC METHOD RestoreRecordPosition(oRdd AS IRdd, savedRecNo AS LONG, ;
+        wasBof AS LOGIC, wasEof AS LOGIC) AS VOID
+        IF oRdd == NULL
+            RETURN
+        ENDIF
+        IF wasBof .AND. !wasEof
+            oRdd:GoTop()
+            oRdd:Skip(-1)
+        ELSEIF wasEof
+            oRdd:GoBottom()
+            oRdd:Skip(1)
+        ELSE
+            oRdd:GoTo((DWORD)savedRecNo)
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD IsSafeForOuterBitmapPruning(expression AS SqlExpressionContext, ;
+        outerScope AS SqlCorrelationScope, subqueryResults AS SqlSubqueryResultStore) AS LOGIC
+        IF expression == NULL
+            RETURN TRUE
+        ENDIF
+        IF expression IS SqlSubqueryExpressionContext VAR subquery
+            IF !subquery:IsExists() .AND. !subquery:IsIn() .AND. !subquery:IsScalar()
+                RETURN FALSE
+            ENDIF
+            IF subqueryResults == NULL .OR. !subqueryResults:TryGet(subquery, OUT VAR result) .OR. !result:IsPrepared
+                RETURN FALSE
+            ENDIF
+            IF subquery:IsScalar()
+                RETURN result:ScalarEvaluator != NULL .AND. result:ScalarEvaluator:IsCardinalitySafe
+            ENDIF
+            IF !result:HasDecorrelatedEvaluator .AND. ;
+               ((subquery:IsIn() .AND. result:Values == NULL) .OR. ;
+                HasExternalSubqueryReference(subquery:Subquery, outerScope))
+                RETURN FALSE
+            ENDIF
+            RETURN IsSafeForOuterBitmapPruning(subquery:ValueExpression, outerScope, subqueryResults)
+        ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
+            LOCAL isZeroArgDeleted := functionCall:FunctionToken != NULL .AND. ;
+                functionCall:FunctionToken:Type == XTokenType.FN_DELETED .AND. ;
+                (functionCall:Exprs == NULL .OR. functionCall:Exprs:Count == 0) AS LOGIC
+            IF !isZeroArgDeleted .AND. !SqlFunctionClassification.IsPureFunction(functionCall)
+                RETURN FALSE
+            ENDIF
+        ELSEIF expression IS SqlSimpleExpressionContext
+            RETURN FALSE
+        ENDIF
+        LOCAL safe := TRUE AS LOGIC
+        expression:ForEachChild({ child => safe := safe .AND. IsSafeForOuterBitmapPruning(child, outerScope, subqueryResults) })
+        RETURN safe
+
+    PRIVATE STATIC METHOD HasPreparedSubqueryValues(inExpression AS SqlSubqueryExpressionContext, ;
+        subqueryResults AS SqlSubqueryResultStore) AS LOGIC
+        IF subqueryResults != NULL
+            RETURN subqueryResults:TryGet(inExpression, OUT VAR result) .AND. result:Values != NULL
+        ENDIF
+        RETURN inExpression:Values != NULL
+
+    PRIVATE STATIC METHOD TryGetPreparedScalarValue(scalarExpression AS SqlSubqueryExpressionContext, ;
+        subqueryResults AS SqlSubqueryResultStore, scalarValue OUT USUAL) AS LOGIC
+        IF subqueryResults != NULL
+            IF subqueryResults:TryGet(scalarExpression, OUT VAR result)
+                scalarValue := result:Value
+                RETURN TRUE
+            ENDIF
+            scalarValue := NIL
+            RETURN FALSE
+        ENDIF
+        scalarValue := scalarExpression:Value
+        RETURN TRUE
+
+    // Only a positive conjunct can safely discard rows before the full WHERE.
+    // Candidate pruning must not skip or duplicate calls whose behavior may be
+    // observable. Opaque macro expressions and function calls therefore keep
+    // the full scan/recheck path, even when another conjunct is indexable.
+    PRIVATE STATIC METHOD ContainsPotentiallyVolatileExpression(expression AS SqlExpressionContext) AS LOGIC
+        RETURN SqlExpressionAnalysis.Analyze(expression):ContainsPotentiallyVolatileOperation
+    END METHOD
+
+    PRIVATE STATIC METHOD IsSimpleExistsQuery(query AS FoxSelectContext) AS LOGIC
+        RETURN query:TableList:Count == 1 .AND. query:DerivedTables:Count == 0 .AND. ;
+               query:Joins:Count == 0 .AND. query:GroupByItems:Count == 0 .AND. query:HavingClause == NULL .AND. ;
+               query:OrderByClause:Count == 0 .AND. query:UnionBranches:Count == 0 .AND. !query:IsDistinct .AND. ;
+               query:TopExpression == NULL .AND. String.IsNullOrEmpty(query:TopCount) .AND. ;
+               !query:SelectList:Any({ item => SqlExpressionAnalysis.Analyze(item):ContainsSubquery })
+
+    PRIVATE STATIC METHOD ValidateExistsProjection(query AS FoxSelectContext, ;
+        aliasScope := NULL AS IDictionary<STRING,STRING>) AS VOID
+        VAR source := (STRING)query:TableList[0]
+        LOCAL effectiveAliases := IIF(aliasScope != NULL, aliasScope, ;
+            (IDictionary<STRING,STRING>)query:TableAliases) AS IDictionary<STRING,STRING>
+        FOREACH VAR item IN query:SelectList
+            ValidateExistsProjectionExpression(item, query:TableAliases, effectiveAliases, source)
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD ValidateExistsProjectionExpression(expression AS SqlExpressionContext, ;
+        ownAliases AS Dictionary<STRING,STRING>, aliases AS IDictionary<STRING,STRING>, source AS STRING) AS VOID
+        IF expression IS SqlNameExpressionContext VAR field .AND. !field:IsMemoryVariable(aliases)
+            IF String.IsNullOrEmpty(field:Table)
+                IF aliases IS SqlAliasScope VAR scopedAliases
+                    IF !scopedAliases:TryResolveUnqualifiedTable(field:Name, OUT VAR _, OUT VAR _, TRUE) .AND. ;
+                       !XSharp.MemVar.TryGet(field:Name, OUT VAR _)
+                        THROW Error{"EXISTS projection column not found: " + field:Name}
+                    ENDIF
+                ELSE
+                    VAR sourceRdd := SqlWorkarea.TryGetRdd(source)
+                    IF (sourceRdd == NULL .OR. sourceRdd:FieldIndex(field:Name) == 0) .AND. !XSharp.MemVar.TryGet(field:Name, OUT VAR _)
+                        THROW Error{"EXISTS projection column not found: " + field:Name}
+                    ENDIF
+                ENDIF
+            ELSE
+                VAR tableName := ResolveSourceTable(field:Table, aliases)
+                VAR tableRdd := SqlWorkarea.TryGetRdd(tableName)
+                IF tableRdd == NULL .OR. tableRdd:FieldIndex(field:Name) == 0
+                    THROW Error{"EXISTS projection column not found: " + field:Name}
+                ENDIF
+            ENDIF
+        ELSEIF expression IS SqlWildcardExpressionContext VAR wildcard .AND. ;
+               !String.IsNullOrEmpty(wildcard:Table) .AND. !ownAliases:ContainsKey(wildcard:Table)
+            THROW Error{"Invalid EXISTS projection alias: " + wildcard:Table}
+        ENDIF
+        expression:ForEachChild({ child => ValidateExistsProjectionExpression(child, ownAliases, aliases, source) })
+        RETURN
+
+    PRIVATE STATIC METHOD TryCollectSimpleGroupColumns(query AS FoxSelectContext, innerTable AS STRING, ;
+        groupColumns OUT HashSet<STRING>) AS LOGIC
+        groupColumns := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
+        IF innerRdd == NULL
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR groupItem IN query:GroupByItems
+            VAR unwrapped := UnwrapParens(groupItem)
+            IF !(unwrapped IS SqlNameExpressionContext VAR field) .OR. field:IsMemoryVariable(query:TableAliases)
+                RETURN FALSE
+            ENDIF
+            IF !String.IsNullOrEmpty(field:Table)
+                VAR resolved := ResolveSourceTable(field:Table, query:TableAliases)
+                IF !String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase)
+                    RETURN FALSE
+                ENDIF
+            ENDIF
+            IF innerRdd:FieldIndex(field:Name) <= 0
+                RETURN FALSE
+            ENDIF
+            groupColumns:Add(field:Name)
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD IsAllowedInGroupedExistsProjection(expression AS SqlExpressionContext, ;
+        aliases AS Dictionary<STRING,STRING>, innerTable AS STRING, groupColumns AS HashSet<STRING>) AS LOGIC
+        IF expression == NULL .OR. expression IS SqlLiteralExpressionContext .OR. ;
+           expression IS SqlWildcardExpressionContext
+            RETURN TRUE
+        ENDIF
+        IF expression IS SqlNameExpressionContext VAR field
+            IF field:IsMemoryVariable(aliases)
+                RETURN TRUE
+            ENDIF
+            IF !String.IsNullOrEmpty(field:Table) .AND. ;
+               !String.Equals(ResolveSourceTable(field:Table, aliases), innerTable, StringComparison.OrdinalIgnoreCase)
+                RETURN FALSE
+            ENDIF
+            RETURN groupColumns:Contains(field:Name)
+        ENDIF
+        IF expression IS SqlSubqueryExpressionContext
+            RETURN FALSE
+        ENDIF
+        LOCAL allowed := TRUE AS LOGIC
+        expression:ForEachChild({ child => allowed := allowed .AND. IsAllowedInGroupedExistsProjection(child, aliases, innerTable, groupColumns) })
+        RETURN allowed
+
+    PRIVATE STATIC METHOD ScanInnerTableForCorrelation(innerTable AS STRING, ;
+        innerAliases AS Dictionary<STRING,STRING>, remainder AS SqlExpressionContext, ;
+        fieldPositions AS INT[], onRow AS Action<USUAL[]>) AS VOID
+        IF !SqlWorkAreaScope.TryEnter(innerTable, OUT VAR areaScope, OUT VAR innerRdd)
+            RETURN
+        ENDIF
+        LOCAL savedRecNo := (LONG)innerRdd:RecNo AS LONG
+        LOCAL wasBof := innerRdd:BoF AS LOGIC
+        LOCAL wasEof := innerRdd:EoF AS LOGIC
+        TRY
+            LOCAL recordCount := (LONG)innerRdd:RecCount AS LONG
+            IF recordCount <= 0
+                RETURN
+            ENDIF
+
+            LOCAL predicate := NULL AS SqlExpressionPlan
+            LOCAL bitmap := NULL AS RecordBitmap
+            LOCAL useDirectBitmap := FALSE AS LOGIC
+            LOCAL respectDeleted := SetDeleted() AS LOGIC
+            IF remainder != NULL
+                predicate := SqlExpressionExecutor.CompilePredicate(remainder, ;
+                    SqlExpressionEvaluationContext{innerAliases, NULL, NULL})
+                VAR candidateBitmap := QueryOptimizer.OptimizeQuery(remainder, recordCount, innerAliases, TRUE, innerTable)
+                IF candidateBitmap != NULL .AND. !candidateBitmap:IsAllMatch()
+                    bitmap := candidateBitmap
+                    IF bitmap:NextMatch(1) == 0
+                        RETURN
+                    ENDIF
+                    useDirectBitmap := SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
+                ENDIF
+            ENDIF
+
+            VAR values := USUAL[]{fieldPositions:Length}
+            IF useDirectBitmap
+                LOCAL nextRec := bitmap:NextMatch(1) AS LONG
+                DO WHILE nextRec > 0
+                    innerRdd:GoTo((DWORD)nextRec)
+                    IF !innerRdd:EoF .AND. (!respectDeleted .OR. !innerRdd:Deleted) .AND. ;
+                       (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
+                        FOR LOCAL i := 1 AS INT TO fieldPositions:Length
+                            values[i] := USUAL{innerRdd:GetValue(fieldPositions[i])}
+                        NEXT
+                        onRow(values)
+                    ENDIF
+                    nextRec := bitmap:NextMatch(nextRec + 1)
+                ENDDO
+            ELSE
+                innerRdd:GoTop()
+                DO WHILE !innerRdd:EoF
+                    LOCAL currentRec := (LONG)innerRdd:RecNo AS LONG
+                    IF (bitmap == NULL .OR. bitmap:GetMatchState(currentRec) == RecordBitmap.RecordMatchState.Match) .AND. ;
+                       (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
+                        FOR LOCAL i := 1 AS INT TO fieldPositions:Length
+                            values[i] := USUAL{innerRdd:GetValue(fieldPositions[i])}
+                        NEXT
+                        onRow(values)
+                    ENDIF
+                    innerRdd:Skip(1)
+                ENDDO
+            ENDIF
+        FINALLY
+            RestoreRecordPosition(innerRdd, savedRecNo, wasBof, wasEof)
+            areaScope:Restore()
+        END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD TryResolveInnerKeyFieldPositions(innerTable AS STRING, ;
+        pairs AS IList<SqlEqualityKeyFieldPair>, innerAliases AS IDictionary<STRING,STRING>, ;
+        leadingFieldPosition := 0 AS INT) AS INT[]
+        VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
+        IF innerRdd == NULL
+            RETURN NULL
+        ENDIF
+        LOCAL offset := IIF(leadingFieldPosition > 0, 1, 0) AS INT
+        VAR positions := INT[]{pairs:Count + offset}
+        IF offset == 1
+            positions[1] := leadingFieldPosition
+        ENDIF
+        FOR LOCAL i := 0 AS INT TO pairs:Count - 1
+            LOCAL innerField := pairs[i]:InnerField AS SqlNameExpressionContext
+            IF !String.IsNullOrEmpty(innerField:Table)
+                VAR resolved := ResolveSourceTable(innerField:Table, innerAliases)
+                IF !String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase)
+                    RETURN NULL
+                ENDIF
+            ENDIF
+            LOCAL pos := (INT)innerRdd:FieldIndex(innerField:Name) AS INT
+            IF pos <= 0
+                RETURN NULL
+            ENDIF
+            positions[i + 1 + offset] := pos
+        NEXT
+        RETURN positions
+
+    PRIVATE STATIC METHOD TryCollectBranchColumnFieldDefs(branch AS FoxSelectContext, ;
+        outerScope AS SqlCorrelationScope, defs OUT List<SqlFieldDefinition>) AS LOGIC
+        defs := List<SqlFieldDefinition>{}
+        IF branch == NULL .OR. branch:TableList:Count != 1
+            RETURN FALSE
+        ENDIF
+        VAR branchTable := (STRING)branch:TableList[0]
+        IF !Used(branchTable)
+            RETURN FALSE
+        ENDIF
+        VAR branchScope := SqlAliasScope{branch:TableAliases, outerScope?:AliasScope}
+        FOREACH VAR item IN branch:SelectList
+            IF item IS SqlWildcardExpressionContext VAR wildcard
+                IF !String.IsNullOrEmpty(wildcard:Table) .AND. !branch:TableAliases:ContainsKey(wildcard:Table)
+                    RETURN FALSE
+                ENDIF
+                IF !SqlWorkAreaScope.TryEnter(branchTable, OUT VAR areaScope, OUT VAR rdd)
+                    RETURN FALSE
+                ENDIF
+                TRY
+                    VAR tableStruct := ReadSqlSchema(rdd)
+                    FOR LOCAL col := 1 AS INT TO tableStruct:Length
+                        defs:Add(tableStruct[col])
+                    NEXT
+                FINALLY
+                    areaScope:Restore()
+                END TRY
+            ELSE
+                VAR fieldDef := InferScalarProjectionFieldDefinition(item, branchScope, branch:DerivedTables)
+                IF fieldDef == NULL
+                    RETURN FALSE
+                ENDIF
+                defs:Add(fieldDef)
+            ENDIF
+        NEXT
+        RETURN defs:Count > 0
+
+    PRIVATE STATIC METHOD AreUnionBranchSchemasCompatible(query AS FoxSelectContext, ;
+        outerScope AS SqlCorrelationScope, requireSingleColumn AS LOGIC, mergedSingleField OUT SqlFieldDefinition) AS LOGIC
+        mergedSingleField := NULL
+        IF !TryCollectBranchColumnFieldDefs(query, outerScope, OUT VAR mergedDefs)
+            RETURN FALSE
+        ENDIF
+        IF requireSingleColumn .AND. mergedDefs:Count != 1
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR branch IN query:UnionBranches
+            IF !TryCollectBranchColumnFieldDefs(branch, outerScope, OUT VAR branchDefs) .OR. ;
+               branchDefs:Count != mergedDefs:Count
+                RETURN FALSE
+            ENDIF
+            FOR LOCAL col := 0 AS INT TO mergedDefs:Count - 1
+                IF !TryWidenFieldDefinitions(mergedDefs[col], branchDefs[col], OUT VAR widened)
+                    RETURN FALSE
+                ENDIF
+                mergedDefs[col] := widened
+            NEXT
+        NEXT
+        IF requireSingleColumn
+            mergedSingleField := mergedDefs[0]
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD HasSingleBranchExternalReference(branch AS FoxSelectContext, ;
+        outerScope AS SqlCorrelationScope) AS LOGIC
+        IF branch == NULL .OR. outerScope == NULL
+            RETURN FALSE
+        ENDIF
+        IF HasExternalSubqueryDependency(branch:WhereClause, branch:TableAliases, outerScope, NULL, FALSE, branch) .OR. ;
+           HasExternalSubqueryDependency(branch:HavingClause, branch:TableAliases, outerScope, NULL, TRUE, branch) .OR. ;
+           HasExternalSubqueryDependency(branch:TopExpression, branch:TableAliases, outerScope, NULL, FALSE, branch)
+            RETURN TRUE
+        ENDIF
+        FOREACH VAR selectItem IN branch:SelectList
+            IF HasExternalSubqueryDependency(selectItem, branch:TableAliases, outerScope, NULL, FALSE, branch)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        FOREACH VAR groupItem IN branch:GroupByItems
+            IF HasExternalSubqueryDependency(groupItem, branch:TableAliases, outerScope, NULL, TRUE, branch)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        FOREACH VAR orderItem IN branch:OrderByClause
+            IF HasExternalSubqueryDependency(orderItem:Expression, branch:TableAliases, outerScope, NULL, TRUE, branch)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        FOREACH VAR joinContext IN branch:Joins
+            IF HasExternalSubqueryDependency(joinContext:OnClause, branch:TableAliases, outerScope, NULL, FALSE, branch)
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD AreAllAliasesOpen(aliases AS IDictionary<STRING,STRING>) AS LOGIC
+        IF aliases == NULL
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR tableName IN aliases:Values
+            IF !Used(tableName)
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD TryClassifyCorrelationKeyField(field AS SqlNameExpressionContext, ;
+        combinedScope AS SqlAliasScope, innerAllOpen AS LOGIC, isInner OUT LOGIC, isOuter OUT LOGIC) AS LOGIC
+        isInner := FALSE
+        isOuter := FALSE
+        IF field == NULL .OR. field:IsMemoryVariable(combinedScope)
+            RETURN FALSE
+        ENDIF
+        IF String.IsNullOrEmpty(field:Table) .AND. !innerAllOpen
+            RETURN FALSE
+        ENDIF
+        IF !combinedScope:TryResolveField(field, OUT VAR _, OUT VAR scopeDepth, FALSE)
+            RETURN FALSE
+        ENDIF
+        isInner := scopeDepth == 0
+        isOuter := scopeDepth >= 1
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD ExtractCorrelatedKeyEqualities(expression AS SqlExpressionContext, ;
+        innerAliases AS IDictionary<STRING,STRING>, outerScope AS SqlCorrelationScope, ;
+        keys AS IList<SqlEqualityKeyFieldPair>) AS SqlExpressionContext
+        IF expression == NULL .OR. outerScope == NULL
+            RETURN expression
+        ENDIF
+        VAR combinedScope := SqlAliasScope{innerAliases, outerScope:AliasScope}
+        LOCAL innerAllOpen := AreAllAliasesOpen(innerAliases) AS LOGIC
+        RETURN ExtractCorrelatedKeyEqualitiesCore(expression, combinedScope, innerAllOpen, keys)
+
+    PRIVATE STATIC METHOD ExtractCorrelatedKeyEqualitiesCore(expression AS SqlExpressionContext, ;
+        combinedScope AS SqlAliasScope, innerAllOpen AS LOGIC, ;
+        keys AS IList<SqlEqualityKeyFieldPair>) AS SqlExpressionContext
+        IF expression == NULL
+            RETURN NULL
+        ENDIF
+        IF expression IS SqlParenExpressionContext VAR paren
+            VAR residual := ExtractCorrelatedKeyEqualitiesCore(paren:Expr, combinedScope, innerAllOpen, keys)
+            IF residual == NULL
+                RETURN NULL
+            ENDIF
+            RETURN SqlParenExpressionContext{} { Open := paren:Open, Expr := residual, Close := paren:Close }
+        ENDIF
+        IF expression IS SqlLogicExpressionContext VAR logicExpression .AND. logicExpression:Op:Type == XTokenType.AND
+            VAR leftResidual := ExtractCorrelatedKeyEqualitiesCore(logicExpression:Left, combinedScope, innerAllOpen, keys)
+            VAR rightResidual := ExtractCorrelatedKeyEqualitiesCore(logicExpression:Right, combinedScope, innerAllOpen, keys)
+            IF leftResidual == NULL
+                RETURN rightResidual
+            ELSEIF rightResidual == NULL
+                RETURN leftResidual
+            ENDIF
+            RETURN SqlLogicExpressionContext{} { Left := leftResidual, Op := logicExpression:Op, Right := rightResidual }
+        ENDIF
+        IF expression IS SqlCompareExpressionContext VAR compare .AND. compare:Op:Type == XTokenType.EQ .AND. ;
+           compare:Left IS SqlNameExpressionContext VAR leftField .AND. ;
+           compare:Right IS SqlNameExpressionContext VAR rightField
+            IF TryClassifyCorrelationKeyField(leftField, combinedScope, innerAllOpen, OUT VAR leftInner, OUT VAR leftOuter) .AND. ;
+               TryClassifyCorrelationKeyField(rightField, combinedScope, innerAllOpen, OUT VAR rightInner, OUT VAR rightOuter)
+                IF leftInner .AND. rightOuter
+                    keys:Add(SqlEqualityKeyFieldPair{rightField, leftField})
+                    RETURN NULL
+                ELSEIF rightInner .AND. leftOuter
+                    keys:Add(SqlEqualityKeyFieldPair{leftField, rightField})
+                    RETURN NULL
+                ENDIF
+            ENDIF
+        ENDIF
+        RETURN expression
+
+    PRIVATE STATIC METHOD AreInnerScalarExpressionFieldsValid(expression AS SqlExpressionContext, ;
+        innerAliases AS Dictionary<STRING,STRING>, innerTable AS STRING, innerRdd AS IRdd) AS LOGIC
+        IF expression == NULL
+            RETURN TRUE
+        ENDIF
+        IF expression IS SqlNameExpressionContext VAR field
+            IF field:IsMemoryVariable(innerAliases)
+                RETURN TRUE
+            ENDIF
+            IF !String.IsNullOrEmpty(field:Table)
+                VAR resolved := ResolveSourceTable(field:Table, innerAliases)
+                RETURN String.Equals(resolved, innerTable, StringComparison.OrdinalIgnoreCase) .AND. ;
+                       innerRdd:FieldIndex(field:Name) > 0
+            ENDIF
+            RETURN innerRdd:FieldIndex(field:Name) > 0 .OR. XSharp.MemVar.TryGet(field:Name, OUT VAR _)
+        ELSEIF expression IS SqlSubqueryExpressionContext
+            RETURN FALSE
+        ENDIF
+        LOCAL valid := TRUE AS LOGIC
+        expression:ForEachChild({ child => valid := valid .AND. AreInnerScalarExpressionFieldsValid(child, innerAliases, innerTable, innerRdd) })
+        RETURN valid
+
+    PRIVATE STATIC METHOD CopyCorrelationKey(rowValues AS USUAL[], keyCount AS INT, keyCopy OUT USUAL[]) AS LOGIC
+        keyCopy := NULL
+        FOR LOCAL index := 1 AS INT TO keyCount
+            IF rowValues[index]:IsNull
+                RETURN FALSE
+            ENDIF
+        NEXT
+        keyCopy := USUAL[]{keyCount}
+        FOR LOCAL index := 1 AS INT TO keyCount
+            keyCopy[index] := rowValues[index]
+        NEXT
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD ContainsInSubqueryExpression(expression AS SqlExpressionContext) AS LOGIC
+        RETURN SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
+
+END CLASS
+END NAMESPACE

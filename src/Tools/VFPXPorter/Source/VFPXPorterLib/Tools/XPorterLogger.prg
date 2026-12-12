@@ -34,6 +34,9 @@ STATIC CLASS XPorterLogger
     END PROPERTY
 
     STATIC METHOD SetLoggerToFile( fileLog AS STRING ) AS VOID
+        // Release the current logger first: a file logger keeps its file locked, so a new logger
+        // on the same file (e.g. the CLI's log, then the project export's) would lose every message.
+        XPorterLogger.CloseLogger()
         VAR log := LoggerConfiguration{}
         IF String.IsNullOrEmpty( fileLog )
             XPorterLogger.logger := log:WriteTo:BufferedLog():CreateLogger()

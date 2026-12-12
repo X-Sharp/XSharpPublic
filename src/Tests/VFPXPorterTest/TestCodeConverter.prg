@@ -140,6 +140,94 @@ RELEASE This
 			Assert.AreEqual(1, cv:Source:Count )
 			Assert.AreEqual(true, cv:Source[0]:IndexOf("()") == -1 )
 			RETURN
-			
+
+		// #ELIF -> #ELSE + nested #IF, one more #ENDIF per #ELIF (VFP's xmllistener)
+		[TestMethod];
+		[TestCategory("CodeConverter tests")];
+		METHOD CheckExpandElif() AS VOID  STRICT
+			VAR lines := List<STRING>{ <STRING>{ ;
+				"   #IF OUTPUTXML = OUTPUTXML_RAW", ;
+				"      x = 1", ;
+				"   #ELIF OUTPUTXML = OUTPUTXML_DOTNET  && comment", ;
+				"      x = 2", ;
+				"   #ELSE", ;
+				"      x = 3", ;
+				"   #ENDIF", ;
+				"y = 1" } }
+			Assert.IsTrue( CodeConverter.ExpandElif( lines ) )
+			VAR expected := <STRING>{ ;
+				"   #IF OUTPUTXML = OUTPUTXML_RAW", ;
+				"      x = 1", ;
+				"   #ELSE", ;
+				"   #IF OUTPUTXML = OUTPUTXML_DOTNET  && comment", ;
+				"      x = 2", ;
+				"   #ELSE", ;
+				"      x = 3", ;
+				"   #ENDIF", ;
+				"   #ENDIF", ;
+				"y = 1" }
+			Assert.AreEqual( String.Join( "|", expected ), String.Join( "|", lines ) )
+			RETURN
+
+		// Two #ELIF, a nested block without #ELIF, #IFDEF, lower case: each block gets its own count
+		[TestMethod];
+		[TestCategory("CodeConverter tests")];
+		METHOD CheckExpandElifNested() AS VOID  STRICT
+			VAR lines := List<STRING>{ <STRING>{ ;
+				"#if A", ;
+				"#ifdef B", ;
+				"#endif", ;
+				"#elif C", ;
+				"#elif D", ;
+				"#endif", ;
+				"#IF E", ;
+				"#ENDIF" } }
+			Assert.IsTrue( CodeConverter.ExpandElif( lines ) )
+			VAR expected := <STRING>{ ;
+				"#if A", ;
+				"#ifdef B", ;
+				"#endif", ;
+				"#else", ;
+				"#if C", ;
+				"#else", ;
+				"#if D", ;
+				"#endif", ;
+				"#endif", ;
+				"#endif", ;
+				"#IF E", ;
+				"#ENDIF" }
+			Assert.AreEqual( String.Join( "|", expected ), String.Join( "|", lines ) )
+			// No #ELIF: nothing changes; an #ELIF without #IF is left as it is
+			VAR other := List<STRING>{ <STRING>{ "#IF A", "#ENDIF", "#ELIF B" } }
+			Assert.IsFalse( CodeConverter.ExpandElif( other ) )
+			Assert.AreEqual( "#IF A|#ENDIF|#ELIF B", String.Join( "|", other ) )
+			RETURN
+
+		// #IF calling a function: X# cannot evaluate it, it becomes #IF .F. with the original condition in a comment
+		[TestMethod];
+		[TestCategory("CodeConverter tests")];
+		METHOD CheckDisableFunctionIf() AS VOID  STRICT
+			VAR lines := List<STRING>{ <STRING>{ ;
+				e"#if(\"4\" $ OS())", ;
+				"   #IF VERSION(5) >= 900  && comment", ;
+				"#IF OUTPUTXML = 0", ;
+				"#IF A AND (B = 1) .OR. NOT (C)", ;
+				e"#IF \"x(\" $ MODE", ;
+				"#IFDEF FOO", ;
+				"#define X OS()", ;
+				"x = OS()" } }
+			Assert.AreEqual( 2, CodeConverter.DisableFunctionIf( lines ) )
+			VAR expected := <STRING>{ ;
+				e"#if .F.  // VFPXPorter: was #if(\"4\" $ OS())", ;
+				"   #IF .F.  // VFPXPorter: was #IF VERSION(5) >= 900  && comment", ;
+				"#IF OUTPUTXML = 0", ;
+				"#IF A AND (B = 1) .OR. NOT (C)", ;
+				e"#IF \"x(\" $ MODE", ;
+				"#IFDEF FOO", ;
+				"#define X OS()", ;
+				"x = OS()" }
+			Assert.AreEqual( String.Join( "|", expected ), String.Join( "|", lines ) )
+			RETURN
+
 	END CLASS
 END NAMESPACE

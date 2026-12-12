@@ -59,8 +59,12 @@ BEGIN NAMESPACE XSharp.RDD
             /// <inheritdoc />
         OVERRIDE METHOD GetValue(nFldPos AS LONG) AS OBJECT
             IF SELF:_isMemoField( nFldPos )
-                // At this level, the return value is the raw Data, in BYTE[]
+                VAR column := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
                 VAR rawData := oFlexMemo:GetRawValueWithHeader(nFldPos)
+                IF column != NULL .AND. column:IsNull() .AND. !SELF:ReturnRawData
+                    RETURN DBNull.Value
+                ENDIF
+                // At this level, the return value is the raw Data, in BYTE[]
                 if rawData != NULL
                     IF SELF:ReturnRawData
                         RETURN rawData
@@ -70,15 +74,14 @@ BEGIN NAMESPACE XSharp.RDD
                     IF SELF:ReturnRawData
                         RETURN <BYTE>{}
                     ENDIF
-                    var column  := SELF:_GetColumn(nFldPos)
                     return column:BlankValue()
                 ENDIF
             ENDIF
             RETURN SUPER:GetValue(nFldPos)
 
         OVERRIDE METHOD PutValue(nFldPos AS LONG, oValue AS OBJECT) AS LOGIC
-            IF SELF:_ReadOnly
-                SELF:_dbfError(ERDD.READONLY, XSharp.Gencode.EG_READONLY )
+            IF !SELF:_CheckReadOnlyWrite()
+                RETURN FALSE
             ENDIF
             IF SELF:EoF
                RETURN TRUE
@@ -87,16 +90,22 @@ BEGIN NAMESPACE XSharp.RDD
             IF SELF:_readRecord()
                 // GoHot() must be called first because this saves the current index values
                 IF ! SELF:_Hot
-                    SELF:GoHot()
+                    IF !SELF:GoHot()
+                        RETURN FALSE
+                    ENDIF
                 ENDIF
                 VAR oColumn := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
                 IF oColumn != NULL
                     IF oColumn:IsMemo
                         IF SELF:HasMemo
-                            IF oValue == NULL .OR. oValue IS STRING VAR cValue .AND. cValue:Length == 0
+                            VAR isNull := oValue == NULL .OR. oValue == DBNull.Value
+                            IF isNull .OR. oValue IS STRING VAR cValue .AND. cValue:Length == 0
                                 VAR oldValue := oColumn:GetValue(SELF:_RecordBuffer)
-                                IF oldValue != NULL .and. oldValue != DBNull.Value
-                                    SELF:oFlexMemo:DeleteBlock((INT) oldValue)
+                                IF oldValue IS LONG VAR block .AND. block > 0
+                                    SELF:oFlexMemo:DeleteBlock(block)
+                                ENDIF
+                                IF isNull
+                                    RETURN oColumn:PutValue(NULL, SELF:_RecordBuffer)
                                 ENDIF
                                 RETURN oColumn:PutValue(0, SELF:_RecordBuffer)
                             ENDIF
@@ -249,14 +258,16 @@ BEGIN NAMESPACE XSharp.RDD
 
             /// <inheritdoc />
         OVERRIDE METHOD PutValueFile(nFldPos AS INT, fileName AS STRING) AS LOGIC
-           IF SELF:_ReadOnly
-                SELF:_dbfError(ERDD.READONLY, XSharp.Gencode.EG_READONLY )
+           IF !SELF:_CheckReadOnlyWrite()
+                RETURN FALSE
             ENDIF
             SELF:ForceRel()
             IF SELF:_readRecord()
                 // GoHot() must be called first because this saves the current index values
                 IF ! SELF:IsHot
-                    SELF:GoHot()
+                    IF !SELF:GoHot()
+                        RETURN FALSE
+                    ENDIF
                 ENDIF
                 RETURN SELF:oFlexMemo:PutValueFile(nFldPos, fileName)
             ENDIF

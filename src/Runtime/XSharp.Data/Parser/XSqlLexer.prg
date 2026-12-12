@@ -9,6 +9,7 @@ USING System.Collections.Generic
 USING System.Globalization
 BEGIN NAMESPACE XSharp.Parsers
 CLASS XSqlLexer INHERIT XLexer
+    PRIVATE _storedRule AS LOGIC
     STATIC aKeywords AS Dictionary<STRING, XTokenType>
     STATIC CONSTRUCTOR
         aKeywords := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
@@ -21,6 +22,10 @@ CLASS XSqlLexer INHERIT XLexer
 
     CONSTRUCTOR(source AS STRING )
         SUPER(source)
+
+    INTERNAL CONSTRUCTOR(source AS STRING, storedRule AS LOGIC)
+        SUPER(source)
+        SELF:_storedRule := storedRule
 
     OVERRIDE METHOD NextToken() AS XToken
         LOCAL start AS INT
@@ -76,33 +81,76 @@ CLASS XSqlLexer INHERIT XLexer
                         ENDIF
                     ENDIF
                     strValue := SELF:_Source:Substring(start, SELF:_index - start)
-                    t := XTokenType.STRING_CONST
-                    WHILE !SELF:Reach(c'\'')
-                        NOP
-                    END WHILE
-                    IF !SELF:Expect(c'\'')
-                        t := XTokenType.INVALID_STRING_CONST
-                    ENDIF
+
+                CASE XTokenType.STRING_CONST
+                    // National string literal N'...' (opening N' already consumed)
+                    DO WHILE TRUE
+                        DO WHILE !SELF:Reach(c'''')
+                            NOP
+                        ENDDO
+                        IF !SELF:Expect(c'''')
+                            t := XTokenType.INVALID_STRING_CONST
+                            EXIT
+                        ENDIF
+                        IF SELF:La() == c''''
+                            SELF:Consume()
+                            LOOP
+                        ENDIF
+                        EXIT
+                    ENDDO
                     strValue := SELF:_Source:Substring(start, SELF:_index - start)
 
                 CASE XTokenType.DQUOTE
                     t := XTokenType.ID
-                    DO WHILE !SELF:Reach(c'"')
-                        NOP
+                    DO WHILE TRUE
+                        DO WHILE !SELF:Reach(c'"')
+                            NOP
+                        ENDDO
+                        IF !SELF:Expect(c'"')
+                            t := XTokenType.INCOMPLETE_ID
+                            EXIT
+                        ENDIF
+                        IF SELF:La() == c'"'
+                            SELF:Consume()
+                            LOOP
+                        ENDIF
+                        EXIT
                     ENDDO
-                    IF !SELF:Expect(c'"')
-                        t := XTokenType.INCOMPLETE_ID
-                    ENDIF
                     strValue := SELF:_Source:Substring(start, SELF:_index - start)
                 CASE XTokenType.SQUOTE
                     t := XTokenType.STRING_CONST
-                    DO WHILE !SELF:Reach(c'''')
-                        NOP
+                    DO WHILE TRUE
+                        DO WHILE !SELF:Reach(c'''')
+                            NOP
+                        ENDDO
+                        IF !SELF:Expect(c'''')
+                            t := XTokenType.INVALID_STRING_CONST
+                            EXIT
+                        ENDIF
+                        IF SELF:La() == c''''
+                            SELF:Consume()
+                            LOOP
+                        ENDIF
+                        EXIT
                     ENDDO
-                    IF !SELF:Expect(c'''')
-                        t := XTokenType.INVALID_STRING_CONST
-                    ENDIF
                     strValue := SELF:_Source:Substring(start, SELF:_index - start)
+                CASE XTokenType.LCURLY
+                    IF SELF:La() == c'}'
+                        SELF:Consume()
+                        t := XTokenType.DATE_CONST
+                        strValue := SELF:_Source:Substring(start, SELF:_index - start)
+                    ELSEIF SELF:La() == c'^' .OR. SELF:La() == c'/'
+                        DO WHILE !SELF:Reach(c'}')
+                            NOP
+                        ENDDO
+                        IF SELF:Expect(c'}')
+                            strValue := SELF:_Source:Substring(start, SELF:_index - start)
+                            t := IIF(strValue:Contains(":"), XTokenType.DATETIME_CONST, XTokenType.DATE_CONST)
+                        ELSE
+                            strValue := SELF:_Source:Substring(start, SELF:_index - start)
+                            t := XTokenType.INVALID_STRING_CONST
+                        ENDIF
+                    ENDIF
                 CASE XTokenType.LBRKT
                     t := XTokenType.ID
                     DO WHILE !SELF:Reach(c']')
@@ -148,6 +196,8 @@ CLASS XSqlLexer INHERIT XLexer
                         DO WHILE !SELF:ReachEol()
                             NOP
                         ENDDO
+                    ELSEIF SELF:Expect(c'>')
+                        t := XTokenType.ALIAS
                     ENDIF
                 CASE XTokenType.PLUS
                     IF SELF:Expect(c'=')
@@ -208,9 +258,11 @@ CLASS XSqlLexer INHERIT XLexer
                 CASE XTokenType.EQ
                     IF SELF:Expect(c'=')
                         t := XTokenType.EEQ
+                    ELSEIF SELF:_storedRule .AND. SELF:Expect(c'<')
+                        t := XTokenType.LTE
                     ELSE
                         IF SELF:Expect(c'>')
-                            t := XTokenType.UDCSEP
+                            t := IIF(SELF:_storedRule, XTokenType.GTE, XTokenType.UDCSEP)
                         ENDIF
                     ENDIF
                 CASE XTokenType.EXCLAMATIONMARK
@@ -252,33 +304,31 @@ CLASS XSqlLexer INHERIT XLexer
                                 IF SELF:Expect(c'.')
                                     SELF:Consume()// eat the closing dot
                                     t := XTokenType.ELLIPSIS
+                                    strValue := "..."
                                 ENDIF
-                                strValue := "..."
                             ENDIF
                         ENDIF
-                    ELSE
-                        IF SELF:La(3) == c'.'
-                            IF SELF:ExpectLower("or")
-                                SELF:Consume() // eat the closing dot
-                                t := XTokenType.LOGIC_OR
-                            ENDIF
-                        ELSE
-                            IF SELF:La(4) == c'.'
-                                IF SELF:ExpectLower("and")
-                                    SELF:Consume() // eat the closing dot
-                                    t := XTokenType.LOGIC_AND
-                                ELSE
-                                    IF SELF:ExpectLower("not")
-                                        SELF:Consume()// eat the closing dot
-                                        t := XTokenType.LOGIC_NOT
-                                    ELSE
-                                        IF SELF:ExpectLower("xor")
-                                            SELF:Consume() // eat the closing dot
-                                            t := XTokenType.LOGIC_XOR
-                                        ENDIF
-                                    ENDIF
-                                ENDIF
-                            ENDIF
+                    ELSEIF SELF:La(3) == c'.'
+                        IF SELF:ExpectLower("or")
+                            SELF:Consume() // eat the closing dot
+                            t := XTokenType.OR
+                        ENDIF
+                    ELSEIF SELF:La(4) == c'.'
+                        IF SELF:ExpectLower("and")
+                            SELF:Consume() // eat the closing dot
+                            t := XTokenType.AND
+                        ELSEIF SELF:ExpectLower("not")
+                            SELF:Consume()// eat the closing dot
+                            t := XTokenType.NOT
+                        ELSEIF SELF:ExpectLower("xor")
+                            SELF:Consume() // eat the closing dot
+                            t := XTokenType.LOGIC_XOR
+                        ENDIF
+                    ELSEIF SELF:La(5) == c'.'
+                        IF SELF:ExpectLower("null")
+                            SELF:Consume() // eat the closing dot
+                            t := XTokenType.NULL
+                            strValue := ".NULL."
                         ENDIF
                     ENDIF
 
@@ -312,8 +362,20 @@ CLASS XSqlLexer INHERIT XLexer
                             NOP
                         ENDDO
                     ELSE
-                        DO WHILE SELF:ExpectRange(c'0', c'9') .OR. SELF:ExpectAny(c'.',c'e',c'E')
-                            NOP
+                        LOCAL hasExponent := FALSE AS LOGIC
+                        DO WHILE TRUE
+                            IF SELF:ExpectRange(c'0', c'9') .OR. SELF:Expect(c'.')
+                                LOOP
+                            ENDIF
+                            IF !hasExponent .AND. SELF:ExpectAny(c'e', c'E')
+                                hasExponent := TRUE
+                                IF (SELF:La() == c'+' .OR. SELF:La() == c'-') .AND. ;
+                                   SELF:La(2) >= c'0' .AND. SELF:La(2) <= c'9'
+                                    SELF:Consume()
+                                ENDIF
+                                LOOP
+                            ENDIF
+                            EXIT
                         ENDDO
                     ENDIF
                     strValue:= SELF:_Source:Substring(start, SELF:_index - start)
@@ -339,7 +401,7 @@ CLASS XSqlLexer INHERIT XLexer
         ENDIF
         IF !SELF:_hasEos
             SELF:_hasEos := TRUE
-            RETURN XToken{SELF, XTokenType.EOS, SELF:_index, SELF:_index, NULL, XChannel.Default}
+            RETURN XToken{SELF, XTokenType.EOS, SELF:_index, 0, NULL, XChannel.Default}
         ENDIF
         RETURN NULL
     OVERRIDE METHOD LookupKeyword(strValue AS STRING) AS XTokenType

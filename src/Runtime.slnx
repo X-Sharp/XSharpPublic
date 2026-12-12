@@ -48,7 +48,6 @@
     <Project Path="Tests/CdxValidator/CdxValidator.xsproj" Id="30caf4a3-698a-4bf6-93d5-43e2abb22e6e" />
     <Project Path="Tests/CursorAdapterTests/CursorAdapterTests.xsproj" Id="15f2f105-c135-48eb-88bd-7014d12512aa" />
     <Project Path="Tests/DbcTest/FoxTest.xsproj" Id="4bc29963-3419-4d9a-a301-bb63870381ae" />
-    <Project Path="Tests/FoxEmbeddedSql/FoxEmbeddedSql.xsproj" Id="7940544f-cc35-4fba-887e-7cc0f262646c" />
     <Project Path="Tests/FoxSqlTest/FoxSqlTest.xsproj" Id="32ab85f9-be37-46fc-8063-229aa373515a" />
     <Project Path="Tests/General/GeneralTests.xsproj" Id="1f7d08f0-fafc-415e-852f-153ad39f1c96" />
     <Project Path="Tests/MemoTest/MemoTest.xsproj" Id="68a869e2-dcab-4fdf-a460-eda80a7fcfcb" />
@@ -56,7 +55,11 @@
     <Project Path="Tests/VOMDITest/VOMDITest.xsproj" Id="5aa2d0de-06f3-4e9f-82b3-575a8b4006bf" />
     <Project Path="Tests/XppConsole/XppConsole.xsproj" Id="85c34669-1b88-42be-87bc-6734ea2ece7a" />
   </Folder>
+  <Folder Name="/Benchmarks/">
+    <Project Path="Tests/FoxEmbeddedSql.Benchmarks/FoxEmbeddedSql.Benchmarks.xsproj" Id="5d1a329a-77c8-4efb-abe3-9c2a3514d8d0" />
+  </Folder>
   <Folder Name="/UnitTests/">
+    <Project Path="Tests/FoxEmbeddedSql.Tests/FoxEmbeddedSql.Tests.xsproj" Id="7940544f-cc35-4fba-887e-7cc0f262646c" />
     <Project Path="Runtime/XSharp.Core.Tests/XSharp.Core.Tests.xsproj" Id="a2376bbc-9ff4-47eb-bf57-913cbd850dad" />
     <Project Path="Runtime/XSharp.Harbour.Tests/XSharp.Harbour.Tests.xsproj" Id="10cbaf73-e66b-47ec-a02c-dd6a078c671e" />
     <Project Path="Runtime/XSharp.Rdd.Tests/XSharp.RDD.Tests.xsproj" Id="d77877a7-f7cf-4dad-be6f-ae7a3bc9b942" />

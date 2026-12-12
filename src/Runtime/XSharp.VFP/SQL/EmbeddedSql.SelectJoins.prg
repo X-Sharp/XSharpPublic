@@ -1,0 +1,837 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+
+BEGIN NAMESPACE XSharp.VFP
+
+INTERNAL CLASS SqlEqualityKeyFieldPair
+    INTERNAL OuterField AS SqlNameExpressionContext
+    INTERNAL InnerField AS SqlNameExpressionContext
+
+    INTERNAL CONSTRUCTOR(outerField AS SqlNameExpressionContext, innerField AS SqlNameExpressionContext)
+        SELF:OuterField := outerField
+        SELF:InnerField := innerField
+        RETURN
+END CLASS
+
+INTERNAL CLASS SqlJoinPredicate
+    INTERNAL Plan AS SqlExpressionPlan
+    // Only correlated expressions need to be retained for refresh.
+    INTERNAL RefreshExpression AS SqlExpressionContext
+
+    INTERNAL CONSTRUCTOR(plan AS SqlExpressionPlan, refreshExpression AS SqlExpressionContext)
+        SELF:Plan := plan
+        SELF:RefreshExpression := refreshExpression
+END CLASS
+
+INTERNAL CLASS SqlSelectJoinPlan
+    INTERNAL OnPredicates AS List<SqlJoinPredicate>
+    INTERNAL HashCursor AS SqlHashJoinCursor
+    INTERNAL IndexLookup AS SqlJoinIndexLookup
+
+    INTERNAL CONSTRUCTOR(onPredicates AS List<SqlJoinPredicate>, hashCursor AS SqlHashJoinCursor, ;
+        indexLookup AS SqlJoinIndexLookup)
+        SELF:OnPredicates := onPredicates
+        SELF:HashCursor := hashCursor
+        SELF:IndexLookup := indexLookup
+        RETURN
+END CLASS
+
+// Stores incoming record numbers by equality key and probes them for each positioned
+// left row. Values stored in the buckets are physical record numbers so the
+// normal join executor can preserve the RDD's row identity and ordering.
+INTERNAL CLASS SqlJoinHashLookup
+    PRIVATE STATIC EmptyMatches AS List<LONG>
+    PRIVATE _outerKeyPlans AS IList<SqlExpressionPlan>
+    PRIVATE _buckets AS Dictionary<USUAL[],List<LONG>>
+
+    STATIC CONSTRUCTOR
+        EmptyMatches := List<LONG>{}
+        RETURN
+
+    INTERNAL CONSTRUCTOR(outerKeyPlans AS IList<SqlExpressionPlan>, ;
+        buckets AS Dictionary<USUAL[],List<LONG>>)
+        SELF:_outerKeyPlans := outerKeyPlans
+        SELF:_buckets := buckets
+        RETURN
+
+    INTERNAL METHOD FindMatches() AS List<LONG>
+        VAR probeKey := USUAL[]{SELF:_outerKeyPlans:Count}
+        FOR LOCAL i := 1 AS INT TO SELF:_outerKeyPlans:Count
+            VAR value := SELF:_outerKeyPlans[i - 1]:Value()
+            probeKey[i] := value
+            IF value:IsNull
+                RETURN EmptyMatches
+            ENDIF
+        NEXT
+        IF SELF:_buckets:TryGetValue(probeKey, OUT VAR matches)
+            RETURN matches
+        ENDIF
+        RETURN EmptyMatches
+
+    INTERNAL METHOD CreateCursor(outerTable AS STRING, outerCandidates := NULL AS IList<LONG>) AS SqlHashJoinCursor
+        RETURN SqlHashJoinCursor{outerTable, SELF, outerCandidates}
+END CLASS
+
+// Uses any eligible simple-field CDX order on the incoming source to probe one
+// safe equality key without pre-scanning the inner table when no explicit
+// record subset is supplied. The complete ON/WHERE predicate remains the
+// caller's responsibility.
+INTERNAL CLASS SqlJoinIndexLookup
+    PRIVATE STATIC EmptyMatches AS List<LONG>
+    INTERNAL OuterKeyPlan AS SqlExpressionPlan
+    PRIVATE _innerRdd AS IRdd
+    PRIVATE _innerFieldName AS STRING
+    PRIVATE _tagOrder AS LONG
+    PRIVATE _innerRecordCount AS LONG
+    PRIVATE _innerKeyCodeBlock AS CODEBLOCK
+    PRIVATE _innerRecordNumbers AS HashSet<LONG>
+    PRIVATE _innerCandidateBitmap AS RecordBitmap
+    PRIVATE _respectDeleted AS LOGIC
+
+    STATIC CONSTRUCTOR
+        EmptyMatches := List<LONG>{}
+        RETURN
+
+    INTERNAL CONSTRUCTOR(innerTable AS STRING, innerFieldName AS STRING, ;
+        tagOrder AS LONG, innerRecordCount AS LONG, ;
+        outerKeyPlan AS SqlExpressionPlan, innerKeyCodeBlock AS CODEBLOCK, ;
+        innerRecordNumbers AS HashSet<LONG>, innerCandidateBitmap AS RecordBitmap)
+        SELF:_innerRdd := SqlWorkarea.GetRddRequired(innerTable, "index join inner table")
+        SELF:_innerFieldName := innerFieldName
+        SELF:_tagOrder := tagOrder
+        SELF:_innerRecordCount := innerRecordCount
+        SELF:OuterKeyPlan := outerKeyPlan
+        SELF:_innerKeyCodeBlock := innerKeyCodeBlock
+        SELF:_innerRecordNumbers := innerRecordNumbers
+        SELF:_innerCandidateBitmap := innerCandidateBitmap
+        SELF:_respectDeleted := SetDeleted()
+        RETURN
+
+    INTERNAL PROPERTY HasInnerRecords AS LOGIC GET SELF:ComputeHasInnerRecords()
+
+    PRIVATE METHOD ComputeHasInnerRecords() AS LOGIC
+        IF SELF:_innerRecordNumbers != NULL
+            RETURN SELF:_innerRecordNumbers:Count > 0
+        ELSEIF SELF:_innerCandidateBitmap != NULL
+            RETURN SELF:_innerCandidateBitmap:NextMatch(1) > 0
+        ENDIF
+        RETURN SELF:_innerRecordCount > 0
+
+    INTERNAL METHOD FindMatches() AS List<LONG>
+        VAR outerKey := SELF:OuterKeyPlan:Value()
+        IF outerKey:IsNull
+            RETURN EmptyMatches
+        ENDIF
+        VAR areaScope := SqlWorkAreaScope.CaptureAndSelect(SELF:_innerRdd:Area)
+        LOCAL savedOrder := 0 AS LONG
+        LOCAL switchedOrder := FALSE AS LOGIC
+        TRY
+            savedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
+            IF savedOrder != SELF:_tagOrder
+                DbSetOrder(SELF:_tagOrder)
+                switchedOrder := TRUE
+            ENDIF
+            VAR indexedMatches := SELF:SeekMatches(outerKey)
+            IF indexedMatches != NULL
+                RETURN indexedMatches
+            ENDIF
+            RETURN SELF:ScanMatches(outerKey)
+        FINALLY
+            IF switchedOrder .AND. (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != savedOrder
+                DbSetOrder(savedOrder)
+            ENDIF
+            areaScope:Restore()
+        END TRY
+
+    PRIVATE METHOD SeekMatches(outerKey AS USUAL) AS List<LONG>
+        VAR fieldPos := SELF:_innerRdd:FieldIndex(SELF:_innerFieldName)
+        VAR seekStatus := QueryOptimizer.TryPrepareEqualitySeekForField(SELF:_innerRdd, fieldPos, ;
+            (OBJECT)outerKey, SELF:_tagOrder, FALSE, OUT VAR normalizedKey)
+        IF seekStatus == SqlSeekValueStatus.Impossible
+            RETURN EmptyMatches
+        ELSEIF seekStatus != SqlSeekValueStatus.Valid
+            RETURN NULL
+        ENDIF
+        TRY
+            VAR matches := List<LONG>{}
+            // Traverse up to full physical table count because duplicate index entries precede subset filtering.
+            IF SqlIndexHelper.TryCollectEqualitySeekRecNos(normalizedKey, SELF:_innerRecordCount, ;
+                { recordNumber => SELF:AddIfAllowed(recordNumber, matches) }, SELF:_innerFieldName)
+                RETURN IIF(matches:Count == 0, EmptyMatches, matches)
+            ENDIF
+        CATCH ex AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
+        END TRY
+        RETURN NULL
+
+    PRIVATE METHOD IsAllowedInnerRecord(recordNumber AS LONG) AS LOGIC
+        IF SELF:_innerRecordNumbers != NULL
+            RETURN SELF:_innerRecordNumbers:Contains(recordNumber)
+        ENDIF
+        IF SELF:_innerCandidateBitmap != NULL .AND. ;
+           SELF:_innerCandidateBitmap:GetMatchState(recordNumber) != RecordBitmap.RecordMatchState.Match
+            RETURN FALSE
+        ENDIF
+        IF SELF:_respectDeleted .AND. SELF:_innerRdd:Deleted
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE METHOD AddIfAllowed(recordNumber AS LONG, matches AS List<LONG>) AS VOID
+        IF SELF:IsAllowedInnerRecord(recordNumber)
+            matches:Add(recordNumber)
+        ENDIF
+        RETURN
+
+    PRIVATE METHOD ScanMatches(outerKey AS USUAL) AS List<LONG>
+        VAR matches := List<LONG>{}
+        SELF:_innerRdd:GoTop()
+        DO WHILE !SELF:_innerRdd:EoF
+            VAR recordNumber := (LONG)SELF:_innerRdd:RecNo
+            IF SELF:IsAllowedInnerRecord(recordNumber)
+                VAR innerKey := (USUAL)SELF:_innerKeyCodeBlock:Eval()
+                IF !innerKey:IsNull .AND. innerKey = outerKey
+                    matches:Add(recordNumber)
+                ENDIF
+            ENDIF
+            SELF:_innerRdd:Skip(1)
+        ENDDO
+        IF matches:Count == 0
+            RETURN EmptyMatches
+        ENDIF
+        RETURN matches
+END CLASS
+
+PARTIAL STATIC CLASS FoxEmbeddedSQL
+
+    PRIVATE STATIC METHOD TryGetSqlFieldMetadata(tableName AS STRING, fieldName AS STRING, ;
+        fieldType OUT STRING, fieldLength OUT INT) AS LOGIC
+        fieldType := NULL
+        fieldLength := 0
+        VAR rdd := SqlWorkarea.TryGetRdd(tableName)
+        IF rdd == NULL
+            RETURN FALSE
+        ENDIF
+        VAR fieldPosition := rdd:FieldIndex(fieldName)
+        IF fieldPosition <= 0
+            RETURN FALSE
+        ENDIF
+        VAR fieldInfo := rdd:GetField(fieldPosition)
+        IF fieldInfo == NULL .OR. fieldInfo:FieldType == DbFieldType.Unknown
+            RETURN FALSE
+        ENDIF
+        fieldType := ((CHAR)(BYTE)fieldInfo:FieldType):ToString():ToUpperInvariant()
+        fieldLength := fieldInfo:Length
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD HashJoinFieldType(tableName AS STRING, fieldName AS STRING) AS STRING
+        IF TryGetSqlFieldMetadata(tableName, fieldName, OUT VAR fieldType, OUT VAR _)
+            RETURN fieldType
+        ENDIF
+        RETURN NULL
+
+    PRIVATE STATIC METHOD IsHashJoinFieldType(fieldType AS STRING) AS LOGIC
+        IF String.IsNullOrEmpty(fieldType)
+            RETURN FALSE
+        ENDIF
+        RETURN fieldType:Equals("N", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("I", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("B", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("F", StringComparison.OrdinalIgnoreCase)
+
+    PRIVATE STATIC METHOD IsFloatBackedSqlFieldType(fieldType AS STRING) AS LOGIC
+        RETURN String.Equals(fieldType, "N", StringComparison.OrdinalIgnoreCase) .OR. ;
+               String.Equals(fieldType, "B", StringComparison.OrdinalIgnoreCase) .OR. ;
+               String.Equals(fieldType, "F", StringComparison.OrdinalIgnoreCase)
+
+    PRIVATE STATIC METHOD IsSqlEqualityKeyFieldType(fieldType AS STRING) AS LOGIC
+        IF String.IsNullOrEmpty(fieldType)
+            RETURN FALSE
+        ENDIF
+        // FLOAT equality can use SET FLOATDELTA, which is approximate and
+        // cannot be represented by a stable hash key. Keep those predicates
+        // on the baseline path whenever the setting is nonzero.
+        IF IsFloatBackedSqlFieldType(fieldType) .AND. RuntimeState.FloatDelta != 0
+            RETURN FALSE
+        ENDIF
+        IF IsHashJoinFieldType(fieldType)
+            RETURN TRUE
+        ENDIF
+        RETURN fieldType:Equals("Y", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("C", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("V", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("D", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("T", StringComparison.OrdinalIgnoreCase) .OR. ;
+               fieldType:Equals("L", StringComparison.OrdinalIgnoreCase)
+
+    PRIVATE STATIC METHOD IsNumericSqlFieldType(fieldType AS STRING) AS LOGIC
+        RETURN IsHashJoinFieldType(fieldType) .OR. ;
+            String.Equals(fieldType, "Y", StringComparison.OrdinalIgnoreCase)
+
+    PRIVATE STATIC METHOD IsMachineSqlCollation() AS LOGIC
+        LOCAL foxCollation := RuntimeState.GetValue<STRING>(Set.CollateFox) AS STRING
+        RETURN String.IsNullOrEmpty(foxCollation) .OR. ;
+               String.Equals(foxCollation, "MACHINE", StringComparison.OrdinalIgnoreCase)
+
+    PRIVATE STATIC METHOD SqlEqualityKeyFieldsCompatible(leftTable AS STRING, leftField AS STRING, ;
+        rightTable AS STRING, rightField AS STRING) AS LOGIC
+        IF !TryGetSqlFieldMetadata(leftTable, leftField, OUT VAR leftType, OUT VAR leftLength) .OR. ;
+           !TryGetSqlFieldMetadata(rightTable, rightField, OUT VAR rightType, OUT VAR rightLength)
+            RETURN FALSE
+        ENDIF
+        IF !IsSqlEqualityKeyFieldType(leftType) .OR. !IsSqlEqualityKeyFieldType(rightType)
+            RETURN FALSE
+        ENDIF
+        IF IsNumericSqlFieldType(leftType) .AND. IsNumericSqlFieldType(rightType)
+            // Currency-to-float predicate conversion can match distinct exact keys.
+            RETURN !(leftType == "Y" .AND. IsFloatBackedSqlFieldType(rightType)) .AND. ;
+                   !(rightType == "Y" .AND. IsFloatBackedSqlFieldType(leftType))
+        ENDIF
+        IF !String.Equals(leftType, rightType, StringComparison.OrdinalIgnoreCase)
+            RETURN FALSE
+        ENDIF
+        IF leftType == "C" .OR. leftType == "V"
+            IF !IsMachineSqlCollation()
+                RETURN FALSE
+            ENDIF
+            IF leftType == "C"
+                RETURN leftLength == rightLength
+            ENDIF
+            // Under SET ANSI OFF, variable-length VARCHAR values use prefix
+            // matching ('AB' = 'ABC'), which cannot be hashed safely.
+            RETURN RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD FindHashJoinKeys(expression AS SqlExpressionContext, ;
+        tableAliases AS IDictionary<STRING,STRING>, outerTable AS STRING, innerTable AS STRING, ;
+        keys AS IList<SqlEqualityKeyFieldPair>) AS VOID
+
+        IF expression IS SqlParenExpressionContext VAR parenExpr
+            FindHashJoinKeys(parenExpr:Expr, tableAliases, outerTable, innerTable, keys)
+            RETURN
+        ENDIF
+
+        IF expression IS SqlLogicExpressionContext VAR logicExpr
+            IF logicExpr:Op:Type == XTokenType.AND
+                FindHashJoinKeys(logicExpr:Left, tableAliases, outerTable, innerTable, keys)
+                FindHashJoinKeys(logicExpr:Right, tableAliases, outerTable, innerTable, keys)
+            ENDIF
+            RETURN
+        ENDIF
+
+        IF expression IS SqlCompareExpressionContext VAR compareExpr
+            IF compareExpr:Op:Type != XTokenType.EQ .OR. ;
+               compareExpr:Left IS NOT SqlNameExpressionContext .OR. ;
+               compareExpr:Right IS NOT SqlNameExpressionContext
+                RETURN
+            ENDIF
+
+            VAR leftName := (SqlNameExpressionContext)compareExpr:Left
+            VAR rightName := (SqlNameExpressionContext)compareExpr:Right
+            IF String.IsNullOrEmpty(leftName:Table) .OR. String.IsNullOrEmpty(rightName:Table)
+                RETURN
+            ENDIF
+
+            VAR leftDependencies := leftName:GetTableDependencies(tableAliases)
+            VAR rightDependencies := rightName:GetTableDependencies(tableAliases)
+            IF leftDependencies:Count != 1 .OR. rightDependencies:Count != 1
+                RETURN
+            ENDIF
+
+            IF leftDependencies[0]:Equals(outerTable, StringComparison.OrdinalIgnoreCase) .AND. ;
+               rightDependencies[0]:Equals(innerTable, StringComparison.OrdinalIgnoreCase)
+                keys:Add(SqlEqualityKeyFieldPair{leftName, rightName})
+            ELSEIF rightDependencies[0]:Equals(outerTable, StringComparison.OrdinalIgnoreCase) .AND. ;
+                   leftDependencies[0]:Equals(innerTable, StringComparison.OrdinalIgnoreCase)
+                keys:Add(SqlEqualityKeyFieldPair{rightName, leftName})
+            ENDIF
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD CollectJoinEquiKeys(onClause AS SqlExpressionContext, ;
+        whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
+        tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
+        innerTable AS STRING, keys AS IList<SqlEqualityKeyFieldPair>) AS VOID
+        VAR rawKeys := List<SqlEqualityKeyFieldPair>{}
+        IF onClause != NULL .AND. !ContainsPotentiallyVolatileExpression(onClause)
+            FOREACH VAR outerTable IN outerTables
+                FindHashJoinKeys(onClause, tableAliases, outerTable, innerTable, rawKeys)
+            NEXT
+        ENDIF
+        IF allowWhereEquiKeys .AND. whereClause != NULL
+            FOREACH VAR outerTable IN outerTables
+                FindHashJoinKeys(whereClause, tableAliases, outerTable, innerTable, rawKeys)
+            NEXT
+        ENDIF
+        VAR seen := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        FOREACH VAR pair IN rawKeys
+            VAR signature := pair:OuterField:ToResolvedString(tableAliases) + "=" + ;
+                             pair:InnerField:ToResolvedString(tableAliases)
+            IF seen:Add(signature)
+                keys:Add(pair)
+            ENDIF
+        NEXT
+        RETURN
+
+    // Build a lookup for an incoming source against one or more sources on
+    // the left side of the current join step. Any failure leaves execution on
+    // the ordinary nested-loop path.
+    PRIVATE STATIC METHOD TryCreateJoinHashLookup(onClause AS SqlExpressionContext, ;
+        whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
+        tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
+        innerTable AS STRING, innerRecords AS IList<LONG>, ;
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, ;
+        buildLeft := FALSE AS LOGIC, getOuterRecords := NULL AS Func<IList<LONG>>) AS SqlJoinHashLookup
+        IF !SqlOptimizationsEnabled()
+            RETURN NULL
+        ENDIF
+        IF onClause != NULL .AND. ContainsPotentiallyVolatileExpression(onClause)
+            RETURN NULL
+        ENDIF
+
+        VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
+        CollectJoinEquiKeys(onClause, whereClause, allowWhereEquiKeys, tableAliases, ;
+            outerTables, innerTable, keyPairs)
+        IF keyPairs:Count == 0
+            RETURN NULL
+        ENDIF
+
+        VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
+        IF innerRdd == NULL
+            RETURN NULL
+        ENDIF
+
+        VAR outerEvalContext := SqlExpressionEvaluationContext{tableAliases, NULL, NULL, NULL, nullExtendedTables}
+        VAR outerKeyPlans := List<SqlExpressionPlan>{keyPairs:Count}
+        VAR innerFieldPositions := INT[]{keyPairs:Count}
+        LOCAL pairIndex := 0 AS INT
+        FOREACH VAR pair IN keyPairs
+            IF !SqlEqualityKeyFieldsCompatible(ResolveOuterTableFor(pair, tableAliases), pair:OuterField:Name, ;
+                                               innerTable, pair:InnerField:Name)
+                RETURN NULL
+            ENDIF
+            LOCAL innerFieldPos := (INT)innerRdd:FieldIndex(pair:InnerField:Name) AS INT
+            IF innerFieldPos <= 0
+                RETURN NULL
+            ENDIF
+            LOCAL outerPlan AS SqlExpressionPlan
+            TRY
+                outerPlan := SqlExpressionExecutor.CompileValue(pair:OuterField, outerEvalContext)
+            CATCH failure AS Exception
+                IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                    THROW
+                ENDIF
+                RETURN NULL
+            END TRY
+            IF outerPlan == NULL
+                RETURN NULL
+            ENDIF
+            outerKeyPlans:Add(outerPlan)
+            pairIndex++
+            innerFieldPositions[pairIndex] := innerFieldPos
+        NEXT
+
+        VAR buckets := Dictionary<USUAL[],List<LONG>>{SqlEqualityKeyComparer{}}
+        LOCAL leftBuilt := FALSE AS LOGIC
+        IF buildLeft
+            VAR outerRdd := SqlWorkarea.TryGetRdd(outerTables[0])
+            VAR savedArea := RuntimeState.CurrentWorkarea
+            VAR savedRecNo := (LONG)outerRdd:RecNo
+            VAR wasBof := outerRdd:BoF
+            VAR wasEof := outerRdd:EoF
+            TRY
+                VAR outerRecords := getOuterRecords()
+                IF outerRecords != NULL
+                    FOREACH VAR recNo IN outerRecords
+                        outerRdd:GoTo((DWORD)recNo)
+                        AddLeftJoinKey(outerKeyPlans, buckets)
+                    NEXT
+                ELSE
+                    outerRdd:GoTop()
+                    DO WHILE !outerRdd:EoF
+                        AddLeftJoinKey(outerKeyPlans, buckets)
+                        outerRdd:Skip(1)
+                    ENDDO
+                ENDIF
+                leftBuilt := TRUE
+            CATCH failure AS Exception
+                IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                    THROW
+                ENDIF
+                buckets:Clear()
+            FINALLY
+                RestoreRecordPosition(outerRdd, savedRecNo, wasBof, wasEof)
+                SqlWorkarea.SelectAreaFast(savedArea)
+            END TRY
+        ENDIF
+        LOCAL probeKey := IIF(leftBuilt, USUAL[]{keyPairs:Count}, NULL) AS USUAL[]
+        TRY
+            IF innerRecords != NULL
+                FOREACH VAR recordNumber IN innerRecords
+                    AddJoinHashRecord(innerRdd, recordNumber, innerFieldPositions, buckets, FALSE, probeKey)
+                NEXT
+            ELSE
+                innerRdd:GoTop()
+                DO WHILE !innerRdd:EoF
+                    VAR recordNumber := (LONG)innerRdd:RecNo
+                    AddJoinHashRecord(innerRdd, recordNumber, innerFieldPositions, buckets, TRUE, probeKey)
+                    innerRdd:Skip(1)
+                ENDDO
+            ENDIF
+            IF leftBuilt
+                System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.LeftBuildHashJoins)
+            ENDIF
+            RETURN SqlJoinHashLookup{outerKeyPlans, buckets}
+        CATCH failure AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                THROW
+            ENDIF
+            RETURN NULL
+        END TRY
+
+    PRIVATE STATIC METHOD AddLeftJoinKey(plans AS IList<SqlExpressionPlan>, ;
+        buckets AS Dictionary<USUAL[],List<LONG>>) AS VOID
+        VAR key := USUAL[]{plans:Count}
+        FOR LOCAL i := 1 AS INT TO plans:Count
+            key[i] := plans[i - 1]:Value()
+            IF key[i]:IsNull
+                RETURN
+            ENDIF
+        NEXT
+        IF !buckets:ContainsKey(key)
+            buckets:Add(key, List<LONG>{})
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD AddJoinHashRecord(innerRdd AS IRdd, recordNumber AS LONG, ;
+        innerFieldPositions AS INT[], buckets AS Dictionary<USUAL[],List<LONG>>, ;
+        sourceRecordIsCurrent AS LOGIC, probeKey := NULL AS USUAL[]) AS VOID
+        IF !sourceRecordIsCurrent
+            innerRdd:GoTo((DWORD)recordNumber)
+        ENDIF
+        VAR key := IIF(probeKey != NULL, probeKey, USUAL[]{innerFieldPositions:Length})
+        FOR LOCAL i := 1 AS INT TO innerFieldPositions:Length
+            key[i] := USUAL{innerRdd:GetValue(innerFieldPositions[i])}
+            IF key[i]:IsNull
+                RETURN
+            ENDIF
+        NEXT
+        IF buckets:TryGetValue(key, OUT VAR bucket)
+            bucket:Add(recordNumber)
+        ELSEIF probeKey == NULL
+            VAR newBucket := List<LONG>{}
+            newBucket:Add(recordNumber)
+            buckets[key] := newBucket
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD IsIndexJoinSeekFieldPair(outerFieldType AS STRING, innerFieldType AS STRING) AS LOGIC
+        IF String.IsNullOrEmpty(outerFieldType) .OR. String.IsNullOrEmpty(innerFieldType)
+            RETURN FALSE
+        ENDIF
+        SWITCH innerFieldType:ToUpperInvariant()
+        CASE "I"
+            // Require matching integer outer key so CDX integer seek never rounds fractional values.
+            RETURN String.Equals(outerFieldType, "I", StringComparison.OrdinalIgnoreCase)
+        CASE "N"
+        CASE "B"
+        CASE "F"
+        CASE "D"
+            RETURN TRUE
+        OTHERWISE
+            // Leave C, V, Y, T, L to hash joins (which support exact/ANSI/collation/sub-day semantics).
+            RETURN FALSE
+        END SWITCH
+
+    PRIVATE STATIC METHOD VerifyJoinTagCoverage(tableName AS STRING, tagOrder AS LONG, recordCount AS LONG) AS LOGIC
+        IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR areaScope, OUT VAR _)
+            RETURN FALSE
+        ENDIF
+        LOCAL savedOrder := 0 AS LONG
+        LOCAL switchedOrder := FALSE AS LOGIC
+        TRY
+            savedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
+            IF savedOrder != tagOrder
+                DbSetOrder(tagOrder)
+                switchedOrder := TRUE
+            ENDIF
+            RETURN SqlIndexHelper.HasCompleteKeyCoverage(tagOrder, recordCount)
+        CATCH failure AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                THROW
+            ENDIF
+            RETURN FALSE
+        FINALLY
+            IF switchedOrder .AND. (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != savedOrder
+                DbSetOrder(savedOrder)
+            ENDIF
+            areaScope:Restore()
+        END TRY
+
+    PRIVATE STATIC METHOD TryCreateJoinIndexLookup(onClause AS SqlExpressionContext, ;
+        whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
+        tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
+        innerTable AS STRING, innerRecords AS IList<LONG>, ;
+        innerCandidateBitmap AS RecordBitmap, ;
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlJoinIndexLookup
+        IF !SqlOptimizationsEnabled()
+            RETURN NULL
+        ENDIF
+        IF onClause != NULL .AND. ContainsPotentiallyVolatileExpression(onClause)
+            RETURN NULL
+        ENDIF
+
+        VAR keyPairs := List<SqlEqualityKeyFieldPair>{}
+        CollectJoinEquiKeys(onClause, whereClause, allowWhereEquiKeys, tableAliases, ;
+            outerTables, innerTable, keyPairs)
+        IF keyPairs:Count == 0
+            RETURN NULL
+        ENDIF
+
+        VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
+        LOCAL innerRecCount := IIF(innerRdd != NULL, (LONG)innerRdd:RecCount, 0) AS LONG
+        IF innerRecCount <= 0
+            RETURN NULL
+        ENDIF
+
+        VAR outerEvalContext := SqlExpressionEvaluationContext{tableAliases, NULL, NULL, NULL, nullExtendedTables}
+        FOREACH VAR pair IN keyPairs
+            VAR resolvedOuterTable := ResolveOuterTableFor(pair, tableAliases)
+            VAR outerFieldType := HashJoinFieldType(resolvedOuterTable, pair:OuterField:Name)
+            VAR innerFieldType := HashJoinFieldType(innerTable, pair:InnerField:Name)
+            VAR compatibleFields := SqlEqualityKeyFieldsCompatible(resolvedOuterTable, pair:OuterField:Name, ;
+                innerTable, pair:InnerField:Name)
+            IF !compatibleFields .OR. !IsIndexJoinSeekFieldPair(outerFieldType, innerFieldType)
+                LOOP
+            ENDIF
+            // Rushmore multi-tag discovery on the join column (rejects filtered workareas,
+            // UNIQUE, and CUSTOM tags, preferring the currently active order).
+            LOCAL tagOrder := SqlIndexHelper.FindSimpleFieldOrder(innerTable, pair:InnerField:Name, TRUE) AS LONG
+            IF tagOrder <= 0 .OR. !VerifyJoinTagCoverage(innerTable, tagOrder, innerRecCount)
+                LOOP
+            ENDIF
+
+            LOCAL outerKeyPlan AS SqlExpressionPlan
+            LOCAL innerKeyCodeBlock AS CODEBLOCK
+            TRY
+                outerKeyPlan := SqlExpressionExecutor.CompileValue(pair:OuterField, outerEvalContext)
+                innerKeyCodeBlock := MCompile(pair:InnerField:ToResolvedString(tableAliases))
+            CATCH failure AS Exception
+                IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                    THROW
+                ENDIF
+                LOOP
+            END TRY
+            IF outerKeyPlan == NULL .OR. innerKeyCodeBlock == NULL
+                LOOP
+            ENDIF
+
+            LOCAL innerRecordNumbers := NULL AS HashSet<LONG>
+            IF innerRecords != NULL
+                innerRecordNumbers := HashSet<LONG>{}
+                FOREACH VAR recordNumber IN innerRecords
+                    innerRecordNumbers:Add(recordNumber)
+                NEXT
+                IF innerRecordNumbers:Count == 0
+                    RETURN NULL
+                ENDIF
+            ENDIF
+            RETURN SqlJoinIndexLookup{innerTable, pair:InnerField:Name, ;
+                                      tagOrder, innerRecCount, outerKeyPlan, innerKeyCodeBlock, ;
+                                      innerRecordNumbers, innerCandidateBitmap}
+        NEXT
+        RETURN NULL
+
+    PRIVATE STATIC METHOD TrySelectJoinLookup(onClause AS SqlExpressionContext, ;
+        whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
+        tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
+        innerTable AS STRING, outerEstCount AS LONG, innerEstCount AS LONG, ;
+        innerRecords AS IList<LONG>, innerCandidateBitmap AS RecordBitmap, ;
+        getHashInnerRecords AS Func<IList<LONG>>, ;
+        indexLookup OUT SqlJoinIndexLookup, hashLookup OUT SqlJoinHashLookup, ;
+        nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, ;
+        getLeftBuildRecords := NULL AS Func<IList<LONG>>) AS VOID
+        indexLookup := NULL
+        hashLookup := NULL
+        IF outerEstCount <= 0 .OR. innerEstCount <= 0
+            RETURN
+        ENDIF
+
+        // Cardinality-aware choice:
+        // - When outerEst <= innerEst, prefer zero-prescan multi-tag IndexJoin to avoid
+        //   hashing a larger inner table.
+        // - When outerEst > innerEst, prefer HashJoin so a smaller inner build side
+        //   avoids excessive B-tree seeks per outer row.
+        IF outerEstCount <= innerEstCount
+            indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, allowWhereEquiKeys, ;
+                tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables)
+            IF indexLookup != NULL
+                RETURN
+            ENDIF
+            LOCAL hashInner := IIF(innerRecords != NULL, innerRecords, ;
+                IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
+            hashLookup := TryCreateJoinHashLookup(onClause, whereClause, allowWhereEquiKeys, ;
+                tableAliases, outerTables, innerTable, hashInner, nullExtendedTables, ;
+                outerEstCount < innerEstCount .AND. getLeftBuildRecords != NULL, getLeftBuildRecords)
+        ELSE
+            LOCAL hashInner := IIF(innerRecords != NULL, innerRecords, ;
+                IIF(getHashInnerRecords != NULL, getHashInnerRecords(), NULL)) AS IList<LONG>
+            hashLookup := TryCreateJoinHashLookup(onClause, whereClause, allowWhereEquiKeys, ;
+                tableAliases, outerTables, innerTable, hashInner, nullExtendedTables)
+            IF hashLookup != NULL
+                RETURN
+            ENDIF
+            indexLookup := TryCreateJoinIndexLookup(onClause, whereClause, allowWhereEquiKeys, ;
+                tableAliases, outerTables, innerTable, innerRecords, innerCandidateBitmap, nullExtendedTables)
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD HasPotentialFlatHashJoin(selectCtx AS FoxSelectContext, ;
+        outerScope := NULL AS SqlCorrelationScope) AS LOGIC
+        IF !SqlOptimizationsEnabled() .OR. selectCtx == NULL .OR. ;
+           selectCtx:HasNestedJoinGroups .OR. selectCtx:TableList:Count < 3 .OR. ;
+           selectCtx:Joins:Count != selectCtx:TableList:Count - 1
+            RETURN FALSE
+        ENDIF
+        LOCAL allowWhereEquiKeys := !HasOuterJoin(selectCtx) .AND. selectCtx:WhereClause != NULL .AND. ;
+            !HasCorrelatedInSubquery(selectCtx:WhereClause, SqlCorrelationScope.Create(selectCtx:TableAliases, NULL, outerScope)) .AND. ;
+            !ContainsPotentiallyVolatileExpression(selectCtx:WhereClause) AS LOGIC
+        FOR LOCAL joinIndex := 0 AS INT TO selectCtx:Joins:Count - 1
+            VAR joinContext := selectCtx:Joins[joinIndex]
+            IF joinContext:Kind == FoxSelectJoinKind.Left .OR. ;
+               joinContext:Kind == FoxSelectJoinKind.Right .OR. ;
+               joinContext:Kind == FoxSelectJoinKind.Full
+                LOOP
+            ENDIF
+            VAR incoming := (STRING)selectCtx:TableList[joinIndex + 1]
+            VAR outerTables := List<STRING>{joinIndex + 1}
+            FOR LOCAL outerIndex := 0 AS INT TO joinIndex
+                outerTables:Add((STRING)selectCtx:TableList[outerIndex])
+            NEXT
+            VAR keys := List<SqlEqualityKeyFieldPair>{}
+            CollectJoinEquiKeys(joinContext:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
+                selectCtx:TableAliases, outerTables, incoming, keys)
+            IF keys:Count > 0
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD ResolveOuterTableFor(pair AS SqlEqualityKeyFieldPair, ;
+        tableAliases AS IDictionary<STRING,STRING>) AS STRING
+        VAR dependencies := pair:OuterField:GetTableDependencies(tableAliases)
+        IF dependencies:Count == 1
+            RETURN dependencies[0]
+        ENDIF
+        RETURN NULL
+
+    PRIVATE STATIC METHOD CompileJoinPredicate(expression AS SqlExpressionContext, scope AS SqlCorrelationScope, ;
+        context AS SqlExpressionEvaluationContext) AS SqlJoinPredicate
+        VAR refresh := PrepareSubqueryExpression(expression, scope, ;
+            SqlSubqueryPreparationMode.DeferCorrelated, context:SubqueryResults)
+        RETURN SqlJoinPredicate{SqlExpressionExecutor.CompileValue(expression, context), IIF(refresh, expression, NULL)}
+
+    PRIVATE STATIC METHOD PrepareSelectJoinPlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
+        evaluationContext AS SqlExpressionEvaluationContext, ;
+        wherePlan := NULL AS SqlSelectWherePlan, ;
+        multiTableWhereCandidates := NULL AS SqlMultiTableWhereCandidates, ;
+        childCorrelationScope := NULL AS SqlCorrelationScope) AS SqlSelectJoinPlan
+        VAR onPredicates := List<SqlJoinPredicate>{}
+        VAR effectiveScope := IIF(childCorrelationScope != NULL, childCorrelationScope, ;
+            SqlCorrelationScope.Create(selectCtx:TableAliases, evaluationContext:NullExtendedTables))
+        FOREACH VAR joinContext IN selectCtx:Joins
+            IF joinContext:Kind == FoxSelectJoinKind.Inner .OR. joinContext:Kind == FoxSelectJoinKind.Left
+                onPredicates:Add(CompileJoinPredicate(joinContext:OnClause, effectiveScope, evaluationContext))
+            ENDIF
+        NEXT
+
+        LOCAL hashCursor := NULL AS SqlHashJoinCursor
+        LOCAL indexLookup := NULL AS SqlJoinIndexLookup
+        // The complete ON and WHERE predicates remain checked per candidate pair.
+        IF SqlOptimizationsEnabled() .AND. tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;
+           (selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Inner .OR. ;
+            selectCtx:Joins[0]:Kind == FoxSelectJoinKind.Cross) .AND. ;
+           (selectCtx:Joins[0]:OnClause == NULL .OR. !ContainsPotentiallyVolatileExpression(selectCtx:Joins[0]:OnClause))
+            VAR outerTable := tableNames[0]
+            VAR innerTable := tableNames[1]
+            VAR outerTables := List<STRING>{1}
+            outerTables:Add(outerTable)
+
+            LOCAL allowWhereEquiKeys := wherePlan != NULL .AND. wherePlan:HasWhereClause .AND. ;
+                !wherePlan:NeedsPerRowSubqueryRefresh .AND. ;
+                (multiTableWhereCandidates == NULL .OR. !multiTableWhereCandidates:HasVolatilePredicate) .AND. ;
+                wherePlan:SafeForOuterBitmapPruning AS LOGIC
+
+            VAR outerRdd := SqlWorkarea.TryGetRdd(outerTable)
+            VAR innerRdd := SqlWorkarea.TryGetRdd(innerTable)
+            LOCAL outerEst := IIF(multiTableWhereCandidates != NULL, ;
+                multiTableWhereCandidates:GetEstimatedRowCount(outerTable), IIF(outerRdd != NULL, (LONG)outerRdd:RecCount, 0)) AS LONG
+            LOCAL innerEst := IIF(multiTableWhereCandidates != NULL, ;
+                multiTableWhereCandidates:GetEstimatedRowCount(innerTable), IIF(innerRdd != NULL, (LONG)innerRdd:RecCount, 0)) AS LONG
+
+            // For tiny inputs the scan can evaluate every pair before a lookup pays for itself.
+            LOCAL maxNestedLoopPairs := 16 AS LONG
+            IF outerEst > 0 .AND. innerEst > 0 .AND. outerEst <= maxNestedLoopPairs / innerEst .AND. ;
+               SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
+               SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd) .AND. ;
+               (selectCtx:WhereClause == NULL .OR. (wherePlan != NULL .AND. wherePlan:SafeForOuterBitmapPruning .AND. ;
+                !wherePlan:Facts:ContainsSubquery)) .AND. ;
+               !ContainsVolatileSelectOutput(selectCtx)
+                RETURN SqlSelectJoinPlan{onPredicates, NULL, NULL}
+            ENDIF
+
+            IF outerEst > 0 .AND. innerEst > 0
+                LOCAL innerBitmap := IIF(multiTableWhereCandidates != NULL .AND. ;
+                    multiTableWhereCandidates:TryGetBitmap(innerTable, OUT VAR candidateInnerBitmap), ;
+                    candidateInnerBitmap, NULL) AS RecordBitmap
+
+                LOCAL getLeftBuildRecords := NULL AS Func<IList<LONG>>
+                IF outerEst < innerEst .AND. CanPruneCrossTableOr(selectCtx, wherePlan?:Facts) .AND. ;
+                   !ContainsPotentiallyVolatileExpression(selectCtx:TopExpression) .AND. ;
+                   SqlWorkarea.IsWorkareaUnfilteredUnordered(outerRdd) .AND. ;
+                   SqlWorkarea.IsWorkareaUnfilteredUnordered(innerRdd)
+                    getLeftBuildRecords := { => IIF(multiTableWhereCandidates != NULL, ;
+                        multiTableWhereCandidates:GetOrMaterializeRows(outerTable), NULL) }
+                ENDIF
+                TrySelectJoinLookup(selectCtx:Joins[0]:OnClause, selectCtx:WhereClause, allowWhereEquiKeys, ;
+                    selectCtx:TableAliases, outerTables, innerTable, outerEst, innerEst, ;
+                    NULL, innerBitmap, ;
+                    { => IIF(multiTableWhereCandidates != NULL, multiTableWhereCandidates:GetOrMaterializeRows(innerTable), NULL) }, ;
+                    OUT indexLookup, OUT VAR hashLookup, NULL, getLeftBuildRecords)
+
+                IF indexLookup != NULL
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexJoins)
+                ELSEIF hashLookup != NULL
+                    LOCAL outerCandidates := IIF(multiTableWhereCandidates != NULL, ;
+                        multiTableWhereCandidates:GetOrMaterializeRows(outerTable), NULL) AS IList<LONG>
+                    hashCursor := hashLookup:CreateCursor(outerTable, outerCandidates)
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
+                ENDIF
+
+                IF (indexLookup != NULL .OR. hashCursor != NULL) .AND. multiTableWhereCandidates != NULL .AND. ;
+                   (multiTableWhereCandidates:HasSelectiveBitmap(outerTable) .OR. ;
+                    multiTableWhereCandidates:HasSelectiveBitmap(innerTable))
+                    System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.WherePrefilteredJoins)
+                ENDIF
+            ENDIF
+        ENDIF
+        RETURN SqlSelectJoinPlan{onPredicates, hashCursor, indexLookup}
+
+END CLASS
+END NAMESPACE

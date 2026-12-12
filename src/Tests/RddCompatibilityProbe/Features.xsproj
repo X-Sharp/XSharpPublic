@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\..\Runtime\Runtime.Sdk.Props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TargetFrameworks>net47;net8.0</TargetFrameworks>
+    <NuGetAudit>false</NuGetAudit>
+    <RootNamespace>CompatibilityFeatures</RootNamespace>
+    <AssemblyName>CompatibilityFeatures</AssemblyName>
+    <Dialect>FoxPro</Dialect>
+    <Allowdot>True</Allowdot>
+    <NamedArgs>False</NamedArgs>
+    <MemVar>True</MemVar>
+    <InitLocals>True</InitLocals>
+    <Undeclared>True</Undeclared>
+    <Vo15>True</Vo15>
+    <Vo9>True</Vo9>
+    <Fox1>True</Fox1>
+    <AllowOldStyleAssignments>True</AllowOldStyleAssignments>
+    <LB>True</LB>
+    <IncludePaths>$(MSBuildThisFileDirectory)..\..\Common;$(IncludePaths)</IncludePaths>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="FeatureCreate.prg" />
+    <Reference Include="XSharp.Core"><HintPath>$(RuntimePath)\XSharp.Core.dll</HintPath></Reference>
+    <Reference Include="XSharp.Rdd"><HintPath>$(RuntimePath)\XSharp.Rdd.dll</HintPath></Reference>
+    <Reference Include="XSharp.RT"><HintPath>$(RuntimePath)\XSharp.RT.dll</HintPath></Reference>
+    <Reference Include="XSharp.Data"><HintPath>$(RuntimePath)\XSharp.Data.dll</HintPath></Reference>
+    <Reference Include="XSharp.VFP"><HintPath>$(RuntimePath)\XSharp.VFP.dll</HintPath></Reference>
+    <Reference Include="XSharp.MacroCompiler"><HintPath>$(RuntimePath)\XSharp.MacroCompiler.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

@@ -161,11 +161,13 @@ CLASS XPorterSettings
 	PUBLIC STATIC PROPERTY SingleNoContainerFormEndTypeFile			AS STRING GET XPorterSettings.SingleFolder + "\\endtypeNotContainer.prg"
 	PUBLIC STATIC PROPERTY SingleNoContainerFormInitTypeFile		AS STRING GET XPorterSettings.SingleFolder + "\\inittypeNotContainer.prg"
 
-	PUBLIC STATIC PROPERTY ReportListenerFolder			AS STRING GET XPorterSettings.TemplateFolder + "\\ReportListener"
-	PUBLIC STATIC PROPERTY ReportListenerPrefixFile		AS STRING GET XPorterSettings.ReportListenerFolder + "\\prefix.prg"
-	PUBLIC STATIC PROPERTY ReportListenerStartTypeFile	AS STRING GET XPorterSettings.ReportListenerFolder + "\\StartType.prg"
-	PUBLIC STATIC PROPERTY ReportListenerEndTypeFile	AS STRING GET XPorterSettings.ReportListenerFolder + "\\EndType.prg"
-	PUBLIC STATIC PROPERTY ReportListenerInitTypeFile	AS STRING GET XPorterSettings.ReportListenerFolder + "\\InitType.prg"
+	/// <summary>Templates for non-visual classes (XSharp.VFP.Custom based): no WinForms, defaults in _InitProperties().</summary>
+	PUBLIC STATIC PROPERTY NonVisualFolder			AS STRING GET XPorterSettings.TemplateFolder + "\\NonVisual"
+	PUBLIC STATIC PROPERTY NonVisualPrefixFile		AS STRING GET XPorterSettings.NonVisualFolder + "\\prefix.prg"
+	PUBLIC STATIC PROPERTY NonVisualStartTypeFile	AS STRING GET XPorterSettings.NonVisualFolder + "\\StartType.prg"
+	PUBLIC STATIC PROPERTY NonVisualEndTypeFile		AS STRING GET XPorterSettings.NonVisualFolder + "\\EndType.prg"
+	PUBLIC STATIC PROPERTY NonVisualInitTypeFile	AS STRING GET XPorterSettings.NonVisualFolder + "\\InitType.prg"
+
 
     #endregion
 
@@ -249,6 +251,8 @@ CLASS XPorterSettings
         SELF:PlaceSolutionInSameDirectory := FALSE // New Solution folder by default
         SELF:SeparateLibraryProjects := TRUE // Separate ClassLibrary projects by default
         SELF:ExpandWithEndWith := FALSE
+        SELF:ExpandElif := TRUE // X# has no #ELIF
+        SELF:DisableFunctionIf := TRUE // X# #IF cannot call functions
         SELF:SolutionName := ""
         SELF:ProjectFormat := ProjectFormat.Classic
         SELF:TargetFramework := XPorterSettings.DefaultTargetFramework
@@ -501,6 +505,16 @@ CLASS XPorterSettings
 	/// The original WITH/ENDWITH lines are kept as comments.
 	/// </summary>
 	PROPERTY ExpandWithEndWith AS LOGIC AUTO
+
+	/// <summary>
+	/// Rewrite the VFP #ELIF directive, which X# does not support, as #ELSE followed by a nested #IF
+	/// (and one more #ENDIF at the end of the block). In code and in the copied header files.
+	/// </summary>
+	PROPERTY ExpandElif AS LOGIC AUTO
+	/// <summary>
+	/// A #IF whose condition calls a function (VFP evaluates it when compiling, e.g. #IF "4" $ OS()) becomes #IF .F.
+	/// </summary>
+	PROPERTY DisableFunctionIf AS LOGIC AUTO
 
 	PRIVATE STATIC _ClassNamePrefix := String.Empty AS STRING
 	/// <summary>

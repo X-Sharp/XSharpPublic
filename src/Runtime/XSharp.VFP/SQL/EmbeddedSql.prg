@@ -1,99 +1,112 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
 //
 
-using XSharp.Parsers
-using XSharp.Internal
-using XSharp.RDD
-using XSharp.RDD.Support
-using System.IO
-using System.Linq
-using System.Collections.Generic
+USING XSharp.Data
+USING XSharp.Parsers
+USING XSharp.Internal
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+USING XSharp.Data.Query
+USING System.Collections.Generic
+USING System.Globalization
+USING System.IO
+USING System.Linq
+USING System.Text
 [NeedsAccessToLocals(FALSE)];
-FUNCTION __SqlInsertMemVar(sTable as STRING) AS LOGIC
-    // FoxPro opens the table when needed and keeps it open
-    // FoxPro only writes memvars that exist and also uses locals
-    // Note that FoxPro does "optimistic" type conversions
-    IF ! FoxEmbeddedSQL.OpenArea(sTable)
-        return FALSE
+FUNCTION __SqlResolveName(nameSource AS STRING) AS STRING
+    VAR parser := SQLParser.FromCommand(nameSource)
+    IF !parser:ParseCommandName(OUT VAR name)
+        THROW Error{"Invalid SQL name: " + nameSource + ". " + parser:Error}
     ENDIF
-    DbAppend()
-    local nMax    := FCount() as DWORD
-    local nFld as DWORD
-    FOR nFld := 1 to nMax
-        var fName := FieldName(nFld)
-        var uValue :=  XSharp.MemVar.GetSafe(fName)
-        if uValue != nil
-            FieldPut(nFld, FoxEmbeddedSQL.Convert(FieldGet(nFld), uValue))
+    RETURN name
+
+FUNCTION __SqlResolveDbcInsertTarget(databaseName AS STRING, tableName AS STRING) AS STRING
+    VAR database := DbcManager.FindDatabaseByName(databaseName)
+    IF database == NULL_OBJECT
+        VAR databasePath := SqlTableFiles.ResolveDatabasePath(databaseName)
+        IF !File.Exists(databasePath) .OR. !DbcManager.Open(databasePath, TRUE, FALSE, FALSE)
+            THROW Error{"INSERT target database is not open: " + databaseName}
         ENDIF
-    NEXT
-    DbUnLock()
-    RETURN Used()
-
-
-FUNCTION __SqlInsertFromObject(sTable as STRING, oValues as Object) AS Logic
-    // FoxPro opens the table when needed and keeps it open
-    // FoxPro enumerates the properties from the object and writes the properties that
-    // have a name in the current area
-    // Note that FoxPro does "optimistic" type conversions
-    IF ! FoxEmbeddedSQL.OpenArea(sTable)
-        return FALSE
+        database := DbcManager.FindDatabase(databasePath)
     ENDIF
-    DbAppend()
-    if oValues IS XSharp.VFP.Empty VAR eValue
-        var props := eValue:Properties
-        foreach var prop in props
-            var pos := FieldPos(prop:Name)
-            IF pos > 0
-                FieldPut(pos, FoxEmbeddedSQL.Convert(FieldGet(pos), prop:Value))
-            endif
-        next
-    endif
-    DbUnLock()
-    RETURN Used()
-
-FUNCTION __SqlInsertFromArray(sTable as STRING, aValues as ARRAY) AS LOGIC
-    // FoxPro opens the table when needed and keeps it open
-    // FoxPro walks the array and assigns values
-    // Note that FoxPro does "optimistic" type conversions
-    IF ! FoxEmbeddedSQL.OpenArea(sTable)
-        return FALSE
+    IF database == NULL_OBJECT
+        THROW Error{"Could not resolve INSERT target database: " + databaseName}
     ENDIF
-    DbAppend()
-    local nMax := Min(FCount(), ALen(aValues)) as DWORD
-    local nFld as DWORD
-    FOR nFld := 1 to nMax
-        FieldPut(nFld, FoxEmbeddedSQL.Convert(FieldGet(nFld), aValues[nFld]))
-    NEXT
-    DbUnLock()
-    RETURN Used()
-
-FUNCTION __SqlInsertValues(sTable as STRING, aFields as ARRAY, aValues as ARRAY) AS LOGIC
-    // FoxPro opens the table when needed and keeps it open
-    // what does foxpro do when aValues > # of fields
-    // what does foxpro do when aValues < # of fields
-    local i as DWORD
-    local nMax as DWORD
-    IF ! FoxEmbeddedSQL.OpenArea(sTable)
-        return FALSE
+    VAR dbcTable := database:FindTable(tableName)
+    IF dbcTable == NULL_OBJECT
+        THROW Error{"INSERT target table was not found in database " + databaseName + ": " + tableName}
     ENDIF
-    IF ALen(aFields) == 0 .and. ALen(aValues) > 0
-        nMax := ALen(aValues)
-        aFields := ArrayNew(ALen(aValues))
-        FOR i := 1 to nMax
-            aFields[i] := FieldName(i)
-        NEXT
+    VAR tablePath := DbcManager.ResolveTablePath(database, dbcTable, tableName)
+    IF Used(tableName)
+        VAR openRdd := SqlWorkarea.TryGetRdd(tableName)
+        IF openRdd == NULL .OR. !String.Equals(Path.GetFullPath((STRING)openRdd:Info(DBI_FULLPATH, NULL)), ;
+            Path.GetFullPath(tablePath), StringComparison.OrdinalIgnoreCase)
+            THROW Error{"INSERT target alias is already in use: " + tableName}
+        ENDIF
     ELSE
-        nMax := Min(ALen(aFields), ALen(aValues))
+        DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, tablePath, tableName, TRUE, FALSE)
+        IF !Used(tableName)
+            THROW Error{"Could not open INSERT target table: " + tableName}
+        ENDIF
     ENDIF
-    DbAppend()
-    FOR i := 1 to nMax
-        __FieldSet(aFields[i], aValues[i])
-    NEXT
-    DbUnLock()
+    RETURN tableName
+
+FUNCTION __SqlDropTable(sTable AS STRING, lRecycle := FALSE AS LOGIC) AS LOGIC
+    RETURN FoxEmbeddedSQL.DropTable(sTable, lRecycle)
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
+    DbTransactionManager.ThrowIfInTransaction("CREATE VIEW")
+    VAR parser := SQLParser.FromCommand(sCommand)
+    IF !parser:ParseCreateViewStatement(OUT VAR viewContext)
+        THROW Error{"Invalid CREATE VIEW command: " + parser:Error + CRLF + sCommand}
+    ENDIF
+    IF viewContext:HasUnsupportedRemoteOptions
+        THROW Error{"CREATE VIEW currently supports local views without REMOTE, CONNECTION, or SHARE options"}
+    ENDIF
+    VAR context := viewContext:SelectContext
+    FoxEmbeddedSQL.ExpandDatabaseViews(context, HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
+    VAR fields := FoxEmbeddedSQL.ResolveCreateViewFieldNames(context)
+    IF !XSharp.RDD.DbcManager.AddView(viewContext:Name, viewContext:SelectSql, fields)
+        THROW Error{"Could not create view: " + viewContext:Name}
+    ENDIF
     RETURN TRUE
+
+FUNCTION __SqlDropView(sView AS STRING) AS LOGIC
+    DbTransactionManager.ThrowIfInTransaction("DROP VIEW")
+    VAR areaScope := SqlWorkAreaScope.Capture()
+    LOCAL viewAlias := AllTrim(sView) AS STRING
+    TRY
+        IF Used(viewAlias)
+            DbCloseArea(viewAlias)
+        ENDIF
+        IF !XSharp.RDD.DbcManager.RemoveView(viewAlias)
+            THROW Error{"Could not drop view: " + viewAlias}
+        ENDIF
+        RETURN TRUE
+    FINALLY
+        areaScope:Restore()
+    END TRY
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlUpdate(sCommand AS STRING) AS LOGIC
+    VAR parser := SQLParser.FromCommand(sCommand)
+    IF !parser:ParseUpdateStatement(OUT VAR updateContext)
+        THROW Error{"Could not parse UPDATE command: " + parser:Error}
+    ENDIF
+    RETURN FoxEmbeddedSQL.ExecuteUpdate(updateContext)
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlDelete(sCommand AS STRING) AS LOGIC
+    VAR parser := SQLParser.FromCommand(sCommand)
+    IF !parser:ParseDeleteStatement(OUT VAR deleteContext)
+        THROW Error{"Could not parse DELETE command: " + parser:Error}
+    ENDIF
+    RETURN FoxEmbeddedSQL.ExecuteDelete(deleteContext)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlAlterTable(sCommand as STRING) AS LOGIC
@@ -120,209 +133,114 @@ FUNCTION __SqlCreateTable(sCommand as STRING) AS LOGIC
     endif
     THROW Error{"Syntax error in command: "+sCommand}
 
-STATIC CLASS FoxEmbeddedSQL
-
-    STATIC METHOD CreateTableCursor(oTable as FoxCreateTableContext) AS LOGIC
-        if oTable != NULL
-            local aStruct as ARRAY
-            aStruct := {}
-            // Build long-name list for DBC registration alongside the struct array
-            VAR aLongNames := List<STRING>{}
-            foreach col as FoxColumnContext in oTable:Columns
-                // Position 5 = DBS_ALIAS: prefer the long field name from the SQL parser;
-                // fall back to the (possibly truncated) physical name when no alias set.
-                VAR cFieldAlias := IIF(String.IsNullOrEmpty(col:Alias), col:Name, col:Alias)
-                var aField := {col:Name, ((Char)col:FieldType):ToString(), col:Length, col:Decimals, cFieldAlias, col:Flags}
-                AAdd(aStruct, aField)
-                aLongNames:Add(cFieldAlias)
-            next
-
-            VAR cTable := oTable:Name
-            VAR cAlias := Path.GetFileNameWithoutExtension(oTable:Name)
-            if oTable:IsCursor
-                cTable := Path.GetTempFileName()
-                cAlias := oTable:Name
-            ENDIF
-            if RuntimeState.Workareas:FindAlias(cAlias) != 0
-                DbCloseArea(cAlias)
-            endif
-            DbCreate(cTable, aStruct, "DBFVFP", TRUE, cAlias)
-            // Compute the full absolute path from the SQL-parsed name and SET DEFAULT.
-            // We cannot rely on FPathName() here because subsequent internal opens
-            // (AddTable, Reload) shift the current work area before DbUseArea is called.
-            LOCAL cFullPath := cTable AS STRING
-            IF !Path.IsPathRooted(cFullPath)
-                LOCAL getDefault := SetDefault() AS STRING
-                cFullPath := Path.Combine(getDefault , cFullPath)
-            ENDIF
-            IF String.IsNullOrEmpty(Path.GetExtension(cFullPath))
-                cFullPath := cFullPath + ".DBF"
-            ENDIF
-            DbCloseArea(cAlias)
-
-            // Register the newly created table in the active DBC when it is a persistent
-            // (non-cursor, non-FREE) table and a database is currently active.
-            IF !oTable:IsCursor .AND. !oTable:Free
-                VAR oActiveDbc := XSharp.RDD.DbcManager.ActiveDatabase
-                IF oActiveDbc != NULL_OBJECT
-                    VAR cTableLong := IIF(String.IsNullOrEmpty(oTable:LongName), ;
-                        Path.GetFileNameWithoutExtension(cFullPath), oTable:LongName)
-                    XSharp.RDD.DbcManager.AddTable(cFullPath, cTableLong, aLongNames)
+[NeedsAccessToLocals(TRUE)];
+FUNCTION __SqlSelect(sCommand as STRING) AS VOID
+    VAR areaScope := SqlWorkAreaScope.Capture()
+    TRY
+        VAR oContext := FoxEmbeddedSQL.ParseSqlSelect(sCommand)
+        IF oContext != NULL
+            IF !String.IsNullOrEmpty(oContext:TargetArray)
+                FoxEmbeddedSQL.ExecuteSelectIntoTemporaryCursor(oContext, "SQLARRAY", ;
+                    "SELECT INTO ARRAY did not produce a result cursor", TRUE, areaScope, ;
+                    { cursorAlias => FoxEmbeddedSQL.CopySelectCursorToArray(cursorAlias, oContext:TargetArray) })
+            ELSEIF !String.IsNullOrEmpty(oContext:TargetTable)
+                LOCAL longFieldNames := IIF(!String.IsNullOrEmpty(oContext:TargetDatabase), List<STRING>{}, NULL) AS List<STRING>
+                FoxEmbeddedSQL.ExecuteSelectIntoTemporaryCursor(oContext, "SQLTABLE", ;
+                    "SELECT INTO TABLE did not produce a result cursor", FALSE, areaScope, ;
+                    { cursorAlias => FoxEmbeddedSQL.CopySelectCursorToTable(cursorAlias, oContext, longFieldNames) }, ;
+                    longFieldNames)
+            ELSE
+                FoxEmbeddedSQL.ExecuteSelect(oContext)
+                LOCAL finalAlias := IIF(String.IsNullOrEmpty(oContext:TargetCursor), ;
+                    "QUERYRESULT", AllTrim(oContext:TargetCursor)) AS STRING
+                IF !String.IsNullOrEmpty(oContext:TargetCursor) .AND. !oContext:TargetCursorReadWrite
+                    VAR cursorRdd := SqlWorkarea.GetRddRequired(finalAlias, "SELECT read-only cursor")
+                    VAR cursorSchema := FoxEmbeddedSQL.ReadSqlSchema(cursorRdd)
+                    SqlDatabaseAdapter.ReopenCursorReadOnly(finalAlias, cursorSchema)
+                ENDIF
+                VAR finalRdd := SqlWorkarea.TryGetRdd(finalAlias)
+                IF finalRdd != NULL
+                    SqlWorkarea.SelectAreaFast(finalRdd:Area)
+                    finalRdd:Info(DBI_ISTEMPORARY, TRUE)
+                    finalRdd:GoTop()
                 ENDIF
             ENDIF
-
-            // Use the resolved absolute path and shared mode so the open succeeds
-            // even when an exclusively-locked DBC is active in DbcDataSession.
-            DbUseArea(TRUE, "DBFVFP", cFullPath, cAlias, TRUE, FALSE)
-            FOR var nI := 1 to oTable:Columns:Count
-                var oCol := oTable:Columns[nI-1]
-                DbFieldInfo(DBS_CAPTION, nI, oCol:Caption)
-            NEXT
-            if oTable:IsCursor
-                DbInfo(DBI_ISTEMPORARY, TRUE)
-            endif
-            RETURN TRUE
-        endif
-        RETURN FALSE
-    STATIC METHOD ParseSqlCreate(sCommand as STRING, lCursor as LOGIC) AS FoxCreateTableContext
-        VAR lexer := XSqlLexer{sCommand}
-        VAR tokens := lexer:AllTokens()
-        var parser := SQLParser{XTokenList{tokens}}
-        local table as FoxCreateTableContext
-        IF lCursor
-            IF ! parser:ParseCreateCursor(out table)
-                THROW Error{"Syntax error in command: "+parser:Error+CRLF+sCommand}
-            ENDIF
-        ELSE
-            IF ! parser:ParseCreateTable(out table)
-                THROW Error{"Syntax error in command: "+parser:Error+CRLF+sCommand}
-            ENDIF
-        endif
-        return table
-
-    STATIC METHOD ParseSqlAlter(sCommand as STRING) AS FoxAlterTableContext
-        VAR lexer := XSqlLexer{sCommand}
-        VAR tokens := lexer:AllTokens()
-        var parser := SQLParser{XTokenList{tokens}}
-        var table := parser:ParseAlterTable()
-        if table == NULL
-            Throw Error{parser:Error+" in command: "+sCommand}
-        endif
-        return table
-
-    STATIC METHOD OpenArea(sTable as STRING) AS LOGIC
-        IF ! DbSelectArea(sTable)
-            DbUseArea(TRUE, "DBFVFP", sTable, sTable, TRUE, FALSE)
         ENDIF
-        RETURN Used()
+    CATCH
+        areaScope:Restore()
+        THROW
+    END TRY
+    RETURN
 
-    STATIC METHOD Convert(currentVal as USUAL, newVal as USUAL) AS USUAL
-        if UsualType(currentVal) == UsualType(newVal)
-            return newVal
-        endif
-        local oValue as OBJECT
-        oValue := __castclass(object, newVal)
-        var sValue := oValue:ToString()
-        SWITCH UsualType(currentVal)
-        CASE __UsualType.Long
-            if Int32.TryParse(sValue, OUT Var result)
-                return result
-            endif
-            return 0
-        CASE __UsualType.Float
-        CASE __UsualType.Currency
-            if Double.TryParse(sValue, OUT Var result)
-                return result
-            endif
-            return 0.0
-        CASE __UsualType.Date
-            RETURN CToD(sValue)
-        CASE __UsualType.String
-        CASE __UsualType.Memo
-            return sValue
-        CASE __UsualType.Binary
-            return (Binary) sValue
-        END SWITCH
-        RETURN NIL
-STATIC METHOD SqlAlterTable(table as FoxAlterTableContext) AS LOGIC
-    IF ! FoxEmbeddedSQL.OpenArea(table:Name)
-        RETURN FALSE
-    ENDIF
-    var area := RuntimeState.Workareas:FindAlias(table:Name)
-    if area == 0
-        Throw Error{"Table "+table:Name+" not found"}
-    ENDIF
-    var oRdd := RuntimeState.Workareas:GetRDD(area)
-    local fields := NULL as RddFieldInfo[]
-    if oRdd is XSharp.RDD.Workarea var oWA
-        fields := oWA:_Fields
-    endif
-    var column := table:ColumnInfo
-    var index  := oRdd:FieldIndex(column:Name)
-    local aStruct := DbStruct() as ARRAY
-    switch table:Mode
-    case FoxAlterMode.AddColumn
-        if index > 0
-            Throw Error{"Column "+column:Name+" already exists"}
-        endif
-        AAdd(aStruct, {column:Name, column:FieldTypeStr, column:Length, column:Decimals, column:Alias, column:Flags})
+BEGIN NAMESPACE XSharp.VFP
 
-    case FoxAlterMode.DropColumn
-        if index == 0
-            Throw Error{"Column "+column:Name+" does not exist"}
-        endif
-        ADel(aStruct, (DWORD) index)
-        ASize(aStruct, ALen(aStruct)-1)
-    case FoxAlterMode.AlterColumn
-        if index == 0
-            Throw Error{"Column "+column:Name+" does not exist"}
-        endif
-        aStruct[index] := { column:Name, column:FieldTypeStr, column:Length, column:Decimals, column:Alias, column:Flags}
-    end switch
+PARTIAL STATIC CLASS FoxEmbeddedSQL
 
-    var oldFile  := (String) oRdd:Info(DBI_FULLPATH,null)
-    var memoExt  := (String) oRdd:Info(DBI_MEMOEXT, null)
-    var dbfExt   := Path.GetExtension(oldFile)
-    var oldMemo  := Path.ChangeExtension(oldFile, memoExt)
-    var rand     := Path.GetRandomFileName()
-    var newFile  := Path.Combine(Path.GetDirectoryName(oldFile), Path.GetFileNameWithoutExtension(rand))
-    newFile      := Path.ChangeExtension(newFile, dbfExt)
-    var newMemo  := Path.ChangeExtension(newFile, memoExt)
-    DbCloseArea()
-    IF !DbCreate(newFile, aStruct)
-        RETURN FALSE
-    ENDIF
-    IF ! DbUseArea(TRUE, "DBFVFP", newFile, table:Name, FALSE, FALSE)
-        RETURN FALSE
-    ENDIF
-    IF ! DbApp(oldFile)
-        RETURN FALSE
-    ENDIF
-    DbCloseArea()
-    var cBak := Path.ChangeExtension(oldFile, "bak")
-    FErase(cBak)
-    FRename(oldFile, cBak)
-    IF File(oldMemo)
-        cBak := Path.ChangeExtension(oldFile, "tbk")
-        FErase(cBak)
-        FRename(oldMemo, cBak)
-    ENDIF
-    FRename(newFile, oldFile)
-    IF File(newMemo)
-        FRename(newMemo, oldMemo)
-    ENDIF
-    DbUseArea(TRUE, "DBFVFP", oldFile, table:Name, FALSE, FALSE)
-    area := RuntimeState.Workareas:FindAlias(table:Name)
-    oRdd := RuntimeState.Workareas:GetRDD(area)
-    if fields != NULL .and. oRdd is XSharp.RDD.Workarea var oWANew
-        foreach var fld in oWANew:_Fields
-            var oldFld := fields:FirstOrDefault({f => f:Name == fld:Name})
-            if oldFld != NULL
-                fld:Caption := oldFld:Caption
-            else // Must be the new column
-                fld:Caption := column:Caption
-            endif
-        next
-    endif
-    RETURN TRUE
+    INTERNAL STATIC METHOD CompileCheckPredicate(source AS STRING) AS Func<OBJECT>
+        VAR expression := SQLParser.ParseStoredRule(source)
+        IF expression == NULL
+            THROW Error{"Invalid CHECK expression: " + source}
+        ENDIF
+        VAR rdd := RuntimeState.Workareas:CurrentWorkarea
+        VAR aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
+        aliases:Add(rdd:Alias, rdd:Alias)
+        VAR context := SqlExpressionEvaluationContext{aliases}
+        context:CheckTarget := rdd
+        context:UseSqlComparison := FALSE
+        VAR predicate := SqlExpressionExecutor.CompilePredicate(expression, context)
+        RETURN { => CheckPredicateValue(predicate) }
+
+    PRIVATE STATIC METHOD CheckPredicateValue(predicate AS SqlExpressionPlan) AS OBJECT
+        VAR result := predicate:Value()
+        IF result:IsNull
+            RETURN DBNull.Value
+        ENDIF
+        RETURN (OBJECT)result
+
+    INTERNAL STATIC METHOD ExecuteSelectIntoTemporaryCursor(selectCtx AS FoxSelectContext, ;
+        aliasPrefix AS STRING, missingCursorError AS STRING, restoreWorkArea AS LOGIC, ;
+        areaScope AS SqlWorkAreaScope, consumer AS Action<STRING>, ;
+        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
+        LOCAL originalTargetCursor := selectCtx:TargetCursor AS STRING
+        LOCAL tempCursor := SqlTemporaryNames.NewAlias(aliasPrefix) AS STRING
+        LOCAL cursorPath := "" AS STRING
+        TRY
+            selectCtx:TargetCursor := tempCursor
+            FoxEmbeddedSQL.ExecuteSelect(selectCtx, NULL, FALSE, NULL, resolvedLongFieldNames)
+            VAR cursorRdd := SqlWorkarea.TryGetRdd(tempCursor)
+            IF cursorRdd == NULL
+                THROW Error{missingCursorError}
+            ENDIF
+            cursorPath := (STRING)cursorRdd:Info(DBI_FULLPATH, NULL)
+            consumer(tempCursor)
+        FINALLY
+            SqlTableFiles.CloseAndDeleteCursor(tempCursor, cursorPath)
+            selectCtx:TargetCursor := originalTargetCursor
+            IF restoreWorkArea
+                areaScope:Restore()
+            ENDIF
+        END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD PositionVisibleSqlRecord(oRdd AS IRdd, recordNumber AS LONG, respectDeleted AS LOGIC) AS LOGIC
+        oRdd:GoTo((DWORD)recordNumber)
+        RETURN !oRdd:EoF .AND. (!respectDeleted .OR. !oRdd:Deleted)
+
+    PRIVATE STATIC METHOD CollectPhysicalSqlRecords(tableName AS STRING, excludedRecord := 0 AS LONG) AS List<LONG>
+        VAR records := List<LONG>{}
+        VAR oRdd := SqlWorkarea.GetRddRequired(tableName, "physical record scan")
+        LOCAL respectDeleted := SetDeleted() AS LOGIC
+        LOCAL recordCount := (LONG)oRdd:RecCount AS LONG
+        FOR LOCAL recordNumber := 1 AS LONG TO recordCount
+            IF recordNumber != excludedRecord .AND. PositionVisibleSqlRecord(oRdd, recordNumber, respectDeleted)
+                records:Add(recordNumber)
+            ENDIF
+        NEXT
+        RETURN records
+
+    STATIC METHOD OpenArea(sTable AS STRING) AS LOGIC
+        RETURN SqlDatabaseAdapter.OpenTable(sTable, FALSE)
+
 END CLASS
+
+END NAMESPACE

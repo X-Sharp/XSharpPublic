@@ -129,8 +129,14 @@ ABSTRACT CLASS XSharp.RDD.Workareas
         Thread              := System.Threading.Thread.CurrentThread
 #endif
 
+    PROTECTED VIRTUAL METHOD CanClose(area AS DWORD) AS LOGIC
+        RETURN TRUE
+
     /// <include file="XSharp.Core.Docs.xml" path="doc/Workareas.CloseAll/*" />
     PUBLIC METHOD CloseAll() AS LOGIC
+        IF !SELF:CanClose(0)
+            RETURN FALSE
+        ENDIF
         LOCAL lResult := TRUE AS LOGIC
         // Please note that this returns TRUE when no areas are open, unlike DbCloseArea()
         // which returns FALSE when the area involved is not open
@@ -177,6 +183,9 @@ ABSTRACT CLASS XSharp.RDD.Workareas
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/Workareas.CloseArea/*" />
     PUBLIC METHOD CloseArea( nArea AS DWORD) AS LOGIC
+        IF !SELF:CanClose(nArea)
+            RETURN FALSE
+        ENDIF
         LOCAL lResult := FALSE AS LOGIC
         IF IsValidArea(nArea)
             BEGIN LOCK RDDs

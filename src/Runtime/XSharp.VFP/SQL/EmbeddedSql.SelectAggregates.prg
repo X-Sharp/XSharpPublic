@@ -1,0 +1,515 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING System.Text
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+
+BEGIN NAMESPACE XSharp.VFP
+
+INTERNAL CLASS SqlAggregateState
+    PUBLIC PROPERTY FunctionType AS XTokenType AUTO
+    PUBLIC PROPERTY IsDistinct AS LOGIC AUTO
+    PUBLIC PROPERTY DistinctValues AS HashSet<USUAL> AUTO
+    PUBLIC PROPERTY Count AS LONG AUTO
+    PUBLIC PROPERTY NumericTotal AS FLOAT AUTO
+    INTERNAL CurrencyTotal AS System.Decimal
+    INTERNAL INITONLY IsCurrency AS LOGIC
+    PUBLIC PROPERTY Value AS USUAL AUTO
+    PUBLIC PROPERTY HasValue AS LOGIC AUTO
+
+    INTERNAL CONSTRUCTOR(functionType AS XTokenType, isDistinct := FALSE AS LOGIC, isCurrency := FALSE AS LOGIC)
+        SELF:FunctionType := functionType
+        SELF:IsDistinct := isDistinct
+        IF isDistinct
+            SELF:DistinctValues := HashSet<USUAL>{SqlEqualityValueComparer.Instance}
+        ENDIF
+        SELF:Count := 0
+        SELF:NumericTotal := 0
+        SELF:IsCurrency := isCurrency
+        SELF:HasValue := FALSE
+        RETURN
+END CLASS
+
+INTERNAL CLASS SqlAggregateGroup
+    PUBLIC PROPERTY KeyValues AS USUAL[] AUTO
+    PUBLIC PROPERTY States AS SqlAggregateState[] AUTO
+    PUBLIC PROPERTY Sequence AS LONG AUTO
+    PUBLIC PROPERTY InputCount AS LONG AUTO
+    PUBLIC PROPERTY SourceRecordNumbers AS LONG[] AUTO
+
+    INTERNAL CONSTRUCTOR(keyValues AS USUAL[], aggregates AS IList<SqlAggregateExpressionContext>, ;
+        currencyAggregates AS LOGIC[], sequence AS LONG)
+        SELF:KeyValues := keyValues
+        SELF:Sequence := sequence
+        SELF:InputCount := 0
+        SELF:States := SqlAggregateState[]{aggregates:Count}
+        FOR LOCAL i := 0 AS INT TO aggregates:Count - 1
+            SELF:States[i + 1] := SqlAggregateState{aggregates[i]:FunctionToken:Type, aggregates[i]:IsDistinct, currencyAggregates[i + 1]}
+        NEXT
+        RETURN
+END CLASS
+
+INTERNAL CLASS SqlSelectAggregationContext
+    INTERNAL Aggregates AS List<SqlAggregateExpressionContext>
+    INTERNAL AggregateIndexMap AS Dictionary<SqlAggregateExpressionContext, INT>
+    INTERNAL AggregateEvaluators AS SqlExpressionPlan[]
+    INTERNAL AggregateIsStar AS LOGIC[]
+    INTERNAL CurrencyAggregates AS LOGIC[]
+    INTERNAL GroupExpressions AS List<SqlExpressionContext>
+    INTERNAL ResolvedGroupExpressions AS STRING[]
+    INTERNAL GroupCodeBlocks AS List<SqlExpressionPlan>
+    INTERNAL LookupKey AS USUAL[]
+    INTERNAL GroupsByKey AS Dictionary<USUAL[],SqlAggregateGroup>
+    INTERNAL Groups AS List<SqlAggregateGroup>
+    INTERNAL SourceRdds AS IRdd[]
+
+    INTERNAL CONSTRUCTOR(aggregates AS List<SqlAggregateExpressionContext>)
+        SELF:Aggregates := aggregates
+        SELF:AggregateIndexMap := Dictionary<SqlAggregateExpressionContext, INT>{}
+        SELF:AggregateEvaluators := SqlExpressionPlan[]{aggregates:Count}
+        SELF:AggregateIsStar := LOGIC[]{aggregates:Count}
+        FOR LOCAL i := 0 AS INT TO aggregates:Count - 1
+            SELF:AggregateIndexMap[aggregates[i]] := i + 1
+            SELF:AggregateIsStar[i + 1] := aggregates[i]:IsStar
+        NEXT
+        SELF:GroupExpressions := List<SqlExpressionContext>{}
+        SELF:ResolvedGroupExpressions := STRING[]{0}
+        SELF:GroupCodeBlocks := List<SqlExpressionPlan>{}
+        SELF:GroupsByKey := Dictionary<USUAL[],SqlAggregateGroup>{SqlEqualityKeyComparer{}}
+        SELF:Groups := List<SqlAggregateGroup>{}
+        RETURN
+END CLASS
+
+PARTIAL STATIC CLASS FoxEmbeddedSQL
+
+    PRIVATE STATIC METHOD CollectAggregates(expression AS SqlExpressionContext, ;
+        aggregates AS List<SqlAggregateExpressionContext>, insideAggregate := FALSE AS LOGIC) AS VOID
+        IF expression == NULL
+            RETURN
+        ENDIF
+        LOCAL childInsideAggregate := insideAggregate AS LOGIC
+        IF expression IS SqlAggregateExpressionContext VAR aggregate
+            IF insideAggregate
+                THROW Error{"Nested aggregate functions are not supported"}
+            ENDIF
+            IF !aggregates:Contains(aggregate)
+                aggregates:Add(aggregate)
+            ENDIF
+            childInsideAggregate := TRUE
+        ENDIF
+        expression:ForEachChild({ child => CollectAggregates(child, aggregates, childInsideAggregate) })
+        RETURN
+
+    INTERNAL STATIC METHOD UpdateAggregate(state AS SqlAggregateState, value AS USUAL, isStar AS LOGIC) AS VOID
+        IF state:FunctionType == XTokenType.COUNT .OR. state:FunctionType == XTokenType.CNT
+            IF isStar
+                state:Count++
+            ELSEIF !IsNil(value) .AND. !value:IsNull
+                IF !state:IsDistinct .OR. state:DistinctValues:Add(value)
+                    state:Count++
+                ENDIF
+            ENDIF
+            RETURN
+        ENDIF
+        IF IsNil(value) .OR. value:IsNull
+            RETURN
+        ENDIF
+        IF state:IsDistinct .AND. !state:DistinctValues:Add(value)
+            RETURN
+        ENDIF
+        IF state:FunctionType == XTokenType.SUM .OR. state:FunctionType == XTokenType.AVG
+            IF value:IsNumeric
+                IF state:IsCurrency
+                    state:CurrencyTotal += (System.Decimal)(CURRENCY)value
+                    IF state:CurrencyTotal > 922337203685477.5807m .OR. ;
+                       state:CurrencyTotal < -922337203685477.5808m
+                        THROW OverflowException{"Currency value is out of range."}
+                    ENDIF
+                ELSE
+                    state:NumericTotal += (FLOAT)value
+                ENDIF
+                state:Count++
+            ELSE
+                THROW Error{i"{state:FunctionType} requires a numeric expression"}
+            ENDIF
+            RETURN
+        ENDIF
+        IF !state:HasValue
+            state:Value := value
+            state:HasValue := TRUE
+            RETURN
+        ENDIF
+        VAR comparison := value:CompareTo(state:Value)
+        IF (state:FunctionType == XTokenType.MIN .AND. comparison < 0) .OR. ;
+           (state:FunctionType == XTokenType.MAX .AND. comparison > 0)
+            state:Value := value
+        ENDIF
+        state:Count++
+        RETURN
+
+    INTERNAL STATIC METHOD FinalizeAggregateState(state AS SqlAggregateState, hasInputRows AS LOGIC) AS USUAL
+        SWITCH state:FunctionType
+        CASE XTokenType.COUNT
+        CASE XTokenType.CNT
+            RETURN state:Count
+        CASE XTokenType.SUM
+            IF !hasInputRows .OR. state:Count == 0
+                RETURN USUAL{DBNull.Value}
+            ENDIF
+            IF state:IsCurrency
+                RETURN (CURRENCY)state:CurrencyTotal
+            ENDIF
+            RETURN state:NumericTotal
+        CASE XTokenType.AVG
+            IF !hasInputRows .OR. state:Count == 0
+                RETURN USUAL{DBNull.Value}
+            ENDIF
+            IF state:IsCurrency
+                RETURN (CURRENCY)Math.Round(state:CurrencyTotal / state:Count, 4, MidpointRounding.AwayFromZero)
+            ENDIF
+            RETURN state:NumericTotal / state:Count
+        CASE XTokenType.MIN
+        CASE XTokenType.MAX
+            IF !hasInputRows .OR. !state:HasValue
+                RETURN USUAL{DBNull.Value}
+            ENDIF
+            RETURN state:Value
+        OTHERWISE
+            THROW Error{"Unsupported aggregate function: " + state:FunctionType:ToString()}
+        END SWITCH
+
+    INTERNAL STATIC METHOD GetAggregateValueBySlot(slotIndex AS INT, group AS SqlAggregateGroup) AS USUAL
+        RETURN FinalizeAggregateState(group:States[slotIndex], group:InputCount > 0)
+
+    INTERNAL STATIC METHOD TryMatchGroupExpressionIndex(expression AS SqlExpressionContext, ;
+        tableAliases AS IDictionary<STRING,STRING>, context AS SqlSelectAggregationContext, ;
+        groupIndex OUT INT) AS LOGIC
+        groupIndex := -1
+        IF context:GroupExpressions:Count == 0
+            RETURN FALSE
+        ENDIF
+        VAR resolved := expression:ToResolvedString(tableAliases)
+        FOR LOCAL i := 0 AS INT TO context:GroupExpressions:Count - 1
+            IF resolved:Equals(context:ResolvedGroupExpressions[i + 1], StringComparison.OrdinalIgnoreCase)
+                groupIndex := i
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD ResolveGroupItem(groupItem AS SqlExpressionContext, selectCtx AS FoxSelectContext) AS SqlExpressionContext
+        IF groupItem IS SqlLiteralExpressionContext VAR literal .AND. ;
+           literal:Token:Type == XTokenType.NUMERIC_CONST
+            IF Int32.TryParse(literal:Token:Text, OUT VAR ordinal)
+                IF ordinal < 1 .OR. ordinal > selectCtx:SelectList:Count
+                    THROW Error{"GROUP BY ordinal is outside the SELECT list"}
+                ENDIF
+                RETURN selectCtx:SelectList[ordinal - 1]
+            ENDIF
+        ENDIF
+        IF groupItem IS SqlNameExpressionContext VAR aliasName
+            FOR LOCAL i := 0 AS INT TO selectCtx:FieldSelectionList:Count - 1
+                IF !String.IsNullOrEmpty(selectCtx:FieldSelectionList[i]:Alias) .AND. ;
+                   aliasName:Name:Equals(selectCtx:FieldSelectionList[i]:Alias, StringComparison.OrdinalIgnoreCase)
+                    RETURN selectCtx:FieldSelectionList[i]:Expression
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN groupItem
+
+    PRIVATE STATIC METHOD UpdateGroup(group AS SqlAggregateGroup, context AS SqlSelectAggregationContext) AS VOID
+        group:InputCount++
+        VAR evaluators := context:AggregateEvaluators
+        VAR isStars := context:AggregateIsStar
+        VAR states := group:States
+        FOR LOCAL i := 1 AS INT TO states:Length
+            LOCAL value := NIL AS USUAL
+            IF !isStars[i]
+                value := evaluators[i]:Value()
+            ENDIF
+            UpdateAggregate(states[i], value, isStars[i])
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD PositionAggregateGroupSources(selectCtx AS FoxSelectContext, ;
+        sourceRdds AS IRdd[], group AS SqlAggregateGroup, ;
+        outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS VOID
+        IF group:SourceRecordNumbers == NULL .OR. group:SourceRecordNumbers:Length != selectCtx:TableList:Count
+            RETURN
+        ENDIF
+        PositionJoinSources(selectCtx:TableList, sourceRdds, group:SourceRecordNumbers, outerJoinState)
+        RETURN
+
+    PRIVATE STATIC METHOD PrepareSelectAggregation(selectCtx AS FoxSelectContext, ;
+        evaluationContext AS SqlExpressionEvaluationContext, hasStarSelection AS LOGIC) AS SqlSelectAggregationContext
+        VAR aggregates := List<SqlAggregateExpressionContext>{}
+        FOREACH VAR expression IN selectCtx:SelectList
+            CollectAggregates(expression, aggregates)
+        NEXT
+        CollectAggregates(selectCtx:HavingClause, aggregates)
+        FOREACH VAR orderItem IN selectCtx:OrderByClause
+            CollectAggregates(orderItem:Expression, aggregates)
+        NEXT
+
+        IF aggregates:Count == 0 .AND. selectCtx:GroupByItems:Count == 0
+            RETURN NULL
+        ENDIF
+        IF hasStarSelection
+            THROW Error{"SELECT * is not valid with GROUP BY or aggregate functions"}
+        ENDIF
+
+        VAR context := SqlSelectAggregationContext{aggregates}
+        context:CurrencyAggregates := LOGIC[]{aggregates:Count}
+        context:SourceRdds := SqlWorkarea.ResolveRdds(selectCtx:TableList)
+        FOREACH VAR groupItem IN selectCtx:GroupByItems
+            VAR resolvedGroupItem := ResolveGroupItem(groupItem, selectCtx)
+            VAR groupAggregates := List<SqlAggregateExpressionContext>{}
+            CollectAggregates(resolvedGroupItem, groupAggregates)
+            IF groupAggregates:Count > 0
+                THROW Error{"Aggregate functions are not allowed in GROUP BY"}
+            ENDIF
+            ValidateGroupByFieldType(resolvedGroupItem, evaluationContext:TableAliases)
+            context:GroupExpressions:Add(resolvedGroupItem)
+            context:GroupCodeBlocks:Add(SqlExpressionExecutor.CompileValue(resolvedGroupItem, evaluationContext))
+        NEXT
+
+        context:ResolvedGroupExpressions := STRING[]{context:GroupExpressions:Count}
+        FOR LOCAL i := 0 AS INT TO context:GroupExpressions:Count - 1
+            context:ResolvedGroupExpressions[i + 1] := context:GroupExpressions[i]:ToResolvedString(evaluationContext:TableAliases)
+        NEXT
+
+        FOR LOCAL i := 0 AS INT TO aggregates:Count - 1
+            VAR aggregate := aggregates[i]
+            VAR functionType := aggregate:FunctionToken:Type
+            IF functionType != XTokenType.COUNT .AND. functionType != XTokenType.CNT .AND. ;
+               functionType != XTokenType.SUM .AND. functionType != XTokenType.AVG .AND. ;
+               functionType != XTokenType.MIN .AND. functionType != XTokenType.MAX
+                THROW Error{"Unsupported aggregate function: " + aggregate:FunctionToken:Text}
+            ENDIF
+            context:CurrencyAggregates[i + 1] := IsCurrencyAggregate(functionType, aggregate:Argument, ;
+                evaluationContext:TableAliases, selectCtx:DerivedTables)
+            IF !aggregate:IsStar
+                context:AggregateEvaluators[i + 1] := SqlExpressionExecutor.CompileValue( ;
+                    aggregate:Argument, evaluationContext)
+            ELSEIF functionType != XTokenType.COUNT .AND. functionType != XTokenType.CNT
+                THROW Error{"Only COUNT(*) is supported with '*'"}
+            ENDIF
+        NEXT
+
+        IF context:GroupExpressions:Count == 0
+            VAR emptyGroup := SqlAggregateGroup{USUAL[]{0}, context:Aggregates, context:CurrencyAggregates, 0}
+            context:Groups:Add(emptyGroup)
+        ELSE
+            context:LookupKey := USUAL[]{context:GroupExpressions:Count}
+        ENDIF
+        RETURN context
+
+    PRIVATE STATIC METHOD ValidateGroupByFieldType(resolvedGroupItem AS SqlExpressionContext, ;
+        aliases AS IDictionary<STRING,STRING>) AS VOID
+        IF !(resolvedGroupItem IS SqlNameExpressionContext VAR groupField) .OR. ;
+           groupField:IsMemoryVariable(aliases)
+            RETURN
+        ENDIF
+        LOCAL sourceRdd := NULL AS IRdd
+        IF aliases IS SqlAliasScope VAR aliasScope
+            IF aliasScope:TryResolveField(groupField, OUT VAR scopedTable, OUT VAR _, FALSE)
+                sourceRdd := SqlWorkarea.TryGetRdd(scopedTable)
+            ENDIF
+        ELSEIF !String.IsNullOrEmpty(groupField:Table)
+            VAR sourceTable := ResolveSourceTable(groupField:Table, aliases)
+            sourceRdd := SqlWorkarea.TryGetRdd(sourceTable)
+        ELSEIF aliases != NULL
+            FOREACH VAR tableAlias IN aliases
+                VAR candidateRdd := SqlWorkarea.TryGetRdd(tableAlias:Value)
+                IF candidateRdd != NULL .AND. candidateRdd:FieldIndex(groupField:Name) > 0
+                    sourceRdd := candidateRdd
+                    EXIT
+                ENDIF
+            NEXT
+        ENDIF
+        IF sourceRdd != NULL
+            VAR fieldPosition := sourceRdd:FieldIndex(groupField:Name)
+            IF fieldPosition > 0
+                VAR fieldInfo := sourceRdd:GetField(fieldPosition)
+                IF fieldInfo != NULL .AND. ;
+                   (fieldInfo:FieldType == DbFieldType.Memo .OR. ;
+                    fieldInfo:FieldType == DbFieldType.General .OR. ;
+                    fieldInfo:FieldType == DbFieldType.Blob)
+                    THROW Error{"Memo, General, and Blob fields cannot be used as GROUP BY keys"}
+                ENDIF
+            ENDIF
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD AccumulateSelectAggregationRow(context AS SqlSelectAggregationContext, ;
+        tableNames AS IList<STRING>, outerJoinState := NULL AS SqlOuterJoinRuntimeState) AS VOID
+        IF context:LookupKey == NULL
+            AccumulateGroupRow(context:Groups[0], context, tableNames, outerJoinState)
+            RETURN
+        ENDIF
+        VAR keyValues := context:LookupKey
+        FOR LOCAL keyIndex := 1 AS INT TO context:GroupCodeBlocks:Count
+            keyValues[keyIndex] := context:GroupCodeBlocks[keyIndex - 1]:Value()
+        NEXT
+        IF !context:GroupsByKey:TryGetValue(keyValues, OUT VAR group)
+            group := SqlAggregateGroup{keyValues, context:Aggregates, context:CurrencyAggregates, (LONG)context:Groups:Count}
+            context:GroupsByKey[keyValues] := group
+            context:Groups:Add(group)
+            context:LookupKey := USUAL[]{keyValues:Length}
+        ENDIF
+        AccumulateGroupRow(group, context, tableNames, outerJoinState)
+        RETURN
+
+    PRIVATE STATIC METHOD AccumulateGroupRow(group AS SqlAggregateGroup, context AS SqlSelectAggregationContext, ;
+        tableNames AS IList<STRING>, outerJoinState AS SqlOuterJoinRuntimeState) AS VOID
+        IF group:InputCount == 0
+            LOCAL tableCount := tableNames:Count AS INT
+            group:SourceRecordNumbers := LONG[]{tableCount}
+            FOR LOCAL sourceIndex := 1 AS INT TO tableCount
+                VAR tableName := tableNames[(INT)sourceIndex - 1]
+                IF outerJoinState != NULL .AND. outerJoinState:IsNullExtended(tableName)
+                    group:SourceRecordNumbers[sourceIndex] := 0
+                ELSE
+                    group:SourceRecordNumbers[sourceIndex] := (LONG)context:SourceRdds[sourceIndex]:RecNo
+                ENDIF
+            NEXT
+        ENDIF
+        UpdateGroup(group, context)
+        RETURN
+
+    PRIVATE STATIC METHOD ProjectSelectAggregationRows(context AS SqlSelectAggregationContext, ;
+        selectCtx AS FoxSelectContext, subqueryResults := NULL AS SqlSubqueryResultStore, ;
+        outerJoinState := NULL AS SqlOuterJoinRuntimeState, ;
+        childCorrelationScope := NULL AS SqlCorrelationScope) ;
+        AS List<SqlSelectResultRow>
+        LOCAL selectCount := selectCtx:SelectList:Count AS INT
+        LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
+        LOCAL nullExtendedTables := IIF(outerJoinState?.NullExtendedTables != NULL, ;
+            outerJoinState:NullExtendedTables, childCorrelationScope?:NullExtendedTables) AS Dictionary<STRING,LOGIC>
+        LOCAL effectiveAliases := IIF(childCorrelationScope != NULL, ;
+            (IDictionary<STRING,STRING>)childCorrelationScope:AliasScope, ;
+            (IDictionary<STRING,STRING>)selectCtx:TableAliases) AS IDictionary<STRING,STRING>
+        LOCAL effectiveChildScope := IIF(childCorrelationScope != NULL, ;
+            childCorrelationScope, SqlCorrelationScope.Create(selectCtx:TableAliases, nullExtendedTables)) AS SqlCorrelationScope
+
+        // Precompile HAVING, SELECT, and ORDER BY plans once per query using
+        // group-key and aggregate-slot readers (zero per-group MCompile calls).
+        VAR groupScope := SqlGroupEvaluationScope{selectCtx, context}
+        VAR evalContext := SqlExpressionEvaluationContext{effectiveAliases, NULL, subqueryResults, groupScope, nullExtendedTables}
+
+        LOCAL havingPlan := NULL AS SqlExpressionPlan
+        LOCAL havingHasCorrelated := FALSE AS LOGIC
+        IF selectCtx:HavingClause != NULL
+            havingHasCorrelated := HasCorrelatedProjectionSubquery(selectCtx:HavingClause, effectiveChildScope)
+            havingPlan := SqlExpressionExecutor.CompilePredicate(selectCtx:HavingClause, evalContext)
+        ENDIF
+
+        LOCAL correlatedFlags := LOGIC[]{selectCount} AS LOGIC[]
+        LOCAL selectPlans := SqlExpressionPlan[]{selectCount} AS SqlExpressionPlan[]
+        FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
+            VAR selExpr := selectCtx:SelectList[selectIndex]
+            correlatedFlags[selectIndex + 1] := HasCorrelatedProjectionSubquery(selExpr, effectiveChildScope)
+            selectPlans[selectIndex + 1] := SqlExpressionExecutor.CompileValue(selExpr, evalContext)
+        NEXT
+
+        LOCAL orderOrdinals := INT[]{orderCount} AS INT[]
+        LOCAL orderCorrelatedFlags := LOGIC[]{orderCount} AS LOGIC[]
+        LOCAL orderPlans := SqlExpressionPlan[]{orderCount} AS SqlExpressionPlan[]
+        FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
+            VAR orderExpr := selectCtx:OrderByClause[orderIndex]:Expression
+            IF orderExpr IS SqlLiteralExpressionContext VAR literal .AND. ;
+               literal:Token != NULL .AND. literal:Token:Type == XTokenType.NUMERIC_CONST .AND. ;
+               Int32.TryParse(literal:Token:Text:Trim(), OUT VAR ord)
+                IF ord < 1 .OR. ord > selectCount
+                    THROW Error{"ORDER BY ordinal is outside the SELECT list"}
+                ENDIF
+                orderOrdinals[orderIndex + 1] := ord
+            ELSE
+                orderCorrelatedFlags[orderIndex + 1] := HasCorrelatedProjectionSubquery(orderExpr, effectiveChildScope)
+                orderPlans[orderIndex + 1] := SqlExpressionExecutor.CompileValue(orderExpr, evalContext)
+            ENDIF
+        NEXT
+
+        LOCAL implicitOrder := orderCount == 0 .AND. context:GroupExpressions:Count > 0 .AND. ;
+            selectCtx:TopExpression == NULL .AND. String.IsNullOrEmpty(selectCtx:TopCount) .AND. IsMachineSqlCollation() AS LOGIC
+        LOCAL encoding := NULL AS Encoding
+        IF implicitOrder
+            encoding := RuntimeState.WinEncoding
+        ENDIF
+        VAR resultRows := List<SqlSelectResultRow>{context:Groups:Count}
+        FOREACH VAR group IN context:Groups
+            groupScope:CurrentGroup := group
+
+            IF havingPlan != NULL
+                IF havingHasCorrelated
+                    PositionAggregateGroupSources(selectCtx, context:SourceRdds, group, outerJoinState)
+                    PrepareSubqueryExpression(selectCtx:HavingClause, ;
+                        effectiveChildScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
+                ENDIF
+                IF havingPlan:Evaluate() != SqlTriState.True
+                    LOOP
+                ENDIF
+            ENDIF
+
+            LOCAL resultValues := USUAL[]{selectCount} AS USUAL[]
+            FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
+                IF correlatedFlags[selectIndex + 1]
+                    PositionAggregateGroupSources(selectCtx, context:SourceRdds, group, outerJoinState)
+                    PrepareSubqueryExpression(selectCtx:SelectList[selectIndex], ;
+                        effectiveChildScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
+                ENDIF
+                resultValues[selectIndex + 1] := selectPlans[selectIndex + 1]:Value()
+            NEXT
+
+            LOCAL sortValues := NULL AS USUAL[]
+            IF orderCount > 0
+                sortValues := USUAL[]{orderCount}
+            ENDIF
+            FOR LOCAL orderIndex := 0 AS INT TO orderCount - 1
+                IF orderOrdinals[orderIndex + 1] > 0
+                    sortValues[orderIndex + 1] := resultValues[orderOrdinals[orderIndex + 1]]
+                ELSE
+                    IF orderCorrelatedFlags[orderIndex + 1]
+                        PositionAggregateGroupSources(selectCtx, context:SourceRdds, group, outerJoinState)
+                        PrepareSubqueryExpression(selectCtx:OrderByClause[orderIndex]:Expression, ;
+                            effectiveChildScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
+                    ENDIF
+                    sortValues[orderIndex + 1] := orderPlans[orderIndex + 1]:Value()
+                ENDIF
+            NEXT
+            IF implicitOrder
+                sortValues := BuildMachineGroupSortKeys(group:KeyValues, encoding)
+            ENDIF
+            resultRows:Add(SqlSelectResultRow{resultValues, sortValues, group:Sequence})
+        NEXT
+        IF implicitOrder
+            resultRows:Sort(SqlSelectResultRowComparer{NULL})
+        ENDIF
+        RETURN resultRows
+
+    PRIVATE STATIC METHOD BuildMachineGroupSortKeys(groupKeys AS USUAL[], encoding AS Encoding) AS USUAL[]
+        VAR sortKeys := USUAL[]{groupKeys:Length}
+        FOR LOCAL i := 1 AS INT TO groupKeys:Length
+            VAR value := groupKeys[i]
+            IF !value:IsNull .AND. (value:IsString .OR. UsualType(value) == __UsualType.Memo)
+                sortKeys[i] := __Binary{encoding:GetBytes(value:ToString():TrimEnd(c' '))}
+            ELSE
+                sortKeys[i] := value
+            ENDIF
+        NEXT
+        RETURN sortKeys
+
+END CLASS
+
+END NAMESPACE

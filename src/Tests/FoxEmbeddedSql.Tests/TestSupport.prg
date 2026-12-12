@@ -1,0 +1,150 @@
+﻿// TestSupport.prg
+USING System
+USING System.Diagnostics
+USING System.Collections.Generic
+USING System.Linq
+USING System.Text
+USING XSharp.Parsers
+USING XSharp.RDD.Enums
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.VFP
+
+FUNCTION InsertTemporalKeyRow(aliasName AS STRING, id AS INT, dateValue AS USUAL, ;
+    timestampValue AS USUAL, logicalValue AS USUAL) AS VOID
+    DbSelectArea(aliasName)
+    DbAppend()
+    FieldPut(1, id)
+    FieldPut(2, dateValue)
+    FieldPut(3, timestampValue)
+    FieldPut(4, logicalValue)
+    RETURN
+
+FUNCTION VerifyTable(expectedRecords AS DWORD, message AS STRING, closeTable := FALSE AS LOGIC, expectedData := NULL AS ARRAY) AS VOID
+    VAR  actualRecords := RecCount()
+    IF expectedRecords != actualRecords
+        IF closeTable
+            DbCloseArea()
+        ENDIF
+        THROW Exception{message + " (Expected records: " + expectedRecords:ToString() + ", Got: " + actualRecords:ToString() + ")"}
+    ENDIF
+    IF expectedData != NULL
+        LOCAL fieldCount := FCount() AS DWORD
+        GO TOP
+        FOR VAR row := 1 TO expectedData:Count
+            IF EOF()
+                IF closeTable
+                    DbCloseArea()
+                ENDIF
+                THROW Exception{message + " (Expected row " + row:ToString() + " but reached end of file)"}
+            ENDIF
+            LOCAL aRow := expectedData[row] AS ARRAY
+            FOR VAR col := 1 TO aRow:Count
+                IF col > fieldCount
+                    IF closeTable
+                        DbCloseArea()
+                    ENDIF
+                    THROW Exception{message + " (Row " + row:ToString() + ", Field " + col:ToString() + ": Expected field does not exist)"}
+                ENDIF
+                LOCAL expectedValue := aRow[col]
+                LOCAL actualValue := FieldGet(col)
+                IF !ValueSame(expectedValue, actualValue)
+                    IF closeTable
+                        DbCloseArea()
+                    ENDIF
+                    LOCAL expectedText := "<NULL>" AS STRING
+                    LOCAL actualText := "<NULL>" AS STRING
+                    IF expectedValue != NULL
+                        expectedText := expectedValue:ToString()
+                    ENDIF
+                    IF actualValue != NULL
+                        actualText := actualValue:ToString()
+                    ENDIF
+                    THROW Exception{message + " (Row " + row:ToString() + ", Field " + col:ToString() + ": Expected '" + expectedText + "', Got '" + actualText + "')"}
+                ENDIF
+            NEXT
+            SKIP
+        NEXT
+        IF !EOF()
+            IF closeTable
+                DbCloseArea()
+            ENDIF
+            THROW Exception{message + " (Unexpected additional records in table)"}
+        ENDIF
+    ENDIF
+    IF closeTable
+        DbCloseArea()
+    ENDIF
+    RETURN
+
+FUNCTION VerifyFieldNullability(cursorName AS STRING, fieldName AS STRING, ;
+    expectedNullable AS LOGIC, message AS STRING) AS VOID
+    IF !Used(cursorName)
+        THROW Exception{message + " (result cursor is not open: " + cursorName + ")"}
+    ENDIF
+    VAR fieldPosition := (cursorName)->FieldPos(fieldName)
+    IF fieldPosition == 0
+        THROW Exception{message + " (field does not exist: " + fieldName + ")"}
+    ENDIF
+    VAR fieldInfo := (cursorName)->DbStruct()[fieldPosition]
+    LOCAL actualNullable := (((LONG)fieldInfo[6] & (LONG)DBFFieldFlags.Nullable) != 0) AS LOGIC
+    IF actualNullable != expectedNullable
+        THROW Exception{message + " (expected nullable=" + expectedNullable:ToString() + ;
+            ", got nullable=" + actualNullable:ToString() + ")"}
+    ENDIF
+    RETURN
+
+FUNCTION VerifyFieldType(cursorName AS STRING, fieldName AS STRING, ;
+    expectedType AS STRING, message AS STRING) AS VOID
+    IF !Used(cursorName)
+        THROW Exception{message + " (result cursor is not open: " + cursorName + ")"}
+    ENDIF
+    VAR fieldPosition := (cursorName)->FieldPos(fieldName)
+    IF fieldPosition == 0
+        THROW Exception{message + " (field does not exist: " + fieldName + ")"}
+    ENDIF
+    VAR fieldInfo := (cursorName)->DbStruct()[fieldPosition]
+    LOCAL actualType := ((STRING)fieldInfo[2]):ToUpperInvariant() AS STRING
+    IF actualType != expectedType:ToUpperInvariant()
+        THROW Exception{message + " (expected type=" + expectedType + ", got type=" + actualType + ")"}
+    ENDIF
+    RETURN
+
+FUNCTION ValueSame(value1 AS USUAL, value2 AS USUAL) AS LOGIC
+    IF IsNull(value1) .OR. IsNull(value2)
+        RETURN IsNull(value1) .AND. IsNull(value2)
+    ENDIF
+    IF IsNumericValue(value1) .AND. IsNumericValue(value2)
+        RETURN value1 == value2
+    ENDIF
+    // For nonnumeric values, ignore type-specific formatting and padding.
+    RETURN AllTrim(value1:ToString()) == AllTrim(value2:ToString())
+
+FUNCTION IsNumericValue(value AS USUAL) AS LOGIC
+    SWITCH UsualType(value)
+    CASE __UsualType.Long
+    CASE __UsualType.Float
+    CASE __UsualType.Fixed
+    CASE __UsualType.Byte
+    CASE __UsualType.ShortInt
+    CASE __UsualType.Word
+    CASE __UsualType.DWord
+    CASE __UsualType.Real4
+    CASE __UsualType.Real8
+    CASE __UsualType.Int64
+    CASE __UsualType.UInt64
+    CASE __UsualType.Decimal
+    CASE __UsualType.Currency
+        RETURN TRUE
+    OTHERWISE
+        RETURN FALSE
+    END SWITCH
+
+FUNCTION TestValueComparison() AS VOID
+    IF !ValueSame(100.50, 100.5)
+        THROW Exception{"Equivalent numeric values should compare equal"}
+    ENDIF
+    IF ValueSame(100.50, 100.51)
+        THROW Exception{"Different numeric values should not compare equal"}
+    ENDIF
+    RETURN

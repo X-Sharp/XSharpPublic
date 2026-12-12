@@ -143,7 +143,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			NEXT
 			Write( "" )
 			Write( "[General Options]" )
-			Write( "Switches=/define:VFP2XS" )
+			Write( "Switches=/define:" + oApp:DefineConstants( "VFP2XS" ) )
 			Write( "IgnoreWarnings = 9073,9025,9092,9094,219,9108,1030" )
 			Write( "ZeroArrays = 0" )
 			Write( "CaseSensitive = 0" )

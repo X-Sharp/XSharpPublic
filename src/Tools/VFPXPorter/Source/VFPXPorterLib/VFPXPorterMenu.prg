@@ -80,7 +80,7 @@ BEGIN NAMESPACE VFPXPorterLib
             CATCH e AS Exception
                 success := FALSE
                 XPorterLogger.Instance:Error("Analyze: Failed to analyze menu file: " + SELF:Settings:ItemsPath)
-                XPorterLogger.Instance:Error("Exception: " + e.Message)
+                XPorterLogger.Instance:Error("Exception: " + e:ToString())
             FINALLY
                 DbCloseArea()
             END TRY
@@ -245,7 +245,7 @@ BEGIN NAMESPACE VFPXPorterLib
                 // Suspended along with ChangeAliasTypeCollisions() itself, kept for reference (2026-07-27)
                 // LOCAL aliasTypeCollisions AS List<STRING>
                 // aliasTypeCollisions := JsonConvert.DeserializeObject<List<STRING>>( File.ReadAllText(XPorterSettings.AliasTypeCollisionsFile) )
-                SELF:_menuConverter := CodeConverter{ FALSE, TRUE, TRUE, FALSE, SELF:Settings:ExpandWithEndWith }
+                SELF:_menuConverter := CodeConverter{ FALSE, TRUE, TRUE, FALSE, SELF:Settings:ExpandWithEndWith, SELF:Settings:ExpandElif, SELF:Settings:DisableFunctionIf }
                 SELF:_menuConverter:Statements := sttmnts
                 SELF:_menuConverter:VFPElements := menuElts
                 SELF:_menuConverter:ColorProperties := colorProps

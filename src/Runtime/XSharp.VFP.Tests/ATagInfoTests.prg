@@ -33,8 +33,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
         PRIVATE METHOD Teardown() AS VOID
             XSharp.CoreDb.CloseAll()
             SET DEFAULT TO (cOldDir)
-            Directory.SetCurrentDirectory(cOldDir)
-            TRY ; Directory.Delete(cTempPath, TRUE) ; CATCH ; NOP; END TRY
+            System.IO.Directory.SetCurrentDirectory(cOldDir)
+            TRY ; System.IO.Directory.Delete(cTempPath, TRUE) ; CATCH ; NOP; END TRY
         END METHOD
 
         [Fact, Trait("Category", "ATagInfo")];

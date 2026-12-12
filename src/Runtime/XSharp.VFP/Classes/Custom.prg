@@ -35,8 +35,21 @@ begin namespace XSharp.VFP
            self:Init(_Args())
             return
 
+        /// <summary>
+        /// VFP calls Destroy() when the last reference to an object is released; .NET can only call it from the
+        /// finalizer, on the finalizer thread and in no given order. When the process ends, the runtime state used by
+        /// the code of Destroy() (memory variables, data sessions...) and native resources (GDI+...) may already be gone,
+        /// so Destroy() is not called then. An exception in Destroy() must not end the process: it is ignored.
+        /// </summary>
         destructor()
-            self:Destroy()
+            if Environment.HasShutdownStarted .or. AppDomain.CurrentDomain:IsFinalizingForUnload()
+                return
+            endif
+            try
+                self:Destroy()
+            catch e as Exception
+                Debug.WriteLine("Destroy() of " + self:GetType():FullName + " failed in the finalizer: " + e:Message)
+            end try
             return
 
         // Events defined in FoxPro

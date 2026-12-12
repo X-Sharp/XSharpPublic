@@ -115,6 +115,15 @@
     <None Include="Data\Templates\Tools\VFPCmd.xh">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
+    <None Include="Data\Templates\Tools\VFPCreateObject.prg">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Include="Data\Templates\Tools\VFPError.prg">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Include="Data\Templates\Tools\VFPDll.prg">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Include="Data\Templates\Menu\MenuContainer.prg">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
@@ -132,6 +141,9 @@
     <Compile Include="VFPXPorterMenu.prg" />
     <Compile Include="XPorterProject.prg" />
     <Compile Include="VFPXPorterReport.prg" />
+    <Compile Include="HeaderFiles.prg" />
+    <Compile Include="DllDeclarations.prg" />
+    <Compile Include="PropertyAccessors.prg" />
     <Compile Include="ItemCode.prg" />
     <Compile Include="BaseItem.prg" />
     <Compile Include="DbcFieldCache.prg" />
@@ -156,7 +168,6 @@
     <Folder Include="Data\Templates\Form" />
     <Folder Include="Data\Templates\Menu" />
     <Folder Include="Data\Templates\Others" />
-    <Folder Include="Data\Templates\ReportListener\" />
     <Folder Include="Data\Templates\SingleFile" />
     <Folder Include="Data\Templates\Tools" />
     <Folder Include="Tools" />
@@ -226,16 +237,16 @@
     <None Include="Data\TypeConvert.json">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
-    <None Include="Data\Templates\ReportListener\prefix.prg">
+    <None Include="Data\Templates\NonVisual\EndType.prg">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
-    <None Include="Data\Templates\ReportListener\StartType.prg">
+    <None Include="Data\Templates\NonVisual\InitType.prg">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
-    <None Include="Data\Templates\ReportListener\InitType.prg">
+    <None Include="Data\Templates\NonVisual\prefix.prg">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
-    <None Include="Data\Templates\ReportListener\EndType.prg">
+    <None Include="Data\Templates\NonVisual\StartType.prg">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
   </ItemGroup>

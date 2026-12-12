@@ -47,16 +47,21 @@ BEGIN NAMESPACE XSharp.VFP.UI
             RETURN IIF( IsObject( u ), (OBJECT) u, NULL )
 
         /// <summary>
-        /// STRING argument: the bytes of the string (Windows code page) followed by a zero byte.
-        /// A non-string argument (0, .NULL.) gives a NULL pointer.
+        /// STRING argument: the bytes of the string (Windows code page, one byte per character, as VFP stores
+        /// strings) or of a binary, followed by two zero bytes, so that a Unicode string made by STRCONV(x,5) is
+        /// terminated too. Another argument (0, .NULL.) gives a NULL pointer.
         /// </summary>
         STATIC METHOD ToBytes( u AS USUAL ) AS BYTE[]
-            IF ! IsString( u )
+            LOCAL data AS BYTE[]
+            IF IsString( u )
+                data := RuntimeState.WinEncoding:GetBytes( (STRING) u )
+            ELSEIF IsBinary( u )
+                data := (BYTE[]) (BINARY) u
+            ELSE
                 RETURN NULL
             ENDIF
-            VAR cText := (STRING) u
-            VAR bytes := BYTE[]{ cText:Length + 1 }
-            RuntimeState.WinEncoding:GetBytes( cText, 0, cText:Length, bytes, 0 )
+            VAR bytes := BYTE[]{ data:Length + 2 }
+            Array.Copy( data, bytes, data:Length )
             RETURN bytes
 
         /// <summary>
@@ -67,7 +72,12 @@ BEGIN NAMESPACE XSharp.VFP.UI
             IF bytes == NULL
                 RETURN original
             ENDIF
-            VAR length := Math.Min( bytes:Length - 1, IIF( IsString( original ), ((STRING) original):Length, bytes:Length - 1 ) )
+            IF IsBinary( original )
+                VAR data := BYTE[]{ Math.Min( bytes:Length - 2, ((BYTE[]) (BINARY) original):Length ) }
+                Array.Copy( bytes, data, data:Length )
+                RETURN (BINARY) data
+            ENDIF
+            VAR length := Math.Min( bytes:Length - 2, IIF( IsString( original ), RuntimeState.WinEncoding:GetByteCount( (STRING) original ), bytes:Length - 2 ) )
             RETURN RuntimeState.WinEncoding:GetString( bytes, 0, length )
 
         /// <summary>STRING result: the zero-terminated text at the returned address.</summary>

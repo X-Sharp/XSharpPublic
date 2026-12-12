@@ -18,6 +18,10 @@ FUNCTION Right(cString AS STRING, dwCount AS DWORD) AS STRING
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/len/*" />
 [FoxProFunction("LEN", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Len(uValue IN USUAL) AS DWORD
+    // VFP: LEN() of a Varbinary or Blob value is its number of bytes
+    IF uValue:IsBinary
+        RETURN (DWORD) ((BINARY) uValue):Length
+    ENDIF
     RETURN XSharp.RT.Functions.Len(uValue)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/upper/*" />

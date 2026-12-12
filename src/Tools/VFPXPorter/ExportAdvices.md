@@ -215,6 +215,9 @@ where VFP passes their bytes. So the exporter:
   differences keep the first declaration, with a warning.
 
 A `string @` parameter gets the whole buffer back, with the length of the string that was passed, as in VFP.
+A string argument ends with two zero bytes, and a binary (`Q`) argument is passed as its bytes, so the Unicode
+(`...W`) Windows functions work as in VFP: `STRCONV(x, 5)` returns the UTF-16 bytes of the text, one character per
+byte, and `STRCONV(x, 6)` turns such bytes back into text.
 
 #### Non-visual classes (Custom, ReportListener)
 

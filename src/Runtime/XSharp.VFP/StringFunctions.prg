@@ -601,13 +601,27 @@ FUNCTION StrConv(cExpression AS USUAL, nConversionSetting AS INT, nRegionalIdent
         // 5. DBCS to Unicode
         case STRCNV_DBCS_UNI
             encTarget := StrConvHelpers.GetEncoding(nRegionalIdentifier, nRegionalIDType)
-            uResult := encUnicode:GetString(Encoding.Convert(encTarget, encUnicode, bytesInput))
+            if isBinaryInput
+                // X#: the bytes, in the given code page, become text
+                uResult := encUnicode:GetString(Encoding.Convert(encTarget, encUnicode, bytesInput))
+            else
+                // As in VFP: a string of the UTF-16 bytes of the text, one character per byte (the representation of
+                // VFP byte strings, as FILETOSTR() and DLL calls use), e.g. for a Unicode Windows function
+                local text := IIF(nRegionalIdentifier == 0, strInput, encTarget:GetString(bytesInput)) as string
+                uResult := encDefault:GetString(encUnicode:GetBytes(text))
+            endif
 
         // 6. Unicode to DBCS
         case STRCNV_UNI_DBCS
-            encTarget := StrConvHelpers.GetEncoding(nRegionalIdentifier, nRegionalIDType)
-            local unicodeBytes := encUnicode:GetBytes(strInput) as byte[]
-            uResult := encDefault:GetString(Encoding.Convert(encUnicode, encTarget, unicodeBytes))
+            // As in VFP: the argument holds UTF-16 bytes (a string with one character per byte, or a binary), the
+            // result is the text. Without a code page, all characters are kept (STRCONV(STRCONV(x,5),6) == x);
+            // with one, the text is converted to that code page, as in VFP
+            if nRegionalIdentifier == 0
+                uResult := encUnicode:GetString(bytesInput, 0, bytesInput:Length - bytesInput:Length % 2)
+            else
+                encTarget := StrConvHelpers.GetEncoding(nRegionalIdentifier, nRegionalIDType)
+                uResult := encDefault:GetString(Encoding.Convert(encUnicode, encTarget, bytesInput))
+            endif
 
         // 7. Lowercase
         case STRCNV_LOWER

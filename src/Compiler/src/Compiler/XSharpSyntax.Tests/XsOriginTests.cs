@@ -957,6 +957,49 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void VoStructUnion_Parts()
+        {
+            var root = Bridge(
+                "STATIC VOSTRUCT Geo.Rect ALIGN 4\r\n" +
+                "MEMBER left AS LONG\r\nMEMBER DIM name[16] AS BYTE\r\nMEMBER p IS Point\r\n" +
+                "END VOSTRUCT\r\n" +
+                "UNION Value\r\nMEMBER l AS LONG\r\nMEMBER r AS REAL8\r\n");
+            var s = All<XP.VostructContext>(root).Single();
+            var os = s.XsOrigin!;
+            var vs = os.Red<VoStructDeclarationSyntax>();
+            Assert.Same(s.V, os.Token(vs.Keyword));
+            Assert.Same(s.Modifiers, os.Own<XP.VotypeModifiersContext>(XsRole.Modifiers));
+            Assert.Same(s.Namespace, os.Context<XP.NameDotContext>(vs.NamespacePrefix!));
+            Assert.Same(s.Id, os.Context<XP.IdentifierContext>(vs.Identifier));
+            Assert.Same(s.Alignment, os.Token(vs.Alignment));
+            Assert.Same(s.e, os.Context<XP.EosContext>(vs.Eos));
+            Assert.Equal(3, s._Members.Count);
+            Assert.Same(s._Members[1], os.Context<XP.VostructmemberContext>(vs.Members[1]));
+
+            var dim = s._Members[1];
+            var od = dim.XsOrigin!;
+            var md = od.Red<VoStructMemberDeclarationSyntax>();
+            Assert.Same(dim.Dim, od.Token(md.DimKeyword));
+            Assert.Same(dim.Id, od.Context<XP.IdentifierContext>(md.Identifier));
+            // the dimensions have no node of their own: their context is registered by the bracket before them
+            Assert.Same(dim.ArraySub, od.Context<XP.ArraysubContext>(md.OpenBracketToken));
+            Assert.Same(dim.As, od.Token(md.AsKeyword));
+            Assert.Same(dim.DataType, od.Context<XP.DatatypeContext>(md.Type!));
+            var isMember = s._Members[2];
+            Assert.Equal(XP.IS, isMember.As.Type);
+            Assert.Same(isMember.As, isMember.XsOrigin!.Token(isMember.XsOrigin!.Red<VoStructMemberDeclarationSyntax>().AsKeyword));
+
+            var u = All<XP.VounionContext>(root).Single();
+            var ou = u.XsOrigin!;
+            var vu = ou.Red<VoStructDeclarationSyntax>();
+            Assert.Same(u.U, ou.Token(vu.Keyword));
+            Assert.Null(u.Modifiers);
+            Assert.Null(u.Namespace);
+            Assert.Same(u.Id, ou.Context<XP.IdentifierContext>(vu.Identifier));
+            Assert.Same(u._Members[1], ou.Context<XP.VostructmemberContext>(vu.Members[1]));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

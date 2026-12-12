@@ -39,8 +39,14 @@ BEGIN NAMESPACE VFPXPorterTest
             Assert.AreEqual( e"\t, tnSize AS USUAL ;\t\t&& size as integer", CodeConverter.ConvertDeclarationTypesInLine( e"\t, tnSize as Number ;\t\t&& size as integer" ) )
             Assert.AreEqual( "local loObj AS USUAL, lnX AS USUAL", CodeConverter.ConvertDeclarationTypesInLine( "local loObj as Object of mylib.vcx, lnX as Long" ) )
             Assert.AreEqual( "lparameters taArray AS USUAL", CodeConverter.ConvertDeclarationTypesInLine( "lparameters taArray as array" ) )
-            // Class names are kept
-            Assert.AreEqual( "local loForm as Form", CodeConverter.ConvertDeclarationTypesInLine( "local loForm as Form" ) )
+            // Class and COM names are hints too
+            Assert.AreEqual( "local loForm AS USUAL", CodeConverter.ConvertDeclarationTypesInLine( "local loForm as Form" ) )
+            Assert.AreEqual( "lparameters toBrush AS USUAL, tnWidth AS USUAL", CodeConverter.ConvertDeclarationTypesInLine( "lparameters toBrush as Brush, tnWidth AS USUAL" ) )
+            Assert.AreEqual( "LOCAL loXML AS USUAL", CodeConverter.ConvertDeclarationTypesInLine( "LOCAL loXML AS MSXML2.DOMDocument" ) )
+            Assert.AreEqual( "LOCAL m.liIndex, m.loXs AS USUAL", CodeConverter.ConvertDeclarationTypesInLine( "LOCAL m.liIndex, m.loXs as Collection" ) )
+            Assert.AreEqual( "local loGfx AS USUAL, lnX AS USUAL", CodeConverter.ConvertDeclarationTypesInLine( "local loGfx as gpGraphics of _gdiplus.vcx, lnX as Long" ) )
+            // Text in strings and comments is left alone
+            Assert.AreEqual( "local lcX AS USUAL && as Form", CodeConverter.ConvertDeclarationTypesInLine( "local lcX as String && as Form" ) )
 
         [TestMethod];
         METHOD DeclarationTypesOnContinuedLines() AS VOID

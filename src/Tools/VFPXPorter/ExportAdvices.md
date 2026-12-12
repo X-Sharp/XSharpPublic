@@ -183,10 +183,11 @@ PUBLIC PROPERTY appname AS USUAL GET SELF:__appname SET SELF:appname_vfpassign( 
 
 #### Typed declarations
 
-In `LPARAMETERS`, `PARAMETERS`, `LOCAL` and `PUBLIC`, VFP type names (`AS Integer`, `AS Number`, `AS String`,
-`AS Logical`, `AS Object [OF lib]`, `AS Array`…) are only IntelliSense hints in VFP: nothing is checked and an omitted
-parameter is `.F.`. X# would enforce them (an omitted `INT` parameter is `0`) or not know them, so the exporter writes
-`AS USUAL` instead. Class names (`AS Form`) are kept.
+In `LPARAMETERS`, `PARAMETERS`, `LOCAL` and `PUBLIC`, types (`AS Integer`, `AS Number`, `AS String`, `AS Logical`,
+`AS Object [OF lib]`, `AS Array`…, and class or COM names: `AS Form`, `AS Brush`, `AS MSXML2.DOMDocument`) are only
+IntelliSense hints in VFP: nothing is checked and an omitted parameter is `.F.`. X# would enforce them (an omitted `INT`
+parameter is `0`, an object parameter must have that class) or not know them (VFP type names, VFP class names, COM
+interfaces), so the exporter writes `AS USUAL` instead.
 
 #### DLL functions (DECLARE ... IN)
 

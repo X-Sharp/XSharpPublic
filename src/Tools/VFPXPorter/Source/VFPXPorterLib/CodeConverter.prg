@@ -886,9 +886,10 @@ BEGIN NAMESPACE VFPXPorterLib
 		// so only statements with a standalone "IN" keyword (the DLL form's required clause,
 		// which may itself be on a ";"-continued line) are commented out.
 		/// <summary>
-		/// VFP type names in LPARAMETERS / PARAMETERS / LOCAL / PUBLIC declarations ("tnSize AS Integer") are only
-		/// IntelliSense hints in VFP: nothing is enforced and an omitted parameter is .F.. X# would enforce them (an
-		/// omitted INT parameter is 0) or not know them (Integer, Number...), so they become AS USUAL.
+		/// Types in LPARAMETERS / PARAMETERS / LOCAL / PUBLIC declarations ("tnSize AS Integer", "toBrush AS Brush",
+		/// "loXML AS MSXML2.DOMDocument") are only IntelliSense hints in VFP: nothing is enforced and an omitted
+		/// parameter is .F.. X# would enforce them (an omitted INT parameter is 0) or not know them (Integer, Number,
+		/// VFP class or COM names...), so they all become AS USUAL.
 		/// Continued lines (";") are handled; strings and && comments are left alone.
 		/// </summary>
 		PRIVATE METHOD ConvertDeclarationTypes() AS VOID
@@ -908,11 +909,11 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDDO
 
 		PRIVATE STATIC _vfpTypeClause := System.Text.RegularExpressions.Regex{ ;
-			"\bAS\s+(INTEGER|INT|NUMBER|ARRAY|NUMERIC|LOGICAL|BOOLEAN|CHARACTER|STRING|DATE|DATETIME|CURRENCY|DOUBLE|SINGLE|FLOAT|LONG|OBJECT|VARIANT|MEMO|BINARY|BLOB|VARBINARY|VARCHAR|GENERAL)\b(\s+OF\s+[^,;]+)?", ;
+			"\bAS\s+(?!USUAL\b)[A-Z_][A-Z0-9_]*(\.[A-Z_][A-Z0-9_]*)*\b(\s+OF\s+[^,;]+)?", ;
 			System.Text.RegularExpressions.RegexOptions.IgnoreCase } AS System.Text.RegularExpressions.Regex
 
 		/// <summary>
-		/// Replaces "AS <VFP type> [OF <library>]" by "AS USUAL" in the code part of one line of a declaration
+		/// Replaces "AS <type or class> [OF <library>]" by "AS USUAL" in the code part of one line of a declaration
 		/// (see <see cref="ConvertDeclarationTypes" />). Text in strings or after an && comment is not changed.
 		/// </summary>
 		PUBLIC STATIC METHOD ConvertDeclarationTypesInLine( line AS STRING ) AS STRING

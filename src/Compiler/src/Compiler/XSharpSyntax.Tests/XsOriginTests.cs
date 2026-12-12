@@ -557,6 +557,103 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void Method_PartsAndOrigins()
+        {
+            // the method, its signature, its modifiers and its calling convention have the method's node as their origin
+            var ctxs = All<XP.MethodContext>(Bridge(
+                "CLASS C IMPLEMENTS System.IDisposable\r\n" +
+                "PUBLIC METHOD M<T>(x AS INT) AS T WHERE T IS NEW()\r\nRETURN T{}\r\nEND METHOD\r\n" +
+                "METHOD System.IDisposable.Dispose() AS VOID PASCAL\r\n" +
+                "END CLASS\r\n" +
+                "ACCESS A AS INT CLASS C\r\nRETURN 1\r\n")).ToList();
+            var ctx = ctxs[0];
+            var o = ctx.XsOrigin!;
+            var m = o.Red<MethodDeclarationSyntax>();
+            Assert.Same(ctx.Sig, o.Own<XP.SignatureContext>(XsRole.Signature));
+            Assert.Same(ctx.Modifiers, o.Own<XP.MemberModifiersContext>(XsRole.Modifiers));
+            Assert.Same(o.Green, ctx.Sig.XsOrigin!.Green);
+            Assert.Same(o.Green, ctx.Modifiers.XsOrigin!.Green);
+            Assert.Same(ctx.T.Token, o.Token(m.Keyword));
+            Assert.Same(ctx.Id, o.Context<XP.IdentifierContext>(m.Identifier));
+            Assert.Same(ctx.TypeParameters, o.Context<XP.TypeparametersContext>(m.TypeParameterList!));
+            Assert.Same(ctx.ParamList, o.Context<XP.ParameterListContext>(m.ParameterList!));
+            Assert.Same(ctx.ReturnType, o.Context<XP.DatatypeContext>(m.ReturnType!));
+            Assert.Same(ctx._ConstraintsClauses[0], o.Context<XP.TypeparameterconstraintsclauseContext>(m.ConstraintClauses[0]));
+            Assert.Same(ctx.end, o.Context<XP.EosContext>(m.Eos));
+            Assert.Same(ctx.StmtBlk, o.Context<XP.StatementBlockContext>(m.Body));
+            Assert.Same(ctx.T2.Token, o.Token(m.End!.TrailingToken));
+            Assert.Same(ctx.Sig.Stop, o.Token(XsSignature.Of(m).LastToken));
+
+            var d = ctxs[1];
+            var od = d.XsOrigin!;
+            var md = od.Red<MethodDeclarationSyntax>();
+            Assert.Null(d.Modifiers);
+            Assert.Same(d.ExplicitIface, od.Context<XP.NameDotContext>(md.ExplicitInterface!));
+            Assert.Same(d.CC, od.Context<XP.CallingconventionContext>(md.CallingConvention));
+            Assert.Same(od.Green, d.CC.XsOrigin!.Green);
+            Assert.Same(d.Sig.Stop, od.Token(XsSignature.Of(md).LastToken));
+
+            var a = ctxs[2];
+            var oa = a.XsOrigin!;
+            Assert.Same(a.ClassId, oa.Context<XP.IdentifierContext>(oa.Red<MethodDeclarationSyntax>().ClassName));
+        }
+
+        [Fact]
+        public void Constructor_ChainBodyAndParts()
+        {
+            // a chain call is registered by the body's first statement; the body keeps the position of that statement
+            var ctxs = All<XP.ConstructorContext>(Bridge(
+                "CLASS C INHERIT System.Object\r\n" +
+                "STATIC CONSTRUCTOR()\r\n" +
+                "CONSTRUCTOR(a AS INT) PASCAL\r\nSUPER()\r\nRETURN\r\nEND CONSTRUCTOR\r\n" +
+                "CONSTRUCTOR(s AS STRING) => System.Console.WriteLine(s)\r\n" +
+                "END CLASS\r\n")).ToList();
+            var s = ctxs[0];
+            Assert.Same(s.Modifiers, s.XsOrigin!.Own<XP.ConstructorModifiersContext>(XsRole.Modifiers));
+            Assert.Same(s.XsOrigin!.Green, s.Modifiers.XsOrigin!.Green);
+            Assert.Null(s.Chain);
+
+            var ctx = ctxs[1];
+            var o = ctx.XsOrigin!;
+            var c = o.Red<ConstructorDeclarationSyntax>();
+            Assert.Null(ctx.Modifiers);
+            Assert.Same(ctx.ParamList, o.Context<XP.ParameterListContext>(c.ParameterList!));
+            Assert.Same(ctx.CallingConvention, o.Context<XP.CallingconventionContext>(c.CallingConvention));
+            Assert.Same(o.Green, ctx.CallingConvention.XsOrigin!.Green);
+            Assert.NotNull(ctx.Chain);
+            Assert.Same(ctx.Chain, o.TryContext<XSharpParserRuleContext>(c.Body.Statements[0]));
+            Assert.Same(ctx.StmtBlk, o.Context<XP.StatementBlockContext>(c.Body));
+            Assert.Single(ctx.StmtBlk._Stmts);
+            Assert.Same(ctx.end, o.Context<XP.EosContext>(c.Eos));
+
+            var e = ctxs[2];
+            var oe = e.XsOrigin!;
+            var ce = oe.Red<ConstructorDeclarationSyntax>();
+            Assert.Same(e.ExpressionBody, oe.Context<XP.ExpressionContext>(ce.ExpressionBody!.Expression));
+            Assert.Null(e.Chain);
+        }
+
+        [Fact]
+        public void Destructor_Parts()
+        {
+            var ctxs = All<XP.DestructorContext>(Bridge(
+                "CLASS C\r\nEND CLASS\r\nCLASS D\r\nDESTRUCTOR() => System.GC.KeepAlive(1)\r\nEND CLASS\r\n" +
+                "UNSAFE DESTRUCTOR CLASS C\r\nRETURN\r\n")).ToList();
+            var x = ctxs[0];
+            var ox = x.XsOrigin!;
+            var dx = ox.Red<DestructorDeclarationSyntax>();
+            Assert.Same(x.ExpressionBody, ox.Context<XP.ExpressionContext>(dx.ExpressionBody!.Expression));
+            Assert.Same(x.end, ox.Context<XP.EosContext>(dx.Eos));
+
+            var ctx = ctxs[1];
+            var o = ctx.XsOrigin!;
+            var d = o.Red<DestructorDeclarationSyntax>();
+            Assert.Same(ctx.Modifiers, o.Own<XP.DestructorModifiersContext>(XsRole.Modifiers));
+            Assert.Same(ctx.ClassId, o.Context<XP.IdentifierContext>(d.ClassName));
+            Assert.Same(ctx.StmtBlk, o.Context<XP.StatementBlockContext>(d.Body));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

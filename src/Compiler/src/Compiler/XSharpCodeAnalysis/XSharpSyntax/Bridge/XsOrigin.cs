@@ -329,13 +329,21 @@ namespace XSharp.Syntax.Bridge
             Body = body;
         }
 
-        /// <summary>The signature of a function, procedure or local function node.</summary>
+        /// <summary>
+        /// The signature of a function, procedure, local function or method node. A constructor has no <c>signature</c> in ANTLR's
+        /// grammar; its parameters, calling convention and expression body are given the same way (no name, no return type: AS VOID
+        /// is not one).
+        /// </summary>
         internal static XsSignature Of(SyntaxNode declaration) => declaration switch
         {
             global::XSharp.Syntax.FunctionDeclarationSyntax f => new XsSignature(f.Identifier, f.TypeParameterList, f.ParameterList,
                 f.AsKeyword, f.ReturnType, f.ConstraintClauses, f.CallingConvention, f.ExpressionBody, f.Body),
             global::XSharp.Syntax.LocalFunctionStatementSyntax lf => new XsSignature(lf.Identifier, lf.TypeParameterList, lf.ParameterList,
                 lf.AsKeyword, lf.ReturnType, lf.ConstraintClauses, lf.CallingConvention, lf.ExpressionBody, lf.Body),
+            global::XSharp.Syntax.MethodDeclarationSyntax m => new XsSignature(m.Identifier, m.TypeParameterList, m.ParameterList,
+                m.AsKeyword, m.ReturnType, m.ConstraintClauses, m.CallingConvention, m.ExpressionBody, m.Body),
+            global::XSharp.Syntax.ConstructorDeclarationSyntax c => new XsSignature(default, null, c.ParameterList,
+                default, null, default, c.CallingConvention, c.ExpressionBody, c.Body),
             _ => throw new InvalidOperationException("no signature in " + declaration.GetType().Name),
         };
 

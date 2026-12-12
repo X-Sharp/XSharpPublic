@@ -1077,25 +1077,31 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.MethodContext Method(ParserRuleContext parent, MethodDeclarationSyntax m)
         {
-            var ctx = Enter<XP.MethodContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.MethodContext>(parent), m, at), m, at);
             ctx.Attributes = Attributes(ctx, m.AttributeLists);
             if (m.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.MemberModifiersContext>(ctx, m.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.MemberModifiersContext>(ctx, m.Modifiers), m, at), m, at, XsRole.Modifiers);
             }
             var mt = Enter<XP.MethodtypeContext>(ctx);
             mt.Token = Match(mt, m.Keyword);
             ctx.T = Exit(mt);
-            ctx.ExplicitIface = ExplicitIface(ctx, m.ExplicitInterface);
-            ctx.Sig = Signature(ctx, m.Identifier, m.TypeParameterList, m.ParameterList, m.AsKeyword, m.ReturnType, m.ConstraintClauses, m.CallingConvention, m.ExpressionBody);
-            if (Present(m.ClassKeyword))
+            if (m.ExplicitInterface != null)
             {
-                Match(ctx, m.ClassKeyword);
-                ctx.ClassId = Identifier(ctx, m.ClassName);
+                int ifaceAt = _pos;
+                ctx.ExplicitIface = Child(ExplicitIface(ctx, m.ExplicitInterface)!, m.ExplicitInterface, ifaceAt);
             }
+            ctx.Sig = Child(Origin(Signature(ctx, m.Identifier, m.TypeParameterList, m.ParameterList, m.AsKeyword, m.ReturnType, m.ConstraintClauses, m.CallingConvention, m.ExpressionBody),
+                m, at), m, at, XsRole.Signature);
+            if (ctx.Sig.CallingConvention != null)
+            {
+                Origin(ctx.Sig.CallingConvention, m, at);
+            }
+            ctx.ClassId = ClassClause(ctx, m.ClassKeyword, m.ClassName);
             Vodummyclauses(ctx, m.ExportKeyword, m.LocalKeyword, m.DllExportKeyword, m.DllExportName);
-            ctx.end = Eos(ctx, m.Eos);
-            ctx.StmtBlk = StatementBlock(ctx, m.Body);
+            ctx.end = ChildEos(ctx, m.Eos);
+            ctx.StmtBlk = ChildBlock(ctx, m.Body);
             if (m.End != null)
             {
                 Match(ctx, m.End.EndKeyword);
@@ -1108,6 +1114,21 @@ namespace XSharp.Syntax.Bridge
         }
 
         /// <summary>
+        /// The <c>CLASS ClassId=identifier</c> clause of a method, constructor or destructor outside its class, null without one. The
+        /// name is registered by its token: a declaration lowered from the new tree reads it from there.
+        /// </summary>
+        private XP.IdentifierContext? ClassClause(ParserRuleContext parent, XsGreenToken? classKeyword, XsGreenToken? className)
+        {
+            if (!Present(classKeyword))
+            {
+                return null;
+            }
+            Match(parent, classKeyword);
+            int at = _pos;
+            return Child(Identifier(parent, className), className!, at);
+        }
+
+        /// <summary>
         /// XSharp.g4 <c>constructor: (Attributes)? (Modifiers=constructorModifiers)? c1=CONSTRUCTOR (ParamList=parameterList)? (AS VOID)?
         /// (CallingConvention=callingconvention)? (CLASS ClassId=identifier)? (UDCSEP ExpressionBody=expression)? end=eos (Chain=constructorchain)?
         /// StmtBlk=statementBlock (END c2=CONSTRUCTOR End=EOS)?</c>. The new tree keeps a chain call (SUPER(...) / SELF(...)) as the first
@@ -1115,11 +1136,12 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.ConstructorContext Constructor(ParserRuleContext parent, ConstructorDeclarationSyntax c)
         {
-            var ctx = Enter<XP.ConstructorContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.ConstructorContext>(parent), c, at), c, at);
             ctx.Attributes = Attributes(ctx, c.AttributeLists);
             if (c.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.ConstructorModifiersContext>(ctx, c.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.ConstructorModifiersContext>(ctx, c.Modifiers), c, at), c, at, XsRole.Modifiers);
             }
             ctx.c1 = Match(ctx, c.ConstructorKeyword);
             if (c.ParameterList != null)
@@ -1133,28 +1155,27 @@ namespace XSharp.Syntax.Bridge
             }
             if (Present(c.CallingConvention))
             {
-                var cc = Enter<XP.CallingconventionContext>(ctx);
+                int ccAt = _pos;
+                var cc = Origin(Enter<XP.CallingconventionContext>(ctx), c, at);
                 cc.Convention = Match(cc, c.CallingConvention);
-                ctx.CallingConvention = Exit(cc);
+                ctx.CallingConvention = Child(Exit(cc), c.CallingConvention!, ccAt);
             }
-            if (Present(c.ClassKeyword))
-            {
-                Match(ctx, c.ClassKeyword);
-                ctx.ClassId = Identifier(ctx, c.ClassName);
-            }
+            ctx.ClassId = ClassClause(ctx, c.ClassKeyword, c.ClassName);
             if (c.ExpressionBody != null)
             {
                 Match(ctx, c.ExpressionBody.ArrowToken);
-                ctx.ExpressionBody = Expr(ctx, c.ExpressionBody.Expression);
+                ctx.ExpressionBody = ChildExpr(ctx, c.ExpressionBody.Expression);
             }
-            ctx.end = Eos(ctx, c.Eos);
+            ctx.end = ChildEos(ctx, c.Eos);
+            // the body node starts with the chain's statement
+            int blockAt = _pos;
             int skip = 0;
             if (c.Body.Statements.Count > 0 && c.Body.Statements[0] is ExpressionStatementSyntax es && es.Expressions.Count == 1 &&
                 es.Expressions[0] is InvocationExpressionSyntax inv && inv.Expression is NameExpressionSyntax callee &&
                 (TypeOf(callee.Identifier) == XSharpLexer.SELF || TypeOf(callee.Identifier) == XSharpLexer.SUPER))
             {
-                // constructorchain: (SELF | SUPER) LPAREN ArgList=argumentList RPAREN eos
-                var chain = Enter<XP.ConstructorchainContext>(ctx);
+                // constructorchain: (SELF | SUPER) LPAREN ArgList=argumentList RPAREN eos; registered by the chain's statement
+                var chain = Child(Enter<XP.ConstructorchainContext>(ctx), es, blockAt);
                 Match(chain, callee.Identifier);
                 Match(chain, inv.OpenParenToken);
                 chain.ArgList = ArgumentList(chain, inv.Arguments);
@@ -1163,7 +1184,7 @@ namespace XSharp.Syntax.Bridge
                 ctx.Chain = Exit(chain);
                 skip = 1;
             }
-            ctx.StmtBlk = StatementBlock(ctx, c.Body, skip);
+            ctx.StmtBlk = Child(StatementBlock(ctx, c.Body, skip), c.Body, blockAt);
             if (c.End != null)
             {
                 Match(ctx, c.End.EndKeyword);
@@ -1179,27 +1200,24 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.DestructorContext Destructor(ParserRuleContext parent, DestructorDeclarationSyntax d)
         {
-            var ctx = Enter<XP.DestructorContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.DestructorContext>(parent), d, at), d, at);
             ctx.Attributes = Attributes(ctx, d.AttributeLists);
             if (d.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.DestructorModifiersContext>(ctx, d.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.DestructorModifiersContext>(ctx, d.Modifiers), d, at), d, at, XsRole.Modifiers);
             }
             ctx.d1 = Match(ctx, d.DestructorKeyword);
             MatchOpt(ctx, d.OpenParenToken);
             MatchOpt(ctx, d.CloseParenToken);
-            if (Present(d.ClassKeyword))
-            {
-                Match(ctx, d.ClassKeyword);
-                ctx.ClassId = Identifier(ctx, d.ClassName);
-            }
+            ctx.ClassId = ClassClause(ctx, d.ClassKeyword, d.ClassName);
             if (d.ExpressionBody != null)
             {
                 Match(ctx, d.ExpressionBody.ArrowToken);
-                ctx.ExpressionBody = Expr(ctx, d.ExpressionBody.Expression);
+                ctx.ExpressionBody = ChildExpr(ctx, d.ExpressionBody.Expression);
             }
-            ctx.end = Eos(ctx, d.Eos);
-            ctx.StmtBlk = StatementBlock(ctx, d.Body);
+            ctx.end = ChildEos(ctx, d.Eos);
+            ctx.StmtBlk = ChildBlock(ctx, d.Body);
             if (d.End != null)
             {
                 Match(ctx, d.End.EndKeyword);

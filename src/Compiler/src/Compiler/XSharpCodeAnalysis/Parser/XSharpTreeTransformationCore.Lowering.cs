@@ -1512,6 +1512,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 XS.FunctionDeclarationSyntax f => f.Modifiers,
                 XS.LocalFunctionStatementSyntax lf => lf.Modifiers,
+                XS.MethodDeclarationSyntax m => m.Modifiers,
+                XS.ConstructorDeclarationSyntax c => c.Modifiers,
+                XS.DestructorDeclarationSyntax d => d.Modifiers,
                 _ => throw new InvalidOperationException("no modifiers in " + node.GetType().Name),
             };
             var tokens = new List<IToken>(modifiers.Count);
@@ -1623,6 +1626,121 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         private void LowerLocalFunctionStmt(XP.LocalFunctionStmtContext context, XsOrigin o)
         {
             context.Put(o.Own<XP.LocalfuncprocContext>(XsRole.Declaration).Get<StatementSyntax>());
+        }
+
+        #endregion
+
+        #region Methods, constructors and destructors
+
+        /// <summary>The <c>CLASS</c> clause of a method, constructor or destructor outside its class, as the bridge built it.</summary>
+        private static void WithClassClause(MemberParts parts, XsOrigin o, RedToken className)
+        {
+            var name = o.Token(className);
+            if (name != null)
+            {
+                parts.ClassId = o.Context<XP.IdentifierContext>(className);
+                parts.ClassName = name.Text;
+            }
+        }
+
+        private void LowerMemberModifiers(XP.MemberModifiersContext context, XsOrigin o)
+        {
+            var m = o.Red<XS.MethodDeclarationSyntax>();
+            PutMemberModifiers(context, ModifierTokens(o), m.TypeParameterList != null || m.ConstraintClauses.Count > 0);
+        }
+
+        /// <summary>The name of a method node.</summary>
+        protected static string MethodName(XsOrigin o) => o.Token(o.Red<XS.MethodDeclarationSyntax>().Identifier).Text;
+
+        private static void LowerEnterMethod(XP.MethodContext context, XsOrigin o)
+        {
+            var m = o.Red<XS.MethodDeclarationSyntax>();
+            SetMethodData(context, o.Token(m.Keyword).Type, m.Modifiers.Count > 0 ? ModifierTokens(o) : null);
+        }
+
+        /// <summary>The parts of a method node (<see cref="MemberParts"/>), also read by the RT dialects.</summary>
+        protected static MemberParts MethodParts(XsOrigin o)
+        {
+            var m = o.Red<XS.MethodDeclarationSyntax>();
+            var parts = new MemberParts
+            {
+                Keyword = o.Token(m.Keyword),
+                Attributes = o.Attributes<XP.AttributesContext>(m.AttributeLists),
+                ExplicitIface = m.ExplicitInterface != null ? o.Context<XP.NameDotContext>(m.ExplicitInterface) : null,
+                End = o.Context<XP.EosContext>(m.Eos),
+                StmtBlk = o.Context<XP.StatementBlockContext>(m.Body),
+            };
+            if (m.Modifiers.Count > 0)
+            {
+                parts.Modifiers = o.Own<XP.MemberModifiersContext>(XsRole.Modifiers);
+                parts.ModifierTokens = ModifierTokens(o);
+            }
+            WithClassClause(parts, o, m.ClassName);
+            if (m.ParameterList?.Parameters.Count > 0)
+            {
+                var p = m.ParameterList.Parameters[0];
+                parts.FirstParam = o.Context<XP.ParameterContext>(p);
+                parts.FirstParamSelf = o.Token(p.SelfKeyword);
+                // the parameter's modifiers (with an AS clause) get SELF from the parameter or from [Extension]
+                parts.FirstParamSelfModifier = o.Token(p.AsKeyword) != null && (parts.FirstParamSelf ?? parts.FirstParam.ExtensionSelf) != null;
+            }
+            return WithSignature(parts, o);
+        }
+
+        private void LowerMethod(XP.MethodContext context, XsOrigin o)
+        {
+            PutMethod(context, MethodParts(o));
+        }
+
+        /// <summary>The parts of a constructor node (<see cref="MemberParts"/>), also read by the RT dialects.</summary>
+        protected static MemberParts ConstructorParts(XsOrigin o)
+        {
+            var c = o.Red<XS.ConstructorDeclarationSyntax>();
+            var parts = new MemberParts
+            {
+                Keyword = o.Token(c.ConstructorKeyword),
+                Attributes = o.Attributes<XP.AttributesContext>(c.AttributeLists),
+                Modifiers = c.Modifiers.Count > 0 ? o.Own<XP.ConstructorModifiersContext>(XsRole.Modifiers) : null,
+                ParamList = o.ContextOpt<XP.ParameterListContext>(c.ParameterList),
+                CC = CallingConvention(o),
+                ExpressionBody = c.ExpressionBody != null ? o.Context<XP.ExpressionContext>(c.ExpressionBody.Expression) : null,
+                End = o.Context<XP.EosContext>(c.Eos),
+                StmtBlk = o.Context<XP.StatementBlockContext>(c.Body),
+            };
+            WithClassClause(parts, o, c.ClassName);
+            // a chain call (SUPER(...) / SELF(...)) is the first statement of the body
+            if (c.Body.Statements.Count > 0)
+            {
+                parts.Chain = o.TryContext<XSharpParserRuleContext>(c.Body.Statements[0]) as XP.ConstructorchainContext;
+            }
+            return parts;
+        }
+
+        private void LowerConstructor(XP.ConstructorContext context, XsOrigin o)
+        {
+            PutConstructor(context, ConstructorParts(o));
+        }
+
+        /// <summary>The parts of a destructor node (<see cref="MemberParts"/>), also read by the RT dialects.</summary>
+        protected static MemberParts DestructorParts(XsOrigin o)
+        {
+            var d = o.Red<XS.DestructorDeclarationSyntax>();
+            var parts = new MemberParts
+            {
+                Keyword = o.Token(d.DestructorKeyword),
+                Attributes = o.Attributes<XP.AttributesContext>(d.AttributeLists),
+                Modifiers = d.Modifiers.Count > 0 ? o.Own<XP.DestructorModifiersContext>(XsRole.Modifiers) : null,
+                ExpressionBody = d.ExpressionBody != null ? o.Context<XP.ExpressionContext>(d.ExpressionBody.Expression) : null,
+                End = o.Context<XP.EosContext>(d.Eos),
+                StmtBlk = o.Context<XP.StatementBlockContext>(d.Body),
+            };
+            WithClassClause(parts, o, d.ClassName);
+            return parts;
+        }
+
+        private void LowerDestructor(XP.DestructorContext context, XsOrigin o)
+        {
+            PutDestructor(context, DestructorParts(o));
         }
 
         #endregion

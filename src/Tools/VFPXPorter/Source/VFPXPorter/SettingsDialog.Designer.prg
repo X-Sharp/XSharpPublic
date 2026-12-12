@@ -53,6 +53,7 @@ BEGIN NAMESPACE VFPXPorter
 		PRIVATE ressourcesTextBox AS System.Windows.Forms.TextBox
 		PRIVATE checkGenerateOnlyHandledEvent AS System.Windows.Forms.CheckBox
         PRIVATE checkExpandWithEndWith AS System.Windows.Forms.CheckBox
+        PRIVATE checkExpandElif AS System.Windows.Forms.CheckBox
         PRIVATE checkAddLibraryNamespace AS System.Windows.Forms.CheckBox
         PRIVATE checkLibraryAsProject AS System.Windows.Forms.CheckBox
         PRIVATE checkSlnWithProject AS System.Windows.Forms.CheckBox
@@ -101,6 +102,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:label5 := System.Windows.Forms.Label{}
             SELF:classNamePrefixTextBox := System.Windows.Forms.TextBox{}
             SELF:checkExpandWithEndWith := System.Windows.Forms.CheckBox{}
+            SELF:checkExpandElif := System.Windows.Forms.CheckBox{}
             SELF:checkGenerateOnlyHandledEvent := System.Windows.Forms.CheckBox{}
             SELF:checkKeepFoxProEventName := System.Windows.Forms.CheckBox{}
             SELF:editButton := System.Windows.Forms.Button{}
@@ -174,6 +176,7 @@ BEGIN NAMESPACE VFPXPorter
             groupBox1:Controls:Add(SELF:label5)
             groupBox1:Controls:Add(SELF:classNamePrefixTextBox)
             groupBox1:Controls:Add(SELF:checkExpandWithEndWith)
+            groupBox1:Controls:Add(SELF:checkExpandElif)
             groupBox1:Controls:Add(SELF:checkGenerateOnlyHandledEvent)
             groupBox1:Controls:Add(SELF:checkKeepFoxProEventName)
             groupBox1:Controls:Add(SELF:editButton)
@@ -239,6 +242,17 @@ BEGIN NAMESPACE VFPXPorter
             SELF:checkExpandWithEndWith:Text := "Expand WITH...ENDWITH (Workaround for nested WITH)"
             SELF:toolTipCtrl:SetToolTip(SELF:checkExpandWithEndWith, "Replace dotted member references inside WITH blocks with fully qualified object paths")
             SELF:checkExpandWithEndWith:UseVisualStyleBackColor := true
+            //
+            // checkExpandElif
+            //
+            SELF:checkExpandElif:AutoSize := true
+            SELF:checkExpandElif:Location := System.Drawing.Point{12, 286}
+            SELF:checkExpandElif:Name := "checkExpandElif"
+            SELF:checkExpandElif:Size := System.Drawing.Size{371, 20}
+            SELF:checkExpandElif:TabIndex := 31
+            SELF:checkExpandElif:Text := "Rewrite #ELIF as #ELSE + #IF (X# has no #ELIF)"
+            SELF:toolTipCtrl:SetToolTip(SELF:checkExpandElif, "Each #ELIF becomes #ELSE followed by a nested #IF, and the #ENDIF of the block is repeated")
+            SELF:checkExpandElif:UseVisualStyleBackColor := true
             //
             // checkGenerateOnlyHandledEvent
             //

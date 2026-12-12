@@ -23,6 +23,7 @@ BEGIN NAMESPACE VFPXPorterLib
 		PRIVATE _convertStatement AS LOGIC
 		PRIVATE _convertStatementOnlyIfLast AS LOGIC
 		PRIVATE _expandWithEndWith AS LOGIC
+		PRIVATE _expandElif AS LOGIC
 		PRIVATE _lineContent AS SortedDictionary<INT,STRING>
 
 
@@ -40,12 +41,13 @@ BEGIN NAMESPACE VFPXPorterLib
 		PROPERTY AliasTypeCollisions AS List<STRING> AUTO
 
 
-		CONSTRUCTOR( ko AS LOGIC, cvtThisObject AS LOGIC, cvtStatement AS LOGIC, cvtOnlyIfLast AS LOGIC, expandWith := TRUE AS LOGIC )
+		CONSTRUCTOR( ko AS LOGIC, cvtThisObject AS LOGIC, cvtStatement AS LOGIC, cvtOnlyIfLast AS LOGIC, expandWith := TRUE AS LOGIC, expandElif := TRUE AS LOGIC )
 			SELF:_keepOriginal := ko
 			SELF:_convertThisObject := cvtThisObject
 			SELF:_convertStatement := cvtStatement
 			SELF:_convertStatementOnlyIfLast := cvtOnlyIfLast
 			SELF:_expandWithEndWith := expandWith
+			SELF:_expandElif := expandElif
 			// We will store the line Number where we need to add comments
 			// These are sorted in Reverse Order ( Greatest -> Lowest )
 			SELF:_lineContent := SortedDictionary<INT,STRING>{ ReverseInt{} }
@@ -76,6 +78,9 @@ BEGIN NAMESPACE VFPXPorterLib
 			// ENDIF
 			SELF:_lineContent:Clear()
 			//
+			IF SELF:_expandElif
+				CodeConverter.ExpandElif( SELF:Source )
+			ENDIF
 			IF SELF:_expandWithEndWith
 				SELF:ExpandWithEndWith()
 			ENDIF
@@ -108,6 +113,9 @@ BEGIN NAMESPACE VFPXPorterLib
 		PUBLIC METHOD ProcessProcedure( sourceCode AS STRING, procedureName AS STRING ) AS VOID
 			SELF:Source := ReadSource(sourceCode)
 			SELF:CheckForProcedureName(procedureName)
+			IF SELF:_expandElif
+				CodeConverter.ExpandElif( SELF:Source )
+			ENDIF
 			IF SELF:_expandWithEndWith
 				SELF:ExpandWithEndWith()
 			ENDIF
@@ -129,6 +137,9 @@ BEGIN NAMESPACE VFPXPorterLib
 		// logic that ProcessEvent uses. Caller sets Source on return.
 		PUBLIC METHOD ProcessMenuCode( sourceCode AS STRING ) AS VOID
 			SELF:Source := ReadSource(sourceCode)
+			IF SELF:_expandElif
+				CodeConverter.ExpandElif( SELF:Source )
+			ENDIF
 			IF SELF:_expandWithEndWith
 				SELF:ExpandWithEndWith()
 			ENDIF
@@ -456,6 +467,48 @@ BEGIN NAMESPACE VFPXPorterLib
 				VAR escaped := suffix:Replace("\", "\\")
 				RETURN beforeAmp + "(" + varname + " + e" + q + escaped + q + ")" + rest
 			ENDIF
+
+		/// <summary>
+		/// Rewrites the VFP #ELIF directive, which X# does not support, as #ELSE followed by a nested #IF:
+		/// "#IF a / #ELIF b / #ELSE / #ENDIF" becomes "#IF a / #ELSE / #IF b / #ELSE / #ENDIF / #ENDIF".
+		/// Each #ELIF opens one more #IF, so the #ENDIF of the block is repeated once per #ELIF.
+		/// An #ELIF without an open #IF is left as it is.
+		/// </summary>
+		/// <returns>TRUE when at least one #ELIF was rewritten.</returns>
+		PUBLIC STATIC METHOD ExpandElif( lines AS IList<STRING> ) AS LOGIC
+			// One entry per open #IF/#IFDEF/#IFNDEF: the number of #ELIF found in it
+			VAR openIfs := Stack<INT>{}
+			LOCAL changed := FALSE AS LOGIC
+			LOCAL i := 0 AS INT
+			DO WHILE i < lines:Count
+				VAR line := lines[i]
+				VAR text := IIF( line == NULL, "", line:TrimStart() )
+				VAR indent := IIF( line == NULL, "", line:Substring( 0, line:Length - text:Length ) )
+				IF text:StartsWith( "#" )
+					// VFP accepts blanks between # and the directive name
+					VAR directive := "#" + text:Substring( 1 ):TrimStart()
+					IF StartsWithKeyword( directive, "#IF" ) .OR. StartsWithKeyword( directive, "#IFDEF" ) .OR. StartsWithKeyword( directive, "#IFNDEF" )
+						openIfs:Push( 0 )
+					ELSEIF StartsWithKeyword( directive, "#ELIF" ) .AND. openIfs:Count > 0
+						VAR lower := directive:StartsWith( "#elif" )
+						VAR condition := directive:Substring( 5 )
+						lines[i] := indent + IIF( lower, "#else", "#ELSE" )
+						i++
+						lines:Insert( i, indent + IIF( lower, "#if", "#IF" ) + condition )
+						openIfs:Push( openIfs:Pop() + 1 )
+						changed := TRUE
+					ELSEIF StartsWithKeyword( directive, "#ENDIF" ) .AND. openIfs:Count > 0
+						VAR extra := openIfs:Pop()
+						VAR endifText := directive:Substring( 0, 6 )
+						FOR VAR j := 1 TO extra
+							i++
+							lines:Insert( i, indent + endifText )
+						NEXT
+					ENDIF
+				ENDIF
+				i++
+			ENDDO
+			RETURN changed
 
 		/// <summary>
 		/// TRUE when a VFP source line continues on the next line: it ends with ';', possibly followed by

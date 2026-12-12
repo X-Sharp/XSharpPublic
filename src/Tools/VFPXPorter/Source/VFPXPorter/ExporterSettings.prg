@@ -58,6 +58,7 @@ BEGIN NAMESPACE VFPXPorter
 			SELF:KeepFolderStructure := source:KeepFolderStructure
 			SELF:EmptyFolder := source:EmptyFolder
 			SELF:ExpandWithEndWith := source:ExpandWithEndWith
+			SELF:ExpandElif := source:ExpandElif
 			SELF:ProjectFormat := source:ProjectFormat
 			SELF:TargetFramework := source:TargetFramework
 			SELF:FrameworkVersion := source:FrameworkVersion
@@ -146,6 +147,9 @@ BEGIN NAMESPACE VFPXPorter
 		PROPERTY ExpandWithEndWith AS LOGIC GET SELF:iniSettings:ReadValue( "Items", "ExpandWithEndWith", TRUE ) ;
 			SET SELF:iniSettings:WriteValue( "Items", "ExpandWithEndWith", VALUE )
 
+		PROPERTY ExpandElif AS LOGIC GET SELF:iniSettings:ReadValue( "Items", "ExpandElif", TRUE ) ;
+			SET SELF:iniSettings:WriteValue( "Items", "ExpandElif", VALUE )
+
 		// ── Project file format (stored as names, so the settings file stays readable) ──
 		PROPERTY ProjectFormat AS ProjectFormat ;
 			GET ParseEnum<ProjectFormat>( SELF:iniSettings:ReadValue( "Project", "ProjectFormat", "Classic" ), ProjectFormat.Classic ) ;
@@ -206,6 +210,7 @@ BEGIN NAMESPACE VFPXPorter
             settings:SeparateLibraryProjects := SELF:SeparateLibraryProjects
             settings:PlaceSolutionInSameDirectory := SELF:PlaceSolutionInSameDirectory
             settings:ExpandWithEndWith := SELF:ExpandWithEndWith
+            settings:ExpandElif := SELF:ExpandElif
 
             settings:ProjectFormat := SELF:ProjectFormat
             settings:TargetFramework := SELF:TargetFramework

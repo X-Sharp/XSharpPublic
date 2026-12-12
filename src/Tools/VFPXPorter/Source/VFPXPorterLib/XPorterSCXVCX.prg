@@ -96,7 +96,7 @@ BEGIN NAMESPACE VFPXPorterLib
             VAR xPorter := XPorterCtrlForm{ SELF:Settings }
             xPorter:Initialize( SELF:_fileName, SELF:_outPath )
             xPorter:Worker := SELF:_worker
-            xPorter:Headers := IIF( SELF:Headers != NULL, SELF:Headers, HeaderFiles{} )
+            xPorter:Headers := IIF( SELF:Headers != NULL, SELF:Headers, HeaderFiles{}{ ExpandElif := SELF:Settings:ExpandElif } )
             //
             IF SELF:_file:IsLibrary
                 // Set the NameSpace for the Library

@@ -27,6 +27,9 @@ CLASS HeaderFiles
 
     // Source full path -> output full path
     PRIVATE _copied AS Dictionary<STRING, STRING>
+
+    /// <summary>Rewrite #ELIF as #ELSE + #IF in the copied headers (XPorterSettings.ExpandElif).</summary>
+    PROPERTY ExpandElif AS LOGIC AUTO := TRUE
     // Output files created since the last TakeNewFiles()
     PRIVATE _newFiles AS List<STRING>
 
@@ -82,8 +85,12 @@ CLASS HeaderFiles
                 ENDIF
             ENDIF
         NEXT
+        VAR output := List<STRING>{ lines }
+        IF SELF:ExpandElif
+            CodeConverter.ExpandElif( output )
+        ENDIF
         Directory.CreateDirectory( targetFolder )
-        File.WriteAllLines( target, lines, UTF8Encoding{ TRUE } )
+        File.WriteAllLines( target, output, UTF8Encoding{ TRUE } )
         SELF:_newFiles:Add( target )
         XPorterLogger.Instance:Information( "HeaderFiles: " + source + " -> " + target )
         RETURN target

@@ -251,6 +251,7 @@ CLASS XPorterSettings
         SELF:PlaceSolutionInSameDirectory := FALSE // New Solution folder by default
         SELF:SeparateLibraryProjects := TRUE // Separate ClassLibrary projects by default
         SELF:ExpandWithEndWith := FALSE
+        SELF:ExpandElif := TRUE // X# has no #ELIF
         SELF:SolutionName := ""
         SELF:ProjectFormat := ProjectFormat.Classic
         SELF:TargetFramework := XPorterSettings.DefaultTargetFramework
@@ -503,6 +504,12 @@ CLASS XPorterSettings
 	/// The original WITH/ENDWITH lines are kept as comments.
 	/// </summary>
 	PROPERTY ExpandWithEndWith AS LOGIC AUTO
+
+	/// <summary>
+	/// Rewrite the VFP #ELIF directive, which X# does not support, as #ELSE followed by a nested #IF
+	/// (and one more #ENDIF at the end of the block). In code and in the copied header files.
+	/// </summary>
+	PROPERTY ExpandElif AS LOGIC AUTO
 
 	PRIVATE STATIC _ClassNamePrefix := String.Empty AS STRING
 	/// <summary>

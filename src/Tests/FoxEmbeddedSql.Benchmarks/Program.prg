@@ -96,6 +96,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinIndexLookup", { warmup, runs => LeftJoinIndexLookupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedJoinHash", { warmup, runs => GroupedJoinHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SmallerLeftHash", { warmup, runs => SmallerLeftHashBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCatalog", { warmup, runs => RiCatalogBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCascadeHierarchy", { warmup, runs => RiHierarchyBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCascadeSparse", { warmup, runs => RiCascadeBenchmark(warmup, runs, FALSE, 10) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCascadeDense", { warmup, runs => RiCascadeBenchmark(warmup, runs, FALSE, 1000) }})
@@ -681,6 +682,42 @@ FUNCTION RiHierarchyBenchmark(warmups AS INT, iterations AS INT) AS VOID
         ROLLBACK
     NEXT
     Console.WriteLine(i"  500 levels, median delete {SampleMedian(samples):F3} ms")
+    RETURN
+
+FUNCTION RiCatalogBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR path := System.IO.Path.Combine(SetDefault(), "ri_catalog.dbc")
+    IF !XSharp.RDD.Dbc.Create(path) .OR. !XSharp.RDD.Dbc.Open(path, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Cannot create RI catalog"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("ri_catalog")
+    CREATE TABLE rp (id I PRIMARY KEY)
+    FOR VAR n := 1 TO 50
+        VAR childName := "child" + n:ToString()
+        CREATE TABLE (childName) (pid I REFERENCES rp)
+        IF !String.Equals(Alias(), childName, StringComparison.OrdinalIgnoreCase)
+            THROW InvalidOperationException{"Unexpected child table"}
+        ENDIF
+        DbCloseArea()
+    NEXT
+    CLOSE DATABASES ALL
+    VAR samples := List<REAL8>{}
+    FOR VAR run := 1 TO warmups + iterations
+        VAR timer := Stopwatch.StartNew()
+        IF !XSharp.RDD.Dbc.Open(path, FALSE, FALSE, FALSE)
+            THROW InvalidOperationException{"Cannot reopen RI catalog"}
+        ENDIF
+        VAR db := XSharp.RDD.Dbc.FindDatabase(path)
+        VAR issues := XSharp.RDD.DBFVFP.GetRiDiagnostics(db)
+        timer:Stop()
+        IF issues:Length != 0 .OR. db:Tables:Count != 51
+            THROW InvalidOperationException{"Unexpected RI catalog"}
+        ENDIF
+        IF run > warmups
+            samples:Add(timer:Elapsed.TotalMilliseconds)
+        ENDIF
+        CLOSE DATABASES ALL
+    NEXT
+    Console.WriteLine(i"  50 relationships, median open and inspect {SampleMedian(samples):F3} ms")
     RETURN
 
 FUNCTION RiCascadeBenchmark(warmups AS INT, iterations AS INT, expression AS LOGIC, fanout AS INT) AS VOID

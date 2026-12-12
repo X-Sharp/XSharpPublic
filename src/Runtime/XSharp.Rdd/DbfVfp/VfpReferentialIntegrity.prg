@@ -23,53 +23,42 @@ PARTIAL CLASS DBFVFP
     PRIVATE CONST RiUpdate := 0 AS INT
     PRIVATE CONST RiDelete := 1 AS INT
     PRIVATE CONST RiInsert := 2 AS INT
-    PRIVATE _riInsertTrigger AS LOGIC
-    PRIVATE _riUpdateTrigger AS LOGIC
+    PRIVATE _riInsertTrigger AS VfpRiTrigger
+    PRIVATE _riUpdateTrigger AS VfpRiTrigger
+    PRIVATE _riDeleteTrigger AS VfpRiTrigger
+
     PRIVATE METHOD LoadRiRules(table AS DbcTable) AS VOID
-        VAR updateTrigger := SELF:IsBuilderTrigger(table, DatabasePropertyType.UpdateTrigger, "update")
-        IF table:Relations:Any({ relation => HasRiPolicy(relation, RiInsert) })
-            SELF:_riInsertTrigger := SELF:IsBuilderTrigger(table, DatabasePropertyType.InsertTrigger, "insert")
-            SELF:_riUpdateTrigger := updateTrigger
-            IF SELF:_riInsertTrigger .OR. SELF:_riUpdateTrigger
-                SELF:_restrictInsert := table:Relations:Where({ relation => HasRiPolicy(relation, RiInsert) }):ToArray()
+        SELF:_riUpdateTrigger := RiTrigger(table, DatabasePropertyType.UpdateTrigger, "update")
+        SELF:_riDeleteTrigger := RiTrigger(table, DatabasePropertyType.DeleteTrigger, "delete")
+        SELF:_riInsertTrigger := RiTrigger(table, DatabasePropertyType.InsertTrigger, "insert")
+        IF SELF:_riInsertTrigger != VfpRiTrigger.Missing .OR. SELF:_riUpdateTrigger != VfpRiTrigger.Missing
+            VAR rules := table:Relations:Where({ relation => RiAction(relation, RiInsert) != VfpRiAction.Ignore }):ToArray()
+            IF rules:Length != 0
+                SELF:_restrictInsert := rules
             ENDIF
         ENDIF
-        IF updateTrigger
-            SELF:_riUpdates := FindIncomingRules(table, RiUpdate)
-            SELF:_cascadeUpdate := SELF:_riUpdates != NULL .AND. SELF:_riUpdates:Any({ item => NeedsCascade(item:Key, table, RiUpdate) })
+        IF SELF:_riUpdateTrigger != VfpRiTrigger.Missing
+            SELF:_riUpdates := FindIncomingRules(table, RiUpdate, OUT SELF:_cascadeUpdate)
         ENDIF
-        IF SELF:IsBuilderTrigger(table, DatabasePropertyType.DeleteTrigger, "delete")
-            SELF:_riDeletes := FindIncomingRules(table, RiDelete)
-            SELF:_cascadeDelete := SELF:_riDeletes != NULL .AND. SELF:_riDeletes:Any({ item => NeedsCascade(item:Key, table, RiDelete) })
+        IF SELF:_riDeleteTrigger != VfpRiTrigger.Missing
+            SELF:_riDeletes := FindIncomingRules(table, RiDelete, OUT SELF:_cascadeDelete)
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD NeedsCascade(relation AS DbcRelation, table AS DbcTable, position AS INT) AS LOGIC
-        RETURN relation:RIInfo:Length == 3 .AND. (Char.ToUpperInvariant(relation:RIInfo[position]) == c'C' .OR. table:Relations:Contains(relation))
-
-    PRIVATE STATIC METHOD HasRiPolicy(relation AS DbcRelation, position AS INT) AS LOGIC
-        VAR policy := relation:RIInfo
-        RETURN !String.IsNullOrWhiteSpace(policy) .AND. (policy:Length != 3 .OR. Char.ToUpperInvariant(policy[position]) != c'I')
-
-    PRIVATE STATIC METHOD IsCascade(relation AS DbcRelation, position AS INT) AS LOGIC
-        VAR policy := relation:RIInfo
-        IF policy:Length == 3
-            VAR action := Char.ToUpperInvariant(policy[position])
-            IF action == c'R'
-                RETURN FALSE
-            ELSEIF action == c'C' .AND. position != RiInsert
-                RETURN TRUE
-            ENDIF
-        ENDIF
-        THROW Error{"Unsupported referential integrity policy: " + policy}
-
-    PRIVATE STATIC METHOD FindIncomingRules(table AS DbcTable, position AS INT) AS KeyValuePair<DbcRelation,DbcTable>[]
+    PRIVATE STATIC METHOD FindIncomingRules(table AS DbcTable, position AS INT, cascade OUT LOGIC) AS KeyValuePair<DbcRelation,DbcTable>[]
         VAR rules := List<KeyValuePair<DbcRelation,DbcTable>>{}
+        cascade := FALSE
         FOREACH VAR child IN table:Database:Tables
+            child:GetData()
             FOREACH VAR relation IN child:Relations
-                IF HasRiPolicy(relation, position) .AND. ;
-                    String.Equals(relation:ParentTable, table:ObjectName, StringComparison.OrdinalIgnoreCase)
-                    rules:Add(KeyValuePair<DbcRelation,DbcTable>{relation, child})
+                IF String.Equals(relation:ParentTable, table:ObjectName, StringComparison.OrdinalIgnoreCase)
+                    VAR action := RiAction(relation, position)
+                    IF action != VfpRiAction.Ignore
+                        rules:Add(KeyValuePair<DbcRelation,DbcTable>{relation, child})
+                        IF action == VfpRiAction.Cascade .OR. child == table
+                            cascade := TRUE
+                        ENDIF
+                    ENDIF
                 ENDIF
             NEXT
         NEXT
@@ -119,17 +108,19 @@ PARTIAL CLASS DBFVFP
         NEXT
         RETURN
 
-    PRIVATE METHOD IsBuilderTrigger(table AS DbcTable, propertyId AS DatabasePropertyType, operation AS STRING) AS LOGIC
-        VAR trigger := table:Properties:GetValue<STRING>(propertyId)
-        RETURN String.Equals(trigger?:Trim(), "__ri_" + operation + "_" + table:ObjectName:Replace(c' ', c'_') + "()", StringComparison.OrdinalIgnoreCase)
+    PRIVATE METHOD CheckChildPolicy(relation AS DbcRelation, editing AS LOGIC) AS LOGIC
+        RETURN CheckRiAction(SELF:oDbcTable, relation, RiInsert, IIF(editing, "Child Update", "Child Insert"), ;
+            IIF(editing, SELF:_riUpdateTrigger, SELF:_riInsertTrigger)) != VfpRiAction.Ignore
 
     PRIVATE METHOD ValidateRestrictInsert(editing AS LOGIC) AS VOID
-        IF !IIF(editing, SELF:_riUpdateTrigger, SELF:_riInsertTrigger)
+        IF SELF:_restrictInsert == NULL .OR. IIF(editing, SELF:_riUpdateTrigger, SELF:_riInsertTrigger) == VfpRiTrigger.Missing
             RETURN
         ENDIF
         FOREACH VAR relation IN SELF:_restrictInsert
+            IF !SELF:CheckChildPolicy(relation, editing)
+                LOOP
+            ENDIF
             VAR childTag := SELF:RequireRiTag(relation:ChildTag)
-            IsCascade(relation, RiInsert)
             VAR fieldType := SELF:RiType(childTag)
             VAR value := SELF:ReadRiValue(childTag, SELF:_ruleBuffer)
             IF editing
@@ -177,7 +168,7 @@ PARTIAL CLASS DBFVFP
 
     PRIVATE METHOD HasRiParent(relation AS DbcRelation, fieldType AS DbFieldType, value AS OBJECT) AS LOGIC
         VAR database := SELF:oDbcTable:Database
-        VAR parent := database:FindTable(relation:ParentTable)
+        VAR parent := IIF(String.IsNullOrWhiteSpace(relation:ParentTable), NULL, database:FindTable(relation:ParentTable))
         IF parent == SELF:oDbcTable
             VAR tag := SELF:RequireRiTag(relation:ParentTag)
             IF tag:Candidate .AND. SELF:RiType(tag) == fieldType .AND. SameRiValue(value, SELF:ReadRiValue(tag, SELF:_ruleBuffer))
@@ -282,9 +273,11 @@ PARTIAL CLASS DBFVFP
         VAR wasLive := IsRiLive(before)
         VAR isLive := IsRiLive(after)
         TRY
-            IF isLive .AND. IIF(wasLive, SELF:_riUpdateTrigger, SELF:_riInsertTrigger)
+            IF isLive .AND. SELF:_restrictInsert != NULL .AND. IIF(wasLive, SELF:_riUpdateTrigger, SELF:_riInsertTrigger) != VfpRiTrigger.Missing
                 FOREACH VAR relation IN SELF:_restrictInsert
-                    IsCascade(relation, RiInsert)
+                    IF !SELF:CheckChildPolicy(relation, wasLive)
+                        LOOP
+                    ENDIF
                     VAR tag := SELF:RequireRiTag(relation:ChildTag)
                     VAR fieldType := SELF:RiType(tag)
                     VAR value := SELF:ReadRiValue(tag, after)
@@ -296,7 +289,10 @@ PARTIAL CLASS DBFVFP
                 NEXT
             ENDIF
             IF wasLive
-                SELF:CollectParentRiChecks(SELF:_riUpdates, before, after, checks, TRUE)
+                // A staged deletion may also contain an earlier key edit.
+                IF SELF:_riUpdates != NULL .AND. (isLive .OR. HasRiEdit(before, after))
+                    SELF:CollectParentRiChecks(SELF:_riUpdates, before, after, checks, TRUE)
+                ENDIF
                 IF !isLive
                     SELF:CollectParentRiChecks(SELF:_riDeletes, before, after, checks, FALSE)
                 ENDIF
@@ -308,13 +304,29 @@ PARTIAL CLASS DBFVFP
         END TRY
         RETURN
 
+    PRIVATE STATIC METHOD HasRiEdit(before AS BYTE[], after AS BYTE[]) AS LOGIC
+        IF after != NULL
+            // Byte zero is the deletion marker.
+            FOR VAR index := 1 TO before:Length - 1
+                IF before[index] != after[index]
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN FALSE
+
     PRIVATE METHOD CollectParentRiChecks(rules AS KeyValuePair<DbcRelation,DbcTable>[], before AS BYTE[], after AS BYTE[], ;
             checks AS List<VfpRiCheck>, editing AS LOGIC) AS VOID
         IF rules == NULL .OR. (editing .AND. after == NULL)
             RETURN
         ENDIF
         FOREACH VAR rule IN rules
-            VAR cascade := IsCascade(rule:Key, IIF(editing, RiUpdate, RiDelete))
+            VAR action := CheckRiAction(rule:Value, rule:Key, IIF(editing, RiUpdate, RiDelete), ;
+                IIF(editing, "Parent Update", "Parent Delete"), IIF(editing, SELF:_riUpdateTrigger, SELF:_riDeleteTrigger))
+            IF action == VfpRiAction.Ignore
+                LOOP
+            ENDIF
+            VAR cascade := action == VfpRiAction.Cascade
             VAR tag := SELF:RequireRiTag(rule:Key:ParentTag)
             VAR fieldType := SELF:RiType(tag)
             IF !tag:Candidate
@@ -383,7 +395,7 @@ PARTIAL CLASS DBFVFP
                 FOREACH VAR check IN checks
                     SELF:AddRiDependency(scope, bags, check:Table)
                 NEXT
-            ELSEIF SELF:_riInsertTrigger
+            ELSEIF SELF:_restrictInsert != NULL .AND. SELF:_riInsertTrigger != VfpRiTrigger.Missing
                 FOREACH VAR relation IN SELF:_restrictInsert
                     SELF:AddRiDependency(scope, bags, SELF:oDbcTable:Database:FindTable(relation:ParentTable))
                 NEXT

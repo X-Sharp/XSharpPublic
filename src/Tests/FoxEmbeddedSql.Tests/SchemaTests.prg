@@ -642,8 +642,9 @@ FUNCTION TestParentRestrictions() AS VOID
     textParent:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "custom_delete()")
     Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", textPath, "guarded_text", FALSE, FALSE))
     GO 1
-    Xunit.Assert.True(RuntimeState.Workareas:CurrentWorkarea:Delete())
-    RECALL
+    Xunit.Assert.False(RuntimeState.Workareas:CurrentWorkarea:Delete())
+    Xunit.Assert.False(Deleted())
+    RuntimeState.LastRddError := NULL
     USE IN guarded_text
     textParent:Properties:Add(XSharp.RDD.DatabasePropertyType.DeleteTrigger, "__ri_delete_guarded_text()")
     Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", textPath, "guarded_text", FALSE, FALSE))

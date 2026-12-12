@@ -381,6 +381,16 @@ PARTIAL CLASS DBFVFP
         RETURN SELF:_tryLock(SELF:_lockScheme:Offset, 1, FALSE)
 
     PRIVATE METHOD AppendWithTransactionCheckpoint(releaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+        IF SELF:_restrictInsert != NULL .AND. SELF:_riInsertTrigger != VfpRiTrigger.Missing
+            TRY
+                FOREACH VAR relation IN SELF:_restrictInsert
+                    SELF:CheckChildPolicy(relation, FALSE)
+                NEXT
+            CATCH ex AS Exception
+                SELF:_ReportVfpWriteError(ex, "DBFVFP.Append")
+                RETURN FALSE
+            END TRY
+        ENDIF
         IF !SELF:IsParticipatingInTransaction
             RETURN SELF:_AppendRecord(releaseLock, supplied)
         ENDIF

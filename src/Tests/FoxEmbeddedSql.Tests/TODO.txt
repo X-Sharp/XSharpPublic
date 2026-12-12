@@ -16,7 +16,6 @@
 [P1][TESTS] Compare optimized and baseline UPDATE/DELETE effects on records, indexes, errors, _TALLY and work areas, including transactional overlays.
 [P1][TESTS] Verify optimizer parity for result schemas, defined ordering, duplicate counts, volatile function calls, errors and source state.
 [P1][TESTS] Interrupt CREATE, ALTER and DROP during staging, file replacement, DBC updates, reopening and recovery, then verify data and metadata preservation.
-[P1][DDL/DML] Detect unsupported DBC integrity policies and explicitly report when declared rules cannot be enforced.
 [P1][TXN] Define and test cross-process reader visibility during multi-table publication and recovery, including external VFP readers.
 [P2][TXN] Milestone 3: Verify repeated recovery after interruption of recovery itself across DBF, FPT, CDX and participating catalogs.
 [P1][TESTS] Fuzz malformed and deeply nested SQL, macro expansion and long expression lists for bounded execution, safe rejection and cleanup.

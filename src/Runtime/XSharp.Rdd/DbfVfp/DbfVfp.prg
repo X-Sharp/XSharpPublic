@@ -213,8 +213,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
         SELF:_riMappings := NULL
         SELF:_riUpdates := NULL
         SELF:_riDeletes := NULL
-        SELF:_riInsertTrigger := FALSE
-        SELF:_riUpdateTrigger := FALSE
+        SELF:_riInsertTrigger := VfpRiTrigger.Missing
+        SELF:_riUpdateTrigger := VfpRiTrigger.Missing
+        SELF:_riDeleteTrigger := VfpRiTrigger.Missing
         SELF:_defaultBlocks := NULL
         TRY
             lOk := SUPER:Open(info)
@@ -529,7 +530,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
                 SELF:_hasWriteRules := !String.IsNullOrWhiteSpace(SELF:RecordRuleProperties?:GetValue<STRING>(DatabasePropertyType.RuleExpression)) .OR. ;
                     (SELF:_Fields != NULL .AND. SELF:_Fields:Any({ field => field != NULL .AND. !String.IsNullOrWhiteSpace(field:RuleExpression) }))
             ENDIF
-            RETURN SELF:_hasWriteRules:Value .OR. SELF:_riInsertTrigger .OR. SELF:_riUpdateTrigger .OR. SELF:_riUpdates != NULL .OR. SELF:CandidateBag() != NULL
+            RETURN SELF:_hasWriteRules:Value .OR. SELF:_restrictInsert != NULL .OR. SELF:_riUpdates != NULL .OR. SELF:CandidateBag() != NULL
         END GET
     END PROPERTY
 

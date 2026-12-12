@@ -71,14 +71,52 @@ Visual FoxPro 9 opened the X# database and reported the expected child table,
 parent table, and tags through ADBOBJECTS. X# read the same relationship from
 a database created by Visual FoxPro 9.
 
+### Detecting unsupported RI policies
+
+Use `DBFVFP.GetRiDiagnostics(DbcManager.ActiveDatabase)` to inspect an open
+catalog. It returns an array of `VfpRiDiagnostic` entries for problematic
+operations, including the parent and child tables and tags, the declared
+policy, trigger classification, reason and `BlocksWrite`. An empty result
+means no catalog issues were found. The check reads relationship metadata
+without opening the related DBF files. Structural tags and key compatibility
+are checked separately when a rule needs them.
+
+```xsharp
+FOREACH VAR issue IN DBFVFP.GetRiDiagnostics(DbcManager.ActiveDatabase)
+    Console.WriteLine(issue:ToString())
+NEXT
+```
+
+The three RIInfo positions describe parent Update, parent Delete and child
+Insert. Child key edits use the Insert policy with the child's Update trigger.
+Each operation is checked independently. Empty policies and Ignore (`I`)
+do not activate enforcement. Restrict (`R`) applies to all three positions.
+Cascade (`C`) applies only to parent Update and Delete.
+
+Visual FoxPro 9.0.0.7423 allowed writes with `RRR` and no triggers. DBFVFP
+likewise reports missing triggers without blocking those writes. VFP runs
+custom trigger code, so a custom trigger can allow or reject the operation.
+DBFVFP cannot execute that code. For safety, it now rejects writes covered
+by a custom trigger and a declared RI action, including edits to non-key
+fields. A malformed policy with an active trigger also blocks the affected
+operation. These failures use `EG_UNSUPPORTED` and `ERDD_UNSUPPORTED`.
+Unrelated custom triggers retain their existing behavior.
+
+DBFVFP identifies stock RI Builder calls by their trigger expression.
+It cannot verify the stored procedure body. Before using an affected
+database, review the diagnostics and regenerate stock RI Builder triggers
+in VFP where their behavior matches the intended rules. Keep using VFP
+for operations requiring custom logic. Reopen the catalog and tables after
+changing policies or triggers. No file format conversion is required.
+
 ### VFP Restrict Insert
 
 DBFVFP enforces Restrict Insert automatically for existing DBC relations with
 an insert Restrict policy and the corresponding stock VFP RI Builder trigger.
 It checks staged child appends and edits that change a child key, using the
 matching trigger for each operation. Raw record writes and bulk transfers are
-outside this support. Tables without that metadata, including databases created by
-X# with plain REFERENCES declarations, keep their previous write behavior.
+outside this support. Plain REFERENCES declarations without RI policies keep their previous
+write behavior.
 X# reads the rule as catalog metadata and leaves the DBC and its stored code intact.
 
 Missing or deleted parents and NULL child keys raise error 1539.

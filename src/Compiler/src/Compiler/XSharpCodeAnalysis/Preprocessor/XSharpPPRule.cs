@@ -1230,6 +1230,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             FIELD-><fldN> := <valN>]  }, __EBCB(<for>), __EBCB(<whl>), <nxt>, <rcd>, <.rst.>)
 
                      **/
+                    if (mchild.IsOptional && iChild < optional.Length - 1)
+                    {
+                        // An optional child that is not there, followed by other children, such as [TO] in
+                        // SET RELATION [TO <key1> INTO <(alias1)> [, [TO] <keyn> INTO <(aliasn)>]]:
+                        // skip it and match the next children (TO a INTO b, c INTO d).
+                        iChild += 1;
+                        continue;
+                    }
                     if (!mchild.IsOptional && !wasmatched)
                     {
                         // the comma is not optional. But do not mark the comma as not found when there no repeat group at all

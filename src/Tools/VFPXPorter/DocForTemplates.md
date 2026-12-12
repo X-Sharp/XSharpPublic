@@ -242,7 +242,7 @@ The template generates **two classes** from a single MNX:
 ### Others (`Others\VFPStart.prg`)
 
 The application entry point (`FUNCTION Start`), written once per project export.
-It creates `_Screen` and `_vfp`, sets the start-up target on `_Screen`, then runs
+It assigns `_Screen` and `_vfp`, sets the start-up target on `_Screen`, then runs
 `Application.Run(_Screen)`. Exactly one of the three placeholders is filled, depending
 on the PJX main item:
 
@@ -252,13 +252,10 @@ on the PJX main item:
 | `<@startform@>` | a form | `ClassNamePrefix` + form name — launched as `StartForm` |
 | `<@startmenu@>` | a `.mnx` | `ClassNamePrefix` + menu name — launched as `StartMenu` |
 
-Fixed globals emitted unconditionally:
-
-```xsharp
-GLOBAL _Screen AS XSharp.VFP.UI.MainWindow
-GLOBAL _vfp   AS XSharp.VFP.UI.Application
-GLOBAL _MSYSMENU AS XSharp.VFP.UI.Menu
-```
+`_Screen`, `_vfp` and `_MSYSMENU` are not declared here: they are `GLOBAL`s of the runtime
+(`XSharp.VFP.UI`, `SystemVariables.prg`), so the exported class libraries see the same variables.
+Do not declare them again in a project: such a `GLOBAL` would hide the runtime one, and the libraries
+would see `NULL`.
 
 ---
 

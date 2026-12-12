@@ -74,6 +74,12 @@ You can change that via an exporter setting:
 The generated code contains a Start() Function, which is the Startup Object of the generated application.
 If you are also using a Start() Function in your VFP Code, you will have to rename it after export.  
 
+#### _SCREEN, _VFP and _MSYSMENU
+These VFP system variables are `GLOBAL`s of the X# runtime (`XSharp.VFP.UI`), assigned by the generated `Start()`
+function, so the main program and the exported class libraries share them. A project exported with an older version
+of VFPXPorter declares its own `GLOBAL _Screen`, `_vfp` and `_MSYSMENU` in `VFPStart.prg`: remove those lines (or
+export again), otherwise the libraries see `NULL`.
+
 #### Init() Method
 With VFP, the Init() method is called when an object is created.  
 With X#, calling the Constructor() of a class (with the MyClass\{} syntax), won't automatically called the Init() Method.  

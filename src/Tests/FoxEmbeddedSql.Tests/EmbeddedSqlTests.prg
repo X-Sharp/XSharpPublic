@@ -582,4 +582,26 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RunInEmbeddedSqlScope({ => TestSelectOptionsParity() }, disableOptimizations)
             RETURN
     END CLASS
+
+    PUBLIC CLASS DatabaseIsolationTests
+        [Fact];
+        PUBLIC METHOD DbcCatalogAndSessionIsolation() AS VOID
+            RunInEmbeddedSqlScope({ => TestDbcCatalogAndSessionIsolation() }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DatabaseAdapterAndSchemaIsolation(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestDatabaseAdapterAndSchemaIsolation() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD OptimizerCapabilitiesAndLexer(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestOptimizerCapabilitiesAndLexer() }, disableOptimizations)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD VfpRuntimeIsolationFixes() AS VOID
+            RunInEmbeddedSqlScope({ => TestVfpRuntimeIsolationFixes() }, FALSE)
+            RETURN
+    END CLASS
 END NAMESPACE

@@ -105,6 +105,9 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionDriverPaths", { warmup, runs => TransactionDriverPaths(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionSingleDatabase", { warmup, runs => TransactionDatabaseBatch(FALSE, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionMultiDatabase", { warmup, runs => TransactionDatabaseBatch(TRUE, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"PointEqualitySeek", { warmup, runs => PointEqualitySeekBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"NotDeletedFilteredSeek", { warmup, runs => NotDeletedFilteredSeekBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"WideTableInsert", { warmup, runs => WideTableInsertBenchmark(warmup, runs) }})
     LOCAL matched := FALSE AS LOGIC
     FOREACH VAR benchmark IN benchmarks
         IF benchmark:Key:IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0

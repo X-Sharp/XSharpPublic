@@ -116,7 +116,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             lOk := oTag:Create(info)
             IF lOk
                 // Read the tag from disk to get all the normal stuff
-                oTag  := CdxTag{SELF,oTag:Header:PageNo, oTag:OrderName, oTag:Candidate}
+                oTag  := CdxTag{SELF, oTag:Header:PageNo, oTag:OrderName, oTag:Candidate, oTag:Custom}
                 SELF:AddTag(oTag)
             ELSE
                 IF SELF:Tags:Count == 0

@@ -37,9 +37,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                     IF bitmap != NULL
                         RETURN bitmap
                     ENDIF
-                CATCH AS Exception
-                    // If index-based evaluation fails, fall through safely.
-                    NOP
+                CATCH ex AS Exception
+                    IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                        THROW
+                    ENDIF
                 END TRY
             ENDIF
 
@@ -72,19 +73,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
             // Format invariant value safely using invariant X#/VFP literal syntax.
             LOCAL macroValue := "" AS STRING
-            TRY
-                VAR cb := MCompile(comparison:InvariantExpression:ToResolvedString(tableAliases))
-                IF cb != NULL
-                    LOCAL val := (USUAL)cb:Eval(NULL) AS USUAL
-                    IF !IsNil(val) .AND. !val:IsNull
-                        VAR sb := System.Text.StringBuilder{}
-                        SqlExpressionContext.AppendLiteralValue(sb, val)
-                        macroValue := sb:ToString()
-                    ENDIF
-                ENDIF
-            CATCH AS Exception
-                macroValue := comparison:InvariantExpression:ToResolvedString(tableAliases)
-            END TRY
+            IF !TryEvaluateIndexInvariant(comparison:InvariantExpression, tableAliases, OUT VAR invVal, OUT VAR invIsNull) .OR. invIsNull
+                RETURN NULL
+            ENDIF
+            VAR sb := System.Text.StringBuilder{}
+            SqlExpressionContext.AppendLiteralValue(sb, USUAL{invVal})
+            macroValue := sb:ToString()
             IF String.IsNullOrEmpty(macroValue)
                 RETURN NULL
             ENDIF
@@ -124,6 +118,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
     PRIVATE STATIC METHOD BuildTagKeyReader(tagMatch AS SqlIndexTagMatch, meta AS SqlIndexFieldMetadata) AS Func<USUAL>
         IF tagMatch:MatchKind == SqlIndexMatchKind.SimpleField .AND. meta != NULL .AND. meta:FieldPosition > 0
             LOCAL pos := meta:FieldPosition AS INT
+            VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
+            IF oRdd != NULL
+                RETURN { => USUAL{oRdd:GetValue(pos)} }
+            ENDIF
             RETURN { => (USUAL)FieldGet(pos) }
         ENDIF
         LOCAL cb := tagMatch:KeyCodeBlock AS ICodeblock
@@ -163,7 +161,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN NULL
             ENDIF
             RETURN result
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN NULL
         FINALLY
             scope:Restore()
@@ -212,7 +213,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.NullIndexScans)
             System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
             RETURN result
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN NULL
         FINALLY
             scope:Restore()
@@ -478,7 +482,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
             System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
             RETURN result
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN NULL
         FINALLY
             scope:Restore()
@@ -577,7 +584,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
             System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.InListSeeks)
             RETURN result
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN NULL
         FINALLY
             scope:Restore()
@@ -666,7 +676,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
             System.Threading.Interlocked.Add(REF QueryOptimizerDiagnostics.IndexRangeEntriesScanned, scanned)
             RETURN result
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN NULL
         FINALLY
             scope:Restore()

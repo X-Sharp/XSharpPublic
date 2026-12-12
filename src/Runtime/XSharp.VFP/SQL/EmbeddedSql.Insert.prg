@@ -150,8 +150,9 @@ FUNCTION __SqlInsertValues(sTable AS STRING, aFields AS ARRAY, aValues AS ARRAY)
         THROW Error{"Not enough values specified for INSERT INTO " + sTable}
     ENDIF
     VAR columns := FoxEmbeddedSQL.BindInsertColumns(targetRdd, aFields, valueCount)
+    VAR suppliedMask := FoxEmbeddedSQL.BuildSuppliedFieldMask(targetRdd:FieldCount, columns)
 
-    FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => columns:Any({ col => col:Key == position }) }, { =>
+    FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => position >= 1 .AND. position <= suppliedMask:Length .AND. suppliedMask[position] }, { =>
         FOR LOCAL i := 1 AS LONG TO valueCount
             FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, columns[i]:Key, columns[i]:Value, ;
                 aValues[(DWORD)i], TRUE)
@@ -192,6 +193,8 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         ENDIF
 
         VAR columns := FoxEmbeddedSQL.BindInsertColumns(targetRdd, aFields, targetColumnCount)
+        VAR suppliedMask := FoxEmbeddedSQL.BuildSuppliedFieldMask(targetRdd:FieldCount, columns)
+        LOCAL suppliedPredicate := { position => position >= 1 .AND. position <= suppliedMask:Length .AND. suppliedMask[position] } AS System.Predicate<INT>
 
         LOCAL rowCount := (LONG)resultRdd:RecCount AS LONG
         IF rowCount > 0
@@ -202,7 +205,7 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
                     values[columnIndex] := USUAL{resultRdd:GetValue(columnIndex)}
                 NEXT
 
-                FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => columns:Any({ col => col:Key == position }) }, { =>
+                FoxEmbeddedSQL.AppendInsertRow(targetRdd, suppliedPredicate, { =>
                     FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
                         FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, columns[columnIndex]:Key, ;
                             columns[columnIndex]:Value, values[columnIndex], TRUE)
@@ -222,7 +225,19 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         areaScope:Restore()
     END TRY
 
+BEGIN NAMESPACE XSharp.VFP
+
 PARTIAL STATIC CLASS FoxEmbeddedSQL
+
+    INTERNAL STATIC METHOD BuildSuppliedFieldMask(fieldCount AS INT, columns AS KeyValuePair<INT,RddFieldInfo>[]) AS LOGIC[]
+        VAR mask := LOGIC[]{fieldCount}
+        FOR LOCAL i := 1 AS INT TO columns:Length
+            LOCAL pos := columns[i]:Key AS INT
+            IF pos >= 1 .AND. pos <= fieldCount
+                mask[pos] := TRUE
+            ENDIF
+        NEXT
+        RETURN mask
 
     INTERNAL STATIC METHOD BindInsertColumns(targetRdd AS IRdd, fields AS ARRAY, count AS INT) AS KeyValuePair<INT,RddFieldInfo>[]
         VAR columns := KeyValuePair<INT,RddFieldInfo>[]{count}
@@ -241,7 +256,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN columns
 
     INTERNAL STATIC METHOD AppendInsertRow(rdd AS IRdd, supplied AS System.Predicate<INT>, assignments AS System.Action) AS VOID
-        IF rdd IS IVfpWriteRules VAR rules .AND. rules:HasWriteRules
+        IF rdd IS IDbWriteRules VAR rules .AND. rules:HasWriteRules
             RuntimeState.LastRddError := NULL
             IF !rules:AppendValues(assignments)
                 SqlWorkarea.ThrowRddError("DbAppend", rdd:Alias)
@@ -295,3 +310,5 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN XSharp.MemVar.TryGet(field:Name, OUT value) .AND. !IsNil(value)
 
 END CLASS
+
+END NAMESPACE

@@ -527,6 +527,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SWITCH token:Type
             CASE XTokenType.NUMERIC_CONST
                 VAR numberText := token:Text:Trim()
+                IF numberText:IndexOf("e", StringComparison.OrdinalIgnoreCase) >= 0
+                    RETURN SqlFieldDefinition{NULL, "B", 8, 8, NULL, (LONG)DBFFieldFlags.Nullable}
+                ENDIF
                 VAR decimalPoint := numberText:IndexOf(".")
                 // DBF Numeric width includes the decimal point character.
                 LOCAL numericWidth := numberText:Length AS INT
@@ -1378,12 +1381,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN FALSE
 
-    STATIC METHOD SqlExpressionToFieldName(expr AS SqlExpressionContext) AS STRING
-        IF TryGetNamedProjectionBaseName(expr, 10, OUT VAR baseName)
-            RETURN baseName
-        ENDIF
-        RETURN "EXP_1"
-
     PRIVATE STATIC METHOD ResolveSelectProjectionNames(expressions AS IList<SqlExpressionContext>, ;
         aliases AS IList<STRING>, maxNameLength := 10 AS INT) AS List<STRING>
         LOCAL count := expressions:Count AS INT
@@ -1511,26 +1508,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             derivedScope:Materialize("CVDT", TRUE)
             sourceWorkAreaScope:OpenDuplicateSources()
             VAR tableNames := List<STRING>{context:TableList:Count}
-            VAR activeDbc := XSharp.RDD.DbcManager.ActiveDatabase
             FOREACH VAR tableName IN context:TableList
                 IF !Used(tableName)
-                    LOCAL opened := FALSE AS LOGIC
-                    IF activeDbc != NULL_OBJECT
-                        VAR dbcTable := activeDbc:FindTable(tableName)
-                        IF dbcTable != NULL_OBJECT .AND. !String.IsNullOrEmpty(dbcTable:Path)
-                            LOCAL dbcTablePath := SqlTableFiles.ResolveDbcTablePath(activeDbc, dbcTable, tableName) AS STRING
-                            IF File.Exists(dbcTablePath)
-                                opened := DbUseArea(TRUE, "DBFVFP", dbcTablePath, tableName, TRUE, TRUE) .AND. ;
-                                          Used(tableName)
-                            ENDIF
-                        ENDIF
-                    ENDIF
-                    IF !opened .AND. !OpenArea(tableName)
+                    IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT VAR openedAlias)
                         THROW Error{"Could not open CREATE VIEW source table: " + tableName}
                     ENDIF
-                    openedTables:Add(tableName)
+                    openedTables:Add(openedAlias)
+                    tableNames:Add(openedAlias)
+                ELSE
+                    tableNames:Add(tableName)
                 ENDIF
-                tableNames:Add(tableName)
             NEXT
 
             VAR schemaCache := Dictionary<STRING, SqlFieldDefinition[]>{StringComparer.OrdinalIgnoreCase}

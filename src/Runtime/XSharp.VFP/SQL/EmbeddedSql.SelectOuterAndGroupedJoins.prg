@@ -429,18 +429,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD MatchesOuterJoin(predicate AS SqlJoinPredicate, bundle AS SqlJoinPredicateBundle, ;
         targets := NULL AS List<KeyValuePair<STRING,LONG>>, runtimeState := NULL AS SqlOuterJoinRuntimeState) AS LOGIC
-        TRY
-            IF targets != NULL
-                ApplyOutOfScopeJoinSnapshotTargets(targets, runtimeState)
-            ENDIF
-            IF predicate:RefreshExpression != NULL
-                PrepareSubqueryExpression(predicate:RefreshExpression, bundle:ChildScope, ;
-                    SqlSubqueryPreparationMode.RefreshCorrelated, bundle:SubqueryResults)
-            ENDIF
-            RETURN predicate:Plan:Evaluate() == SqlTriState.True
-        CATCH AS Exception
-            RETURN FALSE
-        END TRY
+        IF targets != NULL
+            ApplyOutOfScopeJoinSnapshotTargets(targets, runtimeState)
+        ENDIF
+        IF predicate:RefreshExpression != NULL
+            PrepareSubqueryExpression(predicate:RefreshExpression, bundle:ChildScope, ;
+                SqlSubqueryPreparationMode.RefreshCorrelated, bundle:SubqueryResults)
+        ENDIF
+        RETURN predicate:Plan:Evaluate() == SqlTriState.True
 
     PRIVATE STATIC METHOD CompileJoinPredicatePlans(selectCtx AS FoxSelectContext, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, ;
@@ -538,7 +534,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             TRY
                 lp := SqlExpressionExecutor.CompileValue(pair:OuterField, evalContext)
                 rp := SqlExpressionExecutor.CompileValue(pair:InnerField, evalContext)
-            CATCH AS Exception
+            CATCH failure AS Exception
+                IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                    THROW
+                ENDIF
                 RETURN FALSE
             END TRY
             IF lp == NULL .OR. rp == NULL

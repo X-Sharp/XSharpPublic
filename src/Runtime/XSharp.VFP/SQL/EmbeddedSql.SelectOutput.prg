@@ -37,13 +37,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDIF
 
-        outputPlan:TempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
         LOCAL openInNewArea := outputPlan:SelfReplacing .OR. outputPlan:ExistingResultArea == 0 AS LOGIC
-        IF !DbCreate(outputPlan:TempPath, ToLegacySchema(outputPlan:FieldList), "DBFVFP", openInNewArea, outputPlan:WriteAlias)
-            THROW Error{"Could not create result table: " + outputPlan:ResultTable}
-        ENDIF
+        outputPlan:WriteRdd := SqlDatabaseAdapter.CreateTemporaryCursor(outputPlan:FieldList, openInNewArea, ;
+            outputPlan:WriteAlias, OUT VAR tempPath)
+        outputPlan:TempPath := tempPath
         outputPlan:CursorCreated := TRUE
-        outputPlan:WriteRdd := SqlWorkarea.GetRddRequired(outputPlan:WriteAlias, "SELECT output cursor")
         outputPlan:ColumnFieldTypes := BuildColumnFieldTypes(outputPlan:FieldList)
         RETURN
 
@@ -196,6 +194,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         state:SourceWorkAreaScope?:Dispose()
 
         IF outputPlan:SelfReplacing
+            // Clear delete-on-close before closing the staging alias so TempPath survives reopen.
+            outputPlan:WriteRdd:Info(DBI_ISTEMPORARY, FALSE)
             RuntimeState.Workareas:CloseArea(outputPlan:WriteRdd:Area)
             VAR existingTargetRdd := SqlWorkarea.TryGetRdd(outputPlan:ResultTable)
             IF existingTargetRdd != NULL
@@ -204,14 +204,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF outputPlan:ExistingResultArea > 0
                 SqlWorkarea.SelectAreaFast(outputPlan:ExistingResultArea)
             ENDIF
-            IF !DbUseArea(outputPlan:ExistingResultArea == 0, "DBFVFP", outputPlan:TempPath, ;
+            IF !DbUseArea(outputPlan:ExistingResultArea == 0, SqlDatabaseAdapter.VfpDriver, outputPlan:TempPath, ;
                           outputPlan:ResultTable, TRUE, FALSE)
+                SqlTableFiles.DeleteTableFiles(outputPlan:TempPath)
                 THROW Error{"Could not reopen self-replaced SELECT cursor: " + outputPlan:ResultTable}
             ENDIF
         ENDIF
 
         // Set the result table as the current work area, positioned at record 1.
         VAR resultRdd := SqlWorkarea.GetRddRequired(outputPlan:ResultTable, "SELECT result cursor")
+        resultRdd:Info(DBI_ISTEMPORARY, TRUE)
         ApplyCursorFieldNames(resultRdd, outputPlan:FieldList)
         SqlWorkarea.SelectAreaFast(resultRdd:Area)
         resultRdd:GoTop()

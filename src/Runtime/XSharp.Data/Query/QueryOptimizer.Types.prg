@@ -82,9 +82,7 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
     INTERNAL TargetRdd AS IRdd
     INTERNAL SavedScope AS SqlWorkAreaScope
     INTERNAL OpenedByOptimizer AS LOGIC
-    INTERNAL SavedFilterActive AS LOGIC
-    INTERNAL SavedFilterBlock AS ICodeblock
-    INTERNAL SavedFilterText AS STRING
+    INTERNAL SavedFilter AS DbFilterInfo
     INTERNAL SavedRecordNumber AS LONG
     INTERNAL SavedOrder AS LONG
 
@@ -96,7 +94,19 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
         IF rdd != NULL
             SqlWorkarea.SelectAreaFast(rdd:Area)
         ELSE
-            IF !DbUseArea(TRUE, "DBFVFP", tableName, tableName, TRUE, FALSE)
+            LOCAL openPath := tableName AS STRING
+            VAR activeDbc := DbcManager.ActiveDatabase
+            IF activeDbc != NULL_OBJECT
+                VAR dbcTable := activeDbc:FindTable(tableName)
+                IF dbcTable != NULL_OBJECT
+                    openPath := DbcManager.ResolveTablePath(activeDbc, dbcTable, tableName)
+                ENDIF
+            ENDIF
+            IF DbTransactionManager.CurrentLevel > 0 .AND. DbTransactionManager.IsPathTransactable(openPath)
+                savedScope:Restore()
+                RETURN FALSE
+            ENDIF
+            IF !DbUseArea(TRUE, "DBFVFP", openPath, tableName, TRUE, TRUE)
                 savedScope:Restore()
                 RETURN FALSE
             ENDIF
@@ -116,15 +126,13 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
         captured:SavedRecordNumber := (LONG)rdd:RecNo
         captured:SavedOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
         IF rdd IS Workarea VAR workarea
-            IF workarea:FilterInfo != NULL
-                captured:SavedFilterActive := workarea:FilterInfo:Active
-                captured:SavedFilterBlock := workarea:FilterInfo:FilterBlock
-                captured:SavedFilterText := workarea:FilterInfo:FilterText
-            ENDIF
+            // Candidate generation evaluates the SQL predicate over the full table,
+            // independent of a pre-existing workarea filter. Restore in FINALLY.
+            workarea:SuspendFilter(OUT VAR savedFilter)
+            captured:SavedFilter := savedFilter
+        ELSE
+            DbSetFilter(NULL)
         ENDIF
-        // Candidate generation evaluates the SQL predicate over the full table,
-        // independent of a pre-existing workarea filter. Restore in FINALLY.
-        DbSetFilter(NULL)
         scope := captured
         RETURN TRUE
 
@@ -139,8 +147,8 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
             IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != SELF:SavedOrder
                 DbSetOrder(SELF:SavedOrder)
             ENDIF
-            IF SELF:SavedFilterActive
-                DbSetFilter(SELF:SavedFilterBlock, SELF:SavedFilterText)
+            IF SELF:SavedFilter != NULL .AND. SELF:TargetRdd IS Workarea VAR workarea
+                workarea:RestoreFilter(SELF:SavedFilter)
             ELSE
                 DbSetFilter(NULL)
             ENDIF

@@ -73,7 +73,7 @@ PARTIAL CLASS DBFVFP
                     SELF:ValidateParentRestriction(SELF:_restrictDelete, FALSE)
                 ENDIF
             CATCH ex AS Exception
-                SELF:_dbfError(ex, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, "DBFVFP.Delete", FALSE)
+                SELF:_ReportVfpWriteError(ex, "DBFVFP.Delete")
                 RETURN FALSE
             END TRY
         ENDIF
@@ -383,11 +383,7 @@ PARTIAL CLASS DBFVFP
             SELF:_Hot := FALSE
             SELF:_BufferValid := FALSE
             SELF:_InvalidateInputBuffer()
-            IF ex IS Error VAR error .AND. error:SubCode != 0
-                SELF:_dbfError(ex, error:SubCode, Gencode.EG_DATATYPE, "DBFVFP.GoCold", FALSE)
-            ELSE
-                SELF:_dbfError(ex, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, "DBFVFP.GoCold", FALSE)
-            ENDIF
+            SELF:_ReportVfpWriteError(ex, "DBFVFP.GoCold")
             RETURN FALSE
         END TRY
         USING VAR lease := scope

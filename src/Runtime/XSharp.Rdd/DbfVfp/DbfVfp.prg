@@ -16,7 +16,7 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD
 /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFVFP/*" />
 [DebuggerDisplay("DBFVFP ({Alias,nq})")];
-PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTransactableRdd
+PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, IDbTransactableRdd
     PRIVATE CONST VFP_BACKLINKSIZE := 262 AS LONG
     PRIVATE oDbcTable       as DbcTable
     PRIVATE _hasWriteRules AS Nullable<LOGIC>
@@ -51,6 +51,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTr
     OVERRIDE PROPERTY Driver         AS STRING GET nameof(DBFVFP)
     PUBLIC PROPERTY DbcName          AS STRING AUTO
     PUBLIC PROPERTY DbcPosition      AS INT GET DbfHeader.SIZE + SELF:_Fields:Length  * DbfField.SIZE +1
+    PUBLIC PROPERTY CatalogName      AS STRING GET SELF:DbcName SET SELF:DbcName := VALUE
     INTERNAL PROPERTY DeleteOnClose  AS LOGIC AUTO
     PUBLIC NEW PROPERTY FullPath     AS STRING GET SUPER:FullPath
     PUBLIC PROPERTY IsDbcTable       AS LOGIC GET !String.IsNullOrEmpty(SELF:DbcName) .AND. !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.IsDBC)
@@ -224,7 +225,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTr
             ENDIF
             info:RestoreCursorSchema?:Invoke(SELF)
             info:RestoreCursorSchema := NULL
-            IF info:CursorCandidateTags != NULL .AND. info:CursorCandidateTags:Count != 0
+            IF info:CursorCandidateTags != NULL
                 SELF:OpenProductionIndex(info)
                 FOREACH VAR name IN info:CursorCandidateTags
                     IF !SELF:_indexList:Bags:Any({bag => bag:Structural .AND. ;
@@ -266,7 +267,8 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTr
         buffer := BYTE[]{VFP_BACKLINKSIZE}
         SELF:DbcName := ""
         IF _oStream:SafeReadAt(nPos, buffer, buffer:Length)
-            VAR cName := System.Text.Encoding.Default:GetString(buffer):Replace(e"\0","")
+            LOCAL enc := SELF:_Encoding ?? RuntimeState.WinEncoding AS System.Text.Encoding
+            VAR cName := enc:GetString(buffer):Replace(e"\0","")
             IF ! String.IsNullOrEmpty(cName)
                 SELF:DbcName := Path.Combine(Path.GetDirectoryName(SELF:_FileName), cName)
                 SELF:_ReadDbcFieldNames()
@@ -277,13 +279,13 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTr
     /// <summary>
     /// Writes the 262-byte DBC backlink slot in the DBF header with <paramref name="cPath"/>.
     /// Pass an empty string to zero-out the backlink (free-table mode).
-    /// Implements <see cref="IVfpLinked.WriteBacklink"/>.
     /// </summary>
     PUBLIC METHOD WriteBacklink(cPath AS STRING) AS VOID
         LOCAL nPos   := SELF:DbcPosition AS LONG
         LOCAL buffer := BYTE[]{VFP_BACKLINKSIZE} AS BYTE[]
         IF ! String.IsNullOrEmpty(cPath)
-            LOCAL bName := System.Text.Encoding.Default:GetBytes(cPath) AS BYTE[]
+            LOCAL enc := SELF:_Encoding ?? RuntimeState.WinEncoding AS System.Text.Encoding
+            LOCAL bName := enc:GetBytes(cPath) AS BYTE[]
             System.Array.Copy(bName, buffer, Math.Min(bName:Length, VFP_BACKLINKSIZE - 1))
         ENDIF
         _oStream:SafeWriteAt(nPos, buffer, buffer:Length)
@@ -296,25 +298,31 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTr
         ENDIF
         RETURN
 
+    /// <summary>Computes and writes a relative backlink path to <paramref name="cCatalogPath"/>.</summary>
+    PUBLIC METHOD WriteRelativeBacklink(cCatalogPath AS STRING) AS VOID
+        IF String.IsNullOrEmpty(cCatalogPath)
+            SELF:ClearBacklink()
+            RETURN
+        ENDIF
+        SELF:WriteBacklink(DbcManager.MakeRelativePath(SELF:_FileName, cCatalogPath))
+        RETURN
+
+    /// <summary>Clears the 262-byte backlink slot so the table becomes free.</summary>
+    PUBLIC METHOD ClearBacklink() AS VOID
+        SELF:WriteBacklink("")
+        RETURN
+
     /// <summary>
     /// Returns a relative path from <paramref name="cFromFile"/> to <paramref name="cToFile"/>
     /// when both files share the same directory; otherwise returns the absolute path of
     /// <paramref name="cToFile"/>.
     /// </summary>
     PUBLIC STATIC METHOD MakeRelativePath(cFromFile AS STRING, cToFile AS STRING) AS STRING
-        LOCAL fromDir := System.IO.Path.GetDirectoryName( ;
-                            System.IO.Path.GetFullPath(cFromFile)) AS STRING
-        LOCAL toFull  := System.IO.Path.GetFullPath(cToFile) AS STRING
-        LOCAL toDir   := System.IO.Path.GetDirectoryName(toFull) AS STRING
-        IF String.Compare(fromDir, toDir, StringComparison.OrdinalIgnoreCase) == 0
-            // Same directory — store just the filename (VFP default behaviour)
-            RETURN System.IO.Path.GetFileName(toFull)
-        ENDIF
-        // Different directories — store full absolute path
-        RETURN toFull
+        RETURN DbcManager.MakeRelativePath(cFromFile, cToFile)
 
     PROTECTED METHOD _ReadDbcFieldNames() AS VOID
-        local cDbcFile as STRING
+        LOCAL previousError := RuntimeState.LastRddError AS Exception
+        LOCAL cDbcFile AS STRING
         cDbcFile := SELF:DbcName
         IF !System.IO.Path.IsPathRooted(cDbcFile)
             VAR cPath := System.IO.Path.GetDirectoryName(SELF:FileName)
@@ -329,8 +337,8 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTr
             oDb := Dbc.FindDatabase(cDbcFile)
         ENDIF
         IF oDb != NULL
-            var base := System.IO.Path.GetFileNameWithoutExtension(SELF:FileName)
-            var oTable := oDb:FindTable(System.IO.Path.GetFileName(base))
+            VAR baseName := System.IO.Path.GetFileNameWithoutExtension(SELF:FileName)
+            VAR oTable := oDb:FindTable(System.IO.Path.GetFileName(baseName))
             IF oTable == NULL .AND. !String.IsNullOrEmpty(SELF:Alias)
                 oTable := oDb:FindTable(SELF:Alias)
             ENDIF
@@ -353,16 +361,18 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTr
                         IF String.Compare(oColumn:Name, oColumn:Alias, TRUE) != 0
                             // We add the alias as alternative to the fieldname.
                             // As a result we can call FieldIndex with the alias AND the fieldName
-                            SELF:_fieldNames:Add(oColumn:Alias:ToUpper(), nPos-1)
+                            VAR aliasKey := oColumn:Alias:ToUpper()
+                            IF !SELF:_fieldNames:ContainsKey(aliasKey)
+                                SELF:_fieldNames:Add(aliasKey, nPos-1)
+                            ENDIF
                         ENDIF
                     NEXT
                 ENDIF
             ENDIF
         ENDIF
-        // Clear any error set during DBC lookup (failed Dbc.Open or LoadChildren).
-        // We must not let it bleed into the OpenProductionIndex error-check in
-        // DBFVFP.Open / DBFCDX.Open — reading long field names is best-effort.
-        RuntimeState.LastRddError := NULL
+        // Restore any pre-existing error without letting best-effort DBC lookup
+        // errors bleed into the subsequent OpenProductionIndex error check.
+        RuntimeState.LastRddError := previousError
 
 
     /// <inheritdoc />
@@ -615,7 +625,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTr
         THROW failure
 
     PRIVATE METHOD EvaluateCheckPredicate(expression AS STRING) AS OBJECT
-        IF VfpRuleEvaluation.CompilePredicate == NULL
+        IF DbRuleEvaluation.CompilePredicate == NULL
             RETURN SELF:EvalRuleExpression(expression)
         ENDIF
         VAR areas := RuntimeState.DataSession
@@ -627,7 +637,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTr
                 SELF:_predicates := Dictionary<STRING,Func<OBJECT>>{StringComparer.Ordinal}
             ENDIF
             IF !SELF:_predicates:TryGetValue(expression, OUT VAR predicate)
-                predicate := VfpRuleEvaluation.CompilePredicate:Invoke(expression)
+                predicate := DbRuleEvaluation.CompilePredicate:Invoke(expression)
                 SELF:_predicates:Add(expression, predicate)
             ENDIF
             RETURN predicate:Invoke()
@@ -807,11 +817,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTr
             committed := SELF:GoCold()
             RETURN committed
         CATCH ex AS Exception
-            IF ex IS Error VAR error .AND. error:SubCode != 0
-                SELF:_dbfError(ex, error:SubCode, Gencode.EG_DATATYPE, "DBFVFP.EditRecord", FALSE)
-            ELSE
-                SELF:_dbfError(ex, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, "DBFVFP.EditRecord", FALSE)
-            ENDIF
+            SELF:_ReportVfpWriteError(ex, "DBFVFP.EditRecord")
             RETURN FALSE
         FINALLY
             indexWrite?:Dispose()
@@ -831,6 +837,49 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTr
             SELF:_oldMemoBlocks := NULL
         END TRY
 
+    INTERNAL METHOD _ReportVfpWriteError(ex AS Exception, methodName AS STRING) AS VOID
+        LOCAL subCode := Subcodes.ERDD_DATATYPE AS DWORD
+        LOCAL gencode := Gencode.EG_DATATYPE AS Gencode
+        IF ex IS Error VAR err
+            IF err:SubCode != 0
+                subCode := err:SubCode
+            ENDIF
+            IF err:Gencode != 0
+                gencode := (Gencode)err:Gencode
+            ELSEIF err:Message != NULL .AND. err:Message:IndexOf("busy", StringComparison.OrdinalIgnoreCase) >= 0
+                gencode := Gencode.EG_LOCK
+            ENDIF
+        ELSEIF ex IS IOException
+            gencode := Gencode.EG_WRITE
+            subCode := Subcodes.ERDD_WRITE
+        ENDIF
+        SELF:_dbfError(ex, subCode, gencode, methodName, FALSE)
+        RETURN
+
+    PROTECTED OVERRIDE METHOD IsPrimaryOrderTag(tagName AS STRING) AS LOGIC
+        RETURN SELF:IsPrimaryTag(tagName)
+
+    INTERNAL OVERRIDE METHOD TreatsCustomTagFlagAsCandidate(tagName AS STRING, structural AS LOGIC) AS LOGIC
+        IF !structural
+            RETURN FALSE
+        ENDIF
+        IF SELF:OpenInfo != NULL .AND. SELF:OpenInfo:CursorCandidateTags != NULL
+            RETURN SELF:OpenInfo:CursorCandidateTags:Contains(tagName)
+        ENDIF
+        IF SELF:oDbcTable != NULL
+            RETURN SELF:IsCatalogCandidateTag(tagName)
+        ENDIF
+        RETURN TRUE
+
+    INTERNAL OVERRIDE METHOD SupportsOrderCollation() AS LOGIC
+        RETURN TRUE
+
+    INTERNAL OVERRIDE METHOD PadsZeroLengthIndexKeys() AS LOGIC
+        RETURN TRUE
+
+    INTERNAL OVERRIDE METHOD IsPublishedOrderRecord(record AS DWORD, parentKey AS LOGIC) AS LOGIC
+        RETURN SELF:IsPublishedRiRecord(record, parentKey)
+
     INTERNAL METHOD IsPrimaryTag(tag AS STRING) AS LOGIC
         RETURN String.Equals(SELF:oDbcTable?:Properties:GetValue<STRING>(DatabasePropertyType.PrimaryKey), tag, StringComparison.OrdinalIgnoreCase)
 
@@ -838,9 +887,6 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpLinked, IVfpWriteRules, IDbTr
         RETURN SELF:IsPrimaryTag(tag) .OR. (SELF:oDbcTable != NULL .AND. ;
             SELF:oDbcTable:Indexes:Any({entry => String.Equals(entry:ObjectName, tag, StringComparison.OrdinalIgnoreCase) .AND. ;
                 entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)}))
-
-    INTERNAL METHOD IsCursorCandidateTag(tag AS STRING) AS LOGIC
-        RETURN SELF:OpenInfo:CursorCandidateTags != NULL .AND. SELF:OpenInfo:CursorCandidateTags:Contains(tag)
 
     OVERRIDE METHOD Pack() AS LOGIC
         IF SELF:RejectTransactionCommand("DBFVFP.Pack")

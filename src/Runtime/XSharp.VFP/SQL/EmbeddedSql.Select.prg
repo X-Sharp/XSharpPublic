@@ -652,14 +652,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN plan
 
-    // Preserve the existing ON and row-HAVING error policy. Structured
-    // WHERE and aggregate HAVING propagate evaluation failures.
-    PRIVATE STATIC METHOD MatchesOrFalse(predicate AS SqlExpressionPlan) AS LOGIC
-        TRY
-            RETURN predicate:Evaluate() == SqlTriState.True
-        CATCH AS Exception
-            RETURN FALSE
-        END TRY
+    // VFP 9 propagates evaluation failures consistently across WHERE, HAVING, and JOIN ON.
+    PRIVATE STATIC METHOD MatchesPredicate(predicate AS SqlExpressionPlan) AS LOGIC
+        RETURN predicate:Evaluate() == SqlTriState.True
 
     PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState) AS VOID
         // Hoist hot-path references to locals once outside the candidate scan loop.
@@ -713,7 +708,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         PrepareSubqueryExpression(predicate:RefreshExpression, childCorrelationScope, ;
                             SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                     ENDIF
-                    includeRecord := MatchesOrFalse(predicate:Plan)
+                    includeRecord := MatchesPredicate(predicate:Plan)
                     IF !includeRecord
                         EXIT
                     ENDIF
@@ -728,11 +723,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF threeValueWhere != NULL
                     includeRecord := threeValueWhere:Evaluate() == SqlTriState.True
                 ELSE
-                    TRY
-                        includeRecord := whereCodeBlock:Eval()
-                    CATCH AS Exception
-                        includeRecord := FALSE
-                    END TRY
+                    includeRecord := whereCodeBlock:Eval()
                 ENDIF
             ENDIF
 
@@ -741,7 +732,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     PrepareSubqueryExpression(selectCtx:HavingClause, childCorrelationScope, ;
                         SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
-                includeRecord := MatchesOrFalse(havingCodeBlock)
+                includeRecord := MatchesPredicate(havingCodeBlock)
             ENDIF
 
             IF !includeRecord

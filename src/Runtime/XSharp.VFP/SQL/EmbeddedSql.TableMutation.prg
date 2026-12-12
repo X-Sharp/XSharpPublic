@@ -16,6 +16,8 @@ USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
+BEGIN NAMESPACE XSharp.VFP
+
 INTERNAL CLASS SqlTableFileSwap
     INTERNAL OldFile AS STRING
     INTERNAL OldMemo AS STRING
@@ -145,6 +147,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR temporary := rdd:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR flag .AND. flag
         VAR originalSchema := ReadSqlSchema(rdd)
         VAR candidateTags := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        LOCAL hasCustomTags := FALSE AS LOGIC
         LOCAL properties := NULL AS DatabasePropertyCollection[]
         LOCAL recordRules := NULL AS DatabasePropertyCollection
         IF temporary
@@ -154,10 +157,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 order:Order := index
                 IF rdd:OrderInfo((DWORD)DbOrder_Info.DBOI_CANDIDATE, order) IS LOGIC VAR candidate .AND. candidate
                     candidateTags:Add((STRING)rdd:OrderInfo(DBOI_NAME, order))
+                ELSEIF rdd:OrderInfo((DWORD)DbOrder_Info.DBOI_CUSTOM, order) IS LOGIC VAR isCustom .AND. isCustom
+                    hasCustomTags := TRUE
                 ENDIF
             NEXT
             properties := Enumerable.Range(1, rdd:FieldCount):Select({ position => rdd:GetField(position):Properties }):ToArray()
-            IF rdd IS IVfpWriteRules VAR originalRules
+            IF rdd IS IDbWriteRules VAR originalRules
                 recordRules := originalRules:RecordRuleProperties
             ENDIF
         ENDIF
@@ -168,7 +173,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF restored == NULL
                 SqlWorkarea.SelectAreaFast(area)
                 LOCAL opened AS LOGIC
-                IF candidateTags:Count != 0
+                IF candidateTags:Count != 0 .OR. hasCustomTags
                     opened := CoreDb.UseArea(FALSE, rdd:GetType(), path, aliasName, shared, readOnly, ;
                         { cursor => ApplyCursorFieldNames(cursor, originalSchema) }, candidateTags)
                 ELSE
@@ -184,7 +189,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 FOR LOCAL position := 1 AS INT TO properties:Length
                     restored:GetField(position):Properties := properties[position]
                 NEXT
-                IF restored IS IVfpWriteRules VAR restoredRules
+                IF restored IS IDbWriteRules VAR restoredRules
                     restoredRules:RecordRuleProperties := recordRules
                 ENDIF
                 restored:Info(DBI_ISTEMPORARY, TRUE)
@@ -237,3 +242,5 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
 END CLASS
+
+END NAMESPACE

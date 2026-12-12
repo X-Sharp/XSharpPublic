@@ -94,7 +94,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOCAL outerValuePlan AS SqlExpressionPlan
                 TRY
                     outerValuePlan := SqlExpressionExecutor.CompileValue(outerField, outerEvalContext)
-                CATCH AS Exception
+                CATCH failure AS Exception
+                    IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                        THROW
+                    ENDIF
                     RETURN FALSE
                 END TRY
                 IF outerValuePlan == NULL
@@ -309,7 +312,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             TRY
                 valuePlan := SqlExpressionExecutor.CompileValue(valueExpr, ;
                     SqlExpressionEvaluationContext{subquery:TableAliases, NULL, NULL})
-            CATCH AS Exception
+            CATCH failure AS Exception
+                IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                    THROW
+                ENDIF
                 RETURN NULL
             END TRY
             IF valuePlan == NULL

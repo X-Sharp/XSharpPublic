@@ -10,11 +10,9 @@
 [P3][OPTIMIZER] Decide whether to match the SYS(3054) interface or document the reporting difference.
 [P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
-[P2][SELECT] Make predicate errors consistent across WHERE, HAVING, and JOIN evaluation paths.
 [P1][VFP] Automate VFP 9 reference capture and replay versioned results in the SQL suite without requiring VFP at test time.
 [P1][SELECT] Verify VFP rounding, overflow, numeric promotion and empty or all-NULL aggregates across expression and aggregate evaluation.
 [P1][SELECT] Verify padding, case, accents and code-page handling across comparisons, DISTINCT, GROUP BY, hash joins and index seeks.
-[P1][OPTIMIZER] Audit exception handlers so evaluation, storage and resource failures cannot silently become missing rows or unsafe fallback plans.
 [P1][TESTS] Expand seeded optimized-versus-baseline SELECT tests to nested predicates, NULLs, joins, subqueries, aggregates, TOP and DISTINCT across SET options and index types.
 [P1][TESTS] Compare optimized and baseline UPDATE/DELETE effects on records, indexes, errors, _TALLY and work areas, including transactional overlays.
 [P1][TESTS] Verify optimizer parity for result schemas, defined ordering, duplicate counts, volatile function calls, errors and source state.

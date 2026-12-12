@@ -155,11 +155,14 @@ STATIC FUNCTION CheckPredicateFailures() AS VOID
     DbSelectArea("bad_pred")
     DbSetFilter("Id = 1")
     VAR originalArea := Select()
-    // These clauses currently propagate a failing CAST. Preserve that boundary
-    // independently of the policies for ON and non-aggregate HAVING.
+    // VFP 9 propagates predicate evaluation errors consistently across WHERE,
+    // grouped/row HAVING, INNER/LEFT JOIN ON, UPDATE WHERE, and DELETE WHERE.
     FOREACH VAR command IN <STRING>{ ;
             "SELECT Id FROM bad_pred WHERE CAST(Qty AS I NOT NULL) = 1 INTO CURSOR failed_pred", ;
             "SELECT COUNT(*) AS Total FROM bad_pred GROUP BY Qty HAVING CAST(Qty AS I NOT NULL) = 1 INTO CURSOR failed_pred", ;
+            "SELECT Id FROM bad_pred HAVING CAST(Qty AS I NOT NULL) = 1 INTO CURSOR failed_pred", ;
+            "SELECT b.Id FROM bad_pred b JOIN probe_rows p ON CAST(b.Qty AS I NOT NULL) = p.ProbeId INTO CURSOR failed_pred", ;
+            "SELECT b.Id FROM bad_pred b LEFT JOIN probe_rows p ON CAST(b.Qty AS I NOT NULL) = p.ProbeId INTO CURSOR failed_pred", ;
             "UPDATE bad_pred SET Id = 2 WHERE CAST(Qty AS I NOT NULL) = 1", ;
             "DELETE FROM bad_pred WHERE CAST(Qty AS I NOT NULL) = 1"}
         LOCAL caught := FALSE AS LOGIC
@@ -186,12 +189,9 @@ STATIC FUNCTION CheckPredicateFailures() AS VOID
             THROW Exception{"Failed predicate mutated a record"}
         ENDIF
     NEXT
-    SELECT Id FROM bad_pred HAVING CAST(Qty AS I NOT NULL) = 1 INTO CURSOR row_having
-    VerifyTable(0, "Row HAVING rejects a failed predicate", TRUE)
-    SELECT b.Id FROM bad_pred b JOIN probe_rows p ON CAST(b.Qty AS I NOT NULL) = p.ProbeId INTO CURSOR inner_fail
-    VerifyTable(0, "Inner join rejects a failed predicate", TRUE)
-    SELECT b.Id FROM bad_pred b LEFT JOIN probe_rows p ON CAST(b.Qty AS I NOT NULL) = p.ProbeId INTO CURSOR outer_fail
-    VerifyTable(1, "Left join preserves the unmatched row", TRUE, {{1}})
+    // Short-circuited conjunctions must still avoid evaluating unreachable failing terms.
+    SELECT Id FROM bad_pred WHERE Id = 999 AND CAST(Qty AS I NOT NULL) = 1 INTO CURSOR short_circuit_pred
+    VerifyTable(0, "Short-circuited AND should not evaluate failing RHS", TRUE)
     RETURN
 
 STATIC FUNCTION CheckFailedSchemaMutation() AS VOID

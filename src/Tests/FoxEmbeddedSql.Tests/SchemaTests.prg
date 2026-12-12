@@ -291,13 +291,34 @@ FUNCTION TestCreateKeys() AS VOID
     Xunit.Assert.False(System.IO.File.Exists(oldPath))
     Xunit.Assert.False(System.IO.File.Exists(System.IO.Path.ChangeExtension(oldPath, ".cdx")))
 
+    CREATE TABLE ambiguous_key FREE (id I UNIQUE)
+    INSERT INTO ambiguous_key VALUES (1)
+    VAR freeUniquePath := (STRING)DbInfo(DBI_FULLPATH)
+    USE IN ambiguous_key
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", freeUniquePath, "ambiguous_key", TRUE, FALSE))
+    Xunit.Assert.True((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CANDIDATE, NIL, 1))
+    Xunit.Assert.False((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CUSTOM, NIL, 1))
     TRY
-        CREATE TABLE ambiguous_key FREE (id I UNIQUE)
-        Xunit.Assert.True(FALSE, "Expected free-table UNIQUE rejection")
+        INSERT INTO ambiguous_key VALUES (1)
+        Xunit.Assert.True(FALSE, "Expected free-table UNIQUE enforcement after reopen on DBFVFP")
     CATCH ex AS Error
-        Xunit.Assert.Contains("require a database table", ex:Message)
-        Xunit.Assert.False(Used("ambiguous_key"))
+        Xunit.Assert.Equal(1884u, ex:SubCode)
     END TRY
+    INSERT INTO ambiguous_key VALUES (2)
+    Xunit.Assert.Equal(2, (INT)RecCount())
+    USE IN ambiguous_key
+
+    // Verify DBFCDX preserves legacy Comix custom semantics for the 0x04 CDX flag.
+    VAR cdxCustomPath := System.IO.Path.Combine(SetDefault(), "cdx_custom_compat.dbf")
+    Xunit.Assert.True(DbCreate(cdxCustomPath, {{"ID", "N", 8, 0}}, "DBFCDX"))
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFCDX", cdxCustomPath, "cdx_custom", FALSE, FALSE))
+    DbAppend()
+    FieldPut(1, 1)
+    INDEX ON ID TAG custtag CUSTOM
+    USE IN cdx_custom
+    Xunit.Assert.True(DbUseArea(TRUE, "DBFCDX", cdxCustomPath, "cdx_custom", FALSE, FALSE))
+    Xunit.Assert.True((LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CUSTOM, NIL, 1))
+    USE IN cdx_custom
 
     VAR databasePath := System.IO.Path.Combine(SetDefault(), "KeySchema.dbc")
     Xunit.Assert.True(XSharp.RDD.Dbc.Create(databasePath))
@@ -481,7 +502,7 @@ FUNCTION TestRestrictInsert() AS VOID
     entry:Properties:Add(XSharp.RDD.DatabasePropertyType.InsertTrigger, "__ri_insert_ri_child()")
     entry:Properties:Add(XSharp.RDD.DatabasePropertyType.UpdateTrigger, "__ri_update_ri_child()")
     Xunit.Assert.True(DbUseArea(TRUE, "DBFVFP", childPath, "ri_child", FALSE, FALSE))
-    Xunit.Assert.True(((XSharp.RDD.IVfpWriteRules)RuntimeState.Workareas:CurrentWorkarea):HasWriteRules, "Expected the DBC rule to activate")
+    Xunit.Assert.True(((XSharp.RDD.IDbWriteRules)RuntimeState.Workareas:CurrentWorkarea):HasWriteRules, "Expected the DBC rule to activate")
     INSERT INTO ri_child (score) VALUES (3)
     INSERT INTO ri_child VALUES (7, 4)
     FOREACH VAR key IN <INT>{8, 99}
@@ -498,7 +519,7 @@ FUNCTION TestRestrictInsert() AS VOID
     CATCH ex AS Error
         Xunit.Assert.Equal(1539u, ex:SubCode)
     END TRY
-    VAR writeRules := (XSharp.RDD.IVfpWriteRules)RuntimeState.Workareas:CurrentWorkarea
+    VAR writeRules := (XSharp.RDD.IDbWriteRules)RuntimeState.Workareas:CurrentWorkarea
     RuntimeState.LastRddError := NULL
     Xunit.Assert.False(writeRules:AppendValues({ => FieldPut(1, 99)}))
     Xunit.Assert.Equal(1539u, ((Error)RuntimeState.LastRddError):SubCode)

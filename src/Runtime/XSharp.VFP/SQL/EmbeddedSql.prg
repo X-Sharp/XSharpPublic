@@ -25,13 +25,13 @@ FUNCTION __SqlResolveName(nameSource AS STRING) AS STRING
     RETURN name
 
 FUNCTION __SqlResolveDbcInsertTarget(databaseName AS STRING, tableName AS STRING) AS STRING
-    VAR database := XSharp.RDD.DbcManager.FindDatabaseByName(databaseName)
+    VAR database := DbcManager.FindDatabaseByName(databaseName)
     IF database == NULL_OBJECT
         VAR databasePath := SqlTableFiles.ResolveDatabasePath(databaseName)
-        IF !File.Exists(databasePath) .OR. !XSharp.RDD.DbcManager.Open(databasePath, TRUE, FALSE, FALSE)
+        IF !File.Exists(databasePath) .OR. !DbcManager.Open(databasePath, TRUE, FALSE, FALSE)
             THROW Error{"INSERT target database is not open: " + databaseName}
         ENDIF
-        database := XSharp.RDD.DbcManager.FindDatabase(databasePath)
+        database := DbcManager.FindDatabase(databasePath)
     ENDIF
     IF database == NULL_OBJECT
         THROW Error{"Could not resolve INSERT target database: " + databaseName}
@@ -40,7 +40,7 @@ FUNCTION __SqlResolveDbcInsertTarget(databaseName AS STRING, tableName AS STRING
     IF dbcTable == NULL_OBJECT
         THROW Error{"INSERT target table was not found in database " + databaseName + ": " + tableName}
     ENDIF
-    VAR tablePath := SqlTableFiles.ResolveDbcTablePath(database, dbcTable, tableName)
+    VAR tablePath := DbcManager.ResolveTablePath(database, dbcTable, tableName)
     IF Used(tableName)
         VAR openRdd := SqlWorkarea.TryGetRdd(tableName)
         IF openRdd == NULL .OR. !String.Equals(Path.GetFullPath((STRING)openRdd:Info(DBI_FULLPATH, NULL)), ;
@@ -48,7 +48,7 @@ FUNCTION __SqlResolveDbcInsertTarget(databaseName AS STRING, tableName AS STRING
             THROW Error{"INSERT target alias is already in use: " + tableName}
         ENDIF
     ELSE
-        DbUseArea(TRUE, "DBFVFP", tablePath, tableName, TRUE, FALSE)
+        DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, tablePath, tableName, TRUE, FALSE)
         IF !Used(tableName)
             THROW Error{"Could not open INSERT target table: " + tableName}
         ENDIF
@@ -156,16 +156,7 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
                 IF !String.IsNullOrEmpty(oContext:TargetCursor) .AND. !oContext:TargetCursorReadWrite
                     VAR cursorRdd := SqlWorkarea.GetRddRequired(finalAlias, "SELECT read-only cursor")
                     VAR cursorSchema := FoxEmbeddedSQL.ReadSqlSchema(cursorRdd)
-                    LOCAL cursorArea := cursorRdd:Area AS DWORD
-                    LOCAL cursorPath := (STRING)cursorRdd:Info(DBI_FULLPATH, NULL) AS STRING
-                    RuntimeState.Workareas:CloseArea(cursorArea)
-                    IF cursorArea > 0
-                        SqlWorkarea.SelectAreaFast(cursorArea)
-                    ENDIF
-                    IF !DbUseArea(cursorArea == 0, "DBFVFP", cursorPath, finalAlias, TRUE, TRUE)
-                        THROW Error{"Could not reopen SELECT cursor as read-only: " + finalAlias}
-                    ENDIF
-                    FoxEmbeddedSQL.ApplyCursorFieldNames(SqlWorkarea.GetRddRequired(finalAlias, "reopened SELECT cursor"), cursorSchema)
+                    SqlDatabaseAdapter.ReopenCursorReadOnly(finalAlias, cursorSchema)
                 ENDIF
                 VAR finalRdd := SqlWorkarea.TryGetRdd(finalAlias)
                 IF finalRdd != NULL
@@ -180,6 +171,8 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
         THROW
     END TRY
     RETURN
+
+BEGIN NAMESPACE XSharp.VFP
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
@@ -246,10 +239,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN records
 
     STATIC METHOD OpenArea(sTable AS STRING) AS LOGIC
-        IF Used(sTable)
-            RETURN DbSelectArea(sTable)
-        ENDIF
-        DbUseArea(TRUE, "DBFVFP", sTable, sTable, TRUE, FALSE)
-        RETURN Used(sTable)
+        RETURN SqlDatabaseAdapter.OpenTable(sTable, FALSE)
 
 END CLASS
+
+END NAMESPACE

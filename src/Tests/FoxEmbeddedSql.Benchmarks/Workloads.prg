@@ -1,4 +1,6 @@
 ﻿USING System
+USING System.Collections.Generic
+USING System.Diagnostics
 USING XSharp.VFP
 
 #include "FoxProSql.xh"
@@ -889,4 +891,80 @@ FUNCTION RepeatedSelectBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ReportBenchmark("SELECT COUNT(*) AS Matches FROM planning_rows a JOIN planning_rows b ON a.Grp = b.Grp " + ;
         "WHERE a.Id BETWEEN 10 AND 50 AND b.Id > 2 INTO CURSOR PlanningResult", ;
         "PlanningResult", warmups, iterations, { => VerifyResultCount(0) }, TRUE)
+    RETURN
+
+FUNCTION PointEqualitySeekBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR pt_seek (Id I, Val I)
+    FOR LOCAL rowNumber := 1 AS INT TO 20000
+        DbAppend()
+        FieldPut(1, rowNumber)
+        FieldPut(2, rowNumber * 3)
+    NEXT
+    DbSelectArea("pt_seek")
+    IF !DbCreateOrder("IdTag",, "Id")
+        THROW Exception{"Failed to create PointEqualitySeek index"}
+    ENDIF
+    OrdSetFocus(0)
+
+    LOCAL query := "SELECT COUNT(*) AS Matches FROM pt_seek WHERE Id = 17500 INTO CURSOR PtSeekResult" AS STRING
+    ReportBenchmark(query, "PtSeekResult", warmups, iterations, ;
+        { => VerifyResultCount(1) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 1) })
+    DbCloseArea("pt_seek")
+    RETURN
+
+FUNCTION NotDeletedFilteredSeekBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    LOCAL savedDeleted := SetDeleted() AS LOGIC
+    TRY
+        CREATE CURSOR nd_seek (Id I, Val I)
+        FOR LOCAL rowNumber := 1 AS INT TO 20000
+            DbAppend()
+            FieldPut(1, rowNumber)
+            FieldPut(2, rowNumber * 3)
+            IF rowNumber % 10 == 0
+                DbDelete()
+            ENDIF
+        NEXT
+        DbSelectArea("nd_seek")
+        OrdCondSet("!DELETED()", {|| !Deleted()})
+        IF !DbCreateOrder("IdNoDel",, "Id")
+            THROW Exception{"Failed to create FOR !DELETED() index"}
+        ENDIF
+        OrdCondSet()
+        OrdSetFocus(0)
+        SetDeleted(TRUE)
+
+        LOCAL query := "SELECT COUNT(*) AS Matches FROM nd_seek WHERE Id = 17505 INTO CURSOR NdSeekResult" AS STRING
+        ReportBenchmark(query, "NdSeekResult", warmups, iterations, ;
+            { => VerifyResultCount(1) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 1) })
+        DbCloseArea("nd_seek")
+    FINALLY
+        SetDeleted(savedDeleted)
+    END TRY
+    RETURN
+
+FUNCTION WideTableInsertBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR samples := List<REAL8>{iterations}
+    VAR timer := Stopwatch{}
+    FOR LOCAL sample := -warmups TO iterations - 1
+        CREATE CURSOR wide_ins (C1 I, C2 I, C3 I, C4 I, C5 I, C6 I, C7 I, C8 I, C9 I, C10 I, ;
+            C11 I, C12 I, C13 I, C14 I, C15 I, C16 I, C17 I, C18 I, C19 I, C20 I)
+        TRY
+            timer:Restart()
+            FOR LOCAL rowNum := 1 AS INT TO 1000
+                INSERT INTO wide_ins (C1, C3, C5, C7, C9, C11, C13, C15, C17, C19) ;
+                    VALUES (rowNum, rowNum + 1, rowNum + 2, rowNum + 3, rowNum + 4, ;
+                            rowNum + 5, rowNum + 6, rowNum + 7, rowNum + 8, rowNum + 9)
+            NEXT
+            timer:Stop()
+            IF RecCount() != 1000
+                THROW Exception{"Unexpected WideTableInsert row count"}
+            ENDIF
+            IF sample >= 0
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        FINALLY
+            DbCloseArea("wide_ins")
+        END TRY
+    NEXT
+    Console.WriteLine(i"  Median {SampleMedian(samples):F3} ms (1000 rows x 20 cols)")
     RETURN

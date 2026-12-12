@@ -16,6 +16,8 @@ USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
+BEGIN NAMESPACE XSharp.VFP
+
 PARTIAL STATIC CLASS FoxEmbeddedSQL
     INTERNAL STATIC METHOD DropTable(sTable AS STRING, lRecycle AS LOGIC) AS LOGIC
         VAR areaScope := SqlWorkAreaScope.Capture()
@@ -24,21 +26,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF String.IsNullOrEmpty(trimmed)
                 THROW Error{"DROP TABLE requires a table name"}
             ENDIF
-            LOCAL tableAlias := Path.GetFileNameWithoutExtension(trimmed) AS STRING
-            VAR activeDbc := XSharp.RDD.DbcManager.ActiveDatabase
-            LOCAL dbcTable := IIF(activeDbc != NULL_OBJECT, activeDbc:FindTable(trimmed), NULL_OBJECT) AS XSharp.RDD.DbcTable
+            LOCAL tableAlias := SqlDatabaseAdapter.DeriveAliasFromSpec(trimmed) AS STRING
+            VAR activeDbc := DbcManager.ActiveDatabase
+            LOCAL dbcTable := IIF(activeDbc != NULL_OBJECT, activeDbc:FindTable(trimmed), NULL_OBJECT) AS DbcTable
             IF dbcTable != NULL_OBJECT
                 DbTransactionManager.ThrowIfInTransaction("DROP TABLE")
                 VAR child := activeDbc:FindReferencingTable(dbcTable)
                 IF child != NULL
                     THROW CreateKeyError(1577u, "Table " + dbcTable:ObjectName + " is referenced in a relation.")
                 ENDIF
-                LOCAL dbcPath := SqlTableFiles.ResolveDbcTablePath(activeDbc, dbcTable, trimmed) AS STRING
+                LOCAL dbcPath := DbcManager.ResolveTablePath(activeDbc, dbcTable, trimmed) AS STRING
                 SqlTableFiles.CloseWorkAreasForPath(dbcPath)
                 IF Used(tableAlias)
                     DbCloseArea(tableAlias)
                 ENDIF
-                IF !XSharp.RDD.DbcManager.RemoveTable(trimmed, TRUE, lRecycle)
+                IF !DbcManager.RemoveTable(trimmed, TRUE, lRecycle)
                     THROW Error{"Could not drop table: " + sTable}
                 ENDIF
                 RETURN TRUE
@@ -59,10 +61,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF !File.Exists(freePath)
                 THROW Error{"Could not drop table: " + sTable}
             ENDIF
-            IF (openRdd != NULL .AND. DbTransactionManager.IsRddTransactable(openRdd)) .OR. ;
-               DbTransactionManager.IsPathTransactable(freePath)
-                DbTransactionManager.ThrowIfInTransaction("DROP TABLE")
-            ENDIF
+            SqlDatabaseAdapter.ThrowIfTargetInTransaction("DROP TABLE", NULL_OBJECT, freePath, tableAlias)
             SqlTableFiles.CloseWorkAreasForPath(freePath)
             SqlTableFiles.DeleteTableFiles(freePath)
             RETURN TRUE
@@ -71,3 +70,5 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
 
 END CLASS
+
+END NAMESPACE

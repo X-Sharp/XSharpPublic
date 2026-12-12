@@ -19,18 +19,17 @@ BEGIN NAMESPACE XSharp.VFP
 
 INTERNAL CLASS SqlCorrelatedKeyProbe
     PRIVATE _plans AS IList<SqlExpressionPlan>
-    PRIVATE _probeKey AS USUAL[]
 
     INTERNAL CONSTRUCTOR(plans AS IList<SqlExpressionPlan>)
         SELF:_plans := plans
-        SELF:_probeKey := USUAL[]{plans:Count}
         RETURN
 
     INTERNAL METHOD EvaluateProbeKey(hasNullKey OUT LOGIC, stopOnNull := TRUE AS LOGIC) AS USUAL[]
         hasNullKey := FALSE
+        VAR probeKey := USUAL[]{SELF:_plans:Count}
         FOR LOCAL keyIndex := 1 AS INT TO SELF:_plans:Count
             VAR value := SELF:_plans[keyIndex - 1]:Value()
-            SELF:_probeKey[keyIndex] := value
+            probeKey[keyIndex] := value
             IF value:IsNull
                 hasNullKey := TRUE
                 IF stopOnNull
@@ -38,7 +37,7 @@ INTERNAL CLASS SqlCorrelatedKeyProbe
                 ENDIF
             ENDIF
         NEXT
-        RETURN SELF:_probeKey
+        RETURN probeKey
 
 END CLASS
 

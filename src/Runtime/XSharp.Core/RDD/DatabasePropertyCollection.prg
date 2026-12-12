@@ -36,7 +36,7 @@ CLASS XSharp.RDD.DatabasePropertyCollection INHERIT Dictionary<DatabasePropertyT
     /// <include file="XSharp.Core.Docs.xml" path="doc/DatabasePropertyCollection.GetValue/*" />
     METHOD GetValue(cProp as STRING) AS OBJECT
         var prop := GetDatabasePropertyNumber(cProp)
-        if prop != 0
+        if prop > 0
             var type := DatabasePropertyValType(prop)
             SWITCH type
                 CASE "L"
@@ -182,19 +182,23 @@ CLASS XSharp.RDD.DatabasePropertyCollection INHERIT Dictionary<DatabasePropertyT
             oStream:Close()
             RETURN result
 
-INTERNAL STATIC databasePropertyNames AS Dictionary<STRING, LONG>
+INTERNAL STATIC INITONLY databasePropertyNames AS Dictionary<STRING, LONG>
+
+STATIC CONSTRUCTOR()
+    databasePropertyNames := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
+    VAR values := System.Enum.GetValues(typeof(XSharp.RDD.DatabasePropertyType))
+    FOREACH VAR enumvalue IN values
+        VAR name := System.Enum.GetName(typeof(XSharp.RDD.DatabasePropertyType), enumvalue)
+        databasePropertyNames[name] := (LONG) enumvalue
+    NEXT
+    RETURN
 
 INTERNAL STATIC METHOD GetDatabasePropertyNumber(propertyName as STRING) AS LONG
-    IF databasePropertyNames == NULL
-        databasePropertyNames := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
-        var values := System.Enum.GetValues(typeof(XSharp.RDD.DatabasePropertyType))
-        FOREACH var enumvalue in values
-            var name := System.Enum.GetName(typeof(XSharp.RDD.DatabasePropertyType), enumvalue)
-            databasePropertyNames:Add(name, (LONG) enumvalue)
-        NEXT
+    IF String.IsNullOrEmpty(propertyName)
+        RETURN -1
     ENDIF
-    if databasePropertyNames:TryGetValue(propertyName, out var result)
-        return result
+    IF databasePropertyNames:TryGetValue(propertyName, OUT VAR result)
+        RETURN result
     ENDIF
     RETURN -1
 

@@ -16,6 +16,8 @@ USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
+BEGIN NAMESPACE XSharp.VFP
+
 PARTIAL STATIC CLASS FoxEmbeddedSQL
     STATIC METHOD ConvertForField(fieldInfo AS RddFieldInfo, newVal AS USUAL) AS USUAL
         IF fieldInfo == NULL
@@ -193,3 +195,5 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END SWITCH
 
 END CLASS
+
+END NAMESPACE

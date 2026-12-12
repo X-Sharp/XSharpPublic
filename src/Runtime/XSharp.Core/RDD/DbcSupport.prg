@@ -14,14 +14,34 @@ BEGIN NAMESPACE XSharp.RDD
     CLASS DbcManager
 
         STATIC PRIVATE _databases               AS List<DbcDatabase>
+        STATIC PRIVATE INITONLY _syncRoot       AS OBJECT
         STATIC PRIVATE PROPERTY DbcDataSession  AS DataSession AUTO
-        STATIC PUBLIC PROPERTY ActiveDatabase  AS DbcDatabase AUTO GET PRIVATE SET
+        STATIC PUBLIC PROPERTY ActiveDatabase   AS DbcDatabase
+            GET
+                VAR session := RuntimeState.DataSession
+                RETURN IIF(session != NULL, session:ActiveDatabase, NULL_OBJECT)
+            END GET
+            PRIVATE SET
+                VAR session := RuntimeState.DataSession
+                IF session != NULL
+                    session:ActiveDatabase := VALUE
+                ENDIF
+            END SET
+        END PROPERTY
 
-        STATIC PROPERTY Databases AS IList<DbcDatabase>  GET _databases
+        STATIC PROPERTY Databases AS IList<DbcDatabase>
+            GET
+                BEGIN LOCK _syncRoot
+                    RETURN List<DbcDatabase>{_databases}
+                END LOCK
+            END GET
+        END PROPERTY
 
         STATIC CONSTRUCTOR
+            _syncRoot      := OBJECT{}
             _databases     := List<DbcDatabase>{}
             DbcDataSession := DataSession{0, "Datasession for Database Containers"}
+            DbcDataSession:IsSystemSession := TRUE
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcManager.ExtendDbName/*" />
         STATIC METHOD ExtendDbName(cFileName as STRING) AS STRING
@@ -36,40 +56,51 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcManager.Open/*" />
         STATIC METHOD Open(cFileName as STRING, lShared as LOGIC, lReadOnly as LOGIC,lValidate AS LOGIC) AS LOGIC
-            VAR existing := DbcManager.FindDatabase(cFileName)
+            LOCAL existing := DbcManager.FindDatabase(cFileName) AS DbcDatabase
             IF existing != NULL_OBJECT
                 DbcManager.Activate(existing)
                 RETURN TRUE
             ENDIF
             LOCAL opened AS LOGIC
             opened := DbcManager.DoForDatabase({ =>
-                local lOk := FALSE as LOGIC
-                lOk := CoreDb.UseArea(TRUE, "DBFVFP",cFileName, "", lShared,lReadOnly)
-                local oValue := NULL as OBJECT
-                IF lOk .and. CoreDb.Info(DBI_RDD_OBJECT,REF oValue)
-                    var oRDD := (IRdd) oValue
+                VAR alreadyOpen := DbcManager.FindDatabase(cFileName)
+                IF alreadyOpen != NULL_OBJECT
+                    RETURN TRUE
+                ENDIF
+                LOCAL lOk := FALSE AS LOGIC
+                VAR oldAutoOpen := RuntimeState.AutoOpen
+                TRY
+                    RuntimeState.AutoOpen := TRUE
+                    lOk := CoreDb.UseArea(TRUE, "DBFVFP", cFileName, "", lShared, lReadOnly)
+                FINALLY
+                    RuntimeState.AutoOpen := oldAutoOpen
+                END TRY
+                LOCAL oValue := NULL AS OBJECT
+                IF lOk .AND. CoreDb.Info(DBI_RDD_OBJECT, REF oValue)
+                    VAR oRDD := (IRdd) oValue
                     IF oRDD IS IRawData VAR oRaw
                         oRaw:ReturnRawData := TRUE
                     ENDIF
                 ENDIF
-                IF lOk .and. lValidate
+                IF lOk .AND. lValidate
                     lOk := ValidateStructure()
                     IF ! lOk
-                        var err := Error{"Database structure for file "+cFileName+" is not correct"}
+                        CoreDb.CloseArea()
+                        VAR err := Error{"Database structure for file " + cFileName + " is not correct"}
                         THROW err
                     ENDIF
                 ENDIF
                 IF lOk
-                    local name as STRING
-                    local area as DWORD
+                    LOCAL name AS STRING
+                    LOCAL area AS DWORD
 
                     name := RuntimeState.Workareas:CurrentWorkarea:Alias
                     area := RuntimeState.Workareas:CurrentWorkarea:Area
-                    local oDb as DbcDatabase
+                    LOCAL oDb AS DbcDatabase
                     oDb := DbcDatabase{name, cFileName, area}
                     oDb:ObjectID := 1
                     oDb:GetData()
-                    Databases:Add(oDb)
+                    _databases:Add(oDb)
                 ENDIF
                 RETURN lOk
                 })
@@ -113,19 +144,26 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcManager.Close/*" />
         STATIC METHOD Close(cName as STRING) AS LOGIC
-            VAR oDb := FindDatabaseByName(cName)
+            LOCAL oDb := NULL_OBJECT AS DbcDatabase
             LOCAL lOk := FALSE AS LOGIC
-            IF oDb != NULL
-                lOk := TRUE
-                BEGIN LOCK Databases
-                    Databases:Remove(oDb)
-                    lOk := DbcManager.DoForDatabase( {=>
+            BEGIN LOCK _syncRoot
+                oDb := FindDatabaseByName(cName)
+                IF oDb != NULL
+                    _databases:Remove(oDb)
+                    lOk := DbcManager.DoForDatabase({ =>
                         CoreDb.Select(oDb:Area, OUT VAR nOld)
-                        lOk := CoreDb.CloseArea()
-                        CoreDb.Select(nOld, OUT NULL)
-                        RETURN lOk
+                        TRY
+                            RETURN CoreDb.CloseArea()
+                        FINALLY
+                            IF nOld > 0
+                                CoreDb.Select(nOld, OUT NULL)
+                            ENDIF
+                        END TRY
                         })
-                END LOCK
+                ENDIF
+            END LOCK
+            IF oDb != NULL
+                DataSession.ClearActiveDatabaseReference(oDb)
             ENDIF
             RETURN lOk
 
@@ -160,15 +198,25 @@ BEGIN NAMESPACE XSharp.RDD
             // Open the DBF briefly to read physical field names, then close it.
             // The full overload below will open it again for the actual DBC work.
             LOCAL aFieldNames := List<STRING>{} AS List<STRING>
-            IF CoreDb.UseArea(TRUE, "DBFVFP", cFileName, "_RDTBL_", FALSE, FALSE)
-                LOCAL oRddTmp := NULL AS OBJECT
-                IF CoreDb.Info(DBI_RDD_OBJECT, REF oRddTmp) .AND. oRddTmp IS IRdd VAR oRdd
-                    FOR LOCAL nFld := 1 TO oRdd:FieldCount
-                        aFieldNames:Add(oRdd:FieldName(nFld))
-                    NEXT
+            LOCAL savedArea := RuntimeState.CurrentWorkarea AS DWORD
+            TRY
+                IF CoreDb.UseArea(TRUE, "DBFVFP", cFileName, "_RDTBL_", FALSE, FALSE)
+                    TRY
+                        LOCAL oRddTmp := NULL AS OBJECT
+                        IF CoreDb.Info(DBI_RDD_OBJECT, REF oRddTmp) .AND. oRddTmp IS IRdd VAR oRdd
+                            FOR LOCAL nFld := 1 TO oRdd:FieldCount
+                                aFieldNames:Add(oRdd:FieldName(nFld))
+                            NEXT
+                        ENDIF
+                    FINALLY
+                        CoreDb.CloseArea()
+                    END TRY
                 ENDIF
-                CoreDb.CloseArea()
-            ENDIF
+            FINALLY
+                IF savedArea > 0
+                    CoreDb.Select(savedArea, OUT NULL)
+                ENDIF
+            END TRY
 
             RETURN AddTable(cFileName, cLongName, aFieldNames)
 
@@ -222,59 +270,73 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
 
             // ── Open the DBF in a temporary work area ─────────────────────────
-            // IVfpLinked (implemented by DBFVFP) gives us typed access to
-            // DbcName, DbcPosition, and WriteBacklink without a compile-time
-            // reference to XSharp.Rdd.
+            // IDbCatalogLink gives us typed access to catalog backlinks without
+            // requiring a compile-time reference to XSharp.Rdd.
             LOCAL lOk    := FALSE  AS LOGIC
-            LOCAL oVfp   := NULL   AS IVfpLinked
+            LOCAL oLink  := NULL   AS IDbCatalogLink
             LOCAL nArea  := 0      AS DWORD
+            LOCAL savedArea := RuntimeState.CurrentWorkarea AS DWORD
 
-            IF ! CoreDb.UseArea(TRUE, "DBFVFP", cFileName, "_ADDTBL_", FALSE, FALSE)
-                Fail(Error{"ADD TABLE: cannot open " + cFileName})
-                RETURN FALSE
-            ENDIF
-            nArea := RuntimeState.Workareas:CurrentWorkarea:Area
-
-            LOCAL oRddVal := NULL AS OBJECT
-            IF CoreDb.Info(DBI_RDD_OBJECT, REF oRddVal) .AND. oRddVal IS IVfpLinked VAR vfp
-                oVfp := vfp
-            ENDIF
-            IF oVfp == NULL
-                CoreDb.CloseArea()
-                Fail(Error{"ADD TABLE: driver does not implement IVfpLinked for " + cFileName})
-                RETURN FALSE
-            ENDIF
-
-            // ── Verify the table is a free table (empty backlink) ──────────────
-            IF ! String.IsNullOrEmpty(oVfp:DbcName)
-                CoreDb.CloseArea()
-                Fail(Error{"ADD TABLE: " + cFileName + " is already linked to a database"})
-                RETURN FALSE
-            ENDIF
-
-            // ── Register Table + Field records in the DBC, then write the backlink
             TRY
-                lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, preserveLocks, fieldProperties, tableProperties, candidateTags, relations)
+                IF ! CoreDb.UseArea(TRUE, "DBFVFP", cFileName, "_ADDTBL_", FALSE, FALSE)
+                    Fail(Error{"ADD TABLE: cannot open " + cFileName})
+                    RETURN FALSE
+                ENDIF
+                nArea := RuntimeState.Workareas:CurrentWorkarea:Area
 
-                IF lOk
-                    // Back in the user session with area = the DBF.
-                    CoreDb.Select(nArea, OUT NULL)
-                    LOCAL cRelative AS STRING
-                    cRelative := _MakeRelativePath(cFileName, oActiveDbc:FileName)
-                    oVfp:WriteBacklink(cRelative)
-                    // Flush via IRdd — WriteBacklink wrote directly to the stream;
-                    // this ensures any pending record buffer is also committed.
-                    IF oVfp IS IRdd VAR oRddFlush .AND. !oRddFlush:Flush()
-                        THROW Error{"Could not flush the database backlink for " + cFileName}
+                LOCAL oRddVal := NULL AS OBJECT
+                IF CoreDb.Info(DBI_RDD_OBJECT, REF oRddVal) .AND. oRddVal IS IDbCatalogLink VAR catalogLink
+                    oLink := catalogLink
+                ENDIF
+                IF oLink == NULL
+                    Fail(Error{"ADD TABLE: driver does not implement IDbCatalogLink for " + cFileName})
+                    RETURN FALSE
+                ENDIF
+
+                // ── Verify the table is a free table (empty backlink) ──────────────
+                IF ! String.IsNullOrEmpty(oLink:CatalogName)
+                    Fail(Error{"ADD TABLE: " + cFileName + " is already linked to a database"})
+                    RETURN FALSE
+                ENDIF
+
+                // ── Register Table + Field records in the DBC, then write the backlink
+                LOCAL writeAndLink := { =>
+                    lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, TRUE, fieldProperties, tableProperties, candidateTags, relations)
+                    IF lOk
+                        CoreDb.Select(nArea, OUT NULL)
+                        oLink:WriteRelativeBacklink(oActiveDbc:FileName)
+                        IF oLink IS IRdd VAR oRddFlush .AND. !oRddFlush:Flush()
+                            THROW Error{"Could not flush the database backlink for " + cFileName}
+                        ENDIF
+                        oActiveDbc:Reload()
                     ENDIF
-                    // Reload the DBC in-memory cache so the new table is immediately visible
-                    oActiveDbc:Reload()
+                } AS System.Action
+
+                IF preserveLocks
+                    writeAndLink()
+                ELSE
+                    VAR callerSession := RuntimeState.Workareas
+                    RunCatalogChange(oActiveDbc, { catalog, retired =>
+                        RuntimeState.SetDataSession(callerSession)
+                        writeAndLink()
+                    })
                 ENDIF
 
                 RETURN lOk
+            CATCH failure AS Error
+                IF preserveLocks
+                    THROW
+                ENDIF
+                Fail(failure)
+                RETURN FALSE
             FINALLY
-                CoreDb.Select(nArea, OUT NULL)
-                CoreDb.CloseArea()
+                IF nArea > 0
+                    CoreDb.Select(nArea, OUT NULL)
+                    CoreDb.CloseArea()
+                ENDIF
+                IF savedArea > 0
+                    CoreDb.Select(savedArea, OUT NULL)
+                ENDIF
             END TRY
 
         /// <summary>Replaces a table registration and rolls back catalog updates on failure.</summary>
@@ -323,7 +385,8 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <summary>Changes one field registration and validates the reopened table before committing.</summary>
         PUBLIC STATIC METHOD ChangeTableFieldRegistration(database AS DbcDatabase, tableName AS STRING, ;
-            fieldName AS STRING, dropPosition AS INT, openResult AS System.Action) AS VOID
+            fieldName AS STRING, dropPosition AS INT, openResult AS System.Action, ;
+            fieldProperties := NULL AS DatabasePropertyCollection) AS VOID
             VAR callerSession := RuntimeState.Workareas
             RunCatalogChange(database, { catalog, retired =>
                 VAR table := database:FindTable(tableName)
@@ -336,15 +399,14 @@ BEGIN NAMESPACE XSharp.RDD
                     ENDIF
                     RetireCatalogRecords(catalog, table:Fields[dropPosition - 1]:ObjectID, retired)
                 ELSE
-                    LOCAL nextId := 1 AS INT
-                    FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
-                        IF !catalog:GoTo(recno)
-                            THROW Error{"Could not read database object IDs"}
-                        ENDIF
-                        nextId := Math.Max(nextId, (INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) + 1)
-                    NEXT
+                    LOCAL nextId := NextObjectId(catalog) AS INT
                     CoreDb.Select(database:Area, OUT NULL)
                     _writeRecord(<OBJECT>{nextId, (INT)table:ObjectID, DbcObject.NAME_FIELD, fieldName}, TRUE)
+                    IF fieldProperties != NULL
+                        IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, fieldProperties:SaveToMemo())
+                            THROW Error{"Could not write database properties for field " + fieldName}
+                        ENDIF
+                    ENDIF
                     IF !catalog:Flush()
                         THROW Error{"Could not flush the changed database catalog"}
                     ENDIF
@@ -354,6 +416,68 @@ BEGIN NAMESPACE XSharp.RDD
                 openResult()
             })
             RETURN
+
+        /// <summary>Updates stored properties for an existing table field atomically inside a catalog transaction.</summary>
+        PUBLIC STATIC METHOD UpdateTableFieldProperties(database AS DbcDatabase, tableName AS STRING, ;
+            fieldPosition AS INT, fieldProperties AS DatabasePropertyCollection, openResult AS System.Action) AS VOID
+            VAR callerSession := RuntimeState.Workareas
+            RunCatalogChange(database, { catalog, retired =>
+                VAR table := database:FindTable(tableName)
+                IF table == NULL
+                    THROW Error{"Could not find database table " + tableName}
+                ENDIF
+                IF fieldPosition < 1 .OR. fieldPosition > table:Fields:Count
+                    THROW Error{"Invalid database field position for " + tableName}
+                ENDIF
+                LOCAL fieldId := (INT)table:Fields[fieldPosition - 1]:ObjectID AS INT
+                LOCAL targetRec := 0u AS DWORD
+                FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
+                    IF !catalog:GoTo(recno)
+                        THROW Error{"Could not read the database catalog"}
+                    ENDIF
+                    IF !catalog:Deleted .AND. (INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) == fieldId
+                        targetRec := recno
+                        EXIT
+                    ENDIF
+                NEXT
+                IF targetRec == 0u
+                    THROW Error{"Could not locate database catalog record for field position " + fieldPosition:ToString()}
+                ENDIF
+                LOCAL oldMemo := catalog:GetValue((INT)DbcObject.POS_PROPERTY) AS OBJECT
+                LOCAL oldBytes := IIF(oldMemo IS BYTE[] VAR b, b, BYTE[]{0}) AS BYTE[]
+                LOCAL memoBytes := IIF(fieldProperties != NULL, fieldProperties:SaveToMemo(), BYTE[]{0}) AS BYTE[]
+                CoreDb.Select(database:Area, OUT NULL)
+                TRY
+                    IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, memoBytes)
+                        THROW Error{"Could not write updated database field properties"}
+                    ENDIF
+                    IF !catalog:Flush()
+                        THROW Error{"Could not flush updated database field properties"}
+                    ENDIF
+                    database:Reload()
+                    RuntimeState.SetDataSession(callerSession)
+                    openResult()
+                CATCH
+                    RuntimeState.SetDataSession(DbcDataSession)
+                    CoreDb.Select(database:Area, OUT NULL)
+                    IF catalog:GoTo(targetRec)
+                        CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, oldBytes)
+                        catalog:Flush()
+                    ENDIF
+                    THROW
+                END TRY
+            })
+            RETURN
+
+        PRIVATE STATIC METHOD NextObjectId(catalog AS IRdd) AS INT
+            LOCAL nextId := 1 AS INT
+            FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
+                IF !catalog:GoTo(recno)
+                    THROW Error{"Could not read database object IDs"}
+                ENDIF
+                nextId := Math.Max(nextId, (INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) + 1)
+            NEXT
+            RETURN nextId
 
         PRIVATE STATIC METHOD RetireCatalogRecords(catalog AS IRdd, objectId AS INT, retired AS List<DWORD>) AS VOID
             FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
@@ -374,63 +498,65 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PRIVATE STATIC METHOD RunCatalogChange(database AS DbcDatabase, change AS System.Action<IRdd,List<DWORD>>) AS VOID
-            VAR callerSession := RuntimeState.Workareas
-            VAR catalog := DbcDataSession:GetRDD(database:Area)
-            VAR retired := List<DWORD>{}
-            VAR originalRecord := catalog:RecNo
-            VAR lockInfo := DbLockInfo{}
-            lockInfo:Method := DbLockInfo.LockMethod.File
-            LOCAL locked := FALSE AS LOGIC
-            LOCAL started := FALSE AS LOGIC
-            LOCAL initialCount := 0u AS DWORD
-            TRY
-                RuntimeState.SetDataSession(DbcDataSession)
-                IF catalog:Shared .AND. !(LOGIC)catalog:Info(DBI_ISFLOCK, NULL)
-                    locked := catalog:Lock(REF lockInfo)
-                    IF !locked
-                        THROW Error{"Could not lock the database catalog"}
-                    ENDIF
-                ENDIF
-                initialCount := catalog:RecCount
-                started := TRUE
-                change(catalog, retired)
-            CATCH failure AS Exception
-                IF started
-                    TRY
-                        RuntimeState.SetDataSession(DbcDataSession)
-                        FOR LOCAL recno := initialCount + 1u AS DWORD TO catalog:RecCount
-                            IF !catalog:GoTo(recno) .OR. (!catalog:Deleted .AND. !catalog:Delete())
-                                THROW Error{"Could not remove a partial database catalog record"}
-                            ENDIF
-                        NEXT
-                        FOREACH VAR recno IN retired
-                            IF !catalog:GoTo(recno) .OR. (catalog:Deleted .AND. !catalog:Recall())
-                                THROW Error{"Could not restore a database catalog record"}
-                            ENDIF
-                        NEXT
-                        IF !catalog:Flush()
-                            THROW Error{"Could not flush the restored SELECT catalog"}
-                        ENDIF
-                        database:Reload()
-                    CATCH recovery AS Exception
-                        THROW AggregateException{"Database catalog recovery failed", failure, recovery}
-                    END TRY
-                ENDIF
-                THROW
-            FINALLY
+            BEGIN LOCK _syncRoot
+                VAR callerSession := RuntimeState.Workareas
+                VAR catalog := DbcDataSession:GetRDD(database:Area)
+                VAR retired := List<DWORD>{}
+                VAR originalRecord := catalog:RecNo
+                VAR lockInfo := DbLockInfo{}
+                lockInfo:Method := DbLockInfo.LockMethod.File
+                LOCAL locked := FALSE AS LOGIC
+                LOCAL started := FALSE AS LOGIC
+                LOCAL initialCount := 0u AS DWORD
                 TRY
                     RuntimeState.SetDataSession(DbcDataSession)
-                    TRY
-                        catalog:GoTo(originalRecord)
-                    FINALLY
-                        IF locked
-                            catalog:UnLock(NULL)
+                    IF catalog:Shared .AND. !(LOGIC)catalog:Info(DBI_ISFLOCK, NULL)
+                        locked := catalog:Lock(REF lockInfo)
+                        IF !locked
+                            THROW Error{"Could not lock the database catalog"}
                         ENDIF
-                    END TRY
+                    ENDIF
+                    initialCount := catalog:RecCount
+                    started := TRUE
+                    change(catalog, retired)
+                CATCH failure AS Exception
+                    IF started
+                        TRY
+                            RuntimeState.SetDataSession(DbcDataSession)
+                            FOR LOCAL recno := initialCount + 1u AS DWORD TO catalog:RecCount
+                                IF !catalog:GoTo(recno) .OR. (!catalog:Deleted .AND. !catalog:Delete())
+                                    THROW Error{"Could not remove a partial database catalog record"}
+                                ENDIF
+                            NEXT
+                            FOREACH VAR recno IN retired
+                                IF !catalog:GoTo(recno) .OR. (catalog:Deleted .AND. !catalog:Recall())
+                                    THROW Error{"Could not restore a database catalog record"}
+                                ENDIF
+                            NEXT
+                            IF !catalog:Flush()
+                                THROW Error{"Could not flush the restored SELECT catalog"}
+                            ENDIF
+                            database:Reload()
+                        CATCH recovery AS Exception
+                            THROW AggregateException{"Database catalog recovery failed", failure, recovery}
+                        END TRY
+                    ENDIF
+                    THROW
                 FINALLY
-                    RuntimeState.SetDataSession(callerSession)
+                    TRY
+                        RuntimeState.SetDataSession(DbcDataSession)
+                        TRY
+                            catalog:GoTo(originalRecord)
+                        FINALLY
+                            IF locked
+                                catalog:UnLock(NULL)
+                            ENDIF
+                        END TRY
+                    FINALLY
+                        RuntimeState.SetDataSession(callerSession)
+                    END TRY
                 END TRY
-            END TRY
+            END LOCK
             RETURN
 
         /// <summary>
@@ -442,134 +568,83 @@ BEGIN NAMESPACE XSharp.RDD
                 cLongName AS STRING, aFieldNames AS List<STRING>, cFileName AS STRING, preserveLocks AS LOGIC, fieldProperties AS DatabasePropertyCollection[], ;
                 tableProperties AS DatabasePropertyCollection, candidateTags AS List<STRING>, relations AS List<DatabasePropertyCollection>) AS LOGIC
             RETURN DbcManager.DoForDatabase({ =>
-                LOCAL nOld AS DWORD
-                CoreDb.Select(oActiveDbc:Area, OUT nOld)
+                CoreDb.Select(oActiveDbc:Area, OUT VAR nOld)
+                TRY
+                    VAR catalog := RuntimeState.Workareas:CurrentWorkarea
+                    LOCAL nNextId := NextObjectId(catalog) AS INT
+                    LOCAL nTableId := nNextId AS INT
 
-                VAR catalog := RuntimeState.Workareas:CurrentWorkarea
-                LOCAL nNextId := 1 AS INT
-                FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
-                    IF !catalog:GoTo(recno)
-                        THROW Error{"Could not read database object IDs"}
+                    // ── Table record ───────────────────────────────────────────────
+                    _writeRecord(<OBJECT>{ nTableId, 1, DbcObject.NAME_TABLE, cLongName }, preserveLocks)
+                    IF !String.IsNullOrEmpty(cFileName)
+                        LOCAL props := DatabasePropertyCollection{} AS DatabasePropertyCollection
+                        // VFP stores the class marker before the path and other table properties.
+                        IF tableProperties != NULL .AND. tableProperties:TryGetValue(DatabasePropertyType.Class, OUT VAR classValue)
+                            props:Add(DatabasePropertyType.Class, classValue)
+                        ELSE
+                            props:Add(DatabasePropertyType.Class, (BYTE)1)
+                        ENDIF
+                        props:Add(DatabasePropertyType.Path, MakeRelativePath(oActiveDbc:FileName, cFileName))
+                        IF tableProperties != NULL
+                            FOREACH VAR entry IN tableProperties
+                                IF entry:Key != DatabasePropertyType.Class
+                                    props:Add(entry:Key, entry:Value)
+                                ENDIF
+                            NEXT
+                        ENDIF
+                        IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, props:SaveToMemo())
+                            THROW Error{"Could not write database catalog properties"}
+                        ENDIF
                     ENDIF
-                    nNextId := Math.Max(nNextId, (INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) + 1)
-                NEXT
-                LOCAL nTableId := nNextId AS INT
 
-                // ── Table record ───────────────────────────────────────────────
-                _writeRecord(<OBJECT>{ nTableId, 1, DbcObject.NAME_TABLE, cLongName }, preserveLocks)
-                IF !String.IsNullOrEmpty(cFileName)
-                    LOCAL props := DatabasePropertyCollection{} AS DatabasePropertyCollection
-                    // VFP stores the class marker before the path and other table properties.
-                    IF tableProperties != NULL .AND. tableProperties:TryGetValue(DatabasePropertyType.Class, OUT VAR classValue)
-                        props:Add(DatabasePropertyType.Class, classValue)
-                    ELSE
-                        props:Add(DatabasePropertyType.Class, (BYTE)1)
-                    ENDIF
-                    props:Add(DatabasePropertyType.Path, _MakeRelativePath(oActiveDbc:FileName, cFileName))
-                    IF tableProperties != NULL
-                        FOREACH VAR entry IN tableProperties
-                            IF entry:Key != DatabasePropertyType.Class
-                                props:Add(entry:Key, entry:Value)
+                    // ── Field records — one per column in DBF position order ────────
+                    LOCAL fieldIndex := 0 AS INT
+                    FOREACH VAR cFldName IN aFieldNames
+                        nNextId += 1
+                        _writeRecord(<OBJECT>{ nNextId, nTableId, DbcObject.NAME_FIELD, cFldName }, preserveLocks)
+                        IF fieldProperties != NULL .AND. fieldProperties[fieldIndex] != NULL
+                            VAR fieldProps := fieldProperties[fieldIndex]
+                            IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, fieldProps:SaveToMemo())
+                                THROW Error{"Could not write properties for " + cFldName}
+                            ENDIF
+                        ENDIF
+                        fieldIndex++
+                    NEXT
+                    IF candidateTags != NULL
+                        VAR indexProperties := DatabasePropertyCollection{}
+                        indexProperties:Add(DatabasePropertyType.IsUnique, TRUE)
+                        VAR indexMemo := indexProperties:SaveToMemo()
+                        FOREACH VAR tag IN candidateTags
+                            nNextId++
+                            _writeRecord(<OBJECT>{nNextId, nTableId, DbcObject.NAME_INDEX, tag}, preserveLocks)
+                            IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, indexMemo)
+                                THROW Error{"Could not write index properties for " + tag}
                             ENDIF
                         NEXT
                     ENDIF
-                    IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, props:SaveToMemo())
-                        THROW Error{"Could not write database catalog properties"}
+
+                    IF relations != NULL
+                        LOCAL relationNumber := 0 AS INT
+                        FOREACH VAR properties IN relations
+                            relationNumber++
+                            nNextId++
+                            _writeRecord(<OBJECT>{nNextId, nTableId, DbcObject.NAME_RELATION, "Relation " + relationNumber:ToString()}, preserveLocks)
+                            IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, properties:SaveToMemo())
+                                THROW Error{"Could not write database relationship"}
+                            ENDIF
+                        NEXT
                     ENDIF
-                ENDIF
 
-                // ── Field records — one per column in DBF position order ────────
-                LOCAL fieldIndex := 0 AS INT
-                FOREACH VAR cFldName IN aFieldNames
-                    nNextId += 1
-                    _writeRecord(<OBJECT>{ nNextId, nTableId, DbcObject.NAME_FIELD, cFldName }, preserveLocks)
-                    IF fieldProperties != NULL .AND. fieldProperties[fieldIndex] != NULL
-                        VAR fieldProps := fieldProperties[fieldIndex]
-                        IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, fieldProps:SaveToMemo())
-                            THROW Error{"Could not write properties for " + cFldName}
-                        ENDIF
+                    IF !CoreDb.Commit()
+                        THROW Error{"Could not commit the database catalog"}
                     ENDIF
-                    fieldIndex++
-                NEXT
-                IF candidateTags != NULL
-                    VAR indexProperties := DatabasePropertyCollection{}
-                    indexProperties:Add(DatabasePropertyType.IsUnique, TRUE)
-                    VAR indexMemo := indexProperties:SaveToMemo()
-                    FOREACH VAR tag IN candidateTags
-                        nNextId++
-                        _writeRecord(<OBJECT>{nNextId, nTableId, DbcObject.NAME_INDEX, tag}, preserveLocks)
-                        IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, indexMemo)
-                            THROW Error{"Could not write index properties for " + tag}
-                        ENDIF
-                    NEXT
-                ENDIF
-
-                IF relations != NULL
-                    LOCAL relationNumber := 0 AS INT
-                    FOREACH VAR properties IN relations
-                        relationNumber++
-                        nNextId++
-                        _writeRecord(<OBJECT>{nNextId, nTableId, DbcObject.NAME_RELATION, "Relation " + relationNumber:ToString()}, preserveLocks)
-                        IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, properties:SaveToMemo())
-                            THROW Error{"Could not write database relationship"}
-                        ENDIF
-                    NEXT
-                ENDIF
-
-                IF !CoreDb.Commit()
-                    THROW Error{"Could not commit the database catalog"}
-                ENDIF
-                CoreDb.Select(nOld, OUT NULL)
-                RETURN TRUE
+                    RETURN TRUE
+                FINALLY
+                    IF nOld > 0
+                        CoreDb.Select(nOld, OUT NULL)
+                    ENDIF
+                END TRY
                 })
-
-        /// <summary>Adds the DBC field child record for a column appended to a linked table.</summary>
-        PUBLIC STATIC METHOD AddTableField(cTableName AS STRING, cFieldName AS STRING) AS LOGIC
-            LOCAL oActiveDbc := DbcManager.ActiveDatabase AS DbcDatabase
-            IF oActiveDbc == NULL_OBJECT
-                Fail(Error{"ALTER TABLE: no active database for linked table"})
-                RETURN FALSE
-            ENDIF
-            LOCAL oTable := oActiveDbc:FindTable(cTableName) AS DbcTable
-            IF oTable == NULL_OBJECT
-                Fail(Error{"ALTER TABLE: linked table '" + cTableName + "' is missing from the active database"})
-                RETURN FALSE
-            ENDIF
-            RETURN DbcManager.DoForDatabase({ =>
-                LOCAL nOld AS DWORD
-                CoreDb.Select(oActiveDbc:Area, OUT nOld)
-                CoreDb.GoBottom()
-                LOCAL nNextId := 1 AS INT
-                IF !CoreDb.Eof()
-                    LOCAL oIdVal := NULL AS OBJECT
-                    CoreDb.FieldGet(DbcObject.POS_OBJECTID, REF oIdVal)
-                    nNextId := ((INT)oIdVal) + 1
-                ENDIF
-                _writeRecord(<OBJECT>{nNextId, (INT)oTable:ObjectID, DbcObject.NAME_FIELD, cFieldName})
-                CoreDb.Commit()
-                CoreDb.Select(nOld, OUT NULL)
-                oActiveDbc:Reload()
-                RETURN TRUE
-                })
-
-        /// <summary>Removes one positional DBC field record after a linked table column is dropped.</summary>
-        PUBLIC STATIC METHOD RemoveTableField(cTableName AS STRING, nFieldPosition AS INT) AS LOGIC
-            LOCAL oActiveDbc := DbcManager.ActiveDatabase AS DbcDatabase
-            IF oActiveDbc == NULL_OBJECT
-                Fail(Error{"ALTER TABLE: no active database for linked table"})
-                RETURN FALSE
-            ENDIF
-            LOCAL oTable := oActiveDbc:FindTable(cTableName) AS DbcTable
-            IF oTable == NULL_OBJECT .OR. nFieldPosition < 1 .OR. nFieldPosition > oTable:Fields:Count
-                Fail(Error{"ALTER TABLE: invalid DBC field position for table '" + cTableName + "'"})
-                RETURN FALSE
-            ENDIF
-            LOCAL nFieldId := (INT)oTable:Fields[nFieldPosition - 1]:ObjectID AS INT
-            LOCAL lOk := DbcManager._RemoveObjectRecords(oActiveDbc, nFieldId) AS LOGIC
-            IF lOk
-                oActiveDbc:Reload()
-            ENDIF
-            RETURN lOk
 
         /// <summary>Registers a local SQL view and its projected field names in the active DBC.</summary>
         PUBLIC STATIC METHOD AddView(cName AS STRING, sSelect AS STRING, aFieldNames AS List<STRING>) AS LOGIC
@@ -587,33 +662,33 @@ BEGIN NAMESPACE XSharp.RDD
                 Fail(Error{"CREATE VIEW: object '" + cName + "' already exists in active database"})
                 RETURN FALSE
             ENDIF
-
-            RETURN DbcManager.DoForDatabase({ =>
-                LOCAL nOld AS DWORD
-                CoreDb.Select(oActiveDbc:Area, OUT nOld)
-                CoreDb.GoBottom()
-                LOCAL nNextId := 1 AS INT
-                IF !CoreDb.Eof()
-                    LOCAL oIdVal := NULL AS OBJECT
-                    CoreDb.FieldGet(DbcObject.POS_OBJECTID, REF oIdVal)
-                    nNextId := ((INT)oIdVal) + 1
-                ENDIF
-                LOCAL nViewId := nNextId AS INT
-                _writeRecord(<OBJECT>{nViewId, 1, DbcObject.NAME_VIEW, cName})
-                LOCAL props := DatabasePropertyCollection{} AS DatabasePropertyCollection
-                props:Add(DatabasePropertyType.SQL, sSelect)
-                CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, props:SaveToMemo())
-                IF aFieldNames != NULL
-                    FOREACH VAR fieldName IN aFieldNames
-                        nNextId++
-                        _writeRecord(<OBJECT>{nNextId, nViewId, DbcObject.NAME_FIELD, fieldName})
-                    NEXT
-                ENDIF
-                CoreDb.Commit()
-                CoreDb.Select(nOld, OUT NULL)
-                oActiveDbc:Reload()
-                RETURN TRUE
+            TRY
+                RunCatalogChange(oActiveDbc, { catalog, retired =>
+                    LOCAL nNextId := NextObjectId(catalog) AS INT
+                    LOCAL nViewId := nNextId AS INT
+                    CoreDb.Select(oActiveDbc:Area, OUT NULL)
+                    _writeRecord(<OBJECT>{nViewId, 1, DbcObject.NAME_VIEW, cName}, TRUE)
+                    LOCAL props := DatabasePropertyCollection{} AS DatabasePropertyCollection
+                    props:Add(DatabasePropertyType.SQL, sSelect)
+                    IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, props:SaveToMemo())
+                        THROW Error{"Could not write SQL view properties for " + cName}
+                    ENDIF
+                    IF aFieldNames != NULL
+                        FOREACH VAR fieldName IN aFieldNames
+                            nNextId++
+                            _writeRecord(<OBJECT>{nNextId, nViewId, DbcObject.NAME_FIELD, fieldName}, TRUE)
+                        NEXT
+                    ENDIF
+                    IF !catalog:Flush()
+                        THROW Error{"Could not flush database catalog after creating view " + cName}
+                    ENDIF
+                    oActiveDbc:Reload()
                 })
+                RETURN TRUE
+            CATCH failure AS Error
+                Fail(failure)
+                RETURN FALSE
+            END TRY
 
         /// <summary>Removes a view's catalog record and child field records without touching source tables.</summary>
         PUBLIC STATIC METHOD RemoveView(cName AS STRING) AS LOGIC
@@ -628,38 +703,23 @@ BEGIN NAMESPACE XSharp.RDD
                 Fail(Error{"DROP VIEW: view '" + cName + "' not found in active database"})
                 RETURN FALSE
             ENDIF
-            IF ! DbcManager._RemoveObjectRecords(oActiveDbc, (INT)oView:ObjectID)
-                RETURN FALSE
-            ENDIF
-            oActiveDbc:Reload()
-            RETURN TRUE
-
-        PRIVATE STATIC METHOD _RemoveObjectRecords(oDatabase AS DbcDatabase, nObjectId AS INT) AS LOGIC
-            RETURN DbcManager.DoForDatabase({ =>
-                LOCAL nOld AS DWORD
-                CoreDb.Select(oDatabase:Area, OUT nOld)
-                CoreDb.GoTop()
-                DO WHILE !CoreDb.Eof()
-                    LOCAL oId := NULL AS OBJECT
-                    LOCAL oParent := NULL AS OBJECT
-                    CoreDb.FieldGet(DbcObject.POS_OBJECTID, REF oId)
-                    CoreDb.FieldGet(DbcObject.POS_PARENTID, REF oParent)
-                    IF (INT)oId == nObjectId .OR. (INT)oParent == nObjectId
-                        CoreDb.Delete()
-                    ENDIF
-                    CoreDb.Skip(1)
-                ENDDO
-                CoreDb.Commit()
-                CoreDb.Select(nOld, OUT NULL)
-                RETURN TRUE
+            TRY
+                RunCatalogChange(oActiveDbc, { catalog, retired =>
+                    RetireCatalogRecords(catalog, (INT)oView:ObjectID, retired)
+                    oActiveDbc:Reload()
                 })
+                RETURN TRUE
+            CATCH failure AS Error
+                Fail(failure)
+                RETURN FALSE
+            END TRY
 
         /// <summary>
         /// Compute a relative path from <paramref name="cFromFile"/> to <paramref name="cToFile"/>.
         /// Returns just the filename when both files share the same directory;
         /// otherwise returns the absolute path of <paramref name="cToFile"/>.
         /// </summary>
-        PRIVATE STATIC METHOD _MakeRelativePath(cFromFile AS STRING, cToFile AS STRING) AS STRING
+        PUBLIC STATIC METHOD MakeRelativePath(cFromFile AS STRING, cToFile AS STRING) AS STRING
             LOCAL fromDir := System.IO.Path.GetDirectoryName( ;
                                 System.IO.Path.GetFullPath(cFromFile)) AS STRING
             LOCAL toFull  := System.IO.Path.GetFullPath(cToFile)       AS STRING
@@ -669,21 +729,60 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             RETURN toFull
 
+        /// <summary>Resolves the physical path of a registered catalog table relative to its database file.</summary>
+        PUBLIC STATIC METHOD ResolveTablePath(oDatabase AS DbcDatabase, oTable AS DbcTable, cFallbackName AS STRING) AS STRING
+            IF oDatabase == NULL_OBJECT
+                RETURN cFallbackName
+            ENDIF
+            LOCAL cDbcDir := System.IO.Path.GetDirectoryName(oDatabase:FileName) AS STRING
+            LOCAL cTablePath := oTable?:Path AS STRING
+            IF String.IsNullOrEmpty(cTablePath)
+                RETURN System.IO.Path.GetFullPath(System.IO.Path.Combine(cDbcDir, cFallbackName + ".DBF"))
+            ENDIF
+            IF !System.IO.Path.IsPathRooted(cTablePath)
+                RETURN System.IO.Path.GetFullPath(System.IO.Path.Combine(cDbcDir, cTablePath))
+            ENDIF
+            RETURN System.IO.Path.GetFullPath(cTablePath)
+
+        /// <summary>Builds catalog write-rule properties (DEFAULT / CHECK / ERROR text).</summary>
+        PUBLIC STATIC METHOD BuildWriteRuleProperties(defaultValue AS STRING, rule AS STRING, ruleText AS STRING) AS DatabasePropertyCollection
+            IF String.IsNullOrWhiteSpace(defaultValue) .AND. String.IsNullOrWhiteSpace(rule)
+                RETURN NULL
+            ENDIF
+            VAR properties := DatabasePropertyCollection{}
+            IF !String.IsNullOrWhiteSpace(defaultValue)
+                properties:Add(DatabasePropertyType.DefaultValue, defaultValue)
+            ENDIF
+            IF !String.IsNullOrWhiteSpace(rule)
+                properties:Add(DatabasePropertyType.RuleExpression, rule)
+                IF !String.IsNullOrWhiteSpace(ruleText)
+                    properties:Add(DatabasePropertyType.RuleText, ruleText)
+                ENDIF
+            ENDIF
+            RETURN properties
+
+        /// <summary>Builds table-level catalog properties including primary key and record rules.</summary>
+        PUBLIC STATIC METHOD BuildTableCatalogProperties(primaryKeyTag AS STRING, recordRules AS DatabasePropertyCollection) AS DatabasePropertyCollection
+            IF String.IsNullOrWhiteSpace(primaryKeyTag)
+                RETURN recordRules
+            ENDIF
+            VAR properties := IIF(recordRules != NULL, recordRules, DatabasePropertyCollection{})
+            properties:Add(DatabasePropertyType.Class, (BYTE)1)
+            properties:Add(DatabasePropertyType.PrimaryKey, primaryKeyTag)
+            RETURN properties
+
+        /// <summary>Builds catalog properties for a persistent foreign-key relationship.</summary>
+        PUBLIC STATIC METHOD BuildRelationCatalogProperties(childTag AS STRING, parentTableName AS STRING, parentTag AS STRING) AS DatabasePropertyCollection
+            VAR properties := DatabasePropertyCollection{}
+            properties:Add(DatabasePropertyType.RelatedChild, childTag:ToLowerInvariant())
+            properties:Add(DatabasePropertyType.RelatedTable, parentTableName:ToLowerInvariant())
+            properties:Add(DatabasePropertyType.RelatedTag, parentTag:ToLowerInvariant())
+            RETURN properties
+
         /// <summary>
         /// Implements VFP <c>REMOVE TABLE TableName [DELETE] [RECYCLE]</c>.
         /// Unlinks an existing table from the active database.
         /// </summary>
-        /// <param name="cName">
-        /// Logical name (OBJECTNAME in the DBC) of the table to remove.
-        /// </param>
-        /// <param name="lDelete">
-        /// When <c>.T.</c>, delete the .DBF file (and companion .FPT/.CDX) from disk.
-        /// </param>
-        /// <param name="lRecycle">
-        /// When <c>.T.</c>, move the file to the Recycle Bin instead of deleting.
-        /// <note>Currently treated the same as <paramref name="lDelete"/> (shell API not yet implemented).</note>
-        /// </param>
-        /// <returns><c>.T.</c> on success; <c>.F.</c> otherwise.</returns>
         STATIC METHOD RemoveTable(cName AS STRING, lDelete AS LOGIC, lRecycle AS LOGIC) AS LOGIC
             DbTransactionManager.ThrowIfInTransaction("REMOVE TABLE")
             LOCAL oActiveDbc := DbcManager.ActiveDatabase AS DbcDatabase
@@ -708,65 +807,63 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN FALSE
             ENDIF
 
-            // Determine physical .DBF path (needed for backlink zeroing and optional deletion)
-            LOCAL cDbfPath := oTable:Path AS STRING
-            IF String.IsNullOrEmpty(cDbfPath)
-                // Path not stored in DBC — fall back to: same directory as DBC, same name as table
-                cDbfPath := System.IO.Path.Combine( ;
-                    System.IO.Path.GetDirectoryName(oActiveDbc:FileName), ;
-                    cName + ".DBF")
-            ELSEIF !System.IO.Path.IsPathRooted(cDbfPath)
-                cDbfPath := System.IO.Path.Combine( ;
-                    System.IO.Path.GetDirectoryName(oActiveDbc:FileName), ;
-                    cDbfPath)
-            ENDIF
-            cDbfPath := System.IO.Path.GetFullPath(cDbfPath)
+            LOCAL cDbfPath := ResolveTablePath(oActiveDbc, oTable, cName) AS STRING
+            LOCAL lOk := TRUE AS LOGIC
+            TRY
+                RunCatalogChange(oActiveDbc, { catalog, retired =>
+                    RetireCatalogRecords(catalog, nTableId, retired)
+                    oActiveDbc:Reload()
+                })
+            CATCH failure AS Error
+                Fail(failure)
+                RETURN FALSE
+            END TRY
 
-            // ── Remove Table + all child records from the DBC ──────────────────
-            LOCAL lOk := DbcManager._RemoveObjectRecords(oActiveDbc, nTableId) AS LOGIC
-
-            IF lOk
-                // ── Zero the backlink in the DBF header ────────────────────────
-                IF System.IO.File.Exists(cDbfPath)
+            // ── Zero the backlink in the DBF header ────────────────────────
+            IF System.IO.File.Exists(cDbfPath)
+                LOCAL savedArea := RuntimeState.CurrentWorkarea AS DWORD
+                TRY
                     IF CoreDb.UseArea(TRUE, "DBFVFP", cDbfPath, "_REMTBL_", FALSE, FALSE)
                         LOCAL nArea := RuntimeState.Workareas:CurrentWorkarea:Area AS DWORD
-                        LOCAL oRddVal := NULL AS OBJECT
-                        IF CoreDb.Info(DBI_RDD_OBJECT, REF oRddVal) .AND. oRddVal IS IVfpLinked VAR vfp
-                            vfp:WriteBacklink("")           // zero = free table again
-                            IF vfp IS IRdd VAR rdd
-                                rdd:Flush()
-                            ENDIF
-                        ENDIF
-                        CoreDb.Select(nArea, OUT NULL)
-                        CoreDb.CloseArea()
-                    ENDIF
-
-                    // ── Optionally delete / recycle the .DBF and companions ────
-                    // TODO: RECYCLE should use Shell32 SHFileOperation to move to the
-                    //       Recycle Bin.  Until then it is treated the same as DELETE.
-                    IF lDelete .OR. lRecycle
-                        LOCAL cBase := System.IO.Path.Combine( ;
-                            System.IO.Path.GetDirectoryName(cDbfPath), ;
-                            System.IO.Path.GetFileNameWithoutExtension(cDbfPath)) AS STRING
                         TRY
-                            System.IO.File.Delete(cDbfPath)
-                            LOCAL cMemo := cBase + ".FPT" AS STRING
-                            IF System.IO.File.Exists(cMemo)
-                                System.IO.File.Delete(cMemo)
+                            LOCAL oRddVal := NULL AS OBJECT
+                            IF CoreDb.Info(DBI_RDD_OBJECT, REF oRddVal) .AND. oRddVal IS IDbCatalogLink VAR catalogLink
+                                catalogLink:ClearBacklink()
+                                IF catalogLink IS IRdd VAR rdd
+                                    rdd:Flush()
+                                ENDIF
                             ENDIF
-                            LOCAL cIdx := cBase + ".CDX" AS STRING
-                            IF System.IO.File.Exists(cIdx)
-                                System.IO.File.Delete(cIdx)
-                            ENDIF
-                        CATCH e AS Exception
-                            Fail(e)
-                            lOk := FALSE
+                        FINALLY
+                            CoreDb.Select(nArea, OUT NULL)
+                            CoreDb.CloseArea()
                         END TRY
                     ENDIF
-                ENDIF
+                FINALLY
+                    IF savedArea > 0
+                        CoreDb.Select(savedArea, OUT NULL)
+                    ENDIF
+                END TRY
 
-                // Reload the DBC in-memory cache
-                oActiveDbc:Reload()
+                // ── Optionally delete / recycle the .DBF and companions ────
+                IF lDelete .OR. lRecycle
+                    LOCAL cBase := System.IO.Path.Combine( ;
+                        System.IO.Path.GetDirectoryName(cDbfPath), ;
+                        System.IO.Path.GetFileNameWithoutExtension(cDbfPath)) AS STRING
+                    TRY
+                        System.IO.File.Delete(cDbfPath)
+                        LOCAL cMemo := cBase + ".FPT" AS STRING
+                        IF System.IO.File.Exists(cMemo)
+                            System.IO.File.Delete(cMemo)
+                        ENDIF
+                        LOCAL cIdx := cBase + ".CDX" AS STRING
+                        IF System.IO.File.Exists(cIdx)
+                            System.IO.File.Delete(cIdx)
+                        ENDIF
+                    CATCH e AS Exception
+                        Fail(e)
+                        lOk := FALSE
+                    END TRY
+                ENDIF
             ENDIF
             RETURN lOk
 
@@ -775,14 +872,15 @@ BEGIN NAMESPACE XSharp.RDD
         /// Changes the logical name (OBJECTNAME) of a table entry inside the DBC.
         /// The physical .DBF file is not renamed.
         /// </summary>
-        /// <param name="cOldName">Current logical name of the table in the DBC.</param>
-        /// <param name="cNewName">New logical name to assign.</param>
-        /// <returns><c>.T.</c> on success; <c>.F.</c> otherwise.</returns>
         STATIC METHOD RenameTable(cOldName AS STRING, cNewName AS STRING) AS LOGIC
             DbTransactionManager.ThrowIfInTransaction("RENAME TABLE")
             LOCAL oActiveDbc := DbcManager.ActiveDatabase AS DbcDatabase
             IF oActiveDbc == NULL_OBJECT
                 Fail(Error{"RENAME TABLE: no active database (use SET DATABASE TO first)"})
+                RETURN FALSE
+            ENDIF
+            IF String.IsNullOrWhiteSpace(cNewName)
+                Fail(Error{"RENAME TABLE: new table name is required"})
                 RETURN FALSE
             ENDIF
 
@@ -791,86 +889,90 @@ BEGIN NAMESPACE XSharp.RDD
                 Fail(Error{"RENAME TABLE: table '" + cOldName + "' not found in active database"})
                 RETURN FALSE
             ENDIF
-            LOCAL nTableId := (INT) oTable:ObjectID AS INT
-
-            // Find the Table record in the DBC by ObjectID and update OBJECTNAME
-            LOCAL lOk := DbcManager.DoForDatabase({ =>
-                LOCAL nOld AS DWORD
-                CoreDb.Select(oActiveDbc:Area, OUT nOld)
-                CoreDb.GoTop()
-                LOCAL lFound := FALSE AS LOGIC
-                DO WHILE ! CoreDb.Eof()
-                    LOCAL oId := NULL AS OBJECT
-                    CoreDb.FieldGet(DbcObject.POS_OBJECTID, REF oId)
-                    IF (INT) oId == nTableId
-                        CoreDb.FieldPut(DbcObject.POS_OBJECTNAME, (OBJECT) cNewName)
-                        lFound := TRUE
-                        EXIT
-                    ENDIF
-                    CoreDb.Skip(1)
-                ENDDO
-                IF lFound
-                    CoreDb.Commit()
-                ENDIF
-                CoreDb.Select(nOld, OUT NULL)
-                RETURN lFound
-                }) AS LOGIC
-
-            IF lOk
-                oActiveDbc:Reload()
+            LOCAL oConflict := oActiveDbc:FindTable(cNewName) AS DbcTable
+            IF oConflict != NULL_OBJECT .AND. oConflict:ObjectID != oTable:ObjectID
+                Fail(Error{"RENAME TABLE: table '" + cNewName + "' already exists in active database"})
+                RETURN FALSE
             ENDIF
-            RETURN lOk
+            LOCAL nTableId := (INT) oTable:ObjectID AS INT
+            LOCAL lFound := FALSE AS LOGIC
+            TRY
+                RunCatalogChange(oActiveDbc, { catalog, retired =>
+                    FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
+                        IF !catalog:GoTo(recno)
+                            THROW Error{"Could not read the database catalog"}
+                        ENDIF
+                        IF !catalog:Deleted .AND. (INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) == nTableId
+                            IF !catalog:PutValue((INT)DbcObject.POS_OBJECTNAME, (OBJECT)cNewName)
+                                THROW Error{"Could not update database table name"}
+                            ENDIF
+                            lFound := TRUE
+                            EXIT
+                        ENDIF
+                    NEXT
+                    IF lFound
+                        IF !catalog:Flush()
+                            THROW Error{"Could not flush renamed database table"}
+                        ENDIF
+                        oActiveDbc:Reload()
+                    ENDIF
+                })
+                RETURN lFound
+            CATCH failure AS Error
+                Fail(failure)
+                RETURN FALSE
+            END TRY
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcManager.FindDatabase/*" />
         STATIC METHOD FindDatabase(cFileName as STRING) AS DbcDatabase
             LOCAL normalizedFileName := System.IO.Path.GetFullPath(cFileName) AS STRING
-            FOREACH var oDb in Databases
-                IF String.Compare(System.IO.Path.GetFullPath(oDb:FileName), normalizedFileName, TRUE) == 0
-                    RETURN oDb
-                ENDIF
-            NEXT
+            BEGIN LOCK _syncRoot
+                FOREACH VAR oDb IN _databases
+                    IF String.Compare(System.IO.Path.GetFullPath(oDb:FileName), normalizedFileName, TRUE) == 0
+                        RETURN oDb
+                    ENDIF
+                NEXT
+            END LOCK
             RETURN NULL_OBJECT
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcManager.FindDatabaseByName/*" />
         STATIC METHOD FindDatabaseByName(cName as STRING) AS DbcDatabase
-            FOREACH var oDb in Databases
-                IF String.Compare(oDb:Name, cName, TRUE) == 0
-                    RETURN oDb
-                ENDIF
-            NEXT
+            BEGIN LOCK _syncRoot
+                FOREACH VAR oDb IN _databases
+                    IF String.Compare(oDb:Name, cName, TRUE) == 0
+                        RETURN oDb
+                    ENDIF
+                NEXT
+            END LOCK
             RETURN NULL_OBJECT
 
         [DebuggerStepThroughAttribute];
         INTERNAL STATIC METHOD DoForDatabase<T>(action AS @@Func<T>) AS T
-            LOCAL old as DataSession
-            old := RuntimeState.Workareas
-            if old != DbcDataSession
-                RuntimeState.SetDataSession(DbcDataSession)
-            ENDIF
-            TRY
-                RETURN action()
-            CATCH e AS Error
-                Fail(e)
-            FINALLY
+            BEGIN LOCK _syncRoot
+                LOCAL old AS DataSession
+                old := RuntimeState.Workareas
                 IF old != DbcDataSession
-                    RuntimeState.SetDataSession(old)
+                    RuntimeState.SetDataSession(DbcDataSession)
                 ENDIF
-            END TRY
-            RETURN DEFAULT(T)
+                TRY
+                    RETURN action()
+                CATCH e AS Error
+                    Fail(e)
+                FINALLY
+                    IF old != DbcDataSession
+                        RuntimeState.SetDataSession(old)
+                    ENDIF
+                END TRY
+                RETURN DEFAULT(T)
+            END LOCK
 
         INTERNAL STATIC METHOD Fail(e AS Exception) AS VOID
             RuntimeState.LastRddError := e
 
         STATIC METHOD Activate(oDbc as DbcDatabase) AS DbcDatabase
-            LOCAL old as DbcDatabase
+            LOCAL old AS DbcDatabase
             old := ActiveDatabase
-            IF old != NULL_OBJECT
-                old:Active := FALSE
-            ENDIF
             ActiveDatabase := oDbc
-            IF oDbc != NULL_OBJECT
-                oDbc:Active := TRUE
-            ENDIF
             RETURN old
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcManager.CreateDatabase/*" />
@@ -881,49 +983,55 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             LOCAL created AS LOGIC
             created := DbcManager.DoForDatabase({ =>
-                LOCAL lOk as LOGIC
-                LOCAL lOpen AS LOGIC
-                LOCAL cIndex as STRING
+                LOCAL lOk AS LOGIC
+                LOCAL lOpen := FALSE AS LOGIC
+                LOCAL cIndex AS STRING
                 cIndex := System.IO.Path.ChangeExtension(cFileName, ".DCX")
                 IF System.IO.File.Exists(cIndex)
                     System.IO.File.Delete(cIndex)
                 ENDIF
-                var old := RuntimeState.MemoBlockSize
-                RuntimeState.MemoBlockSize := 64
-                lOk := CoreDb.Create(cFileName, DbcStructure, "DBFVFP",TRUE,"XXDBCXX","",FALSE, FALSE)
-                RuntimeState.MemoBlockSize := old
-                IF lOk
-                    lOk := CoreDb.UseArea(TRUE, "DBFVFP",cFileName, "", FALSE,FALSE)
-                ENDIF
-                lOpen := lOk
-                cIndex := System.IO.Path.ChangeExtension(cFileName, ".DCX")
-                local oInfo as DbOrderCondInfo
-                oInfo := DbOrderCondInfo{}
-                oInfo:ForExpression := ".NOT. DELETED()"
-                IF lOk
-                    CoreDb.OrdCondSet(oInfo)
-                    lOk := CoreDb.OrdCreate(cIndex, DbcObject.OBJECTNAME_ORDER,DbcObject.OBJECTNAME_EXPR, NULL, FALSE,oInfo)
-                ENDIF
-                IF lOk
-                    CoreDb.OrdCondSet(oInfo)
-                    lOk := CoreDb.OrdCreate(cIndex, DbcObject.OBJECTTYPE_ORDER,DbcObject.OBJECTTYPE_EXPR, NULL, FALSE, oInfo)
-                ENDIF
-                IF lOk
-                    _writeRecord(<OBJECT>{1,1,"Database","Database"})
-                    var props := DatabasePropertyCollection{}
-                    props:Add(DatabasePropertyType.Version, 10)
-                    props:Add(DatabasePropertyType.Comment,"This database was created with X#")
-                    CoreDb.FieldPutBytes(5, props:SaveToMemo())
-                    _writeRecord(<OBJECT>{2,1,"Database","TransactionLog"})
-                    _writeRecord(<OBJECT>{3,1,"Database","StoredProceduresSource"})
-                    _writeRecord(<OBJECT>{4,1,"Database","StoredProceduresObject"})
-                    _writeRecord(<OBJECT>{5,1,"Database","StoredProceduresDependencies"})
-                    CoreDb.Commit()
-                ENDIF
-                IF lOpen
-                    CoreDb.CloseArea()
-                ENDIF
-                RETURN lOk
+                VAR old := RuntimeState.MemoBlockSize
+                TRY
+                    RuntimeState.MemoBlockSize := 64
+                    lOk := CoreDb.Create(cFileName, DbcStructure, "DBFVFP", TRUE, "XXDBCXX", "", FALSE, FALSE)
+                FINALLY
+                    RuntimeState.MemoBlockSize := old
+                END TRY
+                TRY
+                    IF lOk
+                        lOk := CoreDb.UseArea(TRUE, "DBFVFP", cFileName, "", FALSE, FALSE)
+                    ENDIF
+                    lOpen := lOk
+                    cIndex := System.IO.Path.ChangeExtension(cFileName, ".DCX")
+                    LOCAL oInfo AS DbOrderCondInfo
+                    oInfo := DbOrderCondInfo{}
+                    oInfo:ForExpression := ".NOT. DELETED()"
+                    IF lOk
+                        CoreDb.OrdCondSet(oInfo)
+                        lOk := CoreDb.OrdCreate(cIndex, DbcObject.OBJECTNAME_ORDER, DbcObject.OBJECTNAME_EXPR, NULL, FALSE, oInfo)
+                    ENDIF
+                    IF lOk
+                        CoreDb.OrdCondSet(oInfo)
+                        lOk := CoreDb.OrdCreate(cIndex, DbcObject.OBJECTTYPE_ORDER, DbcObject.OBJECTTYPE_EXPR, NULL, FALSE, oInfo)
+                    ENDIF
+                    IF lOk
+                        _writeRecord(<OBJECT>{1, 1, "Database", "Database"})
+                        VAR props := DatabasePropertyCollection{}
+                        props:Add(DatabasePropertyType.Version, 10)
+                        props:Add(DatabasePropertyType.Comment, "This database was created with X#")
+                        CoreDb.FieldPutBytes(5, props:SaveToMemo())
+                        _writeRecord(<OBJECT>{2, 1, "Database", "TransactionLog"})
+                        _writeRecord(<OBJECT>{3, 1, "Database", "StoredProceduresSource"})
+                        _writeRecord(<OBJECT>{4, 1, "Database", "StoredProceduresObject"})
+                        _writeRecord(<OBJECT>{5, 1, "Database", "StoredProceduresDependencies"})
+                        CoreDb.Commit()
+                    ENDIF
+                    RETURN lOk
+                FINALLY
+                    IF lOpen
+                        CoreDb.CloseArea()
+                    ENDIF
+                END TRY
                 })
             IF !created
                 RETURN FALSE
@@ -969,7 +1077,7 @@ BEGIN NAMESPACE XSharp.RDD
     [DebuggerDisplay("{ObjectType,nq} {Name}")];
     CLASS DbcDatabase INHERIT DbcObject
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcDatabase.Active/*" />
-        PROPERTY Active         AS LOGIC AUTO
+        PROPERTY Active         AS LOGIC GET Object.ReferenceEquals(DbcManager.ActiveDatabase, SELF)
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcDatabase.Area/*" />
         PROPERTY Area           AS DWORD AUTO
         /// <include file="XSharp.Core.Docs.xml" path="doc/DbcDatabase.Name/*" />
@@ -999,7 +1107,6 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:Name           := cName
             SELF:FileName       := cFileName
             SELF:Area           := nArea
-            SELF:Active         := FALSE
             RETURN
 
 
@@ -1065,19 +1172,19 @@ BEGIN NAMESPACE XSharp.RDD
         OVERRIDE METHOD GetData() AS VOID
             var aChildren := SELF:LoadChildren(SELF:Area)
             FOREACH var oChild in aChildren
-                IF oChild is DbcTable VAR oTable
-                    _tables:Add(oChild:ObjectName, oTable)
-                ELSEIF oChild is DbcView VAR oView
-                    _views:Add(oChild:ObjectName, oView)
-                ELSEIF oChild is DbcConnection VAR oConn
-                    _connections:Add(oChild:ObjectName, oConn)
-                ELSEIF oChild is DbcObject
+                IF oChild IS DbcTable VAR oTable
+                    _tables[oChild:ObjectName] := oTable
+                ELSEIF oChild IS DbcView VAR oView
+                    _views[oChild:ObjectName] := oView
+                ELSEIF oChild IS DbcConnection VAR oConn
+                    _connections[oChild:ObjectName] := oConn
+                ELSEIF oChild IS DbcObject
                     IF oChild:ObjectName == NAME_DATABASE
                         SELF:Properties := oChild:Properties
                         SELF:ObjectName := oChild:ObjectName
                         SELF:ObjectType := oChild:ObjectType
                     ELSE
-                        _other:Add(oChild:ObjectName, oChild)
+                        _other[oChild:ObjectName] := oChild
                     ENDIF
                 ENDIF
             NEXT
@@ -1213,15 +1320,14 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_loaded    := FALSE
 
         OVERRIDE METHOD GetData() AS VOID
-            IF ! self:_loaded
-                var aChildren := SELF:LoadChildren(Database:Area)
-                FOREACH var oChild in aChildren
-                    IF oChild is DbcField VAR oField
+            IF ! SELF:_loaded
+                VAR aChildren := SELF:LoadChildren(Database:Area)
+                FOREACH VAR oChild IN aChildren
+                    IF oChild IS DbcField VAR oField
                         Fields:Add(oField)
-                    ELSE
-                        NOP
                     ENDIF
                 NEXT
+                SELF:_loaded := TRUE
             ENDIF
             RETURN
     END CLASS
@@ -1390,32 +1496,36 @@ BEGIN NAMESPACE XSharp.RDD
 
 
         METHOD LoadChildren (nArea as DWORD) AS IList<DbcObject>
-            RETURN DbcManager.DoForDatabase( { =>
-                LOCAL nOld as DWORD
-                LOCAL lOk as LOGIC
+            RETURN DbcManager.DoForDatabase({ =>
+                LOCAL lOk AS LOGIC
                 VAR aChildren := List<DbcObject>{}
-                lOk := CoreDb.Select(nArea, OUT nOld)
-                lOk := CoreDb.OrdSetFocus(NULL, OBJECTTYPE_ORDER)
-                lOk := CoreDb.Seek(SELF:ObjectKey,FALSE,FALSE)
-                IF lOk
-                    DO WHILE ! CoreDb.Eof()
-                        VAR iValue := (INT) SELF:ReadField(POS_PARENTID)
-                        IF iValue != SELF:ObjectID
-                            EXIT
-                        ENDIF
-                        IF ! CoreDb.Deleted()
-                            var oChild := SELF:ReadChild()
-                            IF oChild != NULL_OBJECT
-                                oChild:Read()
-                                oChild:Parent := SELF
-                                aChildren:Add(oChild)
+                lOk := CoreDb.Select(nArea, OUT VAR nOld)
+                TRY
+                    lOk := CoreDb.OrdSetFocus(NULL, OBJECTTYPE_ORDER)
+                    lOk := CoreDb.Seek(SELF:ObjectKey, FALSE, FALSE)
+                    IF lOk
+                        DO WHILE ! CoreDb.Eof()
+                            VAR iValue := (INT) SELF:ReadField(POS_PARENTID)
+                            IF iValue != SELF:ObjectID
+                                EXIT
                             ENDIF
-                        ENDIF
-                        CoreDb.Skip(1)
-                    ENDDO
-                ENDIF
-                CoreDb.Select(nOld, OUT NULL)
-                RETURN aChildren
+                            IF ! CoreDb.Deleted()
+                                VAR oChild := SELF:ReadChild()
+                                IF oChild != NULL_OBJECT
+                                    oChild:Read()
+                                    oChild:Parent := SELF
+                                    aChildren:Add(oChild)
+                                ENDIF
+                            ENDIF
+                            CoreDb.Skip(1)
+                        ENDDO
+                    ENDIF
+                    RETURN aChildren
+                FINALLY
+                    IF nOld > 0
+                        CoreDb.Select(nOld, OUT NULL)
+                    ENDIF
+                END TRY
                 })
 
 
@@ -1539,7 +1649,18 @@ STATIC CLASS XSharp.RDD.Dbc
     RETURN FALSE
 
     STATIC METHOD Close(lAll AS LOGIC) AS LOGIC
-        // todo: close all DBC files.
+        IF lAll
+            LOCAL lOk := TRUE AS LOGIC
+            FOREACH VAR oDb IN DbcManager.Databases
+                lOk := DbcManager.Close(oDb:Name) .AND. lOk
+            NEXT
+            DbcManager.Activate(NULL_OBJECT)
+            RETURN lOk
+        ENDIF
+        VAR active := DbcManager.ActiveDatabase
+        IF active != NULL_OBJECT
+            RETURN DbcManager.Close(active:Name)
+        ENDIF
         RETURN TRUE
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/Dbc.Close/*" />

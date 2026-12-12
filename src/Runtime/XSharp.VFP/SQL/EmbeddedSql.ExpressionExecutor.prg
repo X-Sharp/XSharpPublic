@@ -99,16 +99,6 @@ INTERNAL CLASS SqlSubqueryResultStore
         SELF:_results := Dictionary<SqlSubqueryExpressionContext, SqlSubqueryResult>{}
         RETURN
 
-    INTERNAL PROPERTY HasDecorrelatedEvaluators AS LOGIC GET SELF:ComputeHasDecorrelatedEvaluators()
-
-    PRIVATE METHOD ComputeHasDecorrelatedEvaluators() AS LOGIC
-        FOREACH VAR result IN SELF:_results:Values
-            IF result:HasDecorrelatedEvaluator
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
     INTERNAL METHOD GetOrCreate(expression AS SqlSubqueryExpressionContext) AS SqlSubqueryResult
         IF !SELF:_results:TryGetValue(expression, OUT VAR result)
             result := SqlSubqueryResult{}
@@ -257,9 +247,6 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
     INTERNAL STATIC METHOD CompilePredicate(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
         RETURN CompilePredicateNode(expression, context)
-
-    INTERNAL STATIC METHOD ContainsNullSensitiveExpression(expression AS SqlExpressionContext) AS LOGIC
-        RETURN SqlExpressionAnalysis.Analyze(expression):ContainsNullSensitiveOperation
 
     PRIVATE STATIC METHOD IsSourceTableColumn(nameExpr AS SqlNameExpressionContext, ;
         selectCtx AS FoxSelectContext, context AS SqlExpressionEvaluationContext) AS LOGIC
@@ -750,10 +737,10 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL FieldRdd AS IRdd
     INTERNAL FieldPosition AS DWORD
     INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
-    PRIVATE _argBuffer AS USUAL[]
+    PRIVATE _argBufferSize AS INT
 
     INTERNAL METHOD InitializeArgumentBuffer(size AS INT) AS VOID
-        SELF:_argBuffer := USUAL[]{size}
+        SELF:_argBufferSize := size
         RETURN
 
     INTERNAL UseSqlComparison := TRUE AS LOGIC
@@ -1093,7 +1080,7 @@ INTERNAL CLASS SqlExpressionPlan
             THROW Error{"SQL function expression has no function token"}
         ENDIF
         IF SELF:ValueEvaluator != NULL
-            VAR arguments := SELF:_argBuffer
+            VAR arguments := USUAL[]{IIF(SELF:_argBufferSize > 0, SELF:_argBufferSize, SELF:Items:Count)}
             FOR LOCAL argumentIndex := 0 AS INT TO SELF:Items:Count - 1
                 arguments[argumentIndex + 1] := SELF:Items[argumentIndex]:Value()
             NEXT
@@ -1118,7 +1105,7 @@ INTERNAL CLASS SqlExpressionPlan
 
     PRIVATE METHOD EvaluateMacroOperation() AS USUAL
         IF SELF:ValueEvaluator != NULL
-            VAR arguments := SELF:_argBuffer
+            VAR arguments := USUAL[]{IIF(SELF:Kind == SqlExpressionPlanKind.Prefix, 1, 2)}
             arguments[1] := SELF:Left:Value()
             IF SELF:Kind != SqlExpressionPlanKind.Prefix
                 arguments[2] := SELF:Right:Value()
@@ -1194,7 +1181,7 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN MembershipState(candidate, SELF:GetSubqueryValues("IN"), SELF:Negated, TRUE)
             ENDIF
             // Evaluate every list argument exactly once, in source order.
-            VAR values := SELF:_argBuffer
+            VAR values := USUAL[]{SELF:Items:Count}
             FOR LOCAL i := 0 AS INT TO SELF:Items:Count - 1
                 values[i + 1] := SELF:Items[i]:Value()
             NEXT

@@ -17,10 +17,8 @@ BEGIN NAMESPACE XSharp.Data.Query
 /// Saves and restores RuntimeState.CurrentWorkarea across a TRY/FINALLY scope
 /// using direct DWORD assignment without CLIPPER dispatch or workarea locks.
 /// </summary>
-INTERNAL STRUCTURE SqlWorkAreaScope
+INTERNAL STRUCTURE SqlWorkAreaScope IMPLEMENTS IDisposable
     PRIVATE _savedArea AS DWORD
-
-    INTERNAL PROPERTY SavedArea AS DWORD GET SELF:_savedArea
 
     INTERNAL STATIC METHOD Capture() AS SqlWorkAreaScope
         LOCAL scope := SqlWorkAreaScope{} AS SqlWorkAreaScope
@@ -49,6 +47,10 @@ INTERNAL STRUCTURE SqlWorkAreaScope
         IF SELF:_savedArea > 0 .AND. RuntimeState.CurrentWorkarea != SELF:_savedArea
             RuntimeState.CurrentWorkarea := SELF:_savedArea
         ENDIF
+        RETURN
+
+    PUBLIC METHOD Dispose() AS VOID
+        SELF:Restore()
         RETURN
 END STRUCTURE
 
@@ -125,7 +127,7 @@ INTERNAL STATIC CLASS SqlWorkarea
             RETURN FALSE
         ENDIF
         IF rdd IS Workarea VAR wa
-            RETURN wa:FilterInfo == NULL .OR. !wa:FilterInfo:Active
+            RETURN !wa:HasActiveFilter
         ENDIF
         LOCAL filterObj := rdd:Info(DBI_DBFILTER, NULL) AS OBJECT
         RETURN filterObj == NULL .OR. String.IsNullOrWhiteSpace(filterObj:ToString())

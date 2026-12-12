@@ -23,10 +23,10 @@ BEGIN NAMESPACE XSharp.RDD
 [DebuggerDisplay("DBF ({Alias,nq})")];
 PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 #region STATIC properties and fields
-    STATIC PROTECT _Extension := ".DBF" AS STRING
     STATIC PRIVATE  culture := System.Globalization.CultureInfo.InvariantCulture AS CultureInfo
 
 #endregion
+    PROTECT _Extension      := ".DBF" AS STRING
     PROTECT _oStream        AS FileStream
     PROTECT _RelInfoPending AS DbRelInfo
 
@@ -2158,10 +2158,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             IF SELF:_FileName != NULL
                 oResult := System.IO.Path.GetExtension(SELF:_FileName)
             ELSE
-                oResult := _Extension
+                oResult := SELF:_Extension
             ENDIF
             IF oNewValue IS STRING
-                _Extension := (STRING) oNewValue
+                SELF:_Extension := (STRING) oNewValue
             ENDIF
 
         CASE DbInfo.DBI_SHARED

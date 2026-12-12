@@ -266,12 +266,109 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         RETURN NULL
 
+    INTERNAL STATIC METHOD TryPrepareEqualitySeekForField(oRdd AS IRdd, fieldPos AS INT, rawValue AS OBJECT, ;
+        orderNumber AS LONG, exactEquality AS LOGIC, normalizedKey OUT OBJECT) AS SqlSeekValueStatus
+        normalizedKey := NULL
+        IF oRdd == NULL .OR. fieldPos <= 0 .OR. !SqlIndexHelper.SupportsBinaryKeyOptimization(oRdd)
+            RETURN SqlSeekValueStatus.Unsupported
+        ENDIF
+        VAR fieldInfo := oRdd:GetField(fieldPos)
+        IF fieldInfo == NULL
+            RETURN SqlSeekValueStatus.Unsupported
+        ENDIF
+        VAR meta := SqlIndexFieldMetadata{}
+        meta:FieldPosition := fieldPos
+        meta:FieldType := IIF(String.IsNullOrEmpty(fieldInfo:FieldTypeStr), "", fieldInfo:FieldTypeStr:Substring(0, 1):ToUpperInvariant())
+        meta:FieldLength := fieldInfo:Length
+        meta:NullableField := fieldInfo:Flags:HasFlag(DBFFieldFlags.Nullable)
+        meta:BinaryField := fieldInfo:Flags:HasFlag(DBFFieldFlags.Binary)
+        LOCAL unusedInclusive := FALSE AS LOGIC
+        RETURN TryPrepareSeekValue(meta, rawValue, IIF(exactEquality, XTokenType.EEQ, XTokenType.EQ), ;
+            orderNumber, FALSE, OUT normalizedKey, REF unusedInclusive)
+
+    PRIVATE STATIC METHOD TryEvaluateLiteralFast(expression AS SqlExpressionContext, value OUT OBJECT, isNullValue OUT LOGIC) AS LOGIC
+        value := NULL
+        isNullValue := FALSE
+        LOCAL unwrapped := UnwrapParentheses(expression) AS SqlExpressionContext
+        IF unwrapped IS SqlLiteralExpressionContext VAR literal .AND. literal:Token != NULL
+            VAR tok := literal:Token
+            SWITCH tok:Type
+            CASE XTokenType.NULL
+                isNullValue := TRUE
+                RETURN TRUE
+            CASE XTokenType.TRUE_CONST
+                value := TRUE
+                RETURN TRUE
+            CASE XTokenType.FALSE_CONST
+                value := FALSE
+                RETURN TRUE
+            CASE XTokenType.NUMERIC_CONST
+                VAR text := tok:Text
+                IF Int32.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, OUT VAR intVal)
+                    value := intVal
+                    RETURN TRUE
+                ENDIF
+                IF Double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, OUT VAR dblVal)
+                    value := dblVal
+                    RETURN TRUE
+                ENDIF
+                RETURN FALSE
+            CASE XTokenType.STRING_CONST
+                VAR raw := tok:Text
+                IF raw != NULL .AND. raw:Length >= 2
+                    LOCAL quoteChar := raw[0] AS CHAR
+                    LOCAL startIdx := 1 AS INT
+                    IF (quoteChar == c'N' .OR. quoteChar == c'n') .AND. raw:Length >= 3 .AND. raw[1] == c'\''
+                        quoteChar := c'\''
+                        startIdx := 2
+                    ENDIF
+                    IF (quoteChar == c'\'' .OR. quoteChar == c'"') .AND. raw[raw:Length - 1] == quoteChar
+                        VAR inner := raw:Substring(startIdx, raw:Length - startIdx - 1)
+                        IF quoteChar == c'\'' .AND. inner:IndexOf("''", StringComparison.Ordinal) >= 0
+                            inner := inner:Replace("''", "'")
+                        ELSEIF quoteChar == c'"' .AND. inner:IndexOf(e"\"\"", StringComparison.Ordinal) >= 0
+                            inner := inner:Replace(e"\"\"", e"\"")
+                        ENDIF
+                        value := inner
+                        RETURN TRUE
+                    ENDIF
+                ENDIF
+                RETURN FALSE
+            END SWITCH
+        ELSEIF unwrapped IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op != NULL .AND. ;
+               (prefix:Op:Type == XTokenType.MINUS .OR. prefix:Op:Type == XTokenType.PLUS)
+            IF TryEvaluateLiteralFast(prefix:Expr, OUT VAR innerVal, OUT VAR innerNull) .AND. !innerNull
+                IF innerVal IS LONG VAR iVal
+                    value := IIF(prefix:Op:Type == XTokenType.MINUS, -iVal, iVal)
+                    RETURN TRUE
+                ELSEIF innerVal IS REAL8 VAR dVal
+                    value := IIF(prefix:Op:Type == XTokenType.MINUS, -dVal, dVal)
+                    RETURN TRUE
+                ENDIF
+            ENDIF
+        ELSEIF unwrapped IS SqlNameExpressionContext VAR nameExpr .AND. ;
+               String.Equals(nameExpr:Table, "M", StringComparison.OrdinalIgnoreCase) .AND. ;
+               !String.IsNullOrEmpty(nameExpr:Name)
+            IF XSharp.MemVar.TryGet(nameExpr:Name, OUT VAR memVal)
+                IF IsNil(memVal) .OR. memVal:IsNull .OR. (OBJECT)memVal == NULL
+                    isNullValue := TRUE
+                    RETURN TRUE
+                ENDIF
+                value := (OBJECT)memVal
+                RETURN TRUE
+            ENDIF
+        ENDIF
+        RETURN FALSE
+
     INTERNAL STATIC METHOD TryEvaluateIndexInvariant(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, value OUT OBJECT, isNullValue OUT LOGIC) AS LOGIC
         value := NULL
         isNullValue := FALSE
         IF !IsInvariantExpression(expression, tableAliases)
             RETURN FALSE
+        ENDIF
+        IF TryEvaluateLiteralFast(expression, OUT value, OUT isNullValue)
+            RETURN TRUE
         ENDIF
         TRY
             VAR evaluated := Evaluate(expression:ToResolvedString(tableAliases))
@@ -281,7 +378,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
             value := (OBJECT)evaluated
             RETURN TRUE
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN FALSE
         END TRY
 

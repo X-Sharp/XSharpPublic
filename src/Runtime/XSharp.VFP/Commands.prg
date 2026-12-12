@@ -281,7 +281,9 @@ FUNCTION __VfpRecallRecord() AS LOGIC
 FUNCTION __VfpAppendBlank() AS LOGIC
     RuntimeState.LastRddError := NULL
     VAR appended := DbAppend()
-    IF !appended .AND. RuntimeState.LastRddError IS XSharp.Error VAR error .AND. error:Gencode == XSharp.Gencode.EG_DATATYPE
+    IF !appended .AND. RuntimeState.LastRddError IS XSharp.Error VAR error .AND. ;
+       (error:Gencode == XSharp.Gencode.EG_DATATYPE .OR. ;
+        error:SubCode == 1539u .OR. error:SubCode == 1582u .OR. error:SubCode == 1583u .OR. error:SubCode == 1884u)
         THROW error
     ENDIF
     RETURN appended
@@ -289,7 +291,7 @@ FUNCTION __VfpAppendBlank() AS LOGIC
 /// <exclude/>
 FUNCTION __VfpEditRow(assignments AS System.Action) AS VOID
     VAR rdd := RuntimeState.Workareas:CurrentWorkarea
-    IF rdd IS XSharp.RDD.IVfpWriteRules VAR rules .AND. rules:HasWriteRules
+    IF rdd IS XSharp.RDD.IDbWriteRules VAR rules .AND. rules:HasWriteRules
         LOCAL ownsLock := rdd:Shared .AND. !(LOGIC)rdd:RecInfo(DBRI_LOCKED, NULL, NULL) AS LOGIC
         IF ownsLock
             DbAutoLock()

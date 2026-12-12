@@ -442,22 +442,25 @@ FUNCTION ASessions (ArrayName AS USUAL) AS DWORD
         THROW ArgumentException{cMessage}
     ENDIF
 
-    VAR sessions := XSharp.RDD.DataSession.Sessions
-    VAR nRows := (DWORD)sessions:Length
-
-    IF nRows == 0
+    // The current session is created lazily. The DBC manager also owns
+    // an internal session with ID zero, which must not appear in ASESSIONS.
+    IF XSharp.RuntimeState.DataSession == NULL_OBJECT
         RETURN 0
     ENDIF
-
-    aFoxArray:ReDim(nRows, 2)
-
-    LOCAL nIdx := 0 AS DWORD
-    FOREACH VAR oSession IN sessions
-        VAR nBase := (INT)(nIdx * 2)
-        aFoxArray:__SetElement(oSession:Id,   nBase)
-        aFoxArray:__SetElement(oSession:Name, nBase + 1)
-        nIdx += 1
+    VAR sessions := XSharp.RDD.DataSession.Sessions
+    VAR nRows := 0
+    FOREACH VAR session IN sessions
+        IF session:Id > 0
+            nRows++
+        ENDIF
     NEXT
-
-    RETURN nRows
+    aFoxArray:ReDim((DWORD)nRows)
+    VAR index := 0
+    FOREACH VAR session IN sessions
+        IF session:Id > 0
+            aFoxArray:__SetElement(session:Id, index)
+            index++
+        ENDIF
+    NEXT
+    RETURN (DWORD)nRows
 END FUNCTION

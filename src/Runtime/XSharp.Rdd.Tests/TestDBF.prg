@@ -1,4 +1,4 @@
-// TestDBF.prg
+﻿// TestDBF.prg
 // Created by    : fabri
 // Creation Date : 4/24/2018 5:21:57 PM
 // Created for   :
@@ -17,14 +17,14 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 	/// <summary>
 	/// The TestDBF class.
 	/// </summary>
-	CLASS TestDBF
+	CLASS TestDBF INHERIT RddTestFiles
 
 
 
 		[Fact, Trait("Dbf", "Open")];
 		METHOD OpenDBF() AS VOID
 			// CUSTNUM,N,5,0	FIRSTNAME,C,10	LASTNAME,C,10	ADDRESS,C,25	CITY,C,15	STATE,C,2	ZIP,C,5	PHONE,C,13	FAX,C,13
-			VAR dbInfo := DbOpenInfo{ "customer.DBF", "customer", 1, FALSE, FALSE }
+			VAR dbInfo := DbOpenInfo{ SELF:CustomerFile(), "customer", 1, FALSE, FALSE }
 			//
 			VAR myDBF := DBF{}
 			Assert.Equal( TRUE, myDBF:Open( dbInfo ) )
@@ -34,25 +34,25 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 
 		[Fact, Trait("Dbf", "Open")];
 		METHOD OpenDBFErr() AS VOID
-			VAR dbInfo := DbOpenInfo{ "noFile.DBF", "noFile", 1, FALSE, FALSE }
+			VAR dbInfo := DbOpenInfo{ SELF:TempFileName() + ".dbf", "noFile", 1, FALSE, FALSE }
 			//
 			VAR myDBF := DBF{}
 
-			Assert.Throws( typeof(XSharp.RDD.RddError), {=> myDBF:Open( dbInfo ) })
-			//
-			myDBF:Close()
+            TRY
+                Assert.Throws(TYPEOF(RddError), { => myDBF:Open(dbInfo) })
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "Close")];
 		METHOD CloseDBF() AS VOID
 			// CUSTNUM,N,5,0	FIRSTNAME,C,10	LASTNAME,C,10	ADDRESS,C,25	CITY,C,15	STATE,C,2	ZIP,C,5	PHONE,C,13	FAX,C,13
-			VAR dbInfo := DbOpenInfo{ "customer.DBF", "customer", 1, FALSE, FALSE }
+			VAR dbInfo := DbOpenInfo{ SELF:CustomerFile(), "customer", 1, FALSE, FALSE }
 			//
 			VAR myDBF := DBF{}
-			IF myDBF:Open( dbInfo )
-				// Should FAIL as currently no ClearScope, ClearRel, ...
-				Assert.Equal( TRUE, myDBF:Close() )
-			ENDIF
+            Assert.True(myDBF:Open(dbInfo))
+            Assert.True(myDBF:Close())
 			RETURN
 
 		[Fact, Trait("Dbf", "Fields")];
@@ -60,10 +60,11 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 			VAR fields := <STRING>{ "CUSTNUM", "FIRSTNAME", "LASTNAME","ADDRESS","CITY","STATE","ZIP", "PHONE", "FAX" }
 			//VAR types :=  <STRING>{ "N", "C", "C","C","C","C","C", "C", "C" }
 			// CUSTNUM,N,5,0	FIRSTNAME,C,10	LASTNAME,C,10	ADDRESS,C,25	CITY,C,15	STATE,C,2	ZIP,C,5	PHONE,C,13	FAX,C,13
-			VAR dbInfo := DbOpenInfo{ "customer.DBF", "customer", 1, FALSE, FALSE }
+			VAR dbInfo := DbOpenInfo{ SELF:CustomerFile(), "customer", 1, FALSE, FALSE }
 			//
 			VAR myDBF := DBF{}
-			IF myDBF:Open( dbInfo )
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
 				//
 				// Right number of Fields ?
 				Assert.Equal(Fields:Length, myDBF:FieldCount)
@@ -72,18 +73,20 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 					Assert.Equal( fields[i], myDBF:FieldName( i ) )
 				NEXT
 				//
-				myDBF:Close()
-			ENDIF
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "Fields")];
 		METHOD CheckFieldNames() AS VOID
 			VAR fields := <STRING>{ "CUSTNUM", "FIRSTNAME", "LASTNAME","ADDRESS","CITY","STATE","ZIP", "PHONE", "FAX" }
 			// CUSTNUM,N,5,0	FIRSTNAME,C,10	LASTNAME,C,10	ADDRESS,C,25	CITY,C,15	STATE,C,2	ZIP,C,5	PHONE,C,13	FAX,C,13
-			VAR dbInfo := DbOpenInfo{ "customer.DBF", "customer", 1, FALSE, FALSE }
+			VAR dbInfo := DbOpenInfo{ SELF:CustomerFile(), "customer", 1, FALSE, FALSE }
 			//
 			VAR myDBF := DBF{}
-			IF myDBF:Open( dbInfo )
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
 				//
 				// Right number of Fields ?
 				Assert.Equal(Fields:Length, myDBF:FieldCount)
@@ -92,8 +95,9 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 					Assert.Equal( i, myDBF:FieldIndex( fields[i] ) )
 				NEXT
 				//
-				myDBF:Close()
-			ENDIF
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "Fields")];
@@ -101,10 +105,11 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 			VAR fieldDefs := "CUSTNUM,N,5,0;FIRSTNAME,C,10,0;LASTNAME,C,10,0;ADDRESS,C,25,0;CITY,C,15,0;STATE,C,2,0;ZIP,C,5,0;PHONE,C,13,0;FAX,C,13,0"
 			VAR fields := fieldDefs:Split( ';' )
 			//
-			VAR dbInfo := DbOpenInfo{ "customer.DBF", "", 1, FALSE, FALSE }
+			VAR dbInfo := DbOpenInfo{ SELF:CustomerFile(), "", 1, FALSE, FALSE }
 			//
 			VAR myDBF := DBF{}
-			IF myDBF:Open( dbInfo )
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
 				//
 				// Right number of Fields ?
 				Assert.Equal(fields:Length, myDBF:FieldCount)
@@ -118,18 +123,20 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 					Assert.Equal( fieldInfo[DBS_NAME], myDBF:FieldInfo( i, DBS_ALIAS, NULL ) )
 				NEXT
 				//
-				myDBF:Close()
-			ENDIF
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "Fields")];
 		METHOD CheckFieldValue() AS VOID
 			VAR values := <OBJECT>{ 2, "Robert", "Evans","732 Johnson Street","New York","NY","11501", "(212)764-1246", "(212)764-1877" }
 			//
-			VAR dbInfo := DbOpenInfo{ "customer.DBF", "customer", 1, FALSE, FALSE }
+			VAR dbInfo := DbOpenInfo{ SELF:CustomerFile(), "customer", 1, FALSE, FALSE }
 			//
 			VAR myDBF := DBF{}
-			IF myDBF:Open( dbInfo )
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
 				//
 				FOR VAR i := 2 TO myDBF:FIELDCount
 					//
@@ -138,17 +145,19 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 					Assert.Equal( values[i], tmp:Trim() )
 				NEXT
 				//
-				myDBF:Close()
-			ENDIF
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "Append")];
 		METHOD CheckAppend() AS VOID
 			//
-			VAR dbInfo := DbOpenInfo{ "customer.DBF", "customer", 1, FALSE, FALSE }
+			VAR dbInfo := DbOpenInfo{ SELF:CustomerFile(), "customer", 1, FALSE, FALSE }
 			//
 			LOCAL myDBF := DBF{} AS DBF
-			IF myDBF:Open( dbInfo )
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
 				//
 				LOCAL nbrBefore := myDBF:RecCount AS DWORD
 				//
@@ -156,16 +165,18 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 				//
 				Assert.Equal( nbrBefore+1, myDBF:RecCount )
 				//
-				myDBF:Close()
-			ENDIF
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "AppendData")];
 		METHOD CheckAppendData() AS VOID
-			VAR dbInfo := DbOpenInfo{ "customer.DBF", "customer", 1, FALSE, FALSE }
+			VAR dbInfo := DbOpenInfo{ SELF:CustomerFile(), "customer", 1, FALSE, FALSE }
 			//
 			LOCAL myDBF := DBF{} AS DBF
-			IF myDBF:Open( dbInfo )
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
 				//
 				LOCAL nbrBefore := myDBF:RecCount AS DWORD
 				//
@@ -179,16 +190,18 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 				Assert.Equal( 5, Convert.ToInt32(myDBF:GetValue( 1 ) ))
 				Assert.Equal( "Fabrice", Convert.ToString(myDBF:GetValue( 2 )):Trim() )
 				//
-				myDBF:Close()
-			ENDIF
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "Move")];
 		METHOD CheckSkip() AS VOID
-			VAR dbInfo := DbOpenInfo{ "customer.DBF", "customer", 1, FALSE, FALSE }
+			VAR dbInfo := DbOpenInfo{ SELF:CustomerFile(), "customer", 1, FALSE, FALSE }
 			//
 			VAR myDBF := DBF{}
-			IF myDBF:Open( dbInfo )
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
 				// Start Pos
 				Assert.Equal( 1U, myDBF:RecNo )
 				Assert.Equal( FALSE, myDBF:Bof )
@@ -210,16 +223,18 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 				Assert.Equal( myDBF:RecCount+1, myDBF:RecNo )
 				Assert.Equal( TRUE, myDBF:Eof )
 				//
-				myDBF:Close()
-			ENDIF
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "DeleteRecall")];
 		METHOD CheckDeleteRecall() AS VOID
-			VAR dbInfo := DbOpenInfo{ "customer.DBF", "", 1, FALSE, FALSE }
+			VAR dbInfo := DbOpenInfo{ SELF:CustomerFile(), "", 1, FALSE, FALSE }
 			//
 			LOCAL myDBF := DBF{} AS DBF
-			IF myDBF:Open( dbInfo )
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
 				// Move to Bottom
 				myDBF:GoBottom()
 				Assert.Equal( myDBF:RecCount, myDBF:RecNo )
@@ -253,8 +268,9 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 				// Still Alive ?
 				Assert.Equal( FALSE, myDBF:Deleted )
 				//
-				myDBF:Close()
-			ENDIF
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "Fields")];
@@ -330,7 +346,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 		METHOD CheckCreateDBF() AS VOID
 			LOCAL fieldDefs := "ID,N,5,0;NAME,C,20,0;MAN,L,1,0;BIRTHDAY,D,8,0" AS STRING
 			LOCAL fields := fieldDefs:Split( ';' ) AS STRING[]
- 			VAR dbInfo := DbOpenInfo{ TempFileName(), "XMenTest", 1, FALSE, FALSE }
+            VAR dbInfo := DbOpenInfo{ SELF:TempFileName(), "XMenTest", 1, FALSE, FALSE }
 			//
 			LOCAL myDBF := DBF{} AS DBF
 			LOCAL fieldInfo AS STRING[]
@@ -348,13 +364,12 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 			myDBF:CreateFields( rddInfo )
 			// Now Check
 			Assert.Equal( TRUE, myDBF:Create( dbInfo ) )
-			//
-			myDBF:Close()
+            myDBF:Close()
 			RETURN
 
         [Fact, Trait("Dbf", "CreateAppend")];
         METHOD CheckCreateAppendDBF() AS VOID
-		    SELF:CheckCreateAppendDBF(TempFileName())
+		    SELF:CheckCreateAppendDBF(SELF:TempFileName())
 
 		METHOD CheckCreateAppendDBF(cFileName AS STRING) AS VOID
 			LOCAL fieldDefs := "ID,N,5,0;NAME,C,20,0;MAN,L,1,0;BIRTHDAY,D,8,0" AS STRING
@@ -383,45 +398,51 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 			//LOCAL datas := "1,Professor Xavier,T;2,Wolverine,T;3,Tornade,F;4,Cyclops,T;5,Diablo,T" AS STRING
 			LOCAL data := datas:Split( ';' ) AS STRING[]
 			//
-			FOR VAR i := __ARRAYBASE__ TO data:Length - (1-__ARRAYBASE__)
-				//
-				LOCAL elt := data[i]:Split( ',' ) AS STRING[]
-				myDBF:Append( FALSE )
-				myDBF:PutValue( 1, Convert.ToInt32(elt[__ARRAYBASE__] ))
-				myDBF:PutValue( 2, elt[__ARRAYBASE__+1])
-				myDBF:PutValue( 3, System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0 )
-				myDBF:PutValue( 4, DateTime.Now )
-			NEXT
-			myDBF:Close()
+            TRY
+                FOR VAR i := __ARRAYBASE__ TO data:Length - (1-__ARRAYBASE__)
+                    //
+                    LOCAL elt := data[i]:Split( ',' ) AS STRING[]
+                    myDBF:Append( FALSE )
+                    myDBF:PutValue( 1, Convert.ToInt32(elt[__ARRAYBASE__] ))
+                    myDBF:PutValue( 2, elt[__ARRAYBASE__+1])
+                    myDBF:PutValue( 3, System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0 )
+                    myDBF:PutValue( 4, DateTime{2024, 2, 29} )
+                NEXT
+            FINALLY
+                myDBF:Close()
+            END TRY
 			// Now, Verify
-			myDBF:Open( dbInfo )
-			FOR VAR i := __ARRAYBASE__ TO data:Length - (1-__ARRAYBASE__)
-				//
-				LOCAL tmp AS STRING
-				LOCAL elt := data[i]:Split( ',' ) AS STRING[]
-				Assert.Equal( Convert.ToInt32(elt[__ARRAYBASE__] ),  Convert.ToInt32( myDBF:GetValue(1) ))
-				tmp := (STRING)myDBF:GetValue(2)
-				Assert.Equal( elt[__ARRAYBASE__+1], tmp:Trim() )
-				Assert.Equal( System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0, myDBF:GetValue(3) )
-				LOCAL o AS OBJECT
-				LOCAL dt := DateTime.MinValue AS DateTime
-				o := myDBF:GetValue(4)
-				IF ( o IS DbDate )
-                    VAR db := (DbDate) o
-					dt := DateTime{ db:Year, db:Month, db:Day}
-				ENDIF
-				Assert.Equal( DateTime.Now:ToString("yyyyMMdd"), dt:ToString("yyyyMMdd") )
-				myDBF:Skip(1)
-			NEXT
-			//
-			myDBF:Close()
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
+                FOR VAR i := __ARRAYBASE__ TO data:Length - (1-__ARRAYBASE__)
+                    //
+                    LOCAL tmp AS STRING
+                    LOCAL elt := data[i]:Split( ',' ) AS STRING[]
+                    Assert.Equal( Convert.ToInt32(elt[__ARRAYBASE__] ),  Convert.ToInt32( myDBF:GetValue(1) ))
+                    tmp := (STRING)myDBF:GetValue(2)
+                    Assert.Equal( elt[__ARRAYBASE__+1], tmp:Trim() )
+                    Assert.Equal( System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0, myDBF:GetValue(3) )
+                    LOCAL o AS OBJECT
+                    LOCAL dt := DateTime.MinValue AS DateTime
+                    o := myDBF:GetValue(4)
+                    IF ( o IS DbDate )
+                        VAR db := (DbDate) o
+                        dt := DateTime{ db:Year, db:Month, db:Day}
+                    ENDIF
+                    Assert.Equal(DateTime{2024, 2, 29}, dt)
+                    myDBF:Skip(1)
+                NEXT
+                //
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "CreateBigAppend")];
 		METHOD CheckCreateBigAppendDBF() AS VOID
 			LOCAL fieldDefs := "ID,N,5,0;NAME,C,20,0;MAN,L,1,0;BIRTHDAY,D,8,0" AS STRING
 			LOCAL fields := fieldDefs:Split( ';' ) AS STRING[]
-			VAR dbInfo := DbOpenInfo{ TempFileName(), "XMenTest", 1, FALSE, FALSE }
+			VAR dbInfo := DbOpenInfo{ SELF:TempFileName(), "XMenTest", 1, FALSE, FALSE }
 			//
 			LOCAL myDBF := DBF{} AS DBF
 			LOCAL fieldInfo AS STRING[]
@@ -439,40 +460,32 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 			myDBF:CreateFields( rddInfo )
 			// Now Check
 			Assert.Equal( TRUE, myDBF:Create( dbInfo ) )
-			// Now, Add some Data
-			LOCAL rnd AS Random
-			//
-			rnd := Random{ (LONG)DateTime.Now:Ticks }
-			//"ID,N,5,0;NAME,C,20,0;MAN,L,1,0;BIRTHDAY,D,8,0"
-			// 3000 samples
-			FOR VAR i := 1 TO 3000
-				//
-				myDBF:Append( FALSE )
-				myDBF:PutValue( 1,  rnd:NEXT( 1, 5000 ))
-				myDBF:PutValue( 2,  LoremIpsum(20) )
-				myDBF:PutValue( 3,  rnd:NEXT(0,2) == 1 )
-				myDBF:PutValue( 4, DateTime.Now )
-			NEXT
-			//
-			myDBF:Append( FALSE )
-			myDBF:PutValue( 1,  rnd:NEXT( 1, 5000 ))
-			myDBF:PutValue( 2,  LoremIpsum(20) )
-			myDBF:PutValue( 3,  rnd:NEXT(0,2) == 1 )
-			myDBF:PutValue( 4, DateTime.Now )
-			//myDBF:Close()
-			myDBF:Close()
+            TRY
+                VAR rnd := Random{12345}
+                FOR VAR i := 1 TO 3001
+                    Assert.True(myDBF:Append(FALSE))
+                    myDBF:PutValue(1, rnd:Next(1, 5000))
+                    myDBF:PutValue(2, LoremIpsum(20))
+                    myDBF:PutValue(3, rnd:Next(0, 2) == 1)
+                    myDBF:PutValue(4, DateTime{2024, 2, 29})
+                NEXT
+                Assert.Equal(3001U, myDBF:RecCount)
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "Zap")];
 		METHOD CheckZap() AS VOID
 			//
-            VAR fileName := TempFileName()
+            VAR fileName := SELF:TempFileName()
 			SELF:CheckCreateAppendDBF(fileName)
 			//
 			VAR dbInfo := DbOpenInfo{ fileName, "XMenTest", 1, FALSE, FALSE }
 			//
 			LOCAL myDBF := DBF{} AS DBF
-			IF myDBF:Open( dbInfo )
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
 				//
 				//LOCAL nbrBefore := myDBF:RecCount AS LONG
 				//
@@ -480,20 +493,22 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 				//
 				Assert.Equal(  0U, myDBF:RecCount )
 				//
-				myDBF:Close()
-			ENDIF
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "Zap")];
 		METHOD CheckZapAppend() AS VOID
 			//
-            VAR file := TempFileName()
+            VAR file := SELF:TempFileName()
 			SELF:CheckCreateAppendDBF(file)
 			//
 			VAR dbInfo := DbOpenInfo{ file, "XMenTest", 1, FALSE, FALSE }
 			//
 			LOCAL myDBF := DBF{} AS DBF
-			IF myDBF:Open( dbInfo )
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
 				//
 				//LOCAL nbrBefore := myDBF:RecCount AS LONG
 				//
@@ -511,20 +526,22 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 				Assert.Equal( 5, Convert.ToInt32(myDBF:GetValue( 1 ) ))
 				Assert.Equal( "Fabrice":PadRight(20,' '), myDBF:GetValue( 2 ))
 				//
-				myDBF:Close()
-			ENDIF
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "Pack")];
 		METHOD CheckPack() AS VOID
 			//
-            VAR file := TempFileName()
+            VAR file := SELF:TempFileName()
 			SELF:CheckCreateAppendDBF(file)
 			//
 			VAR dbInfo := DbOpenInfo{ file, "", 1, FALSE, FALSE }
 			//
 			LOCAL myDBF := DBF{} AS DBF
-			IF myDBF:Open( dbInfo )
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
 				// Delete the First
 				myDBF:GoTop()
 				myDBF:Delete()
@@ -538,15 +555,16 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 				//
 				Assert.Equal( nbrBefore-2, myDBF:RecCount )
 				//
-				myDBF:Close()
-			ENDIF
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "CreateWithMemo")];
 		METHOD CheckCreateDBFMemo() AS VOID
 			LOCAL fieldDefs := "ID,N,5,0;NAME,C,20,0;MAN,L,1,0;BIRTHDAY,D,8,0;BIOGRAPHY,M,10,0" AS STRING
 			LOCAL fields := fieldDefs:Split( ';' ) AS STRING[]
-            VAR cFile := TempFileName()
+            VAR cFile := SELF:TempFileName()
 			VAR dbInfo := DbOpenInfo{cFile , "XMenTest", 1, FALSE, FALSE }
 			//
 			LOCAL myDBF := DBFDBT{} AS DBFDBT
@@ -565,8 +583,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 			myDBF:CreateFields( rddInfo )
 			// Now Check
 			Assert.Equal( TRUE, myDBF:Create( dbInfo ) )
-			//
-			myDBF:Close()
+            myDBF:Close()
 			//
             cFile := System.IO.Path.ChangeExtension(cFile, ".DBT")
 			LOCAL isFile := System.IO.File.Exists( cFile ) AS LOGIC
@@ -594,61 +611,67 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 			myDBF:CreateFields( rddInfo )
 			// Now Check
 			Assert.Equal( TRUE, myDBF:Create( dbInfo ) )
-			// Now, Add some Data
-			//"ID,N,5,0;NAME,C,20,0;MAN,L,1,0;BIRTHDAY,D,8,0"
-			LOCAL datas := "1,Professor Xavier,T;2,Wolverine,T;3,Tornade,F;4,Cyclops,T;5,Diablo,T" AS STRING
-			data := datas:Split( ';' )
-			Memos := List<STRING>{}
-			//
-			FOR VAR i := __ARRAYBASE__ TO data:Length - (1-__ARRAYBASE__)
-				//
-				LOCAL elt := data[i]:Split( ',' ) AS STRING[]
-				myDBF:Append( FALSE )
-				myDBF:PutValue( 1, Convert.ToInt32(elt[__ARRAYBASE__] ))
-				myDBF:PutValue( 2, elt[__ARRAYBASE__+1])
-				myDBF:PutValue( 3, System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0 )
-				myDBF:PutValue( 4, DateTime.Now )
-				Memos:Add( LoremIpsum( 600 ) )
-				myDBF:PutValue( 5, Memos[ Memos:Count -1 ] )
-			NEXT
-			myDBF:Close()
+            TRY
+                // Now, Add some Data
+                //"ID,N,5,0;NAME,C,20,0;MAN,L,1,0;BIRTHDAY,D,8,0"
+                LOCAL datas := "1,Professor Xavier,T;2,Wolverine,T;3,Tornade,F;4,Cyclops,T;5,Diablo,T" AS STRING
+                data := datas:Split( ';' )
+                Memos := List<STRING>{}
+                //
+                FOR VAR i := __ARRAYBASE__ TO data:Length - (1-__ARRAYBASE__)
+                    //
+                    LOCAL elt := data[i]:Split( ',' ) AS STRING[]
+                    myDBF:Append( FALSE )
+                    myDBF:PutValue( 1, Convert.ToInt32(elt[__ARRAYBASE__] ))
+                    myDBF:PutValue( 2, elt[__ARRAYBASE__+1])
+                    myDBF:PutValue( 3, System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0 )
+                    myDBF:PutValue( 4, DateTime{2024, 2, 29} )
+                    Memos:Add( LoremIpsum( 600 ) )
+                    myDBF:PutValue( 5, Memos[ Memos:Count -1 ] )
+                NEXT
+            FINALLY
+                myDBF:Close()
+            END TRY
             RETURN dbInfo
 
 		[Fact, Trait("Dbf", "CreateAppendDBT")];
 		METHOD CheckCreateAppendDBFDBT() AS STRING
-            VAR file := TempFileName()
+            VAR file := SELF:TempFileName()
 			VAR dbInfo := SELF:CreateFileHelper(file, OUT VAR data, OUT VAR Memos)
 			LOCAL myDBF := DBFDBT{} AS DBFDBT
 
 			// Now, Verify
-			myDBF:Open( dbInfo )
-			FOR VAR i := __ARRAYBASE__ TO data:Length - (1-__ARRAYBASE__)
-				//
-				LOCAL elt := data[i]:Split( ',' ) AS STRING[]
-				Assert.Equal( Convert.ToInt32(elt[__ARRAYBASE__] ), Convert.ToInt32(myDBF:GetValue(1) ))
-				LOCAL tmp AS STRING
-				tmp := (STRING)myDBF:GetValue(2)
-				Assert.Equal( elt[__ARRAYBASE__+1], tmp:Trim() )
-				Assert.Equal( System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0, myDBF:GetValue(3) )
-				LOCAL o AS OBJECT
-				LOCAL dt := DateTime.MinValue AS DateTime
-				o := myDBF:GetValue(4)
-				IF ( o IS DBDate )
-                    VAR db := (DbDate) o
-					dt := DateTime{db:Year, db:Month, db:Day}
-				ENDIF
-				Assert.Equal( DateTime.Now:ToString("yyyyMMdd"), dt:ToString("yyyyMMdd") )
-				// Now the Memo
-				LOCAL temp1 AS STRING
-				LOCAL temp2 AS STRING
-				temp1 :=  Memos[ i - __ARRAYBASE__ ]
-				temp2 :=  (STRING)myDBF:GetValue(5)
-				VAR res := String.Compare( temp1, temp2 )
-				Assert.Equal( TRUE, res == 0 )
-				myDBF:Skip(1)
-			NEXT
-			//
-			myDBF:Close()
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
+                FOR VAR i := __ARRAYBASE__ TO data:Length - (1-__ARRAYBASE__)
+                    //
+                    LOCAL elt := data[i]:Split( ',' ) AS STRING[]
+                    Assert.Equal( Convert.ToInt32(elt[__ARRAYBASE__] ), Convert.ToInt32(myDBF:GetValue(1) ))
+                    LOCAL tmp AS STRING
+                    tmp := (STRING)myDBF:GetValue(2)
+                    Assert.Equal( elt[__ARRAYBASE__+1], tmp:Trim() )
+                    Assert.Equal( System.String.Compare(elt[__ARRAYBASE__+2],"T",TRUE)==0, myDBF:GetValue(3) )
+                    LOCAL o AS OBJECT
+                    LOCAL dt := DateTime.MinValue AS DateTime
+                    o := myDBF:GetValue(4)
+                    IF ( o IS DBDate )
+                        VAR db := (DbDate) o
+                        dt := DateTime{db:Year, db:Month, db:Day}
+                    ENDIF
+                    Assert.Equal(DateTime{2024, 2, 29}, dt)
+                    // Now the Memo
+                    LOCAL temp1 AS STRING
+                    LOCAL temp2 AS STRING
+                    temp1 :=  Memos[ i - __ARRAYBASE__ ]
+                    temp2 :=  (STRING)myDBF:GetValue(5)
+                    VAR res := String.Compare( temp1, temp2 )
+                    Assert.Equal( TRUE, res == 0 )
+                    myDBF:Skip(1)
+                NEXT
+                //
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN file
 
 
@@ -661,66 +684,78 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 			LOCAL myDBF := DBFDBT{} AS DBFDBT
 			VAR Memos := List<STRING>{}
 			// Now, Modify the Memo
-			myDBF:Open( dbInfo )
-			WHILE !myDBF:EoF
-				//
-				Memos:Add( LoremIpsum( 600 ) )
-				myDBF:PutValue( 5, Memos[ Memos:Count -1 ] )
-				myDBF:Skip(1)
-			ENDDO
-			//
-			myDBF:Close()
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
+                WHILE !myDBF:EoF
+                    //
+                    Memos:Add( LoremIpsum( 600 ) )
+                    myDBF:PutValue( 5, Memos[ Memos:Count -1 ] )
+                    myDBF:Skip(1)
+                ENDDO
+                //
+            FINALLY
+                myDBF:Close()
+            END TRY
 			// And verify
 			LOCAL i := __ARRAYBASE__ AS LONG
-			myDBF:Open( dbInfo )
-			WHILE !myDBF:EoF
-				//
-				LOCAL temp1 AS STRING
-				LOCAL temp2 AS STRING
-				temp1 :=  Memos[ i - __ARRAYBASE__ ]
-				temp2 :=  (STRING)myDBF:GetValue(5)
-				VAR res := String.Compare( temp1, temp2 )
-				Assert.Equal( TRUE, res == 0 )
-				i++
-				myDBF:Skip(1)
-			ENDDO
-			//
-			myDBF:Close()
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
+                WHILE !myDBF:EoF
+                    //
+                    LOCAL temp1 AS STRING
+                    LOCAL temp2 AS STRING
+                    temp1 :=  Memos[ i - __ARRAYBASE__ ]
+                    temp2 :=  (STRING)myDBF:GetValue(5)
+                    VAR res := String.Compare( temp1, temp2 )
+                    Assert.Equal( TRUE, res == 0 )
+                    i++
+                    myDBF:Skip(1)
+                ENDDO
+                //
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
 		[Fact, Trait("Dbf", "ModifyDBT_2")];
 		METHOD CheckModifyDBT_2() AS VOID
 			// Create and put some Data
-			VAR dbInfo := SELF:CreateFileHelper(TempFileName(), OUT VAR _, OUT VAR _)
+			VAR dbInfo := SELF:CreateFileHelper(SELF:TempFileName(), OUT VAR _, OUT VAR _)
 			// Now Modify in the same space
 			LOCAL myDBF := DBFDBT{} AS DBFDBT
 			VAR Memos := List<STRING>{}
 			// Now, Modify the Memo
-			myDBF:Open( dbInfo )
-			WHILE !myDBF:EoF
-				// Now the new block is bigger
-				Memos:Add( LoremIpsum( 1900 ) )
-				myDBF:PutValue( 5, Memos[ Memos:Count -1 ] )
-				myDBF:Skip(1)
-			ENDDO
-			//
-			myDBF:Close()
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
+                WHILE !myDBF:EoF
+                    // Now the new block is bigger
+                    Memos:Add( LoremIpsum( 1900 ) )
+                    myDBF:PutValue( 5, Memos[ Memos:Count -1 ] )
+                    myDBF:Skip(1)
+                ENDDO
+                //
+            FINALLY
+                myDBF:Close()
+            END TRY
 			// And verify
 			LOCAL i := __ARRAYBASE__ AS LONG
-			myDBF:Open( dbInfo )
-			WHILE !myDBF:EoF
-				//
-				LOCAL temp1 AS STRING
-				LOCAL temp2 AS STRING
-				temp1 :=  Memos[ i - __ARRAYBASE__ ]
-				temp2 :=  (STRING)myDBF:GetValue(5)
-				VAR res := String.Compare( temp1, temp2 )
-				Assert.Equal( TRUE, res == 0 )
-				i++
-				myDBF:Skip(1)
-			ENDDO
-			//
-			myDBF:Close()
+            Assert.True(myDBF:Open(dbInfo))
+            TRY
+                WHILE !myDBF:EoF
+                    //
+                    LOCAL temp1 AS STRING
+                    LOCAL temp2 AS STRING
+                    temp1 :=  Memos[ i - __ARRAYBASE__ ]
+                    temp2 :=  (STRING)myDBF:GetValue(5)
+                    VAR res := String.Compare( temp1, temp2 )
+                    Assert.Equal( TRUE, res == 0 )
+                    i++
+                    myDBF:Skip(1)
+                ENDDO
+                //
+            FINALLY
+                myDBF:Close()
+            END TRY
 			RETURN
 
         CLASS TestInputBuffer INHERIT InputBuffer
@@ -802,7 +837,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             NEXT
 
             // Test random access
-            VAR rand := System.Random{}
+            VAR rand := System.Random{12345}
             FOR VAR n := 1 TO 20000
                 VAR i := rand:Next(200000/200)+1
                 Assert.Equal( TRUE, buf:Read(100+(i-1)*200, b, 200) )
@@ -827,13 +862,6 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             Assert.Equal( 0, buf:InBufferLen )
 
 			RETURN
-        STATIC PRIVATE nCounter AS LONG
-        STATIC PRIVATE gate := OBJECT{} AS OBJECT
-        STATIC METHOD TempFilename() AS STRING
-            BEGIN LOCK gate
-            nCounter += 1
-            END LOCK
-            RETURN "TestDBF"+nCounter:ToString()
 	END CLASS
 END NAMESPACE // XSharp.RDD.Tests
 

@@ -1,4 +1,4 @@
-// DebugFunctionsTests.prg
+﻿// DebugFunctionsTests.prg
 // Unit tests for XSharp.Core Debug functions
 // (src/Runtime/XSharp.Core/Functions/Debug.prg)
 // Tests: ProcFile, ProcLine, ProcName, ErrorStack, DebOut32, AltD
@@ -18,21 +18,20 @@ BEGIN NAMESPACE XSharp.Core.Tests
         PUBLIC METHOD ProcName_ReturnsCurrentMethodName() AS VOID
             LOCAL cName AS STRING
             cName := ProcName()
-#ifdef DEBUG
+
             Assert.Contains("PROCNAME_RETURNSCURRENTMETHODNAME", cName)
-#endif
         END METHOD
 
         [Fact, Trait("Category", "Debug")];
         PUBLIC METHOD ProcName_WithActivation_ReturnsCallerName() AS VOID
             LOCAL cName AS STRING
             cName := HelperMethod_ForProcName()
-#ifdef DEBUG
+
             Assert.Contains("HELPERMETHOD_FORPROCNAME", cName)
-#endif
 
         END METHOD
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)];
         PRIVATE STATIC METHOD HelperMethod_ForProcName() AS STRING
             RETURN ProcName(0)
         END METHOD
@@ -60,10 +59,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
         PUBLIC METHOD ProcFile_ReturnsCurrentFileName() AS VOID
             LOCAL cFile AS STRING
             cFile := ProcFile()
-            // Should contain the test file name
-#ifdef DEBUG
             Assert.Contains("DebugFunctionsTests", cFile)
-#endif
         END METHOD
 
         [Fact, Trait("Category", "Debug")];
@@ -73,6 +69,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
             Assert.Contains("DebugFunctionsTests", cFile)
         END METHOD
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)];
         PRIVATE STATIC METHOD HelperMethod_ForProcFile() AS STRING
             RETURN ProcFile(0)
         END METHOD
@@ -92,12 +89,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
         PUBLIC METHOD ProcLine_ReturnsLineNumber() AS VOID
             LOCAL dwLine AS DWORD
             dwLine := ProcLine()
-            // Should return a non-zero line number
-            #ifdef DEBUG
             Assert.True(dwLine > 0)
-            #else
-            Assert.True(dwLine == 0)
-            #endif
         END METHOD
 
         [Fact, Trait("Category", "Debug")];
@@ -107,6 +99,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
             Assert.True(dwLine > 0)
         END METHOD
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)];
         PRIVATE STATIC METHOD HelperMethod_ForProcLine() AS DWORD
             RETURN ProcLine(0)
         END METHOD

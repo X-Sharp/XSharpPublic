@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -152,7 +152,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                     File.Delete(cPathFile)
                 ENDIF
                 IF Directory.Exists(cSubDir)
-                    Directory.Delete(cSubDir)
+                    System.IO.Directory.Delete(cSubDir)
                 ENDIF
             END TRY
         END METHOD
@@ -214,57 +214,65 @@ BEGIN NAMESPACE XSharp.VFP.Tests
         METHOD TestVarTypeMissingVariable() AS VOID
             LOCAL cResult AS STRING
 
+            #pragma warnings (9073, off) // Deliberately unresolved variable
             cResult := __VfpVarType({ || SomeNonExistentVariable123 })
             Assert.Equal("U", cResult)
 
             cResult := __VfpVarType({ || SomeNonExistentVariable123 }, .T.)
+            #pragma warnings (9073, default)
             Assert.Equal("U", cResult)
         END METHOD
         #pragma options ("undeclared", default)
 
         [Fact];
         METHOD TestSetDefaultTo() AS VOID
-            VAR cOldDir := SET("DIRECTORY")
+            VAR cOldDir := Directory.GetCurrentDirectory()
+            TRY
 
-            LOCAL cTest AS STRING
+                LOCAL cTest AS STRING
 
-            SET DEFAULT TO "C"
-            cTest := SET("DEFAULT")
-            Assert.True(cTest:StartsWith("C:", StringComparison.OrdinalIgnoreCase))
+                SET DEFAULT TO "C"
+                cTest := SET("DEFAULT")
+                Assert.True(cTest:StartsWith("C:", StringComparison.OrdinalIgnoreCase))
 
-            SET DEFAULT TO "C:"
-            cTest := SET("DEFAULT")
-            Assert.True(cTest:StartsWith("C:", StringComparison.OrdinalIgnoreCase))
+                SET DEFAULT TO "C:"
+                cTest := SET("DEFAULT")
+                Assert.True(cTest:StartsWith("C:", StringComparison.OrdinalIgnoreCase))
 
-            VAR cNewDir := Path.GetTempPath()
-            SET DEFAULT TO (cNewDir)
-            cTest := SET("DIRECTORY")
-            Assert.Equal(cNewDir:TrimEnd(c'\\'):ToUpper(), cTest:TrimEnd(c'\\'))
+                VAR cNewDir := Path.GetTempPath()
+                SET DEFAULT TO (cNewDir)
+                cTest := SET("DIRECTORY")
+                Assert.Equal(cNewDir:TrimEnd(c'\\'):ToUpper(), cTest:TrimEnd(c'\\'))
 
-            SET DEFAULT TO ".."
-            Assert.True(SET("DIRECTORY") != cNewDir:TrimEnd(c'\\'))
+                SET DEFAULT TO ".."
+                Assert.True(SET("DIRECTORY") != cNewDir:TrimEnd(c'\\'))
 
-            SET DEFAULT TO (cOldDir)
+            FINALLY
+                SET DEFAULT TO (cOldDir)
+            END TRY
 
         END METHOD
 
         [Fact];
         METHOD VfpSetDefaultRefinementTest() AS VOID
 
-            VAR cOldDir := SET("DIRECTORY")
+            VAR cOldDir := Directory.GetCurrentDirectory()
+            TRY
 
-            SET DEFAULT TO "c:\"
-            SET DEFAULT TO "C:\"
+                SET DEFAULT TO "c:\"
+                SET DEFAULT TO "C:\"
 
-            Assert.Equal("C:\", SET("DIRECTORY"))
+                Assert.Equal("C:\", SET("DIRECTORY"))
 
-            VAR drive := SET("DEFAULT")
-            Assert.Equal("C:", (STRING)drive)
+                VAR drive := SET("DEFAULT")
+                Assert.Equal("C:", (STRING)drive)
 
-            VAR dir := SET("DIRECTORY")
-            Assert.Equal("C:\", (STRING)dir)
+                VAR dir := SET("DIRECTORY")
+                Assert.Equal("C:\", (STRING)dir)
 
-            SET DEFAULT TO (cOldDir)
+            FINALLY
+                SET DEFAULT TO (cOldDir)
+            END TRY
 
         END METHOD
 

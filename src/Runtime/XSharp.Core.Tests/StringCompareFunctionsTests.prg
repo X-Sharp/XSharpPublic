@@ -1,4 +1,4 @@
-// StringCompareFunctionsTests.prg
+﻿// StringCompareFunctionsTests.prg
 // Unit tests for XSharp.Core String Comparison functions
 // (src/Runtime/XSharp.Core/Functions/StringCompare.prg)
 // Tests: String comparison behavior with different collations
@@ -8,6 +8,7 @@ USING XSharp
 
 BEGIN NAMESPACE XSharp.Core.Tests
 
+    [Collection("Runtime settings")];
     PUBLIC CLASS StringCompareFunctionsTests
 
         // ─────────────────────────────────────────────
@@ -132,31 +133,17 @@ BEGIN NAMESPACE XSharp.Core.Tests
 
         [Fact, Trait("Category", "StringCompare")];
         PUBLIC METHOD CollationChange_FiresEvent() AS VOID
-            LOCAL nOldMode AS CollationMode
-            LOCAL lEventFired AS LOGIC
-            lEventFired := FALSE
-            nOldMode := RuntimeState.CollationMode
-            
+            VAR oldMode := RuntimeState.CollationMode
+            VAR fired := FALSE
+            VAR handler := System.EventHandler{ { sender, e => fired := TRUE } }
             TRY
-                // Add event handler
-                RuntimeState.OnCollationChanged += CollationChangedHandler
-                
-                // Change collation to trigger event
-                RuntimeState.CollationMode := CollationMode.Windows
-                RuntimeState.CollationMode := CollationMode.Clipper
-                
-                // Note: The event may or may not fire depending on implementation
-                // We're just testing that the event infrastructure exists
-                Assert.True(TRUE)
+                RuntimeState.OnCollationChanged += handler
+                RuntimeState.CollationMode := IIF(oldMode == CollationMode.Windows, CollationMode.Clipper, CollationMode.Windows)
+                Assert.True(fired)
             FINALLY
-                RuntimeState.CollationMode := nOldMode
-                RuntimeState.OnCollationChanged -= CollationChangedHandler
+                RuntimeState.OnCollationChanged -= handler
+                RuntimeState.CollationMode := oldMode
             END TRY
-        END METHOD
-
-        PRIVATE STATIC METHOD CollationChangedHandler(sender AS OBJECT, e AS EventArgs) AS VOID
-            // Event handler for testing
-            NOP
         END METHOD
 
         [Fact, Trait("Category", "StringCompare")];

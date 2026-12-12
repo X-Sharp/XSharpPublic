@@ -1,4 +1,4 @@
-//
+Ôªø//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -11,7 +11,8 @@ USING System.Text
 USING XUnit
 
 BEGIN NAMESPACE XSharp.Core.Tests
-	CLASS StringTests
+    [Collection("Runtime settings")];
+    CLASS StringTests
 	[Fact, Trait("Category", "String")];
 	METHOD AdjustFNameTest() AS VOID
 		Assert.Equal("    xyz   ddss.dbf",AdjustFName("    xyz   ddss    .dbf"))
@@ -48,13 +49,17 @@ BEGIN NAMESPACE XSharp.Core.Tests
 		LOCAL VALUE := " 123" AS STRING
 		Assert.Equal((DWORD)32,Asc(VALUE))
 		Assert.Equal((DWORD)32,Asc(" "))
-		LOCAL nOld AS LONG
-		nOld := RuntimeState.WinCodePage
-		RuntimeState.WinCodePage := 1253 // Greek
-		Assert.Equal((DWORD)235,Asc(e"\x03bb")) // Lower Lambda
-		RuntimeState.WinCodePage  := 1252 // Western Europea
-		Assert.Equal((DWORD)63,Asc(e"\x03bb"))	// ? because not defined for the codepage
-		RuntimeState.WinCodePage  := nOld
+        VAR oldPage := RuntimeState.WinCodePage
+        VAR oldAnsi := SetAnsi(TRUE)
+        TRY
+            RuntimeState.WinCodePage := 1253
+            Assert.Equal(235U, Asc(e"\x03bb"))
+            RuntimeState.WinCodePage := 1252
+            Assert.Equal(63U, Asc(e"\x03bb"))
+        FINALLY
+            RuntimeState.WinCodePage := oldPage
+            SetAnsi(oldAnsi)
+        END TRY
 		Assert.Equal((DWORD)0,Asc(NULL))
 	RETURN
 
@@ -419,17 +424,22 @@ BEGIN NAMESPACE XSharp.Core.Tests
 
    [Fact, Trait("Category", "Conversion")];
 	METHOD Ansi2OemTest() AS VOID
-        XSharp.RuntimeState.DosCodePage := 437
-        XSharp.RuntimeState.WinCodePage := 1252
-        LOCAL cSource AS STRING
-        LOCAL cTarget AS STRING
-        cSource := "ƒÀœ÷‹‰ÎÔˆ¸"
-        cTarget := e"\u017d\u0045\u0049\u2122\u0161\u201e\u2030\u2039\u201d\u0081"
-        Assert.Equal(cTarget, Ansi2Oem(cSource))
-        cSource := "ƒEI÷‹‰ÎÔˆ¸"     // there are no E and I with umlaut in codepage 437
-        Assert.Equal(cSource, Oem2Ansi(cTarget))
-        Assert.Equal(cSource, Oem2Ansi(Ansi2Oem(cSource)))
-
-
+        VAR oldDos := RuntimeState.DosCodePage
+        VAR oldWin := RuntimeState.WinCodePage
+        TRY
+            XSharp.RuntimeState.DosCodePage := 437
+            XSharp.RuntimeState.WinCodePage := 1252
+            LOCAL cSource AS STRING
+            LOCAL cTarget AS STRING
+            cSource := "√Ñ√ã√è√ñ√ú√§√´√Ø√∂√º"
+            cTarget := e"\u017d\u0045\u0049\u2122\u0161\u201e\u2030\u2039\u201d\u0081"
+            Assert.Equal(cTarget, Ansi2Oem(cSource))
+            cSource := "√ÑEI√ñ√ú√§√´√Ø√∂√º"     // there are no E and I with umlaut in codepage 437
+            Assert.Equal(cSource, Oem2Ansi(cTarget))
+            Assert.Equal(cSource, Oem2Ansi(Ansi2Oem(cSource)))
+        FINALLY
+            RuntimeState.WinCodePage := oldWin
+            RuntimeState.DosCodePage := oldDos
+        END TRY
 END CLASS
 END NAMESPACE

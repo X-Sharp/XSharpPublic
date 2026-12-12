@@ -227,6 +227,38 @@
          [<noopt: NOOPTIMIZE>]                                          ;
       => <xvar> := __VfpCount( <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.> )
 
+// CALCULATE <list> [ALL | NEXT n | RECORD n | REST] [FOR ..] [WHILE ..] [TO <vars> | TO ARRAY <arr>]
+//           [NOOPTIMIZE] [IN <area>]
+// VFP only accepts the aggregate functions below as items of the list. Each item is marked with
+// __VFPCALC_, and the #translate rules turn it into {cName, {|| <expr>} [, nRate, nInitial]}, so the names
+// do not clash with functions such as MAX() and MIN(). The results are returned in the order of the list.
+#translate __VFPCALC_ SUM( <x> )            => {"SUM", {|| <x>}}
+#translate __VFPCALC_ AVG( <x> )            => {"AVG", {|| <x>}}
+#translate __VFPCALC_ CNT( )                => {"CNT", NIL}
+#translate __VFPCALC_ MAX( <x> )            => {"MAX", {|| <x>}}
+#translate __VFPCALC_ MIN( <x> )            => {"MIN", {|| <x>}}
+#translate __VFPCALC_ STD( <x> )            => {"STD", {|| <x>}}
+#translate __VFPCALC_ VAR( <x> )            => {"VAR", {|| <x>}}
+#translate __VFPCALC_ NPV( <r>, <x> )       => {"NPV", {|| <x>}, <r>, 0}
+#translate __VFPCALC_ NPV( <r>, <x>, <i> )  => {"NPV", {|| <x>}, <r>, <i>}
+
+#command CALCULATE <x1> [, <xn>]                                         ;
+         [ALL]                                                          ;
+         [<rest:REST>]                                                  ;
+         [NEXT <nnext>]                                                 ;
+         [RECORD <rec>]                                                 ;
+         [FOR <lfor>]                                                   ;
+         [WHILE <lwhile>]                                               ;
+         [TO ARRAY <arr>]                                               ;
+         [TO <v1> [, <vN>]]                                             ;
+         [<noopt: NOOPTIMIZE>]                                          ;
+         [IN <area>]                                                    ;
+      => [<arr> := ] __VfpCalculate( <arr>,                             ;
+               { __VFPCALC_ <x1> [, __VFPCALC_ <xn>] },                 ;
+               <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>, <(area)> ) ;
+       [; <v1> := __VfpCalculateResult() ]                              ;
+       [; <vN> := __VfpCalculateResult() ]
+
 // SUM / AVERAGE — the VO rules in dbcmd.xh never update _TALLY. Copied here
 // because a UDC cannot wrap another one; the only change is the last line.
 #command SUM  <x1> [, <xn>]                                             ;

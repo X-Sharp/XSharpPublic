@@ -8,8 +8,8 @@
 #pragma options ("lb", off)
 #translate BETWEEN(<n1>, <n2>, <n3>)  => (<n1> >= <n2> .and. <n1> <= <n3>)
 #define RANGE_ERROR "Value must be between 0 and 31"
-#define TYPE_ERROR  "Value must be LONG or BINARY"
-#define TYPE_ERROR2  "Value must be LONG"
+#define TYPE_ERROR  "Value must be numeric or BINARY"
+#define TYPE_ERROR2  "Value must be numeric"
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/bitand/*" />
 [FoxProFunction("BITAND", FoxFunctionCategory.Bitwise, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Medium)];
@@ -43,7 +43,7 @@ FUNCTION BitClear (Arg1 AS USUAL, Bit AS USUAL) AS USUAL
         VAR binValue := (BINARY) Arg1
         RETURN IIF(binValue:Length == 0, 0h, BitClear(binValue, (INT)Bit, 1))
     ELSEIF IsNumeric(Arg1)
-        RETURN BitClear((INT)Arg1, (INT)Bit)
+        RETURN BitClear(BitHelpers.ToInt(Arg1), (INT)Bit)
     ELSE
         THROW Error.ArgumentError(__FUNCTION__, nameof(Arg1),TYPE_ERROR, 1, {Arg1})
     ENDIF
@@ -115,7 +115,7 @@ END FUNC
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/bitlshift/*" />
 FUNCTION BitLShift (Arg AS USUAL, Bits AS USUAL) AS INT
-    RETURN BitLShift((INT)Arg, (INT)Bits)
+    RETURN BitLShift(BitHelpers.ToInt(Arg), (INT)Bits)
 END FUNC
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/bitnot/*" />
@@ -124,7 +124,7 @@ FUNCTION BitNot (Arg1 AS USUAL) AS USUAL
     IF IsBinary(Arg1)
         RETURN BitNot((BINARY)Arg1)
     ELSEIF IsNumeric(Arg1)
-        RETURN BitNot((INT)Arg1)
+        RETURN BitNot(BitHelpers.ToInt(Arg1))
     ELSE
         THROW Error.ArgumentError(__FUNCTION__, nameof(Arg1),TYPE_ERROR, 1, {Arg1})
     ENDIF
@@ -182,7 +182,7 @@ END FUNC
 [FoxProFunction("BITRSHIFT", FoxFunctionCategory.Bitwise, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Low)];
 FUNCTION BitRShift (Arg AS USUAL, Bits AS USUAL) AS INT
    IF IsNumeric(Arg) .AND. IsNumeric(Bits)
-      RETURN BitRShift((INT)Arg, (INT)Bits)
+      RETURN BitRShift(BitHelpers.ToInt(Arg), (INT)Bits)
    ENDIF
    IF ! IsNumeric(Arg)
      THROW Error.ArgumentError(__FUNCTION__, nameof(Arg),TYPE_ERROR2, 1, {Arg})
@@ -217,7 +217,7 @@ FUNCTION BitSet (Arg1 AS USUAL, Bit AS USUAL) AS USUAL
     IF IsBinary(Arg1)
         RETURN BitSet((BINARY)Arg1, (INT)Bit, 1)
     ELSE
-        RETURN BitSet((INT)Arg1, (INT)Bit)
+        RETURN BitSet(BitHelpers.ToInt(Arg1), (INT)Bit)
     ENDIF
 
 END FUNC
@@ -275,8 +275,8 @@ END FUNC
 FUNCTION BitTest (Arg AS USUAL, Bit AS USUAL) AS LOGIC
     IF IsBinary(Arg)
       RETURN BitTest((BINARY)Arg, (INT)Bit)
-    ELSEIF IsLong(Arg)
-        RETURN BitTest((INT)Arg, (INT)Bit)
+    ELSEIF IsNumeric(Arg)
+        RETURN BitTest(BitHelpers.ToInt(Arg), (INT)Bit)
     ELSE
          THROW Error.ArgumentError(__FUNCTION__, nameof(Arg),TYPE_ERROR, 1, {Arg})
     ENDIF
@@ -324,6 +324,28 @@ FUNCTION BitXor (Arg1 AS BINARY, Arg2 PARAMS BINARY[]) AS BINARY
 END FUNC
 
 INTERNAL STATIC CLASS BitHelpers
+/// <summary>
+/// Converts a numeric value to the 32-bit integer the bit functions work on, as VFP does: the value is truncated and
+/// only its low 32 bits are kept, so 0xFF000000 (4278190080) is -16777216 and 3.7 is 3.
+/// </summary>
+STATIC METHOD ToInt(Value AS USUAL) AS INT
+    IF IsLong(Value)
+        RETURN (INT) Value
+    ENDIF
+    LOCAL lValue AS INT64
+    IF IsFloat(Value) .OR. IsCurrency(Value) .OR. IsDecimal(Value)
+        LOCAL rValue := Math.Truncate((REAL8) Value) AS REAL8
+        IF rValue >= (REAL8) Int64.MinValue .AND. rValue <= (REAL8) Int64.MaxValue
+            lValue := (INT64) rValue
+        ELSE
+            lValue := 0
+        ENDIF
+    ELSE
+        lValue := (INT64) Value
+    ENDIF
+    RETURN UNCHECKED( (INT) lValue )
+END METHOD
+
 STATIC METHOD _BITANDORX (LogicalOp AS BitOperation, Arg1 AS USUAL, Arg2 PARAMS USUAL[]) AS USUAL
 
     IF IsBinary(Arg1)
@@ -335,15 +357,15 @@ STATIC METHOD _BITANDORX (LogicalOp AS BitOperation, Arg1 AS USUAL, Arg2 PARAMS 
         NEXT
 
         RETURN _BITANDORX(LogicalOp, (BINARY)Arg1, Args)
-    ELSEIF IsLong(Arg1)
+    ELSEIF IsNumeric(Arg1)
         VAR Args := INT[]{Arg2:Length}
         LOCAL ArgIndex AS INT
 
         FOR ArgIndex := 1 TO Args:Length
-            Args[ArgIndex] := (INT)Arg2[ArgIndex]
+            Args[ArgIndex] := ToInt(Arg2[ArgIndex])
         NEXT
 
-        RETURN _BITANDORX(LogicalOp, (INT)Arg1, Args)
+        RETURN _BITANDORX(LogicalOp, ToInt(Arg1), Args)
     ELSE
        THROW Error.ArgumentError(__FUNCTION__, nameof(Arg1),TYPE_ERROR,1, {Arg1})
     ENDIF

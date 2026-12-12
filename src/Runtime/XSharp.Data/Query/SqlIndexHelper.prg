@@ -122,6 +122,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 result:Add(tok)
             ENDIF
         NEXT
+        SQLParser.PromoteFunctionTokens(result)
         RETURN result
 
     PRIVATE STATIC METHOD UnwrapOuterParens(tokens AS List<XToken>) AS List<XToken>
@@ -169,7 +170,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
         IF opType != XTokenType.NOT .AND. opType != XTokenType.EXCLAMATIONMARK .AND. opType != XTokenType.LOGIC_NOT
             RETURN FALSE
         ENDIF
-        RETURN String.Equals(tokens[1]:Text, "DELETED", StringComparison.OrdinalIgnoreCase) .AND. ;
+        RETURN tokens[1]:Type == XTokenType.FN_DELETED .AND. ;
                tokens[2]:Type == XTokenType.LPAREN .AND. ;
                tokens[3]:Type == XTokenType.RPAREN
 
@@ -226,6 +227,30 @@ PUBLIC STATIC CLASS SqlIndexHelper
     INTERNAL STATIC METHOD SupportsBinaryKeyOptimization(oRdd AS IRdd) AS LOGIC
         RETURN oRdd IS IDbIndexCapabilities VAR caps .AND. caps:SupportsBinaryKeyOptimization
 
+    PRIVATE STATIC METHOD CountCallArguments(tokens AS List<XToken>, openParenIndex AS INT) AS INT
+        IF openParenIndex + 1 >= tokens:Count
+            RETURN -1
+        ENDIF
+        IF tokens[openParenIndex + 1]:Type == XTokenType.RPAREN
+            RETURN 0
+        ENDIF
+        LOCAL depth := 1 AS INT
+        LOCAL commas := 0 AS INT
+        FOR LOCAL j := openParenIndex + 1 AS INT TO tokens:Count - 1
+            VAR t := tokens[j]:Type
+            IF t == XTokenType.LPAREN
+                depth++
+            ELSEIF t == XTokenType.RPAREN
+                depth--
+                IF depth == 0
+                    RETURN commas + 1
+                ENDIF
+            ELSEIF t == XTokenType.COMMA .AND. depth == 1
+                commas++
+            ENDIF
+        NEXT
+        RETURN -1
+
     PRIVATE STATIC METHOD AllReferencedFieldsNonNullableNonBinary(tokens AS List<XToken>) AS LOGIC
         VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
         IF oRdd == NULL
@@ -233,32 +258,19 @@ PUBLIC STATIC CLASS SqlIndexHelper
         ENDIF
         FOR LOCAL i := 0 AS INT TO tokens:Count - 1
             VAR tok := tokens[i]
-            IF tok:Type != XTokenType.ID .AND. ;
-               !(tok:Type > XTokenType.FIRST_KEYWORD .AND. tok:Type < XTokenType.LAST_KEYWORD)
+            // Validate function calls (promoted functions or unrecognized UDFs) via pure-function allowlist.
+            IF i + 1 < tokens:Count .AND. tokens[i + 1]:Type == XTokenType.LPAREN .AND. ;
+               (tok:Type:IsFunctionToken() .OR. tok:Type == XTokenType.ID .OR. tok:Type:IsSqlKeyword())
+                IF tok:Type == XTokenType.NOT .OR. tok:Type == XTokenType.AND .OR. tok:Type == XTokenType.OR
+                    LOOP
+                ENDIF
+                LOCAL argCount := CountCallArguments(tokens, i + 1) AS INT
+                IF !SqlFunctionClassification.IsPureFunction(tok:Type, argCount)
+                    RETURN FALSE
+                ENDIF
                 LOOP
             ENDIF
-            // Skip pure function names (immediately followed by '('); reject volatile/session-dependent ones.
-            IF i + 1 < tokens:Count .AND. tokens[i + 1]:Type == XTokenType.LPAREN
-                SWITCH tok:Text:ToUpperInvariant()
-                CASE "DATE"
-                CASE "DATETIME"
-                CASE "TIME"
-                CASE "SECONDS"
-                CASE "SYS"
-                CASE "RAND"
-                CASE "RECNO"
-                CASE "DELETED"
-                CASE "ALIAS"
-                CASE "SELECT"
-                CASE "USED"
-                CASE "EOF"
-                CASE "BOF"
-                CASE "FOUND"
-                CASE "RECCOUNT"
-                CASE "EVAL"
-                CASE "EXECSCRIPT"
-                    RETURN FALSE
-                END SWITCH
+            IF tok:Type != XTokenType.ID .AND. !tok:Type:IsSqlKeyword()
                 LOOP
             ENDIF
             // Reject memory-variable (m.) or cross-workarea qualifiers; allow only self-table alias qualifiers.

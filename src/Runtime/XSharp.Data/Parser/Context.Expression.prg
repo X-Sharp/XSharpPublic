@@ -1068,6 +1068,7 @@ END CLASS
 
 CLASS SqlCastExpressionContext INHERIT SqlExpressionContext
     PROPERTY Expr AS SqlExpressionContext AUTO
+    PROPERTY TargetTypeToken AS XTokenType AUTO
     PROPERTY TargetType AS STRING AUTO
     PROPERTY Width AS INT AUTO
     PROPERTY Precision AS INT AUTO

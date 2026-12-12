@@ -91,31 +91,25 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN SELF:RejectUnsupportedSelectOutputOption()
 
-    PRIVATE METHOD IsUnsupportedSelectDisplayOptionToken(token AS XToken) AS LOGIC
-        IF token == NULL .OR. token:Type != XTokenType.ID
-            RETURN FALSE
-        ENDIF
-        VAR text := token:Text
-        RETURN String.Equals(text, "PREFERENCE", StringComparison.OrdinalIgnoreCase) .OR. ;
-               String.Equals(text, "NOCONSOLE", StringComparison.OrdinalIgnoreCase) .OR. ;
-               String.Equals(text, "PLAIN", StringComparison.OrdinalIgnoreCase) .OR. ;
-               String.Equals(text, "NOWAIT", StringComparison.OrdinalIgnoreCase)
+    PRIVATE METHOD MatchUnsupportedSelectDisplayOption(nToken AS LONG) AS XTokenType
+        RETURN SELF:IdentifierTokenType(nToken, ;
+            XTokenType.PREFERENCE, XTokenType.NOCONSOLE, XTokenType.PLAIN, XTokenType.NOWAIT)
 
     PRIVATE METHOD RejectUnsupportedSelectOutputOption() AS LOGIC
         IF SELF:Matches(XTokenType.TO)
-            VAR targetToken := SELF:Lt2
-            IF targetToken != NULL .AND. targetToken:Type == XTokenType.ID .AND. ;
-               (String.Equals(targetToken:Text, "FILE", StringComparison.OrdinalIgnoreCase) .OR. ;
-                String.Equals(targetToken:Text, "PRINTER", StringComparison.OrdinalIgnoreCase) .OR. ;
-                String.Equals(targetToken:Text, "SCREEN", StringComparison.OrdinalIgnoreCase))
-                SELF:SetError("SELECT TO " + targetToken:Text:ToUpperInvariant() + " is not supported", SELF:Lt1)
+            VAR targetType := SELF:IdentifierTokenType(2, XTokenType.FILE, XTokenType.PRINTER, XTokenType.SCREEN)
+            IF targetType != XTokenType.UNRECOGNIZED
+                SELF:Promote(2, targetType)
+                SELF:SetError("SELECT TO " + targetType:ToString() + " is not supported", SELF:Lt1)
             ELSE
                 SELF:SetError("SELECT TO output clauses are not supported", SELF:Lt1)
             ENDIF
             RETURN FALSE
         ENDIF
-        IF SELF:IsUnsupportedSelectDisplayOptionToken(SELF:Lt1)
-            SELF:SetError("SELECT " + SELF:Lt1:Text:ToUpperInvariant() + " option is not supported", SELF:Lt1)
+        VAR displayOption := SELF:MatchUnsupportedSelectDisplayOption(1)
+        IF displayOption != XTokenType.UNRECOGNIZED
+            SELF:Promote(1, displayOption)
+            SELF:SetError("SELECT " + displayOption:ToString() + " option is not supported", SELF:Lt1)
             RETURN FALSE
         ENDIF
         RETURN TRUE
@@ -271,7 +265,7 @@ PARTIAL CLASS SQLParser
                     RETURN FALSE
                 ENDIF
             ELSEIF !isWildcard .AND. SELF:Matches(XTokenType.ID) .AND. !SELF:Matches(XTokenType.COMMA) .AND. ;
-                   !SELF:Matches(XTokenType.FROM) .AND. !SELF:IsUnsupportedSelectDisplayOptionToken(SELF:Lt1)
+                   !SELF:Matches(XTokenType.FROM) .AND. SELF:MatchUnsupportedSelectDisplayOption(1) == XTokenType.UNRECOGNIZED
                 aliasName := SELF:ConsumeAndGetText()
             ENDIF
 

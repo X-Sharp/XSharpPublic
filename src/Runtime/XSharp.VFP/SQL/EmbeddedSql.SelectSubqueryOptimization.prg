@@ -61,7 +61,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN IsSafeForOuterBitmapPruning(subquery:ValueExpression, outerScope, subqueryResults)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR functionCall
             LOCAL isZeroArgDeleted := functionCall:FunctionToken != NULL .AND. ;
-                String.Equals(functionCall:FunctionToken:Text, "DELETED", StringComparison.OrdinalIgnoreCase) .AND. ;
+                functionCall:FunctionToken:Type == XTokenType.FN_DELETED .AND. ;
                 (functionCall:Exprs == NULL .OR. functionCall:Exprs:Count == 0) AS LOGIC
             IF !isZeroArgDeleted .AND. !SqlFunctionClassification.IsPureFunction(functionCall)
                 RETURN FALSE

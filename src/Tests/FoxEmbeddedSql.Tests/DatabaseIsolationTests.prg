@@ -700,3 +700,70 @@ FUNCTION TestVfpRuntimeIsolationFixes() AS VOID
     USE IN exc_copy
     USE IN exc_src
     RETURN
+
+FUNCTION TestTokenTypeRuntimeAndIndexBehavior() AS VOID
+    // 1. SqlIndexHelper.IsNotDeletedCondition uses promoted FN_DELETED token.
+    Xunit.Assert.True(SqlIndexHelper.IsNotDeletedCondition("!DELETED()"))
+    Xunit.Assert.True(SqlIndexHelper.IsNotDeletedCondition("NOT DELETED()"))
+    Xunit.Assert.True(SqlIndexHelper.IsNotDeletedCondition(".NOT. DELETED()"))
+    Xunit.Assert.True(SqlIndexHelper.IsNotDeletedCondition("(!DELETED())"))
+    Xunit.Assert.False(SqlIndexHelper.IsNotDeletedCondition("DELETED()"))
+    Xunit.Assert.False(SqlIndexHelper.IsNotDeletedCondition("!DELETED(1)"))
+    Xunit.Assert.False(SqlIndexHelper.IsNotDeletedCondition("!CUSTOM()"))
+
+    // 2. SqlIndexHelper allowlist rejects volatile/UDF composite CDX tags while accepting pure ones.
+    CREATE CURSOR tok_idx (Id I, Code C(4))
+    INSERT INTO tok_idx VALUES (1, "ab  ")
+    INSERT INTO tok_idx VALUES (2, "cd  ")
+    DbSelectArea("tok_idx")
+    Xunit.Assert.True(DbCreateOrder("bad_eval",, "UPPER(Code) + EVALUATE('Code')"))
+    Xunit.Assert.True(DbCreateOrder("bad_date",, "UPPER(Code) + DTOS(DATE())"))
+    Xunit.Assert.True(DbCreateOrder("bad_sel",, "UPPER(Code) + STR(SELECT(), 2)"))
+    Xunit.Assert.True(DbCreateOrder("bad_udf",, "UPPER(Code) + TokenIndexTestUdf(Code)"))
+    Xunit.Assert.Null(SqlIndexHelper.FindMatchingOrder("tok_idx", "UPPER(CODE)", FALSE, 4, FALSE, FALSE, FALSE))
+
+    Xunit.Assert.True(DbCreateOrder("ok_dt",, "UPPER(Code) + DTOS(DATE(2025, 1, 1))"))
+    VAR pureMatch := SqlIndexHelper.FindMatchingOrder("tok_idx", "UPPER(CODE)", FALSE, 4, FALSE, FALSE, FALSE)
+    Xunit.Assert.NotNull(pureMatch)
+    Xunit.Assert.Equal(SqlIndexMatchKind.CompositePrefix, pureMatch:MatchKind)
+    USE IN tok_idx
+
+    // 3. End-to-end execution of promoted LIKE(), SELECT(), CAST() target types,
+    //    and queries referencing columns named after promoted SQL/function words.
+    CREATE CURSOR tok_rt (Id I, Name C(8))
+    INSERT INTO tok_rt VALUES (1, "Alpha   ")
+    INSERT INTO tok_rt VALUES (2, "Beta    ")
+    __SqlSelect("SELECT Id, LIKE('A*', Name) AS MatchFlag, SELECT() AS CurArea, " + ;
+        "CAST(Id AS INTEGER) AS IntId, CAST(Name AS CHARACTER(3)) AS ShortName " + ;
+        "FROM tok_rt WHERE LIKE('A*', Name) OR Name LIKE 'B%' ORDER BY Id INTO CURSOR tok_rt_res")
+    Xunit.Assert.Equal(2u, RecCount())
+    VAR rtRdd := RuntimeState.DataSession:CurrentWorkarea
+    Xunit.Assert.Equal(DbFieldType.Logic, rtRdd:GetField(2):FieldType)
+    Xunit.Assert.Equal(1, rtRdd:GetField(2):Length)
+    Xunit.Assert.Equal(DbFieldType.Integer, rtRdd:GetField(4):FieldType)
+    Xunit.Assert.Equal(DbFieldType.Character, rtRdd:GetField(5):FieldType)
+    Xunit.Assert.Equal(3, rtRdd:GetField(5):Length)
+    DbGoTop()
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+    Xunit.Assert.True((LOGIC)FieldGet(2))
+    Xunit.Assert.True((INT)FieldGet(3) > 0)
+    Xunit.Assert.Equal(1, (INT)FieldGet(4))
+    Xunit.Assert.Equal("Alp", (STRING)FieldGet(5))
+    DbSkip(1)
+    Xunit.Assert.Equal(2, (INT)FieldGet(1))
+    Xunit.Assert.False((LOGIC)FieldGet(2))
+    Xunit.Assert.Equal("Bet", (STRING)FieldGet(5))
+    USE IN tok_rt_res
+    USE IN tok_rt
+
+    CREATE CURSOR tok_ids (date D, upper C(6), deleted L, nodup L, remote L, file C(4), plain L)
+    INSERT INTO tok_ids VALUES (SToD("20250615"), "hello ", .F., .T., .F., "doc ", .T.)
+    __SqlSelect("SELECT date, upper, deleted, nodup, remote, file, plain, " + ;
+        "UPPER(upper) AS up2, !DELETED() AS alive FROM tok_ids INTO CURSOR tok_ids_res")
+    VerifyTable(1, "Promoted words remain valid column names alongside built-in calls", TRUE, ;
+        {{SToD("20250615"), "hello ", .F., .T., .F., "doc ", .T., "HELLO ", .T.}})
+    USE IN tok_ids
+    RETURN
+
+FUNCTION TokenIndexTestUdf(cVal AS STRING) AS STRING
+    RETURN cVal

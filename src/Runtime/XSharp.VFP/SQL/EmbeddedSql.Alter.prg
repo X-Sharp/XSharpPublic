@@ -244,8 +244,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             !String.Equals(cFieldAlias, cFieldName, StringComparison.OrdinalIgnoreCase) AS LOGIC
         VAR tokens := XSqlLexer{expression}:AllTokens()
         FOREACH VAR token IN tokens
-            IF token:Type == XTokenType.ID .OR. ;
-               (token:Type > XTokenType.FIRST_KEYWORD .AND. token:Type < XTokenType.LAST_KEYWORD)
+            IF token:Type == XTokenType.ID .OR. token:Type:IsSqlKeyword()
                 IF !String.IsNullOrEmpty(cFieldName) .AND. ;
                    String.Equals(token:Text, cFieldName, StringComparison.OrdinalIgnoreCase)
                     RETURN TRUE

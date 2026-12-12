@@ -231,12 +231,13 @@ END CLASS
 /// Query preparation, work-area positioning, and optimization stay with the caller.
 INTERNAL STATIC CLASS SqlExpressionExecutor
     INTERNAL STATIC METHOD TemporalConversionType(token AS XToken, argumentCount AS INT) AS STRING
-        IF argumentCount == 1
-            IF String.Equals(token:Text, "DTOT", StringComparison.OrdinalIgnoreCase)
+        IF argumentCount == 1 .AND. token != NULL
+            SWITCH token:Type
+            CASE XTokenType.FN_DTOT
                 RETURN "T"
-            ELSEIF String.Equals(token:Text, "TTOD", StringComparison.OrdinalIgnoreCase)
+            CASE XTokenType.FN_TTOD
                 RETURN "D"
-            ENDIF
+            END SWITCH
         ENDIF
         RETURN NULL
 
@@ -1009,8 +1010,8 @@ INTERNAL CLASS SqlExpressionPlan
             ENDIF
             RETURN USUAL{DBNull.Value}
         ENDIF
-        SWITCH spec:TargetType
-        CASE "C"
+        SWITCH spec:TargetTypeToken
+        CASE XTokenType.TYPE_CHAR
             VAR strC := rawValue:ToString()
             LOCAL targetWidth := IIF(spec:HasWidth, Math.Max(0, spec:Width), strC:Length) AS INT
             IF strC:Length > targetWidth
@@ -1019,41 +1020,41 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN strC:PadRight(targetWidth)
             ENDIF
             RETURN strC
-        CASE "V"
+        CASE XTokenType.TYPE_VARCHAR
             VAR strV := rawValue:ToString()
             IF spec:HasWidth .AND. strV:Length > spec:Width
                 RETURN strV:Substring(0, Math.Max(0, spec:Width))
             ENDIF
             RETURN strV
-        CASE "M"
+        CASE XTokenType.TYPE_MEMO
             RETURN rawValue:ToString()
-        CASE "I"
+        CASE XTokenType.TYPE_INTEGER
             RETURN (INT)Math.Round(Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture))
-        CASE "N"
-        CASE "F"
-        CASE "B"
+        CASE XTokenType.TYPE_NUMERIC
+        CASE XTokenType.TYPE_FLOAT
+        CASE XTokenType.TYPE_DOUBLE
             LOCAL numVal := Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture) AS REAL8
             IF spec:HasPrecision
                 numVal := Math.Round(numVal, spec:Precision, MidpointRounding.AwayFromZero)
             ENDIF
             RETURN numVal
-        CASE "Y"
+        CASE XTokenType.TYPE_CURRENCY
             RETURN (CURRENCY)Convert.ToDecimal(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
-        CASE "L"
+        CASE XTokenType.TYPE_LOGICAL
             IF UsualType(rawValue) == __UsualType.Logic
                 RETURN (LOGIC)rawValue
             ELSEIF rawValue:IsNumeric
                 RETURN Convert.ToDouble(rawValue:Value) != 0.0
             ENDIF
             RETURN !String.IsNullOrEmpty(rawValue:ToString():Trim())
-        CASE "D"
+        CASE XTokenType.TYPE_DATE
             IF UsualType(rawValue) == __UsualType.Date
                 RETURN (DATE)rawValue
             ELSEIF UsualType(rawValue) == __UsualType.DateTime
                 RETURN DATE{(System.DateTime)rawValue}
             ENDIF
             RETURN CToD(rawValue:ToString())
-        CASE "T"
+        CASE XTokenType.TYPE_DATETIME
             IF UsualType(rawValue) == __UsualType.DateTime
                 RETURN (System.DateTime)rawValue
             ELSEIF UsualType(rawValue) == __UsualType.Date

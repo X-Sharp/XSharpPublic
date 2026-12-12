@@ -5,7 +5,6 @@
 //
 
 USING System
-USING System.Collections.Generic
 USING XSharp.Parsers
 
 BEGIN NAMESPACE XSharp.Data.Query
@@ -18,37 +17,26 @@ BEGIN NAMESPACE XSharp.Data.Query
 /// </summary>
 PUBLIC STATIC CLASS SqlFunctionClassification
 
-    PRIVATE STATIC INITONLY PureFunctions AS HashSet<STRING>
-
-    STATIC CONSTRUCTOR
-        PureFunctions := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
-        // String functions
-        AddNames(<STRING>{ ;
-            "UPPER", "LOWER", "ALLTRIM", "LTRIM", "RTRIM", "TRIM", ;
-            "LEFT", "RIGHT", "SUBSTR", "LEN", "PADR", "PADL", "PADC", ;
-            "SPACE", "REPLICATE", "STUFF", "STRTRAN", "CHRTRAN", ;
-            "AT", "ATC", "RAT", "OCCURS", "CHR", "ASC", "STR", "VAL", ;
-            "TRANSFORM", "PROPER" })
-        // Numeric functions
-        AddNames(<STRING>{ ;
-            "ABS", "INT", "ROUND", "FLOOR", "CEILING", "MOD", "SIGN", ;
-            "MIN", "MAX", "SQRT", "EXP", "LOG", "LOG10" })
-        // Deterministic date/time extraction & formatting functions
-        AddNames(<STRING>{ ;
-            "YEAR", "MONTH", "DAY", "DOW", "CDOW", "CMONTH", "GOMONTH", ;
-            "DTOC", "DTOS", "TTOD", "DTOT", "HOUR", "MINUTE", "SEC", ;
-            "CTOD", "CTOT" })
-        // Null, conditional & character-class functions
-        AddNames(<STRING>{ ;
-            "ISNULL", "NVL", "EVL", "EMPTY", "IIF", "ICASE", "INLIST", "BETWEEN", ;
-            "VARTYPE", "ISBLANK", "ISALPHA", "ISDIGIT", "ISLOWER", "ISUPPER" })
-        RETURN
-
-    PRIVATE STATIC METHOD AddNames(names AS STRING[]) AS VOID
-        FOREACH VAR name IN names
-            PureFunctions:Add(name)
-        NEXT
-        RETURN
+    /// <summary>
+    /// Returns TRUE when the given promoted function token type and argument count
+    /// identify a known deterministic, side-effect-free VFP scalar function.
+    /// </summary>
+    PUBLIC STATIC METHOD IsPureFunction(tokenType AS XTokenType, argCount := -1 AS INT) AS LOGIC
+        IF tokenType:IsPureFunctionToken() .OR. ;
+           tokenType == XTokenType.ISNULL .OR. tokenType == XTokenType.INLIST .OR. ;
+           tokenType == XTokenType.BETWEEN .OR. ;
+           tokenType == XTokenType.MIN .OR. tokenType == XTokenType.MAX
+            RETURN TRUE
+        ENDIF
+        // DATE(y, m, d) and DATETIME(y, m, d, ...) are deterministic constructors;
+        // 0-argument DATE() / DATETIME() depend on the system clock and stay volatile.
+        IF tokenType == XTokenType.FN_DATE
+            RETURN argCount == 3
+        ENDIF
+        IF tokenType == XTokenType.FN_DATETIME
+            RETURN argCount >= 3
+        ENDIF
+        RETURN FALSE
 
     /// <summary>
     /// Returns TRUE when the given function name and argument count identify a
@@ -58,19 +46,7 @@ PUBLIC STATIC CLASS SqlFunctionClassification
         IF String.IsNullOrWhiteSpace(functionName)
             RETURN FALSE
         ENDIF
-        LOCAL normalized := functionName:Trim() AS STRING
-        IF PureFunctions:Contains(normalized)
-            RETURN TRUE
-        ENDIF
-        // DATE(y, m, d) and DATETIME(y, m, d, ...) are deterministic constructors;
-        // 0-argument DATE() / DATETIME() depend on the system clock and stay volatile.
-        IF String.Equals(normalized, "DATE", StringComparison.OrdinalIgnoreCase)
-            RETURN argCount == 3
-        ENDIF
-        IF String.Equals(normalized, "DATETIME", StringComparison.OrdinalIgnoreCase)
-            RETURN argCount >= 3
-        ENDIF
-        RETURN FALSE
+        RETURN IsPureFunction(SQLParser.LookupFunction(functionName:Trim()), argCount)
 
     /// <summary>
     /// Returns TRUE when the AST function-call node invokes a known pure VFP function.
@@ -81,7 +57,7 @@ PUBLIC STATIC CLASS SqlFunctionClassification
             RETURN FALSE
         ENDIF
         LOCAL argCount := IIF(call:Exprs != NULL, call:Exprs:Count, 0) AS INT
-        RETURN IsPureFunction(call:FunctionToken:Text, argCount)
+        RETURN IsPureFunction(call:FunctionToken:Type, argCount)
 
 END CLASS
 

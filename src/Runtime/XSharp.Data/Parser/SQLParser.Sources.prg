@@ -311,7 +311,7 @@ PARTIAL CLASS SQLParser
                     RETURN FALSE
                 ENDIF
             ELSEIF SELF:Matches(XTokenType.ID) .AND. ;
-                   (!allowSelectOptions .OR. !SELF:IsUnsupportedSelectDisplayOptionToken(SELF:Lt1))
+                   (!allowSelectOptions .OR. SELF:MatchUnsupportedSelectDisplayOption(1) == XTokenType.UNRECOGNIZED)
                 tableAlias := SELF:ConsumeAndGetText()
             ELSE
                 SELF:SetError("A derived table requires an alias")
@@ -342,7 +342,7 @@ PARTIAL CLASS SQLParser
                 RETURN FALSE
             ENDIF
         ELSEIF SELF:Matches(XTokenType.ID) .AND. !SELF:PromoteSelectJoinModifierAhead() .AND. ;
-               (!allowSelectOptions .OR. !SELF:IsUnsupportedSelectDisplayOptionToken(SELF:Lt1))
+               (!allowSelectOptions .OR. SELF:MatchUnsupportedSelectDisplayOption(1) == XTokenType.UNRECOGNIZED)
             tableAlias := SELF:ConsumeAndGetText()
         ENDIF
         IF !SELF:ParseSelectTableBuffering(allowSelectOptions, OUT bufferingExpression)

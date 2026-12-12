@@ -1346,3 +1346,231 @@ FUNCTION TestSelectOptionsParsing() AS VOID
         Xunit.Assert.True(p:ParseSelectStatement(OUT VAR _), validIdSql + " => " + p:Error)
     NEXT
     RETURN
+
+FUNCTION TestTokenTypePromotion() AS VOID
+    // 1. Contextual DDL/View keywords start as ID and promote only in their grammar positions.
+    VAR nodupTokens := XSqlLexer{"CREATE TABLE child (id I, FOREIGN KEY id TAG nodup nOdUp REFERENCES parent TAG id)"}:AllTokens()
+    Xunit.Assert.Equal(XTokenType.ID, nodupTokens[11]:Type) // TAG name 'nodup'
+    Xunit.Assert.Equal(XTokenType.ID, nodupTokens[12]:Type) // option 'nOdUp'
+    VAR nodupParser := SQLParser{XTokenList{nodupTokens}}
+    Xunit.Assert.True(nodupParser:ParseCreateTable(OUT VAR nodupCtx), nodupParser:Error)
+    Xunit.Assert.Equal(1, nodupCtx:Keys:Count)
+    Xunit.Assert.True(nodupCtx:Keys[0]:NoDup)
+    Xunit.Assert.Equal("nodup", nodupCtx:Keys[0]:Tag)
+    Xunit.Assert.Equal(XTokenType.ID, nodupTokens[11]:Type)
+    Xunit.Assert.Equal(XTokenType.NODUP, nodupTokens[12]:Type)
+
+    VAR viewTokens := XSqlLexer{"CREATE sQl VIEW rv rEmOtE cOnNeCtIoN myconn sHaRe AS SELECT id FROM src"}:AllTokens()
+    Xunit.Assert.True(ParserHasTokenType(viewTokens, "sQl", XTokenType.ID))
+    Xunit.Assert.True(ParserHasTokenType(viewTokens, "rEmOtE", XTokenType.ID))
+    Xunit.Assert.True(ParserHasTokenType(viewTokens, "cOnNeCtIoN", XTokenType.ID))
+    Xunit.Assert.True(ParserHasTokenType(viewTokens, "sHaRe", XTokenType.ID))
+    VAR viewParser := SQLParser{XTokenList{viewTokens}}
+    Xunit.Assert.True(viewParser:ParseCreateViewStatement(OUT VAR viewCtx), viewParser:Error)
+    Xunit.Assert.True(viewCtx:HasUnsupportedRemoteOptions)
+    Xunit.Assert.True(ParserHasTokenType(viewTokens, "sQl", XTokenType.SQL))
+    Xunit.Assert.True(ParserHasTokenType(viewTokens, "rEmOtE", XTokenType.REMOTE))
+    Xunit.Assert.True(ParserHasTokenType(viewTokens, "cOnNeCtIoN", XTokenType.CONNECTION))
+    Xunit.Assert.True(ParserHasTokenType(viewTokens, "sHaRe", XTokenType.SHARE))
+
+    // A view named 'remote' stays an identifier and does not set HasUnsupportedRemoteOptions.
+    VAR remoteNamedViewTokens := XSqlLexer{"CREATE VIEW remote AS SELECT id FROM src"}:AllTokens()
+    VAR remoteNamedViewParser := SQLParser{XTokenList{remoteNamedViewTokens}}
+    Xunit.Assert.True(remoteNamedViewParser:ParseCreateViewStatement(OUT VAR remoteNamedViewCtx), remoteNamedViewParser:Error)
+    Xunit.Assert.False(remoteNamedViewCtx:HasUnsupportedRemoteOptions)
+    Xunit.Assert.Equal("remote", remoteNamedViewCtx:Name)
+    Xunit.Assert.True(ParserHasTokenType(remoteNamedViewTokens, "remote", XTokenType.ID))
+
+    // Unsupported SELECT TO targets and display options promote when matched.
+    VAR toTargetCases := List<KeyValuePair<STRING, XTokenType>>{}
+    toTargetCases:Add(KeyValuePair<STRING, XTokenType>{"fIlE", XTokenType.FILE})
+    toTargetCases:Add(KeyValuePair<STRING, XTokenType>{"pRiNtEr", XTokenType.PRINTER})
+    toTargetCases:Add(KeyValuePair<STRING, XTokenType>{"sCrEeN", XTokenType.SCREEN})
+    FOREACH VAR tc IN toTargetCases
+        VAR toks := XSqlLexer{"SELECT id FROM src TO " + tc:Key}:AllTokens()
+        Xunit.Assert.True(ParserHasTokenType(toks, tc:Key, XTokenType.ID))
+        VAR p := SQLParser{XTokenList{toks}}
+        Xunit.Assert.False(p:ParseSelectStatement(OUT VAR _))
+        Xunit.Assert.True(ParserHasTokenType(toks, tc:Key, tc:Value))
+    NEXT
+
+    VAR displayCases := List<KeyValuePair<STRING, XTokenType>>{}
+    displayCases:Add(KeyValuePair<STRING, XTokenType>{"pReFeReNcE", XTokenType.PREFERENCE})
+    displayCases:Add(KeyValuePair<STRING, XTokenType>{"nOcOnSoLe", XTokenType.NOCONSOLE})
+    displayCases:Add(KeyValuePair<STRING, XTokenType>{"pLaIn", XTokenType.PLAIN})
+    displayCases:Add(KeyValuePair<STRING, XTokenType>{"nOwAiT", XTokenType.NOWAIT})
+    FOREACH VAR dc IN displayCases
+        VAR toks := XSqlLexer{"SELECT id FROM src " + dc:Key}:AllTokens()
+        Xunit.Assert.True(ParserHasTokenType(toks, dc:Key, XTokenType.ID))
+        VAR p := SQLParser{XTokenList{toks}}
+        Xunit.Assert.False(p:ParseSelectStatement(OUT VAR _))
+        Xunit.Assert.True(ParserHasTokenType(toks, dc:Key, dc:Value))
+    NEXT
+
+    // 2. CAST target data-type token promotion across all 11 types and aliases.
+    VAR castCases := List<Tuple<STRING, XTokenType, STRING>>{}
+    castCases:Add(Tuple.Create("c", XTokenType.TYPE_CHAR, "C"))
+    castCases:Add(Tuple.Create("ChAr", XTokenType.TYPE_CHAR, "C"))
+    castCases:Add(Tuple.Create("CHARACTER", XTokenType.TYPE_CHAR, "C"))
+    castCases:Add(Tuple.Create("v", XTokenType.TYPE_VARCHAR, "V"))
+    castCases:Add(Tuple.Create("VARCHAR", XTokenType.TYPE_VARCHAR, "V"))
+    castCases:Add(Tuple.Create("n", XTokenType.TYPE_NUMERIC, "N"))
+    castCases:Add(Tuple.Create("NUM", XTokenType.TYPE_NUMERIC, "N"))
+    castCases:Add(Tuple.Create("NUMERIC", XTokenType.TYPE_NUMERIC, "N"))
+    castCases:Add(Tuple.Create("i", XTokenType.TYPE_INTEGER, "I"))
+    castCases:Add(Tuple.Create("INT", XTokenType.TYPE_INTEGER, "I"))
+    castCases:Add(Tuple.Create("INTEGER", XTokenType.TYPE_INTEGER, "I"))
+    castCases:Add(Tuple.Create("f", XTokenType.TYPE_FLOAT, "F"))
+    castCases:Add(Tuple.Create("FLOAT", XTokenType.TYPE_FLOAT, "F"))
+    castCases:Add(Tuple.Create("b", XTokenType.TYPE_DOUBLE, "B"))
+    castCases:Add(Tuple.Create("DOUBLE", XTokenType.TYPE_DOUBLE, "B"))
+    castCases:Add(Tuple.Create("y", XTokenType.TYPE_CURRENCY, "Y"))
+    castCases:Add(Tuple.Create("CURRENCY", XTokenType.TYPE_CURRENCY, "Y"))
+    castCases:Add(Tuple.Create("d", XTokenType.TYPE_DATE, "D"))
+    castCases:Add(Tuple.Create("DATE", XTokenType.TYPE_DATE, "D"))
+    castCases:Add(Tuple.Create("t", XTokenType.TYPE_DATETIME, "T"))
+    castCases:Add(Tuple.Create("DATETIME", XTokenType.TYPE_DATETIME, "T"))
+    castCases:Add(Tuple.Create("l", XTokenType.TYPE_LOGICAL, "L"))
+    castCases:Add(Tuple.Create("LOGICAL", XTokenType.TYPE_LOGICAL, "L"))
+    castCases:Add(Tuple.Create("m", XTokenType.TYPE_MEMO, "M"))
+    castCases:Add(Tuple.Create("MEMO", XTokenType.TYPE_MEMO, "M"))
+    FOREACH VAR cc IN castCases
+        VAR castToks := XSqlLexer{"CAST(val AS " + cc:Item1 + ")"}:AllTokens()
+        Xunit.Assert.Equal(XTokenType.ID, castToks[4]:Type)
+        VAR castExpr := SQLParser{XTokenList{castToks}}:ParseExpressionContext()
+        Xunit.Assert.IsType<SqlCastExpressionContext>(castExpr)
+        VAR castNode := (SqlCastExpressionContext)castExpr
+        Xunit.Assert.Equal(cc:Item2, castNode:TargetTypeToken)
+        Xunit.Assert.Equal(cc:Item3, castNode:TargetType)
+        Xunit.Assert.Equal(cc:Item2, castToks[4]:Type)
+    NEXT
+
+    LOCAL badCastRejected := FALSE AS LOGIC
+    TRY
+        ParseSqlExpressionForTest("CAST(val AS BOGUSTYPE)")
+    CATCH AS ArgumentException
+        badCastRejected := TRUE
+    END TRY
+    Xunit.Assert.True(badCastRejected)
+
+    // 3. Built-in VFP pure & volatile scalar functions promote only when called; UDFs stay ID.
+    VAR fnCases := List<KeyValuePair<STRING, XTokenType>>{}
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"UPPER(a)", XTokenType.FN_UPPER})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"LEFT(a, 2)", XTokenType.FN_LEFT})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"RIGHT(a, 2)", XTokenType.FN_RIGHT})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"ASC(a)", XTokenType.FN_ASC})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"MOD(a, 2)", XTokenType.FN_MOD})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"EXP(a)", XTokenType.FN_EXP})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"DTOS(d)", XTokenType.FN_DTOS})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"DTOT(d)", XTokenType.FN_DTOT})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"TTOD(t)", XTokenType.FN_TTOD})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"STOD('20250101')", XTokenType.FN_STOD})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"WEEK(d)", XTokenType.FN_WEEK})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"BINTOC(n)", XTokenType.FN_BINTOC})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"LIKE('A*', a)", XTokenType.FN_LIKE})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"DATE(2025, 1, 1)", XTokenType.FN_DATE})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"DATE()", XTokenType.FN_DATE})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"DATETIME(2025, 1, 1, 0, 0, 0)", XTokenType.FN_DATETIME})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"DATETIME()", XTokenType.FN_DATETIME})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"DELETED()", XTokenType.FN_DELETED})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"RECNO()", XTokenType.FN_RECNO})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"ALIAS()", XTokenType.FN_ALIAS})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"SELECT()", XTokenType.FN_SELECT})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"EVALUATE('1')", XTokenType.FN_EVALUATE})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"EXECSCRIPT('RETURN 1')", XTokenType.FN_EXECSCRIPT})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"MIN(a, b)", XTokenType.MIN})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"MAX(a, b)", XTokenType.MAX})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"MyCustomUdf(a)", XTokenType.ID})
+    FOREACH VAR fc IN fnCases
+        VAR parsed := ParseSqlExpressionForTest(fc:Key)
+        Xunit.Assert.IsType<SqlFunctionCallExpressionContext>(parsed)
+        VAR call := (SqlFunctionCallExpressionContext)parsed
+        Xunit.Assert.Equal(fc:Value, call:FunctionToken:Type)
+    NEXT
+    // Promoted function tokens must never collide with arithmetic or join/alias operators.
+    Xunit.Assert.False(XTokenType.FN_MOD:IsArithmeticOperator())
+    Xunit.Assert.False(XTokenType.FN_EXP:IsArithmeticOperator())
+    Xunit.Assert.NotEqual(XTokenType.ALIAS, XTokenType.FN_ALIAS)
+    Xunit.Assert.NotEqual(XTokenType.LEFT, XTokenType.FN_LEFT)
+    Xunit.Assert.NotEqual(XTokenType.LIKE, XTokenType.FN_LIKE)
+    Xunit.Assert.NotEqual(XTokenType.SELECT, XTokenType.FN_SELECT)
+
+    // 4. Identifier safety: promoted words remain IDs outside their grammar/call positions,
+    //    and coexist cleanly with promoted uses in the same SQL statement.
+    VAR idOnlyTokens := XSqlLexer{ ;
+        "SELECT nodup, sql, remote, connection, share, file, printer, screen, plain, nowait, " + ;
+        "noconsole, preference, upper, deleted, date, datetime, mod, exp, alias, char, int, memo " + ;
+        "FROM date AS left"}:AllTokens()
+    VAR idOnlyParser := SQLParser{XTokenList{idOnlyTokens}}
+    Xunit.Assert.True(idOnlyParser:ParseSelectStatement(OUT VAR idOnlyCtx), idOnlyParser:Error)
+    Xunit.Assert.Equal(22, idOnlyCtx:SelectList:Count)
+    FOREACH VAR word IN <STRING>{"nodup", "sql", "remote", "connection", "share", "file", "printer", ;
+        "screen", "plain", "nowait", "noconsole", "preference", "upper", "deleted", "date", ;
+        "datetime", "mod", "exp", "alias", "char", "int", "memo", "left"}
+        Xunit.Assert.True(ParserHasTokenType(idOnlyTokens, word, XTokenType.ID), "Expected ID for " + word)
+    NEXT
+
+    VAR mixedSql := ;
+        "SELECT DATE(2025, 6, 15) AS date, UPPER(upper) AS upper, LEFT(left, 2) AS left, " + ;
+        "CAST(id AS DATE) AS dt, LIKE('A*', upper) AS pat " + ;
+        "FROM date AS left LEFT JOIN right AS right ON left.id = right.id " + ;
+        "WHERE upper LIKE 'A%' AND !DELETED() ORDER BY left.id ASC"
+    VAR mixedTokens := XSqlLexer{mixedSql}:AllTokens()
+    VAR mixedParser := SQLParser{XTokenList{mixedTokens}}
+    Xunit.Assert.True(mixedParser:ParseSelectStatement(OUT VAR mixedCtx), mixedParser:Error)
+    Xunit.Assert.Equal(5, mixedCtx:SelectList:Count)
+    Xunit.Assert.Equal(XTokenType.FN_DATE, ((SqlFunctionCallExpressionContext)mixedCtx:SelectList[0]):FunctionToken:Type)
+    Xunit.Assert.Equal("date", mixedCtx:FieldSelectionList[0]:Alias)
+    Xunit.Assert.Equal(XTokenType.FN_UPPER, ((SqlFunctionCallExpressionContext)mixedCtx:SelectList[1]):FunctionToken:Type)
+    Xunit.Assert.Equal(XTokenType.FN_LEFT, ((SqlFunctionCallExpressionContext)mixedCtx:SelectList[2]):FunctionToken:Type)
+    Xunit.Assert.Equal(XTokenType.TYPE_DATE, ((SqlCastExpressionContext)mixedCtx:SelectList[3]):TargetTypeToken)
+    Xunit.Assert.Equal(XTokenType.FN_LIKE, ((SqlFunctionCallExpressionContext)mixedCtx:SelectList[4]):FunctionToken:Type)
+    Xunit.Assert.Equal(FoxSelectJoinKind.Left, mixedCtx:Joins[0]:Kind)
+    Xunit.Assert.IsType<SqlLogicExpressionContext>(mixedCtx:WhereClause)
+    VAR whereLogic := (SqlLogicExpressionContext)mixedCtx:WhereClause
+    Xunit.Assert.IsType<SqlLikeExpressionContext>(whereLogic:Left)
+    VAR delPrefix := (SqlPrefixExpressionContext)whereLogic:Right
+    Xunit.Assert.Equal(XTokenType.FN_DELETED, ((SqlFunctionCallExpressionContext)delPrefix:Expr):FunctionToken:Type)
+
+    // CREATE TABLE accepts promoted words as column names without collision.
+    VAR ddlIdParser := SQLParser.FromCommand( ;
+        "CREATE TABLE cfg (nodup L, sql C(10), remote L, connection C(10), share L, " + ;
+        "date D, datetime T, upper C(10), deleted L, char C(5), int I, memo M)")
+    Xunit.Assert.True(ddlIdParser:ParseCreateTable(OUT VAR ddlIdCtx), ddlIdParser:Error)
+    Xunit.Assert.Equal(12, ddlIdCtx:Columns:Count)
+
+    // 5. SqlFunctionClassification consistency between XTokenType and STRING overloads.
+    FOREACH VAR purePair IN <Tuple<XTokenType, STRING, INT>>{ ;
+        Tuple.Create(XTokenType.FN_UPPER, "UPPER", 1), ;
+        Tuple.Create(XTokenType.FN_LEFT, "LEFT", 2), ;
+        Tuple.Create(XTokenType.FN_MOD, "MOD", 2), ;
+        Tuple.Create(XTokenType.FN_STOD, "STOD", 1), ;
+        Tuple.Create(XTokenType.FN_WEEK, "WEEK", 1), ;
+        Tuple.Create(XTokenType.FN_LIKE, "LIKE", 2), ;
+        Tuple.Create(XTokenType.FN_BINTOC, "BINTOC", 1), ;
+        Tuple.Create(XTokenType.ISNULL, "ISNULL", 1), ;
+        Tuple.Create(XTokenType.INLIST, "INLIST", 3), ;
+        Tuple.Create(XTokenType.BETWEEN, "BETWEEN", 3), ;
+        Tuple.Create(XTokenType.MIN, "MIN", 2), ;
+        Tuple.Create(XTokenType.MAX, "MAX", 2), ;
+        Tuple.Create(XTokenType.FN_DATE, "DATE", 3), ;
+        Tuple.Create(XTokenType.FN_DATETIME, "DATETIME", 6) }
+        Xunit.Assert.True(SqlFunctionClassification.IsPureFunction(purePair:Item1, purePair:Item3), purePair:Item2)
+        Xunit.Assert.True(SqlFunctionClassification.IsPureFunction(purePair:Item2, purePair:Item3), purePair:Item2)
+    NEXT
+    FOREACH VAR volatilePair IN <Tuple<XTokenType, STRING, INT>>{ ;
+        Tuple.Create(XTokenType.FN_DATE, "DATE", 0), ;
+        Tuple.Create(XTokenType.FN_DATETIME, "DATETIME", 0), ;
+        Tuple.Create(XTokenType.FN_DELETED, "DELETED", 0), ;
+        Tuple.Create(XTokenType.FN_RECNO, "RECNO", 0), ;
+        Tuple.Create(XTokenType.FN_SELECT, "SELECT", 0), ;
+        Tuple.Create(XTokenType.FN_ALIAS, "ALIAS", 0), ;
+        Tuple.Create(XTokenType.FN_EVALUATE, "EVALUATE", 1), ;
+        Tuple.Create(XTokenType.FN_TYPE, "TYPE", 1), ;
+        Tuple.Create(XTokenType.FN_RAND, "RAND", 0), ;
+        Tuple.Create(XTokenType.ID, "MyCustomUdf", 1), ;
+        Tuple.Create(XTokenType.UNRECOGNIZED, "", 0) }
+        Xunit.Assert.False(SqlFunctionClassification.IsPureFunction(volatilePair:Item1, volatilePair:Item3), volatilePair:Item2)
+        Xunit.Assert.False(SqlFunctionClassification.IsPureFunction(volatilePair:Item2, volatilePair:Item3), volatilePair:Item2)
+    NEXT
+    RETURN

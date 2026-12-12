@@ -55,6 +55,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD SelectOptionsParsing() AS VOID
             RunInEmbeddedSqlScope({ => TestSelectOptionsParsing() }, FALSE)
             RETURN
+
+        [Fact];
+        PUBLIC METHOD TokenTypePromotion() AS VOID
+            RunInEmbeddedSqlScope({ => TestTokenTypePromotion() }, FALSE)
+            RETURN
     END CLASS
 
     PUBLIC CLASS DdlDmlTests
@@ -602,6 +607,11 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Fact];
         PUBLIC METHOD VfpRuntimeIsolationFixes() AS VOID
             RunInEmbeddedSqlScope({ => TestVfpRuntimeIsolationFixes() }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD TokenTypeRuntimeAndIndexBehavior(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestTokenTypeRuntimeAndIndexBehavior() }, disableOptimizations)
             RETURN
     END CLASS
 END NAMESPACE

@@ -164,6 +164,8 @@ PROTECTED __appname AS USUAL
 PUBLIC PROPERTY appname AS USUAL GET SELF:__appname SET SELF:appname_vfpassign( value )
 ```
 
+- The property and its storage are always `USUAL`, whatever the default value: a VFP property can hold any type
+  (a property defaulting to `.F.` often holds an object later, a number can exceed the `LONG` range).
 - A VFP `<property>_access` / `<property>_assign` method is exported as `<property>_vfpaccess` / `<property>_vfpassign`,
   and the property calls it. (The X# FoxPro dialect only strips these suffixes, which creates a method with the
   same name as the property.)
@@ -223,6 +225,9 @@ Classes based on `Custom` or `ReportListener` inherit `XSharp.VFP.Custom` (direc
   `EvaluateContents`, …) keep their VFP name and override the runtime's virtual methods; `DODEFAULT()` calls the parent's.
 - The constructor of the runtime class calls `Init()` with the creation parameters, after the property defaults
   (assigned in `_InitProperties()`).
+- `Destroy()` is not called when the last reference is released, as in VFP: .NET calls it later, from the garbage
+  collector's finalizer thread. It is not called when the program ends, and an error in it is ignored. Code that must
+  run at a given moment (closing a file, freeing a handle) should be called explicitly.
 
 #### Array access
 In X#, array elements are accessed using brackets [].  

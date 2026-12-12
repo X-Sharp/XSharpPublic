@@ -638,6 +638,12 @@
 #command END SCAN => DbContinue(); ENDDO
 #command ENDSCAN => DbContinue(); ENDDO
 
+// FOR EACH .. FOXOBJECT: in VFP the clause makes the loop variable a VFP object instead of a COM object;
+// it has no meaning in X#, so it is dropped. FOR EACH m.<var>: the m. prefix is dropped (the loop
+// variable is always a variable).
+#command FOR EACH <x> IN <c> FOXOBJECT          => FOR EACH <x> IN <c>
+#command FOR EACH M.<x> IN <c> [FOXOBJECT]      => FOR EACH <x> IN <c>
+
 
 #command COPY TO ARRAY <arrayName>   ;
          [__FOXLIST__ <fldlist>]     ;

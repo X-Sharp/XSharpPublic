@@ -20,7 +20,14 @@ INTERNAL FUNCTION __GetFieldValues(aFieldList IN USUAL, lIncludeMemo AS LOGIC, l
     FOREACH var cName in fields
         VAR uValue := __FieldGet(cName)
         if lBlank
-            uValue := EmptyUsual(UsualType(uValue))
+            // VFP: a blank Character field keeps the size of the field
+            LOCAL cType := NIL AS USUAL
+            VoDb.FieldInfo(DBS_TYPE, (DWORD) FieldPos(cName), REF cType)
+            IF IsString(uValue) .AND. IsString(cType) .AND. (STRING) cType == "C"
+                uValue := Space(SLen(uValue))
+            ELSE
+                uValue := EmptyUsual(UsualType(uValue))
+            ENDIF
         endif
         values:Add( NameValuePair{cName, uValue})
     NEXT
@@ -34,6 +41,10 @@ INTERNAL FUNCTION __BuildFieldList(aFieldList IN USUAL, lIncludeMemo as LOGIC) A
     VAR selected := List<string>{}
     IF IsArray(aFieldList)
         var aFlds := (ARRAY) aFieldList
+        // FIELDS LIKE / EXCEPT without MEMO after it: build the list again with the memo fields
+        IF lIncludeMemo .AND. aFlds IS XSharp.VFP.FieldWildArray VAR oWild
+            RETURN __DbFieldListHelper({}, oWild:Included, oWild:Excluded, TRUE)
+        ENDIF
         IF aFlds:Length > 0
             FOREACH cFld AS STRING in aFieldList
                 selected:Add(cFld:ToString())
@@ -147,10 +158,8 @@ FUNCTION __ScatterObject(aFieldList, lBlank, cObject, lAdditive, lMemo) AS OBJEC
     EnforceType(REF lBlank, __UsualType.Logic)
     EnforceType(REF lBlank, __UsualType.Logic)
     EnforceType(REF lMemo, __UsualType.Logic)
+    // __GetFieldValues applies the field list (FIELDS clause)
     VAR aFields := __GetFieldValues(aFieldList, lMemo, lBlank)
-    IF IsArray(aFieldList)
-        aFields := aFieldList
-    ENDIF
     IF !IsLogic(lAdditive)
         lAdditive := FALSE
     ENDIF

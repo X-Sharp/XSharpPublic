@@ -33,6 +33,15 @@
 // __TextEnd has to be marked with NeedsAccessToLocals() to make sure it can
 // expand LOCAL variables.
 
+// TEXT without TO: the lines go to the TEXTMERGE output (the screen, the file in _TEXT and the
+// SET TEXTMERGE TO MEMVAR variable). __TextOutEnd writes that variable, so it needs write access to locals.
+#xcommand  TEXT [<tm:TEXTMERGE>] [<noshow:NOSHOW>] [FLAGS <flags>] [PRETEXT <expression> ]      ;
+      =>  __TextInit( iif(<.tm.>,TRUE, SetTextMerge()), <.noshow.>, iif(<.flags.>, <!flags!>, 0), <!expression!>  ) ;;
+      #if <.tm.> .and. ! __MEMVAR__  ;;
+      #error TEXTMERGE support requires the /memvar compiler option ;;
+      #endif ;;
+      #text __TextOutLine, __TextOutEnd
+
 #xcommand  TEXT TO <varname> [<tm:TEXTMERGE>] [<noshow:NOSHOW>] [FLAGS <flags>] [PRETEXT <expression> ]      ;
       =>  __TextInit( iif(<.tm.>,TRUE, SetTextMerge()), <.noshow.>, iif(<.flags.>, <!flags!>, 0), <!expression!>  ) ;;
       #if <.tm.> .and. ! __MEMVAR__  ;;
@@ -47,8 +56,23 @@
       #endif ;;
       #text += <varname>, ,__TextLine  , __TextEnd
 
-// todo
-// SET TEXTMERGE [TO [FileName] MEMVAR VarName [ADDITIVE]]
+// SET TEXTMERGE [ON | OFF] [TO [FileName | MEMVAR VarName] [ADDITIVE]] [WINDOW WindowName] [SHOW | NOSHOW]
+// is in FoxProSet.xh
+
+// ERASE FileName [RECYCLE | NORECYCLE] and DELETE FILE FileName [RECYCLE | NORECYCLE]
+// The file name may contain the wildcards * and ?.
+// The clause may also come from a macro: ERASE (cFile) &cClause. The file name must then be in parentheses,
+// otherwise (cFile) &cClause is read as one expression with the bitwise & operator.
+// These are #xcommand rules: the generic ERASE and DELETE FILE rules in XSharpDefs.xh are #xcommand rules too,
+// and #command rules are only tried after the #xcommand rules (they are found with the first 4 letters).
+#xcommand ERASE <(file)>                          => __VFPErase( <(file)>, .F. )
+#xcommand ERASE <(file)> RECYCLE                  => __VFPErase( <(file)>, .T. )
+#xcommand ERASE <(file)> NORECYCLE                => __VFPErase( <(file)>, .F. )
+#xcommand ERASE ( <file> ) &<clause>              => __VFPErase( <file>, <clause> )
+#xcommand DELETE FILE <(file)>                    => __VFPErase( <(file)>, .F. )
+#xcommand DELETE FILE <(file)> RECYCLE            => __VFPErase( <(file)>, .T. )
+#xcommand DELETE FILE <(file)> NORECYCLE          => __VFPErase( <(file)>, .F. )
+#xcommand DELETE FILE ( <file> ) &<clause>        => __VFPErase( <file>, <clause> )
 
 // We ignore the SET BELL TO <file> command since we do not support WAV
 #command SET BELL TO [<*any*>] =>
@@ -73,21 +97,26 @@
 #translate __FOXFIELDS__ EXCEPT <%exclude%>  LIKE <%include%>   => ;
            __FOXFIELDS__ LIKE <include>    EXCEPT <exclude>
 
+// The FIELDS, BLANK and MEMO clauses may come before or after TO, NAME and MEMVAR
+// (the FIELDS rule at the end of this file moves FIELDS to the end of the command).
+// The preprocessor accepts optional clauses in any order only at the end of a rule, so before TO, NAME and MEMVAR
+// MEMO has a second place, to accept both MEMO BLANK and BLANK MEMO.
+
 // scatter to array
-#command SCATTER [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<blank: BLANK>] [<memo: MEMO>] TO <arrayName> ;
-          => <arrayName> := __ScatterArray( <arrayName>, iif( <.fldlist.>, <!fldlist!>, <!fldwild!>), <.blank.>, <.memo.> )
+#command SCATTER [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<memo0: MEMO>] [<blank: BLANK>] [<memo: MEMO>] TO <arrayName> [<blank2: BLANK>] [<memo2: MEMO>] [__FOXLIST__ <fldlist2>] [__FOXWILD__ <fldwild2> ] ;
+          => <arrayName> := __ScatterArray( <arrayName>, IIF( <.fldlist.>, <!fldlist!>, IIF( <.fldwild.>, <!fldwild!>, IIF( <.fldlist2.>, <!fldlist2!>, <!fldwild2!>))), <.blank.> .OR. <.blank2.>, <.memo0.> .OR. <.memo.> .OR. <.memo2.> )
 
 // Note that the objectName parameter is passed as a string because objectName may not have been created yet (when it is a MEMVAR).
 // For SCATTER NAME to work with LOCALS and the ADDITIVE clause we have marked __ScatterObject with the
 // attribute that it needs access to locals
 
-#command SCATTER [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<blank: BLANK>] NAME <objectName> [<add: ADDITIVE>] [<memo: MEMO>] ;
-          => <objectName> := __ScatterObject( IIF( <.fldlist.>, <!fldlist!>, <!fldwild!>), <.blank.> , <"objectName">,  <.add.>, <.memo.>)
+#command SCATTER [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<memo0: MEMO>] [<blank: BLANK>] [<memo: MEMO>] NAME <objectName> [<add: ADDITIVE>] [<blank2: BLANK>] [<memo2: MEMO>] [__FOXLIST__ <fldlist2>] [__FOXWILD__ <fldwild2> ] ;
+          => <objectName> := __ScatterObject( IIF( <.fldlist.>, <!fldlist!>, IIF( <.fldwild.>, <!fldwild!>, IIF( <.fldlist2.>, <!fldlist2!>, <!fldwild2!>))), <.blank.> .OR. <.blank2.>, <"objectName">,  <.add.>, <.memo0.> .OR. <.memo.> .OR. <.memo2.>)
 
 
 // SCATTER MemVar must be last. DO NOT USE TO MEMBER !
-#command SCATTER [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<blank: BLANK>] [<memo: MEMO>] MEMVAR ;
-          =>  __ScatterMemVar( IIF( <.fldlist.>, <!fldlist!>, <!fldwild!>), <.blank.>, <.memo.> )
+#command SCATTER [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<memo0: MEMO>] [<blank: BLANK>] [<memo: MEMO>] MEMVAR [<blank2: BLANK>] [<memo2: MEMO>] [__FOXLIST__ <fldlist2>] [__FOXWILD__ <fldwild2> ] ;
+          =>  __ScatterMemVar( IIF( <.fldlist.>, <!fldlist!>, IIF( <.fldwild.>, <!fldwild!>, IIF( <.fldlist2.>, <!fldlist2!>, <!fldwild2!>))), <.blank.> .OR. <.blank2.>, <.memo0.> .OR. <.memo.> .OR. <.memo2.> )
 
 
 #command GATHER FROM <arrayName> [__FOXLIST__ <fldlist>] [__FOXWILD__ <fldwild> ] [<memo: MEMO>]  ;
@@ -267,6 +296,11 @@
     => <v> := __VfpWait(NIL, <.win.>, <!nRow!>, <!nCol!>, <.now.>, <.nclr.>, <!secs!>)
 
 #xcommand WAIT CLEAR => __VfpWaitClear()
+
+// The message may also come after the WINDOW and NOWAIT clauses: WAIT WINDOW NOWAIT cMessage
+// (NOCLEAR is matched before the message, so WAIT WINDOW NOWAIT NOCLEAR is not read as a message)
+#xcommand WAIT [<win:WINDOW> [AT <nRow>, <nCol>]] NOWAIT [<nclr:NOCLEAR>] <msg> [<nclr2:NOCLEAR>] [TIMEOUT <secs>] ;
+    => __VfpWait(<msg>, <.win.>, <!nRow!>, <!nCol!>, TRUE, <.nclr.> .OR. <.nclr2.>, <!secs!>)
 
 // Commands with IN clause, commands without are defined in DBCMD.XH
 #command APPEND BLANK => __VfpAppendBlank()

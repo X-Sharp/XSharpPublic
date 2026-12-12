@@ -1,4 +1,4 @@
-///////////////////////////////////////////////////////////////////////////
+﻿///////////////////////////////////////////////////////////////////////////
 // FoxProSet.xh
 //
 // XSharp FoxPro Preprocessor Directives for Settings
@@ -44,6 +44,22 @@
 #command SET TEXTMERGE <x:ON,OFF,&>      =>  Set( Set.TextMerge, <(x)> )
 #command SET TEXTMERGE DELIMITERS [TO <cLeft> [, <cRight>]] => ;
    SetTextMergeDelimiters(<cLeft>, iif ( <.cRight.>,<!cRight!>,<cLeft>))
+
+// SET TEXTMERGE [ON | OFF] [TO [FileName | MEMVAR VarName] [ADDITIVE]] [WINDOW WindowName] [SHOW | NOSHOW]
+// The WINDOW clause is ignored. The MEMVAR rule must come last, otherwise MEMVAR is read as a file name.
+#command SET TEXTMERGE [<on:ON>] [<off:OFF>] SHOW => ;
+   __SetTextMergeOptions( iif(<.on.>, 1, iif(<.off.>, 2, 0)), 1 )
+#command SET TEXTMERGE [<on:ON>] [<off:OFF>] NOSHOW => ;
+   __SetTextMergeOptions( iif(<.on.>, 1, iif(<.off.>, 2, 0)), 2 )
+#command SET TEXTMERGE [<on:ON>] [<off:OFF>] TO [WINDOW <w>] [<show:SHOW>] [<noshow:NOSHOW>] => ;
+   __SetTextMergeOptions( iif(<.on.>, 1, iif(<.off.>, 2, 0)), iif(<.show.>, 1, iif(<.noshow.>, 2, 0)) ) ;;
+   __SetTextMergeTo( "", .F. )
+#command SET TEXTMERGE [<on:ON>] [<off:OFF>] TO <(file)> [<add:ADDITIVE>] [WINDOW <w>] [<show:SHOW>] [<noshow:NOSHOW>] => ;
+   __SetTextMergeOptions( iif(<.on.>, 1, iif(<.off.>, 2, 0)), iif(<.show.>, 1, iif(<.noshow.>, 2, 0)) ) ;;
+   __SetTextMergeTo( <(file)>, <.add.> )
+#command SET TEXTMERGE [<on:ON>] [<off:OFF>] TO MEMVAR <var> [<add:ADDITIVE>] [WINDOW <w>] [<show:SHOW>] [<noshow:NOSHOW>] => ;
+   __SetTextMergeOptions( iif(<.on.>, 1, iif(<.off.>, 2, 0)), iif(<.show.>, 1, iif(<.noshow.>, 2, 0)) ) ;;
+   __SetTextMergeToMemVar( <"var">, <.add.> )
 
 #command SET DEVICE TO <x:SCREEN,PRINTER,&>  =>  Set( Set.Device, <(x)> )
 #command SET DEVICE TO FILE <(file)>         =>  Set( Set.Device, "FILE:" + <(file)> )

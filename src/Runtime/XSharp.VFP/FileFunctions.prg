@@ -191,6 +191,36 @@ FUNCTION StrToFile (cExpression AS STRING, cFileName AS STRING, nFlags AS INT) A
 END FUNCTION
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/filetostr/*" />
+/// <summary>Runtime support for the VFP commands ERASE and DELETE FILE.</summary>
+/// <param name="cFile">The name of the file to delete. It may contain the wildcards * and ?.</param>
+/// <param name="uRecycle">.T. or the string "RECYCLE" moves the files to the Recycle Bin instead of deleting them.
+/// .F., NIL or another string (such as "NORECYCLE" or "") deletes them.</param>
+/// <returns>.T. when all files were deleted or moved.</returns>
+/// <exclude />
+FUNCTION __VFPErase(cFile AS STRING, uRecycle AS USUAL) AS LOGIC
+    LOCAL lRecycle := FALSE AS LOGIC
+    IF IsLogic(uRecycle)
+        lRecycle := uRecycle
+    ELSEIF IsString(uRecycle)
+        lRecycle := AllTrim(Upper(uRecycle)) == "RECYCLE"
+    ENDIF
+    cFile := AllTrim(cFile)
+    IF cFile:IndexOfAny(<CHAR>{c'*', c'?'}) >= 0
+        LOCAL cFolder := System.IO.Path.GetDirectoryName(cFile) AS STRING
+        IF String.IsNullOrEmpty(cFolder)
+            cFolder := System.IO.Directory.GetCurrentDirectory()
+        ENDIF
+        LOCAL lOk := TRUE AS LOGIC
+        FOREACH VAR cName IN System.IO.Directory.GetFiles(cFolder, System.IO.Path.GetFileName(cFile))
+            lOk := __VFPErase(cName, lRecycle) .AND. lOk
+        NEXT
+        RETURN lOk
+    ENDIF
+    IF lRecycle .AND. System.IO.File.Exists(cFile)
+        RETURN XSharp.VFP.Win32.SendToRecycleBin(System.IO.Path.GetFullPath(cFile))
+    ENDIF
+    RETURN FErase(cFile)
+
 [FoxProFunction("FILETOSTR", FoxFunctionCategory.FileAndIO, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION FileToStr (cFileName AS STRING) AS STRING
     RETURN FileToStr(cFileName, 0)

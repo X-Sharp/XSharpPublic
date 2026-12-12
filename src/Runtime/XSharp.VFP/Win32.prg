@@ -27,6 +27,63 @@ BEGIN NAMESPACE XSharp.VFP
 
         [DllImport("kernel32.dll")];
         PUBLIC STATIC EXTERN METHOD GetConsoleWindow() AS IntPtr
+
+        PUBLIC CONST FO_DELETE          := 3 AS DWORD
+        PUBLIC CONST FOF_SILENT         := 0x0004 AS WORD
+        PUBLIC CONST FOF_NOCONFIRMATION := 0x0010 AS WORD
+        PUBLIC CONST FOF_ALLOWUNDO      := 0x0040 AS WORD
+        PUBLIC CONST FOF_NOERRORUI      := 0x0400 AS WORD
+
+        // SHFILEOPSTRUCT is packed on 1 byte in a 32-bit process, and on 8 bytes in a 64-bit process
+        [StructLayout(LayoutKind.Sequential, CharSet := CharSet.Unicode, Pack := 1)];
+        PUBLIC STRUCTURE SHFILEOPSTRUCT32
+            PUBLIC hwnd AS IntPtr
+            PUBLIC wFunc AS DWORD
+            PUBLIC pFrom AS STRING
+            PUBLIC pTo AS STRING
+            PUBLIC fFlags AS WORD
+            [MarshalAs(UnmanagedType.Bool)];
+            PUBLIC fAnyOperationsAborted AS LOGIC
+            PUBLIC hNameMappings AS IntPtr
+            PUBLIC lpszProgressTitle AS STRING
+        END STRUCTURE
+
+        [StructLayout(LayoutKind.Sequential, CharSet := CharSet.Unicode)];
+        PUBLIC STRUCTURE SHFILEOPSTRUCT64
+            PUBLIC hwnd AS IntPtr
+            PUBLIC wFunc AS DWORD
+            PUBLIC pFrom AS STRING
+            PUBLIC pTo AS STRING
+            PUBLIC fFlags AS WORD
+            [MarshalAs(UnmanagedType.Bool)];
+            PUBLIC fAnyOperationsAborted AS LOGIC
+            PUBLIC hNameMappings AS IntPtr
+            PUBLIC lpszProgressTitle AS STRING
+        END STRUCTURE
+
+        [DllImport("shell32.dll", CharSet := CharSet.Unicode, EntryPoint := "SHFileOperationW")];
+        PUBLIC STATIC EXTERN METHOD SHFileOperation32(lpFileOp REF SHFILEOPSTRUCT32) AS INT
+
+        [DllImport("shell32.dll", CharSet := CharSet.Unicode, EntryPoint := "SHFileOperationW")];
+        PUBLIC STATIC EXTERN METHOD SHFileOperation64(lpFileOp REF SHFILEOPSTRUCT64) AS INT
+
+        /// <summary>Moves a file to the Recycle Bin, without any dialog.</summary>
+        PUBLIC STATIC METHOD SendToRecycleBin(cFile AS STRING) AS LOGIC
+            LOCAL nFlags := (WORD) (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) AS WORD
+            // pFrom is a list of names that ends with two zero characters
+            LOCAL cFrom := cFile + e"\0" AS STRING
+            IF IntPtr.Size == 4
+                VAR op := SHFILEOPSTRUCT32{}
+                op:wFunc  := FO_DELETE
+                op:pFrom  := cFrom
+                op:fFlags := nFlags
+                RETURN SHFileOperation32(REF op) == 0 .AND. ! op:fAnyOperationsAborted
+            ENDIF
+            VAR op64 := SHFILEOPSTRUCT64{}
+            op64:wFunc  := FO_DELETE
+            op64:pFrom  := cFrom
+            op64:fFlags := nFlags
+            RETURN SHFileOperation64(REF op64) == 0 .AND. ! op64:fAnyOperationsAborted
     END CLASS
 
 END NAMESPACE

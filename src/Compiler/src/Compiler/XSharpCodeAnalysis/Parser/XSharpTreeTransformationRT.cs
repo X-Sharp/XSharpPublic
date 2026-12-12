@@ -1784,7 +1784,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             if (CurrentMember != null)
             {
-                if (context.Convention.Type == XP.CLIPPER && context.Parent == CurrentEntity)
+                var convention = context.XsOrigin != null ? CallingConventionToken(context.XsOrigin) : context.Convention;
+                if (convention.Type == XP.CLIPPER && context.Parent == CurrentEntity)
                 {
                     CurrentMember.Data.HasClipperCallingConvention = true;
                 }
@@ -4189,6 +4190,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void EnterFuncproc([NotNull] XP.FuncprocContext context)
         {
             base.EnterFuncproc(context);
+            if (context.XsOrigin != null)
+            {
+                var (parameters, convention, returnType) = ClipperInputs(context.XsOrigin);
+                Check4ClipperCC(context, parameters, convention, returnType);
+                return;
+            }
             Check4ClipperCC(context, context.ParamList?._Params, context.CC?.Convention, context.ReturnType);
         }
 

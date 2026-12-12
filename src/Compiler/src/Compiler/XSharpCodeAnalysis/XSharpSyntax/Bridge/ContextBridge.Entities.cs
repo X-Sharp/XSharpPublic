@@ -320,8 +320,14 @@ namespace XSharp.Syntax.Bridge
             XsGreenToken? asKeyword, TypeSyntax? returnType, CoreSyntax.SyntaxList<TypeParameterConstraintClauseSyntax> constraints, XsGreenToken? callingConvention,
             ArrowExpressionClauseSyntax? expressionBody)
         {
+            // the parts are registered by their nodes and tokens: a declaration lowered from the new tree reads them from there
             var ctx = Enter<XP.SignatureContext>(parent);
+            int idAt = _pos;
             ctx.Id = Identifier(ctx, id);
+            if (id != null)
+            {
+                Child(ctx.Id, id, idAt);
+            }
             if (typeParameters != null)
             {
                 ctx.TypeParameters = TypeParameters(ctx, typeParameters);
@@ -333,19 +339,21 @@ namespace XSharp.Syntax.Bridge
             if (Present(asKeyword))
             {
                 Match(ctx, asKeyword);
-                ctx.Type = Datatype(ctx, returnType!);
+                int typeAt = _pos;
+                ctx.Type = Child(Datatype(ctx, returnType!), returnType!, typeAt);
             }
             ConstraintClauses(ctx, constraints, ctx._ConstraintsClauses, c => ctx._typeparameterconstraintsclause = c);
             if (Present(callingConvention))
             {
+                int ccAt = _pos;
                 var cc = Enter<XP.CallingconventionContext>(ctx);
                 cc.Convention = Match(cc, callingConvention);
-                ctx.CallingConvention = Exit(cc);
+                ctx.CallingConvention = Child(Exit(cc), callingConvention!, ccAt);
             }
             if (expressionBody != null)
             {
                 Match(ctx, expressionBody.ArrowToken);
-                ctx.ExpressionBody = Expr(ctx, expressionBody.Expression);
+                ctx.ExpressionBody = ChildExpr(ctx, expressionBody.Expression);
             }
             return Exit(ctx);
         }
@@ -387,11 +395,12 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private void Funcproc(ParserRuleContext parent, FunctionDeclarationSyntax f)
         {
-            var ctx = Enter<XP.FuncprocContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.FuncprocContext>(parent), f, at), f, at);
             ctx.Attributes = Attributes(ctx, f.AttributeLists);
             if (f.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.FuncprocModifiersContext>(ctx, f.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.FuncprocModifiersContext>(ctx, f.Modifiers), f, at), f, at, XsRole.Modifiers);
             }
             if (Present(f.InitExitPrefix))
             {
@@ -400,14 +409,19 @@ namespace XSharp.Syntax.Bridge
             var ft = Enter<XP.FuncproctypeContext>(ctx);
             ft.Token = Match(ft, f.Keyword);
             ctx.T = Exit(ft);
-            ctx.Sig = Signature(ctx, f.Identifier, f.TypeParameterList, f.ParameterList, f.AsKeyword, f.ReturnType, f.ConstraintClauses, f.CallingConvention, f.ExpressionBody);
+            ctx.Sig = Child(Origin(Signature(ctx, f.Identifier, f.TypeParameterList, f.ParameterList, f.AsKeyword, f.ReturnType, f.ConstraintClauses, f.CallingConvention, f.ExpressionBody),
+                f, at), f, at, XsRole.Signature);
+            if (ctx.Sig.CallingConvention != null)
+            {
+                Origin(ctx.Sig.CallingConvention, f, at);
+            }
             if (Present(f.InitExitClause))
             {
                 ctx.InitExit = Match(ctx, f.InitExitClause);
             }
             Vodummyclauses(ctx, f.ExportKeyword, f.LocalKeyword, f.DllExportKeyword, f.DllExportName);
-            ctx.end = Eos(ctx, f.Eos);
-            ctx.StmtBlk = StatementBlock(ctx, f.Body);
+            ctx.end = ChildEos(ctx, f.Eos);
+            ctx.StmtBlk = ChildBlock(ctx, f.Body);
             if (f.End != null)
             {
                 if (Present(f.End.TrailingToken))

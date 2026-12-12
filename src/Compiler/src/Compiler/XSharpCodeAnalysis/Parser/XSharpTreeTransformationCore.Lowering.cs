@@ -13,6 +13,7 @@ using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
 using XS = XSharp.Syntax;
 using XsOrigin = XSharp.Syntax.Bridge.XsOrigin;
 using XsRole = XSharp.Syntax.Bridge.XsRole;
+using XsSignature = XSharp.Syntax.Bridge.XsSignature;
 using RedToken = Microsoft.CodeAnalysis.SyntaxToken;
 
 namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
@@ -1497,6 +1498,131 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 key.ConstraintKind(),
                 key.SyntaxKeyword(),
                 questionToken: null));
+        }
+
+        #endregion
+
+        #region Functions, procedures and local functions
+
+        /// <summary>The modifier tokens of a declaration node (a slot without a node of its own).</summary>
+        protected static List<IToken> ModifierTokens(XsOrigin o)
+        {
+            var node = o.Red<Microsoft.CodeAnalysis.SyntaxNode>();
+            var modifiers = node switch
+            {
+                XS.FunctionDeclarationSyntax f => f.Modifiers,
+                XS.LocalFunctionStatementSyntax lf => lf.Modifiers,
+                _ => throw new InvalidOperationException("no modifiers in " + node.GetType().Name),
+            };
+            var tokens = new List<IToken>(modifiers.Count);
+            foreach (var m in modifiers)
+            {
+                tokens.Add(o.Token(m));
+            }
+            return tokens;
+        }
+
+        /// <summary>The signature parts of a declaration node (<see cref="XsSignature"/>) as the contexts the bridge built for them.</summary>
+        private static MemberParts WithSignature(MemberParts parts, XsOrigin o)
+        {
+            var s = XsSignature.Of(o.Red<Microsoft.CodeAnalysis.SyntaxNode>());
+            parts.Id = o.Context<XP.IdentifierContext>(s.Identifier);
+            parts.Name = o.Token(s.Identifier).Text;
+            parts.TypeParameters = o.ContextOpt<XP.TypeparametersContext>(s.TypeParameters);
+            parts.ParamList = o.ContextOpt<XP.ParameterListContext>(s.Parameters);
+            if (o.Token(s.AsKeyword) != null)
+            {
+                parts.ReturnType = o.Context<XP.DatatypeContext>(s.ReturnType);
+                parts.ReturnTypeText = TokenText(o, s.ReturnType);
+            }
+            var constraints = new List<XP.TypeparameterconstraintsclauseContext>(s.Constraints.Count);
+            foreach (var c in s.Constraints)
+            {
+                constraints.Add(o.Context<XP.TypeparameterconstraintsclauseContext>(c));
+            }
+            parts.Constraints = constraints;
+            parts.CC = CallingConvention(o);
+            parts.ExpressionBody = s.ExpressionBody != null ? o.Context<XP.ExpressionContext>(s.ExpressionBody.Expression) : null;
+            return parts;
+        }
+
+        /// <summary>The <c>callingconvention</c> context of a declaration node, null without a calling convention.</summary>
+        protected static XP.CallingconventionContext CallingConvention(XsOrigin o)
+        {
+            var cc = XsSignature.Of(o.Red<Microsoft.CodeAnalysis.SyntaxNode>()).CallingConvention;
+            return o.Token(cc) != null ? o.Context<XP.CallingconventionContext>(cc) : null;
+        }
+
+        /// <summary>The calling convention token of a declaration node (the origin of its <c>callingconvention</c>).</summary>
+        protected static IToken CallingConventionToken(XsOrigin o)
+            => o.Token(XsSignature.Of(o.Red<Microsoft.CodeAnalysis.SyntaxNode>()).CallingConvention);
+
+        /// <summary>
+        /// The parameter contexts (null without a parameter list), the calling convention and the return type of a declaration
+        /// node, as the RT dialects decide the CLIPPER calling convention from them.
+        /// </summary>
+        protected static (IList<XP.ParameterContext> Parameters, IToken Convention, XP.DatatypeContext ReturnType) ClipperInputs(XsOrigin o)
+        {
+            var s = XsSignature.Of(o.Red<Microsoft.CodeAnalysis.SyntaxNode>());
+            List<XP.ParameterContext> parameters = null;
+            if (s.Parameters != null)
+            {
+                parameters = new List<XP.ParameterContext>(s.Parameters.Parameters.Count);
+                foreach (var p in s.Parameters.Parameters)
+                {
+                    parameters.Add(o.Context<XP.ParameterContext>(p));
+                }
+            }
+            var returnType = o.Token(s.AsKeyword) != null ? o.Context<XP.DatatypeContext>(s.ReturnType) : null;
+            return (parameters, o.Token(s.CallingConvention), returnType);
+        }
+
+        private void LowerFuncprocModifiers(XP.FuncprocModifiersContext context, XsOrigin o)
+        {
+            PutFuncprocModifiers(context, ModifierTokens(o));
+        }
+
+        private void LowerEnterFuncproc(XP.FuncprocContext context, XsOrigin o)
+        {
+            var f = o.Red<XS.FunctionDeclarationSyntax>();
+            SetFuncprocData(context, o.Token(f.Keyword), o.Token(f.Identifier).Text,
+                o.Token(f.AsKeyword) != null ? o.Context<XP.DatatypeContext>(f.ReturnType) : null);
+        }
+
+        private void LowerFuncproc(XP.FuncprocContext context, XsOrigin o)
+        {
+            var f = o.Red<XS.FunctionDeclarationSyntax>();
+            var parts = new MemberParts
+            {
+                Keyword = o.Token(f.Keyword),
+                // VO style after the signature, else XPP style before FUNCTION / PROCEDURE
+                InitExit = o.Token(f.InitExitClause) ?? o.Token(f.InitExitPrefix),
+                Attributes = o.Attributes<XP.AttributesContext>(f.AttributeLists),
+                Modifiers = f.Modifiers.Count > 0 ? o.Own<XP.FuncprocModifiersContext>(XsRole.Modifiers) : null,
+                End = o.Context<XP.EosContext>(f.Eos),
+                StmtBlk = o.Context<XP.StatementBlockContext>(f.Body),
+            };
+            PutFuncproc(context, WithSignature(parts, o));
+        }
+
+        private static IToken LocalfuncprocKeyword(XsOrigin o) => o.Token(o.Red<XS.LocalFunctionStatementSyntax>().Keyword);
+
+        private void LowerLocalfuncproc(XP.LocalfuncprocContext context, XsOrigin o)
+        {
+            var lf = o.Red<XS.LocalFunctionStatementSyntax>();
+            var parts = new MemberParts
+            {
+                Keyword = o.Token(lf.Keyword),
+                Modifiers = lf.Modifiers.Count > 0 ? o.Own<XP.LocalfuncprocModifiersContext>(XsRole.Modifiers) : null,
+                End = o.Context<XP.EosContext>(lf.Eos),
+                StmtBlk = o.Context<XP.StatementBlockContext>(lf.Body),
+            };
+            PutLocalfuncproc(context, WithSignature(parts, o));
+        }
+
+        private void LowerLocalFunctionStmt(XP.LocalFunctionStmtContext context, XsOrigin o)
+        {
+            context.Put(o.Own<XP.LocalfuncprocContext>(XsRole.Declaration).Get<StatementSyntax>());
         }
 
         #endregion

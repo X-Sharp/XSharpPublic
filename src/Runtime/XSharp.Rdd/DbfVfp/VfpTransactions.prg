@@ -61,6 +61,82 @@ PARTIAL CLASS DBFVFP
         session:RegisterParticipant(created)
         RETURN created
 
+    PRIVATE _vfpFileStart AS INT64
+    PRIVATE _explicitHeader AS LOGIC
+    PRIVATE _initialHeader AS LOGIC
+    PROTECTED OVERRIDE PROPERTY _FileLockStart AS INT64 GET SELF:_vfpFileStart
+
+    PRIVATE METHOD InitializeVfpLocks() AS VOID
+        VAR extended := SELF:_Header:Version:IsVfp() .OR. SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)
+        SELF:_vfpFileStart := SELF:_lockScheme:InitializeVfp(extended, SELF:_HeaderLength, SELF:_RecordLength)
+        RETURN
+
+    PUBLIC PROPERTY HasExplicitHeaderLock AS LOGIC GET SELF:_explicitHeader
+
+    PUBLIC METHOD SetExplicitHeaderLock(acquire AS LOGIC) AS LOGIC
+        IF !SELF:Shared .OR. SELF:_fLocked .OR. SELF:_explicitHeader == acquire
+            RETURN TRUE
+        ENDIF
+        VAR txn := SELF:GetActiveTxnTable(!acquire)
+        IF acquire
+            // Another alias owns the physical byte until the transaction ends.
+            IF txn != NULL .AND. (txn:HasFileLock .OR. (txn:HasHeaderLock .AND. !txn:OwnsHeaderLock(SELF)))
+                RETURN TRUE
+            ENDIF
+            IF !SELF:_HasRetainedHeaderLock() .AND. !SELF:_AcquireHeaderLock()
+                SELF:_dbfError(Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR, "RLOCK", FALSE)
+                RETURN FALSE
+            ENDIF
+        ELSEIF txn != NULL
+            txn:AdoptHeaderLock(SELF)
+        ELSEIF !SELF:_oStream:SafeUnlock(SELF:_lockScheme:Offset, 1)
+            SELF:_dbfError(Subcodes.ERDD_WRITE_UNLOCK, Gencode.EG_LOCK_ERROR, "UNLOCK", FALSE)
+            RETURN FALSE
+        ENDIF
+        SELF:_explicitHeader := acquire
+        RETURN TRUE
+
+    OVERRIDE METHOD UnLock(record AS OBJECT) AS LOGIC
+        IF SELF:Shared .AND. (SELF:_explicitHeader .OR. SELF:_Locks:Count != 0)
+            LOCAL number AS DWORD
+            TRY
+                number := Convert.ToUInt32(record)
+            CATCH
+                // Let the base RDD report invalid record identifiers.
+                RETURN SUPER:UnLock(record)
+            END TRY
+            IF number == 0 .AND. SELF:_explicitHeader .AND. !SELF:SetExplicitHeaderLock(FALSE)
+                RETURN FALSE
+            ENDIF
+            // A parked alias can close during finalization, after staging has ended.
+            IF SELF:_Locks:Count != 0 .AND. SELF:IsParticipatingInTransaction
+                VAR txn := SELF:GetActiveTxnTable(TRUE)
+                IF txn != NULL .AND. !txn:HasFileLock
+                    IF number == 0
+                        FOREACH VAR held IN SELF:_Locks
+                            txn:AdoptRecordLock(SELF, held)
+                        NEXT
+                    ELSEIF SELF:_Locks:Contains(number)
+                        txn:AdoptRecordLock(SELF, number)
+                    ENDIF
+                ENDIF
+            ENDIF
+        ENDIF
+        RETURN SUPER:UnLock(record)
+
+    OVERRIDE METHOD Lock(info REF DbLockInfo) AS LOGIC
+        IF SELF:_fLocked
+            info:Result := TRUE
+            RETURN TRUE
+        ENDIF
+        IF info:Method == DbLockInfo.LockMethod.File .AND. SELF:_explicitHeader
+            IF !SELF:SetExplicitHeaderLock(FALSE)
+                info:Result := FALSE
+                RETURN FALSE
+            ENDIF
+        ENDIF
+        RETURN SUPER:Lock(REF info)
+
     PRIVATE _initialRecordLocks AS HashSet<DWORD>
     PRIVATE _initialFileLock AS LOGIC
 
@@ -70,6 +146,7 @@ PARTIAL CLASS DBFVFP
 
     PUBLIC METHOD FlushPendingTransactionRecord() AS LOGIC
         IF DbTransactionManager.CurrentLevel == 0 .AND. SELF:Shared
+            SELF:_initialHeader := SELF:_explicitHeader
             SELF:_initialFileLock := SELF:_fLocked
             SELF:_initialRecordLocks := IIF(SELF:_Locks:Count == 0, NULL, HashSet<DWORD>{SELF:_Locks})
         ENDIF
@@ -94,6 +171,12 @@ PARTIAL CLASS DBFVFP
                 ENDIF
                 SELF:_fLocked := FALSE
             ENDIF
+            IF SELF:_explicitHeader .AND. !SELF:_initialHeader .AND. DbTransactionManager.LastOutcome == DbTransactionOutcome.RolledBack
+                IF !SELF:SetExplicitHeaderLock(FALSE)
+                    THROW IOException{"Could not release header lock on " + SELF:FullPath}
+                ENDIF
+            ENDIF
+            SELF:_initialHeader := FALSE
             SELF:_initialRecordLocks := NULL
             SELF:_initialFileLock := FALSE
         ENDIF
@@ -338,7 +421,7 @@ PARTIAL CLASS DBFVFP
         IF SELF:Shared .AND. SELF:IsParticipatingInTransaction
             VAR txn := SELF:GetActiveTxnTable(TRUE)
             IF txn != NULL
-                IF SELF:_HeaderLocked
+                IF SELF:_HeaderLocked .AND. !SELF:_fLocked .AND. !txn:HasFileLock
                     txn:AdoptHeaderLock(SELF)
                 ENDIF
                 IF !txn:HasFileLock .AND. (ownsRecordLock .OR. SELF:_Locks:Contains(newRecno))
@@ -366,7 +449,7 @@ PARTIAL CLASS DBFVFP
         RETURN SUPER:_lockFile()
 
     OVERRIDE PROTECTED METHOD _unlockFile() AS LOGIC
-        VAR txn := SELF:GetActiveTxnTable(FALSE)
+        VAR txn := SELF:GetActiveTxnTable(TRUE)
         IF txn == NULL
             RETURN SUPER:_unlockFile()
         ENDIF
@@ -375,7 +458,7 @@ PARTIAL CLASS DBFVFP
 
     OVERRIDE PROTECTED METHOD _HasRetainedHeaderLock() AS LOGIC
         VAR txn := SELF:GetActiveTxnTable(FALSE)
-        RETURN txn != NULL .AND. txn:HasHeaderLock
+        RETURN SELF:_fLocked .OR. SELF:_explicitHeader .OR. (txn != NULL .AND. (txn:HasHeaderLock .OR. txn:HasFileLock))
 
     OVERRIDE PROTECTED METHOD _AcquireHeaderLock() AS LOGIC
         RETURN SELF:_tryLock(SELF:_lockScheme:Offset, 1, FALSE)

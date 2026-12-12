@@ -22,6 +22,23 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
     RuntimeState.SetValue(Set.FoxLock, TRUE)
     USING VAR ready := EventWaitHandle.OpenExisting(signal + role + "ready")
     USING VAR startCommit := EventWaitHandle.OpenExisting(signal + "go")
+    IF role:StartsWith("hold-")
+        RuntimeState.LockTries := 1
+        IF !DbUseArea(TRUE, "DBFVFP", Path.Combine(directory, "shared_rows.dbf"), "shared_rows", TRUE, FALSE)
+            THROW Exception{"Cannot open lock target"}
+        ENDIF
+        VAR locked := IIF(role == "hold-file", Flock(), RLock(IIF(role == "hold-header", "0", "1"), "shared_rows"))
+        IF !locked
+            THROW Exception{"Cannot acquire " + role}
+        ENDIF
+        ready:Set()
+        IF !startCommit:WaitOne(30000)
+            THROW TimeoutException{"Lock owner timed out"}
+        ENDIF
+        DbUnlock()
+        CLOSE TABLES
+        RETURN 0
+    ENDIF
     IF role == "stage" .OR. role == "observe" .OR. role:StartsWith("writer")
         RuntimeState.LockTries := 1
         IF !DbUseArea(TRUE, "DBFVFP", Path.Combine(directory, "shared_rows.dbf"), "shared_rows", TRUE, FALSE)

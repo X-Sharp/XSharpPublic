@@ -269,6 +269,33 @@ Embedded SQL expands `&variable` once the command reaches the SQL runtime. Chara
 
 Keep the command-routing keywords visible in source. For example, `SELECT &columns FROM (tableName) &tail` reaches the SQL parser, but a macro that supplies the initial `FROM` keyword may be handled by the ordinary FoxPro command rules. INSERT VALUES still passes its compiled value expressions directly.
 
+## Shared DBFVFP locking
+
+**Deployment requirement.** Stop all writers and close their tables before
+upgrading. Deploy the corrected runtime to every X# DBFVFP application that
+shares these files, then reopen the databases. Older DBFVFP writers can lock
+a different byte for the same record and overwrite a concurrent change.
+Recompile FoxPro applications using the updated command definitions for
+`UNLOCK RECORD 0`. No table conversion or index rebuild is needed.
+
+Native Visual FoxPro 9.0.0.7423 and DBFVFP use the header lock byte
+`0x7FFFFFFE` for VFP tables and for older FoxPro tables with a structural
+CDX. Record locks count down from this byte by record number. The file
+lock covers the header and the record lock range for the table layout.
+Older FoxPro tables without a structural CDX use `0x40000000` and the
+physical record offset. A separate CDX does not change this selection.
+The DBF, DBFNTX and DBFCDX drivers retain their own locking schemes.
+
+`RLOCK("0", "customers")` reserves the header against competing appends.
+`UNLOCK RECORD 0 IN customers` releases just that reservation. Ordinary
+`UNLOCK` releases all locks for the selected table. An append can reuse
+an explicit header or file lock. A transaction can retain the underlying
+lock until the outermost commit or rollback.
+
+These locks coordinate writers. Readers can still access locked tables.
+Use FoxPro CDX locking when sharing indexes with VFP. The VFP runtime
+enables it by default.
+
 ## Transactions
 
 Each `DataSession` has one transaction spanning all participating `DBFVFP` tables. Tables in any open DBC participate automatically, including tables opened after `BEGIN TRANSACTION`. Switching databases does not change the transaction. Free tables and temporary cursors opt in with `MAKETRANSACTABLE()`. Aliases of the same physical table in that session share staged changes. Writes to unenrolled tables survive rollback. Other RDDs do not participate.

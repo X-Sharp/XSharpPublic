@@ -64,8 +64,9 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 USING VAR setup := TransactionWorker{"setup", signal}
                 XunitAssert.Equal(0, setup:Finish())
                 USING VAR parent := TransactionWorker{"parent", signal}
-                USING VAR child := TransactionWorker{"child", signal}
+                // Stage separately so a transient CDX read conflict cannot preempt the commit race.
                 parent:WaitReady()
+                USING VAR child := TransactionWorker{"child", signal}
                 child:WaitReady()
                 startCommit:Set()
                 VAR first := parent:Finish()

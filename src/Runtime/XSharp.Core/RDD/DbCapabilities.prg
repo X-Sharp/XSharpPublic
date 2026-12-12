@@ -10,6 +10,12 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.RDD
 
+    /// <summary>Explicit FoxPro record-zero locks, independent of automatic append locks.</summary>
+    INTERFACE IVfpHeaderLock
+        PROPERTY HasExplicitHeaderLock AS LOGIC GET
+        METHOD SetExplicitHeaderLock(acquire AS LOGIC) AS LOGIC
+    END INTERFACE
+
     /// <summary>
     /// Implemented by RDD drivers that support database catalog backlinks in their table headers.
     /// </summary>

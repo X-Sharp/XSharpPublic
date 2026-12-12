@@ -16,7 +16,7 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD
 /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFVFP/*" />
 [DebuggerDisplay("DBFVFP ({Alias,nq})")];
-PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, IDbTransactableRdd
+PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, IDbWriteRules, IDbTransactableRdd
     PRIVATE CONST VFP_BACKLINKSIZE := 262 AS LONG
     PRIVATE oDbcTable       as DbcTable
     PRIVATE _hasWriteRules AS Nullable<LOGIC>
@@ -63,6 +63,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
         IF isOk
             SELF:_Fields := aFieldCopy
             SELF:_SetFoxHeader()
+            SELF:InitializeVfpLocks()
         ENDIF
         // read fields again so the field flags are correct, since these depend on the FoxPro version in the header
         // that was just written
@@ -219,7 +220,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
         SELF:_defaultBlocks := NULL
         TRY
             lOk := SUPER:Open(info)
-            SELF:_lockScheme:Initialize(DbfLockingModel.FoxPro)
+            IF lOk
+                SELF:InitializeVfpLocks()
+            ENDIF
         FINALLY
             XSharp.RuntimeState.AutoOpen := lOld
         END TRY
@@ -926,6 +929,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
             RETURN FALSE
         ENDIF
         VAR created := SUPER:OrderCreate(info)
+        IF created .AND. !SELF:_Header:Version:IsVfp()
+            SELF:InitializeVfpLocks()
+        ENDIF
         IF created .AND. info:Candidate .AND. SELF:DeleteOnClose .AND. info:Order IS STRING VAR name
             IF SELF:OpenInfo:CursorCandidateTags == NULL
                 SELF:OpenInfo:CursorCandidateTags := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
@@ -961,7 +967,12 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
         IF SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .AND. tag:Candidate
             THROW Error{"Cannot remove a key constraint with an index command"}
         ENDIF
-        RETURN SUPER:OrderDestroy(orderInfo)
+        VAR destroyed := SUPER:OrderDestroy(orderInfo)
+        IF destroyed .AND. !SELF:_Header:Version:IsVfp()
+            SELF:MarkDbfHeader(SELF:_FileName, FALSE)
+            SELF:InitializeVfpLocks()
+        ENDIF
+        RETURN destroyed
 
     PRIVATE METHOD CandidateBag() AS CdxOrderBag
         FOREACH VAR bag IN SELF:_indexList:Bags

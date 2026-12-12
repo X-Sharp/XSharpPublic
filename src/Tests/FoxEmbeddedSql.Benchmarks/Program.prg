@@ -104,6 +104,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertSmall", { warmup, runs => RestrictInsertBenchmark(100, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRiCommit", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"VfpSharedLocks", { warmup, runs => VfpSharedLocksBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionBatchCommit", { warmup, runs => TransactionBatchCommitBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionCdxRebase", { warmup, runs => TransactionCdxRebaseBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionReindex", { warmup, runs => TransactionReindexBenchmark(warmup, runs) }})
@@ -843,6 +844,42 @@ FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations A
         IF transactional
             Console.WriteLine(i"  parents {parentRows}, restrict {enabled}, median commit {SampleMedian(commitSamples):F3} ms")
         ENDIF
+    NEXT
+    RETURN
+
+FUNCTION VfpSharedLocksBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE TABLE lock_rows FREE (id I)
+    INSERT INTO lock_rows VALUES (1)
+    VAR path := (STRING)DbInfo(DBI_FULLPATH)
+    DbCloseArea()
+    IF !DbUseArea(TRUE, "DBFVFP", path, "lock_rows", TRUE, FALSE) .OR. !MakeTransactable()
+        THROW InvalidOperationException{"Cannot open shared benchmark table"}
+    ENDIF
+    FOREACH VAR operation IN <STRING>{"record", "file", "append", "transaction"}
+        VAR samples := List<REAL8>{}
+        FOR VAR run := 1 TO warmups + iterations
+            VAR timer := Stopwatch.StartNew()
+            IF operation == "transaction"
+                BEGIN TRANSACTION
+            ENDIF
+            FOR VAR n := 1 TO 500
+                IF operation == "record" .OR. operation == "file"
+                    IF !IIF(operation == "record", DbRLock(1), Flock()) .OR. !DbUnlock()
+                        THROW InvalidOperationException{"Shared lock failed"}
+                    ENDIF
+                ELSE
+                    INSERT INTO lock_rows VALUES (n)
+                ENDIF
+            NEXT
+            IF operation == "transaction"
+                END TRANSACTION
+            ENDIF
+            timer:Stop()
+            IF run > warmups
+                samples:Add(timer:Elapsed.TotalMilliseconds)
+            ENDIF
+        NEXT
+        Console.WriteLine(i"  500 shared {operation} operations, median {SampleMedian(samples):F3} ms")
     NEXT
     RETURN
 

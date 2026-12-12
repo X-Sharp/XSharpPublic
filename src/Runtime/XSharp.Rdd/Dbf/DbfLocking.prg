@@ -60,6 +60,17 @@ METHOD Initialize( model AS DbfLockingModel ) AS VOID
 		SELF:RecordSize := 1
 		SELF:Direction  := 1
 	END SWITCH
+    // VFP includes the header byte in FLOCK. Return the start separately
+    // because the generic FoxPro schemes exclude that byte.
+    INTERNAL METHOD InitializeVfp(extended AS LOGIC, headerLength AS INT, recordLength AS INT) AS INT64
+        SELF:Initialize(IIF(extended, DbfLockingModel.FoxProExt, DbfLockingModel.FoxPro))
+        IF extended
+            SELF:FileSize := (Int32.MaxValue - (INT64)headerLength) / (recordLength + 1)
+        ELSE
+            SELF:FileSize := Int32.MaxValue - SELF:Offset
+        ENDIF
+        RETURN Int32.MaxValue - SELF:FileSize
+
     /// <include file="XSharp.RDD.Docs.xml" path="doc/DbfLocking.FileLockOffSet/*" />
     PROPERTY FileLockOffSet AS INT64
         GET
@@ -78,7 +89,7 @@ METHOD Initialize( model AS DbfLockingModel ) AS VOID
 	    IF SELF:Direction < 0
 		    iOffset -= (INT64)recordNbr
 	    ELSEIF( SELF:Direction == 2 )
-		    iOffset += (INT64)( ( recordNbr - 1 ) * recSize + headerLength )
+		    iOffset += ((INT64)recordNbr - 1) * recSize + headerLength
 	    ELSE
 		    iOffset += (INT64) recordNbr
 	    ENDIF

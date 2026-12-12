@@ -344,7 +344,9 @@
 #command PACK              IN  <(a)>                      => (<(a)>) -> (DbPack())
 #command ZAP               IN  <(a)>                      => (<(a)>) -> (DbZap())
 #command COMMIT            IN  <(a)>                    => (<(a)>) -> (DbCommit())
-#command UNLOCK [RECORD <rcd>] IN  <(a)>    => (<(a)>) -> (DbUnLock(<rcd>))
+#command UNLOCK IN <(a)>                    => (<(a)>) -> (DbUnLock())
+#command UNLOCK RECORD <rcd>                => __VfpUnlockRecord(<rcd>)
+#command UNLOCK RECORD <rcd> IN <(a)>       => __VfpUnlockRecord(<rcd>, <(a)>)
 
 #command GOTO <n>  		   IN <(a)>     => (<(a)>)->(DbGoto(<n>))
 #command GO [RECORD] <n>   IN <(a)>     => (<(a)>)->(DbGoto(<n>))

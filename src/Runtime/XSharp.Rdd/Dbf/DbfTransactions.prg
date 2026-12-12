@@ -90,6 +90,9 @@ PARTIAL CLASS DBFCDX
 
     INTERNAL METHOD _UnlockHeaderDirect() AS LOGIC
         SELF:_HeaderLocked := FALSE
+        IF SELF IS IVfpHeaderLock VAR header .AND. header:HasExplicitHeaderLock
+            RETURN TRUE
+        ENDIF
         IF !SELF:IsOpen
             RETURN TRUE
         ENDIF
@@ -421,6 +424,9 @@ END CLASS
             RETURN
 
         INTERNAL PROPERTY HasHeaderLock AS LOGIC GET SELF:_headerLockOwner != NULL
+
+        INTERNAL METHOD OwnsHeaderLock(owner AS DBFCDX) AS LOGIC
+            RETURN Object.ReferenceEquals(SELF:_headerLockOwner, owner)
 
         INTERNAL METHOD AdoptHeaderLock(owner AS DBFCDX) AS VOID
             IF SELF:_headerLockOwner == NULL

@@ -641,6 +641,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN isOK
 
         // Unlock file. The Offset depends on the LockScheme
+    PROTECTED VIRTUAL PROPERTY _FileLockStart AS INT64 GET SELF:_lockScheme:FileLockOffSet
+
     PROTECTED VIRTUAL METHOD _unlockFile( ) AS LOGIC
         LOCAL unlocked AS LOGIC
         //
@@ -648,7 +650,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             RETURN FALSE
         ENDIF
 
-        unlocked := _oStream:SafeUnlock(SELF:_lockScheme:FileLockOffSet, SELF:_lockScheme:FileSize)
+        unlocked := _oStream:SafeUnlock(SELF:_FileLockStart, SELF:_lockScheme:FileSize)
         IF ! unlocked
             SELF:_dbfError(FException(), Subcodes.ERDD_WRITE_UNLOCK,Gencode.EG_LOCK_ERROR,  "DBF._unlockFile", FALSE)
         ENDIF
@@ -683,7 +685,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             RETURN FALSE
         ENDIF
 
-        locked := _oStream:SafeLock(SELF:_lockScheme:FileLockOffSet, SELF:_lockScheme:FileSize )
+        locked := _oStream:SafeLock(SELF:_FileLockStart, SELF:_lockScheme:FileSize )
         IF ! locked
             SELF:_dbfError(FException(), Subcodes.ERDD_WRITE_LOCK,Gencode.EG_LOCK_ERROR,  "DBF._lockFile", FALSE)
         ELSE

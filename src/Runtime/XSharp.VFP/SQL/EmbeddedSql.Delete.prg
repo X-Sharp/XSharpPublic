@@ -23,6 +23,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
         LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext} AS SqlSourceWorkAreaScope
 
+        VAR previousTally := SqlDmlTally.Capture()
         LOCAL statementFailure := NULL AS Exception
         TRY
             IF deleteContext:JoinList:Count != 0
@@ -46,6 +47,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SetSqlTally(deletedCount)
             RETURN TRUE
         CATCH failure AS Exception
+            previousTally:Restore()
             statementFailure := failure
             THROW
         FINALLY
@@ -149,11 +151,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN deletedCount
 
     PRIVATE STATIC METHOD DeleteSqlRecord(targetRdd AS IRdd, recordNumber AS LONG) AS LOGIC
-        SqlWorkarea.SelectAreaFast(targetRdd:Area)
-        IF (LONG)targetRdd:RecNo != recordNumber
-            targetRdd:GoTo((DWORD)recordNumber)
-        ENDIF
-        RETURN __DbDelete()
+        PositionDmlTarget(targetRdd, recordNumber)
+        WriteDmlRecord(targetRdd, NULL)
+        RETURN TRUE
 
 END CLASS
 

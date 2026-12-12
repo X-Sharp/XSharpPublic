@@ -126,7 +126,7 @@ INTERNAL CLASS SqlExpressionFacts
     INTERNAL SubqueryCount AS INT
     INTERNAL ContainsSubquery AS LOGIC
     INTERNAL ContainsScalarOrQuantifiedSubquery AS LOGIC
-    INTERNAL ContainsBetweenFunction AS LOGIC
+    INTERNAL RequiresSqlValuePlan AS LOGIC
     INTERNAL ContainsNullSensitiveOperation AS LOGIC
     INTERNAL ContainsNegatedMembership AS LOGIC
     INTERNAL ContainsPotentiallyVolatileOperation AS LOGIC
@@ -160,12 +160,13 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
             childNegated := FALSE
         ELSEIF expression IS SqlBetweenExpressionContext VAR rangeExpression
             facts:ContainsNullSensitiveOperation := TRUE
-            facts:ContainsBetweenFunction := facts:ContainsBetweenFunction .OR. rangeExpression:IsFunctionCall
+            facts:RequiresSqlValuePlan := facts:RequiresSqlValuePlan .OR. rangeExpression:IsFunctionCall
             childNegated := FALSE
         ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext .OR. ;
                expression IS SqlIsNullExpressionContext .OR. expression IS SqlLikeExpressionContext .OR. ;
                expression IS SqlCastExpressionContext
             facts:ContainsNullSensitiveOperation := TRUE
+            facts:RequiresSqlValuePlan := facts:RequiresSqlValuePlan .OR. expression IS SqlCastExpressionContext
             childNegated := FALSE
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefix
             IF prefix:Op != NULL .AND. (prefix:Op:Type == XTokenType.NOT .OR. prefix:Op:Type == XTokenType.EXCLAMATIONMARK)
@@ -1006,7 +1007,9 @@ INTERNAL CLASS SqlExpressionPlan
         VAR spec := SELF:CastSpec
         IF IsUnknown(rawValue)
             IF spec:Nullable:HasValue .AND. !spec:Nullable:Value
-                THROW Error{"CAST expression does not accept NULL values"}
+                VAR failure := Error{"CAST expression does not accept NULL values"}
+                failure:SubCode := 2159u
+                THROW failure
             ENDIF
             RETURN USUAL{DBNull.Value}
         ENDIF

@@ -37,6 +37,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
         LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext} AS SqlSourceWorkAreaScope
 
+        VAR previousTally := SqlDmlTally.Capture()
         LOCAL statementFailure := NULL AS Exception
         TRY
             VAR targetInfo := ResolveDmlTarget(updateContext:TableName, sourceContext, "UPDATE", TRUE)
@@ -56,6 +57,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SetSqlTally(updatedCount)
             RETURN TRUE
         CATCH failure AS Exception
+            previousTally:Restore()
             statementFailure := failure
             THROW
         FINALLY
@@ -114,7 +116,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 assignment:NeedsSubqueryRefresh := PrepareSubqueryExpression(expression, outerScope, ;
                     SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
             ENDIF
-            IF assignment:HasSubquery .OR. analysis:ContainsBetweenFunction .OR. nullExtendedTables != NULL
+            IF assignment:HasSubquery .OR. analysis:RequiresSqlValuePlan .OR. nullExtendedTables != NULL
                 assignment:ValuePlan := SqlExpressionExecutor.CompileValue(expression, evaluationContext)
             ELSE
                 VAR assignmentText := expression:ToResolvedString(outerScope:AliasScope)
@@ -148,7 +150,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         DO WHILE NextVisibleTarget(targetRdd, candidates, recordCount, respectDeleted, REF recordNumber)
             IF EvaluateDmlWhere(targetRdd, recordNumber, whereClause, plan)
                 SqlWorkarea.SelectAreaFast(targetRdd:Area)
-                ApplyUpdateAssignments(plan)
+                ApplyUpdateAssignments(targetRdd, plan)
                 updatedCount++
                 finalRecord := recordNumber
             ENDIF
@@ -177,7 +179,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             DO WHILE NextVisibleTarget(targetRdd, NULL, targetRowCount, respectDeleted, REF targetRecord)
                 IF MatchDmlSource(sources, targetRdd, targetRecord, updateContext:WhereClause, plan)
                     PositionDmlTarget(targetRdd, targetRecord)
-                    ApplyUpdateAssignments(plan)
+                    ApplyUpdateAssignments(targetRdd, plan)
                     updatedCount++
                 ENDIF
             ENDDO
@@ -186,8 +188,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
         RETURN updatedCount
 
-    PRIVATE STATIC METHOD ApplyUpdateAssignments(plan AS SqlUpdatePlan) AS VOID
-        __VfpEditRow({ =>
+    PRIVATE STATIC METHOD ApplyUpdateAssignments(targetRdd AS IRdd, plan AS SqlUpdatePlan) AS VOID
+        WriteDmlRecord(targetRdd, { =>
             FOREACH VAR assignment IN plan:Assignments
                 LOCAL value AS USUAL
                 IF assignment:NeedsSubqueryRefresh

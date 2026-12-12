@@ -28,6 +28,37 @@ Matching Visual FoxPro 9, `DBFVFP` interprets CDX flag `0x04` on structural CDX 
 
 **Migration note for legacy X# `DBFVFP` applications:** If an existing X# application created a Comix custom tag (`OrdCondSet` with `Custom := TRUE`) inside a structural CDX opened with `DBFVFP`, reopening that tag under `DBFVFP` now treats it as a candidate tag. Migrate such tables either by opening them with `DBFCDX`, or by moving custom tags into a non-structural CDX bag and rebuilding the structural CDX.
 
+## Failed SQL writes on DBFVFP
+
+A multi-row statement stops at the first write failure. Earlier successful
+rows remain changed. An explicit transaction stays active, so the caller
+can commit those rows or roll them back. A failed cascade rolls back the
+parent change and all its dependent writes together. An outer commit that
+fails during publication follows the separate transaction recovery rules.
+
+The following results were observed on Visual FoxPro 9.0.0.7423 with a
+duplicate key on the second row. The same UPDATE and INSERT SELECT counts
+were observed with a field CHECK failure. Record lock conflicts in a second
+VFP process produced error 130 for both UPDATE and DELETE.
+
+| Failure | `_TALLY` | Target position |
+|---|---|---|
+| UPDATE or DELETE during a write | Previous value | Failing row |
+| INSERT SELECT | Rows inserted | Last successful insert, if any |
+| INSERT FROM ARRAY | Rows attempted, including the rejected row | EOF |
+| INSERT VALUES, FROM MEMVAR or FROM NAME with a duplicate key | Previous value | EOF |
+
+DBFVFP stages SQL field assignments together even on tables without
+constraints. This deliberately differs from VFP when evaluating a later
+assignment fails. For example, VFP left the first assignment in place
+when a subsequent `CAST(... AS I NOT NULL)` raised error 2159 on an
+unconstrained cursor. X# discards both assignments on the failing row.
+Direct field writes retain their existing behavior.
+
+These guarantees cover validation failures and recoverable transaction
+errors. An ordinary statement has no durable undo journal. Use an explicit
+transaction when all rows must commit together and roll back on error.
+
 ## Persistent relationships and referential integrity
 
 CREATE TABLE stores FOREIGN KEY and REFERENCES relationships in the DBC and

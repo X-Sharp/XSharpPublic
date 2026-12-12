@@ -75,6 +75,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"UnindexedAnsiJoin", { warmup, runs => UnindexedAnsiJoinBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"PureFunctionPrefilteredJoin", { warmup, runs => PureFunctionPrefilteredJoinBenchmark(warmup, runs) }})
 
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DmlFailure", { warmup, runs => DmlFailureBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseUpdate", { warmup, runs => SparseUpdateBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseDelete", { warmup, runs => SparseDeleteBenchmark(warmup, runs) }})
 
@@ -216,6 +217,61 @@ FUNCTION SampleMedian(samples AS List<REAL8>) AS REAL8
     ENDIF
     RETURN samples[middle]
 
+
+FUNCTION DmlFailureBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR path := System.IO.Path.Combine(SetDefault(), "dml_failure.dbc")
+    IF !XSharp.RDD.Dbc.Create(path) .OR. !XSharp.RDD.Dbc.Open(path, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Cannot create DML benchmark database"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("dml_failure")
+    CREATE TABLE checkedrows (id I PRIMARY KEY, qty I CHECK qty <= 1000)
+    CREATE CURSOR feed (id I, qty I)
+    FOR VAR row := 1 TO 1000
+        INSERT INTO feed VALUES (row, row)
+    NEXT
+    VAR inserts := List<REAL8>{}
+    VAR updates := List<REAL8>{}
+    VAR failures := List<REAL8>{}
+    FOR VAR run := 1 TO warmups + iterations
+        BEGIN TRANSACTION
+        VAR timer := Stopwatch.StartNew()
+        INSERT INTO checkedrows SELECT * FROM feed ORDER BY id
+        timer:Stop()
+        IF run > warmups
+            inserts:Add(timer:Elapsed.TotalMilliseconds)
+        ENDIF
+        timer:Restart()
+        UPDATE checkedrows SET qty = qty - 1
+        timer:Stop()
+        IF run > warmups
+            updates:Add(timer:Elapsed.TotalMilliseconds)
+        ENDIF
+        timer:Restart()
+        TRY
+            UPDATE checkedrows SET qty = qty + 2
+            THROW InvalidOperationException{"Expected failure on final row"}
+        CATCH ex AS Error
+            timer:Stop()
+            IF ex:SubCode != 1582u
+                THROW
+            ENDIF
+        END TRY
+        IF run > warmups
+            failures:Add(timer:Elapsed.TotalMilliseconds)
+        ENDIF
+        SELECT checkedrows
+        GO 999
+        IF (INT)FieldGet(2) != 1000
+            THROW InvalidOperationException{"Lost successful prefix"}
+        ENDIF
+        GO 1000
+        IF (INT)FieldGet(2) != 999
+            THROW InvalidOperationException{"Modified rejected row"}
+        ENDIF
+        ROLLBACK
+    NEXT
+    Console.WriteLine(i"  1000 rows, median insert-select {SampleMedian(inserts):F3} ms, update {SampleMedian(updates):F3} ms, late rejection {SampleMedian(failures):F3} ms")
+    RETURN
 
 FUNCTION SparseUpdateBenchmark(warmups AS INT, iterations AS INT) AS VOID
     LOCAL previousOptimize := RuntimeState.Optimize AS LOGIC

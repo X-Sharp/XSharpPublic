@@ -454,7 +454,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
         RETURN SELF:AppendWithTransactionCheckpoint(lReleaseLock, supplied)
 
     PROTECTED OVERRIDE METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
-        IF SELF:HasWriteRules
+        IF SELF:_appendValues != NULL .OR. SELF:HasWriteRules
             RETURN SELF:PrepareCheckedAppend(buffer)
         ENDIF
         IF SELF:_defaultColumns == NULL
@@ -553,7 +553,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
         SELF:_appendValues := Dictionary<INT,OBJECT>{}
         TRY
             assignments()
-            RETURN SELF:AppendWithTransactionCheckpoint(TRUE, NULL)
+            RETURN SELF:AppendWithTransactionCheckpoint(FALSE, NULL)
         FINALLY
             SELF:_appendValues := NULL
         END TRY
@@ -718,6 +718,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
             blocks := List<INT>{}
         ENDIF
         blocks:Add(block)
+        DbCommitJournal.Probe("stage.memo", SELF:FullPath)
         RETURN block
 
     PRIVATE METHOD ReleaseRuleMemoBlocks(committed AS LOGIC) AS VOID
@@ -1035,6 +1036,12 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
             RETURN accepted
         FINALLY
             IF ownsScope
+                IF !accepted
+                    // A subsequent unlock or reposition must not retry a rejected write.
+                    SELF:_Hot := FALSE
+                    SELF:_BufferValid := FALSE
+                    SELF:_InvalidateInputBuffer()
+                ENDIF
                 transaction:FinishOperation(accepted)
             ENDIF
         END TRY
@@ -1050,6 +1057,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IDbCatalogLink, IDbWriteRules, ID
                 RETURN FALSE
             ENDIF
             txn:StageRecord(SELF:_RecNo, SELF:_RecordBuffer, DbTransactionManager.CurrentLevel)
+            DbCommitJournal.Probe("stage.record", SELF:FullPath)
             RETURN TRUE
         ENDIF
         RETURN SUPER:_writeRecord()

@@ -1,0 +1,419 @@
+﻿USING System
+USING System.Threading
+USING XSharp.RDD
+USING Xunit
+USING XunitAssert := Xunit.Assert
+
+#include "FoxProSql.xh"
+
+BEGIN NAMESPACE FoxEmbeddedSql.Tests
+
+    PUBLIC CLASS DmlFailureTests
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InsertFailure(disable AS LOGIC) AS VOID
+            FOR VAR duplicate := 1 TO 3
+                FOR VAR mode := 0 TO 2
+                    FOR VAR variant := 0 TO 1
+                        RunInEmbeddedSqlScope({ => CheckInsertFailure(duplicate, mode, variant == 1) }, disable)
+                    NEXT
+                NEXT
+            NEXT
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD UpdateFailure(disable AS LOGIC) AS VOID
+            FOR VAR mode := 0 TO 2
+                FOR VAR variant := 0 TO 1
+                    RunInEmbeddedSqlScope({ => CheckUpdateFailure(mode, variant == 1) }, disable)
+                NEXT
+            NEXT
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD LockedSecondRow(disable AS LOGIC) AS VOID
+            FOR VAR mode := 0 TO 1
+                FOR VAR variant := 0 TO 1
+                    RunInEmbeddedSqlScope({ => CheckLockedRow(mode == 1, variant == 1) }, disable)
+                NEXT
+            NEXT
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CascadeFailure(disable AS LOGIC) AS VOID
+            FOR VAR mode := 0 TO 2
+                FOR VAR variant := 0 TO 1
+                    RunInEmbeddedSqlScope({ => CheckCascadeFailure(mode, variant == 1) }, disable)
+                NEXT
+            NEXT
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ExpressionFailure(disable AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR rawrows (id I, qty I NULL, flag I)
+                INSERT INTO rawrows VALUES (1, 10, 0)
+                INSERT INTO rawrows VALUES (2, .NULL., 0)
+                INSERT INTO rawrows VALUES (3, 30, 0)
+                VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                    UPDATE rawrows SET flag = 1, id = CAST(qty AS I NOT NULL)
+                })
+                XunitAssert.Equal(2159u, failure:SubCode)
+                XunitAssert.Equal(2, (INT)RecNo())
+                XunitAssert.Equal(2, (INT)FieldGet(1))
+                XunitAssert.Equal(0, (INT)FieldGet(3))
+                GO 1
+                XunitAssert.Equal(10, (INT)FieldGet(1))
+                XunitAssert.Equal(1, (INT)FieldGet(3))
+                GO 3
+                XunitAssert.Equal(0, (INT)FieldGet(3))
+            }, disable)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InsertSelectCleanup(disable AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRiCatalog()
+                CREATE TABLE batches (id I PRIMARY KEY, note M, CHECK id <> 2)
+                CREATE CURSOR feed (id I, note M)
+                INSERT INTO feed VALUES (1, "one")
+                INSERT INTO feed VALUES (2, "two")
+                INSERT INTO feed VALUES (3, "three")
+                VAR areas := RuntimeState.DataSession:OpenAliases:Count
+                FOR VAR attempt := 1 TO 3
+                    BEGIN TRANSACTION
+                    SELECT feed
+                    TRY
+                        INSERT INTO batches SELECT * FROM feed ORDER BY id
+                        XunitAssert.True(FALSE, "Expected record rule rejection")
+                    CATCH ex AS Error
+                        XunitAssert.Equal(1583u, ex:SubCode)
+                        XunitAssert.Equal(1, (INT)_TALLY)
+                    END TRY
+                    XunitAssert.Equal("FEED", Alias():ToUpperInvariant())
+                    XunitAssert.Equal(areas, RuntimeState.DataSession:OpenAliases:Count)
+                    SELECT batches
+                    XunitAssert.Equal(1, (INT)RecCount())
+                    XunitAssert.Equal("one", (STRING)FieldGet(2))
+                    ROLLBACK
+                    XunitAssert.Equal(0, (INT)RecCount())
+                NEXT
+            }, disable)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD SingleInsertFailure() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR dest (id I UNIQUE, qty I)
+                INSERT INTO dest VALUES (1, 10)
+                PRIVATE id := 1
+                PRIVATE qty := 20
+                LOCAL item := CreateObject("Empty") AS OBJECT
+                AddProperty(item, "id", 1)
+                AddProperty(item, "qty", 20)
+                FOR VAR mode := 1 TO 3
+                    _TALLY := 7
+                    TRY
+                        DO CASE
+                        CASE mode == 1
+                            INSERT INTO dest VALUES (1, 20)
+                        CASE mode == 2
+                            INSERT INTO dest FROM MEMVAR
+                        OTHERWISE
+                            INSERT INTO dest FROM NAME item
+                        ENDCASE
+                        XunitAssert.True(FALSE, "Expected candidate rejection")
+                    CATCH ex AS Error
+                        XunitAssert.Equal(1884u, ex:SubCode)
+                        XunitAssert.Equal(7, (INT)_TALLY)
+                    END TRY
+                    SELECT dest
+                    XunitAssert.Equal(1, (INT)RecCount())
+                    XunitAssert.True(Eof())
+                    GO 1
+                NEXT
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD FailedDeleteIsNotRetried(disable AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRiCatalog()
+                CREATE TABLE batches (id I PRIMARY KEY)
+                INSERT INTO batches VALUES (1)
+                INSERT INTO batches VALUES (2)
+                INSERT INTO batches VALUES (3)
+                BEGIN TRANSACTION
+                USING VAR fault := TransactionFault{"stage.record", "", 1, 1}
+                XunitAssert.ThrowsAny<Exception>({ =>
+                    DELETE FROM batches WHERE id >= 1
+                })
+                XunitAssert.Equal(2, (INT)RecNo())
+                END TRANSACTION
+                GO 1
+                XunitAssert.True(Deleted())
+                GO 2
+                XunitAssert.False(Deleted())
+                GO 3
+                XunitAssert.False(Deleted())
+            }, disable)
+            RETURN
+
+        [Theory, InlineData("stage.record"), InlineData("stage.memo"), InlineData("stage.key")];
+        PUBLIC METHOD StagingFailure(operation AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRiCatalog()
+                CREATE TABLE batches (id I PRIMARY KEY, note M)
+                INSERT INTO batches VALUES (1, "one")
+                INSERT INTO batches VALUES (2, "two")
+                INSERT INTO batches VALUES (3, "three")
+                VAR path := (STRING)DbInfo(DBI_FULLPATH)
+                BEGIN TRANSACTION
+                USING VAR fault := TransactionFault{operation, "", 1, 1}
+                XunitAssert.ThrowsAny<Exception>({ =>
+                    UPDATE batches SET id = id + 10, note = "replacement"
+                })
+                XunitAssert.Equal(1, TxnLevel())
+                XunitAssert.Equal(2, (INT)RecNo())
+                END TRANSACTION
+                USE IN batches
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", path, "batches", FALSE, FALSE))
+                XunitAssert.True(Seek(11, "batches", "id"))
+                XunitAssert.Equal("replacement", (STRING)FieldGet(2))
+                XunitAssert.False(Seek(1, "batches", "id"))
+                XunitAssert.False(Seek(12, "batches", "id"))
+                XunitAssert.True(Seek(2, "batches", "id"))
+                XunitAssert.Equal("two", (STRING)FieldGet(2))
+                XunitAssert.True(Seek(3, "batches", "id"))
+                XunitAssert.Equal("three", (STRING)FieldGet(2))
+                UPDATE batches SET id = 12 WHERE id = 2
+                XunitAssert.True(Seek(12, "batches", "id"))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("record"), InlineData("cdx.pages"), InlineData("memo.flush"), InlineData("dbf.flush")];
+        PUBLIC METHOD PublicationFailure(operation AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRiCatalog()
+                CREATE TABLE batches (id I PRIMARY KEY, note M)
+                INSERT INTO batches VALUES (1, "one")
+                INSERT INTO batches VALUES (2, "two")
+                VAR path := (STRING)DbInfo(DBI_FULLPATH)
+                BEGIN TRANSACTION
+                UPDATE batches SET id = id + 10, note = "replacement"
+                USING VAR fault := TransactionFault{operation, "", 1, IIF(operation == "record", 1, 0)}
+                XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.EndTransaction() })
+                XunitAssert.Equal(0, TxnLevel())
+                USE IN batches
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", path, "batches", FALSE, FALSE))
+                FOR VAR row := 1 TO 2
+                    XunitAssert.True(Seek(row, "batches", "id"))
+                    XunitAssert.Equal(IIF(row == 1, "one", "two"), (STRING)FieldGet(2))
+                    XunitAssert.False(Seek(row + 10, "batches", "id"))
+                NEXT
+                UPDATE batches SET note = "retry"
+                XunitAssert.Equal(2, (INT)_TALLY)
+            }, FALSE)
+            RETURN
+    END CLASS
+END NAMESPACE
+
+FUNCTION CheckInsertFailure(duplicate AS INT, mode AS INT, fromArray AS LOGIC) AS VOID
+    CreateRiCatalog()
+    CREATE TABLE dstrows (id I PRIMARY KEY, qty I)
+    INSERT INTO dstrows VALUES (duplicate, 99)
+    CREATE CURSOR srcrows (id I, qty I)
+    INSERT INTO srcrows VALUES (1, 10)
+    INSERT INTO srcrows VALUES (2, 20)
+    INSERT INTO srcrows VALUES (3, 30)
+    LOCAL batch := {{1,10},{2,20},{3,30}} AS ARRAY
+    IF mode > 0
+        BEGIN TRANSACTION
+    ENDIF
+    TRY
+        IF fromArray
+            INSERT INTO dstrows FROM ARRAY batch
+        ELSE
+            INSERT INTO dstrows SELECT * FROM srcrows ORDER BY id
+        ENDIF
+        XunitAssert.True(FALSE, "Expected duplicate key")
+    CATCH ex AS Error
+        XunitAssert.Equal(1884u, ex:SubCode)
+        XunitAssert.Equal(IIF(fromArray, duplicate, duplicate - 1), (INT)_TALLY)
+    END TRY
+    XunitAssert.Equal(IIF(mode > 0, 1, 0), TxnLevel())
+    SELECT dstrows
+    XunitAssert.Equal(duplicate, (INT)RecCount())
+    XunitAssert.Equal(duplicate + IIF(fromArray, 1, 0), (INT)RecNo())
+    IF mode == 1
+        ROLLBACK
+    ELSEIF mode == 2
+        END TRANSACTION
+    ENDIF
+    XunitAssert.Equal(IIF(mode == 1, 1, duplicate), (INT)RecCount())
+    XunitAssert.True(Seek(duplicate, "dstrows", "id"))
+    XunitAssert.Equal(99, (INT)FieldGet(2))
+    RETURN
+
+FUNCTION CheckUpdateFailure(mode AS INT, joined AS LOGIC) AS VOID
+    CreateRiCatalog()
+    CREATE TABLE dstrows (id I PRIMARY KEY, qty I CHECK qty <> 21, note M)
+    INSERT INTO dstrows VALUES (1, 10, "one")
+    INSERT INTO dstrows VALUES (2, 20, "two")
+    INSERT INTO dstrows VALUES (3, 30, "three")
+    CREATE CURSOR srcrows (sid I)
+    INSERT INTO srcrows VALUES (1)
+    INSERT INTO srcrows VALUES (2)
+    INSERT INTO srcrows VALUES (3)
+    IF mode > 0
+        BEGIN TRANSACTION
+        UPDATE dstrows SET note = "prior" WHERE id = 3
+        BEGIN TRANSACTION
+    ENDIF
+    SELECT srcrows
+    UPDATE srcrows SET sid = sid
+    _TALLY := 17
+    TRY
+        IF joined
+            UPDATE dstrows SET note = "changed", qty = qty+1 FROM srcrows WHERE dstrows.id = srcrows.sid
+        ELSE
+            UPDATE dstrows SET note = "changed", qty = qty+1 WHERE id >= 1
+        ENDIF
+        XunitAssert.True(FALSE, "Expected CHECK rejection")
+    CATCH ex AS Error
+        XunitAssert.Equal(1582u, ex:SubCode)
+        XunitAssert.Equal(17, (INT)_TALLY)
+        XunitAssert.Equal(3, RuntimeState.Tally)
+        XunitAssert.Equal("SRCROWS", Alias():ToUpperInvariant())
+    END TRY
+    SELECT dstrows
+    XunitAssert.Equal(2, (INT)RecNo())
+    XunitAssert.Equal("two", (STRING)FieldGet(3))
+    XunitAssert.Equal(20, (INT)FieldGet(2))
+    GO 1
+    XunitAssert.Equal("changed", (STRING)FieldGet(3))
+    IF mode > 0
+        XunitAssert.Equal(2, TxnLevel())
+        IF mode == 1
+            ROLLBACK
+        ELSE
+            END TRANSACTION
+        ENDIF
+        END TRANSACTION
+    ENDIF
+    GO 1
+    XunitAssert.Equal(IIF(mode == 1, 10, 11), (INT)FieldGet(2))
+    GO 3
+    XunitAssert.Equal(IIF(mode == 0, "three", "prior"), (STRING)FieldGet(3))
+    RETURN
+
+FUNCTION CheckLockedRow(transactional AS LOGIC, deleting AS LOGIC) AS VOID
+    CREATE TABLE shared_rows FREE (id I, note M)
+    INDEX ON id TAG id CANDIDATE
+    INSERT INTO shared_rows VALUES (1, "one")
+    INSERT INTO shared_rows VALUES (2, "two")
+    INSERT INTO shared_rows VALUES (3, "three")
+    VAR path := (STRING)DbInfo(DBI_FULLPATH)
+    CLOSE TABLES
+    VAR signal := "XSharp" + Guid.NewGuid():ToString("N")
+    USING VAR startCommit := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + "go"}
+    USING VAR worker := FoxEmbeddedSql.Tests.TransactionWorker{"writer2", signal}
+    worker:WaitReady()
+    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", path, "shared_rows", TRUE, FALSE))
+    VAR tries := RuntimeState.LockTries
+    TRY
+        RuntimeState.LockTries := 1
+        GO 3
+        XunitAssert.True(DbRLock())
+        IF transactional
+            MakeTransactable()
+            BEGIN TRANSACTION
+        ENDIF
+        UPDATE shared_rows SET note = "three" WHERE id = 3
+        TRY
+            IF deleting
+                DELETE FROM shared_rows WHERE id >= 1
+            ELSE
+                UPDATE shared_rows SET note = "changed" WHERE id >= 1
+            ENDIF
+            XunitAssert.True(FALSE, "Expected worker lock conflict")
+        CATCH ex AS Error
+            XunitAssert.Equal(130u, ex:SubCode)
+            XunitAssert.Equal(1, (INT)_TALLY)
+        END TRY
+        XunitAssert.Equal(2, (INT)RecNo())
+        XunitAssert.False(Deleted())
+        XunitAssert.Equal("two", (STRING)FieldGet(2))
+        GO 1
+        XunitAssert.Equal(deleting, Deleted())
+        XunitAssert.Equal(IIF(deleting, "one", "changed"), (STRING)FieldGet(2))
+        IF transactional
+            ROLLBACK
+        ENDIF
+        XunitAssert.Equal(1, (INT)ALen(DbRLockList()))
+        DbUnlock()
+    FINALLY
+        RuntimeState.LockTries := tries
+        startCommit:Set()
+    END TRY
+    XunitAssert.Equal(0, worker:Finish())
+    RETURN
+
+FUNCTION CheckCascadeFailure(mode AS INT, transactional AS LOGIC) AS VOID
+    CreateRiCatalog()
+    CREATE TABLE masters (id I PRIMARY KEY)
+    INSERT INTO masters VALUES (1)
+    INSERT INTO masters VALUES (2)
+    INSERT INTO masters VALUES (3)
+    CREATE TABLE children (pid I REFERENCES masters, note M)
+    INSERT INTO children VALUES (1, "one")
+    INSERT INTO children VALUES (2, "two")
+    CREATE TABLE guards (pid I REFERENCES masters)
+    INSERT INTO guards VALUES (2)
+    VAR database := DbcManager.ActiveDatabase
+    database:FindTable("children"):Relations[0]:RIInfo := "CCR"
+    database:FindTable("guards"):Relations[0]:RIInfo := "RRR"
+    SELECT masters
+    EnableRiTable("masters")
+    CREATE CURSOR wanted (sid I)
+    INSERT INTO wanted VALUES (1)
+    INSERT INTO wanted VALUES (2)
+    INSERT INTO wanted VALUES (3)
+    IF transactional
+        BEGIN TRANSACTION
+    ENDIF
+    TRY
+        DO CASE
+        CASE mode == 0
+            DELETE FROM masters WHERE id >= 1
+        CASE mode == 1
+            DELETE masters FROM wanted WHERE masters.id = wanted.sid
+        OTHERWISE
+            DELETE FROM masters WHERE EXISTS (SELECT w.sid FROM wanted w WHERE w.sid = masters.id)
+        ENDCASE
+        XunitAssert.True(FALSE, "Expected downstream restriction")
+    CATCH ex AS Error
+        XunitAssert.Contains("restrict", ex:Message)
+        XunitAssert.Equal(1, (INT)_TALLY)
+    END TRY
+    SELECT masters
+    XunitAssert.Equal(2, (INT)RecNo())
+    XunitAssert.False(Deleted())
+    GO 3
+    XunitAssert.False(Deleted())
+    GO 1
+    XunitAssert.True(Deleted())
+    SELECT children
+    GO 1
+    XunitAssert.True(Deleted())
+    GO 2
+    XunitAssert.False(Deleted())
+    XunitAssert.Equal("two", (STRING)FieldGet(2))
+    IF transactional
+        ROLLBACK
+        GO 1
+        XunitAssert.False(Deleted())
+        SELECT masters
+        GO 1
+        XunitAssert.False(Deleted())
+    ENDIF
+    RETURN

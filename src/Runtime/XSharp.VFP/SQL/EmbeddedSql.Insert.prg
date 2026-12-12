@@ -32,7 +32,7 @@ FUNCTION __SqlInsertMemVar(sTable AS STRING) AS LOGIC
                 FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, fieldInfo, value, FALSE)
             ENDIF
         NEXT
-    })
+    }, TRUE)
     FoxEmbeddedSQL.SetSqlTally(1)
     RETURN Used()
 
@@ -72,7 +72,7 @@ FUNCTION __SqlInsertFromObject(sTable AS STRING, oValues AS OBJECT) AS LOGIC
                 ENDIF
             NEXT
         ENDIF
-    })
+    }, TRUE)
     FoxEmbeddedSQL.SetSqlTally(1)
     RETURN Used()
 
@@ -89,46 +89,37 @@ FUNCTION __SqlInsertFromArray(sTable AS STRING, aValues AS ARRAY) AS LOGIC
     LOCAL fieldCount := targetRdd:FieldCount AS LONG
     LOCAL insertedCount := 0 AS LONG
 
-    IF aValues IS __FoxArray VAR foxArr .AND. foxArr:MultiDimensional
-        LOCAL rowCount := foxArr:Rows AS LONG
-        LOCAL colCount := Math.Min(fieldCount, foxArr:Columns) AS LONG
-        FOR LOCAL row := 1 AS LONG TO rowCount
-            FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => position <= colCount }, { =>
-                FOR LOCAL col := 1 AS LONG TO colCount
-                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, col, targetRdd:GetField(col), ;
-                        foxArr[row, col], FALSE)
-                NEXT
-            })
-            insertedCount++
-        NEXT
-    ELSEIF ALen(aValues) > 0 .AND. IsArray(aValues[1])
-        LOCAL rowCount := (LONG)ALen(aValues) AS LONG
-        FOR LOCAL row := 1 AS LONG TO rowCount
-            VAR rowElement := aValues[(DWORD)row]
-            IF !IsArray(rowElement)
-                THROW Error{__VfpStr(VFPErrors.VFP_MULTI_DIM_EXPECTED, nameof(aValues))}
+    TRY
+        VAR matrix := aValues ASTYPE __FoxArray
+        VAR rectangular := matrix != NULL .AND. matrix:MultiDimensional
+        VAR nested := !rectangular .AND. ALen(aValues) > 0 .AND. IsArray(aValues[1])
+        VAR rows := IIF(rectangular, matrix:Rows, IIF(nested, (INT)ALen(aValues), 1))
+        FOR LOCAL row := 1 AS INT TO rows
+            LOCAL values := aValues AS ARRAY
+            IF nested
+                VAR element := aValues[(DWORD)row]
+                IF !IsArray(element)
+                    THROW Error{__VfpStr(VFPErrors.VFP_MULTI_DIM_EXPECTED, nameof(aValues))}
+                ENDIF
+                values := (ARRAY)element
             ENDIF
-            LOCAL rowValues := (ARRAY)rowElement AS ARRAY
-            LOCAL colCount := (LONG)Math.Min((DWORD)fieldCount, ALen(rowValues)) AS LONG
-            FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => position <= colCount }, { =>
-                FOR LOCAL col := 1 AS LONG TO colCount
-                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, col, targetRdd:GetField(col), ;
-                        rowValues[(DWORD)col], FALSE)
+            VAR count := Math.Min(fieldCount, IIF(rectangular, matrix:Columns, (INT)ALen(values)))
+            insertedCount++
+            FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => position <= count }, { =>
+                FOR LOCAL col := 1 AS INT TO count
+                    VAR value := IIF(rectangular, matrix[row, col], values[(DWORD)col])
+                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, col, targetRdd:GetField(col), value, FALSE)
                 NEXT
             })
-            insertedCount++
         NEXT
-    ELSE
-        LOCAL nMax := (LONG)Math.Min((DWORD)fieldCount, ALen(aValues)) AS LONG
-        FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => position <= nMax }, { =>
-            FOR LOCAL nFld := 1 AS LONG TO nMax
-                FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, targetRdd:GetField(nFld), ;
-                    aValues[(DWORD)nFld], FALSE)
-            NEXT
-        })
-        insertedCount := 1
-    ENDIF
-
+    CATCH
+        // VFP counts the attempted array row and leaves the target at EOF.
+        IF insertedCount > 0
+            targetRdd:GoTo(0)
+            FoxEmbeddedSQL.SetSqlTally(insertedCount)
+        ENDIF
+        THROW
+    END TRY
     FoxEmbeddedSQL.SetSqlTally(insertedCount)
     RETURN Used()
 
@@ -157,7 +148,7 @@ FUNCTION __SqlInsertValues(sTable AS STRING, aFields AS ARRAY, aValues AS ARRAY)
             FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, columns[i]:Key, columns[i]:Value, ;
                 aValues[(DWORD)i], TRUE)
         NEXT
-    })
+    }, TRUE)
     FoxEmbeddedSQL.SetSqlTally(1)
     RETURN TRUE
 
@@ -168,6 +159,8 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
     LOCAL resultPath := "" AS STRING
     LOCAL insertedCount := 0 AS LONG
 
+    VAR previousTally := SqlDmlTally.Capture()
+    LOCAL inserting := FALSE AS LOGIC
     TRY
         VAR selectContext := FoxEmbeddedSQL.ParseSqlSelect(sSelect)
         IF selectContext == NULL
@@ -196,6 +189,7 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         VAR suppliedMask := FoxEmbeddedSQL.BuildSuppliedFieldMask(targetRdd:FieldCount, columns)
         LOCAL suppliedPredicate := { position => position >= 1 .AND. position <= suppliedMask:Length .AND. suppliedMask[position] } AS System.Predicate<INT>
 
+        inserting := TRUE
         LOCAL rowCount := (LONG)resultRdd:RecCount AS LONG
         IF rowCount > 0
             LOCAL values := USUAL[]{resultColumnCount} AS USUAL[]
@@ -220,9 +214,19 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         ENDIF
         FoxEmbeddedSQL.SetSqlTally(insertedCount)
         RETURN TRUE
+    CATCH
+        IF inserting
+            FoxEmbeddedSQL.SetSqlTally(insertedCount)
+        ELSE
+            previousTally:Restore()
+        ENDIF
+        THROW
     FINALLY
-        SqlTableFiles.CloseAndDeleteCursor(resultAlias, resultPath)
-        areaScope:Restore()
+        TRY
+            SqlTableFiles.CloseAndDeleteCursor(resultAlias, resultPath)
+        FINALLY
+            areaScope:Restore()
+        END TRY
     END TRY
 
 BEGIN NAMESPACE XSharp.VFP
@@ -255,13 +259,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN columns
 
-    INTERNAL STATIC METHOD AppendInsertRow(rdd AS IRdd, supplied AS System.Predicate<INT>, assignments AS System.Action) AS VOID
-        IF rdd IS IDbWriteRules VAR rules .AND. rules:HasWriteRules
+    INTERNAL STATIC METHOD AppendInsertRow(rdd AS IRdd, supplied AS System.Predicate<INT>, assignments AS System.Action, ;
+            singleRow := FALSE AS LOGIC) AS VOID
+        IF rdd IS IDbWriteRules VAR rules
             RuntimeState.LastRddError := NULL
             IF !rules:AppendValues(assignments)
+                VAR failure := RuntimeState.LastRddError
+                IF singleRow .AND. failure IS Error VAR err .AND. ;
+                        (err:SubCode == 1884u .OR. err:SubCode == 1582u .OR. err:SubCode == 1583u)
+                    rdd:GoTo(0)
+                    RuntimeState.LastRddError := failure
+                ENDIF
                 SqlWorkarea.ThrowRddError("DbAppend", rdd:Alias)
             ENDIF
-            rdd:UnLock(0)
+            IF rdd:Shared .AND. !rdd:UnLock(rdd:RecNo)
+                SqlWorkarea.ThrowRddError("Unlock INSERT", rdd:Alias)
+            ENDIF
             RETURN
         ENDIF
         SqlWorkarea.AppendChecked(rdd, TRUE, supplied)

@@ -726,6 +726,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     RecordNumber := recordNo, Level := DbTransactionManager.CurrentLevel, ;
                     OldKey := (BYTE[])oldKey?:Clone(), NewKey := (BYTE[])newKey?:Clone()}
                 overlay:Changes:Add(change)
+                DbCommitJournal.Probe("stage.key", SELF:_bag:FullPath)
             ENDIF
             RETURN
 

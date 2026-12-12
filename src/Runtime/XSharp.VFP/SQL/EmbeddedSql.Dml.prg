@@ -8,8 +8,27 @@ USING XSharp.Data.Query
 USING XSharp.Internal
 USING XSharp.Parsers
 USING XSharp.RDD
+USING XSharp.RDD.Support
+USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.VFP
+
+// _TALLY can be assigned independently of the session's last command count.
+INTERNAL STRUCTURE SqlDmlTally
+    PRIVATE sessionCount AS LONG
+    PRIVATE foxCount AS LONG
+
+    INTERNAL STATIC METHOD Capture() AS SqlDmlTally
+        VAR saved := SqlDmlTally{}
+        saved:sessionCount := RuntimeState.Tally
+        saved:foxCount := _TALLY
+        RETURN saved
+
+    INTERNAL METHOD Restore() AS VOID
+        RuntimeState.Tally := SELF:sessionCount
+        _TALLY := SELF:foxCount
+        RETURN
+END STRUCTURE
 
 INTERNAL CLASS SqlDmlTargetInfo
     INTERNAL TargetAlias AS STRING
@@ -295,10 +314,66 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDDO
         RETURN FALSE
 
+    // SQL acquires only the current row. An exclusive record lock would
+    // release other locks that belong to the caller.
+    PRIVATE STATIC METHOD WriteDmlRecord(rdd AS IRdd, assignments AS System.Action) AS VOID
+        IF !(rdd IS IDbWriteRules VAR rules)
+            IF assignments != NULL
+                __VfpEditRow(assignments)
+            ELSEIF !__DbDelete()
+                SqlWorkarea.ThrowRddError("DELETE", rdd:Alias)
+            ENDIF
+            RETURN
+        ENDIF
+        VAR record := rdd:RecNo
+        VAR acquire := rdd:Shared .AND. !(LOGIC)rdd:RecInfo(DBRI_LOCKED, NULL, NULL) .AND. ;
+            !(LOGIC)rdd:Info(DBI_ISFLOCK, NULL)
+        RuntimeState.LastRddError := NULL
+        IF acquire
+            VAR info := DbLockInfo{}
+            info:Method := DbLockInfo.LockMethod.Multiple
+            info:RecId := record
+            IF !rdd:Lock(REF info)
+                VAR failure := Error{"Record is in use by another user: " + rdd:Alias}
+                failure:SubCode := 130u
+                failure:Gencode := Gencode.EG_LOCK
+                THROW failure
+            ENDIF
+        ENDIF
+        LOCAL writeFailure := NULL AS Exception
+        TRY
+            IF assignments == NULL
+                IF !rdd:Delete() .OR. !rdd:GoCold()
+                    SqlWorkarea.ThrowRddError("DELETE", rdd:Alias)
+                ENDIF
+            ELSEIF !rules:EditRecord(assignments)
+                SqlWorkarea.ThrowRddError("UPDATE", rdd:Alias)
+            ENDIF
+        CATCH failure AS Exception
+            writeFailure := failure
+            THROW
+        FINALLY
+            IF acquire
+                TRY
+                    IF !rdd:UnLock(record)
+                        SqlWorkarea.ThrowRddError("Unlock DML target", rdd:Alias)
+                    ENDIF
+                CATCH cleanup AS Exception
+                    IF writeFailure != NULL
+                        THROW AggregateException{"DML write and unlock failed", writeFailure, cleanup}
+                    ENDIF
+                    THROW
+                END TRY
+            ENDIF
+        END TRY
+        RETURN
+
     PRIVATE STATIC METHOD PositionDmlTarget(targetRdd AS IRdd, targetRecord AS LONG) AS VOID
         SqlWorkarea.SelectAreaFast(targetRdd:Area)
         IF (LONG)targetRdd:RecNo != targetRecord
-            targetRdd:GoTo((DWORD)targetRecord)
+            IF !targetRdd:GoTo((DWORD)targetRecord)
+                SqlWorkarea.ThrowRddError("Position DML target", targetRdd:Alias)
+            ENDIF
         ENDIF
         RETURN
 

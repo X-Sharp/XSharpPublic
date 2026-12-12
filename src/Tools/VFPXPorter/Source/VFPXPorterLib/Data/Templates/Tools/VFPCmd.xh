@@ -126,9 +126,7 @@
 #command SET POINT TO [<none>] ;
 => __XPORTERWARNIN__ <(udc)>
 
-#command WAIT [WINDOWS] [<cMessageText>] [TO <VarName>] [WINDOW [AT <nRow>, <nColumn>]] [NOWAIT] [CLEAR | NOCLEAR] [TIMEOUT <nSeconds>];
-=> MessageBox( <cMessageText>, 0, "" [,<nSeconds>] );
-[; __XPORTERWARNIN__ <VarName>]
+// WAIT: the X# rules in FoxProCmd.xh (runtime __VfpWait) are used
 
 #command SET FIELDS <x:ON,OFF,&>;
 => __XPORTERWARNIN__ <(udc)>

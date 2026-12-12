@@ -247,7 +247,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
 
             RETURN NULL
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN NULL
         END TRY
 

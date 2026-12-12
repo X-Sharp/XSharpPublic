@@ -120,7 +120,20 @@ FUNCTION ADatabases(ArrayName AS USUAL) AS DWORD
 /// <include file="VFPDocs.xml" path="Runtimefunctions/lock/*" />
 [FoxProFunction("LOCK", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Lock( cRecordNumberList, uArea) AS LOGIC CLIPPER
-    RETURN RLock(cRecordNumberList, uArea)
+    SWITCH PCount()
+    CASE 0
+        RETURN RLock()
+    CASE 1
+        IF IsNil(cRecordNumberList)
+            RETURN RLock()
+        ENDIF
+        RETURN RLock(cRecordNumberList)
+    OTHERWISE
+        IF IsNil(cRecordNumberList)
+            RETURN IIF(IsNil(uArea), RLock(), RLock(uArea))
+        ENDIF
+        RETURN RLock((STRING) cRecordNumberList, IIF(IsNil(uArea), (USUAL) RuntimeState.CurrentWorkarea, uArea))
+    END SWITCH
 
 FUNCTION __DbFieldList(aFields AS ARRAY, lIncludeMemo AS LOGIC) AS ARRAY
     var fields := __DbFieldListHelper(aFields, "", "", lIncludeMemo)
@@ -205,12 +218,17 @@ INTERNAL FUNCTION __DbFieldListHelper(aFieldList AS ARRAY, cIncludedFields AS ST
         allfields:AddRange(selected)
         selected:Clear()
         VAR aElements := __GetAllElements(cExcludedFields)
-        FOREACH VAR cElement IN aElements
-            FOREACH VAR cField in allfields
-                IF !Like(cElement, cField)
-                    selected:Add(cField)
+        FOREACH VAR cField IN allfields
+            LOCAL lExcluded := FALSE AS LOGIC
+            FOREACH VAR cElement IN aElements
+                IF Like(cElement, cField)
+                    lExcluded := TRUE
+                    EXIT
                 ENDIF
             NEXT
+            IF !lExcluded
+                selected:Add(cField)
+            ENDIF
         NEXT
     ENDIF
     return selected
@@ -538,38 +556,44 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/seek/*" />
 FUNCTION DbSeekFox(uExpr, uOrder, cBagName, lDescend) AS LOGIC CLIPPER
-    local currentOrder := NIL AS USUAL
-    local bagName      := "" AS STRING
-    local changeOrder  := FALSE AS LOGIC
-    if ! IsNil(uOrder) .or. ! IsNil(cBagName)
+    LOCAL currentOrder := NIL AS USUAL
+    LOCAL bagName      := "" AS STRING
+    LOCAL changeOrder  := FALSE AS LOGIC
+    IF ! IsNil(uOrder) .OR. ! IsNil(cBagName)
         currentOrder := OrdName()
         bagName      := OrdBagName()
         OrdSetFocus(uOrder, cBagName)
         changeOrder := TRUE
-    endif
-    local result := DbSeek(uExpr,,lDescend) AS LOGIC
-    if changeOrder
-        OrdSetFocus(currentOrder, bagName)
-    endif
-    RETURN result
+    ENDIF
+    TRY
+        RETURN DbSeek(uExpr,,lDescend)
+    FINALLY
+        IF changeOrder
+            IF IsString(currentOrder) .AND. String.IsNullOrEmpty((STRING) currentOrder)
+                OrdSetFocus(0)
+            ELSE
+                OrdSetFocus(currentOrder, bagName)
+            ENDIF
+        ENDIF
+    END TRY
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/seek/*" />
 [FoxProFunction("SEEK", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Seek(uExpression, uWorkarea, uOrder) AS LOGIC CLIPPER
     LOCAL dwCurrentWorkarea := 0 AS DWORD
     IF ! IsNil( uWorkarea )
-		dwCurrentWorkarea := VoDbGetSelect()
+        dwCurrentWorkarea := VoDbGetSelect()
         IF ! DbSelectArea( uWorkarea )
-        	RETURN FALSE
+            RETURN FALSE
         ENDIF
     ENDIF
-
-    LOCAL lResult := DbSeekFox(uExpression, uOrder) AS LOGIC
-
-    IF dwCurrentWorkarea != 0
-    	DbSelectArea( dwCurrentWorkarea )
-    END IF
-    RETURN lResult
+    TRY
+        RETURN DbSeekFox(uExpression, uOrder)
+    FINALLY
+        IF dwCurrentWorkarea != 0
+            DbSelectArea( dwCurrentWorkarea )
+        ENDIF
+    END TRY
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/txnlevel/*" />
 [FoxProFunction("TXNLEVEL", FoxFunctionCategory.Database, FoxEngine.SQL, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -644,25 +668,30 @@ FUNCTION IsMemoFetched( uField AS USUAL, uArea := NIL AS USUAL) AS USUAL
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbcopystruct/*" />
 FUNCTION DbCopyStructFox(cTargetFile, aFields, lCdx) AS LOGIC CLIPPER
-    local acStruct as ARRAY
+    LOCAL acStruct AS ARRAY
     IF IsArray(aFields)
         acStruct := aFields
     ELSE
         acStruct := NULL_ARRAY
     ENDIF
-    VAR siFrom   := VoDbGetSelect()
-    var result := DbCreate(cTargetFile, VoDb.FieldList(DbStruct(), acStruct, NULL_ARRAY) )
-    IF IsLogic(lCdx) .and. lCdx
-        local aOrders := {} AS ARRAY
-        aOrders := __DbGetTags()
-        result  := DbUseArea(TRUE, ,cTargetFile,__UniqueAlias(cTargetFile),FALSE,FALSE)
-        IF result
-            result := __DbCreateTags(aOrders)
-            VoDbCloseArea()
+    VAR siFrom := VoDbGetSelect()
+    TRY
+        VAR result := DbCreate(cTargetFile, VoDb.FieldList(DbStruct(), acStruct, NULL_ARRAY) )
+        IF result .AND. IsLogic(lCdx) .AND. lCdx
+            VAR aOrders := __DbGetTags()
+            result := DbUseArea(TRUE, ,cTargetFile,__UniqueAlias(cTargetFile),FALSE,FALSE)
+            IF result
+                TRY
+                    result := __DbCreateTags(aOrders)
+                FINALLY
+                    VoDbCloseArea()
+                END TRY
+            ENDIF
         ENDIF
-    ENDIF
-    VoDbSetSelect((INT) siFrom)
-    return result
+        RETURN result
+    FINALLY
+        VoDbSetSelect((INT) siFrom)
+    END TRY
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbcopyxstruct/*" />
 FUNCTION DbCopyXStructFox(cTargetFile AS STRING) AS LOGIC

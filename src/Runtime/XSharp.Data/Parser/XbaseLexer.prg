@@ -87,14 +87,6 @@ CLASS XBaseLexer INHERIT XLexer
                         ENDIF
                     ENDIF
                     strValue := SELF:_Source:Substring(start, SELF:_index - start)
-                    t := XTokenType.STRING_CONST
-                    WHILE !SELF:Reach(c'\'')
-                        NOP
-                    END WHILE
-                    IF !SELF:Expect(c'\'')
-                        t := XTokenType.INVALID_STRING_CONST
-                    ENDIF
-                    strValue := SELF:_Source:Substring(start, SELF:_index - start)
 
                 CASE XTokenType.STRING_CONST
                     DO WHILE !SELF:Reach(c'"')
@@ -414,8 +406,20 @@ CLASS XBaseLexer INHERIT XLexer
                             t := XTokenType.INVALID_NUMBER
                         ENDIF
                     ELSE
-                        DO WHILE SELF:ExpectRange(c'0', c'9') .OR. SELF:ExpectAny(c'_',c'.',c'e',c'E')
-                            NOP
+                        LOCAL hasExponent := FALSE AS LOGIC
+                        DO WHILE TRUE
+                            IF SELF:ExpectRange(c'0', c'9') .OR. SELF:ExpectAny(c'_', c'.')
+                                LOOP
+                            ENDIF
+                            IF !hasExponent .AND. SELF:ExpectAny(c'e', c'E')
+                                hasExponent := TRUE
+                                IF (SELF:La() == c'+' .OR. SELF:La() == c'-') .AND. ;
+                                   SELF:La(2) >= c'0' .AND. SELF:La(2) <= c'9'
+                                    SELF:Consume()
+                                ENDIF
+                                LOOP
+                            ENDIF
+                            EXIT
                         ENDDO
                         IF SELF:Lb() == c'_'
                             t := XTokenType.INVALID_NUMBER
@@ -442,7 +446,7 @@ CLASS XBaseLexer INHERIT XLexer
         ENDIF
         IF !SELF:_hasEos
             SELF:_hasEos := TRUE
-            RETURN XToken{SELF, XTokenType.EOS, SELF:_index, SELF:_index, NULL, XChannel.Default}
+            RETURN XToken{SELF, XTokenType.EOS, SELF:_index, 0, NULL, XChannel.Default}
         ENDIF
         RETURN NULL
     OVERRIDE METHOD LookupKeyword(strValue AS STRING) AS XTokenType

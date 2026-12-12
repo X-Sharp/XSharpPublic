@@ -527,6 +527,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SWITCH token:Type
             CASE XTokenType.NUMERIC_CONST
                 VAR numberText := token:Text:Trim()
+                IF numberText:IndexOf("e", StringComparison.OrdinalIgnoreCase) >= 0
+                    RETURN SqlFieldDefinition{NULL, "B", 8, 8, NULL, (LONG)DBFFieldFlags.Nullable}
+                ENDIF
                 VAR decimalPoint := numberText:IndexOf(".")
                 // DBF Numeric width includes the decimal point character.
                 LOCAL numericWidth := numberText:Length AS INT
@@ -656,44 +659,41 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN TRUE
         ENDIF
         VAR tokenType := functionCall:FunctionToken:Type
-        IF tokenType == XTokenType.ISNULL
-            RETURN FALSE
-        ELSEIF tokenType == XTokenType.INLIST
-            RETURN AnyArgumentNullable(functionCall:Exprs, selectCtx, schemaCache, aliases, nullExtendedTables)
-        ENDIF
-        VAR name := functionCall:FunctionToken:Text:ToUpperInvariant()
         VAR args := functionCall:Exprs
         LOCAL argCount := IIF(args != NULL, args:Count, 0) AS INT
-        SWITCH name
-        CASE "EMPTY"
-        CASE "DELETED"
-        CASE "RECNO"
-        CASE "RECCOUNT"
-        CASE "BOF"
-        CASE "EOF"
-        CASE "FOUND"
-        CASE "VARTYPE"
-        CASE "TYPE"
+        SWITCH tokenType
+        CASE XTokenType.ISNULL
+        CASE XTokenType.FN_EMPTY
+        CASE XTokenType.FN_DELETED
+        CASE XTokenType.FN_RECNO
+        CASE XTokenType.FN_RECCOUNT
+        CASE XTokenType.FN_BOF
+        CASE XTokenType.FN_EOF
+        CASE XTokenType.FN_FOUND
+        CASE XTokenType.FN_VARTYPE
+        CASE XTokenType.FN_TYPE
             RETURN FALSE
-        CASE "NVL"
+        CASE XTokenType.INLIST
+            RETURN AnyArgumentNullable(args, selectCtx, schemaCache, aliases, nullExtendedTables)
+        CASE XTokenType.FN_NVL
             IF argCount == 2
                 RETURN IsSelectProjectionNullable(args[0], selectCtx, schemaCache, aliases, nullExtendedTables) .AND. ;
                        IsSelectProjectionNullable(args[1], selectCtx, schemaCache, aliases, nullExtendedTables)
             ENDIF
             RETURN TRUE
-        CASE "EVL"
+        CASE XTokenType.FN_EVL
             IF argCount == 2
                 RETURN IsSelectProjectionNullable(args[0], selectCtx, schemaCache, aliases, nullExtendedTables) .OR. ;
                        IsSelectProjectionNullable(args[1], selectCtx, schemaCache, aliases, nullExtendedTables)
             ENDIF
             RETURN TRUE
-        CASE "IIF"
+        CASE XTokenType.FN_IIF
             IF argCount == 3
                 RETURN IsSelectProjectionNullable(args[1], selectCtx, schemaCache, aliases, nullExtendedTables) .OR. ;
                        IsSelectProjectionNullable(args[2], selectCtx, schemaCache, aliases, nullExtendedTables)
             ENDIF
             RETURN TRUE
-        CASE "ICASE"
+        CASE XTokenType.FN_ICASE
             IF argCount < 2 .OR. (argCount % 2) == 0
                 // Even argument count has no default value -> returns NULL when no condition matches.
                 RETURN TRUE
@@ -706,67 +706,67 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN IsSelectProjectionNullable(args[argCount - 1], selectCtx, schemaCache, aliases, nullExtendedTables)
         END SWITCH
 
-        IF TemporalProjectionType(functionCall) != NULL .OR. IsKnownNullPropagatingFunction(name)
+        IF TemporalProjectionType(functionCall) != NULL .OR. IsKnownNullPropagatingFunction(tokenType)
             RETURN AnyArgumentNullable(args, selectCtx, schemaCache, aliases, nullExtendedTables)
         ENDIF
         RETURN TRUE
 
-    PRIVATE STATIC METHOD IsKnownNullPropagatingFunction(upperName AS STRING) AS LOGIC
-        SWITCH upperName
-        CASE "UPPER"
-        CASE "LOWER"
-        CASE "PROPER"
-        CASE "ALLTRIM"
-        CASE "LTRIM"
-        CASE "RTRIM"
-        CASE "TRIM"
-        CASE "LEFT"
-        CASE "RIGHT"
-        CASE "SUBSTR"
-        CASE "PADR"
-        CASE "PADL"
-        CASE "PADC"
-        CASE "SPACE"
-        CASE "REPLICATE"
-        CASE "CHR"
-        CASE "STR"
-        CASE "DTOS"
-        CASE "DTOC"
-        CASE "CTOD"
-        CASE "STOD"
-        CASE "CTOT"
-        CASE "GOMONTH"
-        CASE "LEN"
-        CASE "VAL"
-        CASE "INT"
-        CASE "ROUND"
-        CASE "ABS"
-        CASE "FLOOR"
-        CASE "CEILING"
-        CASE "MOD"
-        CASE "SIGN"
-        CASE "YEAR"
-        CASE "MONTH"
-        CASE "DAY"
-        CASE "DOW"
-        CASE "WEEK"
-        CASE "HOUR"
-        CASE "MINUTE"
-        CASE "SEC"
-        CASE "ASC"
-        CASE "AT"
-        CASE "ATC"
-        CASE "RAT"
-        CASE "OCCURS"
-        CASE "BETWEEN"
-        CASE "ISALPHA"
-        CASE "ISDIGIT"
-        CASE "ISLOWER"
-        CASE "ISUPPER"
-        CASE "ISBLANK"
-        CASE "LIKE"
-        CASE "MIN"
-        CASE "MAX"
+    PRIVATE STATIC METHOD IsKnownNullPropagatingFunction(tokenType AS XTokenType) AS LOGIC
+        SWITCH tokenType
+        CASE XTokenType.FN_UPPER
+        CASE XTokenType.FN_LOWER
+        CASE XTokenType.FN_PROPER
+        CASE XTokenType.FN_ALLTRIM
+        CASE XTokenType.FN_LTRIM
+        CASE XTokenType.FN_RTRIM
+        CASE XTokenType.FN_TRIM
+        CASE XTokenType.FN_LEFT
+        CASE XTokenType.FN_RIGHT
+        CASE XTokenType.FN_SUBSTR
+        CASE XTokenType.FN_PADR
+        CASE XTokenType.FN_PADL
+        CASE XTokenType.FN_PADC
+        CASE XTokenType.FN_SPACE
+        CASE XTokenType.FN_REPLICATE
+        CASE XTokenType.FN_CHR
+        CASE XTokenType.FN_STR
+        CASE XTokenType.FN_DTOS
+        CASE XTokenType.FN_DTOC
+        CASE XTokenType.FN_CTOD
+        CASE XTokenType.FN_STOD
+        CASE XTokenType.FN_CTOT
+        CASE XTokenType.FN_GOMONTH
+        CASE XTokenType.FN_LEN
+        CASE XTokenType.FN_VAL
+        CASE XTokenType.FN_INT
+        CASE XTokenType.FN_ROUND
+        CASE XTokenType.FN_ABS
+        CASE XTokenType.FN_FLOOR
+        CASE XTokenType.FN_CEILING
+        CASE XTokenType.FN_MOD
+        CASE XTokenType.FN_SIGN
+        CASE XTokenType.FN_YEAR
+        CASE XTokenType.FN_MONTH
+        CASE XTokenType.FN_DAY
+        CASE XTokenType.FN_DOW
+        CASE XTokenType.FN_WEEK
+        CASE XTokenType.FN_HOUR
+        CASE XTokenType.FN_MINUTE
+        CASE XTokenType.FN_SEC
+        CASE XTokenType.FN_ASC
+        CASE XTokenType.FN_AT
+        CASE XTokenType.FN_ATC
+        CASE XTokenType.FN_RAT
+        CASE XTokenType.FN_OCCURS
+        CASE XTokenType.BETWEEN
+        CASE XTokenType.FN_ISALPHA
+        CASE XTokenType.FN_ISDIGIT
+        CASE XTokenType.FN_ISLOWER
+        CASE XTokenType.FN_ISUPPER
+        CASE XTokenType.FN_ISBLANK
+        CASE XTokenType.FN_LIKE
+        CASE XTokenType.MIN
+        CASE XTokenType.MAX
             RETURN TRUE
         END SWITCH
         RETURN FALSE
@@ -802,62 +802,60 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF functionCall:FunctionToken == NULL
             RETURN NULL
         ENDIF
-        IF functionCall:FunctionToken:Type == XTokenType.ISNULL .OR. ;
-           functionCall:FunctionToken:Type == XTokenType.INLIST
-            RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, (LONG)DBFFieldFlags.Nullable}
-        ENDIF
         VAR temporalType := TemporalProjectionType(functionCall)
         IF temporalType != NULL
             RETURN SqlFieldDefinition{NULL, temporalType, 8, 0, NULL, (LONG)DBFFieldFlags.Nullable}
         ENDIF
 
-        VAR name := functionCall:FunctionToken:Text:ToUpperInvariant()
+        VAR tokenType := functionCall:FunctionToken:Type
         VAR args := functionCall:Exprs
         LOCAL argCount := IIF(args != NULL, args:Count, 0) AS INT
         LOCAL defaultFlags := (LONG)DBFFieldFlags.Nullable AS LONG
 
-        SWITCH name
+        SWITCH tokenType
         // Logical functions
-        CASE "EMPTY"
-        CASE "DELETED"
-        CASE "BETWEEN"
-        CASE "BOF"
-        CASE "EOF"
-        CASE "FOUND"
-        CASE "ISALPHA"
-        CASE "ISDIGIT"
-        CASE "ISLOWER"
-        CASE "ISUPPER"
-        CASE "ISBLANK"
-        CASE "LIKE"
+        CASE XTokenType.ISNULL
+        CASE XTokenType.INLIST
+        CASE XTokenType.FN_EMPTY
+        CASE XTokenType.FN_DELETED
+        CASE XTokenType.BETWEEN
+        CASE XTokenType.FN_BOF
+        CASE XTokenType.FN_EOF
+        CASE XTokenType.FN_FOUND
+        CASE XTokenType.FN_ISALPHA
+        CASE XTokenType.FN_ISDIGIT
+        CASE XTokenType.FN_ISLOWER
+        CASE XTokenType.FN_ISUPPER
+        CASE XTokenType.FN_ISBLANK
+        CASE XTokenType.FN_LIKE
             RETURN SqlFieldDefinition{NULL, "L", 1, 0, NULL, defaultFlags}
 
         // Additional temporal functions
-        CASE "CTOD"
-        CASE "STOD"
+        CASE XTokenType.FN_CTOD
+        CASE XTokenType.FN_STOD
             IF argCount == 1
                 RETURN SqlFieldDefinition{NULL, "D", 8, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "CTOT"
+        CASE XTokenType.FN_CTOT
             IF argCount == 1
                 RETURN SqlFieldDefinition{NULL, "T", 8, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "GOMONTH"
+        CASE XTokenType.FN_GOMONTH
             IF argCount == 2
                 RETURN SqlFieldDefinition{NULL, "D", 8, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
 
         // Character width-preserving functions
-        CASE "UPPER"
-        CASE "LOWER"
-        CASE "PROPER"
-        CASE "ALLTRIM"
-        CASE "LTRIM"
-        CASE "RTRIM"
-        CASE "TRIM"
+        CASE XTokenType.FN_UPPER
+        CASE XTokenType.FN_LOWER
+        CASE XTokenType.FN_PROPER
+        CASE XTokenType.FN_ALLTRIM
+        CASE XTokenType.FN_LTRIM
+        CASE XTokenType.FN_RTRIM
+        CASE XTokenType.FN_TRIM
             IF argCount >= 1
                 VAR argDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
                 IF argDef != NULL
@@ -870,8 +868,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
 
         // Fixed-width character functions
-        CASE "LEFT"
-        CASE "RIGHT"
+        CASE XTokenType.FN_LEFT
+        CASE XTokenType.FN_RIGHT
             IF argCount == 2 .AND. TryExtractIntLiteral(args[1], OUT VAR sliceWidth) .AND. ;
                sliceWidth > 0 .AND. sliceWidth <= 254
                 VAR srcDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
@@ -881,21 +879,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN SqlFieldDefinition{NULL, "C", sliceWidth, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "PADR"
-        CASE "PADL"
-        CASE "PADC"
+        CASE XTokenType.FN_PADR
+        CASE XTokenType.FN_PADL
+        CASE XTokenType.FN_PADC
             IF (argCount == 2 .OR. argCount == 3) .AND. TryExtractIntLiteral(args[1], OUT VAR padWidth) .AND. ;
                padWidth > 0 .AND. padWidth <= 254
                 RETURN SqlFieldDefinition{NULL, "C", padWidth, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "SPACE"
+        CASE XTokenType.FN_SPACE
             IF argCount == 1 .AND. TryExtractIntLiteral(args[0], OUT VAR spaceWidth) .AND. ;
                spaceWidth > 0 .AND. spaceWidth <= 254
                 RETURN SqlFieldDefinition{NULL, "C", spaceWidth, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "SUBSTR"
+        CASE XTokenType.FN_SUBSTR
             IF argCount == 3 .AND. TryExtractIntLiteral(args[2], OUT VAR subWidth) .AND. ;
                subWidth > 0 .AND. subWidth <= 254
                 RETURN SqlFieldDefinition{NULL, "C", subWidth, 0, NULL, defaultFlags}
@@ -907,7 +905,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
             RETURN NULL
-        CASE "REPLICATE"
+        CASE XTokenType.FN_REPLICATE
             IF argCount == 2 .AND. TryExtractIntLiteral(args[1], OUT VAR repCount) .AND. repCount > 0
                 VAR srcDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
                 IF srcDef != NULL .AND. FieldTypeCode(srcDef) == "C"
@@ -919,26 +917,26 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
             RETURN NULL
-        CASE "CHR"
-        CASE "VARTYPE"
-        CASE "TYPE"
+        CASE XTokenType.FN_CHR
+        CASE XTokenType.FN_VARTYPE
+        CASE XTokenType.FN_TYPE
             IF argCount >= 1
                 RETURN SqlFieldDefinition{NULL, "C", 1, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "DTOS"
+        CASE XTokenType.FN_DTOS
             IF argCount == 1
                 RETURN SqlFieldDefinition{NULL, "C", 8, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "DTOC"
+        CASE XTokenType.FN_DTOC
             IF argCount == 1
                 RETURN SqlFieldDefinition{NULL, "C", 10, 0, NULL, defaultFlags}
             ELSEIF argCount == 2 .AND. TryExtractIntLiteral(args[1], OUT VAR dtocMode) .AND. dtocMode == 1
                 RETURN SqlFieldDefinition{NULL, "C", 8, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "STR"
+        CASE XTokenType.FN_STR
             IF argCount == 1
                 RETURN SqlFieldDefinition{NULL, "C", 10, 0, NULL, defaultFlags}
             ELSEIF (argCount == 2 .OR. argCount == 3) .AND. TryExtractIntLiteral(args[1], OUT VAR strWidth) .AND. ;
@@ -948,41 +946,41 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
 
         // Numeric functions
-        CASE "YEAR"
+        CASE XTokenType.FN_YEAR
             IF argCount == 1
                 RETURN SqlFieldDefinition{NULL, "N", 4, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "MONTH"
-        CASE "DAY"
-        CASE "DOW"
-        CASE "WEEK"
-        CASE "HOUR"
-        CASE "MINUTE"
-        CASE "SEC"
+        CASE XTokenType.FN_MONTH
+        CASE XTokenType.FN_DAY
+        CASE XTokenType.FN_DOW
+        CASE XTokenType.FN_WEEK
+        CASE XTokenType.FN_HOUR
+        CASE XTokenType.FN_MINUTE
+        CASE XTokenType.FN_SEC
             IF argCount >= 1
                 RETURN SqlFieldDefinition{NULL, "N", 2, 0, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "LEN"
-        CASE "RECNO"
-        CASE "RECCOUNT"
-        CASE "AT"
-        CASE "ATC"
-        CASE "RAT"
-        CASE "OCCURS"
-        CASE "ASC"
-        CASE "SIGN"
-        CASE "INT"
-        CASE "FLOOR"
-        CASE "CEILING"
+        CASE XTokenType.FN_LEN
+        CASE XTokenType.FN_RECNO
+        CASE XTokenType.FN_RECCOUNT
+        CASE XTokenType.FN_AT
+        CASE XTokenType.FN_ATC
+        CASE XTokenType.FN_RAT
+        CASE XTokenType.FN_OCCURS
+        CASE XTokenType.FN_ASC
+        CASE XTokenType.FN_SIGN
+        CASE XTokenType.FN_INT
+        CASE XTokenType.FN_FLOOR
+        CASE XTokenType.FN_CEILING
             RETURN SqlFieldDefinition{NULL, "N", 10, 0, NULL, defaultFlags}
-        CASE "VAL"
+        CASE XTokenType.FN_VAL
             IF argCount == 1
                 RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "ABS"
+        CASE XTokenType.FN_ABS
             IF argCount == 1
                 VAR numDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
                 IF numDef != NULL .AND. IsNumericSqlFieldType(FieldTypeCode(numDef))
@@ -991,7 +989,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "ROUND"
+        CASE XTokenType.FN_ROUND
             IF argCount == 2
                 VAR numDef := InferScalarProjectionFieldDefinition(args[0], aliases, derivedTables, subqueryResults, schemaCache)
                 IF numDef != NULL .AND. FieldTypeCode(numDef) == "Y"
@@ -1006,7 +1004,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN SqlFieldDefinition{NULL, "N", width, decimals, NULL, defaultFlags}
             ENDIF
             RETURN NULL
-        CASE "MOD"
+        CASE XTokenType.FN_MOD
             IF argCount == 2
                 VAR widened := InferWidenedBranchExpressions(args, aliases, derivedTables, subqueryResults, schemaCache)
                 RETURN widened ?? SqlFieldDefinition{NULL, "N", 20, 4, NULL, defaultFlags}
@@ -1014,19 +1012,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
 
         // Coalescing, conditional, and multi-argument MIN/MAX functions
-        CASE "NVL"
-        CASE "EVL"
+        CASE XTokenType.FN_NVL
+        CASE XTokenType.FN_EVL
             IF argCount == 2
                 RETURN InferWidenedBranchExpressions(args, aliases, derivedTables, subqueryResults, schemaCache)
             ENDIF
             RETURN NULL
-        CASE "IIF"
+        CASE XTokenType.FN_IIF
             IF argCount == 3
                 RETURN InferWidenedBranchExpressions(<SqlExpressionContext>{args[1], args[2]}, ;
                     aliases, derivedTables, subqueryResults, schemaCache)
             ENDIF
             RETURN NULL
-        CASE "ICASE"
+        CASE XTokenType.FN_ICASE
             IF argCount >= 2
                 VAR valueBranches := List<SqlExpressionContext>{}
                 FOR LOCAL i := 1 AS INT TO argCount - 1 STEP 2
@@ -1038,8 +1036,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN InferWidenedBranchExpressions(valueBranches, aliases, derivedTables, subqueryResults, schemaCache)
             ENDIF
             RETURN NULL
-        CASE "MIN"
-        CASE "MAX"
+        CASE XTokenType.MIN
+        CASE XTokenType.MAX
             IF argCount >= 2
                 RETURN InferWidenedBranchExpressions(args, aliases, derivedTables, subqueryResults, schemaCache)
             ENDIF
@@ -1098,40 +1096,42 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN NULL
 
     PRIVATE STATIC METHOD TemporalProjectionType(callExpression AS SqlFunctionCallExpressionContext) AS STRING
-        VAR name := callExpression:FunctionToken:Text:ToUpperInvariant()
+        IF callExpression:FunctionToken == NULL
+            RETURN NULL
+        ENDIF
+        VAR tokenType := callExpression:FunctionToken:Type
         LOCAL argCount := IIF(callExpression:Exprs != NULL, callExpression:Exprs:Count, 0) AS INT
-        IF name == "DATE" .AND. (argCount == 0 .OR. argCount == 3)
+        IF tokenType == XTokenType.FN_DATE .AND. (argCount == 0 .OR. argCount == 3)
             RETURN "D"
-        ELSEIF name == "DATETIME" .AND. (argCount == 0 .OR. (argCount >= 3 .AND. argCount <= 6))
+        ELSEIF tokenType == XTokenType.FN_DATETIME .AND. (argCount == 0 .OR. (argCount >= 3 .AND. argCount <= 6))
             RETURN "T"
         ENDIF
         RETURN SqlExpressionExecutor.TemporalConversionType(callExpression:FunctionToken, argCount)
 
     PRIVATE STATIC METHOD InferCastFieldDefinition(castExpr AS SqlCastExpressionContext) AS SqlFieldDefinition
-        LOCAL targetType := castExpr:TargetType AS STRING
         LOCAL width := 0 AS INT
         LOCAL precision := 0 AS INT
-        SWITCH targetType
-        CASE "C"
-        CASE "V"
+        SWITCH castExpr:TargetTypeToken
+        CASE XTokenType.TYPE_CHAR
+        CASE XTokenType.TYPE_VARCHAR
             width := IIF(castExpr:HasWidth, Math.Min(254, Math.Max(1, castExpr:Width)), 10)
-        CASE "M"
+        CASE XTokenType.TYPE_MEMO
             width := 4
-        CASE "I"
+        CASE XTokenType.TYPE_INTEGER
             width := 4
-        CASE "Y"
+        CASE XTokenType.TYPE_CURRENCY
             width := 8
             precision := 4
-        CASE "D"
-        CASE "T"
+        CASE XTokenType.TYPE_DATE
+        CASE XTokenType.TYPE_DATETIME
             width := 8
-        CASE "L"
+        CASE XTokenType.TYPE_LOGICAL
             width := 1
-        CASE "N"
-        CASE "F"
+        CASE XTokenType.TYPE_NUMERIC
+        CASE XTokenType.TYPE_FLOAT
             width := IIF(castExpr:HasWidth, Math.Min(20, Math.Max(1, castExpr:Width)), 10)
             precision := IIF(castExpr:HasPrecision, Math.Min(width - 1, Math.Max(0, castExpr:Precision)), 0)
-        CASE "B"
+        CASE XTokenType.TYPE_DOUBLE
             width := 8
             precision := IIF(castExpr:HasWidth, Math.Max(0, castExpr:Width), IIF(castExpr:HasPrecision, Math.Max(0, castExpr:Precision), 2))
         OTHERWISE
@@ -1139,7 +1139,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END SWITCH
         LOCAL flags := IIF(!castExpr:Nullable:HasValue .OR. castExpr:Nullable:Value, ;
             (LONG)DBFFieldFlags.Nullable, 0) AS LONG
-        RETURN SqlFieldDefinition{NULL, targetType, width, precision, NULL, flags}
+        RETURN SqlFieldDefinition{NULL, castExpr:TargetType, width, precision, NULL, flags}
 
     PRIVATE STATIC METHOD InferArithmeticFieldDefinition(expression AS SqlBinaryExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
@@ -1363,8 +1363,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             baseName := SanitizeProjectionName(nameCtx:Name, maxNameLength)
             RETURN !String.IsNullOrEmpty(baseName)
         ELSEIF expr IS SqlAggregateExpressionContext VAR aggregate
-            VAR functionName := IIF(aggregate:FunctionToken:Type == XTokenType.COUNT, ;
-                "CNT", aggregate:FunctionToken:Text:ToUpperInvariant())
+            LOCAL functionName AS STRING
+            SWITCH aggregate:FunctionToken:Type
+            CASE XTokenType.COUNT
+            CASE XTokenType.CNT
+                functionName := "CNT"
+            CASE XTokenType.SUM
+                functionName := "SUM"
+            CASE XTokenType.AVG
+                functionName := "AVG"
+            CASE XTokenType.MIN
+                functionName := "MIN"
+            CASE XTokenType.MAX
+                functionName := "MAX"
+            OTHERWISE
+                functionName := aggregate:FunctionToken:Text:ToUpperInvariant()
+            END SWITCH
             IF aggregate:IsStar
                 baseName := SanitizeProjectionName(functionName, maxNameLength)
                 RETURN TRUE
@@ -1377,12 +1391,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDIF
         RETURN FALSE
-
-    STATIC METHOD SqlExpressionToFieldName(expr AS SqlExpressionContext) AS STRING
-        IF TryGetNamedProjectionBaseName(expr, 10, OUT VAR baseName)
-            RETURN baseName
-        ENDIF
-        RETURN "EXP_1"
 
     PRIVATE STATIC METHOD ResolveSelectProjectionNames(expressions AS IList<SqlExpressionContext>, ;
         aliases AS IList<STRING>, maxNameLength := 10 AS INT) AS List<STRING>
@@ -1511,26 +1519,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             derivedScope:Materialize("CVDT", TRUE)
             sourceWorkAreaScope:OpenDuplicateSources()
             VAR tableNames := List<STRING>{context:TableList:Count}
-            VAR activeDbc := XSharp.RDD.DbcManager.ActiveDatabase
             FOREACH VAR tableName IN context:TableList
                 IF !Used(tableName)
-                    LOCAL opened := FALSE AS LOGIC
-                    IF activeDbc != NULL_OBJECT
-                        VAR dbcTable := activeDbc:FindTable(tableName)
-                        IF dbcTable != NULL_OBJECT .AND. !String.IsNullOrEmpty(dbcTable:Path)
-                            LOCAL dbcTablePath := SqlTableFiles.ResolveDbcTablePath(activeDbc, dbcTable, tableName) AS STRING
-                            IF File.Exists(dbcTablePath)
-                                opened := DbUseArea(TRUE, "DBFVFP", dbcTablePath, tableName, TRUE, TRUE) .AND. ;
-                                          Used(tableName)
-                            ENDIF
-                        ENDIF
-                    ENDIF
-                    IF !opened .AND. !OpenArea(tableName)
+                    IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT VAR openedAlias)
                         THROW Error{"Could not open CREATE VIEW source table: " + tableName}
                     ENDIF
-                    openedTables:Add(tableName)
+                    openedTables:Add(openedAlias)
+                    tableNames:Add(openedAlias)
+                ELSE
+                    tableNames:Add(tableName)
                 ENDIF
-                tableNames:Add(tableName)
             NEXT
 
             VAR schemaCache := Dictionary<STRING, SqlFieldDefinition[]>{StringComparer.OrdinalIgnoreCase}

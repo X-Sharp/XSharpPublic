@@ -153,7 +153,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL plan AS SqlExpressionPlan
             TRY
                 plan := SqlExpressionExecutor.CompileValue(pair:OuterField, evalContext)
-            CATCH AS Exception
+            CATCH failure AS Exception
+                IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                    THROW
+                ENDIF
                 RETURN NULL
             END TRY
             IF plan == NULL

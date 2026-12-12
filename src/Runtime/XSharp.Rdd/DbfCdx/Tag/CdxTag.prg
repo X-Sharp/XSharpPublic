@@ -70,6 +70,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         PRIVATE getKeyValue     AS ValueBlock       // Delegate to calculate the key
         PRIVATE _Collation      AS VfpCollation
         PRIVATE _Valid          AS LOGIC
+        PRIVATE _explicitCustom AS LOGIC
         INTERNAL aClear         AS BYTE[]
 
 #endregion
@@ -139,11 +140,12 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 
         // Constructor for Opening of tags
-        INTERNAL CONSTRUCTOR (oBag AS CdxOrderBag, nPage AS DWORD, cName AS STRING, candidate := FALSE AS LOGIC)
+        INTERNAL CONSTRUCTOR (oBag AS CdxOrderBag, nPage AS DWORD, cName AS STRING, candidate := FALSE AS LOGIC, explicitCustom := FALSE AS LOGIC)
             SUPER()
             SELF:_InitFields(oBag)
             SELF:_orderName := cName
             SELF:Candidate := candidate
+            SELF:_explicitCustom := explicitCustom
             SELF:Page := nPage
             SELF:_Header := CdxTagHeader{oBag, nPage,SELF:OrderName, SELF}
             SELF:_bag:SetPage(SELF:_Header)
@@ -160,10 +162,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_KeyExpr       := SELF:_Header:KeyExpression
             SELF:_ForExpr       := SELF:_Header:ForExpression
             SELF:_Unique        := SELF:Options:HasFlag(CdxOptions.Unique)
-            // Both legacy custom tags and VFP candidate tags use this bit.
-            SELF:Candidate      := SELF:_oRdd IS DBFVFP VAR fox .AND. SELF:OrderBag:Structural .AND. ;
-                SELF:Options:HasFlag(CdxOptions.Custom) .AND. ;
-                (SELF:Candidate .OR. fox.IsCursorCandidateTag(SELF:OrderName) .OR. fox.IsCatalogCandidateTag(SELF:OrderName))
+            // Both legacy custom tags and VFP candidate tags use this bit (0x04).
+            // DBFVFP treats structural 0x04 tags as Candidate; non-VFP drivers keep Custom semantics.
+            SELF:Candidate      := SELF:Options:HasFlag(CdxOptions.Custom) .AND. !SELF:_explicitCustom .AND. ;
+                (SELF:Candidate .OR. SELF:_oRdd:TreatsCustomTagFlagAsCandidate(SELF:_orderName, SELF:OrderBag:Structural))
             SELF:_Custom        := SELF:Options:HasFlag(CdxOptions.Custom) .AND. !SELF:Candidate
             SELF:_Conditional   := SELF:Options:HasFlag(CdxOptions.HasFor)
             SELF:_NullableKey   := SELF:Options:HasFlag(CdxOptions.VFP_Nullable)
@@ -176,7 +178,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:ClearStack()
             SELF:ReadHeader()
             IF !String.IsNullOrEmpty(SELF:_Header:VFPCollation)
-                IF SELF:_oRdd IS DBFVFP
+                IF SELF:_oRdd:SupportsOrderCollation()
                     SELF:_Collation := VfpCollation{SELF:_Header:VFPCollation,SELF:_oRdd:Header:CodePage:ToCodePage()}
                 ELSEIF !RuntimeState.Dialect:SupportsAnsi()
                     SELF:ThrowException( Subcodes.ERDD_CORRUPT, Gencode.EG_CORRUPTION, "CdxTag.Open","Indexes with collation must be opened with the DBFVFP driver")
@@ -189,6 +191,39 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:AllocateBuffers()
             SELF:GoTop()
             RETURN TRUE
+
+        INTERNAL METHOD IsCanonicalNotDeletedCondition() AS LOGIC
+            IF !SELF:_Conditional .OR. String.IsNullOrWhiteSpace(SELF:_ForExpr)
+                RETURN FALSE
+            ENDIF
+            LOCAL normalized := SELF:_ForExpr:Trim() AS STRING
+            DO WHILE normalized:Length >= 2 .AND. normalized[0] == c'(' .AND. normalized[normalized:Length - 1] == c')'
+                LOCAL depth := 0 AS INT
+                LOCAL wrapsAll := TRUE AS LOGIC
+                FOR LOCAL i := 0 AS INT TO normalized:Length - 2
+                    IF normalized[i] == c'('
+                        depth++
+                    ELSEIF normalized[i] == c')'
+                        depth--
+                        IF depth == 0
+                            wrapsAll := FALSE
+                            EXIT
+                        ENDIF
+                    ENDIF
+                NEXT
+                IF !wrapsAll
+                    EXIT
+                ENDIF
+                normalized := normalized:Substring(1, normalized:Length - 2):Trim()
+            ENDDO
+            VAR compact := System.Text.StringBuilder{normalized:Length}
+            FOREACH VAR ch IN normalized
+                IF !Char.IsWhiteSpace(ch)
+                    compact:Append(Char.ToUpperInvariant(ch))
+                ENDIF
+            NEXT
+            VAR expr := compact:ToString()
+            RETURN expr == "!DELETED()" .OR. expr == ".NOT.DELETED()" .OR. expr == "NOTDELETED()" .OR. expr == "NOT(DELETED())"
 
         INTERNAL METHOD RefreshFromHeader(requireValid := FALSE AS LOGIC) AS VOID
             IF !SELF:_Header:Read() .AND. requireValid
@@ -261,8 +296,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         EXIT
                     ENDIF
                     LOCAL live AS LOGIC
-                    IF locked .AND. SELF:_oRdd IS DBFVFP VAR fox
-                        live := fox:IsPublishedRiRecord(record, parentKey)
+                    IF locked
+                        live := SELF:_oRdd:IsPublishedOrderRecord(record, parentKey)
                     ELSE
                         live := SELF:_oRdd:IsLiveRecord(record)
                     ENDIF
@@ -375,7 +410,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:_oRdd:_dbfError(Subcodes.EDB_EXPR_WIDTH,Gencode.EG_SYNTAX,  "DBFCDX.EvaluateExpressions", FALSE)
                     return FALSE
                 elseif strKey:Length == 0
-                    if SELF:RDD Is DBFVFP
+                    if SELF:RDD:PadsZeroLengthIndexKeys()
                         foreach var fld in fields
                             var fldInfo := SELF:_oRdd:_Fields[fld-1]
                             strKey += String{' ', fldInfo:Length}

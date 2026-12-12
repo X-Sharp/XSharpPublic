@@ -15,6 +15,9 @@ BEGIN NAMESPACE XSharp.Parsers
 PARTIAL CLASS SQLParser
     STATIC specialFunctions AS Dictionary<STRING, XTokenType>
     STATIC aggregateFunctions AS Dictionary<STRING, XTokenType>
+    STATIC scalarFunctions AS Dictionary<STRING, XTokenType>
+    STATIC promotedWords AS Dictionary<STRING, XTokenType>
+    STATIC castTypeTokens AS Dictionary<STRING, XTokenType>
     STATIC CONSTRUCTOR
         specialFunctions := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
         FOR VAR i := XTokenType.FIRST_FUNCTION+1 TO XTokenType.LAST_FUNCTION-1
@@ -27,6 +30,49 @@ PARTIAL CLASS SQLParser
             VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
             aggregateFunctions:Add(name, i)
         NEXT
+        scalarFunctions := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
+        FOR VAR i := XTokenType.FIRST_PURE_FUNCTION+1 TO XTokenType.LAST_PURE_FUNCTION-1
+            VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
+            scalarFunctions:Add(name:Substring(3), i)
+        NEXT
+        FOR VAR i := XTokenType.FIRST_VOLATILE_FUNCTION+1 TO XTokenType.LAST_VOLATILE_FUNCTION-1
+            VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
+            scalarFunctions:Add(name:Substring(3), i)
+        NEXT
+        promotedWords := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
+        promotedWords:Add("ANY", XTokenType.ANY)
+        promotedWords:Add("ALL", XTokenType.ALL)
+        promotedWords:Add("SOME", XTokenType.SOME)
+        FOR VAR i := XTokenType.FIRST_PROMOTED_WORD+1 TO XTokenType.LAST_PROMOTED_WORD-1
+            VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
+            promotedWords:Add(name, i)
+        NEXT
+        castTypeTokens := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
+        castTypeTokens:Add("C", XTokenType.TYPE_CHAR)
+        castTypeTokens:Add("CHAR", XTokenType.TYPE_CHAR)
+        castTypeTokens:Add("CHARACTER", XTokenType.TYPE_CHAR)
+        castTypeTokens:Add("V", XTokenType.TYPE_VARCHAR)
+        castTypeTokens:Add("VARCHAR", XTokenType.TYPE_VARCHAR)
+        castTypeTokens:Add("N", XTokenType.TYPE_NUMERIC)
+        castTypeTokens:Add("NUM", XTokenType.TYPE_NUMERIC)
+        castTypeTokens:Add("NUMERIC", XTokenType.TYPE_NUMERIC)
+        castTypeTokens:Add("I", XTokenType.TYPE_INTEGER)
+        castTypeTokens:Add("INT", XTokenType.TYPE_INTEGER)
+        castTypeTokens:Add("INTEGER", XTokenType.TYPE_INTEGER)
+        castTypeTokens:Add("F", XTokenType.TYPE_FLOAT)
+        castTypeTokens:Add("FLOAT", XTokenType.TYPE_FLOAT)
+        castTypeTokens:Add("B", XTokenType.TYPE_DOUBLE)
+        castTypeTokens:Add("DOUBLE", XTokenType.TYPE_DOUBLE)
+        castTypeTokens:Add("Y", XTokenType.TYPE_CURRENCY)
+        castTypeTokens:Add("CURRENCY", XTokenType.TYPE_CURRENCY)
+        castTypeTokens:Add("D", XTokenType.TYPE_DATE)
+        castTypeTokens:Add("DATE", XTokenType.TYPE_DATE)
+        castTypeTokens:Add("T", XTokenType.TYPE_DATETIME)
+        castTypeTokens:Add("DATETIME", XTokenType.TYPE_DATETIME)
+        castTypeTokens:Add("L", XTokenType.TYPE_LOGICAL)
+        castTypeTokens:Add("LOGICAL", XTokenType.TYPE_LOGICAL)
+        castTypeTokens:Add("M", XTokenType.TYPE_MEMO)
+        castTypeTokens:Add("MEMO", XTokenType.TYPE_MEMO)
         RETURN
 
     STATIC METHOD LookupSpecialFunction(strValue AS STRING) AS XTokenType
@@ -40,6 +86,40 @@ PARTIAL CLASS SQLParser
             RETURN number
         ENDIF
         RETURN XTokenType.UNRECOGNIZED
+
+    STATIC METHOD LookupFunction(strValue AS STRING) AS XTokenType
+        IF String.IsNullOrEmpty(strValue)
+            RETURN XTokenType.UNRECOGNIZED
+        ENDIF
+        IF scalarFunctions:TryGetValue(strValue, OUT VAR fnType)
+            RETURN fnType
+        ENDIF
+        IF specialFunctions:TryGetValue(strValue, OUT fnType)
+            RETURN fnType
+        ENDIF
+        IF aggregateFunctions:TryGetValue(strValue, OUT fnType)
+            RETURN fnType
+        ENDIF
+        RETURN XTokenType.UNRECOGNIZED
+
+    STATIC METHOD PromoteFunctionTokens(tokens AS IList<XToken>) AS VOID
+        IF tokens == NULL
+            RETURN
+        ENDIF
+        FOR LOCAL i := 0 AS INT TO tokens:Count - 2
+            IF tokens[i + 1]:Type != XTokenType.LPAREN
+                LOOP
+            ENDIF
+            VAR tok := tokens[i]
+            IF tok:Type != XTokenType.ID .AND. tok:Type != XTokenType.LIKE .AND. tok:Type != XTokenType.SELECT
+                LOOP
+            ENDIF
+            VAR fnType := LookupFunction(tok:Text)
+            IF fnType != XTokenType.UNRECOGNIZED
+                tok:Type := fnType
+            ENDIF
+        NEXT
+        RETURN
 
     PRIVATE METHOD Eoe() AS LOGIC
         SWITCH SELF:La1
@@ -101,20 +181,38 @@ PARTIAL CLASS SQLParser
             RETURN FALSE
         END SWITCH
 
+    PRIVATE METHOD IdentifierTokenType(nToken AS LONG, expectedType AS XTokenType) AS XTokenType
+        VAR token := SELF:Lt(nToken)
+        IF token == NULL .OR. token:Type != XTokenType.ID
+            RETURN XTokenType.UNRECOGNIZED
+        ENDIF
+        IF promotedWords:TryGetValue(token:Text, OUT VAR matched) .AND. matched == expectedType
+            RETURN matched
+        ENDIF
+        RETURN XTokenType.UNRECOGNIZED
+
     PRIVATE METHOD IdentifierTokenType(nToken AS LONG, types PARAMS XTokenType[]) AS XTokenType
         VAR token := SELF:Lt(nToken)
-        IF token == NULL
+        IF token == NULL .OR. token:Type != XTokenType.ID
             RETURN XTokenType.UNRECOGNIZED
         ENDIF
-        IF token:Type != XTokenType.ID
-            RETURN XTokenType.UNRECOGNIZED
+        IF promotedWords:TryGetValue(token:Text, OUT VAR matched)
+            FOREACH VAR candidate IN types
+                IF matched == candidate
+                    RETURN matched
+                ENDIF
+            NEXT
         ENDIF
-        FOREACH VAR candidate IN types
-            IF token:Text:Equals(candidate:ToString(), StringComparison.OrdinalIgnoreCase)
-                RETURN candidate
-            ENDIF
-        NEXT
         RETURN XTokenType.UNRECOGNIZED
+
+    PRIVATE METHOD TryPromote(ot OUT XToken, expectedType AS XTokenType) AS LOGIC
+        IF SELF:IdentifierTokenType(1, expectedType) != XTokenType.UNRECOGNIZED
+            SELF:Promote(expectedType)
+            ot := SELF:ConsumeAndGet()
+            RETURN TRUE
+        ENDIF
+        ot := NULL
+        RETURN FALSE
 
     PRIVATE METHOD TryPromote(ot OUT XToken, types PARAMS XTokenType[]) AS LOGIC
         VAR tokenType := SELF:IdentifierTokenType(1, types)
@@ -387,6 +485,9 @@ PARTIAL CLASS SQLParser
         RETURN TRUE
 
     PRIVATE METHOD ParseGenericFunctionCall() AS SqlFunctionCallExpressionContext
+        IF scalarFunctions:TryGetValue(SELF:Lt1:Text, OUT VAR fnType)
+            SELF:Promote(fnType)
+        ENDIF
         VAR functionToken := SELF:ConsumeAndGet()
         RETURN SELF:ParseFunctionArguments(functionToken)
 
@@ -536,6 +637,11 @@ PARTIAL CLASS SQLParser
             RETURN SqlSimpleExpressionContext{} { Tokens := idTokens }
         ENDIF
 
+        IF (SELF:Matches(XTokenType.LIKE) .OR. SELF:Matches(XTokenType.SELECT)) .AND. ;
+           SELF:La2 == XTokenType.LPAREN
+            RETURN SELF:ParseGenericFunctionCall()
+        ENDIF
+
         IF SELF:IsLiteralToken(SELF:La1)
             RETURN SqlLiteralExpressionContext{} { Token := SELF:ConsumeAndGet() }
         ENDIF
@@ -556,15 +662,17 @@ PARTIAL CLASS SQLParser
         IF !SELF:Matches(XTokenType.ID)
             THROW ArgumentException{"Expected target type after AS in CAST expression", "SQLParser"}
         ENDIF
-        VAR rawTypeName := SELF:ConsumeAndGetText():Trim():ToUpperInvariant()
-        VAR normalizedType := NormalizeCastTypeName(rawTypeName)
-        IF String.IsNullOrEmpty(normalizedType)
-            THROW ArgumentException{"Unsupported CAST target type: " + rawTypeName, "SQLParser"}
+        VAR rawTypeToken := SELF:Lt1
+        IF !castTypeTokens:TryGetValue(rawTypeToken:Text, OUT VAR targetTypeToken)
+            THROW ArgumentException{"Unsupported CAST target type: " + rawTypeToken:Text:ToUpperInvariant(), "SQLParser"}
         ENDIF
+        SELF:Promote(targetTypeToken)
+        SELF:Consume()
 
         VAR castExpr := SqlCastExpressionContext{}
         castExpr:Expr := innerExpr
-        castExpr:TargetType := normalizedType
+        castExpr:TargetTypeToken := targetTypeToken
+        castExpr:TargetType := CastTypeCode(targetTypeToken)
 
         IF SELF:Expect(XTokenType.LPAREN)
             IF !SELF:Matches(XTokenType.NUMERIC_CONST) .OR. !Int32.TryParse(SELF:ConsumeAndGetText(), OUT VAR width)
@@ -598,43 +706,29 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN castExpr
 
-    PRIVATE STATIC METHOD NormalizeCastTypeName(typeName AS STRING) AS STRING
-        SWITCH typeName
-        CASE "C"
-        CASE "CHAR"
-        CASE "CHARACTER"
+    PRIVATE STATIC METHOD CastTypeCode(targetTypeToken AS XTokenType) AS STRING
+        SWITCH targetTypeToken
+        CASE XTokenType.TYPE_CHAR
             RETURN "C"
-        CASE "V"
-        CASE "VARCHAR"
+        CASE XTokenType.TYPE_VARCHAR
             RETURN "V"
-        CASE "N"
-        CASE "NUM"
-        CASE "NUMERIC"
+        CASE XTokenType.TYPE_NUMERIC
             RETURN "N"
-        CASE "I"
-        CASE "INT"
-        CASE "INTEGER"
+        CASE XTokenType.TYPE_INTEGER
             RETURN "I"
-        CASE "F"
-        CASE "FLOAT"
+        CASE XTokenType.TYPE_FLOAT
             RETURN "F"
-        CASE "B"
-        CASE "DOUBLE"
+        CASE XTokenType.TYPE_DOUBLE
             RETURN "B"
-        CASE "Y"
-        CASE "CURRENCY"
+        CASE XTokenType.TYPE_CURRENCY
             RETURN "Y"
-        CASE "D"
-        CASE "DATE"
+        CASE XTokenType.TYPE_DATE
             RETURN "D"
-        CASE "T"
-        CASE "DATETIME"
+        CASE XTokenType.TYPE_DATETIME
             RETURN "T"
-        CASE "L"
-        CASE "LOGICAL"
+        CASE XTokenType.TYPE_LOGICAL
             RETURN "L"
-        CASE "M"
-        CASE "MEMO"
+        CASE XTokenType.TYPE_MEMO
             RETURN "M"
         OTHERWISE
             RETURN NULL

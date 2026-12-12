@@ -16,6 +16,8 @@ USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
+BEGIN NAMESPACE XSharp.VFP
+
 PARTIAL STATIC CLASS FoxEmbeddedSQL
     STATIC METHOD ParseSqlAlter(sCommand AS STRING) AS FoxAlterTableContext
         VAR parser := SQLParser.FromCommand(sCommand)
@@ -32,6 +34,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL fileSwap := NULL AS SqlTableFileSwap
         LOCAL restorePrevious := NULL AS System.Action
         LOCAL opening := FALSE AS LOGIC
+        LOCAL targetAlias := "" AS STRING
 
         TRY
             IF table == NULL
@@ -40,11 +43,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF table:Mode == FoxAlterMode.AlterTable .OR. table:ColumnInfo == NULL
                 THROW Error{"ALTER TABLE table rules are not supported yet: " + table:TableRules}
             ENDIF
-            IF !FoxEmbeddedSQL.OpenArea(table:Name)
+            IF !SqlDatabaseAdapter.OpenTable(table:Name, FALSE, OUT targetAlias)
                 THROW Error{"Table " + table:Name + " not found"}
             ENDIF
 
-            VAR oRdd := SqlWorkarea.TryGetRdd(table:Name)
+            VAR oRdd := SqlWorkarea.TryGetRdd(targetAlias)
             IF oRdd == NULL
                 THROW Error{"Table " + table:Name + " not found"}
             ENDIF
@@ -56,11 +59,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 THROW Error{"ALTER TABLE REFERENCES is not supported"}
             ENDIF
             LOCAL index := oRdd:FieldIndex(column:Name) AS LONG
-            LOCAL oldFields := NULL AS RddFieldInfo[]
-            IF oRdd IS XSharp.RDD.Workarea VAR oldWorkarea
-                oldFields := oldWorkarea:_Fields
-            ENDIF
-
+            LOCAL oldFields := SqlDatabaseAdapter.CaptureFieldSnapshot(oRdd) AS RddFieldInfo[]
             LOCAL newStruct := BuildAlteredTableStructure(table, ReadSqlSchema(oRdd), index) AS List<SqlFieldDefinition>
             LOCAL linkedDbc := ValidateAlterTableLinkedDbc(oRdd) AS STRING
 
@@ -70,12 +69,24 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             tempAlias := SqlTemporaryNames.NewAliasWithToken("SQLALT", uniquePart)
             fileSwap := SqlTableFileSwap{oldFile, memoExt, uniquePart}
 
+            VAR columnWriteProps := DbcManager.BuildWriteRuleProperties(column:DefaultValue, column:RuleExpression, column:RuleText)
+
             SuspendMutationArea(oRdd, OUT restorePrevious, OUT VAR temporaryPath, OUT VAR recordRules)
             VAR wasTemporary := !String.IsNullOrEmpty(temporaryPath)
-            StageAlteredTable(fileSwap, newStruct, tempAlias, table:Name)
+            IF String.IsNullOrEmpty(linkedDbc) .AND. !wasTemporary .AND. columnWriteProps != NULL .AND. ;
+               (table:Mode == FoxAlterMode.AddColumn .OR. table:Mode == FoxAlterMode.AlterColumn)
+                IF !String.IsNullOrWhiteSpace(column:RuleExpression)
+                    THROW CreateKeyError(1580u, "CHECK requires a database table or cursor")
+                ENDIF
+                IF !String.IsNullOrWhiteSpace(column:DefaultValue)
+                    THROW Error{"DEFAULT requires a database table or cursor"}
+                ENDIF
+            ENDIF
+
+            StageAlteredTable(fileSwap, newStruct, tempAlias, table)
             fileSwap:InstallStagedFiles()
             opening := TRUE
-            SyncAlteredTableMetadata(table, oldFile, linkedDbc, index, oldFields, wasTemporary, newStruct, recordRules)
+            SyncAlteredTableMetadata(table, targetAlias, oldFile, linkedDbc, index, oldFields, wasTemporary, newStruct, recordRules, columnWriteProps)
             fileSwap:CommitBackups()
             areaScope:Restore()
             RETURN TRUE
@@ -83,7 +94,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF fileSwap != NULL .AND. fileSwap:Committed
                 THROW
             ENDIF
-            RecoverTableMutation("ALTER TABLE", failure, fileSwap, tempAlias, table:Name, ;
+            RecoverTableMutation("ALTER TABLE", failure, fileSwap, tempAlias, ;
+                IIF(String.IsNullOrEmpty(targetAlias), table?:Name, targetAlias), ;
                 opening, restorePrevious, areaScope)
             THROW
         END TRY
@@ -117,12 +129,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN newStruct
 
     PRIVATE STATIC METHOD ValidateAlterTableLinkedDbc(oRdd AS IRdd) AS STRING
-        LOCAL linkedDbc := "" AS STRING
-        IF oRdd IS XSharp.RDD.IVfpLinked VAR linkedTable
-            linkedDbc := linkedTable:DbcName
-        ENDIF
+        LOCAL linkedDbc := SqlDatabaseAdapter.GetLinkedCatalogPath(oRdd) AS STRING
         IF !String.IsNullOrEmpty(linkedDbc)
-            LOCAL activeDbc := XSharp.RDD.DbcManager.ActiveDatabase AS XSharp.RDD.DbcDatabase
+            LOCAL activeDbc := DbcManager.ActiveDatabase AS DbcDatabase
             IF activeDbc == NULL_OBJECT .OR. ;
                String.Compare(Path.GetFullPath(activeDbc:FileName), Path.GetFullPath(linkedDbc), TRUE) != 0
                 THROW Error{"ALTER TABLE requires the linked DBC to be active: " + linkedDbc}
@@ -131,97 +140,83 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN linkedDbc
 
     PRIVATE STATIC METHOD StageAlteredTable(fileSwap AS SqlTableFileSwap, ;
-        newStruct AS List<SqlFieldDefinition>, tempAlias AS STRING, tableName AS STRING) AS VOID
-        IF !DbCreate(fileSwap:NewFile, ToLegacySchema(newStruct))
+        newStruct AS List<SqlFieldDefinition>, tempAlias AS STRING, table AS FoxAlterTableContext) AS VOID
+        IF !SqlDatabaseAdapter.CreateTableFile(fileSwap:NewFile, newStruct, TRUE, tempAlias, FALSE)
             THROW Error{"Could not create staged table for ALTER TABLE: " + fileSwap:NewFile}
         ENDIF
-        IF !DbUseArea(TRUE, "DBFVFP", fileSwap:NewFile, tempAlias, FALSE, FALSE)
-            THROW Error{"Could not open staged table for ALTER TABLE: " + fileSwap:NewFile}
-        ENDIF
-        LOCAL savedDeleted := SetDeleted() AS LOGIC
-        LOCAL savedAutoOrder := RuntimeState.AutoOrder AS LONG
-        TRY
-            SetDeleted(FALSE)
-            RuntimeState.AutoOrder := 0
-            IF !DbApp(fileSwap:OldFile)
-                THROW Error{"Could not copy records while altering table: " + tableName}
-            ENDIF
-        FINALLY
-            RuntimeState.AutoOrder := savedAutoOrder
-            SetDeleted(savedDeleted)
-        END TRY
-        DbCloseArea(tempAlias)
+        LOCAL newAutoInc := IIF(table:ColumnInfo != NULL .AND. table:ColumnInfo:IsAutoIncrement .AND. ;
+            (table:Mode == FoxAlterMode.AddColumn .OR. table:Mode == FoxAlterMode.AlterColumn), table:ColumnInfo, NULL) AS FoxColumnContext
+        SqlDatabaseAdapter.CopyTableRowsPreservingDeleted(fileSwap:OldFile, fileSwap:NewFile, tempAlias, newStruct, newAutoInc)
 
-        // The DBF record numbers are unchanged by DbApp, so an unaffected structural
-        // CDX remains valid when copied beside the staged DBF.
+        // Record numbers are preserved identically, so an unaffected structural CDX
+        // remains valid when copied beside the staged DBF and rebuilt.
         IF File.Exists(fileSwap:OldCdx)
             File.Copy(fileSwap:OldCdx, fileSwap:NewCdx)
-            IF !DbUseArea(TRUE, "DBFVFP", fileSwap:NewFile, tempAlias, FALSE, FALSE)
+            IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, fileSwap:NewFile, tempAlias, FALSE, FALSE)
                 THROW Error{"Could not open staged CDX for rebuild: " + fileSwap:NewFile}
             ENDIF
-            IF !OrdListRebuild()
-                THROW Error{"Could not rebuild indexes for altered table: " + tableName}
-            ENDIF
-            DbCloseArea(tempAlias)
+            TRY
+                IF !OrdListRebuild()
+                    THROW Error{"Could not rebuild indexes for altered table: " + table:Name}
+                ENDIF
+            FINALLY
+                DbCloseArea(tempAlias)
+            END TRY
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD SyncAlteredTableMetadata(table AS FoxAlterTableContext, ;
-        oldFile AS STRING, linkedDbc AS STRING, index AS LONG, oldFields AS RddFieldInfo[], wasTemporary AS LOGIC, newStruct AS List<SqlFieldDefinition>, ;
-        recordRules AS DatabasePropertyCollection) AS VOID
+    PRIVATE STATIC METHOD SyncAlteredTableMetadata(table AS FoxAlterTableContext, targetAlias AS STRING, ;
+        oldFile AS STRING, linkedDbc AS STRING, index AS LONG, oldFields AS RddFieldInfo[], wasTemporary AS LOGIC, ;
+        newStruct AS List<SqlFieldDefinition>, recordRules AS DatabasePropertyCollection, ;
+        columnWriteProps AS DatabasePropertyCollection) AS VOID
         IF !String.IsNullOrEmpty(linkedDbc)
-            IF !DbUseArea(TRUE, "DBFVFP", oldFile, table:Name, FALSE, FALSE)
-                THROW Error{"Could not reopen altered table: " + table:Name}
+            IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, oldFile, targetAlias, FALSE, FALSE)
+                THROW Error{"Could not reopen altered table: " + targetAlias}
             ENDIF
-            VAR reopened := SqlWorkarea.GetRddRequired(table:Name, "altered table")
-            IF !(reopened IS XSharp.RDD.IVfpLinked VAR linkedTable)
-                THROW Error{"The altered table driver cannot restore its DBC backlink"}
-            ENDIF
-            linkedTable:WriteBacklink(linkedDbc)
-            IF !reopened:Flush()
-                THROW Error{"Could not flush the altered table backlink"}
-            ENDIF
-            CloseMutationArea(table:Name)
+            TRY
+                VAR reopened := SqlWorkarea.GetRddRequired(targetAlias, "altered table")
+                SqlDatabaseAdapter.WriteRelativeBacklink(reopened, linkedDbc)
+            FINALLY
+                CloseMutationArea(targetAlias)
+            END TRY
 
+            VAR database := DbcManager.ActiveDatabase
+            VAR registered := SqlDatabaseAdapter.FindRegistrationByPath(database, oldFile)
+            IF registered == NULL
+                THROW Error{"Could not find registration for altered table " + table:Name}
+            ENDIF
             IF table:Mode == FoxAlterMode.AddColumn .OR. table:Mode == FoxAlterMode.DropColumn
-                VAR database := XSharp.RDD.DbcManager.ActiveDatabase
-                VAR registered := FindRegistrationByPath(database, oldFile)
-                IF registered == NULL
-                    THROW Error{"Could not find registration for altered table " + table:Name}
-                ENDIF
-                XSharp.RDD.DbcManager.ChangeTableFieldRegistration(database, registered:ObjectName, table:ColumnInfo:Alias, ;
+                DbcManager.ChangeTableFieldRegistration(database, registered:ObjectName, table:ColumnInfo:Alias, ;
                     IIF(table:Mode == FoxAlterMode.DropColumn, (INT)index, 0), ;
-                    { => OpenAlteredTable(table, oldFile, oldFields, wasTemporary, newStruct, recordRules) })
+                    { => OpenAlteredTable(table, targetAlias, oldFile, oldFields, wasTemporary, newStruct, recordRules, columnWriteProps) }, ;
+                    IIF(table:Mode == FoxAlterMode.AddColumn, columnWriteProps, NULL))
+                RETURN
+            ELSEIF table:Mode == FoxAlterMode.AlterColumn .AND. columnWriteProps != NULL
+                DbcManager.UpdateTableFieldProperties(database, registered:ObjectName, (INT)index, columnWriteProps, ;
+                    { => OpenAlteredTable(table, targetAlias, oldFile, oldFields, wasTemporary, newStruct, recordRules, columnWriteProps) })
                 RETURN
             ENDIF
         ENDIF
-        OpenAlteredTable(table, oldFile, oldFields, wasTemporary, newStruct, recordRules)
+        OpenAlteredTable(table, targetAlias, oldFile, oldFields, wasTemporary, newStruct, recordRules, columnWriteProps)
         RETURN
 
-    PRIVATE STATIC METHOD OpenAlteredTable(table AS FoxAlterTableContext, oldFile AS STRING, ;
+    PRIVATE STATIC METHOD OpenAlteredTable(table AS FoxAlterTableContext, targetAlias AS STRING, oldFile AS STRING, ;
         oldFields AS RddFieldInfo[], wasTemporary AS LOGIC, newStruct AS List<SqlFieldDefinition>, ;
-        recordRules AS DatabasePropertyCollection) AS VOID
+        recordRules AS DatabasePropertyCollection, columnWriteProps AS DatabasePropertyCollection) AS VOID
         LOCAL column := table:ColumnInfo AS FoxColumnContext
-        IF !DbUseArea(TRUE, "DBFVFP", oldFile, table:Name, FALSE, FALSE)
-            THROW Error{"Could not reopen altered table with updated metadata: " + table:Name}
+        IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, oldFile, targetAlias, FALSE, FALSE)
+            THROW Error{"Could not reopen altered table with updated metadata: " + targetAlias}
         ENDIF
-        LOCAL area := RuntimeState.Workareas:FindAlias(table:Name) AS DWORD
-        LOCAL oRdd := RuntimeState.Workareas:GetRDD(area) AS IRdd
-        IF oldFields != NULL .AND. oRdd IS XSharp.RDD.Workarea VAR newWorkarea
-            FOREACH VAR field IN newWorkarea:_Fields
-                LOCAL oldField := oldFields:FirstOrDefault({f => String.Equals(f:Name, field:Name, StringComparison.OrdinalIgnoreCase)}) AS RddFieldInfo
-                IF oldField != NULL
-                    field:Caption := oldField:Caption
-                    IF wasTemporary .AND. oldField:HasProperties
-                        field:Properties := oldField:Properties
-                    ENDIF
-                ELSEIF table:Mode == FoxAlterMode.AddColumn
-                    field:Caption := column:Caption
-                ENDIF
-            NEXT
-        ENDIF
+        VAR oRdd := SqlWorkarea.GetRddRequired(targetAlias, "reopened altered table")
+        SqlDatabaseAdapter.ApplyRestoredFieldMetadata(oRdd, oldFields, wasTemporary, ;
+            IIF(table:Mode == FoxAlterMode.AddColumn, column:Name, NULL), ;
+            IIF(table:Mode == FoxAlterMode.AddColumn, column:Caption, NULL), ;
+            IIF(table:Mode == FoxAlterMode.AddColumn, columnWriteProps, NULL), ;
+            IIF(table:Mode == FoxAlterMode.AlterColumn, column:Name, NULL), ;
+            IIF(table:Mode == FoxAlterMode.AlterColumn, column:Caption, NULL), ;
+            IIF(table:Mode == FoxAlterMode.AlterColumn, columnWriteProps, NULL))
         IF wasTemporary
-            IF oRdd IS IVfpWriteRules VAR restoredRules
+            IF oRdd IS IDbWriteRules VAR restoredRules
                 restoredRules:RecordRuleProperties := recordRules
             ENDIF
             ApplyCursorFieldNames(oRdd, newStruct)
@@ -249,8 +244,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             !String.Equals(cFieldAlias, cFieldName, StringComparison.OrdinalIgnoreCase) AS LOGIC
         VAR tokens := XSqlLexer{expression}:AllTokens()
         FOREACH VAR token IN tokens
-            IF token:Type == XTokenType.ID .OR. ;
-               (token:Type > XTokenType.FIRST_KEYWORD .AND. token:Type < XTokenType.LAST_KEYWORD)
+            IF token:Type == XTokenType.ID .OR. token:Type:IsSqlKeyword()
                 IF !String.IsNullOrEmpty(cFieldName) .AND. ;
                    String.Equals(token:Text, cFieldName, StringComparison.OrdinalIgnoreCase)
                     RETURN TRUE
@@ -263,3 +257,5 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN FALSE
 END CLASS
+
+END NAMESPACE

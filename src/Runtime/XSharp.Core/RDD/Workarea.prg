@@ -517,6 +517,43 @@ BEGIN NAMESPACE XSharp.RDD
                 ENDIF
             ENDIF
             RETURN TRUE
+
+        /// <summary>True when this workarea currently has an active filter.</summary>
+        PUBLIC PROPERTY HasActiveFilter AS LOGIC GET SELF:_FilterInfo != NULL .AND. SELF:_FilterInfo:Active
+
+        /// <summary>Temporarily deactivates an active filter and returns its snapshot for later restoration.</summary>
+        PUBLIC METHOD SuspendFilter(savedInfo OUT DbFilterInfo) AS LOGIC
+            IF SELF:_FilterInfo == NULL .OR. !SELF:_FilterInfo:Active
+                savedInfo := NULL
+                RETURN FALSE
+            ENDIF
+            VAR snapshot := DbFilterInfo{}
+            snapshot:FilterBlock := SELF:_FilterInfo:FilterBlock
+            snapshot:FilterText := SELF:_FilterInfo:FilterText
+            snapshot:Optimized := SELF:_FilterInfo:Optimized
+            snapshot:Active := TRUE
+            savedInfo := snapshot
+            SELF:_FilterInfo:Active := FALSE
+            RETURN TRUE
+
+        /// <summary>Restores a filter snapshot captured by <see cref="SuspendFilter"/>.</summary>
+        PUBLIC METHOD RestoreFilter(savedInfo AS DbFilterInfo) AS VOID
+            IF savedInfo == NULL
+                RETURN
+            ENDIF
+            IF SELF:_FilterInfo == NULL
+                SELF:_FilterInfo := DbFilterInfo{}
+            ENDIF
+            SELF:_FilterInfo:FilterBlock := savedInfo:FilterBlock
+            SELF:_FilterInfo:FilterText := savedInfo:FilterText
+            SELF:_FilterInfo:Optimized := savedInfo:Optimized
+            SELF:_FilterInfo:Active := savedInfo:Active
+            RETURN
+
+        /// <summary>Updates the read-only state of the workarea.</summary>
+        PUBLIC METHOD SetReadOnly(readOnly AS LOGIC) AS VOID
+            SELF:_ReadOnly := readOnly
+            RETURN
         /// <include file="XSharp.Core.Docs.xml" path="doc/Workarea.SetFieldExtent/*" />
         VIRTUAL METHOD SetFieldExtent( fieldCount AS LONG ) AS LOGIC
             SELF:_Fields        := RddFieldInfo[]{ fieldCount }

@@ -87,36 +87,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD ResolveSelectTargetDatabase(databaseSpec AS STRING, openedDatabase OUT LOGIC) AS XSharp.RDD.DbcDatabase
-        openedDatabase := FALSE
-        LOCAL trimmed := AllTrim(databaseSpec) AS STRING
-        IF String.IsNullOrEmpty(trimmed)
-            THROW Error{"INTO TABLE DATABASE requires a database name"}
-        ENDIF
-        LOCAL dbAlias := Path.GetFileNameWithoutExtension(trimmed) AS STRING
-        LOCAL dbPath := SqlTableFiles.ResolveDatabasePath(trimmed) AS STRING
-        LOCAL targetDbc := XSharp.RDD.DbcManager.FindDatabaseByName(dbAlias) AS XSharp.RDD.DbcDatabase
-        IF targetDbc == NULL_OBJECT
-            targetDbc := XSharp.RDD.DbcManager.FindDatabase(dbPath)
-        ENDIF
-        IF targetDbc == NULL_OBJECT
-            IF !File.Exists(dbPath)
-                THROW Error{"Database not found: " + databaseSpec}
-            ENDIF
-            IF !XSharp.RDD.DbcManager.Open(dbPath, TRUE, FALSE, FALSE)
-                THROW Error{"Could not open database: " + databaseSpec}
-            ENDIF
-            openedDatabase := TRUE
-            targetDbc := XSharp.RDD.DbcManager.FindDatabase(dbPath)
-            IF targetDbc == NULL_OBJECT
-                targetDbc := XSharp.RDD.DbcManager.FindDatabaseByName(dbAlias)
-            ENDIF
-            IF targetDbc == NULL_OBJECT
-                THROW Error{"Could not locate opened database: " + databaseSpec}
-            ENDIF
-        ENDIF
-        RETURN targetDbc
-
     STATIC METHOD CopySelectCursorToTable(cursorName AS STRING, targetTable AS STRING) AS VOID
         VAR ctx := FoxSelectContext{}
         ctx:TargetTable := targetTable
@@ -143,14 +113,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         TRY
             IF hasTargetDatabase
-                targetDbc := ResolveSelectTargetDatabase(selectCtx:TargetDatabase, OUT openedTargetDbc)
+                targetDbc := SqlDatabaseAdapter.ResolveDatabaseOrOpen(selectCtx:TargetDatabase, OUT openedTargetDbc)
                 IF !String.IsNullOrEmpty(selectCtx:TargetTableLongName)
                     longTableName := AllTrim(selectCtx:TargetTableLongName)
                     openAlias := longTableName
                 ENDIF
             ENDIF
+            SqlDatabaseAdapter.ThrowIfTargetInTransaction("SELECT INTO TABLE", targetDbc, tablePath, openAlias)
 
-            LOCAL existingDbcTable := IIF(targetDbc != NULL_OBJECT, targetDbc:FindTable(longTableName), NULL_OBJECT) AS XSharp.RDD.DbcTable
+            LOCAL existingDbcTable := IIF(targetDbc != NULL_OBJECT, targetDbc:FindTable(longTableName), NULL_OBJECT) AS DbcTable
             IF SetSafety()
                 IF File.Exists(tablePath)
                     THROW Error{"File exists: " + tablePath}
@@ -161,7 +132,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
 
             IF existingDbcTable != NULL_OBJECT
-                VAR registeredPath := Path.GetFullPath(SqlTableFiles.ResolveDbcTablePath(targetDbc, existingDbcTable, longTableName))
+                VAR registeredPath := DbcManager.ResolveTablePath(targetDbc, existingDbcTable, longTableName)
                 IF !String.Equals(registeredPath, Path.GetFullPath(tablePath), StringComparison.OrdinalIgnoreCase)
                     alternatePath := registeredPath
                 ENDIF
@@ -169,7 +140,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF targetDbc != NULL_OBJECT
                 FOREACH VAR registered IN targetDbc:Tables
                     IF registered != existingDbcTable
-                        VAR registeredPath := SqlTableFiles.ResolveDbcTablePath(targetDbc, registered, registered:ObjectName)
+                        VAR registeredPath := DbcManager.ResolveTablePath(targetDbc, registered, registered:ObjectName)
                         IF String.Equals(Path.GetFullPath(registeredPath), Path.GetFullPath(tablePath), StringComparison.OrdinalIgnoreCase)
                             THROW Error{"SELECT destination belongs to another database table: " + registered:ObjectName}
                         ENDIF
@@ -201,7 +172,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR token := SqlTemporaryNames.NewToken()
             swap := SqlTableFileSwap{tablePath, ".FPT", token, "_SQLSEL"}
             stageAlias := SqlTemporaryNames.NewAliasWithToken("SQLSEL", token)
-            IF !DbCreate(swap:NewFile, ToLegacySchema(fieldList), "DBFVFP", TRUE, stageAlias)
+            IF !SqlDatabaseAdapter.CreateTableFile(swap:NewFile, fieldList, TRUE, stageAlias, TRUE)
                 THROW Error{"Could not stage SELECT INTO TABLE target: " + tablePath}
             ENDIF
 
@@ -294,7 +265,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD OpenSelectTableDestination(tablePath AS STRING, openAlias AS STRING, alternatePath AS STRING) AS VOID
-        IF !DbUseArea(TRUE, "DBFVFP", tablePath, openAlias, TRUE, FALSE)
+        IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, tablePath, openAlias, TRUE, FALSE)
             THROW Error{"Could not reopen SELECT INTO TABLE target: " + openAlias}
         ENDIF
         VAR result := SqlWorkarea.GetRddRequired(openAlias, "SELECT INTO TABLE destination")
@@ -305,21 +276,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR alternateAlias := SqlTemporaryNames.NewAlias("SQLOLD")
             VAR scope := SqlWorkAreaScope.Capture()
             TRY
-                IF !DbUseArea(TRUE, "DBFVFP", alternatePath, alternateAlias, FALSE, FALSE)
+                IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, alternatePath, alternateAlias, FALSE, FALSE)
                     THROW Error{"Could not detach the previous SELECT destination: " + alternatePath}
                 ENDIF
                 VAR alternate := SqlWorkarea.GetRddRequired(alternateAlias, "previous SELECT destination")
-                IF !(alternate IS IVfpLinked VAR linked)
+                IF !(alternate IS IDbCatalogLink VAR linked)
                     THROW Error{"Could not detach the previous SELECT destination: " + alternatePath}
                 ENDIF
-                VAR previousLink := linked:DbcName
+                VAR previousLink := linked:CatalogName
                 TRY
-                    linked:WriteBacklink("")
+                    linked:ClearBacklink()
                     IF !alternate:Flush()
                         THROW Error{"Could not flush the previous SELECT destination: " + alternatePath}
                     ENDIF
                 CATCH
-                    linked:WriteBacklink(previousLink)
+                    linked:WriteRelativeBacklink(previousLink)
                     alternate:Flush()
                     THROW
                 END TRY

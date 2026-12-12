@@ -99,16 +99,6 @@ INTERNAL CLASS SqlSubqueryResultStore
         SELF:_results := Dictionary<SqlSubqueryExpressionContext, SqlSubqueryResult>{}
         RETURN
 
-    INTERNAL PROPERTY HasDecorrelatedEvaluators AS LOGIC GET SELF:ComputeHasDecorrelatedEvaluators()
-
-    PRIVATE METHOD ComputeHasDecorrelatedEvaluators() AS LOGIC
-        FOREACH VAR result IN SELF:_results:Values
-            IF result:HasDecorrelatedEvaluator
-                RETURN TRUE
-            ENDIF
-        NEXT
-        RETURN FALSE
-
     INTERNAL METHOD GetOrCreate(expression AS SqlSubqueryExpressionContext) AS SqlSubqueryResult
         IF !SELF:_results:TryGetValue(expression, OUT VAR result)
             result := SqlSubqueryResult{}
@@ -241,12 +231,13 @@ END CLASS
 /// Query preparation, work-area positioning, and optimization stay with the caller.
 INTERNAL STATIC CLASS SqlExpressionExecutor
     INTERNAL STATIC METHOD TemporalConversionType(token AS XToken, argumentCount AS INT) AS STRING
-        IF argumentCount == 1
-            IF String.Equals(token:Text, "DTOT", StringComparison.OrdinalIgnoreCase)
+        IF argumentCount == 1 .AND. token != NULL
+            SWITCH token:Type
+            CASE XTokenType.FN_DTOT
                 RETURN "T"
-            ELSEIF String.Equals(token:Text, "TTOD", StringComparison.OrdinalIgnoreCase)
+            CASE XTokenType.FN_TTOD
                 RETURN "D"
-            ENDIF
+            END SWITCH
         ENDIF
         RETURN NULL
 
@@ -257,9 +248,6 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
     INTERNAL STATIC METHOD CompilePredicate(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
         RETURN CompilePredicateNode(expression, context)
-
-    INTERNAL STATIC METHOD ContainsNullSensitiveExpression(expression AS SqlExpressionContext) AS LOGIC
-        RETURN SqlExpressionAnalysis.Analyze(expression):ContainsNullSensitiveOperation
 
     PRIVATE STATIC METHOD IsSourceTableColumn(nameExpr AS SqlNameExpressionContext, ;
         selectCtx AS FoxSelectContext, context AS SqlExpressionEvaluationContext) AS LOGIC
@@ -750,10 +738,10 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL FieldRdd AS IRdd
     INTERNAL FieldPosition AS DWORD
     INTERNAL NullExtendedTables AS Dictionary<STRING,LOGIC>
-    PRIVATE _argBuffer AS USUAL[]
+    PRIVATE _argBufferSize AS INT
 
     INTERNAL METHOD InitializeArgumentBuffer(size AS INT) AS VOID
-        SELF:_argBuffer := USUAL[]{size}
+        SELF:_argBufferSize := size
         RETURN
 
     INTERNAL UseSqlComparison := TRUE AS LOGIC
@@ -1022,8 +1010,8 @@ INTERNAL CLASS SqlExpressionPlan
             ENDIF
             RETURN USUAL{DBNull.Value}
         ENDIF
-        SWITCH spec:TargetType
-        CASE "C"
+        SWITCH spec:TargetTypeToken
+        CASE XTokenType.TYPE_CHAR
             VAR strC := rawValue:ToString()
             LOCAL targetWidth := IIF(spec:HasWidth, Math.Max(0, spec:Width), strC:Length) AS INT
             IF strC:Length > targetWidth
@@ -1032,41 +1020,41 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN strC:PadRight(targetWidth)
             ENDIF
             RETURN strC
-        CASE "V"
+        CASE XTokenType.TYPE_VARCHAR
             VAR strV := rawValue:ToString()
             IF spec:HasWidth .AND. strV:Length > spec:Width
                 RETURN strV:Substring(0, Math.Max(0, spec:Width))
             ENDIF
             RETURN strV
-        CASE "M"
+        CASE XTokenType.TYPE_MEMO
             RETURN rawValue:ToString()
-        CASE "I"
+        CASE XTokenType.TYPE_INTEGER
             RETURN (INT)Math.Round(Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture))
-        CASE "N"
-        CASE "F"
-        CASE "B"
+        CASE XTokenType.TYPE_NUMERIC
+        CASE XTokenType.TYPE_FLOAT
+        CASE XTokenType.TYPE_DOUBLE
             LOCAL numVal := Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture) AS REAL8
             IF spec:HasPrecision
                 numVal := Math.Round(numVal, spec:Precision, MidpointRounding.AwayFromZero)
             ENDIF
             RETURN numVal
-        CASE "Y"
+        CASE XTokenType.TYPE_CURRENCY
             RETURN (CURRENCY)Convert.ToDecimal(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)
-        CASE "L"
+        CASE XTokenType.TYPE_LOGICAL
             IF UsualType(rawValue) == __UsualType.Logic
                 RETURN (LOGIC)rawValue
             ELSEIF rawValue:IsNumeric
                 RETURN Convert.ToDouble(rawValue:Value) != 0.0
             ENDIF
             RETURN !String.IsNullOrEmpty(rawValue:ToString():Trim())
-        CASE "D"
+        CASE XTokenType.TYPE_DATE
             IF UsualType(rawValue) == __UsualType.Date
                 RETURN (DATE)rawValue
             ELSEIF UsualType(rawValue) == __UsualType.DateTime
                 RETURN DATE{(System.DateTime)rawValue}
             ENDIF
             RETURN CToD(rawValue:ToString())
-        CASE "T"
+        CASE XTokenType.TYPE_DATETIME
             IF UsualType(rawValue) == __UsualType.DateTime
                 RETURN (System.DateTime)rawValue
             ELSEIF UsualType(rawValue) == __UsualType.Date
@@ -1093,7 +1081,7 @@ INTERNAL CLASS SqlExpressionPlan
             THROW Error{"SQL function expression has no function token"}
         ENDIF
         IF SELF:ValueEvaluator != NULL
-            VAR arguments := SELF:_argBuffer
+            VAR arguments := USUAL[]{IIF(SELF:_argBufferSize > 0, SELF:_argBufferSize, SELF:Items:Count)}
             FOR LOCAL argumentIndex := 0 AS INT TO SELF:Items:Count - 1
                 arguments[argumentIndex + 1] := SELF:Items[argumentIndex]:Value()
             NEXT
@@ -1118,7 +1106,7 @@ INTERNAL CLASS SqlExpressionPlan
 
     PRIVATE METHOD EvaluateMacroOperation() AS USUAL
         IF SELF:ValueEvaluator != NULL
-            VAR arguments := SELF:_argBuffer
+            VAR arguments := USUAL[]{IIF(SELF:Kind == SqlExpressionPlanKind.Prefix, 1, 2)}
             arguments[1] := SELF:Left:Value()
             IF SELF:Kind != SqlExpressionPlanKind.Prefix
                 arguments[2] := SELF:Right:Value()
@@ -1194,7 +1182,7 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN MembershipState(candidate, SELF:GetSubqueryValues("IN"), SELF:Negated, TRUE)
             ENDIF
             // Evaluate every list argument exactly once, in source order.
-            VAR values := SELF:_argBuffer
+            VAR values := USUAL[]{SELF:Items:Count}
             FOR LOCAL i := 0 AS INT TO SELF:Items:Count - 1
                 values[i + 1] := SELF:Items[i]:Value()
             NEXT

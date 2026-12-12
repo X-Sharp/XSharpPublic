@@ -61,7 +61,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN FALSE
         ENDIF
         LOCAL argCount := IIF(fnCall:Exprs != NULL, fnCall:Exprs:Count, 0) AS INT
-        IF argCount != 0 .OR. !String.Equals(fnCall:FunctionToken:Text:Trim(), "DELETED", StringComparison.OrdinalIgnoreCase)
+        IF argCount != 0 .OR. fnCall:FunctionToken:Type != XTokenType.FN_DELETED
             RETURN FALSE
         ENDIF
         IF !TryResolveSingleTableFromAliases(tableAliases, OUT VAR singleTable)
@@ -107,31 +107,41 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
 
         IF unwrapped IS SqlFunctionCallExpressionContext VAR fnCall .AND. fnCall:FunctionToken != NULL
-            LOCAL fnName := fnCall:FunctionToken:Text:Trim():ToUpperInvariant() AS STRING
+            VAR fnType := fnCall:FunctionToken:Type
             LOCAL argCount := IIF(fnCall:Exprs != NULL, fnCall:Exprs:Count, 0) AS INT
-            IF (fnName == "UPPER" .OR. fnName == "LOWER" .OR. fnName == "DTOS") .AND. argCount == 1
-                IF !TryExtractSingleTableField(fnCall:Exprs[0], tableAliases, OUT VAR fnTable, OUT VAR fnField)
-                    RETURN FALSE
+            SWITCH fnType
+            CASE XTokenType.FN_UPPER
+            CASE XTokenType.FN_LOWER
+            CASE XTokenType.FN_DTOS
+                IF argCount == 1
+                    IF !TryExtractSingleTableField(fnCall:Exprs[0], tableAliases, OUT VAR fnTable, OUT VAR fnField)
+                        RETURN FALSE
+                    ENDIF
+                    LOCAL canonicalPrefix := IIF(fnType == XTokenType.FN_UPPER, "UPPER(", ;
+                        IIF(fnType == XTokenType.FN_LOWER, "LOWER(", "DTOS(")) AS STRING
+                    target := SqlOptimizableTarget{}
+                    target:TableName := fnTable
+                    target:CanonicalExpression := canonicalPrefix + fnField:Trim():ToUpperInvariant() + ")"
+                    target:BaseFieldName := fnField
+                    target:ExpectedPrefixWidth := IIF(fnType == XTokenType.FN_DTOS, 8, 0)
+                    RETURN TRUE
                 ENDIF
-                target := SqlOptimizableTarget{}
-                target:TableName := fnTable
-                target:CanonicalExpression := fnName + "(" + fnField:Trim():ToUpperInvariant() + ")"
-                target:BaseFieldName := fnField
-                target:ExpectedPrefixWidth := IIF(fnName == "DTOS", 8, 0)
-                RETURN TRUE
-            ENDIF
-            IF (fnName == "LEFT" .OR. fnName == "PADR") .AND. argCount == 2
-                IF !TryExtractSingleTableField(fnCall:Exprs[0], tableAliases, OUT VAR padTable, OUT VAR padField) .OR. ;
-                   !TryExtractPositiveIntLiteral(fnCall:Exprs[1], OUT VAR width)
-                    RETURN FALSE
+            CASE XTokenType.FN_LEFT
+            CASE XTokenType.FN_PADR
+                IF argCount == 2
+                    IF !TryExtractSingleTableField(fnCall:Exprs[0], tableAliases, OUT VAR padTable, OUT VAR padField) .OR. ;
+                       !TryExtractPositiveIntLiteral(fnCall:Exprs[1], OUT VAR width)
+                        RETURN FALSE
+                    ENDIF
+                    LOCAL padPrefix := IIF(fnType == XTokenType.FN_LEFT, "LEFT(", "PADR(") AS STRING
+                    target := SqlOptimizableTarget{}
+                    target:TableName := padTable
+                    target:CanonicalExpression := padPrefix + padField:Trim():ToUpperInvariant() + "," + width:ToString() + ")"
+                    target:BaseFieldName := padField
+                    target:ExpectedPrefixWidth := width
+                    RETURN TRUE
                 ENDIF
-                target := SqlOptimizableTarget{}
-                target:TableName := padTable
-                target:CanonicalExpression := fnName + "(" + padField:Trim():ToUpperInvariant() + "," + width:ToString() + ")"
-                target:BaseFieldName := padField
-                target:ExpectedPrefixWidth := width
-                RETURN TRUE
-            ENDIF
+            END SWITCH
         ENDIF
         RETURN FALSE
 

@@ -66,12 +66,16 @@ PARTIAL CLASS SQLParser
         RETURN SQLParser{XTokenList{XSqlLexer{ExpandCommandMacros(command)}:AllTokens()}}
 
     INTERNAL STATIC METHOD ParseStoredRule(source AS STRING) AS SqlExpressionContext
-        VAR parser := SQLParser{XTokenList{XSqlLexer{ExpandCommandMacros(source), TRUE}:AllTokens()}}
-        VAR expression := parser:ParseExpressionContext()
-        IF !parser:Eoi() .OR. !String.IsNullOrEmpty(parser:Error)
+        TRY
+            VAR parser := SQLParser{XTokenList{XSqlLexer{ExpandCommandMacros(source), TRUE}:AllTokens()}}
+            VAR expression := parser:ParseExpressionContext()
+            IF !parser:Eoi() .OR. !String.IsNullOrEmpty(parser:Error)
+                RETURN NULL
+            ENDIF
+            RETURN expression
+        CATCH AS ArgumentException
             RETURN NULL
-        ENDIF
-        RETURN expression
+        END TRY
 
     PRIVATE STATIC METHOD ExpandCommandMacros(command AS STRING) AS STRING
         IF String.IsNullOrEmpty(command) .OR. command:IndexOf(c'&') < 0

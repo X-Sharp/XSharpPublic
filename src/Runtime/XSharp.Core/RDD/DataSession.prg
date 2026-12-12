@@ -79,6 +79,9 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
         //
         BEGIN LOCK sessions
             FOREACH var session in sessions:ToArray()
+                IF session:IsSystemSession
+                    LOOP
+                ENDIF
                 SWITCH session:Thread:ThreadState
                 CASE ThreadState.Aborted
                 CASE ThreadState.Stopped
@@ -125,18 +128,58 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
         ENDIF
         RETURN
 
+    INTERNAL STATIC METHOD ClearActiveDatabaseReference(closedDb AS DbcDatabase) AS VOID
+        IF closedDb == NULL_OBJECT
+            RETURN
+        ENDIF
+        BEGIN LOCK sessions
+            FOREACH VAR session IN sessions
+                IF Object.ReferenceEquals(session:ActiveDatabase, closedDb)
+                    session:ActiveDatabase := NULL_OBJECT
+                ENDIF
+            NEXT
+        END LOCK
+        VAR current := RuntimeState.DataSession
+        IF current != NULL .AND. Object.ReferenceEquals(current:ActiveDatabase, closedDb)
+            current:ActiveDatabase := NULL_OBJECT
+        ENDIF
+        RETURN
+
     #endregion
     #region Properties
     PRIVATE PROPERTY Thread as Thread AUTO
+    PRIVATE _cursorPropDefaults AS Dictionary<CursorProperty, OBJECT>
+    PRIVATE INITONLY _cursorPropLock := OBJECT{} AS OBJECT
     /// <include file="XSharp.Core.Docs.xml" path="doc/DataSession.Id/*" />
     PUBLIC PROPERTY Id   AS INT AUTO GET PRIVATE SET
     /// <include file="XSharp.Core.Docs.xml" path="doc/DataSession.Name/*" />
     PUBLIC PROPERTY Name as STRING AUTO
+    INTERNAL PROPERTY IsSystemSession AS LOGIC AUTO
+    /// <summary>Currently selected database container for this data session.</summary>
+    PUBLIC PROPERTY ActiveDatabase AS DbcDatabase AUTO
     PROTECTED OVERRIDE METHOD CanClose(area AS DWORD) AS LOGIC
         RETURN SELF:TransactionSession == NULL .OR. SELF:TransactionSession:CanClose(area)
 
     /// <summary>Per-DataSession transaction state.</summary>
     PUBLIC PROPERTY TransactionSession AS DbTransactionSession AUTO
+
+    PUBLIC METHOD TryGetCursorPropertyDefault(prop AS CursorProperty, val OUT OBJECT) AS LOGIC
+        BEGIN LOCK SELF:_cursorPropLock
+            IF SELF:_cursorPropDefaults != NULL
+                RETURN SELF:_cursorPropDefaults:TryGetValue(prop, OUT val)
+            ENDIF
+        END LOCK
+        val := NULL
+        RETURN FALSE
+
+    PUBLIC METHOD SetCursorPropertyDefault(prop AS CursorProperty, val AS OBJECT) AS VOID
+        BEGIN LOCK SELF:_cursorPropLock
+            IF SELF:_cursorPropDefaults == NULL
+                SELF:_cursorPropDefaults := Dictionary<CursorProperty, OBJECT>{}
+            ENDIF
+            SELF:_cursorPropDefaults[prop] := val
+        END LOCK
+        RETURN
     #endregion
     /// <include file="XSharp.Core.Docs.xml" path="doc/DataSession.ctor/*" />
     PUBLIC CONSTRUCTOR(cName as STRING)

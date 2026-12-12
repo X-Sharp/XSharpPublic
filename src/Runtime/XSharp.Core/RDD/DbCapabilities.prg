@@ -1,0 +1,63 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Data
+USING XSharp.RDD.Support
+
+BEGIN NAMESPACE XSharp.RDD
+
+    /// <summary>
+    /// Implemented by RDD drivers that support database catalog backlinks in their table headers.
+    /// </summary>
+    INTERFACE IDbCatalogLink
+        /// <summary>Gets or sets the fully-qualified path to the catalog this table is linked to,
+        /// or an empty string when the table is free.</summary>
+        PROPERTY CatalogName AS STRING GET SET
+
+        /// <summary>Computes and writes a relative backlink path to <paramref name="cCatalogPath"/>.</summary>
+        METHOD WriteRelativeBacklink(cCatalogPath AS STRING) AS VOID
+
+        /// <summary>Clears the table header backlink so the table becomes a free table.</summary>
+        METHOD ClearBacklink() AS VOID
+    END INTERFACE
+
+    /// <summary>
+    /// Runtime hook allowing higher-level SQL/expression layers to supply a compiled rule predicate evaluator.
+    /// </summary>
+    STATIC CLASS DbRuleEvaluation
+        STATIC PROPERTY CompilePredicate AS System.Func<STRING, System.Func<OBJECT>> AUTO
+    END CLASS
+
+    /// <summary>
+    /// Implemented by RDD drivers that support field/record write rules and staged write validation.
+    /// </summary>
+    INTERFACE IDbWriteRules
+        PROPERTY RecordRuleProperties AS DatabasePropertyCollection GET SET
+        PROPERTY HasWriteRules AS LOGIC GET
+        METHOD AppendValues(assignments AS System.Action) AS LOGIC
+        METHOD EditRecord(assignments AS System.Action) AS LOGIC
+    END INTERFACE
+
+    /// <summary>
+    /// Implemented by RDD drivers that expose fast index-optimization capabilities and O(1) order coverage checks.
+    /// </summary>
+    INTERFACE IDbIndexCapabilities
+        /// <summary>True when the driver supports binary CDX-compatible key seeking, range scanning, and NULL scans.</summary>
+        PROPERTY SupportsBinaryKeyOptimization AS LOGIC GET
+
+        /// <summary>Checks in O(1) whether the specified order covers all visible records without scanning index pages.</summary>
+        METHOD HasCompleteOrderCoverage(orderNumber AS INT, allowNotDeletedFilter AS LOGIC, isNotDeletedFiltered OUT LOGIC) AS LOGIC
+    END INTERFACE
+
+    /// <summary>
+    /// Implemented by cursor drivers backed by an in-memory <see cref="System.Data.DataTable"/>.
+    /// </summary>
+    INTERFACE IDataTableCursor
+        PROPERTY DataTable AS System.Data.DataTable GET SET
+    END INTERFACE
+
+END NAMESPACE

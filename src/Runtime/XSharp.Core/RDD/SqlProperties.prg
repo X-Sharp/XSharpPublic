@@ -45,18 +45,23 @@ ENUM XSharp.RDD.SQLProperty
 
 END ENUM
 
-INTERNAL GLOBAL sqlProperties AS Dictionary<STRING, LONG>
+INTERNAL STATIC CLASS SqlPropertyLookup
+    INTERNAL STATIC INITONLY Map AS Dictionary<STRING, LONG>
+    STATIC CONSTRUCTOR()
+        Map := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
+        VAR values := System.Enum.GetValues(typeof(XSharp.RDD.SQLProperty))
+        FOREACH VAR enumvalue IN values
+            VAR name := System.Enum.GetName(typeof(XSharp.RDD.SQLProperty), enumvalue)
+            Map[name] := (LONG) enumvalue
+        NEXT
+        RETURN
+END CLASS
 
 FUNCTION GetSQLProperty(propertyName as STRING) AS LONG
-    IF sqlProperties == NULL
-        sqlProperties := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
-        var values := System.Enum.GetValues(typeof(XSharp.RDD.SQLProperty))
-        FOREACH var enumvalue in values
-            var name := System.Enum.GetName(typeof(XSharp.RDD.SQLProperty), enumvalue)
-            sqlProperties:Add(name, (LONG) enumvalue)
-        NEXT
+    IF String.IsNullOrEmpty(propertyName)
+        RETURN -1
     ENDIF
-    if sqlProperties:TryGetValue(propertyName, out var result)
-        return result
+    IF SqlPropertyLookup.Map:TryGetValue(propertyName, OUT VAR result)
+        RETURN result
     ENDIF
     RETURN -1

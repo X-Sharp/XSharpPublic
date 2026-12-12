@@ -213,11 +213,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
         TRY
-            IF !String.Equals(RddName(), "DBFVFP", StringComparison.OrdinalIgnoreCase) .OR. ;
+            IF !SqlIndexHelper.SupportsBinaryKeyOptimization(rdd) .OR. ;
                ((LOGIC)DbInfo(DBI_SHARED) .AND. !(LOGIC)DbInfo(DBI_ISTEMPORARY)) .OR. ;
                (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != 0 .OR. ;
-               !(rdd IS Workarea VAR area) .OR. area:BoF .OR. ;
-               (area:FilterInfo != NULL .AND. area:FilterInfo:Active)
+               !(rdd IS Workarea VAR area) .OR. area:BoF .OR. area:HasActiveFilter
                 RETURN NULL
             ENDIF
             VAR equalities := List<SqlFieldEquality>{}
@@ -229,7 +228,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN matches
             ENDIF
             RETURN NULL
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN NULL
         FINALLY
             scope:Restore()
@@ -273,11 +275,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN FALSE
         ENDIF
         TRY
-            IF !String.Equals(RddName(), "DBFVFP", StringComparison.OrdinalIgnoreCase) .OR. ;
+            IF !SqlIndexHelper.SupportsBinaryKeyOptimization(rdd) .OR. ;
                ((LOGIC)DbInfo(DBI_SHARED) .AND. !(LOGIC)DbInfo(DBI_ISTEMPORARY)) .OR. ;
                (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != 0 .OR. ;
-               !(rdd IS Workarea VAR area) .OR. area:BoF .OR. ;
-               (area:FilterInfo != NULL .AND. area:FilterInfo:Active)
+               !(rdd IS Workarea VAR area) .OR. area:BoF .OR. area:HasActiveFilter
                 RETURN FALSE
             ENDIF
             VAR equalities := List<SqlFieldEquality>{}
@@ -367,49 +368,25 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF value == NULL
             RETURN FALSE
         ENDIF
-        LOCAL fieldPosition := (INT)FieldPos(info:FieldName) AS INT
-        LOCAL flags := (LONG)DbFieldInfo(DBS_FLAGS, fieldPosition) AS LONG
-        LOCAL nullableField := (flags & (LONG)DBFFieldFlags.Nullable) != 0 AS LOGIC
-        SWITCH fieldType
-        CASE "I"
-            IF fieldLength != 4 .OR. !(value IS LONG)
-                RETURN FALSE
-            ENDIF
-        CASE "N"
-            IF RuntimeState.FloatDelta != 0 .OR. (!(value IS LONG) .AND. !(value IS IFloat))
-                RETURN FALSE
-            ENDIF
-            // CDX distinguishes the two IEEE zero encodings.
-            IF Convert.ToDouble(value) == 0
-                RETURN FALSE
-            ENDIF
-        CASE "D"
-            // FoxPro strict date literals may arrive from the macro compiler
-            // as midnight DateTime values.
-            IF value IS IDate VAR dateValue
-                IF dateValue:IsEmpty
-                    RETURN FALSE
-                ENDIF
-            ELSEIF !(value IS DateTime VAR dateTimeValue) .OR. ;
-                   dateTimeValue == DateTime.MinValue .OR. dateTimeValue:TimeOfDay != TimeSpan.Zero
-                RETURN FALSE
-            ENDIF
-        CASE "C"
-            // Fixed width MACHINE keys can represent SQL ANSI padded equality.
-            IF nullableField .OR. (flags & (LONG)DBFFieldFlags.Binary) != 0 .OR. ;
-               !(value IS STRING VAR keyText) .OR. keyText:Length != fieldLength .OR. ;
+        VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+        LOCAL fieldPosition := IIF(rdd != NULL, rdd:FieldIndex(info:FieldName), (INT)FieldPos(info:FieldName)) AS INT
+        IF fieldPosition <= 0
+            RETURN FALSE
+        ENDIF
+        VAR fieldInfo := rdd?:GetField(fieldPosition)
+        LOCAL nullableField := fieldInfo != NULL .AND. fieldInfo:Flags:HasFlag(DBFFieldFlags.Nullable) AS LOGIC
+        // Reuse QueryOptimizer's binary-CDX seek validation (with exact-length ANSI guard for C).
+        IF fieldType == "C"
+            IF !(value IS STRING VAR keyText) .OR. keyText:Length != fieldLength .OR. ;
                !RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) .OR. !IsMachineSqlCollation()
                 RETURN FALSE
             ENDIF
-            FOREACH VAR character IN keyText
-                IF character < c' ' .OR. character > c'~'
-                    RETURN FALSE
-                ENDIF
-            NEXT
-        OTHERWISE
+        ENDIF
+        VAR seekStatus := QueryOptimizer.TryPrepareEqualitySeekForField(rdd, fieldPosition, value, 0, FALSE, OUT VAR normalizedValue)
+        IF seekStatus != SqlSeekValueStatus.Valid
             RETURN FALSE
-        END SWITCH
-        equalities:Add(SqlFieldEquality{info:FieldName, fieldPosition, fieldType, value, info:FieldOnRight, nullableField})
+        ENDIF
+        equalities:Add(SqlFieldEquality{info:FieldName, fieldPosition, fieldType, normalizedValue, info:FieldOnRight, nullableField})
         RETURN TRUE
 
     // Select a complete tag in the current work area, then restore navigation
@@ -438,7 +415,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 refine := { => equality:Matches(area) }
             ENDIF
             RETURN SqlIndexHelper.TryBuildEqualityBitmap((OBJECT)equality:Value, recordCount, refine)
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN NULL
         FINALLY
             SetDeleted(savedDeleted)

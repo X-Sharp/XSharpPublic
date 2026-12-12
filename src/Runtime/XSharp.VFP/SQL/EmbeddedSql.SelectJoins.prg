@@ -56,7 +56,6 @@ INTERNAL CLASS SqlJoinHashLookup
     PRIVATE STATIC EmptyMatches AS List<LONG>
     PRIVATE _outerKeyPlans AS IList<SqlExpressionPlan>
     PRIVATE _buckets AS Dictionary<USUAL[],List<LONG>>
-    PRIVATE _probeKey AS USUAL[]
 
     STATIC CONSTRUCTOR
         EmptyMatches := List<LONG>{}
@@ -66,18 +65,18 @@ INTERNAL CLASS SqlJoinHashLookup
         buckets AS Dictionary<USUAL[],List<LONG>>)
         SELF:_outerKeyPlans := outerKeyPlans
         SELF:_buckets := buckets
-        SELF:_probeKey := USUAL[]{outerKeyPlans:Count}
         RETURN
 
     INTERNAL METHOD FindMatches() AS List<LONG>
+        VAR probeKey := USUAL[]{SELF:_outerKeyPlans:Count}
         FOR LOCAL i := 1 AS INT TO SELF:_outerKeyPlans:Count
             VAR value := SELF:_outerKeyPlans[i - 1]:Value()
-            SELF:_probeKey[i] := value
+            probeKey[i] := value
             IF value:IsNull
                 RETURN EmptyMatches
             ENDIF
         NEXT
-        IF SELF:_buckets:TryGetValue(SELF:_probeKey, OUT VAR matches)
+        IF SELF:_buckets:TryGetValue(probeKey, OUT VAR matches)
             RETURN matches
         ENDIF
         RETURN EmptyMatches
@@ -95,7 +94,6 @@ INTERNAL CLASS SqlJoinIndexLookup
     INTERNAL OuterKeyPlan AS SqlExpressionPlan
     PRIVATE _innerRdd AS IRdd
     PRIVATE _innerFieldName AS STRING
-    PRIVATE _innerFieldType AS STRING
     PRIVATE _tagOrder AS LONG
     PRIVATE _innerRecordCount AS LONG
     PRIVATE _innerKeyCodeBlock AS CODEBLOCK
@@ -107,13 +105,12 @@ INTERNAL CLASS SqlJoinIndexLookup
         EmptyMatches := List<LONG>{}
         RETURN
 
-    INTERNAL CONSTRUCTOR(innerTable AS STRING, innerFieldName AS STRING, innerFieldType AS STRING, ;
+    INTERNAL CONSTRUCTOR(innerTable AS STRING, innerFieldName AS STRING, ;
         tagOrder AS LONG, innerRecordCount AS LONG, ;
         outerKeyPlan AS SqlExpressionPlan, innerKeyCodeBlock AS CODEBLOCK, ;
         innerRecordNumbers AS HashSet<LONG>, innerCandidateBitmap AS RecordBitmap)
         SELF:_innerRdd := SqlWorkarea.GetRddRequired(innerTable, "index join inner table")
         SELF:_innerFieldName := innerFieldName
-        SELF:_innerFieldType := innerFieldType
         SELF:_tagOrder := tagOrder
         SELF:_innerRecordCount := innerRecordCount
         SELF:OuterKeyPlan := outerKeyPlan
@@ -160,32 +157,25 @@ INTERNAL CLASS SqlJoinIndexLookup
         END TRY
 
     PRIVATE METHOD SeekMatches(outerKey AS USUAL) AS List<LONG>
-        IF (SELF:_innerFieldType == "N" .OR. SELF:_innerFieldType == "B" .OR. SELF:_innerFieldType == "F") .AND. ;
-           Convert.ToDouble((OBJECT)outerKey) == 0
+        VAR fieldPos := SELF:_innerRdd:FieldIndex(SELF:_innerFieldName)
+        VAR seekStatus := QueryOptimizer.TryPrepareEqualitySeekForField(SELF:_innerRdd, fieldPos, ;
+            (OBJECT)outerKey, SELF:_tagOrder, FALSE, OUT VAR normalizedKey)
+        IF seekStatus == SqlSeekValueStatus.Impossible
+            RETURN EmptyMatches
+        ELSEIF seekStatus != SqlSeekValueStatus.Valid
             RETURN NULL
-        ENDIF
-        IF SELF:_innerFieldType == "I" .AND. !((OBJECT)outerKey IS LONG)
-            RETURN NULL
-        ENDIF
-        IF SELF:_innerFieldType == "D"
-            VAR boxedDate := (OBJECT)outerKey
-            IF boxedDate IS IDate VAR d
-                IF d:IsEmpty
-                    RETURN NULL
-                ENDIF
-            ELSEIF !(boxedDate IS DateTime VAR dt) .OR. dt == DateTime.MinValue .OR. dt:TimeOfDay != TimeSpan.Zero
-                RETURN NULL
-            ENDIF
         ENDIF
         TRY
-            LOCAL maxTraversal := IIF(SELF:_innerRecordNumbers != NULL, SELF:_innerRecordNumbers:Count, SELF:_innerRecordCount) AS LONG
             VAR matches := List<LONG>{}
-            IF SqlIndexHelper.TryCollectEqualitySeekRecNos((OBJECT)outerKey, maxTraversal, ;
+            // Traverse up to full physical table count because duplicate index entries precede subset filtering.
+            IF SqlIndexHelper.TryCollectEqualitySeekRecNos(normalizedKey, SELF:_innerRecordCount, ;
                 { recordNumber => SELF:AddIfAllowed(recordNumber, matches) }, SELF:_innerFieldName)
                 RETURN IIF(matches:Count == 0, EmptyMatches, matches)
             ENDIF
-        CATCH AS Exception
-            NOP
+        CATCH ex AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
         END TRY
         RETURN NULL
 
@@ -443,7 +433,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL outerPlan AS SqlExpressionPlan
             TRY
                 outerPlan := SqlExpressionExecutor.CompileValue(pair:OuterField, outerEvalContext)
-            CATCH AS Exception
+            CATCH failure AS Exception
+                IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                    THROW
+                ENDIF
                 RETURN NULL
             END TRY
             IF outerPlan == NULL
@@ -477,7 +470,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     ENDDO
                 ENDIF
                 leftBuilt := TRUE
-            CATCH AS Exception
+            CATCH failure AS Exception
+                IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                    THROW
+                ENDIF
                 buckets:Clear()
             FINALLY
                 RestoreRecordPosition(outerRdd, savedRecNo, wasBof, wasEof)
@@ -502,7 +498,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.LeftBuildHashJoins)
             ENDIF
             RETURN SqlJoinHashLookup{outerKeyPlans, buckets}
-        CATCH AS Exception
+        CATCH failure AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                THROW
+            ENDIF
             RETURN NULL
         END TRY
 
@@ -573,7 +572,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 switchedOrder := TRUE
             ENDIF
             RETURN SqlIndexHelper.HasCompleteKeyCoverage(tagOrder, recordCount)
-        CATCH AS Exception
+        CATCH failure AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                THROW
+            ENDIF
             RETURN FALSE
         FINALLY
             IF switchedOrder .AND. (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != savedOrder
@@ -630,7 +632,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             TRY
                 outerKeyPlan := SqlExpressionExecutor.CompileValue(pair:OuterField, outerEvalContext)
                 innerKeyCodeBlock := MCompile(pair:InnerField:ToResolvedString(tableAliases))
-            CATCH AS Exception
+            CATCH failure AS Exception
+                IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                    THROW
+                ENDIF
                 LOOP
             END TRY
             IF outerKeyPlan == NULL .OR. innerKeyCodeBlock == NULL
@@ -647,7 +652,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     RETURN NULL
                 ENDIF
             ENDIF
-            RETURN SqlJoinIndexLookup{innerTable, pair:InnerField:Name, innerFieldType:ToUpperInvariant(), ;
+            RETURN SqlJoinIndexLookup{innerTable, pair:InnerField:Name, ;
                                       tagOrder, innerRecCount, outerKeyPlan, innerKeyCodeBlock, ;
                                       innerRecordNumbers, innerCandidateBitmap}
         NEXT

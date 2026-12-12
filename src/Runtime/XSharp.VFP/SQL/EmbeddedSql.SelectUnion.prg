@@ -77,13 +77,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 SqlWorkarea.SelectAreaFast(existingResultArea)
             ENDIF
 
-            LOCAL tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf") AS STRING
+            LOCAL tempPath := "" AS STRING
             TRY
-                IF !DbCreate(tempPath, ToLegacySchema(mergedStruct), "DBFVFP", existingResultArea == 0, resultAlias)
-                    THROW Error{"Could not create UNION result table: " + resultAlias}
-                ENDIF
-
-                VAR resultRdd := SqlWorkarea.GetRddRequired(resultAlias, "UNION result cursor")
+                VAR resultRdd := SqlDatabaseAdapter.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, ;
+                    resultAlias, OUT tempPath)
                 ApplyCursorFieldNames(resultRdd, mergedStruct)
                 VAR columnTypes := BuildColumnFieldTypes(mergedStruct)
                 IF selectCtx:OrderByClause:Count > 0

@@ -8183,8 +8183,8 @@ FUNCTION TestSelectOptionsParity() AS VOID
         Xunit.Assert.NotNull(activeTbl)
         Xunit.Assert.Equal(2, activeTbl:Fields:Count)
         Xunit.Assert.Equal("CustomerFullName", activeTbl:Fields[1]:ObjectName, StringComparer.OrdinalIgnoreCase)
-        VAR linkedRdd := (XSharp.RDD.IVfpLinked)RuntimeState.DataSession:CurrentWorkarea
-        Xunit.Assert.False(String.IsNullOrEmpty(linkedRdd:DbcName))
+        VAR linkedRdd := (XSharp.RDD.IDbCatalogLink)RuntimeState.DataSession:CurrentWorkarea
+        Xunit.Assert.False(String.IsNullOrEmpty(linkedRdd:CatalogName))
         DbCloseArea("tbl_active")
 
         // 2. INTO DBF ... DATABASE (non-active open DBC) NAME LongReportName preserves active DBC and opens under LongReportName.
@@ -8246,8 +8246,8 @@ FUNCTION TestSelectOptionsParity() AS VOID
         // 6. INTO TABLE without DATABASE creates a free table even when a DBC is active.
         SELECT Id FROM opt_src WHERE Id = 2 INTO TABLE free_out
         Xunit.Assert.Equal("FREE_OUT", Alias():ToUpperInvariant())
-        VAR freeRdd := (XSharp.RDD.IVfpLinked)RuntimeState.DataSession:CurrentWorkarea
-        Xunit.Assert.True(String.IsNullOrEmpty(freeRdd:DbcName))
+        VAR freeRdd := (XSharp.RDD.IDbCatalogLink)RuntimeState.DataSession:CurrentWorkarea
+        Xunit.Assert.True(String.IsNullOrEmpty(freeRdd:CatalogName))
         Xunit.Assert.Null(XSharp.RDD.DbcManager.ActiveDatabase:FindTable("free_out"))
         DbCloseArea("free_out")
 

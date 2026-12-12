@@ -16,10 +16,12 @@ USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
+BEGIN NAMESPACE XSharp.VFP
+
 PARTIAL STATIC CLASS FoxEmbeddedSQL
     STATIC METHOD CreateTableCursor(oTable AS FoxCreateTableContext) AS LOGIC
         IF oTable != NULL
-            VfpRuleEvaluation.CompilePredicate := CompileCheckPredicate
+            SqlDatabaseAdapter.EnsureRuleEvaluatorRegistered()
             VAR fields := List<SqlFieldDefinition>{oTable:Columns:Count}
             // Build long-name list for DBC registration alongside the struct array
             VAR aLongNames := List<STRING>{}
@@ -32,8 +34,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             NEXT
 
             VAR keys := BuildCreateKeys(oTable)
-            VAR fieldProperties := oTable:Columns:Select({col => BuildWriteProperties(col:DefaultValue, col:RuleExpression, col:RuleText)}):ToArray()
-            VAR recordProperties := BuildWriteProperties(NULL, oTable:RuleExpression?:ToString(), oTable:RuleText)
+            VAR fieldProperties := oTable:Columns:Select({col => DbcManager.BuildWriteRuleProperties(col:DefaultValue, col:RuleExpression, col:RuleText)}):ToArray()
+            VAR recordProperties := DbcManager.BuildWriteRuleProperties(NULL, oTable:RuleExpression?:ToString(), oTable:RuleText)
             IF !oTable:IsCursor
                 CreatePersistentTable(oTable, fields, aLongNames, fieldProperties, recordProperties, keys)
                 RETURN TRUE
@@ -54,13 +56,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     SuspendMutationArea(previous, OUT restorePrevious, OUT oldTemporaryPath, OUT VAR _)
                 ENDIF
                 ownsAlias := TRUE
-                IF !DbCreate(cTable, ToLegacySchema(fields), "DBFVFP", TRUE, cAlias)
+                IF !SqlDatabaseAdapter.CreateTableFile(cTable, fields, TRUE, cAlias, TRUE)
                     THROW Error{"Could not create " + cTable}
                 ENDIF
                 InitializeAutoIncrementColumns(oTable, cAlias)
                 DbCloseArea(cAlias)
 
-                IF !DbUseArea(TRUE, "DBFVFP", cFullPath, cAlias, FALSE, FALSE)
+                IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, cFullPath, cAlias, FALSE, FALSE)
                     THROW Error{"Could not reopen " + cTable}
                 ENDIF
                 FOR VAR nI := 1 TO oTable:Columns:Count
@@ -76,7 +78,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     ApplyCursorFieldNames(rdd, fields)
                     DbInfo(DBI_ISTEMPORARY, TRUE)
                     CreateSqlTags(rdd, cFullPath, keys)
-                    IF rdd IS IVfpWriteRules VAR rules
+                    IF rdd IS IDbWriteRules VAR rules
                         rules:RecordRuleProperties := recordProperties
                     ENDIF
                 ENDIF
@@ -192,29 +194,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         rdd:OrderListFocus(noOrder)
         RETURN
 
-    PRIVATE STATIC METHOD BuildWriteProperties(defaultValue AS STRING, rule AS STRING, ruleText AS STRING) AS DatabasePropertyCollection
-        IF String.IsNullOrWhiteSpace(defaultValue) .AND. String.IsNullOrWhiteSpace(rule)
-            RETURN NULL
-        ENDIF
-        VAR properties := DatabasePropertyCollection{}
-        IF !String.IsNullOrWhiteSpace(defaultValue)
-            properties:Add(DatabasePropertyType.DefaultValue, defaultValue)
-        ENDIF
-        IF !String.IsNullOrWhiteSpace(rule)
-            properties:Add(DatabasePropertyType.RuleExpression, rule)
-            IF !String.IsNullOrWhiteSpace(ruleText)
-                properties:Add(DatabasePropertyType.RuleText, ruleText)
-            ENDIF
-        ENDIF
-        RETURN properties
-
     PRIVATE STATIC METHOD CreatePersistentTable(table AS FoxCreateTableContext, ;
         fields AS List<SqlFieldDefinition>, longNames AS List<STRING>, fieldProperties AS DatabasePropertyCollection[], ;
         recordProperties AS DatabasePropertyCollection, keys AS List<FoxKeyContext>) AS VOID
         VAR path := SqlTableFiles.ResolveTablePath(table:Name)
         VAR aliasName := Path.GetFileNameWithoutExtension(table:Name)
         VAR tableName := IIF(String.IsNullOrEmpty(table:LongName), aliasName, table:LongName)
-        VAR database := XSharp.RDD.DbcManager.ActiveDatabase
+        VAR database := DbcManager.ActiveDatabase
         IF database != NULL .AND. !table:Free
             DbTransactionManager.ThrowIfInTransaction("CREATE TABLE")
         ENDIF
@@ -226,9 +212,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF primary != NULL
                 THROW CreateKeyError(1580u, "PRIMARY KEY requires a database table")
             ENDIF
-            IF keys:Count != 0
-                THROW Error{"Persistent UNIQUE constraints require a database table"}
-            ENDIF
             IF recordProperties != NULL .OR. table:Columns:Any({col => !String.IsNullOrEmpty(col:RuleExpression)})
                 VAR failure := Error{"CHECK requires a database table or cursor"}
                 failure:SubCode := 1580u
@@ -239,16 +222,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDIF
         IF database != NULL .AND. ((!table:Free .AND. database:FindTable(tableName) != NULL) .OR. ;
-            FindRegistrationByPath(database, path) != NULL)
+            SqlDatabaseAdapter.FindRegistrationByPath(database, path) != NULL)
             THROW Error{"A database table already uses the name or path " + tableName}
         ENDIF
         IF primary != NULL
-            IF recordProperties == NULL
-                recordProperties := DatabasePropertyCollection{}
-            ENDIF
-            // VFP requires this marker for primary-key tables in the DBC.
-            recordProperties:Add(DatabasePropertyType.Class, (BYTE)1)
-            recordProperties:Add(DatabasePropertyType.PrimaryKey, primary:Tag)
+            recordProperties := DbcManager.BuildTableCatalogProperties(primary:Tag, recordProperties)
         ENDIF
         VAR relations := ResolveCreateRelations(database, keys)
         VAR areaScope := SqlWorkAreaScope.Capture()
@@ -259,7 +237,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL oldTemporaryPath := "" AS STRING
         LOCAL opening := FALSE AS LOGIC
         TRY
-            IF !DbCreate(swap:NewFile, ToLegacySchema(fields), "DBFVFP", TRUE, stageAlias)
+            IF !SqlDatabaseAdapter.CreateTableFile(swap:NewFile, fields, TRUE, stageAlias, TRUE)
                 THROW Error{"Could not stage " + table:Name}
             ENDIF
             InitializeAutoIncrementColumns(table, stageAlias)
@@ -273,14 +251,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             opening := TRUE
             LOCAL openResult := { =>
                 OpenCreatedTable(table, path, aliasName)
-                IF database != NULL .AND. !table:Free .AND. keys:Count != 0
-                    // The linked work area can resolve DBC field names in key expressions.
+                IF keys:Count != 0
+                    // The opened work area resolves DBC or physical field names in key expressions.
                     swap:ReplacementCdxInstalled := TRUE
-                    CreateSqlTags(SqlWorkarea.GetRddRequired(aliasName, "created database table"), path, keys)
+                    CreateSqlTags(SqlWorkarea.GetRddRequired(aliasName, "created table"), path, keys)
                 ENDIF
             } AS System.Action
             IF database != NULL .AND. !table:Free
-                XSharp.RDD.DbcManager.ReplaceTableRegistration(database, NULL, path, tableName, longNames, openResult, fieldProperties, recordProperties, keys:Where({key => key:Candidate}):Select({key => key:Tag}):ToList(), relations)
+                DbcManager.ReplaceTableRegistration(database, NULL, path, tableName, longNames, openResult, fieldProperties, recordProperties, keys:Where({key => key:Candidate}):Select({key => key:Tag}):ToList(), relations)
             ELSE
                 openResult()
             ENDIF
@@ -313,13 +291,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     THROW Error{"Referenced table has no primary key: " + key:ParentTable}
                 ENDIF
             ENDIF
-            VAR path := SqlTableFiles.ResolveDbcTablePath(database, parent, parent:ObjectName)
+            VAR path := DbcManager.ResolveTablePath(database, parent, parent:ObjectName)
             tag := ResolveParentTag(path, tag)
-            VAR properties := DatabasePropertyCollection{}
-            properties:Add(DatabasePropertyType.RelatedChild, key:Tag:ToLowerInvariant())
-            properties:Add(DatabasePropertyType.RelatedTable, parent:ObjectName:ToLowerInvariant())
-            properties:Add(DatabasePropertyType.RelatedTag, tag:ToLowerInvariant())
-            relations:Add(properties)
+            relations:Add(DbcManager.BuildRelationCatalogProperties(key:Tag, parent:ObjectName, tag))
         NEXT
         RETURN relations
 
@@ -338,7 +312,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             NEXT
             IF rdd == NULL
-                opened := DbUseArea(TRUE, "DBFVFP", path, aliasName, TRUE, TRUE)
+                opened := DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, path, aliasName, TRUE, TRUE)
                 IF !opened
                     THROW Error{"Could not open referenced table: " + path}
                 ENDIF
@@ -362,13 +336,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             END TRY
         END TRY
 
-    PRIVATE STATIC METHOD FindRegistrationByPath(database AS DbcDatabase, path AS STRING) AS DbcTable
-        RETURN database:Tables:FirstOrDefault({entry => ;
-            String.Equals(Path.GetFullPath(SqlTableFiles.ResolveDbcTablePath(database, entry, entry:ObjectName)), ;
-                path, StringComparison.OrdinalIgnoreCase)})
-
     PRIVATE STATIC METHOD OpenCreatedTable(table AS FoxCreateTableContext, path AS STRING, aliasName AS STRING) AS VOID
-        IF !DbUseArea(TRUE, "DBFVFP", path, aliasName, FALSE, FALSE)
+        IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, path, aliasName, FALSE, FALSE)
             THROW Error{"Could not reopen " + table:Name}
         ENDIF
         FOR VAR index := 1 TO table:Columns:Count
@@ -410,3 +379,5 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN table
 
 END CLASS
+
+END NAMESPACE

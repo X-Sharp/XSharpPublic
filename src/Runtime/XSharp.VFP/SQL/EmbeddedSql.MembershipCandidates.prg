@@ -225,7 +225,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.MembershipBitmaps)
             System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.MembershipCandidates, candidates:Count)
             System.Threading.Interlocked.Add(REF SqlOptimizationDiagnostics.MembershipScanned, visited:Count)
-        CATCH AS Exception
+        CATCH failure AS Exception
+            IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                THROW
+            ENDIF
             candidates := NULL
         FINALLY
             RestoreRecordPosition(tableRdd, savedRecNo, wasBof, wasEof)

@@ -529,19 +529,21 @@ INTERNAL CLASS SqlSelectSourceSet
     INTERNAL METHOD OpenSource(tableName AS STRING) AS VOID
         IF Used(tableName)
             DbSelectArea(tableName)
-        ELSE
-            TRY
-                IF !FoxEmbeddedSQL.OpenArea(tableName)
-                    THROW Error{"Could not open table: " + tableName}
-                ENDIF
-            FINALLY
-                VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-                IF rdd != NULL
-                    SELF:_openedAreas:Add(rdd)
-                ENDIF
-            END TRY
+            SELF:TableNames:Add(tableName)
+            RETURN
         ENDIF
-        SELF:TableNames:Add(tableName)
+        LOCAL openedAlias := tableName AS STRING
+        TRY
+            IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT openedAlias)
+                THROW Error{"Could not open table: " + tableName}
+            ENDIF
+        FINALLY
+            VAR rdd := SqlWorkarea.TryGetRdd(openedAlias)
+            IF rdd != NULL
+                SELF:_openedAreas:Add(rdd)
+            ENDIF
+        END TRY
+        SELF:TableNames:Add(openedAlias)
         RETURN
 
     INTERNAL METHOD CloseNewlyOpenedSources() AS VOID

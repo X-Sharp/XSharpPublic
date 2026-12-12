@@ -161,13 +161,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             names:Add(name, position)
         ENDIF
         RETURN
-
-    INTERNAL STATIC METHOD ToLegacySchema(fields AS IEnumerable<SqlFieldDefinition>) AS ARRAY
-        LOCAL schema := {} AS ARRAY
-        FOREACH VAR field IN fields
-            AAdd(schema, field:ToLegacy())
-        NEXT
-        RETURN schema
 END CLASS
 
 /// <summary>
@@ -240,21 +233,6 @@ INTERNAL STATIC CLASS SqlTableFiles
     INTERNAL STATIC METHOD ResolveDatabasePath(databaseName AS STRING) AS STRING
         RETURN ResolveFilePath(databaseName, ".DBC")
 
-    INTERNAL STATIC METHOD ResolveDbcTablePath(dbc AS XSharp.RDD.DbcDatabase, ;
-        dbcTable AS XSharp.RDD.DbcTable, fallbackName AS STRING) AS STRING
-        IF dbc == NULL_OBJECT
-            RETURN ResolveTablePath(fallbackName)
-        ENDIF
-        LOCAL dbcDir := Path.GetDirectoryName(dbc:FileName) AS STRING
-        LOCAL tablePath := dbcTable?:Path AS STRING
-        IF String.IsNullOrEmpty(tablePath)
-            RETURN Path.Combine(dbcDir, fallbackName + ".DBF")
-        ENDIF
-        IF !Path.IsPathRooted(tablePath)
-            RETURN Path.Combine(dbcDir, tablePath)
-        ENDIF
-        RETURN tablePath
-
     INTERNAL STATIC METHOD CloseWorkAreasForPath(dbfPath AS STRING) AS VOID
         IF String.IsNullOrWhiteSpace(dbfPath)
             RETURN
@@ -292,15 +270,11 @@ END CLASS
 
 INTERNAL CLASS SqlSuspendedFilterEntry
     INTERNAL WorkArea AS Workarea
-    INTERNAL FilterBlock AS ICodeblock
-    INTERNAL FilterText AS STRING
-    INTERNAL Optimized AS LOGIC
+    INTERNAL SavedFilter AS DbFilterInfo
 
-    INTERNAL CONSTRUCTOR(wa AS Workarea, info AS DbFilterInfo)
+    INTERNAL CONSTRUCTOR(wa AS Workarea, savedFilter AS DbFilterInfo)
         SELF:WorkArea := wa
-        SELF:FilterBlock := info:FilterBlock
-        SELF:FilterText := info:FilterText
-        SELF:Optimized := info:Optimized
+        SELF:SavedFilter := savedFilter
         RETURN
 END CLASS
 
@@ -319,12 +293,11 @@ INTERNAL CLASS SqlFilterSuspensionScope
         LOCAL suspended := NULL AS List<SqlSuspendedFilterEntry>
         FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
             VAR rdd := RuntimeState.Workareas:GetRDD(area)
-            IF rdd IS Workarea VAR wa .AND. wa:FilterInfo != NULL .AND. wa:FilterInfo:Active
+            IF rdd IS Workarea VAR wa .AND. wa:SuspendFilter(OUT VAR savedFilter)
                 IF suspended == NULL
                     suspended := List<SqlSuspendedFilterEntry>{}
                 ENDIF
-                suspended:Add(SqlSuspendedFilterEntry{wa, wa:FilterInfo})
-                wa:FilterInfo:Active := FALSE
+                suspended:Add(SqlSuspendedFilterEntry{wa, savedFilter})
             ENDIF
         NEXT
         RETURN SqlFilterSuspensionScope{suspended}
@@ -334,13 +307,7 @@ INTERNAL CLASS SqlFilterSuspensionScope
             RETURN
         ENDIF
         FOREACH VAR entry IN SELF:_suspendedFilters
-            VAR info := entry:WorkArea:FilterInfo
-            IF info != NULL
-                info:FilterBlock := entry:FilterBlock
-                info:FilterText := entry:FilterText
-                info:Optimized := entry:Optimized
-                info:Active := TRUE
-            ENDIF
+            entry:WorkArea:RestoreFilter(entry:SavedFilter)
         NEXT
         SELF:_suspendedFilters:Clear()
         RETURN
@@ -527,7 +494,9 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
         VAR sourceAlias := SELF:GetSourceAlias(sourceIndex)
         VAR existingRdd := SqlWorkarea.TryGetRdd(tableName)
-        LOCAL collides := claimedNames:Contains(tableName) .OR. ;
+        LOCAL requiresAliasRewrite := existingRdd == NULL .AND. ;
+            (SqlDatabaseAdapter.IsFilePathSpec(tableName) .OR. tableName:IndexOf(c'!') > 0) AS LOGIC
+        LOCAL collides := requiresAliasRewrite .OR. claimedNames:Contains(tableName) .OR. ;
             (existingRdd != NULL .AND. existingRdd:Area > 0 .AND. claimedAreas:Contains(existingRdd:Area)) AS LOGIC
 
         IF !collides
@@ -579,11 +548,11 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 baseRdd:Flush()
                 LOCAL canShare := baseRdd IS Workarea VAR wa .AND. wa:Shared AS LOGIC
                 LOCAL fullPath := (STRING)baseRdd:Info(DBI_FULLPATH, NULL) AS STRING
-                LOCAL driver := IIF(String.IsNullOrEmpty(baseRdd:Driver), "DBFVFP", baseRdd:Driver) AS STRING
+                LOCAL driver := IIF(String.IsNullOrEmpty(baseRdd:Driver), SqlDatabaseAdapter.VfpDriver, baseRdd:Driver) AS STRING
                 LOCAL filterText := "" AS STRING
                 LOCAL copyFilter := TRUE AS LOGIC
                 IF baseRdd IS Workarea VAR filterWa
-                    copyFilter := filterWa:FilterInfo != NULL .AND. filterWa:FilterInfo:Active
+                    copyFilter := filterWa:HasActiveFilter
                 ENDIF
                 IF copyFilter
                     VAR filterObj := baseRdd:Info(DBI_DBFILTER, NULL)
@@ -616,7 +585,8 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 RETURN
             ENDIF
 
-            IF !DbUseArea(TRUE, "DBFVFP", tableName, cloneAlias, TRUE, TRUE) .OR. ;
+            SqlDatabaseAdapter.ResolveSourceSpec(tableName, OUT VAR openPath, OUT VAR _)
+            IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, openPath, cloneAlias, TRUE, TRUE) .OR. ;
                SqlWorkarea.TryGetRdd(cloneAlias) == NULL
                 THROW Error{"Could not open table: " + tableName}
             ENDIF
@@ -635,10 +605,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         TRY
             SqlWorkarea.SelectAreaFast(baseRdd:Area)
             VAR sourceStruct := FoxEmbeddedSQL.ReadSqlSchema(baseRdd)
-            IF !DbCreate(tempPath, FoxEmbeddedSQL.ToLegacySchema(sourceStruct), "DBFVFP", TRUE, cloneAlias)
-                THROW Error{"Could not create temporary snapshot for source: " + baseRdd:Alias}
-            ENDIF
-            VAR cloneRdd := SqlWorkarea.GetRddRequired(cloneAlias, "source snapshot")
+            VAR cloneRdd := SqlDatabaseAdapter.CreateTemporaryCursor(sourceStruct, TRUE, cloneAlias, OUT tempPath)
             FoxEmbeddedSQL.CopyCursorFieldNames(baseRdd, cloneRdd)
             LOCAL fieldCount := baseRdd:FieldCount AS INT
             baseRdd:GoTop()

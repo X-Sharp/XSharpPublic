@@ -327,10 +327,26 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
         ENDDO
         RETURN names
 
-    PUBLIC PROPERTY Count AS INT GET SELF:TableAliases:Count
+    PRIVATE METHOD BuildMergedAliases() AS IDictionary<STRING,STRING>
+        IF SELF:Parent == NULL
+            RETURN SELF:TableAliases
+        ENDIF
+        VAR merged := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
+        LOCAL current := SELF AS SqlAliasScope
+        DO WHILE current != NULL
+            FOREACH VAR entry IN current:TableAliases
+                IF !merged:ContainsKey(entry:Key)
+                    merged[entry:Key] := entry:Value
+                ENDIF
+            NEXT
+            current := current:Parent
+        ENDDO
+        RETURN merged
+
+    PUBLIC PROPERTY Count AS INT GET SELF:BuildMergedAliases():Count
     PUBLIC PROPERTY IsReadOnly AS LOGIC GET TRUE
-    PUBLIC PROPERTY Keys AS ICollection<STRING> GET SELF:TableAliases:Keys
-    PUBLIC PROPERTY Values AS ICollection<STRING> GET SELF:TableAliases:Values
+    PUBLIC PROPERTY Keys AS ICollection<STRING> GET SELF:BuildMergedAliases():Keys
+    PUBLIC PROPERTY Values AS ICollection<STRING> GET SELF:BuildMergedAliases():Values
 
     PUBLIC PROPERTY SELF[key AS STRING] AS STRING
         GET
@@ -364,7 +380,7 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
                String.Equals(resolved, item:Value, StringComparison.OrdinalIgnoreCase)
 
     PUBLIC METHOD CopyTo(targetArray AS KeyValuePair<STRING,STRING>[], arrayIndex AS INT) AS VOID
-        SELF:TableAliases:CopyTo(targetArray, arrayIndex)
+        SELF:BuildMergedAliases():CopyTo(targetArray, arrayIndex)
         RETURN
 
     PUBLIC METHOD Remove(key AS STRING) AS LOGIC
@@ -374,10 +390,10 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
         THROW NotSupportedException{"SqlAliasScope is read-only"}
 
     PUBLIC METHOD GetEnumerator() AS IEnumerator<KeyValuePair<STRING,STRING>>
-        RETURN SELF:TableAliases:GetEnumerator()
+        RETURN SELF:BuildMergedAliases():GetEnumerator()
 
     METHOD IEnumerable.GetEnumerator() AS IEnumerator
-        RETURN SELF:TableAliases:GetEnumerator()
+        RETURN SELF:BuildMergedAliases():GetEnumerator()
 END CLASS
 
 CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
@@ -1052,6 +1068,7 @@ END CLASS
 
 CLASS SqlCastExpressionContext INHERIT SqlExpressionContext
     PROPERTY Expr AS SqlExpressionContext AUTO
+    PROPERTY TargetTypeToken AS XTokenType AUTO
     PROPERTY TargetType AS STRING AUTO
     PROPERTY Width AS INT AUTO
     PROPERTY Precision AS INT AUTO

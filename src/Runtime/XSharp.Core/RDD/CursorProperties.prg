@@ -43,19 +43,24 @@ enum XSharp.RDD.CursorProperty
     member WhereType
 END ENUM
 
-INTERNAL GLOBAL cursorProperties AS Dictionary<STRING, LONG>
+INTERNAL STATIC CLASS CursorPropertyLookup
+    INTERNAL STATIC INITONLY Map AS Dictionary<STRING, LONG>
+    STATIC CONSTRUCTOR()
+        Map := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
+        VAR values := System.Enum.GetValues(typeof(XSharp.RDD.CursorProperty))
+        FOREACH VAR enumvalue IN values
+            VAR name := System.Enum.GetName(typeof(XSharp.RDD.CursorProperty), enumvalue)
+            Map[name] := (LONG) enumvalue
+        NEXT
+        RETURN
+END CLASS
 
 FUNCTION GetCursorProperty(propertyName as STRING) AS LONG
-    IF cursorProperties == NULL
-        cursorProperties := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
-        var values := System.Enum.GetValues(typeof(XSharp.RDD.CursorProperty))
-        FOREACH var enumvalue in values
-            var name := System.Enum.GetName(typeof(XSharp.RDD.CursorProperty), enumvalue)
-            cursorProperties:Add(name, (LONG) enumvalue)
-        NEXT
+    IF String.IsNullOrEmpty(propertyName)
+        RETURN -1
     ENDIF
-    if cursorProperties:TryGetValue(propertyName, out var prop)
-        return prop
+    IF CursorPropertyLookup.Map:TryGetValue(propertyName, OUT VAR prop)
+        RETURN prop
     ENDIF
     RETURN -1
 

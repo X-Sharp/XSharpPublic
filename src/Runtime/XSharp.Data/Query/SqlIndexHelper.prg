@@ -11,6 +11,7 @@ USING XSharp
 USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Query
 
@@ -37,12 +38,41 @@ END CLASS
 /// </summary>
 PUBLIC STATIC CLASS SqlIndexHelper
 
+    PRIVATE STATIC METHOD GetOrderIntDirect(oRdd AS IRdd, nOrdinal AS DWORD) AS LONG
+        VAR info := DbOrderInfo{}
+        VAR raw := oRdd:OrderInfo(nOrdinal, info)
+        IF raw == NULL .AND. info:Result != NULL
+            raw := info:Result
+        ENDIF
+        IF raw == NULL .OR. raw IS DBNull
+            RETURN 0
+        ENDIF
+        RETURN Convert.ToInt32(raw)
+
     PRIVATE STATIC METHOD TryValidateOrderBase(orderNumber AS LONG, allowNotDeletedFilter AS LOGIC, ;
         keyExpression OUT STRING, isNotDeletedFiltered OUT LOGIC) AS LOGIC
         keyExpression := NULL
         isNotDeletedFiltered := FALSE
         IF orderNumber <= 0
             RETURN FALSE
+        ENDIF
+        VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
+        IF oRdd IS IDbIndexCapabilities VAR caps
+            IF !caps:HasCompleteOrderCoverage((INT)orderNumber, allowNotDeletedFilter, OUT isNotDeletedFiltered)
+                RETURN FALSE
+            ENDIF
+            VAR exprInfo := DbOrderInfo{}
+            exprInfo:Order := orderNumber
+            VAR rawExprObj := oRdd:OrderInfo(DBOI_EXPRESSION, exprInfo)
+            IF rawExprObj == NULL .OR. rawExprObj IS DBNull
+                RETURN FALSE
+            ENDIF
+            VAR exprText := rawExprObj:ToString():Trim()
+            IF String.IsNullOrWhiteSpace(exprText)
+                RETURN FALSE
+            ENDIF
+            keyExpression := exprText
+            RETURN TRUE
         ENDIF
         VAR isUnique := (USUAL)DbOrderInfo(DBOI_UNIQUE, "", orderNumber)
         IF !IsNil(isUnique) .AND. !isUnique:IsNull .AND. (LOGIC)isUnique
@@ -92,6 +122,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 result:Add(tok)
             ENDIF
         NEXT
+        SQLParser.PromoteFunctionTokens(result)
         RETURN result
 
     PRIVATE STATIC METHOD UnwrapOuterParens(tokens AS List<XToken>) AS List<XToken>
@@ -139,7 +170,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
         IF opType != XTokenType.NOT .AND. opType != XTokenType.EXCLAMATIONMARK .AND. opType != XTokenType.LOGIC_NOT
             RETURN FALSE
         ENDIF
-        RETURN String.Equals(tokens[1]:Text, "DELETED", StringComparison.OrdinalIgnoreCase) .AND. ;
+        RETURN tokens[1]:Type == XTokenType.FN_DELETED .AND. ;
                tokens[2]:Type == XTokenType.LPAREN .AND. ;
                tokens[3]:Type == XTokenType.RPAREN
 
@@ -161,18 +192,6 @@ PUBLIC STATIC CLASS SqlIndexHelper
             i++
         ENDDO
         RETURN sb:ToString()
-
-    /// <summary>
-    /// Normalizes an index or SQL expression into a whitespace-free uppercase token form,
-    /// stripping optional single-table qualifiers matching tableAlias or tableName.
-    /// </summary>
-    PUBLIC STATIC METHOD CanonicalizeExpressionText(exprText AS STRING, ;
-        tableAlias := NULL AS STRING, tableName := NULL AS STRING) AS STRING
-        VAR tokens := TokenizeMeaningful(exprText)
-        IF tokens:Count == 0
-            RETURN ""
-        ENDIF
-        RETURN CanonicalizeTokens(tokens, tableAlias, tableName)
 
     PRIVATE STATIC METHOD TryExtractLeadingConcatSegment(tokens AS List<XToken>, leadingTokens OUT List<XToken>) AS LOGIC
         leadingTokens := NULL
@@ -197,6 +216,41 @@ PUBLIC STATIC CLASS SqlIndexHelper
         NEXT
         RETURN FALSE
 
+    INTERNAL STATIC METHOD IsFatalOrStorageException(ex AS Exception) AS LOGIC
+        IF ex == NULL
+            RETURN FALSE
+        ENDIF
+        RETURN ex IS RddError .OR. ex IS System.IO.IOException .OR. ;
+               ex IS UnauthorizedAccessException .OR. ex IS OutOfMemoryException .OR. ;
+               ex IS StackOverflowException .OR. ex IS System.Threading.ThreadAbortException
+
+    INTERNAL STATIC METHOD SupportsBinaryKeyOptimization(oRdd AS IRdd) AS LOGIC
+        RETURN oRdd IS IDbIndexCapabilities VAR caps .AND. caps:SupportsBinaryKeyOptimization
+
+    PRIVATE STATIC METHOD CountCallArguments(tokens AS List<XToken>, openParenIndex AS INT) AS INT
+        IF openParenIndex + 1 >= tokens:Count
+            RETURN -1
+        ENDIF
+        IF tokens[openParenIndex + 1]:Type == XTokenType.RPAREN
+            RETURN 0
+        ENDIF
+        LOCAL depth := 1 AS INT
+        LOCAL commas := 0 AS INT
+        FOR LOCAL j := openParenIndex + 1 AS INT TO tokens:Count - 1
+            VAR t := tokens[j]:Type
+            IF t == XTokenType.LPAREN
+                depth++
+            ELSEIF t == XTokenType.RPAREN
+                depth--
+                IF depth == 0
+                    RETURN commas + 1
+                ENDIF
+            ELSEIF t == XTokenType.COMMA .AND. depth == 1
+                commas++
+            ENDIF
+        NEXT
+        RETURN -1
+
     PRIVATE STATIC METHOD AllReferencedFieldsNonNullableNonBinary(tokens AS List<XToken>) AS LOGIC
         VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
         IF oRdd == NULL
@@ -204,26 +258,47 @@ PUBLIC STATIC CLASS SqlIndexHelper
         ENDIF
         FOR LOCAL i := 0 AS INT TO tokens:Count - 1
             VAR tok := tokens[i]
-            IF tok:Type != XTokenType.ID .AND. ;
-               !(tok:Type > XTokenType.FIRST_KEYWORD .AND. tok:Type < XTokenType.LAST_KEYWORD)
+            // Validate function calls (promoted functions or unrecognized UDFs) via pure-function allowlist.
+            IF i + 1 < tokens:Count .AND. tokens[i + 1]:Type == XTokenType.LPAREN .AND. ;
+               (tok:Type:IsFunctionToken() .OR. tok:Type == XTokenType.ID .OR. tok:Type:IsSqlKeyword())
+                IF tok:Type == XTokenType.NOT .OR. tok:Type == XTokenType.AND .OR. tok:Type == XTokenType.OR
+                    LOOP
+                ENDIF
+                LOCAL argCount := CountCallArguments(tokens, i + 1) AS INT
+                IF !SqlFunctionClassification.IsPureFunction(tok:Type, argCount)
+                    RETURN FALSE
+                ENDIF
                 LOOP
             ENDIF
-            // Skip function names (immediately followed by '(')
-            IF i + 1 < tokens:Count .AND. tokens[i + 1]:Type == XTokenType.LPAREN
+            IF tok:Type != XTokenType.ID .AND. !tok:Type:IsSqlKeyword()
                 LOOP
             ENDIF
-            // Skip table alias qualifiers (immediately followed by '.' or '->')
+            // Reject memory-variable (m.) or cross-workarea qualifiers; allow only self-table alias qualifiers.
             IF i + 1 < tokens:Count .AND. ;
                (tokens[i + 1]:Type == XTokenType.DOT .OR. tokens[i + 1]:Type == XTokenType.ALIAS)
+                IF String.Equals(tok:Text, "M", StringComparison.OrdinalIgnoreCase) .OR. ;
+                   !String.Equals(tok:Text, oRdd:Alias, StringComparison.OrdinalIgnoreCase)
+                    RETURN FALSE
+                ENDIF
+                LOOP
+            ENDIF
+            // Ignore logical operator/literal keywords in expressions.
+            IF tok:Type == XTokenType.AND .OR. tok:Type == XTokenType.OR .OR. ;
+               tok:Type == XTokenType.NOT .OR. tok:Type == XTokenType.LOGIC_AND .OR. ;
+               tok:Type == XTokenType.LOGIC_OR .OR. tok:Type == XTokenType.LOGIC_NOT .OR. ;
+               tok:Type == XTokenType.TRUE_CONST .OR. tok:Type == XTokenType.FALSE_CONST .OR. ;
+               tok:Type == XTokenType.NULL
                 LOOP
             ENDIF
             LOCAL fieldPos := oRdd:FieldIndex(tok:Text) AS LONG
-            IF fieldPos > 0
-                VAR fieldInfo := oRdd:GetField(fieldPos)
-                IF fieldInfo != NULL .AND. ;
-                   ((LONG)fieldInfo:Flags & ((LONG)DBFFieldFlags.Nullable | (LONG)DBFFieldFlags.Binary)) != 0
-                    RETURN FALSE
-                ENDIF
+            IF fieldPos <= 0
+                // Unknown identifier (e.g. memory variable or external symbol): index key is not local/immutable.
+                RETURN FALSE
+            ENDIF
+            VAR fieldInfo := oRdd:GetField(fieldPos)
+            IF fieldInfo == NULL .OR. ;
+               ((LONG)fieldInfo:Flags & ((LONG)DBFFieldFlags.Nullable | (LONG)DBFFieldFlags.Binary)) != 0
+                RETURN FALSE
             ENDIF
         NEXT
         RETURN TRUE
@@ -326,12 +401,15 @@ PUBLIC STATIC CLASS SqlIndexHelper
             RETURN NULL
         ENDIF
         TRY
+            IF !SupportsBinaryKeyOptimization(oRdd)
+                RETURN NULL
+            ENDIF
             IF requireUnfilteredWorkarea .AND. IsWorkareaFilterActive(oRdd)
                 RETURN NULL
             ENDIF
             LOCAL bestMatch := NULL AS SqlIndexTagMatch
             LOCAL bestPriority := 0 AS INT
-            LOCAL activeOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
+            LOCAL activeOrder := GetOrderIntDirect(oRdd, DBOI_NUMBER) AS LONG
             IF activeOrder > 0 .AND. ;
                TryMatchOrderCandidate(activeOrder, tableName, canonicalExpr, isSimpleField, ;
                    expectedPrefixWidth, isDeletedExpr, allowNotDeletedFilter, OUT VAR activeCandidate, OUT VAR activePriority)
@@ -341,7 +419,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
                     RETURN bestMatch
                 ENDIF
             ENDIF
-            LOCAL orderCount := (LONG)DbOrderInfo(DBOI_ORDERCOUNT, "", NIL) AS LONG
+            LOCAL orderCount := GetOrderIntDirect(oRdd, DBOI_ORDERCOUNT) AS LONG
             FOR LOCAL orderNumber := 1 AS LONG TO orderCount
                 IF orderNumber == activeOrder
                     LOOP
@@ -358,7 +436,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 ENDIF
             NEXT
             RETURN bestMatch
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN NULL
         FINALLY
             areaScope:Restore()
@@ -373,21 +454,27 @@ PUBLIC STATIC CLASS SqlIndexHelper
         RETURN HasValidKeyCoverage(tagMatch, recordCount)
 
     /// <summary>
-    /// Verifies that the active matched tag has valid key coverage for Rushmore
-    /// candidate generation (complete physical coverage for unfiltered tags;
-    /// active SET DELETED ON and consistent key count for FOR !DELETED() tags).
+    /// Verifies in O(1) via IDbIndexCapabilities (falling back to metadata checks on non-capability RDDs)
+    /// that the active matched tag covers all visible records without scanning index pages.
     /// </summary>
     PUBLIC STATIC METHOD HasValidKeyCoverage(tagMatch AS SqlIndexTagMatch, recordCount AS LONG) AS LOGIC
         IF tagMatch == NULL .OR. tagMatch:OrderNumber <= 0 .OR. recordCount < 0
             RETURN FALSE
         ENDIF
-        IF !tagMatch:IsNotDeletedFiltered
-            RETURN HasCompleteKeyCoverage(tagMatch:OrderNumber, recordCount)
-        ENDIF
-        IF !SetDeleted()
+        IF tagMatch:IsNotDeletedFiltered .AND. !SetDeleted()
             RETURN FALSE
         ENDIF
         TRY
+            VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
+            IF oRdd IS IDbIndexCapabilities VAR caps
+                IF !caps:HasCompleteOrderCoverage((INT)tagMatch:OrderNumber, tagMatch:IsNotDeletedFiltered, OUT VAR isNotDeleted)
+                    RETURN FALSE
+                ENDIF
+                RETURN !tagMatch:IsNotDeletedFiltered .OR. isNotDeleted
+            ENDIF
+            IF !tagMatch:IsNotDeletedFiltered
+                RETURN HasCompleteKeyCoverage(tagMatch:OrderNumber, recordCount)
+            ENDIF
             IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != tagMatch:OrderNumber
                 RETURN FALSE
             ENDIF
@@ -397,37 +484,15 @@ PUBLIC STATIC CLASS SqlIndexHelper
             ENDIF
             LOCAL count := (LONG)keyCount AS LONG
             RETURN count >= 0 .AND. count <= recordCount
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN FALSE
         END TRY
 
     PRIVATE STATIC METHOD IsWorkareaFilterActive(oRdd AS IRdd) AS LOGIC
-        RETURN oRdd IS Workarea VAR workarea .AND. ;
-               workarea:FilterInfo != NULL .AND. workarea:FilterInfo:Active
-
-    /// <summary>
-    /// Returns TRUE when the active order of tableName is a non-unique,
-    /// unfiltered, unscoped simple-field key matching fieldName.
-    /// </summary>
-    PUBLIC STATIC METHOD IsActiveSimpleFieldOrder(tableName AS STRING, fieldName AS STRING, ;
-        requireUnfilteredWorkarea := FALSE AS LOGIC) AS LOGIC
-        IF !SqlWorkAreaScope.TryEnter(tableName, OUT VAR areaScope, OUT VAR oRdd)
-            RETURN FALSE
-        ENDIF
-        TRY
-            VAR orderNumber := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL)
-            IF !IsSimpleFieldOrderNumber(orderNumber, fieldName)
-                RETURN FALSE
-            ENDIF
-            IF requireUnfilteredWorkarea .AND. IsWorkareaFilterActive(oRdd)
-                RETURN FALSE
-            ENDIF
-            RETURN TRUE
-        CATCH AS Exception
-            RETURN FALSE
-        FINALLY
-            areaScope:Restore()
-        END TRY
+        RETURN oRdd IS Workarea VAR workarea .AND. workarea:HasActiveFilter
 
     /// <summary>
     /// Rushmore-style tag discovery: returns the 1-based order number of any open
@@ -440,14 +505,17 @@ PUBLIC STATIC CLASS SqlIndexHelper
             RETURN 0
         ENDIF
         TRY
+            IF !SupportsBinaryKeyOptimization(oRdd)
+                RETURN 0
+            ENDIF
             IF requireUnfilteredWorkarea .AND. IsWorkareaFilterActive(oRdd)
                 RETURN 0
             ENDIF
-            LOCAL activeOrder := (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) AS LONG
+            LOCAL activeOrder := GetOrderIntDirect(oRdd, DBOI_NUMBER) AS LONG
             IF IsSimpleFieldOrderNumber(activeOrder, fieldName)
                 RETURN activeOrder
             ENDIF
-            LOCAL orderCount := (LONG)DbOrderInfo(DBOI_ORDERCOUNT, "", NIL) AS LONG
+            LOCAL orderCount := GetOrderIntDirect(oRdd, DBOI_ORDERCOUNT) AS LONG
             FOR LOCAL orderNumber := 1 AS LONG TO orderCount
                 IF orderNumber == activeOrder
                     LOOP
@@ -457,7 +525,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 ENDIF
             NEXT
             RETURN 0
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN 0
         FINALLY
             areaScope:Restore()
@@ -585,6 +656,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
         IF orderNumber <= 0 .OR. recordCount < 0
             RETURN FALSE
         ENDIF
+        VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
+        IF oRdd IS IDbIndexCapabilities VAR caps
+            RETURN caps:HasCompleteOrderCoverage((INT)orderNumber, FALSE, OUT VAR _)
+        ENDIF
         LOCAL savedDeleted := SetDeleted() AS LOGIC
         TRY
             SetDeleted(FALSE)
@@ -596,7 +671,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 RETURN FALSE
             ENDIF
             RETURN (LONG)keyCount == recordCount
-        CATCH AS Exception
+        CATCH ex AS Exception
+            IF IsFatalOrStorageException(ex)
+                THROW
+            ENDIF
             RETURN FALSE
         FINALLY
             SetDeleted(savedDeleted)

@@ -59,8 +59,7 @@ PARTIAL CLASS SQLParser
             VAR key := FoxKeyContext{}
             key:Expression := fkExpr:ToString():Trim()
             key:Tag := childTag:Text
-            IF SELF:Matches(XTokenType.ID) .AND. SELF:Lt1:Text:Equals("NODUP", StringComparison.OrdinalIgnoreCase)
-                SELF:Consume()
+            IF SELF:TryPromote(OUT VAR _, XTokenType.NODUP)
                 key:NoDup := TRUE
             ENDIF
             IF !SELF:ParseKeyCollation(OUT VAR collation)
@@ -102,8 +101,10 @@ PARTIAL CLASS SQLParser
 
     PRIVATE METHOD ParseAutoIncrementInteger(value OUT LONG) AS LOGIC
         LOCAL signText := "" AS STRING
-        IF SELF:Matches(XTokenType.PLUS) .OR. SELF:Matches(XTokenType.MINUS)
-            signText := SELF:ConsumeAndGet():Text
+        IF SELF:Expect(XTokenType.MINUS)
+            signText := "-"
+        ELSE
+            SELF:Expect(XTokenType.PLUS)
         ENDIF
         value := 0
         RETURN SELF:ExpectAndGet(XTokenType.NUMERIC_CONST, OUT VAR number) .AND. ;
@@ -504,10 +505,7 @@ PARTIAL CLASS SQLParser
             SELF:SetError("Expected CREATE", SELF:Lt1)
             RETURN FALSE
         ENDIF
-        IF SELF:Matches(XTokenType.ID) .AND. ;
-           SELF:Lt1:Text:Equals("SQL", StringComparison.OrdinalIgnoreCase)
-            SELF:Consume()
-        ENDIF
+        SELF:TryPromote(OUT VAR _, XTokenType.SQL)
         IF !SELF:Expect(XTokenType.VIEW)
             SELF:SetError("Expected VIEW", SELF:Lt1)
             RETURN FALSE
@@ -519,12 +517,10 @@ PARTIAL CLASS SQLParser
         stmt:Name := viewName
 
         DO WHILE !SELF:Eoi() .AND. !SELF:Eos() .AND. !SELF:Matches(XTokenType.AS)
-            VAR optionToken := SELF:ConsumeAndGet()
-            IF optionToken:Type == XTokenType.ID .AND. ;
-               (optionToken:Text:Equals("REMOTE", StringComparison.OrdinalIgnoreCase) .OR. ;
-                optionToken:Text:Equals("CONNECTION", StringComparison.OrdinalIgnoreCase) .OR. ;
-                optionToken:Text:Equals("SHARE", StringComparison.OrdinalIgnoreCase))
+            IF SELF:TryPromote(OUT VAR _, XTokenType.REMOTE, XTokenType.CONNECTION, XTokenType.SHARE)
                 stmt:HasUnsupportedRemoteOptions := TRUE
+            ELSE
+                SELF:Consume()
             ENDIF
         ENDDO
 

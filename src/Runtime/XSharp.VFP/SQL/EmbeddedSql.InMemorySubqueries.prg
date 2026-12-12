@@ -96,7 +96,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 TRY
                     valuePlan := SqlExpressionExecutor.CompileValue(projExpr, evalContext)
-                CATCH AS Exception
+                CATCH failure AS Exception
+                    IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                        THROW
+                    ENDIF
                     RETURN FALSE
                 END TRY
             ELSE
@@ -116,13 +119,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     VAR groupEvalContext := SqlExpressionEvaluationContext{aliasScope, NULL, NULL, groupScope, inheritedNulls}
                     TRY
                         valuePlan := SqlExpressionExecutor.CompileValue(projExpr, groupEvalContext)
-                    CATCH AS Exception
+                    CATCH failure AS Exception
+                        IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                            THROW
+                        ENDIF
                         RETURN FALSE
                     END TRY
                 ELSE
                     TRY
                         valuePlan := SqlExpressionExecutor.CompileValue(projExpr, evalContext)
-                    CATCH AS Exception
+                    CATCH failure AS Exception
+                        IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                            THROW
+                        ENDIF
                         RETURN FALSE
                     END TRY
                 ENDIF
@@ -137,8 +146,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF query:WhereClause != NULL
             TRY
                 wherePlan := SqlExpressionExecutor.CompilePredicate(query:WhereClause, evalContext)
-            CATCH AS Exception
-                IF kind == SqlInMemorySubqueryKind.Exists
+            CATCH failure AS Exception
+                IF kind == SqlInMemorySubqueryKind.Exists .OR. SqlIndexHelper.IsFatalOrStorageException(failure)
                     THROW
                 ENDIF
                 RETURN FALSE

@@ -44,7 +44,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 hasForCond := FALSE
             ENDIF
             SELF:Candidate := createInfo:Candidate
-            IF SELF:Candidate .AND. !String.IsNullOrEmpty(createInfo:Collation) .AND. createInfo:Collation != "MACHINE"
+            IF SELF:Candidate .AND. !String.IsNullOrEmpty(createInfo:Collation) .AND. ;
+               !String.Equals(createInfo:Collation, "MACHINE", StringComparison.OrdinalIgnoreCase)
                 SELF:_Collation := VfpCollation{createInfo:Collation, SELF:_oRdd:Header:CodePage:ToCodePage()}
             ENDIF
             SELF:_KeyExpr := createInfo:Expression

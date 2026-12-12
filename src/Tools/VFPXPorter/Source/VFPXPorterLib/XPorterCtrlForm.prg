@@ -1530,7 +1530,7 @@ BEGIN NAMESPACE VFPXPorterLib
                         LOCAL flags AS INT
                         accessors:TryGetValue( userDefItem:Name, OUT flags )
                         declaration:Append( PropertyAccessors.PropertyDeclaration( userDefItem:Modifier:ToString(), userDefItem:Name, ;
-                            userDefItem:InferredType, _AND( flags, 1 ) != 0, _AND( flags, 2 ) != 0, userDefItem:Help ) )
+                            UserDefinition.ValueType, _AND( flags, 1 ) != 0, _AND( flags, 2 ) != 0, userDefItem:Help ) )
                         declaration:Append( Environment.NewLine )
                         ownProps:Add( userDefItem:Name )
                     ELSEIF userDefItem:Kind == UserDefinition.ItemKind.FieldArray
@@ -1553,7 +1553,7 @@ BEGIN NAMESPACE VFPXPorterLib
                 VAR hasAssign := _AND( accessor:Value, 2 ) != 0
                 IF inherited:TryGetValue( accessor:Key, OUT VAR parentProp )
                     declaration:Append( PropertyAccessors.OverrideDeclaration( parentProp:Modifier:ToString(), parentProp:Name, ;
-                        parentProp:InferredType, hasAccess, hasAssign ) )
+                        UserDefinition.ValueType, hasAccess, hasAssign ) )
                     declaration:Append( Environment.NewLine )
                 ELSEIF natives != NULL .AND. natives:TryGetValue( accessor:Key, OUT VAR nativeType )
                     // Native property of the runtime class (e.g. ReportListener.QuietMode): the first exported class

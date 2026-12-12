@@ -73,6 +73,10 @@ FUNCTION Sys(nSetting, uNewValue, uContextParam3) AS USUAL CLIPPER
         retVal := __GetEnv("TEMP")
 
 
+    CASE 2600 // Read (or write) nLength bytes of memory at an address: SYS(2600, nAddress, nLength [, cNewString])
+        // VFP byte string: one character per byte, Windows code page (as STRCONV and the DLL calls)
+        retVal := __Sys2600(uNewValue, uContextParam3, IIF(PCount() > 3, _GetFParam(4), NIL))
+
     CASE 3050 // Set the foreground or background buffer memory size
         // Try to set a value
         IF !IsNil(uNewValue)
@@ -92,6 +96,34 @@ FUNCTION Sys(nSetting, uNewValue, uContextParam3) AS USUAL CLIPPER
         THROW NotImplementedException{}
     END SWITCH
     RETURN retVal
+
+INTERNAL FUNCTION __Sys2600(nAddress AS USUAL, nLength AS USUAL, cNewString AS USUAL) AS STRING
+    IF ! IsNumeric(nAddress) .OR. ! IsNumeric(nLength)
+        THROW Error.ArgumentError(__FUNCTION__, nameof(nAddress), "SYS(2600) needs a numeric address and length")
+    ENDIF
+    LOCAL nLen := (INT) nLength AS INT
+    IF nLen < 0
+        THROW Error.ArgumentError(__FUNCTION__, nameof(nLength), "The length cannot be negative")
+    ENDIF
+    // A VFP address is a number: in a 32-bit process it can be above 2 GB (stored as an unsigned value)
+    LOCAL nAddr := (INT64) nAddress AS INT64
+    LOCAL pMemory AS IntPtr
+    IF IntPtr.Size == 4
+        pMemory := IntPtr{ UNCHECKED( (INT) nAddr ) }
+    ELSE
+        pMemory := IntPtr{ nAddr }
+    ENDIF
+    LOCAL enc := System.Text.Encoding.GetEncoding(IIF(XSharp.RuntimeState.WinCodePage == 0, 1252, XSharp.RuntimeState.WinCodePage)) AS System.Text.Encoding
+    IF IsString(cNewString)
+        // Write: the first nLength bytes of the string; the result is the string written
+        LOCAL abNew := enc:GetBytes((STRING) cNewString) AS BYTE[]
+        LOCAL nWrite := Math.Min(nLen, abNew:Length) AS INT
+        System.Runtime.InteropServices.Marshal.Copy(abNew, 0, pMemory, nWrite)
+        RETURN enc:GetString(abNew, 0, nWrite)
+    ENDIF
+    LOCAL abData := BYTE[]{ nLen } AS BYTE[]
+    System.Runtime.InteropServices.Marshal.Copy(pMemory, abData, 0, nLen)
+    RETURN enc:GetString(abData)
 
 INTERNAL FUNCTION __GetEnv(cVariableName AS STRING) AS STRING
     LOCAL cRetVal AS STRING

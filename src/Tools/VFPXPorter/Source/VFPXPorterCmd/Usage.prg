@@ -53,6 +53,7 @@ FUNCTION Usage AS VOID
 	Console.WriteLine("  -removeSet           / -no...   Remove Set_ prefix from event handlers.   [true]")
 	Console.WriteLine("  -expandWithEndWith   / -no...   Expand WITH...ENDWITH (nested WITH fix).  [false]")
 	Console.WriteLine("  -expandElif          / -no...   Rewrite #ELIF as #ELSE + #IF (X# has none). [true]")
+	Console.WriteLine("  -disableFunctionIf   / -no...   #IF calling a function becomes #IF .F.     [true]")
 	Console.WriteLine("  -nameUDF             / -no...   Use XPorter-built name for UDF methods.   [false]")
 	Console.WriteLine("  -modifier:""<mod>""               Field modifier: PUBLIC (default) | PROTECTED | PRIVATE.")
 	Console.WriteLine("  -classNamePrefix:""<prefix>""     Prefix added to every exported class name (default: empty).")

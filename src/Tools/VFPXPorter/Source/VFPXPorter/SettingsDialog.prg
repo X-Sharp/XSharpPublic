@@ -79,6 +79,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:iniSettings:GenerateOnlyHandledEvent := SELF:checkGenerateOnlyHandledEvent:Checked
             SELF:iniSettings:ExpandWithEndWith := SELF:checkExpandWithEndWith:Checked
             SELF:iniSettings:ExpandElif := SELF:checkExpandElif:Checked
+            SELF:iniSettings:DisableFunctionIf := SELF:checkDisableFunctionIf:Checked
 
             SELF:iniSettings:SeparateLibraryProjects := SELF:checkLibraryAsProject:Checked
             SELF:iniSettings:PlaceSolutionInSameDirectory := SELF:checkSlnWithProject:Checked
@@ -139,6 +140,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:checkGenerateOnlyHandledEvent:Checked := SELF:iniSettings:GenerateOnlyHandledEvent
             SELF:checkExpandWithEndWith:Checked := SELF:iniSettings:ExpandWithEndWith
             SELF:checkExpandElif:Checked := SELF:iniSettings:ExpandElif
+            SELF:checkDisableFunctionIf:Checked := SELF:iniSettings:DisableFunctionIf
 
             SELF:checkLibraryAsProject:Checked := SELF:iniSettings:SeparateLibraryProjects
             SELF:checkSlnWithProject:Checked := SELF:iniSettings:PlaceSolutionInSameDirectory

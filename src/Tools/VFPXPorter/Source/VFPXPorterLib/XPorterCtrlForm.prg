@@ -1261,7 +1261,7 @@ BEGIN NAMESPACE VFPXPorterLib
             VAR genFolder := Path.GetDirectoryName( genFile )
             VAR source := Path.Combine( Path.GetDirectoryName( SELF:Settings:ItemsPath ), includeFile )
             IF SELF:Headers == NULL
-                SELF:Headers := HeaderFiles{}{ ExpandElif := SELF:Settings:ExpandElif }
+                SELF:Headers := HeaderFiles{}{ ExpandElif := SELF:Settings:ExpandElif, DisableFunctionIf := SELF:Settings:DisableFunctionIf }
             ENDIF
             VAR header := SELF:Headers:Export( source, Path.Combine( genFolder, Path.GetFileName( includeFile ) ) )
             // Headers copied just now belong to the project of this file

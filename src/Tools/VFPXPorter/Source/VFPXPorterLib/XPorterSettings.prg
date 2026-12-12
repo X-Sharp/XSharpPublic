@@ -252,6 +252,7 @@ CLASS XPorterSettings
         SELF:SeparateLibraryProjects := TRUE // Separate ClassLibrary projects by default
         SELF:ExpandWithEndWith := FALSE
         SELF:ExpandElif := TRUE // X# has no #ELIF
+        SELF:DisableFunctionIf := TRUE // X# #IF cannot call functions
         SELF:SolutionName := ""
         SELF:ProjectFormat := ProjectFormat.Classic
         SELF:TargetFramework := XPorterSettings.DefaultTargetFramework
@@ -510,6 +511,10 @@ CLASS XPorterSettings
 	/// (and one more #ENDIF at the end of the block). In code and in the copied header files.
 	/// </summary>
 	PROPERTY ExpandElif AS LOGIC AUTO
+	/// <summary>
+	/// A #IF whose condition calls a function (VFP evaluates it when compiling, e.g. #IF "4" $ OS()) becomes #IF .F.
+	/// </summary>
+	PROPERTY DisableFunctionIf AS LOGIC AUTO
 
 	PRIVATE STATIC _ClassNamePrefix := String.Empty AS STRING
 	/// <summary>

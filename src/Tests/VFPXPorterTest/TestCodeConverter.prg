@@ -203,5 +203,31 @@ RELEASE This
 			Assert.AreEqual( "#IF A|#ENDIF|#ELIF B", String.Join( "|", other ) )
 			RETURN
 
+		// #IF calling a function: X# cannot evaluate it, it becomes #IF .F. with the original condition in a comment
+		[TestMethod];
+		[TestCategory("CodeConverter tests")];
+		METHOD CheckDisableFunctionIf() AS VOID  STRICT
+			VAR lines := List<STRING>{ <STRING>{ ;
+				e"#if(\"4\" $ OS())", ;
+				"   #IF VERSION(5) >= 900  && comment", ;
+				"#IF OUTPUTXML = 0", ;
+				"#IF A AND (B = 1) .OR. NOT (C)", ;
+				e"#IF \"x(\" $ MODE", ;
+				"#IFDEF FOO", ;
+				"#define X OS()", ;
+				"x = OS()" } }
+			Assert.AreEqual( 2, CodeConverter.DisableFunctionIf( lines ) )
+			VAR expected := <STRING>{ ;
+				e"#if .F.  // VFPXPorter: was #if(\"4\" $ OS())", ;
+				"   #IF .F.  // VFPXPorter: was #IF VERSION(5) >= 900  && comment", ;
+				"#IF OUTPUTXML = 0", ;
+				"#IF A AND (B = 1) .OR. NOT (C)", ;
+				e"#IF \"x(\" $ MODE", ;
+				"#IFDEF FOO", ;
+				"#define X OS()", ;
+				"x = OS()" }
+			Assert.AreEqual( String.Join( "|", expected ), String.Join( "|", lines ) )
+			RETURN
+
 	END CLASS
 END NAMESPACE

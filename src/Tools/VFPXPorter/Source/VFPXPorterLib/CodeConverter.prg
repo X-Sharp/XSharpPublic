@@ -24,6 +24,7 @@ BEGIN NAMESPACE VFPXPorterLib
 		PRIVATE _convertStatementOnlyIfLast AS LOGIC
 		PRIVATE _expandWithEndWith AS LOGIC
 		PRIVATE _expandElif AS LOGIC
+		PRIVATE _disableFunctionIf AS LOGIC
 		PRIVATE _lineContent AS SortedDictionary<INT,STRING>
 
 
@@ -41,13 +42,14 @@ BEGIN NAMESPACE VFPXPorterLib
 		PROPERTY AliasTypeCollisions AS List<STRING> AUTO
 
 
-		CONSTRUCTOR( ko AS LOGIC, cvtThisObject AS LOGIC, cvtStatement AS LOGIC, cvtOnlyIfLast AS LOGIC, expandWith := TRUE AS LOGIC, expandElif := TRUE AS LOGIC )
+		CONSTRUCTOR( ko AS LOGIC, cvtThisObject AS LOGIC, cvtStatement AS LOGIC, cvtOnlyIfLast AS LOGIC, expandWith := TRUE AS LOGIC, expandElif := TRUE AS LOGIC, disableFunctionIf := TRUE AS LOGIC )
 			SELF:_keepOriginal := ko
 			SELF:_convertThisObject := cvtThisObject
 			SELF:_convertStatement := cvtStatement
 			SELF:_convertStatementOnlyIfLast := cvtOnlyIfLast
 			SELF:_expandWithEndWith := expandWith
 			SELF:_expandElif := expandElif
+			SELF:_disableFunctionIf := disableFunctionIf
 			// We will store the line Number where we need to add comments
 			// These are sorted in Reverse Order ( Greatest -> Lowest )
 			SELF:_lineContent := SortedDictionary<INT,STRING>{ ReverseInt{} }
@@ -80,6 +82,9 @@ BEGIN NAMESPACE VFPXPorterLib
 			//
 			IF SELF:_expandElif
 				CodeConverter.ExpandElif( SELF:Source )
+			ENDIF
+			IF SELF:_disableFunctionIf
+				CodeConverter.DisableFunctionIf( SELF:Source )
 			ENDIF
 			IF SELF:_expandWithEndWith
 				SELF:ExpandWithEndWith()
@@ -116,6 +121,9 @@ BEGIN NAMESPACE VFPXPorterLib
 			IF SELF:_expandElif
 				CodeConverter.ExpandElif( SELF:Source )
 			ENDIF
+			IF SELF:_disableFunctionIf
+				CodeConverter.DisableFunctionIf( SELF:Source )
+			ENDIF
 			IF SELF:_expandWithEndWith
 				SELF:ExpandWithEndWith()
 			ENDIF
@@ -139,6 +147,9 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:Source := ReadSource(sourceCode)
 			IF SELF:_expandElif
 				CodeConverter.ExpandElif( SELF:Source )
+			ENDIF
+			IF SELF:_disableFunctionIf
+				CodeConverter.DisableFunctionIf( SELF:Source )
 			ENDIF
 			IF SELF:_expandWithEndWith
 				SELF:ExpandWithEndWith()
@@ -538,6 +549,37 @@ BEGIN NAMESPACE VFPXPorterLib
 
 		// Returns TRUE when 'text' starts with 'keyword' (case-insensitive) at a word boundary,
 		// i.e. the character after the keyword is not a letter, digit, or underscore.
+		/// <summary>
+		/// VFP evaluates #IF conditions when compiling, including function calls such as #IF "4" $ OS();
+		/// the X# preprocessor only knows defines and literals. Such a #IF becomes #IF .F. (as VFP 9 does with
+		/// this OS() test on current Windows), with the original condition in a comment, and a warning is logged.
+		/// </summary>
+		/// <returns>The number of #IF lines that were changed.</returns>
+		PUBLIC STATIC METHOD DisableFunctionIf( lines AS IList<STRING> ) AS INT
+			LOCAL changed := 0 AS INT
+			FOR VAR i := 0 TO lines:Count - 1
+				VAR line := lines[i]
+				VAR text := IIF( line == NULL, "", line:TrimStart() )
+				IF ! text:StartsWith( "#" )
+					LOOP
+				ENDIF
+				VAR directive := "#" + text:Substring( 1 ):TrimStart()
+				IF ! StartsWithKeyword( directive, "#IF" )
+					LOOP
+				ENDIF
+				VAR condition := directive:Substring( 3 )
+				// a name followed by "(", outside the string literals (AND, OR and NOT are operators)
+				VAR withoutStrings := System.Text.RegularExpressions.Regex.Replace( condition, e"\"[^\"]*\"|'[^']*'", "" )
+				IF System.Text.RegularExpressions.Regex.IsMatch( withoutStrings, "\b(?!(?:AND|OR|NOT)\b)[A-Za-z_][A-Za-z0-9_]*\s*\(", System.Text.RegularExpressions.RegexOptions.IgnoreCase )
+					VAR indent := line:Substring( 0, line:Length - text:Length )
+					VAR keyword := directive:Substring( 0, 3 )
+					lines[i] := indent + keyword + " .F.  // VFPXPorter: was " + text:TrimEnd()
+					XPorterLogger.Instance:Warning( "#IF with a function call (X# cannot evaluate it) changed to #IF .F.: " + text:Trim() )
+					changed++
+				ENDIF
+			NEXT
+			RETURN changed
+
 		PRIVATE STATIC METHOD StartsWithKeyword(text AS STRING, keyword AS STRING) AS LOGIC
 			IF text:Length < keyword:Length
 				RETURN FALSE

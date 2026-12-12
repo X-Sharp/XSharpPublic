@@ -368,7 +368,7 @@ BEGIN NAMESPACE VFPXPorterLib
 
                 // Header files first: the code exported next includes them (#INCLUDE in code,
                 // per-class include file of the VCX/SCX records), and finds them through this registry
-                VAR headers := HeaderFiles{}{ ExpandElif := SELF:Settings:ExpandElif }
+                VAR headers := HeaderFiles{}{ ExpandElif := SELF:Settings:ExpandElif, DisableFunctionIf := SELF:Settings:DisableFunctionIf }
                 FOREACH header AS ProjectItem IN SELF:Project:Headers
                     VAR headerName := header:Name:Trim( <CHAR>{ c' ', c'\0' } )
                     VAR output := SELF:ComputeItemOutputFolder( headerName, "Code" )
@@ -481,7 +481,7 @@ BEGIN NAMESPACE VFPXPorterLib
                                     // LOCAL aliasTypeCollisions AS List<STRING>
                                     // aliasTypeCollisions := JsonConvert.DeserializeObject<List<STRING>>( File.ReadAllText(XPorterSettings.AliasTypeCollisionsFile) )
                                     // Now, copy
-                                    VAR converter := CodeConverter{ SELF:Settings:KeepOriginal, FALSE, SELF:Settings:ConvertStatement, SELF:Settings:ConvertStatementOnlyIfLast, SELF:Settings:ExpandWithEndWith, SELF:Settings:ExpandElif }
+                                    VAR converter := CodeConverter{ SELF:Settings:KeepOriginal, FALSE, SELF:Settings:ConvertStatement, SELF:Settings:ConvertStatementOnlyIfLast, SELF:Settings:ExpandWithEndWith, SELF:Settings:ExpandElif, SELF:Settings:DisableFunctionIf }
                                     converter:Statements := sttmnts
                                     converter:ColorProperties := colorProps
                                     // converter:AliasTypeCollisions := aliasTypeCollisions

@@ -30,6 +30,8 @@ CLASS HeaderFiles
 
     /// <summary>Rewrite #ELIF as #ELSE + #IF in the copied headers (XPorterSettings.ExpandElif).</summary>
     PROPERTY ExpandElif AS LOGIC AUTO := TRUE
+    /// <summary>#IF calling a function becomes #IF .F. in the copied headers (XPorterSettings.DisableFunctionIf).</summary>
+    PROPERTY DisableFunctionIf AS LOGIC AUTO := TRUE
     // Output files created since the last TakeNewFiles()
     PRIVATE _newFiles AS List<STRING>
 
@@ -88,6 +90,9 @@ CLASS HeaderFiles
         VAR output := List<STRING>{ lines }
         IF SELF:ExpandElif
             CodeConverter.ExpandElif( output )
+        ENDIF
+        IF SELF:DisableFunctionIf
+            CodeConverter.DisableFunctionIf( output )
         ENDIF
         Directory.CreateDirectory( targetFolder )
         File.WriteAllLines( target, output, UTF8Encoding{ TRUE } )

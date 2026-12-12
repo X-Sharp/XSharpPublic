@@ -162,6 +162,12 @@ namespace XSharp.Syntax.Bridge
         /// because the expressions are a separated list without a node of their own.
         /// </summary>
         ExpressionList,
+
+        /// <summary>
+        /// The value inside a literal or a usual type name used as an expression (<c>literalValue</c>, <c>parserLiteralValue</c>,
+        /// <c>usualTypeName</c>): built from the literal or type keyword node, like the primary around it.
+        /// </summary>
+        Value,
     }
 
     /// <summary>

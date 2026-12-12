@@ -4306,7 +4306,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             context.Put(CreateObject(ArrayType, MakeArgumentList(MakeArgument(expr))));
 
         }
-        public override void ExitLiteralValue([NotNull] XP.LiteralValueContext context)
+        protected override void PutLiteralValue(XP.LiteralValueContext context, IToken token)
         {
             string[] args;
 
@@ -4314,7 +4314,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // Or add a cast to help overload resolution
             ArgumentSyntax arg0, arg1, arg2;
             ExpressionSyntax expr = null;
-            switch (context.Token.Type)
+            switch (token.Type)
             {
                 case XP.NIL:
                     expr = GenerateNIL();
@@ -4341,13 +4341,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     expr = MakeDefault(SymbolType);
                     break;
                 case XP.BINARY_CONST:
-                    base.ExitLiteralValue(context);
+                    base.PutLiteralValue(context, token);
                     expr = context.Get<ExpressionSyntax>();
                     expr = CreateObject(BinaryType, MakeArgumentList(MakeArgument(expr)));
 
                     break;
                 case XP.DATE_CONST:
-                    var elements = DecodeDateConst(context.Token.Text);
+                    var elements = DecodeDateConst(token.Text);
                     if (elements != null)
                     {
                         arg0 = MakeArgument(GenerateLiteral(elements[0]));
@@ -4360,13 +4360,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // case XP.DATETIME_CONST:
                 case XP.SYMBOL_CONST:
                     // call helper method that will create a symbol for the symboltable
-                    expr = GenerateLiteralSymbol(context.Token.Text);
+                    expr = GenerateLiteralSymbol(token.Text);
                     break;
                 case XP.REAL_CONST:
-                    var text = context.Token.Text;
+                    var text = token.Text;
                     if (text[0] == '$')
                     {
-                        var dec = GenerateLiteral(context.Start, context);
+                        var dec = GenerateLiteral(token, context);
                         if (!(CurrentEntity is XP.VodefineContext))
                         {
                             arg0 = MakeArgument(dec);
@@ -4387,7 +4387,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             if (args.Length == 2)
                             {
                                 int dec = args[1].Length;
-                                arg0 = MakeArgument(GenerateLiteral(context.Token, context));
+                                arg0 = MakeArgument(GenerateLiteral(token, context));
                                 arg1 = MakeArgument(GenerateLiteral("0", 0));
                                 arg2 = MakeArgument(GenerateLiteral(dec.ToString(), dec));
                                 expr = CreateObject(FloatType, MakeArgumentList(arg0, arg1, arg2));
@@ -4401,13 +4401,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 context.Put(expr);
                 return;
             }
-            base.ExitLiteralValue(context);
+            base.PutLiteralValue(context, token);
         }
-        public override void ExitParserLiteralValue([NotNull] XP.ParserLiteralValueContext context)
+        protected override void PutParserLiteralValue(XP.ParserLiteralValueContext context, string sourceText, bool hasHours)
         {
-            if (context.Hours == null)
+            if (!hasHours)
             {
-                var elements = DecodeDateConst(context.SourceText);
+                var elements = DecodeDateConst(sourceText);
                 if (elements != null)
                 {
                     var arg0 = MakeArgument(GenerateLiteral(elements[0]));
@@ -4418,7 +4418,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     return;
                 }
             }
-            base.ExitParserLiteralValue(context);
+            base.PutParserLiteralValue(context, sourceText, hasHours);
         }
 
         #endregion

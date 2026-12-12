@@ -219,8 +219,11 @@ namespace XSharp.Syntax.Bridge
             {
                 case LiteralExpressionSyntax lit when s_literal.Contains(TypeOf(lit.Token)):
                     {
+                        // the literalExpression and its literalValue are both built from the literal node
+                        int at = _pos;
                         var (outer, inner) = Primary<XP.LiteralExpressionContext>(parent);
-                        var lv = Enter<XP.LiteralValueContext>(inner);
+                        var lv = Child(Origin(Enter<XP.LiteralValueContext>(inner), lit, at), lit, at, XsRole.Value);
+                        Origin(inner, lv.XsOrigin!);
                         lv.Token = Match(lv, lit.Token);
                         inner.Literal = Exit(lv);
                         return Done(outer, inner);
@@ -229,8 +232,10 @@ namespace XSharp.Syntax.Bridge
                     {
                         // parserLiteralValue: Year=INT_CONST DOT Month=INT_CONST DOT Day=INT_CONST
                         //   | LCURLY EXP Year MINUS Month MINUS Day (Hours (COLON Minutes (COLON Seconds)?)?)? .*? RCURLY
+                        int at = _pos;
                         var (outer, inner) = Primary<XP.ParserLiteralExpressionContext>(parent);
-                        var lv = Enter<XP.ParserLiteralValueContext>(inner);
+                        var lv = Child(Origin(Enter<XP.ParserLiteralValueContext>(inner), pl, at), pl, at, XsRole.Value);
+                        Origin(inner, lv.XsOrigin!);
                         var t = pl.Tokens;
                         var m = new List<IToken>();
                         foreach (var token in t)
@@ -491,8 +496,11 @@ namespace XSharp.Syntax.Bridge
             }
             if (s_nativeType.Contains(type) || s_xbaseType.Contains(type))
             {
+                // the usualTypeNameExpression and its usualTypeName are both built from the type keyword's node
+                int at = _pos;
                 var (outer, inner) = Primary<XP.UsualTypeNameExpressionContext>(parent);
-                var utn = Enter<XP.UsualTypeNameContext>(inner);
+                var utn = Child(Origin(Enter<XP.UsualTypeNameContext>(inner), node, at), node, at, XsRole.Value);
+                Origin(inner, utn.XsOrigin!);
                 if (s_nativeType.Contains(type))
                 {
                     utn.NativeType = NativeType(utn, token);

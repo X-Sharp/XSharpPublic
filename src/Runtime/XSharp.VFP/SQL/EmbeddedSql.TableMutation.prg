@@ -19,22 +19,19 @@ USING System.Text
 BEGIN NAMESPACE XSharp.VFP
 
 INTERNAL CLASS SqlTableFileSwap
-    INTERNAL OldFile AS STRING
-    INTERNAL OldMemo AS STRING
-    INTERNAL OldCdx AS STRING
-    INTERNAL NewFile AS STRING
-    INTERNAL NewMemo AS STRING
-    INTERNAL NewCdx AS STRING
-    INTERNAL BackupFile AS STRING
-    INTERNAL BackupMemo AS STRING
-    INTERNAL BackupCdx AS STRING
-    INTERNAL OriginalMoved AS LOGIC
-    INTERNAL MemoMoved AS LOGIC
-    INTERNAL CdxMoved AS LOGIC
-    INTERNAL ReplacementInstalled AS LOGIC
-    INTERNAL ReplacementMemoInstalled AS LOGIC
-    INTERNAL ReplacementCdxInstalled AS LOGIC
+    INTERNAL PROPERTY OldFile AS STRING GET SELF:_files[1]:Target
+    INTERNAL PROPERTY OldMemo AS STRING GET SELF:_files[2]:Target
+    INTERNAL PROPERTY OldCdx AS STRING GET SELF:_files[3]:Target
+    INTERNAL PROPERTY NewFile AS STRING GET SELF:_files[1]:Stage
+    INTERNAL PROPERTY NewCdx AS STRING GET SELF:_files[3]:Stage
+    PRIVATE INITONLY _files AS SqlMutationFile[]
     INTERNAL Committed AS LOGIC
+    [ThreadStatic];
+    INTERNAL STATIC Fault := NULL AS Action<STRING, STRING>
+
+    INTERNAL STATIC METHOD Check(operation AS STRING, path AS STRING) AS VOID
+        Fault?:Invoke(operation, path)
+        RETURN
 
     INTERNAL CONSTRUCTOR(oldFile AS STRING, memoExt AS STRING, uniqueToken AS STRING, stagedPrefix := "_SQLALT" AS STRING)
         LOCAL directory := Path.GetDirectoryName(oldFile) AS STRING
@@ -42,92 +39,130 @@ INTERNAL CLASS SqlTableFileSwap
         LOCAL tempBase := Path.Combine(directory, stagedPrefix + uniqueToken) AS STRING
         LOCAL backupBase := Path.Combine(directory, "_SQLBAK" + uniqueToken) AS STRING
 
-        SELF:OldFile := oldFile
-        SELF:OldMemo := Path.ChangeExtension(oldFile, memoExt)
-        SELF:OldCdx := Path.ChangeExtension(oldFile, ".CDX")
-        SELF:NewFile := Path.ChangeExtension(tempBase, dataExt)
-        SELF:NewMemo := Path.ChangeExtension(tempBase, memoExt)
-        SELF:NewCdx := Path.ChangeExtension(tempBase, ".CDX")
-        SELF:BackupFile := Path.ChangeExtension(backupBase, dataExt)
-        SELF:BackupMemo := Path.ChangeExtension(backupBase, memoExt)
-        SELF:BackupCdx := Path.ChangeExtension(backupBase, ".CDX")
+        SELF:_files := <SqlMutationFile>{SqlMutationFile{oldFile, tempBase, backupBase, dataExt}, ;
+            SqlMutationFile{oldFile, tempBase, backupBase, memoExt}, ;
+            SqlMutationFile{oldFile, tempBase, backupBase, ".CDX"}}
+        RETURN
+
+    INTERNAL METHOD BackupOriginals() AS VOID
+        FOREACH VAR item IN SELF:_files
+            IF File.Exists(item:Target)
+                Check("backup", item:Target)
+                File.Move(item:Target, item:Backup)
+                item:Moved := TRUE
+            ENDIF
+        NEXT
         RETURN
 
     INTERNAL METHOD InstallStagedFiles() AS VOID
-        IF File.Exists(SELF:OldFile)
-            File.Move(SELF:OldFile, SELF:BackupFile)
-            SELF:OriginalMoved := TRUE
-        ENDIF
-        IF File.Exists(SELF:OldMemo)
-            File.Move(SELF:OldMemo, SELF:BackupMemo)
-            SELF:MemoMoved := TRUE
-        ENDIF
-        IF File.Exists(SELF:OldCdx)
-            File.Move(SELF:OldCdx, SELF:BackupCdx)
-            SELF:CdxMoved := TRUE
-        ENDIF
-        File.Move(SELF:NewFile, SELF:OldFile)
-        SELF:ReplacementInstalled := TRUE
-        IF File.Exists(SELF:NewMemo)
-            File.Move(SELF:NewMemo, SELF:OldMemo)
-            SELF:ReplacementMemoInstalled := TRUE
-        ENDIF
-        IF File.Exists(SELF:NewCdx)
-            File.Move(SELF:NewCdx, SELF:OldCdx)
-            SELF:ReplacementCdxInstalled := TRUE
-        ENDIF
+        SELF:BackupOriginals()
+        FOREACH VAR item IN SELF:_files
+            IF item == SELF:_files[1] .OR. File.Exists(item:Stage)
+                Check("install", item:Target)
+                File.Move(item:Stage, item:Target)
+                item:Installed := TRUE
+            ENDIF
+        NEXT
+        RETURN
+
+    INTERNAL METHOD CreatingIndex() AS VOID
+        SELF:_files[3]:Installed := TRUE
         RETURN
 
     INTERNAL METHOD CommitBackups() AS VOID
         SELF:Committed := TRUE
-        TryDeleteFile(SELF:BackupFile)
-        IF SELF:MemoMoved
-            TryDeleteFile(SELF:BackupMemo)
-        ENDIF
-        IF SELF:CdxMoved
-            TryDeleteFile(SELF:BackupCdx)
-        ENDIF
+        FOREACH VAR item IN SELF:_files
+            IF item:Moved
+                TRY
+                    Retry({ => DeleteFile("cleanup", item:Backup) })
+                CATCH failure AS Exception
+                    System.Diagnostics.Trace.TraceWarning("Committed SQL change left backup " + item:Backup + " " + failure:Message)
+                END TRY
+            ENDIF
+        NEXT
         RETURN
 
     INTERNAL METHOD Rollback() AS VOID
-        IF SELF:ReplacementInstalled
-            DeleteIfExists(SELF:OldFile)
+        IF SELF:Committed
+            RETURN
         ENDIF
-        IF SELF:ReplacementMemoInstalled
-            DeleteIfExists(SELF:OldMemo)
+        VAR errors := List<Exception>{}
+        // Restore the DBF last. Never expose it with missing original sidecars.
+        FOR VAR index := SELF:_files:Length DOWNTO 1
+            VAR item := SELF:_files[index]
+            TRY
+                IF item:Installed
+                    Retry({ => DeleteFile("undo.install", item:Target) })
+                    item:Installed := FALSE
+                ENDIF
+                IF item:Moved .AND. (index != 1 .OR. errors:Count == 0)
+                    Retry({ =>
+                        Check("restore", item:Target)
+                        File.Move(item:Backup, item:Target)
+                    })
+                    item:Moved := FALSE
+                ENDIF
+            CATCH failure AS Exception
+                errors:Add(failure)
+            END TRY
+        NEXT
+        IF errors:Count > 0
+            SELF:ReportBackups(errors)
+            THROW AggregateException{"Table restoration failed", errors}
         ENDIF
-        IF SELF:ReplacementCdxInstalled
-            DeleteIfExists(SELF:OldCdx)
-        ENDIF
-        IF SELF:OriginalMoved .AND. File.Exists(SELF:BackupFile)
-            File.Move(SELF:BackupFile, SELF:OldFile)
-        ENDIF
-        IF SELF:MemoMoved .AND. File.Exists(SELF:BackupMemo)
-            File.Move(SELF:BackupMemo, SELF:OldMemo)
-        ENDIF
-        IF SELF:CdxMoved .AND. File.Exists(SELF:BackupCdx)
-            File.Move(SELF:BackupCdx, SELF:OldCdx)
-        ENDIF
+        RETURN
+
+    INTERNAL METHOD ReportBackups(errors AS List<Exception>) AS VOID
+        FOREACH VAR item IN SELF:_files
+            IF item:Moved
+                errors:Add(IOException{"Unrestored backup " + item:Backup + " for " + item:Target})
+            ENDIF
+        NEXT
         RETURN
 
     INTERNAL METHOD CleanupStagedFiles() AS VOID
-        DeleteIfExists(SELF:NewFile)
-        DeleteIfExists(SELF:NewMemo)
-        DeleteIfExists(SELF:NewCdx)
-        RETURN
-
-    PRIVATE STATIC METHOD DeleteIfExists(filePath AS STRING) AS VOID
-        IF !String.IsNullOrEmpty(filePath) .AND. File.Exists(filePath)
-            File.Delete(filePath)
+        VAR errors := List<Exception>{}
+        FOREACH VAR item IN SELF:_files
+            TRY
+                Retry({ => DeleteFile("stage.cleanup", item:Stage) })
+            CATCH failure AS Exception
+                errors:Add(failure)
+            END TRY
+        NEXT
+        IF errors:Count > 0
+            THROW AggregateException{"Stage cleanup failed", errors}
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD TryDeleteFile(filePath AS STRING) AS VOID
+    INTERNAL STATIC METHOD Retry(action AS Action) AS VOID
         TRY
-            DeleteIfExists(filePath)
-        CATCH
-            NOP
+            action()
+        CATCH first AS Exception
+            TRY
+                action()
+            CATCH second AS Exception
+                THROW AggregateException{first, second}
+            END TRY
         END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD DeleteFile(operation AS STRING, path AS STRING) AS VOID
+        Check(operation, path)
+        File.Delete(path)
+        RETURN
+END CLASS
+
+INTERNAL SEALED CLASS SqlMutationFile
+    INTERNAL INITONLY Target AS STRING
+    INTERNAL INITONLY Stage AS STRING
+    INTERNAL INITONLY Backup AS STRING
+    INTERNAL Moved AS LOGIC
+    INTERNAL Installed AS LOGIC
+
+    INTERNAL CONSTRUCTOR(target AS STRING, stage AS STRING, backup AS STRING, extension AS STRING)
+        SELF:Target := Path.ChangeExtension(target, extension)
+        SELF:Stage := Path.ChangeExtension(stage, extension)
+        SELF:Backup := Path.ChangeExtension(backup, extension)
         RETURN
 END CLASS
 
@@ -142,6 +177,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR path := (STRING)rdd:Info(DBI_FULLPATH, NULL)
         VAR driver := rdd:Driver
         VAR record := rdd:RecNo
+        VAR wasBof := rdd:BoF
+        VAR wasEof := rdd:EoF
+        VAR focus := Convert.ToInt32(rdd:OrderInfo(DBOI_NUMBER, DbOrderInfo{}))
         VAR shared := rdd:Shared
         VAR readOnly := (LOGIC)rdd:Info(DBI_READONLY, NULL)
         VAR temporary := rdd:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR flag .AND. flag
@@ -169,6 +207,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         temporaryPath := IIF(temporary, path, "")
         capturedRules := recordRules
         restoreArea := { =>
+            SqlTableFileSwap.Check("area.restore", path)
             VAR restored := SqlWorkarea.TryGetRdd(aliasName)
             IF restored == NULL
                 SqlWorkarea.SelectAreaFast(area)
@@ -194,7 +233,16 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 restored:Info(DBI_ISTEMPORARY, TRUE)
             ENDIF
-            restored:GoTo(record)
+            IF Convert.ToInt32(restored:OrderInfo(DBOI_NUMBER, DbOrderInfo{})) != focus
+                VAR order := DbOrderInfo{}
+                order:Order := focus
+                IF !restored:OrderListFocus(order)
+                    THROW Error{"Could not restore order for " + path}
+                ENDIF
+            ENDIF
+            IF !restored:GoTo(record) .OR. (wasBof .AND. !wasEof .AND. !restored:Skip(-1))
+                THROW Error{"Could not restore position for " + path}
+            ENDIF
         }
         IF temporary
             rdd:Info(DBI_ISTEMPORARY, FALSE)
@@ -202,7 +250,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         CloseMutationArea(aliasName)
         RETURN
 
-    PRIVATE STATIC METHOD CloseMutationArea(aliasName AS STRING) AS VOID
+    PRIVATE STATIC METHOD SuspendTrackedArea(rdd AS IRdd, closed AS List<Action>) AS VOID
+        LOCAL restore := NULL AS Action
+        TRY
+            SuspendMutationArea(rdd, OUT restore, OUT VAR _, OUT VAR _)
+        FINALLY
+            IF restore != NULL
+                closed:Add(restore)
+            ENDIF
+        END TRY
+        RETURN
+
+    INTERNAL STATIC METHOD CloseMutationArea(aliasName AS STRING) AS VOID
         VAR rdd := SqlWorkarea.TryGetRdd(aliasName)
         IF rdd != NULL .AND. !RuntimeState.Workareas:CloseArea(rdd:Area)
             THROW Error{"Could not close table " + aliasName}
@@ -211,18 +270,30 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD RecoverTableMutation(command AS STRING, failure AS Exception, swap AS SqlTableFileSwap, ;
         stageAlias AS STRING, targetAlias AS STRING, opening AS LOGIC, restorePrevious AS System.Action, ;
-        areaScope AS SqlWorkAreaScope) AS VOID
+        areaScope AS SqlWorkAreaScope, closed := NULL AS List<Action>) AS VOID
+        IF swap != NULL .AND. swap:Committed
+            RETURN
+        ENDIF
         VAR errors := List<Exception>{}
         TryMutationRecovery({ => CloseMutationArea(stageAlias) }, errors)
         IF opening
             TryMutationRecovery({ => CloseMutationArea(targetAlias) }, errors)
         ENDIF
-        IF swap != NULL
-            TryMutationRecovery({ => swap:Rollback() }, errors)
+        IF swap != NULL .AND. errors:Count == 0
+            TryMutationRecovery({ => swap:Rollback() }, errors, FALSE)
+        ELSEIF swap != NULL
+            swap:ReportBackups(errors)
         ENDIF
-        TryMutationRecovery(restorePrevious, errors)
+        IF errors:Count == 0
+            TryMutationRecovery(restorePrevious, errors)
+            IF closed != NULL
+                FOREACH VAR restore IN closed
+                    TryMutationRecovery(restore, errors)
+                NEXT
+            ENDIF
+        ENDIF
         IF swap != NULL
-            TryMutationRecovery({ => swap:CleanupStagedFiles() }, errors)
+            TryMutationRecovery({ => swap:CleanupStagedFiles() }, errors, FALSE)
         ENDIF
         TryMutationRecovery({ => areaScope:Restore() }, errors)
         IF errors:Count != 0
@@ -231,10 +302,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD TryMutationRecovery(action AS System.Action, errors AS List<Exception>) AS VOID
+    PRIVATE STATIC METHOD TryMutationRecovery(action AS System.Action, errors AS List<Exception>, retryAction := TRUE AS LOGIC) AS VOID
         IF action != NULL
             TRY
-                action()
+                IF retryAction
+                    SqlTableFileSwap.Retry(action)
+                ELSE
+                    action()
+                ENDIF
             CATCH failure AS Exception
                 errors:Add(failure)
             END TRY

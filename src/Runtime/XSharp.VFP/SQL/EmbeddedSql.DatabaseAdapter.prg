@@ -312,6 +312,10 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         RETURN OpenTable(tableSpec, forReadOnly, OUT VAR _)
 
     INTERNAL STATIC METHOD OpenTable(tableSpec AS STRING, forReadOnly AS LOGIC, resolvedAlias OUT STRING) AS LOGIC
+        RETURN OpenTable(tableSpec, forReadOnly, OUT resolvedAlias, OUT VAR _)
+
+    INTERNAL STATIC METHOD OpenTable(tableSpec AS STRING, forReadOnly AS LOGIC, resolvedAlias OUT STRING, opened OUT LOGIC) AS LOGIC
+        opened := FALSE
         EnsureRuleEvaluatorRegistered()
         resolvedAlias := AllTrim(tableSpec)
         IF String.IsNullOrEmpty(resolvedAlias)
@@ -345,7 +349,6 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         ENDIF
 
         resolvedAlias := targetAlias
-        LOCAL opened := FALSE AS LOGIC
         IF forReadOnly
             opened := DbUseArea(TRUE, VfpDriver, openPath, targetAlias, TRUE, TRUE)
         ELSE
@@ -425,9 +428,11 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
 
             LOCAL totalRecords := (LONG)sourceRdd:RecCount AS LONG
             FOR LOCAL recNo := 1 AS LONG TO totalRecords
-                sourceRdd:GoTo((DWORD)recNo)
-                IF sourceRdd:EoF
-                    LOOP
+                IF recNo == 2
+                    SqlTableFileSwap.Check("alter.partial", sourcePath)
+                ENDIF
+                IF !sourceRdd:GoTo((DWORD)recNo) .OR. sourceRdd:EoF
+                    SqlWorkarea.ThrowRddError("Read ALTER source", sourceAlias)
                 ENDIF
                 LOCAL wasDeleted := sourceRdd:Deleted AS LOGIC
                 SqlWorkarea.AppendChecked(targetRdd, TRUE)
@@ -465,7 +470,9 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
                             ENDIF
                         ENDIF
                     NEXT
-                    targetRdd:PutRec(recBytes)
+                    IF !targetRdd:PutRec(recBytes)
+                        SqlWorkarea.ThrowRddError("Copy AUTOINC", targetAlias)
+                    ENDIF
                 ENDIF
                 IF wasDeleted
                     IF !targetRdd:Delete()
@@ -473,28 +480,34 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
                     ENDIF
                 ENDIF
             NEXT
+            SqlTableFileSwap.Check("alter.copy", sourcePath)
             FOREACH VAR meta IN savedAutoIncMeta
                 targetRdd:FieldInfo(meta:Item1, DBS_COUNTER, meta:Item2)
                 targetRdd:FieldInfo(meta:Item1, DBS_STEP, meta:Item3)
+                IF Convert.ToInt32(targetRdd:FieldInfo(meta:Item1, DBS_COUNTER, NULL)) != meta:Item2 .OR. ;
+                        Convert.ToInt32(targetRdd:FieldInfo(meta:Item1, DBS_STEP, NULL)) != meta:Item3
+                    THROW Error{"Could not preserve AUTOINC metadata for " + sourcePath}
+                ENDIF
             NEXT
+            SqlTableFileSwap.Check("alter.flush", targetPath)
             IF !targetRdd:Flush()
                 SqlWorkarea.ThrowRddError("Flush", targetAlias)
             ENDIF
         FINALLY
-            IF targetOpened
-                VAR rdd := SqlWorkarea.TryGetRdd(targetAlias)
-                IF rdd != NULL
-                    RuntimeState.Workareas:CloseArea(rdd:Area)
+            TRY
+                IF targetOpened
+                    FoxEmbeddedSQL.CloseMutationArea(targetAlias)
                 ENDIF
-            ENDIF
-            IF sourceOpened
-                VAR rdd := SqlWorkarea.TryGetRdd(sourceAlias)
-                IF rdd != NULL
-                    RuntimeState.Workareas:CloseArea(rdd:Area)
-                ENDIF
-            ENDIF
-            RuntimeState.AutoOrder := savedAutoOrder
-            SetDeleted(savedDeleted)
+            FINALLY
+                TRY
+                    IF sourceOpened
+                        FoxEmbeddedSQL.CloseMutationArea(sourceAlias)
+                    ENDIF
+                FINALLY
+                    RuntimeState.AutoOrder := savedAutoOrder
+                    SetDeleted(savedDeleted)
+                END TRY
+            END TRY
         END TRY
         RETURN
 

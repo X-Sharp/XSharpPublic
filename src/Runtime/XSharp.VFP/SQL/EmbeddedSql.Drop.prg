@@ -36,11 +36,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     THROW CreateKeyError(1577u, "Table " + dbcTable:ObjectName + " is referenced in a relation.")
                 ENDIF
                 LOCAL dbcPath := DbcManager.ResolveTablePath(activeDbc, dbcTable, trimmed) AS STRING
-                SqlTableFiles.CloseWorkAreasForPath(dbcPath)
-                IF Used(tableAlias)
-                    DbCloseArea(tableAlias)
-                ENDIF
-                DropTableFiles(dbcPath, trimmed, lRecycle)
+                DropTableFiles(dbcPath, dbcTable, areaScope)
                 RETURN TRUE
             ENDIF
 
@@ -60,26 +56,40 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 THROW Error{"Could not drop table: " + sTable}
             ENDIF
             SqlDatabaseAdapter.ThrowIfTargetInTransaction("DROP TABLE", NULL_OBJECT, freePath, tableAlias)
-            SqlTableFiles.CloseWorkAreasForPath(freePath)
-            DropTableFiles(freePath, NULL, FALSE)
+            DropTableFiles(freePath, NULL, areaScope)
             RETURN TRUE
         FINALLY
             areaScope:Restore()
         END TRY
 
-    // Keep the entire file set reserved until catalog removal and deletion finish.
-    PRIVATE STATIC METHOD DropTableFiles(dbfPath AS STRING, linkedName AS STRING, recycle AS LOGIC) AS VOID
+    // Keep the entire file set reserved through catalog removal and the backup moves.
+    PRIVATE STATIC METHOD DropTableFiles(dbfPath AS STRING, linked AS DbcTable, areaScope AS SqlWorkAreaScope) AS VOID
+        dbfPath := Path.GetFullPath(dbfPath)
+        VAR swap := SqlTableFileSwap{dbfPath, ".fpt", SqlTemporaryNames.NewToken(), "_SQLDROP"}
+        VAR closed := List<Action>{}
         TRY
-            USING VAR dbf := ReserveDropFile(dbfPath)
-            USING VAR memo := ReserveDropFile(Path.ChangeExtension(dbfPath, ".fpt"))
-            USING VAR index := ReserveDropFile(Path.ChangeExtension(dbfPath, ".cdx"))
-            IF linkedName == NULL
-                SqlTableFiles.DeleteTableFiles(dbfPath)
-            ELSEIF !DbcManager.RemoveTable(linkedName, TRUE, recycle)
-                THROW Error{"Could not drop table: " + linkedName}
+            FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
+                VAR rdd := RuntimeState.Workareas:GetRDD(area)
+                IF rdd != NULL .AND. String.Equals((STRING)rdd:Info(DBI_FULLPATH, NULL), dbfPath, StringComparison.OrdinalIgnoreCase)
+                    SuspendTrackedArea(rdd, closed)
+                ENDIF
+            NEXT
+            BEGIN USING VAR dbf := ReserveDropFile(dbfPath)
+                USING VAR memo := ReserveDropFile(swap:OldMemo)
+                USING VAR index := ReserveDropFile(swap:OldCdx)
+                IF linked == NULL
+                    swap:BackupOriginals()
+                ELSE
+                    DbcManager.RemoveTableRegistration(DbcManager.ActiveDatabase, linked, { => swap:BackupOriginals() })
+                ENDIF
+            END USING
+            swap:CommitBackups()
+        CATCH failure AS Exception
+            RecoverTableMutation("DROP TABLE", failure, swap, "", "", FALSE, NULL, areaScope, closed)
+            IF failure IS IOException VAR io .AND. _AND(io:HResult, 65535) == 32
+                THROW CreateKeyError(1705u, "File access is denied: " + dbfPath)
             ENDIF
-        CATCH failure AS IOException WHEN _AND(failure:HResult, 65535) == 32
-            THROW CreateKeyError(1705u, "File access is denied: " + dbfPath)
+            THROW
         END TRY
         RETURN
 

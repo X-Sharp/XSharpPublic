@@ -33,6 +33,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL tempAlias := "" AS STRING
         LOCAL fileSwap := NULL AS SqlTableFileSwap
         LOCAL restorePrevious := NULL AS System.Action
+        LOCAL opened := FALSE AS LOGIC
         LOCAL opening := FALSE AS LOGIC
         LOCAL targetAlias := "" AS STRING
 
@@ -43,7 +44,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF table:Mode == FoxAlterMode.AlterTable .OR. table:ColumnInfo == NULL
                 THROW Error{"ALTER TABLE table rules are not supported yet: " + table:TableRules}
             ENDIF
-            IF !SqlDatabaseAdapter.OpenTable(table:Name, FALSE, OUT targetAlias)
+            IF !SqlDatabaseAdapter.OpenTable(table:Name, FALSE, OUT targetAlias, OUT opened)
                 THROW Error{"Table " + table:Name + " not found"}
             ENDIF
 
@@ -93,6 +94,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         CATCH failure AS Exception
             IF fileSwap != NULL .AND. fileSwap:Committed
                 THROW
+            ENDIF
+            IF opened
+                restorePrevious := NULL
+                opening := TRUE
             ENDIF
             RecoverTableMutation("ALTER TABLE", failure, fileSwap, tempAlias, ;
                 IIF(String.IsNullOrEmpty(targetAlias), table?:Name, targetAlias), ;
@@ -154,6 +159,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         // Record numbers are preserved identically, so an unaffected structural CDX
         // remains valid when copied beside the staged DBF and rebuilt.
         IF File.Exists(fileSwap:OldCdx)
+            SqlTableFileSwap.Check("alter.index", fileSwap:OldFile)
             File.Copy(fileSwap:OldCdx, fileSwap:NewCdx)
             IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, fileSwap:NewFile, tempAlias, FALSE, FALSE)
                 THROW Error{"Could not open staged CDX for rebuild: " + fileSwap:NewFile}
@@ -163,7 +169,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     THROW Error{"Could not rebuild indexes for altered table: " + table:Name}
                 ENDIF
             FINALLY
-                DbCloseArea(tempAlias)
+                CloseMutationArea(tempAlias)
             END TRY
         ENDIF
         RETURN
@@ -210,6 +216,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, oldFile, targetAlias, FALSE, FALSE)
             THROW Error{"Could not reopen altered table with updated metadata: " + targetAlias}
         ENDIF
+        SqlTableFileSwap.Check("alter.open", oldFile)
         VAR oRdd := SqlWorkarea.GetRddRequired(targetAlias, "reopened altered table")
         SqlDatabaseAdapter.ApplyRestoredFieldMetadata(oRdd, oldFields, wasTemporary, ;
             IIF(table:Mode == FoxAlterMode.AddColumn, column:Name, NULL), ;

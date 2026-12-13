@@ -304,6 +304,7 @@ BEGIN NAMESPACE XSharp.RDD
                     lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, TRUE, fieldProperties, tableProperties, candidateTags, relations)
                     IF lOk
                         CoreDb.Select(nArea, OUT NULL)
+                        CatalogFault?:Invoke("catalog.link", cFileName)
                         oLink:WriteRelativeBacklink(oActiveDbc:FileName)
                         IF oLink IS IRdd VAR oRddFlush .AND. !oRddFlush:Flush()
                             THROW Error{"Could not flush the database backlink for " + cFileName}
@@ -380,6 +381,7 @@ BEGIN NAMESPACE XSharp.RDD
                     THROW Error{"Could not register database table " + name}
                 ENDIF
                 openResult()
+                CatalogFault?:Invoke("catalog.changed", database:FileName)
             })
             RETURN
 
@@ -414,6 +416,7 @@ BEGIN NAMESPACE XSharp.RDD
                 database:Reload()
                 RuntimeState.SetDataSession(callerSession)
                 openResult()
+                CatalogFault?:Invoke("catalog.changed", database:FileName)
             })
             RETURN
 
@@ -457,12 +460,20 @@ BEGIN NAMESPACE XSharp.RDD
                     database:Reload()
                     RuntimeState.SetDataSession(callerSession)
                     openResult()
-                CATCH
+                    CatalogFault?:Invoke("catalog.changed", database:FileName)
+                CATCH failure AS Exception
                     RuntimeState.SetDataSession(DbcDataSession)
                     CoreDb.Select(database:Area, OUT NULL)
-                    IF catalog:GoTo(targetRec)
-                        CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, oldBytes)
-                        catalog:Flush()
+                    VAR errors := List<Exception>{}
+                    RecoverCatalogStep({ =>
+                        CatalogFault?:Invoke("catalog.property.restore", database:FileName)
+                        IF !catalog:GoTo(targetRec) .OR. !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, oldBytes) .OR. !catalog:Flush()
+                            THROW Error{"Could not restore field properties in " + database:FileName}
+                        ENDIF
+                    }, errors)
+                    IF errors:Count != 0
+                        errors:Insert(0, failure)
+                        THROW AggregateException{"Field recovery failed in " + database:FileName, errors}
                     ENDIF
                     THROW
                 END TRY
@@ -479,6 +490,48 @@ BEGIN NAMESPACE XSharp.RDD
             NEXT
             RETURN nextId
 
+        [ThreadStatic];
+        INTERNAL STATIC CatalogFault := NULL AS System.Action<STRING, STRING>
+
+        /// <summary>Retire a SQL table while its reserved files can still be restored.</summary>
+        PUBLIC STATIC METHOD RemoveTableRegistration(database AS DbcDatabase, table AS DbcTable, ;
+            backup AS System.Action) AS VOID
+            RunCatalogChange(database, { catalog, retired =>
+                IF database:FindReferencingTable(table) != NULL
+                    VAR failure := Error{"Table " + table:ObjectName + " is referenced in a relation."}
+                    failure:SubCode := 1577u
+                    THROW failure
+                ENDIF
+                backup()
+                RetireCatalogRecords(catalog, (INT)table:ObjectID, retired)
+                database:Reload()
+                CatalogFault?:Invoke("catalog.changed", database:FileName)
+            })
+            RETURN
+
+        PRIVATE STATIC METHOD RecoverCatalogStep(action AS System.Action, errors AS List<Exception>) AS VOID
+            TRY
+                action()
+            CATCH first AS Exception
+                TRY
+                    action()
+                CATCH second AS Exception
+                    errors:Add(first)
+                    errors:Add(second)
+                END TRY
+            END TRY
+            RETURN
+
+        PRIVATE STATIC METHOD RestoreCatalogRow(catalog AS IRdd, recno AS DWORD, deleted AS LOGIC, ;
+            errors AS List<Exception>, path AS STRING) AS VOID
+            RecoverCatalogStep({ =>
+                CatalogFault?:Invoke("catalog.restore", path)
+                IF !catalog:GoTo(recno) .OR. (catalog:Deleted != deleted .AND. !IIF(deleted, catalog:Delete(), catalog:Recall()))
+                    THROW Error{"Could not restore catalog record " + recno:ToString() + " in " + path}
+                ENDIF
+            }, errors)
+            RETURN
+
         PRIVATE STATIC METHOD RetireCatalogRecords(catalog AS IRdd, objectId AS INT, retired AS List<DWORD>) AS VOID
             FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
                 IF !catalog:GoTo(recno)
@@ -487,6 +540,7 @@ BEGIN NAMESPACE XSharp.RDD
                 IF !catalog:Deleted .AND. ((INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) == objectId .OR. ;
                     (INT)catalog:GetValue((INT)DbcObject.POS_PARENTID) == objectId)
                     retired:Add(recno)
+                    CatalogFault?:Invoke("catalog.retire", recno:ToString())
                     IF !catalog:Delete()
                         THROW Error{"Could not retire a database catalog record"}
                     ENDIF
@@ -521,25 +575,25 @@ BEGIN NAMESPACE XSharp.RDD
                     change(catalog, retired)
                 CATCH failure AS Exception
                     IF started
-                        TRY
-                            RuntimeState.SetDataSession(DbcDataSession)
-                            FOR LOCAL recno := initialCount + 1u AS DWORD TO catalog:RecCount
-                                IF !catalog:GoTo(recno) .OR. (!catalog:Deleted .AND. !catalog:Delete())
-                                    THROW Error{"Could not remove a partial database catalog record"}
-                                ENDIF
-                            NEXT
-                            FOREACH VAR recno IN retired
-                                IF !catalog:GoTo(recno) .OR. (catalog:Deleted .AND. !catalog:Recall())
-                                    THROW Error{"Could not restore a database catalog record"}
-                                ENDIF
-                            NEXT
+                        RuntimeState.SetDataSession(DbcDataSession)
+                        VAR errors := List<Exception>{}
+                        FOR LOCAL recno := initialCount + 1u AS DWORD TO catalog:RecCount
+                            RestoreCatalogRow(catalog, recno, TRUE, errors, database:FileName)
+                        NEXT
+                        FOREACH VAR recno IN retired
+                            RestoreCatalogRow(catalog, recno, FALSE, errors, database:FileName)
+                        NEXT
+                        RecoverCatalogStep({ =>
+                            CatalogFault?:Invoke("catalog.flush", database:FileName)
                             IF !catalog:Flush()
-                                THROW Error{"Could not flush the restored SELECT catalog"}
+                                THROW Error{"Could not flush restored catalog " + database:FileName}
                             ENDIF
-                            database:Reload()
-                        CATCH recovery AS Exception
-                            THROW AggregateException{"Database catalog recovery failed", failure, recovery}
-                        END TRY
+                        }, errors)
+                        RecoverCatalogStep({ => database:Reload() }, errors)
+                        IF errors:Count != 0
+                            errors:Insert(0, failure)
+                            THROW AggregateException{"Database catalog recovery failed in " + database:FileName, errors}
+                        ENDIF
                     ENDIF
                     THROW
                 FINALLY

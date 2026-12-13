@@ -106,7 +106,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL stageAlias := "" AS STRING
         LOCAL targetOpening := FALSE AS LOGIC
         LOCAL alternatePath := "" AS STRING
-        VAR closedAreas := List<Tuple<DWORD,STRING,STRING,DWORD,LOGIC,LOGIC,STRING>>{}
+        VAR closedAreas := List<System.Action>{}
         LOCAL succeeded := FALSE AS LOGIC
         LOCAL longTableName := Path.GetFileNameWithoutExtension(tablePath) AS STRING
         LOCAL openAlias := longTableName AS STRING
@@ -207,10 +207,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     (String.IsNullOrEmpty(alternatePath) .OR. !String.Equals(path, alternatePath, StringComparison.OrdinalIgnoreCase))
                     LOOP
                 ENDIF
-                closedAreas:Add(Tuple.Create(area, rdd:Alias, path, rdd:RecNo, rdd:Shared, (LOGIC)rdd:Info(DBI_READONLY, NULL), rdd:Driver))
-                IF !RuntimeState.Workareas:CloseArea(area)
-                    THROW Error{"Could not close a SELECT destination work area: " + rdd:Alias}
-                ENDIF
+                SuspendTrackedArea(rdd, closedAreas)
             NEXT
             swap:InstallStagedFiles()
             targetOpening := TRUE
@@ -227,24 +224,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             succeeded := TRUE
         CATCH failure AS Exception
             TRY
-                IF targetOpening
-                    VAR failedRdd := SqlWorkarea.TryGetRdd(openAlias)
-                    IF failedRdd != NULL
-                        RuntimeState.Workareas:CloseArea(failedRdd:Area)
-                    ENDIF
-                ENDIF
-                swap?:Rollback()
-                FOREACH VAR closed IN closedAreas
-                    SqlWorkarea.SelectAreaFast(closed:Item1)
-                    IF !DbUseArea(FALSE, closed:Item7, closed:Item3, closed:Item2, closed:Item5, closed:Item6)
-                        THROW Error{"Could not restore SELECT destination work area: " + closed:Item2}
-                    ENDIF
-                    SqlWorkarea.GetRddRequired(closed:Item2, "restored SELECT destination"):GoTo(closed:Item4)
-                NEXT
-            CATCH recovery AS Exception
-                THROW AggregateException{"SELECT INTO TABLE recovery failed", failure, recovery}
+                RecoverTableMutation("SELECT INTO TABLE", failure, swap, stageAlias, openAlias, ;
+                    targetOpening, NULL, areaScope, closedAreas)
             FINALLY
-                areaScope:Restore()
                 IF openedTargetDbc .AND. targetDbc != NULL_OBJECT
                     XSharp.RDD.DbcManager.Close(targetDbc:Name)
                 ENDIF

@@ -185,6 +185,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             info:Candidate := key:Candidate
             info:Collation := key:Collation
             RuntimeState.LastRddError := NULL
+            SqlTableFileSwap.Check("create.tag", path)
             IF !rdd:OrderCreate(info)
                 SqlWorkarea.ThrowRddError("CREATE key", rdd:Alias)
             ENDIF
@@ -240,6 +241,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF !SqlDatabaseAdapter.CreateTableFile(swap:NewFile, fields, TRUE, stageAlias, TRUE)
                 THROW Error{"Could not stage " + table:Name}
             ENDIF
+            SqlTableFileSwap.Check("create.stage", path)
             InitializeAutoIncrementColumns(table, stageAlias)
             CloseMutationArea(stageAlias)
 
@@ -251,9 +253,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             opening := TRUE
             LOCAL openResult := { =>
                 OpenCreatedTable(table, path, aliasName)
+                SqlTableFileSwap.Check("create.open", path)
                 IF keys:Count != 0
                     // The opened work area resolves DBC or physical field names in key expressions.
-                    swap:ReplacementCdxInstalled := TRUE
+                    swap:CreatingIndex()
                     CreateSqlTags(SqlWorkarea.GetRddRequired(aliasName, "created table"), path, keys)
                 ENDIF
             } AS System.Action

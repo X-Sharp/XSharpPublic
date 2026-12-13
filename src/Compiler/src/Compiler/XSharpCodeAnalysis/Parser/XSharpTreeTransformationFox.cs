@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using Antlr4.Runtime;
 using Antlr4.Runtime.Misc;
 using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
 using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
@@ -161,15 +162,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             base.EnterAccessMember(context);
         }
 
-        public override void ExitAccessMember([NotNull] XP.AccessMemberContext context)
+        protected override void PutAccessMember(XP.AccessMemberContext context, XP.ExpressionContext exprContext, IToken op, XP.SimpleNameContext name)
         {
-            base.ExitAccessMember(context);
+            base.PutAccessMember(context, exprContext, op, name);
             // FoxPro uses M. for Locals and memvars
             // We assume it is a local and then will later correct this inside Binder_Expressions.cs if we can't find the local
             if (context.foxFlags.HasFlag(XP.FoxFlags.MemberAccess) && context.AreaName == "M")
             {
                 context.foxFlags |= XP.FoxFlags.MPrefix;
-                context.Put(context.Name.Get<ExpressionSyntax>());
+                context.Put(name.Get<ExpressionSyntax>());
                 if (CurrentMember != null && _options.HasOption(CompilerOption.MemVars, context, PragmaOptions))
                 {
                     CurrentMember.Data.HasMemVars = true;

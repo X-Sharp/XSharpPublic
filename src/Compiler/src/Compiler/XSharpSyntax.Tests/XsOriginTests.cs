@@ -1111,6 +1111,118 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void MemberAccess_Parts()
+        {
+            // o:Name:Length holds o:Name; :Name in a WITH block has no expression
+            var root = Bridge("FUNCTION F(o AS OBJECT) AS VOID\r\n? o:Name:Length, o:Name\r\nWITH o\r\n? :Name\r\nEND WITH\r\n");
+            var accesses = All<XP.AccessMemberContext>(root).ToList();
+            Assert.Equal(4, accesses.Count);
+            foreach (var am in accesses)
+            {
+                var o = am.XsOrigin!;
+                if (am.Expr == null)
+                {
+                    var im = o.Red<ImplicitMemberAccessExpressionSyntax>();
+                    Assert.Same(am.Op, o.Token(im.OperatorToken));
+                    Assert.Same(am.Name, o.Context<XP.SimpleNameContext>(im.Name));
+                }
+                else
+                {
+                    var m = o.Red<MemberAccessExpressionSyntax>();
+                    Assert.Same(am.Expr, o.Context<XP.ExpressionContext>(m.Expression));
+                    Assert.Same(am.Op, o.Token(m.OperatorToken));
+                    Assert.Same(am.Name, o.Context<XP.SimpleNameContext>(m.Name));
+                }
+            }
+        }
+
+        [Fact]
+        public void AccessMemberLate_Parts()
+        {
+            var lates = All<XP.AccessMemberLateContext>(Bridge("FUNCTION F(u AS USUAL, c AS STRING) AS VOID\r\n? u:&c, u:&(c + c)\r\n")).ToList();
+            Assert.Equal(2, lates.Count);
+            foreach (var late in lates)
+            {
+                var o = late.XsOrigin!;
+                var m = o.Red<MemberAccessExpressionSyntax>();
+                var amp = (UnaryExpressionSyntax)m.Name;
+                Assert.Same(late.Left, o.Context<XP.ExpressionContext>(m.Expression));
+                Assert.Same(late.Op, o.Token(m.OperatorToken));
+                if (late.Name != null)
+                {
+                    Assert.Same(late.Name, o.Context<XP.IdentifierNameContext>(((NameExpressionSyntax)amp.Operand).Identifier));
+                }
+                else
+                {
+                    Assert.Same(late.Right, o.Context<XP.ExpressionContext>(((ParenthesizedExpressionSyntax)amp.Operand).Expressions[0]));
+                }
+            }
+        }
+
+        [Fact]
+        public void ElementAccess_Parts()
+        {
+            // a[1] has one argument, which is its own node; a[a[1], 2] has a list
+            var accesses = All<XP.ArrayAccessContext>(Bridge("FUNCTION F(a AS ARRAY) AS VOID\r\n? a[a[1], 2]\r\n")).ToList();
+            Assert.Equal(2, accesses.Count);
+            foreach (var acc in accesses)
+            {
+                var o = acc.XsOrigin!;
+                var ea = o.Red<ElementAccessExpressionSyntax>();
+                Assert.Same(acc.Expr, o.Context<XP.ExpressionContext>(ea.Expression));
+                Assert.Same(acc.ArgList, o.Context<XP.BracketedArgumentListContext>(ea.Arguments[0], XsRole.Arguments));
+                var ol = acc.ArgList.XsOrigin!;
+                var args = ol.Items<ArgumentSyntax>().ToList();
+                Assert.Equal(acc.ArgList._Args.Count, args.Count);
+                for (int i = 0; i < args.Count; i++)
+                {
+                    var ua = acc.ArgList._Args[i];
+                    Assert.Same(ua, ol.Context<XP.UnnamedArgumentContext>(args[i]));
+                    Assert.Same(ua.Expr, ua.XsOrigin!.Context<XP.ExpressionContext>(ua.XsOrigin.Red<ArgumentSyntax>().Expression!));
+                }
+            }
+        }
+
+        [Fact]
+        public void Arguments_Parts()
+        {
+            // an omitted argument, REF, OUT VAR, OUT id AS type and OUT NULL; an empty list has no node and no origin
+            var root = Bridge("FUNCTION F(n AS INT) AS VOID\r\nG(1, , REF n, OUT VAR v, OUT x AS INT, OUT NULL)\r\nG()\r\n");
+            var lists = All<XP.ArgumentListContext>(root).ToList();
+            Assert.Equal(2, lists.Count);
+            Assert.Null(lists[1].XsOrigin);
+            var o = lists[0].XsOrigin!;
+            var args = o.Items<ArgumentSyntax>().ToList();
+            Assert.Equal(6, args.Count);
+            Assert.Equal(6, lists[0]._Args.Count);
+            for (int i = 0; i < args.Count; i++)
+            {
+                var na = lists[0]._Args[i];
+                Assert.Same(na, o.Context<XP.NamedArgumentContext>(args[i]));
+                var oa = na.XsOrigin!;
+                var arg = oa.Red<ArgumentSyntax>();
+                Assert.Same(na.RefOut, oa.Token(arg.RefKindKeyword));
+                if (na.Id != null)
+                {
+                    Assert.Same(na.Id, oa.Context<XP.VaridentifierContext>(arg.Identifier));
+                    Assert.Same(na.Type, arg.Type == null || na.Var != null ? null : oa.Context<XP.DatatypeContext>(arg.Type));
+                }
+                else if (na.Null != null)
+                {
+                    Assert.Same(na.Null, oa.Token(((LiteralExpressionSyntax)arg.Expression!).Token));
+                }
+                else
+                {
+                    Assert.Same(na.Expr, oa.ContextOpt<XP.ExpressionContext>(arg.Expression));
+                }
+            }
+            Assert.Null(lists[0]._Args[1].Expr);
+            Assert.NotNull(lists[0]._Args[3].Var);
+            Assert.NotNull(lists[0]._Args[4].Type);
+            Assert.NotNull(lists[0]._Args[5].Null);
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

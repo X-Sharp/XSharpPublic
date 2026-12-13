@@ -8937,26 +8937,39 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitAccessMember([NotNull] XP.AccessMemberContext context)
         {
-            if (context.Op.Type == XP.COLONCOLON && context.Expr == null)
+            if (context.XsOrigin != null)
+            {
+                var (expr, op, name) = AccessMemberParts(context.XsOrigin);
+                PutAccessMember(context, expr, op, name);
+            }
+            else
+            {
+                PutAccessMember(context, context.Expr, context.Op, context.Name);
+            }
+        }
+
+        protected virtual void PutAccessMember(XP.AccessMemberContext context, XP.ExpressionContext exprContext, IToken op, XP.SimpleNameContext name)
+        {
+            if (op.Type == XP.COLONCOLON && exprContext == null)
             {
                 context.Put(MakeSimpleMemberAccess(
                     GenerateSelf(),
-                    context.Name.Get<SimpleNameSyntax>()));
+                    name.Get<SimpleNameSyntax>()));
             }
-            else if (context.Expr == null)
+            else if (exprContext == null)
             {
                 // find surrounding WITH expression.
                 var parent = FindWithBlock(context);
                 if (parent is XP.WithBlockContext wb)
                 {
                     var varName = GenerateSimpleName(wb.VarName);
-                    context.Put(MakeSimpleMemberAccess(varName, context.Name.Get<SimpleNameSyntax>()));
+                    context.Put(MakeSimpleMemberAccess(varName, name.Get<SimpleNameSyntax>()));
                 }
                 else if (_options.Dialect == XSharpDialect.FoxPro && _options.HasOption(CompilerOption.LateBinding, context, PragmaOptions))
                 {
                     // replace the lhs with a call to a special runtime function
                     ExpressionSyntax expr = GenerateMethodCall(ReservedNames.FoxGetWithExpression, true);
-                    expr = MakeSimpleMemberAccess(expr, context.Name.Get<SimpleNameSyntax>());
+                    expr = MakeSimpleMemberAccess(expr, name.Get<SimpleNameSyntax>());
                     expr = expr.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.WRN_MissingWithStatement));
                     context.Put(expr);
                 }
@@ -8977,27 +8990,27 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             else
             {
                 // When AllowDotForInstanceMembers
-                if (context.IsDotColonExpression || context.IsColonExpression ||
+                if (op.Type == XP.DOTCOLON || op.Type == XP.COLON ||
                     _options.HasOption(CompilerOption.AllowDotForInstanceMembers, context, PragmaOptions))
                 {
-                    var left = context.Expr.Get<ExpressionSyntax>();
+                    var left = exprContext.Get<ExpressionSyntax>();
                     var cb = GetCodeBlock(context);
                     if (CurrentMember != null && cb != null && context.HasThisReference && CurrentMember.Data.HasThisInCodeBlock)
                     {
                         left = GenerateSimpleName(XSharpSpecialNames.This);
                     }
-                    context.Put(MakeSimpleMemberAccess(left, context.Name.Get<SimpleNameSyntax>()));
+                    context.Put(MakeSimpleMemberAccess(left, name.Get<SimpleNameSyntax>()));
                 }
-                else if (context.Expr.Get<ExpressionSyntax>() is NameSyntax)
+                else if (exprContext.Get<ExpressionSyntax>() is NameSyntax)
                 {
                     context.Put(_syntaxFactory.QualifiedName(
-                        context.Expr.Get<NameSyntax>(),
+                        exprContext.Get<NameSyntax>(),
                         SyntaxFactory.DotToken,
-                        context.Name.Get<SimpleNameSyntax>()));
+                        name.Get<SimpleNameSyntax>()));
                 }
                 else
                 {
-                    context.Put(MakeSimpleMemberAccess(context.Expr.Get<ExpressionSyntax>(), context.Name.Get<SimpleNameSyntax>()));
+                    context.Put(MakeSimpleMemberAccess(exprContext.Get<ExpressionSyntax>(), name.Get<SimpleNameSyntax>()));
                 }
             }
             return;
@@ -9580,11 +9593,24 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitArrayAccess([NotNull] XP.ArrayAccessContext context)
         {
-            var expr = context.Expr.Get<ExpressionSyntax>();
-            BracketedArgumentListSyntax argList;
-            if (context.ArgList != null)
+            if (context.XsOrigin != null)
             {
-                argList = context.ArgList.Get<BracketedArgumentListSyntax>();
+                var (exprContext, argListContext) = ArrayAccessParts(context.XsOrigin);
+                PutArrayAccess(context, exprContext, argListContext);
+            }
+            else
+            {
+                PutArrayAccess(context, context.Expr, context.ArgList);
+            }
+        }
+
+        private void PutArrayAccess(XP.ArrayAccessContext context, XP.ExpressionContext exprContext, XP.BracketedArgumentListContext argListContext)
+        {
+            var expr = exprContext.Get<ExpressionSyntax>();
+            BracketedArgumentListSyntax argList;
+            if (argListContext != null)
+            {
+                argList = argListContext.Get<BracketedArgumentListSyntax>();
             }
             else
             {
@@ -10195,8 +10221,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitBracketedArgumentList([NotNull] XP.BracketedArgumentListContext context)
         {
+            var argContexts = context.XsOrigin != null ? ArgumentContexts<XP.UnnamedArgumentContext>(context.XsOrigin) : context._Args;
             var args = _pool.AllocateSeparated<ArgumentSyntax>();
-            foreach (var argCtx in context._Args)
+            foreach (var argCtx in argContexts)
             {
                 if (args.Count != 0)
                     args.AddSeparator(SyntaxFactory.CommaToken);
@@ -10211,13 +10238,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitUnnamedArgument([NotNull] XP.UnnamedArgumentContext context)
         {
-            if (context.Expr == null)
+            var expr = context.XsOrigin != null ? UnnamedArgumentExpr(context.XsOrigin) : context.Expr;
+            if (expr == null)
             {
                 context.Put(MakeArgument(GenerateMissingExpression(_options.Dialect == XSharpDialect.Core)));
             }
             else
             {
-                context.Put(MakeArgument(context.Expr.Get<ExpressionSyntax>()));
+                context.Put(MakeArgument(expr.Get<ExpressionSyntax>()));
             }
         }
 
@@ -10225,8 +10253,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             // argumentList        :  Args+=namedArgument (COMMA Args+=namedArgument)*
             //                     ;
-            // namedArgument may match an empty argument.
-            if (context.IsMissing)
+            // namedArgument may match an empty argument. A list from the new tree has an origin when it has arguments: the list
+            // of the arguments (one argument is its own node); an empty list has none.
+            var argContexts = context.XsOrigin != null ? ArgumentContexts<XP.NamedArgumentContext>(context.XsOrigin) : context._Args;
+            if (argContexts.Count == 0 || (argContexts.Count == 1 && argContexts[0].IsMissing))
             {
                 // A node of its own for every call: Put() stores this context as the node's XNode, and the source location
                 // of the list ('(' is where Roslyn takes [CallerLineNumber] from) is mapped through that XNode. The shared
@@ -10239,7 +10269,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var args = _pool.AllocateSeparated<ArgumentSyntax>();
             var openParen = SyntaxFactory.OpenParenToken;
             var closeParen = SyntaxFactory.CloseParenToken;
-            foreach (var argCtx in context._Args)
+            foreach (var argCtx in argContexts)
             {
                 if (args.Count != 0)
                     args.AddSeparator(SyntaxFactory.CommaToken);
@@ -10261,22 +10291,37 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 ;
 
            */
-            var refKeyword = context.RefOut?.SyntaxKeyword();
-            if (context.Null != null || context.Id != null)
+            if (context.XsOrigin != null)
             {
-                TypeSyntax type = context.Type != null ? context.Type.Get<TypeSyntax>() : _impliedType;
-                VariableDesignationSyntax desig = GetDesignation(context.Id);
+                // the new tree has no named arguments (name := expr): the bridge leaves them to ANTLR
+                var (refOut, nullToken, id, type, expr) = NamedArgumentParts(context.XsOrigin);
+                PutNamedArgument(context, null, refOut, nullToken, id, type, expr);
+            }
+            else
+            {
+                PutNamedArgument(context, context.Name, context.RefOut, context.Null, context.Id, context.Type, context.Expr);
+            }
+        }
+
+        private void PutNamedArgument(XP.NamedArgumentContext context, XP.IdentifierNameContext name, IToken refOut, IToken nullToken,
+            XP.VaridentifierContext id, XP.DatatypeContext typeContext, XP.ExpressionContext exprContext)
+        {
+            var refKeyword = refOut?.SyntaxKeyword();
+            if (nullToken != null || id != null)
+            {
+                TypeSyntax type = typeContext != null ? typeContext.Get<TypeSyntax>() : _impliedType;
+                VariableDesignationSyntax desig = GetDesignation(id);
                 var decl = _syntaxFactory.DeclarationExpression(type, desig);
                 var arg = _syntaxFactory.Argument(null, refKeyword, decl);
                 context.Put(arg);
                 return;
             }
-            if (context.Expr == null)
+            if (exprContext == null)
             {
                 context.Put(MakeArgument(GenerateMissingExpression(_options.Dialect == XSharpDialect.Core)));
                 return;
             }
-            var expr = context.Expr.Get<ExpressionSyntax>();
+            var expr = exprContext.Get<ExpressionSyntax>();
             if (expr is PrefixUnaryExpressionSyntax pues && pues.OperatorToken.Kind == SyntaxKind.AmpersandToken)
             {
                 bool alwaysByRef = _options.Dialect.AddressOfIsAlwaysByRef();
@@ -10291,8 +10336,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
             }
             context.Put(_syntaxFactory.Argument(
-                context.Name == null ? null :
-                _syntaxFactory.NameColon(context.Name.Get<IdentifierNameSyntax>(), SyntaxFactory.ColonToken),
+                name == null ? null :
+                _syntaxFactory.NameColon(name.Get<IdentifierNameSyntax>(), SyntaxFactory.ColonToken),
                 refKeyword, expr));
         }
 

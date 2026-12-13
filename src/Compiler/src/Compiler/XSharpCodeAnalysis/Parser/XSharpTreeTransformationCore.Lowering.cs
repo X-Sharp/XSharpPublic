@@ -2380,5 +2380,90 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Member access, element access and arguments
+
+        /// <summary>The expression (null for an implicit access: <c>:Name</c>, <c>::Name</c>), the operator and the name of a member access node.</summary>
+        private static (XP.ExpressionContext Expr, IToken Op, XP.SimpleNameContext Name) AccessMemberParts(XsOrigin o)
+        {
+            if (o.Red<Microsoft.CodeAnalysis.SyntaxNode>() is XS.MemberAccessExpressionSyntax m)
+            {
+                return (o.Context<XP.ExpressionContext>(m.Expression), o.Token(m.OperatorToken), o.Context<XP.SimpleNameContext>(m.Name));
+            }
+            var im = o.Red<XS.ImplicitMemberAccessExpressionSyntax>();
+            return (null, o.Token(im.OperatorToken), o.Context<XP.SimpleNameContext>(im.Name));
+        }
+
+        /// <summary>
+        /// The parts of a late bound member access node (<c>expr:&amp;name</c>, <c>expr:&amp;(expr)</c>): the expression (null for an
+        /// implicit access), the operator, and either the name or the expression between the parentheses.
+        /// </summary>
+        internal static (XP.ExpressionContext Left, IToken Op, XP.IdentifierNameContext Name, XP.ExpressionContext Right) AccessMemberLateParts(XsOrigin o)
+        {
+            XP.ExpressionContext left = null;
+            IToken op;
+            XS.UnaryExpressionSyntax late;
+            if (o.Red<Microsoft.CodeAnalysis.SyntaxNode>() is XS.MemberAccessExpressionSyntax m)
+            {
+                left = o.Context<XP.ExpressionContext>(m.Expression);
+                op = o.Token(m.OperatorToken);
+                late = (XS.UnaryExpressionSyntax)m.Name;
+            }
+            else
+            {
+                var im = o.Red<XS.ImplicitMemberAccessExpressionSyntax>();
+                op = o.Token(im.OperatorToken);
+                late = (XS.UnaryExpressionSyntax)im.Name;
+            }
+            if (late.Operand is XS.ParenthesizedExpressionSyntax pe)
+            {
+                return (left, op, null, o.Context<XP.ExpressionContext>(pe.Expressions[0]));
+            }
+            return (left, op, o.Context<XP.IdentifierNameContext>(((XS.NameExpressionSyntax)late.Operand).Identifier), null);
+        }
+
+        /// <summary>The expression and the argument list (null without arguments) of an element access node.</summary>
+        private static (XP.ExpressionContext Expr, XP.BracketedArgumentListContext ArgList) ArrayAccessParts(XsOrigin o)
+        {
+            var ea = o.Red<XS.ElementAccessExpressionSyntax>();
+            var argList = ea.Arguments.Count == 0 ? null : o.Context<XP.BracketedArgumentListContext>(ea.Arguments[0], XsRole.Arguments);
+            return (o.Context<XP.ExpressionContext>(ea.Expression), argList);
+        }
+
+        /// <summary>The argument contexts of an argument list, whose node is the list of arguments (<see cref="XsOrigin.Items"/>).</summary>
+        private static List<T> ArgumentContexts<T>(XsOrigin o) where T : XSharpParserRuleContext
+        {
+            var list = new List<T>();
+            foreach (var arg in o.Items<XS.ArgumentSyntax>())
+            {
+                list.Add(o.Context<T>(arg));
+            }
+            return list;
+        }
+
+        /// <summary>The expression of an argument node of an element access.</summary>
+        private static XP.ExpressionContext UnnamedArgumentExpr(XsOrigin o) => o.Context<XP.ExpressionContext>(o.Red<XS.ArgumentSyntax>().Expression);
+
+        /// <summary>
+        /// The parts of an argument node of a call: <c>REF</c> or <c>OUT</c>, and either the variable of <c>OUT VAR id</c> or
+        /// <c>OUT id AS type</c>, the <c>NULL</c> of <c>OUT NULL</c>, or the expression (null for an omitted argument).
+        /// </summary>
+        private static (IToken RefOut, IToken Null, XP.VaridentifierContext Id, XP.DatatypeContext Type, XP.ExpressionContext Expr) NamedArgumentParts(XsOrigin o)
+        {
+            var arg = o.Red<XS.ArgumentSyntax>();
+            var refOut = o.Token(arg.RefKindKeyword);
+            if (o.Token(arg.Identifier) != null || o.Token(arg.VarKeyword) != null || arg.Type != null)
+            {
+                var type = o.Token(arg.VarKeyword) != null ? null : o.Context<XP.DatatypeContext>(arg.Type);
+                return (refOut, null, o.Context<XP.VaridentifierContext>(arg.Identifier), type, null);
+            }
+            if (refOut != null && refOut.Type == XP.OUT && arg.Expression is XS.LiteralExpressionSyntax nl && o.Token(nl.Token).Type == XP.NULL)
+            {
+                return (refOut, o.Token(nl.Token), null, null, null);
+            }
+            return (refOut, null, null, null, o.ContextOpt<XP.ExpressionContext>(arg.Expression));
+        }
+
+        #endregion
     }
 }

@@ -176,6 +176,13 @@ namespace XSharp.Syntax.Bridge
         /// <c>usualTypeName</c>): built from the literal or type keyword node, like the primary around it.
         /// </summary>
         Value,
+
+        /// <summary>
+        /// The argument list of an element access (<c>bracketedArgumentList</c>): keyed by the first argument, because the
+        /// arguments are a separated list without a node of its own (one argument is its own node, keyed with <see cref="Node"/>
+        /// for its <c>unnamedArgument</c>).
+        /// </summary>
+        Arguments,
     }
 
     /// <summary>

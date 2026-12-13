@@ -107,8 +107,8 @@ namespace XSharp.Syntax.Bridge
                 case MemberAccessExpressionSyntax m when m.Name is UnaryExpressionSyntax late && TypeOf(late.OperatorToken) == XSharpLexer.AMP:
                     {
                         // Left=expression Op=(DOT|COLON|DOTCOLON) AMP (Name=identifierName | LPAREN Right=expression RPAREN) #accessMemberLate
-                        var ctx = Enter<XP.AccessMemberLateContext>(parent);
-                        ctx.Left = Expr(ctx, m.Expression);
+                        var ctx = Origin(Enter<XP.AccessMemberLateContext>(parent), m, _pos);
+                        ctx.Left = ChildExpr(ctx, m.Expression);
                         ctx.Op = Match(ctx, m.OperatorToken);
                         LateMember(ctx, late);
                         return Exit(ctx);
@@ -124,33 +124,40 @@ namespace XSharp.Syntax.Bridge
                     }
                 case MemberAccessExpressionSyntax m:
                     {
-                        var ctx = Enter<XP.AccessMemberContext>(parent);
-                        ctx.Expr = Expr(ctx, m.Expression);
+                        var ctx = Origin(Enter<XP.AccessMemberContext>(parent), m, _pos);
+                        ctx.Expr = ChildExpr(ctx, m.Expression);
                         ctx.Op = Match(ctx, m.OperatorToken);
-                        ctx.Name = SimpleName(ctx, m.Name);
+                        int nameAt = _pos;
+                        ctx.Name = Child(SimpleName(ctx, m.Name), m.Name, nameAt);
                         return Exit(ctx);
                     }
                 case ImplicitMemberAccessExpressionSyntax im when im.Name is UnaryExpressionSyntax late && TypeOf(late.OperatorToken) == XSharpLexer.AMP:
                     {
                         // Op=(DOT|COLON|COLONCOLON) AMP (Name=identifierName | LPAREN Right=expression RPAREN) #accessMemberLate
-                        var ctx = Enter<XP.AccessMemberLateContext>(parent);
+                        var ctx = Origin(Enter<XP.AccessMemberLateContext>(parent), im, _pos);
                         ctx.Op = Match(ctx, im.OperatorToken);
                         LateMember(ctx, late);
                         return Exit(ctx);
                     }
                 case ImplicitMemberAccessExpressionSyntax im:
                     {
-                        var ctx = Enter<XP.AccessMemberContext>(parent);
+                        var ctx = Origin(Enter<XP.AccessMemberContext>(parent), im, _pos);
                         ctx.Op = Match(ctx, im.OperatorToken);
-                        ctx.Name = SimpleName(ctx, im.Name);
+                        int nameAt = _pos;
+                        ctx.Name = Child(SimpleName(ctx, im.Name), im.Name, nameAt);
                         return Exit(ctx);
                     }
                 case ElementAccessExpressionSyntax ea:
                     {
-                        var ctx = Enter<XP.ArrayAccessContext>(parent);
-                        ctx.Expr = Expr(ctx, ea.Expression);
+                        var ctx = Origin(Enter<XP.ArrayAccessContext>(parent), ea, _pos);
+                        ctx.Expr = ChildExpr(ctx, ea.Expression);
                         Match(ctx, ea.OpenBracketToken);
+                        int argsAt = _pos;
                         ctx.ArgList = BracketedArgumentList(ctx, ea.Arguments);
+                        if (ea.Arguments.Count > 0)
+                        {
+                            Child(ctx.ArgList, ea.Arguments[0]!, argsAt, XsRole.Arguments);
+                        }
                         Match(ctx, ea.CloseBracketToken);
                         return Exit(ctx);
                     }
@@ -707,12 +714,13 @@ namespace XSharp.Syntax.Bridge
             if (late.Operand is ParenthesizedExpressionSyntax pe && pe.Expressions.Count == 1)
             {
                 Match(ctx, pe.OpenParenToken);
-                ctx.Right = Expr(ctx, pe.Expressions[0]!);
+                ctx.Right = ChildExpr(ctx, pe.Expressions[0]!);
                 Match(ctx, pe.CloseParenToken);
             }
             else if (late.Operand is NameExpressionSyntax n)
             {
-                ctx.Name = IdentifierName(ctx, n.Identifier);
+                int nameAt = _pos;
+                ctx.Name = Child(IdentifierName(ctx, n.Identifier), n.Identifier!, nameAt);
             }
             else
             {
@@ -838,6 +846,7 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.ArgumentListContext ArgumentList(ParserRuleContext parent, CoreSyntax.SeparatedSyntaxList<ArgumentSyntax> args)
         {
+            int at = _pos;
             var ctx = Enter<XP.ArgumentListContext>(parent);
             if (args.Count == 0)
             {
@@ -852,17 +861,19 @@ namespace XSharp.Syntax.Bridge
                 {
                     Match(ctx, args.GetSeparator(i - 1));
                 }
-                var na = NamedArgument(ctx, args[i]!);
+                int argAt = _pos;
+                var na = Child(NamedArgument(ctx, args[i]!), args[i]!, argAt);
                 ctx._namedArgument = na;
                 ctx._Args.Add(na);
             }
+            Origin(ctx, args.Node!, at);
             return Exit(ctx);
         }
 
         /// <summary>XSharp.g4 <c>namedArgument</c>.</summary>
         private XP.NamedArgumentContext NamedArgument(ParserRuleContext parent, ArgumentSyntax arg)
         {
-            var ctx = Enter<XP.NamedArgumentContext>(parent);
+            var ctx = Origin(Enter<XP.NamedArgumentContext>(parent), arg, _pos);
             if (Present(arg.Identifier) || Present(arg.VarKeyword) || arg.Type != null)
             {
                 // OUT VAR id / OUT id AS type
@@ -870,13 +881,16 @@ namespace XSharp.Syntax.Bridge
                 if (Present(arg.VarKeyword))
                 {
                     ctx.Var = Match(ctx, arg.VarKeyword);
-                    ctx.Id = Varidentifier(ctx, default, default, arg.Identifier);
+                    int idAt = _pos;
+                    ctx.Id = Child(Varidentifier(ctx, default, default, arg.Identifier), arg.Identifier!, idAt);
                 }
                 else
                 {
-                    ctx.Id = Varidentifier(ctx, default, default, arg.Identifier);
+                    int idAt = _pos;
+                    ctx.Id = Child(Varidentifier(ctx, default, default, arg.Identifier), arg.Identifier!, idAt);
                     Match(ctx, arg.AsKeyword);
-                    ctx.Type = Datatype(ctx, arg.Type!);
+                    int typeAt = _pos;
+                    ctx.Type = Child(Datatype(ctx, arg.Type!), arg.Type!, typeAt);
                 }
                 return Exit(ctx);
             }
@@ -895,7 +909,7 @@ namespace XSharp.Syntax.Bridge
             ctx.RefOut = MatchOpt(ctx, arg.RefKindKeyword);
             if (expr != null)
             {
-                ctx.Expr = Expr(ctx, expr);
+                ctx.Expr = ChildExpr(ctx, expr);
             }
             return Exit(ctx);
         }
@@ -903,6 +917,7 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>bracketedArgumentList: Args+=unnamedArgument (COMMA Args+=unnamedArgument)*</c>.</summary>
         private XP.BracketedArgumentListContext BracketedArgumentList(ParserRuleContext parent, CoreSyntax.SeparatedSyntaxList<ArgumentSyntax> args)
         {
+            int at = _pos;
             var ctx = Enter<XP.BracketedArgumentListContext>(parent);
             for (int i = 0; i < args.Count; i++)
             {
@@ -915,11 +930,15 @@ namespace XSharp.Syntax.Bridge
                 {
                     throw Gap("bracketedArgumentList", "empty or ref argument");
                 }
-                var ua = Enter<XP.UnnamedArgumentContext>(ctx);
-                ua.Expr = Expr(ua, a.Expression!);
+                var ua = Child(Origin(Enter<XP.UnnamedArgumentContext>(ctx), a, _pos), a, _pos);
+                ua.Expr = ChildExpr(ua, a.Expression!);
                 Exit(ua);
                 ctx._unnamedArgument = ua;
                 ctx._Args.Add(ua);
+            }
+            if (args.Count > 0)
+            {
+                Origin(ctx, args.Node!, at);
             }
             return Exit(ctx);
         }

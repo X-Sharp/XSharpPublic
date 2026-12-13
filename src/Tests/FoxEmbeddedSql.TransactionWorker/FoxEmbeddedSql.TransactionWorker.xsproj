@@ -2,6 +2,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>..\..\Common\XSharp.snk</AssemblyOriginatorKeyFile>
     <RootNamespace>FoxEmbeddedSql.TransactionWorker</RootNamespace>
     <TargetFrameworks>net47;net8.0</TargetFrameworks>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>

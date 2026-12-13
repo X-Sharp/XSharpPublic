@@ -32,9 +32,9 @@
     <ProjectReference Include="..\..\Runtime\XSharp.VFP\XSharp.VFP.xsproj" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="..\FoxEmbeddedSql.Tests\TransactionWorker.prg" Link="TransactionWorker.prg" />
-    <Compile Include="..\FoxEmbeddedSql.Tests\SqlDiagnostics.prg" Link="SqlDiagnostics.prg" />
-    <Compile Include="..\FoxEmbeddedSql.Tests\EmbeddedSqlScope.prg" Link="EmbeddedSqlScope.prg" />
+    <Compile Include="..\..\Runtime\TestSupport\TransactionWorker.prg" Link="TransactionWorker.prg" />
+    <Compile Include="..\..\Runtime\XSharp.EmbeddedSQL.Tests\SqlDiagnostics.prg" Link="SqlDiagnostics.prg" />
+    <Compile Include="..\..\Runtime\TestSupport\EmbeddedSqlScope.prg" Link="EmbeddedSqlScope.prg" />
   </ItemGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'">
     <PlatformTarget>AnyCPU</PlatformTarget>

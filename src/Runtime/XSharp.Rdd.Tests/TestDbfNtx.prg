@@ -87,8 +87,13 @@ BEGIN NAMESPACE XSharp.RDD.Tests
         METHOD MacroResolvesLateAssembly() AS VOID
             VAR compiler := XSharp.Runtime.MacroCompiler{}
             Assert.NotNull(compiler:Compile("1"))
+#ifdef NET8_0_OR_GREATER
+            VAR assembly := System.Reflection.Assembly.Load("System.IO.Pipes")
+            VAR typeName := "System.IO.Pipes.AnonymousPipeServerStream"
+#else
             VAR assembly := System.Reflection.Assembly.Load("System.Device, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089")
             VAR typeName := "System.Device.Location.GeoCoordinate"
+#endif
             VAR block := compiler:Compile(typeName + "{}")
             Assert.Equal(assembly:GetType(typeName, TRUE), block:EvalBlock():GetType())
         END METHOD

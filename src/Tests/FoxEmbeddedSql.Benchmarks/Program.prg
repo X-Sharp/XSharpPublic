@@ -1061,7 +1061,7 @@ FUNCTION DurableRecoveryBenchmark(warmups AS INT, iterations AS INT) AS VOID
             FOR VAR run := 1 TO warmups + iterations
                 VAR signal := Guid.NewGuid():ToString("N")
                 USING VAR resume := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + "go"}
-                USING VAR child := FoxEmbeddedSql.Tests.TransactionWorker{role, signal}
+                USING VAR child := XSharp.TestSupport.TransactionWorker{role, signal}
                 IF child:Finish() != 73
                     THROW InvalidOperationException{"Could not interrupt transaction publication"}
                 ENDIF

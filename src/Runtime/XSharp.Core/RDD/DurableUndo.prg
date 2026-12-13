@@ -55,13 +55,21 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo IMPLEMENTS IDisposable
     PRIVATE STATIC EXTERN METHOD GetFileInformationByHandle(handle AS SafeFileHandle, info AS DWORD[]) AS LOGIC
 
     INTERNAL STATIC METHOD Identity(stream AS FileStream) AS UINT64
+        RETURN HandleIdentity(stream:SafeFileHandle, stream:Name)
+
+    INTERNAL STATIC METHOD HandleIdentity(handle AS SafeFileHandle, name AS STRING) AS UINT64
         VAR info := DWORD[]{13}
-        IF !GetFileInformationByHandle(stream:SafeFileHandle, info) .OR. info[10] != 1
-            THROW IOException{"Cannot verify unique file identity " + stream:Name}
+        IF !GetFileInformationByHandle(handle, info) .OR. info[10] != 1 .OR. (info[0] & 1024u) != 0
+            THROW IOException{"Cannot verify unique file identity " + name}
         ENDIF
         RETURN ((UINT64)info[11] << 32) + info[12]
 
-    PRIVATE STATIC METHOD Volume(full AS STRING) AS STRING
+    PRIVATE _preparation AS JournalPreparation
+    INTERNAL STATIC METHOD PreparationProbe(step AS STRING) AS VOID
+        _probe?:Invoke(step)
+        RETURN
+
+    INTERNAL STATIC METHOD Volume(full AS STRING) AS STRING
         IF Environment.OSVersion:Platform != PlatformID.Win32NT .OR. full:StartsWith("\") .OR. ;
                 !Path.IsPathRooted(full) .OR. full:IndexOf(c':', 2) >= 0 .OR. Path.GetFullPath(full) != full
             THROW InvalidDataException{"Invalid transaction path " + full}
@@ -90,15 +98,26 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo IMPLEMENTS IDisposable
         ENDDO
         RETURN
 
-    INTERNAL CONSTRUCTOR(owner AS STRING, creating AS LOGIC)
+    INTERNAL CONSTRUCTOR(owner AS STRING, creating AS LOGIC, prep := NULL AS JournalPreparation)
         SELF:_owner := owner
         SELF:_volume := Volume(owner)
         SELF:Validate(Path.GetDirectoryName(owner))
         VAR name := owner + Suffix
         IF creating
-            SELF:_id := Guid.NewGuid()
-            SELF:_log := FileStream{name + "." + SELF:_id:ToString("N"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Delete}
-            RETURN
+            IF prep == NULL
+                prep := JournalPreparation.Start(owner, Guid.NewGuid(), FALSE)
+            ENDIF
+            SELF:_preparation := prep
+            SELF:_id := prep:Token
+            TRY
+                SELF:_log := FileStream{prep:Coordinator, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Delete}
+                prep:Register(1, SELF:_log)
+                RETURN
+            CATCH
+                SELF:_log?:Dispose()
+                prep:Cancel()
+                THROW
+            END TRY
         ENDIF
         SELF:Validate(name)
         SELF:_log := FileStream{name, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete}
@@ -150,8 +169,14 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo IMPLEMENTS IDisposable
                 ENDIF
             ENDIF
         END USING
-        USING VAR journal := DurableUndo{owner, FALSE}
-        journal:Recover(full)
+        LOCAL token AS Guid
+        BEGIN USING VAR journal := DurableUndo{owner, FALSE}
+            token := journal:_id
+            journal:Recover(full)
+        END USING
+        IF !String.Equals(owner, full, StringComparison.OrdinalIgnoreCase)
+            JournalPreparation.Recover(owner, token)
+        ENDIF
         RETURN
 
     PRIVATE METHOD Invalid(reason AS STRING) AS InvalidDataException
@@ -243,6 +268,9 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo IMPLEMENTS IDisposable
         VAR unique := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
         FOREACH VAR stream IN files:Keys
             SELF:Validate(stream:Name)
+            IF !String.Equals(stream:Name, SELF:_owner, StringComparison.OrdinalIgnoreCase) .AND. File.Exists(stream:Name + JournalPreparation.Suffix)
+                JournalPreparation.Recover(stream:Name)
+            ENDIF
             IF !unique:Add(stream:Name) .OR. File.Exists(stream:Name + Suffix)
                 THROW IOException{"Duplicate or pending transaction file " + stream:Name}
             ENDIF
@@ -251,7 +279,6 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo IMPLEMENTS IDisposable
                 SELF:_members:Add(stream:Name)
             ENDIF
         NEXT
-        FlushCount := 0
         _probe?:Invoke("initialize")
         SELF:_log:SetLength(StartOffset)
         SELF:Control(JournalPhase.Preparing)
@@ -282,8 +309,9 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo IMPLEMENTS IDisposable
     PRIVATE METHOD InstallMarkers() AS VOID
         SELF:_manifest := SELF:_digest
         VAR name := SELF:_owner + Suffix
-        File.Move(SELF:_log:Name, name)
+        JournalPreparation.ChangeOwned(SELF:_log:Name, Identity(SELF:_log), name)
         SELF:_installed := TRUE
+        _probe?:Invoke("coordinator.moved")
         _probe?:Invoke("coordinator.created")
         FOREACH VAR full IN SELF:_members
             VAR temp := full + Suffix + "." + SELF:_id:ToString("N")
@@ -293,13 +321,14 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo IMPLEMENTS IDisposable
                 marker:Write(bytes, 0, bytes:Length)
                 Sync(marker)
                 _probe?:Invoke("marker.staged")
-                File.Move(temp, full + Suffix)
+                JournalPreparation.ChangeOwned(temp, Identity(marker), full + Suffix)
             CATCH
-                File.Delete(temp)
+                JournalPreparation.ChangeOwned(temp, Identity(marker))
                 THROW
             END TRY
             _probe?:Invoke("marker.created")
         NEXT
+        SELF:_preparation:Retire()
         SELF:_activating := TRUE
         SELF:Control(JournalPhase.Publishing)
         SELF:Initializing := FALSE
@@ -412,18 +441,21 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo IMPLEMENTS IDisposable
         SELF:Control(JournalPhase.Restored)
         RETURN
 
-    PRIVATE METHOD CheckMarker(full AS STRING, required AS LOGIC, extra := "" AS STRING) AS LOGIC
+    PRIVATE METHOD CheckMarker(full AS STRING, required AS LOGIC, extra := "" AS STRING, remove := FALSE AS LOGIC) AS LOGIC
         VAR marker := full + Suffix + extra
         TRY
             SELF:Validate(marker)
         CATCH AS FileNotFoundException WHEN !required
             RETURN FALSE
         END TRY
-        USING VAR source := FileStream{marker, FileMode.Open, FileAccess.Read, FileShare.Read}
+        USING VAR source := FileStream{marker, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete}
         Identity(source)
         VAR owner := JournalFormat.ReadLocator(source, full, SELF:_header, SELF:_manifest)
         IF !String.Equals(owner, SELF:_owner, StringComparison.OrdinalIgnoreCase)
             THROW SELF:Invalid("Wrong transaction marker " + marker)
+        ENDIF
+        IF remove
+            JournalPreparation.ChangeOwned(marker, Identity(source))
         ENDIF
         RETURN TRUE
 
@@ -440,30 +472,36 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo IMPLEMENTS IDisposable
         JournalBytes := SELF:_end
         _probe?:Invoke("cleanup")
         IF SELF:_installed
+            // Constructor failures after coordinator installation also own
+            // staged files, even if the SQL caller never received a journal.
+            IF SELF:_schema .AND. SELF:Initializing
+                SELF:_plan:Cleanup(FALSE)
+            ENDIF
             // Clear auxiliary markers before reopening their DBFs to other writers.
             VAR tables := HashSet<STRING>{SELF:_tables, StringComparer.OrdinalIgnoreCase}
             FOREACH VAR full IN SELF:_members:OrderBy({path => tables:Contains(path)})
                 IF SELF:_phase == JournalPhase.Preparing
                     VAR extra := "." + SELF:_id:ToString("N")
-                    IF File.Exists(full + Suffix + extra) .AND. SELF:CheckMarker(full, FALSE, extra)
-                        File.Delete(full + Suffix + extra)
+                    IF File.Exists(full + Suffix + extra)
+                        SELF:CheckMarker(full, FALSE, extra, TRUE)
                     ENDIF
                 ENDIF
-                IF SELF:CheckMarker(full, FALSE)
-                    File.Delete(full + Suffix)
+                IF SELF:CheckMarker(full, FALSE, "", TRUE)
                     _probe?:Invoke("marker.deleted")
                 ENDIF
             NEXT
             _probe?:Invoke("truncate")
-            File.Delete(SELF:_owner + Suffix)
+            SELF:_preparation?:Retire()
+            JournalPreparation.ChangeOwned(SELF:_owner + Suffix, Identity(SELF:_log))
         ELSE
-            File.Delete(SELF:_log:Name)
+            SELF:_log:Dispose()
+            SELF:_preparation:Cancel()
         ENDIF
         RETURN
 
     INTERNAL METHOD RetryClear() AS VOID
         IF !SELF:_installed
-            File.Delete(SELF:_log:Name)
+            JournalPreparation.Recover(SELF:_owner, SELF:_id)
             RETURN
         ENDIF
         TRY
@@ -481,6 +519,7 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo IMPLEMENTS IDisposable
         RETURN
 
     PUBLIC METHOD Dispose() AS VOID
+        SELF:_preparation?:Dispose()
         SELF:_log:Dispose()
         RETURN
 
@@ -524,7 +563,7 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo IMPLEMENTS IDisposable
                 THROW SELF:Invalid("Invalid record flags or length")
             ENDIF
             IF schema != NULL
-                schema:Read(item, (INT)kind, start)
+                schema:Read(item, kind, start)
                 LOOP
             ENDIF
             VAR number := item:ReadInt32()

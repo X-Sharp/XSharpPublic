@@ -235,7 +235,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             END TRY
             THROW
         FINALLY
-            IF swap != NULL .AND. !DbTransactionManager.DecisionPending .AND. !DbTransactionManager.CleanupPending
+            IF swap != NULL .AND. !swap:Durable .AND. !DbTransactionManager.DecisionPending .AND. !DbTransactionManager.CleanupPending
                 SqlTableFiles.CloseAndDeleteCursor(stageAlias, swap:NewFile)
             ENDIF
             IF switchedDbc

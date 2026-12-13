@@ -27,7 +27,7 @@ INTERNAL CLASS SqlTableFileSwap
     PRIVATE INITONLY _files AS SqlMutationFile[]
     INTERNAL Committed AS LOGIC
     INTERNAL Durable AS LOGIC
-    PRIVATE INITONLY _token AS STRING
+    INTERNAL INITONLY Preparation AS JournalPreparation
     PRIVATE _schema AS DbSchemaChange
     [ThreadStatic];
     INTERNAL STATIC Fault := NULL AS Action<STRING, STRING>
@@ -37,7 +37,6 @@ INTERNAL CLASS SqlTableFileSwap
         RETURN
 
     INTERNAL CONSTRUCTOR(oldFile AS STRING, memoExt AS STRING, uniqueToken AS STRING, stagedPrefix := "_SQLALT" AS STRING, persistent := TRUE AS LOGIC)
-        SELF:_token := uniqueToken
         SELF:Durable := persistent .AND. DbSchemaChange.Enabled
         IF SELF:Durable
             stagedPrefix := "_SQLDDL"
@@ -50,22 +49,30 @@ INTERNAL CLASS SqlTableFileSwap
         SELF:_files := <SqlMutationFile>{SqlMutationFile{oldFile, tempBase, backupBase, dataExt}, ;
             SqlMutationFile{oldFile, tempBase, backupBase, memoExt}, ;
             SqlMutationFile{oldFile, tempBase, backupBase, ".CDX"}}
+        IF SELF:Durable
+            SELF:Preparation := JournalPreparation.Start(oldFile, Guid.Parse(uniqueToken), TRUE)
+        ENDIF
         RETURN
 
     INTERNAL METHOD Prepare(database AS DbcDatabase, alternate := NULL AS STRING) AS VOID
         IF SELF:Durable
-            SELF:_schema := DbSchemaChange{SELF:OldFile, SELF:_token, database, alternate}
+            SELF:_schema := DbSchemaChange{SELF:OldFile, SELF:Preparation, database, alternate}
         ENDIF
         RETURN
 
     INTERNAL METHOD BackupOriginals() AS VOID
         FOREACH VAR item IN SELF:_files
-            USING VAR reservation := SELF:_schema?:ReserveMove(item:Target, FALSE)
             IF File.Exists(item:Target)
                 Check("backup", item:Target)
-                File.Move(item:Target, item:Backup)
+                IF SELF:Durable
+                    SELF:_schema:MoveFile(item:Target, FALSE)
+                ELSE
+                    File.Move(item:Target, item:Backup)
+                ENDIF
                 item:Moved := TRUE
                 Check("backup.done", item:Target)
+            ELSEIF SELF:Durable
+                SELF:_schema:MoveFile(item:Target, FALSE)
             ENDIF
         NEXT
         RETURN
@@ -74,12 +81,17 @@ INTERNAL CLASS SqlTableFileSwap
         SELF:BackupOriginals()
         FOR VAR index := SELF:_files:Length DOWNTO 1
             VAR item := SELF:_files[index]
-            USING VAR reservation := SELF:_schema?:ReserveMove(item:Stage, TRUE)
             IF item == SELF:_files[1] .OR. File.Exists(item:Stage)
                 Check("install", item:Target)
-                File.Move(item:Stage, item:Target)
+                IF SELF:Durable
+                    SELF:_schema:MoveFile(item:Stage, TRUE)
+                ELSE
+                    File.Move(item:Stage, item:Target)
+                ENDIF
                 item:Installed := TRUE
                 Check("install.done", item:Target)
+            ELSEIF SELF:Durable
+                SELF:_schema:MoveFile(item:Stage, TRUE)
             ENDIF
         NEXT
         RETURN
@@ -109,6 +121,9 @@ INTERNAL CLASS SqlTableFileSwap
     INTERNAL METHOD Rollback() AS VOID
         IF SELF:_schema != NULL
             SELF:_schema:Rollback()
+            RETURN
+        ELSEIF SELF:Durable
+            SELF:Preparation:Cancel()
             RETURN
         ENDIF
         IF SELF:Committed
@@ -320,7 +335,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 NEXT
             ENDIF
         ENDIF
-        IF swap != NULL .AND. !DbTransactionManager.DecisionPending .AND. !DbTransactionManager.CleanupPending
+        IF swap != NULL .AND. !swap:Durable .AND. !DbTransactionManager.DecisionPending .AND. !DbTransactionManager.CleanupPending
             TryMutationRecovery({ => swap:CleanupStagedFiles() }, errors, FALSE)
         ENDIF
         TryMutationRecovery({ => areaScope:Restore() }, errors)

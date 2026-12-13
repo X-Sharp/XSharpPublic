@@ -162,7 +162,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         // remains valid when copied beside the staged DBF and rebuilt.
         IF File.Exists(fileSwap:OldCdx)
             SqlTableFileSwap.Check("alter.index", fileSwap:OldFile)
-            File.Copy(fileSwap:OldCdx, fileSwap:NewCdx)
+            IF fileSwap:Durable
+                fileSwap:Preparation:CopyIndex(fileSwap:OldCdx)
+            ELSE
+                File.Copy(fileSwap:OldCdx, fileSwap:NewCdx)
+            ENDIF
             IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, fileSwap:NewFile, tempAlias, FALSE, FALSE)
                 THROW Error{"Could not open staged CDX for rebuild: " + fileSwap:NewFile}
             ENDIF

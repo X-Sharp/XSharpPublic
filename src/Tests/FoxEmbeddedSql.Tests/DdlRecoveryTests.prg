@@ -62,6 +62,121 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             XunitAssert.Equal(73, worker:Finish())
             RETURN
 
+        [Fact];
+        PUBLIC METHOD RetryBlockedSchemaRestoration() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(FALSE)
+                DbTransactionManager.TransactionDurability := TRUE
+                TRY
+                    TransactionIntegrityTests.Probe({step =>
+                        IF step == "decision" .OR. step == "schema.restore"
+                            THROW IOException{"Blocked recovery " + step}
+                        ENDIF
+                    })
+                    XunitAssert.ThrowsAny<Exception>({ => ExecuteChange("alter") })
+                    XunitAssert.True(DbTransactionManager.CleanupPending)
+                    XunitAssert.False(DbTransactionManager.DecisionPending)
+                    XunitAssert.Equal(DbTransactionOutcome.RecoveryPending, DbTransactionManager.LastOutcome)
+                    TransactionIntegrityTests.Probe(NULL)
+                    DbTransactionManager.RetryCleanup()
+                    XunitAssert.Equal(DbTransactionOutcome.RolledBack, DbTransactionManager.LastOutcome)
+                    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", "ddlrows.dbf", "ddlrows", TRUE, TRUE))
+                    XunitAssert.Equal(3, (INT)FCount())
+                FINALLY
+                    TransactionIntegrityTests.Probe(NULL)
+                    DbTransactionManager.RetryCleanup()
+                    DbTransactionManager.TransactionDurability := FALSE
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD ActivePreparation() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(FALSE)
+                CLOSE TABLES
+                VAR target := Path.Combine(SetDefault(), "ddlrows.dbf")
+                VAR signal := Guid.NewGuid():ToString("N")
+                USING VAR resume := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + "go"}
+                USING VAR worker := TransactionWorker{"ddl-alter-pause", signal}
+                worker:WaitReady()
+                TRY
+                    VAR count := DbTransactionManager.InspectJournalArtifacts(SetDefault()):Count
+                    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", target, "ddlrows", TRUE, TRUE))
+                    XunitAssert.Equal(3, (INT)FCount())
+                    DbCloseArea()
+                    XunitAssert.ThrowsAny<IOException>({ => DbTransactionManager.RecoverTable(target) })
+                    DbTransactionManager.TransactionDurability := TRUE
+                    XunitAssert.ThrowsAny<Exception>({ => ExecuteChange("drop") })
+                    XunitAssert.Equal(count, DbTransactionManager.InspectJournalArtifacts(SetDefault()):Count)
+                FINALLY
+                    resume:Set()
+                    DbTransactionManager.TransactionDurability := FALSE
+                END TRY
+                XunitAssert.Equal(73, worker:Finish())
+                DbTransactionManager.RecoverTable(target)
+                XunitAssert.Empty(DbTransactionManager.InspectJournalArtifacts(SetDefault()))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("alter-prepare.0"), InlineData("alter-prepare.1"), InlineData("alter-prepare.2"), ;
+            InlineData("alter-prepare.3"), InlineData("alter-prepare.4"), InlineData("create-prepare.4"), ;
+            InlineData("drop-prepare.1"), InlineData("select-prepare.2"), InlineData("alter-coordinator.moved")];
+        PUBLIC METHOD AbandonedPreparation(spec AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(FALSE)
+                CLOSE TABLES
+                VAR target := Path.Combine(SetDefault(), "ddlrows.dbf")
+                VAR original := File.ReadAllBytes(target)
+                Crash(spec)
+                XunitAssert.True(File.Exists(target + ".xs-preparing"))
+                XunitAssert.NotEmpty(DbTransactionManager.InspectJournalArtifacts(SetDefault()))
+                IF spec == "alter-prepare.4"
+                    Crash("restore-prepare.cleanup")
+                ENDIF
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", target, "ddlrows", TRUE, TRUE))
+                XunitAssert.True(Seek(1, "ddlrows", "id"))
+                XunitAssert.Equal("original", (STRING)FieldGet(2))
+                DbCloseArea()
+                DbTransactionManager.RecoverTable(target)
+                XunitAssert.Equal<BYTE>(original, File.ReadAllBytes(target))
+                XunitAssert.Empty(DbTransactionManager.InspectJournalArtifacts(SetDefault()))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD PreserveUnverifiedPreparation(damaged AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(FALSE)
+                CLOSE TABLES
+                Crash("alter-prepare.2")
+                VAR target := Path.Combine(SetDefault(), "ddlrows.dbf")
+                VAR stage := XunitAssert.Single(Directory.GetFiles(SetDefault(), "_SQLDDL*.dbf"))
+                VAR lease := target + ".xs-preparing"
+                VAR held := Path.Combine(SetDefault(), "held")
+                IF damaged
+                    File.Copy(lease, held)
+                    File.WriteAllText(lease, "damaged")
+                ELSE
+                    File.Move(stage, held)
+                    File.WriteAllText(stage, "foreign")
+                ENDIF
+                XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.RecoverTable(target) })
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", target, "ddlrows", FALSE, TRUE))
+                DbCloseArea()
+                XunitAssert.True(File.Exists(lease))
+                IF damaged
+                    File.WriteAllBytes(lease, File.ReadAllBytes(held))
+                ELSE
+                    XunitAssert.Equal("foreign", File.ReadAllText(stage))
+                    File.Delete(stage)
+                    File.Move(held, stage)
+                ENDIF
+                DbTransactionManager.RecoverTable(target)
+                XunitAssert.Empty(DbTransactionManager.InspectJournalArtifacts(SetDefault()))
+            }, FALSE)
+            RETURN
+
         [Theory];
         [InlineData("alter-backup.done", FALSE)];
         [InlineData("alter-install.done", TRUE)];

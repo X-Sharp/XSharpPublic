@@ -27,6 +27,5 @@
 [P2][TXN] Milestone 2: Integrate buffering with transactions, conflict detection, nested rollback and SQL WITH (BUFFERING ...).
 [P3][TXN][X#] Extend explicit MAKETRANSACTABLE() support to DBF, DBFFPT and DBFCDX while preserving existing behavior by default.
 [P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.
-[P1][TXN] Handle unregistered staging files left by process termination before coordinator installation.
-[P1][TXN] Certify released journal fixtures across runtime versions and .NET targets before freezing the format.
+[P1][TXN] Certify released journal fixtures across runtime versions and .NET targets before release.
 [P2][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.

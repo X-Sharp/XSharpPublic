@@ -14,6 +14,9 @@ INTERNAL ENUM JournalRecord
     MEMBER AuxiliaryFile := 2
     MEMBER BeforeImage := 3
     MEMBER OriginalLength := 4
+    MEMBER Replacement := 256
+    MEMBER Snapshot := 257
+    MEMBER SnapshotBytes := 258
 END ENUM
 
 // Stable envelope shared by control copies and locators. Extensions follow

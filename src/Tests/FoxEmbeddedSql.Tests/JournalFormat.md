@@ -1,10 +1,10 @@
-# DBFVFP durable journal 1.0 and 1.1 (provisional)
+# DBFVFP durable journal 1.0 and 1.1 (compatibility baselines)
 
 The format covers local DML and standalone schema publication. Complete recovery with the originating runtime before upgrading any pre-production installation. Upgrade cooperating processes together. DBF, FPT, CDX and database catalog formats are unchanged.
 
 ## Compatibility
 
-Keep a reader for every released major version. Write the current version for new publications. Reject unsupported major versions, mandatory features, operations, record kinds and flags before changing data or deleting markers. A later minor version may add optional metadata. Preserve its version, flags, extension bytes and sealed records during recovery. Never downgrade a pending journal. A pre-production signature or GUID-only locator requires the originating runtime.
+Keep a reader for every released major version. Write 1.0 for DML and 1.1 for DDL. Keep the reference templates in `JournalFixtureTests` unchanged when adding versions. Certify released files separately on each supported runtime. Reject unsupported major versions, mandatory features, operations, record kinds and flags before changing data or deleting markers. A later minor version may add optional metadata. Preserve its version, flags, extension bytes and sealed records during recovery. Never downgrade a pending journal. A pre-production signature or GUID-only locator requires the originating runtime.
 
 Numbers are little-endian signed 32-bit integers unless specified. Feature masks are unsigned 32-bit. GUIDs use Guid.ToByteArray order. Strings are strict UTF-8 prefixed by a 32-bit byte count, without a terminator. All digests are 32-byte SHA-256. Checksums detect damage. Directory permissions establish trust.
 
@@ -53,3 +53,22 @@ Operation 2 requires minor version 1 or later and required mask 1. The target DB
 Register DBF, FPT and CDX replacements first. Derive stage and backup paths in the same directory using `_SQLDDL` and `_SQLBAK`, the transaction GUID in N format and the target extension. Snapshots cover the affected catalog files and any detached DBF backlink. Require complete snapshot lengths before replay.
 
 Seal and flush the manifest before installing locators and entering publishing. Move originals to backup starting with the DBF. Install the replacement DBF last. Flush the published files before recording commit. During undo, validate all original identities and acquire snapshot streams before restoring bytes. Restore the original DBF last. A committed journal keeps the replacements. Remove only identified staging and backup files, then locators and finally the coordinator. Interrupting recovery leaves the decision available for retry.
+
+## Preparation 1.0
+
+A separate `<owner>.xs-preparing` lease covers creation of temporary files. Its version is independent of the installed journal. Records are appended and flushed before filling the registered file. Every record has these fields in order.
+
+| Byte offset | Meaning |
+|---|---|
+| 0 | ASCII XJSP |
+| 4 | Record size excluding checksum |
+| 8 | Preparation version 1 |
+| 12 | Operation 1 or 2 |
+| 16 | Transaction GUID |
+| 32 | Role |
+| 36 | Unsigned 64-bit NTFS file identity |
+| 44 | Absolute owner path including length prefix |
+
+Each record ends with SHA-256 over all preceding bytes of that record. Role 0 binds the lease itself and must come first. Role 1 binds the temporary coordinator. Roles 2, 3 and 4 bind the staged DBF, FPT and CDX for DDL. A CDX rebuild can register a replacement CDX. The final registration determines ownership. Derive artifact paths from the owner, role and GUID. Never use a preparation record to change a live target or backup.
+
+The preparation owner is the first writable DBF for DML and the destination DBF for DDL. Install the coordinator before the locators and retire the lease before entering publishing. An installed journal takes precedence over preparation. If the process terminates during handover, recover the installed journal before cleaning any surviving preparation lease.

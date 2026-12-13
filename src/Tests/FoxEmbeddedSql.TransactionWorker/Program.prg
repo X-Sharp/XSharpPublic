@@ -26,7 +26,7 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
     USING VAR ready := EventWaitHandle.OpenExisting(signal + role + "ready")
     USING VAR startCommit := EventWaitHandle.OpenExisting(signal + "go")
     IF role:StartsWith("ddl-")
-        RETURN RunSchema(role:Substring(4), directory)
+        RETURN RunSchema(role:Substring(4), directory, ready, startCommit)
     ENDIF
     IF role:StartsWith("mix-")
         RETURN RunMixed(role, directory, signal, ready, startCommit)
@@ -328,9 +328,16 @@ STATIC FUNCTION CheckPair(slot AS INT, variant AS INT) AS VOID
     END TRY
     RETURN
 
-STATIC FUNCTION RunSchema(spec AS STRING, folder AS STRING) AS INT
+STATIC FUNCTION RunSchema(spec AS STRING, folder AS STRING, ready AS EventWaitHandle, resume AS EventWaitHandle) AS INT
     VAR flags := System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
     VAR onStep := (Action<STRING>){step =>
+        IF spec == "alter-pause" .AND. step == "prepare.1"
+            ready:Set()
+            IF !resume:WaitOne(30000)
+                THROW TimeoutException{"Preparation timed out"}
+            ENDIF
+            Environment.Exit(73)
+        ENDIF
         IF spec:EndsWith("-" + step, StringComparison.Ordinal)
             Environment.Exit(73)
         ENDIF

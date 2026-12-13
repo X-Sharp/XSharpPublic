@@ -795,8 +795,25 @@ BEGIN NAMESPACE XSharp.RDD
             IF CurrentLevel != 0 .OR. CleanupPending .OR. DecisionPending
                 THROW InvalidOperationException{"Recovery requires an idle transaction session"}
             ENDIF
-            DurableUndo.RecoverTable(System.IO.Path.GetFullPath(path))
+            VAR full := System.IO.Path.GetFullPath(path)
+            DurableUndo.RecoverTable(full)
+            JournalPreparation.Recover(full)
             RETURN
+
+        PUBLIC STATIC METHOD InspectJournalArtifacts(directory AS STRING) AS List<JournalArtifact>
+            VAR result := List<JournalArtifact>{}
+            FOREACH VAR name IN System.IO.Directory.EnumerateFiles(System.IO.Path.GetFullPath(directory))
+                VAR file := System.IO.Path.GetFileName(name)
+                IF file:EndsWith(".xs-pending", StringComparison.OrdinalIgnoreCase)
+                    result:Add(JournalArtifact{name, "Pending journal or participant"})
+                ELSEIF file:EndsWith(JournalPreparation.Suffix, StringComparison.OrdinalIgnoreCase)
+                    result:Add(JournalArtifact{name, "Preparation lease"})
+                ELSEIF file:IndexOf(".xs-pending.", StringComparison.OrdinalIgnoreCase) >= 0 .OR. ;
+                        file:StartsWith("_SQLDDL", StringComparison.OrdinalIgnoreCase) .OR. file:StartsWith("_SQLBAK", StringComparison.OrdinalIgnoreCase)
+                    result:Add(JournalArtifact{name, "Unverified artifact - inspect offline"})
+                ENDIF
+            NEXT
+            RETURN result
 
         PUBLIC STATIC PROPERTY CurrentSession AS DbTransactionSession
             GET

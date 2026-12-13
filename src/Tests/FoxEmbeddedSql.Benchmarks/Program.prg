@@ -106,6 +106,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRiCommit", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"VfpSharedLocks", { warmup, runs => VfpSharedLocksBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurableOpen", { warmup, runs => DurableOpenBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurableSchema", { warmup, runs => DurableSchemaBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurablePlacement", { warmup, runs => DurablePlacementBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurableRecovery", { warmup, runs => DurableRecoveryBenchmark(warmup, runs) }})
@@ -164,17 +165,21 @@ FUNCTION ReportBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT,
     ENDIF
     RETURN
 
-FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT, iterations AS INT, ;
-    disableOptimizations AS LOGIC, verifyResult AS Action, captureDiagnostics AS Func<LOGIC, Action>) AS REAL8
-    AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, disableOptimizations)
-    LOCAL samples := List<REAL8>{iterations} AS List<REAL8>
-    VAR allocations := List<REAL8>{iterations}
+STATIC FUNCTION AllocationCounter() AS Func<INT64>
     // The .NET 4.7 reference assemblies predate this optional runtime counter.
     VAR counter := typeof(GC):GetMethod("GetAllocatedBytesForCurrentThread")
     LOCAL allocated := NULL AS Func<INT64>
     IF counter != NULL
         allocated := (Func<INT64>)counter:CreateDelegate(typeof(Func<INT64>))
     ENDIF
+    RETURN allocated
+
+FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT, iterations AS INT, ;
+    disableOptimizations AS LOGIC, verifyResult AS Action, captureDiagnostics AS Func<LOGIC, Action>) AS REAL8
+    AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, disableOptimizations)
+    LOCAL samples := List<REAL8>{iterations} AS List<REAL8>
+    VAR allocations := List<REAL8>{iterations}
+    VAR allocated := AllocationCounter()
     LOCAL timer := Stopwatch{} AS Stopwatch
     FOR VAR sample := -warmups TO iterations - 1
         LOCAL verifyDiagnostics := NULL AS Action
@@ -1048,40 +1053,43 @@ FUNCTION DurableRecoveryBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CLOSE TABLES
     VAR folder := Environment.CurrentDirectory
     VAR worker := System.IO.Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "FoxEmbeddedSql.TransactionWorker.exe")
-    VAR samples := List<REAL8>{}
-    VAR sizes := List<REAL8>{}
     XSharp.RDD.DbTransactionManager.TransactionDurability := TRUE
     TRY
-        FOR VAR run := 1 TO warmups + iterations
-            VAR signal := Guid.NewGuid():ToString("N")
-            USING VAR ready := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + "crash-cdx.flushready"}
-            USING VAR resume := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + "go"}
-            VAR info := ProcessStartInfo{worker, "crash-cdx.flush " + Chr(34) + folder + Chr(34) + " " + signal}
-            info:UseShellExecute := FALSE
-            info:CreateNoWindow := TRUE
-            USING VAR child := Process.Start(info)
-            IF !child:WaitForExit(30000)
-                child:Kill()
-                THROW TimeoutException{"Recovery benchmark worker timed out"}
-            ENDIF
-            IF child:ExitCode != 73
-                THROW InvalidOperationException{"Could not interrupt transaction publication"}
-            ENDIF
-            VAR bytes := System.IO.FileInfo{System.IO.Path.Combine(folder, "first_rows.dbf.xs-pending")}:Length
-            VAR timer := Stopwatch.StartNew()
-            XSharp.RDD.DbTransactionManager.RecoverTable("second_rows.dbf")
-            timer:Stop()
-            IF run > warmups
-                samples:Add(timer:Elapsed:TotalMilliseconds)
-                sizes:Add((REAL8)bytes)
-            ENDIF
-            USE first_rows EXCLUSIVE
-            IF !Seek(1, "first_rows", "byid") .OR. (STRING)FieldGet(2) != "original"
-                THROW InvalidOperationException{"Recovery failed"}
-            ENDIF
-            CLOSE TABLES
+        FOREACH VAR role IN <STRING>{"crash-prepare.1", "crash-cdx.flush"}
+            VAR preparing := role == "crash-prepare.1"
+            VAR samples := List<REAL8>{}
+            VAR sizes := List<REAL8>{}
+            FOR VAR run := 1 TO warmups + iterations
+                VAR signal := Guid.NewGuid():ToString("N")
+                USING VAR ready := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + role + "ready"}
+                USING VAR resume := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + "go"}
+                VAR info := ProcessStartInfo{worker, role + " " + Chr(34) + folder + Chr(34) + " " + signal}
+                info:UseShellExecute := FALSE
+                info:CreateNoWindow := TRUE
+                USING VAR child := Process.Start(info)
+                IF !child:WaitForExit(30000)
+                    child:Kill()
+                    THROW TimeoutException{"Recovery benchmark worker timed out"}
+                ENDIF
+                IF child:ExitCode != 73
+                    THROW InvalidOperationException{"Could not interrupt transaction publication"}
+                ENDIF
+                VAR bytes := System.IO.FileInfo{System.IO.Path.Combine(folder, "first_rows.dbf" + IIF(preparing, ".xs-preparing", ".xs-pending"))}:Length
+                VAR timer := Stopwatch.StartNew()
+                XSharp.RDD.DbTransactionManager.RecoverTable(IIF(preparing, "first_rows.dbf", "second_rows.dbf"))
+                timer:Stop()
+                IF run > warmups
+                    samples:Add(timer:Elapsed:TotalMilliseconds)
+                    sizes:Add((REAL8)bytes)
+                ENDIF
+                USE first_rows EXCLUSIVE
+                IF !Seek(1, "first_rows", "byid") .OR. (STRING)FieldGet(2) != "original"
+                    THROW InvalidOperationException{"Recovery failed"}
+                ENDIF
+                CLOSE TABLES
+            NEXT
+            Console.WriteLine(i"  {role} recovery median {SampleMedian(samples):F3} ms, journal {SampleMedian(sizes)} bytes")
         NEXT
-        Console.WriteLine(i"  Recovery median {SampleMedian(samples):F3} ms, journal {SampleMedian(sizes)} bytes")
     FINALLY
         XSharp.RDD.DbTransactionManager.TransactionDurability := FALSE
     END TRY
@@ -1543,6 +1551,44 @@ FUNCTION DurableSchemaBenchmark(warmups AS INT, iterations AS INT) AS VOID
                     ENDIF
                 NEXT
                 Console.WriteLine(i"  Durable {durable}, {count} rows, median ms CREATE {SampleMedian(creation):F2}, ALTER {SampleMedian(alteration):F2}, SELECT {SampleMedian(selection):F2}, DROP {SampleMedian(removal):F2}")
+            NEXT
+        NEXT
+    FINALLY
+        XSharp.RDD.DbTransactionManager.TransactionDurability := FALSE
+    END TRY
+    RETURN
+
+FUNCTION DurableOpenBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE TABLE openbench FREE (id I)
+    CLOSE TABLES
+    VAR allocated := AllocationCounter()
+    TRY
+        FOREACH VAR durable IN <LOGIC>{FALSE, TRUE}
+            XSharp.RDD.DbTransactionManager.TransactionDurability := durable
+            FOR VAR mode := 0 TO 2
+                VAR samples := List<REAL8>{}
+                VAR allocations := List<REAL8>{}
+                FOR VAR run := 1 TO warmups + iterations
+                    VAR before := IIF(allocated == NULL, 0L, allocated())
+                    VAR timer := Stopwatch.StartNew()
+                    FOR VAR n := 1 TO 100
+                        IF !DbUseArea(TRUE, "DBFVFP", "openbench.dbf", "openbench", mode != 0, mode == 2)
+                            THROW System.IO.IOException{"Open failed"}
+                        ENDIF
+                        DbCloseArea()
+                    NEXT
+                    IF run > warmups
+                        samples:Add(timer:Elapsed:TotalMilliseconds)
+                        IF allocated != NULL
+                            allocations:Add((REAL8)(allocated() - before))
+                        ENDIF
+                    ENDIF
+                NEXT
+                VAR label := IIF(mode == 0, "exclusive", IIF(mode == 1, "shared", "read-only"))
+                Console.WriteLine(i"  Durable {durable}, {label}, 100 opens {SampleMedian(samples):F3} ms")
+                IF allocations:Count != 0
+                    Console.WriteLine(i"  Median {SampleMedian(allocations):F0} allocated bytes")
+                ENDIF
             NEXT
         NEXT
     FINALLY

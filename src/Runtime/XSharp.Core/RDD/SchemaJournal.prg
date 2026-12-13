@@ -48,10 +48,10 @@ INTERNAL SEALED CLASS SchemaFile
 
     INTERNAL METHOD Restore() AS VOID
         IF SELF:Replacement != 0 .AND. Inspect(SELF:Target) == SELF:Replacement
-            File.Delete(SELF:Target)
+            JournalPreparation.ChangeOwned(SELF:Target, SELF:Replacement)
         ENDIF
         IF SELF:Original != 0 .AND. Inspect(SELF:Backup) == SELF:Original
-            File.Move(SELF:Backup, SELF:Target)
+            JournalPreparation.ChangeOwned(SELF:Backup, SELF:Original, SELF:Target)
         ENDIF
         RETURN
 
@@ -61,7 +61,7 @@ INTERNAL SEALED CLASS SchemaFile
             IF found != id
                 THROW InvalidDataException{"Replaced schema artifact " + name}
             ENDIF
-            File.Delete(name)
+            JournalPreparation.ChangeOwned(name, id)
         ENDIF
         RETURN
 END CLASS
@@ -81,9 +81,9 @@ INTERNAL SEALED CLASS SchemaManifest
         SELF:_volume := Path.GetPathRoot(owner)
         SELF:_token := id:ToString("N")
 
-    INTERNAL METHOD Read(reader AS BinaryReader, kind AS INT, start AS INT64) AS VOID
+    INTERNAL METHOD Read(reader AS BinaryReader, kind AS JournalRecord, start AS INT64) AS VOID
         VAR stream := reader:BaseStream
-        IF kind == 258
+        IF kind == JournalRecord.SnapshotBytes
             VAR count := (INT)(stream:Length - stream:Position)
             VAR current := SELF:_current
             IF current == NULL .OR. count <= 0 .OR. count > current:Length - current:Saved
@@ -93,7 +93,7 @@ INTERNAL SEALED CLASS SchemaManifest
             current:Saved += count
             RETURN
         ENDIF
-        IF kind != 256 .AND. kind != 257
+        IF kind != JournalRecord.Replacement .AND. kind != JournalRecord.Snapshot
             THROW InvalidDataException{"Unsupported schema record " + kind:ToString()}
         ENDIF
         VAR relative := JournalFormat.ReadPath(reader, SELF:_owner)
@@ -104,12 +104,15 @@ INTERNAL SEALED CLASS SchemaManifest
         ENDIF
         VAR file := SchemaFile{}{Target := full, Original := reader:ReadUInt64()}
         VAR ext := Path.GetExtension(full):ToLowerInvariant()
-        IF kind == 256
+        IF kind == JournalRecord.Replacement
             IF SELF:_current != NULL .OR. !(ext == ".dbf" .OR. ext == ".fpt" .OR. ext == ".cdx") .OR. ;
                     !String.Equals(Path.ChangeExtension(SELF:_owner, ext), full, StringComparison.OrdinalIgnoreCase)
                 THROW InvalidDataException{"Unexpected replacement " + full}
             ENDIF
             file:Replacement := reader:ReadUInt64()
+            IF file:Original != 0 .AND. file:Original == file:Replacement
+                THROW InvalidDataException{"Conflicting replacement identities " + full}
+            ENDIF
             VAR folder := Path.GetDirectoryName(full)
             file:Stage := Path.Combine(folder, "_SQLDDL" + SELF:_token + ext)
             file:Backup := Path.Combine(folder, "_SQLBAK" + SELF:_token + ext)
@@ -148,29 +151,21 @@ END CLASS
 INTERNAL SEALED PARTIAL CLASS DurableUndo
     PRIVATE _schema AS LOGIC
     PRIVATE _plan AS SchemaManifest
+    INTERNAL PROPERTY UndoRequired AS LOGIC GET SELF:_phase == JournalPhase.Publishing
 
-    INTERNAL METHOD ReserveMove(path AS STRING, stage AS LOGIC) AS IDisposable
+    INTERNAL METHOD MoveFile(path AS STRING, stage AS LOGIC) AS VOID
         VAR file := SELF:_plan:Swaps:First({item => String.Equals(IIF(stage, item:Stage, item:Target), path, StringComparison.OrdinalIgnoreCase)})
         VAR id := IIF(stage, file:Replacement, file:Original)
         IF id == 0
             IF File.Exists(path)
                 THROW SELF:Invalid("Unexpected file " + path)
             ENDIF
-            RETURN NULL
+            RETURN
         ENDIF
-        VAR stream := FileStream{path, FileMode.Open, FileAccess.Read, FileShare.Delete}
-        TRY
-            IF Identity(stream) != id
-                THROW SELF:Invalid("Replaced schema file " + path)
-            ENDIF
-            RETURN stream
-        CATCH
-            stream:Dispose()
-            THROW
-        END TRY
+        JournalPreparation.ChangeOwned(path, id, IIF(stage, file:Target, file:Backup))
+        RETURN
 
     INTERNAL METHOD BeginSchema(token AS Guid, snapshots AS List<FileStream>) AS VOID
-        FlushCount := 0
         SELF:_schema := TRUE
         SELF:_id := token
         SELF:Initializing := TRUE
@@ -190,11 +185,13 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo
             ENDIF
             USING VAR buffer := MemoryStream{}
             VAR writer := BinaryWriter{buffer}
-            writer:Write(256)
+            writer:Write((INT)JournalRecord.Replacement)
             writer:Write(0)
             JournalFormat.WritePath(writer, target:Substring(SELF:_volume:Length))
             writer:Write(SchemaFile.Inspect(target))
-            writer:Write(SchemaFile.Inspect(stage, TRUE))
+            VAR replacement := SchemaFile.Inspect(stage, TRUE)
+            SELF:_preparation:VerifyStage(stage, replacement)
+            writer:Write(replacement)
             SELF:Append(buffer:ToArray())
         NEXT
         FOREACH VAR stream IN snapshots
@@ -202,7 +199,7 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo
             SELF:_members:Add(full)
             USING VAR buffer := MemoryStream{}
             VAR writer := BinaryWriter{buffer}
-            writer:Write(257)
+            writer:Write((INT)JournalRecord.Snapshot)
             writer:Write(0)
             JournalFormat.WritePath(writer, full:Substring(SELF:_volume:Length))
             writer:Write(Identity(stream))
@@ -214,7 +211,7 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo
                 DO WHILE stream:Position < stream:Length
                     VAR count := (INT)Math.Min(1048576L, stream:Length - stream:Position)
                     VAR chunk := BYTE[]{count + 8}
-                    System.Buffer.BlockCopy(BitConverter.GetBytes(258), 0, chunk, 0, 4)
+                    System.Buffer.BlockCopy(BitConverter.GetBytes((INT)JournalRecord.SnapshotBytes), 0, chunk, 0, 4)
                     IF stream:Read(chunk, 8, count) != count
                         THROW EndOfStreamException{full}
                     ENDIF
@@ -382,8 +379,24 @@ SEALED CLASS DbSchemaChange
         RETURN _active != NULL .AND. _active:_paths:Contains(Path.GetFullPath(path))
 
     PUBLIC STATIC METHOD CheckPending(path AS STRING) AS VOID
-        IF !String.IsNullOrEmpty(path) .AND. !Owns(path) .AND. File.Exists(path + ".xs-pending")
+        IF String.IsNullOrEmpty(path) .OR. Owns(path)
+            RETURN
+        ENDIF
+        IF File.Exists(path + ".xs-pending")
             DbTransactionManager.RecoverTable(path)
+        ELSEIF File.Exists(path + JournalPreparation.Suffix) .AND. DbTransactionManager.CurrentLevel == 0 .AND. ;
+                !DbTransactionManager.DecisionPending .AND. !DbTransactionManager.CleanupPending .AND. !JournalPreparation.Owns(path)
+            TRY
+                JournalPreparation.Recover(Path.GetFullPath(path))
+            CATCH failure AS Exception
+                // An unpublished stage cannot change live data. Publication
+                // may have started while we were acquiring the lease.
+                IF File.Exists(path + ".xs-pending")
+                    DbTransactionManager.RecoverTable(path)
+                ELSE
+                    System.Diagnostics.Trace.TraceWarning("Preparation pending " + path + " " + failure:Message)
+                ENDIF
+            END TRY
         ENDIF
         RETURN
 
@@ -393,7 +406,7 @@ SEALED CLASS DbSchemaChange
         ENDIF
         RETURN NULL
 
-    PUBLIC CONSTRUCTOR(target AS STRING, token AS STRING, database AS DbcDatabase, alternate AS STRING)
+    PUBLIC CONSTRUCTOR(target AS STRING, prep AS JournalPreparation, database AS DbcDatabase, alternate AS STRING)
         SELF:_owner := Path.GetFullPath(target)
         IF !String.Equals(Path.GetExtension(SELF:_owner), ".dbf", StringComparison.OrdinalIgnoreCase)
             THROW IOException{"Durable schema changes require a DBF target " + target}
@@ -428,13 +441,13 @@ SEALED CLASS DbSchemaChange
             NEXT
             VAR snapshots := List<FileStream>{SELF:_catalog}
             _active := SELF
-            SELF:_journal := DurableUndo{SELF:_owner, TRUE}
+            SELF:_journal := DurableUndo{SELF:_owner, TRUE, prep}
             IF SELF:_alternate != NULL
                 USING VAR stream := FileStream{SELF:_alternate, FileMode.Open, FileAccess.Read, FileShare.None}
                 snapshots:Add(stream)
-                SELF:_journal:BeginSchema(Guid.Parse(token), snapshots)
+                SELF:_journal:BeginSchema(prep:Token, snapshots)
             ELSE
-                SELF:_journal:BeginSchema(Guid.Parse(token), snapshots)
+                SELF:_journal:BeginSchema(prep:Token, snapshots)
             ENDIF
         CATCH
             TRY
@@ -463,8 +476,9 @@ SEALED CLASS DbSchemaChange
         ENDIF
         RETURN
 
-    PUBLIC METHOD ReserveMove(path AS STRING, stage AS LOGIC) AS IDisposable
-        RETURN SELF:_journal:ReserveMove(Path.GetFullPath(path), stage)
+    PUBLIC METHOD MoveFile(path AS STRING, stage AS LOGIC) AS VOID
+        SELF:_journal:MoveFile(Path.GetFullPath(path), stage)
+        RETURN
 
     PUBLIC METHOD Commit(result AS IRdd) AS VOID
         IF result != NULL
@@ -524,6 +538,9 @@ SEALED CLASS DbSchemaChange
                 IF committed
                     System.Diagnostics.Trace.TraceWarning("Committed schema cleanup pending " + errors:First():Message)
                 ELSE
+                    IF SELF:_journal:UndoRequired
+                        SELF:_session:SchemaOutcome(DbTransactionOutcome.RecoveryPending)
+                    ENDIF
                     THROW AggregateException{"Schema recovery failed " + SELF:_owner, errors}
                 ENDIF
             ENDIF
@@ -538,6 +555,9 @@ SEALED CLASS DbSchemaChange
             TRY
                 BEGIN LOCK DbcManager.CatalogSync
                     SELF:_journal:RetrySchema(SELF:_catalog, SELF:_database)
+                    IF SELF:_session:LastOutcome == DbTransactionOutcome.RecoveryPending
+                        SELF:_session:SchemaOutcome(DbTransactionOutcome.RolledBack)
+                    ENDIF
                 END LOCK
             FINALLY
                 _active := NULL

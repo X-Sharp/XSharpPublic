@@ -337,6 +337,21 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData("prepare.0"), InlineData("prepare.1"), InlineData("initialize"), InlineData("coordinator.moved")];
+        PUBLIC METHOD AbandonedDmlPreparation(point AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateDurablePair()
+                VAR signal := Guid.NewGuid():ToString("N")
+                USING VAR resume := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + "go"}
+                USING VAR worker := TransactionWorker{"crash-" + point, signal}
+                XunitAssert.Equal(73, worker:Finish())
+                XunitAssert.True(File.Exists("first_rows.dbf.xs-preparing"))
+                USE first_rows SHARED
+                XunitAssert.True(Seek(1, "first_rows", "byid"))
+                XunitAssert.Empty(DbTransactionManager.InspectJournalArtifacts(SetDefault()))
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData("coordinator.created"), InlineData("marker.created"), InlineData("Committed.flushed"), InlineData("marker.deleted"), ;
             InlineData("record"), InlineData("header"), InlineData("eof"), InlineData("dbf.flush"), InlineData("cdx.root"), ;
             InlineData("cdx.flush"), InlineData("cleanup"), InlineData("memo.delete"), InlineData("Committed.0"), ;

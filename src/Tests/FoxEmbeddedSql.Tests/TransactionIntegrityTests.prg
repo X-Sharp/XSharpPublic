@@ -176,7 +176,8 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Fact];
         PUBLIC METHOD DurableJournalFaults() AS VOID
             VAR extended := Environment.GetEnvironmentVariable("XSHARP_TXN_STRESS") == "1"
-            FOREACH VAR stage IN <STRING>{"initialize", "append", "append.checksum", "marker.staged", "marker.created", "seal", "data.flushed", ;
+            FOREACH VAR stage IN <STRING>{"prepare.write", "prepare.flush", "prepare.0", "prepare.1", "coordinator.moved", ;
+                    "initialize", "append", "append.checksum", "marker.staged", "marker.created", "seal", "data.flushed", ;
                     "Preparing.0", "Preparing.1", "Preparing.2", "Publishing.0", "Publishing.1", "Publishing.2", "Publishing.flushed"}
                 VAR point := stage
                 IF !extended .AND. (point:StartsWith("Preparing.") .OR. point:StartsWith("Publishing."))
@@ -198,7 +199,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         XunitAssert.Equal(DbTransactionOutcome.RolledBack, DbTransactionManager.LastOutcome)
                         XunitAssert.True(Seek(1, "fault_rows", "id"))
                         XunitAssert.False(File.Exists("fault_rows.dbf.xs-pending"))
-                        XunitAssert.Empty(Directory.GetFiles(Environment.CurrentDirectory, "*.xs-pending*"))
+                        XunitAssert.Empty(DbTransactionManager.InspectJournalArtifacts(Environment.CurrentDirectory))
                     FINALLY
                         Probe(NULL)
                         DbTransactionManager.RetryCleanup()

@@ -68,12 +68,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL memoExt := (STRING)oRdd:Info(DBI_MEMOEXT, NULL) AS STRING
             LOCAL uniquePart := SqlTemporaryNames.NewToken() AS STRING
             tempAlias := SqlTemporaryNames.NewAliasWithToken("SQLALT", uniquePart)
-            fileSwap := SqlTableFileSwap{oldFile, memoExt, uniquePart}
 
             VAR columnWriteProps := DbcManager.BuildWriteRuleProperties(column:DefaultValue, column:RuleExpression, column:RuleText)
 
             SuspendMutationArea(oRdd, OUT restorePrevious, OUT VAR temporaryPath, OUT VAR recordRules)
             VAR wasTemporary := !String.IsNullOrEmpty(temporaryPath)
+            fileSwap := SqlTableFileSwap{oldFile, memoExt, uniquePart, "_SQLALT", !wasTemporary}
             IF String.IsNullOrEmpty(linkedDbc) .AND. !wasTemporary .AND. columnWriteProps != NULL .AND. ;
                (table:Mode == FoxAlterMode.AddColumn .OR. table:Mode == FoxAlterMode.AlterColumn)
                 IF !String.IsNullOrWhiteSpace(column:RuleExpression)
@@ -84,11 +84,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
 
+            USING VAR reservation := DbSchemaChange.ReserveTarget(oldFile)
             StageAlteredTable(fileSwap, newStruct, tempAlias, table)
+            fileSwap:Prepare(IIF(String.IsNullOrEmpty(linkedDbc), NULL, DbcManager.ActiveDatabase))
             fileSwap:InstallStagedFiles()
             opening := TRUE
             SyncAlteredTableMetadata(table, targetAlias, oldFile, linkedDbc, index, oldFields, wasTemporary, newStruct, recordRules, columnWriteProps)
-            fileSwap:CommitBackups()
+            fileSwap:CommitBackups(SqlWorkarea.TryGetRdd(targetAlias))
             areaScope:Restore()
             RETURN TRUE
         CATCH failure AS Exception

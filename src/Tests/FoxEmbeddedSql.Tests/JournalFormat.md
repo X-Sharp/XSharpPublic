@@ -1,6 +1,6 @@
-# DBFVFP durable journal 1.0 (provisional)
+# DBFVFP durable journal 1.0 and 1.1 (provisional)
 
-The format covers local DML publication. Complete recovery with the originating runtime before upgrading any pre-production installation. Upgrade cooperating processes together. DBF, FPT, CDX and database catalog formats are unchanged.
+The format covers local DML and standalone schema publication. Complete recovery with the originating runtime before upgrading any pre-production installation. Upgrade cooperating processes together. DBF, FPT, CDX and database catalog formats are unchanged.
 
 ## Compatibility
 
@@ -16,20 +16,20 @@ Each header ends in a digest of all preceding header bytes including any extensi
 |---|---|
 | 0 | ASCII XSJC for coordinator or XSJL for locator |
 | 4 | Header length excluding digest |
-| 8, 12 | Major and minor, currently 1 and 0 |
-| 16, 20 | Required and optional masks, both initially zero |
-| 24 | Operation 1 for DML. Reserve 2 for DDL and 3 for maintenance |
+| 8, 12 | Major and minor, 1.0 for DML and 1.1 for DDL |
+| 16, 20 | Required and optional masks, required bit 0 for DDL only, optional mask zero |
+| 24 | Operation 1 for DML, 2 for DDL, 3 reserved for maintenance |
 | 28 | 16-byte transaction GUID |
 
 Coordinator control copies start at 0, 4096 and 8192. Each fits in its slot including checksum. Offsets 44 and 52 contain the 64-bit generation and sealed end position. Offsets 60 and 64 contain record count and phase (0 preparing, 1 publishing, 2 committed, 3 restored). The chain digest starts at 68. Optional extension bytes start at 100. Require two identical copies at the highest observed valid generation. Conflicting identities, versions, unsupported headers or a lone newer copy block recovery.
 
-Locators contain the absolute coordinator DBF path, absolute local participant path and chain digest through the last file registration, followed by any optional extension. The header plus digest occupies the whole file. Match version, masks, operation, GUID, paths and manifest before accepting a locator.
+Locators contain the absolute coordinator DBF path, absolute local participant path and chain digest through the last file registration for DML or the entire sealed manifest for DDL, followed by any optional extension. The header plus digest occupies the whole file. Match version, masks, operation, GUID, paths and manifest before accepting a locator.
 
 ## Sealed records
 
 At byte 12288 each frame consists of a 32-bit size, that many bytes of record data (8 bytes to 16 MiB), and a digest over the record data. Starting with 32 zero bytes, hash the concatenation of the previous chain digest and each record digest. Verify both the sealed count and the final chain digest. Ignore unsealed trailing data.
 
-Record data starts with kind and flags. Mandatory records have zero flags. Positive file numbers are unique within the manifest. Register tables first, then auxiliary files, then changes.
+Record data starts with kind and flags. Mandatory records have zero flags. For DML, positive file numbers are unique within the manifest. Register tables first, then auxiliary files, then changes.
 
 | Kind | Remaining fields |
 |---|---|
@@ -40,4 +40,16 @@ Record data starts with kind and flags. Mandatory records have zero flags. Posit
 
 Reserve 256 through 511 for DDL and 512 through 767 for maintenance. Kinds from 32768 with flags exactly 1 are optional metadata. Include them in integrity checks even when skipped. No optional record may affect restoration, file ownership or the commit decision.
 
-Future DDL must bind target, staged and backup names and identities, including absent originals, and discover pending work before opening a possibly missing table. Its recovery handler must cover catalog sidecars and restore the DBF last. Version 1.0 rejects those operations.
+## Schema publication
+
+Operation 2 requires minor version 1 or later and required mask 1. The target DBF hosts the coordinator even when the DBF is absent. All paths use the coordinator volume. The following records replace the DML records.
+
+| Kind | Remaining fields |
+|---|---|
+| 256 replacement | Volume-relative target path, unsigned 64-bit original and replacement NTFS identities. Zero indicates absence |
+| 257 snapshot | Volume-relative path, unsigned 64-bit NTFS identity, signed 64-bit original length |
+| 258 snapshot bytes | Consecutive bytes of the preceding snapshot, written in chunks of up to 1 MiB |
+
+Register DBF, FPT and CDX replacements first. Derive stage and backup paths in the same directory using `_SQLDDL` and `_SQLBAK`, the transaction GUID in N format and the target extension. Snapshots cover the affected catalog files and any detached DBF backlink. Require complete snapshot lengths before replay.
+
+Seal and flush the manifest before installing locators and entering publishing. Move originals to backup starting with the DBF. Install the replacement DBF last. Flush the published files before recording commit. During undo, validate all original identities and acquire snapshot streams before restoring bytes. Restore the original DBF last. A committed journal keeps the replacements. Remove only identified staging and backup files, then locators and finally the coordinator. Interrupting recovery leaves the decision available for retry.

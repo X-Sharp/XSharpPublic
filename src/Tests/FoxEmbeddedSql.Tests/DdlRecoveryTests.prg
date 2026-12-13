@@ -55,6 +55,291 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             END SWITCH
             RETURN
 
+        PRIVATE STATIC METHOD Crash(spec AS STRING) AS VOID
+            VAR signal := Guid.NewGuid():ToString("N")
+            USING VAR resume := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + "go"}
+            USING VAR worker := TransactionWorker{"ddl-" + spec, signal}
+            XunitAssert.Equal(73, worker:Finish())
+            RETURN
+
+        [Theory];
+        [InlineData("alter-backup.done", FALSE)];
+        [InlineData("alter-install.done", TRUE)];
+        [InlineData("alter-catalog.changed", TRUE)];
+        [InlineData("alter-Committed.flushed", TRUE)];
+        [InlineData("drop-backup.done", FALSE)];
+        [InlineData("drop-catalog.changed", TRUE)];
+        [InlineData("drop-Committed.flushed", TRUE)];
+        [InlineData("create-install.done", FALSE)];
+        [InlineData("create-marker.staged", FALSE)];
+        [InlineData("create-marker.created", FALSE)];
+        [InlineData("select-install.done", FALSE)];
+        [InlineData("select-Committed.flushed", FALSE)];
+        [InlineData("new-catalog.changed", TRUE)];
+        [InlineData("new-Committed.flushed", TRUE)];
+        PUBLIC METHOD DurableSchemaCrash(spec AS STRING, linked AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(linked)
+                CLOSE DATABASES ALL
+                CLOSE TABLES
+                VAR catalog := Path.Combine(SetDefault(), "ddltest.dbc")
+                VAR fresh := spec:StartsWith("new-")
+                VAR target := Path.Combine(SetDefault(), IIF(fresh, "newtable.dbf", "ddlrows.dbf"))
+                VAR committed := spec:EndsWith("Committed.flushed")
+                Crash(spec)
+                XunitAssert.True(File.Exists(target + ".xs-pending"))
+                IF spec == "alter-catalog.changed"
+                    Crash("restore-schema.snapshot")
+                    Crash("restore-schema.restore")
+                ENDIF
+                IF linked
+                    XunitAssert.True(Dbc.Open(catalog, FALSE, FALSE, FALSE))
+                    Dbc.Select("ddltest")
+                    VAR table := DbcManager.ActiveDatabase:FindTable(IIF(fresh, "newtable", "ddlrows"))
+                    IF fresh
+                        XunitAssert.Equal(committed, table != NULL)
+                    ELSEIF spec:StartsWith("drop-") .AND. committed
+                        XunitAssert.Null(table)
+                    ELSE
+                        XunitAssert.Equal(IIF(committed, 4, 3), table:Fields:Count)
+                    ENDIF
+                ENDIF
+                IF fresh .OR. (spec:StartsWith("drop-") .AND. committed)
+                    XunitAssert.Equal(fresh .AND. committed, File.Exists(target))
+                ELSE
+                    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", target, "ddlrows", TRUE, TRUE))
+                    IF spec == "select-Committed.flushed"
+                        XunitAssert.Equal(9, (INT)FieldGet(1))
+                    ELSE
+                        XunitAssert.Equal(IIF(committed, 4, 3), (INT)FCount())
+                        XunitAssert.True(Seek(1, "ddlrows", "id"))
+                        XunitAssert.Equal("original", (STRING)FieldGet(2))
+                        XunitAssert.True(IsNull(FieldGet(3)))
+                        DbGoTo(2)
+                        XunitAssert.True(Deleted())
+                    ENDIF
+                ENDIF
+                XunitAssert.Empty(Directory.GetFiles(SetDefault(), "*.xs-pending*"))
+                XunitAssert.Empty(Directory.GetFiles(SetDefault(), "_SQLBAK*"))
+                XunitAssert.Empty(Directory.GetFiles(SetDefault(), "_SQLDDL*"))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("decision", FALSE), InlineData("Committed.1", TRUE)];
+        PUBLIC METHOD DurableSchemaDecision(point AS STRING, published AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(FALSE)
+                DbTransactionManager.TransactionDurability := TRUE
+                TRY
+                    TransactionIntegrityTests.Probe({step =>
+                        IF step == point .OR. step == "resolve"
+                            THROW IOException{"Blocked " + step}
+                        ENDIF
+                    })
+                    XunitAssert.ThrowsAny<Exception>({ => ExecuteChange("alter") })
+                    XunitAssert.True(DbTransactionManager.DecisionPending)
+                    XunitAssert.Equal(0, TxnLevel())
+                    XunitAssert.Equal(DbTransactionOutcome.RecoveryPending, DbTransactionManager.LastOutcome)
+                    XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.Rollback() })
+                    XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.BeginTransaction() })
+                    XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.ResolvePendingCommit() })
+                    TransactionIntegrityTests.Probe(NULL)
+                    VAR outcome := DbTransactionManager.ResolvePendingCommit()
+                    XunitAssert.Equal(IIF(published, DbTransactionOutcome.Committed, DbTransactionOutcome.RolledBack), outcome)
+                    XunitAssert.False(DbTransactionManager.DecisionPending)
+                    CLOSE TABLES
+                    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", "ddlrows.dbf", "ddlrows", TRUE, TRUE))
+                    XunitAssert.Equal(IIF(published, 4, 3), (INT)FCount())
+                FINALLY
+                    TransactionIntegrityTests.Probe(NULL)
+                    IF DbTransactionManager.DecisionPending
+                        DbTransactionManager.ResolvePendingCommit()
+                    ENDIF
+                    DbTransactionManager.TransactionDurability := FALSE
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD DurableSchemaCleanup() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(FALSE)
+                DbTransactionManager.TransactionDurability := TRUE
+                TRY
+                    TransactionIntegrityTests.Probe({step =>
+                        IF step == "cleanup"
+                            THROW IOException{"Blocked cleanup"}
+                        ENDIF
+                    })
+                    ExecuteChange("alter")
+                    XunitAssert.True(DbTransactionManager.CleanupPending)
+                    XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.RetryCleanup() })
+                    TransactionIntegrityTests.Probe(NULL)
+                    DbTransactionManager.RetryCleanup()
+                    XunitAssert.False(DbTransactionManager.CleanupPending)
+                    XunitAssert.Equal(DbTransactionOutcome.Committed, DbTransactionManager.LastOutcome)
+                    XunitAssert.Equal(4, (INT)FCount())
+                FINALLY
+                    TransactionIntegrityTests.Probe(NULL)
+                    DbTransactionManager.RetryCleanup()
+                    DbTransactionManager.TransactionDurability := FALSE
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD DurableSchemaForeignBackup() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(FALSE)
+                CLOSE TABLES
+                Crash("alter-backup.done")
+                VAR backup := XunitAssert.Single(Directory.GetFiles(SetDefault(), "_SQLBAK*.dbf"))
+                VAR held := Path.Combine(SetDefault(), "held.dbf")
+                VAR target := Path.Combine(SetDefault(), "ddlrows.dbf")
+                File.Move(backup, held)
+                XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.RecoverTable(target) })
+                File.WriteAllText(backup, "foreign")
+                XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.RecoverTable(target) })
+                XunitAssert.Equal("foreign", File.ReadAllText(backup))
+                XunitAssert.True(File.Exists(target + ".xs-pending"))
+                File.Delete(backup)
+                File.Move(held, backup)
+                DbTransactionManager.RecoverTable(target)
+                XunitAssert.True(File.Exists(target))
+                XunitAssert.False(File.Exists(target + ".xs-pending"))
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD DurableSchemaMissingCommittedReplacement() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(FALSE)
+                CLOSE TABLES
+                Crash("alter-Committed.flushed")
+                VAR target := Path.Combine(SetDefault(), "ddlrows.dbf")
+                VAR held := Path.Combine(SetDefault(), "held.dbf")
+                File.Move(target, held)
+                XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.RecoverTable(target) })
+                XunitAssert.Single(Directory.GetFiles(SetDefault(), "_SQLBAK*.dbf"))
+                XunitAssert.True(File.Exists(target + ".xs-pending"))
+                File.Move(held, target)
+                DbTransactionManager.RecoverTable(target)
+                XunitAssert.Empty(Directory.GetFiles(SetDefault(), "_SQLBAK*"))
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", target, "ddlrows", TRUE, TRUE))
+                XunitAssert.Equal(4, (INT)FCount())
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD DurableSchemaAlternateDestination() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(TRUE)
+                CLOSE TABLES
+                VAR original := Path.Combine(SetDefault(), "ddlrows.dbf")
+                VAR savedBytes := Convert.ToBase64String(File.ReadAllBytes(original))
+                CREATE CURSOR srcrows (id I)
+                INSERT INTO srcrows VALUES (9)
+                VAR safety := SetSafety()
+                DbTransactionManager.TransactionDurability := TRUE
+                TRY
+                    SetSafety(FALSE)
+                    TransactionIntegrityTests.Probe({step =>
+                        IF step == "decision"
+                            THROW IOException{"Blocked destination commit"}
+                        ENDIF
+                    })
+                    VAR failure := XunitAssert.ThrowsAny<Exception>({ =>
+                        SELECT id FROM srcrows INTO TABLE newdest DATABASE ddltest NAME ddlrows
+                    })
+                    XunitAssert.Contains("Blocked destination commit", failure:ToString())
+                    TransactionIntegrityTests.Probe(NULL)
+                    XunitAssert.Equal(savedBytes, Convert.ToBase64String(File.ReadAllBytes(original)))
+                    XunitAssert.False(File.Exists(Path.Combine(SetDefault(), "newdest.dbf")))
+                    XunitAssert.Equal(3, DbcManager.ActiveDatabase:FindTable("ddlrows"):Fields:Count)
+                    SELECT id FROM srcrows INTO TABLE newdest DATABASE ddltest NAME ddlrows
+                    XunitAssert.Equal(1, DbcManager.ActiveDatabase:FindTable("ddlrows"):Fields:Count)
+                    XunitAssert.True(File.Exists(original))
+                    XunitAssert.Empty(Directory.GetFiles(SetDefault(), "*.xs-pending*"))
+                FINALLY
+                    TransactionIntegrityTests.Probe(NULL)
+                    SetSafety(safety)
+                    DbTransactionManager.TransactionDurability := FALSE
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD DurableSchemaInsideTransaction() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                DbTransactionManager.TransactionDurability := TRUE
+                TRY
+                    BEGIN TRANSACTION
+                    TransactionIntegrityTests.Probe({step =>
+                        THROW IOException{"Unexpected journal " + step}
+                    })
+                    CREATE TABLE freeinside FREE (id I)
+                    XunitAssert.Equal(1, TxnLevel())
+                    TransactionIntegrityTests.Probe(NULL)
+                    ROLLBACK
+                    XunitAssert.True(File.Exists(Path.Combine(SetDefault(), "freeinside.dbf")))
+                    XunitAssert.Empty(Directory.GetFiles(SetDefault(), "*.xs-pending*"))
+                FINALLY
+                    TransactionIntegrityTests.Probe(NULL)
+                    DbTransactionManager.RollbackAll()
+                    DbTransactionManager.TransactionDurability := FALSE
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD DurableSchemaRollback(linked AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(linked)
+                DbTransactionManager.TransactionDurability := TRUE
+                TRY
+                    Install({op, name =>
+                        IF op == IIF(linked, "catalog.changed", "alter.open")
+                            THROW IOException{"Schema failure"}
+                        ENDIF
+                    })
+                    VAR failure := XunitAssert.ThrowsAny<Exception>({ => ExecuteChange("alter") })
+                    XunitAssert.Contains("Schema failure", failure:ToString())
+                    Install(NULL)
+                    XunitAssert.Equal(0, TxnLevel())
+                    XunitAssert.Equal(DbTransactionOutcome.RolledBack, DbTransactionManager.LastOutcome)
+                    XunitAssert.Equal(3, (INT)FCount())
+                    XunitAssert.True(Deleted())
+                    ExecuteChange("alter")
+                    XunitAssert.Equal(4, (INT)FCount())
+                    XunitAssert.Equal(DbTransactionOutcome.Committed, DbTransactionManager.LastOutcome)
+                    ExecuteChange("drop")
+                    XunitAssert.False(File.Exists("ddlrows.dbf"))
+                FINALLY
+                    Install(NULL)
+                    DbTransactionManager.TransactionDurability := FALSE
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD DurableSchemaRejectsSharedCatalog() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(TRUE)
+                CLOSE DATABASES ALL
+                XunitAssert.True(Dbc.Open(Path.Combine(SetDefault(), "ddltest.dbc"), TRUE, FALSE, FALSE))
+                Dbc.Select("ddltest")
+                DbTransactionManager.TransactionDurability := TRUE
+                TRY
+                    VAR failure := XunitAssert.ThrowsAny<Exception>({ => ExecuteChange("drop") })
+                    XunitAssert.Contains("exclusive writable catalog", failure:ToString())
+                    XunitAssert.True(File.Exists("ddlrows.dbf"))
+                    XunitAssert.Empty(Directory.GetFiles(SetDefault(), "*.xs-pending*"))
+                FINALLY
+                    DbTransactionManager.TransactionDurability := FALSE
+                END TRY
+            }, FALSE)
+            RETURN
+
         [Theory];
         [InlineData("create", "create.stage", "", "")];
         [InlineData("create", "create.open", "", "area.restore")];

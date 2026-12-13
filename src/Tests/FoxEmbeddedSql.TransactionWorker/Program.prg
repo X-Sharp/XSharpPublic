@@ -25,6 +25,9 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
     ENDIF
     USING VAR ready := EventWaitHandle.OpenExisting(signal + role + "ready")
     USING VAR startCommit := EventWaitHandle.OpenExisting(signal + "go")
+    IF role:StartsWith("ddl-")
+        RETURN RunSchema(role:Substring(4), directory)
+    ENDIF
     IF role:StartsWith("mix-")
         RETURN RunMixed(role, directory, signal, ready, startCommit)
     ENDIF
@@ -324,3 +327,42 @@ STATIC FUNCTION CheckPair(slot AS INT, variant AS INT) AS VOID
         ENDIF
     END TRY
     RETURN
+
+STATIC FUNCTION RunSchema(spec AS STRING, folder AS STRING) AS INT
+    VAR flags := System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
+    VAR onStep := (Action<STRING>){step =>
+        IF spec:EndsWith("-" + step, StringComparison.Ordinal)
+            Environment.Exit(73)
+        ENDIF
+    }
+    VAR storage := (Action<STRING, STRING>){step, path => onStep:Invoke(step)}
+    TYPEOF(DbTransactionManager):Assembly:GetType("XSharp.RDD.DurableUndo", TRUE):GetMethod("SetProbe", flags):Invoke(NULL, <OBJECT>{onStep})
+    Type.GetType("XSharp.VFP.SqlTableFileSwap, XSharp.VFP", TRUE):GetField("Fault", flags):SetValue(NULL, storage)
+    TYPEOF(DbcManager):GetField("CatalogFault", flags):SetValue(NULL, storage)
+    IF spec:StartsWith("restore-")
+        DbTransactionManager.RecoverTable(Path.Combine(folder, "ddlrows.dbf"))
+        RETURN 2
+    ENDIF
+    DbTransactionManager.TransactionDurability := TRUE
+    IF File.Exists(Path.Combine(folder, "ddltest.dbc"))
+        IF !Dbc.Open(Path.Combine(folder, "ddltest.dbc"), FALSE, FALSE, FALSE)
+            THROW IOException{"Cannot open catalog"}
+        ENDIF
+        Dbc.Select("ddltest")
+    ENDIF
+    DO CASE
+    CASE spec:StartsWith("drop-")
+        DROP TABLE ddlrows
+    CASE spec:StartsWith("create-")
+        CREATE TABLE ddlrows FREE (other I UNIQUE, body M)
+    CASE spec:StartsWith("new-")
+        CREATE TABLE newtable (id I PRIMARY KEY, body M)
+    CASE spec:StartsWith("select-")
+        CREATE CURSOR srcrows (id I)
+        INSERT INTO srcrows VALUES (9)
+        SetSafety(FALSE)
+        SELECT id FROM srcrows INTO TABLE ddlrows
+    OTHERWISE
+        ALTER TABLE ddlrows ADD COLUMN extra I
+    ENDCASE
+    RETURN 2

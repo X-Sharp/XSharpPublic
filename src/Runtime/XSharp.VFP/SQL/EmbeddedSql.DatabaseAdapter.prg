@@ -254,7 +254,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             IF !File.Exists(dbPath)
                 THROW Error{"Database not found: " + databaseSpec}
             ENDIF
-            IF !DbcManager.Open(dbPath, TRUE, FALSE, FALSE)
+            IF !DbcManager.Open(dbPath, !DbSchemaChange.Enabled, FALSE, FALSE)
                 THROW Error{"Could not open database: " + databaseSpec}
             ENDIF
             openedDatabase := TRUE

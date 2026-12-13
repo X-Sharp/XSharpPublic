@@ -25,20 +25,26 @@ INTERNAL STATIC CLASS JournalFormat
     INTERNAL CONST ControlSize := 100 AS INT
     INTERNAL CONST MaxFrame := 16777216 AS INT
     INTERNAL CONST Dml := 1 AS INT
+    INTERNAL CONST Ddl := 2 AS INT
     PRIVATE STATIC INITONLY Utf8 := System.Text.UTF8Encoding{FALSE, TRUE} AS System.Text.UTF8Encoding
 
     INTERNAL STATIC METHOD Header(signature AS INT, id AS Guid) AS MemoryStream
         VAR buffer := MemoryStream{}
+        WriteHeader(buffer, signature, id, Dml)
+        RETURN buffer
+
+    INTERNAL STATIC METHOD WriteHeader(buffer AS MemoryStream, signature AS INT, id AS Guid, operation AS INT) AS VOID
+        buffer:Position := 0
         VAR writer := BinaryWriter{buffer}
         writer:Write(signature)
         writer:Write(0) // length filled by Finish
         writer:Write(1) // major
-        writer:Write(0) // minor
-        writer:Write(0) // required features
+        writer:Write((INT)IIF(operation == Ddl, 1, 0)) // minor
+        writer:Write((INT)IIF(operation == Ddl, 1, 0)) // required features
         writer:Write(0) // optional features
-        writer:Write(Dml)
+        writer:Write(operation)
         writer:Write(id:ToByteArray())
-        RETURN buffer
+        RETURN
 
     INTERNAL STATIC METHOD Finish(buffer AS MemoryStream) AS BYTE[]
         VAR size := (INT)buffer:Length
@@ -74,7 +80,8 @@ INTERNAL STATIC CLASS JournalFormat
         VAR minor := BitConverter.ToInt32(data, 12)
         VAR required := BitConverter.ToUInt32(data, 16)
         VAR operation := BitConverter.ToInt32(data, 24)
-        IF major != 1 .OR. minor < 0 .OR. required != 0 .OR. operation != Dml
+        IF major != 1 .OR. minor < 0 .OR. !((required == 0 .AND. operation == Dml) .OR. ;
+                (required == 1 .AND. minor >= 1 .AND. operation == Ddl))
             THROW InvalidDataException{i"Unsupported journal {major}.{minor}, required features {required}, operation {operation} in {path}"}
         ENDIF
         RETURN data

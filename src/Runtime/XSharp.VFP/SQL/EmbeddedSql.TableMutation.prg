@@ -26,6 +26,9 @@ INTERNAL CLASS SqlTableFileSwap
     INTERNAL PROPERTY NewCdx AS STRING GET SELF:_files[3]:Stage
     PRIVATE INITONLY _files AS SqlMutationFile[]
     INTERNAL Committed AS LOGIC
+    INTERNAL Durable AS LOGIC
+    PRIVATE INITONLY _token AS STRING
+    PRIVATE _schema AS DbSchemaChange
     [ThreadStatic];
     INTERNAL STATIC Fault := NULL AS Action<STRING, STRING>
 
@@ -33,7 +36,12 @@ INTERNAL CLASS SqlTableFileSwap
         Fault?:Invoke(operation, path)
         RETURN
 
-    INTERNAL CONSTRUCTOR(oldFile AS STRING, memoExt AS STRING, uniqueToken AS STRING, stagedPrefix := "_SQLALT" AS STRING)
+    INTERNAL CONSTRUCTOR(oldFile AS STRING, memoExt AS STRING, uniqueToken AS STRING, stagedPrefix := "_SQLALT" AS STRING, persistent := TRUE AS LOGIC)
+        SELF:_token := uniqueToken
+        SELF:Durable := persistent .AND. DbSchemaChange.Enabled
+        IF SELF:Durable
+            stagedPrefix := "_SQLDDL"
+        ENDIF
         LOCAL directory := Path.GetDirectoryName(oldFile) AS STRING
         LOCAL dataExt := Path.GetExtension(oldFile) AS STRING
         LOCAL tempBase := Path.Combine(directory, stagedPrefix + uniqueToken) AS STRING
@@ -44,23 +52,34 @@ INTERNAL CLASS SqlTableFileSwap
             SqlMutationFile{oldFile, tempBase, backupBase, ".CDX"}}
         RETURN
 
+    INTERNAL METHOD Prepare(database AS DbcDatabase, alternate := NULL AS STRING) AS VOID
+        IF SELF:Durable
+            SELF:_schema := DbSchemaChange{SELF:OldFile, SELF:_token, database, alternate}
+        ENDIF
+        RETURN
+
     INTERNAL METHOD BackupOriginals() AS VOID
         FOREACH VAR item IN SELF:_files
+            USING VAR reservation := SELF:_schema?:ReserveMove(item:Target, FALSE)
             IF File.Exists(item:Target)
                 Check("backup", item:Target)
                 File.Move(item:Target, item:Backup)
                 item:Moved := TRUE
+                Check("backup.done", item:Target)
             ENDIF
         NEXT
         RETURN
 
     INTERNAL METHOD InstallStagedFiles() AS VOID
         SELF:BackupOriginals()
-        FOREACH VAR item IN SELF:_files
+        FOR VAR index := SELF:_files:Length DOWNTO 1
+            VAR item := SELF:_files[index]
+            USING VAR reservation := SELF:_schema?:ReserveMove(item:Stage, TRUE)
             IF item == SELF:_files[1] .OR. File.Exists(item:Stage)
                 Check("install", item:Target)
                 File.Move(item:Stage, item:Target)
                 item:Installed := TRUE
+                Check("install.done", item:Target)
             ENDIF
         NEXT
         RETURN
@@ -69,7 +88,12 @@ INTERNAL CLASS SqlTableFileSwap
         SELF:_files[3]:Installed := TRUE
         RETURN
 
-    INTERNAL METHOD CommitBackups() AS VOID
+    INTERNAL METHOD CommitBackups(result := NULL AS IRdd) AS VOID
+        IF SELF:_schema != NULL
+            SELF:_schema:Commit(result)
+            SELF:Committed := TRUE
+            RETURN
+        ENDIF
         SELF:Committed := TRUE
         FOREACH VAR item IN SELF:_files
             IF item:Moved
@@ -83,6 +107,10 @@ INTERNAL CLASS SqlTableFileSwap
         RETURN
 
     INTERNAL METHOD Rollback() AS VOID
+        IF SELF:_schema != NULL
+            SELF:_schema:Rollback()
+            RETURN
+        ENDIF
         IF SELF:Committed
             RETURN
         ENDIF
@@ -279,12 +307,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF opening
             TryMutationRecovery({ => CloseMutationArea(targetAlias) }, errors)
         ENDIF
-        IF swap != NULL .AND. errors:Count == 0
+        IF swap != NULL .AND. (errors:Count == 0 .OR. swap:Durable)
             TryMutationRecovery({ => swap:Rollback() }, errors, FALSE)
         ELSEIF swap != NULL
             swap:ReportBackups(errors)
         ENDIF
-        IF errors:Count == 0
+        IF errors:Count == 0 .AND. !DbTransactionManager.DecisionPending
             TryMutationRecovery(restorePrevious, errors)
             IF closed != NULL
                 FOREACH VAR restore IN closed
@@ -292,7 +320,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 NEXT
             ENDIF
         ENDIF
-        IF swap != NULL
+        IF swap != NULL .AND. !DbTransactionManager.DecisionPending .AND. !DbTransactionManager.CleanupPending
             TryMutationRecovery({ => swap:CleanupStagedFiles() }, errors, FALSE)
         ENDIF
         TryMutationRecovery({ => areaScope:Restore() }, errors)

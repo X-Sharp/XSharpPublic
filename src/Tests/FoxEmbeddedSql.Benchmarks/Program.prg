@@ -106,6 +106,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRiCommit", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"VfpSharedLocks", { warmup, runs => VfpSharedLocksBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurableSchema", { warmup, runs => DurableSchemaBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurablePlacement", { warmup, runs => DurablePlacementBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurableRecovery", { warmup, runs => DurableRecoveryBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionBatchCommit", { warmup, runs => TransactionBatchCommitBenchmark(warmup, runs) }})
@@ -1496,4 +1497,55 @@ STATIC FUNCTION MeasureDmlPair(warmups AS INT, iterations AS INT, multi AS LOGIC
         VAR label := IIF(disabled, "Baseline", "Optimized")
         Console.WriteLine(i"  {label} UPDATE {SampleMedian(updates):F3} ms, DELETE {SampleMedian(deletes):F3} ms")
     NEXT
+    RETURN
+
+FUNCTION DurableSchemaBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR database := System.IO.Path.Combine(SetDefault(), "ddlbench.dbc")
+    IF !XSharp.RDD.Dbc.Create(database) .OR. !XSharp.RDD.Dbc.Open(database, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Cannot create catalog"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("ddlbench")
+    TRY
+        FOREACH VAR durable IN <LOGIC>{FALSE, TRUE}
+            XSharp.RDD.DbTransactionManager.TransactionDurability := durable
+            FOREACH VAR count IN <INT>{10, 5000}
+                VAR creation := List<REAL8>{}
+                VAR alteration := List<REAL8>{}
+                VAR selection := List<REAL8>{}
+                VAR removal := List<REAL8>{}
+                FOR VAR run := 1 TO warmups + iterations
+                    VAR timer := Stopwatch.StartNew()
+                    CREATE TABLE benchrows (id I PRIMARY KEY, note M)
+                    IF run > warmups
+                        creation:Add(timer:Elapsed:TotalMilliseconds)
+                    ENDIF
+                    FOR VAR row := 1 TO count
+                        INSERT INTO benchrows VALUES (row, "payload")
+                    NEXT
+                    timer:Restart()
+                    ALTER TABLE benchrows ADD COLUMN quantity I
+                    IF run > warmups
+                        alteration:Add(timer:Elapsed:TotalMilliseconds)
+                    ENDIF
+                    timer:Restart()
+                    SELECT id FROM benchrows INTO TABLE benchcopy
+                    IF run > warmups
+                        selection:Add(timer:Elapsed:TotalMilliseconds)
+                    ENDIF
+                    IF RecCount("benchcopy") != count
+                        THROW InvalidOperationException{"Incomplete SELECT destination"}
+                    ENDIF
+                    DROP TABLE benchcopy
+                    timer:Restart()
+                    DROP TABLE benchrows
+                    IF run > warmups
+                        removal:Add(timer:Elapsed:TotalMilliseconds)
+                    ENDIF
+                NEXT
+                Console.WriteLine(i"  Durable {durable}, {count} rows, median ms CREATE {SampleMedian(creation):F2}, ALTER {SampleMedian(alteration):F2}, SELECT {SampleMedian(selection):F2}, DROP {SampleMedian(removal):F2}")
+            NEXT
+        NEXT
+    FINALLY
+        XSharp.RDD.DbTransactionManager.TransactionDurability := FALSE
+    END TRY
     RETURN

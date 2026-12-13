@@ -199,6 +199,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         fields AS List<SqlFieldDefinition>, longNames AS List<STRING>, fieldProperties AS DatabasePropertyCollection[], ;
         recordProperties AS DatabasePropertyCollection, keys AS List<FoxKeyContext>) AS VOID
         VAR path := SqlTableFiles.ResolveTablePath(table:Name)
+        DbSchemaChange.CheckPending(path)
         VAR aliasName := Path.GetFileNameWithoutExtension(table:Name)
         VAR tableName := IIF(String.IsNullOrEmpty(table:LongName), aliasName, table:LongName)
         VAR database := DbcManager.ActiveDatabase
@@ -243,18 +244,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             SqlTableFileSwap.Check("create.stage", path)
             InitializeAutoIncrementColumns(table, stageAlias)
+            IF swap:Durable .AND. keys:Count != 0
+                CreateSqlTags(SqlWorkarea.GetRddRequired(stageAlias, "staged keys"), swap:NewFile, keys)
+            ENDIF
             CloseMutationArea(stageAlias)
 
             VAR previous := SqlWorkarea.TryGetRdd(aliasName)
             IF previous != NULL
                 SuspendMutationArea(previous, OUT restorePrevious, OUT oldTemporaryPath, OUT VAR _)
             ENDIF
+            swap:Prepare(IIF(table:Free, NULL, database))
             swap:InstallStagedFiles()
             opening := TRUE
             LOCAL openResult := { =>
                 OpenCreatedTable(table, path, aliasName)
                 SqlTableFileSwap.Check("create.open", path)
-                IF keys:Count != 0
+                IF !swap:Durable .AND. keys:Count != 0
                     // The opened work area resolves DBC or physical field names in key expressions.
                     swap:CreatingIndex()
                     CreateSqlTags(SqlWorkarea.GetRddRequired(aliasName, "created table"), path, keys)
@@ -265,7 +270,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ELSE
                 openResult()
             ENDIF
-            swap:CommitBackups()
+            swap:CommitBackups(SqlWorkarea.TryGetRdd(aliasName))
             IF !String.IsNullOrEmpty(oldTemporaryPath) .AND. ;
                 !String.Equals(path, oldTemporaryPath, StringComparison.OrdinalIgnoreCase)
                 SqlTableFiles.CloseAndDeleteCursor("", oldTemporaryPath)

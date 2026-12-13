@@ -87,7 +87,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             }, FALSE)
             RETURN
 
-        PRIVATE STATIC METHOD Probe(callback AS Action<STRING>) AS VOID
+        INTERNAL STATIC METHOD Probe(callback AS Action<STRING>) AS VOID
             VAR durable := TYPEOF(DbTransactionManager):Assembly:GetType("XSharp.RDD.DurableUndo", TRUE)
             VAR methodInfo := durable:GetMethod("SetProbe", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
             methodInfo:Invoke(NULL, <OBJECT>{callback})

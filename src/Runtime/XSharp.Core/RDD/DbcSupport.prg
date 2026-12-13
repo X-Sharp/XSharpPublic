@@ -551,6 +551,25 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             RETURN
 
+        INTERNAL STATIC PROPERTY CatalogSync AS OBJECT GET _syncRoot
+
+        INTERNAL STATIC METHOD SchemaCatalog(database AS DbcDatabase) AS IRdd
+            VAR rdd := DbcDataSession:GetRDD(database:Area)
+            IF rdd == NULL .OR. rdd:Shared .OR. (LOGIC)rdd:Info(DBI_READONLY, NULL)
+                THROW System.IO.IOException{"Durable schema changes require an exclusive writable catalog " + database:FileName}
+            ENDIF
+            RETURN rdd
+
+        INTERNAL STATIC METHOD RefreshSchema(database AS DbcDatabase) AS VOID
+            VAR previous := RuntimeState.SetDataSession(DbcDataSession)
+            TRY
+                ((IDbTransactableRdd)SchemaCatalog(database)):RefreshAfterTransactionChange()
+                database:Reload()
+            FINALLY
+                RuntimeState.SetDataSession(previous)
+            END TRY
+            RETURN
+
         PRIVATE STATIC METHOD RunCatalogChange(database AS DbcDatabase, change AS System.Action<IRdd,List<DWORD>>) AS VOID
             BEGIN LOCK _syncRoot
                 VAR callerSession := RuntimeState.Workareas
@@ -574,7 +593,7 @@ BEGIN NAMESPACE XSharp.RDD
                     started := TRUE
                     change(catalog, retired)
                 CATCH failure AS Exception
-                    IF started
+                    IF started .AND. !DbSchemaChange.Owns(database:FileName)
                         RuntimeState.SetDataSession(DbcDataSession)
                         VAR errors := List<Exception>{}
                         FOR LOCAL recno := initialCount + 1u AS DWORD TO catalog:RecCount

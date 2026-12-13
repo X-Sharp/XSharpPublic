@@ -68,7 +68,7 @@ unconstrained cursor. X# discards both assignments on the failing row.
 Direct field writes retain their existing behavior.
 
 These guarantees cover validation failures and recoverable transaction
-errors. An ordinary statement has no durable undo journal. Use an explicit
+errors. An ordinary DML statement has no durable undo journal. Use an explicit
 transaction when all rows must commit together and roll back on error.
 
 ## Persistent relationships and referential integrity
@@ -365,9 +365,15 @@ The first writable DBF in canonical path order hosts the checksummed undo journa
 
 No startup call is required. Windows readers check for pending work on open and when alerted by a publisher. An idle DBFVFP session may recover even on a read-only open or with durability OFF. Recovery needs write access to restore affected files and remove markers. A busy publisher or insufficient permissions can prevent access. Resolve the cause and retry. For explicit recovery call `DbTransactionManager.RecoverTable(fullDbfPath)` with a marked DBF in an idle session. A verified publishing state restores the previous rows, lengths and indexes. A durable commit decision retains the new state. Avoid native VFP and older X# access until recovery completes.
 
+#### Standalone schema changes
+
+With durability ON and `TXNLEVEL() = 0`, embedded SQL journals persistent DBFVFP `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE` and `SELECT INTO TABLE`. Each statement makes its own decision and leaves the transaction level at zero. Temporary cursors and statements inside explicit transactions retain their existing rules. OFF retains the usual in-process error recovery.
+
+Open affected databases exclusively with write access. A shared or read-only catalog prevents durable publication. Allow space for both generations of the table, full catalog snapshots and any detached destination DBF. Recovery can start from the target DBF path even if the table has been moved or dropped. A crash before coordinator installation can leave unregistered staging files. Inspect them offline after recovery and never delete matching names indiscriminately.
+
 #### Resolving a failed commit
 
-If END TRANSACTION fails, inspect LastOutcome in the same data session before retrying any application work. When DecisionPending is true, the runtime could not verify whether a commit completed. Retain the session, correct the storage problem and call the following method.
+If END TRANSACTION or a durable schema change fails, inspect LastOutcome in the same data session before retrying any application work. When DecisionPending is true, the runtime could not verify whether a commit completed. Retain the session, correct the storage problem and call the following method.
 
 ```xsharp
 IF DbTransactionManager.DecisionPending
@@ -377,13 +383,13 @@ ENDIF
 
 The method returns Committed or RolledBack after resolution. It throws if no decision is pending or verification still fails. On errors, recheck LastOutcome, DecisionPending and CleanupPending. A confirmed commit may still require RetryCleanup(). Do not replay a committed operation. ROLLBACK and RollbackAll() cannot override an unresolved decision. After process termination, reopen a marked table in an idle session.
 
-The [journal format](JournalFormat.md) is provisionally version 1.0. Recovery of a later minor version requires support for every mandatory feature and record. A different major version requires its own compatible reader. Recover unsupported journals with the originating runtime before switching versions. The journal keeps three checksummed control copies. Recovery requires two matching copies of the latest generation and verifies the sealed entries in order. A lone newer copy blocks recovery even when the two older copies agree. Marker identities must match the transaction. Completed rollback and commit have separate terminal states, so retrying cleanup only removes remaining artifacts.
+The [journal format](JournalFormat.md) uses provisional version 1.0 for DML and 1.1 for DDL. Recovery of a later minor version requires support for every mandatory feature and record. A different major version requires its own compatible reader. Recover unsupported journals with the originating runtime before switching versions. The journal keeps three checksummed control copies. Recovery requires two matching copies of the latest generation and verifies the sealed entries in order. A lone newer copy blocks recovery even when the two older copies agree. Marker identities must match the transaction. Completed rollback and commit have separate terminal states, so retrying cleanup only removes remaining artifacts.
 
 Replace assignments to DurableRoot with the logical switch and remove RecoverDurableRoot() startup calls. Before upgrading, finish all transactions, recover pending work with the originating runtime and verify that the journal is empty and no pending markers remain. Upgrade participating processes together. Nonempty journals created by the earlier pre-production implementation are incompatible. DBF, FPT and CDX files require no conversion.
 
 If recovery is blocked, stop access, preserve all participating directories including the journal and markers, resolve permissions or sharing issues and retry recovery. Never remove individual markers or copy an active journal onto a different set of files. A checksum or identity failure requires investigation or a consistent offline backup. Make backups with publication stopped and recovery complete.
 
-This covers transaction publication. Standalone DDL, unenrolled writes, SMB, storage devices that ignore flushes and media corruption require separate protection. AUTOINC reservations remain consumed. Unreachable memo blocks can remain until maintenance. Forced process termination tests exercise recovery, including interrupted recovery. They cannot establish hardware power-loss guarantees.
+Unenrolled DML writes, SMB, storage devices that ignore flushes and media corruption require separate protection. AUTOINC reservations remain consumed. Unreachable memo blocks can remain until maintenance. Forced process termination tests exercise recovery, including interrupted recovery. They cannot establish hardware power-loss guarantees.
 
 Row and table buffering (`TABLEUPDATE`/`TABLEREVERT`) remain unimplemented (`Buffering = 1`), and `MAKETRANSACTABLE()` rejects cursors with buffering above 1 (error 1579). X# allows concurrent index writers. When the committed CDX root version changes, indexed access and commit rebuild the staged view from the current bag and the staged key changes. A candidate-key collision reports error 1884. The session can roll back after an indexed-access conflict. A conflict at outermost commit cancels that transaction.
 

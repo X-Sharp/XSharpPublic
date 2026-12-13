@@ -18,7 +18,7 @@ END ENUM
 
 // One coordinator per transaction. Three independently checksummed control copies
 // describe the same sealed prefix of a transaction.
-INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
+INTERNAL SEALED PARTIAL CLASS DurableUndo IMPLEMENTS IDisposable
     [ThreadStatic];
     PRIVATE STATIC _probe AS Action<STRING>
     INTERNAL STATIC METHOD SetProbe(callback AS Action<STRING>) AS VOID
@@ -54,7 +54,7 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
     [DllImport("kernel32.dll", SetLastError := TRUE)];
     PRIVATE STATIC EXTERN METHOD GetFileInformationByHandle(handle AS SafeFileHandle, info AS DWORD[]) AS LOGIC
 
-    PRIVATE STATIC METHOD Identity(stream AS FileStream) AS UINT64
+    INTERNAL STATIC METHOD Identity(stream AS FileStream) AS UINT64
         VAR info := DWORD[]{13}
         IF !GetFileInformationByHandle(stream:SafeFileHandle, info) .OR. info[10] != 1
             THROW IOException{"Cannot verify unique file identity " + stream:Name}
@@ -80,7 +80,7 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         CheckPath(full)
         RETURN full
 
-    PRIVATE STATIC METHOD CheckPath(full AS STRING) AS VOID
+    INTERNAL STATIC METHOD CheckPath(full AS STRING) AS VOID
         VAR part := full
         DO WHILE !String.IsNullOrEmpty(part)
             IF File.GetAttributes(part):HasFlag(FileAttributes.ReparsePoint)
@@ -93,7 +93,7 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
     INTERNAL CONSTRUCTOR(owner AS STRING, creating AS LOGIC)
         SELF:_owner := owner
         SELF:_volume := Volume(owner)
-        SELF:Validate(owner)
+        SELF:Validate(Path.GetDirectoryName(owner))
         VAR name := owner + Suffix
         IF creating
             SELF:_id := Guid.NewGuid()
@@ -105,6 +105,7 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         TRY
             Identity(SELF:_log)
             SELF:ReadControl()
+            SELF:_schema := BitConverter.ToInt32(SELF:_header, 24) == JournalFormat.Ddl
             SELF:_installed := TRUE
         CATCH
             SELF:Dispose()
@@ -113,7 +114,8 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
 
     // A locator authorizes exactly one local file in one sealed manifest.
     PRIVATE METHOD Locator(full AS STRING) AS BYTE[]
-        USING VAR buffer := JournalFormat.Header(JournalFormat.Locator, SELF:_id)
+        USING VAR buffer := MemoryStream{}
+        JournalFormat.WriteHeader(buffer, JournalFormat.Locator, SELF:_id, IIF(SELF:_schema, JournalFormat.Ddl, JournalFormat.Dml))
         VAR writer := BinaryWriter{buffer}
         JournalFormat.WritePath(writer, SELF:_tables:First())
         JournalFormat.WritePath(writer, full)
@@ -203,7 +205,8 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         RETURN
 
     PRIVATE METHOD Control(phase AS JournalPhase) AS VOID
-        USING VAR buffer := JournalFormat.Header(JournalFormat.Coordinator, SELF:_id)
+        USING VAR buffer := MemoryStream{}
+        JournalFormat.WriteHeader(buffer, JournalFormat.Coordinator, SELF:_id, IIF(SELF:_schema, JournalFormat.Ddl, JournalFormat.Dml))
         IF SELF:_header != NULL
             buffer:Position := 0
             buffer:Write(SELF:_header, 0, SELF:_header:Length)
@@ -273,6 +276,10 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         NEXT
         Sync(SELF:_log)
         SELF:Control(JournalPhase.Preparing)
+        SELF:InstallMarkers()
+        RETURN
+
+    PRIVATE METHOD InstallMarkers() AS VOID
         SELF:_manifest := SELF:_digest
         VAR name := SELF:_owner + Suffix
         File.Move(SELF:_log:Name, name)
@@ -405,8 +412,8 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         SELF:Control(JournalPhase.Restored)
         RETURN
 
-    PRIVATE METHOD CheckMarker(full AS STRING, required AS LOGIC) AS LOGIC
-        VAR marker := full + Suffix
+    PRIVATE METHOD CheckMarker(full AS STRING, required AS LOGIC, extra := "" AS STRING) AS LOGIC
+        VAR marker := full + Suffix + extra
         TRY
             SELF:Validate(marker)
         CATCH AS FileNotFoundException WHEN !required
@@ -436,6 +443,12 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
             // Clear auxiliary markers before reopening their DBFs to other writers.
             VAR tables := HashSet<STRING>{SELF:_tables, StringComparer.OrdinalIgnoreCase}
             FOREACH VAR full IN SELF:_members:OrderBy({path => tables:Contains(path)})
+                IF SELF:_phase == JournalPhase.Preparing
+                    VAR extra := "." + SELF:_id:ToString("N")
+                    IF File.Exists(full + Suffix + extra) .AND. SELF:CheckMarker(full, FALSE, extra)
+                        File.Delete(full + Suffix + extra)
+                    ENDIF
+                ENDIF
                 IF SELF:CheckMarker(full, FALSE)
                     File.Delete(full + Suffix)
                     _probe?:Invoke("marker.deleted")
@@ -482,6 +495,7 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         VAR tables := HashSet<INT>{}
         LOCAL count := 0 AS INT
         LOCAL images := FALSE AS LOGIC
+        VAR schema := IIF(SELF:_schema, SchemaManifest{SELF:_owner, SELF:_id}, NULL)
         SELF:_log:Position := StartOffset
         DO WHILE SELF:_log:Position < SELF:_end
             IF SELF:_end - SELF:_log:Position < 44 .OR. count >= SELF:_count
@@ -506,8 +520,12 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
             IF flags == 1 .AND. (INT)kind >= 32768
                 LOOP // Optional metadata remains covered by the sealed digest.
             ENDIF
-            IF flags != 0 .OR. size < 12
+            IF flags != 0 .OR. (schema == NULL .AND. size < 12)
                 THROW SELF:Invalid("Invalid record flags or length")
+            ENDIF
+            IF schema != NULL
+                schema:Read(item, (INT)kind, start)
+                LOOP
             ENDIF
             VAR number := item:ReadInt32()
             IF kind == JournalRecord.TableFile .OR. kind == JournalRecord.AuxiliaryFile
@@ -559,13 +577,22 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
                 entries?:Push(Tuple.Create(target, original, offset, start + buffer:Position, length))
             ENDIF
         ENDDO
-        IF count != SELF:_count .OR. !digest:SequenceEqual(SELF:_digest) .OR. tables:Count == 0
+        IF count != SELF:_count .OR. !digest:SequenceEqual(SELF:_digest) .OR. (schema == NULL .AND. tables:Count == 0)
             THROW SELF:Invalid("Incomplete transaction journal")
+        ENDIF
+        IF schema != NULL
+            schema:Validate()
+            SELF:_manifest := digest
+            SELF:_plan := schema
         ENDIF
         RETURN
 
     INTERNAL METHOD Recover(trigger AS STRING) AS VOID
         IF SELF:_generation == 0
+            RETURN
+        ENDIF
+        IF SELF:_schema
+            SELF:RecoverSchema(trigger)
             RETURN
         ENDIF
         VAR handles := Dictionary<STRING, FileStream>{StringComparer.OrdinalIgnoreCase}

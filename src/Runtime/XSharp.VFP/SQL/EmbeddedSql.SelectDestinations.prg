@@ -119,6 +119,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     openAlias := longTableName
                 ENDIF
             ENDIF
+            DbSchemaChange.CheckPending(tablePath)
             SqlDatabaseAdapter.ThrowIfTargetInTransaction("SELECT INTO TABLE", targetDbc, tablePath, openAlias)
 
             LOCAL existingDbcTable := IIF(targetDbc != NULL_OBJECT, targetDbc:FindTable(longTableName), NULL_OBJECT) AS DbcTable
@@ -209,6 +210,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 SuspendTrackedArea(rdd, closedAreas)
             NEXT
+            swap:Prepare(targetDbc, alternatePath)
             swap:InstallStagedFiles()
             targetOpening := TRUE
             IF targetDbc != NULL_OBJECT
@@ -219,7 +221,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ELSE
                 OpenSelectTableDestination(tablePath, openAlias, "")
             ENDIF
-            swap:CommitBackups()
+            swap:CommitBackups(SqlWorkarea.TryGetRdd(openAlias))
             SetSqlTally(rowCount)
             succeeded := TRUE
         CATCH failure AS Exception
@@ -227,13 +229,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RecoverTableMutation("SELECT INTO TABLE", failure, swap, stageAlias, openAlias, ;
                     targetOpening, NULL, areaScope, closedAreas)
             FINALLY
-                IF openedTargetDbc .AND. targetDbc != NULL_OBJECT
+                IF openedTargetDbc .AND. targetDbc != NULL_OBJECT .AND. !DbTransactionManager.DecisionPending
                     XSharp.RDD.DbcManager.Close(targetDbc:Name)
                 ENDIF
             END TRY
             THROW
         FINALLY
-            IF swap != NULL
+            IF swap != NULL .AND. !DbTransactionManager.DecisionPending .AND. !DbTransactionManager.CleanupPending
                 SqlTableFiles.CloseAndDeleteCursor(stageAlias, swap:NewFile)
             ENDIF
             IF switchedDbc

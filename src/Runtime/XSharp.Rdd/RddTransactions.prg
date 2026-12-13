@@ -187,7 +187,7 @@ BEGIN NAMESPACE XSharp.RDD
             IF SELF:_marker == NULL
                 SELF:_marker := table:FullPath + ".xs-pending"
             ENDIF
-            IF fox:ExclusiveRecoveryChecked
+            IF fox:ExclusiveRecoveryChecked .OR. DbSchemaChange.Owns(table:FullPath)
                 RETURN FALSE
             ENDIF
             TRY

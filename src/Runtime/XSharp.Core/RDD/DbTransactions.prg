@@ -232,6 +232,10 @@ BEGIN NAMESPACE XSharp.RDD
 
     /// <summary>Coordinates VFP-compatible transaction nesting and participants for a DataSession.</summary>
     CLASS DbTransactionSession
+        INTERNAL PendingSchema AS DbSchemaChange
+        INTERNAL METHOD SchemaOutcome(value AS DbTransactionOutcome) AS VOID
+            SELF:_outcome := value
+            RETURN
         PUBLIC CONST MaxNestingLevel := 5 AS INT
 
         INTERNAL TransactionDurability AS LOGIC
@@ -256,12 +260,12 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC PROPERTY Level AS INT GET SELF:_level
-        INTERNAL PROPERTY DecisionPending AS LOGIC GET SELF:_context != NULL .AND. SELF:_context:Journal != NULL .AND. SELF:_context:Journal:DecisionPending
+        INTERNAL PROPERTY DecisionPending AS LOGIC GET SELF:PendingSchema != NULL .OR. (SELF:_context != NULL .AND. SELF:_context:Journal != NULL .AND. SELF:_context:Journal:DecisionPending)
         INTERNAL PROPERTY RecoveryMessage AS STRING GET IIF(SELF:DecisionPending, "Call DbTransactionManager.ResolvePendingCommit() before continuing.", "Transaction recovery requires ROLLBACK.")
-        PUBLIC PROPERTY RecoveryPending AS LOGIC GET SELF:_pendingRecovery != NULL .OR. SELF:_pendingUndo != NULL
+        PUBLIC PROPERTY RecoveryPending AS LOGIC GET SELF:PendingSchema != NULL .OR. SELF:_pendingRecovery != NULL .OR. SELF:_pendingUndo != NULL
         PUBLIC PROPERTY LastOutcome AS DbTransactionOutcome GET IIF(SELF:RecoveryPending, DbTransactionOutcome.RecoveryPending, SELF:_outcome)
         PUBLIC PROPERTY CleanupPending AS LOGIC GET SELF:_retry != NULL
-        INTERNAL PROPERTY NeedsShutdown AS LOGIC GET SELF:_level > 0 .OR. SELF:CleanupPending
+        INTERNAL PROPERTY NeedsShutdown AS LOGIC GET SELF:PendingSchema != NULL .OR. SELF:_level > 0 .OR. SELF:CleanupPending
 
         INTERNAL METHOD RunCleanup(operation AS Action, errors AS List<Exception>) AS VOID
             TRY
@@ -482,6 +486,9 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         INTERNAL METHOD ResolvePendingCommit() AS DbTransactionOutcome
+            IF SELF:PendingSchema != NULL
+                RETURN SELF:PendingSchema:Resolve()
+            ENDIF
             IF !SELF:DecisionPending .OR. SELF:_phase != DbTransactionPhase.RecoveryPending
                 THROW InvalidOperationException{"No unresolved commit decision"}
             ENDIF
@@ -772,7 +779,7 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN CurrentSession != NULL .AND. CurrentSession:TransactionDurability
             END GET
             SET
-                IF CurrentLevel != 0 .OR. CleanupPending
+                IF CurrentLevel != 0 .OR. CleanupPending .OR. DecisionPending
                     THROW InvalidOperationException{"Cannot change durability during a transaction"}
                 ENDIF
                 GetOrCreateSession():TransactionDurability := value
@@ -844,6 +851,9 @@ BEGIN NAMESPACE XSharp.RDD
         PUBLIC STATIC METHOD RollbackAll() AS VOID
             VAR dataSession := RuntimeState.DataSession
             VAR session := dataSession?:TransactionSession
+            IF session != NULL .AND. session:DecisionPending
+                THROW InvalidOperationException{session:RecoveryMessage}
+            ENDIF
             IF session != NULL .AND. session:Level > 0
                 session:RollbackAll()
             ENDIF

@@ -15,7 +15,23 @@ USING System.Linq
 USING STATIC XSharp.Conversions
 
 BEGIN NAMESPACE XSharp.RDD
-PARTIAL CLASS DBFVFP
+PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
+    PUBLIC METHOD SchemaStreams() AS List<FileStream>
+        IF !SELF:Flush()
+            THROW IOException{"Cannot flush schema files " + SELF:FullPath}
+        ENDIF
+        VAR streams := List<FileStream>{}
+        streams:Add(SELF:Stream)
+        IF SELF:Memo IS FPTMemo VAR memo .AND. memo:IsOpen
+            streams:Add(memo:_oStream)
+        ENDIF
+        FOREACH VAR bag IN SELF:_indexList:Bags
+            IF bag:Structural
+                streams:Add(bag:Stream)
+            ENDIF
+        NEXT
+        RETURN streams
+
     PRIVATE _publicationGeneration AS INT64
     PRIVATE _publicationStream AS FileStream
     PRIVATE _publicationHandle AS SafeFileHandle

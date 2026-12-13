@@ -52,6 +52,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF String.IsNullOrEmpty(freePath)
                 freePath := SqlTableFiles.ResolveTablePath(trimmed)
             ENDIF
+            DbSchemaChange.CheckPending(freePath)
             IF !File.Exists(freePath)
                 THROW Error{"Could not drop table: " + sTable}
             ENDIF
@@ -65,6 +66,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     // Keep the entire file set reserved through catalog removal and the backup moves.
     PRIVATE STATIC METHOD DropTableFiles(dbfPath AS STRING, linked AS DbcTable, areaScope AS SqlWorkAreaScope) AS VOID
         dbfPath := Path.GetFullPath(dbfPath)
+        DbSchemaChange.CheckPending(dbfPath)
         VAR swap := SqlTableFileSwap{dbfPath, ".fpt", SqlTemporaryNames.NewToken(), "_SQLDROP"}
         VAR closed := List<Action>{}
         TRY
@@ -74,6 +76,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     SuspendTrackedArea(rdd, closed)
                 ENDIF
             NEXT
+            swap:Prepare(IIF(linked == NULL, NULL, DbcManager.ActiveDatabase))
             BEGIN USING VAR dbf := ReserveDropFile(dbfPath)
                 USING VAR memo := ReserveDropFile(swap:OldMemo)
                 USING VAR index := ReserveDropFile(swap:OldCdx)
@@ -94,7 +97,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN
 
     PRIVATE STATIC METHOD ReserveDropFile(fileName AS STRING) AS FileStream
-        IF !File.Exists(fileName)
+        IF DbSchemaChange.Enabled .OR. !File.Exists(fileName)
             RETURN NULL
         ENDIF
         RETURN FileStream{fileName, FileMode.Open, FileAccess.Read, FileShare.Delete}

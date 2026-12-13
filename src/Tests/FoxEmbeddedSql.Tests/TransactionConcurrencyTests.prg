@@ -81,7 +81,74 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
 
     PUBLIC CLASS TransactionConcurrencyTests
 
-        [Theory, InlineData("record"), InlineData("header"), InlineData("eof"), InlineData("dbf.flush"), InlineData("cdx.root"), InlineData("cdx.flush"), InlineData("cleanup"), InlineData("memo.delete")];
+        PRIVATE STATIC METHOD CheckJournalDamage() AS VOID
+            VAR path := System.IO.Path.Combine(Environment.CurrentDirectory, ".xsharp-undo")
+            VAR data := File.ReadAllBytes(path)
+            VAR original := File.ReadAllBytes("first_rows.dbf")
+            VAR marker := "first_rows.dbf.xs-pending"
+            VAR stamp := File.ReadAllBytes(marker)
+            TRY
+                VAR extended := Environment.GetEnvironmentVariable("XSHARP_TXN_STRESS") == "1"
+                FOR VAR mode := 1 TO IIF(extended, 10, 5)
+                    VAR bad := (BYTE[])data:Clone()
+                    DO CASE
+                    CASE mode == 1
+                        bad[1] := 0
+                        bad[4097] := 0
+                    CASE mode == 2
+                        System.Array.Resize<BYTE>(REF bad, bad:Length - 1)
+                    CASE mode == 3
+                        // A single valid newer generation must prevent fallback.
+                        System.Array.Copy(BitConverter.GetBytes(BitConverter.ToInt64(bad, 4) + 1L), 0, bad, 4, 8)
+                        USING VAR sha := System.Security.Cryptography.SHA256.Create()
+                        System.Array.Copy(sha:ComputeHash(bad, 0, 76), 0, bad, 76, 32)
+                    CASE mode == 4
+                        File.WriteAllBytes(marker, Guid.NewGuid():ToByteArray())
+                    CASE mode == 5
+                        bad[12289] := 255
+                        bad[12290] := 255
+                        bad[12291] := 255
+                        bad[12292] := 127
+                    CASE mode == 6
+                        // Reorder two individually valid participant frames.
+                        VAR first := BitConverter.ToInt32(data, 12288) + 36
+                        VAR second := BitConverter.ToInt32(data, 12288 + first) + 36
+                        System.Array.Copy(data, 12288 + first, bad, 12288, second)
+                        System.Array.Copy(data, 12288, bad, 12288 + second, first)
+                    CASE mode == 7
+                        System.Array.Resize<BYTE>(REF bad, 4096)
+                    OTHERWISE
+                        // Keep the control checksums valid while altering the entry
+                        // count, complete digest or transaction identity.
+                        VAR fieldOffset := IIF(mode == 8, 20, IIF(mode == 9, 44, 28))
+                        USING VAR hasher := System.Security.Cryptography.SHA256.Create()
+                        FOR VAR slot := 0 TO IIF(mode == 10, 0, 2)
+                            VAR start := slot * 4096
+                            VAR pos := start + fieldOffset + 1
+                            bad[pos] := (BYTE)(255 - bad[pos])
+                            System.Array.Copy(hasher:ComputeHash(bad, start, 76), 0, bad, start + 76, 32)
+                        NEXT
+                    ENDCASE
+                    File.WriteAllBytes(path, bad)
+                    XunitAssert.ThrowsAny<InvalidDataException>({ => DbTransactionManager.RecoverDurableRoot() })
+                    XunitAssert.Equal<BYTE>(original, File.ReadAllBytes("first_rows.dbf"))
+                    XunitAssert.Equal<BYTE>(bad, File.ReadAllBytes(path))
+                    XunitAssert.True(File.Exists(marker))
+                    File.WriteAllBytes(marker, stamp)
+                NEXT
+            FINALLY
+                File.WriteAllBytes(marker, stamp)
+                File.WriteAllBytes(path, data)
+            END TRY
+            // Two matching independent copies remain sufficient.
+            data[8193] := 0
+            File.WriteAllBytes(path, data)
+            RETURN
+
+        [Theory, InlineData("marker.created"), InlineData("Committed.flushed"), InlineData("marker.deleted"), ;
+            InlineData("record"), InlineData("header"), InlineData("eof"), InlineData("dbf.flush"), InlineData("cdx.root"), ;
+            InlineData("cdx.flush"), InlineData("cleanup"), InlineData("memo.delete"), InlineData("Committed.0"), ;
+            InlineData("Committed.1"), InlineData("Committed.2"), InlineData("decision"), InlineData("seal")];
         PUBLIC METHOD DurableCrash(point AS STRING) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE TABLE first_rows FREE (id I, note M)
@@ -110,6 +177,20 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 ENDIF
                 DbTransactionManager.DurableRoot := Environment.CurrentDirectory
                 TRY
+                    IF point == "Committed.0"
+                        // One newer copy and two old copies are ambiguous. Leave
+                        // this isolated fixture untouched for manual recovery.
+                        XunitAssert.ThrowsAny<InvalidDataException>({ => DbTransactionManager.RecoverDurableRoot() })
+                        XunitAssert.True(File.Exists("first_rows.dbf.xs-pending"))
+                        XunitAssert.True(File.Exists("second_rows.dbf.xs-pending"))
+                        RETURN
+                    ENDIF
+                    IF point == "marker.deleted" .OR. point == "marker.created"
+                        DbTransactionManager.RecoverDurableRoot()
+                    ENDIF
+                    IF point == "Committed.flushed" .OR. point == "header"
+                        CheckJournalDamage()
+                    ENDIF
                     IF point == "record"
                         VAR journal := Path.Combine(Environment.CurrentDirectory, ".xsharp-undo")
                         VAR data := File.ReadAllBytes(journal)
@@ -141,7 +222,18 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                             XunitAssert.Equal(73, recovery:Finish())
                         NEXT
                     ENDIF
-                    VAR committed := point == "memo.delete" .OR. point == "cleanup"
+                    IF point == "eof"
+                        USING VAR owner := TransactionWorker{"pause-recovery", signal}
+                        owner:WaitReady()
+                        TRY
+                            XunitAssert.ThrowsAny<IOException>({ => DbTransactionManager.RecoverDurableRoot() })
+                            XunitAssert.True(File.Exists("first_rows.dbf.xs-pending"))
+                        FINALLY
+                            resume:Set()
+                        END TRY
+                        XunitAssert.Equal(0, owner:Finish())
+                    ENDIF
+                    VAR committed := point == "memo.delete" .OR. point == "cleanup" .OR. point:StartsWith("Committed.") .OR. point == "marker.deleted"
                     VAR expected := IIF(committed, 2, 1)
                     FOREACH VAR name IN <STRING>{"second_rows", "first_rows"}
                         XunitAssert.True(DbUseArea(TRUE, "DBFVFP", Path.Combine(SetDefault(), name + ".dbf"), name, point != "cdx.root", FALSE))

@@ -82,6 +82,128 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             }, FALSE)
             RETURN
 
+        PRIVATE STATIC METHOD Probe(callback AS Action<STRING>) AS VOID
+            VAR durable := TYPEOF(DbTransactionManager):Assembly:GetType("XSharp.RDD.DurableUndo", TRUE)
+            VAR methodInfo := durable:GetMethod("SetProbe", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+            methodInfo:Invoke(NULL, <OBJECT>{callback})
+            RETURN
+
+        [Theory, InlineData("decision", FALSE), InlineData("Committed.1", TRUE), InlineData("Committed.flushed", TRUE)];
+        PUBLIC METHOD DurableResolve(point AS STRING, published AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRows()
+                DbTransactionManager.DurableRoot := Environment.CurrentDirectory
+                TRY
+                    XunitAssert.Throws<InvalidOperationException>({ => DbTransactionManager.ResolvePendingCommit() })
+                    BEGIN TRANSACTION
+                        UPDATE fault_rows SET id = 2, note = "replacement" WHERE id = 1
+                    Probe({step =>
+                        IF step == point .OR. step == "resolve"
+                            THROW IOException{"Injected failure at " + step}
+                        ENDIF
+                    })
+                    XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.EndTransaction() })
+                    XunitAssert.True(DbTransactionManager.DecisionPending)
+                    XunitAssert.Equal(DbTransactionOutcome.RecoveryPending, DbTransactionManager.LastOutcome)
+                    XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.Rollback() })
+                    XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.RollbackAll() })
+                    XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.BeginTransaction() })
+                    XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.ResolvePendingCommit() })
+                    XunitAssert.Equal(1, TxnLevel())
+                    XunitAssert.True(File.Exists("fault_rows.dbf.xs-pending"))
+                    Probe(NULL)
+                    VAR outcome := DbTransactionManager.ResolvePendingCommit()
+                    XunitAssert.Equal(IIF(published, DbTransactionOutcome.Committed, DbTransactionOutcome.RolledBack), outcome)
+                    XunitAssert.False(DbTransactionManager.DecisionPending)
+                    XunitAssert.Equal(0, TxnLevel())
+                    XunitAssert.True(Seek(IIF(published, 2, 1), "fault_rows", "id"))
+                    XunitAssert.Equal(IIF(published, "replacement", "original"), (STRING)FieldGet(2))
+                    XunitAssert.Throws<InvalidOperationException>({ => DbTransactionManager.ResolvePendingCommit() })
+                FINALLY
+                    Probe(NULL)
+                    IF DbTransactionManager.DecisionPending
+                        DbTransactionManager.ResolvePendingCommit()
+                    ENDIF
+                    DbTransactionManager.RollbackAll()
+                    DbTransactionManager.DurableRoot := NULL
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("marker.deleted", TRUE), InlineData("truncate", TRUE), InlineData("cleanup", FALSE)];
+        PUBLIC METHOD DurableCleanup(point AS STRING, published AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRows()
+                DbTransactionManager.DurableRoot := Environment.CurrentDirectory
+                TRY
+                    BEGIN TRANSACTION
+                        UPDATE fault_rows SET id = 2 WHERE id = 1
+                    Probe({step =>
+                        IF step == point .OR. (!published .AND. step == "decision")
+                            THROW IOException{"Injected failure at " + step}
+                        ENDIF
+                    })
+                    XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.EndTransaction() })
+                    VAR outcome := IIF(published, DbTransactionOutcome.Committed, DbTransactionOutcome.RolledBack)
+                    XunitAssert.Equal(outcome, DbTransactionManager.LastOutcome)
+                    XunitAssert.Equal(0, TxnLevel())
+                    XunitAssert.True(DbTransactionManager.CleanupPending)
+                    Probe({step =>
+                        THROW IOException{"Blocked cleanup " + step}
+                    })
+                    XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.RetryCleanup() })
+                    Probe(NULL)
+                    DbTransactionManager.RetryCleanup()
+                    DbTransactionManager.RetryCleanup()
+                    XunitAssert.False(DbTransactionManager.CleanupPending)
+                    XunitAssert.Equal(outcome, DbTransactionManager.LastOutcome)
+                    XunitAssert.True(Seek(IIF(published, 2, 1), "fault_rows", "id"))
+                    XunitAssert.False(File.Exists("fault_rows.dbf.xs-pending"))
+                FINALLY
+                    Probe(NULL)
+                    DbTransactionManager.RetryCleanup()
+                    DbTransactionManager.RollbackAll()
+                    DbTransactionManager.DurableRoot := NULL
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD DurableJournalFaults() AS VOID
+            VAR extended := Environment.GetEnvironmentVariable("XSHARP_TXN_STRESS") == "1"
+            FOREACH VAR stage IN <STRING>{"initialize", "append", "append.checksum", "marker.created", "seal", "data.flushed", ;
+                    "Preparing.0", "Preparing.1", "Preparing.2", "Publishing.0", "Publishing.1", "Publishing.2", "Publishing.flushed"}
+                VAR point := stage
+                IF !extended .AND. (point:StartsWith("Preparing.") .OR. point:StartsWith("Publishing."))
+                    LOOP
+                ENDIF
+                RunInEmbeddedSqlScope({ =>
+                    CreateRows()
+                    DbTransactionManager.DurableRoot := Environment.CurrentDirectory
+                    TRY
+                        BEGIN TRANSACTION
+                            UPDATE fault_rows SET id = 2 WHERE id = 1
+                        Probe({step =>
+                            IF step == point
+                                THROW IOException{"Injected failure " + point}
+                            ENDIF
+                        })
+                        XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.EndTransaction() })
+                        Probe(NULL)
+                        XunitAssert.Equal(DbTransactionOutcome.RolledBack, DbTransactionManager.LastOutcome)
+                        XunitAssert.True(Seek(1, "fault_rows", "id"))
+                        XunitAssert.False(File.Exists("fault_rows.dbf.xs-pending"))
+                        XunitAssert.Equal(0L, FileInfo{".xsharp-undo"}:Length)
+                    FINALLY
+                        Probe(NULL)
+                        DbTransactionManager.RetryCleanup()
+                        DbTransactionManager.RollbackAll()
+                        DbTransactionManager.DurableRoot := NULL
+                    END TRY
+                }, FALSE)
+            NEXT
+            RETURN
+
         PRIVATE STATIC METHOD CreateRows() AS STRING
             CREATE TABLE fault_rows FREE (id I, note M)
             INDEX ON id TAG id CANDIDATE

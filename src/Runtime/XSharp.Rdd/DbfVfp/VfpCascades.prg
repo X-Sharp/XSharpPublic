@@ -47,7 +47,7 @@ PARTIAL CLASS DBFVFP
             ENDIF
             RETURN TRUE
         CATCH ex AS Exception
-            IF implicitTransaction .AND. DbTransactionManager.CurrentLevel > 0
+            IF implicitTransaction .AND. DbTransactionManager.CurrentLevel > 0 .AND. !DbTransactionManager.DecisionPending
                 DbTransactionManager.Rollback()
             ENDIF
             SELF:_ReportVfpWriteError(ex, "DBFVFP.Cascade")

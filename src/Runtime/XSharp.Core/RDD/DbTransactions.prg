@@ -143,8 +143,15 @@ BEGIN NAMESPACE XSharp.RDD
             IF folder != NULL .AND. SELF:_targets:Count > 0
                 VAR journal := DurableUndo{folder}
                 SELF:OnRelease({ => journal:Dispose() })
-                journal:Begin(SELF:_targets:Keys:OrderBy({key => key}, StringComparer.OrdinalIgnoreCase), SELF:_files)
-                SELF:Journal := journal
+                TRY
+                    journal:Begin(SELF:_targets:Keys:OrderBy({key => key}, StringComparer.OrdinalIgnoreCase), SELF:_files)
+                    SELF:Journal := journal
+                CATCH
+                    IF journal:Initializing
+                        SELF:Journal := journal
+                    ENDIF
+                    THROW
+                END TRY
             ENDIF
             RETURN
 
@@ -243,6 +250,8 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC PROPERTY Level AS INT GET SELF:_level
+        INTERNAL PROPERTY DecisionPending AS LOGIC GET SELF:_context != NULL .AND. SELF:_context:Journal != NULL .AND. SELF:_context:Journal:DecisionPending
+        INTERNAL PROPERTY RecoveryMessage AS STRING GET IIF(SELF:DecisionPending, "Call DbTransactionManager.ResolvePendingCommit() before continuing.", "Transaction recovery requires ROLLBACK.")
         PUBLIC PROPERTY RecoveryPending AS LOGIC GET SELF:_pendingRecovery != NULL .OR. SELF:_pendingUndo != NULL
         PUBLIC PROPERTY LastOutcome AS DbTransactionOutcome GET IIF(SELF:RecoveryPending, DbTransactionOutcome.RecoveryPending, SELF:_outcome)
         PUBLIC PROPERTY CleanupPending AS LOGIC GET SELF:_retry != NULL
@@ -337,7 +346,7 @@ BEGIN NAMESPACE XSharp.RDD
 
         PRIVATE METHOD CheckActive() AS VOID
             IF SELF:RecoveryPending
-                THROW Error{"Transaction recovery requires ROLLBACK."}
+                THROW Error{SELF:RecoveryMessage}
             ENDIF
             IF SELF:_phase != DbTransactionPhase.Active .AND. SELF:_phase != DbTransactionPhase.Idle
                 THROW Error{"A transaction operation is already in progress."}
@@ -456,20 +465,54 @@ BEGIN NAMESPACE XSharp.RDD
                 context:Journal?:Decide()
             CATCH original AS Exception
                 SELF:_pendingRecovery := participants
+                IF SELF:DecisionPending
+                    THROW
+                ENDIF
                 SELF:CancelCommit(original, participants, prepared)
                 THROW
             END TRY
 
+            SELF:FinishCommitted(participants)
+            RETURN
+
+        INTERNAL METHOD ResolvePendingCommit() AS DbTransactionOutcome
+            IF !SELF:DecisionPending .OR. SELF:_phase != DbTransactionPhase.RecoveryPending
+                THROW InvalidOperationException{"No unresolved commit decision"}
+            ENDIF
+            SELF:_phase := DbTransactionPhase.Recovering
+            TRY
+                VAR pending := SELF:_pendingRecovery
+                IF SELF:_context:Journal:Resolve()
+                    SELF:_pendingRecovery := NULL
+                    SELF:FinishCommitted(pending)
+                ELSE
+                    SELF:CancelCommit(NULL, pending, pending:Length)
+                ENDIF
+                RETURN SELF:LastOutcome
+            FINALLY
+                SELF:FinishTransition()
+            END TRY
+
+        PRIVATE METHOD ClearJournal(errors AS List<Exception>) AS VOID
+            VAR journal := SELF:_context?:Journal
+            IF journal != NULL
+                TRY
+                    journal:Clear()
+                CATCH failure AS Exception
+                    SELF:_retry ??= List<Action>{}
+                    SELF:_retry:Add({ => journal:RetryClear() })
+                    errors:Add(failure)
+                END TRY
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD FinishCommitted(participants AS IDbTransactionParticipant[]) AS VOID
             // Publication is irreversible now. Never leave a published transaction active.
             SELF:_phase := DbTransactionPhase.Finalizing
             VAR errors := List<Exception>{}
             SELF:_outcome := DbTransactionOutcome.Committed
-            TRY
-                context:Journal?:Clear()
-            CATCH failure AS Exception
-                errors:Add(failure)
-            END TRY
-            SELF:FinishParticipants(participants, prepared, TRUE, errors)
+            SELF:ClearJournal(errors)
+            SELF:FinishParticipants(participants, participants:Length, TRUE, errors)
             SELF:_participants:Clear()
             SELF:_level := 0
             SELF:RefreshAfterChange(errors)
@@ -502,7 +545,6 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_phase := DbTransactionPhase.Recovering
             VAR errors := List<Exception>{}
             IF SELF:_pendingRecovery != NULL
-                SELF:_context:Journal?:BeforeUndo()
                 // Keep all resources until every before-image has been restored.
                 FOR VAR index := participants:Length - 1 DOWNTO 0
                     TRY
@@ -512,8 +554,12 @@ BEGIN NAMESPACE XSharp.RDD
                     END TRY
                 NEXT
                 ReportErrors(errors, original)
-                SELF:_context:Journal?:Clear()
+                SELF:_context:Journal?:MarkRestored()
+                SELF:ClearJournal(errors)
                 SELF:_pendingRecovery := NULL
+            ENDIF
+            IF SELF:_context != NULL .AND. SELF:_context:Journal != NULL .AND. SELF:_context:Journal:Initializing
+                SELF:ClearJournal(errors)
             ENDIF
             SELF:FinishParticipants(participants, prepared, FALSE, errors)
             SELF:UndoLevels(errors)
@@ -521,6 +567,9 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC METHOD Rollback() AS VOID
+            IF SELF:DecisionPending
+                THROW InvalidOperationException{SELF:RecoveryMessage}
+            ENDIF
             IF SELF:_phase != DbTransactionPhase.RecoveryPending
                 SELF:RetryCleanup()
             ENDIF
@@ -634,7 +683,7 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN FALSE
             ENDIF
             IF SELF:RecoveryPending
-                RuntimeState.LastRddError := Error{"Transaction recovery requires ROLLBACK."}
+                RuntimeState.LastRddError := Error{SELF:RecoveryMessage}
                 RETURN FALSE
             ENDIF
             IF SELF:_level == 0 .OR. SELF:_phase != DbTransactionPhase.Active
@@ -723,6 +772,11 @@ BEGIN NAMESPACE XSharp.RDD
                 GetOrCreateSession():DurableRoot := DurableUndo.Normalize(value)
             END SET
         END PROPERTY
+
+        PUBLIC STATIC PROPERTY DecisionPending AS LOGIC GET CurrentSession != NULL .AND. CurrentSession:DecisionPending
+
+        PUBLIC STATIC METHOD ResolvePendingCommit() AS DbTransactionOutcome
+            RETURN GetOrCreateSession():ResolvePendingCommit()
 
         PUBLIC STATIC METHOD RecoverDurableRoot() AS VOID
             IF DurableRoot == NULL .OR. CurrentLevel != 0

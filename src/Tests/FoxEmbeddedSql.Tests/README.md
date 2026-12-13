@@ -328,7 +328,7 @@ The outer commit prepares all tables and indexes before publishing changes. If p
 
 - `Committed` means publication completed. Replaying the writes could duplicate them.
 - `RolledBack` means the outer transaction was undone.
-- `RecoveryPending` means restoration or logical rollback failed. Correct the underlying problem and issue `ROLLBACK` again. The affected level remains active until recovery succeeds.
+- `RecoveryPending` keeps the affected level active and protected. Check `DbTransactionManager.DecisionPending` first. If true, follow the decision-resolution procedure below. Otherwise correct the restoration or rollback failure and issue `ROLLBACK` again.
 - `None` means no outer outcome is available. Check `TXNLEVEL()` for an active parent.
 
 If `CleanupPending` is true, call `DbTransactionManager.RetryCleanup()` after recovery to retry unfinished resource releases or workarea refreshes. This does not repeat publication. A new transaction also retries pending cleanup before it starts.
@@ -353,7 +353,23 @@ Before opening tables at application startup, configure the root and call `DbTra
 
 Windows readers check the pending marker on first access. A durable publisher signals a named event for the table under the publication lock before creating markers. Existing shared readers recheck storage when signaled. A reader without event access checks storage directly. Deploy cooperating writers and readers with compatible Windows object permissions and consistent physical paths.
 
-During publication the runtime records checksummed before-images in `.xsharp-undo` and creates a `.xs-pending` marker beside each participating DBF. It forces the recovery data and published changes to storage independently of SET HARDCOMMIT. A durable commit decision retains the new state. An interrupted publication without a commit decision restores the previous rows, lengths and indexes. Reopening a marked DBFVFP table with the trusted root configured can trigger recovery. Sessions without trust must wait for a trusted client to recover. Avoid native VFP and older X# access until recovery completes.
+During publication the runtime records checksummed before-images in `.xsharp-undo` and creates a `.xs-pending` marker beside each participating DBF. It forces the recovery data and published changes to storage independently of SET HARDCOMMIT. A durable commit decision retains the new state. A verified publishing state restores the previous rows, lengths and indexes. Insufficient evidence blocks recovery. Reopening a marked DBFVFP table with the trusted root configured can trigger recovery. Sessions without trust must wait for a trusted client to recover. Avoid native VFP and older X# access until recovery completes.
+
+#### Resolving a failed commit
+
+If END TRANSACTION fails, inspect LastOutcome in the same data session before retrying any application work. When DecisionPending is true, the runtime could not verify whether a commit completed. Retain the session, correct the storage problem and call the following method.
+
+```xsharp
+IF DbTransactionManager.DecisionPending
+    VAR outcome := DbTransactionManager.ResolvePendingCommit()
+ENDIF
+```
+
+The method returns Committed or RolledBack after resolution. It throws if no decision is pending or verification still fails. On errors, recheck LastOutcome, DecisionPending and CleanupPending. A confirmed commit may still require RetryCleanup(). Do not replay a committed operation. ROLLBACK and RollbackAll() cannot override an unresolved decision. After process termination, use RecoverDurableRoot() on an idle trusted session.
+
+The journal keeps three checksummed control copies. Recovery requires two matching copies of the latest generation and verifies the sealed entries in order. A lone newer copy blocks recovery even when the two older copies agree. Marker identities must match the transaction. Completed rollback and commit have separate terminal states, so retrying cleanup only removes remaining artifacts.
+
+Before upgrading, finish all transactions, recover pending work with the originating runtime and verify that the journal is empty and no pending markers remain. Upgrade participating processes together. Nonempty journals created by the earlier pre-production implementation are incompatible. DBF, FPT and CDX files require no conversion.
 
 If recovery is blocked, stop access, preserve the complete directory including the journal and markers, resolve permissions or sharing issues and retry recovery. Never remove individual markers or copy an active journal onto a different set of files. A checksum or identity failure requires investigation or a consistent offline backup. Make backups with publication stopped and recovery complete.
 

@@ -28,18 +28,24 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
     IF role:StartsWith("mix-")
         RETURN RunMixed(role, directory, signal, ready, startCommit)
     ENDIF
-    IF role:StartsWith("crash-")
+    IF role:StartsWith("crash-") .OR. role == "pause-recovery"
         DbTransactionManager.DurableRoot := directory
         VAR durable := TYPEOF(DbTransactionManager):Assembly:GetType("XSharp.RDD.DurableUndo", TRUE)
         VAR onStep := (Action<STRING>){step =>
+            IF role == "pause-recovery" .AND. step == "recover"
+                ready:Set()
+                IF !startCommit:WaitOne(30000)
+                    THROW TimeoutException{"Recovery timed out"}
+                ENDIF
+            ENDIF
             IF role == "crash-" + step
                 Environment.Exit(73)
             ENDIF
         }
         durable:GetMethod("SetProbe", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static):Invoke(NULL, <OBJECT>{onStep})
-        IF role == "crash-recover"
+        IF role == "crash-recover" .OR. role == "pause-recovery"
             DbTransactionManager.RecoverDurableRoot()
-            RETURN 1
+            RETURN IIF(role == "pause-recovery", 0, 1)
         ENDIF
     ENDIF
     IF role:StartsWith("crash-") .OR. role == "wait" .OR. role == "publish" .OR. role == "restore" .OR. role == "recover"

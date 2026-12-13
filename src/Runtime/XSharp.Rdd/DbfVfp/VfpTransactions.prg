@@ -52,7 +52,7 @@ PARTIAL CLASS DBFVFP
                     "Transaction publication in progress", DbStatementReads.Current(session) != NULL)
                 RETURN FALSE
             ENDIF
-        CATCH failure AS Exception WHEN failure IS IOException .OR. failure IS UnauthorizedAccessException
+        CATCH failure AS Exception WHEN failure IS IOException .OR. failure IS UnauthorizedAccessException .OR. failure IS InvalidDataException
             SELF:_dbfError(failure, Subcodes.ERDD_READ, Gencode.EG_READ, DbStatementReads.Current(session) != NULL)
             RETURN FALSE
         CATCH failure AS System.ComponentModel.Win32Exception
@@ -468,7 +468,7 @@ PARTIAL CLASS DBFVFP
     PRIVATE METHOD CheckRecoveryPending() AS LOGIC
         VAR transaction := DbTransactionManager.CurrentSession
         IF transaction != NULL .AND. transaction:RecoveryPending
-            SELF:_dbfError(NULL, 1593u, Gencode.EG_UNSUPPORTED, "Transaction recovery requires ROLLBACK.", FALSE)
+            SELF:_dbfError(NULL, 1593u, Gencode.EG_UNSUPPORTED, IIF(DbTransactionManager.DecisionPending, "Call DbTransactionManager.ResolvePendingCommit() before continuing.", "Transaction recovery requires ROLLBACK."), FALSE)
             RETURN TRUE
         ENDIF
         RETURN FALSE

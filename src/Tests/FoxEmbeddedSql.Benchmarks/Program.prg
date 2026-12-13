@@ -1072,6 +1072,13 @@ FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS V
         Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms (500 inserts + indexed update)")
         IF useTransaction
             Console.WriteLine(i"  END TRANSACTION median {SampleMedian(commitSamples):F3} ms")
+            IF mode == 2
+                VAR journal := TYPEOF(XSharp.RDD.DbTransactionManager):Assembly:GetType("XSharp.RDD.DurableUndo", TRUE)
+                VAR flags := System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
+                VAR flushes := journal:GetField("FlushCount", flags):GetValue(NULL)
+                VAR size := journal:GetField("JournalBytes", flags):GetValue(NULL)
+                Console.WriteLine(i"  Last durable batch journal {size} bytes, {flushes} forced flushes by coordinator")
+            ENDIF
         ENDIF
     NEXT
     RETURN

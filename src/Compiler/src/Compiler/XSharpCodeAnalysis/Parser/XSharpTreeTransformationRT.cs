@@ -4230,6 +4230,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void EnterDelegate_([NotNull] XP.Delegate_Context context)
         {
             base.EnterDelegate_(context);
+            if (context.XsOrigin != null)
+            {
+                var (parameters, convention, returnType) = ClipperInputs(context.XsOrigin);
+                Check4ClipperCC(context, parameters, convention, returnType);
+                return;
+            }
             Check4ClipperCC(context, context.ParamList?._Params, context.CallingConvention?.Convention, context.ReturnType);
         }
 

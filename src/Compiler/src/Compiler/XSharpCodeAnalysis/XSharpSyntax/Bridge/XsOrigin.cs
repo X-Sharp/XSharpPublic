@@ -150,6 +150,12 @@ namespace XSharp.Syntax.Bridge
         /// declaration node, whose modifier tokens are a slot without a node of their own.
         /// </summary>
         Modifiers,
+
+        /// <summary>
+        /// The <c>entity</c> or <c>classmember</c> context that wraps a declaration: built from the declaration node, whose own
+        /// context (<see cref="Node"/>) is its child.
+        /// </summary>
+        Member,
     }
 
     /// <summary>
@@ -332,7 +338,7 @@ namespace XSharp.Syntax.Bridge
         /// <summary>
         /// The signature of a function, procedure, local function or method node. A constructor has no <c>signature</c> in ANTLR's
         /// grammar; its parameters, calling convention and expression body are given the same way (no name, no return type: AS VOID
-        /// is not one).
+        /// is not one). A delegate has the slots of a signature without a body.
         /// </summary>
         internal static XsSignature Of(SyntaxNode declaration) => declaration switch
         {
@@ -344,7 +350,9 @@ namespace XSharp.Syntax.Bridge
                 m.AsKeyword, m.ReturnType, m.ConstraintClauses, m.CallingConvention, m.ExpressionBody, m.Body),
             global::XSharp.Syntax.ConstructorDeclarationSyntax c => new XsSignature(default, null, c.ParameterList,
                 default, null, default, c.CallingConvention, c.ExpressionBody, c.Body),
-            _ => throw new InvalidOperationException("no signature in " + declaration.GetType().Name),
+            global::XSharp.Syntax.DelegateDeclarationSyntax d => new XsSignature(d.Identifier, d.TypeParameterList, d.ParameterList,
+                d.AsKeyword, d.ReturnType, d.ConstraintClauses, d.CallingConvention, null, null!),
+            _ =>throw new InvalidOperationException("no signature in " + declaration.GetType().Name),
         };
 
         /// <summary>The last token of the signature (the <c>Stop</c> token of ANTLR's <c>signature</c> context).</summary>

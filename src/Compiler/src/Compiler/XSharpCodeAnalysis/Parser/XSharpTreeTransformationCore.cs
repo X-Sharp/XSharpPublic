@@ -2846,13 +2846,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitUsing_([NotNull] XP.Using_Context context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerUsing(context, context.XsOrigin);
+                return;
+            }
+            PutUsing(context, context.Global, context.Static, context.Unsafe, context.Alias, context.Name);
+        }
+
+        private void PutUsing(XP.Using_Context context, IToken global, IToken isStatic, IToken unsafeToken, XP.IdentifierNameContext alias, XP.NameContext name)
+        {
             context.Put(_syntaxFactory.UsingDirective(
-                globalKeyword: context.Global?.SyntaxKeyword(),
+                globalKeyword: global?.SyntaxKeyword(),
                 usingKeyword: SyntaxFactory.MakeToken(SyntaxKind.UsingKeyword),
-                staticKeyword: context.Static?.SyntaxKeyword(),
-                unsafeKeyword: context.Unsafe?.SyntaxKeyword(),
-                alias: context.Alias == null ? null : _syntaxFactory.NameEquals(context.Alias.Get<IdentifierNameSyntax>(), SyntaxFactory.EqualsToken),
-                namespaceOrType: context.Name.Get<NameSyntax>(),
+                staticKeyword: isStatic?.SyntaxKeyword(),
+                unsafeKeyword: unsafeToken?.SyntaxKeyword(),
+                alias: alias == null ? null : _syntaxFactory.NameEquals(alias.Get<IdentifierNameSyntax>(), SyntaxFactory.EqualsToken),
+                namespaceOrType: name.Get<NameSyntax>(),
                 semicolonToken: SyntaxFactory.SemicolonToken));
         }
 
@@ -2916,6 +2926,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitNamespace_([NotNull] XP.Namespace_Context context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerNamespace(context, context.XsOrigin);
+                return;
+            }
             var entities = new List<XSharpParserRuleContext>();
             entities.AddRange(context._Entities);
             _exitNamespace(context, context.Name.GetText(), entities);
@@ -3035,34 +3050,45 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitInterface_([NotNull] XP.Interface_Context context)
         {
-            context.SetSequencePoint(context.I, context.e.Stop);
-            var mods = context.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
+            if (context.XsOrigin != null)
+            {
+                LowerInterface(context, context.XsOrigin);
+                return;
+            }
+            PutInterface(context, TypeParts.Of(context));
+        }
+
+        /// <summary>The C# interface of an INTERFACE from its parts (<see cref="TypeParts"/>).</summary>
+        private void PutInterface(XP.Interface_Context context, TypeParts parts)
+        {
+            context.SetSequencePoint(parts.Keyword, parts.HeaderEnd);
+            var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
             context.TypeData.Partial = mods.Any((int)SyntaxKind.PartialKeyword);
             if (context.TypeData.Partial)
             {
                 GlobalEntities.HasPartialType = true;
             }
-            var members = GetMembers(context, context._Members);
-            var baseTypes = GetBaseTypes(null, context._Parents);
+            var members = GetMembers(context, parts.Members);
+            var baseTypes = GetBaseTypes(null, parts.Interfaces);
 
             MemberDeclarationSyntax m = _syntaxFactory.InterfaceDeclaration(
-                attributeLists: getAttributes(context.Attributes),
+                attributeLists: getAttributes(parts.Attributes),
                 modifiers: mods,
                 keyword: SyntaxFactory.MakeToken(SyntaxKind.InterfaceKeyword),
-                identifier: context.Id.Get<SyntaxToken>(),
-                typeParameterList: getTypeParameters(context.TypeParameters),
+                identifier: parts.Id.Get<SyntaxToken>(),
+                typeParameterList: getTypeParameters(parts.TypeParameters),
                 parameterList: null, // TODO nvk
                 baseList: _syntaxFactory.BaseList(SyntaxFactory.ColonToken, baseTypes),
-                constraintClauses: getTypeConstraints(context._ConstraintsClauses),
+                constraintClauses: getTypeConstraints(parts.Constraints),
                 openBraceToken: SyntaxFactory.OpenBraceToken,
                 members: members,
                 closeBraceToken: SyntaxFactory.CloseBraceToken,
                 semicolonToken: null);
             _pool.Free(members);
             _pool.Free(baseTypes);
-            if (context.Namespace != null)
+            if (parts.Namespace != null)
             {
-                m = AddNameSpaceToMember(context.Namespace, m);
+                m = AddNameSpaceToMember(parts.Namespace, m);
             }
             else
             {
@@ -3078,37 +3104,45 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitClass_([NotNull] XP.Class_Context context)
         {
-            if (context.R != null)
-                context.SetSequencePoint(context.R, context.e.Stop);
-            else
-                context.SetSequencePoint(context.C, context.e.Stop);
-            var mods = context.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
-            bool isRecord = context.R != null;
+            if (context.XsOrigin != null)
+            {
+                LowerClass(context, context.XsOrigin);
+                return;
+            }
+            PutClass(context, TypeParts.Of(context));
+        }
+
+        /// <summary>The C# class or record of a CLASS or RECORD from its parts (<see cref="TypeParts"/>).</summary>
+        private void PutClass(XP.Class_Context context, TypeParts parts)
+        {
+            context.SetSequencePoint(parts.Keyword, parts.HeaderEnd);
+            var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
+            bool isRecord = parts.IsRecord;
             context.TypeData.Partial = mods.Any((int)SyntaxKind.PartialKeyword);
             if (context.TypeData.Partial)
             {
                 GlobalEntities.HasPartialType = true;
             }
 
-            var members = GetMembers(context, context._Members);
-            var baseTypes = GetBaseTypes(context.BaseType?.Get<TypeSyntax>(), context._Implements);
+            var members = GetMembers(context, parts.Members);
+            var baseTypes = GetBaseTypes(parts.BaseType?.Get<TypeSyntax>(), parts.Interfaces);
             ParameterListSyntax primeParam = null;
-            if (context.ParamList != null) primeParam = getParameters(context.ParamList);
+            if (parts.ParamList != null) primeParam = getParameters(parts.ParamList);
 
             MemberDeclarationSyntax m;
             if (isRecord)
             {
                 m = _syntaxFactory.RecordDeclaration(
                        SyntaxKind.RecordDeclaration,
-                        attributeLists: getAttributes(context.Attributes),
+                        attributeLists: getAttributes(parts.Attributes),
                         modifiers: mods,
                         keyword: SyntaxFactory.MakeToken(SyntaxKind.RecordKeyword),
                         classOrStructKeyword: SyntaxFactory.MakeToken(SyntaxKind.ClassKeyword),
-                        identifier: context.Id.Get<SyntaxToken>(),
-                        typeParameterList: getTypeParameters(context.TypeParameters),
+                        identifier: parts.Id.Get<SyntaxToken>(),
+                        typeParameterList: getTypeParameters(parts.TypeParameters),
                         parameterList: primeParam,
                         baseList: _syntaxFactory.BaseList(SyntaxFactory.ColonToken, baseTypes),
-                        constraintClauses: getTypeConstraints(context._ConstraintsClauses),
+                        constraintClauses: getTypeConstraints(parts.Constraints),
                         openBraceToken: SyntaxFactory.OpenBraceToken,
                         members: members,
                         closeBraceToken: SyntaxFactory.CloseBraceToken,
@@ -3117,14 +3151,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             else
             {
                 m = _syntaxFactory.ClassDeclaration(
-                   attributeLists: getAttributes(context.Attributes),
+                   attributeLists: getAttributes(parts.Attributes),
                    modifiers: mods,
                    keyword: SyntaxFactory.MakeToken(SyntaxKind.ClassKeyword),
-                   identifier: context.Id.Get<SyntaxToken>(),
-                   typeParameterList: getTypeParameters(context.TypeParameters),
+                   identifier: parts.Id.Get<SyntaxToken>(),
+                   typeParameterList: getTypeParameters(parts.TypeParameters),
                    parameterList: primeParam,
                    baseList: _syntaxFactory.BaseList(SyntaxFactory.ColonToken, baseTypes),
-                   constraintClauses: getTypeConstraints(context._ConstraintsClauses),
+                   constraintClauses: getTypeConstraints(parts.Constraints),
                    openBraceToken: SyntaxFactory.OpenBraceToken,
                    members: members,
                    closeBraceToken: SyntaxFactory.CloseBraceToken,
@@ -3132,9 +3166,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             _pool.Free(members);
             _pool.Free(baseTypes);
-            if (context.Namespace != null)
+            if (parts.Namespace != null)
             {
-                m = AddNameSpaceToMember(context.Namespace, m);
+                m = AddNameSpaceToMember(parts.Namespace, m);
 
             }
             else
@@ -3198,34 +3232,45 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitStructure_([NotNull] XP.Structure_Context context)
         {
-            context.SetSequencePoint(context.S, context.e.Stop);
-            var mods = context.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
-            bool isRecord = context.R != null;
+            if (context.XsOrigin != null)
+            {
+                LowerStructure(context, context.XsOrigin);
+                return;
+            }
+            PutStructure(context, TypeParts.Of(context));
+        }
+
+        /// <summary>The C# struct or record struct of a STRUCTURE from its parts (<see cref="TypeParts"/>).</summary>
+        private void PutStructure(XP.Structure_Context context, TypeParts parts)
+        {
+            context.SetSequencePoint(parts.Keyword, parts.HeaderEnd);
+            var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
+            bool isRecord = parts.IsRecord;
             context.TypeData.Partial = mods.Any((int)SyntaxKind.PartialKeyword);
 
             if (context.TypeData.Partial)
             {
                 GlobalEntities.HasPartialType = true;
             }
-            var members = GetMembers(context, context._Members);
-            var baseTypes = GetBaseTypes(null, context._Implements);
+            var members = GetMembers(context, parts.Members);
+            var baseTypes = GetBaseTypes(null, parts.Interfaces);
             ParameterListSyntax primeParam = null;
-            if (context.ParamList != null) primeParam = getParameters(context.ParamList);
+            if (parts.ParamList != null) primeParam = getParameters(parts.ParamList);
 
             MemberDeclarationSyntax m;
             if (isRecord)
             {
                 m = _syntaxFactory.RecordDeclaration(
                        SyntaxKind.RecordStructDeclaration,
-                        attributeLists: getAttributes(context.Attributes),
+                        attributeLists: getAttributes(parts.Attributes),
                         modifiers: mods,
                         keyword: SyntaxFactory.MakeToken(SyntaxKind.RecordKeyword),
                         classOrStructKeyword: SyntaxFactory.MakeToken(SyntaxKind.StructKeyword),
-                        identifier: context.Id.Get<SyntaxToken>(),
-                        typeParameterList: getTypeParameters(context.TypeParameters),
+                        identifier: parts.Id.Get<SyntaxToken>(),
+                        typeParameterList: getTypeParameters(parts.TypeParameters),
                         parameterList: primeParam,
                         baseList: _syntaxFactory.BaseList(SyntaxFactory.ColonToken, baseTypes),
-                        constraintClauses: getTypeConstraints(context._ConstraintsClauses),
+                        constraintClauses: getTypeConstraints(parts.Constraints),
                         openBraceToken: SyntaxFactory.OpenBraceToken,
                         members: members,
                         closeBraceToken: SyntaxFactory.CloseBraceToken,
@@ -3234,14 +3279,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             else
             {
                 m = _syntaxFactory.StructDeclaration(
-                    attributeLists: getAttributes(context.Attributes),
+                    attributeLists: getAttributes(parts.Attributes),
                     modifiers: mods,
                     keyword: SyntaxFactory.MakeToken(SyntaxKind.StructKeyword),
-                    identifier: context.Id.Get<SyntaxToken>(),
-                    typeParameterList: getTypeParameters(context.TypeParameters),
+                    identifier: parts.Id.Get<SyntaxToken>(),
+                    typeParameterList: getTypeParameters(parts.TypeParameters),
                     parameterList: primeParam,
                     baseList: _syntaxFactory.BaseList(SyntaxFactory.ColonToken, baseTypes),
-                    constraintClauses: getTypeConstraints(context._ConstraintsClauses),
+                    constraintClauses: getTypeConstraints(parts.Constraints),
                     openBraceToken: SyntaxFactory.OpenBraceToken,
                     members: members,
                     closeBraceToken: SyntaxFactory.CloseBraceToken,
@@ -3249,9 +3294,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             _pool.Free(members);
             _pool.Free(baseTypes);
-            if (context.Namespace != null)
+            if (parts.Namespace != null)
             {
-                m = AddNameSpaceToMember(context.Namespace, m);
+                m = AddNameSpaceToMember(parts.Namespace, m);
             }
             else
             {
@@ -3262,27 +3307,38 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitDelegate_([NotNull] XP.Delegate_Context context)
         {
-            var attributes = getAttributes(context.Attributes);
-            var parameters = getParameters(context.ParamList);
-            var mods = context.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
-            BlockSyntax body = null;
-            TypeSyntax returnType = getDataType(context.ReturnType);
+            if (context.XsOrigin != null)
+            {
+                LowerDelegate(context, context.XsOrigin);
+                return;
+            }
+            PutDelegate(context, TypeParts.Of(context));
+        }
 
-            context.SetSequencePoint(context.D, context.e);
+        /// <summary>The C# delegate of a DELEGATE from its parts (<see cref="TypeParts"/>).</summary>
+        private void PutDelegate(XP.Delegate_Context context, TypeParts parts)
+        {
+            var attributes = getAttributes(parts.Attributes);
+            var parameters = getParameters(parts.ParamList);
+            var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility();
+            BlockSyntax body = null;
+            TypeSyntax returnType = getDataType(parts.ReturnType);
+
+            context.SetSequencePoint(parts.Keyword, parts.HeaderEnd);
             ImplementClipperAndPSZ(context, ref attributes, ref parameters, ref body, ref returnType);
             MemberDeclarationSyntax m = _syntaxFactory.DelegateDeclaration(
                 attributeLists: attributes,
                 modifiers: mods,
                 delegateKeyword: SyntaxFactory.MakeToken(SyntaxKind.DelegateKeyword),
                 returnType: returnType,
-                identifier: context.Id.Get<SyntaxToken>(),
-                typeParameterList: getTypeParameters(context.TypeParameters),
+                identifier: parts.Id.Get<SyntaxToken>(),
+                typeParameterList: getTypeParameters(parts.TypeParameters),
                 parameterList: parameters,
-                constraintClauses: getTypeConstraints(context._ConstraintsClauses),
+                constraintClauses: getTypeConstraints(parts.Constraints),
                 semicolonToken: SyntaxFactory.SemicolonToken);
-            if (context.Namespace != null)
+            if (parts.Namespace != null)
             {
-                m = AddNameSpaceToMember(context.Namespace, m);
+                m = AddNameSpaceToMember(parts.Namespace, m);
             }
             else
             {
@@ -3295,29 +3351,40 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Enums
         public override void ExitEnum_([NotNull] XP.Enum_Context context)
         {
-            context.SetSequencePoint(context.E, context.e.Stop);
+            if (context.XsOrigin != null)
+            {
+                LowerEnum(context, context.XsOrigin);
+                return;
+            }
+            PutEnum(context, TypeParts.Of(context));
+        }
+
+        /// <summary>The C# enum of an ENUM from its parts (<see cref="TypeParts"/>).</summary>
+        private void PutEnum(XP.Enum_Context context, TypeParts parts)
+        {
+            context.SetSequencePoint(parts.Keyword, parts.HeaderEnd);
             BaseListSyntax baseList = null;
             var baseTypes = _pool.AllocateSeparated<BaseTypeSyntax>();
-            if (context.Type != null)
+            if (parts.BaseType != null)
             {
-                baseTypes.Add(_syntaxFactory.SimpleBaseType(context.Type.Get<TypeSyntax>()));
+                baseTypes.Add(_syntaxFactory.SimpleBaseType(parts.BaseType.Get<TypeSyntax>()));
                 baseList = _syntaxFactory.BaseList(
                     SyntaxFactory.ColonToken, baseTypes);
 
             }
             MemberDeclarationSyntax m = _syntaxFactory.EnumDeclaration(
-                attributeLists: getAttributes(context.Attributes),
-                modifiers: context.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility(),
+                attributeLists: getAttributes(parts.Attributes),
+                modifiers: parts.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility(),
                 enumKeyword: SyntaxFactory.MakeToken(SyntaxKind.EnumKeyword),
-                identifier: context.Id.Get<SyntaxToken>(),
+                identifier: parts.Id.Get<SyntaxToken>(),
                 baseList: baseList,
                 openBraceToken: SyntaxFactory.OpenBraceToken,
-                members: MakeSeparatedList<EnumMemberDeclarationSyntax>(context._Members),
+                members: MakeSeparatedList<EnumMemberDeclarationSyntax>(parts.EnumMembers),
                 closeBraceToken: SyntaxFactory.CloseBraceToken,
                 semicolonToken: SyntaxFactory.SemicolonToken);
-            if (context.Namespace != null)
+            if (parts.Namespace != null)
             {
-                m = AddNameSpaceToMember(context.Namespace, m);
+                m = AddNameSpaceToMember(parts.Namespace, m);
             }
             context.Put(m);
             _pool.Free(baseTypes);
@@ -3325,12 +3392,124 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitEnummember([NotNull] XP.EnummemberContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerEnummember(context, context.XsOrigin);
+                return;
+            }
+            PutEnummember(context, context.Attributes, context.Id, context.Expr);
+        }
+
+        private void PutEnummember(XP.EnummemberContext context, XP.AttributesContext attributes, XP.IdentifierContext id, XP.ExpressionContext expr)
+        {
             context.Put(_syntaxFactory.EnumMemberDeclaration(
-                attributeLists: getAttributes(context.Attributes),
+                attributeLists: getAttributes(attributes),
                 modifiers: default,
-                identifier: context.Id.Get<SyntaxToken>(),
-                equalsValue: context.Expr == null ? null : _syntaxFactory.EqualsValueClause(SyntaxFactory.EqualsToken,
-                    context.Expr.Get<ExpressionSyntax>())));
+                identifier: id.Get<SyntaxToken>(),
+                equalsValue: expr == null ? null : _syntaxFactory.EqualsValueClause(SyntaxFactory.EqualsToken,
+                    expr.Get<ExpressionSyntax>())));
+        }
+
+        /// <summary>
+        /// The parts of a class, structure, interface, delegate or enum that its transformation reads: from the context's fields
+        /// (<see cref="Of(XP.Class_Context)"/>) or from the declaration node of the new tree (XsOrigin). Both give the same child
+        /// contexts, whose results the C# declaration is built from.
+        /// </summary>
+        protected sealed class TypeParts
+        {
+            /// <summary>The declaration's first keyword (RECORD, CLASS, STRUCTURE, INTERFACE, DELEGATE or ENUM): the sequence point's start.</summary>
+            internal IToken Keyword;
+            /// <summary>The last token of the declaration's first line: the sequence point's end.</summary>
+            internal IToken HeaderEnd;
+            internal bool IsRecord;
+            internal XP.AttributesContext Attributes;
+            internal XP.ClassModifiersContext Modifiers;
+            internal XP.NameDotContext Namespace;
+            internal XP.IdentifierContext Id;
+            internal XP.TypeparametersContext TypeParameters;
+            internal XP.ParameterListContext ParamList;
+            /// <summary>The base type of a class (INHERIT) or the underlying type of an enum.</summary>
+            internal XP.DatatypeContext BaseType;
+            /// <summary>The interfaces of a class or structure, the parents of an interface.</summary>
+            internal IList<XP.DatatypeContext> Interfaces = Array.Empty<XP.DatatypeContext>();
+            internal IList<XP.TypeparameterconstraintsclauseContext> Constraints = Array.Empty<XP.TypeparameterconstraintsclauseContext>();
+            internal IList<XP.ClassmemberContext> Members = Array.Empty<XP.ClassmemberContext>();
+            internal IList<XP.EnummemberContext> EnumMembers = Array.Empty<XP.EnummemberContext>();
+            /// <summary>The return type of a delegate.</summary>
+            internal XP.DatatypeContext ReturnType;
+
+            internal static TypeParts Of(XP.Class_Context context) => new TypeParts
+            {
+                Keyword = context.R ?? context.C,
+                HeaderEnd = context.e.Stop,
+                IsRecord = context.R != null,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                Namespace = context.Namespace,
+                Id = context.Id,
+                TypeParameters = context.TypeParameters,
+                ParamList = context.ParamList,
+                BaseType = context.BaseType,
+                Interfaces = context._Implements,
+                Constraints = context._ConstraintsClauses,
+                Members = context._Members,
+            };
+
+            internal static TypeParts Of(XP.Structure_Context context) => new TypeParts
+            {
+                Keyword = context.S,
+                HeaderEnd = context.e.Stop,
+                IsRecord = context.R != null,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                Namespace = context.Namespace,
+                Id = context.Id,
+                TypeParameters = context.TypeParameters,
+                ParamList = context.ParamList,
+                Interfaces = context._Implements,
+                Constraints = context._ConstraintsClauses,
+                Members = context._Members,
+            };
+
+            internal static TypeParts Of(XP.Interface_Context context) => new TypeParts
+            {
+                Keyword = context.I,
+                HeaderEnd = context.e.Stop,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                Namespace = context.Namespace,
+                Id = context.Id,
+                TypeParameters = context.TypeParameters,
+                Interfaces = context._Parents,
+                Constraints = context._ConstraintsClauses,
+                Members = context._Members,
+            };
+
+            internal static TypeParts Of(XP.Delegate_Context context) => new TypeParts
+            {
+                Keyword = context.D,
+                HeaderEnd = context.e,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                Namespace = context.Namespace,
+                Id = context.Id,
+                TypeParameters = context.TypeParameters,
+                ParamList = context.ParamList,
+                ReturnType = context.ReturnType,
+                Constraints = context._ConstraintsClauses,
+            };
+
+            internal static TypeParts Of(XP.Enum_Context context) => new TypeParts
+            {
+                Keyword = context.E,
+                HeaderEnd = context.e.Stop,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                Namespace = context.Namespace,
+                Id = context.Id,
+                BaseType = context.Type,
+                EnumMembers = context._Members,
+            };
         }
 
         #endregion
@@ -4832,16 +5011,31 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region ClassMember alternatives
         public override void ExitClsctor([NotNull] XP.ClsctorContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerMemberWrapper(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.Member.end);
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
         }
         public override void ExitClsdtor([NotNull] XP.ClsdtorContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerMemberWrapper(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.Member.end);
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
         }
         public override void ExitClsmethod([NotNull] XP.ClsmethodContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerMemberWrapper(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.Member.end);
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
         }
@@ -4866,16 +5060,31 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitNestedClass([NotNull] XP.NestedClassContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerNestedType(context, context.XsOrigin);
+                return;
+            }
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
         }
 
         public override void ExitNestedDelegate([NotNull] XP.NestedDelegateContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerNestedType(context, context.XsOrigin);
+                return;
+            }
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
         }
 
         public override void ExitNestedEnum([NotNull] XP.NestedEnumContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerNestedType(context, context.XsOrigin);
+                return;
+            }
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
         }
 
@@ -4886,11 +5095,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitNestedInterface([NotNull] XP.NestedInterfaceContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerNestedType(context, context.XsOrigin);
+                return;
+            }
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
         }
 
         public override void ExitNestedStructure([NotNull] XP.NestedStructureContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerNestedType(context, context.XsOrigin);
+                return;
+            }
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
         }
 
@@ -5510,7 +5729,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitClassModifiers([NotNull] XP.ClassModifiersContext context)
         {
-            HandleDefaultTypeModifiers(context, context._Tokens, true);
+            HandleDefaultTypeModifiers(context, context.XsOrigin != null ? ModifierTokens(context.XsOrigin) : context._Tokens, true);
         }
         public override void ExitClassvarModifiers([NotNull] XP.ClassvarModifiersContext context)
         {

@@ -1270,36 +1270,67 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
+        /// <summary>The END statement's end of a type node: null without one.</summary>
+        private static IToken TypeEnd(XsOrigin o, XS.EndClauseSyntax end) => end == null ? null : o.Token(end.Eos);
+
         public override void ExitClass_([NotNull] XSharpParser.Class_Context context)
         {
-            checkMissingKeyword(context.End, context, "END CLASS");
-            if (context.C == null && context.C2 != null)
+            IToken end, c, c2, r2;
+            if (context.XsOrigin is { } o)
+            {
+                var t = o.Red<XS.TypeDeclarationSyntax>();
+                end = TypeEnd(o, t.End);
+                c = o.Token(t.Keyword);
+                // END CLASS or END RECORD
+                var trailing = t.End != null ? o.Token(t.End.TrailingToken) : null;
+                r2 = trailing?.Type == XSharpParser.RECORD ? trailing : null;
+                c2 = r2 == null ? trailing : null;
+            }
+            else
+            {
+                end = context.End;
+                c = context.C;
+                c2 = context.C2;
+                r2 = context.R2;
+            }
+            checkMissingKeyword(end, context, "END CLASS");
+            if (c == null && c2 != null)
             {
                 // then the end must be END RECORD
-                _parseErrors.Add(new ParseErrorData(context.C2, ErrorCode.ERR_UnexpectedToken, context.C2.Text));
+                _parseErrors.Add(new ParseErrorData(c2, ErrorCode.ERR_UnexpectedToken, c2.Text));
 
             }
-            if (context.C != null && context.R2 != null)
+            if (c != null && r2 != null)
             {
                 // then the end must be END RECORD
-                _parseErrors.Add(new ParseErrorData(context.R2, ErrorCode.ERR_UnexpectedToken, context.R2.Text));
+                _parseErrors.Add(new ParseErrorData(r2, ErrorCode.ERR_UnexpectedToken, r2.Text));
             }
         }
         public override void ExitInterface_([NotNull] XSharpParser.Interface_Context context)
         {
-            checkMissingKeyword(context.End, context, "END INTERFACE");
+            var o = context.XsOrigin;
+            checkMissingKeyword(o != null ? TypeEnd(o, o.Red<XS.TypeDeclarationSyntax>().End) : context.End, context, "END INTERFACE");
         }
         public override void ExitStructure_([NotNull] XSharpParser.Structure_Context context)
         {
-            checkMissingKeyword(context.End, context, "END STRUCTURE");
+            var o = context.XsOrigin;
+            checkMissingKeyword(o != null ? TypeEnd(o, o.Red<XS.TypeDeclarationSyntax>().End) : context.End, context, "END STRUCTURE");
         }
         public override void ExitEnum_([NotNull] XSharpParser.Enum_Context context)
         {
-            checkMissingKeyword(context.End, context, "END [ENUM]");
+            var o = context.XsOrigin;
+            checkMissingKeyword(o != null ? TypeEnd(o, o.Red<XS.EnumDeclarationSyntax>().End) : context.End, context, "END [ENUM]");
         }
 
         public override void ExitNamespace_([NotNull] XSharpParser.Namespace_Context context)
         {
+            if (context.XsOrigin is { } o)
+            {
+                var n = o.Red<XS.NamespaceDeclarationSyntax>();
+                if (o.Token(n.BeginKeyword) != null)
+                    checkMissingKeyword(TypeEnd(o, n.End), context, "END NAMESPACE");
+                return;
+            }
             if (context.BEGIN() != null)
                 checkMissingKeyword(context.End, context, "END NAMESPACE");
         }

@@ -1515,6 +1515,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 XS.MethodDeclarationSyntax m => m.Modifiers,
                 XS.ConstructorDeclarationSyntax c => c.Modifiers,
                 XS.DestructorDeclarationSyntax d => d.Modifiers,
+                XS.TypeDeclarationSyntax t => t.Modifiers,
+                XS.DelegateDeclarationSyntax dd => dd.Modifiers,
+                XS.EnumDeclarationSyntax e => e.Modifiers,
                 _ => throw new InvalidOperationException("no modifiers in " + node.GetType().Name),
             };
             var tokens = new List<IToken>(modifiers.Count);
@@ -1741,6 +1744,194 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         private void LowerDestructor(XP.DestructorContext context, XsOrigin o)
         {
             PutDestructor(context, DestructorParts(o));
+        }
+
+        /// <summary>A method, constructor or destructor in a class: the member's declaration, its sequence point ending at its first line.</summary>
+        private static void LowerMemberWrapper(XP.ClassmemberContext context, XsOrigin o)
+        {
+            var eos = o.Red<Microsoft.CodeAnalysis.SyntaxNode>() switch
+            {
+                XS.MethodDeclarationSyntax m => m.Eos,
+                XS.ConstructorDeclarationSyntax c => c.Eos,
+                XS.DestructorDeclarationSyntax d => d.Eos,
+                var node => throw new InvalidOperationException("no member wrapper for " + node.GetType().Name),
+            };
+            context.SetSequencePoint(o.Context<XP.EosContext>(eos));
+            context.Put(o.Own<XSharpParserRuleContext>(XsRole.Node).Get<MemberDeclarationSyntax>());
+        }
+
+        #endregion
+
+        #region Types, namespaces and usings
+
+        /// <summary>A type nested in a class: the type's declaration.</summary>
+        private static void LowerNestedType(XP.ClassmemberContext context, XsOrigin o)
+        {
+            context.Put(o.Own<XSharpParserRuleContext>(XsRole.Node).Get<MemberDeclarationSyntax>());
+        }
+
+        private static List<XP.DatatypeContext> Datatypes(XsOrigin o, IEnumerable<XS.TypeSyntax> types)
+        {
+            var list = new List<XP.DatatypeContext>();
+            foreach (var t in types)
+            {
+                list.Add(o.Context<XP.DatatypeContext>(t));
+            }
+            return list;
+        }
+
+        private static List<XP.TypeparameterconstraintsclauseContext> Constraints(XsOrigin o, IEnumerable<XS.TypeParameterConstraintClauseSyntax> clauses)
+        {
+            var list = new List<XP.TypeparameterconstraintsclauseContext>();
+            foreach (var c in clauses)
+            {
+                list.Add(o.Context<XP.TypeparameterconstraintsclauseContext>(c));
+            }
+            return list;
+        }
+
+        /// <summary>The <c>classmember</c> contexts of a type's members (<see cref="XsRole.Member"/>).</summary>
+        private static List<XP.ClassmemberContext> ClassMembers(XsOrigin o, IEnumerable<XS.MemberDeclarationSyntax> members)
+        {
+            var list = new List<XP.ClassmemberContext>();
+            foreach (var m in members)
+            {
+                list.Add(o.Context<XP.ClassmemberContext>(m, XsRole.Member));
+            }
+            return list;
+        }
+
+        /// <summary>The <c>classModifiers</c> of a type, delegate or enum node, null without modifiers.</summary>
+        private static XP.ClassModifiersContext TypeModifiers(XsOrigin o, int count)
+            => count > 0 ? o.Own<XP.ClassModifiersContext>(XsRole.Modifiers) : null;
+
+        /// <summary>The parts of a class, structure or interface node (<see cref="TypeParts"/>), without the keyword and the base types.</summary>
+        private static TypeParts TypeDeclParts(XsOrigin o)
+        {
+            var t = o.Red<XS.TypeDeclarationSyntax>();
+            return new TypeParts
+            {
+                HeaderEnd = o.Context<XP.EosContext>(t.Eos).Stop,
+                IsRecord = o.Token(t.RecordKeyword) != null,
+                Attributes = o.Attributes<XP.AttributesContext>(t.AttributeLists),
+                Modifiers = TypeModifiers(o, t.Modifiers.Count),
+                Namespace = o.ContextOpt<XP.NameDotContext>(t.NamePrefix),
+                Id = o.Context<XP.IdentifierContext>(t.Identifier),
+                TypeParameters = o.ContextOpt<XP.TypeparametersContext>(t.TypeParameterList),
+                ParamList = o.ContextOpt<XP.ParameterListContext>(t.ParameterList),
+                Constraints = Constraints(o, t.ConstraintClauses),
+                Members = ClassMembers(o, t.Members),
+            };
+        }
+
+        private void LowerClass(XP.Class_Context context, XsOrigin o)
+        {
+            var t = o.Red<XS.TypeDeclarationSyntax>();
+            var parts = TypeDeclParts(o);
+            parts.Keyword = o.Token(t.RecordKeyword) ?? o.Token(t.Keyword);
+            if (o.Token(t.InheritKeyword) != null)
+            {
+                parts.BaseType = o.Context<XP.DatatypeContext>(t.BaseTypes[0]);
+            }
+            if (o.Token(t.ImplementsKeyword) != null)
+            {
+                parts.Interfaces = Datatypes(o, t.Interfaces);
+            }
+            PutClass(context, parts);
+        }
+
+        private void LowerStructure(XP.Structure_Context context, XsOrigin o)
+        {
+            var t = o.Red<XS.TypeDeclarationSyntax>();
+            var parts = TypeDeclParts(o);
+            parts.Keyword = o.Token(t.Keyword);
+            if (o.Token(t.ImplementsKeyword) != null)
+            {
+                parts.Interfaces = Datatypes(o, t.Interfaces);
+            }
+            PutStructure(context, parts);
+        }
+
+        private void LowerInterface(XP.Interface_Context context, XsOrigin o)
+        {
+            var t = o.Red<XS.TypeDeclarationSyntax>();
+            var parts = TypeDeclParts(o);
+            parts.Keyword = o.Token(t.Keyword);
+            // INHERIT (or COLON) with base types, else IMPLEMENTS with interfaces
+            if (o.Token(t.InheritKeyword) != null)
+            {
+                parts.Interfaces = Datatypes(o, t.BaseTypes);
+            }
+            else if (o.Token(t.ImplementsKeyword) != null)
+            {
+                parts.Interfaces = Datatypes(o, t.Interfaces);
+            }
+            PutInterface(context, parts);
+        }
+
+        private void LowerDelegate(XP.Delegate_Context context, XsOrigin o)
+        {
+            var d = o.Red<XS.DelegateDeclarationSyntax>();
+            PutDelegate(context, new TypeParts
+            {
+                Keyword = o.Token(d.DelegateKeyword),
+                HeaderEnd = o.Token(d.Eos),
+                Attributes = o.Attributes<XP.AttributesContext>(d.AttributeLists),
+                Modifiers = TypeModifiers(o, d.Modifiers.Count),
+                Namespace = o.ContextOpt<XP.NameDotContext>(d.NamePrefix),
+                Id = o.Context<XP.IdentifierContext>(d.Identifier),
+                TypeParameters = o.ContextOpt<XP.TypeparametersContext>(d.TypeParameterList),
+                ParamList = o.ContextOpt<XP.ParameterListContext>(d.ParameterList),
+                ReturnType = o.Token(d.AsKeyword) != null ? o.Context<XP.DatatypeContext>(d.ReturnType) : null,
+                Constraints = Constraints(o, d.ConstraintClauses),
+            });
+        }
+
+        private void LowerEnum(XP.Enum_Context context, XsOrigin o)
+        {
+            var e = o.Red<XS.EnumDeclarationSyntax>();
+            var members = new List<XP.EnummemberContext>(e.Members.Count);
+            foreach (var m in e.Members)
+            {
+                members.Add(o.Context<XP.EnummemberContext>(m));
+            }
+            PutEnum(context, new TypeParts
+            {
+                Keyword = o.Token(e.EnumKeyword),
+                HeaderEnd = o.Context<XP.EosContext>(e.Eos).Stop,
+                Attributes = o.Attributes<XP.AttributesContext>(e.AttributeLists),
+                Modifiers = TypeModifiers(o, e.Modifiers.Count),
+                Namespace = o.ContextOpt<XP.NameDotContext>(e.NamePrefix),
+                Id = o.Context<XP.IdentifierContext>(e.Identifier),
+                BaseType = o.Token(e.BaseKeyword) != null ? o.Context<XP.DatatypeContext>(e.BaseType) : null,
+                EnumMembers = members,
+            });
+        }
+
+        private void LowerEnummember(XP.EnummemberContext context, XsOrigin o)
+        {
+            var m = o.Red<XS.EnumMemberDeclarationSyntax>();
+            PutEnummember(context, o.Attributes<XP.AttributesContext>(m.AttributeLists), o.Context<XP.IdentifierContext>(m.Identifier),
+                o.Token(m.AssignToken) != null ? o.Context<XP.ExpressionContext>(m.Value) : null);
+        }
+
+        private void LowerUsing(XP.Using_Context context, XsOrigin o)
+        {
+            var u = o.Red<XS.UsingDirectiveSyntax>();
+            PutUsing(context, o.Token(u.GlobalKeyword), o.Token(u.StaticKeyword), o.Token(u.UnsafeKeyword),
+                o.ContextOpt<XP.IdentifierNameContext>(u.Alias), o.Context<XP.NameContext>(u.Name));
+        }
+
+        /// <summary>A namespace: its entities are the <c>entity</c> contexts of its members (<see cref="XsRole.Member"/>).</summary>
+        private void LowerNamespace(XP.Namespace_Context context, XsOrigin o)
+        {
+            var n = o.Red<XS.NamespaceDeclarationSyntax>();
+            var entities = new List<XSharpParserRuleContext>(n.Members.Count);
+            foreach (var m in n.Members)
+            {
+                entities.Add(o.Context<XP.EntityContext>(m, XsRole.Member));
+            }
+            _exitNamespace(context, TokenText(o, n.Name), entities);
         }
 
         #endregion

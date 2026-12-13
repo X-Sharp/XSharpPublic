@@ -186,18 +186,13 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.Delegate_Context Delegate(ParserRuleContext parent, DelegateDeclarationSyntax d)
         {
-            var ctx = Enter<XP.Delegate_Context>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.Delegate_Context>(parent), d, at), d, at);
             ctx.Attributes = Attributes(ctx, d.AttributeLists);
-            if (d.Modifiers.Count > 0)
-            {
-                ctx.Modifiers = TokenSet<XP.ClassModifiersContext>(ctx, d.Modifiers);
-            }
+            ctx.Modifiers = TypeModifiers(ctx, d, d.Modifiers, at);
             ctx.D = Match(ctx, d.DelegateKeyword);
-            if (d.NamePrefix != null)
-            {
-                ctx.Namespace = NameDot(ctx, d.NamePrefix, d.NamePrefixDot);
-            }
-            ctx.Id = Identifier(ctx, d.Identifier);
+            ctx.Namespace = TypeNamePrefix(ctx, d.NamePrefix, d.NamePrefixDot);
+            ctx.Id = ChildIdentifier(ctx, d.Identifier);
             if (d.TypeParameterList != null)
             {
                 ctx.TypeParameters = TypeParameters(ctx, d.TypeParameterList);
@@ -209,14 +204,15 @@ namespace XSharp.Syntax.Bridge
             if (Present(d.AsKeyword))
             {
                 Match(ctx, d.AsKeyword);
-                ctx.Type = Datatype(ctx, d.ReturnType!);
+                ctx.Type = ChildDatatype(ctx, d.ReturnType!);
             }
             ConstraintClauses(ctx, d.ConstraintClauses, ctx._ConstraintsClauses, c => ctx._typeparameterconstraintsclause = c);
             if (Present(d.CallingConvention))
             {
-                var cc = Enter<XP.CallingconventionContext>(ctx);
+                int ccAt = _pos;
+                var cc = Origin(Enter<XP.CallingconventionContext>(ctx), d, at);
                 cc.Convention = Match(cc, d.CallingConvention);
-                ctx.CallingConvention = Exit(cc);
+                ctx.CallingConvention = Child(Exit(cc), d.CallingConvention!, ccAt);
             }
             ctx.e = Match(ctx, d.Eos);
             return Exit(ctx);
@@ -232,34 +228,30 @@ namespace XSharp.Syntax.Bridge
             {
                 throw Gap("enum_", "no END");
             }
-            var ctx = Enter<XP.Enum_Context>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.Enum_Context>(parent), e, at), e, at);
             ctx.Attributes = Attributes(ctx, e.AttributeLists);
-            if (e.Modifiers.Count > 0)
-            {
-                ctx.Modifiers = TokenSet<XP.ClassModifiersContext>(ctx, e.Modifiers);
-            }
+            ctx.Modifiers = TypeModifiers(ctx, e, e.Modifiers, at);
             ctx.E = Match(ctx, e.EnumKeyword);
-            if (e.NamePrefix != null)
-            {
-                ctx.Namespace = NameDot(ctx, e.NamePrefix, e.NamePrefixDot);
-            }
-            ctx.Id = Identifier(ctx, e.Identifier);
+            ctx.Namespace = TypeNamePrefix(ctx, e.NamePrefix, e.NamePrefixDot);
+            ctx.Id = ChildIdentifier(ctx, e.Identifier);
             if (Present(e.BaseKeyword))
             {
                 Match(ctx, e.BaseKeyword);
-                ctx.Type = Datatype(ctx, e.BaseType!);
+                ctx.Type = ChildDatatype(ctx, e.BaseType!);
             }
-            ctx.e = Eos(ctx, e.Eos);
+            ctx.e = ChildEos(ctx, e.Eos);
             foreach (var m in e.Members)
             {
-                var em = Enter<XP.EnummemberContext>(ctx);
+                int memberAt = _pos;
+                var em = Child(Origin(Enter<XP.EnummemberContext>(ctx), m, memberAt), m, memberAt);
                 em.Attributes = Attributes(em, m.AttributeLists);
                 MatchOpt(em, m.MemberKeyword);
-                em.Id = Identifier(em, m.Identifier);
+                em.Id = ChildIdentifier(em, m.Identifier);
                 if (Present(m.AssignToken))
                 {
                     em.Op = AssignOperator(em, m.AssignToken);
-                    em.Expr = Expr(em, m.Value!);
+                    em.Expr = ChildExpr(em, m.Value!);
                 }
                 Eos(em, m.Eos);
                 Exit(em);

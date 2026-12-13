@@ -10,6 +10,8 @@ USING System
 USING System.Collections.Generic
 USING System.IO
 USING System.Linq
+USING System.Runtime.InteropServices
+USING Microsoft.Win32.SafeHandles
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
@@ -43,8 +45,8 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE STATIC INITONLY _gates := Dictionary<STRING, WeakReference<DbPublicationGate>>{StringComparer.OrdinalIgnoreCase} AS Dictionary<STRING, WeakReference<DbPublicationGate>>
         PRIVATE STATIC _registrations AS INT
         PRIVATE _owner AS DataSession
-        PRIVATE _active AS INT
-        INTERNAL PROPERTY Generation AS INT AUTO GET PRIVATE SET
+        PRIVATE INITONLY _readers := Dictionary<DataSession, INT>{} AS Dictionary<DataSession, INT>
+        INTERNAL PROPERTY Generation AS INT64 AUTO GET PRIVATE SET
 
         INTERNAL STATIC METHOD ForPath(path AS STRING) AS DbPublicationGate
             BEGIN LOCK _gates
@@ -69,24 +71,88 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN created
             END LOCK
 
-        INTERNAL METHOD Enter(session AS DataSession, lease OUT DbPublicationAccess) AS LOGIC
+        PRIVATE _handle AS SafeFileHandle
+        PRIVATE _waiting AS INT
+
+        [DllImport("kernel32.dll", SetLastError := TRUE)];
+        PRIVATE STATIC EXTERN METHOD LockFileEx(file AS IntPtr, flags AS DWORD, reserved AS DWORD, low AS DWORD, high AS DWORD, position REF System.Threading.NativeOverlapped) AS LOGIC
+
+        [DllImport("kernel32.dll", SetLastError := TRUE)];
+        PRIVATE STATIC EXTERN METHOD UnlockFileEx(file AS IntPtr, reserved AS DWORD, low AS DWORD, high AS DWORD, position REF System.Threading.NativeOverlapped) AS LOGIC
+
+        // Byte 2^48 lies outside all VFP record, file and header lock ranges.
+        PRIVATE METHOD TryLock(table AS DBFCDX, exclusive AS LOGIC) AS LOGIC
+            IF SELF:_handle != NULL .OR. !(table IS DBFVFP VAR fox) .OR. !fox:Shared .OR. fox:DeleteOnClose .OR. ;
+                    Environment.OSVersion:Platform != PlatformID.Win32NT
+                RETURN TRUE
+            ENDIF
+            VAR handle := table:Stream:SafeFileHandle
+            LOCAL retained := FALSE AS LOGIC
+            TRY
+                // A derived source can close its work area before the statement ends.
+                handle:DangerousAddRef(REF retained)
+                VAR position := System.Threading.NativeOverlapped{}
+                position:OffsetHigh := 65536
+                IF LockFileEx(handle:DangerousGetHandle(), (DWORD)IIF(exclusive, 3, 1), 0, 1, 0, REF position)
+                    SELF:_handle := handle
+                    retained := FALSE
+                    SELF:Generation += 1
+                    RETURN TRUE
+                ENDIF
+                VAR code := Marshal.GetLastWin32Error()
+                IF code != 33 // ERROR_LOCK_VIOLATION
+                    THROW System.ComponentModel.Win32Exception{code}
+                ENDIF
+                RETURN FALSE
+            FINALLY
+                IF retained
+                    handle:DangerousRelease()
+                ENDIF
+            END TRY
+
+        PRIVATE METHOD Unlock() AS VOID
+            IF SELF:_handle != NULL
+                VAR position := System.Threading.NativeOverlapped{}
+                position:OffsetHigh := 65536
+                IF !UnlockFileEx(SELF:_handle:DangerousGetHandle(), 0, 1, 0, REF position)
+                    THROW System.ComponentModel.Win32Exception{Marshal.GetLastWin32Error()}
+                ENDIF
+                SELF:_handle:DangerousRelease()
+                SELF:_handle := NULL
+            ENDIF
+            RETURN
+
+        INTERNAL METHOD Enter(session AS DataSession, lease OUT DbPublicationAccess, table := NULL AS DBFCDX) AS LOGIC
             lease := DbPublicationAccess{}
+            VAR scope := DbStatementReads.Current(session)
+            IF scope != NULL .AND. scope:Contains(SELF)
+                RETURN TRUE
+            ENDIF
             BEGIN LOCK SELF
                 IF SELF:_owner != NULL
                     RETURN Object.ReferenceEquals(SELF:_owner, session)
                 ENDIF
-                SELF:_active += 1
-                lease := DbPublicationAccess{SELF}
+                // Allow nested calls by existing readers while a local publisher drains the table.
+                SELF:_readers:TryGetValue(session, OUT VAR depth)
+                IF (SELF:_waiting > 0 .AND. depth == 0) .OR. !SELF:TryLock(table, FALSE)
+                    RETURN FALSE
+                ENDIF
+                SELF:_readers[session] := depth + 1
+                IF scope != NULL .AND. SELF:_handle != NULL
+                    scope:Retain(SELF, DbPublicationAccess{SELF, session})
+                ELSE
+                    lease := DbPublicationAccess{SELF, session}
+                ENDIF
             END LOCK
             RETURN TRUE
 
-        INTERNAL METHOD OpenAccess(session AS DataSession, path AS STRING, waitForPublication AS LOGIC) AS DbPublicationAccess
+        INTERNAL METHOD OpenAccess(session AS DataSession, path AS STRING, waitForPublication AS LOGIC, table := NULL AS DBFCDX) AS DbPublicationAccess
             VAR timer := LockTimer{}
             timer:Start()
             LOCAL lease AS DbPublicationAccess
             BEGIN LOCK SELF
-                DO WHILE !SELF:Enter(session, OUT lease)
-                    IF !waitForPublication
+                DO WHILE !SELF:Enter(session, OUT lease, table)
+                    IF !waitForPublication .OR. DbStatementReads.Current(session) != NULL
                         THROW RddError{Error{"Table is busy: " + path}, Gencode.EG_LOCK_ERROR, Subcodes.ERDD_WRITE_LOCK}
                     ENDIF
                     timer:TimeOut(path, 0, 0)
@@ -95,32 +161,50 @@ BEGIN NAMESPACE XSharp.RDD
             END LOCK
             RETURN lease
 
-        INTERNAL METHOD Leave() AS VOID
+        INTERNAL METHOD Leave(session AS DataSession) AS VOID
             BEGIN LOCK SELF
-                SELF:_active -= 1
-                System.Threading.Monitor.PulseAll(SELF)
+                VAR depth := SELF:_readers[session]
+                IF depth > 1
+                    SELF:_readers[session] := depth - 1
+                    RETURN
+                ENDIF
+                IF SELF:_readers:Count == 1
+                    SELF:Unlock()
+                    System.Threading.Monitor.PulseAll(SELF)
+                ENDIF
+                SELF:_readers:Remove(session)
             END LOCK
             RETURN
 
-        INTERNAL METHOD ReserveForCommit(context AS DbCommitContext, session AS DataSession, path AS STRING) AS VOID
-            SELF:Reserve(session, path)
+        INTERNAL METHOD ReserveForCommit(context AS DbCommitContext, session AS DataSession, path AS STRING, table AS DBFCDX) AS VOID
+            SELF:Reserve(session, path, table)
             context:OnRelease({ => SELF:Release() })
             RETURN
 
-        INTERNAL METHOD Reserve(session AS DataSession, path AS STRING) AS VOID
+        INTERNAL METHOD Reserve(session AS DataSession, path AS STRING, table AS DBFCDX) AS VOID
             VAR timer := LockTimer{}
             timer:Start()
             BEGIN LOCK SELF
-                DO WHILE SELF:_owner != NULL .OR. SELF:_active != 0
-                    timer:TimeOut(path, 0, 0)
-                    System.Threading.Monitor.Wait(SELF, 10)
-                ENDDO
-                SELF:_owner := session
+                VAR scope := DbStatementReads.Current(session)
+                IF scope != NULL .AND. scope:Contains(SELF)
+                    THROW RddError{Error{"Active SELECT on " + path}, Gencode.EG_LOCK_ERROR, Subcodes.ERDD_WRITE_LOCK}
+                ENDIF
+                SELF:_waiting += 1
+                TRY
+                    DO WHILE SELF:_owner != NULL .OR. SELF:_readers:Count != 0 .OR. !SELF:TryLock(table, TRUE)
+                        timer:TimeOut(path, 0, 0)
+                        System.Threading.Monitor.Wait(SELF, 10)
+                    ENDDO
+                    SELF:_owner := session
+                FINALLY
+                    SELF:_waiting -= 1
+                END TRY
             END LOCK
             RETURN
 
         INTERNAL METHOD Release() AS VOID
             BEGIN LOCK SELF
+                SELF:Unlock()
                 SELF:Generation += 1
                 SELF:_owner := NULL
                 System.Threading.Monitor.PulseAll(SELF)
@@ -131,12 +215,15 @@ BEGIN NAMESPACE XSharp.RDD
     INTERNAL STRUCTURE DbPublicationAccess IMPLEMENTS IDisposable
         PRIVATE _gate AS DbPublicationGate
 
-        INTERNAL CONSTRUCTOR(gate AS DbPublicationGate)
+        PRIVATE _session AS DataSession
+
+        INTERNAL CONSTRUCTOR(gate AS DbPublicationGate, session AS DataSession)
             SELF:_gate := gate
+            SELF:_session := session
             RETURN
 
         PUBLIC METHOD Dispose() AS VOID
-            SELF:_gate?:Leave()
+            SELF:_gate?:Leave(SELF:_session)
             RETURN
     END STRUCTURE
 

@@ -11,6 +11,57 @@ USING System.Linq
 
 BEGIN NAMESPACE XSharp.RDD
 
+    // Nested SQL execution shares the outer statement's leases in this session.
+    SEALED CLASS DbStatementReads IMPLEMENTS IDisposable
+        [ThreadStatic];
+        PRIVATE STATIC _current AS DbStatementReads
+        PRIVATE INITONLY _previous AS DbStatementReads
+        PRIVATE INITONLY _session AS DataSession
+        PRIVATE INITONLY _leases := Dictionary<OBJECT, IDisposable>{} AS Dictionary<OBJECT, IDisposable>
+
+        PRIVATE CONSTRUCTOR(session AS DataSession)
+            SELF:_session := session
+            SELF:_previous := _current
+            _current := SELF
+
+        PUBLIC STATIC METHOD BeginSelect() AS DbStatementReads
+            VAR session := RuntimeState.DataSession
+            IF Current(session) != NULL
+                RETURN NULL
+            ENDIF
+            RETURN DbStatementReads{session}
+
+        PUBLIC STATIC METHOD Current(session AS DataSession) AS DbStatementReads
+            VAR scope := _current
+            DO WHILE scope != NULL .AND. !Object.ReferenceEquals(scope:_session, session)
+                scope := scope:_previous
+            ENDDO
+            RETURN scope
+
+        PUBLIC METHOD Contains(key AS OBJECT) AS LOGIC
+            RETURN SELF:_leases:ContainsKey(key)
+
+        PUBLIC METHOD Retain(key AS OBJECT, lease AS IDisposable) AS VOID
+            SELF:_leases:Add(key, lease)
+            RETURN
+
+        PUBLIC METHOD Dispose() AS VOID
+            _current := SELF:_previous
+            LOCAL errors := NULL AS List<Exception>
+            FOREACH VAR lease IN SELF:_leases:Values
+                TRY
+                    lease:Dispose()
+                CATCH failure AS Exception
+                    errors ??= List<Exception>{}
+                    errors:Add(failure)
+                END TRY
+            NEXT
+            IF errors != NULL
+                THROW AggregateException{errors}
+            ENDIF
+            RETURN
+    END CLASS
+
     /// <summary>Participant in a DataSession-scoped database transaction.</summary>
     INTERFACE IDbTransactionParticipant
         PROPERTY CanonicalPath AS STRING GET

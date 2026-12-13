@@ -849,28 +849,54 @@ FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations A
 
 FUNCTION VfpSharedLocksBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE TABLE lock_rows FREE (id I)
+    INDEX ON id TAG byid
     INSERT INTO lock_rows VALUES (1)
     VAR path := (STRING)DbInfo(DBI_FULLPATH)
     DbCloseArea()
     IF !DbUseArea(TRUE, "DBFVFP", path, "lock_rows", TRUE, FALSE) .OR. !MakeTransactable()
         THROW InvalidOperationException{"Cannot open shared benchmark table"}
     ENDIF
-    FOREACH VAR operation IN <STRING>{"record", "file", "append", "transaction"}
+    IF OrdNumber("byid") == 0
+        DbSetIndex(System.IO.Path.ChangeExtension(path, ".cdx"))
+    ENDIF
+    FOREACH VAR operation IN <STRING>{"record", "file", "append", "transaction", "read", "scan", "join", "subquery", "seek", "concurrent"}
         VAR samples := List<REAL8>{}
         FOR VAR run := 1 TO warmups + iterations
             VAR timer := Stopwatch.StartNew()
             IF operation == "transaction"
                 BEGIN TRANSACTION
             ENDIF
-            FOR VAR n := 1 TO 500
-                IF operation == "record" .OR. operation == "file"
-                    IF !IIF(operation == "record", DbRLock(1), Flock()) .OR. !DbUnlock()
-                        THROW InvalidOperationException{"Shared lock failed"}
+            IF operation == "concurrent"
+                VAR first := System.Threading.Tasks.Task.Run({ => SharedReadBatch(path) })
+                VAR second := System.Threading.Tasks.Task.Run({ => SharedReadBatch(path) })
+                System.Threading.Tasks.Task.WaitAll(first, second)
+            ELSEIF operation == "scan"
+                SELECT id FROM lock_rows WHERE id > 3 INTO CURSOR measured
+                DbCloseArea()
+            ELSEIF operation == "join"
+                SELECT a.id FROM lock_rows a JOIN lock_rows b ON a.id = b.id WHERE a.id < 8 INTO CURSOR measured
+                DbCloseArea()
+            ELSEIF operation == "subquery"
+                SELECT a.id FROM lock_rows a WHERE a.id < 8 AND EXISTS (SELECT b.id FROM lock_rows b WHERE b.id = a.id) INTO CURSOR measured
+                DbCloseArea()
+            ELSE
+                FOR VAR n := 1 TO 500
+                    IF operation == "read"
+                        FieldGet(1)
+                    ELSEIF operation == "seek"
+                        IF !Seek(n, "lock_rows", "byid")
+                            THROW InvalidOperationException{"Missing benchmark key"}
+                        ENDIF
+                    ELSEIF operation == "record" .OR. operation == "file"
+                        IF !IIF(operation == "record", DbRLock(1), Flock()) .OR. !DbUnlock()
+                            THROW InvalidOperationException{"Shared lock failed"}
+                        ENDIF
+                    ELSE
+                        INSERT INTO lock_rows VALUES (n)
                     ENDIF
-                ELSE
-                    INSERT INTO lock_rows VALUES (n)
-                ENDIF
-            NEXT
+                NEXT
+            ENDIF
+            DbSelectArea("lock_rows")
             IF operation == "transaction"
                 END TRANSACTION
             ENDIF
@@ -879,8 +905,29 @@ FUNCTION VfpSharedLocksBenchmark(warmups AS INT, iterations AS INT) AS VOID
                 samples:Add(timer:Elapsed.TotalMilliseconds)
             ENDIF
         NEXT
-        Console.WriteLine(i"  500 shared {operation} operations, median {SampleMedian(samples):F3} ms")
+        Console.WriteLine(i"  Shared {operation} operations, median {SampleMedian(samples):F3} ms")
     NEXT
+    RETURN
+
+STATIC FUNCTION SharedReadBatch(fileName AS STRING) AS VOID
+    VAR previous := RuntimeState.SetDataSession(XSharp.RDD.DataSession{"shared benchmark reader"})
+    TRY
+        IF !DbUseArea(TRUE, "DBFVFP", fileName, "shared_reader", TRUE, TRUE)
+            THROW InvalidOperationException{"Cannot open shared reader"}
+        ENDIF
+        TRY
+            DbGoTo(1)
+            FOR VAR n := 1 TO 500
+                IF (INT)FieldGet(1) != 1
+                    THROW InvalidOperationException{"Unexpected record"}
+                ENDIF
+            NEXT
+        FINALLY
+            DbCloseArea()
+        END TRY
+    FINALLY
+        RuntimeState.SetDataSession(previous)
+    END TRY
     RETURN
 
 FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS VOID

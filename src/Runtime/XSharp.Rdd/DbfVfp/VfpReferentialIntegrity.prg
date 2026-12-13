@@ -218,7 +218,7 @@ PARTIAL CLASS DBFVFP
         IF locked
             RETURN tag:HasLiveRiKey(value, TRUE, requireCandidate)
         ENDIF
-        USING VAR lease := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, FALSE)
+        USING VAR lease := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, FALSE, SELF)
         RETURN tag:HasLiveRiKey(value, FALSE, requireCandidate, matches)
 
     INTERNAL PROPERTY HasRiRules AS LOGIC GET SELF:_restrictInsert != NULL .OR. SELF:_riUpdates != NULL .OR. SELF:_riDeletes != NULL
@@ -529,7 +529,7 @@ END CLASS
 
         INTERNAL METHOD RegisterCommitTable(rdd AS DBFVFP) AS VOID
             VAR path := rdd:FullPath
-            SELF:_context:Reserve(path, { => rdd:PublicationGate:ReserveForCommit(SELF:_context, SELF:_session, path) })
+            SELF:_context:Reserve(path, { => rdd:PublicationGate:ReserveForCommit(SELF:_context, SELF:_session, path, rdd) })
             RETURN
 
         INTERNAL METHOD RegisterCommitBag(bag AS CdxOrderBag) AS VOID

@@ -552,8 +552,9 @@ END CLASS
                 THROW Error{"No writable handle available to commit transaction for " + SELF:_canonicalPath}
             ENDIF
             SELF:_preparedRdd := rdd
+            USING VAR access := rdd:PublicationGate:OpenAccess(SELF:_session, SELF:_canonicalPath, TRUE, rdd)
             context:RegisterTarget(SELF:_canonicalPath, rdd)
-            context:Reserve(SELF:_canonicalPath, { => rdd:PublicationGate:ReserveForCommit(context, SELF:_session, SELF:_canonicalPath) })
+            context:Reserve(SELF:_canonicalPath, { => rdd:PublicationGate:ReserveForCommit(context, SELF:_session, SELF:_canonicalPath, rdd) })
             SELF:_journal := DbCommitJournal{}
             SELF:_isCommitting := TRUE
             TRY

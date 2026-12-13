@@ -859,7 +859,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     // Allocate the error list only on the exceptional path.
     PRIVATE STATIC METHOD ReleaseSqlSources(statementFailure AS Exception, sources AS SqlSourceWorkAreaScope, ;
         derived AS SqlDerivedTableScope, area AS SqlWorkAreaScope, restoreArea := TRUE AS LOGIC, ;
-        filters := NULL AS SqlFilterSuspensionScope, opened := NULL AS List<STRING>) AS VOID
+        filters := NULL AS SqlFilterSuspensionScope, opened := NULL AS List<STRING>, reads := NULL AS IDisposable) AS VOID
         LOCAL failures := NULL AS List<Exception>
         IF opened != NULL
             FOR LOCAL i := opened:Count - 1 AS INT DOWNTO 0
@@ -895,6 +895,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RecordCleanupFailure(REF failures, failure)
             END TRY
         ENDIF
+        TRY
+            reads?:Dispose()
+        CATCH failure AS Exception
+            RecordCleanupFailure(REF failures, failure)
+        END TRY
         IF failures != NULL
             IF statementFailure != NULL
                 failures:Insert(0, statementFailure)

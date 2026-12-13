@@ -315,7 +315,17 @@ The outer commit prepares all tables and indexes before publishing changes. If p
 
 If `CleanupPending` is true, call `DbTransactionManager.RetryCleanup()` after recovery to retry unfinished resource releases or workarea refreshes. This does not repeat publication. A new transaction also retries pending cleanup before it starts.
 
-Other DBFVFP sessions in the same process can receive a lock error during publication or recovery. Separate processes coordinate writes through file, record and index locks. The in-process publication guard cannot prevent external readers from observing part of a multi-table commit. The undo journal is temporary. Process termination during publication or restoration can leave files inconsistent and requires external recovery.
+### Shared DBFVFP reads during commit
+
+On local Windows files, cooperating X# processes protect each shared DBFVFP read against transaction publication and physical restoration. An embedded SELECT retains protection for every table it reads through the end of the outer statement, including joins, derived tables, UNION branches and subqueries. Separate reads or statements can straddle a commit. Ordinary nontransactional writes still follow the usual shared-access rules.
+
+A publisher waits for readers using the normal bounded lock timeout. If a reader encounters a publishing table it receives a lock error (`EG_LOCK_ERROR`, `ERDD_WRITE_LOCK`) immediately. Retry the whole statement only when repeating its expressions and side effects is safe. A failed physical restoration keeps the affected tables protected until recovery succeeds.
+
+Upgrade every participating X# process together for this guarantee. No table conversion or index rebuild is needed. Older runtimes and native VFP do not participate automatically. In a VFP 9 probe during a paused X# commit, VFP read the new indexed row and memo from the first table and the old row from the second. Its record and file lock attempts failed. After commit, VFP found the new key and memo. In the reverse test, X# read the original row during a native VFP database transaction and could not lock the row even after VFP issued `UNLOCK`.
+
+Cooperating Windows readers can use `LockFileEx` with `LOCKFILE_FAIL_IMMEDIATELY` for one shared byte at offset `0x0001000000000000` in each DBF before reading it. Keep every lock until the statement ends and release all on failure. Publishers reserve the same byte exclusively on all affected tables in path order before writing, through completion or restoration. This byte beyond EOF leaves native record, header and file lock ranges unchanged.
+
+Cross-machine SMB coordination is unverified. The undo journal is temporary. Process termination during publication or restoration can leave files inconsistent and requires external recovery.
 
 Row and table buffering (`TABLEUPDATE`/`TABLEREVERT`) remain unimplemented (`Buffering = 1`), and `MAKETRANSACTABLE()` rejects cursors with buffering above 1 (error 1579). X# allows concurrent index writers. When the committed CDX root version changes, indexed access and commit rebuild the staged view from the current bag and the staged key changes. A candidate-key collision reports error 1884. The session can roll back after an indexed-access conflict. A conflict at outermost commit cancels that transaction.
 

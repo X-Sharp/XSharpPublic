@@ -1237,6 +1237,20 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
         IF SELF:IsOpen
             SELF:_oStream    := (FileStream) FGetStream(SELF:_hFile)
+            IF SELF IS DBFVFP VAR fox
+                TRY
+                    isOK := fox:BeginOpenAccess()
+                FINALLY
+                    IF !isOK
+                        FClose(SELF:_hFile)
+                        SELF:_hFile := F_ERROR
+                        SELF:_oStream := NULL
+                    ENDIF
+                END TRY
+                IF !isOK
+                    RETURN FALSE
+                ENDIF
+            ENDIF
             isOK := SELF:_readHeader()
             IF isOK
                 IF SELF:_HasMemo

@@ -247,7 +247,7 @@ STATIC FUNCTION ReopenLockTable() AS STRING
     XunitAssert.True(DbUseArea(TRUE, "DBFVFP", path, "shared_rows", TRUE, FALSE))
     RETURN path
 
-STATIC FUNCTION CheckLockByte(probe AS FileStream, offset AS INT64, held AS LOGIC) AS VOID
+FUNCTION CheckLockByte(probe AS FileStream, offset AS INT64, held AS LOGIC) AS VOID
     TRY
         probe:Lock(offset, 1)
     CATCH ex AS IOException

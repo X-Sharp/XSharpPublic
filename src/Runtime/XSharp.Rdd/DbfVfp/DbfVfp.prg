@@ -193,7 +193,20 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         SELF:_Encoding := System.Text.Encoding.GetEncoding( codePage )
         SELF:_OemConvert := FALSE
 
-    OVERRIDE METHOD Open ( info AS DbOpenInfo) AS LOGIC
+    PRIVATE _opening AS DbPublicationAccess
+
+    INTERNAL METHOD BeginOpenAccess() AS LOGIC
+        RETURN SELF:TryOpenPublicationAccess(OUT SELF:_opening)
+
+    OVERRIDE METHOD Open(info AS DbOpenInfo) AS LOGIC
+        TRY
+            RETURN SELF:OpenVfp(info)
+        FINALLY
+            SELF:_opening:Dispose()
+            SELF:_opening := DbPublicationAccess{}
+        END TRY
+
+    PRIVATE METHOD OpenVfp(info AS DbOpenInfo) AS LOGIC
         LOCAL lOk AS LOGIC
         LOCAL lOld AS LOGIC
         IF SELF:TryReopenTransactionTable(info, OUT VAR reopened)

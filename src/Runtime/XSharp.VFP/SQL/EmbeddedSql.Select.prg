@@ -347,6 +347,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL targetAlreadyOpen := Used(target) AS LOGIC
         VAR derivedScope := SqlDerivedTableScope{selectCtx}
         VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{selectCtx}
+        VAR reads := XSharp.RDD.DbStatementReads.BeginSelect()
         LOCAL statementFailure := NULL AS Exception
         TRY
             IF outerScope == NULL
@@ -368,7 +369,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             areaScope:Restore()
             THROW
         FINALLY
-            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, FALSE)
+            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, FALSE, NULL, NULL, reads)
         END TRY
         RETURN
 

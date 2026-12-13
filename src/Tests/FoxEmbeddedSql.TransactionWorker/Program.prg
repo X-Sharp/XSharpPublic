@@ -22,6 +22,63 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
     RuntimeState.SetValue(Set.FoxLock, TRUE)
     USING VAR ready := EventWaitHandle.OpenExisting(signal + role + "ready")
     USING VAR startCommit := EventWaitHandle.OpenExisting(signal + "go")
+    IF role == "wait" .OR. role == "publish" .OR. role == "restore" .OR. role == "recover"
+        FOREACH VAR name IN <STRING>{"first_rows", "second_rows"}
+            IF !DbUseArea(TRUE, "DBFVFP", Path.Combine(directory, name + ".dbf"), name, TRUE, FALSE) .OR. !MakeTransactable()
+                THROW Exception{"Cannot open " + name}
+            ENDIF
+        NEXT
+        BEGIN TRANSACTION
+            UPDATE first_rows SET id = 2, note = "replacement" WHERE id = 1
+            UPDATE second_rows SET id = 2 WHERE id = 1
+        IF role == "wait"
+            ready:Set()
+            END TRANSACTION
+            CLOSE TABLES
+            RETURN 0
+        ENDIF
+        VAR journal := TYPEOF(DBFVFP):Assembly:GetType("XSharp.RDD.DbCommitJournal", TRUE)
+        VAR hook := journal:GetMethod("SetStorageFault", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+        VAR pause := (Action){ =>
+            ready:Set()
+            IF !startCommit:WaitOne(30000)
+                THROW TimeoutException{"Publication timed out"}
+            ENDIF
+        }
+        VAR inspect := (Action<STRING, STRING>){op, fileName =>
+            IF op == "capture" .AND. String.Equals(Path.GetFileName(fileName), "second_rows.dbf", StringComparison.OrdinalIgnoreCase)
+                IF role == "publish"
+                    pause:Invoke()
+                ELSE
+                    THROW IOException{"Interrupt publication"}
+                ENDIF
+            ELSEIF op == "restore"
+                IF role == "recover"
+                    THROW IOException{"Interrupt restoration"}
+                ENDIF
+                pause:Invoke()
+            ENDIF
+        }
+        hook:Invoke(NULL, <OBJECT>{inspect})
+        TRY
+            END TRANSACTION
+        CATCH failure AS Exception
+            IF role == "publish" .OR. !failure:ToString():Contains("Interrupt publication")
+                THROW
+            ENDIF
+        FINALLY
+            hook:Invoke(NULL, <OBJECT>{NULL})
+        END TRY
+        IF role == "recover"
+            IF DbTransactionManager.LastOutcome != DbTransactionOutcome.RecoveryPending
+                THROW Exception{"Expected recovery pending"}
+            ENDIF
+            pause:Invoke()
+            ROLLBACK
+        ENDIF
+        CLOSE TABLES
+        RETURN 0
+    ENDIF
     IF role:StartsWith("hold-")
         RuntimeState.LockTries := 1
         IF !DbUseArea(TRUE, "DBFVFP", Path.Combine(directory, "shared_rows.dbf"), "shared_rows", TRUE, FALSE)

@@ -56,6 +56,125 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
 
     PUBLIC CLASS TransactionConcurrencyTests
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD NestedSelectRetainsProtectionAfterClosingSource(baseline AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE read_rows FREE (id I)
+                INSERT INTO read_rows VALUES (1)
+                CLOSE TABLES
+                VAR path := System.IO.Path.Combine(SetDefault(), "read_rows.dbf")
+                VAR length := FileInfo{path}:Length
+                USING VAR probe := FileStream{path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite}
+                LOCAL offset := 281474976710656L AS INT64
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", path, "read_rows", TRUE, TRUE))
+                BEGIN USING VAR scope := DbStatementReads.BeginSelect()
+                    SELECT id FROM read_rows WHERE id IN (SELECT id FROM read_rows) ;
+                        UNION ALL SELECT id FROM read_rows INTO CURSOR nested_reads
+                    XunitAssert.Equal(2, (INT)RecCount())
+                    CLOSE TABLES
+                    CheckLockByte(probe, offset, TRUE)
+                END USING
+                CheckLockByte(probe, offset, FALSE)
+                XunitAssert.Equal(length, probe:Length)
+            }, baseline)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD PublisherWaitsForActiveSelect() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE first_rows FREE (id I, note M)
+                INSERT INTO first_rows VALUES (1, "original")
+                CREATE TABLE second_rows FREE (id I)
+                INSERT INTO second_rows VALUES (1)
+                CLOSE TABLES
+                VAR signal := "XSharp" + Guid.NewGuid():ToString("N")
+                USING VAR resume := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + "go"}
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", Path.Combine(SetDefault(), "second_rows.dbf"), "second_rows", TRUE, TRUE))
+                USING VAR probe := FileStream{Path.Combine(SetDefault(), "first_rows.dbf"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite}
+                LOCAL writer := NULL AS TransactionWorker
+                TRY
+                    BEGIN USING VAR scope := DbStatementReads.BeginSelect()
+                        SELECT id FROM second_rows INTO CURSOR old_rows
+                        XunitAssert.Equal(1, (INT)FieldGet(1))
+                        writer := TransactionWorker{"wait", signal}
+                        writer:WaitReady()
+                        // Once the first reservation is held, publication must wait for second_rows.
+                        VAR timer := Stopwatch.StartNew()
+                        DO WHILE TRUE
+                            TRY
+                                probe:Lock(281474976710656L, 1)
+                                probe:Unlock(281474976710656L, 1)
+                            CATCH failure AS IOException
+                                XunitAssert.Equal(33, _AND(failure:HResult, 65535))
+                                EXIT
+                            END TRY
+                            XunitAssert.True(timer:ElapsedMilliseconds < 10000)
+                            Thread.Sleep(10)
+                        ENDDO
+                        SELECT id FROM second_rows INTO CURSOR still_old
+                        XunitAssert.Equal(1, (INT)FieldGet(1))
+                    END USING
+                    XunitAssert.Equal(0, writer:Finish())
+                    SELECT id FROM second_rows INTO CURSOR committed_rows
+                    XunitAssert.Equal(2, (INT)FieldGet(1))
+                FINALLY
+                    resume:Set()
+                    writer?:Dispose()
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("publish"), InlineData("restore"), InlineData("recover")];
+        PUBLIC METHOD SharedReadsDuringPublication(role AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE first_rows FREE (id I, note M)
+                INDEX ON id TAG byid CANDIDATE
+                INSERT INTO first_rows VALUES (1, "original")
+                CREATE TABLE second_rows FREE (id I)
+                INSERT INTO second_rows VALUES (1)
+                CLOSE TABLES
+                FOREACH VAR name IN <STRING>{"second_rows", "first_rows"}
+                    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", Path.Combine(SetDefault(), name + ".dbf"), name, TRUE, TRUE))
+                NEXT
+                DbGoTo(1)
+                XunitAssert.Equal("original", (STRING)FieldGet(2))
+                VAR signal := "XSharp" + Guid.NewGuid():ToString("N")
+                USING VAR resume := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + "go"}
+                USING VAR writer := TransactionWorker{role, signal}
+                writer:WaitReady()
+                VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+                TRY
+                    XunitAssert.Null(rdd:GetValue(2))
+                    XunitAssert.NotNull(RuntimeState.LastRddError)
+                    XunitAssert.Null(rdd:GetRec())
+                    XunitAssert.False(rdd:GoTop())
+                    XunitAssert.Equal(0u, rdd:RecCount)
+                    DbSelectArea("second_rows")
+                    XunitAssert.Null(RuntimeState.DataSession:CurrentWorkarea:GetValue(1))
+                    LOCAL blocked := FALSE AS LOGIC
+                    TRY
+                        SELECT a.id, a.note FROM first_rows a JOIN second_rows b ON a.id = b.id INTO CURSOR busy_result
+                    CATCH
+                        blocked := TRUE
+                    END TRY
+                    XunitAssert.True(blocked)
+                    XunitAssert.False(Used("busy_result"))
+                FINALLY
+                    resume:Set()
+                END TRY
+                XunitAssert.Equal(0, writer:Finish())
+                DbSelectArea("first_rows")
+                VAR expected := IIF(role == "publish", 2, 1)
+                XunitAssert.Equal(expected, (INT)FieldGet(1))
+                XunitAssert.Equal(IIF(role == "publish", "replacement", "original"), (STRING)FieldGet(2))
+                XunitAssert.True(Seek(expected, "first_rows", "byid"))
+                XunitAssert.False(Seek(3 - expected, "first_rows", "byid"))
+                SELECT a.id, a.note FROM first_rows a JOIN second_rows b ON a.id = b.id INTO CURSOR good_result
+                XunitAssert.Equal(1, (INT)RecCount())
+                XunitAssert.Equal(expected, (INT)FieldGet(1))
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD IndependentProcessesSerializeRelatedCommits() AS VOID
             RunInEmbeddedSqlScope({ =>

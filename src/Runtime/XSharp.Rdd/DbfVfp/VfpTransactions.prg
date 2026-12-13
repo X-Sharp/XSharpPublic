@@ -15,7 +15,7 @@ USING STATIC XSharp.Conversions
 
 BEGIN NAMESPACE XSharp.RDD
 PARTIAL CLASS DBFVFP
-    PRIVATE _publicationGeneration AS INT
+    PRIVATE _publicationGeneration AS INT64
     PUBLIC PROPERTY AutoEnlist AS LOGIC GET SELF:IsDbcTable
     PUBLIC PROPERTY IsTemporaryCursor AS LOGIC GET SELF:DeleteOnClose
     PUBLIC PROPERTY IsTransactable   AS LOGIC GET SELF:IsDbcTable .OR. DbTransactionManager.IsPathTransactable(SELF:FullPath)
@@ -30,10 +30,18 @@ PARTIAL CLASS DBFVFP
             RETURN TRUE
         ENDIF
         VAR gate := SELF:PublicationGate
-        IF !gate:Enter(RuntimeState.DataSession, OUT lease)
-            SELF:_dbfError(NULL, Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR, "Transaction publication in progress", FALSE)
+        VAR session := RuntimeState.DataSession
+        // SQL loops can interpret a failed navigation as an empty result or retry the same row.
+        TRY
+            IF !gate:Enter(session, OUT lease, SELF)
+                SELF:_dbfError(NULL, Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR, ;
+                    "Transaction publication in progress", DbStatementReads.Current(session) != NULL)
+                RETURN FALSE
+            ENDIF
+        CATCH failure AS System.ComponentModel.Win32Exception
+            SELF:_dbfError(failure, Subcodes.ERDD_READ, Gencode.EG_READ, DbStatementReads.Current(session) != NULL)
             RETURN FALSE
-        ENDIF
+        END TRY
         IF SELF:_publicationGeneration != gate:Generation
             SELF:_publicationGeneration := gate:Generation
             IF !SELF:_Hot
@@ -154,7 +162,7 @@ PARTIAL CLASS DBFVFP
         IF !SELF:_Hot
             RETURN TRUE
         ENDIF
-        USING VAR lease := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, TRUE)
+        USING VAR lease := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, TRUE, SELF)
         RETURN SELF:GoCold()
 
     PUBLIC METHOD DiscardPendingTransactionRecord() AS VOID
@@ -181,7 +189,7 @@ PARTIAL CLASS DBFVFP
             SELF:_initialFileLock := FALSE
         ENDIF
         // Another publisher can reserve the table between completion and refresh.
-        USING VAR lease := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, TRUE)
+        USING VAR lease := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, TRUE, SELF)
         SELF:_InvalidateInputBuffer()
         SELF:_BufferValid := FALSE
         SELF:_RecCount := SELF:_calculateRecCount()
@@ -343,9 +351,52 @@ PARTIAL CLASS DBFVFP
         ENDIF
         RETURN lOk
 
+    // The base getter caches the calculated count. Never cache a contention result.
+    OVERRIDE PROPERTY RecCount AS DWORD
+        GET
+            IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+                RETURN 0
+            ENDIF
+            USING VAR lease := operation
+            RETURN SUPER:RecCount
+        END GET
+    END PROPERTY
+
+    OVERRIDE PROPERTY Deleted AS LOGIC
+        GET
+            IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+                RETURN FALSE
+            ENDIF
+            USING VAR lease := operation
+            SELF:ForceRel()
+            RETURN SELF:_readRecord() .AND. !SELF:_EoF .AND. SELF:_Deleted
+        END GET
+    END PROPERTY
+
+    OVERRIDE METHOD Skip(count AS INT) AS LOGIC
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN FALSE
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:Skip(count)
+
+    OVERRIDE METHOD GetRec() AS BYTE[]
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN NULL
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:GetRec()
+
+    OVERRIDE METHOD GetValueLength(position AS LONG) AS LONG
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+            RETURN 0
+        ENDIF
+        USING VAR lease := operation
+        RETURN SUPER:GetValueLength(position)
+
     OVERRIDE PROTECTED METHOD _calculateRecCount() AS DWORD
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
-            RETURN SELF:_RecCount
+            RETURN 0
         ENDIF
         USING VAR lease := operation
         VAR txn := SELF:GetActiveTxnTable(FALSE)

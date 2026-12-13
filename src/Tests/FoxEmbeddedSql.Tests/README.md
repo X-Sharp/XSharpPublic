@@ -1,5 +1,17 @@
 # Embedded SQL compatibility notes
 
+## Verifying SQL compatibility
+
+The normal test run replays all 82 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding. Regenerate it from this directory with `.\Capture-Vfp.ps1` on Windows with VFP 9 registered for automation. Review the changes before replacing the reference. Use `-OutputPath` to capture a separate copy.
+
+By default the suite also compares ten deterministic seeds each for reads and writes, mutates 250 SQL commands and runs 100 resource checks. Set `$env:XSHARP_SQL_STRESS = '1'` before running the same tests for 200 read seeds, 100 write seeds, 10,000 parser mutations and 10,000 resource iterations. The parser and resource tests run in separate worker processes.
+
+## Numeric projections and overflow
+
+Integer casts and integer AVG truncate toward zero. SUM on Numeric and Float fields retains the source scale. AVG uses at least two decimal places for these fields. Double columns accept `B(0)` through `B(18)`. Bare `B` uses SET DECIMALS. Newly created DBFVFP columns preserve Double precision metadata and report four decimal places for Currency. Existing files need no conversion.
+
+VFP can return an overflow marker in a cursor cell. X# raises `OverflowException` for `CAST(2147483648 AS I)` and `DivideByZeroException` for `1/0`. The replay checks these exceptions explicitly.
+
 ## DEFAULT and CHECK in exchanged databases
 
 Visual FoxPro 9.0.7423 stores inclusive comparisons in CHECK expressions as
@@ -187,6 +199,8 @@ With `AB` and `ABC` stored in a `C(6)` field, VFP returned these results.
 | ON | OFF | `AB` only | 2 |
 | ON | ON | `AB` only | 1 |
 
+SQL `==` compares blank-padded values under both ANSI settings. GENERAL uses case-insensitive equality and invariant case-insensitive sorting. MACHINE orders decoded strings ordinally. Language-specific VFP collation weights and byte ordering for every OEM code page remain unverified.
+
 ### Two-table reproduction
 
 ```foxpro
@@ -228,6 +242,8 @@ Grouping treats trailing spaces as padding and keeps tabs significant. With `AB`
 
 ## Work areas for automatically opened SELECT sources
 
+SELECT restores record positions on existing source aliases. The X# extension TOP without ORDER BY retains its early stop position.
+
 X# closes DBF work areas opened by SELECT when execution finishes or fails, including when a later source cannot be opened. Work areas already open before SELECT stay open on source acquisition failure.
 
 In a VFP 9 check, a successful SELECT into a cursor left the automatically opened DBF alias open. A SELECT with an unknown field in its WHERE clause raised error 1806, left the DBF alias open, and kept the caller's work area selected. X# releases the DBF in both cases. When a source is missing, X# intentionally throws a runtime error and cleans up previously opened sources rather than displaying an interactive file picker dialog.
@@ -264,6 +280,8 @@ Direct DBFVFP tags use signed scaled Currency keys and DateTime keys that includ
 Rebuild direct Currency or DateTime tags created by older X# versions with REINDEX before relying on their ordering or seeks. Embedded SQL continues to evaluate these predicates without direct Currency or DateTime seek pruning.
 
 ## Dynamic SQL names and macro text
+
+The parser limits nesting and consecutive unary prefixes to 128 and flat operator chains to 512 operators per precedence level. These limits allow long comma-separated lists. SQL macro expansion is bounded to 64 passes and 1,048,576 characters.
 
 Embedded SQL expands `&variable` once the command reaches the SQL runtime. Character variables can supply names or SQL fragments, with an optional dot marking the end of the variable name. Name positions such as `FROM` and `INTO CURSOR` can also evaluate a parenthesized character expression as a single name.
 

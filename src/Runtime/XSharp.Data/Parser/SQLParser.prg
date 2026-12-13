@@ -13,6 +13,8 @@ using XSharp.RDD.Enums
 BEGIN NAMESPACE XSharp.Parsers
 /// <include file="XSharp.Data.Docs.xml" path="doc/SQLParser/*" />
 PARTIAL CLASS SQLParser
+    PRIVATE CONST MaxMacroLength := 1048576 AS INT
+    PRIVATE CONST MaxNesting := 128 AS INT
     PRIVATE _list as XTokenList
     PRIVATE _Error as STRING
     PRIVATE _parsingOrderBy AS LOGIC
@@ -59,6 +61,30 @@ PARTIAL CLASS SQLParser
 #endregion
 
     CONSTRUCTOR(tokens as XTokenList)
+        // Subqueries can create new parsers. Check the original token stream
+        // before descending, including nested SELECTs and function arguments.
+        IF tokens:La(MaxNesting + 1) != XTokenType.EOF
+            LOCAL depth := 0 AS INT
+            LOCAL prefixes := 0 AS INT
+            LOCAL offset := 1 AS INT
+            DO WHILE tokens:La(offset) != XTokenType.EOF
+                VAR kind := tokens:La(offset)
+                IF kind == XTokenType.LPAREN
+                    depth++
+                ELSEIF kind == XTokenType.RPAREN
+                    depth--
+                ENDIF
+                IF kind == XTokenType.NOT .OR. kind == XTokenType.PLUS .OR. kind == XTokenType.MINUS
+                    prefixes++
+                ELSE
+                    prefixes := 0
+                ENDIF
+                IF depth > MaxNesting .OR. prefixes > MaxNesting
+                    THROW ArgumentException{"SQL nesting is too deep", "SQLParser"}
+                ENDIF
+                offset++
+            ENDDO
+        ENDIF
         _list := tokens
         RETURN
 
@@ -130,6 +156,9 @@ PARTIAL CLASS SQLParser
                     ENDDO
                     VAR name := command:Substring(index + 1, endName - index - 1)
                     IF XSharp.MemVar.TryGet(name, OUT VAR value) .AND. IsString(value)
+                        IF ((STRING)value):Length > MaxMacroLength - expanded:Length
+                            THROW Error{"SQL macro expansion is too large"}
+                        ENDIF
                         expanded:Append((STRING)value)
                         index := endName
                         IF index < command:Length .AND. command[index] == c'.'
@@ -147,7 +176,7 @@ PARTIAL CLASS SQLParser
             IF !changed
                 RETURN command
             ENDIF
-            IF expanded:Length > 1048576
+            IF expanded:Length > MaxMacroLength
                 THROW Error{"SQL macro expansion is too large"}
             ENDIF
             command := expanded:ToString()

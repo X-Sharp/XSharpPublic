@@ -419,8 +419,8 @@ FUNCTION TestIndexedCrossTableOr() AS VOID
             ORDER BY l.Lid, r.Rid INTO CURSOR or_pairs
         Xunit.Assert.Equal(7, (INT)_TALLY)
         Xunit.Assert.Equal(Select("or_pairs"), Select())
-        Xunit.Assert.Equal((DWORD)1, XSharp.RT.Functions.RecNo("or_left"))
-        Xunit.Assert.Equal((DWORD)1, XSharp.RT.Functions.RecNo("or_right"))
+        Xunit.Assert.Equal((DWORD)3, XSharp.RT.Functions.RecNo("or_left"))
+        Xunit.Assert.Equal((DWORD)3, XSharp.RT.Functions.RecNo("or_right"))
         VerifyTable(7, "Independent indexed arms emit overlapping pairs once", TRUE, ;
             {{1, 12}, {2, 11}, {2, 12}, {2, 13}, {2, 14}, {3, 12}, {4, 12}})
         Xunit.Assert.Equal(enabled, QueryOptimizerDiagnostic("IndependentCrossTableOrPlans") > independentBefore)
@@ -1726,7 +1726,7 @@ FUNCTION TestInListAndExactEqualityOptimization() AS VOID
         VerifyIndexEqualitySeek(seeksBefore, enabled)
 
         SELECT Id FROM rm_in_tbl WHERE Label == 'AB' ORDER BY Id INTO CURSOR rm_in_res
-        VerifyTable(0, "Exact equality == with shorter literal must not match C(6)", TRUE)
+        VerifyTable(2, "SQL == pads the shorter literal to C(6)", TRUE, {{1}, {3}})
 
         // Descending tag with IN list + SET DELETED ON.
         DbSelectArea("rm_in_tbl")

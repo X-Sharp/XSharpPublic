@@ -5320,14 +5320,14 @@ FUNCTION TestVfp9SelectCoreAndClauses() AS VOID
         VerifySchemaColumn(castSchema, 2, "I", 4, 0, TRUE)
         VerifySchemaColumn(castSchema, 3, "V", 5, 0, TRUE)
         VerifyTable(1, "CAST and literal/negative projections should produce exact values", TRUE, ;
-            {{1, 16, "O'Bri", 1.5, -5, "O'Brien"}})
+            {{1, 15, "O'Bri", 1.5, -5, "O'Brien"}})
 
         CREATE CURSOR v9_cast_insert (Amount I, Kind C(1))
         INSERT INTO v9_cast_insert SELECT CAST(Amt AS I NULL), VARTYPE(Name) FROM ;
             (SELECT Id, Amt, Name FROM v9_pred WHERE Id = 1) typed
         INSERT INTO v9_cast_insert VALUES (CAST(15.75 AS I), VARTYPE(15.75))
-        SELECT Amount, Kind FROM v9_cast_insert ORDER BY Amount INTO CURSOR v9_cast_insert_result
-        VerifyTable(2, "SQL and FoxPro casts use their respective conversion rules", TRUE, {{15, "N"}, {16, "C"}})
+        SELECT Amount, Kind FROM v9_cast_insert ORDER BY Amount, Kind INTO CURSOR v9_cast_insert_result
+        VerifyTable(2, "SQL and FoxPro integer casts truncate fractional values", TRUE, {{15, "C"}, {15, "N"}})
         SELECT v9_pred
         Xunit.Assert.Equal("V9_PRED", Alias())
         Xunit.Assert.Equal(15, (INT)CAST(15.75 AS I))
@@ -5903,7 +5903,7 @@ FUNCTION TestSinglePassCorrelatedScalarAndInMemoryExists(disableOptimizations AS
         ENDIF
         VerifyTable(5, "Single-pass correlated scalar aggregates should match VFP semantics for NULLs and missing keys", FALSE, ;
             { {NULL, 0, 0, 0, NULL, NULL, NULL, NULL, NULL}, ;
-              {1, 4, 3, 2, 100.0, 5.0, 2.3333, 10, 50}, ;
+              {1, 4, 3, 2, 100.0, 5.0, 2, 10, 50}, ;
               {2, 1, 1, 1, 20.0, 5.0, 5.0, 4, 4}, ;
               {3, 1, 0, 0, NULL, NULL, NULL, NULL, NULL}, ;
               {4, 0, 0, 0, NULL, NULL, NULL, NULL, NULL} })
@@ -7007,7 +7007,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
             VerifySchemaColumn(s, 30, "N", 10, 0, FALSE)     // LEN(...)
             VerifySchemaColumn(s, 31, "N", 20, 4, FALSE)     // VAL(...)
             VerifySchemaColumn(s, 32, "N", 10, 0, FALSE)     // INT(...)
-            VerifySchemaColumn(s, 33, "N", 8, 1, FALSE)      // ROUND(Price, 1)
+            VerifySchemaColumn(s, 33, "N", 9, 1, FALSE)      // ROUND(Price, 1)
             VerifySchemaColumn(s, 34, "N", 8, 2, FALSE)      // ABS(Price)
             VerifySchemaColumn(s, 35, "N", 11, 0, FALSE)     // MOD(Id, 2)
             VerifySchemaColumn(s, 36, "N", 10, 0, FALSE)     // RECNO()
@@ -7064,8 +7064,8 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         VerifySchemaColumn(arithSchema, 1, "D", 8, 0, FALSE)
         VerifySchemaColumn(arithSchema, 2, "N", 10, 0, FALSE)
         VerifySchemaColumn(arithSchema, 3, "T", 8, 0, FALSE)
-        VerifySchemaColumn(arithSchema, 4, "Y", 8, 0, FALSE)
-        VerifySchemaColumn(arithSchema, 5, "Y", 8, 0, FALSE)
+        VerifySchemaColumn(arithSchema, 4, "Y", 8, 4, FALSE)
+        VerifySchemaColumn(arithSchema, 5, "Y", 8, 4, FALSE)
         VerifySchemaColumn(arithSchema, 6, "C", 13, 0, FALSE)
         VerifySchemaColumn(arithSchema, 7, "V", 11, 0, FALSE)
         VerifySchemaColumn(arithSchema, 8, "M", 4, 0, FALSE)
@@ -7093,7 +7093,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         VerifySchemaColumn(varSchema, 1, "I", 4, 0, FALSE)
         VerifySchemaColumn(varSchema, 2, "C", 8, 0, FALSE)
         VerifySchemaColumn(varSchema, 3, "D", 8, 0, FALSE)
-        VerifySchemaColumn(varSchema, 4, "Y", 8, 0, FALSE)
+        VerifySchemaColumn(varSchema, 4, "Y", 8, 4, FALSE)
         VerifySchemaColumn(varSchema, 5, "L", 1, 0, FALSE)
         VerifySchemaColumn(varSchema, 6, "I", 4, 0, TRUE)
         VerifySchemaColumn(varSchema, 7, "C", 8, 0, TRUE)
@@ -7111,7 +7111,7 @@ FUNCTION TestSelectProjectionTypeInference() AS VOID
         VerifySchemaColumn(dynSchema, 3, "C", 5, 0, TRUE)
         VerifySchemaColumn(dynSchema, 4, "D", 8, 0, TRUE)
         VerifySchemaColumn(dynSchema, 5, "T", 8, 0, TRUE)
-        VerifySchemaColumn(dynSchema, 6, "Y", 8, 0, TRUE)
+        VerifySchemaColumn(dynSchema, 6, "Y", 8, 4, TRUE)
         VerifySchemaColumn(dynSchema, 7, "N", 20, 6, TRUE)
         VerifySchemaColumn(dynSchema, 8, "L", 1, 0, TRUE)
         Xunit.Assert.Equal(3, (INT)RecCount())

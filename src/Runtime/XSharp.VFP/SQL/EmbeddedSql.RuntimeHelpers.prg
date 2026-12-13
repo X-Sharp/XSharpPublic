@@ -401,9 +401,14 @@ INTERNAL CLASS SqlSourceWorkAreaScope
     PRIVATE _owner AS FoxSelectContext
     PRIVATE _entries AS List<SqlSourceWorkAreaEntry>
 
-    INTERNAL CONSTRUCTOR(owner AS FoxSelectContext)
+    PRIVATE _positions AS List<Tuple<IRdd, LONG, LOGIC, LOGIC>>
+
+    INTERNAL CONSTRUCTOR(owner AS FoxSelectContext, preservePositions := FALSE AS LOGIC)
         SELF:_owner := owner
         SELF:_entries := List<SqlSourceWorkAreaEntry>{}
+        IF preservePositions
+            SELF:_positions := List<Tuple<IRdd, LONG, LOGIC, LOGIC>>{}
+        ENDIF
         RETURN
 
     INTERNAL METHOD OpenDuplicateSources(reservedWorkAreas := NULL AS IEnumerable<STRING>, ;
@@ -470,6 +475,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             claimedNames:Add(tableName)
             IF existingRdd != NULL .AND. existingRdd:Area > 0
                 claimedAreas:Add(existingRdd:Area)
+                SELF:_positions?:Add(Tuple.Create(existingRdd, (LONG)existingRdd:RecNo, existingRdd:BoF, existingRdd:EoF))
             ENDIF
             RETURN
         ENDIF
@@ -626,6 +632,16 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 ENDIF
             ENDIF
         NEXT
+        IF SELF:_positions != NULL
+            FOREACH VAR saved IN SELF:_positions
+                VAR rdd := saved:Item1
+                IF Object.ReferenceEquals(SqlWorkarea.TryGetRdd(rdd:Alias), rdd) .AND. ;
+                    (rdd:RecNo != saved:Item2 .OR. rdd:BoF != saved:Item3 .OR. rdd:EoF != saved:Item4)
+                    FoxEmbeddedSQL.RestoreRecordPosition(rdd, saved:Item2, saved:Item3, saved:Item4)
+                ENDIF
+            NEXT
+            SELF:_positions:Clear()
+        ENDIF
         SELF:_entries:Clear()
         RETURN
 END CLASS
@@ -741,7 +757,25 @@ END CLASS
 /// cross-type numeric equality/hashing).
 /// </summary>
 INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
-    INTERNAL STATIC INITONLY Instance := SqlEqualityValueComparer{} AS SqlEqualityValueComparer
+    PRIVATE STATIC INITONLY ordinalComparer := SqlEqualityValueComparer{FALSE} AS SqlEqualityValueComparer
+    PRIVATE STATIC INITONLY generalComparer := SqlEqualityValueComparer{TRUE} AS SqlEqualityValueComparer
+    PRIVATE INITONLY _ignoreCase AS LOGIC
+
+    PRIVATE CONSTRUCTOR(ignoreCase AS LOGIC)
+        SELF:_ignoreCase := ignoreCase
+        RETURN
+
+    // Hash collections must retain the same collation for their whole lifetime.
+    INTERNAL STATIC PROPERTY Instance AS SqlEqualityValueComparer GET IIF(General, generalComparer, ordinalComparer)
+
+    INTERNAL STATIC PROPERTY General AS LOGIC GET String.Equals(RuntimeState.GetValue<STRING>(Set.CollateFox), ;
+        "GENERAL", StringComparison.OrdinalIgnoreCase)
+
+    INTERNAL METHOD EqualText(left AS STRING, right AS STRING) AS LOGIC
+        IF SELF:_ignoreCase
+            RETURN String.Equals(left:TrimEnd(c' '), right:TrimEnd(c' '), StringComparison.OrdinalIgnoreCase)
+        ENDIF
+        RETURN ExactStringHelpers.EqualsIgnoringTrailingBlanks(left, right)
 
     PUBLIC METHOD Equals(left AS USUAL, right AS USUAL) AS LOGIC
         LOCAL leftNull := IsNil(left) .OR. left:IsNull AS LOGIC
@@ -753,7 +787,7 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
         VAR rightType := UsualType(right)
         IF (leftType == __UsualType.String .OR. leftType == __UsualType.Memo) .AND. ;
            (rightType == __UsualType.String .OR. rightType == __UsualType.Memo)
-            RETURN ExactStringHelpers.EqualsIgnoringTrailingBlanks(left:ToString(), right:ToString())
+            RETURN SELF:EqualText(left:ToString(), right:ToString())
         ENDIF
         IF left:IsNumeric .AND. right:IsNumeric
             VAR leftIsDecimal := TryGetDecimalKey(left, OUT VAR leftDecimal)
@@ -775,7 +809,7 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
         ENDIF
         VAR valueType := UsualType(value)
         IF valueType == __UsualType.String .OR. valueType == __UsualType.Memo
-            RETURN HashTextKey(value:ToString())
+            RETURN SELF:HashTextKey(value:ToString())
         ENDIF
         IF value:IsNumeric
             IF TryGetDecimalKey(value, OUT VAR decimalKey)
@@ -809,7 +843,10 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
         LOCAL day := (DATE)value AS DATE
         RETURN IIF(day:IsEmpty, DateTime.MinValue, (DateTime)day)
 
-    PRIVATE STATIC METHOD HashTextKey(text AS STRING) AS INT
+    PRIVATE METHOD HashTextKey(text AS STRING) AS INT
+        IF SELF:_ignoreCase
+            RETURN StringComparer.OrdinalIgnoreCase:GetHashCode(text:TrimEnd(c' '))
+        ENDIF
         VAR length := ExactStringHelpers.LengthWithoutTrailingBlanks(text)
         LOCAL hash := 5381 AS INT
         // Mix each significant UTF-16 code unit without creating a substring.

@@ -828,6 +828,10 @@ BEGIN NAMESPACE XSharp.RDD
 
         CONSTRUCTOR(oInfo AS RddFieldInfo,oRDD AS XSharp.RDD.DBF)
             SUPER(oInfo,oRDD)
+            // Validate also runs in the base constructor before RDD is assigned.
+            IF oRDD IS DBFVFP
+                SELF:Decimals := oInfo:Decimals
+            ENDIF
             RETURN
         /// <inheritdoc/>
         OVERRIDE METHOD GetValue(buffer AS BYTE[]) AS OBJECT
@@ -862,7 +866,9 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN DbFloat{0,-1,-1}
         /// <inheritdoc/>
         OVERRIDE METHOD Validate() AS LOGIC
-            SELF:Decimals := 0
+            IF !(SELF:RDD IS DBFVFP)
+                SELF:Decimals := 0
+            ENDIF
             RETURN SELF:Length == 8
     END CLASS
 
@@ -906,7 +912,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN (Decimal) 0
         /// <inheritdoc/>
         OVERRIDE METHOD Validate() AS LOGIC
-            SELF:Decimals   := 0
+            SELF:Decimals   := IIF(SELF:RDD IS DBFVFP, 4, 0)
             SELF:Length     := 8
             RETURN TRUE
         /// <inheritdoc/>

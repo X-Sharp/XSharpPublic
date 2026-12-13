@@ -63,8 +63,8 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             ENDIF
             RETURN TRUE
 
-        INTERNAL METHOD Finish() AS INT
-            XunitAssert.True(SELF:_process:WaitForExit(30000), "Worker did not exit")
+        INTERNAL METHOD Finish(timeout := 30000 AS INT) AS INT
+            XunitAssert.True(SELF:_process:WaitForExit(timeout), "Worker did not exit")
             XunitAssert.True(SELF:_process:ExitCode != 1, SELF:_errors:Result)
             RETURN SELF:_process:ExitCode
 

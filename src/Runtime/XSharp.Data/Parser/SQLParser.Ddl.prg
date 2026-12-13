@@ -226,8 +226,6 @@ PARTIAL CLASS SQLParser
 
         */
 
-        local nCP  as XToken
-
         table := FoxCreateTableContext{}
         table:IsCursor := !lTable
         IF ! SELF:Expect(XTokenType.CREATE)
@@ -253,10 +251,12 @@ PARTIAL CLASS SQLParser
             table:Free := TRUE
         ENDIF
         IF SELF:Expect(XTokenType.CODEPAGE)
-            nCP := SELF:ConsumeAndGet()
-            IF Int32.TryParse( nCP:Text, out var cp)
+            IF SELF:ExpectAndGet(XTokenType.NUMERIC_CONST, OUT VAR nCP) .AND. Int32.TryParse(nCP:Text, OUT VAR cp)
                 table:CodePage := cp
-            endif
+            ELSE
+                SELF:SetError("Expected code page")
+                RETURN FALSE
+            ENDIF
         ENDIF
         IF SELF:Expect(XTokenType.LPAREN)
             // read fields
@@ -382,17 +382,26 @@ PARTIAL CLASS SQLParser
             SELF:SetError("Expected Column Type", SELF:Lt1 )
             RETURN FALSE
         ENDIF
+        sqlField:FieldType := XSharp.RDD.Support.RddFieldInfo.FindType(oType:Text)
+        VAR isDouble := sqlField:FieldType == DbFieldType.Double
         IF SELF:Expect(XTokenType.LPAREN)
-            var len := SELF:ConsumeAndGet()
-            if Int32.TryParse(len:Text, out var nLen)
-                sqlField:Length := nLen
+            IF SELF:ExpectAndGet(XTokenType.NUMERIC_CONST, OUT VAR len) .AND. Int32.TryParse(len:Text, OUT VAR nLen)
+                IF isDouble
+                    // B(n) specifies decimal places. Validate supplies the fixed width.
+                    IF nLen < 0 .OR. nLen > 18
+                        SELF:SetError("Double decimals must be between 0 and 18", len)
+                        RETURN FALSE
+                    ENDIF
+                    sqlField:Decimals := nLen
+                ELSE
+                    sqlField:Length := nLen
+                ENDIF
             else
                 SELF:SetError("Expected Length" ,len)
                 RETURN FALSE
             endif
-            IF SELF:Expect(XTokenType.COMMA)
-                var dec := SELF:ConsumeAndGet()
-                if Int32.TryParse(dec:Text, out var nDec)
+            IF !isDouble .AND. SELF:Expect(XTokenType.COMMA)
+                IF SELF:ExpectAndGet(XTokenType.NUMERIC_CONST, OUT VAR dec) .AND. Int32.TryParse(dec:Text, OUT VAR nDec)
                     sqlField:Decimals := nDec
                 else
                     SELF:SetError("Expected Decimals", dec)
@@ -403,6 +412,8 @@ PARTIAL CLASS SQLParser
                 SELF:SetError("Expected ')'")
                 return FALSE
             ENDIF
+        ELSEIF isDouble
+            sqlField:Decimals := (INT)RuntimeState.Decimals
         ENDIF
         LOCAL done := FALSE AS LOGIC
         lOk := TRUE
@@ -494,7 +505,6 @@ PARTIAL CLASS SQLParser
             END SWITCH
         ENDDO
         if lOk
-            sqlField:FieldType := XSharp.RDD.Support.RddFieldInfo.FindType(oType:Text)
             sqlField:Validate()
         endif
         return lOk

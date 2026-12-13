@@ -416,9 +416,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         LOCAL correlatedFlags := LOGIC[]{selectCount} AS LOGIC[]
+        VAR integerAverages := LOGIC[]{selectCount}
         LOCAL selectPlans := SqlExpressionPlan[]{selectCount} AS SqlExpressionPlan[]
         FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
             VAR selExpr := selectCtx:SelectList[selectIndex]
+            IF UnwrapParens(selExpr) IS SqlAggregateExpressionContext VAR agg .AND. ;
+                    agg:FunctionToken:Type == XTokenType.AVG .AND. UnwrapParens(agg:Argument) IS SqlNameExpressionContext
+                VAR arg := InferScalarProjectionFieldDefinition(agg:Argument, effectiveAliases, selectCtx:DerivedTables, subqueryResults)
+                integerAverages[selectIndex + 1] := arg != NULL .AND. arg:FieldType == DbFieldType.Integer
+            ENDIF
             correlatedFlags[selectIndex + 1] := HasCorrelatedProjectionSubquery(selExpr, effectiveChildScope)
             selectPlans[selectIndex + 1] := SqlExpressionExecutor.CompileValue(selExpr, evalContext)
         NEXT
@@ -469,7 +475,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     PrepareSubqueryExpression(selectCtx:SelectList[selectIndex], ;
                         effectiveChildScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
-                resultValues[selectIndex + 1] := selectPlans[selectIndex + 1]:Value()
+                VAR projected := selectPlans[selectIndex + 1]:Value()
+                IF integerAverages[selectIndex + 1] .AND. projected:IsNumeric
+                    projected := Math.Truncate((REAL8)projected)
+                ENDIF
+                resultValues[selectIndex + 1] := projected
             NEXT
 
             LOCAL sortValues := NULL AS USUAL[]

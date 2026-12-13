@@ -568,12 +568,25 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ELSEIF aggregateExpression:FunctionToken:Type == XTokenType.MIN .OR. ;
                    aggregateExpression:FunctionToken:Type == XTokenType.MAX
                 RETURN InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, derivedTables, subqueryResults, schemaCache)
-            ELSEIF IsCurrencyAggregate(aggregateExpression:FunctionToken:Type, aggregateExpression:Argument, ;
-                aliases, derivedTables, schemaCache)
-                RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
-            ELSE
-                RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
+            IF UnwrapParens(aggregateExpression:Argument) IS SqlNameExpressionContext
+                VAR arg := InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, derivedTables, subqueryResults, schemaCache)
+                IF arg != NULL
+                    SWITCH arg:FieldType
+                    CASE DbFieldType.Currency
+                        RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
+                    CASE DbFieldType.Integer
+                        RETURN SqlFieldDefinition{NULL, "I", 4, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                    CASE DbFieldType.Double
+                        RETURN SqlFieldDefinition{NULL, "B", 8, arg:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
+                    CASE DbFieldType.Number
+                    CASE DbFieldType.Float
+                        VAR scale := IIF(aggregateExpression:FunctionToken:Type == XTokenType.AVG, Math.Max(2, arg:Decimals), arg:Decimals)
+                        RETURN SqlFieldDefinition{NULL, arg:TypeCode, Math.Max(16, arg:Width), scale, NULL, (LONG)DBFFieldFlags.Nullable}
+                    END SWITCH
+                ENDIF
+            ENDIF
+            RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext .OR. ;
                expression IS SqlIsNullExpressionContext .OR. expression IS SqlLikeExpressionContext .OR. ;
                expression IS SqlBetweenExpressionContext
@@ -999,7 +1012,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF TryExtractIntLiteral(args[1], OUT VAR roundDec)
                     decimals := Math.Min(10, Math.Max(0, roundDec))
                 ENDIF
-                LOCAL width := IIF(numDef != NULL .AND. FieldTypeCode(numDef) == "N", (INT)numDef:Width, 20) AS INT
+                LOCAL width := IIF(numDef != NULL .AND. FieldTypeCode(numDef) == "N", (INT)numDef:Width + 1, 20) AS INT
                 width := Math.Min(20, Math.Max(width, decimals + IIF(decimals > 0, 2, 1)))
                 RETURN SqlFieldDefinition{NULL, "N", width, decimals, NULL, defaultFlags}
             ENDIF
@@ -1184,7 +1197,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
             ENDIF
             IF opType == XTokenType.PLUS .OR. opType == XTokenType.MINUS
-                numericWidth++
+                numericWidth := Math.Max(leftWidth - leftDecimals, rightWidth - rightDecimals) + numericDecimals + 1
             ELSEIF opType == XTokenType.MULT
                 numericWidth := leftWidth + rightWidth
                 numericDecimals := Math.Min(10, leftDecimals + rightDecimals)

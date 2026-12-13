@@ -283,7 +283,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN IsHashJoinFieldType(fieldType) .OR. ;
             String.Equals(fieldType, "Y", StringComparison.OrdinalIgnoreCase)
 
-    PRIVATE STATIC METHOD IsMachineSqlCollation() AS LOGIC
+    INTERNAL STATIC METHOD IsMachineSqlCollation() AS LOGIC
         LOCAL foxCollation := RuntimeState.GetValue<STRING>(Set.CollateFox) AS STRING
         RETURN String.IsNullOrEmpty(foxCollation) .OR. ;
                String.Equals(foxCollation, "MACHINE", StringComparison.OrdinalIgnoreCase)

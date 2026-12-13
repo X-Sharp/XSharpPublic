@@ -186,7 +186,7 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
                 facts:ContainsPotentiallyVolatileOperation := TRUE
             ENDIF
             IF functionCall:FunctionToken != NULL .AND. ;
-               (functionCall:FunctionToken:Type == XTokenType.INLIST .OR. ;
+               (functionCall:FunctionToken:Type == XTokenType.INLIST .OR. functionCall:FunctionToken:Type == XTokenType.FN_ROUND .OR. ;
                 SqlExpressionExecutor.TemporalConversionType(functionCall:FunctionToken, functionCall:Exprs:Count) != NULL)
                 facts:ContainsNullSensitiveOperation := TRUE
             ENDIF
@@ -831,9 +831,11 @@ INTERNAL CLASS SqlExpressionPlan
 
     PRIVATE STATIC METHOD CompareStringsSql(leftStr AS STRING, rightStr AS STRING, op AS XTokenType) AS LOGIC
         IF op == XTokenType.EEQ
-            RETURN String.Equals(leftStr, rightStr, StringComparison.Ordinal)
+            RETURN SqlEqualityValueComparer.Instance:EqualText(leftStr, rightStr)
         ENDIF
+        VAR comparison := IIF(SqlEqualityValueComparer.General, StringComparison.OrdinalIgnoreCase, StringComparison.Ordinal)
         LOCAL ansiOn := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+        LOCAL cmp AS INT
         IF ansiOn
             LOCAL maxLen := Math.Max(leftStr:Length, rightStr:Length) AS INT
             IF leftStr:Length < maxLen
@@ -842,13 +844,12 @@ INTERNAL CLASS SqlExpressionPlan
             IF rightStr:Length < maxLen
                 rightStr := rightStr:PadRight(maxLen)
             ENDIF
-        ELSEIF op == XTokenType.EQ .OR. op == XTokenType.NEQ
+            cmp := String.Compare(leftStr, rightStr, comparison)
+        ELSE
             // VFP 9 SET ANSI OFF: compare up to the shorter string's length.
             LOCAL minLen := Math.Min(leftStr:Length, rightStr:Length) AS INT
-            LOCAL eq := String.Compare(leftStr, 0, rightStr, 0, minLen, StringComparison.Ordinal) == 0 AS LOGIC
-            RETURN IIF(op == XTokenType.EQ, eq, !eq)
+            cmp := String.Compare(leftStr, 0, rightStr, 0, minLen, comparison)
         ENDIF
-        LOCAL cmp := String.Compare(leftStr, rightStr, StringComparison.Ordinal) AS INT
         SWITCH op
         CASE XTokenType.EQ;  RETURN cmp == 0
         CASE XTokenType.NEQ; RETURN cmp != 0
@@ -1032,7 +1033,7 @@ INTERNAL CLASS SqlExpressionPlan
         CASE XTokenType.TYPE_MEMO
             RETURN rawValue:ToString()
         CASE XTokenType.TYPE_INTEGER
-            RETURN (INT)Math.Round(Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture))
+            RETURN Convert.ToInt32(Math.Truncate(Convert.ToDouble(rawValue:Value, System.Globalization.CultureInfo.InvariantCulture)))
         CASE XTokenType.TYPE_NUMERIC
         CASE XTokenType.TYPE_FLOAT
         CASE XTokenType.TYPE_DOUBLE
@@ -1082,6 +1083,14 @@ INTERNAL CLASS SqlExpressionPlan
         ENDIF
         IF SELF:FunctionToken == NULL
             THROW Error{"SQL function expression has no function token"}
+        ENDIF
+        IF SELF:FunctionToken:Type == XTokenType.FN_ROUND .AND. SELF:Items:Count == 2
+            VAR number := SELF:Items[0]:Value()
+            VAR places := SELF:Items[1]:Value()
+            IF IsUnknown(number) .OR. IsUnknown(places)
+                RETURN StateValue(SqlTriState.Unknown)
+            ENDIF
+            RETURN Round(number, (INT)places)
         ENDIF
         IF SELF:ValueEvaluator != NULL
             VAR arguments := USUAL[]{IIF(SELF:_argBufferSize > 0, SELF:_argBufferSize, SELF:Items:Count)}

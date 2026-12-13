@@ -20,6 +20,9 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
     RddSetDefault("DBFVFP")
     RuntimeState.SetValue(Set.AutoOpen, TRUE)
     RuntimeState.SetValue(Set.FoxLock, TRUE)
+    IF role == "sql-parser" .OR. role == "sql-resources"
+        RETURN RunSqlChecks(role, directory)
+    ENDIF
     USING VAR ready := EventWaitHandle.OpenExisting(signal + role + "ready")
     USING VAR startCommit := EventWaitHandle.OpenExisting(signal + "go")
     IF role:StartsWith("mix-")

@@ -900,7 +900,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
         ENDDO
         RETURN TRUE
 
-    PRIVATE STATIC METHOD BuildNextAsciiPrefix(prefix AS STRING) AS STRING
+    INTERNAL STATIC METHOD BuildNextAsciiPrefix(prefix AS STRING) AS STRING
         LOCAL nextLastChar := (CHAR)((INT)prefix[prefix:Length - 1] + 1) AS CHAR
         RETURN prefix:Substring(0, prefix:Length - 1) + nextLastChar:ToString()
 

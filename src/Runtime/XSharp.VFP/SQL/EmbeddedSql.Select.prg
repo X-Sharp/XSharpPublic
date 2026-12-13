@@ -47,6 +47,13 @@ INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRo
             ENDIF
             RETURN IIF(leftNull, -1, 1)
         ENDIF
+        IF leftVal:IsString .AND. rightVal:IsString
+            IF SqlEqualityValueComparer.General
+                RETURN StringComparer.InvariantCultureIgnoreCase:Compare((STRING)leftVal, (STRING)rightVal)
+            ELSEIF FoxEmbeddedSQL.IsMachineSqlCollation()
+                RETURN String.CompareOrdinal((STRING)leftVal, (STRING)rightVal)
+            ENDIF
+        ENDIF
         RETURN leftVal:CompareTo(rightVal)
 
     INTERNAL STATIC METHOD AreSortKeysEqual(left AS SqlSelectResultRow, right AS SqlSelectResultRow) AS LOGIC
@@ -196,6 +203,8 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
 END CLASS
 
 INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
+    PRIVATE INITONLY _elementComparer := SqlEqualityValueComparer.Instance AS SqlEqualityValueComparer
+
     PUBLIC METHOD Equals(left AS USUAL[], right AS USUAL[]) AS LOGIC
         IF left == right
             RETURN TRUE
@@ -203,9 +212,8 @@ INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
         IF left == NULL .OR. right == NULL .OR. left:Length != right:Length
             RETURN FALSE
         ENDIF
-        VAR elementComparer := SqlEqualityValueComparer.Instance
         FOR LOCAL i := 1 AS INT TO left:Length
-            IF !elementComparer:Equals(left[i], right[i])
+            IF !SELF:_elementComparer:Equals(left[i], right[i])
                 RETURN FALSE
             ENDIF
         NEXT
@@ -215,10 +223,9 @@ INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
         IF values == NULL
             RETURN 0
         ENDIF
-        VAR elementComparer := SqlEqualityValueComparer.Instance
         LOCAL hash := 17 AS LONG
         FOR LOCAL i := 1 AS INT TO values:Length
-            LOCAL componentHash := elementComparer:GetHashCode(values[i]) AS INT
+            LOCAL componentHash := SELF:_elementComparer:GetHashCode(values[i]) AS INT
             hash := (hash * 31 + componentHash) % 2147483647
         NEXT
         RETURN (INT)hash
@@ -346,7 +353,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL target := IIF(String.IsNullOrEmpty(selectCtx:TargetCursor), "QUERYRESULT", AllTrim(selectCtx:TargetCursor)) AS STRING
         LOCAL targetAlreadyOpen := Used(target) AS LOGIC
         VAR derivedScope := SqlDerivedTableScope{selectCtx}
-        VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{selectCtx}
+        // Unordered TOP is an X# extension that stops on the last returned row.
+        VAR stopOnMatch := (selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)) .AND. ;
+            selectCtx:OrderByClause:Count == 0
+        VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{selectCtx, !stopOnMatch}
         VAR reads := XSharp.RDD.DbStatementReads.BeginSelect()
         LOCAL statementFailure := NULL AS Exception
         TRY

@@ -47,6 +47,18 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
         THROW Exception{"ALTER TABLE DROP COLUMN should promote COLUMN: " + dropParser:Error}
     ENDIF
 
+    VAR doubles := SQLParser.FromCommand("CREATE TABLE sample (a B, b B(0), c B(18))")
+    IF !doubles:ParseCreateTable(OUT VAR fields) .OR. fields:Columns:Count != 3 .OR. ;
+       fields:Columns[0]:Decimals != (INT)RuntimeState.Decimals .OR. fields:Columns[1]:Decimals != 0 .OR. ;
+       fields:Columns[2]:Decimals != 18 .OR. fields:Columns[2]:Length != 8
+        THROW Exception{"Unexpected Double scale or width"}
+    ENDIF
+    FOREACH VAR invalidScale IN <STRING>{"19", "255", "8,3", "-1"}
+        IF SQLParser.FromCommand("CREATE TABLE sample (a B(" + invalidScale + "))"):ParseCreateTable(OUT VAR _)
+            THROW Exception{"Invalid Double scale accepted " + invalidScale}
+        ENDIF
+    NEXT
+
     VAR createTokens := XSqlLexer{"CREATE TABLE sample nAmE LongName fReE"}:AllTokens()
     IF !ParserHasTokenType(createTokens, "nAmE", XTokenType.ID) .OR. ;
        !ParserHasTokenType(createTokens, "fReE", XTokenType.ID)

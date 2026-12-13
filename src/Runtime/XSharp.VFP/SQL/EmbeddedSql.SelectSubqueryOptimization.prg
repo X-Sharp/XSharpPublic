@@ -22,7 +22,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD CanOptimizeSubqueries() AS LOGIC
         RETURN RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
 
-    PRIVATE STATIC METHOD RestoreRecordPosition(oRdd AS IRdd, savedRecNo AS LONG, ;
+    INTERNAL STATIC METHOD RestoreRecordPosition(oRdd AS IRdd, savedRecNo AS LONG, ;
         wasBof AS LOGIC, wasEof AS LOGIC) AS VOID
         IF oRdd == NULL
             RETURN

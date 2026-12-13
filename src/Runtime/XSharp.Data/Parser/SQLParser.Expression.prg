@@ -253,9 +253,19 @@ PARTIAL CLASS SQLParser
         SELF:PromoteSelectJoinModifierAhead()
         RETURN expression
 
+    // A flat operator chain builds a left-deep tree visited recursively after parsing.
+    PRIVATE STATIC METHOD CheckOperatorDepth(operators REF INT) AS VOID
+        operators++
+        IF operators > 512
+            THROW ArgumentException{"SQL expression is too deep", "SQLParser"}
+        ENDIF
+        RETURN
+
     PRIVATE METHOD ParseCombineExpression() AS SqlExpressionContext
         VAR e := SELF:ParseAndExpression()
+        LOCAL operators := 0 AS INT
         WHILE SELF:Matches(XTokenType.OR)
+            CheckOperatorDepth(REF operators)
             VAR o := SELF:ConsumeAndGet()
             VAR r := SELF:ParseAndExpression()
             e := SqlLogicExpressionContext{} { Left := e, Op := o, Right := r }
@@ -267,7 +277,9 @@ PARTIAL CLASS SQLParser
 
     PRIVATE METHOD ParseAndExpression() AS SqlExpressionContext
         VAR e := SELF:ParsePrefixExpression()
+        LOCAL operators := 0 AS INT
         WHILE SELF:Matches(XTokenType.AND)
+            CheckOperatorDepth(REF operators)
             VAR o := SELF:ConsumeAndGet()
             VAR r := SELF:ParsePrefixExpression()
             e := SqlLogicExpressionContext{} { Left := e, Op := o, Right := r }
@@ -535,7 +547,9 @@ PARTIAL CLASS SQLParser
 
     PRIVATE METHOD ParseArithmeticExpression() AS SqlExpressionContext
         VAR expression := SELF:ParseMultiplicativeExpression()
+        LOCAL operators := 0 AS INT
         WHILE SELF:Matches(XTokenType.PLUS) .OR. SELF:Matches(XTokenType.MINUS)
+            CheckOperatorDepth(REF operators)
             VAR op := SELF:ConsumeAndGet()
             VAR right := SELF:ParseMultiplicativeExpression()
             expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }
@@ -544,8 +558,10 @@ PARTIAL CLASS SQLParser
 
     PRIVATE METHOD ParseMultiplicativeExpression() AS SqlExpressionContext
         VAR expression := SELF:ParsePowerExpression()
+        LOCAL operators := 0 AS INT
         WHILE SELF:Matches(XTokenType.MULT) .OR. SELF:Matches(XTokenType.DIV) .OR. ;
               SELF:Matches(XTokenType.MOD)
+            CheckOperatorDepth(REF operators)
             VAR op := SELF:ConsumeAndGet()
             VAR right := SELF:ParsePowerExpression()
             expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }
@@ -556,7 +572,9 @@ PARTIAL CLASS SQLParser
     // exponent operators from left to right.
     PRIVATE METHOD ParsePowerExpression() AS SqlExpressionContext
         VAR expression := SELF:ParseUnaryArithmeticExpression()
+        LOCAL operators := 0 AS INT
         WHILE SELF:Matches(XTokenType.EXP)
+            CheckOperatorDepth(REF operators)
             VAR op := SELF:ConsumeAndGet()
             VAR right := SELF:ParseUnaryArithmeticExpression()
             expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }

@@ -86,15 +86,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                !(rawValue IS STRING VAR text) .OR. !IsPrintableAscii(text)
                 RETURN SqlSeekValueStatus.Unsupported
             ENDIF
-            IF op == XTokenType.EEQ
-                IF text:Length != meta:FieldLength
-                    RETURN SqlSeekValueStatus.Impossible
-                ENDIF
-                normalizedKey := text
-                RETURN SqlSeekValueStatus.Valid
-            ENDIF
-            LOCAL ansiOn := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
-            IF op == XTokenType.EQ
+            LOCAL ansiOn := op == XTokenType.EEQ .OR. RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
+            IF op == XTokenType.EQ .OR. op == XTokenType.EEQ
                 IF ansiOn
                     IF text:Length < meta:FieldLength
                         normalizedKey := text:PadRight(meta:FieldLength, c' ')
@@ -135,6 +128,14 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             IF op == XTokenType.GT .OR. op == XTokenType.GTE
                 normalizedKey := text:PadRight(meta:FieldLength, c'\0')
                 effectiveInclusive := TRUE
+                RETURN SqlSeekValueStatus.Valid
+            ELSEIF op == XTokenType.LTE .AND. text:Length < meta:FieldLength
+                // The entire equal prefix belongs to the range, including later suffixes.
+                IF text:Length == 0
+                    RETURN SqlSeekValueStatus.Unsupported
+                ENDIF
+                normalizedKey := SqlIndexHelper.BuildNextAsciiPrefix(text):PadRight(meta:FieldLength, c'\0')
+                effectiveInclusive := FALSE
                 RETURN SqlSeekValueStatus.Valid
             ELSEIF op == XTokenType.LT .OR. op == XTokenType.LTE
                 normalizedKey := text:PadRight(meta:FieldLength, c' ')

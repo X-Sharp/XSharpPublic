@@ -8,6 +8,7 @@ USING XSharp.RDD.Enums
 USING XSharp.RDD.CDX
 USING XSharp.RDD.Support
 USING System.IO
+USING Microsoft.Win32.SafeHandles
 USING System.Collections.Generic
 USING System.Diagnostics
 USING System.Linq
@@ -16,12 +17,25 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD
 PARTIAL CLASS DBFVFP
     PRIVATE _publicationGeneration AS INT64
+    PRIVATE _publicationStream AS FileStream
+    PRIVATE _publicationHandle AS SafeFileHandle
+
+    INTERNAL PROPERTY PublicationHandle AS SafeFileHandle
+        GET
+            IF !Object.ReferenceEquals(SELF:_publicationStream, SELF:Stream)
+                SELF:_publicationHandle := SELF:Stream:SafeFileHandle
+                SELF:_publicationStream := SELF:Stream
+            ENDIF
+            RETURN SELF:_publicationHandle
+        END GET
+    END PROPERTY
+
     PUBLIC PROPERTY AutoEnlist AS LOGIC GET SELF:IsDbcTable
     PUBLIC PROPERTY IsTemporaryCursor AS LOGIC GET SELF:DeleteOnClose
     PUBLIC PROPERTY IsTransactable   AS LOGIC GET SELF:IsDbcTable .OR. DbTransactionManager.IsPathTransactable(SELF:FullPath)
     INTERNAL OVERRIDE PROPERTY IsParticipatingInTransaction AS LOGIC GET DbTransactionManager.CurrentLevel > 0 .AND. SELF:IsTransactable
 
-    PRIVATE METHOD TryOpenPublicationAccess(lease OUT DbPublicationAccess) AS LOGIC
+    PRIVATE METHOD TryOpenPublicationAccess(lease OUT DbPublicationAccess, synchronous := TRUE AS LOGIC) AS LOGIC
         lease := DbPublicationAccess{}
         IF SELF:CheckRecoveryPending()
             RETURN FALSE
@@ -33,7 +47,7 @@ PARTIAL CLASS DBFVFP
         VAR session := RuntimeState.DataSession
         // SQL loops can interpret a failed navigation as an empty result or retry the same row.
         TRY
-            IF !gate:Enter(session, OUT lease, SELF)
+            IF !gate:Enter(session, OUT lease, SELF, synchronous)
                 SELF:_dbfError(NULL, Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR, ;
                     "Transaction publication in progress", DbStatementReads.Current(session) != NULL)
                 RETURN FALSE
@@ -45,6 +59,7 @@ PARTIAL CLASS DBFVFP
         IF SELF:_publicationGeneration != gate:Generation
             SELF:_publicationGeneration := gate:Generation
             IF !SELF:_Hot
+                DbReadMetrics.Count(6) // publication invalidation
                 SELF:_BufferValid := FALSE
                 SELF:_InvalidateInputBuffer()
             ENDIF
@@ -681,6 +696,17 @@ PARTIAL CLASS DBFVFP
             NEXT
             SELF:_RestoreRecordBufferAfterReplay(previous)
         END TRY
+
+    PUBLIC METHOD BeginOrderRead() AS IDisposable
+        // A lease returned to another assembly must not own thread-local state.
+        IF !SELF:TryOpenPublicationAccess(OUT VAR operation, FALSE)
+            RETURN NULL
+        ENDIF
+        RETURN operation
+
+    PUBLIC METHOD IsCurrentTag(tagName AS STRING, bagName AS STRING) AS LOGIC
+        RETURN !SELF:_Hot .AND. SELF:CurrentOrder != NULL .AND. ;
+            SELF:_indexList:FindOrderByName(bagName, tagName, OUT VAR tag) .AND. Object.ReferenceEquals(tag, SELF:CurrentOrder)
 
     OVERRIDE METHOD Seek(seekInfo AS DbSeekInfo) AS LOGIC
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)

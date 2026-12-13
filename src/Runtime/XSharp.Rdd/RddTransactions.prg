@@ -41,6 +41,19 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
     END CLASS
 
+    // Optional per-thread observations for runtime tests and profiling.
+    INTERNAL STATIC CLASS DbReadMetrics
+        [ThreadStatic];
+        INTERNAL STATIC Counts := NULL AS INT[]
+
+        INTERNAL STATIC METHOD Count(index AS INT) AS VOID
+            VAR values := Counts
+            IF values != NULL
+                values[index] += 1
+            ENDIF
+            RETURN
+    END CLASS
+
     INTERNAL SEALED CLASS DbPublicationGate
         PRIVATE STATIC INITONLY _gates := Dictionary<STRING, WeakReference<DbPublicationGate>>{StringComparer.OrdinalIgnoreCase} AS Dictionary<STRING, WeakReference<DbPublicationGate>>
         PRIVATE STATIC _registrations AS INT
@@ -109,13 +122,14 @@ BEGIN NAMESPACE XSharp.RDD
                     Environment.OSVersion:Platform != PlatformID.Win32NT
                 RETURN TRUE
             ENDIF
-            VAR handle := table:Stream:SafeFileHandle
+            VAR handle := fox:PublicationHandle
             IF !exclusive
                 IF statement
                     IF !TryByte(handle, 1, FALSE)
                         RETURN FALSE
                     ENDIF
                     ReleaseByte(handle, 1)
+                    DbReadMetrics.Count(3) // intent probe
                 ENDIF
                 IF SELF:_handle != NULL
                     RETURN TRUE
@@ -128,6 +142,7 @@ BEGIN NAMESPACE XSharp.RDD
                 IF !TryByte(handle, 0, exclusive)
                     RETURN FALSE
                 ENDIF
+                DbReadMetrics.Count(1) // data lock
                 SELF:_handle := handle
                 retained := FALSE
                 SELF:Generation += 1
@@ -141,17 +156,24 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE METHOD Unlock() AS VOID
             IF SELF:_handle != NULL
                 ReleaseByte(SELF:_handle, 0)
+                DbReadMetrics.Count(2) // data unlock
                 SELF:_handle:DangerousRelease()
                 SELF:_handle := NULL
             ENDIF
             RETURN
 
-        INTERNAL METHOD Enter(session AS DataSession, lease OUT DbPublicationAccess, table AS DBFCDX) AS LOGIC
+        INTERNAL METHOD Enter(session AS DataSession, lease OUT DbPublicationAccess, table AS DBFCDX, synchronous := TRUE AS LOGIC) AS LOGIC
             lease := DbPublicationAccess{}
             VAR scope := DbStatementReads.Current(session)
             IF scope != NULL .AND. scope:Contains(SELF)
+                DbReadMetrics.Count(4) // statement reuse
                 RETURN TRUE
             ENDIF
+            IF synchronous .AND. scope == NULL .AND. DbPublicationAccess.IsActive(SELF, session)
+                DbReadMetrics.Count(5) // synchronous reentry
+                RETURN TRUE
+            ENDIF
+            DbReadMetrics.Count(0) // synchronized entry
             BEGIN LOCK SELF
                 IF SELF:_owner != NULL
                     RETURN Object.ReferenceEquals(SELF:_owner, session)
@@ -168,7 +190,7 @@ BEGIN NAMESPACE XSharp.RDD
                 IF scope != NULL .AND. SELF:_handle != NULL
                     scope:Retain(SELF, DbPublicationAccess{SELF, session})
                 ELSE
-                    lease := DbPublicationAccess{SELF, session}
+                    lease := DbPublicationAccess{SELF, session, synchronous}
                 ENDIF
             END LOCK
             RETURN TRUE
@@ -198,7 +220,9 @@ BEGIN NAMESPACE XSharp.RDD
                 ENDIF
                 IF SELF:_readers:Count == 1
                     SELF:Unlock()
-                    System.Threading.Monitor.PulseAll(SELF)
+                    IF SELF:_waiting != 0
+                        System.Threading.Monitor.PulseAll(SELF)
+                    ENDIF
                 ENDIF
                 SELF:_readers:Remove(session)
             END LOCK
@@ -252,16 +276,37 @@ BEGIN NAMESPACE XSharp.RDD
     END CLASS
 
     INTERNAL STRUCTURE DbPublicationAccess IMPLEMENTS IDisposable
+        [ThreadStatic];
+        PRIVATE STATIC _activeGate AS DbPublicationGate
+        [ThreadStatic];
+        PRIVATE STATIC _activeSession AS DataSession
         PRIVATE _gate AS DbPublicationGate
-
         PRIVATE _session AS DataSession
+        PRIVATE _previousGate AS DbPublicationGate
+        PRIVATE _previousSession AS DataSession
+        PRIVATE _local AS LOGIC
 
-        INTERNAL CONSTRUCTOR(gate AS DbPublicationGate, session AS DataSession)
+        INTERNAL STATIC METHOD IsActive(gate AS DbPublicationGate, session AS DataSession) AS LOGIC
+            RETURN Object.ReferenceEquals(_activeGate, gate) .AND. Object.ReferenceEquals(_activeSession, session)
+
+        INTERNAL CONSTRUCTOR(gate AS DbPublicationGate, session AS DataSession, localAccess := FALSE AS LOGIC)
             SELF:_gate := gate
             SELF:_session := session
+            SELF:_local := localAccess
+            // Statement leases may outlive their work areas and dispose in any order.
+            IF localAccess
+                SELF:_previousGate := _activeGate
+                SELF:_previousSession := _activeSession
+                _activeGate := gate
+                _activeSession := session
+            ENDIF
             RETURN
 
         PUBLIC METHOD Dispose() AS VOID
+            IF SELF:_local
+                _activeGate := SELF:_previousGate
+                _activeSession := SELF:_previousSession
+            ENDIF
             SELF:_gate?:Leave(SELF:_session)
             RETURN
     END STRUCTURE

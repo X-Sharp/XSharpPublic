@@ -17,7 +17,10 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE STATIC _current AS DbStatementReads
         PRIVATE INITONLY _previous AS DbStatementReads
         PRIVATE INITONLY _session AS DataSession
-        PRIVATE INITONLY _leases := Dictionary<OBJECT, IDisposable>{} AS Dictionary<OBJECT, IDisposable>
+        PRIVATE _first AS OBJECT
+        PRIVATE _firstLease AS IDisposable
+        PRIVATE _last AS OBJECT
+        PRIVATE _leases AS Dictionary<OBJECT, IDisposable>
 
         PRIVATE CONSTRUCTOR(session AS DataSession)
             SELF:_session := session
@@ -39,26 +42,49 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN scope
 
         PUBLIC METHOD Contains(key AS OBJECT) AS LOGIC
-            RETURN SELF:_leases:ContainsKey(key)
+            IF Object.ReferenceEquals(SELF:_last, key)
+                RETURN TRUE
+            ENDIF
+            IF !Object.ReferenceEquals(SELF:_first, key) .AND. (SELF:_leases == NULL .OR. !SELF:_leases:ContainsKey(key))
+                RETURN FALSE
+            ENDIF
+            SELF:_last := key
+            RETURN TRUE
 
         PUBLIC METHOD Retain(key AS OBJECT, lease AS IDisposable) AS VOID
-            SELF:_leases:Add(key, lease)
+            IF SELF:_first == NULL
+                SELF:_first := key
+                SELF:_firstLease := lease
+            ELSE
+                SELF:_leases ??= Dictionary<OBJECT, IDisposable>{}
+                SELF:_leases:Add(key, lease)
+            ENDIF
+            SELF:_last := key
             RETURN
 
         PUBLIC METHOD Dispose() AS VOID
             _current := SELF:_previous
             LOCAL errors := NULL AS List<Exception>
-            FOREACH VAR lease IN SELF:_leases:Values
-                TRY
-                    lease:Dispose()
-                CATCH failure AS Exception
-                    errors ??= List<Exception>{}
-                    errors:Add(failure)
-                END TRY
-            NEXT
+            IF SELF:_leases != NULL
+                FOREACH VAR lease IN SELF:_leases:Values
+                    ReleaseLease(lease, REF errors)
+                NEXT
+            ENDIF
+            IF SELF:_firstLease != NULL
+                ReleaseLease(SELF:_firstLease, REF errors)
+            ENDIF
             IF errors != NULL
                 THROW AggregateException{errors}
             ENDIF
+            RETURN
+
+        PRIVATE STATIC METHOD ReleaseLease(lease AS IDisposable, errors REF List<Exception>) AS VOID
+            TRY
+                lease:Dispose()
+            CATCH failure AS Exception
+                errors ??= List<Exception>{}
+                errors:Add(failure)
+            END TRY
             RETURN
     END CLASS
 

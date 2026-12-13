@@ -572,22 +572,30 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
 FUNCTION DbSeekFox(uExpr, uOrder, cBagName, lDescend) AS LOGIC CLIPPER
     LOCAL currentOrder := NIL AS USUAL
     LOCAL bagName      := "" AS STRING
-    LOCAL changeOrder  := FALSE AS LOGIC
-    IF ! IsNil(uOrder) .OR. ! IsNil(cBagName)
-        currentOrder := OrdName()
-        bagName      := OrdBagName()
-        OrdSetFocus(uOrder, cBagName)
-        changeOrder := TRUE
+    IF IsNil(uOrder) .AND. IsNil(cBagName)
+        RETURN DbSeek(uExpr,,lDescend)
     ENDIF
+    VAR reader := RuntimeState.DataSession:CurrentWorkarea ASTYPE IVfpOrderRead
+    USING VAR orderLease := reader?:BeginOrderRead()
+    IF reader != NULL
+        IF orderLease == NULL
+            THROW RuntimeState.LastRddError
+        ENDIF
+        IF IsString(uOrder) .AND. (IsNil(cBagName) .OR. IsString(cBagName)) .AND. ;
+                reader:IsCurrentTag((STRING)uOrder, IIF(IsNil(cBagName), "", (STRING)cBagName))
+            RETURN DbSeek(uExpr,,lDescend)
+        ENDIF
+    ENDIF
+    currentOrder := OrdName()
+    bagName := OrdBagName()
     TRY
+        OrdSetFocus(uOrder, cBagName)
         RETURN DbSeek(uExpr,,lDescend)
     FINALLY
-        IF changeOrder
-            IF IsString(currentOrder) .AND. String.IsNullOrEmpty((STRING) currentOrder)
-                OrdSetFocus(0)
-            ELSE
-                OrdSetFocus(currentOrder, bagName)
-            ENDIF
+        IF IsString(currentOrder) .AND. String.IsNullOrEmpty((STRING) currentOrder)
+            OrdSetFocus(0)
+        ELSE
+            OrdSetFocus(currentOrder, bagName)
         ENDIF
     END TRY
 

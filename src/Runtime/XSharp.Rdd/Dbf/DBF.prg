@@ -1587,7 +1587,14 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF  isOK
             var offSet := SELF:_getRecordPos(SELF:_RecNo)
 #ifdef INPUTBUFFER
-            isOK := _inBuffer:Read(offSet  , SELF:_RecordBuffer, SELF:_RecordLength)
+            // An independent shared read cannot reuse read-ahead across publication boundaries.
+            IF SELF:Shared .AND. SELF IS DBFVFP .AND. DbStatementReads.Current(RuntimeState.DataSession) == NULL .AND. ;
+                    Environment.OSVersion:Platform == PlatformID.Win32NT
+                DbReadMetrics.Count(7)
+                isOK := _oStream:SafeReadAt(offSet, SELF:_RecordBuffer, SELF:_RecordLength)
+            ELSE
+                isOK := _inBuffer:Read(offSet, SELF:_RecordBuffer, SELF:_RecordLength)
+            ENDIF
 #else
             isOK := _oStream:SafeReadAt(offSet , SELF:_RecordBuffer, SELF:_RecordLength)
 #endif

@@ -10,6 +10,12 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.RDD
 
+    /// <summary>Protect a FoxPro seek including temporary order selection and restoration.</summary>
+    INTERFACE IVfpOrderRead
+        METHOD BeginOrderRead() AS IDisposable
+        METHOD IsCurrentTag(tagName AS STRING, bagName AS STRING) AS LOGIC
+    END INTERFACE
+
     /// <summary>Explicit FoxPro record-zero locks, independent of automatic append locks.</summary>
     INTERFACE IVfpHeaderLock
         PROPERTY HasExplicitHeaderLock AS LOGIC GET

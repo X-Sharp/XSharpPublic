@@ -530,7 +530,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
         INTERNAL METHOD CheckForChangedBag() AS LOGIC
             LOCAL lChanged := FALSE AS LOGIC
+            DbReadMetrics.Count(8) // CDX version check
             IF SELF:BagHasChanged
+                DbReadMetrics.Count(9) // CDX refresh
                 lChanged := TRUE
                 SELF:_PageList:Clear()
                 // Add new versions of Root and Taglist to the cache

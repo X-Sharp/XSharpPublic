@@ -190,6 +190,9 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     XunitAssert.Equal(0u, rdd:RecCount)
                     DbSelectArea("second_rows")
                     XunitAssert.Null(RuntimeState.DataSession:CurrentWorkarea:GetValue(1))
+                    VAR denied := XunitAssert.ThrowsAny<Error>({ => Seek(1, "first_rows", "byid") })
+                    XunitAssert.Equal((DWORD)Gencode.EG_LOCK_ERROR, denied:GenCode)
+                    XunitAssert.Equal("SECOND_ROWS", Alias():ToUpperInvariant())
                     LOCAL blocked := FALSE AS LOGIC
                     TRY
                         SELECT a.id, a.note FROM first_rows a JOIN second_rows b ON a.id = b.id INTO CURSOR busy_result

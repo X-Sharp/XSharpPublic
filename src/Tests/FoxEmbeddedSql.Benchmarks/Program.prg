@@ -848,20 +848,40 @@ FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations A
     RETURN
 
 FUNCTION VfpSharedLocksBenchmark(warmups AS INT, iterations AS INT) AS VOID
-    CREATE TABLE lock_rows FREE (id I)
+    CREATE TABLE lock_rows FREE (id I, qty I NULL, note M)
+    FOR VAR row := 1 TO 5000
+        DbAppend()
+        FieldPut(1, row)
+        IF row % 2 == 0
+            FieldPut(2, row)
+        ENDIF
+        FieldPut(3, "memo")
+    NEXT
     INDEX ON id TAG byid
-    INSERT INTO lock_rows VALUES (1)
     VAR path := (STRING)DbInfo(DBI_FULLPATH)
     DbCloseArea()
-    IF !DbUseArea(TRUE, "DBFVFP", path, "lock_rows", TRUE, FALSE) .OR. !MakeTransactable()
-        THROW InvalidOperationException{"Cannot open shared benchmark table"}
+    MeasureReadOperations(path, FALSE, warmups, iterations)
+    MeasureReadOperations(path, TRUE, warmups, iterations)
+    RETURN
+
+STATIC FUNCTION MeasureReadOperations(path AS STRING, shared AS LOGIC, warmups AS INT, iterations AS INT) AS VOID
+    IF !DbUseArea(TRUE, "DBFVFP", path, "lock_rows", shared, FALSE) .OR. !MakeTransactable()
+        THROW InvalidOperationException{"Cannot open benchmark table"}
     ENDIF
     IF OrdNumber("byid") == 0
         DbSetIndex(System.IO.Path.ChangeExtension(path, ".cdx"))
     ENDIF
-    FOREACH VAR operation IN <STRING>{"record", "file", "append", "transaction", "read", "scan", "join", "subquery", "seek", "concurrent"}
+    VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+    VAR mode := IIF(shared, "Shared", "Exclusive")
+    FOREACH VAR operation IN <STRING>{"read", "direct", "fields", "memo", "goto", "skip", "active", "seek", "miss", ;
+            "scan", "indexed", "join", "subquery", "concurrent", "record", "file", "append", "transaction"}
+        IF !shared .AND. operation == "concurrent"
+            EXIT
+        ENDIF
         VAR samples := List<REAL8>{}
         FOR VAR run := 1 TO warmups + iterations
+            OrdSetFocus("byid")
+            DbGoTo(1)
             VAR timer := Stopwatch.StartNew()
             IF operation == "transaction"
                 BEGIN TRANSACTION
@@ -873,6 +893,9 @@ FUNCTION VfpSharedLocksBenchmark(warmups AS INT, iterations AS INT) AS VOID
             ELSEIF operation == "scan"
                 SELECT id FROM lock_rows WHERE id > 3 INTO CURSOR measured
                 DbCloseArea()
+            ELSEIF operation == "indexed"
+                SELECT id FROM lock_rows WHERE id = 2500 INTO CURSOR measured
+                DbCloseArea()
             ELSEIF operation == "join"
                 SELECT a.id FROM lock_rows a JOIN lock_rows b ON a.id = b.id WHERE a.id < 8 INTO CURSOR measured
                 DbCloseArea()
@@ -883,6 +906,25 @@ FUNCTION VfpSharedLocksBenchmark(warmups AS INT, iterations AS INT) AS VOID
                 FOR VAR n := 1 TO 500
                     IF operation == "read"
                         FieldGet(1)
+                    ELSEIF operation == "direct"
+                        rdd:GetValue(1)
+                    ELSEIF operation == "fields"
+                        FieldGet(1)
+                        FieldGet(2)
+                    ELSEIF operation == "memo"
+                        FieldGet(3)
+                    ELSEIF operation == "goto"
+                        DbGoTo(n)
+                    ELSEIF operation == "skip"
+                        DbSkip()
+                    ELSEIF operation == "active"
+                        IF !DbSeek(n)
+                            THROW InvalidOperationException{"Missing active key"}
+                        ENDIF
+                    ELSEIF operation == "miss"
+                        IF Seek(-n, "lock_rows", "byid")
+                            THROW InvalidOperationException{"Unexpected key"}
+                        ENDIF
                     ELSEIF operation == "seek"
                         IF !Seek(n, "lock_rows", "byid")
                             THROW InvalidOperationException{"Missing benchmark key"}
@@ -892,7 +934,7 @@ FUNCTION VfpSharedLocksBenchmark(warmups AS INT, iterations AS INT) AS VOID
                             THROW InvalidOperationException{"Shared lock failed"}
                         ENDIF
                     ELSE
-                        INSERT INTO lock_rows VALUES (n)
+                        INSERT INTO lock_rows (id) VALUES (n)
                     ENDIF
                 NEXT
             ENDIF
@@ -905,8 +947,9 @@ FUNCTION VfpSharedLocksBenchmark(warmups AS INT, iterations AS INT) AS VOID
                 samples:Add(timer:Elapsed.TotalMilliseconds)
             ENDIF
         NEXT
-        Console.WriteLine(i"  Shared {operation} operations, median {SampleMedian(samples):F3} ms")
+        Console.WriteLine(i"  {mode} {operation} operations, median {SampleMedian(samples):F3} ms")
     NEXT
+    DbCloseArea()
     RETURN
 
 STATIC FUNCTION SharedReadBatch(fileName AS STRING) AS VOID

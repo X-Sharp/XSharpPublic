@@ -557,9 +557,9 @@ END CLASS
             context:Reserve(SELF:_canonicalPath, { => rdd:PublicationGate:ReserveForCommit(context, SELF:_session, SELF:_canonicalPath, rdd) })
             SELF:_journal := DbCommitJournal{} {Context := context}
             IF DbTransactionManager.TransactionDurability
-                context:RegisterDurableFile(rdd:Stream, TRUE)
+                context:RegisterDurableFile(rdd:Stream)
                 IF rdd:Memo IS FPTMemo VAR fpt .AND. fpt:IsOpen
-                    context:RegisterDurableFile(fpt:_oStream)
+                    context:RegisterDurableFile(fpt:_oStream, rdd:Stream:Name)
                 ENDIF
             ENDIF
             SELF:_isCommitting := TRUE
@@ -605,7 +605,7 @@ END CLASS
         PRIVATE METHOD PrepareIndex(context AS DbCommitContext, overlay AS CdxTransactionOverlay, bag AS CdxOrderBag) AS VOID
             SELF:_isCommitting := TRUE
             TRY
-                bag:AcquireForCommit(context)
+                bag:AcquireForCommit(context, SELF:_canonicalPath)
                 overlay:PreparedBag := bag
                 bag:PrepareTransactionView(overlay)
             FINALLY

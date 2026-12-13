@@ -81,6 +81,155 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
 
     PUBLIC CLASS TransactionConcurrencyTests
 
+        PRIVATE CONST SlotSize := 4096 AS INT
+        PRIVATE CONST RecordsStart := 3 * SlotSize AS INT
+
+        PRIVATE STATIC METHOD SignHeader(data AS BYTE[], start AS INT) AS VOID
+            VAR size := BitConverter.ToInt32(data, start + 4)
+            USING VAR sha := System.Security.Cryptography.SHA256.Create()
+            System.Array.Copy(sha:ComputeHash(data, start, size), 0, data, start + size, 32)
+            RETURN
+
+        PRIVATE STATIC METHOD PutInt(data AS BYTE[], pos AS INT, value AS INT) AS VOID
+            System.Array.Copy(BitConverter.GetBytes(value), 0, data, pos, 4)
+            RETURN
+
+        // Fixed v1.0 preparing control with GUID bytes 00..0F, generated independently.
+        [Fact];
+        PUBLIC METHOD DurableFormatReference() AS VOID
+            VAR reference := Convert.FromBase64String("WFNKQ2QAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAABAgMEBQYHCAkKCwwNDg8BAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAA3N1Scu2Zq+WdtU0r+L/5Htx7BAN5ODol/KAMwRLY")
+            VAR codec := TYPEOF(DbTransactionManager):Assembly:GetType("XSharp.RDD.JournalFormat", TRUE)
+            VAR flags := System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
+            VAR id := Guid.Parse("03020100-0504-0706-0809-0a0b0c0d0e0f")
+            USING VAR buffer := (MemoryStream)codec:GetMethod("Header", flags):Invoke(NULL, <OBJECT>{0x434A5358, id})
+            VAR writer := BinaryWriter{buffer}
+            writer:Write((INT64)1)
+            writer:Write((INT64)RecordsStart)
+            writer:Write(0)
+            writer:Write(0)
+            writer:Write(BYTE[]{32})
+            VAR bytes := (BYTE[])codec:GetMethod("Finish", flags):Invoke(NULL, <OBJECT>{buffer})
+            XunitAssert.Equal<BYTE>(reference, bytes)
+            RETURN
+
+        PRIVATE STATIC METHOD AddRecord(data AS BYTE[], kind AS INT, flags AS INT) AS BYTE[]
+            USING VAR sha := System.Security.Cryptography.SHA256.Create()
+            VAR size := IIF(kind == 1, BitConverter.ToInt32(data, RecordsStart), IIF(kind == 4, 20, 12))
+            VAR payload := BYTE[]{size}
+            IF kind == 1
+                // A valid registration repeated after before-images.
+                System.Array.Copy(data, RecordsStart + 4, payload, 0, size)
+            ELSEIF kind == 4
+                PutInt(payload, 8, Int32.MaxValue)
+            ENDIF
+            PutInt(payload, 0, kind)
+            PutInt(payload, 4, flags)
+            VAR hash := sha:ComputeHash(payload)
+            VAR pair := BYTE[]{64}
+            System.Array.Copy(data, 68, pair, 0, 32)
+            System.Array.Copy(hash, 0, pair, 32, 32)
+            VAR digest := sha:ComputeHash(pair)
+            VAR pos := (INT)BitConverter.ToInt64(data, 52)
+            VAR result := BYTE[]{pos + size + 36}
+            System.Array.Copy(data, result, pos)
+            PutInt(result, pos, size)
+            System.Array.Copy(payload, 0, result, pos + 4, size)
+            System.Array.Copy(hash, 0, result, pos + 4 + size, 32)
+            FOR VAR slot := 0 TO 2
+                VAR start := slot * SlotSize
+                PutInt(result, start + 52, result:Length)
+                PutInt(result, start + 60, BitConverter.ToInt32(data, 60) + 1)
+                System.Array.Copy(digest, 0, result, start + 68, 32)
+                SignHeader(result, start)
+            NEXT
+            RETURN result
+
+        [Fact];
+        PUBLIC METHOD DurableVersionCompatibility() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateDurablePair()
+                VAR signal := Guid.NewGuid():ToString("N")
+                USING VAR resume := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + "go"}
+                USING VAR worker := TransactionWorker{"crash-cdx.flush", signal}
+                XunitAssert.Equal(73, worker:Finish())
+                VAR path := "first_rows.dbf.xs-pending"
+                VAR data := File.ReadAllBytes(path)
+                VAR original := File.ReadAllBytes("first_rows.dbf")
+                VAR marker := "second_rows.dbf.xs-pending"
+                VAR stamp := File.ReadAllBytes(marker)
+                XunitAssert.Equal(0x434A5358, BitConverter.ToInt32(data, 0))
+                XunitAssert.Equal(0x4C4A5358, BitConverter.ToInt32(stamp, 0))
+                FOR VAR mode := 1 TO 13
+                    VAR bad := (BYTE[])data:Clone()
+                    VAR locator := (BYTE[])stamp:Clone()
+                    DO CASE
+                    CASE mode <= 4
+                        // Future major, required feature, DDL, conflicting minor.
+                        VAR field := IIF(mode == 1, 8, IIF(mode == 2, 16, IIF(mode == 3, 24, 12)))
+                        PutInt(bad, field, 2)
+                        SignHeader(bad, 0)
+                    CASE mode == 5
+                        PutInt(locator, 12, 1)
+                        SignHeader(locator, 0)
+                    CASE mode == 6
+                        bad := AddRecord(data, 300, 0)
+                    CASE mode == 7
+                        bad := AddRecord(data, 3, 1)
+                    CASE mode == 8
+                        PutInt(bad, 0, 1481856002)
+                    CASE mode == 9
+                        PutInt(locator, 44, Int32.MaxValue)
+                        SignHeader(locator, 0)
+                    CASE mode == 10
+                        bad := AddRecord(data, 1, 0)
+                    CASE mode == 11
+                        bad := AddRecord(data, 4, 0)
+                    CASE mode == 12
+                        PutInt(locator, 8, 2)
+                        SignHeader(locator, 0)
+                    OTHERWISE
+                        bad := AddRecord(data, 32768, 0)
+                    ENDCASE
+                    File.WriteAllBytes(path, bad)
+                    File.WriteAllBytes(marker, locator)
+                    XunitAssert.ThrowsAny<InvalidDataException>({ => DbTransactionManager.RecoverTable("first_rows.dbf") })
+                    XunitAssert.Equal<BYTE>(original, File.ReadAllBytes("first_rows.dbf"))
+                    XunitAssert.Equal<BYTE>(bad, File.ReadAllBytes(path))
+                    XunitAssert.Equal<BYTE>(locator, File.ReadAllBytes(marker))
+                NEXT
+                File.WriteAllBytes(marker, stamp)
+                VAR newer := AddRecord(data, 32768, 1)
+                FOR VAR slot := 0 TO 2
+                    VAR start := slot * SlotSize
+                    PutInt(newer, start + 4, 104)
+                    PutInt(newer, start + 12, 1)
+                    PutInt(newer, start + 20, 32)
+                    PutInt(newer, start + 100, 12345)
+                    SignHeader(newer, start)
+                NEXT
+                File.WriteAllBytes(path, newer)
+                FOREACH VAR sidecar IN Directory.GetFiles(Environment.CurrentDirectory, "*.xs-pending")
+                    IF !String.Equals(System.IO.Path.GetFileName(sidecar), path, StringComparison.OrdinalIgnoreCase)
+                        VAR bytes := File.ReadAllBytes(sidecar)
+                        PutInt(bytes, 12, 1)
+                        PutInt(bytes, 20, 32)
+                        SignHeader(bytes, 0)
+                        File.WriteAllBytes(sidecar, bytes)
+                    ENDIF
+                NEXT
+                USING VAR interrupted := TransactionWorker{"crash-Restored.flushed", signal}
+                XunitAssert.Equal(73, interrupted:Finish())
+                VAR restored := File.ReadAllBytes(path)
+                XunitAssert.Equal(1, BitConverter.ToInt32(restored, 12))
+                XunitAssert.Equal(12345, BitConverter.ToInt32(restored, 100))
+                DbTransactionManager.RecoverTable("second_rows.dbf")
+                XunitAssert.Empty(Directory.GetFiles(Environment.CurrentDirectory, "*.xs-pending"))
+                USE first_rows SHARED
+                XunitAssert.True(Seek(1, "first_rows", "byid"))
+                XunitAssert.Equal("original", (STRING)FieldGet(2))
+            }, FALSE)
+            RETURN
+
         PRIVATE STATIC METHOD CheckJournalDamage() AS VOID
             VAR path := System.IO.Path.Combine(Environment.CurrentDirectory, "first_rows.dbf.xs-pending")
             VAR data := File.ReadAllBytes(path)
@@ -94,39 +243,37 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     DO CASE
                     CASE mode == 1
                         bad[1] := 0
-                        bad[4097] := 0
+                        bad[SlotSize + 1] := 0
                     CASE mode == 2
                         System.Array.Resize<BYTE>(REF bad, bad:Length - 1)
                     CASE mode == 3
                         // A single valid newer generation must prevent fallback.
-                        System.Array.Copy(BitConverter.GetBytes(BitConverter.ToInt64(bad, 4) + 1L), 0, bad, 4, 8)
-                        USING VAR sha := System.Security.Cryptography.SHA256.Create()
-                        System.Array.Copy(sha:ComputeHash(bad, 0, 76), 0, bad, 76, 32)
+                        System.Array.Copy(BitConverter.GetBytes(BitConverter.ToInt64(bad, 44) + 1L), 0, bad, 44, 8)
+                        SignHeader(bad, 0)
                     CASE mode == 4
                         File.WriteAllBytes(marker, Guid.NewGuid():ToByteArray())
                     CASE mode == 5
-                        bad[12289] := 255
-                        bad[12290] := 255
-                        bad[12291] := 255
-                        bad[12292] := 127
+                        bad[RecordsStart + 1] := 255
+                        bad[RecordsStart + 2] := 255
+                        bad[RecordsStart + 3] := 255
+                        bad[RecordsStart + 4] := 127
                     CASE mode == 6
                         // Reorder two individually valid participant frames.
-                        VAR first := BitConverter.ToInt32(data, 12288) + 36
-                        VAR second := BitConverter.ToInt32(data, 12288 + first) + 36
-                        System.Array.Copy(data, 12288 + first, bad, 12288, second)
-                        System.Array.Copy(data, 12288, bad, 12288 + second, first)
+                        VAR first := BitConverter.ToInt32(data, RecordsStart) + 36
+                        VAR second := BitConverter.ToInt32(data, RecordsStart + first) + 36
+                        System.Array.Copy(data, RecordsStart + first, bad, RecordsStart, second)
+                        System.Array.Copy(data, RecordsStart, bad, RecordsStart + second, first)
                     CASE mode == 7
-                        System.Array.Resize<BYTE>(REF bad, 4096)
+                        System.Array.Resize<BYTE>(REF bad, SlotSize)
                     OTHERWISE
                         // Keep the control checksums valid while altering the entry
                         // count, complete digest or transaction identity.
-                        VAR fieldOffset := IIF(mode == 8, 20, IIF(mode == 9, 44, 28))
-                        USING VAR hasher := System.Security.Cryptography.SHA256.Create()
+                        VAR fieldOffset := IIF(mode == 8, 60, IIF(mode == 9, 68, 28))
                         FOR VAR slot := 0 TO IIF(mode == 10, 0, 2)
-                            VAR start := slot * 4096
+                            VAR start := slot * SlotSize
                             VAR pos := start + fieldOffset + 1
                             bad[pos] := (BYTE)(255 - bad[pos])
-                            System.Array.Copy(hasher:ComputeHash(bad, start, 76), 0, bad, start + 76, 32)
+                            SignHeader(bad, start)
                         NEXT
                     ENDCASE
                     File.WriteAllBytes(path, bad)
@@ -141,7 +288,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 File.WriteAllBytes(path, data)
             END TRY
             // Two matching independent copies remain sufficient.
-            data[8193] := 0
+            data[2 * SlotSize + 1] := 0
             File.WriteAllBytes(path, data)
             RETURN
 

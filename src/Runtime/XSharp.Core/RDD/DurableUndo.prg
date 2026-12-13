@@ -10,10 +10,10 @@ USING Microsoft.Win32.SafeHandles
 BEGIN NAMESPACE XSharp.RDD
 
 INTERNAL ENUM JournalPhase
-    MEMBER Preparing
-    MEMBER Publishing
-    MEMBER Committed
-    MEMBER Restored
+    MEMBER Preparing := 0
+    MEMBER Publishing := 1
+    MEMBER Committed := 2
+    MEMBER Restored := 3
 END ENUM
 
 // One coordinator per transaction. Three independently checksummed control copies
@@ -25,9 +25,8 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         _probe := callback
         RETURN
 
-    PRIVATE CONST Sector := 4096 AS INT
-    PRIVATE CONST StartOffset := 12288 AS INT
-    PRIVATE CONST Magic := 1481856002 AS INT
+    PRIVATE CONST StartOffset := 3 * JournalFormat.Sector AS INT
+    PRIVATE _header AS BYTE[]
     PRIVATE INITONLY _volume AS STRING
     PRIVATE _log AS FileStream
     PRIVATE INITONLY _owner AS STRING
@@ -36,12 +35,10 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
     PRIVATE _installed AS LOGIC
     PRIVATE INITONLY _members := List<STRING>{} AS List<STRING>
     PRIVATE INITONLY _tables := List<STRING>{} AS List<STRING>
-    PRIVATE INITONLY _streams := Dictionary<FileStream, UINT64>{} AS Dictionary<FileStream, UINT64>
+    PRIVATE INITONLY _streams := Dictionary<FileStream, INT>{} AS Dictionary<FileStream, INT>
     PRIVATE INITONLY _extended := HashSet<FileStream>{} AS HashSet<FileStream>
     PRIVATE _generation AS INT64
     PRIVATE _end := (INT64)StartOffset AS INT64
-    PRIVATE CONST ControlSize := 76 AS INT
-    PRIVATE CONST MaxFrame := 16777216 AS INT
     PRIVATE _id AS Guid
     PRIVATE _count AS INT
     PRIVATE _phase AS JournalPhase
@@ -116,16 +113,12 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
 
     // A locator authorizes exactly one local file in one sealed manifest.
     PRIVATE METHOD Locator(full AS STRING) AS BYTE[]
-        USING VAR buffer := MemoryStream{}
+        USING VAR buffer := JournalFormat.Header(JournalFormat.Locator, SELF:_id)
         VAR writer := BinaryWriter{buffer}
-        writer:Write(Magic)
-        writer:Write(SELF:_tables:First())
-        writer:Write(full)
-        writer:Write(SELF:_id:ToByteArray())
+        JournalFormat.WritePath(writer, SELF:_tables:First())
+        JournalFormat.WritePath(writer, full)
         writer:Write(SELF:_manifest)
-        USING VAR sha := SHA256.Create()
-        writer:Write(sha:ComputeHash(buffer:ToArray()))
-        RETURN buffer:ToArray()
+        RETURN JournalFormat.Finish(buffer)
 
     INTERNAL STATIC METHOD RecoverTable(full AS STRING) AS VOID
         VAR name := full + Suffix
@@ -139,21 +132,17 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         LOCAL owner := full AS STRING
         BEGIN USING VAR source := FileStream{name, FileMode.Open, FileAccess.Read, FileShare.Read}
             Identity(source)
-            IF source:Length < StartOffset
-                VAR reader := BinaryReader{source}
-                IF source:Length < 86 .OR. reader:ReadInt32() != Magic
-                    THROW InvalidDataException{"Invalid transaction marker " + name}
-                ENDIF
+            IF source:Length < 4
+                THROW InvalidDataException{"Truncated journal " + name}
+            ENDIF
+            VAR signature := BinaryReader{source}:ReadInt32()
+            IF signature == 1481856002 .OR. signature == 1481856001 .OR. source:Length == 16
+                THROW InvalidDataException{"Pre-production journal, recover with the originating runtime before upgrading " + name}
+            ENDIF
+            IF signature == JournalFormat.Locator
                 source:Position := 0
-                VAR payload := reader:ReadBytes((INT)source:Length - 32)
-                USING VAR sha := SHA256.Create()
-                IF !sha:ComputeHash(payload):SequenceEqual(reader:ReadBytes(32))
-                    THROW InvalidDataException{"Corrupt transaction marker " + name}
-                ENDIF
-                source:Position := 4
-                owner := reader:ReadString()
+                owner := JournalFormat.ReadLocator(source, full, NULL, NULL)
                 IF !owner:StartsWith(root, StringComparison.OrdinalIgnoreCase) .OR. ;
-                        !String.Equals(reader:ReadString(), full, StringComparison.OrdinalIgnoreCase) .OR. ;
                         !String.Equals(Path.GetExtension(owner), ".dbf", StringComparison.OrdinalIgnoreCase)
                     THROW InvalidDataException{"Invalid coordinator for " + name}
                 ENDIF
@@ -168,23 +157,23 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
 
     // Never use an older majority if there is evidence of a newer decision.
     PRIVATE METHOD ReadControl() AS VOID
-        VAR reader := BinaryReader{SELF:_log}
-        USING VAR sha := SHA256.Create()
         LOCAL latest := 0L AS INT64
         LOCAL copies := 0 AS INT
         LOCAL winner := NULL AS BYTE[]
         FOR VAR slot := 0 TO 2
-            SELF:_log:Position := slot * Sector
-            VAR data := reader:ReadBytes(ControlSize)
-            IF data:Length != ControlSize .OR. !sha:ComputeHash(data):SequenceEqual(reader:ReadBytes(32))
+            SELF:_log:Position := slot * JournalFormat.Sector
+            VAR data := JournalFormat.ReadHeader(SELF:_log, FALSE, SELF:_owner + Suffix)
+            IF data == NULL
                 LOOP
             ENDIF
-            IF BitConverter.ToInt32(data, 0) != Magic
-                THROW SELF:Invalid("Unknown journal signature")
+            IF SELF:_header != NULL .AND. (!SELF:_header:Take(44):SequenceEqual(data:Take(44)) .OR. ;
+                    !SELF:_header:Skip(JournalFormat.ControlSize):SequenceEqual(data:Skip(JournalFormat.ControlSize)))
+                THROW SELF:Invalid("Conflicting journal headers")
             ENDIF
-            VAR serial := BitConverter.ToInt64(data, 4)
+            SELF:_header := data
+            VAR serial := BitConverter.ToInt64(data, 44)
             VAR transactionId := Guid{data:Skip(28):Take(16):ToArray()}
-            IF transactionId == Guid.Empty .OR. (SELF:_id != Guid.Empty .AND. transactionId != SELF:_id)
+            IF serial <= 0 .OR. transactionId == Guid.Empty .OR. (SELF:_id != Guid.Empty .AND. transactionId != SELF:_id)
                 THROW SELF:Invalid("Conflicting transaction identifiers")
             ENDIF
             SELF:_id := transactionId
@@ -203,10 +192,10 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
             THROW SELF:Invalid("Cannot establish latest transaction state")
         ENDIF
         SELF:_generation := latest
-        SELF:_end := BitConverter.ToInt64(winner, 12)
-        SELF:_count := BitConverter.ToInt32(winner, 20)
-        SELF:_phase := (JournalPhase)BitConverter.ToInt32(winner, 24)
-        SELF:_digest := winner:Skip(44):ToArray()
+        SELF:_end := BitConverter.ToInt64(winner, 52)
+        SELF:_count := BitConverter.ToInt32(winner, 60)
+        SELF:_phase := (JournalPhase)BitConverter.ToInt32(winner, 64)
+        SELF:_digest := winner:Skip(68):Take(32):ToArray()
         IF SELF:_end < StartOffset .OR. SELF:_end > SELF:_log:Length .OR. SELF:_count < 0 .OR. ;
                 !Enum.IsDefined(TYPEOF(JournalPhase), SELF:_phase)
             THROW SELF:Invalid("Invalid control fields")
@@ -214,21 +203,25 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         RETURN
 
     PRIVATE METHOD Control(phase AS JournalPhase) AS VOID
-        USING VAR buffer := MemoryStream{}
+        USING VAR buffer := JournalFormat.Header(JournalFormat.Coordinator, SELF:_id)
+        IF SELF:_header != NULL
+            buffer:Position := 0
+            buffer:Write(SELF:_header, 0, SELF:_header:Length)
+            buffer:Position := 44
+        ENDIF
         VAR writer := BinaryWriter{buffer}
         SELF:_generation++
-        writer:Write(Magic)
         writer:Write(SELF:_generation)
         writer:Write(SELF:_end)
         writer:Write(SELF:_count)
         writer:Write((INT)phase)
-        writer:Write(SELF:_id:ToByteArray())
         writer:Write(SELF:_digest)
-        USING VAR sha := SHA256.Create()
-        writer:Write(sha:ComputeHash(buffer:ToArray()))
-        VAR bytes := buffer:ToArray()
+        VAR bytes := JournalFormat.Finish(buffer)
+        IF SELF:_header == NULL
+            SELF:_header := bytes:Take(JournalFormat.ControlSize):ToArray()
+        ENDIF
         FOR VAR slot := 0 TO 2
-            SELF:_log:Position := slot * Sector
+            SELF:_log:Position := slot * JournalFormat.Sector
             SELF:_log:Write(bytes, 0, bytes:Length)
             IF _probe != NULL
                 SELF:_log:Flush(FALSE)
@@ -242,21 +235,15 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD Chain(sha AS SHA256, previous AS BYTE[], checksum AS BYTE[]) AS BYTE[]
-        VAR pair := BYTE[]{64}
-        Buffer.BlockCopy(previous, 0, pair, 0, 32)
-        Buffer.BlockCopy(checksum, 0, pair, 32, 32)
-        RETURN sha:ComputeHash(pair)
-
-    INTERNAL METHOD Begin(paths AS IEnumerable<STRING>, files AS IEnumerable<FileStream>) AS VOID
+    INTERNAL METHOD Begin(paths AS IEnumerable<STRING>, files AS Dictionary<FileStream, STRING>) AS VOID
         SELF:Initializing := TRUE
         VAR unique := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
-        FOREACH VAR stream IN files
+        FOREACH VAR stream IN files:Keys
             SELF:Validate(stream:Name)
             IF !unique:Add(stream:Name) .OR. File.Exists(stream:Name + Suffix)
                 THROW IOException{"Duplicate or pending transaction file " + stream:Name}
             ENDIF
-            SELF:_streams[stream] := Identity(stream)
+            SELF:_streams[stream] := SELF:_streams:Count + 1
             IF !String.Equals(stream:Name, SELF:_owner, StringComparison.OrdinalIgnoreCase)
                 SELF:_members:Add(stream:Name)
             ENDIF
@@ -265,13 +252,24 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         _probe?:Invoke("initialize")
         SELF:_log:SetLength(StartOffset)
         SELF:Control(JournalPhase.Preparing)
-        FOREACH VAR item IN paths
-            VAR full := item
-            SELF:Append(full, 0, -1, 0, NULL)
-            SELF:_tables:Add(full)
-        NEXT
-        FOREACH VAR stream IN files
-            SELF:Append(stream:Name, SELF:_streams[stream], -2, 0, NULL)
+        SELF:_tables:AddRange(paths)
+        VAR owners := Dictionary<STRING, INT>{StringComparer.OrdinalIgnoreCase}
+        FOREACH VAR stream IN files:Keys:OrderBy({file => files[file] != NULL}):ThenBy({file => file:Name}, StringComparer.OrdinalIgnoreCase)
+            VAR number := SELF:_streams[stream]
+            VAR table := files[stream] == NULL
+            IF table
+                owners:Add(stream:Name, number)
+            ENDIF
+            VAR owner := IIF(table, number, owners[files[stream]])
+            USING VAR record := MemoryStream{}
+            VAR writer := BinaryWriter{record}
+            writer:Write((INT)IIF(table, JournalRecord.TableFile, JournalRecord.AuxiliaryFile))
+            writer:Write(0)
+            writer:Write(number)
+            writer:Write(owner)
+            writer:Write(Identity(stream))
+            JournalFormat.WritePath(writer, stream:Name:Substring(SELF:_volume:Length))
+            SELF:Append(record:ToArray())
         NEXT
         Sync(SELF:_log)
         SELF:Control(JournalPhase.Preparing)
@@ -305,18 +303,8 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         FlushCount++
         RETURN
 
-    PRIVATE METHOD Append(full AS STRING, id AS UINT64, original AS INT64, offset AS INT64, bytes AS BYTE[]) AS VOID
-        USING VAR buffer := MemoryStream{}
-        VAR writer := BinaryWriter{buffer}
-        writer:Write(full:Substring(SELF:_volume:Length))
-        writer:Write(id)
-        writer:Write(original)
-        writer:Write(offset)
-        IF bytes != NULL
-            writer:Write(bytes)
-        ENDIF
-        VAR data := buffer:ToArray()
-        IF data:Length > MaxFrame
+    PRIVATE METHOD Append(data AS BYTE[]) AS VOID
+        IF data:Length > JournalFormat.MaxFrame
             THROW SELF:Invalid("Journal frame too large")
         ENDIF
         VAR dest := BinaryWriter{SELF:_log}
@@ -328,7 +316,7 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         VAR checksum := sha:ComputeHash(data)
         _probe?:Invoke("append.checksum")
         dest:Write(checksum)
-        SELF:_digest := Chain(sha, SELF:_digest, checksum)
+        SELF:_digest := JournalFormat.Chain(sha, SELF:_digest, checksum)
         SELF:_count++
         SELF:_end := SELF:_log:Position
         RETURN
@@ -345,7 +333,17 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         ENDIF
         // A single saved length covers all appends past the original EOF.
         IF bytes != NULL .OR. SELF:_extended:Add(stream)
-            SELF:Append(stream:Name, id, stream:Length, offset, bytes)
+            USING VAR record := MemoryStream{}
+            VAR writer := BinaryWriter{record}
+            writer:Write((INT)IIF(bytes == NULL, JournalRecord.OriginalLength, JournalRecord.BeforeImage))
+            writer:Write(0)
+            writer:Write(id)
+            writer:Write(stream:Length)
+            IF bytes != NULL
+                writer:Write(offset)
+                writer:Write(bytes)
+            ENDIF
+            SELF:Append(record:ToArray())
         ENDIF
         RETURN
 
@@ -388,7 +386,7 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
                     SELF:_generation < expectedGeneration - 1 .OR. SELF:_generation > expectedGeneration
                 THROW SELF:Invalid("Inconsistent commit decision")
             ENDIF
-            SELF:VerifyEntries(NULL)
+            SELF:VerifyEntries(NULL, NULL)
             FOREACH VAR full IN SELF:_members
                 SELF:CheckMarker(full, TRUE)
             NEXT
@@ -416,8 +414,8 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         END TRY
         USING VAR source := FileStream{marker, FileMode.Open, FileAccess.Read, FileShare.Read}
         Identity(source)
-        VAR expected := SELF:Locator(full)
-        IF source:Length != expected:Length .OR. !BinaryReader{source}:ReadBytes(expected:Length):SequenceEqual(expected)
+        VAR owner := JournalFormat.ReadLocator(source, full, SELF:_header, SELF:_manifest)
+        IF !String.Equals(owner, SELF:_owner, StringComparison.OrdinalIgnoreCase)
             THROW SELF:Invalid("Wrong transaction marker " + marker)
         ENDIF
         RETURN TRUE
@@ -475,18 +473,22 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
 
     // Each digest includes all preceding frame hashes. Unsealed trailing
     // writes are never replayed and may be discarded after recovery.
-    PRIVATE METHOD VerifyEntries(visit AS Action<STRING, UINT64, INT64, INT64, INT64, INT>) AS VOID
+    PRIVATE METHOD VerifyEntries(files AS Dictionary<STRING, UINT64>, entries AS Stack<Tuple<STRING, INT64, INT64, INT64, INT>>) AS VOID
         VAR reader := BinaryReader{SELF:_log}
         USING VAR sha := SHA256.Create()
         VAR digest := BYTE[]{32}
-        VAR files := Dictionary<STRING, UINT64>{StringComparer.OrdinalIgnoreCase}
-        VAR tables := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        VAR names := Dictionary<INT, STRING>{}
+        VAR paths := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        VAR tables := HashSet<INT>{}
         LOCAL count := 0 AS INT
         LOCAL images := FALSE AS LOGIC
         SELF:_log:Position := StartOffset
         DO WHILE SELF:_log:Position < SELF:_end
+            IF SELF:_end - SELF:_log:Position < 44 .OR. count >= SELF:_count
+                THROW SELF:Invalid("Truncated or excess record")
+            ENDIF
             VAR size := reader:ReadInt32()
-            IF size < 25 .OR. size > MaxFrame .OR. size > SELF:_end - SELF:_log:Position - 32
+            IF size < 8 .OR. size > JournalFormat.MaxFrame .OR. size > SELF:_end - SELF:_log:Position - 32
                 THROW SELF:Invalid("Invalid frame length")
             ENDIF
             VAR start := SELF:_log:Position
@@ -495,41 +497,69 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
             IF !checksum:SequenceEqual(reader:ReadBytes(32))
                 THROW SELF:Invalid("Corrupt journal entry")
             ENDIF
-            digest := Chain(sha, digest, checksum)
+            digest := JournalFormat.Chain(sha, digest, checksum)
             count++
             USING VAR buffer := MemoryStream{data}
             VAR item := BinaryReader{buffer}
-            VAR relative := item:ReadString()
-            VAR full := Path.GetFullPath(Path.Combine(SELF:_volume, relative))
-            IF Path.IsPathRooted(relative) .OR. !full:StartsWith(SELF:_volume, StringComparison.OrdinalIgnoreCase) .OR. ;
-                    full:Substring(SELF:_volume:Length) != relative .OR. relative:Contains(":")
-                THROW SELF:Invalid("Unsafe journal path " + relative)
+            VAR kind := (JournalRecord)item:ReadInt32()
+            VAR flags := item:ReadInt32()
+            IF flags == 1 .AND. (INT)kind >= 32768
+                LOOP // Optional metadata remains covered by the sealed digest.
             ENDIF
-            VAR id := item:ReadUInt64()
-            VAR original := item:ReadInt64()
-            VAR offset := item:ReadInt64()
-            VAR length := (INT)(size - buffer:Position)
-            IF original == -1
-                IF files:Count != 0 .OR. id != 0 .OR. offset != 0 .OR. length != 0 .OR. !tables:Add(full)
-                    THROW SELF:Invalid("Invalid participant " + full)
+            IF flags != 0 .OR. size < 12
+                THROW SELF:Invalid("Invalid record flags or length")
+            ENDIF
+            VAR number := item:ReadInt32()
+            IF kind == JournalRecord.TableFile .OR. kind == JournalRecord.AuxiliaryFile
+                IF images .OR. size < 29 .OR. number <= 0 .OR. names:ContainsKey(number)
+                    THROW SELF:Invalid("Invalid file registration")
                 ENDIF
-            ELSEIF original == -2
-                IF images .OR. id == 0 .OR. offset != 0 .OR. length != 0 .OR. files:ContainsKey(full)
-                    THROW SELF:Invalid("Invalid file registration " + full)
+                VAR owner := item:ReadInt32()
+                VAR identity := item:ReadUInt64()
+                VAR relative := JournalFormat.ReadPath(item, SELF:_owner)
+                VAR full := Path.GetFullPath(Path.Combine(SELF:_volume, relative))
+                IF Path.IsPathRooted(relative) .OR. !full:StartsWith(SELF:_volume, StringComparison.OrdinalIgnoreCase) .OR. ;
+                        full:Substring(SELF:_volume:Length) != relative .OR. relative:Contains(":") .OR. ;
+                        buffer:Position != size .OR. identity == 0 .OR. !paths:Add(full)
+                    THROW SELF:Invalid("Invalid transaction file " + relative)
                 ENDIF
-                files:Add(full, id)
+                IF kind == JournalRecord.TableFile
+                    IF owner != number .OR. tables:Count != names:Count
+                        THROW SELF:Invalid("Invalid table registration")
+                    ENDIF
+                    tables:Add(number)
+                    IF files != NULL
+                        SELF:_tables:Add(full)
+                    ENDIF
+                ELSEIF !tables:Contains(owner)
+                    THROW SELF:Invalid("Unknown table owner")
+                ENDIF
+                names:Add(number, full)
+                IF files != NULL
+                    files:Add(full, identity)
+                    IF !String.Equals(full, SELF:_owner, StringComparison.OrdinalIgnoreCase)
+                        SELF:_members:Add(full)
+                    ENDIF
+                ENDIF
                 SELF:_manifest := digest
             ELSE
                 images := TRUE
-                IF !files:TryGetValue(full, OUT VAR registered) .OR. registered != id .OR. offset < 0 .OR. original < 0 .OR. ;
-                        (length > 0 .AND. offset > original - length)
-                    THROW SELF:Invalid("Invalid restore target " + full)
+                IF !(kind == JournalRecord.BeforeImage .AND. size > 28 .OR. kind == JournalRecord.OriginalLength .AND. size == 20)
+                    THROW SELF:Invalid("Unsupported or malformed journal record " + kind:ToString())
                 ENDIF
+                IF !names:TryGetValue(number, OUT VAR target)
+                    THROW SELF:Invalid("Unknown file number")
+                ENDIF
+                VAR original := item:ReadInt64()
+                VAR offset := IIF(kind == JournalRecord.BeforeImage, item:ReadInt64(), 0L)
+                VAR length := (INT)(size - buffer:Position)
+                IF original < length .OR. offset < 0 .OR. offset > original - length
+                    THROW SELF:Invalid("Invalid restore target " + target)
+                ENDIF
+                entries?:Push(Tuple.Create(target, original, offset, start + buffer:Position, length))
             ENDIF
-            visit?:Invoke(full, id, original, offset, start + buffer:Position, length)
         ENDDO
-        IF count != SELF:_count .OR. !digest:SequenceEqual(SELF:_digest) .OR. ;
-                (SELF:_phase != JournalPhase.Preparing .AND. (tables:Count == 0 .OR. !tables:IsSubsetOf(files:Keys)))
+        IF count != SELF:_count .OR. !digest:SequenceEqual(SELF:_digest) .OR. tables:Count == 0
             THROW SELF:Invalid("Incomplete transaction journal")
         ENDIF
         RETURN
@@ -543,18 +573,7 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         VAR undo := SELF:_phase == JournalPhase.Publishing
         VAR files := Dictionary<STRING, UINT64>{StringComparer.OrdinalIgnoreCase}
         TRY
-            SELF:VerifyEntries({full, id, original, offset, start, length =>
-                IF original == -1
-                    SELF:_tables:Add(full)
-                ELSEIF original == -2
-                    files:Add(full, id)
-                    IF !String.Equals(full, SELF:_owner, StringComparison.OrdinalIgnoreCase)
-                        SELF:_members:Add(full)
-                    ENDIF
-                ELSEIF undo
-                    entries:Push(Tuple.Create(full, original, offset, start, length))
-                ENDIF
-            })
+            SELF:VerifyEntries(files, IIF(undo, entries, NULL))
             IF SELF:_tables:Count == 0 .OR. !String.Equals(SELF:_tables:First(), SELF:_owner, StringComparison.OrdinalIgnoreCase) .OR. ;
                     !SELF:_tables:Contains(trigger, StringComparer.OrdinalIgnoreCase) .OR. !files:ContainsKey(SELF:_owner)
                 THROW SELF:Invalid("Wrong journal owner or participant")

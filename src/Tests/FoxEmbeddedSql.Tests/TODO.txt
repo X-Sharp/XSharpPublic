@@ -27,5 +27,7 @@
 [P2][TXN] Milestone 2: Integrate buffering with transactions, conflict detection, nested rollback and SQL WITH (BUFFERING ...).
 [P3][TXN][X#] Extend explicit MAKETRANSACTABLE() support to DBF, DBFFPT and DBFCDX while preserving existing behavior by default.
 [P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.
-[P2][TXN] Extend durable recovery to standalone DDL and catalog replacement.
+[P1][TXN] Harden recovery during concurrent cleanup, orphan staging, file replacement, storage faults and DDL access to pending tables.
+[P1][TXN] Extend durable recovery to standalone CREATE, ALTER, DROP, SELECT INTO TABLE and catalog replacement.
+[P1][TXN] Certify released journal fixtures across runtime versions and .NET targets before freezing the format.
 [P2][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.

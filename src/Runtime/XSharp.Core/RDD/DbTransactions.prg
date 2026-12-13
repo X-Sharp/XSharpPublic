@@ -118,17 +118,17 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL Journal AS DurableUndo
 
         PRIVATE _writers AS List<STRING>
-        PRIVATE _files AS List<FileStream>
+        PRIVATE _files AS Dictionary<FileStream, STRING>
 
-        PUBLIC METHOD RegisterDurableFile(stream AS FileStream, table := FALSE AS LOGIC) AS VOID
+        PUBLIC METHOD RegisterDurableFile(stream AS FileStream, owner := NULL AS STRING) AS VOID
             IF SELF:_files == NULL
-                SELF:_files := List<FileStream>{}
+                SELF:_files := Dictionary<FileStream, STRING>{}
                 SELF:_writers := List<STRING>{}
             ENDIF
-            IF table
+            IF owner == NULL
                 SELF:_writers:Add(stream:Name)
             ENDIF
-            SELF:_files:Add(stream)
+            SELF:_files:Add(stream, owner)
             RETURN
 
         PUBLIC METHOD SealDurable() AS VOID

@@ -438,9 +438,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN 0u
 
-        INTERNAL METHOD AcquireForCommit(context AS DbCommitContext, writable := TRUE AS LOGIC) AS VOID
-            IF writable .AND. DbTransactionManager.TransactionDurability
-                context:RegisterDurableFile(SELF:_stream)
+        INTERNAL METHOD AcquireForCommit(context AS DbCommitContext, owner AS STRING) AS VOID
+            IF owner != NULL .AND. DbTransactionManager.TransactionDurability
+                context:RegisterDurableFile(SELF:_stream, owner)
             ENDIF
             SELF:AcquireCommitXLock()
             context:OnRelease({ =>

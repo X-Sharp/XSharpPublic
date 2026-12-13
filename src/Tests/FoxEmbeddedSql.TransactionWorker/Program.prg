@@ -43,7 +43,7 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
             ENDIF
         }
         durable:GetMethod("SetProbe", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static):Invoke(NULL, <OBJECT>{onStep})
-        IF role == "crash-recover" .OR. role == "pause-recovery"
+        IF role == "crash-recover" .OR. role == "crash-Restored.flushed" .OR. role == "pause-recovery"
             DbTransactionManager.RecoverTable("first_rows.dbf")
             RETURN IIF(role == "pause-recovery", 0, 1)
         ENDIF

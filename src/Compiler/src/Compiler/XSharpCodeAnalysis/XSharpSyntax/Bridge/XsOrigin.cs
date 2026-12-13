@@ -156,6 +156,12 @@ namespace XSharp.Syntax.Bridge
         /// context (<see cref="Node"/>) is its child.
         /// </summary>
         Member,
+
+        /// <summary>
+        /// The <c>expressionList</c> of a single line accessor (<c>SET a := x, b := y</c>, <c>ADD ...</c>): keyed by the accessor,
+        /// because the expressions are a separated list without a node of their own.
+        /// </summary>
+        ExpressionList,
     }
 
     /// <summary>
@@ -189,6 +195,10 @@ namespace XSharp.Syntax.Bridge
         /// <summary>The stream token of a token of the node; null for an absent token.</summary>
         internal IToken? Token(SyntaxToken token)
             => token.Node == null || token.IsMissing ? null : _table.Token(OrdinalAt(token.FullSpan.Start));
+
+        /// <summary>The second stream token of a merged tree token (the second '>' of RSHIFT), null for an absent token.</summary>
+        internal IToken? SecondToken(SyntaxToken token)
+            => token.Node == null || token.IsMissing ? null : _table.Token(OrdinalAt(token.FullSpan.Start) + 1);
 
         /// <summary>The context the bridge built for a child node of the node.</summary>
         internal T Context<T>(SyntaxNode child, XsRole role = XsRole.Node) where T : XSharpParserRuleContext

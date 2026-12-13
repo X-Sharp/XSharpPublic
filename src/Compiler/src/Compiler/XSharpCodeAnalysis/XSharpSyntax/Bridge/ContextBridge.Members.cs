@@ -272,32 +272,35 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.Operator_Context Operator(ParserRuleContext parent, OperatorDeclarationSyntax o)
         {
-            var ctx = Enter<XP.Operator_Context>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.Operator_Context>(parent), o, at), o, at);
             ctx.Attributes = Attributes(ctx, o.AttributeLists);
             if (o.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.OperatorModifiersContext>(ctx, o.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.OperatorModifiersContext>(ctx, o.Modifiers), o, at), o, at, XsRole.Modifiers);
             }
             ctx.o1 = Match(ctx, o.OperatorKeyword);
             int op = TypeOf(o.OperatorToken);
+            // the operator's token context, registered by the operator token (>> is one token of the new tree, two of ANTLR)
+            int opAt = _pos;
             if (op == XSharpLexer.IMPLICIT || op == XSharpLexer.EXPLICIT)
             {
                 var c = Enter<XP.ConversionOpsContext>(ctx);
                 c.Token = Match(c, o.OperatorToken);
-                ctx.Conversion = Exit(c);
+                ctx.Conversion = Child(Exit(c), o.OperatorToken, opAt);
             }
             else if ((XsSyntaxKind)o.OperatorToken.RawKind == XsSyntaxKind.RSHIFT)
             {
                 var c = Enter<XP.OverloadedOpsContext>(ctx);
                 c.Token = MatchPairFirst(c, o.OperatorToken);
-                ctx.Operation = Exit(c);
+                ctx.Operation = Child(Exit(c), o.OperatorToken, opAt);
                 ctx.Gt = MatchPairSecond(ctx);
             }
             else
             {
                 var c = Enter<XP.OverloadedOpsContext>(ctx);
                 c.Token = Match(c, o.OperatorToken);
-                ctx.Operation = Exit(c);
+                ctx.Operation = Child(Exit(c), o.OperatorToken, opAt);
             }
             if (Present(o.SecondGreaterThanToken))
             {
@@ -307,15 +310,15 @@ namespace XSharp.Syntax.Bridge
             if (Present(o.AsKeyword))
             {
                 Match(ctx, o.AsKeyword);
-                ctx.Type = Datatype(ctx, o.ReturnType!);
+                ctx.Type = ChildDatatype(ctx, o.ReturnType!);
             }
             if (o.ExpressionBody != null)
             {
                 Match(ctx, o.ExpressionBody.ArrowToken);
-                ctx.ExpressionBody = Expr(ctx, o.ExpressionBody.Expression);
+                ctx.ExpressionBody = ChildExpr(ctx, o.ExpressionBody.Expression);
             }
-            ctx.end = Eos(ctx, o.Eos);
-            ctx.StmtBlk = StatementBlock(ctx, o.Body);
+            ctx.end = ChildEos(ctx, o.Eos);
+            ctx.StmtBlk = ChildBlock(ctx, o.Body);
             if (o.End != null)
             {
                 Match(ctx, o.End.EndKeyword);
@@ -331,30 +334,36 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.Event_Context Event(ParserRuleContext parent, EventDeclarationSyntax e)
         {
-            var ctx = Enter<XP.Event_Context>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.Event_Context>(parent), e, at), e, at);
             ctx.Attributes = Attributes(ctx, e.AttributeLists);
             if (e.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.MemberModifiersContext>(ctx, e.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.MemberModifiersContext>(ctx, e.Modifiers), e, at), e, at, XsRole.Modifiers);
             }
             ctx.E = Match(ctx, e.EventKeyword);
-            ctx.ExplicitIface = ExplicitIface(ctx, e.ExplicitInterface);
-            ctx.Id = Identifier(ctx, e.Identifier);
+            if (e.ExplicitInterface != null)
+            {
+                int ifaceAt = _pos;
+                ctx.ExplicitIface = Child(ExplicitIface(ctx, e.ExplicitInterface)!, e.ExplicitInterface, ifaceAt);
+            }
+            ctx.Id = ChildIdentifier(ctx, e.Identifier);
             if (Present(e.AsKeyword))
             {
                 Match(ctx, e.AsKeyword);
-                ctx.Type = Datatype(ctx, e.Type!);
+                ctx.Type = ChildDatatype(ctx, e.Type!);
             }
             if (e.Accessors.Count == 0)
             {
                 foreach (var acc in e.LineAccessors)
                 {
                     // eventLineAccessor: Attributes? Modifiers=accessorModifiers? Key=(ADD|REMOVE) ExprList=expressionList?
-                    var a = Enter<XP.EventLineAccessorContext>(ctx);
+                    int accAt = _pos;
+                    var a = Child(Origin(Enter<XP.EventLineAccessorContext>(ctx), acc, accAt), acc, accAt);
                     a.Attributes = Attributes(a, acc.AttributeLists);
                     if (acc.Modifiers.Count > 0)
                     {
-                        a.Modifiers = TokenSet<XP.AccessorModifiersContext>(a, acc.Modifiers);
+                        a.Modifiers = Child(Origin(TokenSet<XP.AccessorModifiersContext>(a, acc.Modifiers), acc, accAt), acc, accAt, XsRole.Modifiers);
                     }
                     a.Key = Match(a, acc.Keyword);
                     var exprs = acc.Expressions;
@@ -375,7 +384,7 @@ namespace XSharp.Syntax.Bridge
                             el._expression = x;
                             el._Exprs.Add(x);
                         }
-                        a.ExprList = Exit(el);
+                        a.ExprList = Child(Exit(el), acc, accAt, XsRole.ExpressionList);
                     }
                     Exit(a);
                     ctx._eventLineAccessor = a;
@@ -384,27 +393,28 @@ namespace XSharp.Syntax.Bridge
                 ctx.end = Match(ctx, e.Eos);
                 return Exit(ctx);
             }
-            ctx.Multi = Eos(ctx, e.Eos);
+            ctx.Multi = ChildEos(ctx, e.Eos);
             foreach (var acc in e.Accessors)
             {
                 // eventAccessor: Attributes? Modifiers? ( Key end=eos StmtBlk=statementBlock END (ADD|REMOVE)? | Key UDCSEP ExpressionBody=expression ) end=eos
-                var a = Enter<XP.EventAccessorContext>(ctx);
+                int accAt = _pos;
+                var a = Child(Origin(Enter<XP.EventAccessorContext>(ctx), acc, accAt), acc, accAt);
                 a.Attributes = Attributes(a, acc.AttributeLists);
                 if (acc.Modifiers.Count > 0)
                 {
-                    a.Modifiers = TokenSet<XP.AccessorModifiersContext>(a, acc.Modifiers);
+                    a.Modifiers = Child(Origin(TokenSet<XP.AccessorModifiersContext>(a, acc.Modifiers), acc, accAt), acc, accAt, XsRole.Modifiers);
                 }
                 a.Key = Match(a, acc.Keyword);
                 if (acc.ExpressionBody != null)
                 {
                     Match(a, acc.ExpressionBody.ArrowToken);
-                    a.ExpressionBody = Expr(a, acc.ExpressionBody.Expression);
+                    a.ExpressionBody = ChildExpr(a, acc.ExpressionBody.Expression);
                     a.end = Eos(a, acc.Eos);
                 }
                 else
                 {
                     a.end = Eos(a, acc.Eos);
-                    a.StmtBlk = StatementBlock(a, acc.Body!);
+                    a.StmtBlk = ChildBlock(a, acc.Body!);
                     if (acc.End == null)
                     {
                         throw Gap("eventAccessor", "no END");

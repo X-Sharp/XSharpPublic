@@ -783,14 +783,26 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitOperator_([NotNull] XSharpParser.Operator_Context context)
         {
-            if (context.Modifiers?.EXTERN().Length > 0)
+            if (context.XsOrigin is { } o)
             {
-                if (context.StmtBlk?._Stmts?.Count > 0)
+                var op = o.Red<XS.OperatorDeclarationSyntax>();
+                CheckOperator(op.Modifiers.Count > 0 ? ModifierTokens(o, op.Modifiers) : null, Block(o, op.Body),
+                    op.ExpressionBody != null ? o.Context<XSharpParser.ExpressionContext>(op.ExpressionBody.Expression) : null);
+                return;
+            }
+            CheckOperator(context.Modifiers?._Tokens, context.StmtBlk, context.ExpressionBody);
+        }
+
+        private void CheckOperator(IList<IToken> modifiers, XSharpParser.StatementBlockContext stmtBlk, XSharpParser.ExpressionContext expressionBody)
+        {
+            if (HasToken(modifiers, XSharpParser.EXTERN))
+            {
+                if (stmtBlk?._Stmts?.Count > 0)
                 {
-                    _parseErrors.Add(new ParseErrorData(context.StmtBlk, ErrorCode.ERR_ExternHasBody, "Operator"));
+                    _parseErrors.Add(new ParseErrorData(stmtBlk, ErrorCode.ERR_ExternHasBody, "Operator"));
                 }
             }
-            CheckExpressionBodyStatements(context.ExpressionBody, context.Statements);
+            CheckExpressionBodyStatements(expressionBody, stmtBlk);
         }
         public override void ExitClsvars([NotNull] XSharpParser.ClsvarsContext context)
         {
@@ -1429,6 +1441,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitEventAccessor([NotNull] XSharpParser.EventAccessorContext context)
         {
+            if (context.XsOrigin is { } o)
+            {
+                var a = o.Red<XS.AccessorDeclarationSyntax>();
+                CheckExpressionBodyStatements(a.ExpressionBody != null ? o.Context<XSharpParser.ExpressionContext>(a.ExpressionBody.Expression) : null,
+                    a.Body != null ? Block(o, a.Body) : null);
+                return;
+            }
             CheckExpressionBodyStatements(context.ExpressionBody, context.StmtBlk);
         }
         public override void ExitJumpStmt([NotNull] XSharpParser.JumpStmtContext context)

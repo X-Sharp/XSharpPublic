@@ -3518,31 +3518,111 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void EnterEvent_([NotNull] XP.Event_Context context)
         {
-            CheckVirtualOverride(context, context.Modifiers?._Tokens);
+            CheckVirtualOverride(context, context.XsOrigin != null ? EventModifierTokens(context.XsOrigin) : context.Modifiers?._Tokens);
             base.EnterEvent_(context);
+        }
+
+        /// <summary>
+        /// The parts of an EVENT that its transformation reads: from the context's fields (<see cref="Of(XP.Event_Context)"/>) or
+        /// from the declaration node of the new tree (XsOrigin).
+        /// </summary>
+        protected sealed class EventParts
+        {
+            internal IToken Keyword;
+            /// <summary>The end of the first line of a multi line event (with ADD and REMOVE blocks), else null.</summary>
+            internal XP.EosContext Multi;
+            /// <summary>The end of a single line event, else null.</summary>
+            internal IToken End;
+            internal XP.AttributesContext Attributes;
+            internal XP.MemberModifiersContext Modifiers;
+            internal XP.NameDotContext ExplicitIface;
+            internal XP.IdentifierContext Id;
+            internal IList<XP.EventLineAccessorContext> LineAccessors = Array.Empty<XP.EventLineAccessorContext>();
+            internal IList<XP.EventAccessorContext> Accessors = Array.Empty<XP.EventAccessorContext>();
+
+            internal static EventParts Of(XP.Event_Context context) => new EventParts
+            {
+                Keyword = context.E,
+                Multi = context.Multi,
+                End = context.end,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                ExplicitIface = context.ExplicitIface,
+                Id = context.Id,
+                LineAccessors = context._LineAccessors,
+                Accessors = context._Accessors,
+            };
+        }
+
+        /// <summary>
+        /// The parts of an accessor (ADD, REMOVE, GET, SET, INIT) that its transformation reads: from the context's fields or from
+        /// the accessor node of the new tree (XsOrigin).
+        /// </summary>
+        protected sealed class AccessorParts
+        {
+            internal IToken Key;
+            internal XP.AttributesContext Attributes;
+            internal XP.AccessorModifiersContext Modifiers;
+            /// <summary>The expressions of a single line accessor with a list (SET, ADD, REMOVE).</summary>
+            internal XP.ExpressionListContext ExprList;
+            /// <summary>The expression of a single line GET accessor.</summary>
+            internal XP.ExpressionContext Expr;
+            internal XP.ExpressionContext ExpressionBody;
+            internal XP.StatementBlockContext StmtBlk;
+            /// <summary>The last end of statement of a multi line accessor.</summary>
+            internal XP.EosContext End;
+
+            internal static AccessorParts Of(XP.EventLineAccessorContext context) => new AccessorParts
+            {
+                Key = context.Key,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                ExprList = context.ExprList,
+            };
+
+            internal static AccessorParts Of(XP.EventAccessorContext context) => new AccessorParts
+            {
+                Key = context.Key,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                ExpressionBody = context.ExpressionBody,
+                StmtBlk = context.StmtBlk,
+                End = context.end,
+            };
         }
 
         public override void ExitEvent_([NotNull] XP.Event_Context context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerEvent(context, context.XsOrigin);
+                return;
+            }
+            PutEvent(context, EventParts.Of(context));
+        }
 
-            if (context.Multi != null)
-                context.SetSequencePoint(context.E, context.Multi.Start);
+        /// <summary>The C# event of an EVENT from its parts (<see cref="EventParts"/>).</summary>
+        private void PutEvent(XP.Event_Context context, EventParts parts)
+        {
+
+            if (parts.Multi != null)
+                context.SetSequencePoint(parts.Keyword, parts.Multi.Start);
             else
-                context.SetSequencePoint(context.E, context.end);
+                context.SetSequencePoint(parts.Keyword, parts.End);
 
-            var attrLists = getAttributes(context.Attributes);
+            var attrLists = getAttributes(parts.Attributes);
             var type_ = getReturnType(context);
-            var singleLine = context._LineAccessors != null && context._LineAccessors.Count > 0;
-            var multiLine = context.Multi != null && context._Accessors.Count > 0;
+            var singleLine = parts.LineAccessors != null && parts.LineAccessors.Count > 0;
+            var multiLine = parts.Multi != null && parts.Accessors.Count > 0;
             ExplicitInterfaceSpecifierSyntax explIf = null;
-            if (context.ExplicitIface != null)
+            if (parts.ExplicitIface != null)
             {
                 explIf = _syntaxFactory.ExplicitInterfaceSpecifier(
-                        name: context.ExplicitIface.Get<NameSyntax>(),
+                        name: parts.ExplicitIface.Get<NameSyntax>(),
                         dotToken: SyntaxFactory.DotToken);
             }
-            var mods = context.Modifiers?.GetList<SyntaxToken>() ?? DefaultMethodModifiers(context, false);
-            //if (context.ExplicitIface != null)
+            var mods = parts.Modifiers?.GetList<SyntaxToken>() ?? DefaultMethodModifiers(context, false);
+            //if (parts.ExplicitIface != null)
             {
                 var m = _pool.Allocate();
                 foreach (var mod in mods)
@@ -3564,37 +3644,37 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
             if (singleLine)         // Single Line Syntax
             {
-                var accList = MakeList<AccessorDeclarationSyntax>(context._LineAccessors);
+                var accList = MakeList<AccessorDeclarationSyntax>(parts.LineAccessors);
                 MemberDeclarationSyntax decl = _syntaxFactory.EventDeclaration(
                     attributeLists: attrLists,
                     modifiers: mods,
                     eventKeyword: SyntaxFactory.MakeToken(SyntaxKind.EventKeyword),
                     type: type_,
                     explicitInterfaceSpecifier: explIf,
-                    identifier: context.Id.Get<SyntaxToken>(),
+                    identifier: parts.Id.Get<SyntaxToken>(),
                     accessorList: MakeAccessorList(accList.Nodes),
                     semicolonToken: null);
                 context.Put(decl);
             }
             else if (multiLine)        // Multi line Syntax
             {
-                var accList = MakeList<AccessorDeclarationSyntax>(context._Accessors);
+                var accList = MakeList<AccessorDeclarationSyntax>(parts.Accessors);
                 MemberDeclarationSyntax decl = _syntaxFactory.EventDeclaration(
                     attributeLists: attrLists,
                     modifiers: mods,
                     eventKeyword: SyntaxFactory.MakeToken(SyntaxKind.EventKeyword),
                     type: type_,
                     explicitInterfaceSpecifier: explIf,
-                    identifier: context.Id.Get<SyntaxToken>(),
+                    identifier: parts.Id.Get<SyntaxToken>(),
                     accessorList: MakeAccessorList(accList.Nodes),
                     semicolonToken: null);
                 context.Put(decl);
             }
             else // Old Syntax, auto generate accessors
             {
-                if (context.ExplicitIface != null)
+                if (parts.ExplicitIface != null)
                 {
-                    string evtFldName = XSharpSpecialNames.EventFieldNamePrefix + context.Id.Get<SyntaxToken>();
+                    string evtFldName = XSharpSpecialNames.EventFieldNamePrefix + parts.Id.Get<SyntaxToken>();
                     ClassEntities.Peek().Members.Add(
                         _syntaxFactory.FieldDeclaration(
                             attributeLists: default,
@@ -3637,7 +3717,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         eventKeyword: SyntaxFactory.MakeToken(SyntaxKind.EventKeyword),
                         type: type_,
                         explicitInterfaceSpecifier: explIf,
-                        identifier: context.Id.Get<SyntaxToken>(),
+                        identifier: parts.Id.Get<SyntaxToken>(),
                         accessorList: accList,
                         semicolonToken: null);
                     context.Put(decl);
@@ -3645,13 +3725,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 else
                 {
                     context.Put(_syntaxFactory.EventFieldDeclaration(
-                        attributeLists: getAttributes(context.Attributes),
-                        modifiers: context.Modifiers?.GetList<SyntaxToken>() ?? DefaultMethodModifiers(context, false),
-                        eventKeyword: context.E.SyntaxKeyword(),
+                        attributeLists: getAttributes(parts.Attributes),
+                        modifiers: parts.Modifiers?.GetList<SyntaxToken>() ?? DefaultMethodModifiers(context, false),
+                        eventKeyword: parts.Keyword.SyntaxKeyword(),
                         declaration: _syntaxFactory.VariableDeclaration(
                             getReturnType(context),
                             MakeSeparatedList<VariableDeclaratorSyntax>(
-                                GenerateVariable(context.Id.Get<SyntaxToken>()))),
+                                GenerateVariable(parts.Id.Get<SyntaxToken>()))),
                         semicolonToken: SyntaxFactory.SemicolonToken));
                 }
             }
@@ -3659,14 +3739,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitEventLineAccessor([NotNull] XP.EventLineAccessorContext context)
         {
-            if (context.ExprList != null)
+            PutEventLineAccessor(context, context.XsOrigin != null ? LineAccessorParts(context.XsOrigin) : AccessorParts.Of(context));
+        }
+
+        private void PutEventLineAccessor(XP.EventLineAccessorContext context, AccessorParts parts)
+        {
+            if (parts.ExprList != null)
             {
-                context.ExprList.SetSequencePoint();
-                context.Put(_syntaxFactory.AccessorDeclaration(context.Key.AccessorKind(),
-                attributeLists: getAttributes(context.Attributes),
-                modifiers: context.Modifiers?.GetList<SyntaxToken>() ?? default,
-                keyword: context.Key.SyntaxKeyword(),
-                body: MakeBlock(context.ExprList?.GetList<StatementSyntax>() ?? default),
+                parts.ExprList.SetSequencePoint();
+                context.Put(_syntaxFactory.AccessorDeclaration(parts.Key.AccessorKind(),
+                attributeLists: getAttributes(parts.Attributes),
+                modifiers: parts.Modifiers?.GetList<SyntaxToken>() ?? default,
+                keyword: parts.Key.SyntaxKeyword(),
+                body: MakeBlock(parts.ExprList?.GetList<StatementSyntax>() ?? default),
                 expressionBody: null,
                 semicolonToken: SyntaxFactory.SemicolonToken));
             }
@@ -3677,13 +3762,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitEventAccessor([NotNull] XP.EventAccessorContext context)
         {
-            var nobody = context.ExpressionBody != null;
+            PutEventAccessor(context, context.XsOrigin != null ? BlockAccessorParts(context.XsOrigin) : AccessorParts.Of(context));
+        }
+
+        private void PutEventAccessor(XP.EventAccessorContext context, AccessorParts parts)
+        {
+            var nobody = parts.ExpressionBody != null;
             var body = nobody ? null : processEntityBody(context);
-            var expressionBody = GetExpressionBody(context.ExpressionBody);
-            context.Put(_syntaxFactory.AccessorDeclaration(context.Key.AccessorKind(),
-                attributeLists: getAttributes(context.Attributes),
-                modifiers: context.Modifiers?.GetList<SyntaxToken>() ?? default,
-                keyword: context.Key.SyntaxKeyword(),
+            var expressionBody = GetExpressionBody(parts.ExpressionBody);
+            context.Put(_syntaxFactory.AccessorDeclaration(parts.Key.AccessorKind(),
+                attributeLists: getAttributes(parts.Attributes),
+                modifiers: parts.Modifiers?.GetList<SyntaxToken>() ?? default,
+                keyword: parts.Key.SyntaxKeyword(),
                 body: body,
                 expressionBody: expressionBody,
                 semicolonToken: SyntaxFactory.SemicolonToken));
@@ -3702,11 +3792,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void EnterClassvars([NotNull] XP.ClassvarsContext context)
         {
-            XP.DatatypeContext t = null;
-            var isConst = context.Modifiers != null && context.Modifiers._Tokens.Any(t => t.Type == XSharpLexer.CONST);
-            for (var i = context._Vars.Count - 1; i >= 0; i--)
+            IList<IToken> modifiers;
+            IList<XP.ClassvarContext> vars;
+            if (context.XsOrigin != null)
             {
-                var locCtx = context._Vars[i];
+                modifiers = ModifierTokens(context.XsOrigin);
+                vars = Classvars(context.XsOrigin);
+            }
+            else
+            {
+                modifiers = context.Modifiers?._Tokens;
+                vars = context._Vars;
+            }
+            XP.DatatypeContext t = null;
+            var isConst = modifiers != null && modifiers.Any(t => t.Type == XSharpLexer.CONST);
+            for (var i = vars.Count - 1; i >= 0; i--)
+            {
+                var locCtx = vars[i];
                 if (locCtx.DataType != null)
                     t = locCtx.DataType;
                 else if (t != null)
@@ -3729,17 +3831,28 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitClassvars([NotNull] XP.ClassvarsContext context)
         {
-            // Modifiers is mandatory for ClassVars. We want at least EXPORT or PUBLIC
-            bool isFixed = context.Modifiers._FIXED != null;
-            var mods = context.Modifiers.GetList<SyntaxToken>();
-
-            foreach (var varCtx in context._Vars)
+            if (context.XsOrigin != null)
             {
-                var atts = getAttributes(context.Attributes);
+                LowerClassvars(context, context.XsOrigin);
+                return;
+            }
+            // Modifiers is mandatory for ClassVars. We want at least EXPORT or PUBLIC
+            PutClassvars(context, context.Attributes, context.Modifiers, context.Modifiers._Tokens, context.Modifiers._FIXED != null, context._Vars);
+        }
+
+        /// <summary>The fields of a class variable declaration, added to the current class.</summary>
+        private void PutClassvars(XP.ClassvarsContext context, XP.AttributesContext attributes, XP.ClassvarModifiersContext modifiers,
+            IList<IToken> modifierTokens, bool isFixed, IList<XP.ClassvarContext> vars)
+        {
+            var mods = modifiers.GetList<SyntaxToken>();
+
+            foreach (var varCtx in vars)
+            {
+                var atts = getAttributes(attributes);
                 VisitClassvar(varCtx, isFixed);
                 if (_options.HasRuntime)
                 {
-                    bool isInstance = context.Modifiers._Tokens.Any(t => t.Type == XSharpLexer.INSTANCE);
+                    bool isInstance = modifierTokens.Any(t => t.Type == XSharpLexer.INSTANCE);
                     if (isInstance)
                     {
                         atts = MakeIsInstanceAttribute(atts);
@@ -4811,54 +4924,96 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitOperator_([NotNull] XP.Operator_Context context)
         {
-            context.SetSequencePoint(context.end);
-            var nobody = context.ExpressionBody != null;
+            if (context.XsOrigin != null)
+            {
+                LowerOperator(context, context.XsOrigin);
+                return;
+            }
+            PutOperator(context, OperatorParts.Of(context));
+        }
+
+        /// <summary>
+        /// The parts of an OPERATOR that its transformation reads: from the context's fields (<see cref="Of(XP.Operator_Context)"/>)
+        /// or from the declaration node of the new tree (XsOrigin).
+        /// </summary>
+        protected sealed class OperatorParts
+        {
+            internal XP.EosContext End;
+            internal XP.AttributesContext Attributes;
+            internal XP.OperatorModifiersContext Modifiers;
+            internal XP.ConversionOpsContext Conversion;
+            internal XP.OverloadedOpsContext Operation;
+            /// <summary>The second '>' of a right shift operator.</summary>
+            internal IToken Gt;
+            internal XP.ParameterListContext ParamList;
+            internal XP.ExpressionContext ExpressionBody;
+            internal XP.StatementBlockContext StmtBlk;
+
+            internal static OperatorParts Of(XP.Operator_Context context) => new OperatorParts
+            {
+                End = context.end,
+                Attributes = context.Attributes,
+                Modifiers = context.Modifiers,
+                Conversion = context.Conversion,
+                Operation = context.Operation,
+                Gt = context.Gt,
+                ParamList = context.ParamList,
+                ExpressionBody = context.ExpressionBody,
+                StmtBlk = context.StmtBlk,
+            };
+        }
+
+        /// <summary>The C# operator of an OPERATOR from its parts (<see cref="OperatorParts"/>).</summary>
+        private void PutOperator(XP.Operator_Context context, OperatorParts parts)
+        {
+            context.SetSequencePoint(parts.End);
+            var nobody = parts.ExpressionBody != null;
             var body = nobody ? null : processEntityBody(context);
-            var expressionBody = GetExpressionBody(context.ExpressionBody);
-            if (context.Conversion != null)
+            var expressionBody = GetExpressionBody(parts.ExpressionBody);
+            if (parts.Conversion != null)
                 context.Put(_syntaxFactory.ConversionOperatorDeclaration(
-                    attributeLists: getAttributes(context.Attributes),
-                    modifiers: context.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility(false, SyntaxKind.StaticKeyword),
-                    implicitOrExplicitKeyword: context.Conversion.Get<SyntaxToken>(),
+                    attributeLists: getAttributes(parts.Attributes),
+                    modifiers: parts.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility(false, SyntaxKind.StaticKeyword),
+                    implicitOrExplicitKeyword: parts.Conversion.Get<SyntaxToken>(),
                     explicitInterfaceSpecifier: null, // TODO nvk
                     operatorKeyword: SyntaxFactory.MakeToken(SyntaxKind.OperatorKeyword),
                     checkedKeyword: null, // TODO nvk
                     type: getReturnType(context),
-                    parameterList: getParameters(context.ParamList),
+                    parameterList: getParameters(parts.ParamList),
                     body: body,
                     expressionBody: expressionBody,
-                    semicolonToken: (context.StmtBlk != null) ? null : SyntaxFactory.SemicolonToken));
+                    semicolonToken: (parts.StmtBlk != null) ? null : SyntaxFactory.SemicolonToken));
             else
             {
                 SyntaxToken opToken;
-                if (context.Operation.Token.Type == XP.GT && context.Gt != null) // right shift
+                if (parts.Operation.Token.Type == XP.GT && parts.Gt != null) // right shift
                 {
-                    opToken = GetRShiftToken(context.Operation.Token, context.Gt);
+                    opToken = GetRShiftToken(parts.Operation.Token, parts.Gt);
                 }
                 else
                 {
-                    opToken = context.Operation.Get<SyntaxToken>();
+                    opToken = parts.Operation.Get<SyntaxToken>();
                 }
                 // differentiate between unary and primary operators
                 // overloadedops only handles binary operators
                 // So for unary operator remap the token here.
 
-                if (context.ParamList?._Params.Count == 1)
+                if (parts.ParamList?._Params.Count == 1)
                 {
-                    opToken = context.Operation.Token.SyntaxPrefixOp();
+                    opToken = parts.Operation.Token.SyntaxPrefixOp();
                 }
                 context.Put(_syntaxFactory.OperatorDeclaration(
-                    attributeLists: getAttributes(context.Attributes),
-                    modifiers: context.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility(false, SyntaxKind.StaticKeyword),
+                    attributeLists: getAttributes(parts.Attributes),
+                    modifiers: parts.Modifiers?.GetList<SyntaxToken>() ?? TokenListWithDefaultVisibility(false, SyntaxKind.StaticKeyword),
                     returnType: getReturnType(context),
                     explicitInterfaceSpecifier: null, // TODO nvk
                     operatorKeyword: SyntaxFactory.MakeToken(SyntaxKind.OperatorKeyword),
                     operatorToken: opToken,
                     checkedKeyword: null, // TODO nvk
-                    parameterList: getParameters(context.ParamList),
+                    parameterList: getParameters(parts.ParamList),
                     body: body,
                     expressionBody: expressionBody,
-                    semicolonToken: (context.StmtBlk != null) ? null : SyntaxFactory.SemicolonToken));
+                    semicolonToken: (parts.StmtBlk != null) ? null : SyntaxFactory.SemicolonToken));
             }
         }
 
@@ -5042,6 +5197,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitClsoperator([NotNull] XP.ClsoperatorContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerMemberWrapper(context, context.XsOrigin);
+                return;
+            }
             context.SetSequencePoint(context.Member.end);
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
         }
@@ -5054,6 +5214,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitClsvars([NotNull] XP.ClsvarsContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerClsvars(context, context.XsOrigin);
+                return;
+            }
             if (context.Member.CsNode != null)
                 context.Put(context.Member.Get<MemberDeclarationSyntax>());
         }
@@ -5090,6 +5255,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitNestedEvent([NotNull] XP.NestedEventContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                LowerNestedType(context, context.XsOrigin);
+                return;
+            }
             context.Put(context.Member.Get<MemberDeclarationSyntax>());
         }
 
@@ -5723,7 +5893,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             SyntaxListBuilder modifiers = _pool.Allocate();
             bool isInInterface = context.isInInterface();
-            AddUniqueModifiers(modifiers, context._Tokens, false, isInInterface);
+            AddUniqueModifiers(modifiers, context.XsOrigin != null ? ModifierTokens(context.XsOrigin) : context._Tokens, false, isInInterface);
             context.PutList(modifiers.ToList<SyntaxToken>());
             _pool.Free(modifiers);
         }
@@ -5735,7 +5905,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             SyntaxListBuilder modifiers = _pool.Allocate();
             bool isInstance = false;
-            foreach (var m in context._Tokens)
+            foreach (var m in context.XsOrigin != null ? ModifierTokens(context.XsOrigin) : context._Tokens)
             {
                 modifiers.AddCheckUnique(m.SyntaxKeyword());
                 if (m.Type == XP.FIXED && context._FIXED == null)
@@ -5862,7 +6032,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitOperatorModifiers([NotNull] XP.OperatorModifiersContext context)
         {
             SyntaxListBuilder modifiers = _pool.Allocate();
-            AddUniqueModifiers(modifiers, context._Tokens, false, false);
+            AddUniqueModifiers(modifiers, context.XsOrigin != null ? ModifierTokens(context.XsOrigin) : context._Tokens, false, false);
             if (!modifiers.Any((int)SyntaxKind.StaticKeyword))
                 modifiers.Add(SyntaxFactory.MakeToken(SyntaxKind.StaticKeyword));
             modifiers.FixDefaultVisibility();

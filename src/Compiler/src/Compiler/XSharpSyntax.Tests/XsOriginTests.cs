@@ -762,6 +762,80 @@ namespace XSharp.Syntax.Tests
             Assert.Null(e._Members[1].Expr);
         }
 
+
+        [Fact]
+        public void FieldEventOperator_Parts()
+        {
+            var root = Bridge(
+                "CLASS C\r\n" +
+                "[System.Obsolete];\r\nPROTECTED STATIC a := 1, b AS INT\r\n" +
+                "PUBLIC EVENT E1 AS System.EventHandler ADD h += value REMOVE h -= value\r\n" +
+                "PROTECTED EVENT E2 AS System.EventHandler\r\nPRIVATE ADD => h += value\r\nREMOVE\r\nh -= value\r\nEND REMOVE\r\nEND EVENT\r\n" +
+                "STATIC OPERATOR >>(x AS C, n AS INT) AS C => x\r\n" +
+                "STATIC OPERATOR IMPLICIT(x AS C) AS INT\r\nRETURN 0\r\n" +
+                "END CLASS\r\n");
+            var f = All<XP.ClassvarsContext>(root).Single();
+            var of = f.XsOrigin!;
+            var fd = of.Red<FieldDeclarationSyntax>();
+            Assert.Same(f, ((XP.ClsvarsContext)f.Parent).XsOrigin!.Own<XP.ClassvarsContext>(XsRole.Node));
+            Assert.Same(f.Attributes, of.Attributes<XP.AttributesContext>(fd.AttributeLists));
+            Assert.Same(f.Modifiers, of.Own<XP.ClassvarModifiersContext>(XsRole.Modifiers));
+            Assert.Equal(2, f._Vars.Count);
+            Assert.Same(f._Vars[1], of.Context<XP.ClassvarContext>(fd.Declarators[1]));
+            // a classvar is lowered from its context
+            Assert.Null(f._Vars[1].XsOrigin);
+
+            var events = All<XP.Event_Context>(root).ToList();
+            var e1 = events[0];
+            var o1 = e1.XsOrigin!;
+            var ev1 = o1.Red<EventDeclarationSyntax>();
+            Assert.Same(e1, ((XP.NestedEventContext)e1.Parent).XsOrigin!.Own<XP.Event_Context>(XsRole.Node));
+            Assert.Same(e1.E, o1.Token(ev1.EventKeyword));
+            Assert.Same(e1.Modifiers, o1.Own<XP.MemberModifiersContext>(XsRole.Modifiers));
+            Assert.Same(e1.Id, o1.Context<XP.IdentifierContext>(ev1.Identifier));
+            Assert.Same(e1.Type, o1.Context<XP.DatatypeContext>(ev1.Type!));
+            Assert.Same(e1.end, o1.Token(ev1.Eos));
+            Assert.Equal(2, e1._LineAccessors.Count);
+            var la = e1._LineAccessors[1];
+            Assert.Same(la, o1.Context<XP.EventLineAccessorContext>(ev1.LineAccessors[1]));
+            var ola = la.XsOrigin!;
+            Assert.Same(la.Key, ola.Token(ola.Red<AccessorDeclarationSyntax>().Keyword));
+            Assert.Same(la.ExprList, ola.Own<XP.ExpressionListContext>(XsRole.ExpressionList));
+
+            var e2 = events[1];
+            var o2 = e2.XsOrigin!;
+            var ev2 = o2.Red<EventDeclarationSyntax>();
+            Assert.Same(e2.Multi, o2.Context<XP.EosContext>(ev2.Eos));
+            Assert.Equal(2, e2._Accessors.Count);
+            var add = e2._Accessors[0];
+            var oadd = add.XsOrigin!;
+            var aadd = oadd.Red<AccessorDeclarationSyntax>();
+            Assert.Same(add, o2.Context<XP.EventAccessorContext>(ev2.Accessors[0]));
+            Assert.Same(add.Modifiers, oadd.Own<XP.AccessorModifiersContext>(XsRole.Modifiers));
+            Assert.Same(add.ExpressionBody, oadd.Context<XP.ExpressionContext>(aadd.ExpressionBody!.Expression));
+            var remove = e2._Accessors[1];
+            Assert.Same(remove.StmtBlk, remove.XsOrigin!.Context<XP.StatementBlockContext>(remove.XsOrigin!.Red<AccessorDeclarationSyntax>().Body!));
+
+            var ops = All<XP.Operator_Context>(root).ToList();
+            var shift = ops[0];
+            var os = shift.XsOrigin!;
+            var opShift = os.Red<OperatorDeclarationSyntax>();
+            // >> is one token of the new tree, two of ANTLR: the operation's context is registered by it, the second '>' follows
+            Assert.Same(shift.Operation, os.Context<XP.OverloadedOpsContext>(opShift.OperatorToken));
+            Assert.Same(shift.Operation.Token, os.Token(opShift.OperatorToken));
+            Assert.Same(shift.Gt, os.SecondToken(opShift.OperatorToken));
+            Assert.Same(shift.ParamList, os.Context<XP.ParameterListContext>(opShift.ParameterList));
+            Assert.Same(shift.Type, os.Context<XP.DatatypeContext>(opShift.ReturnType!));
+            Assert.Same(shift.ExpressionBody, os.Context<XP.ExpressionContext>(opShift.ExpressionBody!.Expression));
+            Assert.Same(shift.end, os.Context<XP.EosContext>(opShift.Eos));
+            var conv = ops[1];
+            var oc = conv.XsOrigin!;
+            var opConv = oc.Red<OperatorDeclarationSyntax>();
+            Assert.Null(conv.Operation);
+            Assert.Same(conv.Conversion, oc.Context<XP.ConversionOpsContext>(opConv.OperatorToken));
+            Assert.Same(conv.StmtBlk, oc.Context<XP.StatementBlockContext>(opConv.Body));
+        }
+
         [Fact]
         public void Antlr_NoOrigin()
         {

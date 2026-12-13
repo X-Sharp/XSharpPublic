@@ -8,6 +8,12 @@ USING XSharp.RDD
 
 FUNCTION Start(args AS STRING[]) AS INT STRICT
     TRY
+        VAR expected := Environment.GetEnvironmentVariable("XSHARP_SQL_EXPECTED")
+        VAR actual := IIF(Environment.Version:Major == 4, "net47", "net" + Environment.Version:Major:ToString() + ".0")
+        actual += "|" + TYPEOF(DbTransactionManager):Assembly:GetName():Version:ToString()
+        IF !String.IsNullOrEmpty(expected) .AND. expected != actual
+            THROW InvalidOperationException{"Expected " + expected + ", loaded " + actual}
+        ENDIF
         VAR parameters := List<STRING>{args}
         RETURN Run(parameters[0], parameters[1], parameters[2])
     CATCH failure AS Exception
@@ -20,18 +26,28 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
     RddSetDefault("DBFVFP")
     RuntimeState.SetValue(Set.AutoOpen, TRUE)
     RuntimeState.SetValue(Set.FoxLock, TRUE)
+    IF role:StartsWith("fixture-")
+        RETURN CaptureJournal(role)
+    ENDIF
+    IF role == "sql-constraints"
+        RETURN CheckConstraints()
+    ENDIF
     IF role == "sql-parser" .OR. role == "sql-resources"
         RETURN RunSqlChecks(role, directory)
     ENDIF
     USING VAR ready := EventWaitHandle.OpenExisting(signal + role + "ready")
     USING VAR startCommit := EventWaitHandle.OpenExisting(signal + "go")
+    IF !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("XSHARP_SQL_PEER")) .AND. ;
+            (role:StartsWith("mix-write") .OR. role == "publish" .OR. role == "restore" .OR. role == "wait")
+        DbTransactionManager.TransactionDurability := TRUE
+    ENDIF
     IF role:StartsWith("ddl-")
         RETURN RunSchema(role:Substring(4), directory, ready, startCommit)
     ENDIF
     IF role:StartsWith("mix-")
         RETURN RunMixed(role, directory, signal, ready, startCommit)
     ENDIF
-    IF role:StartsWith("crash-") .OR. role == "pause-recovery"
+    IF role:StartsWith("crash-") .OR. role:StartsWith("cascade-") .OR. role == "pause-recovery"
         DbTransactionManager.TransactionDurability := TRUE
         VAR durable := TYPEOF(DbTransactionManager):Assembly:GetType("XSharp.RDD.DurableUndo", TRUE)
         VAR onStep := (Action<STRING>){step =>
@@ -41,11 +57,34 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
                     THROW TimeoutException{"Recovery timed out"}
                 ENDIF
             ENDIF
-            IF role == "crash-" + step
+            IF role == "crash-" + step .OR. role == "cascade-" + step
                 Environment.Exit(73)
             ENDIF
         }
         durable:GetMethod("SetProbe", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static):Invoke(NULL, <OBJECT>{onStep})
+        IF role:StartsWith("cascade-")
+            IF !Dbc.Open(Path.Combine(directory, "cascade_catalog.dbc"), FALSE, FALSE, FALSE)
+                THROW IOException{"Cannot open cascade fixture"}
+            ENDIF
+            Dbc.Select("cascade_catalog")
+            VAR db := DbcManager.ActiveDatabase
+            db:FindTable("rc"):Relations[0]:RIInfo := "CCR"
+            FOREACH VAR aliasName IN <STRING>{"rc", "rp"}
+                VAR properties := db:FindTable(aliasName):Properties
+                properties:Add(DatabasePropertyType.UpdateTrigger, "__ri_update_" + aliasName + "()")
+                properties:Add(DatabasePropertyType.InsertTrigger, "__ri_insert_" + aliasName + "()")
+                IF !DbUseArea(TRUE, "DBFVFP", Path.Combine(directory, aliasName + ".dbf"), aliasName, FALSE, FALSE)
+                    THROW IOException{"Cannot open " + aliasName}
+                ENDIF
+            NEXT
+            BEGIN TRANSACTION
+                DbSelectArea("rc")
+                DbGoTo(2)
+                DbRecall()
+                UPDATE rp SET id = 2 WHERE id = 1
+            END TRANSACTION
+            RETURN 1
+        ENDIF
         IF role == "crash-recover" .OR. role == "crash-Restored.flushed" .OR. role == "pause-recovery"
             DbTransactionManager.RecoverTable("first_rows.dbf")
             RETURN IIF(role == "pause-recovery", 0, 1)
@@ -373,3 +412,61 @@ STATIC FUNCTION RunSchema(spec AS STRING, folder AS STRING, ready AS EventWaitHa
         ALTER TABLE ddlrows ADD COLUMN extra I
     ENDCASE
     RETURN 2
+
+// Only the explicit fixture capture command supplies an empty directory.
+STATIC FUNCTION CaptureJournal(role AS STRING) AS INT
+    IF Directory.GetFileSystemEntries(Environment.CurrentDirectory):Length != 0
+        THROW IOException{"Fixture capture requires an empty directory"}
+    ENDIF
+    VAR durable := TYPEOF(DbTransactionManager):Assembly:GetType("XSharp.RDD.DurableUndo", TRUE)
+    VAR stopAt := IIF(role == "fixture-preparation", "prepare.0", "decision")
+    VAR probe := (Action<STRING>){step =>
+        IF step == stopAt
+            Environment.Exit(73)
+        ENDIF
+    }
+    durable:GetMethod("SetProbe", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static):Invoke(NULL, <OBJECT>{probe})
+    IF role == "fixture-ddl"
+        DbTransactionManager.TransactionDurability := TRUE
+        CREATE TABLE fixture FREE (id I)
+    ELSE
+        CREATE TABLE fixture FREE (id I)
+        INSERT INTO fixture VALUES (1)
+        IF !MakeTransactable()
+            THROW InvalidOperationException{"Could not enroll fixture"}
+        ENDIF
+        DbTransactionManager.TransactionDurability := TRUE
+        BEGIN TRANSACTION
+            UPDATE fixture SET id = 2 WHERE id = 1
+        END TRANSACTION
+    ENDIF
+    RETURN 2
+
+STATIC FUNCTION CheckConstraints() AS INT
+    ErrorBlock({|err| FailMixed(err)})
+    VAR catalog := Path.Combine(SetDefault(), "checks.dbc")
+    IF !Dbc.Create(catalog) .OR. !Dbc.Open(catalog, FALSE, FALSE, FALSE)
+        THROW IOException{"Cannot open constraint fixture"}
+    ENDIF
+    Dbc.Select("checks")
+    CREATE TABLE limits (id I PRIMARY KEY, qty I DEFAULT 5 CHECK qty >= 0)
+    INSERT INTO limits (id) VALUES (1)
+    TRY
+        UPDATE limits SET qty = -1 WHERE id = 1
+        THROW InvalidOperationException{"CHECK accepted a negative value"}
+    CATCH AS Error
+        NOP
+    END TRY
+    TRY
+        INSERT INTO limits (id) VALUES (1)
+        THROW InvalidOperationException{"Duplicate accepted"}
+    CATCH AS Error
+        NOP
+    END TRY
+    INSERT INTO limits (id) VALUES (2)
+    DbGoTop()
+    IF RecCount() != 2 .OR. (INT)FieldGet(2) != 5 .OR. !Seek(2, "limits", "id")
+        THROW InvalidOperationException{"Constraint retry failed"}
+    ENDIF
+    CLOSE DATABASES ALL
+    RETURN 0

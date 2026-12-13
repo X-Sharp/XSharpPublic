@@ -58,7 +58,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PRIVATE STATIC METHOD Crash(spec AS STRING) AS VOID
             VAR signal := Guid.NewGuid():ToString("N")
             USING VAR resume := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + "go"}
-            USING VAR worker := TransactionWorker{"ddl-" + spec, signal}
+            USING VAR worker := TransactionWorker{"ddl-" + spec, signal, spec == "restore-schema.snapshot"}
             XunitAssert.Equal(73, worker:Finish())
             RETURN
 

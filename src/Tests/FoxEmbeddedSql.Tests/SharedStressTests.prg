@@ -145,7 +145,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             TRY
                 FOREACH VAR role IN <STRING>{"write", "read"}
                     FOR VAR slot := 1 TO slots
-                        workers:Add(TransactionWorker{i"mix-{role}-{slot}-{seed}-{rounds}", signal})
+                        workers:Add(TransactionWorker{i"mix-{role}-{slot}-{seed}-{rounds}", signal, (role == "read") == (slot == 1)})
                     NEXT
                 NEXT
                 FOREACH VAR worker IN workers

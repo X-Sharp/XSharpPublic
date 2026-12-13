@@ -3,7 +3,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <RootNamespace>FoxEmbeddedSql.TransactionWorker</RootNamespace>
-    <TargetFramework>net47</TargetFramework>
+    <TargetFrameworks>net47;net8.0</TargetFrameworks>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
     <Name>FoxEmbeddedSql.TransactionWorker</Name>
     <IncludePaths>$(MSBuildThisFileDirectory)..\..\Common;$(IncludePaths)</IncludePaths>

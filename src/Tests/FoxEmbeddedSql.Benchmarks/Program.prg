@@ -1052,7 +1052,6 @@ FUNCTION DurableRecoveryBenchmark(warmups AS INT, iterations AS INT) AS VOID
     INSERT INTO second_rows VALUES (1)
     CLOSE TABLES
     VAR folder := Environment.CurrentDirectory
-    VAR worker := System.IO.Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "FoxEmbeddedSql.TransactionWorker.exe")
     XSharp.RDD.DbTransactionManager.TransactionDurability := TRUE
     TRY
         FOREACH VAR role IN <STRING>{"crash-prepare.1", "crash-cdx.flush"}
@@ -1061,17 +1060,9 @@ FUNCTION DurableRecoveryBenchmark(warmups AS INT, iterations AS INT) AS VOID
             VAR sizes := List<REAL8>{}
             FOR VAR run := 1 TO warmups + iterations
                 VAR signal := Guid.NewGuid():ToString("N")
-                USING VAR ready := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + role + "ready"}
                 USING VAR resume := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + "go"}
-                VAR info := ProcessStartInfo{worker, role + " " + Chr(34) + folder + Chr(34) + " " + signal}
-                info:UseShellExecute := FALSE
-                info:CreateNoWindow := TRUE
-                USING VAR child := Process.Start(info)
-                IF !child:WaitForExit(30000)
-                    child:Kill()
-                    THROW TimeoutException{"Recovery benchmark worker timed out"}
-                ENDIF
-                IF child:ExitCode != 73
+                USING VAR child := FoxEmbeddedSql.Tests.TransactionWorker{role, signal}
+                IF child:Finish() != 73
                     THROW InvalidOperationException{"Could not interrupt transaction publication"}
                 ENDIF
                 VAR bytes := System.IO.FileInfo{System.IO.Path.Combine(folder, "first_rows.dbf" + IIF(preparing, ".xs-preparing", ".xs-pending"))}:Length

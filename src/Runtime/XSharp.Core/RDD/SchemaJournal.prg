@@ -209,7 +209,7 @@ INTERNAL SEALED PARTIAL CLASS DurableUndo
             TRY
                 stream:Position := 0
                 DO WHILE stream:Position < stream:Length
-                    VAR count := (INT)Math.Min(1048576L, stream:Length - stream:Position)
+                    VAR count := (INT)Math.Min((INT64)1048576, stream:Length - stream:Position)
                     VAR chunk := BYTE[]{count + 8}
                     System.Buffer.BlockCopy(BitConverter.GetBytes((INT)JournalRecord.SnapshotBytes), 0, chunk, 0, 4)
                     IF stream:Read(chunk, 8, count) != count

@@ -53,7 +53,18 @@ FUNCTION RunInEmbeddedSqlScope(work AS Action, disableOptimizations AS LOGIC) AS
             SetDefault(previousDefault)
             SetPath(previousPath)
             Environment.CurrentDirectory := previousDirectory
-            System.IO.Directory.Delete(folder, TRUE)
+            // Windows can briefly retain the working directory after worker exit.
+            FOR VAR attempt := 1 TO 5
+                TRY
+                    System.IO.Directory.Delete(folder, TRUE)
+                    EXIT
+                CATCH failure AS System.IO.IOException
+                    IF failure:HResult != -2147024864 .OR. attempt == 5 // ERROR_SHARING_VIOLATION
+                        THROW
+                    ENDIF
+                    System.Threading.Thread.Sleep(50)
+                END TRY
+            NEXT
         END TRY
     END TRY
     RETURN

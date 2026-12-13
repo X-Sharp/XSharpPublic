@@ -4,7 +4,7 @@
     <OutputType>Library</OutputType>
     <RootNamespace>FoxEmbeddedSql.Tests</RootNamespace>
     <IsTestProject>true</IsTestProject>
-    <TargetFramework>net47</TargetFramework>
+    <TargetFrameworks>net47;net8.0</TargetFrameworks>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
     <Name>FoxEmbeddedSql.Tests</Name>
     <IncludePaths>$(MSBuildThisFileDirectory)..\..\Common;$(IncludePaths)</IncludePaths>
@@ -34,6 +34,7 @@
     <ProjectReference Include="..\..\Runtime\XSharp.VFP\XSharp.VFP.xsproj" />
   </ItemGroup>
   <ItemGroup>
+    <None Update="Journals\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Vfp9.tsv" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.5.0" />
     <PackageReference Include="xunit" Version="2.4.2" />

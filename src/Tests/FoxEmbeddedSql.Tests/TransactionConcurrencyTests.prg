@@ -13,72 +13,6 @@ USING XunitAssert := Xunit.Assert
 BEGIN NAMESPACE FoxEmbeddedSql.Tests
 
 
-    INTERNAL SEALED CLASS TransactionWorker IMPLEMENTS IDisposable
-        PRIVATE INITONLY _process AS Process
-        PRIVATE INITONLY _ready AS EventWaitHandle
-        PRIVATE INITONLY _errors AS System.Threading.Tasks.Task<STRING>
-
-        PRIVATE INITONLY _role AS STRING
-        PRIVATE INITONLY _progress AS EventWaitHandle
-        PRIVATE INITONLY _idle := Stopwatch.StartNew() AS Stopwatch
-
-        INTERNAL CONSTRUCTOR(role AS STRING, signal AS STRING)
-            SELF:_role := role
-            IF role:StartsWith("mix-")
-                SELF:_progress := EventWaitHandle{FALSE, EventResetMode.AutoReset, signal + role + "progress"}
-            ENDIF
-            SELF:_ready := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + role + "ready"}
-            VAR executable := Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "FoxEmbeddedSql.TransactionWorker.exe")
-            VAR args := role + " " + Chr(34) + Environment.CurrentDirectory + Chr(34) + " " + signal
-            VAR info := ProcessStartInfo{executable, args}
-            info:UseShellExecute := FALSE
-            info:CreateNoWindow := TRUE
-            info:RedirectStandardError := TRUE
-            SELF:_process := Process.Start(info)
-            SELF:_errors := SELF:_process:StandardError:ReadToEndAsync()
-
-        INTERNAL METHOD WaitReady() AS VOID
-            VAR timer := Stopwatch.StartNew()
-            DO WHILE !SELF:_ready:WaitOne(100)
-                IF SELF:_process:HasExited
-                    THROW Exception{SELF:_errors:Result}
-                ENDIF
-                IF timer:ElapsedMilliseconds > 20000
-                    THROW TimeoutException{"Worker did not finish staging"}
-                ENDIF
-            ENDDO
-            RETURN
-
-        INTERNAL METHOD Running() AS LOGIC
-            IF SELF:_process:HasExited
-                IF SELF:_process:ExitCode != 0
-                    THROW Exception{SELF:_role + " " + SELF:_errors:Result}
-                ENDIF
-                RETURN FALSE
-            ENDIF
-            IF SELF:_progress:WaitOne(0)
-                SELF:_idle:Restart()
-            ELSEIF SELF:_idle:ElapsedMilliseconds > 60000
-                THROW TimeoutException{"No progress for " + SELF:_role}
-            ENDIF
-            RETURN TRUE
-
-        INTERNAL METHOD Finish(timeout := 30000 AS INT) AS INT
-            XunitAssert.True(SELF:_process:WaitForExit(timeout), "Worker did not exit")
-            XunitAssert.True(SELF:_process:ExitCode != 1, SELF:_errors:Result)
-            RETURN SELF:_process:ExitCode
-
-        PUBLIC METHOD Dispose() AS VOID
-            IF !SELF:_process:HasExited
-                SELF:_process:Kill()
-                SELF:_process:WaitForExit(5000)
-            ENDIF
-            SELF:_process:Dispose()
-            SELF:_progress?:Dispose()
-            SELF:_ready:Dispose()
-            RETURN
-    END CLASS
-
     PUBLIC CLASS TransactionConcurrencyTests
 
         PRIVATE CONST SlotSize := 4096 AS INT
@@ -410,7 +344,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     ENDIF
                     IF point == "cdx.flush"
                         FOR VAR attempt := 1 TO 2
-                            USING VAR recovery := TransactionWorker{"crash-recover", signal}
+                            USING VAR recovery := TransactionWorker{"crash-recover", signal, attempt == 1}
                             XunitAssert.Equal(73, recovery:Finish())
                         NEXT
                     ENDIF
@@ -592,6 +526,40 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData("decision", FALSE), InlineData("Committed.flushed", TRUE)];
+        PUBLIC METHOD DurableCascadeCrash(point AS STRING, committed AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRiCatalog()
+                CREATE TABLE rp (id I PRIMARY KEY)
+                INSERT INTO rp VALUES (1)
+                CREATE TABLE rc (pid I REFERENCES rp, seq I)
+                INSERT INTO rc VALUES (1, 1)
+                INSERT INTO rc VALUES (1, 2)
+                DELETE FROM rc WHERE seq = 2
+                CLOSE DATABASES ALL
+                CLOSE TABLES
+                VAR signal := Guid.NewGuid():ToString("N")
+                USING VAR resume := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + "go"}
+                USING VAR worker := TransactionWorker{"cascade-" + point, signal}
+                XunitAssert.Equal(73, worker:Finish())
+                XunitAssert.True(File.Exists("rc.dbf.xs-pending"))
+                XunitAssert.True(File.Exists("rp.dbf.xs-pending"))
+                DbTransactionManager.RecoverTable("rp.dbf")
+                XunitAssert.True(Dbc.Open(Path.Combine(SetDefault(), "cascade_catalog.dbc"), FALSE, FALSE, FALSE))
+                Dbc.Select("cascade_catalog")
+                USE rp
+                VAR expected := IIF(committed, 2, 1)
+                XunitAssert.True(Seek(expected, "rp", "id"))
+                USE rc
+                FOR VAR row := 1 TO 2
+                    DbGoTo(row)
+                    XunitAssert.Equal(expected, (INT)FieldGet(1))
+                    XunitAssert.Equal(!committed .AND. row == 2, Deleted())
+                NEXT
+                XunitAssert.Empty(DbTransactionManager.InspectJournalArtifacts(SetDefault()))
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD IndependentProcessesSerializeRelatedCommits() AS VOID
             RunInEmbeddedSqlScope({ =>
@@ -602,7 +570,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 USING VAR parent := TransactionWorker{"parent", signal}
                 // Stage separately so a transient CDX read conflict cannot preempt the commit race.
                 parent:WaitReady()
-                USING VAR child := TransactionWorker{"child", signal}
+                USING VAR child := TransactionWorker{"child", signal, TRUE}
                 child:WaitReady()
                 startCommit:Set()
                 VAR first := parent:Finish()
@@ -658,7 +626,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 VAR writers := List<TransactionWorker>{}
                 TRY
                     FOR VAR row := 1 TO count
-                        writers:Add(TransactionWorker{"writer" + row:ToString(), signal})
+                        writers:Add(TransactionWorker{"writer" + row:ToString(), signal, row % 2 == 0})
                     NEXT
                     FOREACH VAR writer IN writers
                         writer:WaitReady()

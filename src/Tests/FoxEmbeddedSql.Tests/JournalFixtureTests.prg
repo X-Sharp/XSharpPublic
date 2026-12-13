@@ -43,6 +43,111 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             pair:Write(checksum, 0, 32)
             RETURN sha:ComputeHash(pair:ToArray())
 
+        [Theory, InlineData("net47"), InlineData("net8.0")];
+        PUBLIC METHOD CapturedJournals(target AS STRING) AS VOID
+            VAR folder := Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "Journals", "v1", target)
+            USING VAR sha := SHA256.Create()
+            VAR hashes := File.ReadAllLines(Path.Combine(folder, "SHA256.txt"))
+            XunitAssert.Equal(8, hashes:Length)
+            FOREACH VAR line IN hashes
+                VAR bytes := File.ReadAllBytes(Path.Combine(folder, line:Substring(65)))
+                XunitAssert.Equal(line:Substring(0, 64), BitConverter.ToString(sha:ComputeHash(bytes)):Replace("-", ""))
+            NEXT
+            FOREACH VAR operation IN <STRING>{"preparation", "dml", "ddl"}
+                RunInEmbeddedSqlScope({ =>
+                    ReplayCapture(Path.Combine(folder, operation), operation)
+                }, FALSE)
+            NEXT
+            RETURN
+
+        // Rebind only the fixed shapes produced by Capture-Journals.ps1.
+        // Leave the stored before-image, GUID, version and decision unchanged.
+        PRIVATE STATIC METHOD ReplayCapture(folder AS STRING, operation AS STRING) AS VOID
+            VAR owner := Path.Combine(SetDefault(), "fixture.dbf")
+            File.Copy(Path.Combine(folder, "fixture.dbf.bin"), owner)
+            IF operation == "preparation"
+                VAR lease := owner + ".xs-preparing"
+                VAR raw := File.ReadAllBytes(Path.Combine(folder, "fixture.dbf.xs-preparing.bin"))
+                File.WriteAllBytes(lease, raw)
+                USING VAR buffer := MemoryStream{}
+                VAR writer := BinaryWriter{buffer}
+                writer:Write(raw, 0, 36)
+                writer:Write(IdentityOf(lease))
+                WriteName(writer, owner)
+                File.WriteAllBytes(lease, Finish(buffer))
+            ELSE
+                BindPublication(folder, owner, operation == "ddl")
+            ENDIF
+            DbTransactionManager.RecoverTable(owner)
+            XunitAssert.Empty(DbTransactionManager.InspectJournalArtifacts(SetDefault()))
+            IF operation == "ddl"
+                XunitAssert.False(File.Exists(owner))
+            ELSE
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", owner, "fixture", FALSE, TRUE))
+                XunitAssert.Equal(1, (INT)FieldGet(1))
+            ENDIF
+            RETURN
+
+        PRIVATE STATIC METHOD BindPublication(folder AS STRING, owner AS STRING, schema AS LOGIC) AS VOID
+            VAR raw := File.ReadAllBytes(Path.Combine(folder, "fixture.dbf.xs-pending.bin"))
+            USING VAR source := MemoryStream{raw}
+            VAR reader := BinaryReader{source}
+            source:Position := 12288
+            USING VAR journal := MemoryStream{}
+            journal:Position := 12288
+            VAR log := BinaryWriter{journal}
+            VAR digest := BYTE[]{32}
+            VAR count := BitConverter.ToInt32(raw, 60)
+            XunitAssert.Equal(IIF(schema, 3, 2), count)
+            FOR VAR index := 1 TO count
+                VAR bytes := reader:ReadBytes(reader:ReadInt32())
+                source:Position += 32
+                USING VAR record := MemoryStream{}
+                VAR writer := BinaryWriter{record}
+                IF schema
+                    XunitAssert.Equal(256, BitConverter.ToInt32(bytes, 0))
+                    VAR ext := IIF(index == 1, ".dbf", IIF(index == 2, ".fpt", ".cdx"))
+                    writer:Write(bytes, 0, 8)
+                    WriteName(writer, Path.ChangeExtension(owner, ext):Substring(3))
+                    writer:Write(bytes, bytes:Length - 16, 8)
+                    writer:Write(IIF(index == 1, IdentityOf(owner), (UINT64)0))
+                ELSEIF index == 1
+                    XunitAssert.Equal(1, BitConverter.ToInt32(bytes, 0))
+                    writer:Write(bytes, 0, 16)
+                    writer:Write(IdentityOf(owner))
+                    WriteName(writer, owner:Substring(3))
+                ELSE
+                    XunitAssert.Equal(3, BitConverter.ToInt32(bytes, 0))
+                    writer:Write(bytes)
+                ENDIF
+                digest := Frame(log, record, digest)
+            NEXT
+            FOR VAR slot := 0 TO 2
+                USING VAR header := MemoryStream{}
+                VAR control := BinaryWriter{header}
+                control:Write(raw, slot * 4096, 52)
+                control:Write(journal:Length)
+                control:Write(raw, slot * 4096 + 60, 8)
+                control:Write(digest)
+                journal:Position := slot * 4096
+                log:Write(Finish(header))
+            NEXT
+            File.WriteAllBytes(owner + ".xs-pending", journal:ToArray())
+            IF schema
+                FOREACH VAR ext IN <STRING>{".fpt", ".cdx"}
+                    VAR locator := File.ReadAllBytes(Path.Combine(folder, "fixture" + ext + ".xs-pending.bin"))
+                    VAR target := Path.ChangeExtension(owner, ext)
+                    USING VAR buffer := MemoryStream{}
+                    VAR writer := BinaryWriter{buffer}
+                    writer:Write(locator, 0, 44)
+                    WriteName(writer, owner)
+                    WriteName(writer, target)
+                    writer:Write(digest)
+                    File.WriteAllBytes(target + ".xs-pending", Finish(buffer))
+                NEXT
+            ENDIF
+            RETURN
+
         [Fact];
         PUBLIC METHOD DdlControlReference() AS VOID
             VAR expected := Convert.FromBase64String("WFNKQ2QAAAABAAAAAQAAAAEAAAAAAAAAAgAAAAABAgMEBQYHCAkKCwwNDg8BAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJMwblbt5IapixPywq0Ac7Xt98hqs8//GB/DWySjQOc0")

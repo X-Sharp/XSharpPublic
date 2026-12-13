@@ -11,7 +11,6 @@
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
 [P2][SELECT] Verify native collation weights and OEM byte ordering across SQL and CDX before changing index formats.
 [P2][SELECT] Investigate a typed representation for VFP numeric overflow markers in cursor cells.
-[P1][TESTS] Run the embedded SQL suite and transaction worker on .NET 8 alongside .NET Framework 4.7.
 [P1][CI] Build SQL tests and benchmarks warning-free with the repository compiler and run the embedded SQL suite on relevant pull requests.
 [P2][CI] Schedule extended transaction stress (XSHARP_TXN_STRESS=1), seeded SQL differential tests and resource leak checks.
 [P2][TESTS] Verify mixed X#/VFP access and cross-version database round trips with representative application schemas before releases.
@@ -27,5 +26,5 @@
 [P2][TXN] Milestone 2: Integrate buffering with transactions, conflict detection, nested rollback and SQL WITH (BUFFERING ...).
 [P3][TXN][X#] Extend explicit MAKETRANSACTABLE() support to DBF, DBFFPT and DBFCDX while preserving existing behavior by default.
 [P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.
-[P1][TXN] Certify released journal fixtures across runtime versions and .NET targets before release.
+[P1][TXN] Replay archived journals from every supported release on both .NET targets when released builds exist.
 [P2][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.

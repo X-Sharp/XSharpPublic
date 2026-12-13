@@ -3,7 +3,7 @@ USING Xunit
 
 BEGIN NAMESPACE FoxEmbeddedSql.Tests
     PUBLIC CLASS SqlRobustnessTests
-        [Theory, InlineData("sql-parser"), InlineData("sql-resources")];
+        [Theory, InlineData("sql-parser"), InlineData("sql-resources"), InlineData("sql-constraints")];
         PUBLIC METHOD IsolatedChecks(role AS STRING) AS VOID
             RunInEmbeddedSqlScope({ =>
                 USING VAR worker := TransactionWorker{role, Guid.NewGuid():ToString("N")}

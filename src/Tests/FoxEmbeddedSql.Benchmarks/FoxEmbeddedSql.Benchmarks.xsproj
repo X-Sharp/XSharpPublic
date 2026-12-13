@@ -3,7 +3,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <RootNamespace>FoxEmbeddedSql.Benchmarks</RootNamespace>
-    <TargetFramework>net47</TargetFramework>
+    <TargetFrameworks>net47;net8.0</TargetFrameworks>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
     <Name>FoxEmbeddedSql.Benchmarks</Name>
     <IncludePaths>$(MSBuildThisFileDirectory)..\..\Common;$(IncludePaths)</IncludePaths>
@@ -32,6 +32,7 @@
     <ProjectReference Include="..\..\Runtime\XSharp.VFP\XSharp.VFP.xsproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\FoxEmbeddedSql.Tests\TransactionWorker.prg" Link="TransactionWorker.prg" />
     <Compile Include="..\FoxEmbeddedSql.Tests\SqlDiagnostics.prg" Link="SqlDiagnostics.prg" />
     <Compile Include="..\FoxEmbeddedSql.Tests\EmbeddedSqlScope.prg" Link="EmbeddedSqlScope.prg" />
   </ItemGroup>

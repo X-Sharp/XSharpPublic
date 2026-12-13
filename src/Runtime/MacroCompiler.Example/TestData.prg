@@ -105,7 +105,7 @@ GLOBAL UU AS USUAL
             RETURN "base"
 
         PUBLIC OVERRIDE METHOD ToString() AS STRING
-            RETURN SUPER:ToString():Replace("MacroCompilerTest.","")
+            RETURN SUPER:ToString():Replace("MacroCompilerExample.","")
     END CLASS
 
     CLASS testclass INHERIT testbase
@@ -190,7 +190,7 @@ GLOBAL UU AS USUAL
         OPERATOR !=(o1 AS teststruct, o2 AS teststruct) AS LOGIC
             RETURN !(o1 == o2)
         PUBLIC OVERRIDE METHOD ToString() AS STRING
-            RETURN SUPER:ToString():Replace("MacroCompilerTest.","")
+            RETURN SUPER:ToString():Replace("MacroCompilerExample.","")
         END STRUCT
 
     CLASS TestWithItem

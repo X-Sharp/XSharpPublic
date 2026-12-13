@@ -548,7 +548,7 @@ END CLASS
                     bag:AcquireCommitXLock()
                     SELF:_locks:Add(bag)
                 ELSE
-                    bag:AcquireForCommit(SELF:_context)
+                    bag:AcquireForCommit(SELF:_context, FALSE)
                 ENDIF
                 // The dependency may have opened while another process was publishing it.
                 bag:RefreshFromCurrentStorage(TRUE)

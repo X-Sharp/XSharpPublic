@@ -106,6 +106,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRiCommit", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"VfpSharedLocks", { warmup, runs => VfpSharedLocksBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurablePlacement", { warmup, runs => DurablePlacementBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurableRecovery", { warmup, runs => DurableRecoveryBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionBatchCommit", { warmup, runs => TransactionBatchCommitBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionCdxRebase", { warmup, runs => TransactionCdxRebaseBenchmark(warmup, runs) }})
@@ -975,6 +976,68 @@ STATIC FUNCTION SharedReadBatch(fileName AS STRING) AS VOID
     END TRY
     RETURN
 
+FUNCTION DurablePlacementBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE TABLE durable_a FREE (id I)
+    INSERT INTO durable_a VALUES (1)
+    CREATE TABLE durable_b FREE (id I)
+    INSERT INTO durable_b VALUES (1)
+    CLOSE TABLES
+    VAR first := System.IO.Path.GetFullPath("durable_a.dbf")
+    VAR second := System.IO.Path.GetFullPath("durable_b.dbf")
+    FOREACH VAR mode IN <STRING>{"Independent publishers", "Same directory", "Separate directories"}
+        IF mode == "Separate directories"
+            VAR folder := System.IO.Directory.CreateDirectory("peer"):FullName
+            VAR dest := System.IO.Path.Combine(folder, "durable_b.dbf")
+            System.IO.File.Move(second, dest)
+            second := dest
+        ENDIF
+        VAR samples := List<REAL8>{}
+        FOR VAR run := 1 TO warmups + iterations
+            VAR timer := Stopwatch.StartNew()
+            IF mode == "Independent publishers"
+                System.Threading.Tasks.Parallel.Invoke(<Action>{{ => DurableWrite(first, NULL) }, { => DurableWrite(second, NULL) }})
+            ELSE
+                DurableWrite(first, second)
+            ENDIF
+            timer:Stop()
+            IF run > warmups
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        NEXT
+        Console.WriteLine(i"  {mode} median {SampleMedian(samples):F3} ms including open and close")
+    NEXT
+    RETURN
+
+STATIC FUNCTION DurableWrite(first AS STRING, second AS STRING) AS VOID
+    VAR previous := RuntimeState.SetDataSession(XSharp.RDD.DataSession{"durable benchmark writer"})
+    TRY
+        XSharp.RDD.DbTransactionManager.TransactionDurability := TRUE
+        FOREACH VAR fileName IN <STRING>{first, second}
+            IF fileName != NULL
+                IF !DbUseArea(TRUE, "DBFVFP", fileName, System.IO.Path.GetFileNameWithoutExtension(fileName), TRUE, FALSE) .OR. !MakeTransactable()
+                    THROW InvalidOperationException{"Cannot open " + fileName}
+                ENDIF
+            ENDIF
+        NEXT
+        BEGIN TRANSACTION
+        FOREACH VAR fileName IN <STRING>{first, second}
+            IF fileName != NULL
+                DbSelectArea(System.IO.Path.GetFileNameWithoutExtension(fileName))
+                DbGoTop()
+                IF !RLock()
+                    THROW InvalidOperationException{"Cannot lock " + fileName}
+                ENDIF
+                FieldPut(1, (INT)FieldGet(1) + 1)
+            ENDIF
+        NEXT
+        END TRANSACTION
+    FINALLY
+        XSharp.RDD.DbTransactionManager.RollbackAll()
+        DbCloseAll()
+        RuntimeState.SetDataSession(previous)
+    END TRY
+    RETURN
+
 FUNCTION DurableRecoveryBenchmark(warmups AS INT, iterations AS INT) AS VOID
     CREATE TABLE first_rows FREE (id I, note M)
     INDEX ON id TAG byid CANDIDATE
@@ -986,7 +1049,7 @@ FUNCTION DurableRecoveryBenchmark(warmups AS INT, iterations AS INT) AS VOID
     VAR worker := System.IO.Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "FoxEmbeddedSql.TransactionWorker.exe")
     VAR samples := List<REAL8>{}
     VAR sizes := List<REAL8>{}
-    XSharp.RDD.DbTransactionManager.DurableRoot := folder
+    XSharp.RDD.DbTransactionManager.TransactionDurability := TRUE
     TRY
         FOR VAR run := 1 TO warmups + iterations
             VAR signal := Guid.NewGuid():ToString("N")
@@ -1003,9 +1066,9 @@ FUNCTION DurableRecoveryBenchmark(warmups AS INT, iterations AS INT) AS VOID
             IF child:ExitCode != 73
                 THROW InvalidOperationException{"Could not interrupt transaction publication"}
             ENDIF
-            VAR bytes := System.IO.FileInfo{System.IO.Path.Combine(folder, ".xsharp-undo")}:Length
+            VAR bytes := System.IO.FileInfo{System.IO.Path.Combine(folder, "first_rows.dbf.xs-pending")}:Length
             VAR timer := Stopwatch.StartNew()
-            XSharp.RDD.DbTransactionManager.RecoverDurableRoot()
+            XSharp.RDD.DbTransactionManager.RecoverTable("second_rows.dbf")
             timer:Stop()
             IF run > warmups
                 samples:Add(timer:Elapsed:TotalMilliseconds)
@@ -1019,7 +1082,7 @@ FUNCTION DurableRecoveryBenchmark(warmups AS INT, iterations AS INT) AS VOID
         NEXT
         Console.WriteLine(i"  Recovery median {SampleMedian(samples):F3} ms, journal {SampleMedian(sizes)} bytes")
     FINALLY
-        XSharp.RDD.DbTransactionManager.DurableRoot := NULL
+        XSharp.RDD.DbTransactionManager.TransactionDurability := FALSE
     END TRY
     RETURN
 
@@ -1034,7 +1097,7 @@ FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS V
     FOR LOCAL mode := 0 AS INT TO 2
         VAR useTransaction := mode != 0
         IF mode == 2
-            XSharp.RDD.DbTransactionManager.DurableRoot := Environment.CurrentDirectory
+            XSharp.RDD.DbTransactionManager.TransactionDurability := TRUE
         ENDIF
         VAR samples := List<REAL8>{iterations}
         VAR timer := Stopwatch{}
@@ -1068,7 +1131,7 @@ FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS V
             ENDIF
         NEXT
         VAR label := IIF(mode == 2, "Durable", IIF(useTransaction, "Inside transaction", "Unbatched"))
-        XSharp.RDD.DbTransactionManager.DurableRoot := NULL
+        XSharp.RDD.DbTransactionManager.TransactionDurability := FALSE
         Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms (500 inserts + indexed update)")
         IF useTransaction
             Console.WriteLine(i"  END TRANSACTION median {SampleMedian(commitSamples):F3} ms")

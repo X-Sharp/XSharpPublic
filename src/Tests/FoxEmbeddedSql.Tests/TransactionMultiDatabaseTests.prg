@@ -33,7 +33,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD RelatedTablesUseTheirOwnCatalog(conflict AS LOGIC) AS VOID
-            RunInEmbeddedSqlScope({ =>
+            TransactionIntegrityTests.RunStorageModes({ =>
                 VAR root := Environment.CurrentDirectory
                 FOR VAR index := 1 TO 2
                     VAR folder := Path.Combine(root, "db" + index:ToString())

@@ -29,7 +29,7 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
         RETURN RunMixed(role, directory, signal, ready, startCommit)
     ENDIF
     IF role:StartsWith("crash-") .OR. role == "pause-recovery"
-        DbTransactionManager.DurableRoot := directory
+        DbTransactionManager.TransactionDurability := TRUE
         VAR durable := TYPEOF(DbTransactionManager):Assembly:GetType("XSharp.RDD.DurableUndo", TRUE)
         VAR onStep := (Action<STRING>){step =>
             IF role == "pause-recovery" .AND. step == "recover"
@@ -44,13 +44,14 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
         }
         durable:GetMethod("SetProbe", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static):Invoke(NULL, <OBJECT>{onStep})
         IF role == "crash-recover" .OR. role == "pause-recovery"
-            DbTransactionManager.RecoverDurableRoot()
+            DbTransactionManager.RecoverTable("first_rows.dbf")
             RETURN IIF(role == "pause-recovery", 0, 1)
         ENDIF
     ENDIF
     IF role:StartsWith("crash-") .OR. role == "wait" .OR. role == "publish" .OR. role == "restore" .OR. role == "recover"
         FOREACH VAR name IN <STRING>{"first_rows", "second_rows"}
-            IF !DbUseArea(TRUE, "DBFVFP", Path.Combine(directory, name + ".dbf"), name, TRUE, FALSE) .OR. !MakeTransactable()
+            VAR folder := IIF(name == "second_rows" .AND. System.IO.Directory.Exists(Path.Combine(directory, "peer")), Path.Combine(directory, "peer"), directory)
+            IF !DbUseArea(TRUE, "DBFVFP", Path.Combine(folder, name + ".dbf"), name, TRUE, FALSE) .OR. !MakeTransactable()
                 THROW Exception{"Cannot open " + name}
             ENDIF
         NEXT

@@ -347,13 +347,23 @@ Cross-machine SMB coordination is unverified. By default the undo journal is tem
 
 ### Optional durable transaction publication
 
-Set `XSharp.RDD.DbTransactionManager.DurableRoot` to an existing trusted directory on a local fixed NTFS volume in each data session that publishes durable transactions. Choose a directory containing all participating DBF, FPT and CDX files, including related tables, across any number of subdirectories. Keep transaction roots disjoint. Give only trusted application accounts write access. Reparse points and hard-linked transaction files are unsupported. Set the property to NULL when idle to return to the default mode. No database or index conversion is required.
+Durability defaults to OFF in each data session. Enable it before BEGIN TRANSACTION with this X# extension.
 
-Before opening tables at application startup, configure the root and call `DbTransactionManager.RecoverDurableRoot()` with no active transaction. Coordinate startup with other publishers. Recovery needs write access to every affected file. One outer transaction at a time can publish through the root. Contention can fail a commit, so check LastOutcome before retrying.
+```xsharp
+SET TRANSACTION DURABILITY ON
+BEGIN TRANSACTION
+    UPDATE customers SET active = .T. WHERE id = 42
+END TRANSACTION
+SET TRANSACTION DURABILITY OFF
+```
 
-Windows readers check the pending marker on first access. A durable publisher signals a named event for the table under the publication lock before creating markers. Existing shared readers recheck storage when signaled. A reader without event access checks storage directly. Deploy cooperating writers and readers with compatible Windows object permissions and consistent physical paths.
+The corresponding logical property is `XSharp.RDD.DbTransactionManager.TransactionDurability`. Change it only when idle with cleanup complete. Existing transaction enrollment rules still apply. The outermost durable commit forces recovery data and published changes to storage independently of SET HARDCOMMIT.
 
-During publication the runtime records checksummed before-images in `.xsharp-undo` and creates a `.xs-pending` marker beside each participating DBF. It forces the recovery data and published changes to storage independently of SET HARDCOMMIT. A durable commit decision retains the new state. A verified publishing state restores the previous rows, lengths and indexes. Insufficient evidence blocks recovery. Reopening a marked DBFVFP table with the trusted root configured can trigger recovery. Sessions without trust must wait for a trusted client to recover. Avoid native VFP and older X# access until recovery completes.
+Writable DBFVFP tables, memo files and index bags may span directories and databases on one local fixed NTFS volume. Use trusted data directories with write access restricted to trusted application accounts. Recovery checksums detect damage and do not authenticate the writer. Avoid reparse points, hard links and alternate paths to the same files. Use consistent physical paths and compatible Windows object permissions across cooperating processes.
+
+The first writable DBF in canonical path order hosts the checksummed undo journal in its `.xs-pending` sidecar. Other registered files have matching sidecars identifying the coordinator and sealed file list. Preparation uses temporary names with a transaction GUID suffix. Independent transactions can publish concurrently in the same directory. The runtime removes the coordinator last.
+
+No startup call is required. Windows readers check for pending work on open and when alerted by a publisher. An idle DBFVFP session may recover even on a read-only open or with durability OFF. Recovery needs write access to restore affected files and remove markers. A busy publisher or insufficient permissions can prevent access. Resolve the cause and retry. For explicit recovery call `DbTransactionManager.RecoverTable(fullDbfPath)` with a marked DBF in an idle session. A verified publishing state restores the previous rows, lengths and indexes. A durable commit decision retains the new state. Avoid native VFP and older X# access until recovery completes.
 
 #### Resolving a failed commit
 
@@ -365,13 +375,13 @@ IF DbTransactionManager.DecisionPending
 ENDIF
 ```
 
-The method returns Committed or RolledBack after resolution. It throws if no decision is pending or verification still fails. On errors, recheck LastOutcome, DecisionPending and CleanupPending. A confirmed commit may still require RetryCleanup(). Do not replay a committed operation. ROLLBACK and RollbackAll() cannot override an unresolved decision. After process termination, use RecoverDurableRoot() on an idle trusted session.
+The method returns Committed or RolledBack after resolution. It throws if no decision is pending or verification still fails. On errors, recheck LastOutcome, DecisionPending and CleanupPending. A confirmed commit may still require RetryCleanup(). Do not replay a committed operation. ROLLBACK and RollbackAll() cannot override an unresolved decision. After process termination, reopen a marked table in an idle session.
 
 The journal keeps three checksummed control copies. Recovery requires two matching copies of the latest generation and verifies the sealed entries in order. A lone newer copy blocks recovery even when the two older copies agree. Marker identities must match the transaction. Completed rollback and commit have separate terminal states, so retrying cleanup only removes remaining artifacts.
 
-Before upgrading, finish all transactions, recover pending work with the originating runtime and verify that the journal is empty and no pending markers remain. Upgrade participating processes together. Nonempty journals created by the earlier pre-production implementation are incompatible. DBF, FPT and CDX files require no conversion.
+Replace assignments to DurableRoot with the logical switch and remove RecoverDurableRoot() startup calls. Before upgrading, finish all transactions, recover pending work with the originating runtime and verify that the journal is empty and no pending markers remain. Upgrade participating processes together. Nonempty journals created by the earlier pre-production implementation are incompatible. DBF, FPT and CDX files require no conversion.
 
-If recovery is blocked, stop access, preserve the complete directory including the journal and markers, resolve permissions or sharing issues and retry recovery. Never remove individual markers or copy an active journal onto a different set of files. A checksum or identity failure requires investigation or a consistent offline backup. Make backups with publication stopped and recovery complete.
+If recovery is blocked, stop access, preserve all participating directories including the journal and markers, resolve permissions or sharing issues and retry recovery. Never remove individual markers or copy an active journal onto a different set of files. A checksum or identity failure requires investigation or a consistent offline backup. Make backups with publication stopped and recovery complete.
 
 This covers transaction publication. Standalone DDL, unenrolled writes, SMB, storage devices that ignore flushes and media corruption require separate protection. AUTOINC reservations remain consumed. Unreachable memo blocks can remain until maintenance. Forced process termination tests exercise recovery, including interrupted recovery. They cannot establish hardware power-loss guarantees.
 

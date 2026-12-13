@@ -247,10 +247,14 @@ BEGIN NAMESPACE XSharp.RDD
                         RETURN FALSE
                     ENDIF
                     SELF:Unlock()
-                    IF DbTransactionManager.DurableRoot == NULL .OR. DbTransactionManager.CurrentLevel != 0
-                        RETURN FALSE
+                    IF DbTransactionManager.CleanupPending .OR. DbTransactionManager.CurrentLevel != 0
+                        THROW IOException{"Transaction recovery required for " + table:FullPath}
                     ENDIF
-                    DbTransactionManager.RecoverDurableRoot()
+                    TRY
+                        DbTransactionManager.RecoverTable(table:FullPath)
+                    CATCH busy AS IOException WHEN (busy:HResult & 65535) == 32 .OR. (busy:HResult & 65535) == 33
+                        RETURN FALSE // another recovery owns the journal or a publication byte
+                    END TRY
                     SELF:Generation++
                     IF !SELF:TryLock(table, FALSE, scope != NULL)
                         RETURN FALSE
@@ -305,7 +309,7 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL METHOD ReserveForCommit(context AS DbCommitContext, session AS DataSession, path AS STRING, table AS DBFCDX) AS VOID
             SELF:Reserve(session, path, table)
             context:OnRelease({ => SELF:Release() })
-            IF DbTransactionManager.DurableRoot != NULL .AND. SELF:_marker != NULL
+            IF DbTransactionManager.TransactionDurability .AND. SELF:_marker != NULL
                 SELF:Notice():Set()
             ENDIF
             RETURN
@@ -474,7 +478,7 @@ BEGIN NAMESPACE XSharp.RDD
                 stream:SetLength(SELF:_lengths[stream])
             NEXT
             FOREACH VAR stream IN SELF:_lengths:Keys
-                stream:Flush(DbTransactionManager.DurableRoot != NULL .OR. RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+                stream:Flush(DbTransactionManager.TransactionDurability .OR. RuntimeState.GetValue<LOGIC>(Set.HardCommit))
             NEXT
             RETURN
         PUBLIC METHOD Dispose() AS VOID

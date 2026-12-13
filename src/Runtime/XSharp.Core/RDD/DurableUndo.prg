@@ -16,7 +16,7 @@ INTERNAL ENUM JournalPhase
     MEMBER Restored
 END ENUM
 
-// One writer per trusted root. Three independently checksummed control copies
+// One coordinator per transaction. Three independently checksummed control copies
 // describe the same sealed prefix of a transaction.
 INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
     [ThreadStatic];
@@ -28,8 +28,13 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
     PRIVATE CONST Sector := 4096 AS INT
     PRIVATE CONST StartOffset := 12288 AS INT
     PRIVATE CONST Magic := 1481856002 AS INT
-    PRIVATE INITONLY _root AS STRING
-    PRIVATE INITONLY _log AS FileStream
+    PRIVATE INITONLY _volume AS STRING
+    PRIVATE _log AS FileStream
+    PRIVATE INITONLY _owner AS STRING
+    PRIVATE CONST Suffix := ".xs-pending" AS STRING
+    PRIVATE _manifest AS BYTE[]
+    PRIVATE _installed AS LOGIC
+    PRIVATE INITONLY _members := List<STRING>{} AS List<STRING>
     PRIVATE INITONLY _tables := List<STRING>{} AS List<STRING>
     PRIVATE INITONLY _streams := Dictionary<FileStream, UINT64>{} AS Dictionary<FileStream, UINT64>
     PRIVATE INITONLY _extended := HashSet<FileStream>{} AS HashSet<FileStream>
@@ -59,54 +64,107 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         ENDIF
         RETURN ((UINT64)info[11] << 32) + info[12]
 
-    INTERNAL STATIC METHOD Normalize(folder AS STRING) AS STRING
-        IF String.IsNullOrEmpty(folder)
-            RETURN NULL
-        ENDIF
-        VAR full := Path.GetFullPath(folder)
-        IF Environment.OSVersion:Platform != PlatformID.Win32NT .OR. full:StartsWith("\\") .OR. !Directory.Exists(full)
-            THROW IOException{"Expected an existing local NTFS directory " + full}
+    PRIVATE STATIC METHOD Volume(full AS STRING) AS STRING
+        IF Environment.OSVersion:Platform != PlatformID.Win32NT .OR. full:StartsWith("\") .OR. ;
+                !Path.IsPathRooted(full) .OR. full:IndexOf(c':', 2) >= 0 .OR. Path.GetFullPath(full) != full
+            THROW InvalidDataException{"Invalid transaction path " + full}
         ENDIF
         VAR drive := DriveInfo{Path.GetPathRoot(full)}
         IF drive:DriveType != DriveType.Fixed .OR. drive:DriveFormat != "NTFS"
             THROW IOException{"Unsupported transaction volume " + full}
         ENDIF
-        RETURN full:TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar:ToString()
+        RETURN drive:Name
 
     PRIVATE METHOD Validate(fileName AS STRING) AS STRING
         VAR full := Path.GetFullPath(fileName)
-        IF !full:StartsWith(SELF:_root, StringComparison.OrdinalIgnoreCase) .OR. full:IndexOf(c':', 2) >= 0
-            THROW IOException{"Outside durable transaction root " + full}
+        IF !full:StartsWith(SELF:_volume, StringComparison.OrdinalIgnoreCase) .OR. full:IndexOf(c':', 2) >= 0
+            THROW InvalidDataException{"Outside transaction volume " + full}
         ENDIF
+        CheckPath(full)
+        RETURN full
+
+    PRIVATE STATIC METHOD CheckPath(full AS STRING) AS VOID
         VAR part := full
         DO WHILE !String.IsNullOrEmpty(part)
             IF File.GetAttributes(part):HasFlag(FileAttributes.ReparsePoint)
-                THROW IOException{"Unsafe transaction path " + part}
+                THROW InvalidDataException{"Unsafe transaction path " + part}
             ENDIF
             part := Path.GetDirectoryName(part)
         ENDDO
-        RETURN full
+        RETURN
 
-    INTERNAL CONSTRUCTOR(folder AS STRING)
-        SELF:_root := Normalize(folder)
-        SELF:Validate(SELF:_root)
-        VAR name := Path.Combine(SELF:_root, ".xsharp-undo")
-        IF File.Exists(name)
-            SELF:Validate(name)
+    INTERNAL CONSTRUCTOR(owner AS STRING, creating AS LOGIC)
+        SELF:_owner := owner
+        SELF:_volume := Volume(owner)
+        SELF:Validate(owner)
+        VAR name := owner + Suffix
+        IF creating
+            SELF:_id := Guid.NewGuid()
+            SELF:_log := FileStream{name + "." + SELF:_id:ToString("N"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Delete}
+            RETURN
         ENDIF
-        SELF:_log := FileStream{name, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None}
+        SELF:Validate(name)
+        SELF:_log := FileStream{name, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete}
         TRY
             Identity(SELF:_log)
-            IF SELF:_log:Length != 0
-                SELF:ReadControl()
-            ENDIF
+            SELF:ReadControl()
+            SELF:_installed := TRUE
         CATCH
             SELF:Dispose()
             THROW
         END TRY
 
+    // A locator authorizes exactly one local file in one sealed manifest.
+    PRIVATE METHOD Locator(full AS STRING) AS BYTE[]
+        USING VAR buffer := MemoryStream{}
+        VAR writer := BinaryWriter{buffer}
+        writer:Write(Magic)
+        writer:Write(SELF:_tables:First())
+        writer:Write(full)
+        writer:Write(SELF:_id:ToByteArray())
+        writer:Write(SELF:_manifest)
+        USING VAR sha := SHA256.Create()
+        writer:Write(sha:ComputeHash(buffer:ToArray()))
+        RETURN buffer:ToArray()
+
+    INTERNAL STATIC METHOD RecoverTable(full AS STRING) AS VOID
+        VAR name := full + Suffix
+        TRY
+            File.GetAttributes(name)
+        CATCH AS FileNotFoundException
+            RETURN
+        END TRY
+        VAR root := Volume(full)
+        CheckPath(name)
+        LOCAL owner := full AS STRING
+        BEGIN USING VAR source := FileStream{name, FileMode.Open, FileAccess.Read, FileShare.Read}
+            Identity(source)
+            IF source:Length < StartOffset
+                VAR reader := BinaryReader{source}
+                IF source:Length < 86 .OR. reader:ReadInt32() != Magic
+                    THROW InvalidDataException{"Invalid transaction marker " + name}
+                ENDIF
+                source:Position := 0
+                VAR payload := reader:ReadBytes((INT)source:Length - 32)
+                USING VAR sha := SHA256.Create()
+                IF !sha:ComputeHash(payload):SequenceEqual(reader:ReadBytes(32))
+                    THROW InvalidDataException{"Corrupt transaction marker " + name}
+                ENDIF
+                source:Position := 4
+                owner := reader:ReadString()
+                IF !owner:StartsWith(root, StringComparison.OrdinalIgnoreCase) .OR. ;
+                        !String.Equals(reader:ReadString(), full, StringComparison.OrdinalIgnoreCase) .OR. ;
+                        !String.Equals(Path.GetExtension(owner), ".dbf", StringComparison.OrdinalIgnoreCase)
+                    THROW InvalidDataException{"Invalid coordinator for " + name}
+                ENDIF
+            ENDIF
+        END USING
+        USING VAR journal := DurableUndo{owner, FALSE}
+        journal:Recover(full)
+        RETURN
+
     PRIVATE METHOD Invalid(reason AS STRING) AS InvalidDataException
-        RETURN InvalidDataException{reason + " in " + SELF:_log:Name + " (" + SELF:_id:ToString() + ")"}
+        RETURN InvalidDataException{reason + " in " + SELF:_owner + Suffix + " (" + SELF:_id:ToString() + ")"}
 
     // Never use an older majority if there is evidence of a newer decision.
     PRIVATE METHOD ReadControl() AS VOID
@@ -191,27 +249,24 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         RETURN sha:ComputeHash(pair)
 
     INTERNAL METHOD Begin(paths AS IEnumerable<STRING>, files AS IEnumerable<FileStream>) AS VOID
-        IF SELF:_generation != 0
-            THROW IOException{"Recover pending transaction first " + SELF:_log:Name}
-        ENDIF
-        FOREACH VAR item IN paths
-            SELF:Validate(item)
-            IF File.Exists(item + ".xs-pending")
-                THROW IOException{"Pending transaction on " + item}
-            ENDIF
-        NEXT
+        SELF:Initializing := TRUE
+        VAR unique := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
         FOREACH VAR stream IN files
             SELF:Validate(stream:Name)
+            IF !unique:Add(stream:Name) .OR. File.Exists(stream:Name + Suffix)
+                THROW IOException{"Duplicate or pending transaction file " + stream:Name}
+            ENDIF
             SELF:_streams[stream] := Identity(stream)
+            IF !String.Equals(stream:Name, SELF:_owner, StringComparison.OrdinalIgnoreCase)
+                SELF:_members:Add(stream:Name)
+            ENDIF
         NEXT
-        SELF:Initializing := TRUE
         FlushCount := 0
-        SELF:_id := Guid.NewGuid()
         _probe?:Invoke("initialize")
         SELF:_log:SetLength(StartOffset)
         SELF:Control(JournalPhase.Preparing)
         FOREACH VAR item IN paths
-            VAR full := SELF:Validate(item)
+            VAR full := item
             SELF:Append(full, 0, -1, 0, NULL)
             SELF:_tables:Add(full)
         NEXT
@@ -220,10 +275,24 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         NEXT
         Sync(SELF:_log)
         SELF:Control(JournalPhase.Preparing)
-        FOREACH VAR full IN SELF:_tables
-            USING VAR marker := FileStream{full + ".xs-pending", FileMode.CreateNew, FileAccess.Write, FileShare.Read}
-            marker:Write(SELF:_id:ToByteArray(), 0, 16)
-            Sync(marker)
+        SELF:_manifest := SELF:_digest
+        VAR name := SELF:_owner + Suffix
+        File.Move(SELF:_log:Name, name)
+        SELF:_installed := TRUE
+        _probe?:Invoke("coordinator.created")
+        FOREACH VAR full IN SELF:_members
+            VAR temp := full + Suffix + "." + SELF:_id:ToString("N")
+            VAR bytes := SELF:Locator(full)
+            USING VAR marker := FileStream{temp, FileMode.CreateNew, FileAccess.Write, FileShare.Delete}
+            TRY
+                marker:Write(bytes, 0, bytes:Length)
+                Sync(marker)
+                _probe?:Invoke("marker.staged")
+                File.Move(temp, full + Suffix)
+            CATCH
+                File.Delete(temp)
+                THROW
+            END TRY
             _probe?:Invoke("marker.created")
         NEXT
         SELF:_activating := TRUE
@@ -239,7 +308,7 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
     PRIVATE METHOD Append(full AS STRING, id AS UINT64, original AS INT64, offset AS INT64, bytes AS BYTE[]) AS VOID
         USING VAR buffer := MemoryStream{}
         VAR writer := BinaryWriter{buffer}
-        writer:Write(full:Substring(SELF:_root:Length))
+        writer:Write(full:Substring(SELF:_volume:Length))
         writer:Write(id)
         writer:Write(original)
         writer:Write(offset)
@@ -320,7 +389,7 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
                 THROW SELF:Invalid("Inconsistent commit decision")
             ENDIF
             SELF:VerifyEntries(NULL)
-            FOREACH VAR full IN SELF:_tables
+            FOREACH VAR full IN SELF:_members
                 SELF:CheckMarker(full, TRUE)
             NEXT
             SELF:_decisionPending := FALSE
@@ -339,14 +408,16 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         RETURN
 
     PRIVATE METHOD CheckMarker(full AS STRING, required AS LOGIC) AS LOGIC
-        VAR marker := full + ".xs-pending"
+        VAR marker := full + Suffix
         TRY
             SELF:Validate(marker)
         CATCH AS FileNotFoundException WHEN !required
             RETURN FALSE
         END TRY
         USING VAR source := FileStream{marker, FileMode.Open, FileAccess.Read, FileShare.Read}
-        IF source:Length != 16 .OR. !BinaryReader{source}:ReadBytes(16):SequenceEqual(SELF:_id:ToByteArray())
+        Identity(source)
+        VAR expected := SELF:Locator(full)
+        IF source:Length != expected:Length .OR. !BinaryReader{source}:ReadBytes(expected:Length):SequenceEqual(expected)
             THROW SELF:Invalid("Wrong transaction marker " + marker)
         ENDIF
         RETURN TRUE
@@ -363,26 +434,38 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         ENDIF
         JournalBytes := SELF:_end
         _probe?:Invoke("cleanup")
-        FOREACH VAR full IN SELF:_tables
-            IF SELF:CheckMarker(full, FALSE)
-                File.Delete(full + ".xs-pending")
-                _probe?:Invoke("marker.deleted")
-            ENDIF
-        NEXT
-        _probe?:Invoke("truncate")
-        SELF:_log:SetLength(0)
-        Sync(SELF:_log)
+        IF SELF:_installed
+            // Clear auxiliary markers before reopening their DBFs to other writers.
+            VAR tables := HashSet<STRING>{SELF:_tables, StringComparer.OrdinalIgnoreCase}
+            FOREACH VAR full IN SELF:_members:OrderBy({path => tables:Contains(path)})
+                IF SELF:CheckMarker(full, FALSE)
+                    File.Delete(full + Suffix)
+                    _probe?:Invoke("marker.deleted")
+                ENDIF
+            NEXT
+            _probe?:Invoke("truncate")
+            File.Delete(SELF:_owner + Suffix)
+        ELSE
+            File.Delete(SELF:_log:Name)
+        ENDIF
         RETURN
 
     INTERNAL METHOD RetryClear() AS VOID
-        // The original stream may already be disposed and another transaction
-        // may have completed or taken ownership of this root.
-        USING VAR current := DurableUndo{SELF:_root}
-        IF current:_id == SELF:_id .AND. current:_generation > 0
+        IF !SELF:_installed
+            File.Delete(SELF:_log:Name)
+            RETURN
+        ENDIF
+        TRY
+            File.GetAttributes(SELF:_owner + Suffix)
+        CATCH AS FileNotFoundException
+            RETURN
+        END TRY
+        USING VAR current := DurableUndo{SELF:_owner, FALSE}
+        IF current:_id == SELF:_id
             IF current:_phase == JournalPhase.Publishing
                 THROW current:Invalid("Cleanup cannot replay publication")
             ENDIF
-            current:Recover()
+            current:Recover(SELF:_owner)
         ENDIF
         RETURN
 
@@ -417,9 +500,9 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
             USING VAR buffer := MemoryStream{data}
             VAR item := BinaryReader{buffer}
             VAR relative := item:ReadString()
-            VAR full := Path.GetFullPath(Path.Combine(SELF:_root, relative))
-            IF Path.IsPathRooted(relative) .OR. !full:StartsWith(SELF:_root, StringComparison.OrdinalIgnoreCase) .OR. ;
-                    full:Substring(SELF:_root:Length) != relative .OR. relative:Contains(":")
+            VAR full := Path.GetFullPath(Path.Combine(SELF:_volume, relative))
+            IF Path.IsPathRooted(relative) .OR. !full:StartsWith(SELF:_volume, StringComparison.OrdinalIgnoreCase) .OR. ;
+                    full:Substring(SELF:_volume:Length) != relative .OR. relative:Contains(":")
                 THROW SELF:Invalid("Unsafe journal path " + relative)
             ENDIF
             VAR id := item:ReadUInt64()
@@ -435,6 +518,7 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
                     THROW SELF:Invalid("Invalid file registration " + full)
                 ENDIF
                 files:Add(full, id)
+                SELF:_manifest := digest
             ELSE
                 images := TRUE
                 IF !files:TryGetValue(full, OUT VAR registered) .OR. registered != id .OR. offset < 0 .OR. original < 0 .OR. ;
@@ -450,42 +534,50 @@ INTERNAL SEALED CLASS DurableUndo IMPLEMENTS IDisposable
         ENDIF
         RETURN
 
-    INTERNAL METHOD Recover() AS VOID
+    INTERNAL METHOD Recover(trigger AS STRING) AS VOID
         IF SELF:_generation == 0
             RETURN
         ENDIF
-        // A previous process may have died between writing and flushing its decision.
-        Sync(SELF:_log)
         VAR handles := Dictionary<STRING, FileStream>{StringComparer.OrdinalIgnoreCase}
-        VAR entries := Stack<Tuple<FileStream, INT64, INT64, INT64, INT>>{}
+        VAR entries := Stack<Tuple<STRING, INT64, INT64, INT64, INT>>{}
         VAR undo := SELF:_phase == JournalPhase.Publishing
+        VAR files := Dictionary<STRING, UINT64>{StringComparer.OrdinalIgnoreCase}
         TRY
             SELF:VerifyEntries({full, id, original, offset, start, length =>
                 IF original == -1
                     SELF:_tables:Add(full)
-                    SELF:CheckMarker(full, undo)
-                ENDIF
-                IF undo
-                    IF !handles:TryGetValue(full, OUT VAR stream)
-                        SELF:Validate(full)
-                        stream := FileStream{full, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite}
-                        handles:Add(full, stream)
+                ELSEIF original == -2
+                    files:Add(full, id)
+                    IF !String.Equals(full, SELF:_owner, StringComparison.OrdinalIgnoreCase)
+                        SELF:_members:Add(full)
                     ENDIF
-                    IF original == -1
-                        stream:Lock(281474976710656L, 1)
-                    ELSEIF original == -2
-                        IF Identity(stream) != id
-                            THROW SELF:Invalid("Replaced transaction file " + full)
-                        ENDIF
-                    ELSE
-                        entries:Push(Tuple.Create(stream, original, offset, start, length))
-                    ENDIF
+                ELSEIF undo
+                    entries:Push(Tuple.Create(full, original, offset, start, length))
                 ENDIF
             })
+            IF SELF:_tables:Count == 0 .OR. !String.Equals(SELF:_tables:First(), SELF:_owner, StringComparison.OrdinalIgnoreCase) .OR. ;
+                    !SELF:_tables:Contains(trigger, StringComparer.OrdinalIgnoreCase) .OR. !files:ContainsKey(SELF:_owner)
+                THROW SELF:Invalid("Wrong journal owner or participant")
+            ENDIF
+            FOREACH VAR full IN SELF:_members
+                SELF:CheckMarker(full, undo .OR. String.Equals(full, trigger, StringComparison.OrdinalIgnoreCase))
+            NEXT
+            Sync(SELF:_log)
             IF undo
+                FOREACH VAR full IN SELF:_tables:Concat(SELF:_members):Distinct(StringComparer.OrdinalIgnoreCase)
+                    SELF:Validate(full)
+                    VAR stream := FileStream{full, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite}
+                    handles:Add(full, stream)
+                    IF Identity(stream) != files[full]
+                        THROW SELF:Invalid("Replaced transaction file " + full)
+                    ENDIF
+                    IF SELF:_tables:Contains(full, StringComparer.OrdinalIgnoreCase)
+                        stream:Lock(281474976710656L, 1)
+                    ENDIF
+                NEXT
                 VAR reader := BinaryReader{SELF:_log}
                 FOREACH VAR entry IN entries
-                    VAR target := entry:Item1
+                    VAR target := handles[entry:Item1]
                     SELF:_log:Position := entry:Item4
                     VAR bytes := reader:ReadBytes(entry:Item5)
                     IF bytes:Length != entry:Item5

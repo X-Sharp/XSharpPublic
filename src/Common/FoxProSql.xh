@@ -101,6 +101,8 @@
 #command SELECT <*selectbeforefrom*> FROM <*selectafterfrom*> => __SqlSelect(<"udc">)
 
 // Transaction Commands
+#command SET TRANSACTION DURABILITY ON => XSharp.RDD.DbTransactionManager.TransactionDurability := TRUE
+#command SET TRANSACTION DURABILITY OFF => XSharp.RDD.DbTransactionManager.TransactionDurability := FALSE
 #command BEGIN TRANSACTION => __VfpBeginTransaction()
 #command END TRANSACTION   => __VfpEndTransaction()
 #command ROLLBACK          => __VfpRollback()

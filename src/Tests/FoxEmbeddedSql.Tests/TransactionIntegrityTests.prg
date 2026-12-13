@@ -6,7 +6,7 @@ USING XSharp.RDD.Enums
 USING Xunit
 USING XunitAssert := Xunit.Assert
 
-#include "FoxProSql.xh"
+#include "..\..\Common\FoxProSql.xh"
 
 BEGIN NAMESPACE FoxEmbeddedSql.Tests
 
@@ -47,38 +47,43 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
     END CLASS
 
     PUBLIC CLASS TransactionIntegrityTests
-        PRIVATE STATIC METHOD RunStorageModes(work AS Action, disabled AS LOGIC) AS VOID
+        INTERNAL STATIC METHOD RunStorageModes(work AS Action, disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope(work, disabled)
             RunInEmbeddedSqlScope({ =>
-                DbTransactionManager.DurableRoot := Environment.CurrentDirectory
+                DbTransactionManager.TransactionDurability := TRUE
                 TRY
                     work:Invoke()
-                    XunitAssert.Empty(Directory.GetFiles(Environment.CurrentDirectory, "*.xs-pending"))
+                    XunitAssert.Empty(Directory.GetFiles(Environment.CurrentDirectory, "*.xs-pending*", SearchOption.AllDirectories))
                 FINALLY
                     DbTransactionManager.RollbackAll()
-                    DbTransactionManager.DurableRoot := NULL
+                    DbTransactionManager.TransactionDurability := FALSE
                 END TRY
             }, disabled)
             RETURN
 
         [Fact];
-        PUBLIC METHOD DurableRootRejectsOutOfTreePublication() AS VOID
+        PUBLIC METHOD DurabilityIsSessionScoped() AS VOID
             RunInEmbeddedSqlScope({ =>
-                CreateRows()
-                VAR outsideFolder := Directory.CreateDirectory("unrelated"):FullName
-                DbTransactionManager.DurableRoot := outsideFolder
+                XunitAssert.False(DbTransactionManager.TransactionDurability)
+                SET TRANSACTION DURABILITY ON
                 TRY
+                    XunitAssert.True(DbTransactionManager.TransactionDurability)
+                    VAR previous := RuntimeState.DataSession
+                    TRY
+                        RuntimeState.SetDataSession(DataSession{"durability"})
+                        XunitAssert.False(DbTransactionManager.TransactionDurability)
+                    FINALLY
+                        RuntimeState.SetDataSession(previous)
+                    END TRY
                     BEGIN TRANSACTION
-                        UPDATE fault_rows SET id = 2 WHERE id = 1
-                        XunitAssert.Throws<InvalidOperationException>({ => DbTransactionManager.DurableRoot := NULL })
-                    XunitAssert.ThrowsAny<IOException>({ => DbTransactionManager.EndTransaction() })
-                    XunitAssert.Equal(DbTransactionOutcome.RolledBack, DbTransactionManager.LastOutcome)
-                    XunitAssert.True(Seek(1, "fault_rows", "id"))
-                    XunitAssert.False(Seek(2, "fault_rows", "id"))
+                    XunitAssert.Throws<InvalidOperationException>({ => DbTransactionManager.TransactionDurability := FALSE })
+                    XunitAssert.Throws<InvalidOperationException>({ => DbTransactionManager.RecoverTable("missing.dbf") })
+                    END TRANSACTION
                 FINALLY
                     DbTransactionManager.RollbackAll()
-                    DbTransactionManager.DurableRoot := NULL
+                    SET TRANSACTION DURABILITY OFF
                 END TRY
+                XunitAssert.False(DbTransactionManager.TransactionDurability)
             }, FALSE)
             RETURN
 
@@ -92,7 +97,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD DurableResolve(point AS STRING, published AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CreateRows()
-                DbTransactionManager.DurableRoot := Environment.CurrentDirectory
+                DbTransactionManager.TransactionDurability := TRUE
                 TRY
                     XunitAssert.Throws<InvalidOperationException>({ => DbTransactionManager.ResolvePendingCommit() })
                     BEGIN TRANSACTION
@@ -125,7 +130,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         DbTransactionManager.ResolvePendingCommit()
                     ENDIF
                     DbTransactionManager.RollbackAll()
-                    DbTransactionManager.DurableRoot := NULL
+                    DbTransactionManager.TransactionDurability := FALSE
                 END TRY
             }, FALSE)
             RETURN
@@ -134,7 +139,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         PUBLIC METHOD DurableCleanup(point AS STRING, published AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CreateRows()
-                DbTransactionManager.DurableRoot := Environment.CurrentDirectory
+                DbTransactionManager.TransactionDurability := TRUE
                 TRY
                     BEGIN TRANSACTION
                         UPDATE fault_rows SET id = 2 WHERE id = 1
@@ -163,7 +168,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     Probe(NULL)
                     DbTransactionManager.RetryCleanup()
                     DbTransactionManager.RollbackAll()
-                    DbTransactionManager.DurableRoot := NULL
+                    DbTransactionManager.TransactionDurability := FALSE
                 END TRY
             }, FALSE)
             RETURN
@@ -171,7 +176,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Fact];
         PUBLIC METHOD DurableJournalFaults() AS VOID
             VAR extended := Environment.GetEnvironmentVariable("XSHARP_TXN_STRESS") == "1"
-            FOREACH VAR stage IN <STRING>{"initialize", "append", "append.checksum", "marker.created", "seal", "data.flushed", ;
+            FOREACH VAR stage IN <STRING>{"initialize", "append", "append.checksum", "marker.staged", "marker.created", "seal", "data.flushed", ;
                     "Preparing.0", "Preparing.1", "Preparing.2", "Publishing.0", "Publishing.1", "Publishing.2", "Publishing.flushed"}
                 VAR point := stage
                 IF !extended .AND. (point:StartsWith("Preparing.") .OR. point:StartsWith("Publishing."))
@@ -179,7 +184,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 ENDIF
                 RunInEmbeddedSqlScope({ =>
                     CreateRows()
-                    DbTransactionManager.DurableRoot := Environment.CurrentDirectory
+                    DbTransactionManager.TransactionDurability := TRUE
                     TRY
                         BEGIN TRANSACTION
                             UPDATE fault_rows SET id = 2 WHERE id = 1
@@ -193,12 +198,12 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         XunitAssert.Equal(DbTransactionOutcome.RolledBack, DbTransactionManager.LastOutcome)
                         XunitAssert.True(Seek(1, "fault_rows", "id"))
                         XunitAssert.False(File.Exists("fault_rows.dbf.xs-pending"))
-                        XunitAssert.Equal(0L, FileInfo{".xsharp-undo"}:Length)
+                        XunitAssert.Empty(Directory.GetFiles(Environment.CurrentDirectory, "*.xs-pending*"))
                     FINALLY
                         Probe(NULL)
                         DbTransactionManager.RetryCleanup()
                         DbTransactionManager.RollbackAll()
-                        DbTransactionManager.DurableRoot := NULL
+                        DbTransactionManager.TransactionDurability := FALSE
                     END TRY
                 }, FALSE)
             NEXT

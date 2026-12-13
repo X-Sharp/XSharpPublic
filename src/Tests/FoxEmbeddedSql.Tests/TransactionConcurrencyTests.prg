@@ -82,10 +82,10 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
     PUBLIC CLASS TransactionConcurrencyTests
 
         PRIVATE STATIC METHOD CheckJournalDamage() AS VOID
-            VAR path := System.IO.Path.Combine(Environment.CurrentDirectory, ".xsharp-undo")
+            VAR path := System.IO.Path.Combine(Environment.CurrentDirectory, "first_rows.dbf.xs-pending")
             VAR data := File.ReadAllBytes(path)
             VAR original := File.ReadAllBytes("first_rows.dbf")
-            VAR marker := "first_rows.dbf.xs-pending"
+            VAR marker := "second_rows.dbf.xs-pending"
             VAR stamp := File.ReadAllBytes(marker)
             TRY
                 VAR extended := Environment.GetEnvironmentVariable("XSHARP_TXN_STRESS") == "1"
@@ -130,7 +130,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         NEXT
                     ENDCASE
                     File.WriteAllBytes(path, bad)
-                    XunitAssert.ThrowsAny<InvalidDataException>({ => DbTransactionManager.RecoverDurableRoot() })
+                    XunitAssert.ThrowsAny<InvalidDataException>({ => DbTransactionManager.RecoverTable("first_rows.dbf") })
                     XunitAssert.Equal<BYTE>(original, File.ReadAllBytes("first_rows.dbf"))
                     XunitAssert.Equal<BYTE>(bad, File.ReadAllBytes(path))
                     XunitAssert.True(File.Exists(marker))
@@ -145,18 +145,58 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             File.WriteAllBytes(path, data)
             RETURN
 
-        [Theory, InlineData("marker.created"), InlineData("Committed.flushed"), InlineData("marker.deleted"), ;
+        PRIVATE STATIC METHOD CreateDurablePair() AS VOID
+            CREATE TABLE first_rows FREE (id I, note M)
+            INDEX ON id TAG byid CANDIDATE
+            INSERT INTO first_rows VALUES (1, "original")
+            CREATE TABLE second_rows FREE (id I)
+            INSERT INTO second_rows VALUES (1)
+            CLOSE TABLES
+            RETURN
+
+        [Theory, InlineData("record"), InlineData("Committed.flushed"), InlineData("cdx.flush")];
+        PUBLIC METHOD RecoverAcrossDirectories(point AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateDurablePair()
+                VAR folder := Directory.CreateDirectory("peer"):FullName
+                VAR peer := Path.Combine(folder, "second_rows.dbf")
+                File.Move("second_rows.dbf", peer)
+                VAR signal := Guid.NewGuid():ToString("N")
+                USING VAR resume := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + "go"}
+                USING VAR worker := TransactionWorker{"crash-" + point, signal}
+                XunitAssert.Equal(73, worker:Finish())
+                VAR marker := peer + ".xs-pending"
+                VAR data := File.ReadAllBytes(marker)
+                VAR savedBytes := File.ReadAllBytes("first_rows.dbf")
+                File.Copy(marker, "foreign.dbf.xs-pending")
+                XunitAssert.ThrowsAny<InvalidDataException>({ => DbTransactionManager.RecoverTable("foreign.dbf") })
+                File.Delete("foreign.dbf.xs-pending")
+                File.Delete(marker)
+                IF point != "Committed.flushed"
+                    XunitAssert.ThrowsAny<IOException>({ => DbTransactionManager.RecoverTable("first_rows.dbf") })
+                ENDIF
+                File.WriteAllBytes(marker, BYTE[]{3})
+                XunitAssert.ThrowsAny<InvalidDataException>({ => DbTransactionManager.RecoverTable(peer) })
+                XunitAssert.Equal<BYTE>(savedBytes, File.ReadAllBytes("first_rows.dbf"))
+                File.WriteAllBytes(marker, data)
+                XunitAssert.False(DbTransactionManager.TransactionDurability)
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", peer, "peer_rows", point != "record", TRUE))
+                VAR expected := IIF(point == "Committed.flushed", 2, 1)
+                XunitAssert.Equal(expected, (INT)FieldGet(1))
+                USE first_rows SHARED
+                XunitAssert.True(Seek(expected, "first_rows", "byid"))
+                XunitAssert.Equal(IIF(expected == 2, "replacement", "original"), (STRING)FieldGet(2))
+                XunitAssert.Empty(Directory.GetFiles(Environment.CurrentDirectory, "*.xs-pending*", SearchOption.AllDirectories))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("coordinator.created"), InlineData("marker.created"), InlineData("Committed.flushed"), InlineData("marker.deleted"), ;
             InlineData("record"), InlineData("header"), InlineData("eof"), InlineData("dbf.flush"), InlineData("cdx.root"), ;
             InlineData("cdx.flush"), InlineData("cleanup"), InlineData("memo.delete"), InlineData("Committed.0"), ;
             InlineData("Committed.1"), InlineData("Committed.2"), InlineData("decision"), InlineData("seal")];
         PUBLIC METHOD DurableCrash(point AS STRING) AS VOID
             RunInEmbeddedSqlScope({ =>
-                CREATE TABLE first_rows FREE (id I, note M)
-                INDEX ON id TAG byid CANDIDATE
-                INSERT INTO first_rows VALUES (1, "original")
-                CREATE TABLE second_rows FREE (id I)
-                INSERT INTO second_rows VALUES (1)
-                CLOSE TABLES
+                CreateDurablePair()
                 VAR signal := Guid.NewGuid():ToString("N")
                 USING VAR resume := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + "go"}
                 IF point == "cdx.flush"
@@ -166,39 +206,29 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 ENDIF
                 USING VAR worker := TransactionWorker{"crash-" + point, signal}
                 XunitAssert.Equal(73, worker:Finish())
-                IF point == "cdx.flush"
-                    // The cached reader must rediscover an interrupted publication,
-                    // even though this session has never enabled durability.
-                    VAR observing := RuntimeState.DataSession:CurrentWorkarea
-                    XunitAssert.False(observing:GoTop())
-                    XunitAssert.Null(observing:GetValue(1))
-                    XunitAssert.NotNull(RuntimeState.LastRddError)
-                    DbCloseArea()
-                ENDIF
-                DbTransactionManager.DurableRoot := Environment.CurrentDirectory
                 TRY
                     IF point == "Committed.0"
                         // One newer copy and two old copies are ambiguous. Leave
                         // this isolated fixture untouched for manual recovery.
-                        XunitAssert.ThrowsAny<InvalidDataException>({ => DbTransactionManager.RecoverDurableRoot() })
+                        XunitAssert.ThrowsAny<InvalidDataException>({ => DbTransactionManager.RecoverTable("first_rows.dbf") })
                         XunitAssert.True(File.Exists("first_rows.dbf.xs-pending"))
                         XunitAssert.True(File.Exists("second_rows.dbf.xs-pending"))
                         RETURN
                     ENDIF
                     IF point == "marker.deleted" .OR. point == "marker.created"
-                        DbTransactionManager.RecoverDurableRoot()
+                        DbTransactionManager.RecoverTable("first_rows.dbf")
                     ENDIF
                     IF point == "Committed.flushed" .OR. point == "header"
                         CheckJournalDamage()
                     ENDIF
                     IF point == "record"
-                        VAR journal := Path.Combine(Environment.CurrentDirectory, ".xsharp-undo")
+                        VAR journal := Path.Combine(Environment.CurrentDirectory, "first_rows.dbf.xs-pending")
                         VAR data := File.ReadAllBytes(journal)
                         VAR damaged := (BYTE[])data:Clone()
                         damaged[damaged:Length] := (BYTE)(255 - damaged[damaged:Length])
                         File.WriteAllBytes(journal, damaged)
                         TRY
-                            DbTransactionManager.RecoverDurableRoot()
+                            DbTransactionManager.RecoverTable("first_rows.dbf")
                             THROW Exception{"Corrupt journal accepted"}
                         CATCH AS InvalidDataException
                             XunitAssert.True(File.Exists("first_rows.dbf.xs-pending"))
@@ -208,7 +238,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     ELSEIF point == "dbf.flush"
                         File.Move("first_rows.fpt", "held.fpt")
                         TRY
-                            DbTransactionManager.RecoverDurableRoot()
+                            DbTransactionManager.RecoverTable("first_rows.dbf")
                             THROW Exception{"Missing memo file accepted"}
                         CATCH AS FileNotFoundException
                             XunitAssert.True(File.Exists("second_rows.dbf.xs-pending"))
@@ -226,12 +256,18 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         USING VAR owner := TransactionWorker{"pause-recovery", signal}
                         owner:WaitReady()
                         TRY
-                            XunitAssert.ThrowsAny<IOException>({ => DbTransactionManager.RecoverDurableRoot() })
+                            XunitAssert.ThrowsAny<IOException>({ => DbTransactionManager.RecoverTable("first_rows.dbf") })
                             XunitAssert.True(File.Exists("first_rows.dbf.xs-pending"))
                         FINALLY
                             resume:Set()
                         END TRY
                         XunitAssert.Equal(0, owner:Finish())
+                    ENDIF
+                    IF point == "cdx.flush"
+                        // An existing read-only reader with durability off recovers on access.
+                        XunitAssert.True(RuntimeState.DataSession:CurrentWorkarea:GoTop(), RuntimeState.LastRddError?:ToString())
+                        XunitAssert.Equal(1, (INT)FieldGet(1))
+                        DbCloseArea()
                     ENDIF
                     VAR committed := point == "memo.delete" .OR. point == "cleanup" .OR. point:StartsWith("Committed.") .OR. point == "marker.deleted"
                     VAR expected := IIF(committed, 2, 1)
@@ -250,10 +286,10 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     XunitAssert.True(Seek(expected, "first_rows", "byid"))
                     XunitAssert.Equal(IIF(committed, "replacement", "original"), (STRING)FieldGet(2))
                     CLOSE TABLES
-                    DbTransactionManager.RecoverDurableRoot()
+                    DbTransactionManager.RecoverTable("first_rows.dbf")
                     XunitAssert.Empty(Directory.GetFiles(Environment.CurrentDirectory, "*.xs-pending"))
                 FINALLY
-                    DbTransactionManager.DurableRoot := NULL
+                    DbTransactionManager.TransactionDurability := FALSE
                 END TRY
             }, FALSE)
             RETURN

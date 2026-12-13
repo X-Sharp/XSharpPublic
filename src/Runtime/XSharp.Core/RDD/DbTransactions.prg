@@ -117,11 +117,16 @@ BEGIN NAMESPACE XSharp.RDD
 
         INTERNAL Journal AS DurableUndo
 
+        PRIVATE _writers AS List<STRING>
         PRIVATE _files AS List<FileStream>
 
-        PUBLIC METHOD RegisterDurableFile(stream AS FileStream) AS VOID
+        PUBLIC METHOD RegisterDurableFile(stream AS FileStream, table := FALSE AS LOGIC) AS VOID
             IF SELF:_files == NULL
                 SELF:_files := List<FileStream>{}
+                SELF:_writers := List<STRING>{}
+            ENDIF
+            IF table
+                SELF:_writers:Add(stream:Name)
             ENDIF
             SELF:_files:Add(stream)
             RETURN
@@ -139,12 +144,13 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             RETURN
 
-        INTERNAL METHOD PrepareJournal(folder AS STRING) AS VOID
-            IF folder != NULL .AND. SELF:_targets:Count > 0
-                VAR journal := DurableUndo{folder}
+        INTERNAL METHOD PrepareJournal(enabled AS LOGIC) AS VOID
+            IF enabled .AND. SELF:_writers != NULL .AND. SELF:_writers:Count > 0
+                SELF:_writers:Sort(StringComparer.OrdinalIgnoreCase)
+                VAR journal := DurableUndo{SELF:_writers:First(), TRUE}
                 SELF:OnRelease({ => journal:Dispose() })
                 TRY
-                    journal:Begin(SELF:_targets:Keys:OrderBy({key => key}, StringComparer.OrdinalIgnoreCase), SELF:_files)
+                    journal:Begin(SELF:_writers, SELF:_files)
                     SELF:Journal := journal
                 CATCH
                     IF journal:Initializing
@@ -228,7 +234,7 @@ BEGIN NAMESPACE XSharp.RDD
     CLASS DbTransactionSession
         PUBLIC CONST MaxNestingLevel := 5 AS INT
 
-        INTERNAL DurableRoot AS STRING
+        INTERNAL TransactionDurability AS LOGIC
         PRIVATE _level := 0 AS INT
         PRIVATE _pendingRecovery AS IDbTransactionParticipant[]
         PRIVATE INITONLY _transactablePaths AS HashSet<STRING>
@@ -451,7 +457,7 @@ BEGIN NAMESPACE XSharp.RDD
                 FOREACH VAR participant IN participants
                     participant:ValidateCommit()
                 NEXT
-                context:PrepareJournal(SELF:DurableRoot)
+                context:PrepareJournal(SELF:TransactionDurability)
             CATCH original AS Exception
                 SELF:CancelCommit(original, participants, prepared)
                 THROW
@@ -761,15 +767,15 @@ BEGIN NAMESPACE XSharp.RDD
 
     /// <summary>Static entry points for DataSession-scoped database transactions.</summary>
     STATIC CLASS DbTransactionManager
-        PUBLIC STATIC PROPERTY DurableRoot AS STRING
+        PUBLIC STATIC PROPERTY TransactionDurability AS LOGIC
             GET
-                RETURN CurrentSession?:DurableRoot
+                RETURN CurrentSession != NULL .AND. CurrentSession:TransactionDurability
             END GET
             SET
                 IF CurrentLevel != 0 .OR. CleanupPending
                     THROW InvalidOperationException{"Cannot change durability during a transaction"}
                 ENDIF
-                GetOrCreateSession():DurableRoot := DurableUndo.Normalize(value)
+                GetOrCreateSession():TransactionDurability := value
             END SET
         END PROPERTY
 
@@ -778,12 +784,11 @@ BEGIN NAMESPACE XSharp.RDD
         PUBLIC STATIC METHOD ResolvePendingCommit() AS DbTransactionOutcome
             RETURN GetOrCreateSession():ResolvePendingCommit()
 
-        PUBLIC STATIC METHOD RecoverDurableRoot() AS VOID
-            IF DurableRoot == NULL .OR. CurrentLevel != 0
-                THROW InvalidOperationException{"Recovery requires a trusted root and an idle transaction session"}
+        PUBLIC STATIC METHOD RecoverTable(path AS STRING) AS VOID
+            IF CurrentLevel != 0 .OR. CleanupPending .OR. DecisionPending
+                THROW InvalidOperationException{"Recovery requires an idle transaction session"}
             ENDIF
-            USING VAR journal := DurableUndo{DurableRoot}
-            journal:Recover()
+            DurableUndo.RecoverTable(System.IO.Path.GetFullPath(path))
             RETURN
 
         PUBLIC STATIC PROPERTY CurrentSession AS DbTransactionSession

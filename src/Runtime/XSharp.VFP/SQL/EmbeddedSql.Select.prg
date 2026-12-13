@@ -91,6 +91,77 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
 END CLASS
 
+// The root is the worst retained row. Keep ties outside the heap because
+// sequence stabilizes the ordering but must not break a VFP cutoff tie.
+INTERNAL SEALED CLASS SqlTopRows
+    PRIVATE INITONLY _rows AS List<SqlSelectResultRow>
+    PRIVATE INITONLY _ties := List<SqlSelectResultRow>{} AS List<SqlSelectResultRow>
+    PRIVATE INITONLY _limit AS INT
+    PRIVATE INITONLY _order AS SqlSelectResultRowComparer
+    PRIVATE _seen AS INT
+    PRIVATE _peak AS INT
+    [ThreadStatic];
+    INTERNAL STATIC LastPeak AS INT
+    [ThreadStatic];
+    INTERNAL STATIC LastDiscarded AS INT
+    [ThreadStatic];
+    INTERNAL STATIC LastCandidates AS INT
+
+    INTERNAL CONSTRUCTOR(plan AS SqlSelectOutputPlan, orderBy AS IList<FoxOrderByItem>)
+        SELF:_rows := plan:OrderedRows
+        SELF:_limit := plan:MaxRecords
+        SELF:_order := SqlSelectResultRowComparer{orderBy}
+        RETURN
+
+    INTERNAL METHOD Add(row AS SqlSelectResultRow) AS VOID
+        SELF:_seen++
+        VAR rows := SELF:_rows
+        IF rows:Count < SELF:_limit
+            VAR pos := rows:Count
+            rows:Add(row)
+            DO WHILE pos > 0
+                VAR parent := (pos - 1) >> 1
+                IF SELF:_order:Compare(row, rows[parent]) <= 0
+                    EXIT
+                ENDIF
+                rows[pos] := rows[parent]
+                pos := parent
+            ENDDO
+            rows[pos] := row
+        ELSEIF SELF:_order:Compare(row, rows[0]) < 0
+            VAR old := rows[0]
+            LOCAL pos := 0 AS INT
+            DO WHILE pos < (rows:Count >> 1)
+                VAR child := pos * 2 + 1
+                IF child + 1 < rows:Count .AND. SELF:_order:Compare(rows[child + 1], rows[child]) > 0
+                    child++
+                ENDIF
+                IF SELF:_order:Compare(row, rows[child]) >= 0
+                    EXIT
+                ENDIF
+                rows[pos] := rows[child]
+                pos := child
+            ENDDO
+            rows[pos] := row
+            IF SqlSelectResultRowComparer.AreSortKeysEqual(old, rows[0])
+                SELF:_ties:Add(old)
+            ELSE
+                SELF:_ties:Clear()
+            ENDIF
+        ELSEIF SqlSelectResultRowComparer.AreSortKeysEqual(row, rows[0])
+            SELF:_ties:Add(row)
+        ENDIF
+        SELF:_peak := Math.Max(SELF:_peak, rows:Count + SELF:_ties:Count)
+        RETURN
+
+    INTERNAL METHOD Finish() AS VOID
+        SELF:_rows:AddRange(SELF:_ties)
+        LastCandidates := SELF:_seen
+        LastPeak := SELF:_peak
+        LastDiscarded := SELF:_seen - SELF:_rows:Count
+        RETURN
+END CLASS
+
 /// Output configuration and accumulation buffers for SELECT finalization.
 INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL ResultTable AS STRING
@@ -116,7 +187,16 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL OrderNeedsSubqueryRefresh AS LOGIC[]
     INTERNAL OrderProjectionIndices AS INT[]
     INTERNAL OrderedRows AS List<SqlSelectResultRow>
+    INTERNAL TopRows AS SqlTopRows
     INTERNAL WrittenRowCount AS LONG
+
+    INTERNAL METHOD Collect(row AS SqlSelectResultRow) AS VOID
+        IF SELF:TopRows != NULL
+            SELF:TopRows:Add(row)
+        ELSE
+            SELF:OrderedRows:Add(row)
+        ENDIF
+        RETURN
 END CLASS
 
 /// State shared by SELECT row materialization and result finalization.
@@ -694,7 +774,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL orderCodeBlocks := outputPlan:OrderCodeBlocks AS List<SqlExpressionPlan>
         LOCAL orderNeedsRefresh := outputPlan:OrderNeedsSubqueryRefresh AS LOGIC[]
         LOCAL orderProjectionIndices := outputPlan:OrderProjectionIndices AS INT[]
-        LOCAL orderedRows := outputPlan:OrderedRows AS List<SqlSelectResultRow>
         LOCAL aggregationContext := state:AggregationContext AS SqlSelectAggregationContext
         LOCAL aggregateMode := state:AggregateMode AS LOGIC
         LOCAL hasRowHaving := state:HasRowHaving AS LOGIC
@@ -798,7 +877,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         ENDIF
                     NEXT
                 ENDIF
-                orderedRows:Add(SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount})
+                outputPlan:Collect(SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount})
             ELSE
                 EmitStreamingSelectRow(outputPlan, sourceValues, primarySourceArea, REF writeRdd, REF columnFieldTypes)
             ENDIF
@@ -810,13 +889,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDDO
 
         IF aggregateMode
-            VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, subqueryResults, outerJoinState, childCorrelationScope)
+            VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, subqueryResults, outerJoinState, childCorrelationScope, outputPlan:TopRows)
             FOREACH VAR aggregateRow IN aggregateRows
                 IF isDistinct .AND. !distinctValues:Add(aggregateRow:Values)
                     LOOP
                 ENDIF
                 IF bufferRows
-                    orderedRows:Add(aggregateRow)
+                    outputPlan:Collect(aggregateRow)
                 ELSEIF maxRecords <= 0 .OR. recordCount < maxRecords
                     EmitStreamingSelectRow(outputPlan, aggregateRow:Values, 0, REF writeRdd, REF columnFieldTypes)
                 ENDIF

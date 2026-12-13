@@ -11,6 +11,7 @@ USING System.Collections.Generic
 USING System.IO
 USING System.Linq
 USING System.Runtime.InteropServices
+USING System.Threading
 USING Microsoft.Win32.SafeHandles
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
@@ -162,6 +163,61 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             RETURN
 
+        [DllImport("kernel32.dll", SetLastError := TRUE, CharSet := CharSet.Unicode)];
+        PRIVATE STATIC EXTERN METHOD GetFileAttributesW(fileName AS STRING) AS DWORD
+
+        PRIVATE _marker AS STRING
+        PRIVATE _notice AS EventWaitHandle
+
+        // Open under the publication byte. A publisher signals before creating
+        // markers. The signal survives its process while any cached reader exists.
+        PRIVATE METHOD Notice() AS EventWaitHandle
+            IF SELF:_notice == NULL
+                USING VAR hash := System.Security.Cryptography.SHA256.Create()
+                VAR key := hash:ComputeHash(System.Text.Encoding.UTF8:GetBytes(SELF:_marker:ToUpperInvariant()))
+                VAR name := "Global\XSharp.DbPublication." + BitConverter.ToString(key)
+                SELF:_notice := EventWaitHandle{TRUE, EventResetMode.ManualReset, name}
+            ENDIF
+            RETURN SELF:_notice
+
+        PRIVATE METHOD Pending(table AS DBFCDX) AS LOGIC
+            IF !(table IS DBFVFP VAR fox) .OR. fox:DeleteOnClose .OR. Environment.OSVersion:Platform != PlatformID.Win32NT
+                RETURN FALSE
+            ENDIF
+            IF SELF:_marker == NULL
+                SELF:_marker := table:FullPath + ".xs-pending"
+            ENDIF
+            IF fox:ExclusiveRecoveryChecked
+                RETURN FALSE
+            ENDIF
+            TRY
+                IF fox:Shared
+                    IF SELF:_notice != NULL .AND. !SELF:_notice:WaitOne(0)
+                        RETURN FALSE
+                    ENDIF
+                    TRY
+                        SELF:Notice()
+                    CATCH AS UnauthorizedAccessException
+                        // A reader without event access always consults storage.
+                        NOP
+                    END TRY
+                ENDIF
+                IF GetFileAttributesW(SELF:_marker) != UInt32.MaxValue
+                    RETURN TRUE
+                ENDIF
+                VAR code := Marshal.GetLastWin32Error()
+                IF code != 2 .AND. code != 3
+                    THROW System.ComponentModel.Win32Exception{code}
+                ENDIF
+                SELF:_notice?:Reset()
+                RETURN FALSE
+            CATCH
+                IF SELF:_readers:Count == 0
+                    SELF:Unlock()
+                ENDIF
+                THROW
+            END TRY
+
         INTERNAL METHOD Enter(session AS DataSession, lease OUT DbPublicationAccess, table AS DBFCDX, synchronous := TRUE AS LOGIC) AS LOGIC
             lease := DbPublicationAccess{}
             VAR scope := DbStatementReads.Current(session)
@@ -185,6 +241,24 @@ BEGIN NAMESPACE XSharp.RDD
                 ENDIF
                 IF (depth == 0 .OR. SELF:_handle == NULL) .AND. !SELF:TryLock(table, FALSE, scope != NULL)
                     RETURN FALSE
+                ENDIF
+                IF depth == 0 .AND. SELF:Pending(table)
+                    IF SELF:_readers:Count != 0
+                        RETURN FALSE
+                    ENDIF
+                    SELF:Unlock()
+                    IF DbTransactionManager.DurableRoot == NULL .OR. DbTransactionManager.CurrentLevel != 0
+                        RETURN FALSE
+                    ENDIF
+                    DbTransactionManager.RecoverDurableRoot()
+                    SELF:Generation++
+                    IF !SELF:TryLock(table, FALSE, scope != NULL)
+                        RETURN FALSE
+                    ENDIF
+                    IF SELF:Pending(table)
+                        SELF:Unlock()
+                        RETURN FALSE
+                    ENDIF
                 ENDIF
                 SELF:_readers[session] := depth + 1
                 IF scope != NULL .AND. SELF:_handle != NULL
@@ -231,6 +305,9 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL METHOD ReserveForCommit(context AS DbCommitContext, session AS DataSession, path AS STRING, table AS DBFCDX) AS VOID
             SELF:Reserve(session, path, table)
             context:OnRelease({ => SELF:Release() })
+            IF DbTransactionManager.DurableRoot != NULL .AND. SELF:_marker != NULL
+                SELF:Notice():Set()
+            ENDIF
             RETURN
 
         INTERNAL METHOD Reserve(session AS DataSession, path AS STRING, table AS DBFCDX) AS VOID
@@ -255,6 +332,10 @@ BEGIN NAMESPACE XSharp.RDD
                         timer:TimeOut(path, 0, 0)
                         System.Threading.Monitor.Wait(SELF, 10)
                     ENDDO
+                    IF SELF:Pending(table)
+                        SELF:Unlock()
+                        THROW IOException{"Transaction recovery required for " + path}
+                    ENDIF
                     SELF:_owner := session
                 FINALLY
                     SELF:_waiting -= 1
@@ -331,12 +412,13 @@ BEGIN NAMESPACE XSharp.RDD
             StorageFault?:Invoke(operation, path)
             RETURN
 
+        INTERNAL Context AS DbCommitContext
         PRIVATE INITONLY _entries := List<DbBeforeImage>{} AS List<DbBeforeImage>
         PRIVATE _spool AS FileStream
         PRIVATE INITONLY _lengths := Dictionary<FileStream, INT64>{} AS Dictionary<FileStream, INT64>
         PRIVATE INITONLY _resize := HashSet<FileStream>{} AS HashSet<FileStream>
 
-        INTERNAL METHOD Capture(stream AS FileStream, offset AS INT64, length AS INT64, spool := FALSE AS LOGIC) AS VOID
+        INTERNAL METHOD Capture(stream AS FileStream, offset AS INT64, length AS INT64, spool := FALSE AS LOGIC, batch := FALSE AS LOGIC) AS VOID
             Probe("capture", stream:Name)
             VAR currentLength := stream:Length
             IF !SELF:_lengths:ContainsKey(stream)
@@ -351,6 +433,7 @@ BEGIN NAMESPACE XSharp.RDD
                 IF !stream:SafeReadAt(offset, bytes, available)
                     THROW IOException{"Could not read transaction before-image: " + stream:Name}
                 ENDIF
+                SELF:Context:CaptureDurable(stream, offset, bytes, batch)
                 VAR entry := DbBeforeImage{} {Stream := stream, Offset := offset, Count := available}
                 IF spool
                     IF SELF:_spool == NULL
@@ -366,6 +449,8 @@ BEGIN NAMESPACE XSharp.RDD
                     entry:Bytes := bytes
                 ENDIF
                 SELF:_entries:Add(entry)
+            ELSE
+                SELF:Context:CaptureDurable(stream, offset, NULL, batch)
             ENDIF
             RETURN
 
@@ -389,7 +474,7 @@ BEGIN NAMESPACE XSharp.RDD
                 stream:SetLength(SELF:_lengths[stream])
             NEXT
             FOREACH VAR stream IN SELF:_lengths:Keys
-                stream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+                stream:Flush(DbTransactionManager.DurableRoot != NULL .OR. RuntimeState.GetValue<LOGIC>(Set.HardCommit))
             NEXT
             RETURN
         PUBLIC METHOD Dispose() AS VOID

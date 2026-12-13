@@ -2,13 +2,13 @@
 
 ## Verifying SQL compatibility
 
-The normal test run replays all 82 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding. Regenerate it from this directory with `.\Capture-Vfp.ps1` on Windows with VFP 9 registered for automation. Review the changes before replacing the reference. Use `-OutputPath` to capture a separate copy.
+The normal test run replays all 103 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding. Regenerate it from this directory with `.\Capture-Vfp.ps1` on Windows with VFP 9 registered for automation. Review the changes before replacing the reference. Use `-OutputPath` to capture a separate copy.
 
 By default the suite also compares ten deterministic seeds each for reads and writes, mutates 250 SQL commands and runs 100 resource checks. Set `$env:XSHARP_SQL_STRESS = '1'` before running the same tests for 200 read seeds, 100 write seeds, 10,000 parser mutations and 10,000 resource iterations. The parser and resource tests run in separate worker processes.
 
 ## Numeric projections and overflow
 
-Integer casts and integer AVG truncate toward zero. SUM on Numeric and Float fields retains the source scale. AVG uses at least two decimal places for these fields. Double columns accept `B(0)` through `B(18)`. Bare `B` uses SET DECIMALS. Newly created DBFVFP columns preserve Double precision metadata and report four decimal places for Currency. Existing files need no conversion.
+Integer casts and direct integer AVG projections truncate toward zero. VFP 9 projects AVG of integer values 1 and 2 as 1, while AVG plus 0.0 yields 1.5. Numeric totals use floating-point accumulation, including VFP's observed cancellation of small values between large opposite operands. Currency totals, including Currency-valued arithmetic, use decimal accumulation and round midpoint averages away from zero at scale four. SUM on Numeric and Float fields retains the source scale. AVG uses at least two decimal places for these fields. Double columns accept `B(0)` through `B(18)`. Bare `B` uses SET DECIMALS. Newly created DBFVFP columns preserve Double precision metadata and report four decimal places for Currency. Existing files need no conversion.
 
 VFP can return an overflow marker in a cursor cell. X# raises `OverflowException` for `CAST(2147483648 AS I)` and `DivideByZeroException` for `1/0`. The replay checks these exceptions explicitly.
 
@@ -234,7 +234,7 @@ For five rows with scores `100, 90, 90, 80, 70`, both `TOP 2` and `TOP 40 PERCEN
 | VFP 9, `SET ENGINEBEHAVIOR 80` | `100, 90, 90` |
 | VFP 9, default mode 90 | `100, 90` |
 
-An engine-mode compatibility setting and bounded sorting for ordered `TOP` are deferred.
+For eligible fixed-count ordered TOP queries the optimizer keeps the best N rows and all ties at the current cutoff. All input expressions still run. The retained ordering rows can grow to the full input for all-equal keys. DISTINCT sets, group state and join inputs have separate memory costs. TOP PERCENT, dynamic projection types, DISTINCT aggregate output and final UNION ordering retain full buffering. An engine-mode compatibility setting is deferred.
 
 ## Implicit MACHINE ordering of grouped text
 
@@ -343,7 +343,21 @@ Upgrade every participating X# process together for this guarantee. No table con
 
 Cooperating Windows readers can use `LockFileEx` with `LOCKFILE_FAIL_IMMEDIATELY` for one shared byte at offset `0x0001000000000000` in each DBF before reading it. Keep every lock until the statement ends and release all on failure. Publishers reserve the same byte exclusively on all affected tables in path order before writing, through completion or restoration. A publisher waiting for other processes to release the data byte also requests an exclusive lock on the next byte (`0x0001000000000001`). Before taking a new statement lease, probe that second byte with a shared lock and release it immediately. If the probe fails, report contention. An existing lease remains usable. Short individual RDD reads continue to use only the data byte. Both offsets lie beyond EOF and leave native record, header and file locking unchanged.
 
-Cross-machine SMB coordination is unverified. The undo journal is temporary. Process termination during publication or restoration can leave files inconsistent and requires external recovery.
+Cross-machine SMB coordination is unverified. By default the undo journal is temporary. Process termination during publication or restoration in this mode can leave files inconsistent and requires external recovery.
+
+### Optional durable transaction publication
+
+Set `XSharp.RDD.DbTransactionManager.DurableRoot` to an existing trusted directory on a local fixed NTFS volume in each data session that publishes durable transactions. Choose a directory containing all participating DBF, FPT and CDX files, including related tables, across any number of subdirectories. Keep transaction roots disjoint. Give only trusted application accounts write access. Reparse points and hard-linked transaction files are unsupported. Set the property to NULL when idle to return to the default mode. No database or index conversion is required.
+
+Before opening tables at application startup, configure the root and call `DbTransactionManager.RecoverDurableRoot()` with no active transaction. Coordinate startup with other publishers. Recovery needs write access to every affected file. One outer transaction at a time can publish through the root. Contention can fail a commit, so check LastOutcome before retrying.
+
+Windows readers check the pending marker on first access. A durable publisher signals a named event for the table under the publication lock before creating markers. Existing shared readers recheck storage when signaled. A reader without event access checks storage directly. Deploy cooperating writers and readers with compatible Windows object permissions and consistent physical paths.
+
+During publication the runtime records checksummed before-images in `.xsharp-undo` and creates a `.xs-pending` marker beside each participating DBF. It forces the recovery data and published changes to storage independently of SET HARDCOMMIT. A durable commit decision retains the new state. An interrupted publication without a commit decision restores the previous rows, lengths and indexes. Reopening a marked DBFVFP table with the trusted root configured can trigger recovery. Sessions without trust must wait for a trusted client to recover. Avoid native VFP and older X# access until recovery completes.
+
+If recovery is blocked, stop access, preserve the complete directory including the journal and markers, resolve permissions or sharing issues and retry recovery. Never remove individual markers or copy an active journal onto a different set of files. A checksum or identity failure requires investigation or a consistent offline backup. Make backups with publication stopped and recovery complete.
+
+This covers transaction publication. Standalone DDL, unenrolled writes, SMB, storage devices that ignore flushes and media corruption require separate protection. AUTOINC reservations remain consumed. Unreachable memo blocks can remain until maintenance. Forced process termination tests exercise recovery, including interrupted recovery. They cannot establish hardware power-loss guarantees.
 
 Row and table buffering (`TABLEUPDATE`/`TABLEREVERT`) remain unimplemented (`Buffering = 1`), and `MAKETRANSACTABLE()` rejects cursors with buffering above 1 (error 1579). X# allows concurrent index writers. When the committed CDX root version changes, indexed access and commit rebuild the staged view from the current bag and the staged key changes. A candidate-key collision reports error 1884. The session can roll back after an indexed-access conflict. A conflict at outermost commit cancels that transaction.
 

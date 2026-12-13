@@ -194,13 +194,17 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpOrderRead, IVfpHeaderLock, ID
         SELF:_OemConvert := FALSE
 
     PRIVATE _opening AS DbPublicationAccess
+    INTERNAL ExclusiveRecoveryChecked AS LOGIC
 
     INTERNAL METHOD BeginOpenAccess() AS LOGIC
         IF VfpRiScope.CommitOpen != NULL .AND. Object.ReferenceEquals(VfpRiScope.CommitOpen, SELF:PublicationGate)
             SELF:_opening := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, TRUE, SELF)
             RETURN TRUE
         ENDIF
-        RETURN SELF:TryOpenPublicationAccess(OUT SELF:_opening)
+        SELF:ExclusiveRecoveryChecked := FALSE
+        VAR opened := SELF:TryOpenPublicationAccess(OUT SELF:_opening)
+        SELF:ExclusiveRecoveryChecked := opened .AND. !SELF:Shared
+        RETURN opened
 
     OVERRIDE METHOD Open(info AS DbOpenInfo) AS LOGIC
         TRY

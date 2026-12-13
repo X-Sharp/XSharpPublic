@@ -115,6 +115,39 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE INITONLY _release := Stack<Action>{} AS Stack<Action>
         PRIVATE INITONLY _targets := Dictionary<STRING, IRdd>{StringComparer.OrdinalIgnoreCase} AS Dictionary<STRING, IRdd>
 
+        INTERNAL Journal AS DurableUndo
+
+        PRIVATE _files AS List<FileStream>
+
+        PUBLIC METHOD RegisterDurableFile(stream AS FileStream) AS VOID
+            IF SELF:_files == NULL
+                SELF:_files := List<FileStream>{}
+            ENDIF
+            SELF:_files:Add(stream)
+            RETURN
+
+        PUBLIC METHOD SealDurable() AS VOID
+            SELF:Journal?:Seal()
+            RETURN
+
+        PUBLIC METHOD CaptureDurable(stream AS FileStream, offset AS INT64, bytes AS BYTE[], batch AS LOGIC) AS VOID
+            IF SELF:Journal != NULL
+                SELF:Journal:Capture(stream, offset, bytes)
+                IF !batch
+                    SELF:Journal:Seal()
+                ENDIF
+            ENDIF
+            RETURN
+
+        INTERNAL METHOD PrepareJournal(folder AS STRING) AS VOID
+            IF folder != NULL .AND. SELF:_targets:Count > 0
+                VAR journal := DurableUndo{folder}
+                SELF:OnRelease({ => journal:Dispose() })
+                journal:Begin(SELF:_targets:Keys:OrderBy({key => key}, StringComparer.OrdinalIgnoreCase), SELF:_files)
+                SELF:Journal := journal
+            ENDIF
+            RETURN
+
         PUBLIC METHOD RegisterTarget(path AS STRING, rdd AS IRdd) AS VOID
             SELF:_targets:Add(path, rdd)
             RETURN
@@ -188,6 +221,7 @@ BEGIN NAMESPACE XSharp.RDD
     CLASS DbTransactionSession
         PUBLIC CONST MaxNestingLevel := 5 AS INT
 
+        INTERNAL DurableRoot AS STRING
         PRIVATE _level := 0 AS INT
         PRIVATE _pendingRecovery AS IDbTransactionParticipant[]
         PRIVATE INITONLY _transactablePaths AS HashSet<STRING>
@@ -408,6 +442,7 @@ BEGIN NAMESPACE XSharp.RDD
                 FOREACH VAR participant IN participants
                     participant:ValidateCommit()
                 NEXT
+                context:PrepareJournal(SELF:DurableRoot)
             CATCH original AS Exception
                 SELF:CancelCommit(original, participants, prepared)
                 THROW
@@ -418,6 +453,7 @@ BEGIN NAMESPACE XSharp.RDD
                 FOREACH VAR participant IN participants
                     participant:Commit()
                 NEXT
+                context:Journal?:Decide()
             CATCH original AS Exception
                 SELF:_pendingRecovery := participants
                 SELF:CancelCommit(original, participants, prepared)
@@ -428,6 +464,11 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_phase := DbTransactionPhase.Finalizing
             VAR errors := List<Exception>{}
             SELF:_outcome := DbTransactionOutcome.Committed
+            TRY
+                context:Journal?:Clear()
+            CATCH failure AS Exception
+                errors:Add(failure)
+            END TRY
             SELF:FinishParticipants(participants, prepared, TRUE, errors)
             SELF:_participants:Clear()
             SELF:_level := 0
@@ -461,6 +502,7 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_phase := DbTransactionPhase.Recovering
             VAR errors := List<Exception>{}
             IF SELF:_pendingRecovery != NULL
+                SELF:_context:Journal?:BeforeUndo()
                 // Keep all resources until every before-image has been restored.
                 FOR VAR index := participants:Length - 1 DOWNTO 0
                     TRY
@@ -470,6 +512,7 @@ BEGIN NAMESPACE XSharp.RDD
                     END TRY
                 NEXT
                 ReportErrors(errors, original)
+                SELF:_context:Journal?:Clear()
                 SELF:_pendingRecovery := NULL
             ENDIF
             SELF:FinishParticipants(participants, prepared, FALSE, errors)
@@ -669,6 +712,26 @@ BEGIN NAMESPACE XSharp.RDD
 
     /// <summary>Static entry points for DataSession-scoped database transactions.</summary>
     STATIC CLASS DbTransactionManager
+        PUBLIC STATIC PROPERTY DurableRoot AS STRING
+            GET
+                RETURN CurrentSession?:DurableRoot
+            END GET
+            SET
+                IF CurrentLevel != 0 .OR. CleanupPending
+                    THROW InvalidOperationException{"Cannot change durability during a transaction"}
+                ENDIF
+                GetOrCreateSession():DurableRoot := DurableUndo.Normalize(value)
+            END SET
+        END PROPERTY
+
+        PUBLIC STATIC METHOD RecoverDurableRoot() AS VOID
+            IF DurableRoot == NULL .OR. CurrentLevel != 0
+                THROW InvalidOperationException{"Recovery requires a trusted root and an idle transaction session"}
+            ENDIF
+            USING VAR journal := DurableUndo{DurableRoot}
+            journal:Recover()
+            RETURN
+
         PUBLIC STATIC PROPERTY CurrentSession AS DbTransactionSession
             GET
                 RETURN RuntimeState.DataSession?:TransactionSession

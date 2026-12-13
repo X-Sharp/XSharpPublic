@@ -968,3 +968,38 @@ FUNCTION WideTableInsertBenchmark(warmups AS INT, iterations AS INT) AS VOID
     NEXT
     Console.WriteLine(i"  Median {SampleMedian(samples):F3} ms (1000 rows x 20 cols)")
     RETURN
+
+STATIC FUNCTION VerifyTopRows(expected AS INT) AS VOID
+    IF RecCount() != expected
+        THROW Exception{i"Expected {expected} result rows, got {RecCount()}"}
+    ENDIF
+    RETURN
+
+FUNCTION OrderedTopBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR top_input (id I, grp I, descr C(100), amount N(12,2), price Y)
+    TRY
+        FOR VAR n := 1 TO 20000
+            DbAppend()
+            FieldPut(1, n)
+            FieldPut(2, n % 20)
+            FieldPut(3, "wide row " + n:ToString())
+            FieldPut(4, n / 100.0)
+            FieldPut(5, n / 100.0)
+        NEXT
+        FOREACH VAR limit IN <INT>{10, 100, 1000}
+            FOREACH VAR ordering IN <STRING>{"id", "id DESC", "grp"}
+                VAR expected := IIF(ordering == "grp", 1000, limit)
+                Console.WriteLine(i"  TOP {limit} ORDER BY {ordering}")
+                ReportBenchmark(i"SELECT TOP {limit} id,grp,descr FROM top_input ORDER BY {ordering} INTO CURSOR top_result", ;
+                    "top_result", warmups, iterations, { => VerifyTopRows(expected) }, TRUE)
+            NEXT
+        NEXT
+        Console.WriteLine("  Numeric and Currency aggregates")
+        ReportBenchmark("SELECT grp,SUM(amount),AVG(price) FROM top_input GROUP BY grp INTO CURSOR top_result", ;
+            "top_result", warmups, iterations, { => VerifyTopRows(20) }, TRUE)
+    FINALLY
+        IF Used("top_input")
+            USE IN top_input
+        ENDIF
+    END TRY
+    RETURN

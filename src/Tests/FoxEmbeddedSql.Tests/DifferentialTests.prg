@@ -13,6 +13,37 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
     PUBLIC CLASS DifferentialTests
         INTERNAL STATIC Calls AS List<INT>
 
+        PRIVATE STATIC METHOD Metric(name AS STRING) AS INT
+            VAR collector := TYPEOF(XSharp.VFP.EmbeddedSqlRuntimeOptions):Assembly:GetType("XSharp.VFP.SqlTopRows", TRUE)
+            RETURN (INT)collector:GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static):GetValue(NULL)
+
+        [Fact];
+        PUBLIC METHOD TopBoundaries() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR top_rows (id I, grp I)
+                FOR VAR n := 1 TO 1000
+                    DbAppend()
+                    FieldPut(1, n)
+                    FieldPut(2, IIF(n < 500, 9, n % 5))
+                NEXT
+                SELECT TOP 10 id FROM top_rows ORDER BY id DESC INTO CURSOR best
+                XunitAssert.Equal(1000, Metric("LastCandidates"))
+                XunitAssert.Equal(10, Metric("LastPeak"))
+                XunitAssert.Equal(990, Metric("LastDiscarded"))
+                FOR VAR n := 1 TO 10
+                    DbGoTo(n)
+                    XunitAssert.Equal(1001-n, (INT)FieldGet(1))
+                NEXT
+                USE IN best
+                SELECT TOP 1 id,grp FROM top_rows ORDER BY grp INTO CURSOR tied
+                XunitAssert.Equal(101, (INT)RecCount())
+                FOR VAR n := 1 TO 101
+                    DbGoTo(n)
+                    XunitAssert.Equal(495+n*5, (INT)FieldGet(1))
+                NEXT
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD ComparePlans(writes AS LOGIC) AS VOID
             VAR extended := Environment.GetEnvironmentVariable("XSHARP_SQL_STRESS") == "1"
@@ -177,6 +208,12 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             Observe("SELECT DISTINCT txt FROM targets WHERE txt >= 'AB'", report)
             Observe("SELECT grp,COUNT(*) AS cnt,SUM(qty) AS total FROM targets GROUP BY grp HAVING COUNT(*)>1", report)
             Observe("SELECT TOP 7 id,grp FROM targets ORDER BY grp,id", report)
+            Observe("SELECT TOP 1 id,grp FROM targets ORDER BY grp DESC", report)
+            Observe("SELECT TOP 5 id,qty FROM targets ORDER BY qty DESC,id", report)
+            Observe("SELECT TOP 1000 id FROM targets ORDER BY id DESC", report)
+            Observe("SELECT TOP 3 grp,COUNT(*) AS cnt FROM targets GROUP BY grp ORDER BY cnt DESC,grp", report)
+            Observe("SELECT TOP 4 t.id,l.delta FROM targets t JOIN lookups l ON t.grp=l.keyid ORDER BY l.delta,t.id", report)
+            Observe("SELECT TOP 2 id FROM targets WHERE id<0 ORDER BY id", report)
             Observe("SELECT TOP 20 PERCENT grp FROM targets ORDER BY grp", report)
             Observe("SELECT t.id,l.delta FROM targets t LEFT JOIN lookups l ON t.grp=l.keyid WHERE t.id<10", report)
             Observe("SELECT t.id FROM targets t WHERE EXISTS (SELECT keyid FROM lookups l WHERE l.keyid=t.grp)", report)

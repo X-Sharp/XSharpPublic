@@ -1228,6 +1228,16 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         //
         isOK := FALSE
         SELF:SetOpenInfo(info, _Extension, FALSE)
+        // Exclusive handles would prevent the recovery coordinator reopening this DBF.
+        IF SELF IS DBFVFP .AND. !info:Shared .AND. DbTransactionManager.DurableRoot != NULL .AND. ;
+                DbTransactionManager.CurrentLevel == 0 .AND. System.IO.File.Exists(SELF:_FileName + ".xs-pending")
+            TRY
+                DbTransactionManager.RecoverDurableRoot()
+            CATCH failure AS Exception
+                SELF:_dbfError(failure, Subcodes.ERDD_READ, Gencode.EG_READ)
+                RETURN FALSE
+            END TRY
+        ENDIF
         SELF:_Hot := FALSE
 #ifdef INPUTBUFFER
         SELF:_hFile    := FOpen(SELF:_FileName, SELF:OpenInfo:FileMode | FO_UNBUFFERED)

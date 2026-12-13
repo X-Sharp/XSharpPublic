@@ -52,6 +52,9 @@ PARTIAL CLASS DBFVFP
                     "Transaction publication in progress", DbStatementReads.Current(session) != NULL)
                 RETURN FALSE
             ENDIF
+        CATCH failure AS Exception WHEN failure IS IOException .OR. failure IS UnauthorizedAccessException
+            SELF:_dbfError(failure, Subcodes.ERDD_READ, Gencode.EG_READ, DbStatementReads.Current(session) != NULL)
+            RETURN FALSE
         CATCH failure AS System.ComponentModel.Win32Exception
             SELF:_dbfError(failure, Subcodes.ERDD_READ, Gencode.EG_READ, DbStatementReads.Current(session) != NULL)
             RETURN FALSE

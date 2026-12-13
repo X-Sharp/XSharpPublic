@@ -67,6 +67,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AutoIncHashJoin", { warmup, runs => AutoIncHashJoinBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedExpression", { warmup, runs => GroupedExpressionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedImplicitOrder", { warmup, runs => GroupedExpressionBenchmark(warmup, runs, FALSE, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"OrderedTop", { warmup, runs => OrderedTopBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedPaddedText", { warmup, runs => GroupedPaddedTextBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedCurrency", { warmup, runs => GroupedExpressionBenchmark(warmup, runs, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreExpressionIndex", { warmup, runs => RushmoreExpressionIndexBenchmark(warmup, runs) }})
@@ -105,6 +106,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRiCommit", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"VfpSharedLocks", { warmup, runs => VfpSharedLocksBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurableRecovery", { warmup, runs => DurableRecoveryBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionBatchCommit", { warmup, runs => TransactionBatchCommitBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionCdxRebase", { warmup, runs => TransactionCdxRebaseBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionReindex", { warmup, runs => TransactionReindexBenchmark(warmup, runs) }})
@@ -973,6 +975,54 @@ STATIC FUNCTION SharedReadBatch(fileName AS STRING) AS VOID
     END TRY
     RETURN
 
+FUNCTION DurableRecoveryBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE TABLE first_rows FREE (id I, note M)
+    INDEX ON id TAG byid CANDIDATE
+    INSERT INTO first_rows VALUES (1, "original")
+    CREATE TABLE second_rows FREE (id I)
+    INSERT INTO second_rows VALUES (1)
+    CLOSE TABLES
+    VAR folder := Environment.CurrentDirectory
+    VAR worker := System.IO.Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "FoxEmbeddedSql.TransactionWorker.exe")
+    VAR samples := List<REAL8>{}
+    VAR sizes := List<REAL8>{}
+    XSharp.RDD.DbTransactionManager.DurableRoot := folder
+    TRY
+        FOR VAR run := 1 TO warmups + iterations
+            VAR signal := Guid.NewGuid():ToString("N")
+            USING VAR ready := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + "crash-cdx.flushready"}
+            USING VAR resume := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + "go"}
+            VAR info := ProcessStartInfo{worker, "crash-cdx.flush " + Chr(34) + folder + Chr(34) + " " + signal}
+            info:UseShellExecute := FALSE
+            info:CreateNoWindow := TRUE
+            USING VAR child := Process.Start(info)
+            IF !child:WaitForExit(30000)
+                child:Kill()
+                THROW TimeoutException{"Recovery benchmark worker timed out"}
+            ENDIF
+            IF child:ExitCode != 73
+                THROW InvalidOperationException{"Could not interrupt transaction publication"}
+            ENDIF
+            VAR bytes := System.IO.FileInfo{System.IO.Path.Combine(folder, ".xsharp-undo")}:Length
+            VAR timer := Stopwatch.StartNew()
+            XSharp.RDD.DbTransactionManager.RecoverDurableRoot()
+            timer:Stop()
+            IF run > warmups
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+                sizes:Add((REAL8)bytes)
+            ENDIF
+            USE first_rows EXCLUSIVE
+            IF !Seek(1, "first_rows", "byid") .OR. (STRING)FieldGet(2) != "original"
+                THROW InvalidOperationException{"Recovery failed"}
+            ENDIF
+            CLOSE TABLES
+        NEXT
+        Console.WriteLine(i"  Recovery median {SampleMedian(samples):F3} ms, journal {SampleMedian(sizes)} bytes")
+    FINALLY
+        XSharp.RDD.DbTransactionManager.DurableRoot := NULL
+    END TRY
+    RETURN
+
 FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS VOID
     VAR databasePath := System.IO.Path.Combine(SetDefault(), "txn_commit_bench.dbc")
     IF !XSharp.RDD.Dbc.Create(databasePath) .OR. !XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE)
@@ -981,8 +1031,11 @@ FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS V
     XSharp.RDD.Dbc.Select("txn_commit_bench")
     CREATE TABLE txn_bench_tbl (id I PRIMARY KEY, grp I, txt C(24))
     INDEX ON grp TAG grp
-    FOR LOCAL mode := 0 AS INT TO 1
-        VAR useTransaction := mode == 1
+    FOR LOCAL mode := 0 AS INT TO 2
+        VAR useTransaction := mode != 0
+        IF mode == 2
+            XSharp.RDD.DbTransactionManager.DurableRoot := Environment.CurrentDirectory
+        ENDIF
         VAR samples := List<REAL8>{iterations}
         VAR timer := Stopwatch{}
         VAR commitSamples := List<REAL8>{iterations}
@@ -1014,7 +1067,8 @@ FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS V
                 samples:Add(timer:Elapsed:TotalMilliseconds)
             ENDIF
         NEXT
-        VAR label := IIF(useTransaction, "Inside transaction", "Unbatched")
+        VAR label := IIF(mode == 2, "Durable", IIF(useTransaction, "Inside transaction", "Unbatched"))
+        XSharp.RDD.DbTransactionManager.DurableRoot := NULL
         Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms (500 inserts + indexed update)")
         IF useTransaction
             Console.WriteLine(i"  END TRANSACTION median {SampleMedian(commitSamples):F3} ms")

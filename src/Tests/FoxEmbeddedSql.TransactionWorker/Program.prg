@@ -28,7 +28,21 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
     IF role:StartsWith("mix-")
         RETURN RunMixed(role, directory, signal, ready, startCommit)
     ENDIF
-    IF role == "wait" .OR. role == "publish" .OR. role == "restore" .OR. role == "recover"
+    IF role:StartsWith("crash-")
+        DbTransactionManager.DurableRoot := directory
+        VAR durable := TYPEOF(DbTransactionManager):Assembly:GetType("XSharp.RDD.DurableUndo", TRUE)
+        VAR onStep := (Action<STRING>){step =>
+            IF role == "crash-" + step
+                Environment.Exit(73)
+            ENDIF
+        }
+        durable:GetMethod("SetProbe", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static):Invoke(NULL, <OBJECT>{onStep})
+        IF role == "crash-recover"
+            DbTransactionManager.RecoverDurableRoot()
+            RETURN 1
+        ENDIF
+    ENDIF
+    IF role:StartsWith("crash-") .OR. role == "wait" .OR. role == "publish" .OR. role == "restore" .OR. role == "recover"
         FOREACH VAR name IN <STRING>{"first_rows", "second_rows"}
             IF !DbUseArea(TRUE, "DBFVFP", Path.Combine(directory, name + ".dbf"), name, TRUE, FALSE) .OR. !MakeTransactable()
                 THROW Exception{"Cannot open " + name}
@@ -37,6 +51,13 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
         BEGIN TRANSACTION
             UPDATE first_rows SET id = 2, note = "replacement" WHERE id = 1
             UPDATE second_rows SET id = 2 WHERE id = 1
+        IF role:StartsWith("crash-")
+            BEGIN TRANSACTION
+                INSERT INTO first_rows VALUES (3, "appended")
+                INSERT INTO second_rows VALUES (3)
+                DELETE FROM second_rows WHERE id = 3
+            END TRANSACTION
+        ENDIF
         IF role == "wait"
             ready:Set()
             END TRANSACTION
@@ -52,7 +73,10 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
             ENDIF
         }
         VAR inspect := (Action<STRING, STRING>){op, fileName =>
-            IF op == "capture" .AND. String.Equals(Path.GetFileName(fileName), "second_rows.dbf", StringComparison.OrdinalIgnoreCase)
+            IF role:StartsWith("crash-") .AND. role == "crash-" + op
+                Environment.Exit(73)
+            ENDIF
+            IF !role:StartsWith("crash-") .AND. op == "capture" .AND. String.Equals(Path.GetFileName(fileName), "second_rows.dbf", StringComparison.OrdinalIgnoreCase)
                 IF role == "publish"
                     pause:Invoke()
                 ELSE

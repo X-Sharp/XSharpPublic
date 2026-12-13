@@ -47,6 +47,41 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
     END CLASS
 
     PUBLIC CLASS TransactionIntegrityTests
+        PRIVATE STATIC METHOD RunStorageModes(work AS Action, disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope(work, disabled)
+            RunInEmbeddedSqlScope({ =>
+                DbTransactionManager.DurableRoot := Environment.CurrentDirectory
+                TRY
+                    work:Invoke()
+                    XunitAssert.Empty(Directory.GetFiles(Environment.CurrentDirectory, "*.xs-pending"))
+                FINALLY
+                    DbTransactionManager.RollbackAll()
+                    DbTransactionManager.DurableRoot := NULL
+                END TRY
+            }, disabled)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD DurableRootRejectsOutOfTreePublication() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRows()
+                VAR outsideFolder := Directory.CreateDirectory("unrelated"):FullName
+                DbTransactionManager.DurableRoot := outsideFolder
+                TRY
+                    BEGIN TRANSACTION
+                        UPDATE fault_rows SET id = 2 WHERE id = 1
+                        XunitAssert.Throws<InvalidOperationException>({ => DbTransactionManager.DurableRoot := NULL })
+                    XunitAssert.ThrowsAny<IOException>({ => DbTransactionManager.EndTransaction() })
+                    XunitAssert.Equal(DbTransactionOutcome.RolledBack, DbTransactionManager.LastOutcome)
+                    XunitAssert.True(Seek(1, "fault_rows", "id"))
+                    XunitAssert.False(Seek(2, "fault_rows", "id"))
+                FINALLY
+                    DbTransactionManager.RollbackAll()
+                    DbTransactionManager.DurableRoot := NULL
+                END TRY
+            }, FALSE)
+            RETURN
+
         PRIVATE STATIC METHOD CreateRows() AS STRING
             CREATE TABLE fault_rows FREE (id I, note M)
             INDEX ON id TAG id CANDIDATE
@@ -94,7 +129,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
         [Theory, InlineData("capture"), InlineData("record"), InlineData("header"), InlineData("eof"), ;
             InlineData("dbf.flush"), InlineData("memo.flush"), InlineData("cdx.pages"), InlineData("cdx.root"), InlineData("cdx.flush")];
         PUBLIC METHOD InterruptedPublicationPreservesPhysicalState(operation AS STRING) AS VOID
-            RunInEmbeddedSqlScope({ =>
+            RunStorageModes({ =>
                 VAR path := CreateRows()
                 VAR originalSize := FileInfo{path}:Length
                 BEGIN TRANSACTION
@@ -121,7 +156,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
 
         [Theory, InlineData("spool"), InlineData("cdx.replace"), InlineData("cdx.root")];
         PUBLIC METHOD RebuildFailureRestoresOriginalIndex(operation AS STRING) AS VOID
-            RunInEmbeddedSqlScope({ =>
+            RunStorageModes({ =>
                 CREATE TABLE rebuild_fault FREE (id I)
                 INDEX ON id TAG id
                 INSERT INTO rebuild_fault VALUES (1)

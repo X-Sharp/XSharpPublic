@@ -136,6 +136,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         plan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
         plan:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
         plan:OrderedRows := List<SqlSelectResultRow>{}
+        IF SqlOptimizationsEnabled() .AND. plan:HasOrderBy .AND. plan:MaxRecords > 0 .AND. ;
+                !plan:TopPercent .AND. !plan:HasDynamicProjections .AND. !(aggregateMode .AND. plan:IsDistinct)
+            plan:TopRows := SqlTopRows{plan, selectCtx:OrderByClause}
+        ENDIF
         IF plan:HasOrderBy .AND. !aggregateMode
             FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
                 VAR orderItem := selectCtx:OrderByClause[orderIndex]
@@ -153,6 +157,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD FinalizeSelectExecution(state AS SqlSelectExecutionState) AS VOID
         VAR outputPlan := state:OutputPlan
+        outputPlan:TopRows?:Finish()
         IF outputPlan:HasOrderBy .OR. outputPlan:TopPercent
             IF !outputPlan:CursorCreated
                 FOREACH VAR row IN outputPlan:OrderedRows

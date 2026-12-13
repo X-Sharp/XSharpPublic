@@ -391,7 +391,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD ProjectSelectAggregationRows(context AS SqlSelectAggregationContext, ;
         selectCtx AS FoxSelectContext, subqueryResults := NULL AS SqlSubqueryResultStore, ;
         outerJoinState := NULL AS SqlOuterJoinRuntimeState, ;
-        childCorrelationScope := NULL AS SqlCorrelationScope) ;
+        childCorrelationScope := NULL AS SqlCorrelationScope, topRows := NULL AS SqlTopRows) ;
         AS List<SqlSelectResultRow>
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
         LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
@@ -453,7 +453,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF implicitOrder
             encoding := RuntimeState.WinEncoding
         ENDIF
-        VAR resultRows := List<SqlSelectResultRow>{context:Groups:Count}
+        VAR resultRows := List<SqlSelectResultRow>{IIF(topRows == NULL, context:Groups:Count, 0)}
         FOREACH VAR group IN context:Groups
             groupScope:CurrentGroup := group
 
@@ -501,7 +501,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF implicitOrder
                 sortValues := BuildMachineGroupSortKeys(group:KeyValues, encoding)
             ENDIF
-            resultRows:Add(SqlSelectResultRow{resultValues, sortValues, group:Sequence})
+            VAR projectedRow := SqlSelectResultRow{resultValues, sortValues, group:Sequence}
+            IF topRows != NULL
+                topRows:Add(projectedRow)
+            ELSE
+                resultRows:Add(projectedRow)
+            ENDIF
         NEXT
         IF implicitOrder
             resultRows:Sort(SqlSelectResultRowComparer{NULL})

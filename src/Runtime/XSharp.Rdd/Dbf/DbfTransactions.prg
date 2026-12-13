@@ -555,7 +555,13 @@ END CLASS
             USING VAR access := rdd:PublicationGate:OpenAccess(SELF:_session, SELF:_canonicalPath, TRUE, rdd)
             context:RegisterTarget(SELF:_canonicalPath, rdd)
             context:Reserve(SELF:_canonicalPath, { => rdd:PublicationGate:ReserveForCommit(context, SELF:_session, SELF:_canonicalPath, rdd) })
-            SELF:_journal := DbCommitJournal{}
+            SELF:_journal := DbCommitJournal{} {Context := context}
+            IF DbTransactionManager.DurableRoot != NULL
+                context:RegisterDurableFile(rdd:Stream)
+                IF rdd:Memo IS FPTMemo VAR fpt .AND. fpt:IsOpen
+                    context:RegisterDurableFile(fpt:_oStream)
+                ENDIF
+            ENDIF
             SELF:_isCommitting := TRUE
             TRY
                 IF !rdd:HoldsFileWriteProtection .AND. !SELF:HasFileLock
@@ -576,7 +582,7 @@ END CLASS
                         THROW IOException{"Could not flush transaction memo file: " + SELF:_canonicalPath}
                     ENDIF
                     DbCommitJournal.Probe("memo.flush", SELF:_canonicalPath)
-                    memo:_oStream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+                    memo:_oStream:Flush(DbTransactionManager.DurableRoot != NULL .OR. RuntimeState.GetValue<LOGIC>(Set.HardCommit))
                 ENDIF
                 FOREACH VAR overlay IN SELF:_cdxOverlays:Values
                     VAR bag := rdd:_FindOrOpenBagForCommit(overlay:CanonicalPath)
@@ -619,9 +625,19 @@ END CLASS
             TRY
                 VAR sortedRecs := SELF:_stagedRecords:Keys:ToArray()
                 System.Array.Sort(sortedRecs)
+                VAR durable := DbTransactionManager.DurableRoot != NULL
+                IF durable
+                    // Persist one batch of original record images before the first write.
+                    FOREACH VAR recNo IN sortedRecs
+                        SELF:_journal:Capture(rdd:Stream, rdd:_getRecordPos(recNo), SELF:_stagedRecords[recNo]:Length, FALSE, TRUE)
+                    NEXT
+                    SELF:_journal:Context:SealDurable()
+                ENDIF
                 FOREACH VAR recNo IN sortedRecs
                     VAR bytes := SELF:_stagedRecords[recNo]
-                    SELF:_journal:Capture(rdd:Stream, rdd:_getRecordPos(recNo), bytes:Length)
+                    IF !durable
+                        SELF:_journal:Capture(rdd:Stream, rdd:_getRecordPos(recNo), bytes:Length)
+                    ENDIF
                     DbCommitJournal.Probe("record", SELF:_canonicalPath)
                     IF !rdd:_WriteCommittedRecordDirect(recNo, bytes)
                         THROW IOException{"Failed to commit DBF record for " + SELF:_canonicalPath}

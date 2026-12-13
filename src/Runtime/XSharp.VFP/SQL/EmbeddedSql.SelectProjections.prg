@@ -449,14 +449,23 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN ReadSqlField(rdd, fieldPosition)
 
+    // Resolve fixed numeric operands once, before the aggregate scan. Dynamic
+    // expressions keep their existing fallback until a type can be inferred.
+    PRIVATE STATIC METHOD AggregateOperand(argument AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>, ;
+        derivedTables AS Dictionary<STRING,FoxSelectContext>, schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition
+        VAR operand := UnwrapParens(argument)
+        IF operand IS SqlNameExpressionContext .OR. operand IS SqlBinaryExpressionContext .OR. operand IS SqlLiteralExpressionContext
+            RETURN InferScalarProjectionFieldDefinition(operand, aliases, derivedTables, NULL, schemaCache)
+        ENDIF
+        RETURN NULL
+
     PRIVATE STATIC METHOD IsCurrencyAggregate(functionType AS XTokenType, argument AS SqlExpressionContext, ;
         aliases AS IDictionary<STRING,STRING>, derivedTables AS Dictionary<STRING,FoxSelectContext>, ;
         schemaCache := NULL AS Dictionary<STRING, SqlFieldDefinition[]>) AS LOGIC
-        IF (functionType != XTokenType.SUM .AND. functionType != XTokenType.AVG) .OR. ;
-           !(UnwrapParens(argument) IS SqlNameExpressionContext)
+        IF functionType != XTokenType.SUM .AND. functionType != XTokenType.AVG
             RETURN FALSE
         ENDIF
-        VAR definition := InferScalarProjectionFieldDefinition(argument, aliases, derivedTables, NULL, schemaCache)
+        VAR definition := AggregateOperand(argument, aliases, derivedTables, schemaCache)
         RETURN definition != NULL .AND. definition:FieldType == DbFieldType.Currency
 
     PRIVATE STATIC METHOD InferScalarProjectionFieldDefinition(expression AS SqlExpressionContext, ;
@@ -569,22 +578,20 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                    aggregateExpression:FunctionToken:Type == XTokenType.MAX
                 RETURN InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, derivedTables, subqueryResults, schemaCache)
             ENDIF
-            IF UnwrapParens(aggregateExpression:Argument) IS SqlNameExpressionContext
-                VAR arg := InferScalarProjectionFieldDefinition(aggregateExpression:Argument, aliases, derivedTables, subqueryResults, schemaCache)
-                IF arg != NULL
-                    SWITCH arg:FieldType
-                    CASE DbFieldType.Currency
-                        RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
-                    CASE DbFieldType.Integer
-                        RETURN SqlFieldDefinition{NULL, "I", 4, 0, NULL, (LONG)DBFFieldFlags.Nullable}
-                    CASE DbFieldType.Double
-                        RETURN SqlFieldDefinition{NULL, "B", 8, arg:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
-                    CASE DbFieldType.Number
-                    CASE DbFieldType.Float
-                        VAR scale := IIF(aggregateExpression:FunctionToken:Type == XTokenType.AVG, Math.Max(2, arg:Decimals), arg:Decimals)
-                        RETURN SqlFieldDefinition{NULL, arg:TypeCode, Math.Max(16, arg:Width), scale, NULL, (LONG)DBFFieldFlags.Nullable}
-                    END SWITCH
-                ENDIF
+            VAR arg := AggregateOperand(aggregateExpression:Argument, aliases, derivedTables, schemaCache)
+            IF arg != NULL
+                SWITCH arg:FieldType
+                CASE DbFieldType.Currency
+                    RETURN SqlFieldDefinition{NULL, "Y", 8, 4, NULL, (LONG)DBFFieldFlags.Nullable}
+                CASE DbFieldType.Integer
+                    RETURN SqlFieldDefinition{NULL, "I", 4, 0, NULL, (LONG)DBFFieldFlags.Nullable}
+                CASE DbFieldType.Double
+                    RETURN SqlFieldDefinition{NULL, "B", 8, arg:Decimals, NULL, (LONG)DBFFieldFlags.Nullable}
+                CASE DbFieldType.Number
+                CASE DbFieldType.Float
+                    VAR scale := IIF(aggregateExpression:FunctionToken:Type == XTokenType.AVG, Math.Max(2, arg:Decimals), arg:Decimals)
+                    RETURN SqlFieldDefinition{NULL, arg:TypeCode, Math.Max(16, arg:Width), scale, NULL, (LONG)DBFFieldFlags.Nullable}
+                END SWITCH
             ENDIF
             RETURN SqlFieldDefinition{NULL, "N", 20, 4, NULL, (LONG)DBFFieldFlags.Nullable}
         ELSEIF expression IS SqlCompareExpressionContext .OR. expression IS SqlLogicExpressionContext .OR. ;
@@ -1185,10 +1192,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL leftDecimals := (INT)leftDefinition:Decimals AS INT
             LOCAL rightDecimals := (INT)rightDefinition:Decimals AS INT
             IF leftType == "I"
-                leftWidth := 11
+                leftWidth := IIF(UnwrapParens(expression:Left) IS SqlAggregateExpressionContext, 10, 11)
             ENDIF
             IF rightType == "I"
-                rightWidth := 11
+                rightWidth := IIF(UnwrapParens(expression:Right) IS SqlAggregateExpressionContext, 10, 11)
             ENDIF
             LOCAL numericWidth := Math.Max(leftWidth, rightWidth) AS INT
             LOCAL numericDecimals := Math.Max(leftDecimals, rightDecimals) AS INT

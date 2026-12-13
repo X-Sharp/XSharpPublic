@@ -439,6 +439,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN 0u
 
         INTERNAL METHOD AcquireForCommit(context AS DbCommitContext) AS VOID
+            IF DbTransactionManager.DurableRoot != NULL
+                context:RegisterDurableFile(SELF:_stream)
+            ENDIF
             SELF:AcquireCommitXLock()
             context:OnRelease({ =>
                 DbCommitJournal.Probe("unlock.cdx", SELF:FullPath)

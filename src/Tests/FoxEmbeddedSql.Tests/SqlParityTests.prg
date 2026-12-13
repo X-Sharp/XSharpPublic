@@ -17,6 +17,12 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             RETURN
 
         PRIVATE STATIC METHOD PrepareSamples() AS VOID
+            CREATE CURSOR precisionrows (id I, amt N(20,4), price Y)
+            INSERT INTO precisionrows VALUES (1,90000000000000.0000,1.0000)
+            INSERT INTO precisionrows VALUES (2,0.0010,1.0001)
+            INSERT INTO precisionrows VALUES (3,-90000000000000.0000,0)
+            INSERT INTO precisionrows VALUES (4,0,-1.0000)
+            INSERT INTO precisionrows VALUES (5,0,-1.0001)
             CREATE CURSOR samples (id I, txt C(4), amount N(10,2) NULL, cashval Y NULL, whole N(6), realval F(10,2), dblval B(4))
             INSERT INTO samples VALUES (1,"AB",1.25,1.2345,1,1.25,1.125)
             INSERT INTO samples VALUES (2,"ABC",-1.25,-1.2345,2,2.25,2.125)
@@ -38,8 +44,8 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                     RuntimeState.WinCodePage := 1252
                     PrepareSamples()
                     VAR lines := File.ReadAllLines(Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "Vfp9.tsv"))
-                    XunitAssert.StartsWith("v1 Visual FoxPro 09.", lines[1])
-                    XunitAssert.Equal(83, lines:Length)
+                    XunitAssert.StartsWith("v2 Visual FoxPro 09.", lines[1])
+                    XunitAssert.Equal(104, lines:Length)
                     FOR VAR n := 2 TO lines:Length
                         VAR parts := lines[n]:Split((CHAR)9)
                         RuntimeState.SetValue(Set.SqlAnsi, parts[1] == "ON")
@@ -62,7 +68,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                                 ELSEIF IsString(cell)
                                     observed += "|" + BitConverter.ToString(Encoding.GetEncoding(1252):GetBytes((STRING)cell)):Replace("-", "")
                                 ELSE
-                                    observed += "|" + ((System.Decimal)cell):ToString("F8", CultureInfo.InvariantCulture)
+                                    observed += "|" + ((System.Decimal)cell):ToString("F12", CultureInfo.InvariantCulture)
                                 ENDIF
                                 DbSkip()
                             ENDDO

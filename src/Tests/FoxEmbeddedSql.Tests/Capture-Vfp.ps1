@@ -4,6 +4,27 @@ param([string]$OutputPath)
 if (!$OutputPath) { $OutputPath = Join-Path $PSScriptRoot 'Vfp9.tsv' }
 $ErrorActionPreference = 'Stop'
 $queries = @(
+    'select sum(cashval+cashval) as val from samples'
+    'select avg(cashval+cashval) as val from samples'
+    'select sum(cashval*id) as val from samples'
+    'select sum(id+id) as val from samples'
+    'select avg(id+id) as val from samples'
+    'select sum(amount*id) as val from samples'
+    'select sum(amount+amount) as val from samples'
+    'select sum(1) as val from samples'
+    'select avg(1) as val from samples'
+    'select sum(amt) as val from precisionrows'
+    'select avg(amt) as val from precisionrows'
+    'select avg(price) as val from precisionrows where id<3'
+    'select avg(price) as val from precisionrows where id>3'
+    'select avg(id)+0.0 as val from precisionrows where id<3'
+    'select avg(id) as val from precisionrows where id<3'
+    'select sum(price) as val from precisionrows'
+    'select avg(distinct price) as val from precisionrows'
+    'select round(amount,0) as val from samples order by id'
+    'select round(amount,2) as val from samples order by id'
+    'select sum(amount+id) as val from samples'
+    'select avg(amount+id) as val from samples'
     'select id from samples where txt = "AB" order by id'
     'select id from samples where txt == "AB" order by id'
     'select id from samples where txt = "ab" order by id'
@@ -49,13 +70,19 @@ SET DELETED ON
 SET EXACT OFF
 SET ENGINEBEHAVIOR 90
 SET COLLATE TO "MACHINE"
+CREATE CURSOR precisionrows (id I, amt N(20,4), price Y)
+INSERT INTO precisionrows VALUES (1,90000000000000.0000,1.0000)
+INSERT INTO precisionrows VALUES (2,0.0010,1.0001)
+INSERT INTO precisionrows VALUES (3,-90000000000000.0000,0)
+INSERT INTO precisionrows VALUES (4,0,-1.0000)
+INSERT INTO precisionrows VALUES (5,0,-1.0001)
 CREATE CURSOR samples (id I, txt C(4), amount N(10,2) NULL, cashval Y NULL, whole N(6), realval F(10,2), dblval B(4))
 INSERT INTO samples VALUES (1,"AB",1.25,1.2345,1,1.25,1.125)
 INSERT INTO samples VALUES (2,"ABC",-1.25,-1.2345,2,2.25,2.125)
 INSERT INTO samples VALUES (3,"ab",.NULL.,.NULL.,3,3.25,3.125)
 INSERT INTO samples VALUES (4,"AB ",2.55,0.0001,4,4.25,4.125)
 INSERT INTO samples VALUES (5,CHR(233),0.01,0.0002,5,5.25,5.125)
-=STRTOFILE("v1 "+VERSION()+" CP"+TRANSFORM(CPCURRENT())+" ENGINE90 EXACT OFF"+CHR(13)+CHR(10),tcOutput)
+=STRTOFILE("v2 "+VERSION()+" CP"+TRANSFORM(CPCURRENT())+" ENGINE90 EXACT OFF"+CHR(13)+CHR(10),tcOutput)
 CATCH TO problem
 =STRTOFILE(problem.Message+STR(problem.LineNo),tcOutput+".err")
 RETURN
@@ -89,7 +116,7 @@ TRY
         CASE valueType = "C"
             resultText = resultText+"|"+STRCONV(cell,15)
         OTHERWISE
-            resultText = resultText+"|"+ALLTRIM(STR(cell,30,8))
+            resultText = resultText+"|"+ALLTRIM(STR(cell,30,12))
         ENDCASE
     ENDSCAN
 CATCH TO caught

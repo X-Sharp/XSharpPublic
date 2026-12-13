@@ -96,6 +96,21 @@
 #command HIDE WINDOW <FormName> ;
 => VFPHideForm( <FormName> );
 
+// SHOW WINDOW <name> [IN [WINDOW] <parent> | IN SCREEN | IN DESKTOP] [REFRESH] [TOP | BOTTOM | SAME] [SAVE]:
+// like ACTIVATE WINDOW; the other clauses are ignored.
+#command SHOW WINDOW <FormName> [IN [WINDOW] <parent>] [<refresh:REFRESH>] [<top:TOP>] [<bottom:BOTTOM>] [<same:SAME>] [<save:SAVE>] ;
+=> VFPActivateForm( <(FormName)> )
+
+// ON ESCAPE, PUSH KEY, POP KEY: not supported, the command does nothing (compiler warning).
+#command ON ESCAPE [<*cmd*>] ;
+=> __XPORTERWARNIN__ <(udc)>
+
+#command PUSH KEY [<clear:CLEAR>] ;
+=> __XPORTERWARNIN__ <(udc)>
+
+#command POP KEY [<all:ALL>] ;
+=> __XPORTERWARNIN__ <(udc)>
+
 #command EXTERNAL LIBRARY <LibName> ;
 => ;
 

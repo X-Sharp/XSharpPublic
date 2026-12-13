@@ -72,6 +72,14 @@ namespace XSharp.Syntax.Bridge
         internal XSharpParserRuleContext? TryContext(GreenNode node, int ordinal, XsRole role)
             => _contexts.TryGetValue((node, ordinal, role), out var context) ? context : null;
 
+        private readonly Dictionary<(GreenNode Node, int Ordinal), int> _counts = new Dictionary<(GreenNode, int), int>();
+
+        /// <summary>Records the number of stream tokens of the node occurrence that starts at <paramref name="ordinal"/>.</summary>
+        internal void SetStreamCount(GreenNode node, int ordinal, int count) => _counts[(node, ordinal)] = count;
+
+        /// <summary>The number of stream tokens of a node occurrence an origin has counted already.</summary>
+        internal bool TryStreamCount(GreenNode node, int ordinal, out int count) => _counts.TryGetValue((node, ordinal), out count);
+
         /// <summary>The stream token at <paramref name="ordinal"/>, EOF behind the last one.</summary>
         internal IToken Token(int ordinal) => ordinal < _tokens.Count ? _tokens[ordinal] : _eof;
 
@@ -179,8 +187,9 @@ namespace XSharp.Syntax.Bridge
     {
         private readonly XsLowerTable _table;
         private SyntaxNode? _red;
-        private int[]? _offsets;        // full start of each tree token, relative to the node
-        private int[]? _ordinals;       // stream ordinal of each tree token
+        private int[]? _offsets;        // full start of each tree token (or child counted as a whole), relative to the node
+        private int[]? _ordinals;       // stream ordinal of each of them
+        private int[]? _widths;         // full width of a child counted as a whole, 0 for a token
         private int _end;               // stream ordinal after the node
 
         internal XsOrigin(GreenNode node, int ordinal, XsLowerTable table)
@@ -267,17 +276,22 @@ namespace XSharp.Syntax.Bridge
         {
             if (_offsets == null)
             {
-                var offsets = new List<int>();
-                var ordinals = new List<int>();
-                int offset = 0;
-                int ordinal = Ordinal;
-                Collect(Green, offsets, ordinals, ref offset, ref ordinal);
-                _offsets = offsets.ToArray();
-                _ordinals = ordinals.ToArray();
-                _end = ordinal;
+                Build(skip: true);
             }
-            // the first token whose full start is at or after the position (the offsets are ascending)
-            int low = 0, high = _offsets.Length;
+            int low = Find(position);
+            if (low > 0 && _widths![low - 1] > 0 && position < _offsets![low - 1] + _widths[low - 1])
+            {
+                // a position inside a child that was counted as a whole: count every token
+                Build(skip: false);
+                low = Find(position);
+            }
+            return low < _offsets!.Length ? _ordinals![low] : _end;
+        }
+
+        /// <summary>The first entry whose full start is at or after the position (the offsets are ascending).</summary>
+        private int Find(int position)
+        {
+            int low = 0, high = _offsets!.Length;
             while (low < high)
             {
                 int middle = (low + high) / 2;
@@ -290,10 +304,31 @@ namespace XSharp.Syntax.Bridge
                     high = middle;
                 }
             }
-            return low < _offsets.Length ? _ordinals![low] : _end;
+            return low;
         }
 
-        private void Collect(GreenNode node, List<int> offsets, List<int> ordinals, ref int offset, ref int ordinal)
+        /// <summary>
+        /// Collects the node's tokens. With <paramref name="skip"/>, a child node whose stream tokens another origin has counted
+        /// already (an operand of a chain such as <c>a + b + c</c>, lowered before the node) is one entry with its width, so that
+        /// a chain is not counted again on every level.
+        /// </summary>
+        private void Build(bool skip)
+        {
+            var offsets = new List<int>();
+            var ordinals = new List<int>();
+            var widths = new List<int>();
+            int offset = 0;
+            int ordinal = Ordinal;
+            Collect(Green, offsets, ordinals, widths, ref offset, ref ordinal, skip, root: true);
+            _offsets = offsets.ToArray();
+            _ordinals = ordinals.ToArray();
+            _widths = widths.ToArray();
+            _end = ordinal;
+            _table.SetStreamCount(Green, Ordinal, _end - Ordinal);
+        }
+
+        private void Collect(GreenNode node, List<int> offsets, List<int> ordinals, List<int> widths, ref int offset, ref int ordinal,
+            bool skip, bool root)
         {
             if (node.IsToken)
             {
@@ -302,9 +337,19 @@ namespace XSharp.Syntax.Bridge
                 {
                     offsets.Add(offset);
                     ordinals.Add(ordinal);
+                    widths.Add(0);
                 }
                 offset += node.FullWidth;
                 ordinal += count;
+                return;
+            }
+            if (skip && !root && _table.TryStreamCount(node, ordinal, out int counted) && counted > 0)
+            {
+                offsets.Add(offset);
+                ordinals.Add(ordinal);
+                widths.Add(node.FullWidth);
+                offset += node.FullWidth;
+                ordinal += counted;
                 return;
             }
             for (int i = 0; i < node.SlotCount; i++)
@@ -312,7 +357,7 @@ namespace XSharp.Syntax.Bridge
                 var slot = node.GetSlot(i);
                 if (slot != null)
                 {
-                    Collect(slot, offsets, ordinals, ref offset, ref ordinal);
+                    Collect(slot, offsets, ordinals, widths, ref offset, ref ordinal, skip, root: false);
                 }
             }
         }

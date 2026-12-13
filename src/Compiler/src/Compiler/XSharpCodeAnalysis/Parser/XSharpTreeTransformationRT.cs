@@ -1853,31 +1853,32 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             base.ExitMethod(context);
         }
 
-        public override void ExitBinaryExpression([NotNull] XP.BinaryExpressionContext context)
+        protected override void PutBinaryExpression(XP.BinaryExpressionContext context, XP.ExpressionContext left, IToken op, IToken gt,
+            XP.ExpressionContext right)
         {
-            if (context.Op.Type == XP.SUBSTR)
+            if (op.Type == XP.SUBSTR)
             {
                 string method = XSharpQualifiedFunctionNames.InStr;
-                var argLeft = context.Left.Get<ExpressionSyntax>();
-                var argRight = context.Right.Get<ExpressionSyntax>();
+                var argLeft = left.Get<ExpressionSyntax>();
+                var argRight = right.Get<ExpressionSyntax>();
                 var args = MakeArgumentList(MakeArgument(argLeft), MakeArgument(argRight));
                 var expr = GenerateMethodCall(method, args, true);
                 context.Put(expr);
 
                 return;
             }
-            else if (context.Op.Type == XP.DIV && _options.HasOption(CompilerOption.ClipperIntegerDivisions, context, PragmaOptions))
+            else if (op.Type == XP.DIV && _options.HasOption(CompilerOption.ClipperIntegerDivisions, context, PragmaOptions))
             {
-                var lhs = MakeCastTo(FloatType, context.Left.Get<ExpressionSyntax>(), true);
-                var rhs = MakeCastTo(FloatType, context.Right.Get<ExpressionSyntax>(), true);
+                var lhs = MakeCastTo(FloatType, left.Get<ExpressionSyntax>(), true);
+                var rhs = MakeCastTo(FloatType, right.Get<ExpressionSyntax>(), true);
                 context.Put(_syntaxFactory.BinaryExpression(
-                    context.Op.ExpressionKindBinaryOp(),
+                    op.ExpressionKindBinaryOp(),
                     lhs,
-                    context.Op.SyntaxOp(),
+                    op.SyntaxOp(),
                     rhs));
                 return;
             }
-            base.ExitBinaryExpression(context);
+            base.PutBinaryExpression(context, left, op, gt, right);
         }
 
         public override void ExitIntrinsicExpression([NotNull] XP.IntrinsicExpressionContext context)
@@ -1981,24 +1982,24 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
-        public override void ExitPrefixExpression([NotNull] XP.PrefixExpressionContext context)
+        protected override void PutPrefixExpression(XP.PrefixExpressionContext context, IToken op, XP.ExpressionContext operand)
         {
-            ExpressionSyntax expr = context.Expr.Get<ExpressionSyntax>();
+            ExpressionSyntax expr = operand.Get<ExpressionSyntax>();
             if (expr is IdentifierNameSyntax ins)
             {
                 // if Left is a Clipper parameter then set the flag on the current entity
-                if (CurrentEntity != null && (context.Op.Type == XP.INC || context.Op.Type == XP.DEC))
+                if (CurrentEntity != null && (op.Type == XP.INC || op.Type == XP.DEC))
                 {
                     RegisterParamAssign(ins.Identifier.Text);
                 }
-                base.ExitPrefixExpression(context);
+                base.PutPrefixExpression(context, op, operand);
                 return;
             }
 
-            var Op = context.Op;
+            var Op = op;
             // Check to see if the expression is a aliased field in the form of (nArea)->FIELD
-            var fieldNode = getAliasedSubNode<XP.AliasedFieldContext>(context.Expr);
-            var fieldNodeLate = getAliasedSubNode<XP.AliasedFieldLateContext>(context.Expr);
+            var fieldNode = getAliasedSubNode<XP.AliasedFieldContext>(operand);
+            var fieldNodeLate = getAliasedSubNode<XP.AliasedFieldLateContext>(operand);
 
             if (fieldNode != null || fieldNodeLate != null)
             {
@@ -2044,26 +2045,26 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         break;
                 }
             }
-            base.ExitPrefixExpression(context);
+            base.PutPrefixExpression(context, op, operand);
         }
 
-        public override void ExitPostfixExpression([NotNull] XP.PostfixExpressionContext context)
+        protected override void PutPostfixExpression(XP.PostfixExpressionContext context, XP.ExpressionContext operand, IToken op)
         {
-            ExpressionSyntax expr = context.Expr.Get<ExpressionSyntax>();
+            ExpressionSyntax expr = operand.Get<ExpressionSyntax>();
             //
             if (expr is IdentifierNameSyntax ins)
             {
                 // if Left is a Clipper parameter then set the flag on the current entity
-                if (CurrentEntity != null && (context.Op.Type == XP.INC || context.Op.Type == XP.DEC))
+                if (CurrentEntity != null && (op.Type == XP.INC || op.Type == XP.DEC))
                 {
                     RegisterParamAssign(ins.Identifier.Text);
                 }
-                base.ExitPostfixExpression(context);
+                base.PutPostfixExpression(context, operand, op);
                 return;
             }
-            var Op = context.Op;
-            var fieldNode = getAliasedSubNode<XP.AliasedFieldContext>(context.Expr);
-            var fieldNodeLate = getAliasedSubNode<XP.AliasedFieldLateContext>(context.Expr);
+            var Op = op;
+            var fieldNode = getAliasedSubNode<XP.AliasedFieldContext>(operand);
+            var fieldNodeLate = getAliasedSubNode<XP.AliasedFieldLateContext>(operand);
             if (fieldNode != null || fieldNodeLate != null)
             {
                 // postfix on an aliased field
@@ -2099,7 +2100,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 return;
 
             }
-            base.ExitPostfixExpression(context);
+            base.PutPostfixExpression(context, operand, op);
         }
         private T getAliasedSubNode<T>(XSharpParserRuleContext xnode) where T : XSharpParserRuleContext
         {
@@ -2147,14 +2148,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return expr;
         }
 
-        public override void ExitAssignmentExpression([NotNull] XP.AssignmentExpressionContext context)
+        protected override void PutAssignmentExpression(XP.AssignmentExpressionContext context, XP.ExpressionContext leftContext, IToken assignOp,
+            XP.ExpressionContext rightContext)
         {
             // when /vo12 is used then for the types .ASSIGN_DIV add conversion for the LHS and RHS to Double
             // Check for Field or MemVar assignments
-            ExpressionSyntax left = context.Left.Get<ExpressionSyntax>();
+            ExpressionSyntax left = leftContext.Get<ExpressionSyntax>();
             XP.MacroNameContext macro = null;
 
-            if (context.Left is XP.PrimaryExpressionContext pe1 && pe1.Expr is XP.MacroNameContext mnc)
+            if (leftContext is XP.PrimaryExpressionContext pe1 && pe1.Expr is XP.MacroNameContext mnc)
             {
                 macro = mnc;
             }
@@ -2166,17 +2168,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // Aliased fields and fields and memvars that were resolved are all stored as IdentifierNameSyntax
             if (left is IdentifierNameSyntax && !(context.Parent is XP.AliasedExprContext))
             {
-                base.ExitAssignmentExpression(context);
+                base.PutAssignmentExpression(context, leftContext, assignOp, rightContext);
                 return;
             }
 
-            ExpressionSyntax right = context.Right.Get<ExpressionSyntax>();
-            var op = context.Op.ComplexToSimpleBinaryOp();
-            var token = context.Op.ComplexToSimpleToken();
-            if (context.Op.Type != XP.ASSIGN_OP && op == SyntaxKind.EmptyStatement)
+            ExpressionSyntax right = rightContext.Get<ExpressionSyntax>();
+            var op = assignOp.ComplexToSimpleBinaryOp();
+            var token = assignOp.ComplexToSimpleToken();
+            if (assignOp.Type != XP.ASSIGN_OP && op == SyntaxKind.EmptyStatement)
             {
                 var expr = GenerateLiteral(0);
-                expr = NotInDialect(expr, "Complex operation: " + context.Op.Text);
+                expr = NotInDialect(expr, "Complex operation: " + assignOp.Text);
                 context.Put(expr);
                 return;
             }
@@ -2185,7 +2187,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 ExpressionSyntax expr;
                 var id = macro.Name.Get<IdentifierNameSyntax>();
-                if (context.Op.Type == XP.ASSIGN_OP)
+                if (assignOp.Type == XP.ASSIGN_OP)
                 {
                     expr = GenerateMemVarPut(context, getMacroNameExpression(macro.Name), right);
                 }
@@ -2200,10 +2202,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             // check to see if LHS is ALIAS->FIELD or ALIAS->&FIELD
 
-            if (context.Left.IsAliasedExpression())
+            if (leftContext.IsAliasedExpression())
             {
-                var fieldNode = getAliasedSubNode<XP.AliasedFieldContext>(context.Left);
-                var fieldNodeLate = getAliasedSubNode<XP.AliasedFieldLateContext>(context.Left);
+                var fieldNode = getAliasedSubNode<XP.AliasedFieldContext>(leftContext);
+                var fieldNodeLate = getAliasedSubNode<XP.AliasedFieldLateContext>(leftContext);
                 if (fieldNode != null || fieldNodeLate != null)
                 {
                     // for fieldNode we only get here when the Area is set. Simple CUSTOMER->LASTNAME expressions are converted to an identifier
@@ -2228,7 +2230,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         else
                             area = GenerateLiteral(fieldNodeLate.Alias.GetText());
                     }
-                    if (context.Op.Type == XP.ASSIGN_OP)
+                    if (assignOp.Type == XP.ASSIGN_OP)
                     {
                         expr = GenerateFieldSetWa(context, area, field, right);
                     }
@@ -2252,10 +2254,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                     else
                     {
-                        fieldInfo = new MemVarFieldInfo(name, "", context.Left, filewidepublic: false);
+                        fieldInfo = new MemVarFieldInfo(name, "", leftContext, filewidepublic: false);
                         field = MakeMemVarField(fieldInfo);
                     }
-                    context.Left.Put(field);
+                    leftContext.Put(field);
                 }
                 if (left.XNode is XP.AccessMemberLateContext)
                 {
@@ -2263,7 +2265,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     var obj = mcall.ArgumentList.Arguments[0].Expression;
                     var varName = mcall.ArgumentList.Arguments[1].Expression;
                     string putMethod = XSharpQualifiedFunctionNames.IVarPut;
-                    if (context.Op.Type == XP.ASSIGN_OP)
+                    if (assignOp.Type == XP.ASSIGN_OP)
                     {
 
                         var args = MakeArgumentList(MakeArgument(obj), MakeArgument(varName), MakeArgument(right));
@@ -2283,7 +2285,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     return;
                 }
             }
-            base.ExitAssignmentExpression(context);
+            base.PutAssignmentExpression(context, leftContext, assignOp, rightContext);
         }
 
         public override void ExitSizeOfExpression([NotNull] XP.SizeOfExpressionContext context)

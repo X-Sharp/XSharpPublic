@@ -97,6 +97,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RecoverTableMutation("ALTER TABLE", failure, fileSwap, tempAlias, ;
                 IIF(String.IsNullOrEmpty(targetAlias), table?:Name, targetAlias), ;
                 opening, restorePrevious, areaScope)
+            IF failure:GetBaseException() IS IOException VAR io .AND. _AND(io:HResult, 65535) == 32
+                THROW CreateKeyError(1705u, "File access is denied: " + oldFile)
+            ENDIF
             THROW
         END TRY
 

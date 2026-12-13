@@ -459,6 +459,10 @@ PARTIAL CLASS DBFVFP
 END CLASS
 
     INTERNAL SEALED CLASS VfpRiScope IMPLEMENTS IDisposable
+        // The physical reservation is possible only once DBF.Open has a stream.
+        [ThreadStatic];
+        INTERNAL STATIC CommitOpen AS DbPublicationGate
+
         PRIVATE INITONLY _targets AS Dictionary<STRING, IRdd>
         PRIVATE INITONLY _session AS DataSession
         PRIVATE INITONLY _context AS DbCommitContext
@@ -514,16 +518,18 @@ END CLASS
                 RETURN readOnlyArea
             ENDIF
             VAR previous := session:CurrentWorkareaNO
-            USING VAR lease := DbPublicationGate.ForPath(path):OpenAccess(session, path, waitForPublication)
+            VAR priorOpen := CommitOpen
+            CommitOpen := IIF(waitForPublication, DbPublicationGate.ForPath(path), NULL)
             TRY
                 IF !CoreDb.UseArea(TRUE, "DBFVFP", path, "_RI" + Guid.NewGuid():ToString("N"):Substring(0, 7), TRUE, !writable)
-                    THROW Error{"Could not open referential integrity table: " + path}
+                    THROW RuntimeState.LastRddError ?? Error{"Could not open referential integrity table: " + path}
                 ENDIF
                 VAR target := (DBFVFP)session:CurrentWorkarea
                 target:IsRiLookup := !writable
                 opened := target:Area
                 RETURN target
             FINALLY
+                CommitOpen := priorOpen
                 session:CurrentWorkareaNO := previous
             END TRY
 

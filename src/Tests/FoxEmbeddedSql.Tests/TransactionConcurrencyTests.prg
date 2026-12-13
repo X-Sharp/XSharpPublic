@@ -16,8 +16,17 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
     INTERNAL SEALED CLASS TransactionWorker IMPLEMENTS IDisposable
         PRIVATE INITONLY _process AS Process
         PRIVATE INITONLY _ready AS EventWaitHandle
+        PRIVATE INITONLY _errors AS System.Threading.Tasks.Task<STRING>
+
+        PRIVATE INITONLY _role AS STRING
+        PRIVATE INITONLY _progress AS EventWaitHandle
+        PRIVATE INITONLY _idle := Stopwatch.StartNew() AS Stopwatch
 
         INTERNAL CONSTRUCTOR(role AS STRING, signal AS STRING)
+            SELF:_role := role
+            IF role:StartsWith("mix-")
+                SELF:_progress := EventWaitHandle{FALSE, EventResetMode.AutoReset, signal + role + "progress"}
+            ENDIF
             SELF:_ready := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + role + "ready"}
             VAR executable := Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "FoxEmbeddedSql.TransactionWorker.exe")
             VAR args := role + " " + Chr(34) + Environment.CurrentDirectory + Chr(34) + " " + signal
@@ -26,12 +35,13 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             info:CreateNoWindow := TRUE
             info:RedirectStandardError := TRUE
             SELF:_process := Process.Start(info)
+            SELF:_errors := SELF:_process:StandardError:ReadToEndAsync()
 
         INTERNAL METHOD WaitReady() AS VOID
             VAR timer := Stopwatch.StartNew()
             DO WHILE !SELF:_ready:WaitOne(100)
                 IF SELF:_process:HasExited
-                    THROW Exception{SELF:_process:StandardError:ReadToEnd()}
+                    THROW Exception{SELF:_errors:Result}
                 ENDIF
                 IF timer:ElapsedMilliseconds > 20000
                     THROW TimeoutException{"Worker did not finish staging"}
@@ -39,9 +49,23 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
             ENDDO
             RETURN
 
+        INTERNAL METHOD Running() AS LOGIC
+            IF SELF:_process:HasExited
+                IF SELF:_process:ExitCode != 0
+                    THROW Exception{SELF:_role + " " + SELF:_errors:Result}
+                ENDIF
+                RETURN FALSE
+            ENDIF
+            IF SELF:_progress:WaitOne(0)
+                SELF:_idle:Restart()
+            ELSEIF SELF:_idle:ElapsedMilliseconds > 60000
+                THROW TimeoutException{"No progress for " + SELF:_role}
+            ENDIF
+            RETURN TRUE
+
         INTERNAL METHOD Finish() AS INT
             XunitAssert.True(SELF:_process:WaitForExit(30000), "Worker did not exit")
-            XunitAssert.True(SELF:_process:ExitCode != 1, SELF:_process:StandardError:ReadToEnd())
+            XunitAssert.True(SELF:_process:ExitCode != 1, SELF:_errors:Result)
             RETURN SELF:_process:ExitCode
 
         PUBLIC METHOD Dispose() AS VOID
@@ -50,6 +74,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 SELF:_process:WaitForExit(5000)
             ENDIF
             SELF:_process:Dispose()
+            SELF:_progress?:Dispose()
             SELF:_ready:Dispose()
             RETURN
     END CLASS
@@ -90,7 +115,7 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                 VAR signal := "XSharp" + Guid.NewGuid():ToString("N")
                 USING VAR resume := EventWaitHandle{FALSE, EventResetMode.ManualReset, signal + "go"}
                 XunitAssert.True(DbUseArea(TRUE, "DBFVFP", Path.Combine(SetDefault(), "second_rows.dbf"), "second_rows", TRUE, TRUE))
-                USING VAR probe := FileStream{Path.Combine(SetDefault(), "first_rows.dbf"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite}
+                USING VAR probe := FileStream{Path.Combine(SetDefault(), "second_rows.dbf"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite}
                 LOCAL writer := NULL AS TransactionWorker
                 TRY
                     BEGIN USING VAR scope := DbStatementReads.BeginSelect()
@@ -98,12 +123,12 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                         XunitAssert.Equal(1, (INT)FieldGet(1))
                         writer := TransactionWorker{"wait", signal}
                         writer:WaitReady()
-                        // Once the first reservation is held, publication must wait for second_rows.
+                        // The publisher signals its intent while the original SELECT still owns the data byte.
                         VAR timer := Stopwatch.StartNew()
                         DO WHILE TRUE
                             TRY
-                                probe:Lock(281474976710656L, 1)
-                                probe:Unlock(281474976710656L, 1)
+                                probe:Lock(281474976710657L, 1)
+                                probe:Unlock(281474976710657L, 1)
                             CATCH failure AS IOException
                                 XunitAssert.Equal(33, _AND(failure:HResult, 65535))
                                 EXIT
@@ -111,10 +136,24 @@ BEGIN NAMESPACE FoxEmbeddedSql.Tests
                             XunitAssert.True(timer:ElapsedMilliseconds < 10000)
                             Thread.Sleep(10)
                         ENDDO
+                        VAR observer := DataSession{"waiting publisher"}
+                        VAR previous := RuntimeState.SetDataSession(observer)
+                        TRY
+                            XunitAssert.True(DbUseArea(TRUE, "DBFVFP", Path.Combine(SetDefault(), "second_rows.dbf"), "second_rows", TRUE, TRUE))
+                            VAR conflict := XunitAssert.ThrowsAny<Error>({ =>
+                                SELECT id FROM second_rows INTO CURSOR new_reader
+                            })
+                            XunitAssert.Equal((DWORD)Gencode.EG_LOCK_ERROR, conflict:GenCode)
+                            XunitAssert.False(Used("new_reader"))
+                        FINALLY
+                            observer:CloseAll()
+                            RuntimeState.SetDataSession(previous)
+                        END TRY
                         SELECT id FROM second_rows INTO CURSOR still_old
                         XunitAssert.Equal(1, (INT)FieldGet(1))
                     END USING
                     XunitAssert.Equal(0, writer:Finish())
+                    CheckLockByte(probe, 281474976710657L, FALSE)
                     SELECT id FROM second_rows INTO CURSOR committed_rows
                     XunitAssert.Equal(2, (INT)FieldGet(1))
                 FINALLY

@@ -167,7 +167,7 @@ FUNCTION TestRiConversions() AS VOID
     Xunit.Assert.Equal(42, (INT)FieldGet(1))
     RETURN
 
-FUNCTION TestRiChain() AS VOID
+FUNCTION CreateRiChain() AS VOID
     CreateRiCatalog()
     CREATE TABLE rp (id I PRIMARY KEY)
     INSERT INTO rp VALUES (1)
@@ -187,6 +187,11 @@ FUNCTION TestRiChain() AS VOID
     EnableRiTable("rc", TRUE)
     SELECT rp
     EnableRiTable("rp", TRUE)
+    RETURN
+
+FUNCTION TestRiChain() AS VOID
+    CreateRiChain()
+    VAR second := DbcManager.ActiveDatabase:FindTable("leaf"):Relations[0]
     BEGIN TRANSACTION
     BEGIN TRANSACTION
     UPDATE rp SET id = 2 WHERE id = 1

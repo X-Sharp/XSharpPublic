@@ -40,9 +40,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 IF Used(tableAlias)
                     DbCloseArea(tableAlias)
                 ENDIF
-                IF !DbcManager.RemoveTable(trimmed, TRUE, lRecycle)
-                    THROW Error{"Could not drop table: " + sTable}
-                ENDIF
+                DropTableFiles(dbcPath, trimmed, lRecycle)
                 RETURN TRUE
             ENDIF
 
@@ -63,11 +61,33 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             SqlDatabaseAdapter.ThrowIfTargetInTransaction("DROP TABLE", NULL_OBJECT, freePath, tableAlias)
             SqlTableFiles.CloseWorkAreasForPath(freePath)
-            SqlTableFiles.DeleteTableFiles(freePath)
+            DropTableFiles(freePath, NULL, FALSE)
             RETURN TRUE
         FINALLY
             areaScope:Restore()
         END TRY
+
+    // Keep the entire file set reserved until catalog removal and deletion finish.
+    PRIVATE STATIC METHOD DropTableFiles(dbfPath AS STRING, linkedName AS STRING, recycle AS LOGIC) AS VOID
+        TRY
+            USING VAR dbf := ReserveDropFile(dbfPath)
+            USING VAR memo := ReserveDropFile(Path.ChangeExtension(dbfPath, ".fpt"))
+            USING VAR index := ReserveDropFile(Path.ChangeExtension(dbfPath, ".cdx"))
+            IF linkedName == NULL
+                SqlTableFiles.DeleteTableFiles(dbfPath)
+            ELSEIF !DbcManager.RemoveTable(linkedName, TRUE, recycle)
+                THROW Error{"Could not drop table: " + linkedName}
+            ENDIF
+        CATCH failure AS IOException WHEN _AND(failure:HResult, 65535) == 32
+            THROW CreateKeyError(1705u, "File access is denied: " + dbfPath)
+        END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD ReserveDropFile(fileName AS STRING) AS FileStream
+        IF !File.Exists(fileName)
+            RETURN NULL
+        ENDIF
+        RETURN FileStream{fileName, FileMode.Open, FileAccess.Read, FileShare.Delete}
 
 END CLASS
 

@@ -22,6 +22,9 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
     RuntimeState.SetValue(Set.FoxLock, TRUE)
     USING VAR ready := EventWaitHandle.OpenExisting(signal + role + "ready")
     USING VAR startCommit := EventWaitHandle.OpenExisting(signal + "go")
+    IF role:StartsWith("mix-")
+        RETURN RunMixed(role, directory, signal, ready, startCommit)
+    ENDIF
     IF role == "wait" .OR. role == "publish" .OR. role == "restore" .OR. role == "recover"
         FOREACH VAR name IN <STRING>{"first_rows", "second_rows"}
             IF !DbUseArea(TRUE, "DBFVFP", Path.Combine(directory, name + ".dbf"), name, TRUE, FALSE) .OR. !MakeTransactable()
@@ -178,3 +181,112 @@ FUNCTION Run(role AS STRING, directory AS STRING, signal AS STRING) AS INT
     ENDIF
     CLOSE DATABASES ALL
     RETURN result
+
+STATIC FUNCTION RunMixed(role AS STRING, directory AS STRING, signal AS STRING, ready AS EventWaitHandle, start AS EventWaitHandle) AS INT
+    ErrorBlock({|err| FailMixed(err)})
+    VAR parts := List<STRING>{role:Split(c'-')}
+    VAR reader := parts[1] == "read"
+    VAR slot := Int32.Parse(parts[2])
+    VAR seed := Int32.Parse(parts[3])
+    VAR rounds := Int32.Parse(parts[4])
+    VAR randomizer := Random{seed * 100 + slot}
+    AppContext.SetSwitch(XSharp.VFP.EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, seed % 2 == 0)
+    USING VAR progress := EventWaitHandle.OpenExisting(signal + role + "progress")
+    USING VAR done := EventWaitHandle.OpenExisting(signal + "done")
+    FOREACH VAR name IN <STRING>{"mix_a", "mix_b"}
+        IF !DbUseArea(TRUE, "DBFVFP", Path.Combine(directory, name + ".dbf"), name, TRUE, reader) .OR. (!reader .AND. !MakeTransactable())
+            THROW Exception{"Cannot open " + name}
+        ENDIF
+    NEXT
+    LOCAL completed := 0 AS INT
+    LOCAL conflicts := 0 AS INT
+    TRY
+        IF reader
+            CheckPair(slot, 0)
+        ENDIF
+        ready:Set()
+        IF !start:WaitOne(30000)
+            THROW TimeoutException{"Workers did not start"}
+        ENDIF
+        DO WHILE IIF(reader, !done:WaitOne(0) .OR. completed < 5, completed < rounds)
+            VAR step := completed + 1
+            TRY
+                IF reader
+                    CheckPair(slot, randomizer:Next(4))
+                ELSE
+                    BEGIN TRANSACTION
+                        VAR first := randomizer:Next(2) == 0
+                        UpdatePair(IIF(first, "mix_a", "mix_b"), slot, step)
+                        UpdatePair(IIF(first, "mix_b", "mix_a"), slot, step)
+                    IF step % 5 == 0
+                        ROLLBACK
+                    ELSE
+                        END TRANSACTION
+                    ENDIF
+                ENDIF
+                completed++
+                progress:Set()
+            CATCH failure AS Error
+                IF failure:GenCode != Gencode.EG_LOCK_ERROR .OR. (!reader .AND. TxnLevel() == 0 .AND. DbTransactionManager.LastOutcome != DbTransactionOutcome.RolledBack)
+                    THROW
+                ENDIF
+                IF TxnLevel() > 0
+                    ROLLBACK
+                ENDIF
+                conflicts++
+                Thread.Sleep(1)
+            END TRY
+        ENDDO
+        IF TxnLevel() != 0 .OR. DbTransactionManager.CleanupPending
+            THROW Exception{"Unfinished transaction"}
+        ENDIF
+        CLOSE TABLES
+    FINALLY
+        Console.Error.WriteLine(i"{role} completed={completed} conflicts={conflicts} level={TxnLevel()} outcome={DbTransactionManager.LastOutcome}")
+    END TRY
+    RETURN 0
+
+STATIC FUNCTION FailMixed(failure AS OBJECT) AS USUAL
+    IF failure IS Exception VAR error
+        THROW error
+    ENDIF
+    THROW Exception{"Unexpected mixed workload failure"}
+
+STATIC FUNCTION UpdatePair(aliasName AS STRING, slot AS INT, step AS INT) AS VOID
+    DbSelectArea(aliasName)
+    VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+    RuntimeState.LastRddError := NULL
+    IF !rdd:GoTo((DWORD)slot) .OR. !DbRLock() .OR. !rdd:PutValue(2, step) .OR. ;
+        !rdd:PutValue(3, slot:ToString() + "/" + step:ToString()) .OR. !DbUnlock()
+        THROW RuntimeState.LastRddError ?? Exception{"Could not stage " + aliasName}
+    ENDIF
+    RETURN
+
+STATIC FUNCTION CheckPair(slot AS INT, variant AS INT) AS VOID
+    TRY
+        SWITCH variant
+        CASE 0
+            SELECT a.id, a.rev, b.rev AS otherrev, a.note, b.note AS othernote FROM (SELECT id, rev, note FROM mix_a WHERE id = slot) a ;
+                JOIN (SELECT id, rev, note FROM mix_b WHERE id = slot) b ON a.id = b.id WHERE a.id = slot INTO CURSOR snapshot_rows
+        CASE 1
+            SELECT a.id, a.rev, b.rev AS otherrev, a.note, b.note AS othernote FROM (SELECT id, rev, note FROM mix_a WHERE id = slot) a ;
+                LEFT JOIN (SELECT id, rev, note FROM mix_b WHERE id = slot) b ON a.id = b.id WHERE a.id = slot INTO CURSOR snapshot_rows
+        CASE 2
+            SELECT a.id, a.rev, b.rev AS otherrev, a.note, b.note AS othernote FROM (SELECT id, rev, note FROM mix_a WHERE id = slot) a, (SELECT id, rev, note FROM mix_b WHERE id = slot) b ;
+                WHERE a.id = slot AND b.id = slot AND EXISTS (SELECT x.id FROM mix_b x WHERE x.id = a.id) INTO CURSOR snapshot_rows
+        OTHERWISE
+            SELECT a.id, a.rev, b.rev AS otherrev, a.note, b.note AS othernote FROM (SELECT id, rev, note FROM mix_b WHERE id = slot) b ;
+                JOIN (SELECT id, rev, note FROM mix_a WHERE id = slot) a ON a.id = b.id WHERE b.id = slot INTO CURSOR snapshot_rows
+        END SWITCH
+        VAR rev := (INT)FieldGet(2)
+        VAR expected := slot:ToString() + "/" + rev:ToString()
+        IF RecCount() != 1 .OR. (INT)FieldGet(1) != slot .OR. (INT)FieldGet(3) != rev .OR. ;
+            (rev != 0 .AND. rev % 5 == 0) .OR. (STRING)FieldGet(4) != expected .OR. (STRING)FieldGet(5) != expected
+            THROW Exception{i"Inconsistent snapshot for slot {slot}, revision {rev}, query {variant}"}
+        ENDIF
+    FINALLY
+        IF Used("snapshot_rows")
+            DbCloseArea("snapshot_rows")
+        ENDIF
+    END TRY
+    RETURN

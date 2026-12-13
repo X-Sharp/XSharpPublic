@@ -80,30 +80,58 @@ BEGIN NAMESPACE XSharp.RDD
         [DllImport("kernel32.dll", SetLastError := TRUE)];
         PRIVATE STATIC EXTERN METHOD UnlockFileEx(file AS IntPtr, reserved AS DWORD, low AS DWORD, high AS DWORD, position REF System.Threading.NativeOverlapped) AS LOGIC
 
-        // Byte 2^48 lies outside all VFP record, file and header lock ranges.
-        PRIVATE METHOD TryLock(table AS DBFCDX, exclusive AS LOGIC) AS LOGIC
-            IF SELF:_handle != NULL .OR. !(table IS DBFVFP VAR fox) .OR. !fox:Shared .OR. fox:DeleteOnClose .OR. ;
+        // Byte 2^48 protects publication. The next byte lets a waiting writer
+        // drain a continuous stream of readers without changing native VFP locks.
+        PRIVATE STATIC METHOD TryByte(handle AS SafeFileHandle, offset AS INT, exclusive AS LOGIC) AS LOGIC
+            VAR position := System.Threading.NativeOverlapped{}
+            position:OffsetHigh := 65536
+            position:OffsetLow := offset
+            IF LockFileEx(handle:DangerousGetHandle(), (DWORD)IIF(exclusive, 3, 1), 0, 1, 0, REF position)
+                RETURN TRUE
+            ENDIF
+            VAR code := Marshal.GetLastWin32Error()
+            IF code != 33 // ERROR_LOCK_VIOLATION
+                THROW System.ComponentModel.Win32Exception{code}
+            ENDIF
+            RETURN FALSE
+
+        PRIVATE STATIC METHOD ReleaseByte(handle AS SafeFileHandle, offset AS INT) AS VOID
+            VAR position := System.Threading.NativeOverlapped{}
+            position:OffsetHigh := 65536
+            position:OffsetLow := offset
+            IF !UnlockFileEx(handle:DangerousGetHandle(), 0, 1, 0, REF position)
+                THROW System.ComponentModel.Win32Exception{Marshal.GetLastWin32Error()}
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD TryLock(table AS DBFCDX, exclusive AS LOGIC, statement := FALSE AS LOGIC) AS LOGIC
+            IF !(table IS DBFVFP VAR fox) .OR. !fox:Shared .OR. fox:DeleteOnClose .OR. ;
                     Environment.OSVersion:Platform != PlatformID.Win32NT
                 RETURN TRUE
             ENDIF
             VAR handle := table:Stream:SafeFileHandle
+            IF !exclusive
+                IF statement
+                    IF !TryByte(handle, 1, FALSE)
+                        RETURN FALSE
+                    ENDIF
+                    ReleaseByte(handle, 1)
+                ENDIF
+                IF SELF:_handle != NULL
+                    RETURN TRUE
+                ENDIF
+            ENDIF
             LOCAL retained := FALSE AS LOGIC
             TRY
                 // A derived source can close its work area before the statement ends.
                 handle:DangerousAddRef(REF retained)
-                VAR position := System.Threading.NativeOverlapped{}
-                position:OffsetHigh := 65536
-                IF LockFileEx(handle:DangerousGetHandle(), (DWORD)IIF(exclusive, 3, 1), 0, 1, 0, REF position)
-                    SELF:_handle := handle
-                    retained := FALSE
-                    SELF:Generation += 1
-                    RETURN TRUE
+                IF !TryByte(handle, 0, exclusive)
+                    RETURN FALSE
                 ENDIF
-                VAR code := Marshal.GetLastWin32Error()
-                IF code != 33 // ERROR_LOCK_VIOLATION
-                    THROW System.ComponentModel.Win32Exception{code}
-                ENDIF
-                RETURN FALSE
+                SELF:_handle := handle
+                retained := FALSE
+                SELF:Generation += 1
+                RETURN TRUE
             FINALLY
                 IF retained
                     handle:DangerousRelease()
@@ -112,17 +140,13 @@ BEGIN NAMESPACE XSharp.RDD
 
         PRIVATE METHOD Unlock() AS VOID
             IF SELF:_handle != NULL
-                VAR position := System.Threading.NativeOverlapped{}
-                position:OffsetHigh := 65536
-                IF !UnlockFileEx(SELF:_handle:DangerousGetHandle(), 0, 1, 0, REF position)
-                    THROW System.ComponentModel.Win32Exception{Marshal.GetLastWin32Error()}
-                ENDIF
+                ReleaseByte(SELF:_handle, 0)
                 SELF:_handle:DangerousRelease()
                 SELF:_handle := NULL
             ENDIF
             RETURN
 
-        INTERNAL METHOD Enter(session AS DataSession, lease OUT DbPublicationAccess, table := NULL AS DBFCDX) AS LOGIC
+        INTERNAL METHOD Enter(session AS DataSession, lease OUT DbPublicationAccess, table AS DBFCDX) AS LOGIC
             lease := DbPublicationAccess{}
             VAR scope := DbStatementReads.Current(session)
             IF scope != NULL .AND. scope:Contains(SELF)
@@ -134,7 +158,10 @@ BEGIN NAMESPACE XSharp.RDD
                 ENDIF
                 // Allow nested calls by existing readers while a local publisher drains the table.
                 SELF:_readers:TryGetValue(session, OUT VAR depth)
-                IF (SELF:_waiting > 0 .AND. depth == 0) .OR. !SELF:TryLock(table, FALSE)
+                IF SELF:_waiting > 0 .AND. depth == 0
+                    RETURN FALSE
+                ENDIF
+                IF (depth == 0 .OR. SELF:_handle == NULL) .AND. !SELF:TryLock(table, FALSE, scope != NULL)
                     RETURN FALSE
                 ENDIF
                 SELF:_readers[session] := depth + 1
@@ -146,7 +173,7 @@ BEGIN NAMESPACE XSharp.RDD
             END LOCK
             RETURN TRUE
 
-        INTERNAL METHOD OpenAccess(session AS DataSession, path AS STRING, waitForPublication AS LOGIC, table := NULL AS DBFCDX) AS DbPublicationAccess
+        INTERNAL METHOD OpenAccess(session AS DataSession, path AS STRING, waitForPublication AS LOGIC, table AS DBFCDX) AS DbPublicationAccess
             VAR timer := LockTimer{}
             timer:Start()
             LOCAL lease AS DbPublicationAccess
@@ -155,6 +182,7 @@ BEGIN NAMESPACE XSharp.RDD
                     IF !waitForPublication .OR. DbStatementReads.Current(session) != NULL
                         THROW RddError{Error{"Table is busy: " + path}, Gencode.EG_LOCK_ERROR, Subcodes.ERDD_WRITE_LOCK}
                     ENDIF
+                    DbCommitJournal.Probe("publication.wait", path)
                     timer:TimeOut(path, 0, 0)
                     System.Threading.Monitor.Wait(SELF, 10)
                 ENDDO
@@ -189,15 +217,26 @@ BEGIN NAMESPACE XSharp.RDD
                 IF scope != NULL .AND. scope:Contains(SELF)
                     THROW RddError{Error{"Active SELECT on " + path}, Gencode.EG_LOCK_ERROR, Subcodes.ERDD_WRITE_LOCK}
                 ENDIF
+                LOCAL intent := NULL AS SafeFileHandle
                 SELF:_waiting += 1
                 TRY
                     DO WHILE SELF:_owner != NULL .OR. SELF:_readers:Count != 0 .OR. !SELF:TryLock(table, TRUE)
+                        IF intent == NULL .AND. SELF:_owner == NULL .AND. SELF:_readers:Count == 0
+                            VAR handle := table:Stream:SafeFileHandle
+                            IF TryByte(handle, 1, TRUE)
+                                intent := handle
+                                LOOP
+                            ENDIF
+                        ENDIF
                         timer:TimeOut(path, 0, 0)
                         System.Threading.Monitor.Wait(SELF, 10)
                     ENDDO
                     SELF:_owner := session
                 FINALLY
                     SELF:_waiting -= 1
+                    IF intent != NULL
+                        ReleaseByte(intent, 1)
+                    ENDIF
                 END TRY
             END LOCK
             RETURN

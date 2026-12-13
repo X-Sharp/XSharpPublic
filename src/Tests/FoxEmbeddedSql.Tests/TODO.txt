@@ -19,7 +19,6 @@
 [P2][TXN] Milestone 3: Verify repeated recovery after interruption of recovery itself across DBF, FPT, CDX and participating catalogs.
 [P1][TESTS] Fuzz malformed and deeply nested SQL, macro expansion and long expression lists for bounded execution, safe rejection and cleanup.
 [P1][TESTS] Run long-lived success and failure workloads and check memory, handles, temporary files, locks, work areas and session state for leaks.
-[P1][TESTS] Stress concurrent SQL readers, writers and schema changes across sessions and processes with indexed and memo tables.
 [P1][TESTS] Run the embedded SQL suite and transaction worker on .NET 8 alongside .NET Framework 4.7.
 [P1][CI] Build SQL tests and benchmarks warning-free with the repository compiler and run the embedded SQL suite on relevant pull requests.
 [P2][CI] Schedule extended transaction stress (XSHARP_TXN_STRESS=1), seeded SQL differential tests and resource leak checks.

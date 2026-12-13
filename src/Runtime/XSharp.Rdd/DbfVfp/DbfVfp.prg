@@ -196,6 +196,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
     PRIVATE _opening AS DbPublicationAccess
 
     INTERNAL METHOD BeginOpenAccess() AS LOGIC
+        IF VfpRiScope.CommitOpen != NULL .AND. Object.ReferenceEquals(VfpRiScope.CommitOpen, SELF:PublicationGate)
+            SELF:_opening := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, TRUE, SELF)
+            RETURN TRUE
+        ENDIF
         RETURN SELF:TryOpenPublicationAccess(OUT SELF:_opening)
 
     OVERRIDE METHOD Open(info AS DbOpenInfo) AS LOGIC

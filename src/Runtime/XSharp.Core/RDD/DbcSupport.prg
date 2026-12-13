@@ -808,18 +808,30 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
 
             LOCAL cDbfPath := ResolveTablePath(oActiveDbc, oTable, cName) AS STRING
-            LOCAL lOk := TRUE AS LOGIC
+            VAR deleteFiles := (lDelete .OR. lRecycle) .AND. System.IO.File.Exists(cDbfPath)
             TRY
                 RunCatalogChange(oActiveDbc, { catalog, retired =>
                     RetireCatalogRecords(catalog, nTableId, retired)
                     oActiveDbc:Reload()
+                    // A sharing failure must roll back catalog retirement.
+                    IF deleteFiles
+                        System.IO.File.Delete(cDbfPath)
+                    ENDIF
                 })
+                IF deleteFiles
+                    System.IO.File.Delete(System.IO.Path.ChangeExtension(cDbfPath, ".FPT"))
+                    System.IO.File.Delete(System.IO.Path.ChangeExtension(cDbfPath, ".CDX"))
+                    RETURN TRUE
+                ENDIF
             CATCH failure AS Error
+                Fail(failure)
+                RETURN FALSE
+            CATCH failure AS System.IO.IOException
                 Fail(failure)
                 RETURN FALSE
             END TRY
 
-            // ── Zero the backlink in the DBF header ────────────────────────
+            // Only detached tables need a cleared backlink.
             IF System.IO.File.Exists(cDbfPath)
                 LOCAL savedArea := RuntimeState.CurrentWorkarea AS DWORD
                 TRY
@@ -843,29 +855,8 @@ BEGIN NAMESPACE XSharp.RDD
                         CoreDb.Select(savedArea, OUT NULL)
                     ENDIF
                 END TRY
-
-                // ── Optionally delete / recycle the .DBF and companions ────
-                IF lDelete .OR. lRecycle
-                    LOCAL cBase := System.IO.Path.Combine( ;
-                        System.IO.Path.GetDirectoryName(cDbfPath), ;
-                        System.IO.Path.GetFileNameWithoutExtension(cDbfPath)) AS STRING
-                    TRY
-                        System.IO.File.Delete(cDbfPath)
-                        LOCAL cMemo := cBase + ".FPT" AS STRING
-                        IF System.IO.File.Exists(cMemo)
-                            System.IO.File.Delete(cMemo)
-                        ENDIF
-                        LOCAL cIdx := cBase + ".CDX" AS STRING
-                        IF System.IO.File.Exists(cIdx)
-                            System.IO.File.Delete(cIdx)
-                        ENDIF
-                    CATCH e AS Exception
-                        Fail(e)
-                        lOk := FALSE
-                    END TRY
-                ENDIF
             ENDIF
-            RETURN lOk
+            RETURN TRUE
 
         /// <summary>
         /// Implements VFP <c>RENAME TABLE OldName TO NewName</c>.

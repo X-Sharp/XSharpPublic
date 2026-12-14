@@ -677,12 +677,13 @@ namespace XSharp.Syntax.Bridge
                         }
                         {
                             // xFunctionExpression comes before primaryExpression (voConversion) in the expression rule
-                            var ctx = Enter<XP.XFunctionExpressionContext>(parent);
+                            int xfAt = _pos;
+                            var ctx = Origin(Enter<XP.XFunctionExpressionContext>(parent), inv, xfAt);
                             var xf = Enter<XP.XbaseFuncContext>(ctx);
                             xf.Token = Match(xf, callee.Identifier);
                             ctx.XFunc = Exit(xf);
                             Match(ctx, inv.OpenParenToken);
-                            ctx.ArgList = ArgumentList(ctx, args);
+                            ctx.ArgList = Child(ArgumentList(ctx, args), inv, xfAt, XsRole.CallArguments);
                             Match(ctx, inv.CloseParenToken);
                             return Exit(ctx);
                         }
@@ -692,10 +693,11 @@ namespace XSharp.Syntax.Bridge
                     return VoConversion(parent, inv, callee.Identifier, type, cast);
                 }
             }
-            var call = Enter<XP.MethodCallContext>(parent);
-            call.Expr = Expr(call, inv.Expression);
+            int callAt = _pos;
+            var call = Origin(Enter<XP.MethodCallContext>(parent), inv, callAt);
+            call.Expr = ChildExpr(call, inv.Expression);
             Match(call, inv.OpenParenToken);
-            call.ArgList = ArgumentList(call, inv.Arguments);
+            call.ArgList = Child(ArgumentList(call, inv.Arguments), inv, callAt, XsRole.CallArguments);
             Match(call, inv.CloseParenToken);
             return Exit(call);
         }

@@ -700,9 +700,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return stmts;
         }
 
-        public override void ExitMethodCall([NotNull] XP.MethodCallContext context)
+        protected override void PutMethodCall(XP.MethodCallContext context, XP.ExpressionContext exprContext, XP.ArgumentListContext argListContext)
         {
-            var expr = context.Expr.Get<ExpressionSyntax>();
+            var expr = exprContext.Get<ExpressionSyntax>();
             string name;
             if (expr is IdentifierNameSyntax)
             {
@@ -716,9 +716,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     var super = GenerateSuper();
                     var member = MakeSimpleMemberAccess(super, GenerateSimpleName(name));
                     ArgumentListSyntax argList;
-                    if (context.ArgList != null)
+                    if (argListContext != null)
                     {
-                        argList = context.ArgList.Get<ArgumentListSyntax>();
+                        argList = argListContext.Get<ArgumentListSyntax>();
                     }
                     else
                     {
@@ -733,7 +733,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
             }
             // all other method names or syntaxes
-            base.ExitMethodCall(context);
+            base.PutMethodCall(context, exprContext, argListContext);
             return;
         }
         public override void ExitFoxclsvars([NotNull] XP.FoxclsvarsContext context)

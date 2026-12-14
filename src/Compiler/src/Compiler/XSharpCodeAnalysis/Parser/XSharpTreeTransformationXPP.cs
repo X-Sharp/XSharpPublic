@@ -1194,11 +1194,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _pool.Free(modifiers);
             return result;
         }
-        public override void ExitMethodCall([NotNull] XP.MethodCallContext context)
+        protected override void PutMethodCall(XP.MethodCallContext context, XP.ExpressionContext exprContext, XP.ArgumentListContext argListContext)
         {
-            var expr = context.Expr.Get<ExpressionSyntax>();
+            var expr = exprContext.Get<ExpressionSyntax>();
             // convert ClassName():New(...) to ClassName{...}
-            if (context.Expr is XP.AccessMemberContext lhs)
+            if (exprContext is XP.AccessMemberContext lhs)
             {
                 if (string.Equals(lhs.Name.GetText(), "new", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1211,7 +1211,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             {
                                 var info = mem.Info;
                                 var parent = info.Parent;
-                                var args = context.ArgList.Get<ArgumentListSyntax>();
+                                var args = argListContext.Get<ArgumentListSyntax>();
                                 var type = GenerateQualifiedName(parent.Name);
                                 expr = CreateObject(type, args);
                                 context.Put(expr);
@@ -1229,7 +1229,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 var seperators = new char[] { '.', ':' };
                                 if (className.IndexOfAny(seperators) == -1)
                                 {
-                                    var args = context.ArgList.Get<ArgumentListSyntax>();
+                                    var args = argListContext.Get<ArgumentListSyntax>();
                                     var type = GenerateQualifiedName(className);
                                     expr = CreateObject(type, args);
                                     context.Put(expr);
@@ -1261,9 +1261,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             {
                                 expr = MakeSimpleMemberAccess(GenerateSuper(), GenerateSimpleName(WellKnownMemberNames.InstanceConstructorName));
                                 ArgumentListSyntax argList;
-                                if (context.ArgList != null)
+                                if (argListContext != null)
                                 {
-                                    argList = context.ArgList.Get<ArgumentListSyntax>();
+                                    argList = argListContext.Get<ArgumentListSyntax>();
                                 }
                                 else
                                 {
@@ -1279,7 +1279,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                 }
             }
-            base.ExitMethodCall(context);
+            base.PutMethodCall(context, exprContext, argListContext);
         }
         protected override void PutAccessMember(XP.AccessMemberContext context, XP.ExpressionContext exprContext, IToken op, XP.SimpleNameContext name)
         {

@@ -1223,6 +1223,43 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void MethodCall_Parts()
+        {
+            // the argument list is keyed by the call, also when it is empty and has no node of its own
+            var calls = All<XP.MethodCallContext>(Bridge("FUNCTION F(o AS OBJECT) AS VOID\r\nG(1, H())\r\nG()\r\no:M(2)\r\n")).ToList();
+            Assert.Equal(4, calls.Count);
+            foreach (var call in calls)
+            {
+                var o = call.XsOrigin!;
+                var inv = o.Red<InvocationExpressionSyntax>();
+                Assert.Same(call.Expr, o.Context<XP.ExpressionContext>(inv.Expression));
+                Assert.Same(call.ArgList, o.Own<XP.ArgumentListContext>(XsRole.CallArguments));
+                Assert.Equal(inv.Arguments.Count == 0, call.ArgList.XsOrigin == null);
+            }
+            Assert.IsType<XP.AccessMemberContext>(calls[3].Expr);
+        }
+
+        [Fact]
+        public void XFunction_Parts()
+        {
+            // in VO, ARRAY(...) and DATETIME(...) are method calls, as in the ANTLR tree; DATE(...) is an xFunctionExpression
+            var tree = Bridge("FUNCTION F() AS VOID\r\n? ARRAY(3), DATE(), DATE(2020, 1, 1), DATE(737000), DATETIME(2020, 1, 2, 3, 4, 5)\r\n");
+            var calls = All<XP.XFunctionExpressionContext>(tree).ToList();
+            Assert.Equal(3, calls.Count);
+            foreach (var call in calls)
+            {
+                var o = call.XsOrigin!;
+                var inv = o.Red<InvocationExpressionSyntax>();
+                Assert.Equal(XP.DATE, call.XFunc.Token.Type);
+                Assert.Same(call.XFunc.Token, o.Token(((NameExpressionSyntax)inv.Expression).Identifier));
+                Assert.Same(call.ArgList, o.Own<XP.ArgumentListContext>(XsRole.CallArguments));
+                Assert.Equal(inv.Arguments.Count == 0, call.ArgList.XsOrigin == null);
+            }
+            Assert.Null(calls[0].ArgList.XsOrigin);
+            Assert.Equal(2, All<XP.MethodCallContext>(tree).Count());
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

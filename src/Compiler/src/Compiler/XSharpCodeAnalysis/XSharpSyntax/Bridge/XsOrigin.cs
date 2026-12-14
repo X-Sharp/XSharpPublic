@@ -183,6 +183,12 @@ namespace XSharp.Syntax.Bridge
         /// for its <c>unnamedArgument</c>).
         /// </summary>
         Arguments,
+
+        /// <summary>
+        /// The <c>argumentList</c> of a call (<c>methodCall</c>, <c>xFunctionExpression</c>): keyed by the invocation, because an
+        /// empty argument list has no node of its own in the new tree.
+        /// </summary>
+        CallArguments,
     }
 
     /// <summary>

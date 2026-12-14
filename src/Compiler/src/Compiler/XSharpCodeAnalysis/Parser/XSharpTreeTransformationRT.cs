@@ -3131,7 +3131,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return m;
         }
 
-        private bool AddPCCallDelegate(XP.MethodCallContext context, string prefix, TypeSyntax type, bool pcall)
+        private bool AddPCCallDelegate(XP.MethodCallContext context, XP.ExpressionContext exprContext, XP.ArgumentListContext argListContext, string prefix, TypeSyntax type, bool pcall)
         {
             // This method generates a delegate and adds it to the current class
             // the XNode for the delegate points back to the PCALL or PCALLNATIVE in the ANtlr Parse Tree
@@ -3145,15 +3145,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 name += "$" + entity.ShortName;
             }
             name += UniqueNameSuffix(context);
-            if (context.ArgList == null || context.ArgList?._Args.Count < 1)
+            if (argListContext == null || argListContext?._Args.Count < 1)
             {
                 context.Put(GenerateLiteral(0).WithAdditionalDiagnostics(
-                    new SyntaxDiagnosticInfo(ErrorCode.ERR_BadArgCount, context.Expr.GetText(), 0)));
+                    new SyntaxDiagnosticInfo(ErrorCode.ERR_BadArgCount, exprContext.GetText(), 0)));
                 return false;
             }
             // construct fake parameter list, all of type object
             var @params = new List<ParameterSyntax>();
-            for (int i = 1; i < context.ArgList._Args.Count; i++)
+            for (int i = 1; i < argListContext._Args.Count; i++)
             {
                 var param = MakeParameter("$param" + i.ToString(), ObjectType);
                 @params.Add(param);
@@ -3189,9 +3189,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             m.XNode = context; // link the Delegate to the calling code
             ClassEntities.Peek().Members.Add(m);    // add to current class
             // Now change the context and create the call to the delegate
-            return GeneratePCCallDelegateCall(context, name);
+            return GeneratePCCallDelegateCall(context, argListContext, name);
         }
-        private bool GeneratePCCallDelegateCall(XP.MethodCallContext context, string name)
+        private bool GeneratePCCallDelegateCall(XP.MethodCallContext context, XP.ArgumentListContext argListContext, string name)
         {
             // This method changes the PCALL(hFunc, a,b,c) call or CCALL(hFunc, a,b,c)
             // and converts it to a delegate call
@@ -3201,16 +3201,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             GlobalEntities.HasPCall = true;
             var argname = GenerateQualifiedName(name);
             var methodName = MakeGenericName(XSharpSpecialNames.PCallProc, argname);
-            var marshallargs = MakeArgumentList(context.ArgList._Args[0].Get<ArgumentSyntax>());
+            var marshallargs = MakeArgumentList(argListContext._Args[0].Get<ArgumentSyntax>());
             // expr = Pcall$GetDelegate< <delegatename> >(hFunc)
             var expr = _syntaxFactory.InvocationExpression(methodName, marshallargs);
             expr.XPCall = true;         // This is used in the binder to locate the special generated invocation call
             //
             // Create the argumentlist that is passed to the delegate
             var delarglist = new List<ArgumentSyntax>();
-            for (int i = 1; i < context.ArgList._Args.Count; i++)
+            for (int i = 1; i < argListContext._Args.Count; i++)
             {
-                delarglist.Add(context.ArgList._Args[i].Get<ArgumentSyntax>());
+                delarglist.Add(argListContext._Args[i].Get<ArgumentSyntax>());
             }
             // expr = Delegate (a,b,c)
             expr = _syntaxFactory.InvocationExpression(expr, MakeArgumentList(delarglist.ToArray()));
@@ -3292,19 +3292,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return true;
         }
 
-        private bool GeneratePCCall(XP.MethodCallContext context, bool pcall)
+        private bool GeneratePCCall(XP.MethodCallContext context, XP.ExpressionContext exprContext, XP.ArgumentListContext argListContext, bool pcall)
         {
             // Return type and parameters should match the method prototype that the first parameter
             // For now we default to a return type of _objectType
             // points to. This is resolved in the binder and rewriter
-            return AddPCCallDelegate(context, pcall ? XSharpSpecialNames.PCallPrefix : XSharpSpecialNames.CCallPrefix, ObjectType, pcall);
+            return AddPCCallDelegate(context, exprContext, argListContext, pcall ? XSharpSpecialNames.PCallPrefix : XSharpSpecialNames.CCallPrefix, ObjectType, pcall);
         }
-        private bool GeneratePCallNative(XP.MethodCallContext context, bool pcall)
+        private bool GeneratePCallNative(XP.MethodCallContext context, XP.ExpressionContext exprContext, XP.ArgumentListContext argListContext, bool pcall)
         {
             // return type is specified in 1st generic parameter
             // other parameters are derived from the types of the actual parameters
             // this is resolved in the binder and rewriter
-            var expr = context.Expr.Get<ExpressionSyntax>();
+            var expr = exprContext.Get<ExpressionSyntax>();
             var gns = expr as GenericNameSyntax;
             // Check that # of generic parameters is exactly 1
             if (gns.TypeArgumentList.Arguments.Count != 1)
@@ -3315,7 +3315,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 return true;
             }
             TypeSyntax arg = gns.TypeArgumentList.Arguments[0];
-            return AddPCCallDelegate(context, pcall ? XSharpSpecialNames.PCallNativePrefix : XSharpSpecialNames.CCallNativePrefix, arg, pcall);
+            return AddPCCallDelegate(context, exprContext, argListContext, pcall ? XSharpSpecialNames.PCallNativePrefix : XSharpSpecialNames.CCallNativePrefix, arg, pcall);
         }
         #endregion
 
@@ -3346,15 +3346,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
-        public override void ExitMethodCall([NotNull] XP.MethodCallContext context)
+        protected override void PutMethodCall(XP.MethodCallContext context, XP.ExpressionContext exprContext, XP.ArgumentListContext argListContext)
         {
-            var expr = context.Expr.Get<ExpressionSyntax>();
-            if (context.ArgList != null)
+            var expr = exprContext.Get<ExpressionSyntax>();
+            if (argListContext != null)
             {
-                var args = context.ArgList.CsNode as ArgumentListSyntax;
+                var args = argListContext.CsNode as ArgumentListSyntax;
                 if (HasRefArguments(args, context))
                 {
-                    foreach (var arg in context.ArgList._Args)
+                    foreach (var arg in argListContext._Args)
                     {
                         if (arg.RefOut != null && arg.Expr != null)
                         {
@@ -3377,7 +3377,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
                     case XSharpIntrinsicNames.PCall:
                     case XSharpIntrinsicNames.CCall:
-                        if (GeneratePCCall(context, name == XSharpIntrinsicNames.PCall))
+                        if (GeneratePCCall(context, exprContext, argListContext, name == XSharpIntrinsicNames.PCall))
                             return;
                         break;
                     case XSharpIntrinsicNames.PCallNative:
@@ -3388,7 +3388,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         return;
                     case XSharpIntrinsicNames.String2Psz:
                     case XSharpIntrinsicNames.Cast2Psz:
-                        if (GenerateString2Psz(context, name))
+                        if (GenerateString2Psz(context, argListContext, name))
                             return;
                         break;
                     case XSharpIntrinsicNames.PCount:
@@ -3398,13 +3398,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     case XSharpIntrinsicNames.GetFParam:
                         if (CurrentEntity != null && CurrentMember.Data.HasClipperCallingConvention)
                         {
-                            if (GenerateClipCallFunc(context, name))
+                            if (GenerateClipCallFunc(context, argListContext, name))
                                 return;
                         }
 
                         if (CurrentEntity?.isScript() == true)
                         {
-                            if (GenerateClipCallFunc(context, name))
+                            if (GenerateClipCallFunc(context, argListContext, name))
                                 return;
                         }
 
@@ -3414,7 +3414,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             {
                                 if (name == XSharpIntrinsicNames.PCount || name == XSharpIntrinsicNames.ArgCount)
                                 {
-                                    if (GenerateClipCallFunc(context, XSharpIntrinsicNames.ArgCount))
+                                    if (GenerateClipCallFunc(context, argListContext, XSharpIntrinsicNames.ArgCount))
                                         return;
                                 }
                             }
@@ -3436,7 +3436,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     case XSharpIntrinsicNames.PCallNative:
                     case XSharpIntrinsicNames.CCallNative:
-                        if (GeneratePCallNative(context, name == XSharpIntrinsicNames.PCallNative))
+                        if (GeneratePCallNative(context, exprContext, argListContext, name == XSharpIntrinsicNames.PCallNative))
                             return;
                         break;
                 }
@@ -3446,9 +3446,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // SUPER(..) and SELF(..)
                 expr = MakeSimpleMemberAccess(expr, _syntaxFactory.IdentifierName(SyntaxFactory.Identifier(WellKnownMemberNames.InstanceConstructorName)));
                 ArgumentListSyntax argList;
-                if (context.ArgList != null)
+                if (argListContext != null)
                 {
-                    argList = context.ArgList.Get<ArgumentListSyntax>();
+                    argList = argListContext.Get<ArgumentListSyntax>();
                 }
                 else
                 {
@@ -3477,9 +3477,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     {
                         expr = MakeSimpleMemberAccess(mExpr, GenerateSimpleName(WellKnownMemberNames.InstanceConstructorName));
                         ArgumentListSyntax argList;
-                        if (context.ArgList != null)
+                        if (argListContext != null)
                         {
-                            argList = context.ArgList.Get<ArgumentListSyntax>();
+                            argList = argListContext.Get<ArgumentListSyntax>();
                         }
                         else
                         {
@@ -3499,17 +3499,29 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
             }
             // all other method names or syntaxes
-            base.ExitMethodCall(context);
+            base.PutMethodCall(context, exprContext, argListContext);
             return;
         }
 
         public override void ExitXFunctionExpression([NotNull] XP.XFunctionExpressionContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                var (token, argListContext) = XFunctionParts(context.XsOrigin);
+                PutXFunctionExpression(context, token, argListContext);
+            }
+            else
+            {
+                PutXFunctionExpression(context, context.XFunc.Token, context.ArgList);
+            }
+        }
+
+        private void PutXFunctionExpression(XP.XFunctionExpressionContext context, IToken token, XP.ArgumentListContext argListContext)
+        {
             // Date (aParam) will then be seen as a voconversion expression
             // Date() without and with 3 parameters exist in the Runtime
             // For(..), Array(..), DateTime(..) are detected in the Lexer rule handleSpecialFunctions()
-            var token = context.XFunc.Token;
-            var args = context.ArgList?.Get<ArgumentListSyntax>();
+            var args = argListContext?.Get<ArgumentListSyntax>();
             if (args == null)
             {
                 args = EmptyArgumentList();
@@ -3933,15 +3945,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return expr;
         }
 
-        private bool GenerateString2Psz(XP.MethodCallContext context, string name)
+        private bool GenerateString2Psz(XP.MethodCallContext context, XP.ArgumentListContext argListContext, string name)
         {
             // this will only happen when the VO or Vulcan dialect is selected, so we can use the psz type here
             // and the reference to the String2Psz() in the Vulcan Runtime.
             ArgumentListSyntax argList;
             ExpressionSyntax expr;
-            if (context.ArgList != null)
+            if (argListContext != null)
             {
-                argList = context.ArgList.Get<ArgumentListSyntax>();
+                argList = argListContext.Get<ArgumentListSyntax>();
             }
             else
             {
@@ -4072,13 +4084,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return last;
         }
 
-        private bool GenerateClipCallFunc(XP.MethodCallContext context, string name)
+        private bool GenerateClipCallFunc(XP.MethodCallContext context, XP.ArgumentListContext argListContext, string name)
         {
             ArgumentListSyntax argList;
             ExpressionSyntax expr;
-            if (context.ArgList != null)
+            if (argListContext != null)
             {
-                argList = context.ArgList.Get<ArgumentListSyntax>();
+                argList = argListContext.Get<ArgumentListSyntax>();
             }
             else
             {

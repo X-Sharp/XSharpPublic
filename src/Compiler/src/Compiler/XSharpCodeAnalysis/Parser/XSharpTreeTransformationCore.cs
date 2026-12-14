@@ -9245,10 +9245,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             context.Put(expr);
         }
 
-        private bool GenerateAltD(XP.MethodCallContext context)
+        private bool GenerateAltD(XP.MethodCallContext context, XP.ArgumentListContext argListContext)
         {
             // Pseudo function AltD()
-            ArgumentListSyntax argList = GetArguments(context.ArgList);
+            ArgumentListSyntax argList = GetArguments(argListContext);
             var stmt = GenerateExpressionStatement(GenerateMethodCall(SystemQualifiedNames.DebuggerBreak, argList), context);
             var cond = MakeSimpleMemberAccess(
                         GenerateQualifiedName(SystemQualifiedNames.Debugger),
@@ -9257,10 +9257,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return true;
         }
 
-        private bool GenerateGetInst(XP.MethodCallContext context)
+        private bool GenerateGetInst(XP.MethodCallContext context, XP.ArgumentListContext argListContext)
         {
             // Pseudo function _GetInst()
-            ArgumentListSyntax argList = GetArguments(context.ArgList);
+            ArgumentListSyntax argList = GetArguments(argListContext);
             ExpressionSyntax expr;
             if (argList.Arguments.Count != 0)
             {
@@ -9278,19 +9278,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return true;
         }
 
-        private bool GenerateChr(XP.MethodCallContext context)
+        private bool GenerateChr(XP.MethodCallContext context, XP.ExpressionContext exprContext, XP.ArgumentListContext argListContext)
         {
             // Pseudo function _Chr and Chr()
-            ArgumentListSyntax argList = GetArguments(context.ArgList);
+            ArgumentListSyntax argList = GetArguments(argListContext);
             ExpressionSyntax expr;
             int count = 0;
-            if (context.ArgList != null)
+            if (argListContext != null)
             {
                 count = argList.Arguments.Count;
             }
             if (count != 1)
             {
-                expr = context.Expr.Get<ExpressionSyntax>();
+                expr = exprContext.Get<ExpressionSyntax>();
                 string name = string.Empty;
                 if (expr is IdentifierNameSyntax ins)
                 {
@@ -9350,7 +9350,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             else
             {
-                mcall = GenerateMethodCall(context.Expr.GetText(), argList);
+                mcall = GenerateMethodCall(exprContext.GetText(), argList);
             }
             mcall.XIsChr = resolvelater;
             context.Put(mcall);
@@ -9402,7 +9402,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitMethodCall([NotNull] XP.MethodCallContext context)
         {
-            var expr = context.Expr.Get<ExpressionSyntax>();
+            if (context.XsOrigin != null)
+            {
+                var (exprContext, argListContext) = MethodCallParts(context.XsOrigin);
+                PutMethodCall(context, exprContext, argListContext);
+            }
+            else
+            {
+                PutMethodCall(context, context.Expr, context.ArgList);
+            }
+        }
+
+        protected virtual void PutMethodCall(XP.MethodCallContext context, XP.ExpressionContext exprContext, XP.ArgumentListContext argListContext)
+        {
+            var expr = exprContext.Get<ExpressionSyntax>();
             string name = String.Empty;
             if (expr is IdentifierNameSyntax ins)
             {
@@ -9415,20 +9428,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             switch (name)
             {
                 case XSharpIntrinsicNames.AltD:
-                    if (GenerateAltD(context))
+                    if (GenerateAltD(context, argListContext))
                         return;
                     break;
                 case XSharpIntrinsicNames.GetInst:
-                    if (GenerateGetInst(context))
+                    if (GenerateGetInst(context, argListContext))
                         return;
                     break;
                 case XSharpIntrinsicNames.Chr:
                 case XSharpIntrinsicNames._Chr:
-                    if (GenerateChr(context))
+                    if (GenerateChr(context, exprContext, argListContext))
                         return;
                     break;
             }
-            ArgumentListSyntax argList = GetArguments(context.ArgList);
+            ArgumentListSyntax argList = GetArguments(argListContext);
             context.HasRefArguments = HasRefArguments(argList, context);
             context.Put(_syntaxFactory.InvocationExpression(expr, argList));
 

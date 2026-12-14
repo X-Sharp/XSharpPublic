@@ -42,16 +42,17 @@
       #endif ;;
       #text __TextOutLine, __TextOutEnd
 
-#xcommand  TEXT TO <varname> [<tm:TEXTMERGE>] [<noshow:NOSHOW>] [FLAGS <flags>] [PRETEXT <expression> ]      ;
-      =>  __TextInit( iif(<.tm.>,TRUE, SetTextMerge()), <.noshow.>, iif(<.flags.>, <!flags!>, 0), <!expression!>  ) ;;
-      #if <.tm.> .and. ! __MEMVAR__  ;;
+// TEXT .. TO <varname> [ADDITIVE]: the TEXTMERGE, NOSHOW, FLAGS and PRETEXT clauses may come before or after TO <varname>
+#xcommand  TEXT [<tm1:TEXTMERGE>] [<noshow1:NOSHOW>] [FLAGS <flags1>] [PRETEXT <expression1>] TO <varname> [<tm:TEXTMERGE>] [<noshow:NOSHOW>] [FLAGS <flags>] [PRETEXT <expression> ]      ;
+      =>  __TextInit( iif(<.tm1.> .or. <.tm.>,TRUE, SetTextMerge()), <.noshow1.> .or. <.noshow.>, iif(<.flags1.>, <!flags1!>, iif(<.flags.>, <!flags!>, 0)), iif(<.expression1.>, <!expression1!>, <!expression!>)  ) ;;
+      #if (<.tm1.> .or. <.tm.>) .and. ! __MEMVAR__  ;;
       #error TEXTMERGE support requires the /memvar compiler option ;;
       #endif ;;
       #text := <varname>,  ,__TextLine , __TextEnd
 
-#xcommand  TEXT TO <varname> ADDITIVE [<tm:TEXTMERGE>] [<noshow:NOSHOW>] [FLAGS <flags>] [PRETEXT <expression> ]   ;
-      =>  __TextInit(iif(<.tm.>,TRUE, SetTextMerge()), <.noshow.>, iif(<.flags.>, <!flags!>, 0), <!expression!>  ) ;;
-      #if <.tm.> .and. ! __MEMVAR__  ;;
+#xcommand  TEXT [<tm1:TEXTMERGE>] [<noshow1:NOSHOW>] [FLAGS <flags1>] [PRETEXT <expression1>] TO <varname> ADDITIVE [<tm:TEXTMERGE>] [<noshow:NOSHOW>] [FLAGS <flags>] [PRETEXT <expression> ]      ;
+      =>  __TextInit( iif(<.tm1.> .or. <.tm.>,TRUE, SetTextMerge()), <.noshow1.> .or. <.noshow.>, iif(<.flags1.>, <!flags1!>, iif(<.flags.>, <!flags!>, 0)), iif(<.expression1.>, <!expression1!>, <!expression!>)  ) ;;
+      #if (<.tm1.> .or. <.tm.>) .and. ! __MEMVAR__  ;;
       #error TEXTMERGE support requires the /memvar compiler option ;;
       #endif ;;
       #text += <varname>, ,__TextLine  , __TextEnd
@@ -336,6 +337,11 @@
 
 // Commands with IN clause, commands without are defined in DBCMD.XH
 #command APPEND BLANK => __VfpAppendBlank()
+
+// INSERT [BEFORE] BLANK: inserts a blank record after (before) the current record; the following records move
+// down one place (#xcommand, so that it wins over the generic SQL INSERT rule of FoxProSql.xh)
+#xcommand INSERT BLANK            => __VfpInsertBlank(FALSE)
+#xcommand INSERT BEFORE BLANK     => __VfpInsertBlank(TRUE)
 
 #command REINDEX           IN <(a)>          => (<(a)>) -> (OrdListRebuild())
 #command SET ORDER TO <n>  IN <(a)>          => (<(a)>) -> (DbSetOrder( <n> ))  // No overload with area param

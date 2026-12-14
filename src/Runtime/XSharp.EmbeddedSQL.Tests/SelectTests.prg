@@ -5479,7 +5479,7 @@ FUNCTION TestConvertAndSafetyGuards() AS VOID
         Xunit.Assert.Equal(13, (INT)conv_tgt->Id)
         Xunit.Assert.Equal(45.75, (REAL8)conv_tgt->Amount, 2)
         Xunit.Assert.Equal(19.95m, (DECIMAL)(CURRENCY)conv_tgt->Price)
-        Xunit.Assert.True((LOGIC)conv_tgt->Active)
+        Xunit.Assert.False((LOGIC)conv_tgt->Active)
         Xunit.Assert.Equal(expectedStamp, (System.DateTime)conv_tgt->Stamp)
         Xunit.Assert.Equal("777", AllTrim((STRING)conv_tgt->Label))
 

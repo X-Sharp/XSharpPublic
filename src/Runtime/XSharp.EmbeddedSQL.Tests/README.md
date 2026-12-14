@@ -95,6 +95,13 @@ available. FROM ARRAY clears FOUND() and consumes that value.
 If the target is empty, X# keeps both BOF() and EOF() true after this
 error. VFP 9 clears BOF().
 
+Logical fields preserve Logical values. Character and Varchar values are
+true only when the first character is uppercase `T` or `Y`. Leading spaces,
+lowercase `yes` and the text `.T.` all produce false. Other non-NULL inputs,
+including numbers, direct Memo fields and binary data, produce false.
+To import numeric flags, use a Logical expression such as `flag <> 0`.
+Cast a Memo to Character to apply the text rule.
+
 For Integer fields, X# keeps its existing rounding to the nearest integer
 with midpoints away from zero. For example, 12.6 and -12.6 become 13
 and -13. VFP 9 truncates them to 12 and -12.

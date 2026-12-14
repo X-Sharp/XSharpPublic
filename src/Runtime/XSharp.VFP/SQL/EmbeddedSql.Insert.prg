@@ -190,12 +190,19 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         tally := 0
         IF rowCount > 0
             VAR values := OBJECT[]{resultColumnCount}
+            // Memo and binary columns can also arrive as strings. Keep the projected type for Logical conversions.
+            VAR sourceTypes := DbFieldType[]{resultColumnCount}
+            FOR LOCAL col := 1 AS INT TO resultColumnCount
+                IF columns[col]:Value:FieldType == DbFieldType.Logic
+                    sourceTypes[col] := resultRdd:GetField(col):FieldType
+                ENDIF
+            NEXT
             SqlWorkarea.GoTopChecked(resultRdd)
             FOR LOCAL rowIndex := 1 AS LONG TO rowCount
                 FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
                     // INSERT SELECT rejects NULL before the append reserves AUTOINC values.
                     VAR fieldInfo := columns[columnIndex]:Value
-                    VAR value := FoxEmbeddedSQL.BatchInsertValue(fieldInfo, USUAL{resultRdd:GetValue(columnIndex)})
+                    VAR value := FoxEmbeddedSQL.BatchInsertValue(fieldInfo, USUAL{resultRdd:GetValue(columnIndex)}, sourceTypes[columnIndex])
                     values[columnIndex] := FoxEmbeddedSQL.CheckInsertNull(fieldInfo, value)
                 NEXT
 
@@ -413,9 +420,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN value
 
-    INTERNAL STATIC METHOD BatchInsertValue(fieldInfo AS RddFieldInfo, value AS USUAL) AS OBJECT
+    INTERNAL STATIC METHOD BatchInsertValue(fieldInfo AS RddFieldInfo, value AS USUAL, ;
+            sourceType := DbFieldType.Unknown AS DbFieldType) AS OBJECT
         IF value:IsNull .OR. IsNil(value)
             RETURN NULL
+        ENDIF
+        IF fieldInfo:FieldType == DbFieldType.Logic
+            IF value:IsLogic
+                RETURN (LOGIC)value
+            ENDIF
+            // VFP checks only the first character, without trimming or folding case.
+            IF (sourceType == DbFieldType.Unknown .AND. UsualType(value) == __UsualType.String) .OR. ;
+                    sourceType == DbFieldType.Character .OR. sourceType == DbFieldType.VarChar
+                VAR text := (STRING)value
+                RETURN !String.IsNullOrEmpty(text) .AND. (text[0] == c'T' .OR. text[0] == c'Y')
+            ENDIF
+            RETURN FALSE
         ENDIF
         RETURN (OBJECT)ConvertForField(fieldInfo, value)
 

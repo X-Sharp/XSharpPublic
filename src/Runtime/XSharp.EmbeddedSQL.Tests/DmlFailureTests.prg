@@ -369,6 +369,67 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BatchLogicalSources(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR feed (txt C(8) NOCPTRANS, vtxt V(8), note M, rawval Q(8), flag L, num I, amt Y, dayval D, stamp T)
+                INSERT INTO feed VALUES ("Try", "Yup", "True", "Y", TRUE, 1, 1, Date(), DateTime())
+                CREATE CURSOR flags (a L, b L, c L, d L, e L, f L, g L, h L, i L, j L)
+                INSERT INTO flags SELECT txt, vtxt, note, rawval, flag, num, amt, dayval, stamp, CAST(note AS C(4)) FROM feed
+                LOCAL oneRow := {"T", "YES", ".T.", 1, TRUE, -1, 1.5, Date(), DateTime(), "True"} AS ARRAY
+                INSERT INTO flags FROM ARRAY oneRow
+                XunitAssert.Equal(2, (INT)RecCount())
+                FOR VAR row := 1 TO 2
+                    DbGoTo(row)
+                    FOR VAR col := 1 TO 10
+                        XunitAssert.Equal(col <= 2 .OR. col == 5 .OR. col == 10, (LOGIC)FieldGet(col))
+                    NEXT
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData("DBFVFP"), InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+        PUBLIC METHOD BatchLogicalText(driver AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ => CheckLogicalText(driver) }, FALSE)
+            RETURN
+
+        PRIVATE STATIC METHOD CheckLogicalText(driver AS STRING) AS VOID
+            CREATE CURSOR feed (k I, txt C(8) NULL)
+            LOCAL samples := {"T","Y","True","Y0","T ","t","yes","y","true"," T",Chr(9)+"Y","","1",".T."} AS ARRAY
+            VAR sampleCount := (INT)ALen(samples)
+            DIMENSION batch[(DWORD)(sampleCount + 1),1]
+            FOR VAR j := 1 TO sampleCount
+                batch[j,1] := samples[j]
+                INSERT INTO feed VALUES (j, batch[j,1])
+            NEXT
+            batch[sampleCount+1,1] := .NULL.
+            INSERT INTO feed VALUES (99, .NULL.)
+            XunitAssert.True(DbCreate("flags.dbf", {{"flag","L",1,0}}, driver, TRUE, "flags"))
+            FOR VAR mode := 1 TO 2
+                VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                    IF mode == 1
+                        INSERT INTO flags SELECT txt FROM feed ORDER BY k
+                    ELSE
+                        INSERT INTO flags FROM ARRAY batch
+                    ENDIF
+                })
+                XunitAssert.Equal(1581u, failure:SubCode)
+                XunitAssert.Equal(sampleCount, (INT)_TALLY)
+                XunitAssert.Equal(sampleCount, (INT)RuntimeState.Tally)
+                XunitAssert.Equal(mode * sampleCount, (INT)RecCount())
+                FOR VAR j := 1 TO sampleCount
+                    DbGoTo((mode - 1) * sampleCount + j)
+                    XunitAssert.Equal(j <= 5, (LOGIC)FieldGet(1))
+                NEXT
+            NEXT
+            LOCAL nested := {{FALSE},{"Yup"},{".T."},{1}} AS ARRAY
+            INSERT INTO flags FROM ARRAY nested
+            FOR VAR j := 1 TO 4
+                DbGoTo(2 * sampleCount + j)
+                XunitAssert.Equal(j == 2, (LOGIC)FieldGet(1))
+            NEXT
+            RETURN
+
         // VFP 9.0.7423 counts successful rows for error 1581 in both forms.
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD BatchInsertNull(disabled AS LOGIC) AS VOID

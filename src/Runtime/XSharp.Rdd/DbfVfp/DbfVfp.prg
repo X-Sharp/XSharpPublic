@@ -16,7 +16,7 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD
 /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFVFP/*" />
 [DebuggerDisplay("DBFVFP ({Alias,nq})")];
-PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, IVfpHeaderLock, IVfpValidatedAppend, IDbCatalogLink, IDbWriteRules, IDbTransactableRdd
+PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, IVfpHeaderLock, IVfpValidatedAppend, IDbCatalogLinkEdit, IDbWriteRules, IDbTransactableRdd
     PRIVATE CONST VFP_BACKLINKSIZE := 262 AS LONG
     PRIVATE oDbcTable       as DbcTable
     PRIVATE _hasWriteRules AS Nullable<LOGIC>
@@ -79,10 +79,11 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         // read fields again so the field flags are correct, since these depend on the FoxPro version in the header
         // that was just written
-        SELF:_readFieldsHeader()
-
+        IF !isOk .OR. !SELF:_readFieldsHeader()
+            RETURN FALSE
+        ENDIF
         SELF:_ReadDbcInfo()
-        RETURN isOk
+        RETURN TRUE
 
     PROTECTED OVERRIDE METHOD _checkField( dbffld REF DbfField) AS LOGIC
         IF dbffld:Type:IsVfp()
@@ -143,10 +144,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         SELF:_Header:HeaderLen += VFP_BACKLINKSIZE
         SELF:_HeaderLength   += VFP_BACKLINKSIZE
-        SELF:_writeHeader()
-        // Adjust the file size to accomodate the backlink data
-        SELF:_putEndOfFileMarker()
-        _oStream:SafeSetLength(SELF:_HeaderLength)
+        IF !SELF:_writeHeader() .OR. !SELF:_putEndOfFileMarker() .OR. !_oStream:SafeSetLength(SELF:_HeaderLength)
+            SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBFVFP.Create")
+        ENDIF
         RETURN
 
     /// <inheritdoc />
@@ -235,6 +235,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         // Delay auto open until after we have read the DBC name and we have read the long fieldnames
         lOld := XSharp.RuntimeState.AutoOpen
         XSharp.RuntimeState.AutoOpen := FALSE
+        SELF:DbcName := ""
         SELF:_NullCount := 0
         SELF:_defaultColumns := NULL
         SELF:RecordRuleProperties := NULL
@@ -301,41 +302,74 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         RETURN SUPER:FieldInfo(nFldPos, nOrdinal, oNewValue)
 
+    PRIVATE METHOD ReadBacklinkBytes() AS BYTE[]
+        VAR position := SELF:DbcPosition
+        // A legacy DBF can start its first record immediately after the field terminator.
+        IF !SELF:_Header:Version:IsVfp() .OR. position + VFP_BACKLINKSIZE > SELF:_HeaderLength .OR. ;
+            SELF:_oStream:Length < SELF:_HeaderLength
+            SELF:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "DBFVFP.ReadBacklink", "Missing Visual FoxPro database backlink space")
+        ENDIF
+        VAR buffer := BYTE[]{VFP_BACKLINKSIZE}
+        IF !_oStream:SafeReadAt(position, buffer, buffer:Length)
+            SELF:_dbfError(Subcodes.ERDD_READ, Gencode.EG_READ, "DBFVFP.ReadBacklink")
+        ENDIF
+        RETURN buffer
+
     PROTECTED METHOD _ReadDbcInfo() AS VOID
-        LOCAL nPos := SELF:DbcPosition AS LONG
-        LOCAL buffer AS BYTE[]
-        buffer := BYTE[]{VFP_BACKLINKSIZE}
+        VAR buffer := SELF:ReadBacklinkBytes()
+        VAR count := System.Array.IndexOf<BYTE>(buffer, 0)
+        IF count < 0
+            SELF:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "DBFVFP.ReadBacklink")
+        ENDIF
         SELF:DbcName := ""
-        IF _oStream:SafeReadAt(nPos, buffer, buffer:Length)
-            LOCAL enc := SELF:_Encoding ?? RuntimeState.WinEncoding AS System.Text.Encoding
-            VAR cName := enc:GetString(buffer):Replace(e"\0","")
-            IF ! String.IsNullOrEmpty(cName)
-                SELF:DbcName := Path.Combine(Path.GetDirectoryName(SELF:_FileName), cName)
-                SELF:_ReadDbcFieldNames()
-            ENDIF
+        IF count > 0
+            VAR enc := SELF:_Encoding ?? RuntimeState.WinEncoding
+            VAR cName := enc:GetString(buffer, 0, count)
+            SELF:DbcName := Path.Combine(Path.GetDirectoryName(SELF:_FileName), cName)
+            SELF:_ReadDbcFieldNames()
         ENDIF
         RETURN
 
-    /// <summary>
-    /// Writes the 262-byte DBC backlink slot in the DBF header with <paramref name="cPath"/>.
-    /// Pass an empty string to zero-out the backlink (free-table mode).
-    /// </summary>
+    PRIVATE METHOD StoreBacklink(source AS FileStream, buffer AS BYTE[], fullName AS STRING) AS VOID
+        TRY
+            IF source != SELF:_oStream .OR. SELF:_ReadOnly .OR. !source:SafeWriteAt(SELF:DbcPosition, buffer, buffer:Length)
+                SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBFVFP.WriteBacklink")
+            ENDIF
+            // A backlink alone does not set DBF's record-changed flag.
+            source:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+        CATCH failure AS IOException
+            SELF:_dbfError(failure, Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBFVFP.WriteBacklink")
+        END TRY
+        SELF:DbcName := fullName
+        RETURN
+
+    PRIVATE METHOD PrepareLinkBytes(cPath AS STRING, restore OUT System.Action) AS System.Action
+        VAR source := SELF:_oStream
+        VAR previous := SELF:ReadBacklinkBytes()
+        VAR previousName := SELF:DbcName
+        VAR buffer := BYTE[]{VFP_BACKLINKSIZE}
+        VAR fullName := ""
+        IF !String.IsNullOrEmpty(cPath)
+            VAR enc := SELF:_Encoding ?? RuntimeState.WinEncoding
+            VAR bytes := enc:GetBytes(cPath)
+            IF bytes:Length >= buffer:Length .OR. cPath:Contains(e"\0") .OR. !String.Equals(enc:GetString(bytes), cPath, StringComparison.Ordinal)
+                SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBFVFP.WriteBacklink", "Database path cannot be stored in the DBF header")
+            ENDIF
+            fullName := Path.GetFullPath(Path.Combine(Path.GetDirectoryName(SELF:_FileName), cPath))
+            System.Array.Copy(bytes, buffer, bytes:Length)
+        ENDIF
+        restore := { => SELF:StoreBacklink(source, previous, previousName) }
+        RETURN { => SELF:StoreBacklink(source, buffer, fullName) }
+
+    /// <summary>Validate the new link before changing the catalog and retain the original bytes for recovery.</summary>
+    PUBLIC METHOD PrepareBacklink(catalogPath AS STRING, restore OUT System.Action) AS System.Action
+        VAR link := IIF(String.IsNullOrEmpty(catalogPath), "", DbcManager.MakeRelativePath(SELF:_FileName, catalogPath))
+        RETURN SELF:PrepareLinkBytes(link, OUT restore)
+
+    /// <summary>Write a database path or clear the backlink for a free table.</summary>
     PUBLIC METHOD WriteBacklink(cPath AS STRING) AS VOID
-        LOCAL nPos   := SELF:DbcPosition AS LONG
-        LOCAL buffer := BYTE[]{VFP_BACKLINKSIZE} AS BYTE[]
-        IF ! String.IsNullOrEmpty(cPath)
-            LOCAL enc := SELF:_Encoding ?? RuntimeState.WinEncoding AS System.Text.Encoding
-            LOCAL bName := enc:GetBytes(cPath) AS BYTE[]
-            System.Array.Copy(bName, buffer, Math.Min(bName:Length, VFP_BACKLINKSIZE - 1))
-        ENDIF
-        _oStream:SafeWriteAt(nPos, buffer, buffer:Length)
-        // Update the in-memory DBC path so subsequent reads are consistent
-        IF String.IsNullOrEmpty(cPath)
-            SELF:DbcName := ""
-        ELSE
-            SELF:DbcName := System.IO.Path.GetFullPath( ;
-                System.IO.Path.Combine(System.IO.Path.GetDirectoryName(SELF:_FileName), cPath))
-        ENDIF
+        VAR apply := SELF:PrepareLinkBytes(cPath, OUT NULL)
+        apply()
         RETURN
 
     /// <summary>Computes and writes a relative backlink path to <paramref name="cCatalogPath"/>.</summary>

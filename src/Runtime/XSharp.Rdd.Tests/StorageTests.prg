@@ -21,6 +21,77 @@ FUNCTION WithRddDirectory(work AS Action<STRING>) AS VOID
 BEGIN NAMESPACE XSharp.RDD.Tests
     [Trait("Suite", "EmbeddedSQL")];
     PUBLIC CLASS StorageTests
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD RejectLegacyBacklink(shortVfp AS LOGIC) AS VOID
+            WithRddDirectory({dir =>
+                VAR fileName := Path.Combine(dir, "legacy.dbf")
+                VAR legacy := DBFCDX{}
+                TRY
+                    legacy:SetFieldExtent(1)
+                    legacy:CreateFields(<RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}})
+                    Assert.True(legacy:Create(DbOpenInfo{fileName, "legacy", 1, FALSE, FALSE}))
+                    FOR LOCAL n := 1 AS INT TO 25
+                        Assert.True(legacy:Append(TRUE))
+                        Assert.True(legacy:PutValue(1, "record" + n:ToString()))
+                    NEXT
+                FINALLY
+                    legacy:Close()
+                END TRY
+                VAR original := File.ReadAllBytes(fileName)
+                VAR table := DBFVFP{}
+                VAR info := DbOpenInfo{fileName, "legacy", 1, FALSE, FALSE}
+                TRY
+                    IF shortVfp
+                        // A VFP signature and a long file cannot substitute for header space.
+                        original[1] := 0x30
+                        File.WriteAllBytes(fileName, original)
+                        Assert.Throws<RddError>({ => table:Open(info) })
+                    ELSE
+                        Assert.True(table:Open(info))
+                        Assert.Throws<RddError>({ => table:WriteBacklink("sales.dbc") })
+                        Assert.Throws<RddError>({ => table:ClearBacklink() })
+                    ENDIF
+                FINALLY
+                    table:Close()
+                END TRY
+                Assert.Equal(original, File.ReadAllBytes(fileName))
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD BacklinkValidation() AS VOID
+            WithRddDirectory({dir =>
+                VAR fileName := Path.Combine(dir, "native.dbf")
+                VAR table := DBFVFP{}
+                TRY
+                    table:SetFieldExtent(1)
+                    table:CreateFields(<RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}})
+                    Assert.True(table:Create(DbOpenInfo{fileName, "native", 1, FALSE, FALSE}), "create")
+                    table:WriteBacklink("sales.dbc")
+                    VAR owner := Path.Combine(dir, "sales.dbc")
+                    Assert.Equal(owner, table:CatalogName)
+                    Assert.Throws<RddError>({ => table:WriteBacklink(String{(CHAR)65, 262}) })
+                    Assert.Throws<RddError>({ => table:WriteBacklink(e"test\0.dbc") })
+                    Assert.Equal(owner, table:CatalogName)
+                    VAR apply := table:PrepareBacklink("", OUT VAR restore)
+                    apply()
+                    Assert.Empty(table:CatalogName)
+                    restore()
+                    Assert.Equal(owner, table:CatalogName)
+                    table:ClearBacklink()
+                    RuntimeState.LastRddError := NULL
+                    Assert.True(table:Close(), "close")
+                    table := DBFVFP{}
+                    Assert.True(table:Open(DbOpenInfo{fileName, "native", 1, FALSE, TRUE}), "open")
+                    Assert.Throws<RddError>({ => restore() })
+                    Assert.Throws<RddError>({ => table:WriteBacklink("readonly.dbc") })
+                    Assert.Empty(table:CatalogName)
+                FINALLY
+                    table:Close()
+                END TRY
+            })
+            RETURN
+
         [Fact];
         PUBLIC METHOD ValidatedAppend() AS VOID
             WithRddDirectory({dir =>

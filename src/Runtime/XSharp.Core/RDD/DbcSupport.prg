@@ -185,40 +185,7 @@ BEGIN NAMESPACE XSharp.RDD
         /// <c>RuntimeState.LastRddError</c>).</returns>
         STATIC METHOD AddTable(cFileName AS STRING, cLongName AS STRING) AS LOGIC
             DbTransactionManager.ThrowIfInTransaction("ADD TABLE")
-            // Resolve extension + full path before reading field names
-            IF String.IsNullOrEmpty(System.IO.Path.GetExtension(cFileName))
-                cFileName := System.IO.Path.ChangeExtension(cFileName, ".DBF")
-            ENDIF
-            cFileName := System.IO.Path.GetFullPath(cFileName)
-            IF ! System.IO.File.Exists(cFileName)
-                Fail(Error{"ADD TABLE: file not found: " + cFileName})
-                RETURN FALSE
-            ENDIF
-
-            // Open the DBF briefly to read physical field names, then close it.
-            // The full overload below will open it again for the actual DBC work.
-            LOCAL aFieldNames := List<STRING>{} AS List<STRING>
-            LOCAL savedArea := RuntimeState.CurrentWorkarea AS DWORD
-            TRY
-                IF CoreDb.UseArea(TRUE, "DBFVFP", cFileName, "_RDTBL_", FALSE, FALSE)
-                    TRY
-                        LOCAL oRddTmp := NULL AS OBJECT
-                        IF CoreDb.Info(DBI_RDD_OBJECT, REF oRddTmp) .AND. oRddTmp IS IRdd VAR oRdd
-                            FOR LOCAL nFld := 1 TO oRdd:FieldCount
-                                aFieldNames:Add(oRdd:FieldName(nFld))
-                            NEXT
-                        ENDIF
-                    FINALLY
-                        CoreDb.CloseArea()
-                    END TRY
-                ENDIF
-            FINALLY
-                IF savedArea > 0
-                    CoreDb.Select(savedArea, OUT NULL)
-                ENDIF
-            END TRY
-
-            RETURN AddTable(cFileName, cLongName, aFieldNames)
+            RETURN AddTable(cFileName, cLongName, NULL, FALSE)
 
         /// <summary>
         /// Implements VFP <c>ADD TABLE</c> / <c>CREATE TABLE</c> DBC registration,
@@ -269,74 +236,103 @@ BEGIN NAMESPACE XSharp.RDD
                 cLongName := System.IO.Path.GetFileNameWithoutExtension(cFileName)
             ENDIF
 
-            // ── Open the DBF in a temporary work area ─────────────────────────
-            // IDbCatalogLink gives us typed access to catalog backlinks without
-            // requiring a compile-time reference to XSharp.Rdd.
-            LOCAL lOk    := FALSE  AS LOGIC
-            LOCAL oLink  := NULL   AS IDbCatalogLink
-            LOCAL nArea  := 0      AS DWORD
-            LOCAL savedArea := RuntimeState.CurrentWorkarea AS DWORD
+            RETURN ChangeTableLink(oActiveDbc, cFileName, NULL, preserveLocks, { table =>
+                IF aLongFieldNames == NULL
+                    aLongFieldNames := List<STRING>{}
+                    FOR LOCAL nFld := 1 TO table:FieldCount
+                        aLongFieldNames:Add(table:FieldName(nFld))
+                    NEXT
+                ENDIF
+                IF !_RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, TRUE, fieldProperties, tableProperties, candidateTags, relations)
+                    THROW Error{"Could not register database table " + cLongName}
+                ENDIF
+            })
 
+        INTERNAL STATIC METHOD BelongsToDatabase(link AS STRING, databasePath AS STRING) AS LOGIC
+            RETURN !String.IsNullOrEmpty(link) .AND. String.Equals(System.IO.Path.GetFullPath(link), ;
+                System.IO.Path.GetFullPath(databasePath), StringComparison.OrdinalIgnoreCase)
+
+        // Hold the DBF exclusively through both the catalog change and any recovery.
+        PRIVATE STATIC METHOD ChangeTableLink(database AS DbcDatabase, fileName AS STRING, detach AS DbcTable, ;
+            preserveLocks AS LOGIC, register AS System.Action<IRdd>) AS LOGIC
+            VAR savedArea := RuntimeState.CurrentWorkarea
+            VAR callerSession := RuntimeState.Workareas
+            LOCAL problem := NULL AS Exception
+            LOCAL nArea := 0 AS DWORD
             TRY
-                IF ! CoreDb.UseArea(TRUE, "DBFVFP", cFileName, "_ADDTBL_", FALSE, FALSE)
-                    Fail(Error{"ADD TABLE: cannot open " + cFileName})
-                    RETURN FALSE
+                VAR tempAlias := "_DBC" + Guid.NewGuid():ToString("N"):Substring(0, 6)
+                IF !CoreDb.UseArea(TRUE, "DBFVFP", fileName, tempAlias, FALSE, FALSE)
+                    THROW Error{"Cannot open database table " + fileName}
                 ENDIF
-                nArea := RuntimeState.Workareas:CurrentWorkarea:Area
-
-                LOCAL oRddVal := NULL AS OBJECT
-                IF CoreDb.Info(DBI_RDD_OBJECT, REF oRddVal) .AND. oRddVal IS IDbCatalogLink VAR catalogLink
-                    oLink := catalogLink
+                VAR table := RuntimeState.Workareas:CurrentWorkarea
+                nArea := table:Area
+                IF !(table IS IDbCatalogLinkEdit VAR link)
+                    THROW Error{"Driver cannot edit the database backlink for " + fileName}
                 ENDIF
-                IF oLink == NULL
-                    Fail(Error{"ADD TABLE: driver does not implement IDbCatalogLink for " + cFileName})
-                    RETURN FALSE
-                ENDIF
-
-                // ── Verify the table is a free table (empty backlink) ──────────────
-                IF ! String.IsNullOrEmpty(oLink:CatalogName)
-                    Fail(Error{"ADD TABLE: " + cFileName + " is already linked to a database"})
-                    RETURN FALSE
-                ENDIF
-
-                // ── Register Table + Field records in the DBC, then write the backlink
-                LOCAL writeAndLink := { =>
-                    lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, TRUE, fieldProperties, tableProperties, candidateTags, relations)
-                    IF lOk
-                        CoreDb.Select(nArea, OUT NULL)
-                        CatalogFault?:Invoke("catalog.link", cFileName)
-                        oLink:WriteRelativeBacklink(oActiveDbc:FileName)
-                        IF oLink IS IRdd VAR oRddFlush .AND. !oRddFlush:Flush()
-                            THROW Error{"Could not flush the database backlink for " + cFileName}
-                        ENDIF
-                        oActiveDbc:Reload()
+                IF detach == NULL
+                    IF !String.IsNullOrEmpty(link:CatalogName)
+                        THROW Error{"ADD TABLE: " + fileName + " is already linked to a database"}
                     ENDIF
-                } AS System.Action
+                ELSEIF !BelongsToDatabase(link:CatalogName, database:FileName)
+                    THROW Error{"REMOVE TABLE: incorrect database backlink for " + fileName}
+                ENDIF
+                VAR apply := link:PrepareBacklink(IIF(detach == NULL, database:FileName, ""), OUT VAR restore)
+                LOCAL changed := FALSE AS LOGIC
+                LOCAL change := { catalog, retired =>
+                    IF detach != NULL
+                        RetireCatalogRecords(catalog, detach:ObjectID, retired)
+                    ENDIF
+                    RuntimeState.SetDataSession(callerSession)
+                    IF register != NULL
+                        register(table)
+                    ENDIF
+                    CoreDb.Select(nArea, OUT NULL)
+                    CatalogFault?:Invoke("catalog.link", fileName)
+                    changed := TRUE
+                    apply()
+                    CatalogFault?:Invoke("catalog.link.flush", fileName)
+                    IF !table:Flush()
+                        THROW Error{"Could not flush the database backlink for " + fileName}
+                    ENDIF
+                    database:Reload()
+                    CatalogFault?:Invoke("catalog.link.changed", fileName)
+                } AS System.Action<IRdd,List<DWORD>>
 
                 IF preserveLocks
-                    writeAndLink()
+                    // SQL already owns catalog and staged file recovery.
+                    change(NULL, NULL)
                 ELSE
-                    VAR callerSession := RuntimeState.Workareas
-                    RunCatalogChange(oActiveDbc, { catalog, retired =>
-                        RuntimeState.SetDataSession(callerSession)
-                        writeAndLink()
+                    RunCatalogChange(database, change, { =>
+                        IF changed
+                            CatalogFault?:Invoke("catalog.link.restore", fileName)
+                            restore()
+                            IF !table:Flush()
+                                THROW Error{"Could not restore the database backlink for " + fileName}
+                            ENDIF
+                        ENDIF
                     })
                 ENDIF
-
-                RETURN lOk
-            CATCH failure AS Error
+                RETURN TRUE
+            CATCH failure AS Exception
                 IF preserveLocks
                     THROW
                 ENDIF
-                Fail(failure)
+                problem := failure
                 RETURN FALSE
             FINALLY
-                IF nArea > 0
-                    CoreDb.Select(nArea, OUT NULL)
-                    CoreDb.CloseArea()
-                ENDIF
-                IF savedArea > 0
-                    CoreDb.Select(savedArea, OUT NULL)
+                TRY
+                    IF nArea > 0
+                        CoreDb.Select(nArea, OUT NULL)
+                        CoreDb.CloseArea()
+                    ENDIF
+                FINALLY
+                    Activate(database)
+                    IF savedArea > 0
+                        CoreDb.Select(savedArea, OUT NULL)
+                    ENDIF
+                END TRY
+                IF problem != NULL
+                    Fail(problem)
                 ENDIF
             END TRY
 
@@ -651,7 +647,7 @@ BEGIN NAMESPACE XSharp.RDD
             END TRY
             RETURN
 
-        PRIVATE STATIC METHOD RunCatalogChange(database AS DbcDatabase, change AS System.Action<IRdd,List<DWORD>>) AS VOID
+        PRIVATE STATIC METHOD RunCatalogChange(database AS DbcDatabase, change AS System.Action<IRdd,List<DWORD>>, undoLink := NULL AS System.Action) AS VOID
             BEGIN LOCK _syncRoot
                 VAR callerSession := RuntimeState.Workareas
                 VAR catalog := DbcDataSession:GetRDD(database:Area)
@@ -677,6 +673,11 @@ BEGIN NAMESPACE XSharp.RDD
                     IF started .AND. !DbSchemaChange.Owns(database:FileName)
                         RuntimeState.SetDataSession(DbcDataSession)
                         VAR errors := List<Exception>{}
+                        IF undoLink != NULL
+                            RuntimeState.SetDataSession(callerSession)
+                            RecoverCatalogStep(undoLink, errors)
+                            RuntimeState.SetDataSession(DbcDataSession)
+                        ENDIF
                         FOR LOCAL recno := initialCount + 1u AS DWORD TO catalog:RecCount
                             RestoreCatalogRow(catalog, recno, TRUE, errors, database:FileName)
                         NEXT
@@ -963,6 +964,9 @@ BEGIN NAMESPACE XSharp.RDD
 
             LOCAL cDbfPath := ResolveTablePath(oActiveDbc, oTable, cName) AS STRING
             VAR deleteFiles := (lDelete .OR. lRecycle) .AND. System.IO.File.Exists(cDbfPath)
+            IF !lDelete .AND. !lRecycle
+                RETURN ChangeTableLink(oActiveDbc, cDbfPath, oTable, FALSE, NULL)
+            ENDIF
             TRY
                 RunCatalogChange(oActiveDbc, { catalog, retired =>
                     RetireCatalogRecords(catalog, nTableId, retired)
@@ -985,31 +989,6 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN FALSE
             END TRY
 
-            // Only detached tables need a cleared backlink.
-            IF System.IO.File.Exists(cDbfPath)
-                LOCAL savedArea := RuntimeState.CurrentWorkarea AS DWORD
-                TRY
-                    IF CoreDb.UseArea(TRUE, "DBFVFP", cDbfPath, "_REMTBL_", FALSE, FALSE)
-                        LOCAL nArea := RuntimeState.Workareas:CurrentWorkarea:Area AS DWORD
-                        TRY
-                            LOCAL oRddVal := NULL AS OBJECT
-                            IF CoreDb.Info(DBI_RDD_OBJECT, REF oRddVal) .AND. oRddVal IS IDbCatalogLink VAR catalogLink
-                                catalogLink:ClearBacklink()
-                                IF catalogLink IS IRdd VAR rdd
-                                    rdd:Flush()
-                                ENDIF
-                            ENDIF
-                        FINALLY
-                            CoreDb.Select(nArea, OUT NULL)
-                            CoreDb.CloseArea()
-                        END TRY
-                    ENDIF
-                FINALLY
-                    IF savedArea > 0
-                        CoreDb.Select(savedArea, OUT NULL)
-                    ENDIF
-                END TRY
-            ENDIF
             RETURN TRUE
 
         /// <summary>

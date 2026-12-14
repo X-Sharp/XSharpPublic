@@ -24,6 +24,8 @@ For SELECT INTO CURSOR, a source or column validation failure before replacement
 
 ## Creating and changing schemas
 
+VFP 9 offers to convert older DBFs when adding them to a database. X# rejects `ADD TABLE` if the table lacks a Visual FoxPro header with space for the database link. To migrate, convert a copy to a free Visual FoxPro table, verify its records, memo data and indexes, then add that copy. Existing legacy tables can still be used with their original drivers. The stored database path must fit in 261 bytes in the table code page without character substitution.
+
 Use `CREATE TABLE` for DBF files. Embedded SQL does not support the VFP `CREATE DBF` synonym.
 
 `CREATE TABLE` and `CREATE CURSOR` accept `CODEPAGE = n` before the field list or `FROM ARRAY`. The setting applies to the new DBFVFP file. Zero creates an unmarked file. Omit the option to use the current runtime defaults. The array must be two-dimensional with one row per field. Supply name, type, width and decimals, or use the 18-column result of `AFIELDS()` to include nullable and binary flags, field rules, defaults and AUTOINC settings. Indexes and relationships are separate schema objects.

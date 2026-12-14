@@ -47,6 +47,11 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD ClearBacklink() AS VOID
     END INTERFACE
 
+    /// <summary>Prepare a catalog link change and capture the exact previous header bytes.</summary>
+    INTERFACE IDbCatalogLinkEdit INHERIT IDbCatalogLink
+        METHOD PrepareBacklink(catalogPath AS STRING, restore OUT Action) AS Action
+    END INTERFACE
+
     /// <summary>
     /// Runtime hook allowing higher-level SQL/expression layers to supply a compiled rule predicate evaluator.
     /// </summary>

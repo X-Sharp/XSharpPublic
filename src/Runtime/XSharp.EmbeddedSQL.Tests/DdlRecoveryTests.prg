@@ -647,7 +647,111 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData("catalog.link"), InlineData("catalog.changed"), InlineData("create.tag")];
+        [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+        PUBLIC METHOD RejectLegacyRegistration(driver AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(TRUE)
+                VAR fileName := Path.Combine(SetDefault(), "regular.dbf")
+                XunitAssert.True(DbCreate(fileName, {{"id", "N", 8, 0}}, driver, TRUE, "regular"))
+                INSERT INTO regular VALUES (42)
+                USE IN regular
+                VAR original := Convert.ToBase64String(File.ReadAllBytes(fileName))
+                XunitAssert.False(DbcManager.AddTable(fileName, "regular"))
+                XunitAssert.Null(DbcManager.ActiveDatabase:FindTable("regular"))
+                XunitAssert.Equal(original, Convert.ToBase64String(File.ReadAllBytes(fileName)))
+                RuntimeState.LastRddError := NULL
+                XunitAssert.True(DbUseArea(TRUE, driver, fileName, "regular", FALSE, FALSE))
+                XunitAssert.Equal(42, (INT)FieldGet(1))
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD RefuseWrongOwner() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(TRUE)
+                VAR owner := DbcManager.ActiveDatabase
+                VAR fileName := (STRING)DbInfo(DBI_FULLPATH)
+                VAR otherPath := Path.Combine(SetDefault(), "other.dbc")
+                XunitAssert.True(Dbc.Create(otherPath))
+                Dbc.Select("ddltest")
+                VAR link := (IDbCatalogLink)RuntimeState.Workareas:CurrentWorkarea
+                link:WriteRelativeBacklink(otherPath)
+                USE IN ddlrows
+                VAR original := File.ReadAllBytes(fileName)
+                XunitAssert.False(DbcManager.RemoveTable("ddlrows", FALSE, FALSE))
+                XunitAssert.Same(owner, DbcManager.ActiveDatabase)
+                XunitAssert.NotNull(owner:FindTable("ddlrows"))
+                XunitAssert.Equal(original, File.ReadAllBytes(fileName))
+                RuntimeState.LastRddError := NULL
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD FailedLinkRecoveryReportsBothErrors() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(TRUE)
+                USE IN ddlrows
+                TRY
+                    Install({ op, target =>
+                        IF op == "catalog.link.changed" .OR. op == "catalog.link.restore"
+                            THROW IOException{"Failed " + op}
+                        ENDIF
+                    })
+                    XunitAssert.False(DbcManager.RemoveTable("ddlrows", FALSE, FALSE))
+                    VAR failure := XunitAssert.IsType<AggregateException>(RuntimeState.LastRddError)
+                    XunitAssert.Contains("Failed catalog.link.changed", failure:ToString())
+                    XunitAssert.Contains("Failed catalog.link.restore", failure:ToString())
+                    XunitAssert.NotNull(DbcManager.ActiveDatabase:FindTable("ddlrows"))
+                FINALLY
+                    Install(NULL)
+                    RuntimeState.LastRddError := NULL
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("catalog.link.flush", TRUE), InlineData("catalog.link.flush", FALSE)];
+        [InlineData("catalog.link.changed", TRUE), InlineData("catalog.link.changed", FALSE)];
+        [InlineData("catalog.retire", TRUE), InlineData("catalog.link", FALSE)];
+        PUBLIC METHOD StandaloneLinkRecovery(stepName AS STRING, detach AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(TRUE)
+                VAR database := DbcManager.ActiveDatabase
+                VAR fileName := (STRING)DbInfo(DBI_FULLPATH)
+                USE IN ddlrows
+                IF !detach
+                    XunitAssert.True(DbcManager.RemoveTable("ddlrows", FALSE, FALSE))
+                ENDIF
+                VAR original := File.ReadAllBytes(fileName)
+                TRY
+                    Install({ op, target =>
+                        IF op == stepName
+                            THROW IOException{"Injected backlink failure"}
+                        ENDIF
+                    })
+                    IF detach
+                        XunitAssert.False(DbcManager.RemoveTable("ddlrows", FALSE, FALSE))
+                    ELSE
+                        XunitAssert.False(DbcManager.AddTable(fileName, "ddlrows"))
+                    ENDIF
+                    XunitAssert.Contains("Injected backlink failure", RuntimeState.LastRddError:ToString())
+                FINALLY
+                    Install(NULL)
+                    RuntimeState.LastRddError := NULL
+                END TRY
+                XunitAssert.Equal(original, File.ReadAllBytes(fileName))
+                XunitAssert.Equal(detach, database:FindTable("ddlrows") != NULL)
+                Dbc.Close("ddltest")
+                XunitAssert.True(Dbc.Open(Path.Combine(SetDefault(), "ddltest.dbc"), FALSE, FALSE, FALSE))
+                Dbc.Select("ddltest")
+                XunitAssert.Equal(detach, DbcManager.ActiveDatabase:FindTable("ddlrows") != NULL)
+                IF !detach
+                    XunitAssert.True(DbcManager.AddTable(fileName, "ddlrows"))
+                ENDIF
+                XunitAssert.True(DbcManager.RemoveTable("ddlrows", FALSE, FALSE))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("catalog.link"), InlineData("catalog.link.flush"), InlineData("catalog.link.changed"), InlineData("catalog.changed"), InlineData("create.tag")];
         PUBLIC METHOD FailedRegistration(stepName AS STRING) AS VOID
             RunInEmbeddedSqlScope({ =>
                 PrepareRows(TRUE)

@@ -2,7 +2,11 @@
 
 ## Verifying SQL compatibility
 
-The normal test run replays all 103 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding. Regenerate it from this directory with `.\Capture-Vfp.ps1` on Windows with VFP 9 registered for automation. Review the changes before replacing the reference. Use `-OutputPath` to capture a separate copy.
+The tests replay checked-in reference data without requiring a Visual FoxPro installation.
+
+The normal test run replays all 103 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding.
+
+The 56 UPDATE and DELETE cases in `Vfp9Dml.tsv` check affected rows, `_TALLY`, the selected alias and record positions.
 
 By default the suite also compares ten deterministic seeds each for reads and writes, mutates 250 SQL commands and runs 100 resource checks. Set `$env:XSHARP_SQL_STRESS = '1'` before running the same tests for 200 read seeds, 100 write seeds, 10,000 parser mutations and 10,000 resource iterations. The parser and resource tests run in separate worker processes.
 
@@ -57,6 +61,20 @@ with X#.
 Matching Visual FoxPro 9, `DBFVFP` interprets CDX flag `0x04` on structural CDX files as a `Candidate` (`UNIQUE`) index tag for both database-bound tables and free tables. `CREATE TABLE ... FREE (... UNIQUE)` and `INDEX ON ... CANDIDATE` persist the candidate constraint and enforce error `1884` on duplicates after reopening. Non-VFP drivers (`DBFCDX` and Comix-compatible drivers) continue to treat CDX flag `0x04` as a Comix `Custom` tag.
 
 **Migration note for legacy X# `DBFVFP` applications:** If an existing X# application created a Comix custom tag (`OrdCondSet` with `Custom := TRUE`) inside a structural CDX opened with `DBFVFP`, reopening that tag under `DBFVFP` now treats it as a candidate tag. Migrate such tables either by opening them with `DBFCDX`, or by moving custom tags into a non-structural CDX bag and rebuilding the structural CDX.
+
+## Record position after single-table UPDATE and DELETE
+
+On success the target stays on the last record examined, even if it was
+deleted or failed a remaining WHERE condition. An index lookup that finds
+no candidates leaves the original position unchanged. With `SET DELETED ON`,
+SQL still needs deleted candidates for positioning. A tag filtered with
+`FOR !DELETED()` alone cannot supply them, so the statement may scan the table.
+
+VFP 9 can still use a tag to position the target with `SET OPTIMIZE OFF`.
+In X#, either `SET OPTIMIZE OFF` or the AppContext switch
+`XSharp.VFP.EmbeddedSql.DisableOptimizations` forces a scan without index
+seeks. On a nonempty table the target then ends on the last physical
+record, even when no rows change.
 
 ## Failed SQL writes on DBFVFP
 

@@ -2894,7 +2894,7 @@ FUNCTION TestSingleTableDelete(disableOptimizations AS LOGIC) AS VOID
         VerifyIndexEqualitySeek(before, !disableOptimizations)
         Xunit.Assert.Equal(1, (INT)_TALLY)
         Xunit.Assert.Equal(1, (INT)RuntimeState.Tally)
-        Xunit.Assert.Equal(1, (INT)("del_one")->RecNo())
+        Xunit.Assert.Equal(4, (INT)("del_one")->RecNo())
         Xunit.Assert.True(String.Equals(Alias(), "del_keys", StringComparison.OrdinalIgnoreCase))
         Xunit.Assert.True(String.Equals(("del_one")->OrdName(), "del_qty", StringComparison.OrdinalIgnoreCase))
         Xunit.Assert.Equal("Id = 2", ("del_one")->DbFilter())

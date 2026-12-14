@@ -6328,10 +6328,10 @@ FUNCTION TestDeleteMultiSourceAndSubqueryParity() AS VOID
         // 1. Single-table aliased DELETE (omitted target and explicit target alias).
         DELETE FROM del_m_t t WHERE t.Id = 1
         Xunit.Assert.Equal(1, (INT)_TALLY)
-        Xunit.Assert.Equal(1, (INT)("del_m_t")->RecNo())
+        Xunit.Assert.Equal(8, (INT)("del_m_t")->RecNo())
         DELETE t FROM del_m_t AS t WHERE t.Id = 2
         Xunit.Assert.Equal(1, (INT)_TALLY)
-        Xunit.Assert.Equal(2, (INT)("del_m_t")->RecNo())
+        Xunit.Assert.Equal(8, (INT)("del_m_t")->RecNo())
 
         // 2. Multi-source DELETE with 3 aliased tables (target in FROM) + HashJoin check.
         VAR hashBefore := SqlOptimizationCount("HashJoins")

@@ -143,9 +143,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF recordCount == 0
             RETURN 0
         ENDIF
-        LOCAL finalRecord := (LONG)targetRdd:RecNo AS LONG
         LOCAL respectDeleted := SetDeleted() AS LOGIC
-        VAR candidates := DmlCandidates(whereClause, recordCount, aliases, plan)
+        VAR candidates := DmlCandidates(targetRdd, whereClause, recordCount, aliases, plan)
         LOCAL updatedCount := 0 AS LONG
         LOCAL recordNumber := 0 AS LONG
         DO WHILE NextVisibleTarget(targetRdd, candidates, recordCount, respectDeleted, REF recordNumber)
@@ -153,11 +152,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 SqlWorkarea.SelectAreaFast(targetRdd:Area)
                 ApplyUpdateAssignments(targetRdd, plan)
                 updatedCount++
-                finalRecord := recordNumber
             ENDIF
         ENDDO
-        IF (LONG)targetRdd:RecNo != finalRecord
-            SqlWorkarea.GoToChecked(targetRdd, (DWORD)finalRecord)
+        IF recordNumber > 0
+            PositionDmlTarget(targetRdd, recordNumber)
         ENDIF
         RETURN updatedCount
 

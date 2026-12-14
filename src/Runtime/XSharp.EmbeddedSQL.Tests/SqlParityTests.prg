@@ -13,18 +13,40 @@ USING XunitAssert := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS SqlParityTests
-        [Theory, InlineData(TRUE), InlineData(FALSE)];
-        PUBLIC METHOD JoinedDmlReplay(disabled AS LOGIC) AS VOID
+        [Theory, InlineData(FALSE, TRUE), InlineData(TRUE, TRUE), InlineData(FALSE, FALSE)];
+        PUBLIC METHOD DmlReplay(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             VAR lines := File.ReadAllLines(Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "Vfp9Dml.tsv"))
             XunitAssert.StartsWith("Visual FoxPro 09.", lines[1])
-            XunitAssert.Equal(25, lines:Length)
+            XunitAssert.Equal(57, lines:Length)
             VAR failures := List<STRING>{}
             FOR VAR n := 2 TO lines:Length
                 VAR parts := lines[n]:Split((CHAR)9)
+                IF !optimize .AND. !parts[1]:StartsWith("idx")
+                    LOOP
+                ENDIF
+                VAR forcedScan := disabled .OR. !optimize
+                VAR expected := parts[3]
+                IF forcedScan .AND. parts[1]:StartsWith("idx")
+                    // Forced scans visit all three rows even when VFP uses a tag.
+                    VAR fields := expected:Split(c'|')
+                    fields[3] := "3"
+                    expected := String.Join("|", fields)
+                ENDIF
                 RunInEmbeddedSqlScope({ =>
-                    VAR observed := ObserveJoinedDml(parts[1], parts[2])
-                    IF observed != parts[3]
-                        failures:Add(i"{parts[1]} {parts[2]} expected {parts[3]} got {observed}")
+                    VAR previousOptimize := RuntimeState.Optimize
+                    VAR seeks := QueryOptimizerIndexSeekCount()
+                    LOCAL observed AS STRING
+                    TRY
+                        RuntimeState.Optimize := optimize
+                        observed := ObserveDml(parts[1], parts[2])
+                    FINALLY
+                        RuntimeState.Optimize := previousOptimize
+                    END TRY
+                    IF forcedScan
+                        XunitAssert.Equal(seeks, QueryOptimizerIndexSeekCount())
+                    ENDIF
+                    IF observed != expected
+                        failures:Add(i"{parts[1]} {parts[2]} expected {expected} got {observed}")
                     ENDIF
                 }, disabled)
             NEXT
@@ -34,22 +56,40 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PRIVATE STATIC METHOD AreaState(rdd AS IRdd) AS STRING
             RETURN rdd:RecNo:ToString() + IIF(rdd:BoF, "B", "") + IIF(rdd:EoF, "E", "")
 
-        PRIVATE STATIC METHOD ObserveJoinedDml(scenario AS STRING, sql AS STRING) AS STRING
+        PRIVATE STATIC METHOD ObserveDml(scenario AS STRING, sql AS STRING) AS STRING
             SetDeleted(TRUE)
             CREATE CURSOR destrows (id I, qty I)
             VAR dest := RuntimeState.DataSession:CurrentWorkarea
-            IF scenario != "emptyTarget"
+            IF scenario != "emptyTarget" .AND. scenario != "scanEmpty"
                 INSERT INTO destrows VALUES (1,0)
                 INSERT INTO destrows VALUES (2,0)
                 INSERT INTO destrows VALUES (3,0)
-                IF scenario == "deleted"
+                IF scenario == "idxResidual"
+                    DbGoTo(2)
+                    FieldPut(2, 5)
+                ENDIF
+                IF scenario == "idxDeleted"
+                    DbGoTo(2)
+                    DbDelete()
+                ELSEIF scenario == "deleted" .OR. scenario == "scanDeleted"
                     DbDelete()
                 ENDIF
-                IF scenario == "indexed"
+                IF scenario == "indexed" .OR. scenario:StartsWith("idx")
                     XunitAssert.True(DbCreateOrder("byid",, "id"))
-                    OrdDescend("byid",, TRUE)
+                    OrdDescend("byid",, scenario != "idxBof")
                 ENDIF
                 DbGoTo(1)
+                DO CASE
+                CASE scenario == "scanBof" .OR. scenario == "idxBof"
+                    DbGoTop()
+                    DbSkip(-1)
+                    XunitAssert.True(dest:BoF)
+                CASE scenario == "scanEof" .OR. scenario == "idxEof"
+                    DbGoBottom()
+                    DbSkip()
+                CASE scenario == "scanFilter"
+                    DbSetFilter("id = 1")
+                ENDCASE
             ENDIF
             CREATE CURSOR extras (id I)
             VAR extra := RuntimeState.DataSession:CurrentWorkarea
@@ -91,7 +131,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             DbSelectArea("destrows")
             FOR VAR n := 1 TO (INT)RecCount()
                 DbGoTo(n)
-                state += "|" + ((INT)FieldGet(2)):ToString() + IIF(Deleted(), "D", "")
+                state += "|" + ((INT)FieldGet(IIF(scenario == "idxKey", 1, 2))):ToString() + IIF(Deleted(), "D", "")
             NEXT
             RETURN state
 

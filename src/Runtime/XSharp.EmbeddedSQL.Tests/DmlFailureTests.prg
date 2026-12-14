@@ -430,6 +430,177 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             NEXT
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BatchDateText(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => CheckDateText() }, disabled)
+            RETURN
+
+        PRIVATE STATIC METHOD CheckDateText() AS VOID
+            VAR oldFormat := SetDateFormat("DD/MM/YYYY")
+            VAR oldEpoch := SetEpoch(1950)
+            VAR oldCulture := Thread.CurrentThread:CurrentCulture
+            TRY
+                Thread.CurrentThread:CurrentCulture := System.Globalization.CultureInfo{"en-US"}
+                CREATE CURSOR feed (txt C(32))
+                INSERT INTO feed VALUES ("")
+                CREATE CURSOR dates (dayval D, stamp T)
+                VAR leap := DateTime{2024,2,29}
+                VAR blank := DateTime.MinValue
+                CheckDateInput("02/03/2024", DateTime{2024,3,2}, DateTime{2024,3,2})
+                CheckDateInput(" 29.2.24 ", leap, leap)
+                CheckDateInput("29-2-2024 1:02:03 pm", blank, DateTime{2024,2,29,13,2,3})
+                CheckDateInput("02/29/2024", blank, blank)
+                CheckDateInput("29/02/2023", blank, blank)
+                CheckDateInput("31/04/2024", blank, blank)
+                CheckDateInput("29/02/24 24:00", blank, blank)
+                CheckDateInput("29/02/24 23:59:60", blank, blank)
+                CheckDateInput("13:44:55", blank, DateTime{1899,12,30,13,44,55})
+                CheckDateInput("12:30 AM", blank, DateTime{1899,12,30,0,30,0})
+                CheckDateInput("12:30 PM", blank, DateTime{1899,12,30,12,30,0})
+                CheckDateInput("", blank, blank)
+                CheckDateInput("Feb 29 2024", blank, blank)
+                CheckDateFormats(FALSE)
+                CheckDateInput("1/2/49", DateTime{2049,2,1}, DateTime{2049,2,1})
+                CheckDateInput("1/2/50", DateTime{1950,2,1}, DateTime{1950,2,1})
+                SetEpoch(1910)
+                SetDateFormat("MM/DD/YY")
+                CheckDateFormats(FALSE)
+                CheckDateInput("02/03/2024", DateTime{2024,2,3}, DateTime{2024,2,3})
+                CheckDateInput("1/2/24", DateTime{1924,1,2}, DateTime{1924,1,2})
+                CheckDateInput("2/3/", DateTime{DateTime.Today:Year,2,3}, DateTime{DateTime.Today:Year,2,3})
+                SetDateFormat("YYYY.MM.DD")
+                CheckDateFormats(TRUE)
+                CheckDateInput("2024/2/29", leap, leap)
+                CheckDateInput("09.2.3", DateTime{2009,2,3}, DateTime{2009,2,3})
+                CheckDateInput("2024-02-29 12:34", blank, DateTime{2024,2,29,12,34,0})
+                CheckDateInput("02/03/2024", blank, blank)
+            FINALLY
+                Thread.CurrentThread:CurrentCulture := oldCulture
+                SetDateFormat(oldFormat)
+                SetEpoch(oldEpoch)
+            END TRY
+            RETURN
+
+        PRIVATE STATIC METHOD CheckDateFormats(yearFirst AS LOGIC) AS VOID
+            VAR blank := DateTime.MinValue
+            VAR leap := DateTime{2024,2,29}
+            VAR dayValue := IIF(yearFirst, leap, blank)
+            VAR stamp := IIF(yearFirst, DateTime{2024,2,29,12,34,56}, blank)
+            CheckDateInput("^2024/2/29", leap, leap)
+            CheckDateInput("^2024-02-29", leap, leap)
+            CheckDateInput("2024-02-29", dayValue, dayValue)
+            CheckDateInput("2024.02.29", dayValue, dayValue)
+            CheckDateInput("2024-02-29T12:34:56", blank, stamp)
+            CheckDateInput("2024-02-29 12:34:56", blank, stamp)
+            CheckDateInput("{^2024-02-29}", blank, blank)
+            CheckDateInput("{^2024-02-29 12:34:56}", blank, blank)
+            CheckDateInput("20240229", blank, blank)
+            CheckDateInput("202402291234", blank, blank)
+            CheckDateInput("20240229123456", blank, blank)
+            CheckDateInput("20240229T123456", blank, blank)
+            CheckDateInput("20240229123456123", blank, blank)
+            CheckDateInput("20240229T123456123", blank, blank)
+            RETURN
+
+        PRIVATE STATIC METHOD CheckDateInput(inputText AS STRING, expectedDay AS DateTime, expectedStamp AS DateTime) AS VOID
+            SELECT feed
+            FieldPut(1, inputText)
+            SELECT dates
+            INSERT INTO dates SELECT txt,txt FROM feed
+            LOCAL oneRow := {inputText,inputText} AS ARRAY
+            INSERT INTO dates FROM ARRAY oneRow
+            FOR VAR j := 1 TO 2
+                DbGoTo((INT)RecCount() - 2 + j)
+                XunitAssert.Equal(DATE{expectedDay}, (DATE)FieldGet(1))
+                XunitAssert.Equal(expectedStamp, (DateTime)FieldGet(2))
+            NEXT
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD BatchDateSources() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR dt := DateTime{2024,2,29,12,34,56}
+                CREATE CURSOR feed (dval D, tval T, txt V(10), rawtxt C(10) NOCPTRANS, note M, binval Q(10), num I, flag L)
+                INSERT INTO feed VALUES (DATE{dt}, dt, "^2024/2/29", "^2024/2/29", "^2024/2/29", "^2024/2/29", 20240229, TRUE)
+                CREATE CURSOR dates (stamp T, dayval D, vday D, rawday D, mday D, binday D, numtime T, flagtime T, castday D)
+                INSERT INTO dates SELECT dval,tval,txt,rawtxt,note,binval,num,flag,CAST(note AS C(10)) FROM feed
+                LOCAL nested := {{DATE{dt},dt,"^2024/2/29","^2024/2/29","",FALSE,20240229,TRUE,"^2024/2/29"}} AS ARRAY
+                INSERT INTO dates FROM ARRAY nested
+                FOR VAR j := 1 TO 2
+                    DbGoTo(j)
+                    XunitAssert.Equal(dt:Date, (DateTime)FieldGet(1))
+                    FOR VAR col := 2 TO 4
+                        XunitAssert.Equal(DATE{dt}, (DATE)FieldGet(col))
+                    NEXT
+                    XunitAssert.True(Empty(FieldGet(5)))
+                    XunitAssert.True(Empty(FieldGet(6)))
+                    XunitAssert.Equal(DateTime.MinValue, (DateTime)FieldGet(7))
+                    XunitAssert.Equal(DateTime.MinValue, (DateTime)FieldGet(8))
+                    XunitAssert.Equal(DATE{dt}, (DATE)FieldGet(9))
+                NEXT
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("DBFVFP"), InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+        PUBLIC METHOD BatchDateNull(driver AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR feed (k I, txt C(10) NULL)
+                INSERT INTO feed VALUES (1, "^2024/2/29")
+                INSERT INTO feed VALUES (2, .NULL.)
+                DIMENSION batch[2,1]
+                batch[1,1] := "^2024/2/29"
+                batch[2,1] := .NULL.
+                XunitAssert.True(DbCreate("dates.dbf", {{"dayval","D",8,0}}, driver, TRUE, "dates"))
+                FOR VAR mode := 1 TO 2
+                    VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                        IF mode == 1
+                            INSERT INTO dates SELECT txt FROM feed ORDER BY k
+                        ELSE
+                            INSERT INTO dates FROM ARRAY batch
+                        ENDIF
+                    })
+                    XunitAssert.Equal(1581u, failure:SubCode)
+                    XunitAssert.Equal(1, (INT)_TALLY)
+                    XunitAssert.Equal(1, (INT)RuntimeState.Tally)
+                    XunitAssert.Equal(mode, (INT)RecCount())
+                    XunitAssert.Equal(mode == 2, EoF())
+                    DbGoTo(mode)
+                    XunitAssert.Equal(SToD("20240229"), (DATE)FieldGet(1))
+                NEXT
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BatchDateDefaults(fromArray AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR feed (k I, txt C(10) NULL)
+                INSERT INTO feed VALUES (1, .NULL.)
+                INSERT INTO feed VALUES (2, "invalid")
+                CREATE CURSOR dates (dayval D NULL DEFAULT {^2020-01-02}, stamp T NULL, fallback D DEFAULT {^2020-01-02})
+                IF fromArray
+                    LOCAL rows := {{.NULL.,.NULL.},{"invalid","invalid"}} AS ARRAY
+                    INSERT INTO dates FROM ARRAY rows
+                ELSE
+                    INSERT INTO dates (dayval,stamp) SELECT txt,txt FROM feed ORDER BY k
+                ENDIF
+                XunitAssert.Equal(2, (INT)_TALLY)
+                DbGoTop()
+                XunitAssert.True(IsNull(FieldGet(1)))
+                XunitAssert.True(IsNull(FieldGet(2)))
+                XunitAssert.Equal(SToD("20200102"), (DATE)FieldGet(3))
+                DbSkip()
+                XunitAssert.False(IsNull(FieldGet(1)))
+                XunitAssert.True(Empty(FieldGet(1)))
+                XunitAssert.Equal(SToD("20200102"), (DATE)FieldGet(3))
+                // Check the typed empty values independently of nullable DateTime storage.
+                CREATE CURSOR requiredrows (dayval D, stamp T)
+                LOCAL emptyRow := {DateTime.MinValue, SToD("")} AS ARRAY
+                INSERT INTO requiredrows FROM ARRAY emptyRow
+                XunitAssert.True(Empty(FieldGet(1)))
+                XunitAssert.Equal(DateTime.MinValue, (DateTime)FieldGet(2))
+            }, FALSE)
+            RETURN
+
         // VFP 9.0.7423 counts successful rows for error 1581 in both forms.
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD BatchInsertNull(disabled AS LOGIC) AS VOID

@@ -102,9 +102,40 @@ including numbers, direct Memo fields and binary data, produce false.
 To import numeric flags, use a Logical expression such as `flag <> 0`.
 Cast a Memo to Character to apply the text rule.
 
+Date and DateTime fields interpret Character and Varchar text using
+`SET DATE`. For example, `02/03/2024` means March 2 under DMY and February 3
+under MDY. Year-first text such as `2024-02-29` is valid under YMD.
+Use a leading caret, as in `^2024-02-29`, to specify year-first order
+regardless of the setting. Compact text such as `20240229` and the
+string `"{^2024-02-29}"` produce empty values. The unquoted literal
+`{^2024-02-29}` remains a typed Date.
+
+Both fields use `SET EPOCH` for short years. The X# default of 1910 maps
+`24` to 1924, while VFP 9 uses a rolling century window. Use four-digit
+years to avoid ambiguity.
+
+A typed DateTime assigned to Date loses its time. Timestamp text instead
+produces an empty Date. DateTime accepts date-only text at midnight,
+timestamps in the active date order, and time-only input on 1899-12-30.
+Invalid text, direct Memo fields, binary data, numbers and Logical values
+produce empty dates or timestamps. Cast a Memo to Character to parse its text.
+DBFVFP currently stores an empty nullable DateTime as NULL. VFP 9 keeps
+empty and NULL timestamps distinct, so `IS NULL` results can differ.
+
 For Integer fields, X# keeps its existing rounding to the nearest integer
 with midpoints away from zero. For example, 12.6 and -12.6 become 13
 and -13. VFP 9 truncates them to 12 and -12.
+
+## TIME() runtime compatibility
+
+VFP 9 returns a 24-hour string such as `20:15:50` from `TIME()`.
+Supplying a numeric argument, including zero, adds hundredths of a
+second, as in `20:15:50.22`. Neither `SET HOURS` nor `SET SECONDS`
+affects the result.
+
+The X# VFP runtime currently ignores the argument and uses the configured
+time separator and AM/PM settings. This difference arises before SQL
+converts the returned string.
 
 ## Record position after INSERT SELECT
 

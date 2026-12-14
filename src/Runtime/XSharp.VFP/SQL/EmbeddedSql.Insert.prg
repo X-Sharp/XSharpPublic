@@ -190,12 +190,10 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         tally := 0
         IF rowCount > 0
             VAR values := OBJECT[]{resultColumnCount}
-            // Memo and binary columns can also arrive as strings. Keep the projected type for Logical conversions.
+            // Memo and binary columns can also arrive as strings. Keep the projected type for batch conversions.
             VAR sourceTypes := DbFieldType[]{resultColumnCount}
             FOR LOCAL col := 1 AS INT TO resultColumnCount
-                IF columns[col]:Value:FieldType == DbFieldType.Logic
-                    sourceTypes[col] := resultRdd:GetField(col):FieldType
-                ENDIF
+                sourceTypes[col] := resultRdd:GetField(col):FieldType
             NEXT
             SqlWorkarea.GoTopChecked(resultRdd)
             FOR LOCAL rowIndex := 1 AS LONG TO rowCount
@@ -425,19 +423,33 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF value:IsNull .OR. IsNil(value)
             RETURN NULL
         ENDIF
-        IF fieldInfo:FieldType == DbFieldType.Logic
+        VAR target := fieldInfo:FieldType
+        SWITCH target
+        CASE DbFieldType.Logic
             IF value:IsLogic
                 RETURN (LOGIC)value
             ENDIF
             // VFP checks only the first character, without trimming or folding case.
-            IF (sourceType == DbFieldType.Unknown .AND. UsualType(value) == __UsualType.String) .OR. ;
-                    sourceType == DbFieldType.Character .OR. sourceType == DbFieldType.VarChar
-                VAR text := (STRING)value
-                RETURN !String.IsNullOrEmpty(text) .AND. (text[0] == c'T' .OR. text[0] == c'Y')
+            VAR text := BatchInsertText(value, sourceType)
+            RETURN !String.IsNullOrEmpty(text) .AND. (text[0] == c'T' .OR. text[0] == c'Y')
+        CASE DbFieldType.Date
+        CASE DbFieldType.DateTime
+            IF !value:IsDate .AND. !value:IsDateTime
+                VAR stamp := ParseInsertDate(BatchInsertText(value, sourceType), target == DbFieldType.DateTime)
+                IF target == DbFieldType.Date
+                    RETURN DATE{stamp}
+                ENDIF
+                RETURN stamp
             ENDIF
-            RETURN FALSE
-        ENDIF
+        END SWITCH
         RETURN (OBJECT)ConvertForField(fieldInfo, value)
+
+    PRIVATE STATIC METHOD BatchInsertText(value AS USUAL, sourceType AS DbFieldType) AS STRING
+        IF sourceType == DbFieldType.Character .OR. sourceType == DbFieldType.VarChar .OR. ;
+                (sourceType == DbFieldType.Unknown .AND. UsualType(value) == __UsualType.String)
+            RETURN (STRING)value
+        ENDIF
+        RETURN String.Empty
 
     INTERNAL STATIC METHOD AppendArrayRow(rdd AS IRdd, values AS OBJECT[], count AS INT) AS VOID
         LOCAL supplied := { pos => pos <= count } AS Predicate<INT>

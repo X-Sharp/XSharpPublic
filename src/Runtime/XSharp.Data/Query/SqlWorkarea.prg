@@ -18,10 +18,12 @@ BEGIN NAMESPACE XSharp.Data.Query
 /// using direct DWORD assignment without CLIPPER dispatch or workarea locks.
 /// </summary>
 INTERNAL STRUCTURE SqlWorkAreaScope IMPLEMENTS IDisposable
+    PRIVATE _session AS DataSession
     PRIVATE _savedArea AS DWORD
 
     INTERNAL STATIC METHOD Capture() AS SqlWorkAreaScope
         LOCAL scope := SqlWorkAreaScope{} AS SqlWorkAreaScope
+        scope:_session := RuntimeState.DataSession
         scope:_savedArea := RuntimeState.CurrentWorkarea
         RETURN scope
 
@@ -44,6 +46,9 @@ INTERNAL STRUCTURE SqlWorkAreaScope IMPLEMENTS IDisposable
         RETURN TRUE
 
     INTERNAL METHOD Restore() AS VOID
+        IF SELF:_session != NULL .AND. !Object.ReferenceEquals(RuntimeState.DataSession, SELF:_session)
+            RuntimeState.SetDataSession(SELF:_session)
+        ENDIF
         IF SELF:_savedArea > 0 .AND. RuntimeState.CurrentWorkarea != SELF:_savedArea
             RuntimeState.CurrentWorkarea := SELF:_savedArea
         ENDIF

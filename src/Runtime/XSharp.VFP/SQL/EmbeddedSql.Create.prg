@@ -215,7 +215,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     SqlWorkarea.ThrowRddError("CREATE CURSOR", cAlias)
                 ENDIF
                 InitializeAutoIncrementColumns(oTable, cAlias)
-                DbCloseArea(cAlias)
+                CloseMutationArea(cAlias, cFullPath)
 
                 IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, cFullPath, cAlias, FALSE, FALSE)
                     THROW Error{"Could not reopen " + cTable}
@@ -252,7 +252,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                             IF !existed
                                 SqlTableFiles.CloseAndDeleteCursor(cAlias, cFullPath)
                             ELSEIF Used(cAlias)
-                                DbCloseArea(cAlias)
+                                CloseMutationArea(cAlias, cFullPath)
                             ENDIF
                         ENDIF
                     FINALLY
@@ -308,6 +308,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF primary != NULL
             recordProperties := DbcManager.BuildTableCatalogProperties(primary:Tag, recordProperties)
         ENDIF
+        SqlDatabaseAdapter.ThrowIfTargetInTransaction("CREATE TABLE", IIF(table:Free, NULL, database), path, aliasName)
+        SqlDatabaseAdapter.CheckRegistration(path, NULL)
+        aliasName := SqlDatabaseAdapter.DestinationAlias(aliasName, path)
         VAR relations := ResolveCreateRelations(database, keys, tableName)
         VAR areaScope := SqlWorkAreaScope.Capture()
         VAR token := SqlTemporaryNames.NewToken()
@@ -328,7 +331,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF swap:Durable .AND. keys:Count != 0
                 CreateSqlTags(staged, swap:NewFile, keys)
             ENDIF
-            CloseMutationArea(stageAlias)
+            CloseMutationArea(stageAlias, swap:NewFile)
 
             VAR previous := SqlWorkarea.TryGetRdd(aliasName)
             IF previous != NULL

@@ -37,6 +37,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 OUT VAR executionContext, OUT VAR _, OUT VAR aliases, OUT VAR sourceRows)
 
             VAR deletePlan := PrepareDeletePlan(deleteContext:WhereClause, aliases)
+            CheckWriteTarget(targetInfo:Target)
             LOCAL deletedCount AS LONG
             IF executionContext == NULL
                 deletedCount := ApplySingleTableDelete(deleteContext:WhereClause, targetInfo:TargetArea, aliases, deletePlan)

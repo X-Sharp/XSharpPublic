@@ -1533,7 +1533,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR areaScope := SqlWorkAreaScope.Capture()
         VAR derivedScope := SqlDerivedTableScope{context}
         VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{context}
-        VAR openedTables := List<STRING>{}
+        VAR openedTables := List<IRdd>{}
         LOCAL statementFailure := NULL AS Exception
         TRY
             derivedScope:Materialize("CVDT", TRUE)
@@ -1541,10 +1541,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR tableNames := List<STRING>{context:TableList:Count}
             FOREACH VAR tableName IN context:TableList
                 IF !Used(tableName)
-                    IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT VAR openedAlias)
+                    IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT VAR openedAlias, OUT VAR owned)
                         THROW Error{"Could not open CREATE VIEW source table: " + tableName}
                     ENDIF
-                    openedTables:Add(openedAlias)
+                    IF owned
+                        openedTables:Add(SqlWorkarea.GetRddRequired(openedAlias, "view source"))
+                    ENDIF
                     tableNames:Add(openedAlias)
                 ELSE
                     tableNames:Add(tableName)

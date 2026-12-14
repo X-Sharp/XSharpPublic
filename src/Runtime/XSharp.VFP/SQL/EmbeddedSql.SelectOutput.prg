@@ -20,6 +20,19 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.VFP
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
+    INTERNAL STATIC METHOD SelectVacatedArea(area AS DWORD) AS VOID
+        IF RuntimeState.Workareas:GetRDD(area) != NULL
+            THROW Error{"SELECT destination work area was reused"}
+        ENDIF
+        SqlWorkarea.SelectAreaFast(area)
+        RETURN
+
+    PRIVATE STATIC METHOD CheckResultTarget(aliasName AS STRING, expected AS IRdd) AS VOID
+        IF !Object.ReferenceEquals(expected, SqlWorkarea.TryGetRdd(aliasName))
+            THROW Error{"SELECT destination changed during execution: " + aliasName}
+        ENDIF
+        RETURN
+
     PRIVATE STATIC METHOD CreateSelectOutputCursor(outputPlan AS SqlSelectOutputPlan) AS VOID
         IF outputPlan:CursorCreated
             RETURN
@@ -28,12 +41,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         // that area number so the new result has the same observable identity.
         // When the target cursor is also a FROM source (SELECT ... FROM c INTO CURSOR c),
         // stage into a temporary alias and swap only after reading completes.
-        VAR existingRdd := SqlWorkarea.TryGetRdd(outputPlan:ResultTable)
+        VAR existingRdd := outputPlan:OriginalTarget
+        CheckResultTarget(outputPlan:ResultTable, existingRdd)
         IF existingRdd != NULL
             outputPlan:ExistingResultArea := existingRdd:Area
             IF !outputPlan:SelfReplacing
-                RuntimeState.Workareas:CloseArea(outputPlan:ExistingResultArea)
-                SqlWorkarea.SelectAreaFast(outputPlan:ExistingResultArea)
+                SqlTableFiles.CloseOwned(existingRdd)
+                SelectVacatedArea(outputPlan:ExistingResultArea)
             ENDIF
         ENDIF
 
@@ -195,19 +209,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             FlushPendingDynamicRows(outputPlan)
         ENDIF
 
+        IF outputPlan:SelfReplacing
+            // The source set can own and close the original during disposal.
+            CheckResultTarget(outputPlan:ResultTable, outputPlan:OriginalTarget)
+        ENDIF
         state:SourceSet:CloseNewlyOpenedSources()
         state:SourceWorkAreaScope?:Dispose()
 
+        CheckResultTarget(outputPlan:WriteAlias, outputPlan:WriteRdd)
         IF outputPlan:SelfReplacing
             // Clear delete-on-close before closing the staging alias so TempPath survives reopen.
             outputPlan:WriteRdd:Info(DBI_ISTEMPORARY, FALSE)
-            RuntimeState.Workareas:CloseArea(outputPlan:WriteRdd:Area)
-            VAR existingTargetRdd := SqlWorkarea.TryGetRdd(outputPlan:ResultTable)
-            IF existingTargetRdd != NULL
-                RuntimeState.Workareas:CloseArea(existingTargetRdd:Area)
-            ENDIF
+            SqlTableFiles.CloseOwned(outputPlan:WriteRdd)
+            SqlTableFiles.CloseOwned(outputPlan:OriginalTarget)
             IF outputPlan:ExistingResultArea > 0
-                SqlWorkarea.SelectAreaFast(outputPlan:ExistingResultArea)
+                SelectVacatedArea(outputPlan:ExistingResultArea)
             ENDIF
             IF !DbUseArea(outputPlan:ExistingResultArea == 0, SqlDatabaseAdapter.VfpDriver, outputPlan:TempPath, ;
                           outputPlan:ResultTable, TRUE, FALSE)
@@ -216,6 +232,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDIF
 
+        outputPlan:WriteAlias := outputPlan:ResultTable
         // Set the result table as the current work area, positioned at record 1.
         VAR resultRdd := SqlWorkarea.GetRddRequired(outputPlan:ResultTable, "SELECT result cursor")
         resultRdd:Info(DBI_ISTEMPORARY, TRUE)

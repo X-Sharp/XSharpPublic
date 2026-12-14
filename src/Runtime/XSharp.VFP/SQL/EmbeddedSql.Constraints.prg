@@ -252,7 +252,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FINALLY
             TRY
                 IF opened
-                    CloseMutationArea(aliasName)
+                    CloseMutationArea(aliasName, path)
                 ENDIF
             FINALLY
                 scope:Restore()

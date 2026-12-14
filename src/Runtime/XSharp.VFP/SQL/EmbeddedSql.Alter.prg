@@ -71,6 +71,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 THROW CreateKeyError(1580u, "Feature requires a database table")
             ENDIF
             VAR registration := IIF(String.IsNullOrEmpty(linkedDbc), NULL, SqlDatabaseAdapter.FindRegistrationByPath(DbcManager.ActiveDatabase, (STRING)oRdd:Info(DBI_FULLPATH, NULL)))
+            IF !String.IsNullOrEmpty(linkedDbc) .AND. registration == NULL
+                THROW Error{"Missing database registration for " + table:Name}
+            ENDIF
+            SqlDatabaseAdapter.CheckRegistration((STRING)oRdd:Info(DBI_FULLPATH, NULL), registration)
             IF registration != NULL
                 registration:GetData()
                 IF table:Mode == FoxAlterMode.AlterColumn
@@ -273,7 +277,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     CreateSqlTags(staged, fileSwap:NewFile, List<FoxKeyContext>{} { key })
                 ENDIF
             FINALLY
-                CloseMutationArea(tempAlias)
+                CloseMutationArea(tempAlias, fileSwap:NewFile)
             END TRY
         ENDIF
         RETURN
@@ -291,7 +295,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 VAR reopened := SqlWorkarea.GetRddRequired(targetAlias, "altered table")
                 SqlDatabaseAdapter.WriteRelativeBacklink(reopened, linkedDbc)
             FINALLY
-                CloseMutationArea(targetAlias)
+                CloseMutationArea(targetAlias, oldFile)
             END TRY
 
             VAR database := DbcManager.ActiveDatabase

@@ -24,3 +24,6 @@
 [P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.
 [P3][TXN] Replay archived journals from every supported release on both .NET targets when released builds exist.
 [P3][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.
+[P1][DBC] Recover catalog entries, backlinks and sidecars together on ADD TABLE and REMOVE TABLE failures.
+[P1][RDD] Propagate failed memo writes and memo pointer updates in shared DBF code.
+[P2][DBC] Support simultaneous databases with the same filename in different directories.

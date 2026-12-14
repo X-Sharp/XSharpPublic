@@ -16,6 +16,12 @@ Integer casts and direct integer AVG projections truncate toward zero. VFP 9 pro
 
 VFP can return an overflow marker in a cursor cell. X# raises `OverflowException` for `CAST(2147483648 AS I)` and `DivideByZeroException` for `1/0`. The replay checks these exceptions explicitly.
 
+## SQL targets and failed result replacement
+
+Explicit file paths identify physical files. If another DBF already uses the requested alias, SQL opens the requested DBF under an unused alias. Use ALIAS() to obtain the selected result name. VFP 9 can open two databases with the same filename in different directories. X# rejects the second explicit path if the database manager cannot open it independently. Close the conflicting database first.
+
+For SELECT INTO CURSOR, a source or column validation failure before replacement leaves an existing cursor intact. Once replacement starts, a failure closes the target, including when it was also a source. This matches VFP 9. Use a separate result alias if the old cursor must survive a failed query. SELECT INTO ARRAY reads the result completely before resizing an existing array. Empty results leave the array unchanged.
+
 ## Creating and changing schemas
 
 Use `CREATE TABLE` for DBF files. Embedded SQL does not support the VFP `CREATE DBF` synonym.

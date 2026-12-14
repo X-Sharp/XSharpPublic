@@ -280,6 +280,29 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD ResultCopyFailure(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                PRIVATE savedRows := __FoxArray{1,2}
+                savedRows[1,1] := 40
+                savedRows[1,2] := 50
+                driver:Fault := "field"
+                Check.ThrowsAny<IOException>({ =>
+                    XSharp.VFP.FoxEmbeddedSQL.CopySelectCursorToArray("faultrows", "savedRows")
+                })
+                Check.Equal(1, (INT)ALen(savedRows, 1))
+                Check.Equal(40, (INT)savedRows[1,1])
+                Check.Equal(50, (INT)savedRows[1,2])
+                driver:Fault := "skip"
+                Check.ThrowsAny<Exception>({ =>
+                    XSharp.VFP.FoxEmbeddedSQL.CopySelectCursorToTable("faultrows", "failedcopy")
+                })
+                Check.False(File.Exists(Path.Combine(SetDefault(), "failedcopy.dbf")))
+                Check.True(Used("faultrows"))
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD DestinationFailure(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))

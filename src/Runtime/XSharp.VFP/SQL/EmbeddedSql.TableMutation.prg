@@ -252,7 +252,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         restoreArea := { =>
             SqlTableFileSwap.Check("area.restore", path)
             VAR restored := SqlWorkarea.TryGetRdd(aliasName)
+            IF restored != NULL .AND. !Object.ReferenceEquals(restored, rdd) .AND. ;
+                    (restored:Area != area .OR. SqlDatabaseAdapter.MatchingArea(aliasName, path) == NULL)
+                THROW Error{"Cannot restore a reassigned alias: " + aliasName}
+            ENDIF
             IF restored == NULL
+                IF RuntimeState.Workareas:GetRDD(area) != NULL
+                    THROW Error{"Cannot restore an occupied work area: " + aliasName}
+                ENDIF
                 SqlWorkarea.SelectAreaFast(area)
                 LOCAL opened AS LOGIC
                 IF candidateTags:Count != 0 .OR. hasCustomTags
@@ -290,7 +297,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF temporary
             rdd:Info(DBI_ISTEMPORARY, FALSE)
         ENDIF
-        CloseMutationArea(aliasName)
+        SqlTableFiles.CloseOwned(rdd)
         RETURN
 
     PRIVATE STATIC METHOD SuspendTrackedArea(rdd AS IRdd, closed AS List<Action>) AS VOID
@@ -304,11 +311,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
         RETURN
 
-    INTERNAL STATIC METHOD CloseMutationArea(aliasName AS STRING) AS VOID
-        VAR rdd := SqlWorkarea.TryGetRdd(aliasName)
-        IF rdd != NULL .AND. !RuntimeState.Workareas:CloseArea(rdd:Area)
-            THROW Error{"Could not close table " + aliasName}
-        ENDIF
+    INTERNAL STATIC METHOD CloseMutationArea(aliasName AS STRING, path := NULL AS STRING) AS VOID
+        SqlTableFiles.CloseOwned(IIF(path == NULL, SqlWorkarea.TryGetRdd(aliasName), SqlDatabaseAdapter.MatchingArea(aliasName, path)))
         RETURN
 
     PRIVATE STATIC METHOD RecoverTableMutation(command AS STRING, failure AS Exception, swap AS SqlTableFileSwap, ;
@@ -318,9 +322,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN
         ENDIF
         VAR errors := List<Exception>{}
-        TryMutationRecovery({ => CloseMutationArea(stageAlias) }, errors)
+        TryMutationRecovery({ => CloseMutationArea(stageAlias, swap?:NewFile) }, errors)
         IF opening
-            TryMutationRecovery({ => CloseMutationArea(targetAlias) }, errors)
+            TryMutationRecovery({ => CloseMutationArea(targetAlias, swap?:OldFile) }, errors)
         ENDIF
         IF swap != NULL .AND. (errors:Count == 0 .OR. swap:Durable)
             TryMutationRecovery({ => swap:Rollback() }, errors, FALSE)

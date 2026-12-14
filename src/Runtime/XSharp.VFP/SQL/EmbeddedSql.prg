@@ -27,35 +27,10 @@ FUNCTION __SqlResolveName(nameSource AS STRING) AS STRING
 FUNCTION __SqlResolveDbcInsertTarget(databaseName AS STRING, tableName AS STRING) AS STRING
     USING VAR areaScope := SqlWorkAreaScope.Capture()
     USING VAR previousTally := SqlDmlTally.Capture()
-    VAR database := DbcManager.FindDatabaseByName(databaseName)
-    IF database == NULL_OBJECT
-        VAR databasePath := SqlTableFiles.ResolveDatabasePath(databaseName)
-        IF !File.Exists(databasePath) .OR. !DbcManager.Open(databasePath, TRUE, FALSE, FALSE)
-            THROW Error{"INSERT target database is not open: " + databaseName}
-        ENDIF
-        database := DbcManager.FindDatabase(databasePath)
+    IF !SqlDatabaseAdapter.OpenTable(databaseName + "!" + tableName, FALSE, OUT VAR resolved)
+        THROW Error{"Could not open INSERT target table: " + tableName}
     ENDIF
-    IF database == NULL_OBJECT
-        THROW Error{"Could not resolve INSERT target database: " + databaseName}
-    ENDIF
-    VAR dbcTable := database:FindTable(tableName)
-    IF dbcTable == NULL_OBJECT
-        THROW Error{"INSERT target table was not found in database " + databaseName + ": " + tableName}
-    ENDIF
-    VAR tablePath := DbcManager.ResolveTablePath(database, dbcTable, tableName)
-    IF Used(tableName)
-        VAR openRdd := SqlWorkarea.TryGetRdd(tableName)
-        IF openRdd == NULL .OR. !String.Equals(Path.GetFullPath((STRING)openRdd:Info(DBI_FULLPATH, NULL)), ;
-            Path.GetFullPath(tablePath), StringComparison.OrdinalIgnoreCase)
-            THROW Error{"INSERT target alias is already in use: " + tableName}
-        ENDIF
-    ELSE
-        DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, tablePath, tableName, TRUE, FALSE)
-        IF !Used(tableName)
-            THROW Error{"Could not open INSERT target table: " + tableName}
-        ENDIF
-    ENDIF
-    RETURN tableName
+    RETURN resolved
 
 FUNCTION __SqlDropTable(sTable AS STRING, lRecycle := FALSE AS LOGIC) AS LOGIC
     RETURN FoxEmbeddedSQL.DropTable(sTable, lRecycle)
@@ -83,8 +58,11 @@ FUNCTION __SqlDropView(sView AS STRING) AS LOGIC
     VAR areaScope := SqlWorkAreaScope.Capture()
     LOCAL viewAlias := AllTrim(sView) AS STRING
     TRY
-        IF Used(viewAlias)
-            DbCloseArea(viewAlias)
+        VAR database := DbcManager.ActiveDatabase
+        IF database == NULL .OR. database:FindView(viewAlias) == NULL
+            VAR failure := Error{"Could not drop view: " + viewAlias}
+            failure:SubCode := IIF(database == NULL, 1520u, 1562u)
+            THROW failure
         ENDIF
         IF !XSharp.RDD.DbcManager.RemoveView(viewAlias)
             THROW Error{"Could not drop view: " + viewAlias}
@@ -138,6 +116,7 @@ FUNCTION __SqlCreateTable(sCommand as STRING) AS LOGIC
 [NeedsAccessToLocals(TRUE)];
 FUNCTION __SqlSelect(sCommand as STRING) AS VOID
     VAR areaScope := SqlWorkAreaScope.Capture()
+    VAR previousTally := SqlDmlTally.Capture()
     TRY
         VAR oContext := FoxEmbeddedSQL.ParseSqlSelect(sCommand)
         IF oContext != NULL
@@ -169,6 +148,7 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
             ENDIF
         ENDIF
     CATCH
+        previousTally:Restore()
         areaScope:Restore()
         THROW
     END TRY
@@ -208,7 +188,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
         LOCAL originalTargetCursor := selectCtx:TargetCursor AS STRING
         LOCAL tempCursor := SqlTemporaryNames.NewAlias(aliasPrefix) AS STRING
-        LOCAL cursorPath := "" AS STRING
+        VAR sourceCursor := SqlOwnedCursor{}
         TRY
             selectCtx:TargetCursor := tempCursor
             FoxEmbeddedSQL.ExecuteSelect(selectCtx, NULL, FALSE, NULL, resolvedLongFieldNames)
@@ -216,14 +196,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF cursorRdd == NULL
                 THROW Error{missingCursorError}
             ENDIF
-            cursorPath := (STRING)cursorRdd:Info(DBI_FULLPATH, NULL)
+            sourceCursor := SqlOwnedCursor{cursorRdd}
+            USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
             consumer(tempCursor)
         FINALLY
-            SqlTableFiles.CloseAndDeleteCursor(tempCursor, cursorPath)
             selectCtx:TargetCursor := originalTargetCursor
-            IF restoreWorkArea
-                areaScope:Restore()
-            ENDIF
+            TRY
+                sourceCursor:Close()
+            FINALLY
+                IF restoreWorkArea
+                    areaScope:Restore()
+                ENDIF
+            END TRY
         END TRY
         RETURN
 

@@ -647,8 +647,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 sources:OpenSource(tableName)
             NEXT
             RETURN sources
-        CATCH
-            sources:CloseNewlyOpenedSources()
+        CATCH failure AS Exception
+            sources:CloseNewlyOpenedSources(failure)
             THROW
         END TRY
 END CLASS

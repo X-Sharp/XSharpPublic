@@ -29,6 +29,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL tableAlias := SqlDatabaseAdapter.DeriveAliasFromSpec(trimmed) AS STRING
             VAR activeDbc := DbcManager.ActiveDatabase
             LOCAL dbcTable := IIF(activeDbc != NULL_OBJECT, activeDbc:FindTable(trimmed), NULL_OBJECT) AS DbcTable
+            VAR explicitPath := SqlDatabaseAdapter.IsFilePathSpec(trimmed) .OR. trimmed:Contains("!")
+            VAR openRdd := IIF(explicitPath, NULL, SqlWorkarea.TryGetRdd(tableAlias))
+            LOCAL freePath AS STRING
+            IF explicitPath
+                SqlDatabaseAdapter.ResolveSourceSpec(trimmed, OUT freePath, OUT VAR _)
+            ELSEIF openRdd != NULL
+                freePath := (STRING)openRdd:Info(DBI_FULLPATH, NULL)
+            ELSE
+                freePath := SqlTableFiles.ResolveTablePath(trimmed)
+            ENDIF
+            IF explicitPath .OR. dbcTable == NULL
+                dbcTable := SqlDatabaseAdapter.FindRegistrationByPath(activeDbc, freePath)
+            ENDIF
             IF dbcTable != NULL_OBJECT
                 DbTransactionManager.ThrowIfInTransaction("DROP TABLE")
                 VAR child := activeDbc:FindReferencingTable(dbcTable)
@@ -40,21 +53,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN TRUE
             ENDIF
 
-            LOCAL freePath := "" AS STRING
-            VAR openRdd := SqlWorkarea.TryGetRdd(tableAlias)
-            IF openRdd != NULL
-                LOCAL isTempObj := openRdd:Info(DBI_ISTEMPORARY, NULL) AS OBJECT
-                IF isTempObj IS LOGIC VAR isTemp .AND. isTemp
-                    THROW Error{"Cannot DROP TABLE on a temporary cursor: " + sTable}
-                ENDIF
-                freePath := (STRING)openRdd:Info(DBI_FULLPATH, NULL)
-            ENDIF
-            IF String.IsNullOrEmpty(freePath)
-                freePath := SqlTableFiles.ResolveTablePath(trimmed)
-            ENDIF
             DbSchemaChange.CheckPending(freePath)
             IF !File.Exists(freePath)
-                THROW Error{"Could not drop table: " + sTable}
+                THROW CreateKeyError(1u, "Could not drop table: " + sTable)
             ENDIF
             SqlDatabaseAdapter.ThrowIfTargetInTransaction("DROP TABLE", NULL_OBJECT, freePath, tableAlias)
             DropTableFiles(freePath, NULL, areaScope)
@@ -70,9 +71,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR swap := SqlTableFileSwap{dbfPath, ".fpt", SqlTemporaryNames.NewToken(), "_SQLDROP"}
         VAR closed := List<Action>{}
         TRY
+            SqlDatabaseAdapter.CheckRegistration(dbfPath, linked)
             FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
                 VAR rdd := RuntimeState.Workareas:GetRDD(area)
                 IF rdd != NULL .AND. String.Equals((STRING)rdd:Info(DBI_FULLPATH, NULL), dbfPath, StringComparison.OrdinalIgnoreCase)
+                    IF rdd:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR temporary .AND. temporary
+                        THROW Error{"Cannot DROP TABLE on a temporary cursor: " + rdd:Alias}
+                    ENDIF
                     SuspendTrackedArea(rdd, closed)
                 ENDIF
             NEXT

@@ -31,21 +31,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             THROW Error{__VfpStr(VFPErrors.VFP_VARIABLE_NOT_ARRAY, arrayName)}
         ENDIF
 
-        SetSqlTally(rowCount)
-
-        // VFP leaves both undefined targets and existing arrays untouched when
-        // the SELECT produces no rows.
         IF rowCount <= 0
+            SetSqlTally(0)
             RETURN
         ENDIF
-
-        LOCAL targetArray AS __FoxArray
-        IF targetExists
-            targetArray := __FoxRedim(currentValue, (DWORD)rowCount, (DWORD)columnCount)
-        ELSE
-            targetArray := __FoxArray{(DWORD)rowCount, (DWORD)columnCount}
+        IF (INT64)rowCount * columnCount > Int32.MaxValue
+            THROW Error{"SELECT result exceeds array capacity"}
         ENDIF
-
+        VAR targetArray := __FoxArray{(DWORD)rowCount, (DWORD)columnCount}
         SqlWorkarea.GoTopChecked(cursorRdd)
         FOR LOCAL rowIndex := 1 AS LONG TO rowCount
             FOR LOCAL columnIndex := 1 AS LONG TO columnCount
@@ -56,7 +49,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         NEXT
 
-        XSharp.MemVar.Put(arrayName, targetArray)
+        // Preserve references to a Fox array only after every source read succeeded.
+        IF targetExists .AND. currentValue IS __FoxArray VAR existing
+            existing:ReDim((DWORD)rowCount, (DWORD)columnCount)
+            FOR LOCAL row := 1 AS LONG TO rowCount
+                FOR LOCAL col := 1 AS LONG TO columnCount
+                    existing[row, col] := targetArray[row, col]
+                NEXT
+            NEXT
+        ELSE
+            XSharp.MemVar.Put(arrayName, targetArray)
+        ENDIF
+        SetSqlTally(rowCount)
         RETURN
 
     PRIVATE STATIC METHOD ValidateSelectTableBuffering(query AS FoxSelectContext) AS VOID
@@ -107,7 +111,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL targetOpening := FALSE AS LOGIC
         LOCAL alternatePath := "" AS STRING
         VAR closedAreas := List<System.Action>{}
-        LOCAL succeeded := FALSE AS LOGIC
         LOCAL longTableName := Path.GetFileNameWithoutExtension(tablePath) AS STRING
         LOCAL openAlias := longTableName AS STRING
 
@@ -119,6 +122,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     openAlias := longTableName
                 ENDIF
             ENDIF
+            openAlias := SqlDatabaseAdapter.DestinationAlias(openAlias, tablePath)
             DbSchemaChange.CheckPending(tablePath)
             SqlDatabaseAdapter.ThrowIfTargetInTransaction("SELECT INTO TABLE", targetDbc, tablePath, openAlias)
 
@@ -138,16 +142,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     alternatePath := registeredPath
                 ENDIF
             ENDIF
-            IF targetDbc != NULL_OBJECT
-                FOREACH VAR registered IN targetDbc:Tables
-                    IF registered != existingDbcTable
-                        VAR registeredPath := DbcManager.ResolveTablePath(targetDbc, registered, registered:ObjectName)
-                        IF String.Equals(Path.GetFullPath(registeredPath), Path.GetFullPath(tablePath), StringComparison.OrdinalIgnoreCase)
-                            THROW Error{"SELECT destination belongs to another database table: " + registered:ObjectName}
-                        ENDIF
-                    ENDIF
-                NEXT
-            ENDIF
+            SqlDatabaseAdapter.CheckRegistration(tablePath, existingDbcTable)
 
             VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
             SqlWorkarea.SelectAreaFast(cursorRdd:Area)
@@ -223,7 +218,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             swap:CommitBackups(SqlWorkarea.TryGetRdd(openAlias))
             SetSqlTally(rowCount)
-            succeeded := TRUE
         CATCH failure AS Exception
             TRY
                 RecoverTableMutation("SELECT INTO TABLE", failure, swap, stageAlias, openAlias, ;
@@ -238,12 +232,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF swap != NULL .AND. !swap:Durable .AND. !DbTransactionManager.DecisionPending .AND. !DbTransactionManager.CleanupPending
                 SqlTableFiles.CloseAndDeleteCursor(stageAlias, swap:NewFile)
             ENDIF
-            IF switchedDbc
-                IF !succeeded .OR. previousDbc != NULL_OBJECT .OR. !openedTargetDbc
-                    XSharp.RDD.DbcManager.Activate(previousDbc)
-                ENDIF
-            ELSEIF succeeded .AND. openedTargetDbc .AND. previousDbc == NULL_OBJECT
-                XSharp.RDD.DbcManager.Activate(targetDbc)
+            IF switchedDbc .OR. openedTargetDbc
+                XSharp.RDD.DbcManager.Activate(previousDbc)
             ENDIF
         END TRY
         RETURN
@@ -269,18 +259,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 VAR previousLink := linked:CatalogName
                 TRY
-                    linked:ClearBacklink()
-                    IF !alternate:Flush()
-                        THROW Error{"Could not flush the previous SELECT destination: " + alternatePath}
-                    ENDIF
-                CATCH
-                    linked:WriteRelativeBacklink(previousLink)
-                    alternate:Flush()
+                    SqlDatabaseAdapter.ClearBacklink(alternate)
+                CATCH failure AS Exception
+                    TRY
+                        SqlDatabaseAdapter.WriteRelativeBacklink(alternate, previousLink)
+                    CATCH recovery AS Exception
+                        THROW AggregateException{failure, recovery}
+                    END TRY
                     THROW
                 END TRY
             FINALLY
-                DbCloseArea(alternateAlias)
-                scope:Restore()
+                TRY
+                    CloseMutationArea(alternateAlias, alternatePath)
+                FINALLY
+                    scope:Restore()
+                END TRY
             END TRY
         ENDIF
         RETURN

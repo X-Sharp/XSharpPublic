@@ -82,10 +82,10 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         LOCAL cursorPath := (STRING)cursorRdd:Info(DBI_FULLPATH, NULL) AS STRING
         // Temporarily clear delete-on-close so the backing file survives close/reopen.
         cursorRdd:Info(DBI_ISTEMPORARY, FALSE)
-        RuntimeState.Workareas:CloseArea(cursorArea)
+        SqlTableFiles.CloseOwned(cursorRdd)
         TRY
             IF cursorArea > 0
-                SqlWorkarea.SelectAreaFast(cursorArea)
+                FoxEmbeddedSQL.SelectVacatedArea(cursorArea)
             ENDIF
             IF !DbUseArea(cursorArea == 0, VfpDriver, cursorPath, aliasName, TRUE, TRUE)
                 THROW Error{"Could not reopen SELECT cursor as read-only: " + aliasName}
@@ -193,7 +193,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             DbTransactionManager.ThrowIfInTransaction(commandName)
         ENDIF
         IF !String.IsNullOrEmpty(openAlias)
-            VAR openRdd := SqlWorkarea.TryGetRdd(openAlias)
+            VAR openRdd := MatchingArea(openAlias, tablePath)
             IF openRdd != NULL .AND. DbTransactionManager.IsRddTransactable(openRdd)
                 DbTransactionManager.ThrowIfInTransaction(commandName)
             ENDIF
@@ -238,6 +238,80 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
                tableSpec:IndexOf(c':') >= 0 .OR. ;
                tableSpec:IndexOf(c'.') >= 0
 
+    INTERNAL STATIC METHOD MatchingArea(aliasName AS STRING, path AS STRING) AS IRdd
+        VAR rdd := SqlWorkarea.TryGetRdd(aliasName)
+        IF rdd != NULL
+            VAR actual := (STRING)rdd:Info(DBI_FULLPATH, NULL)
+            IF !String.IsNullOrEmpty(actual) .AND. String.Equals(Path.GetFullPath(actual), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)
+                RETURN rdd
+            ENDIF
+        ENDIF
+        RETURN NULL
+
+    PRIVATE STATIC METHOD FindOpenTable(path AS STRING) AS IRdd
+        FOREACH VAR aliasName IN RuntimeState.Workareas:OpenAliases:Keys
+            VAR rdd := MatchingArea(aliasName, path)
+            IF rdd != NULL
+                RETURN rdd
+            ENDIF
+        NEXT
+        RETURN NULL
+
+    INTERNAL STATIC METHOD DestinationAlias(aliasName AS STRING, path AS STRING) AS STRING
+        IF Used(aliasName) .AND. MatchingArea(aliasName, path) == NULL
+            RETURN SqlTemporaryNames.NewAlias("SQLTBL")
+        ENDIF
+        RETURN aliasName
+
+    INTERNAL STATIC METHOD CheckRegistration(path AS STRING, allowed AS DbcTable) AS VOID
+        LOCAL owner := NULL AS DbcDatabase
+        FOREACH VAR database IN DbcManager.Databases
+            VAR registered := FindRegistrationByPath(database, path)
+            IF registered != NULL .AND. !Object.ReferenceEquals(registered, allowed)
+                THROW Error{"Table belongs to another database registration: " + path}
+            ENDIF
+            IF registered != NULL
+                owner := database
+            ENDIF
+        NEXT
+        IF !File.Exists(path)
+            RETURN
+        ENDIF
+
+        // A closed catalog is absent from Databases. Inspect the backlink before replacing its DBF.
+        VAR openTable := FindOpenTable(path)
+        IF openTable != NULL
+            ValidateLink(openTable, owner)
+            RETURN
+        ENDIF
+        USING VAR scope := SqlWorkAreaScope.Capture()
+        VAR previous := DbcManager.ActiveDatabase
+        LOCAL probe := NULL AS IRdd
+        TRY
+            VAR aliasName := SqlTemporaryNames.NewAlias("SQLCHECK")
+            IF !DbUseArea(TRUE, VfpDriver, path, aliasName, TRUE, TRUE)
+                VAR failure := Error{"Cannot verify table before schema change: " + path}
+                failure:SubCode := 1705u
+                THROW failure
+            ENDIF
+            probe := SqlWorkarea.GetRddRequired(aliasName, "schema check")
+            ValidateLink(probe, owner)
+        CATCH failure AS RddError WHEN failure:GetBaseException() IS IOException
+            THROW failure:GetBaseException()
+        FINALLY
+            DbcManager.Activate(previous)
+            SqlTableFiles.CloseOwned(probe)
+        END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD ValidateLink(rdd AS IRdd, owner AS DbcDatabase) AS VOID
+        VAR link := GetLinkedCatalogPath(rdd)
+        IF IIF(owner == NULL, !String.IsNullOrEmpty(link), String.IsNullOrEmpty(link) .OR. ;
+                !String.Equals(Path.GetFullPath(link), Path.GetFullPath(owner:FileName), StringComparison.OrdinalIgnoreCase))
+            THROW Error{"Unexpected database backlink for " + rdd:Alias}
+        ENDIF
+        RETURN
+
     INTERNAL STATIC METHOD ResolveDatabaseOrOpen(databaseSpec AS STRING, openedDatabase OUT LOGIC) AS DbcDatabase
         openedDatabase := FALSE
         LOCAL trimmed := AllTrim(databaseSpec) AS STRING
@@ -246,22 +320,21 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         ENDIF
         LOCAL dbAlias := Path.GetFileNameWithoutExtension(trimmed) AS STRING
         LOCAL dbPath := SqlTableFiles.ResolveDatabasePath(trimmed) AS STRING
-        LOCAL targetDbc := DbcManager.FindDatabaseByName(dbAlias) AS DbcDatabase
+        LOCAL targetDbc := IIF(IsFilePathSpec(trimmed), NULL, DbcManager.FindDatabaseByName(dbAlias)) AS DbcDatabase
         IF targetDbc == NULL_OBJECT
             targetDbc := DbcManager.FindDatabase(dbPath)
         ENDIF
         IF targetDbc == NULL_OBJECT
             IF !File.Exists(dbPath)
-                THROW Error{"Database not found: " + databaseSpec}
+                VAR missing := Error{"Database not found: " + databaseSpec}
+                missing:SubCode := 1u
+                THROW missing
             ENDIF
             IF !DbcManager.Open(dbPath, !DbSchemaChange.Enabled, FALSE, FALSE)
                 THROW Error{"Could not open database: " + databaseSpec}
             ENDIF
             openedDatabase := TRUE
             targetDbc := DbcManager.FindDatabase(dbPath)
-            IF targetDbc == NULL_OBJECT
-                targetDbc := DbcManager.FindDatabaseByName(dbAlias)
-            ENDIF
             IF targetDbc == NULL_OBJECT
                 THROW Error{"Could not locate opened database: " + databaseSpec}
             ENDIF
@@ -278,20 +351,19 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         IF bangIndex > 0 .AND. bangIndex + 1 < trimmed:Length
             LOCAL dbPart := trimmed:Substring(0, bangIndex):Trim() AS STRING
             LOCAL tblPart := trimmed:Substring(bangIndex + 1):Trim() AS STRING
-            VAR database := DbcManager.FindDatabaseByName(dbPart)
-            IF database == NULL_OBJECT
-                VAR dbPath := SqlTableFiles.ResolveDatabasePath(dbPart)
-                IF File.Exists(dbPath) .AND. DbcManager.Open(dbPath, TRUE, FALSE, FALSE)
-                    database := DbcManager.FindDatabase(dbPath)
-                ENDIF
+            VAR previous := DbcManager.ActiveDatabase
+            LOCAL database AS DbcDatabase
+            TRY
+                database := ResolveDatabaseOrOpen(dbPart, OUT VAR _)
+            FINALLY
+                DbcManager.Activate(previous)
+            END TRY
+            VAR dbcTable := database:FindTable(tblPart)
+            IF dbcTable == NULL
+                THROW Error{"Table not found: " + trimmed}
             ENDIF
-            IF database != NULL_OBJECT
-                VAR dbcTable := database:FindTable(tblPart)
-                IF dbcTable != NULL_OBJECT
-                    openPath := DbcManager.ResolveTablePath(database, dbcTable, tblPart)
-                    targetAlias := DeriveAliasFromSpec(tblPart)
-                ENDIF
-            ENDIF
+            openPath := DbcManager.ResolveTablePath(database, dbcTable, tblPart)
+            targetAlias := DeriveAliasFromSpec(tblPart)
         ELSEIF !IsFilePathSpec(trimmed)
             // 2. Active DBC logical table name (handles OBJECTNAME != filename and DBC-directory paths)
             VAR activeDbc := DbcManager.ActiveDatabase
@@ -331,29 +403,26 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             RETURN FALSE
         ENDIF
 
-        // Check if targetAlias is already open for the same file path
-        VAR existing := SqlWorkarea.TryGetRdd(targetAlias)
-        IF existing != NULL
-            LOCAL existingPath := (STRING)existing:Info(DBI_FULLPATH, NULL) AS STRING
-            IF !String.IsNullOrEmpty(existingPath) .AND. ;
-               String.Equals(Path.GetFullPath(existingPath), Path.GetFullPath(SqlTableFiles.ResolveTablePath(openPath)), StringComparison.OrdinalIgnoreCase)
-                resolvedAlias := targetAlias
+        IF Used(targetAlias)
+            VAR path := SqlTableFiles.ResolveTablePath(openPath)
+            VAR existing := MatchingArea(targetAlias, path)
+            IF existing == NULL
+                IF !IsFilePathSpec(tableSpec) .AND. !tableSpec:Contains("!")
+                    RETURN FALSE
+                ENDIF
+                // Repeated writes must reuse the alias chosen on the first collision.
+                existing := FindOpenTable(path)
+            ENDIF
+            IF existing != NULL
+                resolvedAlias := existing:Alias
                 SqlWorkarea.SelectAreaFast(existing:Area)
                 RETURN TRUE
             ENDIF
-            IF forReadOnly .AND. IsFilePathSpec(tableSpec)
-                targetAlias := SqlTemporaryNames.NewAlias("SQLSRC")
-            ELSE
-                RETURN FALSE
-            ENDIF
+            targetAlias := SqlTemporaryNames.NewAlias("SQLSRC")
         ENDIF
 
         resolvedAlias := targetAlias
-        IF forReadOnly
-            opened := DbUseArea(TRUE, VfpDriver, openPath, targetAlias, TRUE, TRUE)
-        ELSE
-            opened := DbUseArea(TRUE, VfpDriver, openPath, targetAlias, TRUE, FALSE)
-        ENDIF
+        opened := DbUseArea(TRUE, VfpDriver, openPath, targetAlias, TRUE, forReadOnly)
         RETURN opened .AND. Used(targetAlias)
 
     INTERNAL STATIC METHOD CompileRuleValue(rdd AS IRdd, expression AS STRING) AS ICodeblock
@@ -518,12 +587,12 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         FINALLY
             TRY
                 IF targetOpened
-                    FoxEmbeddedSQL.CloseMutationArea(targetAlias)
+                    FoxEmbeddedSQL.CloseMutationArea(targetAlias, targetPath)
                 ENDIF
             FINALLY
                 TRY
                     IF sourceOpened
-                        FoxEmbeddedSQL.CloseMutationArea(sourceAlias)
+                        FoxEmbeddedSQL.CloseMutationArea(sourceAlias, sourcePath)
                     ENDIF
                 FINALLY
                     RuntimeState.AutoOrder := savedAutoOrder

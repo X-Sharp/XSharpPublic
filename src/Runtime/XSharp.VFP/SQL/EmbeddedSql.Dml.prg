@@ -37,6 +37,7 @@ END STRUCTURE
 INTERNAL CLASS SqlDmlTargetInfo
     INTERNAL TargetAlias AS STRING
     INTERNAL TargetArea AS STRING
+    INTERNAL Target AS IRdd
     INTERNAL TargetSourceIndex AS INT
 END CLASS
 
@@ -130,15 +131,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
         sourceRows := List<LONG[]>{}
 
-        IF !OpenArea(targetInfo:TargetArea)
+        IF !SqlDatabaseAdapter.OpenTable(targetInfo:TargetArea, FALSE, OUT VAR actualTarget)
             THROW Error{"Could not open " + commandName + " target table: " + targetInfo:TargetArea}
         ENDIF
-        aliases[targetInfo:TargetAlias] := targetInfo:TargetArea
+        targetInfo:TargetArea := actualTarget
+        targetInfo:Target := SqlWorkarea.GetRddRequired(actualTarget, commandName)
+        aliases[targetInfo:TargetAlias] := actualTarget
 
         IF sourceContext == NULL
             RETURN
         ENDIF
 
+        IF targetInfo:TargetSourceIndex >= 0
+            sourceContext:TableList[targetInfo:TargetSourceIndex] := actualTarget
+            sourceContext:TableAliases[targetInfo:TargetAlias] := actualTarget
+        ENDIF
         derivedScope:Materialize(derivedPrefix, FALSE, ;
             { query => ExpandDatabaseViews(query, HashSet<STRING>{StringComparer.OrdinalIgnoreCase}) }, ;
             commandName + " derived table did not produce a result cursor")
@@ -148,8 +155,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         FOR LOCAL sourceIndex := 0 AS INT TO sourceContext:TableList:Count - 1
             VAR sourceName := (STRING)sourceContext:TableList[sourceIndex]
-            IF !OpenArea(sourceName)
-                THROW Error{"Could not open " + commandName + " source table: " + sourceName}
+            IF sourceIndex != targetInfo:TargetSourceIndex
+                sourceWorkAreaScope:OpenDmlSource(sourceName)
             ENDIF
         NEXT
 
@@ -375,22 +382,34 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             THROW
         FINALLY
             IF acquire
-                TRY
-                    IF !rdd:UnLock(record)
-                        SqlWorkarea.ThrowRddError("Unlock DML target", rdd:Alias)
-                    ENDIF
-                CATCH cleanup AS Exception
-                    IF writeFailure != NULL
-                        THROW AggregateException{"DML write and unlock failed", writeFailure, cleanup}
-                    ENDIF
-                    THROW
-                END TRY
+                UnlockWrittenRecord(rdd, record, writeFailure)
             ENDIF
         END TRY
         RETURN
 
+    PRIVATE STATIC METHOD UnlockWrittenRecord(rdd AS IRdd, record AS DWORD, writeFailure AS Exception) AS VOID
+        TRY
+            IF !rdd:UnLock(record)
+                SqlWorkarea.ThrowRddError("Unlock DML target", rdd:Alias)
+            ENDIF
+        CATCH cleanup AS Exception
+            IF writeFailure != NULL
+                THROW AggregateException{"DML write and unlock failed", writeFailure, cleanup}
+            ENDIF
+            THROW
+        END TRY
+        RETURN
+
+    INTERNAL STATIC METHOD CheckWriteTarget(rdd AS IRdd, expectedRecord := 0 AS LONG) AS VOID
+        IF rdd:Area == 0 .OR. !Object.ReferenceEquals(RuntimeState.Workareas:GetRDD(rdd:Area), rdd) .OR. ;
+            (expectedRecord > 0 .AND. rdd:RecNo != expectedRecord)
+            THROW Error{"SQL write target changed during evaluation"}
+        ENDIF
+        SqlWorkarea.SelectAreaFast(rdd:Area)
+        RETURN
+
     PRIVATE STATIC METHOD PositionDmlTarget(targetRdd AS IRdd, targetRecord AS LONG) AS VOID
-        SqlWorkarea.SelectAreaFast(targetRdd:Area)
+        CheckWriteTarget(targetRdd)
         IF (LONG)targetRdd:RecNo != targetRecord
             SqlWorkarea.GoToChecked(targetRdd, (DWORD)targetRecord)
         ENDIF
@@ -406,7 +425,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             PrepareSubqueryExpression(whereClause, plan:OuterScope, SqlSubqueryPreparationMode.RefreshCorrelated, ;
                 plan:SubqueryResults)
         ENDIF
-        RETURN plan:WherePlan:Evaluate() == SqlTriState.True
+        VAR matches := plan:WherePlan:Evaluate() == SqlTriState.True
+        CheckWriteTarget(targetRdd)
+        RETURN matches
 
 END CLASS
 END NAMESPACE

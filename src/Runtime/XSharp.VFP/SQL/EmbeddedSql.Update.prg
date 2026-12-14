@@ -9,11 +9,13 @@ USING XSharp.Data.Query
 USING XSharp.Internal
 USING XSharp.Parsers
 USING XSharp.RDD
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.VFP
 
 INTERNAL CLASS SqlUpdateAssignment
     INTERNAL ColumnName AS STRING
+    INTERNAL Field AS RddFieldInfo
     INTERNAL Expression AS SqlExpressionContext
     INTERNAL Evaluator AS CODEBLOCK
     INTERNAL ValuePlan AS SqlExpressionPlan
@@ -47,6 +49,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 OUT VAR executionContext, OUT VAR outerRuntimeState, OUT VAR aliases, OUT VAR sourceRows)
 
             VAR updatePlan := PrepareUpdatePlan(updateContext, targetInfo:TargetArea, aliases, outerRuntimeState?:NullExtendedTables)
+            CheckWriteTarget(targetInfo:Target)
             LOCAL updatedCount AS LONG
             IF executionContext == NULL
                 updatedCount := ApplySingleTableUpdate(updateContext:WhereClause, targetInfo:TargetArea, aliases, updatePlan)
@@ -108,9 +111,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             assignment:Expression := expression
             assignment:HasSubquery := analysis:ContainsSubquery
             plan:CanUseBitmap := plan:CanUseBitmap .AND. !analysis:ContainsPotentiallyVolatileOperation
-            IF FieldPos(assignment:ColumnName) == 0
+            VAR pos := FieldPos(assignment:ColumnName)
+            IF pos == 0
                 THROW Error{"UPDATE target column not found: " + assignment:ColumnName}
             ENDIF
+            assignment:Field := RuntimeState.Workareas:CurrentWorkarea:GetField((INT)pos)
             IF assignment:HasSubquery
                 ValidateNestedSubqueries(expression, outerScope)
                 setSubqueryCount += analysis:SubqueryCount
@@ -149,7 +154,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL recordNumber := 0 AS LONG
         DO WHILE NextVisibleTarget(targetRdd, candidates, recordCount, respectDeleted, REF recordNumber)
             IF EvaluateDmlWhere(targetRdd, recordNumber, whereClause, plan)
-                SqlWorkarea.SelectAreaFast(targetRdd:Area)
+                PositionDmlTarget(targetRdd, recordNumber)
                 ApplyUpdateAssignments(targetRdd, plan)
                 updatedCount++
             ENDIF
@@ -188,6 +193,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN updatedCount
 
     PRIVATE STATIC METHOD ApplyUpdateAssignments(targetRdd AS IRdd, plan AS SqlUpdatePlan) AS VOID
+        VAR record := (LONG)targetRdd:RecNo
         WriteDmlRecord(targetRdd, { =>
             FOREACH VAR assignment IN plan:Assignments
                 LOCAL value AS USUAL
@@ -200,7 +206,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ELSE
                     value := assignment:Evaluator:Eval()
                 ENDIF
-                __FieldSet(assignment:ColumnName, value)
+                CheckWriteTarget(targetRdd, record)
+                VAR converted := SingleAssignmentValue(assignment:Field, value)
+                __FieldSet(assignment:ColumnName, USUAL{converted})
+                CheckWriteTarget(targetRdd, record)
             NEXT
         })
         RETURN

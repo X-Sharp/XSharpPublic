@@ -170,6 +170,7 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL ColumnFieldTypes AS STRING[]
     INTERNAL TempPath AS STRING
     INTERNAL SelfReplacing AS LOGIC
+    INTERNAL OriginalTarget AS IRdd
     INTERNAL ExistingResultArea AS DWORD
     INTERNAL FieldList AS SqlFieldDefinition[]
     INTERNAL Projections AS List<SqlSelectProjection>
@@ -430,8 +431,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         outerScope := NULL AS SqlCorrelationScope, ;
         resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
-        LOCAL target := IIF(String.IsNullOrEmpty(selectCtx:TargetCursor), "QUERYRESULT", AllTrim(selectCtx:TargetCursor)) AS STRING
-        LOCAL targetAlreadyOpen := Used(target) AS LOGIC
         VAR derivedScope := SqlDerivedTableScope{selectCtx}
         // Unordered TOP is an X# extension that stops on the last returned row.
         VAR stopOnMatch := (selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)) .AND. ;
@@ -450,12 +449,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ExecuteSelectCore(selectCtx, outerJoinState, existsOnly, sourceWorkAreaScope, outerScope, resolvedLongFieldNames)
         CATCH failure AS Exception
             statementFailure := failure
-            IF !targetAlreadyOpen
-                VAR targetRdd := SqlWorkarea.TryGetRdd(target)
-                IF targetRdd != NULL
-                    RuntimeState.Workareas:CloseArea(targetRdd:Area)
-                ENDIF
-            ENDIF
             areaScope:Restore()
             THROW
         FINALLY
@@ -508,9 +501,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             resultTable := AllTrim(selectCtx:TargetCursor)
         ENDIF
 
+        VAR originalTarget := SqlWorkarea.TryGetRdd(resultTable)
         LOCAL selfReplacing := IsSourceTableName(tableNames, resultTable) AS LOGIC
         LOCAL writeAlias := IIF(selfReplacing, SqlTemporaryNames.NewAlias("SELF"), resultTable) AS STRING
         LOCAL outputPlan := NULL AS SqlSelectOutputPlan
+        LOCAL executionFailure := NULL AS Exception
 
         TRY
             IF existsOnly
@@ -570,6 +565,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             outputPlan := PrepareSelectOutputPlan(selectCtx, resultTable, writeAlias, ;
                 selfReplacing, fieldList, projections, ;
                 aggregateMode, expressionEvaluationContext, orderNeedsRefresh)
+            outputPlan:OriginalTarget := originalTarget
             IF !outputPlan:HasDynamicProjections
                 CreateSelectOutputCursor(outputPlan)
             ENDIF
@@ -601,21 +597,28 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             MaterializeSelectRows(executionState)
             FinalizeSelectExecution(executionState)
-        CATCH AS Exception
+        CATCH failure AS Exception
+            executionFailure := failure
             IF outputPlan != NULL .AND. outputPlan:CursorCreated
-                // VFP closes an INTO CURSOR target when execution fails after
-                // replacement has started. Also remove the partial result files.
-                SqlTableFiles.CloseAndDeleteCursor(writeAlias, outputPlan:TempPath)
+                // VFP closes the target once replacement has started.
+                LOCAL errors := NULL AS List<Exception>
+                TRY
+                    SqlTableFiles.CloseAndDeleteCursor(outputPlan:WriteAlias, outputPlan:TempPath)
+                CATCH cleanup AS Exception
+                    RecordCleanupFailure(REF errors, cleanup)
+                END TRY
                 IF selfReplacing
-                    VAR targetRdd := SqlWorkarea.TryGetRdd(resultTable)
-                    IF targetRdd != NULL
-                        RuntimeState.Workareas:CloseArea(targetRdd:Area)
-                    ENDIF
+                    TRY
+                        SqlTableFiles.CloseOwned(outputPlan:OriginalTarget)
+                    CATCH cleanup AS Exception
+                        RecordCleanupFailure(REF errors, cleanup)
+                    END TRY
                 ENDIF
+                ThrowCleanupFailures(errors, failure)
             ENDIF
             THROW
         FINALLY
-            sourceSet:CloseNewlyOpenedSources()
+            sourceSet:CloseNewlyOpenedSources(executionFailure)
         END TRY
         RETURN
 

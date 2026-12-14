@@ -527,28 +527,17 @@ INTERNAL CLASS SqlSelectSourceSet
             SELF:TableNames:Add(tableName)
             RETURN
         ENDIF
-        LOCAL openedAlias := tableName AS STRING
-        TRY
-            IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT openedAlias)
-                THROW Error{"Could not open table: " + tableName}
-            ENDIF
-        FINALLY
-            VAR rdd := SqlWorkarea.TryGetRdd(openedAlias)
-            IF rdd != NULL
-                SELF:_openedAreas:Add(rdd)
-            ENDIF
-        END TRY
+        IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT VAR openedAlias, OUT VAR owned)
+            THROW Error{"Could not open table: " + tableName}
+        ENDIF
+        IF owned
+            SELF:_openedAreas:Add(SqlWorkarea.GetRddRequired(openedAlias, "SELECT source"))
+        ENDIF
         SELF:TableNames:Add(openedAlias)
         RETURN
 
-    INTERNAL METHOD CloseNewlyOpenedSources() AS VOID
-        FOR LOCAL i := SELF:_openedAreas:Count - 1 AS INT DOWNTO 0
-            VAR rdd := SELF:_openedAreas[i]
-            IF rdd:Area > 0 .AND. Object.ReferenceEquals(RuntimeState.Workareas:GetRDD(rdd:Area), rdd)
-                RuntimeState.Workareas:CloseArea(rdd:Area)
-            ENDIF
-        NEXT
-        SELF:_openedAreas:Clear()
+    INTERNAL METHOD CloseNewlyOpenedSources(statementFailure := NULL AS Exception) AS VOID
+        SqlTableFiles.CloseSources(SELF:_openedAreas, statementFailure)
         RETURN
 END CLASS
 

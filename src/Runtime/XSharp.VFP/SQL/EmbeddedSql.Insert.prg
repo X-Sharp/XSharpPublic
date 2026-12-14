@@ -101,7 +101,7 @@ FUNCTION __SqlInsertFromArray(sTable AS STRING, aValues AS ARRAY) AS LOGIC
     CATCH ex AS Exception
         // NULL rejection counts only completed rows. Key and CHECK failures count the attempt.
         IF insertedCount > 0
-            targetRdd:GoTo(0)
+            FoxEmbeddedSQL.PositionRejectedInsert(targetRdd, ex)
             VAR rejectedNull := ex IS Error VAR err .AND. err:SubCode == 1581u
             FoxEmbeddedSQL.SetSqlTally(IIF(rejectedNull, insertedCount - 1, insertedCount))
         ENDIF
@@ -136,7 +136,7 @@ FUNCTION __SqlInsertValues(sTable AS STRING, aFields AS ARRAY, aValues AS ARRAY)
 FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, sSelect AS STRING) AS LOGIC
     USING VAR areaScope := SqlWorkAreaScope.Capture()
     LOCAL resultAlias := "" AS STRING
-    LOCAL resultPath := "" AS STRING
+    VAR sourceCursor := SqlOwnedCursor{}
     // Preserve both previous counters until a result count or insert count applies.
     LOCAL tally := -1 AS LONG
 
@@ -163,7 +163,7 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         IF resultRdd == NULL
             THROW Error{"INSERT SELECT did not produce a result cursor"}
         ENDIF
-        resultPath := (STRING)resultRdd:Info(DBI_FULLPATH, NULL)
+        sourceCursor := SqlOwnedCursor{resultRdd}
 
         LOCAL resultColumnCount := resultRdd:FieldCount AS LONG
         LOCAL rowCount := (LONG)resultRdd:RecCount AS LONG
@@ -223,9 +223,7 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         ELSE
             previousTally:Restore()
         ENDIF
-        IF !String.IsNullOrEmpty(resultAlias)
-            SqlTableFiles.CloseAndDeleteCursor(resultAlias, resultPath)
-        ENDIF
+        sourceCursor:Close()
     END TRY
 
 BEGIN NAMESPACE XSharp.VFP
@@ -310,10 +308,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN failure
 
     INTERNAL STATIC METHOD AppendSingleRow(rdd AS IRdd, values AS Dictionary<INT,USUAL>) AS VOID
+        CheckWriteTarget(rdd)
         LOCAL supplied := { pos => values:ContainsKey(pos) } AS Predicate<INT>
         IF rdd IS IVfpValidatedAppend VAR staged
             RuntimeState.LastRddError := NULL
-            VAR ok := staged:AppendValidatedValues(supplied, { pos => SingleInsertValue(rdd:GetField(pos), values[pos]) })
+            VAR ok := staged:AppendValidatedValues(supplied, { pos => SingleAssignmentValue(rdd:GetField(pos), values[pos]) })
             FinishInsert(rdd, ok, TRUE)
             RETURN
         ENDIF
@@ -323,11 +322,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         TRY
             FOR LOCAL pos := 1 AS INT TO converted:Length
                 IF values:TryGetValue(pos, OUT VAR raw)
-                    converted[pos] := SingleInsertValue(rdd:GetField(pos), raw)
+                    converted[pos] := SingleAssignmentValue(rdd:GetField(pos), raw)
                 ENDIF
             NEXT
         CATCH ex AS Error WHEN ex:SubCode == 9u .OR. ex:SubCode == 1581u
-            rdd:GoTo(0)
+            PositionRejectedInsert(rdd, ex)
             THROW
         END TRY
         AppendInsertRow(rdd, supplied, { =>
@@ -337,7 +336,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         }, TRUE)
         RETURN
 
-    PRIVATE STATIC METHOD SingleInsertValue(fieldInfo AS RddFieldInfo, value AS USUAL) AS OBJECT
+    PRIVATE STATIC METHOD SingleAssignmentValue(fieldInfo AS RddFieldInfo, value AS USUAL) AS OBJECT
         IF value:IsNull .OR. IsNil(value)
             RETURN CheckInsertNull(fieldInfo, NULL)
         ENDIF
@@ -381,13 +380,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN (OBJECT)ConvertForField(fieldInfo, value)
 
+    INTERNAL STATIC METHOD PositionRejectedInsert(rdd AS IRdd, failure AS Exception) AS VOID
+        TRY
+            CheckWriteTarget(rdd)
+            SqlWorkarea.GoToChecked(rdd, 0)
+        CATCH cleanup AS Exception
+            THROW AggregateException{"INSERT rejection and positioning failed", failure, cleanup}
+        END TRY
+        RETURN
+
     PRIVATE STATIC METHOD FinishInsert(rdd AS IRdd, ok AS LOGIC, singleRow AS LOGIC) AS VOID
         IF !ok
             VAR failure := RuntimeState.LastRddError
             IF singleRow .AND. failure IS Error VAR err .AND. ;
                     (err:SubCode == 9u .OR. err:SubCode == 1581u .OR. err:SubCode == 1884u .OR. ;
                     err:SubCode == 1582u .OR. err:SubCode == 1583u)
-                rdd:GoTo(0)
+                PositionRejectedInsert(rdd, failure)
                 RuntimeState.LastRddError := failure
             ENDIF
             SqlWorkarea.ThrowRddError("DbAppend", rdd:Alias)
@@ -399,16 +407,24 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     INTERNAL STATIC METHOD AppendInsertRow(rdd AS IRdd, supplied AS System.Predicate<INT>, assignments AS System.Action, ;
             singleRow := FALSE AS LOGIC) AS VOID
+        CheckWriteTarget(rdd)
         IF rdd IS IDbWriteRules VAR rules
             RuntimeState.LastRddError := NULL
             FinishInsert(rdd, rules:AppendValues(assignments), singleRow)
             RETURN
         ENDIF
-        SqlWorkarea.AppendChecked(rdd, TRUE, supplied)
+        SqlWorkarea.AppendChecked(rdd, FALSE, supplied)
+        VAR appended := rdd:RecNo
+        LOCAL writeFailure := NULL AS Exception
         TRY
             assignments()
+        CATCH failure AS Exception
+            writeFailure := failure
+            THROW
         FINALLY
-            rdd:UnLock(0)
+            IF rdd:Shared
+                UnlockWrittenRecord(rdd, appended, writeFailure)
+            ENDIF
         END TRY
         RETURN
 
@@ -463,6 +479,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN String.Empty
 
     INTERNAL STATIC METHOD AppendArrayRow(rdd AS IRdd, values AS OBJECT[], count AS INT) AS VOID
+        CheckWriteTarget(rdd)
         LOCAL supplied := { pos => pos <= count } AS Predicate<INT>
         IF rdd IS IVfpValidatedAppend VAR staged
             // FROM ARRAY checks NULL after AUTOINC reservation, in field order.

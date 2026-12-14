@@ -174,6 +174,132 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        // VFP 9.0.7423 reserves counters for bad assignments, but not for binding errors.
+        [Theory, InlineData(1), InlineData(2), InlineData(3)];
+        PUBLIC METHOD SingleInsertValidation(mode AS INT) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (seq I AUTOINC NEXTVALUE 10 STEP 2, qty I, note C(5) DEFAULT "ok")
+                INSERT INTO destrows (qty) VALUES (7)
+                VAR dest := RuntimeState.DataSession:CurrentWorkarea
+                XunitAssert.True(MakeTransactable())
+                CREATE CURSOR callerrows (marker I)
+                PRIVATE qty
+                BEGIN TRANSACTION
+                FOR VAR attempt := 1 TO 5
+                    DO CASE
+                    CASE attempt == 1
+                        qty := "42"
+                    CASE attempt == 2
+                        qty := "abc"
+                    CASE attempt == 3
+                        qty := TRUE
+                    CASE attempt == 4
+                        qty := .NULL.
+                    OTHERWISE
+                        qty := -12.6
+                    ENDCASE
+                    VAR item := CreateObject("Empty")
+                    AddProperty(item, "qty", qty)
+                    dest:GoTo(1)
+                    dest:Found := TRUE
+                    _TALLY := 5
+                    RuntimeState.Tally := 9
+                    TRY
+                        DO CASE
+                        CASE mode == 1
+                            INSERT INTO destrows (qty) VALUES (m.qty)
+                        CASE mode == 2
+                            INSERT INTO destrows FROM MEMVAR
+                        OTHERWISE
+                            INSERT INTO destrows FROM NAME item
+                        ENDCASE
+                        XunitAssert.Equal(5, attempt)
+                    CATCH ex AS Error
+                        XunitAssert.True(attempt < 5)
+                        XunitAssert.Equal((DWORD)IIF(attempt == 4, 1581u, 9u), ex:SubCode)
+                        XunitAssert.Equal(1, (INT)dest:RecCount)
+                        XunitAssert.True(dest:EoF)
+                        XunitAssert.False(dest:Found)
+                    END TRY
+                    XunitAssert.Equal(2, (INT)dest:RecNo)
+                    XunitAssert.Equal(5, (INT)_TALLY)
+                    XunitAssert.Equal(9, (INT)RuntimeState.Tally)
+                    XunitAssert.Equal("CALLERROWS", Alias())
+                    XunitAssert.Equal(1, TxnLevel())
+                NEXT
+                SELECT destrows
+                XunitAssert.Equal(20, (INT)FieldGet(1))
+                XunitAssert.Equal(-12, (INT)FieldGet(2))
+                XunitAssert.Equal("ok", AllTrim((STRING)FieldGet(3)))
+                ROLLBACK
+                XunitAssert.Equal(1, (INT)RecCount())
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD InsertValuesBinding() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (seq I AUTOINC, qty I)
+                INSERT INTO destrows (qty) VALUES (1)
+                INSERT INTO destrows (qty) VALUES (2)
+                DbGoTo(1)
+                VAR dest := RuntimeState.DataSession:CurrentWorkarea
+                dest:Found := TRUE
+                XunitAssert.Equal(12u, XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO destrows (bogus) VALUES (2,3)
+                }):SubCode)
+                XunitAssert.Equal(94u, XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO destrows VALUES (1)
+                }):SubCode)
+                XunitAssert.Equal(1230u, XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO destrows (qty) VALUES (1,2)
+                }):SubCode)
+                XunitAssert.Equal(1, (INT)RecNo())
+                XunitAssert.True(dest:Found)
+                INSERT INTO destrows (qty,QTY) VALUES ("bad", 3.9)
+                XunitAssert.Equal(3, (INT)FieldGet(1))
+                XunitAssert.Equal(3, (INT)FieldGet(2))
+                XunitAssert.Equal(9u, XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO destrows (qty,QTY) VALUES (3, "bad")
+                }):SubCode)
+                XunitAssert.Equal(3, (INT)RecCount())
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD InsertValueTypes() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (qty N(8,2), flag L, stamp T, born D, label C(4), note M NULL, price Y)
+                FOREACH VAR name IN <STRING>{"qty","flag","stamp","born","label","note","price"}
+                    VAR bad := IIF(name == "label" .OR. name == "note", (USUAL)123, (USUAL)"12")
+                    VAR failure := XunitAssert.ThrowsAny<Error>({ => __SqlInsertValues("destrows", {name}, {bad}) })
+                    XunitAssert.Equal(9u, failure:SubCode)
+                    XunitAssert.Equal(0, (INT)RecCount())
+                    XunitAssert.True(BoF() .AND. EoF())
+                NEXT
+                VAR dt := DateTime{2025,12,31,14,30,0}
+                INSERT INTO destrows VALUES (1.25, TRUE, DATE{dt}, dt, "abcdef", .NULL., 4.5)
+                XunitAssert.Equal(dt:Date, (DateTime)FieldGet(3))
+                XunitAssert.Equal(DATE{dt}, (DATE)FieldGet(4))
+                XunitAssert.Equal("abcd", (STRING)FieldGet(5))
+                XunitAssert.True(IsNull(FieldGet(6)))
+                XunitAssert.Equal(4.5m, (DECIMAL)(CURRENCY)FieldGet(7))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+        PUBLIC METHOD LegacyInsertValidation(driver AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                XunitAssert.True(DbCreate("legacy.dbf", {{"id","N",8,0},{"label","C",8,0}}, driver, TRUE, "legacy"))
+                XunitAssert.Equal(9u, XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO legacy VALUES (1, 123)
+                }):SubCode)
+                XunitAssert.Equal(0, (INT)RecCount())
+                INSERT INTO legacy VALUES (1, "valid")
+                XunitAssert.Equal(1, (INT)RecCount())
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD SingleInsertFailure() AS VOID
             RunInEmbeddedSqlScope({ =>

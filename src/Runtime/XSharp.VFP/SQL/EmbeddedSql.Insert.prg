@@ -18,27 +18,22 @@ USING System.Linq
 USING System.Text
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlInsertMemVar(sTable AS STRING) AS LOGIC
-    // FoxPro only writes memvars/locals that exist and uses optimistic type conversions.
     USING VAR areaScope := SqlWorkAreaScope.Capture()
     USING VAR previousTally := SqlDmlTally.Capture()
     VAR targetRdd := FoxEmbeddedSQL.OpenInsertTarget(sTable)
     IF targetRdd == NULL
         RETURN FALSE
     ENDIF
-    FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => FoxEmbeddedSQL.TryGetInsertMemVar(targetRdd:GetField(position), OUT VAR _) }, { =>
-        LOCAL nMax := targetRdd:FieldCount AS LONG
-        FOR LOCAL nFld := 1 AS LONG TO nMax
-            VAR fieldInfo := targetRdd:GetField(nFld)
-            IF FoxEmbeddedSQL.TryGetInsertMemVar(fieldInfo, OUT VAR value)
-                FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, nFld, fieldInfo, value, FALSE)
-            ENDIF
-        NEXT
-    }, TRUE)
+    VAR values := Dictionary<INT,USUAL>{}
+    FOR LOCAL pos := 1 AS INT TO targetRdd:FieldCount
+        IF FoxEmbeddedSQL.TryGetInsertMemVar(targetRdd:GetField(pos), OUT VAR value)
+            values[pos] := value
+        ENDIF
+    NEXT
+    FoxEmbeddedSQL.AppendSingleRow(targetRdd, values)
     RETURN Used()
 
 FUNCTION __SqlInsertFromObject(sTable AS STRING, oValues AS OBJECT) AS LOGIC
-    // Enumerates properties from Empty, VFP subclasses, or .NET/X# objects and writes
-    // matching fields using optimistic type conversions.
     IF oValues == NULL_OBJECT
         THROW Error{"INSERT FROM NAME requires a non-null object"}
     ENDIF
@@ -48,32 +43,23 @@ FUNCTION __SqlInsertFromObject(sTable AS STRING, oValues AS OBJECT) AS LOGIC
     IF targetRdd == NULL
         RETURN FALSE
     ENDIF
-    LOCAL propertyNames := NULL AS List<STRING>
-    LOCAL supplied AS System.Predicate<INT>
-    IF oValues IS XSharp.VFP.Empty VAR eValue
-        supplied := { position => eValue:Properties:Any({ prop => targetRdd:FieldIndex(prop:Name) == position }) }
+    VAR values := Dictionary<INT,USUAL>{}
+    IF oValues IS XSharp.VFP.Empty VAR emptyValue
+        FOREACH VAR prop IN emptyValue:Properties
+            VAR pos := targetRdd:FieldIndex(prop:Name)
+            IF pos > 0
+                values[pos] := prop:Value
+            ENDIF
+        NEXT
     ELSE
-        propertyNames := FoxEmbeddedSQL.CollectObjectPropertyNames(oValues)
-        supplied := { position => propertyNames:Any({ name => targetRdd:FieldIndex(name) == position }) }
+        FOREACH VAR propName IN FoxEmbeddedSQL.CollectObjectPropertyNames(oValues)
+            VAR pos := targetRdd:FieldIndex(propName)
+            IF pos > 0
+                values[pos] := IVarGet(oValues, propName)
+            ENDIF
+        NEXT
     ENDIF
-    FoxEmbeddedSQL.AppendInsertRow(targetRdd, supplied, { =>
-        IF oValues IS XSharp.VFP.Empty VAR emptyValue
-            FOREACH VAR prop IN emptyValue:Properties
-                VAR pos := targetRdd:FieldIndex(prop:Name)
-                IF pos > 0
-                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, pos, targetRdd:GetField(pos), prop:Value, FALSE)
-                ENDIF
-            NEXT
-        ELSE
-            FOREACH VAR propName IN propertyNames
-                VAR pos := targetRdd:FieldIndex(propName)
-                IF pos > 0
-                    VAR propValue := IVarGet(oValues, propName)
-                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, pos, targetRdd:GetField(pos), propValue, FALSE)
-                ENDIF
-            NEXT
-        ENDIF
-    }, TRUE)
+    FoxEmbeddedSQL.AppendSingleRow(targetRdd, values)
     RETURN Used()
 
 FUNCTION __SqlInsertFromArray(sTable AS STRING, aValues AS ARRAY) AS LOGIC
@@ -130,26 +116,19 @@ FUNCTION __SqlInsertValues(sTable AS STRING, aFields AS ARRAY, aValues AS ARRAY)
     IF targetRdd == NULL
         RETURN FALSE
     ENDIF
-    LOCAL explicitColumnCount := (LONG)ALen(aFields) AS LONG
-    LOCAL valueCount := (LONG)ALen(aValues) AS LONG
-    IF explicitColumnCount > 0
-        IF valueCount != explicitColumnCount
-            THROW Error{"The number of VALUES does not match the number of INSERT columns"}
-        ENDIF
-    ELSEIF valueCount > targetRdd:FieldCount
-        THROW Error{"Too many values specified for INSERT INTO " + sTable}
-    ELSEIF valueCount < targetRdd:FieldCount
-        THROW Error{"Not enough values specified for INSERT INTO " + sTable}
+    VAR count := IIF(ALen(aFields) > 0, (INT)ALen(aFields), targetRdd:FieldCount)
+    VAR columns := FoxEmbeddedSQL.BindInsertColumns(targetRdd, aFields, count)
+    IF ALen(aValues) != count
+        VAR tooFew := ALen(aValues) < count
+        THROW FoxEmbeddedSQL.InsertError(IIF(tooFew, 94u, 1230u), ;
+            IIF(tooFew, "Not enough", "Too many") + " values specified for INSERT INTO " + sTable)
     ENDIF
-    VAR columns := FoxEmbeddedSQL.BindInsertColumns(targetRdd, aFields, valueCount)
-    VAR suppliedMask := FoxEmbeddedSQL.BuildSuppliedFieldMask(targetRdd:FieldCount, columns)
-
-    FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => position >= 1 .AND. position <= suppliedMask:Length .AND. suppliedMask[position] }, { =>
-        FOR LOCAL i := 1 AS LONG TO valueCount
-            FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, columns[i]:Key, columns[i]:Value, ;
-                aValues[(DWORD)i], TRUE)
-        NEXT
-    }, TRUE)
+    // VFP validates only the last assignment to a repeated column.
+    VAR values := Dictionary<INT,USUAL>{count}
+    FOR LOCAL i := 1 AS INT TO count
+        values[columns[i]:Key] := aValues[(DWORD)i]
+    NEXT
+    FoxEmbeddedSQL.AppendSingleRow(targetRdd, values)
     RETURN TRUE
 
 [NeedsAccessToLocals(FALSE)];
@@ -298,29 +277,114 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 LOCAL name := (STRING)fields[(DWORD)i] AS STRING
                 position := targetRdd:FieldIndex(name)
                 IF position == 0
-                    THROW Error{"INSERT target column not found: " + name}
+                    THROW InsertError(12u, "INSERT target column not found: " + name)
                 ENDIF
             ENDIF
             columns[i] := KeyValuePair<INT,RddFieldInfo>{position, targetRdd:GetField(position)}
         NEXT
         RETURN columns
 
+    INTERNAL STATIC METHOD InsertError(code AS DWORD, message AS STRING) AS Error
+        VAR failure := Error{message}
+        failure:SubCode := code
+        RETURN failure
+
+    INTERNAL STATIC METHOD AppendSingleRow(rdd AS IRdd, values AS Dictionary<INT,USUAL>) AS VOID
+        LOCAL supplied := { pos => values:ContainsKey(pos) } AS Predicate<INT>
+        IF rdd IS IVfpValidatedAppend VAR staged
+            RuntimeState.LastRddError := NULL
+            VAR ok := staged:AppendValidatedValues(supplied, { pos => SingleInsertValue(rdd:GetField(pos), values[pos]) })
+            FinishInsert(rdd, ok, TRUE)
+            RETURN
+        ENDIF
+
+        // Drivers without staged validation must reject bad values before appending.
+        VAR converted := OBJECT[]{rdd:FieldCount}
+        TRY
+            FOR LOCAL pos := 1 AS INT TO converted:Length
+                IF values:TryGetValue(pos, OUT VAR raw)
+                    converted[pos] := SingleInsertValue(rdd:GetField(pos), raw)
+                ENDIF
+            NEXT
+        CATCH ex AS Error WHEN ex:SubCode == 9u .OR. ex:SubCode == 1581u
+            rdd:GoTo(0)
+            THROW
+        END TRY
+        AppendInsertRow(rdd, supplied, { =>
+            FOREACH VAR pos IN values:Keys
+                SqlWorkarea.PutValueChecked(rdd, pos, converted[pos])
+            NEXT
+        }, TRUE)
+        RETURN
+
+    PRIVATE STATIC METHOD SingleInsertValue(fieldInfo AS RddFieldInfo, value AS USUAL) AS OBJECT
+        IF value:IsNull .OR. IsNil(value)
+            IF !fieldInfo:IsNullable
+                THROW InsertError(1581u, "Field does not accept NULL values: " + fieldInfo:Name)
+            ENDIF
+            RETURN NULL
+        ENDIF
+        LOCAL compatible := TRUE AS LOGIC
+        SWITCH fieldInfo:FieldType
+        CASE DbFieldType.Integer
+            IF value:IsNumeric
+                RETURN System.Convert.ToInt32(Math.Truncate(System.Convert.ToDouble(value:Value, CultureInfo.InvariantCulture)))
+            ENDIF
+            compatible := FALSE
+        CASE DbFieldType.Number
+        CASE DbFieldType.Float
+        CASE DbFieldType.Double
+        CASE DbFieldType.Currency
+            compatible := value:IsNumeric
+        CASE DbFieldType.Logic
+            compatible := value:IsLogic
+        CASE DbFieldType.Date
+        CASE DbFieldType.DateTime
+            compatible := value:IsDate .OR. value:IsDateTime
+        CASE DbFieldType.Character
+        CASE DbFieldType.VarChar
+        CASE DbFieldType.Memo
+        CASE DbFieldType.VarBinary
+        CASE DbFieldType.Blob
+            LOCAL bytes := NULL AS BYTE[]
+            IF UsualType(value) == __UsualType.Binary
+                bytes := (BINARY)value
+            ELSEIF value:Value IS BYTE[] VAR rawBytes
+                bytes := rawBytes
+            ELSEIF UsualType(value) != __UsualType.String .AND. UsualType(value) != __UsualType.Memo
+                THROW InsertError(9u, "Data type mismatch for " + fieldInfo:Name)
+            ENDIF
+            IF fieldInfo:FieldType == DbFieldType.Blob .OR. (fieldInfo:FieldType == DbFieldType.Memo .AND. fieldInfo:IsBinary)
+                RETURN IIF(bytes != NULL, bytes, RuntimeState.WinEncoding:GetBytes(value:ToString()))
+            ENDIF
+            RETURN IIF(bytes != NULL, RuntimeState.WinEncoding:GetString(bytes), value:ToString())
+        END SWITCH
+        IF !compatible
+            THROW InsertError(9u, "Data type mismatch for " + fieldInfo:Name)
+        ENDIF
+        RETURN (OBJECT)ConvertForField(fieldInfo, value)
+
+    PRIVATE STATIC METHOD FinishInsert(rdd AS IRdd, ok AS LOGIC, singleRow AS LOGIC) AS VOID
+        IF !ok
+            VAR failure := RuntimeState.LastRddError
+            IF singleRow .AND. failure IS Error VAR err .AND. ;
+                    (err:SubCode == 9u .OR. err:SubCode == 1581u .OR. err:SubCode == 1884u .OR. ;
+                    err:SubCode == 1582u .OR. err:SubCode == 1583u)
+                rdd:GoTo(0)
+                RuntimeState.LastRddError := failure
+            ENDIF
+            SqlWorkarea.ThrowRddError("DbAppend", rdd:Alias)
+        ENDIF
+        IF rdd:Shared .AND. !rdd:UnLock(rdd:RecNo)
+            SqlWorkarea.ThrowRddError("Unlock INSERT", rdd:Alias)
+        ENDIF
+        RETURN
+
     INTERNAL STATIC METHOD AppendInsertRow(rdd AS IRdd, supplied AS System.Predicate<INT>, assignments AS System.Action, ;
             singleRow := FALSE AS LOGIC) AS VOID
         IF rdd IS IDbWriteRules VAR rules
             RuntimeState.LastRddError := NULL
-            IF !rules:AppendValues(assignments)
-                VAR failure := RuntimeState.LastRddError
-                IF singleRow .AND. failure IS Error VAR err .AND. ;
-                        (err:SubCode == 1884u .OR. err:SubCode == 1582u .OR. err:SubCode == 1583u)
-                    rdd:GoTo(0)
-                    RuntimeState.LastRddError := failure
-                ENDIF
-                SqlWorkarea.ThrowRddError("DbAppend", rdd:Alias)
-            ENDIF
-            IF rdd:Shared .AND. !rdd:UnLock(rdd:RecNo)
-                SqlWorkarea.ThrowRddError("Unlock INSERT", rdd:Alias)
-            ENDIF
+            FinishInsert(rdd, rules:AppendValues(assignments), singleRow)
             RETURN
         ENDIF
         SqlWorkarea.AppendChecked(rdd, TRUE, supplied)

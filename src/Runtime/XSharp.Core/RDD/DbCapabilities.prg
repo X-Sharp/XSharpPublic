@@ -21,6 +21,11 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD IsCurrentTag(tagName AS STRING, bagName AS STRING) AS LOGIC
     END INTERFACE
 
+    /// <summary>Request supplied values in field order after reserving AUTOINC counters.</summary>
+    INTERFACE IVfpValidatedAppend
+        METHOD AppendValidatedValues(supplied AS Predicate<INT>, valueAt AS Func<INT,OBJECT>) AS LOGIC
+    END INTERFACE
+
     /// <summary>Explicit FoxPro record-zero locks, independent of automatic append locks.</summary>
     INTERFACE IVfpHeaderLock
         PROPERTY HasExplicitHeaderLock AS LOGIC GET

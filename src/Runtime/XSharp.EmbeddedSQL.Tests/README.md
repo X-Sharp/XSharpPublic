@@ -18,6 +18,8 @@ VFP can return an overflow marker in a cursor cell. X# raises `OverflowException
 
 ## Creating and changing schemas
 
+Use `CREATE TABLE` for DBF files. Embedded SQL does not support the VFP `CREATE DBF` synonym.
+
 `CREATE TABLE` and `CREATE CURSOR` accept `CODEPAGE = n` before the field list or `FROM ARRAY`. The setting applies to the new DBFVFP file. Zero creates an unmarked file. Omit the option to use the current runtime defaults. The array must be two-dimensional with one row per field. Supply name, type, width and decimals, or use the 18-column result of `AFIELDS()` to include nullable and binary flags, field rules, defaults and AUTOINC settings. Indexes and relationships are separate schema objects.
 
 For VFP fields, `AFIELDS()` returns the single-letter type in column 2. Column 5 reports nullability, column 6 reports `NOCPTRANS`, and columns 17 and 18 contain the AUTOINC counter and step. Binary storage alone does not set column 6. X# fields with Unicode, compressed or encrypted flags retain their extended type descriptors, including any other flags.
@@ -75,6 +77,12 @@ In X#, either `SET OPTIMIZE OFF` or the AppContext switch
 `XSharp.VFP.EmbeddedSql.DisableOptimizations` forces a scan without index
 seeks. On a nonempty table the target then ends on the last physical
 record, even when no rows change.
+
+## Single-row INSERT validation
+
+`INSERT VALUES`, `FROM MEMVAR` and `FROM NAME` check field types on all drivers. Convert numeric text explicitly before inserting it into a numeric field. Incompatible values raise error 9 and explicit NULLs in nonnullable fields raise error 1581. Integer fields truncate fractions toward zero.
+
+On DBFVFP, either assignment error consumes the reserved AUTOINC values, adds no row and leaves the target at EOF. Unknown columns and incorrect value counts fail before reservation and leave the target position unchanged.
 
 ## Record position after INSERT SELECT
 

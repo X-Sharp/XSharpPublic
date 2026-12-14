@@ -16,12 +16,13 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD
 /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFVFP/*" />
 [DebuggerDisplay("DBFVFP ({Alias,nq})")];
-PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, IVfpHeaderLock, IDbCatalogLink, IDbWriteRules, IDbTransactableRdd
+PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, IVfpHeaderLock, IVfpValidatedAppend, IDbCatalogLink, IDbWriteRules, IDbTransactableRdd
     PRIVATE CONST VFP_BACKLINKSIZE := 262 AS LONG
     PRIVATE oDbcTable       as DbcTable
     PRIVATE _hasWriteRules AS Nullable<LOGIC>
     PRIVATE _recordRuleProperties AS DatabasePropertyCollection
     PRIVATE _ruleBuffer AS BYTE[]
+    PRIVATE _appendValueAt AS Func<INT,OBJECT>
     PRIVATE _appendValues AS Dictionary<INT,OBJECT>
     PRIVATE _newMemoBlocks AS List<INT>
     PRIVATE _oldMemoBlocks AS HashSet<INT>
@@ -495,8 +496,8 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN SELF:AppendWithTransactionCheckpoint(lReleaseLock, supplied)
 
     PROTECTED OVERRIDE METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
-        IF SELF:_appendValues != NULL .OR. SELF:HasWriteRules
-            RETURN SELF:PrepareCheckedAppend(buffer)
+        IF SELF:_appendValueAt != NULL .OR. SELF:_appendValues != NULL .OR. SELF:HasWriteRules
+            RETURN SELF:PrepareCheckedAppend(buffer, supplied)
         ENDIF
         IF SELF:_defaultColumns == NULL
             SELF:_defaultColumns := SELF:_Fields:OfType<DbfColumn>():Where({ column => ;
@@ -587,10 +588,23 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         RETURN SELF:AppendWithTransactionCheckpoint(lReleaseLock, NULL)
 
-    PUBLIC METHOD AppendValues(assignments AS System.Action) AS LOGIC
-        IF SELF:_ruleBuffer != NULL .OR. SELF:_appendValues != NULL
+    PUBLIC METHOD AppendValidatedValues(supplied AS Predicate<INT>, valueAt AS Func<INT,OBJECT>) AS LOGIC
+        SELF:CheckAppendRecursion()
+        SELF:_appendValueAt := valueAt
+        TRY
+            RETURN SELF:AppendWithSuppliedFields(FALSE, supplied)
+        FINALLY
+            SELF:_appendValueAt := NULL
+        END TRY
+
+    PRIVATE METHOD CheckAppendRecursion() AS VOID
+        IF SELF:_ruleBuffer != NULL .OR. SELF:_appendValues != NULL .OR. SELF:_appendValueAt != NULL
             THROW Error{"Recursive append in a CHECK rule"}
         ENDIF
+        RETURN
+
+    PUBLIC METHOD AppendValues(assignments AS System.Action) AS LOGIC
+        SELF:CheckAppendRecursion()
         SELF:_appendValues := Dictionary<INT,OBJECT>{}
         TRY
             assignments()
@@ -599,12 +613,14 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             SELF:_appendValues := NULL
         END TRY
 
-    PRIVATE METHOD PrepareCheckedAppend(buffer AS BYTE[]) AS BYTE[]
+    PRIVATE METHOD PrepareCheckedAppend(buffer AS BYTE[], supplied AS Predicate<INT>) AS BYTE[]
         SELF:_ruleBuffer := (BYTE[])buffer:Clone()
         TRY
             FOR LOCAL index := 1 AS INT TO SELF:FieldCount
                 VAR column := (DbfColumn)SELF:_Fields[index - 1]
-                IF SELF:_appendValues != NULL .AND. SELF:_appendValues:TryGetValue(index, OUT VAR value)
+                IF SELF:_appendValueAt != NULL .AND. supplied:Invoke(index)
+                    SELF:StageRuleValue(column, SELF:_appendValueAt:Invoke(index))
+                ELSEIF SELF:_appendValues != NULL .AND. SELF:_appendValues:TryGetValue(index, OUT VAR value)
                     SELF:StageRuleValue(column, value)
                 ELSEIF !(column IS DbfAutoIncrementColumn) .AND. !String.IsNullOrWhiteSpace(column:DefaultValue)
                     SELF:StageRuleValue(column, SELF:EvalRuleExpression(column:DefaultValue))

@@ -84,6 +84,21 @@ record, even when no rows change.
 
 On DBFVFP, either assignment error consumes the reserved AUTOINC values, adds no row and leaves the target at EOF. Unknown columns and incorrect value counts fail before reservation and leave the target position unchanged.
 
+## INSERT SELECT and FROM ARRAY conversions
+
+Both forms preserve explicit NULLs in nullable fields and apply defaults
+to omitted fields. A NULL in a nonnullable field raises error 1581, even
+when that field has a default. On error 1581, both forms set `_TALLY`
+to the number of successful inserts. On DBFVFP, the rejected row in
+INSERT SELECT preserves FOUND() and leaves the next AUTOINC value
+available. FROM ARRAY clears FOUND() and consumes that value.
+If the target is empty, X# keeps both BOF() and EOF() true after this
+error. VFP 9 clears BOF().
+
+For Integer fields, X# keeps its existing rounding to the nearest integer
+with midpoints away from zero. For example, 12.6 and -12.6 become 13
+and -13. VFP 9 truncates them to 12 and -12.
+
 ## Record position after INSERT SELECT
 
 After validating the target columns, INSERT SELECT positions a nonempty
@@ -115,7 +130,8 @@ VFP process produced error 130 for both UPDATE and DELETE.
 |---|---|---|
 | UPDATE or DELETE during a write | Previous value | Failing row |
 | INSERT SELECT | Rows inserted | Last successful insert or the last existing record if the first row is rejected by a constraint |
-| INSERT FROM ARRAY | Rows attempted, including the rejected row | EOF |
+| INSERT FROM ARRAY with a NULL violation | Rows inserted | EOF |
+| INSERT FROM ARRAY with a duplicate key | Rows attempted, including the rejected row | EOF |
 | INSERT VALUES, FROM MEMVAR or FROM NAME with a duplicate key | Previous value | EOF |
 
 DBFVFP stages SQL field assignments together even on tables without

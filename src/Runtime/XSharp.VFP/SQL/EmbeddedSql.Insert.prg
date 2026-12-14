@@ -79,6 +79,7 @@ FUNCTION __SqlInsertFromArray(sTable AS STRING, aValues AS ARRAY) AS LOGIC
         VAR matrix := aValues ASTYPE __FoxArray
         VAR rectangular := matrix != NULL .AND. matrix:MultiDimensional
         VAR nested := !rectangular .AND. ALen(aValues) > 0 .AND. IsArray(aValues[1])
+        VAR converted := OBJECT[]{fieldCount}
         VAR rows := IIF(rectangular, matrix:Rows, IIF(nested, (INT)ALen(aValues), 1))
         FOR LOCAL row := 1 AS INT TO rows
             LOCAL values := aValues AS ARRAY
@@ -91,18 +92,18 @@ FUNCTION __SqlInsertFromArray(sTable AS STRING, aValues AS ARRAY) AS LOGIC
             ENDIF
             VAR count := Math.Min(fieldCount, IIF(rectangular, matrix:Columns, (INT)ALen(values)))
             insertedCount++
-            FoxEmbeddedSQL.AppendInsertRow(targetRdd, { position => position <= count }, { =>
-                FOR LOCAL col := 1 AS INT TO count
-                    VAR value := IIF(rectangular, matrix[row, col], values[(DWORD)col])
-                    FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, col, targetRdd:GetField(col), value, FALSE)
-                NEXT
-            })
+            FOR LOCAL col := 1 AS INT TO count
+                VAR value := IIF(rectangular, matrix[row, col], values[(DWORD)col])
+                converted[col] := FoxEmbeddedSQL.BatchInsertValue(targetRdd:GetField(col), value)
+            NEXT
+            FoxEmbeddedSQL.AppendArrayRow(targetRdd, converted, count)
         NEXT
-    CATCH
-        // VFP counts the attempted array row and leaves the target at EOF.
+    CATCH ex AS Exception
+        // NULL rejection counts only completed rows. Key and CHECK failures count the attempt.
         IF insertedCount > 0
             targetRdd:GoTo(0)
-            FoxEmbeddedSQL.SetSqlTally(insertedCount)
+            VAR rejectedNull := ex IS Error VAR err .AND. err:SubCode == 1581u
+            FoxEmbeddedSQL.SetSqlTally(IIF(rejectedNull, insertedCount - 1, insertedCount))
         ENDIF
         THROW
     END TRY
@@ -179,17 +180,19 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         ENDIF
         inserting := TRUE
         IF rowCount > 0
-            LOCAL values := USUAL[]{resultColumnCount} AS USUAL[]
+            VAR values := OBJECT[]{resultColumnCount}
             SqlWorkarea.GoTopChecked(resultRdd)
             FOR LOCAL rowIndex := 1 AS LONG TO rowCount
                 FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
-                    values[columnIndex] := USUAL{resultRdd:GetValue(columnIndex)}
+                    // INSERT SELECT rejects NULL before the append reserves AUTOINC values.
+                    VAR fieldInfo := columns[columnIndex]:Value
+                    VAR value := FoxEmbeddedSQL.BatchInsertValue(fieldInfo, USUAL{resultRdd:GetValue(columnIndex)})
+                    values[columnIndex] := FoxEmbeddedSQL.CheckInsertNull(fieldInfo, value)
                 NEXT
 
                 FoxEmbeddedSQL.AppendInsertRow(targetRdd, suppliedPredicate, { =>
                     FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
-                        FoxEmbeddedSQL.WriteInsertFieldValue(targetRdd, columns[columnIndex]:Key, ;
-                            columns[columnIndex]:Value, values[columnIndex], TRUE)
+                        SqlWorkarea.PutValueChecked(targetRdd, columns[columnIndex]:Key, values[columnIndex])
                     NEXT
                 })
                 insertedCount++
@@ -319,10 +322,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     PRIVATE STATIC METHOD SingleInsertValue(fieldInfo AS RddFieldInfo, value AS USUAL) AS OBJECT
         IF value:IsNull .OR. IsNil(value)
-            IF !fieldInfo:IsNullable
-                THROW InsertError(1581u, "Field does not accept NULL values: " + fieldInfo:Name)
-            ENDIF
-            RETURN NULL
+            RETURN CheckInsertNull(fieldInfo, NULL)
         ENDIF
         LOCAL compatible := TRUE AS LOGIC
         SWITCH fieldInfo:FieldType
@@ -395,14 +395,35 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
         RETURN
 
-    INTERNAL STATIC METHOD WriteInsertFieldValue(targetRdd AS IRdd, fieldPos AS INT, ;
-        fieldInfo AS RddFieldInfo, rawValue AS USUAL, preserveNullConstraint := FALSE AS LOGIC) AS VOID
-        IF preserveNullConstraint .AND. rawValue:IsNull
-            SqlWorkarea.PutValueChecked(targetRdd, fieldPos, NULL)
+    INTERNAL STATIC METHOD CheckInsertNull(fieldInfo AS RddFieldInfo, value AS OBJECT) AS OBJECT
+        IF value == NULL .AND. !fieldInfo:IsNullable
+            THROW InsertError(1581u, "Field does not accept NULL values: " + fieldInfo:Name)
+        ENDIF
+        RETURN value
+
+    INTERNAL STATIC METHOD BatchInsertValue(fieldInfo AS RddFieldInfo, value AS USUAL) AS OBJECT
+        IF value:IsNull .OR. IsNil(value)
+            RETURN NULL
+        ENDIF
+        RETURN (OBJECT)ConvertForField(fieldInfo, value)
+
+    INTERNAL STATIC METHOD AppendArrayRow(rdd AS IRdd, values AS OBJECT[], count AS INT) AS VOID
+        LOCAL supplied := { pos => pos <= count } AS Predicate<INT>
+        IF rdd IS IVfpValidatedAppend VAR staged
+            // FROM ARRAY checks NULL after AUTOINC reservation, in field order.
+            RuntimeState.LastRddError := NULL
+            VAR ok := staged:AppendValidatedValues(supplied, { pos => CheckInsertNull(rdd:GetField(pos), values[pos]) })
+            FinishInsert(rdd, ok, FALSE)
             RETURN
         ENDIF
-        VAR converted := ConvertForField(fieldInfo, rawValue)
-        SqlWorkarea.PutValueChecked(targetRdd, fieldPos, IIF(converted:IsNull, NULL, (OBJECT)converted))
+        FOR LOCAL pos := 1 AS INT TO count
+            CheckInsertNull(rdd:GetField(pos), values[pos])
+        NEXT
+        AppendInsertRow(rdd, supplied, { =>
+            FOR LOCAL pos := 1 AS INT TO count
+                SqlWorkarea.PutValueChecked(rdd, pos, values[pos])
+            NEXT
+        })
         RETURN
 
     INTERNAL STATIC METHOD CollectObjectPropertyNames(oValues AS OBJECT) AS List<STRING>

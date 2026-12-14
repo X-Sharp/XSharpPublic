@@ -181,6 +181,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF expression == NULL
             THROW Error{"Invalid CHECK expression: " + source}
         ENDIF
+        RETURN CompileCheckPredicate(expression)
+
+    PRIVATE STATIC METHOD CompileCheckPredicate(expression AS SqlExpressionContext) AS Func<OBJECT>
         VAR rdd := RuntimeState.Workareas:CurrentWorkarea
         VAR aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
         aliases:Add(rdd:Alias, rdd:Alias)

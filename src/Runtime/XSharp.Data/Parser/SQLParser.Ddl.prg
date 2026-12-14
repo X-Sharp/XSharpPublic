@@ -12,6 +12,14 @@ using XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
 PARTIAL CLASS SQLParser
+    PRIVATE METHOD ParseDdlExpression() AS SqlExpressionContext
+        TRY
+            RETURN SELF:ParseExpressionContext()
+        CATCH failure AS ArgumentException
+            SELF:SetError(failure:Message, SELF:Lt1)
+            RETURN NULL
+        END TRY
+
     METHOD ParseConstraints(token AS XToken, table AS FoxCreateTableContext, altering := FALSE AS LOGIC) AS LOGIC
         // Consume table-level PRIMARY KEY / UNIQUE / FOREIGN KEY / REFERENCES
         // constraints cleanly so ParseCreateCursorTable always advances.
@@ -21,7 +29,7 @@ PARTIAL CLASS SQLParser
                 SELF:SetError("Expected KEY after PRIMARY", SELF:Lt1)
                 RETURN FALSE
             ENDIF
-            VAR keyExpr := SELF:ParseExpressionContext()
+            VAR keyExpr := SELF:ParseDdlExpression()
             IF keyExpr == NULL
                 SELF:SetError("Expected key expression after PRIMARY KEY", SELF:Lt1)
                 RETURN FALSE
@@ -52,7 +60,7 @@ PARTIAL CLASS SQLParser
             ENDIF
             VAR key := FoxKeyContext{}
             IF !altering .OR. SELF:IdentifierTokenType(1, XTokenType.TAG) != XTokenType.TAG
-                VAR fkExpr := SELF:ParseExpressionContext()
+                VAR fkExpr := SELF:ParseDdlExpression()
                 IF fkExpr == NULL
                     SELF:SetError("Expected key expression after FOREIGN KEY", SELF:Lt1)
                     RETURN FALSE
@@ -78,7 +86,7 @@ PARTIAL CLASS SQLParser
                 SELF:SetError("Expected REFERENCES in FOREIGN KEY constraint", SELF:Lt1)
                 RETURN FALSE
             ENDIF
-            IF !SELF:ParseTableName(OUT VAR parent)
+            IF !SELF:ParseTableName(OUT VAR parent) .OR. String.IsNullOrWhiteSpace(parent)
                 SELF:SetError("Expected referenced table name after REFERENCES", SELF:Lt1)
                 RETURN FALSE
             ENDIF
@@ -90,6 +98,10 @@ PARTIAL CLASS SQLParser
                 ENDIF
                 key:ParentTag := parentTag:Text
             ENDIF
+            IF String.IsNullOrEmpty(key:Expression) .AND. (key:NoDup .OR. key:Collation != NULL)
+                SELF:SetError("Cannot redefine an existing foreign key tag without an expression")
+                RETURN FALSE
+            ENDIF
             table:Keys:Add(key)
             RETURN TRUE
         ENDIF
@@ -98,7 +110,7 @@ PARTIAL CLASS SQLParser
 
     PRIVATE METHOD ParseAlterFilter(key AS FoxKeyContext) AS LOGIC
         IF SELF:TryPromote(OUT VAR _, XTokenType.FOR)
-            key:FilterExpression := SELF:ParseExpressionContext()?:ToString()
+            key:FilterExpression := SELF:ParseDdlExpression()?:ToString()
             RETURN !String.IsNullOrEmpty(key:FilterExpression)
         ENDIF
         RETURN TRUE
@@ -106,11 +118,12 @@ PARTIAL CLASS SQLParser
     PRIVATE METHOD ParseKeyCollation(collation OUT STRING) AS LOGIC
         collation := NULL
         IF SELF:Expect(XTokenType.COLLATE)
-            IF SELF:Eoi() .OR. SELF:Matches(XTokenType.COMMA) .OR. SELF:Matches(XTokenType.RPAREN)
+            IF !SELF:Matches(XTokenType.ID) .AND. !SELF:Matches(XTokenType.STRING_CONST)
                 SELF:SetError("Expected collation name after COLLATE", SELF:Lt1)
                 RETURN FALSE
             ENDIF
             collation := SELF:ConsumeAndGet():Text:Trim(e"\"'":ToCharArray())
+            RETURN !String.IsNullOrWhiteSpace(collation)
         ENDIF
         RETURN TRUE
 
@@ -249,18 +262,18 @@ PARTIAL CLASS SQLParser
         IF table:Mode == FoxAlterMode.ModifyColumn .AND. !table:ChangeDefault .AND. SELF:Expect(XTokenType.DEFAULT)
             table:ChangeDefault := TRUE
             IF setting
-                field:DefaultValue := SELF:ParseExpressionContext()?:ToString()
+                field:DefaultValue := SELF:ParseDdlExpression()?:ToString()
                 RETURN !String.IsNullOrEmpty(field:DefaultValue)
             ENDIF
         ELSEIF !table:ChangeCheck .AND. SELF:Expect(XTokenType.CHECK)
             table:ChangeCheck := TRUE
             IF setting
-                field:RuleExpression := SELF:ParseExpressionContext()?:ToString()
+                field:RuleExpression := SELF:ParseDdlExpression()?:ToString()
                 IF String.IsNullOrEmpty(field:RuleExpression)
                     RETURN FALSE
                 ENDIF
                 IF SELF:Expect(XTokenType.ERROR)
-                    field:RuleText := SELF:ParseExpressionContext()?:ToString()
+                    field:RuleText := SELF:ParseDdlExpression()?:ToString()
                     RETURN !String.IsNullOrEmpty(field:RuleText)
                 ENDIF
             ENDIF
@@ -367,64 +380,32 @@ PARTIAL CLASS SQLParser
         ENDIF
         IF SELF:Expect(XTokenType.LPAREN)
             // read fields
-            var done := FALSE
-            DO WHILE ! SELF:Matches(XTokenType.RPAREN) .and. ! SELF:Eoi() .and. ! done
-                IF SELF:Matches(XTokenType.CHECK)
+            DO WHILE !SELF:Eoi()
+                IF SELF:Expect(XTokenType.CHECK)
                     IF table:RuleExpression != NULL
                         SELF:SetError("Only one record CHECK rule is allowed", SELF:Lt1)
                         RETURN FALSE
                     ENDIF
-                    SELF:Consume()
-                    table:RuleExpression := SELF:ParseExpressionContext()
-                    IF SELF:Expect(XTokenType.ERROR)
-                        table:RuleText := SELF:ParseExpressionContext():ToString()
+                    table:RuleExpression := SELF:ParseDdlExpression()
+                    IF table:RuleExpression == NULL
+                        RETURN FALSE
                     ENDIF
-                    SELF:Expect(XTokenType.COMMA)
-                    LOOP
-                ENDIF
-                IF SELF:Matches(XTokenType.PRIMARY) .OR. SELF:Matches(XTokenType.UNIQUE)
+                    IF SELF:Expect(XTokenType.ERROR)
+                        table:RuleText := SELF:ParseDdlExpression()?:ToString()
+                        IF String.IsNullOrEmpty(table:RuleText)
+                            RETURN FALSE
+                        ENDIF
+                    ENDIF
+                ELSEIF SELF:Matches(XTokenType.PRIMARY) .OR. SELF:Matches(XTokenType.UNIQUE) .OR. SELF:Matches(XTokenType.FOREIGN)
                     IF !SELF:ParseConstraints(SELF:Lt1, table)
                         RETURN FALSE
                     ENDIF
-                    SELF:Expect(XTokenType.COMMA)
-                    LOOP
+                ELSEIF !SELF:ParseColumn(table:Columns, TRUE)
+                    RETURN FALSE
                 ENDIF
-                if lTable
-                    var Lt := SELF:Lt1
-                    switch La1
-                    case XTokenType.FOREIGN
-                    case XTokenType.PRIMARY
-                    case XTokenType.UNIQUE
-                    case XTokenType.REFERENCES
-                        IF ! SELF:ParseConstraints(Lt, table)
-                            RETURN FALSE
-                        ENDIF
-                        SELF:Expect(XTokenType.COMMA)
-                    case XTokenType.ID
-                        IF ! SELF:ParseColumn(table:Columns,  lTable)
-                            RETURN FALSE
-                        ENDIF
-                        IF SELF:Expect(XTokenType.COMMA)
-                            // Another column
-                            LOOP
-                        endif
-                    case XTokenType.RPAREN
-                        done := true
-                    case XTokenType.COMMA
-                        SELF:Consume()
-                    otherwise
-                        SELF:SetError("Unexpected token in CREATE TABLE column list", SELF:Lt1)
-                        RETURN FALSE
-                    end switch
-                else
-                    IF ! SELF:ParseColumn( table:Columns, lTable)
-                        RETURN FALSE
-                    ENDIF
-                    IF SELF:Expect(XTokenType.COMMA)
-                        // Another column
-                        LOOP
-                    endif
-                endif
+                IF !SELF:Expect(XTokenType.COMMA)
+                    EXIT
+                ENDIF
             ENDDO
             IF !SELF:Expect(XTokenType.RPAREN) .OR. table:Columns:Count == 0
                 SELF:SetError("Expected complete column list")
@@ -470,13 +451,20 @@ PARTIAL CLASS SQLParser
             ENDIF
         next
         foreach var column in table:Columns
-            IF column:IsAutoIncrement .AND. (column:FieldType != DbFieldType.Integer .OR. column:IsNullable)
-                SELF:SetError("AUTOINC requires a nonnullable integer column")
+            IF !SELF:ValidColumnAttributes(column)
                 RETURN FALSE
             ENDIF
             column:Table := table
         next
 
+        RETURN TRUE
+
+    PRIVATE METHOD ValidColumnAttributes(column AS FoxColumnContext) AS LOGIC
+        IF column:IsAutoIncrement .AND. (column:FieldType != DbFieldType.Integer .OR. column:IsNullable .OR. ;
+           column:NextValue == Int32.MinValue .OR. column:StepValue < 1 .OR. column:StepValue > Byte.MaxValue)
+            SELF:SetError("AUTOINC requires a nonnullable integer column")
+            RETURN FALSE
+        ENDIF
         RETURN TRUE
 
     METHOD ParseColumn(oColumns as List<FoxColumnContext>, lTable as LOGIC) AS LOGIC
@@ -533,11 +521,22 @@ PARTIAL CLASS SQLParser
         ELSEIF isDouble
             sqlField:Decimals := (INT)RuntimeState.Decimals
         ENDIF
+        VAR declared := HashSet<XTokenType>{}
         LOCAL done := FALSE AS LOGIC
         lOk := TRUE
         DO WHILE !done .and. ! SELF:Eoi() .and. SELF:La1 != XTokenType.RPAREN .and. SELF:La1 != XTokenType.COMMA
             IF SELF:IdentifierTokenType(1, XTokenType.NOVALIDATE) == XTokenType.NOVALIDATE
                 EXIT
+            ENDIF
+            VAR attribute := SELF:La1
+            IF attribute == XTokenType.NOT
+                attribute := XTokenType.NULL
+            ELSEIF attribute == XTokenType.PRIMARY
+                attribute := XTokenType.UNIQUE
+            ENDIF
+            IF !declared:Add(attribute)
+                SELF:SetError("Duplicate or conflicting column attribute", SELF:Lt1)
+                RETURN FALSE
             ENDIF
             SWITCH SELF:La1
             CASE XTokenType.PRIMARY WHEN SELF:La2 == XTokenType.KEY
@@ -558,17 +557,18 @@ PARTIAL CLASS SQLParser
                 sqlField:Flags |= DBFFieldFlags.Nullable
             CASE XTokenType.CHECK
                 SELF:Consume()
-                // Only when in DBC
-                sqlField:RuleExpression := SELF:ParseExpressionContext():ToString()
+                sqlField:RuleExpression := SELF:ParseDdlExpression()?:ToString()
+                IF String.IsNullOrEmpty(sqlField:RuleExpression)
+                    RETURN FALSE
+                ENDIF
                 IF SELF:Expect(XTokenType.ERROR)
-                    sqlField:RuleText := SELF:ParseExpressionContext():ToString()
+                    sqlField:RuleText := SELF:ParseDdlExpression()?:ToString()
+                    IF String.IsNullOrEmpty(sqlField:RuleText)
+                        RETURN FALSE
+                    ENDIF
                 endif
                 LOOP
             CASE XTokenType.AUTOINC
-                IF sqlField:IsAutoIncrement
-                    SELF:SetError("Duplicate AUTOINC clause")
-                    RETURN FALSE
-                ENDIF
                 SELF:Consume()
                 sqlField:Flags |= DBFFieldFlags.AutoIncrement
                 sqlField:NextValue := 1
@@ -591,9 +591,11 @@ PARTIAL CLASS SQLParser
                 ENDIF
             CASE XTokenType.DEFAULT
                 SELF:Consume()
-                sqlField:DefaultValue := SELF:ParseExpressionContext():ToString()
+                sqlField:DefaultValue := SELF:ParseDdlExpression()?:ToString()
+                IF String.IsNullOrEmpty(sqlField:DefaultValue)
+                    RETURN FALSE
+                ENDIF
             CASE XTokenType.UNIQUE
-                // This should create a unique index on the column
                 SELF:Consume()
                 sqlField:IsUnique := TRUE
                 IF !SELF:ParseKeyCollation(OUT VAR uniqueCollation)
@@ -626,6 +628,9 @@ PARTIAL CLASS SQLParser
             END SWITCH
         ENDDO
         if lOk
+            IF !SELF:ValidColumnAttributes(sqlField)
+                RETURN FALSE
+            ENDIF
             sqlField:Validate()
         endif
         return lOk

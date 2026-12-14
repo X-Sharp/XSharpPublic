@@ -442,6 +442,15 @@ BEGIN NAMESPACE XSharp.RDD
         PUBLIC STATIC METHOD AlterTableRegistration(database AS DbcDatabase, tableName AS STRING, ;
             fieldPosition AS INT, newName AS STRING, updateProperties AS System.Action<DatabasePropertyCollection>, ;
             candidateTag AS STRING, relation AS DatabasePropertyCollection, dropObject AS INT, openResult AS System.Action) AS VOID
+            AlterTableRegistration(database, tableName, fieldPosition, newName, updateProperties, ;
+                candidateTag, relation, dropObject, openResult, NULL, NULL, NULL)
+            RETURN
+
+        PUBLIC STATIC METHOD AlterTableRegistration(database AS DbcDatabase, tableName AS STRING, ;
+            fieldPosition AS INT, newName AS STRING, updateProperties AS System.Action<DatabasePropertyCollection>, ;
+            candidateTag AS STRING, relation AS DatabasePropertyCollection, dropObject AS INT, openResult AS System.Action, ;
+            addedName AS STRING, addedProperties AS DatabasePropertyCollection, ;
+            updateTable AS System.Action<DatabasePropertyCollection>) AS VOID
             VAR callerSession := RuntimeState.Workareas
             RunCatalogChange(database, { catalog, retired =>
                 VAR table := database:FindTable(tableName)
@@ -456,8 +465,16 @@ BEGIN NAMESPACE XSharp.RDD
                     RetireCatalogRecords(catalog, dropObject, retired)
                 ENDIF
                 CoreDb.Select(database:Area, OUT NULL)
-                IF candidateTag != NULL .OR. relation != NULL
+                IF addedName != NULL .OR. candidateTag != NULL .OR. relation != NULL
                     VAR nextId := NextObjectId(catalog)
+                    IF addedName != NULL
+                        _writeRecord(<OBJECT>{nextId, table:ObjectID, DbcObject.NAME_FIELD, addedName}, TRUE)
+                        IF addedProperties != NULL .AND. !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, addedProperties:SaveToMemo())
+                            THROW Error{"Could not register field " + addedName}
+                        ENDIF
+                        CatalogFault?:Invoke("catalog.field", database:FileName)
+                        nextId++
+                    ENDIF
                     IF candidateTag != NULL
                         VAR indexProps := DatabasePropertyCollection{}
                         indexProps:Add(DatabasePropertyType.IsUnique, TRUE)
@@ -465,6 +482,7 @@ BEGIN NAMESPACE XSharp.RDD
                         IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, indexProps:SaveToMemo())
                             THROW Error{"Could not register candidate tag"}
                         ENDIF
+                        CatalogFault?:Invoke("catalog.index", database:FileName)
                         nextId++
                     ENDIF
                     IF relation != NULL
@@ -472,38 +490,19 @@ BEGIN NAMESPACE XSharp.RDD
                         IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, relation:SaveToMemo())
                             THROW Error{"Could not register relation"}
                         ENDIF
+                        CatalogFault?:Invoke("catalog.relation", database:FileName)
                     ENDIF
                 ENDIF
-                LOCAL targetRec := 0u AS DWORD
-                FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
-                    IF !catalog:GoTo(recno)
-                        THROW Error{"Could not read the database catalog"}
-                    ENDIF
-                    IF !catalog:Deleted .AND. (INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) == fieldId
-                        targetRec := recno
-                        EXIT
-                    ENDIF
-                NEXT
-                IF targetRec == 0u
-                    THROW Error{"Could not locate database catalog record for field position " + fieldPosition:ToString()}
-                ENDIF
-                LOCAL oldMemo := catalog:GetValue((INT)DbcObject.POS_PROPERTY) AS OBJECT
-                LOCAL oldBytes := IIF(oldMemo IS BYTE[] VAR b, b, BYTE[]{0}) AS BYTE[]
-                VAR oldName := catalog:GetValue((INT)DbcObject.POS_OBJECTNAME)
-                VAR properties := DatabasePropertyCollection{}
-                IF updateProperties != NULL
-                    properties:FillFromMemo(oldBytes)
-                    updateProperties(properties)
-                ENDIF
+                VAR undo := Stack<System.Action>{}
                 TRY
-                    IF newName != NULL .AND. !catalog:PutValue((INT)DbcObject.POS_OBJECTNAME, (OBJECT)newName)
-                        THROW Error{"Could not rename catalog field"}
+                    IF newName != NULL .OR. updateProperties != NULL
+                        ChangeCatalogProperties(catalog, fieldId, newName, updateProperties, undo, database:FileName)
                     ENDIF
-                    IF updateProperties != NULL .AND. !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, properties:SaveToMemo())
-                        THROW Error{"Could not update database properties"}
+                    IF updateTable != NULL
+                        ChangeCatalogProperties(catalog, table:ObjectID, NULL, updateTable, undo, database:FileName)
                     ENDIF
                     IF !catalog:Flush()
-                        THROW Error{"Could not flush updated database field properties"}
+                        THROW Error{"Could not flush updated database properties"}
                     ENDIF
                     database:Reload()
                     RuntimeState.SetDataSession(callerSession)
@@ -513,22 +512,54 @@ BEGIN NAMESPACE XSharp.RDD
                     RuntimeState.SetDataSession(DbcDataSession)
                     CoreDb.Select(database:Area, OUT NULL)
                     VAR errors := List<Exception>{}
-                    RecoverCatalogStep({ =>
-                        CatalogFault?:Invoke("catalog.property.restore", database:FileName)
-                        IF !catalog:GoTo(targetRec) .OR. ;
-                           (newName != NULL .AND. !catalog:PutValue((INT)DbcObject.POS_OBJECTNAME, oldName)) .OR. ;
-                           (updateProperties != NULL .AND. !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, oldBytes)) .OR. !catalog:Flush()
-                            THROW Error{"Could not restore field properties in " + database:FileName}
-                        ENDIF
-                    }, errors)
+                    FOREACH VAR restore IN undo
+                        RecoverCatalogStep(restore, errors)
+                    NEXT
                     IF errors:Count != 0
                         errors:Insert(0, failure)
-                        THROW AggregateException{"Field recovery failed in " + database:FileName, errors}
+                        THROW AggregateException{"Property recovery failed in " + database:FileName, errors}
                     ENDIF
                     THROW
                 END TRY
             })
             RETURN
+
+        PRIVATE STATIC METHOD ChangeCatalogProperties(catalog AS IRdd, objectId AS INT, newName AS STRING, ;
+            update AS System.Action<DatabasePropertyCollection>, undo AS Stack<System.Action>, path AS STRING) AS VOID
+            FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
+                IF !catalog:GoTo(recno)
+                    THROW Error{"Could not read the database catalog"}
+                ENDIF
+                IF catalog:Deleted .OR. (INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) != objectId
+                    LOOP
+                ENDIF
+                VAR targetRec := recno
+                VAR oldMemo := catalog:GetValue((INT)DbcObject.POS_PROPERTY)
+                LOCAL oldBytes := IIF(oldMemo IS BYTE[] VAR b, b, BYTE[]{0}) AS BYTE[]
+                VAR oldName := catalog:GetValue((INT)DbcObject.POS_OBJECTNAME)
+                VAR properties := DatabasePropertyCollection{}
+                IF update != NULL
+                    properties:FillFromMemo(oldBytes)
+                    update(properties)
+                ENDIF
+                undo:Push({ =>
+                    CatalogFault?:Invoke("catalog.property.restore", path)
+                    IF !catalog:GoTo(targetRec) .OR. ;
+                       (newName != NULL .AND. !catalog:PutValue((INT)DbcObject.POS_OBJECTNAME, oldName)) .OR. ;
+                       (update != NULL .AND. !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, oldBytes)) .OR. !catalog:Flush()
+                        THROW Error{"Could not restore properties in " + path}
+                    ENDIF
+                })
+                IF newName != NULL .AND. !catalog:PutValue((INT)DbcObject.POS_OBJECTNAME, (OBJECT)newName)
+                    THROW Error{"Could not rename catalog field"}
+                ENDIF
+                IF update != NULL .AND. !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, properties:SaveToMemo())
+                    THROW Error{"Could not update database properties"}
+                ENDIF
+                CatalogFault?:Invoke("catalog.properties", path)
+                RETURN
+            NEXT
+            THROW Error{"Could not locate database catalog object " + objectId:ToString()}
 
         PRIVATE STATIC METHOD NextObjectId(catalog AS IRdd) AS INT
             LOCAL nextId := 1 AS INT

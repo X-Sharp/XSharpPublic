@@ -1606,17 +1606,19 @@ CLASS XSharp.CoreDb
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.UseArea_2/*" />
     STATIC METHOD UseArea(lNew AS LOGIC,rddName AS STRING,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC) AS LOGIC
+        RETURN CoreDb.UseArea(lNew, rddName, cName, cAlias, lShare, lReadOnly, NULL, NULL)
+
+    STATIC METHOD UseArea(lNew AS LOGIC,rddName AS STRING,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC, ;
+        restoreCursorSchema AS System.Action<IRdd>, cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL rddType AS Type
         IF ( rddType := CoreDb.RddNameToType( rddName ) ) == NULL
             RddError.PostArgumentError( __FUNCTION__, EDB_RDDNOTFOUND, nameof(cName), 3, <OBJECT>{ rddName } )
         ELSE
-            RETURN CoreDb.UseArea( lNew, rddType, cName, cAlias, lShare, lReadOnly )
+            RETURN CoreDb.UseArea(lNew, rddType, cName, cAlias, lShare, lReadOnly, restoreCursorSchema, cursorCandidateTags)
         ENDIF
         RETURN FALSE
         })
-
-
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.UseArea_3/*" />
     STATIC METHOD UseArea(lNew AS LOGIC,rddType AS System.Type,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC) AS LOGIC

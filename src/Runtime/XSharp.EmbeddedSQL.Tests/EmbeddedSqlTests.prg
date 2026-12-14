@@ -119,6 +119,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD AlterInlineConstraints() AS VOID
+            RunInEmbeddedSqlScope({ => TestAlterInlineConstraints() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD AlterConstraintRegistration() AS VOID
+            RunInEmbeddedSqlScope({ => TestAlterConstraintRegistration() }, FALSE)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD AlterSchemaChanges() AS VOID
             RunInEmbeddedSqlScope({ => TestAlterSchemaChanges() }, FALSE)
             RETURN

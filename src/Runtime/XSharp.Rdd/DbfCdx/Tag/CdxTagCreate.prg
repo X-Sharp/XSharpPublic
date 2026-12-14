@@ -44,7 +44,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 hasForCond := FALSE
             ENDIF
             SELF:Candidate := createInfo:Candidate
-            IF SELF:Candidate .AND. !String.IsNullOrEmpty(createInfo:Collation) .AND. ;
+            // SQL foreign keys can request a collation without requesting uniqueness.
+            IF (SELF:Candidate .OR. SELF:_oRdd:SupportsOrderCollation()) .AND. !String.IsNullOrEmpty(createInfo:Collation) .AND. ;
                !String.Equals(createInfo:Collation, "MACHINE", StringComparison.OrdinalIgnoreCase)
                 SELF:_Collation := VfpCollation{createInfo:Collation, SELF:_oRdd:Header:CodePage:ToCodePage()}
             ENDIF

@@ -887,8 +887,8 @@ FUNCTION TestCreateAutoIncrement() AS VOID
             "I AUTOINC NEXTVALUE 2.5", "I NULL AUTOINC", "N(8) AUTOINC"}
         VAR cursorCommand := "CREATE CURSOR autokeys (Id " + clause + ")"
         VAR tableCommand := "CREATE TABLE AutoRejected FREE (Id " + clause + ", Note M)"
-        VerifyRejectedAutoIncrement(cursorCommand, TRUE)
-        VerifyRejectedAutoIncrement(tableCommand, FALSE)
+        VerifyRejectedCreate(cursorCommand, TRUE)
+        VerifyRejectedCreate(tableCommand, FALSE)
         XunitAssert.Equal("AUTOKEYS", Alias())
         XunitAssert.Equal(2, (INT)RecCount())
         FOREACH VAR extension IN <STRING>{".dbf", ".fpt", ".cdx"}
@@ -905,7 +905,7 @@ FUNCTION TestCreateAutoIncrement() AS VOID
     INSERT INTO PersistKeys (Label) VALUES ("first")
     LOCAL persistedPath := DbInfo(DBI_FULLPATH) AS STRING
     VAR invalidOverwrite := "CREATE TABLE PersistKeys (Id I AUTOINC NEXTVALUE 1 STEP 0)"
-    VerifyRejectedAutoIncrement(invalidOverwrite, FALSE)
+    VerifyRejectedCreate(invalidOverwrite, FALSE)
     XunitAssert.Equal("PERSISTKEYS", Alias())
     XunitAssert.Equal(1, (INT)RecCount())
     DbCloseArea("PersistKeys")
@@ -970,7 +970,7 @@ STATIC FUNCTION VerifyAutoIncrementAppendError() AS VOID
     XunitAssert.Equal((DWORD)EG_NUMOVERFLOW, rddError:Gencode)
     RETURN
 
-STATIC FUNCTION VerifyRejectedAutoIncrement(command AS STRING, isCursor AS LOGIC) AS VOID
+STATIC FUNCTION VerifyRejectedCreate(command AS STRING, isCursor AS LOGIC) AS VOID
     TRY
         IF isCursor
             PRIVATE cursorSpec := command:Substring(14)
@@ -1291,4 +1291,177 @@ FUNCTION TestAlterSchemaChanges() AS VOID
     XunitAssert.Empty(XSharp.RDD.DbcManager.ActiveDatabase:FindTable("alt_parent"):Indexes)
     DbCloseAll()
     XSharp.RDD.Dbc.Close("AltSchema")
+    RETURN
+
+FUNCTION TestAlterInlineConstraints() AS VOID
+    FOREACH VAR clause IN <STRING>{"UNIQUE UNIQUE", "PRIMARY KEY UNIQUE", "CHECK id > 0 CHECK id < 5", ;
+        "DEFAULT 1 DEFAULT 2", "NULL NOT NULL", "REFERENCES", "REFERENCES t TAG", "CHECK", "DEFAULT", "CHECK id ERROR"}
+        VerifyRejectedCreate("CREATE TABLE baddecl (id I " + clause + ")", FALSE)
+        TRY
+            XSharp.VFP.FoxEmbeddedSQL.ParseSqlAlter("ALTER TABLE baddecl ADD id I " + clause)
+            XunitAssert.Fail("Accepted " + clause)
+        CATCH ex AS Error
+            XunitAssert.Equal(10u, ex:SubCode)
+        END TRY
+    NEXT
+    CREATE TABLE inlinefree FREE (id I)
+    INSERT INTO inlinefree VALUES (1)
+    ALTER TABLE inlinefree ADD COLUMN code C(8) UNIQUE
+    TRY
+        ALTER TABLE inlinefree ALTER COLUMN id I REFERENCES inparent
+        XunitAssert.Fail("REFERENCES must require a database")
+    CATCH ex AS Error
+        XunitAssert.Equal(1580u, ex:SubCode)
+    END TRY
+    TRY
+        ALTER TABLE inlinefree ADD COLUMN LongKeyName I UNIQUE
+        XunitAssert.Fail("Implicit tag name exceeds ten characters")
+    CATCH ex AS Error
+        XunitAssert.Equal(1888u, ex:SubCode)
+    END TRY
+    USE IN inlinefree
+    CREATE CURSOR stagedrows (id I, qty I, note M)
+    INSERT INTO stagedrows VALUES (1, 4, "first")
+    INSERT INTO stagedrows VALUES (2, -1, "second")
+    DELETE FROM stagedrows WHERE id = 2
+    TRY
+        ALTER TABLE stagedrows ADD COLUMN broken I DEFAULT 1 / (2 - id)
+        XunitAssert.Fail("Expected failure evaluating a deleted row default")
+    CATCH AS Exception
+        XunitAssert.Equal(3, (INT)FCount())
+        XunitAssert.Equal(2, (INT)RecCount())
+    END TRY
+    TRY
+        ALTER TABLE stagedrows ALTER COLUMN qty I CHECK missingfield > 0 NOVALIDATE
+        XunitAssert.Fail("Missing field in a deferred rule")
+    CATCH ex AS Error
+        XunitAssert.Contains("missingfield", ex:Message:ToLowerInvariant())
+    END TRY
+    ALTER TABLE stagedrows ALTER COLUMN qty I CHECK qty > 0
+    ALTER TABLE stagedrows ADD COLUMN amt I DEFAULT id + LEN("ab") CHECK amt > 2
+    ALTER TABLE stagedrows ADD COLUMN seq I AUTOINC NEXTVALUE 17 STEP 3
+    ALTER TABLE stagedrows ADD COLUMN opt I NULL DEFAULT .NULL.
+    GO TOP
+    XunitAssert.Equal(3, (INT)FieldGet(4))
+    XunitAssert.Equal(0, (INT)FieldGet(5))
+    XunitAssert.True(IsNull(FieldGet(6)))
+    DbGoTo(2)
+    XunitAssert.True(Deleted())
+    XunitAssert.Equal(4, (INT)FieldGet(4))
+    XunitAssert.Equal("second", (STRING)FieldGet(3))
+    TRY
+        ALTER TABLE stagedrows ADD COLUMN bad I DEFAULT 1 UNIQUE NOVALIDATE
+        XunitAssert.Fail("Deleted keys must participate")
+    CATCH ex AS Error
+        XunitAssert.Equal(1884u, ex:SubCode)
+    END TRY
+    XunitAssert.Equal(6, (INT)FCount())
+    TRY
+        ALTER TABLE stagedrows ADD COLUMN bad I CHECK bad > 0 ERROR "too small"
+        XunitAssert.Fail("Expected field validation")
+    CATCH ex AS Error
+        XunitAssert.Equal(1582u, ex:SubCode)
+        XunitAssert.Contains("too small", ex:Message)
+    END TRY
+    INDEX ON qty TAG id FOR qty > 0
+    ALTER TABLE stagedrows ALTER COLUMN id I UNIQUE
+    ALTER TABLE stagedrows ALTER COLUMN id I UNIQUE
+    XunitAssert.Equal(1, (INT)OrdCount())
+    TRY
+        ALTER TABLE stagedrows ALTER COLUMN id I CHECK id > 10
+        XunitAssert.Fail("Expected inline validation")
+    CATCH ex AS Error
+        XunitAssert.Equal(1582u, ex:SubCode)
+    END TRY
+    TRY
+        ALTER TABLE stagedrows SET CHECK qty < 0
+        XunitAssert.Fail("Expected record validation")
+    CATCH ex AS Error
+        XunitAssert.Equal(1583u, ex:SubCode)
+    END TRY
+    ALTER TABLE stagedrows ALTER COLUMN qty SET DEFAULT 5
+    ALTER TABLE stagedrows SET CHECK id > 1 NOVALIDATE
+    INSERT INTO stagedrows (id) VALUES (3)
+    DbGoTo(RecCount())
+    XunitAssert.Equal(17, (INT)FieldGet(5))
+    XunitAssert.Equal(5, (INT)FieldGet(2))
+    TRY
+        INSERT INTO stagedrows (id,amt) VALUES (0,3)
+        XunitAssert.Fail("Expected record validation")
+    CATCH ex AS Error
+        XunitAssert.Equal(1583u, ex:SubCode)
+    END TRY
+    ALTER TABLE stagedrows ALTER COLUMN qty I
+    INSERT INTO stagedrows (id) VALUES (4)
+    DbGoTo(RecCount())
+    XunitAssert.Equal(0, (INT)FieldGet(2))
+    TRY
+        INSERT INTO stagedrows (id) VALUES (4)
+        XunitAssert.Fail("Candidate lost after reconstruction")
+    CATCH ex AS Error
+        XunitAssert.Equal(1884u, ex:SubCode)
+    END TRY
+    RETURN
+
+FUNCTION TestAlterConstraintRegistration() AS VOID
+    VAR path := System.IO.Path.Combine(SetDefault(), "inline.dbc")
+    XunitAssert.True(XSharp.RDD.Dbc.Create(path))
+    XunitAssert.True(XSharp.RDD.Dbc.Open(path, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("inline")
+    CREATE TABLE inparent (id I, other I)
+    INSERT INTO inparent VALUES (1, 2)
+    ALTER TABLE inparent ALTER COLUMN id I PRIMARY KEY
+    INDEX ON other TAG ordinary
+    CREATE TABLE inkids (id I, note M)
+    INSERT INTO inkids VALUES (7, "memo")
+    TRY
+        ALTER TABLE inkids ADD COLUMN bad I REFERENCES inparent TAG ordinary
+        XunitAssert.Fail("Ordinary parent tag")
+    CATCH ex AS Error
+        XunitAssert.Equal(1882u, ex:SubCode)
+    END TRY
+    ALTER TABLE inkids ADD COLUMN pid I DEFAULT id CHECK pid > 0 UNIQUE REFERENCES inparent
+    ALTER TABLE inkids ALTER COLUMN id I PRIMARY KEY REFERENCES inparent TAG id
+    ALTER TABLE inkids ADD COLUMN sibling I REFERENCES inkids TAG id
+    ALTER TABLE inkids DROP FOREIGN KEY TAG id
+    ALTER TABLE inkids ADD FOREIGN KEY TAG id REFERENCES inparent TAG id
+    TRY
+        ALTER TABLE inparent ALTER COLUMN id C(10)
+        XunitAssert.Fail("Cannot change referenced key type")
+    CATCH ex AS Error
+        XunitAssert.Equal(1577u, ex:SubCode)
+    END TRY
+    TRY
+        ALTER TABLE inparent ALTER COLUMN id I UNIQUE
+        XunitAssert.Fail("Cannot replace referenced parent tag")
+    CATCH ex AS Error
+        XunitAssert.Equal(1577u, ex:SubCode)
+    END TRY
+    TRY
+        ALTER TABLE inkids ADD COLUMN bad I PRIMARY KEY
+        XunitAssert.Fail("Second primary key")
+    CATCH ex AS Error
+        XunitAssert.Equal(1883u, ex:SubCode)
+    END TRY
+    DbCloseAll()
+    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", "inkids.dbf", "inkids", FALSE, FALSE))
+    VAR table := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("inkids")
+    XunitAssert.Equal(3, table:Relations:Count)
+    XunitAssert.Equal(2, table:Indexes:Count)
+    GO TOP
+    XunitAssert.Equal(7, (INT)FieldGet(3))
+    TRY
+        INSERT INTO inkids (id,pid) VALUES (8,7)
+        XunitAssert.Fail("Expected persisted candidate")
+    CATCH ex AS Error
+        XunitAssert.Equal(1884u, ex:SubCode)
+    END TRY
+    ALTER TABLE inkids DROP FOREIGN KEY TAG pid
+    XunitAssert.Equal(3, (INT)OrdCount())
+    ALTER TABLE inkids ALTER COLUMN pid I
+    INSERT INTO inkids (id) VALUES (9)
+    DbGoTo(RecCount())
+    XunitAssert.Equal(0, (INT)FieldGet(3))
+    DbCloseAll()
+    XSharp.RDD.Dbc.Close("inline")
     RETURN

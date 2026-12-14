@@ -48,6 +48,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 ALTER TABLE ddlrows RENAME COLUMN qty TO amount
             CASE "default"
                 ALTER TABLE ddlrows ALTER COLUMN qty SET DEFAULT 17
+            CASE "combined"
+                ALTER TABLE ddlrows ADD COLUMN parentid I DEFAULT id UNIQUE REFERENCES ddlrows
             CASE "candidate"
                 ALTER TABLE ddlrows ADD UNIQUE id TAG idcopy
             CASE "drop"
@@ -457,6 +459,74 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 XunitAssert.True(Seek(1, "ddlrows", "id"))
                 XunitAssert.True(IsNull(FieldGet(3)))
             }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CombinedAlterRollback(durable AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(TRUE)
+                DbTransactionManager.TransactionDurability := durable
+                TRY
+                    FOREACH VAR point IN <STRING>{"catalog.field", "catalog.index", "catalog.relation", "alter.open", "catalog.changed"}
+                        Install({op, name =>
+                            IF op == point
+                                THROW IOException{"Failed " + point}
+                            ENDIF
+                        })
+                        VAR failure := XunitAssert.ThrowsAny<Exception>({ => ExecuteChange("combined") })
+                        Install(NULL)
+                        XunitAssert.Contains("Failed " + point, failure:ToString())
+                        VAR table := DbcManager.ActiveDatabase:FindTable("ddlrows")
+                        XunitAssert.Empty(table:Relations)
+                        XunitAssert.Single(table:Indexes)
+                        XunitAssert.Equal(3, table:Fields:Count)
+                        XunitAssert.Equal(3, (INT)FCount())
+                        XunitAssert.True(Deleted())
+                        XunitAssert.Equal("second", (STRING)FieldGet(2))
+                    NEXT
+                    ExecuteChange("combined")
+                    XunitAssert.Single(DbcManager.ActiveDatabase:FindTable("ddlrows"):Relations)
+                FINALLY
+                    Install(NULL)
+                    DbTransactionManager.TransactionDurability := FALSE
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD PrimaryAndFieldRollback(durable AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(TRUE)
+                ALTER TABLE ddlrows DROP PRIMARY KEY
+                ALTER TABLE ddlrows ALTER COLUMN id SET DEFAULT 9
+                VAR original := DbcManager.ActiveDatabase:FindTable("ddlrows"):Fields[0]:Properties:GetValue<STRING>(DatabasePropertyType.DefaultValue)
+                DbTransactionManager.TransactionDurability := durable
+                TRY
+                    LOCAL writes := 0 AS INT
+                    Install({op, name =>
+                        IF op == "catalog.properties"
+                            writes++
+                            IF writes == 2
+                                THROW IOException{"Failed primary update"}
+                            ENDIF
+                        ENDIF
+                    })
+                    VAR failure := XunitAssert.ThrowsAny<Exception>({ => RedefinePrimary() })
+                    XunitAssert.Contains("Failed primary update", failure:ToString())
+                FINALLY
+                    Install(NULL)
+                    DbTransactionManager.TransactionDurability := FALSE
+                END TRY
+                VAR table := DbcManager.ActiveDatabase:FindTable("ddlrows")
+                XunitAssert.Empty(table:Indexes)
+                XunitAssert.Equal(original, table:Fields[0]:Properties:GetValue<STRING>(DatabasePropertyType.DefaultValue))
+                RedefinePrimary()
+                XunitAssert.Single(DbcManager.ActiveDatabase:FindTable("ddlrows"):Indexes)
+            }, FALSE)
+            RETURN
+
+        PRIVATE STATIC METHOD RedefinePrimary() AS VOID
+            ALTER TABLE ddlrows ALTER COLUMN id I DEFAULT 12 PRIMARY KEY
             RETURN
 
         [Theory, InlineData("rename"), InlineData("default"), InlineData("candidate")];

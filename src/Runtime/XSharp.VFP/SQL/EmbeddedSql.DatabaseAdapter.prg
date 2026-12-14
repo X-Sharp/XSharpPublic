@@ -356,13 +356,26 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         ENDIF
         RETURN opened .AND. Used(targetAlias)
 
+    INTERNAL STATIC METHOD CompileRuleValue(rdd AS IRdd, expression AS STRING) AS ICodeblock
+        IF String.IsNullOrWhiteSpace(expression)
+            RETURN NULL
+        ENDIF
+        VAR block := rdd:Compile(expression)
+        IF block == NULL
+            THROW Error{"Invalid DEFAULT or ERROR expression: " + expression}
+        ENDIF
+        RETURN block
+
     /// <summary>
     /// Copies rows between two DBFVFP tables during schema mutation while preserving
     /// soft-deleted record flags, existing AUTOINC values/counters, and type conversions.
     /// </summary>
     INTERNAL STATIC METHOD CopyTableRowsPreservingDeleted(sourcePath AS STRING, targetPath AS STRING, ;
-        targetAlias AS STRING, targetFields AS IList<SqlFieldDefinition>, ;
-        newAutoIncColumn := NULL AS FoxColumnContext, renamedPosition := 0 AS INT) AS VOID
+        targetAlias AS STRING, change AS SqlSchemaChange, index AS INT) AS VOID
+        VAR table := change:Command
+        VAR column := table:ColumnInfo
+        VAR added := table:Mode == FoxAlterMode.AddColumn
+        VAR targetFields := change:Fields
         VAR sourceAlias := SqlTemporaryNames.NewAlias("SQLSRC")
         LOCAL sourceOpened := FALSE AS LOGIC
         LOCAL targetOpened := FALSE AS LOGIC
@@ -383,6 +396,10 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             VAR sourceRdd := SqlWorkarea.GetRddRequired(sourceAlias, "ALTER TABLE source")
             VAR targetRdd := SqlWorkarea.GetRddRequired(targetAlias, "ALTER TABLE stage")
 
+            FoxEmbeddedSQL.ApplyCursorFieldNames(targetRdd, targetFields)
+            VAR predicate := FoxEmbeddedSQL.CompileDeclaredCheck(column:RuleExpression)
+            VAR message := CompileRuleValue(targetRdd, column:RuleText)
+            VAR initial := CompileRuleValue(targetRdd, column:DefaultValue)
             LOCAL targetCount := targetRdd:FieldCount AS INT
             VAR sourcePosMap := INT[]{targetCount}
             VAR targetFieldInfos := RddFieldInfo[]{targetCount}
@@ -393,30 +410,16 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
                 targetFieldInfos[tPos] := tInfo
                 autoIncFlags[tPos] := tInfo != NULL .AND. tInfo:Flags:HasFlag(DBFFieldFlags.AutoIncrement)
                 LOCAL sPos := 0 AS INT
-                IF tPos == renamedPosition
-                    sPos := tPos
-                ELSEIF tPos <= targetFields:Count
-                    VAR def := targetFields[tPos - 1]
-                    IF !String.IsNullOrEmpty(def:Alias)
-                        sPos := sourceRdd:FieldIndex(def:Alias)
-                    ENDIF
-                    IF sPos == 0
-                        sPos := sourceRdd:FieldIndex(def:Name)
-                    ENDIF
-                ELSEIF tInfo != NULL
-                    sPos := sourceRdd:FieldIndex(tInfo:Name)
+                IF !(added .AND. tPos == targetCount)
+                    // ADD appends, DROP shifts the suffix, and all other modes
+                    // preserve ordinals even when physical and logical names collide.
+                    sPos := IIF(table:Mode == FoxAlterMode.DropColumn .AND. tPos >= index, tPos + 1, tPos)
                 ENDIF
                 sourcePosMap[tPos] := sPos
 
                 IF autoIncFlags[tPos]
-                    IF newAutoIncColumn != NULL .AND. tInfo != NULL .AND. ;
-                       String.Equals(tInfo:Name, newAutoIncColumn:Name, StringComparison.OrdinalIgnoreCase)
-                        IF newAutoIncColumn:NextValue != 1
-                            targetRdd:FieldInfo(tPos, DBS_COUNTER, newAutoIncColumn:NextValue)
-                        ENDIF
-                        IF newAutoIncColumn:StepValue != 1
-                            targetRdd:FieldInfo(tPos, DBS_STEP, newAutoIncColumn:StepValue)
-                        ENDIF
+                    IF column:IsAutoIncrement .AND. (sPos == 0 .OR. tPos == index)
+                        savedAutoIncMeta:Add(Tuple.Create(tPos, column:NextValue, column:StepValue))
                     ELSEIF sPos > 0
                         VAR srcCounter := Convert.ToInt32(sourceRdd:FieldInfo(sPos, DBS_COUNTER, NULL))
                         VAR srcStep := Convert.ToInt32(sourceRdd:FieldInfo(sPos, DBS_STEP, NULL))
@@ -438,17 +441,9 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
                 ENDIF
                 LOCAL wasDeleted := sourceRdd:Deleted AS LOGIC
                 SqlWorkarea.AppendChecked(targetRdd, TRUE)
-                LOCAL hasExistingAutoIncCopy := FALSE AS LOGIC
                 FOR LOCAL tPos := 1 AS INT TO targetCount
                     LOCAL sPos := sourcePosMap[tPos] AS INT
-                    IF sPos <= 0
-                        LOOP
-                    ENDIF
-                    IF autoIncFlags[tPos]
-                        IF newAutoIncColumn == NULL .OR. targetFieldInfos[tPos] == NULL .OR. ;
-                           !String.Equals(targetFieldInfos[tPos]:Name, newAutoIncColumn:Name, StringComparison.OrdinalIgnoreCase)
-                            hasExistingAutoIncCopy := TRUE
-                        ENDIF
+                    IF sPos <= 0 .OR. autoIncFlags[tPos]
                         LOOP
                     ENDIF
                     VAR rawObj := sourceRdd:GetValue(sPos)
@@ -461,21 +456,43 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
                         SqlWorkarea.PutValueChecked(targetRdd, tPos, IIF(converted:IsNull, NULL, (OBJECT)converted))
                     ENDIF
                 NEXT
-                IF hasExistingAutoIncCopy
+                IF savedAutoIncMeta:Count > 0
+                    // Append allocates counters. Replace those generated bytes before
+                    // checking the row, then restore the real counters after the copy.
                     VAR recBytes := targetRdd:GetRec()
-                    FOR LOCAL tPos := 1 AS INT TO targetCount
-                        LOCAL sPos := sourcePosMap[tPos] AS INT
-                        IF sPos > 0 .AND. autoIncFlags[tPos] .AND. targetFieldInfos[tPos] != NULL .AND. ;
-                           (newAutoIncColumn == NULL .OR. !String.Equals(targetFieldInfos[tPos]:Name, newAutoIncColumn:Name, StringComparison.OrdinalIgnoreCase))
-                            VAR rawVal := sourceRdd:GetValue(sPos)
-                            IF rawVal != NULL .AND. rawVal != DBNull.Value
-                                VAR bytes := BitConverter.GetBytes(Convert.ToInt32(rawVal))
-                                Array.Copy(bytes, 0, recBytes, targetFieldInfos[tPos]:Offset, 4)
-                            ENDIF
+                    FOREACH VAR meta IN savedAutoIncMeta
+                        VAR pos := meta:Item1
+                        VAR sourcePos := sourcePosMap[pos]
+                        LOCAL raw := IIF(sourcePos == 0, NULL, sourceRdd:GetValue(sourcePos)) AS OBJECT
+                        IF sourcePos == 0 .AND. initial != NULL
+                            raw := targetRdd:EvalBlock(initial)
                         ENDIF
+                        VAR value := IIF(raw == NULL .OR. raw == DBNull.Value, 0, Convert.ToInt32(raw))
+                        Array.Copy(BitConverter.GetBytes(value), 0, recBytes, targetFieldInfos[pos]:Offset, 4)
                     NEXT
                     IF !targetRdd:PutRec(recBytes)
                         SqlWorkarea.ThrowRddError("Copy AUTOINC", targetAlias)
+                    ENDIF
+                ENDIF
+                IF added .AND. initial != NULL .AND. !autoIncFlags[targetCount]
+                    VAR raw := targetRdd:EvalBlock(initial)
+                    IF raw == NULL .OR. raw == DBNull.Value
+                        SqlWorkarea.PutValueChecked(targetRdd, targetCount, NULL)
+                    ELSE
+                        VAR converted := FoxEmbeddedSQL.ConvertForField(targetFieldInfos[targetCount], USUAL{raw})
+                        SqlWorkarea.PutValueChecked(targetRdd, targetCount, IIF(converted:IsNull, NULL, (OBJECT)converted))
+                    ENDIF
+                ENDIF
+                IF !wasDeleted .AND. !table:NoValidate .AND. predicate != NULL
+                    VAR result := predicate()
+                    IF result != DBNull.Value .AND. !(result IS LOGIC VAR passed .AND. passed)
+                        LOCAL reason := "Existing record violates CHECK" AS STRING
+                        IF message != NULL .AND. targetRdd:EvalBlock(message) IS STRING VAR custom
+                            reason := custom
+                        ENDIF
+                        VAR failure := Error{reason}
+                        failure:SubCode := IIF(table:Mode == FoxAlterMode.AlterTable, 1583u, 1582u)
+                        THROW failure
                     ENDIF
                 ENDIF
                 IF wasDeleted

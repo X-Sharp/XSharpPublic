@@ -28,6 +28,22 @@ BEGIN NAMESPACE XSharp.VFP
         [DllImport("kernel32.dll")];
         PUBLIC STATIC EXTERN METHOD GetConsoleWindow() AS IntPtr
 
+        [DllImport("winspool.drv", CharSet := CharSet.Unicode, SetLastError := TRUE)];
+        PUBLIC STATIC EXTERN METHOD GetDefaultPrinter(pszBuffer AS System.Text.StringBuilder, pcchBuffer REF INT) AS LOGIC
+
+        /// <summary>The name of the Windows default printer, or "" when there is none.</summary>
+        PUBLIC STATIC METHOD GetDefaultPrinterName() AS STRING
+            LOCAL nSize := 0 AS INT
+            GetDefaultPrinter(NULL, REF nSize)
+            IF nSize <= 0
+                RETURN ""
+            ENDIF
+            VAR sb := System.Text.StringBuilder{nSize}
+            IF GetDefaultPrinter(sb, REF nSize)
+                RETURN sb:ToString()
+            ENDIF
+            RETURN ""
+
         PUBLIC CONST FO_DELETE          := 3 AS DWORD
         PUBLIC CONST FOF_SILENT         := 0x0004 AS WORD
         PUBLIC CONST FOF_NOCONFIRMATION := 0x0010 AS WORD

@@ -270,6 +270,9 @@ PARTIAL CLASS SQLParser
             VAR r := SELF:ParseAndExpression()
             e := SqlLogicExpressionContext{} { Left := e, Op := o, Right := r }
         ENDDO
+        IF SELF:_parsingAutoIncrement .AND. SELF:La1 == XTokenType.NOT .AND. SELF:La2 == XTokenType.NULL
+            RETURN e
+        ENDIF
         IF ! SELF:Eos() .AND. ( SELF:CompareOp() .OR. SELF:PrefixOp() )
             THROW ArgumentException{i"Unexpected operator: {SELF:La1}","SQLParser"}
         ENDIF
@@ -302,6 +305,9 @@ PARTIAL CLASS SQLParser
 
     // The opening parenthesis has already been consumed by the caller.
     PRIVATE METHOD ParseSubquery(predicateName AS STRING) AS FoxSelectContext
+        IF SELF:_parsingAutoIncrement
+            THROW ArgumentException{"AUTOINC does not allow subqueries", "SQLParser"}
+        ENDIF
         IF !SELF:Matches(XTokenType.SELECT)
             THROW ArgumentException{"Expected SELECT in " + predicateName + " subquery", "SQLParser"}
         ENDIF
@@ -485,6 +491,9 @@ PARTIAL CLASS SQLParser
         IF !SELF:Expect(XTokenType.RPAREN)
             THROW ArgumentException{"Expected closing parenthesis for aggregate " + functionToken:Text,"SQLParser"}
         ENDIF
+        IF SELF:_parsingAutoIncrement
+            THROW ArgumentException{"AUTOINC does not allow aggregate functions", "SQLParser"}
+        ENDIF
         result := aggregate
         RETURN TRUE
 
@@ -507,6 +516,7 @@ PARTIAL CLASS SQLParser
         SELF:Consume() // opening parenthesis
         VAR functionCall := SqlFunctionCallExpressionContext{} { ;
             FunctionToken := functionToken }
+        functionCall:AllowArray := SELF:_parsingAutoIncrement .AND. functionToken:Type == XTokenType.ID
         IF !SELF:Matches(XTokenType.RPAREN)
             SELF:ParseRemainingFunctionArguments(functionCall)
         ELSEIF !SELF:Expect(XTokenType.RPAREN)
@@ -577,7 +587,15 @@ PARTIAL CLASS SQLParser
             CheckOperatorDepth(REF operators)
             VAR op := SELF:ConsumeAndGet()
             VAR right := SELF:ParseUnaryArithmeticExpression()
-            expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }
+            IF SELF:_parsingAutoIncrement
+                // The macro compiler cannot exponentiate two integer operands.
+                VAR power := SqlFunctionCallExpressionContext{} { FunctionToken := XSqlLexer{"Pow"}:NextToken() }
+                power:Exprs:Add(expression)
+                power:Exprs:Add(right)
+                expression := power
+            ELSE
+                expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }
+            ENDIF
         ENDDO
         RETURN expression
 
@@ -589,6 +607,10 @@ PARTIAL CLASS SQLParser
         RETURN SELF:ParsePrimaryExpression()
 
     PRIVATE METHOD ParsePrimaryExpression() AS SqlExpressionContext
+        IF SELF:_parsingAutoIncrement .AND. SELF:La1 == XTokenType.DOLLAR .AND. ;
+           SELF:La2 == XTokenType.NUMERIC_CONST .AND. !SELF:Lt2:HasTrivia
+            RETURN SqlSimpleExpressionContext{} { Tokens := List<XToken>{} { SELF:ConsumeAndGet(), SELF:ConsumeAndGet() } }
+        ENDIF
         IF SELF:Eos() .OR. SELF:La1 == XTokenType.RPAREN .OR. SELF:La1 == XTokenType.COMMA .OR. ;
            SELF:La1 == XTokenType.ALIAS .OR. SELF:CompareOp() .OR. SELF:CombineOp()
             THROW ArgumentException{"Expected expression", "SQLParser"}
@@ -647,6 +669,21 @@ PARTIAL CLASS SQLParser
                 idTokens:Add(SELF:ConsumeAndGet())
             ENDDO
             idTokens:Add(SELF:ConsumeAndGet())
+            IF SELF:_parsingAutoIncrement
+                // The SQL lexer returns a bracketed subscript as one quoted identifier.
+                IF SELF:La1 == XTokenType.ID .AND. SELF:Lt1:Text:StartsWith("[")
+                    idTokens:Add(SELF:ConsumeAndGet())
+                    RETURN SqlSimpleExpressionContext{} { Tokens := idTokens }
+                ENDIF
+                IF idTokens:Count == 3 .AND. SELF:La1 == XTokenType.LPAREN
+                    VAR qualified := SqlNameExpressionContext{} { Table := idTokens[0]:Text, Name := idTokens[2]:Text }
+                    IF qualified:IsMemoryVariable(NULL)
+                        VAR indexed := SELF:ParseFunctionArguments(idTokens[2])
+                        indexed:QualifiedArray := TRUE
+                        RETURN indexed
+                    ENDIF
+                ENDIF
+            ENDIF
             IF idTokens:Count == 1
                 RETURN SqlNameExpressionContext{} { Tokens := idTokens, Table := NULL, Name := idTokens[0]:Text }
             ELSEIF idTokens:Count == 3

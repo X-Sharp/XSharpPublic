@@ -285,9 +285,7 @@ X# explicitly rejects the following options with runtime/parser errors rather th
 
 ## AUTOINC seed and step
 
-CREATE TABLE and CREATE CURSOR persist AUTOINC seeds and steps for nonnullable integer columns. NEXTVALUE accepts signed decimal integer literals, including zero and negative seeds. STEP accepts integer literals from 1 through 255. Both default to 1.
-
-VFP 9 also evaluates expressions in these clauses, including caller variables, and truncates fractional numeric values. X# requires integer literals.
+For nonnullable integer columns, AUTOINC defaults to a seed and step of 1. CREATE TABLE, CREATE CURSOR and ALTER TABLE evaluate NEXTVALUE and STEP once in the caller's work area, in column order. VFP truncates fractions toward zero and retains the low 32 bits. For example, 4294967297 becomes 1. After conversion, NEXTVALUE accepts zero and negative seeds except -2147483648. STEP must be between 1 and 255.
 
 An append fails with numeric overflow if advancing a 32-bit AUTOINC counter would exceed its representable range. As observed in VFP 9.0.0000.7423, the failed append adds no row and leaves the work area at EOF. Counters reserved before the exhausted column advance in field order. The exhausted counter and later counters retain their values.
 

@@ -75,6 +75,8 @@ END CLASS
 
 [DebuggerDisplay("{Name,nq} {FieldType}")];
 CLASS FoxColumnContext INHERIT RddFieldInfo
+    INTERNAL NextValueExpression AS SqlExpressionContext
+    INTERNAL StepExpression AS SqlExpressionContext
     PROPERTY KeyCollation AS STRING AUTO
     PROPERTY Foreign    as STRING AUTO
     PROPERTY ForeignTag AS STRING AUTO

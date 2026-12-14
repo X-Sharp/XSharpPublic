@@ -19,6 +19,59 @@ USING System.Text
 BEGIN NAMESPACE XSharp.VFP
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
+    // Resolve options before opening or staging the target. Expressions see the
+    // caller's current record, and a failed option must stop later evaluations.
+    PRIVATE STATIC METHOD ResolveAutoIncrement(column AS FoxColumnContext) AS VOID
+        IF !column:IsAutoIncrement
+            RETURN
+        ENDIF
+        IF column:NextValueExpression != NULL
+            column:NextValue := EvaluateAutoIncrement(column:NextValueExpression)
+        ENDIF
+        IF column:NextValue == Int32.MinValue
+            THROW CreateKeyError(39u, "AUTOINC NEXTVALUE overflow")
+        ENDIF
+        IF column:StepExpression != NULL
+            column:StepValue := EvaluateAutoIncrement(column:StepExpression)
+        ENDIF
+        IF column:StepValue < 1 .OR. column:StepValue > Byte.MaxValue
+            THROW CreateKeyError(11u, "AUTOINC STEP must be between 1 and 255")
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD EvaluateAutoIncrement(expression AS SqlExpressionContext) AS LONG
+        LOCAL value AS USUAL
+        TRY
+            VAR aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
+            VAR caller := RuntimeState.Workareas:CurrentWorkarea
+            IF caller != NULL
+                aliases:Add(caller:Alias, caller:Alias)
+            ENDIF
+            VAR context := SqlExpressionEvaluationContext{aliases}
+            context:UseSqlComparison := FALSE
+            value := SqlExpressionExecutor.CompileValue(expression, context):Value()
+        CATCH failure AS Error
+            IF failure:Gencode == EG_NOVAR .OR. failure:SubCode == EDB_FIELDNAME
+                THROW CreateKeyError(12u, failure:Message)
+            ENDIF
+            THROW
+        END TRY
+        IF IsNil(value) .OR. value:IsNull .OR. !value:IsNumeric
+            THROW CreateKeyError(11u, "AUTOINC requires a numeric value")
+        ENDIF
+        // VFP truncates to a signed 64-bit integer and keeps its low 32 bits.
+        // Values outside that conversion's range yield zero on both targets.
+        VAR number := Math.Truncate((REAL8)value)
+        IF Double.IsNaN(number) .OR. Double.IsInfinity(number)
+            THROW CreateKeyError(39u, "AUTOINC numeric overflow")
+        ENDIF
+        IF number >= 9223372036854775808.0 .OR. number < -9223372036854775808.0
+            RETURN 0
+        ENDIF
+        BEGIN UNCHECKED
+            RETURN (LONG)(INT64)number
+        END UNCHECKED
+
     PRIVATE STATIC METHOD SchemaNumber(value AS USUAL) AS INT
         IF !value:IsNumeric .OR. (REAL8)value != (REAL8)(INT)value
             THROW CreateKeyError(47u, "Invalid numeric field definition")
@@ -347,6 +400,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         IF !String.IsNullOrEmpty(table:ArrayName)
             ReadCreateArray(table, parser)
+        ELSE
+            FOREACH VAR column IN table:Columns
+                ResolveAutoIncrement(column)
+            NEXT
         ENDIF
         RETURN table
 

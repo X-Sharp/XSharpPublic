@@ -883,8 +883,8 @@ FUNCTION TestCreateAutoIncrement() AS VOID
             "I AUTOINC NEXTVALUE 10 STEP", "I AUTOINC AUTOINC", ;
             "I AUTOINC NEXTVALUE 10 STEP 0", "I AUTOINC NEXTVALUE 10 STEP -1", ;
             "I AUTOINC NEXTVALUE 10 STEP 256", "I AUTOINC NEXTVALUE 2147483648", ;
-            "I AUTOINC NEXTVALUE -2147483648", "I AUTOINC NEXTVALUE 1+2", ;
-            "I AUTOINC NEXTVALUE 2.5", "I NULL AUTOINC", "N(8) AUTOINC"}
+            "I AUTOINC NEXTVALUE -2147483648", "I AUTOINC NEXTVALUE 1+", ;
+            "I AUTOINC NEXTVALUE 2 STEP 0.99", "I NULL AUTOINC", "N(8) AUTOINC"}
         VAR cursorCommand := "CREATE CURSOR autokeys (Id " + clause + ")"
         VAR tableCommand := "CREATE TABLE AutoRejected FREE (Id " + clause + ", Note M)"
         VerifyRejectedCreate(cursorCommand, TRUE)
@@ -900,7 +900,7 @@ FUNCTION TestCreateAutoIncrement() AS VOID
     XunitAssert.True(XSharp.RDD.Dbc.Create(databasePath))
     XunitAssert.True(XSharp.RDD.Dbc.Open(databasePath, FALSE, FALSE, FALSE))
     XSharp.RDD.Dbc.Select("AutoSchema")
-    CREATE TABLE PersistKeys (Id I AUTOINC NEXTVALUE 10 STEP 3, PlainId I AUTOINC, Label C(8))
+    CREATE TABLE PersistKeys (Id I AUTOINC NEXTVALUE 5*2 STEP 7/2, PlainId I AUTOINC, Label C(8))
     XunitAssert.NotNull(XSharp.RDD.DbcManager.ActiveDatabase:FindTable("PersistKeys"))
     INSERT INTO PersistKeys (Label) VALUES ("first")
     LOCAL persistedPath := DbInfo(DBI_FULLPATH) AS STRING

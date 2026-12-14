@@ -1,7 +1,6 @@
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
 [P3][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.
 [P3][DDL/DML] Decide whether to support the CREATE DBF synonym or document the limitation.
-[P3][DDL/DML] Extend AUTOINC NEXTVALUE/STEP beyond signed integer literals.
 [P2][OPTIMIZER] Explore independent indexed OR arms beyond two-source comma joins with a top-level two-arm disjunction.
 [P2][OPTIMIZER] Add optimization-level reporting and rule-level explanations for rejected plans.
 [P3][OPTIMIZER] Decide whether to match the SYS(3054) interface or document the reporting difference.

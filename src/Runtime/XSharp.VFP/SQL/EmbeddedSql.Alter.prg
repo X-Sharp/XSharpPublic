@@ -25,6 +25,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF table == NULL
             THROW CreateKeyError(10u, parser:Error + " in command: " + sCommand)
         ENDIF
+        ResolveAutoIncrement(table:ColumnInfo)
         RETURN table
 
     STATIC METHOD SqlAlterTable(table AS FoxAlterTableContext) AS LOGIC

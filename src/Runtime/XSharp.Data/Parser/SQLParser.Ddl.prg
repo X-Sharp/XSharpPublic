@@ -127,17 +127,36 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN TRUE
 
-    PRIVATE METHOD ParseAutoIncrementInteger(value OUT LONG) AS LOGIC
-        LOCAL signText := "" AS STRING
-        IF SELF:Expect(XTokenType.MINUS)
-            signText := "-"
-        ELSE
-            SELF:Expect(XTokenType.PLUS)
+    PRIVATE _parsingAutoIncrement AS LOGIC
+
+    PRIVATE METHOD ParseAutoIncrementOption(expression OUT SqlExpressionContext, value OUT LONG, isStep AS LOGIC) AS LOGIC
+        SELF:_parsingAutoIncrement := TRUE
+        TRY
+            expression := SELF:ParseDdlExpression()
+        FINALLY
+            SELF:_parsingAutoIncrement := FALSE
+        END TRY
+        value := 1
+        IF expression == NULL
+            RETURN FALSE
         ENDIF
-        value := 0
-        RETURN SELF:ExpectAndGet(XTokenType.NUMERIC_CONST, OUT VAR number) .AND. ;
-            Int32.TryParse(signText + number:Text, System.Globalization.NumberStyles.AllowLeadingSign, ;
-                System.Globalization.CultureInfo.InvariantCulture, OUT value)
+
+        // Preserve the parsed metadata for ordinary integer literals. All other
+        // values are resolved in the caller's work area after parsing the DDL.
+        VAR operand := expression
+        LOCAL sign := 1 AS INT
+        IF operand IS SqlPrefixExpressionContext VAR prefix .AND. ;
+           (prefix:Op:Type == XTokenType.MINUS .OR. prefix:Op:Type == XTokenType.PLUS)
+            operand := prefix:Expr
+            sign := IIF(prefix:Op:Type == XTokenType.MINUS, -1, 1)
+        ENDIF
+        IF operand IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NUMERIC_CONST .AND. ;
+           Int32.TryParse(literal:Token:Text, OUT VAR number) .AND. ;
+           (!isStep .OR. (sign > 0 .AND. number >= 1 .AND. number <= Byte.MaxValue))
+            value := sign * number
+            expression := NULL
+        ENDIF
+        RETURN TRUE
 
     METHOD ParseAlterTable() AS FoxAlterTableContext
         /*
@@ -574,19 +593,12 @@ PARTIAL CLASS SQLParser
                 sqlField:NextValue := 1
                 sqlField:StepValue := 1
                 IF SELF:TryPromote(OUT VAR _, XTokenType.NEXTVALUE)
-                    IF SELF:ParseAutoIncrementInteger(OUT VAR nextval) .AND. nextval != Int32.MinValue
-                        sqlField:NextValue := nextval
-                    ELSE
-                        SELF:SetError("Expected NextValue")
+                    IF !SELF:ParseAutoIncrementOption(OUT sqlField:NextValueExpression, OUT sqlField:NextValue, FALSE)
                         RETURN FALSE
-                    endif
-                    IF SELF:TryPromote(OUT VAR _, XTokenType.STEP)
-                        IF SELF:ParseAutoIncrementInteger(OUT VAR stepval) .AND. stepval >= 1 .AND. stepval <= Byte.MaxValue
-                            sqlField:StepValue := stepval
-                        ELSE
-                            SELF:SetError("Expected StepValue")
-                            RETURN FALSE
-                        endif
+                    ENDIF
+                    IF SELF:TryPromote(OUT VAR _, XTokenType.STEP) .AND. ;
+                       !SELF:ParseAutoIncrementOption(OUT sqlField:StepExpression, OUT sqlField:StepValue, TRUE)
+                        RETURN FALSE
                     ENDIF
                 ENDIF
             CASE XTokenType.DEFAULT

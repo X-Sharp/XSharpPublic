@@ -114,6 +114,20 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
         THROW Exception{"AUTOINC NEXTVALUE and STEP should parse and promote: " + autoIncParser:Error}
     ENDIF
 
+    VAR optionTokens := XSqlLexer{"CREATE CURSOR sample (id I AUTOINC NEXTVALUE step + f(1,2) STEP nextvalue DEFAULT 8, label C(8))"}:AllTokens()
+    VAR optionParser := SQLParser{XTokenList{optionTokens}}
+    XunitAssert.True(optionParser:ParseCreateCursor(OUT VAR options), optionParser:Error)
+    XunitAssert.Equal(2, options:Columns:Count)
+    XunitAssert.Equal("8", options:Columns[0]:DefaultValue:Trim())
+    XunitAssert.True(ParserHasTokenType(optionTokens, "step", XTokenType.ID))
+    XunitAssert.True(optionTokens:Any({ tok => tok:Type == XTokenType.ID .AND. tok:Text == "nextvalue" }))
+    XunitAssert.True(optionTokens:Any({ tok => tok:Type == XTokenType.STEP }))
+    FOREACH VAR invalid IN <STRING>{"1 +", "(1 + 2", "3 STEP", "4 STEP 2 STEP 3", "1 NEXTVALUE 3", "ABS(1,)"}
+        VAR spec := "id I AUTOINC NEXTVALUE " + invalid
+        XunitAssert.False(SQLParser.FromCommand("CREATE CURSOR sample (" + spec + ")"):ParseCreateCursor(OUT VAR _), invalid)
+        XunitAssert.Null(SQLParser.FromCommand("ALTER TABLE sample ADD COLUMN " + spec):ParseAlterTable())
+    NEXT
+
     VAR signedAutoIncParser := SQLParser.FromCommand(;
         "CREATE CURSOR sample (lowid I AUTOINC NEXTVALUE - 2147483647 STEP + 255, defaultid I AUTOINC)")
     IF !signedAutoIncParser:ParseCreateCursor(OUT VAR signedAutoInc) .OR. ;

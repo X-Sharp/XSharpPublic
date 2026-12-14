@@ -610,6 +610,8 @@ END CLASS
 
 /// Scalar function call whose inherited expression list contains its arguments.
 CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
+    INTERNAL AllowArray AS LOGIC
+    INTERNAL QualifiedArray AS LOGIC
     PROPERTY FunctionToken AS XToken AUTO
     CONSTRUCTOR()
         SELF:Exprs := List<SqlExpressionContext>{}
@@ -623,15 +625,21 @@ CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
 
     PRIVATE METHOD RenderFunctionCall(sb AS StringBuilder, ;
         tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        RenderToken(sb, FunctionToken)
-        sb:Append("(")
+        VAR indexed := SELF:QualifiedArray .OR. (SELF:AllowArray .AND. ;
+            XSharp.MemVar.TryGet(FunctionToken:Text, OUT VAR variable) .AND. IsArray(variable))
+        IF indexed
+            sb:Append("m->"):Append(FunctionToken:Text)
+        ELSE
+            RenderToken(sb, FunctionToken)
+        ENDIF
+        sb:Append(IIF(indexed, "[", "("))
         FOR LOCAL argumentIndex := 0 AS INT TO Exprs:Count - 1
             IF argumentIndex > 0
                 sb:Append(", ")
             ENDIF
             SELF:AppendArgument(sb, argumentIndex, tableAliases)
         NEXT
-        sb:Append(")")
+        sb:Append(IIF(indexed, "]", ")"))
 
     PRIVATE METHOD AppendArgument(sb AS StringBuilder, argumentIndex AS INT, ;
         tableAliases AS IDictionary<STRING,STRING>) AS VOID

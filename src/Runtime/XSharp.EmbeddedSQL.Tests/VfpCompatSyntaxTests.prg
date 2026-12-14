@@ -1,4 +1,4 @@
-// VfpCompatSyntaxTests.prg
+﻿// VfpCompatSyntaxTests.prg
 //
 // Statement forms found in VFP code: INSERT without a column list, array
 // elements and name expressions in INSERT, LIKE in WHERE/HAVING (also in
@@ -72,8 +72,15 @@ FUNCTION TestVfpCompatInsertNameExpressionWithColumns() AS VOID
 FUNCTION TestVfpCompatInsertDatabaseQualifiedTable() AS VOID
     VfpCompatCreateCustomers()
     DbCloseArea("Customers")
+    CREATE CURSOR dbcCaller (marker I)
+    INSERT INTO dbcCaller VALUES (99)
+    _TALLY := 5
+    RuntimeState.Tally := 7
     INSERT INTO CompatDb!Customers (CustomerID, CustomerFirstName, IsActive) ;
-        VALUES (99, 'DbcBang', .T.)
+        VALUES (FieldGet(1), 'DbcBang', .T.)
+    Xunit.Assert.Equal("DBCCALLER", Alias())
+    Xunit.Assert.Equal(5, (INT)_TALLY)
+    Xunit.Assert.Equal(7, (INT)RuntimeState.Tally)
     SELECT CustomerFirstName, IsActive FROM Customers WHERE CustomerID = 99 INTO CURSOR cVfyBangIns
     VerifyTable(1, "INSERT INTO database!table", TRUE, { {"DbcBang", .T.} })
 

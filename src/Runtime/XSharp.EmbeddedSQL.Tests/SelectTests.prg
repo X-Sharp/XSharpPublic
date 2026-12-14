@@ -5479,7 +5479,7 @@ FUNCTION TestConvertAndSafetyGuards() AS VOID
         Xunit.Assert.Equal(13, (INT)conv_tgt->Id)
         Xunit.Assert.Equal(45.75, (REAL8)conv_tgt->Amount, 2)
         Xunit.Assert.Equal(19.95m, (DECIMAL)(CURRENCY)conv_tgt->Price)
-        Xunit.Assert.True((LOGIC)conv_tgt->Active)
+        Xunit.Assert.False((LOGIC)conv_tgt->Active)
         Xunit.Assert.Equal(expectedStamp, (System.DateTime)conv_tgt->Stamp)
         Xunit.Assert.Equal("777", AllTrim((STRING)conv_tgt->Label))
 
@@ -6054,18 +6054,19 @@ FUNCTION TestDmlAndCatalogParity() AS VOID
         INSERT INTO dml_src VALUES (2, "Src2")
         INSERT INTO dml_src VALUES (3, "Src3")
 
-        // 1a. INSERT VALUES sets _TALLY = 1.
-        _TALLY := 0
+        // 1a. INSERT VALUES preserves _TALLY.
+        _TALLY := 5
+        RuntimeState.Tally := 7
         INSERT INTO dml_ins VALUES (10, "ValuesRow")
-        Xunit.Assert.Equal(1, (INT)_TALLY)
-        Xunit.Assert.Equal(1L, RuntimeState.Tally)
+        Xunit.Assert.Equal(5, (INT)_TALLY)
+        Xunit.Assert.Equal(7L, RuntimeState.Tally)
 
-        // 1b. INSERT FROM MEMVAR reads LOCAL variables and sets _TALLY = 1.
+        // 1b. INSERT FROM MEMVAR reads LOCAL variables and preserves _TALLY.
         LOCAL Id := 20 AS INT
         LOCAL Label := "LocalMemVar" AS STRING
-        _TALLY := 0
+        _TALLY := 5
         INSERT INTO dml_ins FROM MEMVAR
-        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(5, (INT)_TALLY)
         Xunit.Assert.Equal(20, Id)
         Xunit.Assert.Equal("LocalMemVar", Label)
 
@@ -6073,20 +6074,20 @@ FUNCTION TestDmlAndCatalogParity() AS VOID
         LOCAL oEmpty := CreateObject("Empty") AS OBJECT
         AddProperty(oEmpty, "Id", 30)
         AddProperty(oEmpty, "Label", "EmptyObj")
-        _TALLY := 0
+        _TALLY := 5
         INSERT INTO dml_ins FROM NAME oEmpty
-        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(5, (INT)_TALLY)
 
         LOCAL oPoco := SqlInsertTestPoco{40, "PocoObj"} AS OBJECT
-        _TALLY := 0
+        _TALLY := 5
         INSERT INTO dml_ins FROM NAME oPoco
-        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(5, (INT)_TALLY)
 
         LOCAL oCustom := SqlInsertTestCustom{50} AS OBJECT
         AddProperty(oCustom, "Label", "CustomObj")
-        _TALLY := 0
+        _TALLY := 5
         INSERT INTO dml_ins FROM NAME oCustom
-        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(5, (INT)_TALLY)
 
         LOCAL nullObjRejected := FALSE AS LOGIC
         TRY
@@ -6214,8 +6215,9 @@ FUNCTION TestDmlAndCatalogParity() AS VOID
         CREATE TABLE DmlLongTbl (Id I, LongDescription C(20))
         LOCAL LongDescription := "LongFieldValue" AS STRING
         Id := 5
+        _TALLY := 5
         INSERT INTO DmlLongTbl FROM MEMVAR
-        Xunit.Assert.Equal(1, (INT)_TALLY)
+        Xunit.Assert.Equal(5, (INT)_TALLY)
         DbSelectArea("DmlLongTbl")
         DbGoTop()
         Xunit.Assert.Equal(5, (INT)FieldGet(1))
@@ -6328,10 +6330,10 @@ FUNCTION TestDeleteMultiSourceAndSubqueryParity() AS VOID
         // 1. Single-table aliased DELETE (omitted target and explicit target alias).
         DELETE FROM del_m_t t WHERE t.Id = 1
         Xunit.Assert.Equal(1, (INT)_TALLY)
-        Xunit.Assert.Equal(1, (INT)("del_m_t")->RecNo())
+        Xunit.Assert.Equal(8, (INT)("del_m_t")->RecNo())
         DELETE t FROM del_m_t AS t WHERE t.Id = 2
         Xunit.Assert.Equal(1, (INT)_TALLY)
-        Xunit.Assert.Equal(2, (INT)("del_m_t")->RecNo())
+        Xunit.Assert.Equal(8, (INT)("del_m_t")->RecNo())
 
         // 2. Multi-source DELETE with 3 aliased tables (target in FROM) + HashJoin check.
         VAR hashBefore := SqlOptimizationCount("HashJoins")

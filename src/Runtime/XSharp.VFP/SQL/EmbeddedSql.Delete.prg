@@ -67,14 +67,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan) AS LONG
         VAR targetRdd := SqlWorkarea.GetRddRequired(targetArea, "DELETE target")
         SqlWorkarea.SelectAreaFast(targetRdd:Area)
-        LOCAL finalRecord := (LONG)targetRdd:RecNo AS LONG
         LOCAL respectDeleted := SetDeleted() AS LOGIC
         LOCAL recordCount := (LONG)targetRdd:RecCount AS LONG
         IF recordCount <= 0
             RETURN 0
         ENDIF
 
-        VAR candidates := DmlCandidates(whereClause, recordCount, aliases, plan)
+        VAR candidates := DmlCandidates(targetRdd, whereClause, recordCount, aliases, plan)
         LOCAL matchingRecords := IIF(plan:HasCorrelatedSubquery, List<LONG>{}, NULL) AS List<LONG>
         LOCAL deletedCount := 0 AS LONG
         LOCAL recordNumber := 0 AS LONG
@@ -82,18 +81,18 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF EvaluateDmlWhere(targetRdd, recordNumber, whereClause, plan)
                 IF matchingRecords != NULL
                     matchingRecords:Add(recordNumber)
-                ELSEIF DeleteSqlRecord(targetRdd, recordNumber)
+                ELSE
+                    DeleteSqlRecord(targetRdd, recordNumber)
                     deletedCount++
-                    finalRecord := recordNumber
                 ENDIF
             ENDIF
         ENDDO
 
-        IF matchingRecords != NULL .AND. matchingRecords:Count > 0
-            deletedCount := ApplyDeferredDeletions(targetRdd, matchingRecords, OUT finalRecord)
+        IF matchingRecords != NULL
+            deletedCount := ApplyDeferredDeletions(targetRdd, matchingRecords)
         ENDIF
-        IF (LONG)targetRdd:RecNo != finalRecord
-            SqlWorkarea.GoToChecked(targetRdd, (DWORD)finalRecord)
+        IF recordNumber > 0
+            PositionDmlTarget(targetRdd, recordNumber)
         ENDIF
         RETURN deletedCount
 
@@ -138,26 +137,20 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDDO
 
-        VAR deletedCount := ApplyDeferredDeletions(targetRdd, matchedTargets, OUT VAR _)
+        VAR deletedCount := ApplyDeferredDeletions(targetRdd, matchedTargets)
         PositionDmlTarget(targetRdd, targetRowCount)
         RETURN deletedCount
 
-    PRIVATE STATIC METHOD ApplyDeferredDeletions(targetRdd AS IRdd, matchedRecords AS IList<LONG>, ;
-        finalRecord OUT LONG) AS LONG
-        finalRecord := 0
-        LOCAL deletedCount := 0 AS LONG
+    PRIVATE STATIC METHOD ApplyDeferredDeletions(targetRdd AS IRdd, matchedRecords AS IList<LONG>) AS LONG
         FOREACH VAR matchedRecord IN matchedRecords
-            IF DeleteSqlRecord(targetRdd, matchedRecord)
-                deletedCount++
-                finalRecord := matchedRecord
-            ENDIF
+            DeleteSqlRecord(targetRdd, matchedRecord)
         NEXT
-        RETURN deletedCount
+        RETURN matchedRecords:Count
 
-    PRIVATE STATIC METHOD DeleteSqlRecord(targetRdd AS IRdd, recordNumber AS LONG) AS LOGIC
+    PRIVATE STATIC METHOD DeleteSqlRecord(targetRdd AS IRdd, recordNumber AS LONG) AS VOID
         PositionDmlTarget(targetRdd, recordNumber)
         WriteDmlRecord(targetRdd, NULL)
-        RETURN TRUE
+        RETURN
 
 END CLASS
 

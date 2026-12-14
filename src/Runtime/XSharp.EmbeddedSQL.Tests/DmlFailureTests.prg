@@ -101,6 +101,470 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disable)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InsertSelectRejection(disabled AS LOGIC) AS VOID
+            FOREACH VAR code IN <DWORD>{1884u, 1582u, 1583u}
+                FOR VAR rejected := 1 TO 2
+                    RunInEmbeddedSqlScope({ => CheckInsertRejection(code, rejected) }, disabled)
+                NEXT
+            NEXT
+            RETURN
+
+        PRIVATE STATIC METHOD CheckInsertRejection(code AS DWORD, rejected AS INT) AS VOID
+            CREATE CURSOR destrows (id I UNIQUE, qty I CHECK qty <> 27, CHECK qty <> 28)
+            INSERT INTO destrows VALUES (6,111)
+            INSERT INTO destrows VALUES (9,112)
+            INSERT INTO destrows VALUES (4,113)
+            XunitAssert.True(MakeTransactable())
+            DbGoTo(1)
+            VAR dest := RuntimeState.DataSession:CurrentWorkarea
+            CREATE CURSOR feed (seq I, id I, qty I)
+            VAR badId := IIF(code == 1884u, 9, 8)
+            VAR badQty := IIF(code == 1582u, 27, IIF(code == 1583u, 28, 29))
+            INSERT INTO feed VALUES (rejected, badId, badQty)
+            INSERT INTO feed VALUES (3-rejected, 7, 26)
+            VAR areas := RuntimeState.DataSession:OpenAliases:Count
+            BEGIN TRANSACTION
+            TRY
+                INSERT INTO destrows SELECT id, qty FROM feed ORDER BY seq
+                XunitAssert.True(FALSE, "Expected INSERT SELECT rejection")
+            CATCH ex AS Error
+                XunitAssert.Equal(code, ex:SubCode)
+            END TRY
+            XunitAssert.Equal(rejected - 1, (INT)_TALLY)
+            XunitAssert.Equal(rejected - 1, (INT)RuntimeState.Tally)
+            XunitAssert.Equal("FEED", Alias())
+            XunitAssert.Equal(areas, RuntimeState.DataSession:OpenAliases:Count)
+            XunitAssert.Equal(1, TxnLevel())
+            XunitAssert.Equal(2 + rejected, (INT)dest:RecCount)
+            XunitAssert.Equal(2 + rejected, (INT)dest:RecNo)
+            SELECT destrows
+            XunitAssert.Equal(IIF(rejected == 1, 4, 7), (INT)FieldGet(1))
+            ROLLBACK
+            XunitAssert.Equal(3, (INT)RecCount())
+            RETURN
+
+        // VFP 9.0.7423 checks target names before running SELECT and counts its result on 2119.
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InvalidInsertSelectColumns(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (id I, qty I, seq I AUTOINC NEXTVALUE 10 STEP 2)
+                INSERT INTO destrows (id,qty) VALUES (6,111)
+                INSERT INTO destrows (id,qty) VALUES (9,112)
+                XunitAssert.True(MakeTransactable())
+                DbGoTo(1)
+                VAR dest := RuntimeState.DataSession:CurrentWorkarea
+                dest:Found := TRUE
+                CREATE CURSOR feed (k I, v I NULL, grp I)
+                INSERT INTO feed VALUES (1,.NULL.,101)
+                INSERT INTO feed VALUES (2,25,102)
+                INSERT INTO feed VALUES (3,50,102)
+                DbGoTo(2)
+                VAR source := RuntimeState.DataSession:CurrentWorkarea
+                source:Found := TRUE
+                CREATE CURSOR callerrows (marker I)
+                VAR calls := System.Collections.Generic.List<INT>{}
+                DifferentialTests.Calls := calls
+                BEGIN TRANSACTION
+                TRY
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (bogus) SELECT SqlParityProbe(k) AS n FROM feed
+                    }, 12u)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id,bogus) SELECT SqlParityProbe(k) AS n FROM feed
+                    }, 12u)
+                    XunitAssert.Empty(calls)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (bogus) SELECT CAST(v AS I NOT NULL) AS n FROM feed
+                    }, 12u)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id,qty) SELECT CAST(v AS I NOT NULL) AS n FROM feed
+                    }, 2159u)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id) SELECT SqlParityProbe(k) AS n,grp FROM feed
+                    }, 2119u, 3)
+                    XunitAssert.NotEmpty(calls)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows SELECT k FROM feed WHERE k < 0
+                    }, 2119u, 0)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows SELECT k,v,grp,k+1 AS extra FROM feed
+                    }, 2119u, 3)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id,qty) SELECT DISTINCT grp FROM feed
+                    }, 2119u, 2)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id,qty) SELECT TOP 1 k FROM feed ORDER BY k
+                    }, 2119u, 1)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id,qty) SELECT COUNT(*) AS n FROM feed WHERE k < 0
+                    }, 2119u, 1)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id,qty) SELECT k FROM feed WHERE k=1 UNION ALL SELECT k FROM feed WHERE k>1
+                    }, 2119u, 3)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id) SELECT id,qty FROM destrows
+                    }, 2119u, 2)
+                FINALLY
+                    DifferentialTests.Calls := NULL
+                END TRY
+                XunitAssert.Equal(1, (INT)dest:RecNo)
+                XunitAssert.True(dest:Found)
+                XunitAssert.Equal(2, (INT)dest:RecCount)
+                XunitAssert.Equal(2, (INT)source:RecNo)
+                XunitAssert.True(source:Found)
+                XunitAssert.Equal(1, TxnLevel())
+                LOCAL idColumn := "id" AS STRING
+                PRIVATE qtyColumn := "qty"
+                INSERT INTO destrows ((idColumn), &qtyColumn) SELECT MAX(k),MAX(v) FROM feed WHERE k=2
+                XunitAssert.Equal(1, (INT)_TALLY)
+                XunitAssert.Equal(1, (INT)RuntimeState.Tally)
+                SELECT destrows
+                XunitAssert.Equal(2, (INT)FieldGet(FieldPos(idColumn)))
+                XunitAssert.Equal(25, (INT)FieldGet(2))
+                XunitAssert.Equal(14, (INT)FieldGet(3))
+                ROLLBACK
+                XunitAssert.Equal(2, (INT)RecCount())
+            }, disabled)
+            RETURN
+
+        PRIVATE STATIC METHOD CheckInvalidInsert(statement AS Action, code AS DWORD, count := -1 AS INT) AS VOID
+            VAR areas := RuntimeState.DataSession:OpenAliases:Count
+            VAR caller := RuntimeState.CurrentWorkarea
+            _TALLY := 5
+            RuntimeState.Tally := 9
+            VAR failure := XunitAssert.ThrowsAny<Error>(statement)
+            XunitAssert.Equal(code, failure:SubCode)
+            XunitAssert.Equal(IIF(count < 0, 5, count), (INT)_TALLY)
+            XunitAssert.Equal(IIF(count < 0, 9, count), (INT)RuntimeState.Tally)
+            XunitAssert.Equal(caller, RuntimeState.CurrentWorkarea)
+            XunitAssert.Equal(areas, RuntimeState.DataSession:OpenAliases:Count)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD InsertSelectClosedTarget() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR closedrows (id I)
+                CREATE CURSOR feed (k I)
+                INSERT INTO feed VALUES (1)
+                VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO closedrows SELECT SqlCloseInsertTarget(k) AS n FROM feed
+                })
+                XunitAssert.Contains("INSERT target changed", failure:Message)
+                XunitAssert.False(Used("closedrows"))
+                XunitAssert.Equal("FEED", Alias())
+            }, FALSE)
+            RETURN
+
+        // VFP 9.0.7423 reserves counters for bad assignments, but not for binding errors.
+        [Theory, InlineData(1), InlineData(2), InlineData(3)];
+        PUBLIC METHOD SingleInsertValidation(mode AS INT) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (seq I AUTOINC NEXTVALUE 10 STEP 2, qty I, note C(5) DEFAULT "ok")
+                INSERT INTO destrows (qty) VALUES (7)
+                VAR dest := RuntimeState.DataSession:CurrentWorkarea
+                XunitAssert.True(MakeTransactable())
+                CREATE CURSOR callerrows (marker I)
+                PRIVATE qty
+                BEGIN TRANSACTION
+                FOR VAR attempt := 1 TO 5
+                    DO CASE
+                    CASE attempt == 1
+                        qty := "42"
+                    CASE attempt == 2
+                        qty := "abc"
+                    CASE attempt == 3
+                        qty := TRUE
+                    CASE attempt == 4
+                        qty := .NULL.
+                    OTHERWISE
+                        qty := -12.6
+                    ENDCASE
+                    VAR item := CreateObject("Empty")
+                    AddProperty(item, "qty", qty)
+                    dest:GoTo(1)
+                    dest:Found := TRUE
+                    _TALLY := 5
+                    RuntimeState.Tally := 9
+                    TRY
+                        DO CASE
+                        CASE mode == 1
+                            INSERT INTO destrows (qty) VALUES (m.qty)
+                        CASE mode == 2
+                            INSERT INTO destrows FROM MEMVAR
+                        OTHERWISE
+                            INSERT INTO destrows FROM NAME item
+                        ENDCASE
+                        XunitAssert.Equal(5, attempt)
+                    CATCH ex AS Error
+                        XunitAssert.True(attempt < 5)
+                        XunitAssert.Equal((DWORD)IIF(attempt == 4, 1581u, 9u), ex:SubCode)
+                        XunitAssert.Equal(1, (INT)dest:RecCount)
+                        XunitAssert.True(dest:EoF)
+                        XunitAssert.False(dest:Found)
+                    END TRY
+                    XunitAssert.Equal(2, (INT)dest:RecNo)
+                    XunitAssert.Equal(5, (INT)_TALLY)
+                    XunitAssert.Equal(9, (INT)RuntimeState.Tally)
+                    XunitAssert.Equal("CALLERROWS", Alias())
+                    XunitAssert.Equal(1, TxnLevel())
+                NEXT
+                SELECT destrows
+                XunitAssert.Equal(20, (INT)FieldGet(1))
+                XunitAssert.Equal(-12, (INT)FieldGet(2))
+                XunitAssert.Equal("ok", AllTrim((STRING)FieldGet(3)))
+                ROLLBACK
+                XunitAssert.Equal(1, (INT)RecCount())
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD InsertValuesBinding() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (seq I AUTOINC, qty I)
+                INSERT INTO destrows (qty) VALUES (1)
+                INSERT INTO destrows (qty) VALUES (2)
+                DbGoTo(1)
+                VAR dest := RuntimeState.DataSession:CurrentWorkarea
+                dest:Found := TRUE
+                XunitAssert.Equal(12u, XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO destrows (bogus) VALUES (2,3)
+                }):SubCode)
+                XunitAssert.Equal(94u, XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO destrows VALUES (1)
+                }):SubCode)
+                XunitAssert.Equal(1230u, XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO destrows (qty) VALUES (1,2)
+                }):SubCode)
+                XunitAssert.Equal(1, (INT)RecNo())
+                XunitAssert.True(dest:Found)
+                INSERT INTO destrows (qty,QTY) VALUES ("bad", 3.9)
+                XunitAssert.Equal(3, (INT)FieldGet(1))
+                XunitAssert.Equal(3, (INT)FieldGet(2))
+                XunitAssert.Equal(9u, XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO destrows (qty,QTY) VALUES (3, "bad")
+                }):SubCode)
+                XunitAssert.Equal(3, (INT)RecCount())
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD InsertValueTypes() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (qty N(8,2), flag L, stamp T, born D, label C(4), note M NULL, price Y)
+                FOREACH VAR name IN <STRING>{"qty","flag","stamp","born","label","note","price"}
+                    VAR bad := IIF(name == "label" .OR. name == "note", (USUAL)123, (USUAL)"12")
+                    VAR failure := XunitAssert.ThrowsAny<Error>({ => __SqlInsertValues("destrows", {name}, {bad}) })
+                    XunitAssert.Equal(9u, failure:SubCode)
+                    XunitAssert.Equal(0, (INT)RecCount())
+                    XunitAssert.True(BoF() .AND. EoF())
+                NEXT
+                VAR dt := DateTime{2025,12,31,14,30,0}
+                INSERT INTO destrows VALUES (1.25, TRUE, DATE{dt}, dt, "abcdef", .NULL., 4.5)
+                XunitAssert.Equal(dt:Date, (DateTime)FieldGet(3))
+                XunitAssert.Equal(DATE{dt}, (DATE)FieldGet(4))
+                XunitAssert.Equal("abcd", (STRING)FieldGet(5))
+                XunitAssert.True(IsNull(FieldGet(6)))
+                XunitAssert.Equal(4.5m, (DECIMAL)(CURRENCY)FieldGet(7))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BatchLogicalSources(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR feed (txt C(8) NOCPTRANS, vtxt V(8), note M, rawval Q(8), flag L, num I, amt Y, dayval D, stamp T)
+                INSERT INTO feed VALUES ("Try", "Yup", "True", "Y", TRUE, 1, 1, Date(), DateTime())
+                CREATE CURSOR flags (a L, b L, c L, d L, e L, f L, g L, h L, i L, j L)
+                INSERT INTO flags SELECT txt, vtxt, note, rawval, flag, num, amt, dayval, stamp, CAST(note AS C(4)) FROM feed
+                LOCAL oneRow := {"T", "YES", ".T.", 1, TRUE, -1, 1.5, Date(), DateTime(), "True"} AS ARRAY
+                INSERT INTO flags FROM ARRAY oneRow
+                XunitAssert.Equal(2, (INT)RecCount())
+                FOR VAR row := 1 TO 2
+                    DbGoTo(row)
+                    FOR VAR col := 1 TO 10
+                        XunitAssert.Equal(col <= 2 .OR. col == 5 .OR. col == 10, (LOGIC)FieldGet(col))
+                    NEXT
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData("DBFVFP"), InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+        PUBLIC METHOD BatchLogicalText(driver AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ => CheckLogicalText(driver) }, FALSE)
+            RETURN
+
+        PRIVATE STATIC METHOD CheckLogicalText(driver AS STRING) AS VOID
+            CREATE CURSOR feed (k I, txt C(8) NULL)
+            LOCAL samples := {"T","Y","True","Y0","T ","t","yes","y","true"," T",Chr(9)+"Y","","1",".T."} AS ARRAY
+            VAR sampleCount := (INT)ALen(samples)
+            DIMENSION batch[(DWORD)(sampleCount + 1),1]
+            FOR VAR j := 1 TO sampleCount
+                batch[j,1] := samples[j]
+                INSERT INTO feed VALUES (j, batch[j,1])
+            NEXT
+            batch[sampleCount+1,1] := .NULL.
+            INSERT INTO feed VALUES (99, .NULL.)
+            XunitAssert.True(DbCreate("flags.dbf", {{"flag","L",1,0}}, driver, TRUE, "flags"))
+            FOR VAR mode := 1 TO 2
+                VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                    IF mode == 1
+                        INSERT INTO flags SELECT txt FROM feed ORDER BY k
+                    ELSE
+                        INSERT INTO flags FROM ARRAY batch
+                    ENDIF
+                })
+                XunitAssert.Equal(1581u, failure:SubCode)
+                XunitAssert.Equal(sampleCount, (INT)_TALLY)
+                XunitAssert.Equal(sampleCount, (INT)RuntimeState.Tally)
+                XunitAssert.Equal(mode * sampleCount, (INT)RecCount())
+                FOR VAR j := 1 TO sampleCount
+                    DbGoTo((mode - 1) * sampleCount + j)
+                    XunitAssert.Equal(j <= 5, (LOGIC)FieldGet(1))
+                NEXT
+            NEXT
+            LOCAL nested := {{FALSE},{"Yup"},{".T."},{1}} AS ARRAY
+            INSERT INTO flags FROM ARRAY nested
+            FOR VAR j := 1 TO 4
+                DbGoTo(2 * sampleCount + j)
+                XunitAssert.Equal(j == 2, (LOGIC)FieldGet(1))
+            NEXT
+            RETURN
+
+        // VFP 9.0.7423 counts successful rows for error 1581 in both forms.
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BatchInsertNull(disabled AS LOGIC) AS VOID
+            FOR VAR rejected := 1 TO 3
+                FOR VAR mode := 1 TO 3
+                    RunInEmbeddedSqlScope({ => CheckBatchNull(rejected, mode) }, disabled)
+                NEXT
+            NEXT
+            RETURN
+
+        PRIVATE STATIC METHOD CheckBatchNull(rejected AS INT, mode AS INT) AS VOID
+            CREATE CURSOR destrows (id I, qty I DEFAULT 42, seq I AUTOINC NEXTVALUE 10 STEP 2)
+            INSERT INTO destrows (id) VALUES (10)
+            INSERT INTO destrows (id) VALUES (20)
+            XunitAssert.True(MakeTransactable())
+            DbGoTo(1)
+            VAR dest := RuntimeState.DataSession:CurrentWorkarea
+            dest:Found := TRUE
+            CREATE CURSOR feed (k I, v I NULL)
+            DIMENSION batch[3,2]
+            LOCAL nested := {{1,10},{2,20},{3,30}} AS ARRAY
+            FOR VAR j := 1 TO 3
+                batch[j,1] := j
+                batch[j,2] := IIF(j == rejected, (USUAL).NULL., (USUAL)(j * 10))
+                INSERT INTO feed VALUES (j, batch[j,2])
+            NEXT
+            nested[rejected] := {rejected, .NULL.}
+            DbGoTo(2)
+            VAR source := RuntimeState.DataSession:CurrentWorkarea
+            source:Found := TRUE
+            CREATE CURSOR callerrows (marker I)
+            VAR areas := RuntimeState.DataSession:OpenAliases:Count
+            BEGIN TRANSACTION
+            _TALLY := 5
+            RuntimeState.Tally := 9
+            VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                DO CASE
+                CASE mode == 1
+                    INSERT INTO destrows (id,qty) SELECT k,v FROM feed ORDER BY k
+                CASE mode == 2
+                    INSERT INTO destrows FROM ARRAY batch
+                OTHERWISE
+                    INSERT INTO destrows FROM ARRAY nested
+                ENDCASE
+            })
+            VAR completed := rejected - 1
+            VAR fromArray := mode != 1
+            XunitAssert.Equal(1581u, failure:SubCode)
+            XunitAssert.Equal(completed, (INT)_TALLY)
+            XunitAssert.Equal(completed, (INT)RuntimeState.Tally)
+            XunitAssert.Equal(2 + completed, (INT)dest:RecCount)
+            XunitAssert.Equal(2 + completed + IIF(fromArray, 1, 0), (INT)dest:RecNo)
+            XunitAssert.Equal(fromArray, dest:EoF)
+            XunitAssert.Equal(!fromArray, dest:Found)
+            XunitAssert.Equal(2, (INT)source:RecNo)
+            XunitAssert.True(source:Found)
+            XunitAssert.Equal("CALLERROWS", Alias())
+            XunitAssert.Equal(areas, RuntimeState.DataSession:OpenAliases:Count)
+            XunitAssert.Equal(1, TxnLevel())
+            SELECT destrows
+            FOR VAR j := 1 TO completed
+                DbGoTo(2 + j)
+                XunitAssert.Equal(j * 10, (INT)FieldGet(2))
+            NEXT
+            INSERT INTO destrows (id) VALUES (30)
+            XunitAssert.Equal(42, (INT)FieldGet(2))
+            XunitAssert.Equal(14 + 2 * IIF(fromArray, rejected, completed), (INT)FieldGet(3))
+            ROLLBACK
+            XunitAssert.Equal(2, (INT)RecCount())
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BatchInsertDefaults(fromArray AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR feed (val N(8,2), txt C(5) NULL, flag L NULL, note M NULL)
+                INSERT INTO feed VALUES (12.6, .NULL., .NULL., .NULL.)
+                INSERT INTO feed VALUES (-12.6, .NULL., .NULL., .NULL.)
+                CREATE CURSOR destrows (id I, txt C(5) NULL DEFAULT "x", flag L NULL DEFAULT TRUE, ;
+                    note M NULL DEFAULT "memo", qty I DEFAULT 42)
+                IF fromArray
+                    LOCAL batch := {{12.6,.NULL.,.NULL.,.NULL.},{-12.6,.NULL.,.NULL.,.NULL.}} AS ARRAY
+                    INSERT INTO destrows FROM ARRAY batch
+                ELSE
+                    INSERT INTO destrows (id,txt,flag,note) SELECT * FROM feed ORDER BY val DESC
+                ENDIF
+                XunitAssert.Equal(2, (INT)_TALLY)
+                FOR VAR j := 1 TO 2
+                    DbGoTo(j)
+                    XunitAssert.Equal((INT)IIF(j == 1, 13, -13), (INT)FieldGet(1))
+                    FOR VAR col := 2 TO 4
+                        XunitAssert.True(IsNull(FieldGet(col)))
+                    NEXT
+                    XunitAssert.Equal(42, (INT)FieldGet(5))
+                NEXT
+                CREATE CURSOR requiredrows (id I, txt C(5) DEFAULT "x")
+                VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                    IF fromArray
+                        LOCAL oneRow := {1, .NULL.} AS ARRAY
+                        INSERT INTO requiredrows FROM ARRAY oneRow
+                    ELSE
+                        INSERT INTO requiredrows SELECT val,txt FROM feed
+                    ENDIF
+                })
+                XunitAssert.Equal(1581u, failure:SubCode)
+                XunitAssert.Equal(0, (INT)_TALLY)
+                XunitAssert.Equal(0, (INT)RecCount())
+                XunitAssert.True(BoF() .AND. EoF())
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+        PUBLIC METHOD LegacyInsertValidation(driver AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                XunitAssert.True(DbCreate("legacy.dbf", {{"id","N",8,0},{"label","C",8,0}}, driver, TRUE, "legacy"))
+                XunitAssert.Equal(9u, XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO legacy VALUES (1, 123)
+                }):SubCode)
+                XunitAssert.Equal(0, (INT)RecCount())
+                LOCAL oneRow := {1, .NULL.} AS ARRAY
+                XunitAssert.Equal(1581u, XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO legacy FROM ARRAY oneRow
+                }):SubCode)
+                XunitAssert.Equal(0, (INT)RecCount())
+                CREATE CURSOR feed (k I, txt C(8) NULL)
+                INSERT INTO feed VALUES (1, .NULL.)
+                XunitAssert.Equal(1581u, XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO legacy SELECT * FROM feed
+                }):SubCode)
+                SELECT legacy
+                XunitAssert.Equal(0, (INT)RecCount())
+                INSERT INTO legacy VALUES (1, "valid")
+                XunitAssert.Equal(1, (INT)RecCount())
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD SingleInsertFailure() AS VOID
             RunInEmbeddedSqlScope({ =>
@@ -111,7 +575,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 LOCAL item := CreateObject("Empty") AS OBJECT
                 AddProperty(item, "id", 1)
                 AddProperty(item, "qty", 20)
+                CREATE CURSOR callerrows (marker I)
+                INSERT INTO callerrows VALUES (42)
                 FOR VAR mode := 1 TO 3
+                    SELECT callerrows
+                    RuntimeState.Tally := 11
                     _TALLY := 7
                     TRY
                         DO CASE
@@ -127,6 +595,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         XunitAssert.Equal(1884u, ex:SubCode)
                         XunitAssert.Equal(7, (INT)_TALLY)
                     END TRY
+                    XunitAssert.Equal("CALLERROWS", Alias())
+                    XunitAssert.Equal(11, (INT)RuntimeState.Tally)
                     SELECT dest
                     XunitAssert.Equal(1, (INT)RecCount())
                     XunitAssert.True(Eof())
@@ -241,6 +711,8 @@ FUNCTION CheckInsertFailure(duplicate AS INT, mode AS INT, fromArray AS LOGIC) A
         XunitAssert.Equal(1884u, ex:SubCode)
         XunitAssert.Equal(IIF(fromArray, duplicate, duplicate - 1), (INT)_TALLY)
     END TRY
+    XunitAssert.Equal("SRCROWS", Alias())
+    XunitAssert.Equal(IIF(fromArray, duplicate, duplicate - 1), (INT)RuntimeState.Tally)
     XunitAssert.Equal(IIF(mode > 0, 1, 0), TxnLevel())
     SELECT dstrows
     XunitAssert.Equal(duplicate, (INT)RecCount())
@@ -382,6 +854,7 @@ FUNCTION CheckCascadeFailure(mode AS INT, transactional AS LOGIC) AS VOID
     IF transactional
         BEGIN TRANSACTION
     ENDIF
+    _TALLY := 7
     TRY
         DO CASE
         CASE mode == 0
@@ -394,7 +867,7 @@ FUNCTION CheckCascadeFailure(mode AS INT, transactional AS LOGIC) AS VOID
         XunitAssert.True(FALSE, "Expected downstream restriction")
     CATCH ex AS Error
         XunitAssert.Contains("restrict", ex:Message)
-        XunitAssert.Equal(1, (INT)_TALLY)
+        XunitAssert.Equal(7, (INT)_TALLY)
     END TRY
     SELECT masters
     XunitAssert.Equal(2, (INT)RecNo())
@@ -418,3 +891,9 @@ FUNCTION CheckCascadeFailure(mode AS INT, transactional AS LOGIC) AS VOID
         XunitAssert.False(Deleted())
     ENDIF
     RETURN
+
+FUNCTION SqlCloseInsertTarget(id AS INT) AS INT
+    IF Used("closedrows")
+        DbCloseArea("closedrows")
+    ENDIF
+    RETURN id

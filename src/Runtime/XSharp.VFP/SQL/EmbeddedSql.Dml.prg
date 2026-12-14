@@ -14,7 +14,7 @@ USING XSharp.RDD.Enums
 BEGIN NAMESPACE XSharp.VFP
 
 // _TALLY can be assigned independently of the session's last command count.
-INTERNAL STRUCTURE SqlDmlTally
+INTERNAL STRUCTURE SqlDmlTally IMPLEMENTS System.IDisposable
     PRIVATE sessionCount AS LONG
     PRIVATE foxCount AS LONG
 
@@ -27,6 +27,10 @@ INTERNAL STRUCTURE SqlDmlTally
     INTERNAL METHOD Restore() AS VOID
         RuntimeState.Tally := SELF:sessionCount
         _TALLY := SELF:foxCount
+        RETURN
+
+    PUBLIC METHOD Dispose() AS VOID
+        SELF:Restore()
         RETURN
 END STRUCTURE
 
@@ -288,10 +292,25 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         plan:WherePlan := SqlExpressionExecutor.CompilePredicate(whereClause, evaluationContext)
         RETURN
 
-    PRIVATE STATIC METHOD DmlCandidates(whereClause AS SqlExpressionContext, recordCount AS LONG, ;
-        aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan) AS RecordBitmap
+    PRIVATE STATIC METHOD DmlCandidates(targetRdd AS IRdd, whereClause AS SqlExpressionContext, ;
+        recordCount AS LONG, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan) AS RecordBitmap
         IF whereClause != NULL .AND. plan:CanUseBitmap .AND. RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
-            VAR bitmap := QueryOptimizer.OptimizeQuery(whereClause, recordCount, aliases, TRUE)
+            VAR wasBof := targetRdd:BoF
+            VAR wasEof := targetRdd:EoF
+            VAR savedRecord := (LONG)targetRdd:RecNo
+            VAR savedDeleted := SetDeleted()
+            LOCAL bitmap AS RecordBitmap
+            TRY
+                // Collect physical candidates. NextVisibleTarget applies SET DELETED after positioning.
+                SetDeleted(FALSE)
+                bitmap := QueryOptimizer.OptimizeQuery(whereClause, recordCount, aliases, TRUE)
+            FINALLY
+                SetDeleted(savedDeleted)
+            END TRY
+            // The optimizer restores RECNO(), but a GoTo can clear BOF.
+            IF (wasBof != targetRdd:BoF .OR. wasEof != targetRdd:EoF) .AND. bitmap:NextMatch(1) == 0
+                RestoreRecordPosition(targetRdd, savedRecord, wasBof, wasEof)
+            ENDIF
             IF !bitmap:IsAllMatch()
                 RETURN bitmap
             ENDIF
@@ -301,13 +320,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD NextVisibleTarget(targetRdd AS IRdd, candidates AS RecordBitmap, ;
         recordCount AS LONG, respectDeleted AS LOGIC, recordNumber REF LONG) AS LOGIC
         DO WHILE recordNumber < recordCount
-            recordNumber++
+            // Keep the last examined row even when the bitmap is exhausted.
+            VAR nextRecord := recordNumber + 1
             IF candidates != NULL
-                recordNumber := candidates:NextMatch(recordNumber)
-                IF recordNumber <= 0
+                nextRecord := candidates:NextMatch(nextRecord)
+                IF nextRecord <= 0
                     RETURN FALSE
                 ENDIF
             ENDIF
+            recordNumber := nextRecord
             IF PositionVisibleSqlRecord(targetRdd, recordNumber, respectDeleted)
                 RETURN TRUE
             ENDIF

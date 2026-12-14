@@ -22,6 +22,38 @@ BEGIN NAMESPACE XSharp.RDD.Tests
     [Trait("Suite", "EmbeddedSQL")];
     PUBLIC CLASS StorageTests
         [Fact];
+        PUBLIC METHOD ValidatedAppend() AS VOID
+            WithRddDirectory({dir =>
+                VAR table := DBFVFP{}
+                TRY
+                    table:SetFieldExtent(2)
+                    table:CreateFields(<RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}, RddFieldInfo{"Qty", "I", 4, 0}})
+                    Assert.True(table:Create(DbOpenInfo{Path.Combine(dir, "staged.dbf"), "staged", 1, FALSE, FALSE}))
+                    LOCAL staged := table AS IVfpValidatedAppend
+                    Assert.False(staged:AppendValidatedValues({ pos => TRUE }, { pos =>
+                        IF pos == 2
+                            VAR failure := Error{"Rejected quantity"}
+                            failure:SubCode := 9u
+                            THROW failure
+                        ENDIF
+                        RETURN "rejected"
+                    }))
+                    Assert.Equal(0u, table:RecCount)
+                    Assert.Equal(9u, ((Error)RuntimeState.LastRddError):SubCode)
+                    Assert.True(staged:AppendValidatedValues({ pos => pos == 2 }, { pos => pos * 3 }))
+                    Assert.Equal("", ((STRING)table:GetValue(1)):Trim())
+                    Assert.Equal(6, (INT)table:GetValue(2))
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, "direct"))
+                    Assert.Equal(0, (INT)table:GetValue(2))
+                    Assert.Equal(2u, table:RecCount)
+                FINALLY
+                    table:Close()
+                END TRY
+            })
+            RETURN
+
+        [Fact];
         PUBLIC METHOD CheckedReadDenial() AS VOID
             WithRddDirectory({dir =>
                 VAR fileName := Path.Combine(dir, "checked.dbf")

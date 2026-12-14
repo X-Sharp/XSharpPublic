@@ -27,6 +27,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN TRUE
 
         PUBLIC OVERRIDE METHOD GoTo(number AS DWORD) AS LOGIC
+            IF number == 3 .AND. SELF:FailOnce("last")
+                RETURN FALSE
+            ENDIF
             IF number == 2 .AND. SELF:FailOnce("goto")
                 RETURN FALSE
             ENDIF
@@ -76,6 +79,36 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             DbCloseArea()
             Check.True(CoreDb.UseArea(TRUE, driver, path, "faultrows", TRUE, FALSE))
             RETURN RuntimeState.DataSession:CurrentWorkarea
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD InsertSelectTargetPosition(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                DbGoTo(1)
+                CREATE CURSOR feed (id I, qty I)
+                INSERT INTO feed VALUES (7,27)
+                VAR areas := RuntimeState.DataSession:OpenAliases:Count
+                FOR VAR attempt := 1 TO 2
+                    driver:Fault := "last"
+                    _TALLY := 5
+                    RuntimeState.Tally := 9
+                    Check.ThrowsAny<RddError>({ =>
+                        IF attempt == 1
+                            INSERT INTO faultrows SELECT * FROM feed WHERE id < 0
+                        ELSE
+                            INSERT INTO faultrows SELECT * FROM feed
+                        ENDIF
+                    })
+                    Check.Equal(attempt, driver:Hits)
+                    Check.Equal(1, (INT)driver:RecNo)
+                    Check.Equal(3, (INT)driver:RecCount)
+                    Check.Equal(5, (INT)_TALLY)
+                    Check.Equal(9, (INT)RuntimeState.Tally)
+                    Check.Equal("FEED", Alias())
+                    Check.Equal(areas, RuntimeState.DataSession:OpenAliases:Count)
+                NEXT
+            }, disabled)
+            RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD TargetRead(disabled AS LOGIC) AS VOID

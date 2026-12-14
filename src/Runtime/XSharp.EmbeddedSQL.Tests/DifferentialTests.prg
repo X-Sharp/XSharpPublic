@@ -164,7 +164,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             ENDIF
             RETURN schema:ToString() + String.Join("/", rows)
 
-        PRIVATE STATIC METHOD Observe(sql AS STRING, report AS List<STRING>, expected := 0u AS DWORD) AS VOID
+        PRIVATE STATIC METHOD Observe(sql AS STRING, report AS List<STRING>, expected := 0u AS DWORD, ;
+            indexedEnd := 0 AS INT) AS VOID
             DbSelectArea("targets")
             Calls:Clear()
             LOCAL code := 0u AS DWORD
@@ -184,6 +185,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             END TRY
             XunitAssert.Equal(expected, code)
             VAR tally := (INT)_TALLY
+            IF indexedEnd > 0
+                // Verify the plan-specific position before comparing the remaining state.
+                VAR indexed := RuntimeState.Optimize .AND. XSharp.VFP.EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
+                XunitAssert.Equal(IIF(indexed, indexedEnd, (INT)RecCount()), (INT)RecNo())
+                DbGoTo(RecCount())
+            ENDIF
             VAR state := i"{sql} {code} {tally} {Position()} " + String.Join(",", Calls)
             IF Used("got")
                 state += Snapshot(sql:Contains("ORDER BY"))
@@ -244,7 +251,17 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 ENDIF
                 BEGIN TRANSACTION
             ENDIF
-            Observe("UPDATE targets SET grp=grp+1 WHERE grp=2 AND qty IS NOT NULL", report)
+            VAR startRecord := (INT)RecNo()
+            VAR lastGroupRow := startRecord
+            FOR VAR row := (INT)RecCount() DOWNTO 1
+                DbGoTo(row)
+                IF (INT)FieldGet(2) == 2
+                    lastGroupRow := row
+                    EXIT
+                ENDIF
+            NEXT
+            DbGoTo(startRecord)
+            Observe("UPDATE targets SET grp=grp+1 WHERE grp=2 AND qty IS NOT NULL", report, 0u, lastGroupRow)
             Observe("UPDATE targets SET qty=lookups.delta FROM lookups WHERE targets.grp=lookups.keyid", report)
             Observe("UPDATE targets SET id=100 WHERE id IN (3,4)", report, 1884u)
             XunitAssert.Equal(IIF(transactional, 2, 0), TxnLevel())

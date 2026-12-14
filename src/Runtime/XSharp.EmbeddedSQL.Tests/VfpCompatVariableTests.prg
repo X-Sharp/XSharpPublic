@@ -1,4 +1,4 @@
-// VfpCompatVariableTests.prg
+﻿// VfpCompatVariableTests.prg
 //
 // Variables in SQL statements, and errors raised for a missing table.
 // VFP programs use LOCAL variables as well as PRIVATE/PUBLIC memory variables
@@ -17,10 +17,11 @@ FUNCTION TestVfpCompatInsertLocalVariables() AS VOID
     VfpCompatCreateContacts()
     LOCAL nId := 97, cLast := "ParamTest", cFirst := "Tester", cCity := "TestCity", ;
         cCountry := "Paramland", nScore := 66.5, lActive := .T.
+    _TALLY := 5
     INSERT INTO Contacts (id, lastname, firstname, city, country, score, active) ;
         VALUES (nId, cLast, cFirst, cCity, cCountry, nScore, lActive)
-    IF _TALLY != 1
-        THROW Exception{"INSERT with variables should set _TALLY to 1, got " + _TALLY:ToString()}
+    IF _TALLY != 5
+        THROW Exception{"INSERT with variables should preserve _TALLY, got " + _TALLY:ToString()}
     ENDIF
     SELECT id, lastname, score, active FROM Contacts WHERE id = 97 INTO CURSOR pIns
     VerifyTable(1, "Row inserted from LOCAL variables", TRUE, { {97, "ParamTest", 66.5, .T.} })

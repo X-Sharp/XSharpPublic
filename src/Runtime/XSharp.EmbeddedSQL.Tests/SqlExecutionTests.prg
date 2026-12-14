@@ -22,7 +22,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         [InlineData(FALSE)];
         [InlineData(TRUE)];
         PUBLIC METHOD DmlCandidates(disabled AS LOGIC) AS VOID
-            RunInEmbeddedSqlScope({ => CheckDmlCandidates() }, disabled)
+            RunInEmbeddedSqlScope({ => CheckDmlCandidates(disabled) }, disabled)
             RETURN
 
         [Theory];
@@ -121,7 +121,7 @@ STATIC FUNCTION ScanCandidateIds(condition AS STRING, disabled AS LOGIC) AS STRI
     DbSelectArea("scanrows")
     RETURN String.Join(",", ids) + "/" + RecNo():ToString()
 
-STATIC FUNCTION CheckDmlCandidates() AS VOID
+STATIC FUNCTION CheckDmlCandidates(disabled AS LOGIC) AS VOID
     CREATE CURSOR dmlrows (Id I, Grp I, Units I)
     INSERT INTO dmlrows VALUES (1, 2, 0)
     INSERT INTO dmlrows VALUES (2, 2, 1)
@@ -131,17 +131,18 @@ STATIC FUNCTION CheckDmlCandidates() AS VOID
     ENDIF
     OrdSetFocus(0)
     DbGoTop()
+    VAR lastCandidate := IIF(disabled .OR. !RuntimeState.Optimize, 3, 2)
     UPDATE dmlrows SET Units = 9 WHERE Grp = 2 AND Units = 1
-    IF _TALLY != 1 .OR. RecNo() != 2
-        THROW Exception{"UPDATE must apply the residual and retain the last match"}
+    IF _TALLY != 1 .OR. RecNo() != lastCandidate
+        THROW Exception{"UPDATE must apply the residual and retain the last candidate"}
     ENDIF
     DELETE FROM dmlrows WHERE Grp = 9
-    IF _TALLY != 0 .OR. RecNo() != 2
+    IF _TALLY != 0 .OR. RecNo() != lastCandidate
         THROW Exception{"Empty DELETE must preserve position"}
     ENDIF
     DELETE FROM dmlrows WHERE Grp = 2 AND Units = 0
-    IF _TALLY != 1 .OR. RecNo() != 1
-        THROW Exception{"DELETE must apply the residual and retain the last match"}
+    IF _TALLY != 1 .OR. RecNo() != lastCandidate
+        THROW Exception{"DELETE must apply the residual and retain the last candidate"}
     ENDIF
     SetDeleted(TRUE)
     SELECT Id, Units FROM dmlrows ORDER BY Id INTO CURSOR dmlresult

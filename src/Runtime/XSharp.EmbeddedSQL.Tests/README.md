@@ -2,7 +2,11 @@
 
 ## Verifying SQL compatibility
 
-The normal test run replays all 103 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding. Regenerate it from this directory with `.\Capture-Vfp.ps1` on Windows with VFP 9 registered for automation. Review the changes before replacing the reference. Use `-OutputPath` to capture a separate copy.
+The tests replay checked-in reference data without requiring a Visual FoxPro installation.
+
+The normal test run replays all 103 cases in `Vfp9.tsv` with and without optimization. The fixture records VFP 9.0.7423 results with engine behavior 90, code page 1252 and EXACT OFF. Each case records its ANSI or GENERAL setting, SQL and either an error or the row count, column metadata and values. Character bytes include padding.
+
+The 56 UPDATE and DELETE cases in `Vfp9Dml.tsv` check affected rows, `_TALLY`, the selected alias and record positions.
 
 By default the suite also compares ten deterministic seeds each for reads and writes, mutates 250 SQL commands and runs 100 resource checks. Set `$env:XSHARP_SQL_STRESS = '1'` before running the same tests for 200 read seeds, 100 write seeds, 10,000 parser mutations and 10,000 resource iterations. The parser and resource tests run in separate worker processes.
 
@@ -13,6 +17,8 @@ Integer casts and direct integer AVG projections truncate toward zero. VFP 9 pro
 VFP can return an overflow marker in a cursor cell. X# raises `OverflowException` for `CAST(2147483648 AS I)` and `DivideByZeroException` for `1/0`. The replay checks these exceptions explicitly.
 
 ## Creating and changing schemas
+
+Use `CREATE TABLE` for DBF files. Embedded SQL does not support the VFP `CREATE DBF` synonym.
 
 `CREATE TABLE` and `CREATE CURSOR` accept `CODEPAGE = n` before the field list or `FROM ARRAY`. The setting applies to the new DBFVFP file. Zero creates an unmarked file. Omit the option to use the current runtime defaults. The array must be two-dimensional with one row per field. Supply name, type, width and decimals, or use the 18-column result of `AFIELDS()` to include nullable and binary flags, field rules, defaults and AUTOINC settings. Indexes and relationships are separate schema objects.
 
@@ -58,6 +64,69 @@ Matching Visual FoxPro 9, `DBFVFP` interprets CDX flag `0x04` on structural CDX 
 
 **Migration note for legacy X# `DBFVFP` applications:** If an existing X# application created a Comix custom tag (`OrdCondSet` with `Custom := TRUE`) inside a structural CDX opened with `DBFVFP`, reopening that tag under `DBFVFP` now treats it as a candidate tag. Migrate such tables either by opening them with `DBFCDX`, or by moving custom tags into a non-structural CDX bag and rebuilding the structural CDX.
 
+## Record position after single-table UPDATE and DELETE
+
+On success the target stays on the last record examined, even if it was
+deleted or failed a remaining WHERE condition. An index lookup that finds
+no candidates leaves the original position unchanged. With `SET DELETED ON`,
+SQL still needs deleted candidates for positioning. A tag filtered with
+`FOR !DELETED()` alone cannot supply them, so the statement may scan the table.
+
+VFP 9 can still use a tag to position the target with `SET OPTIMIZE OFF`.
+In X#, either `SET OPTIMIZE OFF` or the AppContext switch
+`XSharp.VFP.EmbeddedSql.DisableOptimizations` forces a scan without index
+seeks. On a nonempty table the target then ends on the last physical
+record, even when no rows change.
+
+## Single-row INSERT validation
+
+`INSERT VALUES`, `FROM MEMVAR` and `FROM NAME` check field types on all drivers. Convert numeric text explicitly before inserting it into a numeric field. Incompatible values raise error 9 and explicit NULLs in nonnullable fields raise error 1581. Integer fields truncate fractions toward zero.
+
+On DBFVFP, either assignment error consumes the reserved AUTOINC values, adds no row and leaves the target at EOF. Unknown columns and incorrect value counts fail before reservation and leave the target position unchanged.
+
+## INSERT SELECT and FROM ARRAY conversions
+
+Both forms preserve explicit NULLs in nullable fields and apply defaults
+to omitted fields. A NULL in a nonnullable field raises error 1581, even
+when that field has a default. On error 1581, both forms set `_TALLY`
+to the number of successful inserts. On DBFVFP, the rejected row in
+INSERT SELECT preserves FOUND() and leaves the next AUTOINC value
+available. FROM ARRAY clears FOUND() and consumes that value.
+If the target is empty, X# keeps both BOF() and EOF() true after this
+error. VFP 9 clears BOF().
+
+Logical fields preserve Logical values. Character and Varchar values are
+true only when the first character is uppercase `T` or `Y`. Leading spaces,
+lowercase `yes` and the text `.T.` all produce false. Other non-NULL inputs,
+including numbers, direct Memo fields and binary data, produce false.
+To import numeric flags, use a Logical expression such as `flag <> 0`.
+Cast a Memo to Character to apply the text rule.
+
+For Integer fields, X# keeps its existing rounding to the nearest integer
+with midpoints away from zero. For example, 12.6 and -12.6 become 13
+and -13. VFP 9 truncates them to 12 and -12.
+
+## Record position after INSERT SELECT
+
+An unknown target column raises error 12 before the SELECT runs. If the
+SELECT fails, its error takes precedence over a column-count mismatch.
+Both failures preserve the previous values of `_TALLY` and `RuntimeState.Tally`.
+If the SELECT succeeds but returns the wrong number of columns, error 2119
+sets both counters to the SELECT result row count, even when zero.
+No rows are inserted in any of these cases.
+
+After validating the target columns, INSERT SELECT positions a nonempty
+target on its last physical record, regardless of the active index, filter
+or SET DELETED setting. It stays there if the query returns no rows or the
+first row violates a constraint. Each successful append moves the pointer
+to the new record. An invalid target column or column count leaves the
+original position unchanged.
+
+With no rows selected, VFP 9 can leave BOF() true even after moving from
+the first record to the last. X# uses normal physical navigation, which
+clears BOF() on a nonempty target. An empty target stays at record 1 with
+both BOF() and EOF() true.
+
 ## Failed SQL writes on DBFVFP
 
 A multi-row statement stops at the first write failure. Earlier successful
@@ -74,8 +143,9 @@ VFP process produced error 130 for both UPDATE and DELETE.
 | Failure | `_TALLY` | Target position |
 |---|---|---|
 | UPDATE or DELETE during a write | Previous value | Failing row |
-| INSERT SELECT | Rows inserted | Last successful insert, if any |
-| INSERT FROM ARRAY | Rows attempted, including the rejected row | EOF |
+| INSERT SELECT | Rows inserted | Last successful insert or the last existing record if the first row is rejected by a constraint |
+| INSERT FROM ARRAY with a NULL violation | Rows inserted | EOF |
+| INSERT FROM ARRAY with a duplicate key | Rows attempted, including the rejected row | EOF |
 | INSERT VALUES, FROM MEMVAR or FROM NAME with a duplicate key | Previous value | EOF |
 
 DBFVFP stages SQL field assignments together even on tables without

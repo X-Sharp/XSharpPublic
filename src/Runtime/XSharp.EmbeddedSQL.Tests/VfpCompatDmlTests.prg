@@ -1,4 +1,4 @@
-// VfpCompatDmlTests.prg
+﻿// VfpCompatDmlTests.prg
 //
 // INSERT / UPDATE / DELETE on a DBF table, including date literals, and the
 // row counts reported in _TALLY.
@@ -15,10 +15,11 @@ USING XSharp.VFP
 
 FUNCTION TestVfpCompatInsertColumnList() AS VOID
     VfpCompatCreateContacts()
+    _TALLY := 5
     INSERT INTO Contacts (id, lastname, firstname, city, country, active) ;
         VALUES (99, 'Test', 'Insert', 'TestCity', 'Testland', .T.)
-    IF _TALLY != 1
-        THROW Exception{"INSERT should set _TALLY to 1, got " + _TALLY:ToString()}
+    IF _TALLY != 5
+        THROW Exception{"INSERT VALUES should preserve _TALLY, got " + _TALLY:ToString()}
     ENDIF
     DbSelectArea("Contacts")
     VerifyTable(11, "INSERT should add one row")

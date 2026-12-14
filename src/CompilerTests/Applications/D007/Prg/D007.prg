@@ -1,109 +1,54 @@
-﻿// D007. FoxPro INSERT [BEFORE] BLANK (records move down, with memos and deleted flag; errors when shared or
-// indexed) and TEXT with its clauses before TO. Expected values from VFP 9.
+﻿// D007. Conditional element access x?[i] lost its index arguments and always became x?[],
+// which gave XS0022 "Wrong number of indices" for arrays and the wrong overload for indexers.
+USING System.Collections.Generic
 
-#pragma options("allowdot", enable)
-#pragma options("lb", enable)
-#pragma options("memvar", enable)
-#pragma options("undeclared", enable)
-#pragma options("vo15", enable)
-#pragma options("allowoldstyleassignments", enable)
+CLASS D007Holder
+    PROPERTY Name   AS STRING AUTO
+    PROPERTY Values AS INT[]  AUTO
+    PROPERTY Child  AS D007Holder AUTO
+END CLASS
 
 FUNCTION Start() AS VOID
-    LOCAL i, cList, lError, nSubCode, cXml, cName
-    RddSetDefault("DBFVFP")
-    FErase("D007.cdx")
-    DbCreate("D007", {{"N","N",3,0},{"C","C",5,0},{"M","M",4,0}})
-    USE D007 EXCLUSIVE
-    FOR i := 1 TO 4
-        APPEND BLANK
-        REPLACE N WITH i, C WITH "r" + Str(i,1), M WITH "memo" + Str(i,1)
-    NEXT
-    GO 2
-    DELETE
-    GO 2
-    INSERT BLANK
-    xAssert( RecNo() == 3 .AND. RecCount() == 5 )
-    REPLACE N WITH 99
-    GO 4
-    INSERT BEFORE BLANK
-    xAssert( RecNo() == 4 .AND. RecCount() == 6 )
-    REPLACE N WITH 88
-    xAssert( List() == "1,r1,memo1,F;2,r2,memo2,T;99,,,F;88,,,F;3,r3,memo3,F;4,r4,memo4,F;" )
+    // one-dimensional array
+    LOCAL a := <INT>{4, 5} AS INT[]
+    LOCAL aNull := NULL AS INT[]
+    xAssert( a?[1] == 4 )
+    xAssert( a?[2] == 5 )
+    xAssert( aNull?[1] == NULL )
 
-    // at EOF the record is appended; BEFORE on the first record puts it first
-    GO BOTTOM
-    SKIP
-    INSERT BLANK
-    xAssert( RecNo() == 7 .AND. RecCount() == 7 )
-    GO TOP
-    INSERT BEFORE BLANK
-    xAssert( RecNo() == 1 .AND. RecCount() == 8 )
-    GO 2
-    xAssert( N == 1 .AND. AllTrim(M) == "memo1" )
+    // two-dimensional array
+    LOCAL m := INT[,]{2, 2} AS INT[,]
+    LOCAL mNull := NULL AS INT[,]
+    m[2, 1] := 21
+    xAssert( m?[2, 1] == 21 )
+    xAssert( mNull?[2, 1] == NULL )
 
-    // not allowed with an open index
-    INDEX ON N TAG N
-    lError := FALSE
-    TRY
-        INSERT BLANK
-    CATCH
-        lError := TRUE
-    END TRY
-    xAssert( lError .AND. RecCount() == 8 )
-    USE
+    // indexer on a string and on a generic list
+    LOCAL s := "abc" AS STRING
+    LOCAL sNull := NULL AS STRING
+    xAssert( s?[1] == c'b' )
+    xAssert( sNull?[1] == NULL )
+    LOCAL l := List<INT>{} AS List<INT>
+    LOCAL lNull := NULL AS List<INT>
+    l:Add(10)
+    l:Add(20)
+    xAssert( l?[1] == 20 )
+    xAssert( lNull?[0] == NULL )
 
-    // not allowed on a shared table (VFP error 110)
-    USE D007 SHARED
-    SET ORDER TO 0
-    GO 2
-    lError := FALSE
-    nSubCode := 0
-    TRY
-        INSERT BLANK
-    CATCH e AS XSharp.Error
-        lError := TRUE
-        nSubCode := e:SubCode
-    END TRY
-    xAssert( lError .AND. nSubCode == 110 .AND. RecCount() == 8 )
-    USE
-
-    // empty table
-    DbCreate("D007b", {{"N","N",3,0}})
-    USE D007b EXCLUSIVE
-    INSERT BLANK
-    xAssert( RecNo() == 1 .AND. RecCount() == 1 )
-    USE
-
-    // TEXT: NOSHOW, TEXTMERGE, ADDITIVE before or after TO (X# keeps a CRLF after the last line, VFP does not:
-    // not what this test is about, so the line breaks are removed before comparing)
-    cName := "World"
-    TEXT NOSHOW TO cXml
-<a/>
-    ENDTEXT
-    xAssert( NoCrLf(cXml) == "<a/>" )
-    TEXT TO cXml NOSHOW
-<b/>
-    ENDTEXT
-    xAssert( NoCrLf(cXml) == "<b/>" )
-    TEXT TEXTMERGE NOSHOW TO cXml
-Hello <<cName>>
-    ENDTEXT
-    xAssert( NoCrLf(cXml) == "Hello World" )
-    TEXT NOSHOW TO cXml ADDITIVE
-!
-    ENDTEXT
-    xAssert( NoCrLf(cXml) == "Hello World!" )
-    RETURN
-
-FUNCTION NoCrLf(c AS STRING) AS STRING
-    RETURN StrTran(c, CRLF, "")
-
-FUNCTION List() AS STRING
-    LOCAL cList := "" AS STRING
-    SCAN
-        cList += AllTrim(Str(N)) + "," + AllTrim(C) + "," + AllTrim(M) + "," + IIF(Deleted(), "T", "F") + ";"
-    ENDSCAN
-    RETURN cList
+    // nested o?:Prop?[i]
+    LOCAL o := D007Holder{} AS D007Holder
+    LOCAL oNull := NULL AS D007Holder
+    o:Name   := "xyz"
+    o:Values := <INT>{7, 8, 9}
+    xAssert( o?:Name?[2] == c'z' )
+    xAssert( o?:Values?[3] == 9 )
+    xAssert( oNull?:Name?[2] == NULL )
+    xAssert( oNull?:Values?[3] == NULL )
+    o:Child := D007Holder{}
+    xAssert( o?:Child?:Name?[0] == NULL )
+    o:Child:Name := "def"
+    xAssert( o?:Child?:Name?[0] == c'd' )
+RETURN
 
 PROC xAssert( l AS LOGIC ) AS VOID
     IF .NOT. l

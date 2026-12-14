@@ -4225,7 +4225,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void EnterVodll([NotNull] XP.VodllContext context)
         {
             base.EnterVodll(context);
-            Check4ClipperCC(context, context.ParamList?._Params, context.CallingConvention?.Cc, context.Type);
+            var parts = context.XsOrigin != null ? VodllParts(context.XsOrigin) : DllParts.Of(context);
+            Check4ClipperCC(context, parts.Parameters, parts.Convention, parts.Type);
         }
         public override void EnterDelegate_([NotNull] XP.Delegate_Context context)
         {

@@ -447,19 +447,20 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>vodefine: (Modifiers=funcprocModifiers)? D=DEFINE Id=identifier Op=assignoperator Expr=expression (AS DataType=datatype)? end=EOS</c>.</summary>
         private void Vodefine(ParserRuleContext parent, DefineDeclarationSyntax d)
         {
-            var ctx = Enter<XP.VodefineContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.VodefineContext>(parent), d, at), d, at);
             if (d.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.FuncprocModifiersContext>(ctx, d.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.FuncprocModifiersContext>(ctx, d.Modifiers), d, at), d, at, XsRole.Modifiers);
             }
             ctx.D = Match(ctx, d.DefineKeyword);
-            ctx.Id = Identifier(ctx, d.Identifier);
+            ctx.Id = ChildIdentifier(ctx, d.Identifier);
             ctx.Op = AssignOperator(ctx, d.AssignToken);
-            ctx.Expr = Expr(ctx, d.Value);
+            ctx.Expr = ChildExpr(ctx, d.Value);
             if (Present(d.AsKeyword))
             {
                 Match(ctx, d.AsKeyword);
-                ctx.DataType = Datatype(ctx, d.Type!);
+                ctx.DataType = ChildDatatype(ctx, d.Type!);
             }
             ctx.end = Match(ctx, d.Eos);
             Exit(ctx);
@@ -471,13 +472,14 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private void Voglobal(ParserRuleContext parent, GlobalDeclarationSyntax g)
         {
-            var ctx = Enter<XP.VoglobalContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.VoglobalContext>(parent), g, at), g, at);
             ctx.Attributes = Attributes(ctx, g.AttributeLists);
             if (Present(g.GlobalKeyword))
             {
                 if (g.Modifiers.Count > 0)
                 {
-                    ctx.Modifiers = TokenSet<XP.FuncprocModifiersContext>(ctx, g.Modifiers);
+                    ctx.Modifiers = Child(Origin(TokenSet<XP.FuncprocModifiersContext>(ctx, g.Modifiers), g, at), g, at, XsRole.Modifiers);
                 }
                 ctx.Global = Match(ctx, g.GlobalKeyword);
             }
@@ -497,7 +499,9 @@ namespace XSharp.Syntax.Bridge
                 {
                     Match(ctx, decls.GetSeparator(i - 1));
                 }
-                var cv = Classvar(ctx, decls[i]!);
+                // lowered from its context like the classvar of a field declaration, registered by its declarator
+                int cvAt = _pos;
+                var cv = Child(Classvar(ctx, decls[i]!), decls[i]!, cvAt);
                 ctx._classvar = cv;
                 ctx._Vars.Add(cv);
             }
@@ -581,17 +585,18 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private void Vodll(ParserRuleContext parent, DllDeclarationSyntax d)
         {
-            var ctx = Enter<XP.VodllContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.VodllContext>(parent), d, at), d, at);
             ctx.Attributes = Attributes(ctx, d.AttributeLists);
             if (d.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.FuncprocModifiersContext>(ctx, d.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.FuncprocModifiersContext>(ctx, d.Modifiers), d, at), d, at, XsRole.Modifiers);
             }
             ctx.D = Match(ctx, d.DllKeyword);
             var ft = Enter<XP.FuncproctypeContext>(ctx);
             ft.Token = Match(ft, d.Keyword);
             ctx.T = Exit(ft);
-            ctx.Id = Identifier(ctx, d.Identifier);
+            ctx.Id = ChildIdentifier(ctx, d.Identifier);
             if (d.ParameterList != null)
             {
                 ctx.ParamList = ParameterList(ctx, d.ParameterList);
@@ -599,13 +604,15 @@ namespace XSharp.Syntax.Bridge
             if (Present(d.AsKeyword))
             {
                 Match(ctx, d.AsKeyword);
-                ctx.Type = Datatype(ctx, d.ReturnType!);
+                ctx.Type = ChildDatatype(ctx, d.ReturnType!);
             }
             if (Present(d.CallingConvention))
             {
+                // registered by its token: the calling convention has no node of its own
+                int ccAt = _pos;
                 var cc = Enter<XP.DllcallconvContext>(ctx);
                 cc.Cc = Match(cc, d.CallingConvention);
-                ctx.CallingConvention = Exit(cc);
+                ctx.CallingConvention = Child(Exit(cc), d.CallingConvention!, ccAt);
             }
             Match(ctx, d.ColonToken);
             var t = d.Target ?? throw Gap("vodll", "no target");

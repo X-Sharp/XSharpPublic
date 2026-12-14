@@ -98,11 +98,14 @@ FUNCTION AFields(ArrayName AS USUAL, eWorkArea := NIL AS USUAL) AS INT
     FOR LOCAL i := 1 AS INT TO count
         VAR field := rdd:GetField(i)
         aFoxArray[i, 1] := rdd:FieldName(i)
-        aFoxArray[i, 2] := field:FieldTypeStr
+        // VFP has dedicated columns for NULL, NOCPTRANS and AUTOINC.
+        VAR extended := field:IsUnicode .OR. field:IsCompressed .OR. field:IsEncrypted
+        aFoxArray[i, 2] := IIF(extended, field:FieldTypeFlags, field:FieldTypeStr)
         aFoxArray[i, 3] := field:Length
         aFoxArray[i, 4] := field:Decimals
         aFoxArray[i, 5] := field:IsNullable
-        aFoxArray[i, 6] := field:IsBinary
+        aFoxArray[i, 6] := field:IsBinary .AND. (field:FieldType == DbFieldType.Character .OR. ;
+            field:FieldType == DbFieldType.VarChar .OR. field:FieldType == DbFieldType.Memo)
         aFoxArray[i, 7] := field:RuleExpression
         aFoxArray[i, 8] := field:RuleText
         aFoxArray[i, 9] := field:DefaultValue

@@ -16,6 +16,12 @@ VFP can return an overflow marker in a cursor cell. X# raises `OverflowException
 
 `CREATE TABLE` and `CREATE CURSOR` accept `CODEPAGE = n` before the field list or `FROM ARRAY`. The setting applies to the new DBFVFP file. Zero creates an unmarked file. Omit the option to use the current runtime defaults. The array must be two-dimensional with one row per field. Supply name, type, width and decimals, or use the 18-column result of `AFIELDS()` to include nullable and binary flags, field rules, defaults and AUTOINC settings. Indexes and relationships are separate schema objects.
 
+For VFP fields, `AFIELDS()` returns the single-letter type in column 2. Column 5 reports nullability, column 6 reports `NOCPTRANS`, and columns 17 and 18 contain the AUTOINC counter and step. Binary storage alone does not set column 6. X# fields with Unicode, compressed or encrypted flags retain their extended type descriptors, including any other flags.
+
+`FROM ARRAY` also accepts X# descriptors such as `C:0`, `C:B`, `I:+` and `C:0U`. The suffix and the array metadata both contribute flags. A positive AUTOINC step selects the supplied counter and step. A bare `I:+` starts at 1 with step 1. Unicode character widths are even byte counts and cannot be combined with binary storage. The compressed and encrypted flags are metadata only. Preserving them does not add compression or encryption.
+
+**ALTER TABLE and other drivers.** Embedded SQL rebuilds tables using DBFVFP, including when the selected alias was opened through another driver. The replacement can use different field, memo and index formats. Back up the DBF and its sidecars before altering a legacy table. Verify the resulting schema and records and rebuild any driver-specific indexes before resuming use.
+
 For a registered table, use `ALTER COLUMN field SET DEFAULT expression`, `SET CHECK expression [ERROR message]`, `DROP DEFAULT` or `DROP CHECK`. Use `ALTER COLUMN field NULL` or `NOT NULL` to change nullability. VFP 9.0.7423 rejects `SET NULL`, `SET NOT NULL` and `DROP NULL` with syntax error 10. A new field or table CHECK validates existing rows unless the statement ends in `NOVALIDATE`. Subsequent writes still enforce the rule.
 
 Use separate ALTER statements for renames, table rules and individual key changes. Remove dependent index expressions or rules before renaming a column. Use `DROP FOREIGN KEY TAG childtag SAVE` to retain the child index and `ADD FOREIGN KEY TAG childtag REFERENCES parent TAG parenttag` to reuse it. A referenced parent tag cannot be dropped while the relationship exists.

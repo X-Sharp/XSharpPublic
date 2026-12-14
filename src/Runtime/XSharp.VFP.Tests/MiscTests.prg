@@ -186,6 +186,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.Equal(3, (INT)AFields(definitions, "field_source"))
             Assert.Equal("FIELD_OTHER", Alias():ToUpperInvariant())
             Assert.Equal("I", (STRING)definitions[1, 2])
+            Assert.False((LOGIC)definitions[1, 6])
             Assert.Equal(10, (INT)definitions[1, 17])
             Assert.Equal(3, (INT)definitions[1, 18])
             Assert.Equal("C", (STRING)definitions[2, 2])
@@ -193,6 +194,20 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.True((LOGIC)definitions[3, 6])
             USE IN field_other
             USE IN field_source
+        END METHOD
+
+        [Fact, Trait("Category", "DBF")];
+        METHOD AFieldsNoCpTransMetadata() AS VOID
+            CREATE CURSOR field_flags (rawtxt C(10) NOCPTRANS, mm M NOCPTRANS, vb Q(8), bb W, vv V(12), num N(8,2))
+            LOCAL ARRAY definitions[1]
+            Assert.Equal(6, (INT)AFields(definitions))
+            Assert.Equal(18, (INT)ALen(definitions, 2))
+            FOR LOCAL row := 1 AS INT TO 6
+                Assert.Equal("CMQWVN":Substring(row - 1, 1), (STRING)definitions[row, 2])
+                Assert.Equal(row <= 2, (LOGIC)definitions[row, 6])
+                Assert.Equal(0, (INT)definitions[row, 18])
+            NEXT
+            USE IN field_flags
         END METHOD
 
         [Fact, Trait("Category", "DBF")];

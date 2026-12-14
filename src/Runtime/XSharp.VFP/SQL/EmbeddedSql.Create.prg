@@ -25,6 +25,26 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN (INT)value
 
+    PRIVATE STATIC METHOD ReadArrayFieldType(col AS FoxColumnContext, descriptor AS STRING) AS STRING
+        IF String.IsNullOrEmpty(descriptor) .OR. !"CVQNFIBYDTLMGW":Contains(descriptor:Substring(0, 1))
+            THROW CreateKeyError(47u, "Invalid field type: " + col:Alias)
+        ENDIF
+        VAR kind := descriptor:Substring(0, 1)
+        col:FieldType := RddFieldInfo.FindType(kind)
+        IF descriptor:Length == 1
+            RETURN kind
+        ENDIF
+
+        // RddFieldInfo deliberately ignores unknown flags. Reject malformed schema
+        // input before decoding the same descriptors that DBSTRUCT produces.
+        IF descriptor:Length < 3 .OR. descriptor[1] != c':' .OR. ;
+           descriptor:Substring(2):Any({ flag => "0NB+ZEU":IndexOf(flag) < 0 })
+            THROW CreateKeyError(47u, "Invalid field descriptor: " + descriptor)
+        ENDIF
+        VAR decoded := RddFieldInfo{col:Alias, descriptor, 0, 0}
+        col:Flags := decoded:Flags
+        RETURN kind
+
     PRIVATE STATIC METHOD ReadCreateArray(table AS FoxCreateTableContext, parser AS SQLParser) AS VOID
         IF !XSharp.MemVar.TryGet(table:ArrayName, OUT VAR source)
             THROW CreateKeyError(12u, "Variable not found: " + table:ArrayName)
@@ -40,14 +60,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             VAR col := FoxColumnContext{}
             col:Alias := fields[row, 1]:ToString():Trim()
-            VAR kind := fields[row, 2]:ToString():Trim():ToUpperInvariant()
-            IF String.IsNullOrEmpty(col:Alias) .OR. col:Alias:Length > 128 .OR. !names:Add(col:Alias) .OR. ;
-               kind:Length != 1 .OR. !"CVQNFIBYDTLMGW":Contains(kind)
-                THROW CreateKeyError(47u, "Invalid field name or type: " + col:Alias)
+            IF String.IsNullOrEmpty(col:Alias) .OR. col:Alias:Length > 128 .OR. !names:Add(col:Alias)
+                THROW CreateKeyError(47u, "Invalid field name: " + col:Alias)
             ENDIF
             col:Name := col:Alias:Substring(0, Math.Min(10, col:Alias:Length))
             col:Caption := col:Alias
-            col:FieldType := RddFieldInfo.FindType(kind)
+            VAR kind := ReadArrayFieldType(col, fields[row, 2]:ToString():Trim():ToUpperInvariant())
             col:Length := SchemaNumber(fields[row, 3])
             col:Decimals := SchemaNumber(fields[row, 4])
             IF col:Length < 0 .OR. col:Decimals < 0 .OR. col:Decimals > 18 .OR. ;
@@ -65,6 +83,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             IF fields:Columns >= 6 .AND. (LOGIC)fields[row, 6]
                 col:Flags |= DBFFieldFlags.Binary
+            ENDIF
+            IF col:IsUnicode .AND. (col:FieldType != DbFieldType.Character .OR. col:IsBinary .OR. col:Length % 2 != 0)
+                THROW CreateKeyError(47u, "Unicode requires a nonbinary character field with an even byte width")
             ENDIF
             IF fields:Columns >= 7 .AND. fields[row, 7]:IsString
                 col:RuleExpression := fields[row, 7]:ToString()
@@ -87,6 +108,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     col:NextValue := SchemaNumber(fields[row, 17])
                     col:Flags |= DBFFieldFlags.AutoIncrement
                 ENDIF
+            ENDIF
+            IF col:IsAutoIncrement .AND. col:StepValue == 0
+                col:NextValue := 1
+                col:StepValue := 1
             ENDIF
             col:Validate()
             table:Columns:Add(col)

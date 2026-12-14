@@ -1136,6 +1136,88 @@ FUNCTION TestCreateFromArrayAndCodePage() AS VOID
     XunitAssert.False(System.IO.File.Exists("cp_invalid.dbf"))
     RETURN
 
+FUNCTION TestFieldDescriptorRoundTrip() AS VOID
+    LOCAL ARRAY spec[5, 4]
+    LOCAL ARRAY metadata[1]
+    LOCAL row := 0 AS INT
+    FOREACH VAR descriptor IN <STRING>{"I:+", "c:nu", "C:B", "C:ZE", "N:0"}
+        row++
+        spec[row, 1] := "col" + row:ToString()
+        spec[row, 2] := descriptor
+        spec[row, 3] := IIF(row == 1, 4, 12)
+        spec[row, 4] := 0
+    NEXT
+    CREATE CURSOR ext_source FROM ARRAY spec
+    XunitAssert.Equal(5, (INT)AFields(metadata))
+    XunitAssert.Equal("I", (STRING)metadata[1, 2])
+    XunitAssert.Equal(1, (INT)metadata[1, 17])
+    XunitAssert.Equal(1, (INT)metadata[1, 18])
+    XunitAssert.Equal("C:0U", (STRING)metadata[2, 2])
+    XunitAssert.True((LOGIC)metadata[2, 5])
+    XunitAssert.Equal("C", (STRING)metadata[3, 2])
+    XunitAssert.True((LOGIC)metadata[3, 6])
+    XunitAssert.Equal("C:ZE", (STRING)metadata[4, 2])
+    XunitAssert.Equal("N", (STRING)metadata[5, 2])
+    XunitAssert.True((LOGIC)metadata[5, 5])
+
+    metadata[1, 2] := "I:+"
+    metadata[1, 17] := 12
+    metadata[1, 18] := 3
+    metadata[2, 2] := "C:U"
+    metadata[4, 5] := TRUE
+    CREATE TABLE ext_target FREE FROM ARRAY metadata
+    VAR path := (STRING)DbInfo(DBI_FULLPATH)
+    VAR sample := Char.ConvertFromUtf32(937) + "abc"
+    DbAppend()
+    FieldPut(2, sample)
+    DbCloseArea()
+    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", path, "ext_read", FALSE, FALSE))
+    XunitAssert.Equal(sample, Trim((STRING)FieldGet(2)))
+    XunitAssert.Equal(12, (INT)FieldGet(1))
+    XunitAssert.Equal(5, (INT)AFields(metadata))
+    XunitAssert.Equal(15, (INT)metadata[1, 17])
+    XunitAssert.Equal(3, (INT)metadata[1, 18])
+    XunitAssert.Equal("C:0U", (STRING)metadata[2, 2])
+    XunitAssert.True((LOGIC)metadata[3, 6])
+    XunitAssert.Equal("C:0ZE", (STRING)metadata[4, 2])
+    XunitAssert.True((LOGIC)metadata[4, 5])
+    RETURN
+
+FUNCTION TestInvalidFieldDescriptors() AS VOID
+    CREATE CURSOR ext_keep (id I)
+    INSERT INTO ext_keep VALUES (42)
+    LOCAL ARRAY spec[1, 4]
+    spec[1, 1] := "payload"
+    spec[1, 4] := 0
+    FOREACH VAR invalid IN <STRING>{"C:", "C::B", "C:?", "C:UZ!", "CC", "C:BZ+", "I:0+", "C:BU", "N:U", "C:U"}
+        spec[1, 2] := invalid
+        spec[1, 3] := IIF(invalid == "C:U", 9, 10)
+        LOCAL failed := FALSE AS LOGIC
+        TRY
+            CREATE CURSOR ext_keep FROM ARRAY spec
+        CATCH AS Error
+            failed := TRUE
+        END TRY
+        XunitAssert.True(failed, invalid)
+        XunitAssert.Equal("EXT_KEEP", Alias():ToUpperInvariant())
+        XunitAssert.Equal(42, (INT)FieldGet(1))
+    NEXT
+    RETURN
+
+FUNCTION TestLegacyFieldDescriptors(driver AS STRING) AS VOID
+    VAR path := System.IO.Path.Combine(SetDefault(), "ext_legacy.dbf")
+    XunitAssert.True(DbCreate(path, {{"Label", "C", 16, 0}, {"Cost", "N", 8, 2}}, driver, TRUE, "ext_legacy"))
+    LOCAL ARRAY spec[1]
+    XunitAssert.Equal(2, (INT)AFields(spec))
+    XunitAssert.Equal("C", (STRING)spec[1, 2])
+    XunitAssert.Equal(16, (INT)spec[1, 3])
+    XunitAssert.Equal("N", (STRING)spec[2, 2])
+    XunitAssert.Equal(2, (INT)spec[2, 4])
+    CREATE CURSOR ext_legacy_copy FROM ARRAY spec
+    XunitAssert.Equal(2, (INT)FCount())
+    XunitAssert.Equal(2, (INT)DbStruct()[2][4])
+    RETURN
+
 FUNCTION TestAlterSchemaChanges() AS VOID
     CREATE CURSOR alt_temp (id I, txt C(9))
     INSERT INTO alt_temp VALUES (1, "before")

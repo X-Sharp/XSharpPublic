@@ -104,6 +104,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD FieldDescriptorRoundTrip() AS VOID
+            RunInEmbeddedSqlScope({ => TestFieldDescriptorRoundTrip() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD InvalidFieldDescriptors() AS VOID
+            RunInEmbeddedSqlScope({ => TestInvalidFieldDescriptors() }, FALSE)
+            RETURN
+
+        [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+        PUBLIC METHOD LegacyFieldDescriptors(driver AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ => TestLegacyFieldDescriptors(driver) }, FALSE)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD AlterSchemaChanges() AS VOID
             RunInEmbeddedSqlScope({ => TestAlterSchemaChanges() }, FALSE)
             RETURN

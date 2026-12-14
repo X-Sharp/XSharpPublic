@@ -187,6 +187,23 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 XunitAssert.Equal(9, (INT)RuntimeState.Tally)
                 DbCloseArea("diskrows")
                 SELECT callerrows
+                VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO (fileName) (bogus) SELECT MAX(marker) AS n FROM callerrows
+                })
+                XunitAssert.Equal(12u, failure:SubCode)
+                XunitAssert.Equal(original, RuntimeState.CurrentWorkarea)
+                XunitAssert.True(Used("diskrows"))
+                XunitAssert.Equal(5, (INT)_TALLY)
+                XunitAssert.Equal(9, (INT)RuntimeState.Tally)
+                PRIVATE targetName := "diskrows"
+                failure := XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO &targetName (id) SELECT MIN(marker) AS lowval, MAX(marker) AS highval FROM callerrows
+                })
+                XunitAssert.Equal(2119u, failure:SubCode)
+                XunitAssert.Equal(1, (INT)_TALLY)
+                XunitAssert.Equal(1, (INT)RuntimeState.Tally)
+                XunitAssert.Equal(original, RuntimeState.CurrentWorkarea)
+                DbCloseArea("diskrows")
                 INSERT INTO (fileName) SELECT marker FROM callerrows
                 XunitAssert.Equal(original, RuntimeState.CurrentWorkarea)
                 XunitAssert.Equal(1, (INT)_TALLY)

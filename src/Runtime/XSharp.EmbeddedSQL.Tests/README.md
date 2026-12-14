@@ -101,6 +101,13 @@ and -13. VFP 9 truncates them to 12 and -12.
 
 ## Record position after INSERT SELECT
 
+An unknown target column raises error 12 before the SELECT runs. If the
+SELECT fails, its error takes precedence over a column-count mismatch.
+Both failures preserve the previous values of `_TALLY` and `RuntimeState.Tally`.
+If the SELECT succeeds but returns the wrong number of columns, error 2119
+sets both counters to the SELECT result row count, even when zero.
+No rows are inserted in any of these cases.
+
 After validating the target columns, INSERT SELECT positions a nonempty
 target on its last physical record, regardless of the active index, filter
 or SET DELETED setting. It stays there if the query returns no rows or the

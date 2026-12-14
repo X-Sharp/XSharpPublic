@@ -144,33 +144,115 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             XunitAssert.Equal(3, (INT)RecCount())
             RETURN
 
-        [Fact];
-        PUBLIC METHOD InvalidInsertSelectColumns() AS VOID
+        // VFP 9.0.7423 checks target names before running SELECT and counts its result on 2119.
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InvalidInsertSelectColumns(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
-                CREATE CURSOR destrows (id I, qty I)
-                INSERT INTO destrows VALUES (6,111)
-                INSERT INTO destrows VALUES (9,112)
+                CREATE CURSOR destrows (id I, qty I, seq I AUTOINC NEXTVALUE 10 STEP 2)
+                INSERT INTO destrows (id,qty) VALUES (6,111)
+                INSERT INTO destrows (id,qty) VALUES (9,112)
+                XunitAssert.True(MakeTransactable())
                 DbGoTo(1)
                 VAR dest := RuntimeState.DataSession:CurrentWorkarea
-                CREATE CURSOR feed (id I)
-                VAR areas := RuntimeState.DataSession:OpenAliases:Count
-                FOREACH VAR mismatch IN <LOGIC>{TRUE, FALSE}
-                    _TALLY := 5
-                    RuntimeState.Tally := 9
-                    XunitAssert.ThrowsAny<Error>({ =>
-                        IF mismatch
-                            INSERT INTO destrows SELECT id FROM feed
-                        ELSE
-                            INSERT INTO destrows (bogus) SELECT id FROM feed
-                        ENDIF
-                    })
-                    XunitAssert.Equal(1, (INT)dest:RecNo)
-                    XunitAssert.Equal(2, (INT)dest:RecCount)
-                    XunitAssert.Equal(5, (INT)_TALLY)
-                    XunitAssert.Equal(9, (INT)RuntimeState.Tally)
-                    XunitAssert.Equal("FEED", Alias())
-                    XunitAssert.Equal(areas, RuntimeState.DataSession:OpenAliases:Count)
-                NEXT
+                dest:Found := TRUE
+                CREATE CURSOR feed (k I, v I NULL, grp I)
+                INSERT INTO feed VALUES (1,.NULL.,101)
+                INSERT INTO feed VALUES (2,25,102)
+                INSERT INTO feed VALUES (3,50,102)
+                DbGoTo(2)
+                VAR source := RuntimeState.DataSession:CurrentWorkarea
+                source:Found := TRUE
+                CREATE CURSOR callerrows (marker I)
+                VAR calls := System.Collections.Generic.List<INT>{}
+                DifferentialTests.Calls := calls
+                BEGIN TRANSACTION
+                TRY
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (bogus) SELECT SqlParityProbe(k) AS n FROM feed
+                    }, 12u)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id,bogus) SELECT SqlParityProbe(k) AS n FROM feed
+                    }, 12u)
+                    XunitAssert.Empty(calls)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (bogus) SELECT CAST(v AS I NOT NULL) AS n FROM feed
+                    }, 12u)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id,qty) SELECT CAST(v AS I NOT NULL) AS n FROM feed
+                    }, 2159u)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id) SELECT SqlParityProbe(k) AS n,grp FROM feed
+                    }, 2119u, 3)
+                    XunitAssert.NotEmpty(calls)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows SELECT k FROM feed WHERE k < 0
+                    }, 2119u, 0)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows SELECT k,v,grp,k+1 AS extra FROM feed
+                    }, 2119u, 3)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id,qty) SELECT DISTINCT grp FROM feed
+                    }, 2119u, 2)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id,qty) SELECT TOP 1 k FROM feed ORDER BY k
+                    }, 2119u, 1)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id,qty) SELECT COUNT(*) AS n FROM feed WHERE k < 0
+                    }, 2119u, 1)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id,qty) SELECT k FROM feed WHERE k=1 UNION ALL SELECT k FROM feed WHERE k>1
+                    }, 2119u, 3)
+                    CheckInvalidInsert({ =>
+                        INSERT INTO destrows (id) SELECT id,qty FROM destrows
+                    }, 2119u, 2)
+                FINALLY
+                    DifferentialTests.Calls := NULL
+                END TRY
+                XunitAssert.Equal(1, (INT)dest:RecNo)
+                XunitAssert.True(dest:Found)
+                XunitAssert.Equal(2, (INT)dest:RecCount)
+                XunitAssert.Equal(2, (INT)source:RecNo)
+                XunitAssert.True(source:Found)
+                XunitAssert.Equal(1, TxnLevel())
+                LOCAL idColumn := "id" AS STRING
+                PRIVATE qtyColumn := "qty"
+                INSERT INTO destrows ((idColumn), &qtyColumn) SELECT MAX(k),MAX(v) FROM feed WHERE k=2
+                XunitAssert.Equal(1, (INT)_TALLY)
+                XunitAssert.Equal(1, (INT)RuntimeState.Tally)
+                SELECT destrows
+                XunitAssert.Equal(2, (INT)FieldGet(FieldPos(idColumn)))
+                XunitAssert.Equal(25, (INT)FieldGet(2))
+                XunitAssert.Equal(14, (INT)FieldGet(3))
+                ROLLBACK
+                XunitAssert.Equal(2, (INT)RecCount())
+            }, disabled)
+            RETURN
+
+        PRIVATE STATIC METHOD CheckInvalidInsert(statement AS Action, code AS DWORD, count := -1 AS INT) AS VOID
+            VAR areas := RuntimeState.DataSession:OpenAliases:Count
+            VAR caller := RuntimeState.CurrentWorkarea
+            _TALLY := 5
+            RuntimeState.Tally := 9
+            VAR failure := XunitAssert.ThrowsAny<Error>(statement)
+            XunitAssert.Equal(code, failure:SubCode)
+            XunitAssert.Equal(IIF(count < 0, 5, count), (INT)_TALLY)
+            XunitAssert.Equal(IIF(count < 0, 9, count), (INT)RuntimeState.Tally)
+            XunitAssert.Equal(caller, RuntimeState.CurrentWorkarea)
+            XunitAssert.Equal(areas, RuntimeState.DataSession:OpenAliases:Count)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD InsertSelectClosedTarget() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR closedrows (id I)
+                CREATE CURSOR feed (k I)
+                INSERT INTO feed VALUES (1)
+                VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO closedrows SELECT SqlCloseInsertTarget(k) AS n FROM feed
+                })
+                XunitAssert.Contains("INSERT target changed", failure:Message)
+                XunitAssert.False(Used("closedrows"))
+                XunitAssert.Equal("FEED", Alias())
             }, FALSE)
             RETURN
 
@@ -748,3 +830,9 @@ FUNCTION CheckCascadeFailure(mode AS INT, transactional AS LOGIC) AS VOID
         XunitAssert.False(Deleted())
     ENDIF
     RETURN
+
+FUNCTION SqlCloseInsertTarget(id AS INT) AS INT
+    IF Used("closedrows")
+        DbCloseArea("closedrows")
+    ENDIF
+    RETURN id

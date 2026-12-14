@@ -6339,13 +6339,13 @@ FUNCTION TestDeleteMultiSourceAndSubqueryParity() AS VOID
             WHERE t.Id = a.Id AND a.Code = b.Code AND b.Flag AND t.Id <= 4
         VerifySqlOptimization("HashJoins", hashBefore)
         Xunit.Assert.Equal(1, (INT)_TALLY)
-        Xunit.Assert.Equal(3, (INT)("del_m_t")->RecNo())
+        Xunit.Assert.Equal(8, (INT)("del_m_t")->RecNo())
 
         // 3. Separate-target multi-source DELETE with 2 distinct aliased sources.
         DELETE del_m_t FROM del_m_s1 a, del_m_s2 b ;
             WHERE del_m_t.Id = a.Id AND a.Code = b.Code AND b.Flag AND del_m_t.Id = 6
         Xunit.Assert.Equal(1, (INT)_TALLY)
-        Xunit.Assert.Equal(6, (INT)("del_m_t")->RecNo())
+        Xunit.Assert.Equal(8, (INT)("del_m_t")->RecNo())
 
         // 4. Separate-source DELETE with uncorrelated IN, correlated EXISTS, and correlated scalar subqueries
         //    AND active string + codeblock SET FILTER on target, source, and inner subquery tables.
@@ -6363,7 +6363,7 @@ FUNCTION TestDeleteMultiSourceAndSubqueryParity() AS VOID
             WHERE del_m_t.Id = s.Id AND s.Code IN (SELECT sub.Code FROM del_m_sub sub WHERE sub.Limit = 35)
         VerifySqlOptimization("HashJoins", hashBefore)
         Xunit.Assert.Equal(1, (INT)_TALLY)
-        Xunit.Assert.Equal(4, (INT)("del_m_t")->RecNo())
+        Xunit.Assert.Equal(8, (INT)("del_m_t")->RecNo())
         Xunit.Assert.True(String.Equals(Alias(), "del_m_s2", StringComparison.OrdinalIgnoreCase))
         Xunit.Assert.Equal("Id = 8", ("del_m_t")->DbFilter())
         Xunit.Assert.Equal("Id = 999", ("del_m_s1")->DbFilter())
@@ -6375,7 +6375,7 @@ FUNCTION TestDeleteMultiSourceAndSubqueryParity() AS VOID
                   EXISTS (SELECT 1 FROM del_m_sub sub WHERE sub.Code = s.Code AND del_m_t.Amount < sub.Limit) AND ;
                   del_m_t.Amount < (SELECT MAX(sub.Limit) FROM del_m_sub sub WHERE sub.Code = s.Code)
         Xunit.Assert.Equal(1, (INT)_TALLY)
-        Xunit.Assert.Equal(7, (INT)("del_m_t")->RecNo())
+        Xunit.Assert.Equal(8, (INT)("del_m_t")->RecNo())
 
         // Single-table DELETE subquery ignoring inner table SET FILTER.
         DELETE FROM del_m_t WHERE Amount > (SELECT MIN(Limit) FROM del_m_sub WHERE Code = 'A1') AND Id = 8

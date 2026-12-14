@@ -22,7 +22,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR filterScope := SqlFilterSuspensionScope.Capture()
         LOCAL sourceContext := deleteContext:FromContext AS FoxSelectContext
         LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
-        LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext} AS SqlSourceWorkAreaScope
+        LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext, TRUE} AS SqlSourceWorkAreaScope
 
         VAR previousTally := SqlDmlTally.Capture()
         LOCAL statementFailure := NULL AS Exception
@@ -89,8 +89,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDDO
 
-        IF matchingRecords != NULL
-            deletedCount += ApplyDeferredDeletions(targetRdd, matchingRecords, REF finalRecord)
+        IF matchingRecords != NULL .AND. matchingRecords:Count > 0
+            deletedCount := ApplyDeferredDeletions(targetRdd, matchingRecords, OUT finalRecord)
         ENDIF
         IF (LONG)targetRdd:RecNo != finalRecord
             SqlWorkarea.GoToChecked(targetRdd, (DWORD)finalRecord)
@@ -103,9 +103,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         plan AS SqlDmlPlan) AS LONG
         VAR targetRdd := SqlWorkarea.GetRddRequired(targetInfo:TargetArea, "DELETE target")
         SqlWorkarea.SelectAreaFast(targetRdd:Area)
-        LOCAL finalRecord := (LONG)targetRdd:RecNo AS LONG
         LOCAL targetRowCount := (LONG)targetRdd:RecCount AS LONG
-        IF targetRowCount <= 0 .OR. sourceRows:Count == 0
+        IF targetRowCount <= 0
+            RETURN 0
+        ENDIF
+        // Joined DELETE finishes on the last physical target, even without matches.
+        IF sourceRows:Count == 0
+            PositionDmlTarget(targetRdd, targetRowCount)
             RETURN 0
         ENDIF
 
@@ -134,14 +138,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDDO
 
-        LOCAL deletedCount := ApplyDeferredDeletions(targetRdd, matchedTargets, REF finalRecord) AS LONG
-        IF (LONG)targetRdd:RecNo != finalRecord
-            SqlWorkarea.GoToChecked(targetRdd, (DWORD)finalRecord)
-        ENDIF
+        VAR deletedCount := ApplyDeferredDeletions(targetRdd, matchedTargets, OUT VAR _)
+        PositionDmlTarget(targetRdd, targetRowCount)
         RETURN deletedCount
 
     PRIVATE STATIC METHOD ApplyDeferredDeletions(targetRdd AS IRdd, matchedRecords AS IList<LONG>, ;
-        finalRecord REF LONG) AS LONG
+        finalRecord OUT LONG) AS LONG
+        finalRecord := 0
         LOCAL deletedCount := 0 AS LONG
         FOREACH VAR matchedRecord IN matchedRecords
             IF DeleteSqlRecord(targetRdd, matchedRecord)

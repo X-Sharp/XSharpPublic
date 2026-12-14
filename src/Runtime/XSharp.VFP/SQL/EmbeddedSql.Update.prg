@@ -36,7 +36,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL sourceContext := updateContext:FromContext AS FoxSelectContext
         LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
-        LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext} AS SqlSourceWorkAreaScope
+        LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext, TRUE} AS SqlSourceWorkAreaScope
 
         VAR previousTally := SqlDmlTally.Capture()
         LOCAL statementFailure := NULL AS Exception

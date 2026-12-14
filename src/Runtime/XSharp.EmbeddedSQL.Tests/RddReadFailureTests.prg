@@ -10,6 +10,7 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS ReadFaultRdd INHERIT DBFVFP
         INTERNAL Fault AS STRING
+        INTERNAL NextFault := "" AS STRING
         INTERNAL Hits AS INT
         INTERNAL OnSkip AS Action
 
@@ -20,7 +21,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             IF SELF:Fault != operation
                 RETURN FALSE
             ENDIF
-            SELF:Fault := ""
+            SELF:Fault := SELF:NextFault
+            SELF:NextFault := ""
             SELF:Hits++
             RETURN TRUE
 
@@ -172,6 +174,49 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Check.Equal(100, (INT)FieldGet(2))
                 NEXT
             }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD JoinedDmlRestoreFailure(disabled AS LOGIC) AS VOID
+            FOREACH VAR deleting IN <LOGIC>{TRUE, FALSE}
+                RunInEmbeddedSqlScope({ =>
+                    VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                    DbGoTo(0)
+                    CREATE CURSOR destrows (id I, qty I)
+                    INSERT INTO destrows VALUES (2, 100)
+                    LOCAL execute AS Action
+                    execute := { =>
+                        IF deleting
+                            DELETE destrows FROM faultrows WHERE destrows.id = faultrows.id
+                        ELSE
+                            UPDATE destrows SET qty = faultrows.qty FROM faultrows WHERE destrows.id = faultrows.id
+                        ENDIF
+                    }
+                    driver:Fault := "field"
+                    driver:NextFault := "bottom"
+                    _TALLY := 77
+                    VAR failure := Check.ThrowsAny<AggregateException>(execute)
+                    Check.IsType<IOException>(failure:InnerExceptions[0])
+                    Check.IsType<RddError>(failure:InnerExceptions[1])
+                    Check.Equal(2, driver:Hits)
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.Equal("DESTROWS", Alias():ToUpperInvariant())
+                    Check.False(Deleted())
+                    Check.Equal(100, (INT)FieldGet(2))
+
+                    DbSelectArea("faultrows")
+                    DbGoTo(0)
+                    DbSelectArea("destrows")
+                    driver:Fault := "bottom"
+                    VAR cleanup := Check.ThrowsAny<AggregateException>(execute)
+                    Check.Single(cleanup:InnerExceptions)
+                    Check.IsType<RddError>(cleanup:InnerExceptions[0])
+                    Check.Equal(3, driver:Hits)
+                    Check.Equal("DESTROWS", Alias():ToUpperInvariant())
+                    Check.Equal(deleting, Deleted())
+                    Check.Equal(IIF(deleting, 100, 20), (INT)FieldGet(2))
+                }, disabled)
+            NEXT
             RETURN
 
         [Fact];

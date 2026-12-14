@@ -1,7 +1,9 @@
 ﻿# Run explicitly on a Windows machine with VFP 9. Normal tests only read the fixture.
 [CmdletBinding()]
-param([string]$OutputPath)
-if (!$OutputPath) { $OutputPath = Join-Path $PSScriptRoot 'Vfp9.tsv' }
+param([string]$OutputPath, [switch]$Dml)
+if (!$OutputPath) {
+    $OutputPath = Join-Path $PSScriptRoot $(if ($Dml) { 'Vfp9Dml.tsv' } else { 'Vfp9.tsv' })
+}
 $ErrorActionPreference = 'Stop'
 $queries = @(
     'select sum(cashval+cashval) as val from samples'
@@ -131,6 +133,11 @@ ENDIF
     }
 }
 $program += "USE IN samples"
+$expected = 1+$queries.Count+2*@($queries | Where-Object { $_.Contains('txt') }).Count
+if ($Dml) {
+    $program = Get-Content -Raw (Join-Path $PSScriptRoot 'Capture-Dml.vfp')
+    $expected = 25
+}
 $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($dir) | Out-Null
 $source = Join-Path $dir 'capture.prg'
@@ -150,7 +157,7 @@ try {
     }
     if (Test-Path "$report.err") {throw [IO.File]::ReadAllText("$report.err")}
     $lines = [IO.File]::ReadAllLines($report)
-    if ($lines.Count -ne (1+$queries.Count+2*@($queries | Where-Object { $_.Contains('txt') }).Count)) {throw 'Incomplete VFP reference'}
+    if ($lines.Count -ne $expected) {throw 'Incomplete VFP reference'}
     [IO.File]::WriteAllLines($OutputPath,$lines,[Text.Encoding]::ASCII)
 } finally {
     if ($vfp) {

@@ -406,7 +406,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
     INTERNAL CONSTRUCTOR(owner AS FoxSelectContext, preservePositions := FALSE AS LOGIC)
         SELF:_owner := owner
         SELF:_entries := List<SqlSourceWorkAreaEntry>{}
-        IF preservePositions
+        IF preservePositions .AND. owner != NULL
             SELF:_positions := List<Tuple<IRdd, LONG, LOGIC, LOGIC>>{}
         ENDIF
         RETURN
@@ -441,13 +441,14 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
 
         IF preferredOriginalIndex >= 0 .AND. preferredOriginalIndex < tableCount
-            SELF:ProcessSourceIndex(preferredOriginalIndex, claimedNames, claimedAreas)
+            // The DML target keeps its statement position, even when it also appears in FROM.
+            SELF:ProcessSourceIndex(preferredOriginalIndex, claimedNames, claimedAreas, FALSE)
         ENDIF
         FOR LOCAL sourceIndex := 0 AS INT TO tableCount - 1
             IF sourceIndex == preferredOriginalIndex
                 LOOP
             ENDIF
-            SELF:ProcessSourceIndex(sourceIndex, claimedNames, claimedAreas)
+            SELF:ProcessSourceIndex(sourceIndex, claimedNames, claimedAreas, TRUE)
         NEXT
         RETURN
 
@@ -459,7 +460,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         RETURN (STRING)SELF:_owner:TableList[sourceIndex]
 
     PRIVATE METHOD ProcessSourceIndex(sourceIndex AS INT, claimedNames AS HashSet<STRING>, ;
-        claimedAreas AS HashSet<DWORD>) AS VOID
+        claimedAreas AS HashSet<DWORD>, preservePosition AS LOGIC) AS VOID
         VAR tableName := (STRING)SELF:_owner:TableList[sourceIndex]
         IF SELF:_owner:DerivedTables != NULL .AND. SELF:_owner:DerivedTables:ContainsKey(tableName)
             RETURN
@@ -475,7 +476,9 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             claimedNames:Add(tableName)
             IF existingRdd != NULL .AND. existingRdd:Area > 0
                 claimedAreas:Add(existingRdd:Area)
-                SELF:_positions?:Add(Tuple.Create(existingRdd, (LONG)existingRdd:RecNo, existingRdd:BoF, existingRdd:EoF))
+                IF preservePosition
+                    SELF:_positions?:Add(Tuple.Create(existingRdd, (LONG)existingRdd:RecNo, existingRdd:BoF, existingRdd:EoF))
+                ENDIF
             ENDIF
             RETURN
         ENDIF

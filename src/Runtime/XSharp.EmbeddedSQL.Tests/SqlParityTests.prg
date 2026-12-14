@@ -13,6 +13,88 @@ USING XunitAssert := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS SqlParityTests
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD JoinedDmlReplay(disabled AS LOGIC) AS VOID
+            VAR lines := File.ReadAllLines(Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "Vfp9Dml.tsv"))
+            XunitAssert.StartsWith("Visual FoxPro 09.", lines[1])
+            XunitAssert.Equal(25, lines:Length)
+            VAR failures := List<STRING>{}
+            FOR VAR n := 2 TO lines:Length
+                VAR parts := lines[n]:Split((CHAR)9)
+                RunInEmbeddedSqlScope({ =>
+                    VAR observed := ObserveJoinedDml(parts[1], parts[2])
+                    IF observed != parts[3]
+                        failures:Add(i"{parts[1]} {parts[2]} expected {parts[3]} got {observed}")
+                    ENDIF
+                }, disabled)
+            NEXT
+            XunitAssert.True(failures:Count == 0, String.Join(Environment.NewLine, failures))
+            RETURN
+
+        PRIVATE STATIC METHOD AreaState(rdd AS IRdd) AS STRING
+            RETURN rdd:RecNo:ToString() + IIF(rdd:BoF, "B", "") + IIF(rdd:EoF, "E", "")
+
+        PRIVATE STATIC METHOD ObserveJoinedDml(scenario AS STRING, sql AS STRING) AS STRING
+            SetDeleted(TRUE)
+            CREATE CURSOR destrows (id I, qty I)
+            VAR dest := RuntimeState.DataSession:CurrentWorkarea
+            IF scenario != "emptyTarget"
+                INSERT INTO destrows VALUES (1,0)
+                INSERT INTO destrows VALUES (2,0)
+                INSERT INTO destrows VALUES (3,0)
+                IF scenario == "deleted"
+                    DbDelete()
+                ENDIF
+                IF scenario == "indexed"
+                    XunitAssert.True(DbCreateOrder("byid",, "id"))
+                    OrdDescend("byid",, TRUE)
+                ENDIF
+                DbGoTo(1)
+            ENDIF
+            CREATE CURSOR extras (id I)
+            VAR extra := RuntimeState.DataSession:CurrentWorkarea
+            INSERT INTO extras VALUES (2)
+            INSERT INTO extras VALUES (4)
+            DbGoTo(2)
+            CREATE CURSOR srcrows (id I, delta I)
+            VAR src := RuntimeState.DataSession:CurrentWorkarea
+            IF scenario != "emptySource"
+                INSERT INTO srcrows VALUES (2,5)
+                INSERT INTO srcrows VALUES (2,9)
+                INSERT INTO srcrows VALUES (4,3)
+                DbGoTo(2)
+                DO CASE
+                CASE scenario == "bof"
+                    DbGoTop()
+                    DbSkip(-1)
+                CASE scenario == "eof"
+                    DbGoBottom()
+                    DbSkip()
+                CASE scenario == "indexed"
+                    XunitAssert.True(DbCreateOrder("bydelta",, "delta"))
+                    OrdDescend("bydelta",, TRUE)
+                    DbGoTo(3)
+                    DbSelectArea("destrows")
+                ENDCASE
+            ENDIF
+            VAR hashBefore := SqlOptimizationCount("HashJoins")
+            IF sql:StartsWith("UPDATE")
+                __SqlUpdate(sql)
+            ELSE
+                __SqlDelete(sql)
+            ENDIF
+            VAR tally := (INT)_TALLY
+            VAR state := i"{tally}|{Alias():ToUpperInvariant()}|{AreaState(dest)}|{AreaState(src)}|{AreaState(extra)}"
+            IF scenario == "duplicate"
+                VerifySqlOptimization("HashJoins", hashBefore)
+            ENDIF
+            DbSelectArea("destrows")
+            FOR VAR n := 1 TO (INT)RecCount()
+                DbGoTo(n)
+                state += "|" + ((INT)FieldGet(2)):ToString() + IIF(Deleted(), "D", "")
+            NEXT
+            RETURN state
+
         PRIVATE STATIC METHOD SelectSample(sql AS STRING) AS VOID
             __SqlSelect(sql)
             RETURN

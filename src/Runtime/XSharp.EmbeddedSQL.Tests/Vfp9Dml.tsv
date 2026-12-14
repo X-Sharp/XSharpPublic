@@ -1,0 +1,25 @@
+Visual FoxPro 09.00.0000.7423 for Windows
+duplicate	UPDATE destrows SET qty = s.delta FROM srcrows s WHERE destrows.id = s.id	1|SRCROWS|3|2|2|0|5|0
+duplicate	DELETE destrows FROM srcrows s WHERE destrows.id = s.id	1|SRCROWS|3|2|2|0|0D|0
+miss	UPDATE destrows SET qty = s.delta FROM srcrows s WHERE destrows.id = s.id AND destrows.id = 8	0|SRCROWS|3|2|2|0|0|0
+miss	DELETE destrows FROM srcrows s WHERE destrows.id = s.id AND destrows.id = 8	0|SRCROWS|3|2|2|0|0|0
+emptySource	UPDATE destrows SET qty = s.delta FROM srcrows s WHERE destrows.id = s.id	0|SRCROWS|3|1BE|2|0|0|0
+emptySource	DELETE destrows FROM srcrows s WHERE destrows.id = s.id	0|SRCROWS|3|1BE|2|0|0|0
+emptyTarget	UPDATE destrows SET qty = s.delta FROM srcrows s WHERE destrows.id = s.id	0|SRCROWS|1BE|2|2
+emptyTarget	DELETE destrows FROM srcrows s WHERE destrows.id = s.id	0|SRCROWS|1BE|2|2
+deleted	UPDATE destrows SET qty = s.delta FROM srcrows s WHERE destrows.id = s.id	1|SRCROWS|3|2|2|0|5|0D
+deleted	DELETE destrows FROM srcrows s WHERE destrows.id = s.id	1|SRCROWS|3|2|2|0|0D|0D
+indexed	UPDATE destrows SET qty = s.delta FROM srcrows s WHERE destrows.id = s.id	1|DESTROWS|3|3|2|0|5|0
+indexed	DELETE destrows FROM srcrows s WHERE destrows.id = s.id	1|DESTROWS|3|3|2|0|0D|0
+alias	UPDATE d SET qty = s.delta FROM srcrows s, destrows d WHERE d.id = s.id	1|SRCROWS|3|2|2|0|5|0
+alias	DELETE d FROM srcrows s, destrows d WHERE d.id = s.id	1|SRCROWS|3|2|2|0|0D|0
+multi	UPDATE destrows SET qty = s.delta FROM srcrows s, extras e WHERE destrows.id = s.id AND s.id = e.id	1|SRCROWS|3|2|2|0|5|0
+multi	DELETE destrows FROM srcrows s, extras e WHERE destrows.id = s.id AND s.id = e.id	1|SRCROWS|3|2|2|0|0D|0
+self	UPDATE d SET qty = s.id FROM destrows d, destrows s WHERE d.id = s.id + 1 AND d.id = 2	1|SRCROWS|3|2|2|0|1|0
+self	DELETE d FROM destrows d, destrows s WHERE d.id = s.id + 1 AND d.id = 2	1|SRCROWS|3|2|2|0|0D|0
+bof	UPDATE destrows SET qty = s.delta FROM srcrows s WHERE destrows.id = s.id	1|SRCROWS|3|1B|2|0|5|0
+bof	DELETE destrows FROM srcrows s WHERE destrows.id = s.id	1|SRCROWS|3|1B|2|0|0D|0
+eof	UPDATE destrows SET qty = s.delta FROM srcrows s WHERE destrows.id = s.id	1|SRCROWS|3|4E|2|0|5|0
+eof	DELETE destrows FROM srcrows s WHERE destrows.id = s.id	1|SRCROWS|3|4E|2|0|0D|0
+residual	UPDATE destrows SET qty = s.delta FROM srcrows s WHERE destrows.id = s.id AND s.delta > 5	1|SRCROWS|3|2|2|0|9|0
+residual	DELETE destrows FROM srcrows s WHERE destrows.id = s.id AND s.delta > 5	1|SRCROWS|3|2|2|0|0D|0

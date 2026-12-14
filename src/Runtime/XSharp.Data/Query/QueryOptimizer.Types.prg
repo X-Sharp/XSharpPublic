@@ -137,26 +137,29 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
         RETURN TRUE
 
     INTERNAL METHOD Restore() AS VOID
-        IF SELF:OpenedByOptimizer
-            IF SELF:TargetRdd != NULL
+        TRY
+            IF SELF:OpenedByOptimizer
+                IF SELF:TargetRdd != NULL
+                    SqlWorkarea.SelectAreaFast(SELF:TargetRdd:Area)
+                    DbCloseArea()
+                ENDIF
+            ELSEIF SELF:TargetRdd != NULL
                 SqlWorkarea.SelectAreaFast(SELF:TargetRdd:Area)
-                DbCloseArea()
+                IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != SELF:SavedOrder
+                    DbSetOrder(SELF:SavedOrder)
+                ENDIF
+                IF SELF:SavedFilter != NULL .AND. SELF:TargetRdd IS Workarea VAR workarea
+                    workarea:RestoreFilter(SELF:SavedFilter)
+                ELSE
+                    DbSetFilter(NULL)
+                ENDIF
+                IF SELF:SavedRecordNumber > 0
+                    SqlWorkarea.GoToChecked(SELF:TargetRdd, (DWORD)SELF:SavedRecordNumber)
+                ENDIF
             ENDIF
-        ELSEIF SELF:TargetRdd != NULL
-            SqlWorkarea.SelectAreaFast(SELF:TargetRdd:Area)
-            IF (LONG)DbOrderInfo(DBOI_NUMBER, "", NIL) != SELF:SavedOrder
-                DbSetOrder(SELF:SavedOrder)
-            ENDIF
-            IF SELF:SavedFilter != NULL .AND. SELF:TargetRdd IS Workarea VAR workarea
-                workarea:RestoreFilter(SELF:SavedFilter)
-            ELSE
-                DbSetFilter(NULL)
-            ENDIF
-            IF SELF:SavedRecordNumber > 0
-                SELF:TargetRdd:GoTo((DWORD)SELF:SavedRecordNumber)
-            ENDIF
-        ENDIF
-        SELF:SavedScope:Restore()
+        FINALLY
+            SELF:SavedScope:Restore()
+        END TRY
         RETURN
 END CLASS
 

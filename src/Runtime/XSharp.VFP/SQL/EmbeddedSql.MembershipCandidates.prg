@@ -207,14 +207,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR bitmap := RecordBitmap{}
             bitmap:Length := (LONG)tableRdd:RecCount
             VAR visited := List<LONG>{}
-            tableRdd:GoTop()
+            SqlWorkarea.GoTopChecked(tableRdd)
             DO WHILE !tableRdd:EoF
                 LOCAL recordNumber := (LONG)tableRdd:RecNo AS LONG
                 visited:Add(recordNumber)
                 IF predicate:Evaluate() == SqlTriState.True
                     bitmap:SetMatchState(recordNumber, RecordBitmap.RecordMatchState.Match)
                 ENDIF
-                tableRdd:Skip(1)
+                SqlWorkarea.SkipChecked(tableRdd, 1)
             ENDDO
             candidates := List<LONG>{}
             FOREACH VAR recordNumber IN visited
@@ -231,8 +231,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             candidates := NULL
         FINALLY
-            RestoreRecordPosition(tableRdd, savedRecNo, wasBof, wasEof)
-            areaScope:Restore()
+            RestoreSourcePosition(tableRdd, savedRecNo, wasBof, wasEof, areaScope)
         END TRY
         RETURN candidates
 

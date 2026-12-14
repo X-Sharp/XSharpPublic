@@ -203,7 +203,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF sources:Lookup != NULL
             VAR firstSource := sources:Rdds[1]
             FOREACH VAR sourceRecord IN sources:Lookup:FindMatches()
-                firstSource:GoTo((DWORD)sourceRecord)
+                SqlWorkarea.GoToChecked(firstSource, (DWORD)sourceRecord)
                 IF EvaluateDmlWhere(targetRdd, targetRecord, whereClause, plan)
                     RETURN TRUE
                 ENDIF
@@ -371,9 +371,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD PositionDmlTarget(targetRdd AS IRdd, targetRecord AS LONG) AS VOID
         SqlWorkarea.SelectAreaFast(targetRdd:Area)
         IF (LONG)targetRdd:RecNo != targetRecord
-            IF !targetRdd:GoTo((DWORD)targetRecord)
-                SqlWorkarea.ThrowRddError("Position DML target", targetRdd:Alias)
-            ENDIF
+            SqlWorkarea.GoToChecked(targetRdd, (DWORD)targetRecord)
         ENDIF
         RETURN
 

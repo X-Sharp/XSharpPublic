@@ -46,13 +46,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             targetArray := __FoxArray{(DWORD)rowCount, (DWORD)columnCount}
         ENDIF
 
-        cursorRdd:GoTop()
+        SqlWorkarea.GoTopChecked(cursorRdd)
         FOR LOCAL rowIndex := 1 AS LONG TO rowCount
             FOR LOCAL columnIndex := 1 AS LONG TO columnCount
                 targetArray[rowIndex, columnIndex] := USUAL{cursorRdd:GetValue(columnIndex)}
             NEXT
             IF rowIndex < rowCount
-                cursorRdd:Skip(1)
+                SqlWorkarea.SkipChecked(cursorRdd, 1)
             ENDIF
         NEXT
 
@@ -180,14 +180,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR targetRdd := SqlWorkarea.GetRddRequired(stageAlias, "SELECT INTO TABLE stage")
             VAR columnTypes := BuildColumnFieldTypes(fieldList)
             LOCAL rowValues := USUAL[]{colCount} AS USUAL[]
-            cursorRdd:GoTop()
+            SqlWorkarea.GoTopChecked(cursorRdd)
             FOR LOCAL rowIndex := 1 AS LONG TO rowCount
                 FOR LOCAL columnIndex := 1 AS INT TO colCount
                     rowValues[columnIndex] := USUAL{cursorRdd:GetValue(columnIndex)}
                 NEXT
                 AppendSelectResult(targetRdd, columnTypes, rowValues)
                 IF rowIndex < rowCount
-                    cursorRdd:Skip(1)
+                    SqlWorkarea.SkipChecked(cursorRdd, 1)
                 ENDIF
             NEXT
 

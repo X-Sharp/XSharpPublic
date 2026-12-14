@@ -436,8 +436,9 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
                 IF recNo == 2
                     SqlTableFileSwap.Check("alter.partial", sourcePath)
                 ENDIF
-                IF !sourceRdd:GoTo((DWORD)recNo) .OR. sourceRdd:EoF
-                    SqlWorkarea.ThrowRddError("Read ALTER source", sourceAlias)
+                SqlWorkarea.GoToChecked(sourceRdd, (DWORD)recNo)
+                IF sourceRdd:EoF
+                    THROW RddError{"Unexpected end of ALTER source: " + sourceAlias}
                 ENDIF
                 LOCAL wasDeleted := sourceRdd:Deleted AS LOGIC
                 SqlWorkarea.AppendChecked(targetRdd, TRUE)

@@ -92,7 +92,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
 
                 SqlWorkarea.SelectAreaFast(resultRdd:Area)
-                resultRdd:GoTop()
+                SqlWorkarea.GoTopChecked(resultRdd)
                 SetSqlTally(unionRows:Count)
             CATCH
                 SqlTableFiles.CloseAndDeleteCursor(resultAlias, tempPath)
@@ -148,7 +148,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD ReadUnionRows(branchRdd AS IRdd, schema AS SqlFieldDefinition[]) AS List<USUAL[]>
         LOCAL rows := List<USUAL[]>{} AS List<USUAL[]>
         LOCAL fieldCount := schema:Length AS INT
-        branchRdd:GoTop()
+        SqlWorkarea.GoTopChecked(branchRdd)
         DO WHILE !branchRdd:EoF
             LOCAL values := USUAL[]{fieldCount} AS USUAL[]
             FOR LOCAL fieldIndex := 1 AS INT TO fieldCount
@@ -160,7 +160,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             NEXT
             rows:Add(values)
-            branchRdd:Skip(1)
+            SqlWorkarea.SkipChecked(branchRdd, 1)
         ENDDO
         RETURN rows
 

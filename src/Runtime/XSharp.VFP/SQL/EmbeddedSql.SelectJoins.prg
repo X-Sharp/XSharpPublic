@@ -200,7 +200,7 @@ INTERNAL CLASS SqlJoinIndexLookup
 
     PRIVATE METHOD ScanMatches(outerKey AS USUAL) AS List<LONG>
         VAR matches := List<LONG>{}
-        SELF:_innerRdd:GoTop()
+        SqlWorkarea.GoTopChecked(SELF:_innerRdd)
         DO WHILE !SELF:_innerRdd:EoF
             VAR recordNumber := (LONG)SELF:_innerRdd:RecNo
             IF SELF:IsAllowedInnerRecord(recordNumber)
@@ -209,7 +209,7 @@ INTERNAL CLASS SqlJoinIndexLookup
                     matches:Add(recordNumber)
                 ENDIF
             ENDIF
-            SELF:_innerRdd:Skip(1)
+            SqlWorkarea.SkipChecked(SELF:_innerRdd, 1)
         ENDDO
         IF matches:Count == 0
             RETURN EmptyMatches
@@ -451,7 +451,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL leftBuilt := FALSE AS LOGIC
         IF buildLeft
             VAR outerRdd := SqlWorkarea.TryGetRdd(outerTables[0])
-            VAR savedArea := RuntimeState.CurrentWorkarea
+            VAR areaScope := SqlWorkAreaScope.Capture()
             VAR savedRecNo := (LONG)outerRdd:RecNo
             VAR wasBof := outerRdd:BoF
             VAR wasEof := outerRdd:EoF
@@ -459,14 +459,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 VAR outerRecords := getOuterRecords()
                 IF outerRecords != NULL
                     FOREACH VAR recNo IN outerRecords
-                        outerRdd:GoTo((DWORD)recNo)
+                        SqlWorkarea.GoToChecked(outerRdd, (DWORD)recNo)
                         AddLeftJoinKey(outerKeyPlans, buckets)
                     NEXT
                 ELSE
-                    outerRdd:GoTop()
+                    SqlWorkarea.GoTopChecked(outerRdd)
                     DO WHILE !outerRdd:EoF
                         AddLeftJoinKey(outerKeyPlans, buckets)
-                        outerRdd:Skip(1)
+                        SqlWorkarea.SkipChecked(outerRdd, 1)
                     ENDDO
                 ENDIF
                 leftBuilt := TRUE
@@ -476,8 +476,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 buckets:Clear()
             FINALLY
-                RestoreRecordPosition(outerRdd, savedRecNo, wasBof, wasEof)
-                SqlWorkarea.SelectAreaFast(savedArea)
+                RestoreSourcePosition(outerRdd, savedRecNo, wasBof, wasEof, areaScope)
             END TRY
         ENDIF
         LOCAL probeKey := IIF(leftBuilt, USUAL[]{keyPairs:Count}, NULL) AS USUAL[]
@@ -487,11 +486,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     AddJoinHashRecord(innerRdd, recordNumber, innerFieldPositions, buckets, FALSE, probeKey)
                 NEXT
             ELSE
-                innerRdd:GoTop()
+                SqlWorkarea.GoTopChecked(innerRdd)
                 DO WHILE !innerRdd:EoF
                     VAR recordNumber := (LONG)innerRdd:RecNo
                     AddJoinHashRecord(innerRdd, recordNumber, innerFieldPositions, buckets, TRUE, probeKey)
-                    innerRdd:Skip(1)
+                    SqlWorkarea.SkipChecked(innerRdd, 1)
                 ENDDO
             ENDIF
             IF leftBuilt
@@ -523,7 +522,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         innerFieldPositions AS INT[], buckets AS Dictionary<USUAL[],List<LONG>>, ;
         sourceRecordIsCurrent AS LOGIC, probeKey := NULL AS USUAL[]) AS VOID
         IF !sourceRecordIsCurrent
-            innerRdd:GoTo((DWORD)recordNumber)
+            SqlWorkarea.GoToChecked(innerRdd, (DWORD)recordNumber)
         ENDIF
         VAR key := IIF(probeKey != NULL, probeKey, USUAL[]{innerFieldPositions:Length})
         FOR LOCAL i := 1 AS INT TO innerFieldPositions:Length

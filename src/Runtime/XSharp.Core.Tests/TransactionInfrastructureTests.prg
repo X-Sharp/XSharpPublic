@@ -124,6 +124,27 @@ BEGIN NAMESPACE XSharp.Core.Tests
     PUBLIC CLASS TransactionInfrastructureTests
 
         [Fact];
+        PUBLIC METHOD CheckedReadsDoNotRetainSelectLeases() AS VOID
+            VAR session := RuntimeState.DataSession
+            VAR other := DataSession{"other reader"}
+            BEGIN USING VAR guard := DbStatementReads.BeginCheckedReads()
+                XunitAssert.True(DbStatementReads.RequiresReadErrors(session))
+                XunitAssert.False(DbStatementReads.RequiresReadErrors(other))
+                XunitAssert.Null(DbStatementReads.Current(session))
+                XunitAssert.Null(DbStatementReads.BeginCheckedReads())
+                VAR otherThread := System.Threading.Tasks.Task.Run({ => DbStatementReads.RequiresReadErrors(session) })
+                XunitAssert.False(otherThread:Result)
+                BEGIN USING VAR nested := DbStatementReads.BeginSelect()
+                    XunitAssert.Same(nested, DbStatementReads.Current(session))
+                    XunitAssert.Null(DbStatementReads.BeginSelect())
+                END USING
+                XunitAssert.Null(DbStatementReads.Current(session))
+                XunitAssert.True(DbStatementReads.RequiresReadErrors(session))
+            END USING
+            XunitAssert.False(DbStatementReads.RequiresReadErrors(session))
+            RETURN
+
+        [Fact];
         PUBLIC METHOD RejectedClosePreservesAliasesAndSelection() AS VOID
             VAR owner := DataSession{"close rejection"}
             VAR previous := RuntimeState.SetDataSession(owner)

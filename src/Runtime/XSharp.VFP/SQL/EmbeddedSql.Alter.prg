@@ -28,6 +28,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN table
 
     STATIC METHOD SqlAlterTable(table AS FoxAlterTableContext) AS LOGIC
+        USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL oldFile := "" AS STRING
         LOCAL tempAlias := "" AS STRING

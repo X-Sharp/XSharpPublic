@@ -162,7 +162,7 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
                 IF finalRdd != NULL
                     SqlWorkarea.SelectAreaFast(finalRdd:Area)
                     finalRdd:Info(DBI_ISTEMPORARY, TRUE)
-                    finalRdd:GoTop()
+                    SqlWorkarea.GoTopChecked(finalRdd)
                 ENDIF
             ENDIF
         ENDIF
@@ -225,8 +225,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD PositionVisibleSqlRecord(oRdd AS IRdd, recordNumber AS LONG, respectDeleted AS LOGIC) AS LOGIC
-        oRdd:GoTo((DWORD)recordNumber)
+    INTERNAL STATIC METHOD PositionVisibleSqlRecord(oRdd AS IRdd, recordNumber AS LONG, respectDeleted AS LOGIC) AS LOGIC
+        SqlWorkarea.GoToChecked(oRdd, (DWORD)recordNumber)
         RETURN !oRdd:EoF .AND. (!respectDeleted .OR. !oRdd:Deleted)
 
     PRIVATE STATIC METHOD CollectPhysicalSqlRecords(tableName AS STRING, excludedRecord := 0 AS LONG) AS List<LONG>

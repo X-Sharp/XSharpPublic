@@ -239,11 +239,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             SqlWorkarea.SelectAreaFast(scalarRdd:Area)
             result:ResultFieldDefinition := ReadSqlField(scalarRdd, 1)
-            scalarRdd:GoTop()
+            SqlWorkarea.GoTopChecked(scalarRdd)
             result:Value := NULL
             IF !scalarRdd:EoF
                 result:Value := USUAL{scalarRdd:GetValue(1)}
-                scalarRdd:Skip(1)
+                SqlWorkarea.SkipChecked(scalarRdd, 1)
                 IF !scalarRdd:EoF
                     THROW Error{"Scalar subquery returned more than one record"}
                 ENDIF
@@ -312,7 +312,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF existsRdd == NULL
                 THROW Error{"EXISTS subquery did not produce a result cursor"}
             ENDIF
-            existsRdd:GoTop()
+            SqlWorkarea.GoTopChecked(existsRdd)
             result:HasRows := !existsRdd:EoF
             result:IsPrepared := TRUE
         FINALLY
@@ -366,10 +366,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 THROW Error{shortKind + " subquery must return exactly one column"}
             ENDIF
             VAR values := List<USUAL>{}
-            cursorRdd:GoTop()
+            SqlWorkarea.GoTopChecked(cursorRdd)
             DO WHILE !cursorRdd:EoF
                 values:Add(USUAL{cursorRdd:GetValue(1)})
-                cursorRdd:Skip(1)
+                SqlWorkarea.SkipChecked(cursorRdd, 1)
             ENDDO
             result:Values := values
             result:IsPrepared := TRUE

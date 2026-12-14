@@ -226,8 +226,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 RETURN RunInMemorySubqueryScanCore(ephemeralPlan, innerRdd, kind, result)
             FINALLY
-                RestoreRecordPosition(innerRdd, savedRecNo, wasBof, wasEof)
-                areaScope:Restore()
+                RestoreSourcePosition(innerRdd, savedRecNo, wasBof, wasEof, areaScope)
             END TRY
         FINALLY
             sourceWorkAreaScope:Dispose()
@@ -244,8 +243,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         TRY
             RETURN RunInMemorySubqueryScanCore(plan, innerRdd, kind, result)
         FINALLY
-            RestoreRecordPosition(innerRdd, savedRecNo, wasBof, wasEof)
-            areaScope:Restore()
+            RestoreSourcePosition(innerRdd, savedRecNo, wasBof, wasEof, areaScope)
         END TRY
 
     PRIVATE STATIC METHOD RunInMemorySubqueryScanCore(plan AS SqlInMemorySubqueryPlan, innerRdd AS IRdd, ;
@@ -280,8 +278,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF useDirectBitmap
                 LOCAL nextRec := bitmap:NextMatch(1) AS LONG
                 DO WHILE nextRec > 0
-                    innerRdd:GoTo((DWORD)nextRec)
-                    IF !innerRdd:EoF .AND. (!respectDeleted .OR. !innerRdd:Deleted) .AND. ;
+                    IF PositionVisibleSqlRecord(innerRdd, nextRec, respectDeleted) .AND. ;
                        (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
                         IF AccumulateInMemorySubqueryRow(plan, kind, aggGroup, REF foundExists, ;
                             REF hasScalarValue, REF scalarValue, values, distinctValues)
@@ -291,7 +288,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     nextRec := bitmap:NextMatch(nextRec + 1)
                 ENDDO
             ELSE
-                innerRdd:GoTop()
+                SqlWorkarea.GoTopChecked(innerRdd)
                 DO WHILE !innerRdd:EoF
                     LOCAL currentRec := (LONG)innerRdd:RecNo AS LONG
                     IF (bitmap == NULL .OR. bitmap:GetMatchState(currentRec) == RecordBitmap.RecordMatchState.Match) .AND. ;
@@ -301,7 +298,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                             EXIT
                         ENDIF
                     ENDIF
-                    innerRdd:Skip(1)
+                    SqlWorkarea.SkipChecked(innerRdd, 1)
                 ENDDO
             ENDIF
         ENDIF

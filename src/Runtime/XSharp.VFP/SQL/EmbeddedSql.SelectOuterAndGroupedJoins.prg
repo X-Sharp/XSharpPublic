@@ -86,7 +86,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR recNo := row[sourceIndex + 1]
             IF recNo > 0
                 outerJoinState?:SetNullExtended(tableName, FALSE)
-                tableRdds[sourceIndex + 1]:GoTo((DWORD)recNo)
+                SqlWorkarea.GoToChecked(tableRdds[sourceIndex + 1], (DWORD)recNo)
             ELSE
                 outerJoinState?:SetNullExtended(tableName, TRUE)
             ENDIF
@@ -101,7 +101,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR recNo := row[leafIndex + 1]
             IF recNo > 0
                 outerJoinState?:SetNullExtended(tableName, FALSE)
-                tableRdds[leafIndex + 1]:GoTo((DWORD)recNo)
+                SqlWorkarea.GoToChecked(tableRdds[leafIndex + 1], (DWORD)recNo)
             ELSE
                 outerJoinState?:SetNullExtended(tableName, TRUE)
             ENDIF
@@ -201,7 +201,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
                 FOREACH VAR rightRecord IN candidateRecords
                     runtimeState?:SetNullExtended(rightTableName, FALSE)
-                    rightRdd:GoTo((DWORD)rightRecord)
+                    SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecord)
 
                     LOCAL matches := isCrossJoin AS LOGIC
                     IF !matches
@@ -420,10 +420,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         VAR tableRdd := SqlWorkarea.GetRddRequired(tableName, "JOIN source")
         VAR tableRecords := List<LONG>{}
-        tableRdd:GoTop()
+        SqlWorkarea.GoTopChecked(tableRdd)
         DO WHILE !tableRdd:EoF
             tableRecords:Add((LONG)tableRdd:RecNo)
-            tableRdd:Skip(1)
+            SqlWorkarea.SkipChecked(tableRdd, 1)
         ENDDO
         RETURN tableRecords
 
@@ -633,7 +633,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         LOCAL foundMatch := FALSE AS LOGIC
                         FOREACH VAR rightRecNo IN indexLookup:FindMatches()
                             runtimeState?:SetNullExtended(rightTableName, FALSE)
-                            rightRdd:GoTo((DWORD)rightRecNo)
+                            SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecNo)
                             LOCAL matches := FALSE AS LOGIC
                             matches := MatchesOuterJoin(predicatePlan, joinBundle)
                             IF matches
@@ -875,7 +875,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             runtimeState?:SetNullExtended(target:Key, FALSE)
             VAR rdd := SqlWorkarea.TryGetRdd(target:Key)
             IF rdd != NULL
-                rdd:GoTo((DWORD)target:Value)
+                SqlWorkarea.GoToChecked(rdd, (DWORD)target:Value)
             ENDIF
         NEXT
         RETURN

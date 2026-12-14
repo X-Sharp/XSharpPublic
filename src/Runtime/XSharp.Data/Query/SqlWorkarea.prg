@@ -137,7 +137,38 @@ INTERNAL STATIC CLASS SqlWorkarea
         info:Value := value
         info:SoftSeek := softSeek
         info:Last := last
-        RETURN rdd:Seek(info)
+        RETURN rdd:Seek(info) .OR. NavigationFailure(rdd, "Seek")
+
+    // Index collectors also run outside embedded SQL, where FALSE requests a scan.
+    INTERNAL STATIC METHOD NavigationFailure(rdd AS IRdd, operation AS STRING) AS LOGIC
+        IF DbStatementReads.RequiresReadErrors(RuntimeState.DataSession)
+            THROW RddError{operation + " failed on work area: " + rdd:Alias}
+        ENDIF
+        RETURN FALSE
+
+    INTERNAL STATIC METHOD GoTopChecked(rdd AS IRdd) AS VOID
+        IF !rdd:GoTop()
+            THROW RddError{"GoTop failed on work area: " + rdd:Alias}
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD GoBottomChecked(rdd AS IRdd) AS VOID
+        IF !rdd:GoBottom()
+            THROW RddError{"GoBottom failed on work area: " + rdd:Alias}
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD SkipChecked(rdd AS IRdd, count AS INT) AS VOID
+        IF !rdd:Skip(count)
+            THROW RddError{"Skip failed on work area: " + rdd:Alias}
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD GoToChecked(rdd AS IRdd, number AS DWORD) AS VOID
+        IF !rdd:GoTo(number)
+            THROW RddError{"GoTo failed on work area: " + rdd:Alias}
+        ENDIF
+        RETURN
 
     INTERNAL STATIC METHOD AppendChecked(rdd AS IRdd, releaseLocks := TRUE AS LOGIC, ;
         supplied := NULL AS System.Predicate<INT>) AS VOID

@@ -193,7 +193,7 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         LOCAL rowCount := (LONG)resultRdd:RecCount AS LONG
         IF rowCount > 0
             LOCAL values := USUAL[]{resultColumnCount} AS USUAL[]
-            resultRdd:GoTop()
+            SqlWorkarea.GoTopChecked(resultRdd)
             FOR LOCAL rowIndex := 1 AS LONG TO rowCount
                 FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
                     values[columnIndex] := USUAL{resultRdd:GetValue(columnIndex)}
@@ -208,7 +208,7 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
                 insertedCount++
 
                 IF rowIndex < rowCount
-                    resultRdd:Skip(1)
+                    SqlWorkarea.SkipChecked(resultRdd, 1)
                 ENDIF
             NEXT
         ENDIF

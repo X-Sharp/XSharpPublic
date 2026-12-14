@@ -221,7 +221,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         resultRdd:Info(DBI_ISTEMPORARY, TRUE)
         ApplyCursorFieldNames(resultRdd, outputPlan:FieldList)
         SqlWorkarea.SelectAreaFast(resultRdd:Area)
-        resultRdd:GoTop()
+        SqlWorkarea.GoTopChecked(resultRdd)
         SetSqlTally(outputPlan:WrittenRowCount)
         RETURN
 

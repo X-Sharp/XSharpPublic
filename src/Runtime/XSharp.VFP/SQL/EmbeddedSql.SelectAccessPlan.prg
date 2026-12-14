@@ -313,7 +313,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
                 IF residual:Count > 0
                     DO WHILE recNo != 0
-                        IF !area:GoTo((DWORD)recNo) .OR. area:EoF
+                        SqlWorkarea.GoToChecked(area, (DWORD)recNo)
+                        IF area:EoF
                             RETURN FALSE
                         ENDIF
                         FOREACH VAR equality IN residual
@@ -335,7 +336,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 isExact := !hasNullableField
                 RETURN TRUE
             FINALLY
-                area:GoTo(savedRecord)
+                SqlWorkarea.GoToChecked(area, savedRecord)
             END TRY
         FINALLY
             areaScope:Restore()
@@ -423,7 +424,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FINALLY
             SetDeleted(savedDeleted)
             DbSetOrder(0)
-            area:GoTo(savedRecord)
+            SqlWorkarea.GoToChecked(area, savedRecord)
         END TRY
 
     PRIVATE STATIC METHOD UnwrapSqlParentheses(expression AS SqlExpressionContext) AS SqlExpressionContext
@@ -442,22 +443,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL nextRec := candidateBitmap:NextMatch(1) AS LONG
             DO WHILE nextRec > 0
                 IF nextRec != excludedRecNo
-                    candidateRdd:GoTo((DWORD)nextRec)
-                    IF !candidateRdd:EoF .AND. (!respectDeleted .OR. !candidateRdd:Deleted)
+                    IF PositionVisibleSqlRecord(candidateRdd, nextRec, respectDeleted)
                         candidateRecNos:Add(nextRec)
                     ENDIF
                 ENDIF
                 nextRec := candidateBitmap:NextMatch(nextRec + 1)
             ENDDO
         ELSE
-            candidateRdd:GoTop()
+            SqlWorkarea.GoTopChecked(candidateRdd)
             DO WHILE !candidateRdd:EoF
                 VAR candidateRecNo := (LONG)candidateRdd:RecNo
                 IF candidateRecNo != excludedRecNo .AND. ;
                    candidateBitmap:GetMatchState(candidateRecNo) == RecordBitmap.RecordMatchState.Match
                     candidateRecNos:Add(candidateRecNo)
                 ENDIF
-                candidateRdd:Skip(1)
+                SqlWorkarea.SkipChecked(candidateRdd, 1)
             ENDDO
         ENDIF
         RETURN candidateRecNos
@@ -518,7 +518,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR rightCandidates := MaterializeCandidateRecordList(rightName, rightBitmap)
             rowSource := SqlSelectIndependentOrRows{leftRdd, rightRdd, leftBitmap, rightCandidates}
         FINALLY
-            rightRdd:GoTo(savedRecNo)
+            SqlWorkarea.GoToChecked(rightRdd, savedRecNo)
         END TRY
         System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndependentCrossTableOrPlans)
         RETURN TRUE

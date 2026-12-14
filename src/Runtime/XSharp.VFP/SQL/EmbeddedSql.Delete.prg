@@ -17,6 +17,7 @@ BEGIN NAMESPACE XSharp.VFP
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     INTERNAL STATIC METHOD ExecuteDelete(deleteContext AS FoxDeleteContext) AS LOGIC
+        USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
         VAR areaScope := SqlWorkAreaScope.Capture()
         VAR filterScope := SqlFilterSuspensionScope.Capture()
         LOCAL sourceContext := deleteContext:FromContext AS FoxSelectContext
@@ -92,7 +93,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             deletedCount += ApplyDeferredDeletions(targetRdd, matchingRecords, REF finalRecord)
         ENDIF
         IF (LONG)targetRdd:RecNo != finalRecord
-            targetRdd:GoTo((DWORD)finalRecord)
+            SqlWorkarea.GoToChecked(targetRdd, (DWORD)finalRecord)
         ENDIF
         RETURN deletedCount
 
@@ -135,7 +136,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         LOCAL deletedCount := ApplyDeferredDeletions(targetRdd, matchedTargets, REF finalRecord) AS LONG
         IF (LONG)targetRdd:RecNo != finalRecord
-            targetRdd:GoTo((DWORD)finalRecord)
+            SqlWorkarea.GoToChecked(targetRdd, (DWORD)finalRecord)
         ENDIF
         RETURN deletedCount
 

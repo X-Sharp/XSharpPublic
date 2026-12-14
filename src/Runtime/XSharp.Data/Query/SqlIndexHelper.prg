@@ -563,7 +563,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
                     ENDIF
                     onMatch((LONG)oRdd:RecNo)
                     IF !oRdd:Skip(1)
-                        RETURN FALSE
+                        RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
                     ENDIF
                     traversed++
                 ENDDO
@@ -601,7 +601,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 RETURN TRUE
             ENDIF
             IF !oRdd:Skip(1)
-                RETURN FALSE
+                RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
             ENDIF
             dupTraversed++
         ENDDO
@@ -701,7 +701,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 ENDIF
                 IF oRdd:Found
                     IF !oRdd:Skip(1)
-                        RETURN FALSE
+                        RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
                     ENDIF
                 ELSEIF !SqlWorkarea.Seek(oRdd, boundValue, TRUE, FALSE)
                     RETURN FALSE
@@ -714,10 +714,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 ENDIF
                 IF oRdd:EoF
                     IF !oRdd:GoBottom()
-                        RETURN FALSE
+                        RETURN SqlWorkarea.NavigationFailure(oRdd, "GoBottom")
                     ENDIF
                 ELSEIF !oRdd:Skip(-1)
-                    RETURN FALSE
+                    RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
                 ENDIF
                 skipDirection := -1
                 RETURN TRUE
@@ -731,10 +731,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
                     ENDIF
                     IF oRdd:EoF
                         IF !oRdd:GoBottom()
-                            RETURN FALSE
+                            RETURN SqlWorkarea.NavigationFailure(oRdd, "GoBottom")
                         ENDIF
                     ELSEIF !oRdd:Skip(-1)
-                        RETURN FALSE
+                        RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
                     ENDIF
                 ENDIF
                 skipDirection := -1
@@ -759,7 +759,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
             ENDIF
             IF oRdd:Found
                 IF !oRdd:Skip(-1)
-                    RETURN FALSE
+                    RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
                 ENDIF
             ELSEIF !SqlWorkarea.Seek(oRdd, boundValue, TRUE, TRUE)
                 RETURN FALSE
@@ -772,10 +772,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
             ENDIF
             IF oRdd:EoF
                 IF !oRdd:GoTop()
-                    RETURN FALSE
+                    RETURN SqlWorkarea.NavigationFailure(oRdd, "GoTop")
                 ENDIF
             ELSEIF !oRdd:Skip(1)
-                RETURN FALSE
+                RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
             ENDIF
             skipDirection := 1
             RETURN TRUE
@@ -789,10 +789,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 ENDIF
                 IF oRdd:EoF
                     IF !oRdd:GoTop()
-                        RETURN FALSE
+                        RETURN SqlWorkarea.NavigationFailure(oRdd, "GoTop")
                     ENDIF
                 ELSEIF !oRdd:Skip(1)
-                    RETURN FALSE
+                    RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
                 ENDIF
             ENDIF
             skipDirection := 1
@@ -871,7 +871,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
                         EXIT
                     ENDIF
                     IF !oRdd:Skip(skipDirection)
-                        RETURN FALSE
+                        RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
                     ENDIF
                     LOOP
                 ENDIF
@@ -895,7 +895,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
             ENDIF
             onMatch(physicalRecNo)
             IF !oRdd:Skip(skipDirection)
-                RETURN FALSE
+                RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
             ENDIF
         ENDDO
         RETURN TRUE
@@ -934,10 +934,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
             ENDIF
             IF oRdd:EoF
                 IF !oRdd:GoTop()
-                    RETURN FALSE
+                    RETURN SqlWorkarea.NavigationFailure(oRdd, "GoTop")
                 ENDIF
             ELSEIF !oRdd:Skip(1)
-                RETURN FALSE
+                RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
             ENDIF
         ENDIF
 
@@ -953,7 +953,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
                     EXIT
                 ENDIF
                 IF !oRdd:Skip(1)
-                    RETURN FALSE
+                    RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
                 ENDIF
                 LOOP
             ENDIF
@@ -969,7 +969,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
             ENDIF
             onMatch(physicalRecNo)
             IF !oRdd:Skip(1)
-                RETURN FALSE
+                RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
             ENDIF
         ENDDO
         RETURN TRUE
@@ -1014,10 +1014,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 ENDIF
                 IF oRdd:EoF
                     IF !oRdd:GoTop()
-                        RETURN FALSE
+                        RETURN SqlWorkarea.NavigationFailure(oRdd, "GoTop")
                     ENDIF
                 ELSEIF !oRdd:Skip(1)
-                    RETURN FALSE
+                    RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
                 ENDIF
                 skipDirection := 1
                 stopPrefix := lowerPrefix
@@ -1045,10 +1045,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 ENDIF
                 IF oRdd:EoF
                     IF !oRdd:GoBottom()
-                        RETURN FALSE
+                        RETURN SqlWorkarea.NavigationFailure(oRdd, "GoBottom")
                     ENDIF
                 ELSEIF !oRdd:Skip(-1)
-                    RETURN FALSE
+                    RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
                 ENDIF
                 skipDirection := -1
             ELSE
@@ -1057,10 +1057,10 @@ PUBLIC STATIC CLASS SqlIndexHelper
                 ENDIF
                 IF oRdd:EoF
                     IF !oRdd:GoTop()
-                        RETURN FALSE
+                        RETURN SqlWorkarea.NavigationFailure(oRdd, "GoTop")
                     ENDIF
                 ELSEIF !oRdd:Skip(1)
-                    RETURN FALSE
+                    RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
                 ENDIF
                 skipDirection := 1
             ENDIF
@@ -1097,7 +1097,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
             ENDIF
             onMatch(physicalRecNo)
             IF !oRdd:Skip(skipDirection)
-                RETURN FALSE
+                RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
             ENDIF
         ENDDO
         RETURN TRUE
@@ -1118,11 +1118,11 @@ PUBLIC STATIC CLASS SqlIndexHelper
         LOCAL skipDirection := IIF(descending, -1, 1) AS LONG
         IF !descending
             IF !oRdd:GoTop()
-                RETURN FALSE
+                RETURN SqlWorkarea.NavigationFailure(oRdd, "GoTop")
             ENDIF
         ELSE
             IF !oRdd:GoBottom()
-                RETURN FALSE
+                RETURN SqlWorkarea.NavigationFailure(oRdd, "GoBottom")
             ENDIF
         ENDIF
 
@@ -1143,7 +1143,7 @@ PUBLIC STATIC CLASS SqlIndexHelper
             ENDIF
             onMatch(physicalRecNo)
             IF !oRdd:Skip(skipDirection)
-                RETURN FALSE
+                RETURN SqlWorkarea.NavigationFailure(oRdd, "Skip")
             ENDIF
         ENDDO
         RETURN TRUE

@@ -21,6 +21,41 @@ FUNCTION WithRddDirectory(work AS Action<STRING>) AS VOID
 BEGIN NAMESPACE XSharp.RDD.Tests
     [Trait("Suite", "EmbeddedSQL")];
     PUBLIC CLASS StorageTests
+        [Fact];
+        PUBLIC METHOD CheckedReadDenial() AS VOID
+            WithRddDirectory({dir =>
+                VAR fileName := Path.Combine(dir, "checked.dbf")
+                VAR table := DBFVFP{}
+                TRY
+                    table:SetFieldExtent(1)
+                    table:CreateFields(<RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}})
+                    Assert.True(table:Create(DbOpenInfo{fileName, "checked", 1, FALSE, FALSE}))
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:Close())
+                    table := DBFVFP{}
+                    Assert.True(table:Open(DbOpenInfo{fileName, "checked", 1, TRUE, FALSE}))
+                    USING VAR probe := FileStream{fileName, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite}
+                    LOCAL offset := 281474976710656L AS INT64
+                    probe:Lock(offset, 1)
+                    TRY
+                        Assert.Equal(0u, table:RecCount)
+                        BEGIN USING VAR guard := DbStatementReads.BeginCheckedReads()
+                            Assert.Throws<RddError>({ => Assert.Equal(1u, table:RecCount) })
+                            Assert.Throws<RddError>({ => Assert.False(table:Deleted) })
+                            Assert.Throws<RddError>({ => table:GetValue(1) })
+                            Assert.Throws<RddError>({ => table:GoTo(1) })
+                        END USING
+                        Assert.False(table:GoTo(1))
+                    FINALLY
+                        probe:Unlock(offset, 1)
+                    END TRY
+                    Assert.Equal(1u, table:RecCount)
+                FINALLY
+                    table:Close()
+                END TRY
+            })
+            RETURN
+
         [Theory, InlineData(850, 2), InlineData(1252, 3), InlineData(0, 0)];
         PUBLIC METHOD ExplicitCodePage(codePage AS INT, marker AS INT) AS VOID
             WithRddDirectory({dir =>

@@ -80,19 +80,14 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
         DO WHILE TRUE
             LOCAL recNo := SELF:_predicateBitmap:NextMatch(SELF:_nextBitmapRecNo) AS LONG
             IF recNo <= 0
-                tableRdd:GoTop()
+                SqlWorkarea.GoTopChecked(tableRdd)
                 SELF:_finished := TRUE
                 RETURN FALSE
             ENDIF
             SELF:_nextBitmapRecNo := recNo + 1
-            tableRdd:GoTo((DWORD)recNo)
-            IF tableRdd:EoF
-                LOOP
+            IF FoxEmbeddedSQL.PositionVisibleSqlRecord(tableRdd, recNo, SELF:_respectDeleted)
+                RETURN TRUE
             ENDIF
-            IF SELF:_respectDeleted .AND. tableRdd:Deleted
-                LOOP
-            ENDIF
-            RETURN TRUE
         ENDDO
 
     // Ordered and filtered scans must follow the RDD's logical sequence.
@@ -101,9 +96,9 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
             IF SELF:_predicateBitmap:GetMatchState((LONG)tableRdd:RecNo) == RecordBitmap.RecordMatchState.Match
                 RETURN TRUE
             ENDIF
-            tableRdd:Skip(1)
+            SqlWorkarea.SkipChecked(tableRdd, 1)
         ENDDO
-        tableRdd:GoTop()
+        SqlWorkarea.GoTopChecked(tableRdd)
         SELF:_finished := TRUE
         RETURN FALSE
 
@@ -118,7 +113,7 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
                 VAR firstRdd := SELF:_tableRdds[1]
                 // Fast O(1) short-circuit when the index bitmap has zero matches.
                 IF SELF:_predicateBitmap:NextMatch(1) == 0
-                    firstRdd:GoTop()
+                    SqlWorkarea.GoTopChecked(firstRdd)
                     SELF:_finished := TRUE
                     RETURN FALSE
                 ENDIF
@@ -130,7 +125,7 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
                     SELF:_nextBitmapRecNo := 1
                     RETURN SELF:AdvanceDirectBitmap(firstRdd)
                 ENDIF
-                firstRdd:GoTop()
+                SqlWorkarea.GoTopChecked(firstRdd)
                 RETURN SELF:SeekBitmapMatch(firstRdd)
             ENDIF
 
@@ -140,12 +135,12 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
                 VAR tableRdd := SELF:_tableRdds[i]
                 IF candidates != NULL
                     IF candidates:Count > 0
-                        tableRdd:GoTo((DWORD)candidates[0])
+                        SqlWorkarea.GoToChecked(tableRdd, (DWORD)candidates[0])
                     ELSEIF SELF:_membership
-                        tableRdd:GoTop()
+                        SqlWorkarea.GoTopChecked(tableRdd)
                     ENDIF
                 ELSE
-                    tableRdd:GoTop()
+                    SqlWorkarea.GoTopChecked(tableRdd)
                 ENDIF
             NEXT
             LOCAL available := TRUE AS LOGIC
@@ -170,7 +165,7 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
             IF SELF:_useDirectBitmapSkip
                 RETURN SELF:AdvanceDirectBitmap(firstRdd)
             ENDIF
-            firstRdd:Skip(1)
+            SqlWorkarea.SkipChecked(firstRdd, 1)
             RETURN SELF:SeekBitmapMatch(firstRdd)
         ENDIF
 
@@ -181,13 +176,13 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
             IF candidates != NULL
                 SELF:_positions[position]++
                 IF SELF:_positions[position] <= candidates:Count
-                    tableRdd:GoTo((DWORD)candidates[SELF:_positions[position] - 1])
+                    SqlWorkarea.GoToChecked(tableRdd, (DWORD)candidates[SELF:_positions[position] - 1])
                 ELSE
-                    tableRdd:GoBottom()
-                    tableRdd:Skip(1)
+                    SqlWorkarea.GoBottomChecked(tableRdd)
+                    SqlWorkarea.SkipChecked(tableRdd, 1)
                 ENDIF
             ELSE
-                tableRdd:Skip(1)
+                SqlWorkarea.SkipChecked(tableRdd, 1)
                 SELF:_positions[position]++
             ENDIF
             IF !tableRdd:EoF
@@ -196,12 +191,12 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
             SELF:_positions[position] := 1
             IF candidates != NULL
                 IF SELF:_membership .AND. tableCount == 1
-                    tableRdd:GoTop()
+                    SqlWorkarea.GoTopChecked(tableRdd)
                 ELSE
-                    tableRdd:GoTo((DWORD)candidates[0])
+                    SqlWorkarea.GoToChecked(tableRdd, (DWORD)candidates[0])
                 ENDIF
             ELSE
-                tableRdd:GoTop()
+                SqlWorkarea.GoTopChecked(tableRdd)
             ENDIF
             position--
         ENDDO
@@ -232,41 +227,41 @@ INTERNAL CLASS SqlSelectIndependentOrRows IMPLEMENTS ISqlSelectRowSource
         ENDIF
         IF !SELF:_started
             SELF:_started := TRUE
-            SELF:_left:GoTop()
-            SELF:_right:GoTop()
+            SqlWorkarea.GoTopChecked(SELF:_left)
+            SqlWorkarea.GoTopChecked(SELF:_right)
             IF SELF:_right:EoF
                 SELF:_finished := TRUE
                 RETURN FALSE
             ENDIF
         ELSE
             IF SELF:_scanRight
-                SELF:_right:Skip(1)
+                SqlWorkarea.SkipChecked(SELF:_right, 1)
                 IF !SELF:_right:EoF
                     RETURN TRUE
                 ENDIF
             ELSEIF SELF:_rightPosition < SELF:_rightCandidates:Count
-                SELF:_right:GoTo((DWORD)SELF:_rightCandidates[SELF:_rightPosition])
+                SqlWorkarea.GoToChecked(SELF:_right, (DWORD)SELF:_rightCandidates[SELF:_rightPosition])
                 SELF:_rightPosition++
                 RETURN TRUE
             ENDIF
-            SELF:_left:Skip(1)
+            SqlWorkarea.SkipChecked(SELF:_left, 1)
         ENDIF
 
         DO WHILE !SELF:_left:EoF
             SELF:_scanRight := SELF:_leftCandidates:GetMatchState((LONG)SELF:_left:RecNo) == RecordBitmap.RecordMatchState.Match
             IF SELF:_scanRight
-                SELF:_right:GoTop()
+                SqlWorkarea.GoTopChecked(SELF:_right)
                 RETURN TRUE
             ENDIF
             IF SELF:_rightCandidates:Count > 0
-                SELF:_right:GoTo((DWORD)SELF:_rightCandidates[0])
+                SqlWorkarea.GoToChecked(SELF:_right, (DWORD)SELF:_rightCandidates[0])
                 SELF:_rightPosition := 1
                 RETURN TRUE
             ENDIF
-            SELF:_left:Skip(1)
+            SqlWorkarea.SkipChecked(SELF:_left, 1)
         ENDDO
-        SELF:_left:GoTop()
-        SELF:_right:GoTop()
+        SqlWorkarea.GoTopChecked(SELF:_left)
+        SqlWorkarea.GoTopChecked(SELF:_right)
         SELF:_finished := TRUE
         RETURN FALSE
 END CLASS
@@ -360,12 +355,12 @@ INTERNAL CLASS SqlHashJoinCursor IMPLEMENTS ISqlTwoTableJoinCursor
                 ENDIF
                 SELF:_currentOuterRecNo := SELF:_outerCandidates[SELF:_outerCandidateIndex]
                 SELF:_outerCandidateIndex++
-                SELF:_outerRdd:GoTo((DWORD)SELF:_currentOuterRecNo)
+                SqlWorkarea.GoToChecked(SELF:_outerRdd, (DWORD)SELF:_currentOuterRecNo)
             ELSE
                 IF SELF:_started
-                    SELF:_outerRdd:Skip(1)
+                    SqlWorkarea.SkipChecked(SELF:_outerRdd, 1)
                 ELSE
-                    SELF:_outerRdd:GoTop()
+                    SqlWorkarea.GoTopChecked(SELF:_outerRdd)
                     SELF:_started := TRUE
                 ENDIF
                 IF SELF:_outerRdd:EoF
@@ -425,12 +420,12 @@ INTERNAL CLASS SqlIndexJoinCursor IMPLEMENTS ISqlTwoTableJoinCursor
                 ENDIF
                 SELF:_currentOuterRecNo := SELF:_outerCandidates[SELF:_outerCandidateIndex]
                 SELF:_outerCandidateIndex++
-                SELF:_outerRdd:GoTo((DWORD)SELF:_currentOuterRecNo)
+                SqlWorkarea.GoToChecked(SELF:_outerRdd, (DWORD)SELF:_currentOuterRecNo)
             ELSE
                 IF SELF:_started
-                    SELF:_outerRdd:Skip(1)
+                    SqlWorkarea.SkipChecked(SELF:_outerRdd, 1)
                 ELSE
-                    SELF:_outerRdd:GoTop()
+                    SqlWorkarea.GoTopChecked(SELF:_outerRdd)
                     SELF:_started := TRUE
                 ENDIF
                 IF SELF:_outerRdd:EoF
@@ -475,14 +470,14 @@ INTERNAL CLASS SqlSelectTwoTableJoinRows IMPLEMENTS ISqlSelectRowSource
         ENDIF
         IF SELF:_cursor:MoveNext(OUT VAR outerRecNo, OUT VAR innerRecNo)
             IF (LONG)SELF:_outerRdd:RecNo != outerRecNo
-                SELF:_outerRdd:GoTo((DWORD)outerRecNo)
+                SqlWorkarea.GoToChecked(SELF:_outerRdd, (DWORD)outerRecNo)
             ENDIF
-            SELF:_innerRdd:GoTo((DWORD)innerRecNo)
+            SqlWorkarea.GoToChecked(SELF:_innerRdd, (DWORD)innerRecNo)
             RETURN TRUE
         ENDIF
         IF !first
-            SELF:_outerRdd:GoTop()
-            SELF:_innerRdd:GoTop()
+            SqlWorkarea.GoTopChecked(SELF:_outerRdd)
+            SqlWorkarea.GoTopChecked(SELF:_innerRdd)
         ENDIF
         SELF:_finished := TRUE
         RETURN FALSE

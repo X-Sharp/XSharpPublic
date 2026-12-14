@@ -473,6 +473,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             ENDIF
         ENDIF
         lOk := SUPER:_readRecord()
+        IF !lOk .AND. DbStatementReads.RequiresReadErrors(RuntimeState.DataSession)
+            SELF:_dbfError(Subcodes.ERDD_READ, Gencode.EG_READ, "DBFVFP.ReadRecord")
+        ENDIF
         IF lOk .AND. SELF:_NullColumn != NULL .AND. lMustReadNull
             SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
         ENDIF

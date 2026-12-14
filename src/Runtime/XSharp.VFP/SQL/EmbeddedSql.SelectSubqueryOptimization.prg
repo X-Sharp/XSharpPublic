@@ -22,19 +22,28 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD CanOptimizeSubqueries() AS LOGIC
         RETURN RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
 
+    INTERNAL STATIC METHOD RestoreSourcePosition(rdd AS IRdd, savedRecNo AS LONG, ;
+        wasBof AS LOGIC, wasEof AS LOGIC, areaScope AS SqlWorkAreaScope) AS VOID
+        TRY
+            RestoreRecordPosition(rdd, savedRecNo, wasBof, wasEof)
+        FINALLY
+            areaScope:Restore()
+        END TRY
+        RETURN
+
     INTERNAL STATIC METHOD RestoreRecordPosition(oRdd AS IRdd, savedRecNo AS LONG, ;
         wasBof AS LOGIC, wasEof AS LOGIC) AS VOID
         IF oRdd == NULL
             RETURN
         ENDIF
         IF wasBof .AND. !wasEof
-            oRdd:GoTop()
-            oRdd:Skip(-1)
+            SqlWorkarea.GoTopChecked(oRdd)
+            SqlWorkarea.SkipChecked(oRdd, -1)
         ELSEIF wasEof
-            oRdd:GoBottom()
-            oRdd:Skip(1)
+            SqlWorkarea.GoBottomChecked(oRdd)
+            SqlWorkarea.SkipChecked(oRdd, 1)
         ELSE
-            oRdd:GoTo((DWORD)savedRecNo)
+            SqlWorkarea.GoToChecked(oRdd, (DWORD)savedRecNo)
         ENDIF
         RETURN
 
@@ -231,8 +240,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF useDirectBitmap
                 LOCAL nextRec := bitmap:NextMatch(1) AS LONG
                 DO WHILE nextRec > 0
-                    innerRdd:GoTo((DWORD)nextRec)
-                    IF !innerRdd:EoF .AND. (!respectDeleted .OR. !innerRdd:Deleted) .AND. ;
+                    IF PositionVisibleSqlRecord(innerRdd, nextRec, respectDeleted) .AND. ;
                        (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
                         FOR LOCAL i := 1 AS INT TO fieldPositions:Length
                             values[i] := USUAL{innerRdd:GetValue(fieldPositions[i])}
@@ -242,7 +250,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     nextRec := bitmap:NextMatch(nextRec + 1)
                 ENDDO
             ELSE
-                innerRdd:GoTop()
+                SqlWorkarea.GoTopChecked(innerRdd)
                 DO WHILE !innerRdd:EoF
                     LOCAL currentRec := (LONG)innerRdd:RecNo AS LONG
                     IF (bitmap == NULL .OR. bitmap:GetMatchState(currentRec) == RecordBitmap.RecordMatchState.Match) .AND. ;
@@ -252,12 +260,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         NEXT
                         onRow(values)
                     ENDIF
-                    innerRdd:Skip(1)
+                    SqlWorkarea.SkipChecked(innerRdd, 1)
                 ENDDO
             ENDIF
         FINALLY
-            RestoreRecordPosition(innerRdd, savedRecNo, wasBof, wasEof)
-            areaScope:Restore()
+            RestoreSourcePosition(innerRdd, savedRecNo, wasBof, wasEof, areaScope)
         END TRY
         RETURN
 

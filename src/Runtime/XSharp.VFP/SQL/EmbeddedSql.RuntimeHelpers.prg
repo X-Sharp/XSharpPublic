@@ -581,30 +581,21 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             VAR cloneRdd := SqlDatabaseAdapter.CreateTemporaryCursor(sourceStruct, TRUE, cloneAlias, OUT tempPath)
             FoxEmbeddedSQL.CopyCursorFieldNames(baseRdd, cloneRdd)
             LOCAL fieldCount := baseRdd:FieldCount AS INT
-            baseRdd:GoTop()
+            SqlWorkarea.GoTopChecked(baseRdd)
             DO WHILE !baseRdd:EoF
                 SqlWorkarea.AppendChecked(cloneRdd, TRUE)
                 FOR LOCAL col := 1 AS INT TO fieldCount
                     VAR val := baseRdd:GetValue(col)
                     SqlWorkarea.PutValueChecked(cloneRdd, col, IIF(val == NULL .OR. val == DBNull.Value, NULL, val))
                 NEXT
-                baseRdd:Skip(1)
+                SqlWorkarea.SkipChecked(baseRdd, 1)
             ENDDO
-            cloneRdd:GoTop()
+            SqlWorkarea.GoTopChecked(cloneRdd)
         CATCH
             SqlTableFiles.CloseAndDeleteCursor(cloneAlias, tempPath)
             THROW
         FINALLY
-            IF wasBof .AND. !wasEof
-                baseRdd:GoTop()
-                baseRdd:Skip(-1)
-            ELSEIF wasEof
-                baseRdd:GoBottom()
-                baseRdd:Skip(1)
-            ELSEIF savedRecNo > 0
-                baseRdd:GoTo((DWORD)savedRecNo)
-            ENDIF
-            areaScope:Restore()
+            FoxEmbeddedSQL.RestoreSourcePosition(baseRdd, savedRecNo, wasBof, wasEof, areaScope)
         END TRY
         RETURN
 

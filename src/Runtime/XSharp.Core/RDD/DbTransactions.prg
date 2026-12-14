@@ -15,6 +15,7 @@ BEGIN NAMESPACE XSharp.RDD
     SEALED CLASS DbStatementReads IMPLEMENTS IDisposable
         [ThreadStatic];
         PRIVATE STATIC _current AS DbStatementReads
+        PRIVATE INITONLY _errorsOnly AS LOGIC
         PRIVATE INITONLY _previous AS DbStatementReads
         PRIVATE INITONLY _session AS DataSession
         PRIVATE _first AS OBJECT
@@ -22,10 +23,22 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE _last AS OBJECT
         PRIVATE _leases AS Dictionary<OBJECT, IDisposable>
 
-        PRIVATE CONSTRUCTOR(session AS DataSession)
+        PRIVATE CONSTRUCTOR(session AS DataSession, errorsOnly := FALSE AS LOGIC)
             SELF:_session := session
+            SELF:_errorsOnly := errorsOnly
             SELF:_previous := _current
             _current := SELF
+
+        // SQL writes need unambiguous read failures without retaining SELECT leases.
+        PUBLIC STATIC METHOD BeginCheckedReads() AS IDisposable
+            VAR session := RuntimeState.DataSession
+            IF RequiresReadErrors(session)
+                RETURN NULL
+            ENDIF
+            RETURN DbStatementReads{session, TRUE}
+
+        PUBLIC STATIC METHOD RequiresReadErrors(session AS DataSession) AS LOGIC
+            RETURN FindScope(session, TRUE) != NULL
 
         PUBLIC STATIC METHOD BeginSelect() AS DbStatementReads
             VAR session := RuntimeState.DataSession
@@ -35,8 +48,11 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN DbStatementReads{session}
 
         PUBLIC STATIC METHOD Current(session AS DataSession) AS DbStatementReads
+            RETURN FindScope(session, FALSE)
+
+        PRIVATE STATIC METHOD FindScope(session AS DataSession, includeErrorsOnly AS LOGIC) AS DbStatementReads
             VAR scope := _current
-            DO WHILE scope != NULL .AND. !Object.ReferenceEquals(scope:_session, session)
+            DO WHILE scope != NULL .AND. ((!includeErrorsOnly .AND. scope:_errorsOnly) .OR. !Object.ReferenceEquals(scope:_session, session))
                 scope := scope:_previous
             ENDDO
             RETURN scope

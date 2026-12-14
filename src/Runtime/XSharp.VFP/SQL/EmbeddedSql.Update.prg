@@ -32,6 +32,7 @@ END CLASS
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     INTERNAL STATIC METHOD ExecuteUpdate(updateContext AS FoxUpdateContext) AS LOGIC
+        USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL sourceContext := updateContext:FromContext AS FoxSelectContext
         LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
@@ -156,7 +157,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDDO
         IF (LONG)targetRdd:RecNo != finalRecord
-            targetRdd:GoTo((DWORD)finalRecord)
+            SqlWorkarea.GoToChecked(targetRdd, (DWORD)finalRecord)
         ENDIF
         RETURN updatedCount
 

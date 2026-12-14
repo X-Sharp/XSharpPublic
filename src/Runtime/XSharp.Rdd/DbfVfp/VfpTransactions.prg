@@ -65,14 +65,14 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         TRY
             IF !gate:Enter(session, OUT lease, SELF, synchronous)
                 SELF:_dbfError(NULL, Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR, ;
-                    "Transaction publication in progress", DbStatementReads.Current(session) != NULL)
+                    "Transaction publication in progress", DbStatementReads.RequiresReadErrors(session))
                 RETURN FALSE
             ENDIF
         CATCH failure AS Exception WHEN failure IS IOException .OR. failure IS UnauthorizedAccessException .OR. failure IS InvalidDataException
-            SELF:_dbfError(failure, Subcodes.ERDD_READ, Gencode.EG_READ, DbStatementReads.Current(session) != NULL)
+            SELF:_dbfError(failure, Subcodes.ERDD_READ, Gencode.EG_READ, DbStatementReads.RequiresReadErrors(session))
             RETURN FALSE
         CATCH failure AS System.ComponentModel.Win32Exception
-            SELF:_dbfError(failure, Subcodes.ERDD_READ, Gencode.EG_READ, DbStatementReads.Current(session) != NULL)
+            SELF:_dbfError(failure, Subcodes.ERDD_READ, Gencode.EG_READ, DbStatementReads.RequiresReadErrors(session))
             RETURN FALSE
         END TRY
         IF SELF:_publicationGeneration != gate:Generation
@@ -484,7 +484,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
     PRIVATE METHOD CheckRecoveryPending() AS LOGIC
         VAR transaction := DbTransactionManager.CurrentSession
         IF transaction != NULL .AND. transaction:RecoveryPending
-            SELF:_dbfError(NULL, 1593u, Gencode.EG_UNSUPPORTED, IIF(DbTransactionManager.DecisionPending, "Call DbTransactionManager.ResolvePendingCommit() before continuing.", "Transaction recovery requires ROLLBACK."), FALSE)
+            SELF:_dbfError(NULL, 1593u, Gencode.EG_UNSUPPORTED, IIF(DbTransactionManager.DecisionPending, "Call DbTransactionManager.ResolvePendingCommit() before continuing.", "Transaction recovery requires ROLLBACK."), DbStatementReads.RequiresReadErrors(RuntimeState.DataSession))
             RETURN TRUE
         ENDIF
         RETURN FALSE

@@ -7666,7 +7666,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitBindArrayAccess([NotNull] XP.BindArrayAccessContext context)
         {
             context.Put(_syntaxFactory.ElementBindingExpression(
-                context?.Get<BracketedArgumentListSyntax>() ?? EmptyBracketedArgumentList()
+                context.ArgList?.Get<BracketedArgumentListSyntax>() ?? EmptyBracketedArgumentList()
             ));
         }
 

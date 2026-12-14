@@ -95,6 +95,33 @@ available. FROM ARRAY clears FOUND() and consumes that value.
 If the target is empty, X# keeps both BOF() and EOF() true after this
 error. VFP 9 clears BOF().
 
+For Character and Varchar targets, `INSERT SELECT` right-aligns Integer,
+Numeric, Float and Double values. It uses the projected decimal places
+and `SET POINT`, reducing precision as needed to fit the field. For example,
+with a decimal point, 12.3456 becomes `12.35` in C(5). If the whole number
+cannot fit, the result uses scientific notation when space permits or fills
+the field with asterisks. In C(3), 12345 becomes `***` and the row still
+counts toward `_TALLY`.
+
+X# keeps its existing text conversion for Currency in both forms and for
+all numeric values in `FROM ARRAY`. The text starts at the left edge and
+uses a decimal point regardless of `SET POINT`. Character fields add spaces
+on the right. Varchar fields keep the shorter text. **A narrow field can
+discard digits on the right without reporting an error.** Check the width
+or supply explicitly formatted text when every digit matters.
+
+VFP 9 first right-aligns Currency in 21 characters with four decimal places.
+For other numbers in `FROM ARRAY`, it reserves at least ten characters
+before the decimal point. It then copies the leftmost characters that fit,
+which can leave a narrow field entirely blank.
+
+| Input | Target | X# | VFP 9 |
+|---|---|---|---|
+| Currency 12.3456 in either form | C(12) | `12.3456` and five spaces | Twelve spaces |
+| Currency 12.3456 in either form | V(16) | `12.3456` | Fourteen spaces and `12` |
+| `FROM ARRAY` with 42 | C(6) | `42` and four spaces | Six spaces |
+| `FROM ARRAY` with 12345 | C(3) | `123` | Three spaces |
+
 Logical fields preserve Logical values. Character and Varchar values are
 true only when the first character is uppercase `T` or `Y`. Leading spaces,
 lowercase `yes` and the text `.T.` all produce false. Other non-NULL inputs,
@@ -102,9 +129,40 @@ including numbers, direct Memo fields and binary data, produce false.
 To import numeric flags, use a Logical expression such as `flag <> 0`.
 Cast a Memo to Character to apply the text rule.
 
+Date and DateTime fields interpret Character and Varchar text using
+`SET DATE`. For example, `02/03/2024` means March 2 under DMY and February 3
+under MDY. Year-first text such as `2024-02-29` is valid under YMD.
+Use a leading caret, as in `^2024-02-29`, to specify year-first order
+regardless of the setting. Compact text such as `20240229` and the
+string `"{^2024-02-29}"` produce empty values. The unquoted literal
+`{^2024-02-29}` remains a typed Date.
+
+Both fields use `SET EPOCH` for short years. The X# default of 1910 maps
+`24` to 1924, while VFP 9 uses a rolling century window. Use four-digit
+years to avoid ambiguity.
+
+A typed DateTime assigned to Date loses its time. Timestamp text instead
+produces an empty Date. DateTime accepts date-only text at midnight,
+timestamps in the active date order, and time-only input on 1899-12-30.
+Invalid text, direct Memo fields, binary data, numbers and Logical values
+produce empty dates or timestamps. Cast a Memo to Character to parse its text.
+DBFVFP currently stores an empty nullable DateTime as NULL. VFP 9 keeps
+empty and NULL timestamps distinct, so `IS NULL` results can differ.
+
 For Integer fields, X# keeps its existing rounding to the nearest integer
 with midpoints away from zero. For example, 12.6 and -12.6 become 13
 and -13. VFP 9 truncates them to 12 and -12.
+
+## TIME() runtime compatibility
+
+VFP 9 returns a 24-hour string such as `20:15:50` from `TIME()`.
+Supplying a numeric argument, including zero, adds hundredths of a
+second, as in `20:15:50.22`. Neither `SET HOURS` nor `SET SECONDS`
+affects the result.
+
+The X# VFP runtime currently ignores the argument and uses the configured
+time separator and AM/PM settings. This difference arises before SQL
+converts the returned string.
 
 ## Record position after INSERT SELECT
 

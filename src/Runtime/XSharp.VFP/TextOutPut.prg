@@ -39,10 +39,12 @@ function SetTextFile(cFile as string) as logic
         FClose(hFile)
         _TEXT := -1
     endif
+    FoxTextOut.TextFileName := ""
     if !String.IsNullOrEmpty(cFile)
         hFile := FCreate(cFile)
         if FError() == 0
             _TEXT := hFile:ToInt64()
+            FoxTextOut.TextFileName := FoxTextOut.FullName(cFile)
         endif
     endif
     return _TEXT != -1
@@ -84,10 +86,26 @@ function __SetTextMergeTo(cFile as string, lAdditive as logic) as logic
         if FError() == 0
             FSeek3(hFile, 0, FS_END)
             _TEXT := hFile:ToInt64()
+            FoxTextOut.TextFileName := FoxTextOut.FullName(cFile)
         endif
         return _TEXT != -1
     endif
     return SetTextFile(cFile)
+
+/// <summary>Runtime support for SET TEXTMERGE ON | OFF &amp;cShow, where the macro gives SHOW, NOSHOW or nothing.</summary>
+/// <param name="nOnOff">1 = ON, 2 = OFF</param>
+/// <param name="cShow">"SHOW", "NOSHOW" or an empty string (SHOW/NOSHOW unchanged).</param>
+/// <exclude />
+function __SetTextMergeShow(nOnOff as long, cShow as string) as void
+    local nShow := 0 as long
+    switch AllTrim(cShow):ToUpperInvariant()
+    case "SHOW"
+        nShow := 1
+    case "NOSHOW"
+        nShow := 2
+    end switch
+    __SetTextMergeOptions(nOnOff, nShow)
+    return
 
 /// <summary>Runtime support for SET TEXTMERGE TO MEMVAR VarName [ADDITIVE].</summary>
 /// <param name="cVarName">The name of the variable (a LOCAL, PRIVATE or PUBLIC) that receives the textmerge output.</param>
@@ -124,11 +142,20 @@ internal static class FoxTextOut
     static DeleteLF     := false as logic
     // SET TEXTMERGE NOSHOW
     static SetNoShow    := false as logic
+    // SET TEXTMERGE TO <file>: the full name of the file, as SET("TEXTMERGE", 2) returns it (lower case, like VFP 9)
+    static TextFileName := "" as string
     // SET TEXTMERGE TO MEMVAR: the name of the variable and its contents
     static TargetVar    := null as string
     static TargetText   := System.Text.StringBuilder{} as System.Text.StringBuilder
     // The lines of a TEXT .. ENDTEXT block without TO
     static TextLines    := System.Text.StringBuilder{} as System.Text.StringBuilder
+
+    static method FullName(cFile as string) as string
+        try
+            return System.IO.Path.GetFullPath(cFile):ToLowerInvariant()
+        catch
+            return cFile:ToLowerInvariant()
+        end try
 
     static method UpdateTargetVar() as void
         if TargetVar != null

@@ -1,4 +1,4 @@
-﻿// D008. [..] strings that the lexer read as an index (FoxPro code, ReportOutput):
+﻿// F003. [..] strings that the lexer read as an index (FoxPro code, ReportOutput):
 // - a #DEFINE whose value continues on the next lines with [..] strings after an operator
 // - STORE [..] TO <var> (STORE[1] without a space stays an array index)
 

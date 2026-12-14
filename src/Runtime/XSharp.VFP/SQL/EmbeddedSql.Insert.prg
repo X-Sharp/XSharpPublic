@@ -190,19 +190,17 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         tally := 0
         IF rowCount > 0
             VAR values := OBJECT[]{resultColumnCount}
-            // Memo and binary columns can also arrive as strings. Keep the projected type for Logical conversions.
-            VAR sourceTypes := DbFieldType[]{resultColumnCount}
+            // Memo and binary columns can also arrive as strings. Keep the projected type for batch conversions.
+            VAR sourceFields := RddFieldInfo[]{resultColumnCount}
             FOR LOCAL col := 1 AS INT TO resultColumnCount
-                IF columns[col]:Value:FieldType == DbFieldType.Logic
-                    sourceTypes[col] := resultRdd:GetField(col):FieldType
-                ENDIF
+                sourceFields[col] := resultRdd:GetField(col)
             NEXT
             SqlWorkarea.GoTopChecked(resultRdd)
             FOR LOCAL rowIndex := 1 AS LONG TO rowCount
                 FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
                     // INSERT SELECT rejects NULL before the append reserves AUTOINC values.
                     VAR fieldInfo := columns[columnIndex]:Value
-                    VAR value := FoxEmbeddedSQL.BatchInsertValue(fieldInfo, USUAL{resultRdd:GetValue(columnIndex)}, sourceTypes[columnIndex])
+                    VAR value := FoxEmbeddedSQL.BatchInsertValue(fieldInfo, USUAL{resultRdd:GetValue(columnIndex)}, sourceFields[columnIndex])
                     values[columnIndex] := FoxEmbeddedSQL.CheckInsertNull(fieldInfo, value)
                 NEXT
 
@@ -421,23 +419,48 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN value
 
     INTERNAL STATIC METHOD BatchInsertValue(fieldInfo AS RddFieldInfo, value AS USUAL, ;
-            sourceType := DbFieldType.Unknown AS DbFieldType) AS OBJECT
+            source := NULL AS RddFieldInfo) AS OBJECT
         IF value:IsNull .OR. IsNil(value)
             RETURN NULL
         ENDIF
-        IF fieldInfo:FieldType == DbFieldType.Logic
+        VAR sourceType := IIF(source == NULL, DbFieldType.Unknown, source:FieldType)
+        VAR target := fieldInfo:FieldType
+        SWITCH target
+        CASE DbFieldType.Character
+        CASE DbFieldType.VarChar
+            SWITCH sourceType
+            CASE DbFieldType.Integer
+            CASE DbFieldType.Number
+            CASE DbFieldType.Float
+            CASE DbFieldType.Double
+                VAR width := IIF(fieldInfo:IsUnicode, fieldInfo:Length / 2, fieldInfo:Length)
+                RETURN VfpNumericText.Format((REAL8)value, (INT)width, source:Decimals)
+            END SWITCH
+        CASE DbFieldType.Logic
             IF value:IsLogic
                 RETURN (LOGIC)value
             ENDIF
             // VFP checks only the first character, without trimming or folding case.
-            IF (sourceType == DbFieldType.Unknown .AND. UsualType(value) == __UsualType.String) .OR. ;
-                    sourceType == DbFieldType.Character .OR. sourceType == DbFieldType.VarChar
-                VAR text := (STRING)value
-                RETURN !String.IsNullOrEmpty(text) .AND. (text[0] == c'T' .OR. text[0] == c'Y')
+            VAR text := BatchInsertText(value, sourceType)
+            RETURN !String.IsNullOrEmpty(text) .AND. (text[0] == c'T' .OR. text[0] == c'Y')
+        CASE DbFieldType.Date
+        CASE DbFieldType.DateTime
+            IF !value:IsDate .AND. !value:IsDateTime
+                VAR stamp := ParseInsertDate(BatchInsertText(value, sourceType), target == DbFieldType.DateTime)
+                IF target == DbFieldType.Date
+                    RETURN DATE{stamp}
+                ENDIF
+                RETURN stamp
             ENDIF
-            RETURN FALSE
-        ENDIF
+        END SWITCH
         RETURN (OBJECT)ConvertForField(fieldInfo, value)
+
+    PRIVATE STATIC METHOD BatchInsertText(value AS USUAL, sourceType AS DbFieldType) AS STRING
+        IF sourceType == DbFieldType.Character .OR. sourceType == DbFieldType.VarChar .OR. ;
+                (sourceType == DbFieldType.Unknown .AND. UsualType(value) == __UsualType.String)
+            RETURN (STRING)value
+        ENDIF
+        RETURN String.Empty
 
     INTERNAL STATIC METHOD AppendArrayRow(rdd AS IRdd, values AS OBJECT[], count AS INT) AS VOID
         LOCAL supplied := { pos => pos <= count } AS Predicate<INT>

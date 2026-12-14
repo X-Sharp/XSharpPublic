@@ -15,6 +15,18 @@ BEGIN NAMESPACE XSharp.Core.Tests
         // Default Values
         // ─────────────────────────────────────────────
 
+        [Fact, Trait("Suite", "EmbeddedSQL")];
+        PUBLIC METHOD CreateCodePageIsScopedToOpenInfo() AS VOID
+            VAR original := XSharp.RDD.Support.DbOpenInfo{}
+            Assert.Equal(-1, original:CreateCodePage)
+            original:CreateCodePage := 850
+            VAR copy := original:Clone()
+            Assert.Equal(850, copy:CreateCodePage)
+            copy:CreateCodePage := 0
+            Assert.Equal(850, original:CreateCodePage)
+            Assert.Equal(-1, XSharp.RDD.Support.DbOpenInfo{}:CreateCodePage)
+        END METHOD
+
         [Fact];
         PUBLIC METHOD DefaultEpoch_Is1910() AS VOID
             Assert.Equal(1910u, RuntimeState.Epoch)

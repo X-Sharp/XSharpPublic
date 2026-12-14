@@ -1081,3 +1081,132 @@ FUNCTION TestCreateTables() AS VOID
     VerifyTable(3, "ALTER TABLE should preserve retained data and truncate the resized field", TRUE, ;
         {{1, 1, 10, "19010"}, {2, 1, 20, "19010"}, {3, 2, 20, "19010"}})
     RETURN
+
+FUNCTION TestCreateFromArrayAndCodePage() AS VOID
+    CREATE CURSOR cp_none CODEPAGE = 0 (id I)
+    XunitAssert.Equal(0, (INT)CpDbf())
+    USE IN cp_none
+    LOCAL ARRAY layout[1, 4]
+    layout[1, 1] := "city"
+    layout[1, 2] := "C"
+    layout[1, 3] := 12
+    layout[1, 4] := 0
+    CREATE CURSOR cp_source CODEPAGE = 850 FROM ARRAY layout
+    XunitAssert.Equal(850, (INT)DbInfo(DBI_CODEPAGE))
+    INSERT INTO cp_source VALUES ("café")
+    GO TOP
+    XunitAssert.Equal("café", Trim((STRING)FieldGet(1)))
+    CREATE CURSOR cp_schema (id I, city C(12) NULL, notes M, price N(8,2))
+    LOCAL ARRAY metadata[1]
+    XunitAssert.Equal(4, (INT)AFields(metadata))
+    CREATE TABLE cp_target FREE CODEPAGE = 1252 FROM ARRAY metadata
+    INSERT INTO cp_target VALUES (7, .NULL., "memo", 12.34)
+    DbCloseArea()
+    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", "cp_target.dbf", "cp_read", FALSE, FALSE))
+    XunitAssert.Equal(1252, (INT)DbInfo(DBI_CODEPAGE))
+    XunitAssert.Equal(7, (INT)FieldGet(1))
+    XunitAssert.True(IsNull(FieldGet(2)))
+    XunitAssert.Equal("memo", (STRING)FieldGet(3))
+    XunitAssert.Equal(12.34, (REAL8)FieldGet(4), 2)
+    DbCloseArea()
+    CREATE CURSOR cp_auto (id I AUTOINC NEXTVALUE 17 STEP 3, label C(10) NOCPTRANS)
+    XunitAssert.Equal(2, (INT)AFields(metadata))
+    CREATE CURSOR cp_clone FROM ARRAY metadata
+    INSERT INTO cp_clone (label) VALUES ("one")
+    INSERT INTO cp_clone (label) VALUES ("two")
+    GO BOTTOM
+    XunitAssert.Equal(20, (INT)FieldGet(1))
+    layout[1, 3] := -1
+    LOCAL failed := FALSE AS LOGIC
+    TRY
+        CREATE CURSOR cp_source FROM ARRAY layout
+    CATCH
+        failed := TRUE
+    END TRY
+    XunitAssert.True(failed)
+    DbSelectArea("cp_source")
+    XunitAssert.Equal(1, (INT)RecCount())
+    failed := FALSE
+    TRY
+        CREATE TABLE cp_invalid FREE CODEPAGE = 65001 (id I)
+    CATCH
+        failed := TRUE
+    END TRY
+    XunitAssert.True(failed)
+    XunitAssert.False(System.IO.File.Exists("cp_invalid.dbf"))
+    RETURN
+
+FUNCTION TestAlterSchemaChanges() AS VOID
+    CREATE CURSOR alt_temp (id I, txt C(9))
+    INSERT INTO alt_temp VALUES (1, "before")
+    ALTER TABLE alt_temp RENAME COLUMN txt TO changed
+    GO TOP
+    XunitAssert.Equal("before", Trim((STRING)FieldGet(2)))
+    XunitAssert.Equal("CHANGED", FieldName(2):ToUpperInvariant())
+    ALTER TABLE alt_temp ALTER COLUMN changed NULL
+    INSERT INTO alt_temp VALUES (2, .NULL.)
+    GO BOTTOM
+    XunitAssert.True(IsNull(FieldGet(2)))
+    ALTER TABLE alt_temp ALTER COLUMN changed NOT NULL
+    GO BOTTOM
+    XunitAssert.Equal("", Trim((STRING)FieldGet(2)))
+    USE IN alt_temp
+
+    VAR path := System.IO.Path.Combine(SetDefault(), "AltSchema.dbc")
+    XunitAssert.True(XSharp.RDD.Dbc.Create(path))
+    XunitAssert.True(XSharp.RDD.Dbc.Open(path, FALSE, FALSE, FALSE))
+    XSharp.RDD.Dbc.Select("AltSchema")
+    CREATE TABLE alt_parent (id I, amount I, txt C(10))
+    INSERT INTO alt_parent VALUES (1, 0, "first")
+    ALTER TABLE alt_parent ALTER COLUMN amount SET DEFAULT 5
+    TRY
+        ALTER TABLE alt_parent ALTER COLUMN amount SET CHECK amount > 0
+        XunitAssert.Fail("Expected validation of existing rows")
+    CATCH ex AS Error
+        XunitAssert.Equal(1582u, ex:SubCode)
+    END TRY
+    ALTER TABLE alt_parent ALTER COLUMN amount SET CHECK amount > 0 NOVALIDATE
+    INSERT INTO alt_parent (id,txt) VALUES (2,"second")
+    GO BOTTOM
+    XunitAssert.Equal(5, (INT)FieldGet(2))
+    ALTER TABLE alt_parent ALTER COLUMN amount DROP CHECK
+    ALTER TABLE alt_parent ALTER COLUMN amount DROP DEFAULT
+    ALTER TABLE alt_parent RENAME COLUMN txt TO label
+    ALTER TABLE alt_parent SET CHECK id > 0
+    TRY
+        INSERT INTO alt_parent (id) VALUES (-1)
+        XunitAssert.Fail("Expected record CHECK")
+    CATCH ex AS Error
+        XunitAssert.Equal(1583u, ex:SubCode)
+    END TRY
+    ALTER TABLE alt_parent DROP CHECK
+    ALTER TABLE alt_parent ADD PRIMARY KEY id TAG pk
+    ALTER TABLE alt_parent ADD UNIQUE label FOR id > 0 TAG uq
+    VAR parent := XSharp.RDD.DbcManager.ActiveDatabase:FindTable("alt_parent")
+    XunitAssert.Equal(2, parent:Indexes:Count)
+    CREATE TABLE alt_child (pid I)
+    ALTER TABLE alt_child ADD FOREIGN KEY pid TAG fk REFERENCES alt_parent TAG pk
+    XunitAssert.Single(XSharp.RDD.DbcManager.ActiveDatabase:FindTable("alt_child"):Relations)
+    TRY
+        ALTER TABLE alt_parent DROP PRIMARY KEY
+        XunitAssert.Fail("Expected parent key protection")
+    CATCH ex AS Error
+        XunitAssert.Equal(1577u, ex:SubCode)
+    END TRY
+    ALTER TABLE alt_child DROP FOREIGN KEY TAG fk SAVE
+    XunitAssert.Equal(1, (INT)OrdCount())
+    ALTER TABLE alt_child ADD FOREIGN KEY TAG fk REFERENCES alt_parent TAG pk
+    ALTER TABLE alt_child DROP FOREIGN KEY TAG fk
+    XunitAssert.Empty(XSharp.RDD.DbcManager.ActiveDatabase:FindTable("alt_child"):Relations)
+    TRY
+        ALTER TABLE alt_parent RENAME COLUMN label TO otherlabel
+        XunitAssert.Fail("Expected indexed column protection")
+    CATCH ex AS Error
+        XunitAssert.Equal(1531u, ex:SubCode)
+    END TRY
+    ALTER TABLE alt_parent DROP UNIQUE TAG uq
+    ALTER TABLE alt_parent DROP PRIMARY KEY
+    XunitAssert.Empty(XSharp.RDD.DbcManager.ActiveDatabase:FindTable("alt_parent"):Indexes)
+    DbCloseAll()
+    XSharp.RDD.Dbc.Close("AltSchema")
+    RETURN

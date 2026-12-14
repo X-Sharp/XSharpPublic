@@ -1453,18 +1453,11 @@ FUNCTION TestAlterTableColumns() AS VOID
             THROW Exception{"DROP COLUMN must reject an indexed field and preserve linked schema"}
         ENDIF
 
-        LOCAL unsupportedTableRuleErrorCaught := FALSE AS LOGIC
-        ErrorBlock({|oError| ThrowEmbeddedSqlTestError(oError)})
-        TRY
-            ALTER TABLE AlterTarget SET CHECK Id > 0
-        CATCH
-            unsupportedTableRuleErrorCaught := TRUE
-        FINALLY
-            ErrorBlock(previousErrorBlock)
-        END TRY
-        IF !unsupportedTableRuleErrorCaught .OR. RecCount() != 2 .OR. FieldPos("Label") == 0
-            THROW Exception{"Unsupported table-rule ALTER syntax must fail without rebuilding the table"}
+        ALTER TABLE AlterTarget SET CHECK Id > 0
+        IF RecCount() != 2 .OR. FieldPos("Label") == 0 .OR. OrdCount() != 2
+            THROW Exception{"ALTER TABLE SET CHECK must preserve rows and indexes"}
         ENDIF
+        ALTER TABLE AlterTarget DROP CHECK
 
         DROP TABLE AlterTarget
         CREATE TABLE AlterTarget FREE (Id I, Label C(12), Notes M)

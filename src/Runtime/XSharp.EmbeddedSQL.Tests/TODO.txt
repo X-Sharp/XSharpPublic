@@ -1,22 +1,20 @@
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
-[P2][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.
-[P2][DDL/DML] Implement CREATE TABLE/CURSOR CODEPAGE = n and FROM ARRAY.
+[P3][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.
 [P3][DDL/DML] Decide whether to support the CREATE DBF synonym or document the limitation.
-[P2][DDL/DML] Extend AUTOINC NEXTVALUE/STEP beyond signed integer literals.
-[P2][DDL/DML] Extend ALTER TABLE to VFP Mode 2 (SET/DROP DEFAULT/CHECK/NULL), table rules/indexes/relations, and RENAME COLUMN.
+[P3][DDL/DML] Extend AUTOINC NEXTVALUE/STEP beyond signed integer literals.
 [P2][OPTIMIZER] Explore independent indexed OR arms beyond two-source comma joins with a top-level two-arm disjunction.
 [P2][OPTIMIZER] Add optimization-level reporting and rule-level explanations for rejected plans.
 [P3][OPTIMIZER] Decide whether to match the SYS(3054) interface or document the reporting difference.
 [P2][TESTS] Add VFP 9-generated golden cases for syntax acceptance, values, ordering, NULLs, errors, _TALLY, and work-area side effects.
 [P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
-[P2][SELECT] Verify native collation weights and OEM byte ordering across SQL and CDX before changing index formats.
-[P2][SELECT] Investigate a typed representation for VFP numeric overflow markers in cursor cells.
-[P1][CI] Build SQL tests and benchmarks warning-free with the repository compiler and run the embedded SQL suite on relevant pull requests.
-[P2][CI] Schedule extended transaction stress (XSHARP_TXN_STRESS=1), seeded SQL differential tests and resource leak checks.
-[P2][TESTS] Verify mixed X#/VFP access and cross-version database round trips with representative application schemas before releases.
+[P3][SELECT] Verify native collation weights and OEM byte ordering across SQL and CDX before changing index formats.
+[P3][SELECT] Investigate a typed representation for VFP numeric overflow markers in cursor cells.
+[P3][CI] Build SQL tests and benchmarks warning-free with the repository compiler and run the embedded SQL suite on relevant pull requests.
+[P3][CI] Schedule extended transaction stress (XSHARP_TXN_STRESS=1), seeded SQL differential tests and resource leak checks.
+[P3][TESTS] Verify mixed X#/VFP access and cross-version database round trips with representative application schemas before releases.
 [P2][OPTIMIZER] Add opt-in execution diagnostics for chosen indexes, candidate and scanned rows, residual checks, joins, subqueries, materialization and runtime costs.
 [P2][BENCHMARKS] Measure large, wide and skewed workloads under concurrency, tracking tail latency, allocations, peak memory, temporary I/O and lock contention.
-[P2][CI] Track benchmark trends on stable runners and flag reproducible time or memory regressions.
+[P3][CI] Track benchmark trends on stable runners and flag reproducible time or memory regressions.
 [P2][SELECT] Reduce intermediate materialization for outer and grouped joins, multi-source DML and subqueries, including early exit for eligible TOP and EXISTS queries.
 [P2][SELECT] Evaluate disk spilling for large sorts, DISTINCT, UNION, grouping and hash joins.
 [P2][OPTIMIZER] Use measured selectivity, row width, probe counts and memory costs to improve scan, seek, join order and materialization choices.
@@ -26,5 +24,5 @@
 [P2][TXN] Milestone 2: Integrate buffering with transactions, conflict detection, nested rollback and SQL WITH (BUFFERING ...).
 [P3][TXN][X#] Extend explicit MAKETRANSACTABLE() support to DBF, DBFFPT and DBFCDX while preserving existing behavior by default.
 [P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.
-[P1][TXN] Replay archived journals from every supported release on both .NET targets when released builds exist.
-[P2][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.
+[P3][TXN] Replay archived journals from every supported release on both .NET targets when released builds exist.
+[P3][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.

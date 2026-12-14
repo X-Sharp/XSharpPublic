@@ -99,6 +99,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD CreateFromArrayAndCodePage() AS VOID
+            RunInEmbeddedSqlScope({ => TestCreateFromArrayAndCodePage() }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD AlterSchemaChanges() AS VOID
+            RunInEmbeddedSqlScope({ => TestAlterSchemaChanges() }, FALSE)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD MemoPointerLayout() AS VOID
             RunInEmbeddedSqlScope({ => TestMemoPointerLayout() }, FALSE)
             RETURN

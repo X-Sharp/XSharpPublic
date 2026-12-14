@@ -16,7 +16,7 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD
 /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFVFP/*" />
 [DebuggerDisplay("DBFVFP ({Alias,nq})")];
-PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpOrderRead, IVfpHeaderLock, IDbCatalogLink, IDbWriteRules, IDbTransactableRdd
+PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, IVfpHeaderLock, IDbCatalogLink, IDbWriteRules, IDbTransactableRdd
     PRIVATE CONST VFP_BACKLINKSIZE := 262 AS LONG
     PRIVATE oDbcTable       as DbcTable
     PRIVATE _hasWriteRules AS Nullable<LOGIC>
@@ -57,11 +57,22 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpOrderRead, IVfpHeaderLock, ID
     PUBLIC PROPERTY IsDbcTable       AS LOGIC GET !String.IsNullOrEmpty(SELF:DbcName) .AND. !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.IsDBC)
     OVERRIDE METHOD Create( openInfo AS DbOpenInfo ) AS LOGIC
         LOCAL isOk AS LOGIC
+        IF openInfo:CreateCodePage > 0 .AND. ;
+           (INT)CodePageExtensions.ToCodePage(CodePageExtensions.ToHeaderCodePage((OsCodepage)openInfo:CreateCodePage)) != openInfo:CreateCodePage
+            SELF:_dbfError(Error{"Code page number is invalid"}, 1914u, Gencode.EG_ARG, "DBFVFP.Create", FALSE)
+            RETURN FALSE
+        ENDIF
         var aFieldCopy := SELF:_Fields // Save the fields, because the parent Create() will remove the flags
         isOk := SUPER:Create(openInfo)
         SELF:_OemConvert := FALSE
         IF isOk
             SELF:_Fields := aFieldCopy
+            IF openInfo:CreateCodePage == 0
+                SELF:_Header:CodePage := DbfHeaderCodepage.CP_DBF_DOS_OLD
+            ELSEIF openInfo:CreateCodePage > 0
+                SELF:_Header:CodePage := CodePageExtensions.ToHeaderCodePage((OsCodepage)openInfo:CreateCodePage)
+                SELF:_determineCodePage()
+            ENDIF
             SELF:_SetFoxHeader()
             SELF:InitializeVfpLocks()
         ENDIF
@@ -428,6 +439,8 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpOrderRead, IVfpHeaderLock, ID
         LOCAL oResult AS OBJECT
         oResult := NULL
         BEGIN SWITCH nOrdinal
+        CASE DbInfo.DBI_CODEPAGE WHEN SELF:_Header:CodePage == DbfHeaderCodepage.CP_DBF_DOS_OLD
+            oResult := 0
         CASE DbInfo.DBI_ISTEMPORARY
             oResult := SELF:DeleteOnClose
             IF oNewValue IS LOGIC VAR lValue
@@ -981,6 +994,12 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpOrderRead, IVfpHeaderLock, ID
         ENDIF
         RETURN
 
+    METHOD DropStagedKey(orderInfo AS DbOrderInfo) AS LOGIC
+        IF SELF:Shared .OR. SELF:IsDbcTable .OR. SELF:RejectTransactionCommand("DBFVFP.DropStagedKey")
+            RETURN FALSE
+        ENDIF
+        RETURN SELF:DestroyOrder(orderInfo)
+
     OVERRIDE METHOD OrderDestroy(orderInfo AS DbOrderInfo) AS LOGIC
         IF SELF:RejectTransactionCommand("DBFVFP.OrderDestroy")
             RETURN FALSE
@@ -988,6 +1007,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpOrderRead, IVfpHeaderLock, ID
         IF SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .AND. tag:Candidate
             THROW Error{"Cannot remove a key constraint with an index command"}
         ENDIF
+        RETURN SELF:DestroyOrder(orderInfo)
+
+    PRIVATE METHOD DestroyOrder(orderInfo AS DbOrderInfo) AS LOGIC
         VAR destroyed := SUPER:OrderDestroy(orderInfo)
         IF destroyed .AND. !SELF:_Header:Version:IsVfp()
             SELF:MarkDbfHeader(SELF:_FileName, FALSE)

@@ -60,10 +60,10 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         RETURN list:ToArray()
 
     INTERNAL STATIC METHOD CreateTableFile(filePath AS STRING, fields AS IEnumerable<SqlFieldDefinition>, ;
-        openInNewArea AS LOGIC, aliasName AS STRING, keepOpen := TRUE AS LOGIC) AS LOGIC
+        openInNewArea AS LOGIC, aliasName AS STRING, keepOpen := TRUE AS LOGIC, codePage := -1 AS INT) AS LOGIC
         EnsureRuleEvaluatorRegistered()
         VAR rddFields := ToRddFields(fields)
-        RETURN CoreDb.Create(filePath, rddFields, VfpDriver, openInNewArea, aliasName, "", keepOpen, FALSE)
+        RETURN CoreDb.Create(filePath, rddFields, VfpDriver, openInNewArea, aliasName, "", keepOpen, FALSE, codePage)
 
     INTERNAL STATIC METHOD CreateTemporaryCursor(fields AS IEnumerable<SqlFieldDefinition>, ;
         openInNewArea AS LOGIC, aliasName AS STRING, tempPath OUT STRING) AS IRdd
@@ -362,7 +362,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
     /// </summary>
     INTERNAL STATIC METHOD CopyTableRowsPreservingDeleted(sourcePath AS STRING, targetPath AS STRING, ;
         targetAlias AS STRING, targetFields AS IList<SqlFieldDefinition>, ;
-        newAutoIncColumn := NULL AS FoxColumnContext) AS VOID
+        newAutoIncColumn := NULL AS FoxColumnContext, renamedPosition := 0 AS INT) AS VOID
         VAR sourceAlias := SqlTemporaryNames.NewAlias("SQLSRC")
         LOCAL sourceOpened := FALSE AS LOGIC
         LOCAL targetOpened := FALSE AS LOGIC
@@ -393,7 +393,9 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
                 targetFieldInfos[tPos] := tInfo
                 autoIncFlags[tPos] := tInfo != NULL .AND. tInfo:Flags:HasFlag(DBFFieldFlags.AutoIncrement)
                 LOCAL sPos := 0 AS INT
-                IF tPos <= targetFields:Count
+                IF tPos == renamedPosition
+                    sPos := tPos
+                ELSEIF tPos <= targetFields:Count
                     VAR def := targetFields[tPos - 1]
                     IF !String.IsNullOrEmpty(def:Alias)
                         sPos := sourceRdd:FieldIndex(def:Alias)
@@ -451,7 +453,9 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
                     ENDIF
                     VAR rawObj := sourceRdd:GetValue(sPos)
                     IF rawObj == NULL .OR. rawObj == DBNull.Value
-                        SqlWorkarea.PutValueChecked(targetRdd, tPos, NULL)
+                        IF targetFieldInfos[tPos]:IsNullable
+                            SqlWorkarea.PutValueChecked(targetRdd, tPos, NULL)
+                        ENDIF
                     ELSE
                         VAR converted := FoxEmbeddedSQL.ConvertForField(targetFieldInfos[tPos], USUAL{rawObj})
                         SqlWorkarea.PutValueChecked(targetRdd, tPos, IIF(converted:IsNull, NULL, (OBJECT)converted))

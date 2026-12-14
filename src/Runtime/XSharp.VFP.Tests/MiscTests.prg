@@ -178,6 +178,23 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.Equal(15, nSize)
         END METHOD
 
+        [Fact, Trait("Category", "DBF"), Trait("Suite", "EmbeddedSQL")];
+        METHOD AFieldsReadsRequestedArea() AS VOID
+            CREATE CURSOR field_source (id I AUTOINC NEXTVALUE 10 STEP 3, label C(12) NULL, data M NOCPTRANS)
+            CREATE CURSOR field_other (other I)
+            LOCAL ARRAY definitions[1]
+            Assert.Equal(3, (INT)AFields(definitions, "field_source"))
+            Assert.Equal("FIELD_OTHER", Alias():ToUpperInvariant())
+            Assert.Equal("I", (STRING)definitions[1, 2])
+            Assert.Equal(10, (INT)definitions[1, 17])
+            Assert.Equal(3, (INT)definitions[1, 18])
+            Assert.Equal("C", (STRING)definitions[2, 2])
+            Assert.True((LOGIC)definitions[2, 5])
+            Assert.True((LOGIC)definitions[3, 6])
+            USE IN field_other
+            USE IN field_source
+        END METHOD
+
         [Fact, Trait("Category", "DBF")];
         METHOD TestAFieldsFunction() AS VOID
             CREATE CURSOR TestCursor (ID I, NAME C(25))

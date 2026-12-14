@@ -10,6 +10,11 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.RDD
 
+    /// <summary>Remove a constraint from an exclusive, detached schema replacement.</summary>
+    INTERFACE IVfpSchemaIndex
+        METHOD DropStagedKey(orderInfo AS DbOrderInfo) AS LOGIC
+    END INTERFACE
+
     /// <summary>Protect a FoxPro seek including temporary order selection and restoration.</summary>
     INTERFACE IVfpOrderRead
         METHOD BeginOrderRead() AS IDisposable

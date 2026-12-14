@@ -403,13 +403,16 @@ CLASS XSharp.CoreDb
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.Create/*" />
     STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], cRddName AS STRING, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC ) AS LOGIC
+        RETURN CoreDb.Create(cName, aStruct, cRddName, lNew, cAlias, cDelim, lKeep, lJustOpen, -1)
+
+    STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], cRddName AS STRING, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC, createCodePage AS INT ) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL rddType AS Type
         IF ( rddType := CoreDb.RddNameToType( cRddName ) ) == NULL
             RddError.PostArgumentError( __FUNCTION__, EDB_RDDNOTFOUND, nameof(cRddName), 3, <OBJECT>{ cRddName } )
             RETURN FALSE
         ELSE
-            RETURN CoreDb.Create( cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen )
+            RETURN CoreDb.Create( cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen, createCodePage )
         ENDIF
         })
 
@@ -428,6 +431,9 @@ CLASS XSharp.CoreDb
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.Create/*" />
     STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], rddType AS System.Type, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC ) AS LOGIC
+        RETURN CoreDb.Create(cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen, -1)
+
+    STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], rddType AS System.Type, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC, createCodePage AS INT ) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL uiOldArea := 0 AS DWORD
         LOCAL uiNewArea := 0 AS DWORD
@@ -484,6 +490,7 @@ CLASS XSharp.CoreDb
             ENDIF
             IF ret
                 LOCAL dboi := DbOpenInfo{} AS DbOpenInfo
+                dboi:CreateCodePage := createCodePage
                 dboi:FullName  := cName
                 var path := System.IO.Path.GetDirectoryName(cName)
                 path           := CoreDb.AdjustPath(path)

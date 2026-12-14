@@ -15,6 +15,27 @@ USING XSharp.VFP
 
 FUNCTION TestParserPromotedSqlWords() AS VOID
 
+    FOREACH VAR invalid IN <STRING>{"CREATE TABLE x CODEPAGE 850 (id I)", ;
+        "CREATE CURSOR x CODEPAGE = invalid (id I)", "CREATE TABLE x FROM", ;
+        "CREATE TABLE x FROM ARRAY", "CREATE TABLE x (id I) FROM ARRAY fields", ;
+        "CREATE CURSOR x (id I", "CREATE TABLE x FROM ARRAY fields extra"}
+        VAR parser := SQLParser.FromCommand(invalid)
+        IF invalid:Contains("CURSOR")
+            XunitAssert.False(parser:ParseCreateCursor(OUT VAR _), invalid)
+        ELSE
+            XunitAssert.False(parser:ParseCreateTable(OUT VAR _), invalid)
+        ENDIF
+    NEXT
+    FOREACH VAR clause IN <STRING>{"ALTER COLUMN id SET NULL", "ALTER COLUMN id DROP NULL", ;
+        "ALTER COLUMN id NOT", "ALTER COLUMN id DROP DEFAULT DROP DEFAULT", "DROP PRIMARY", ;
+        "DROP UNIQUE", "RENAME COLUMN id", "RENAME COLUMN id TO", "SET DEFAULT 4", ;
+        "ADD FOREIGN KEY pid TAG child", "DROP FOREIGN KEY TAG", "DROP CHECK extra"}
+        XunitAssert.Null(SQLParser.FromCommand("ALTER TABLE sample " + clause):ParseAlterTable())
+    NEXT
+    VAR modeTwo := SQLParser.FromCommand("ALTER TABLE sample ALTER COLUMN code NULL SET DEFAULT 5 SET CHECK code > 0 NOVALIDATE"):ParseAlterTable()
+    XunitAssert.NotNull(modeTwo)
+    XunitAssert.True(modeTwo:ChangeCheck .AND. modeTwo:ChangeDefault .AND. modeTwo:ChangeNull .AND. modeTwo:NoValidate)
+
     VAR addTokens := XSqlLexer{"ALTER TABLE sample aDd cOlUmN extra C(10)"}:AllTokens()
     IF !ParserHasTokenType(addTokens, "aDd", XTokenType.ID) .OR. ;
        !ParserHasTokenType(addTokens, "cOlUmN", XTokenType.ID)
@@ -59,7 +80,7 @@ FUNCTION TestParserPromotedSqlWords() AS VOID
         ENDIF
     NEXT
 
-    VAR createTokens := XSqlLexer{"CREATE TABLE sample nAmE LongName fReE"}:AllTokens()
+    VAR createTokens := XSqlLexer{"CREATE TABLE sample nAmE LongName fReE (id I)"}:AllTokens()
     IF !ParserHasTokenType(createTokens, "nAmE", XTokenType.ID) .OR. ;
        !ParserHasTokenType(createTokens, "fReE", XTokenType.ID)
         THROW Exception{"CREATE TABLE options should start as identifiers in the lexer"}

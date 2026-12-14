@@ -44,6 +44,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 CREATE TABLE ddlrows FREE (other I UNIQUE, body M)
             CASE "alter"
                 ALTER TABLE ddlrows ADD COLUMN extra I
+            CASE "rename"
+                ALTER TABLE ddlrows RENAME COLUMN qty TO amount
+            CASE "default"
+                ALTER TABLE ddlrows ALTER COLUMN qty SET DEFAULT 17
+            CASE "candidate"
+                ALTER TABLE ddlrows ADD UNIQUE id TAG idcopy
             CASE "drop"
                 DROP TABLE ddlrows
             CASE "select"
@@ -435,6 +441,49 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Install(NULL)
                     DbTransactionManager.TransactionDurability := FALSE
                 END TRY
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD AlterRejectsNullCandidate() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(TRUE)
+                VAR failure := XunitAssert.ThrowsAny<Exception>({ =>
+                    ALTER TABLE ddlrows ADD UNIQUE qty TAG qtykey
+                })
+                XunitAssert.Contains("NULL", failure:Message:ToUpperInvariant())
+                XunitAssert.Single(DbcManager.ActiveDatabase:FindTable("ddlrows"):Indexes)
+                XunitAssert.Equal(1, (INT)OrdCount())
+                XunitAssert.True(Seek(1, "ddlrows", "id"))
+                XunitAssert.True(IsNull(FieldGet(3)))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("rename"), InlineData("default"), InlineData("candidate")];
+        PUBLIC METHOD AlterMetadataRollback(command AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(TRUE)
+                TRY
+                    Install({op, name =>
+                        IF op == "catalog.changed"
+                            THROW IOException{"Catalog failure"}
+                        ENDIF
+                    })
+                    VAR failure := XunitAssert.ThrowsAny<Exception>({ => ExecuteChange(command) })
+                    XunitAssert.Contains("Catalog failure", failure:ToString())
+                FINALLY
+                    Install(NULL)
+                END TRY
+                VAR table := DbcManager.ActiveDatabase:FindTable("ddlrows")
+                XunitAssert.Equal("QTY", table:Fields[2]:ObjectName:ToUpperInvariant())
+                XunitAssert.Single(table:Indexes)
+                XunitAssert.Equal(1, (INT)OrdCount())
+                XunitAssert.Equal(3, (INT)FieldPos("qty"))
+                XunitAssert.True(Deleted())
+                XunitAssert.Equal(22, (INT)FieldGet(3))
+                XunitAssert.True(Seek(1, "ddlrows", "id"))
+                XunitAssert.Equal("original", (STRING)FieldGet(2))
+                ExecuteChange(command)
             }, FALSE)
             RETURN
 

@@ -423,16 +423,57 @@ BEGIN NAMESPACE XSharp.RDD
         /// <summary>Updates stored properties for an existing table field atomically inside a catalog transaction.</summary>
         PUBLIC STATIC METHOD UpdateTableFieldProperties(database AS DbcDatabase, tableName AS STRING, ;
             fieldPosition AS INT, fieldProperties AS DatabasePropertyCollection, openResult AS System.Action) AS VOID
+            IF fieldPosition <= 0
+                THROW Error{"Invalid field position"}
+            ENDIF
+            AlterTableRegistration(database, tableName, fieldPosition, NULL, { properties =>
+                properties:Remove(DatabasePropertyType.DefaultValue)
+                properties:Remove(DatabasePropertyType.RuleExpression)
+                properties:Remove(DatabasePropertyType.RuleText)
+                IF fieldProperties != NULL
+                    FOREACH VAR item IN fieldProperties
+                        properties:Add(item:Key, item:Value)
+                    NEXT
+                ENDIF
+            }, NULL, NULL, 0, openResult)
+            RETURN
+
+        // Position zero addresses the table itself. Keep object IDs and unrelated memo entries intact.
+        PUBLIC STATIC METHOD AlterTableRegistration(database AS DbcDatabase, tableName AS STRING, ;
+            fieldPosition AS INT, newName AS STRING, updateProperties AS System.Action<DatabasePropertyCollection>, ;
+            candidateTag AS STRING, relation AS DatabasePropertyCollection, dropObject AS INT, openResult AS System.Action) AS VOID
             VAR callerSession := RuntimeState.Workareas
             RunCatalogChange(database, { catalog, retired =>
                 VAR table := database:FindTable(tableName)
                 IF table == NULL
                     THROW Error{"Could not find database table " + tableName}
                 ENDIF
-                IF fieldPosition < 1 .OR. fieldPosition > table:Fields:Count
+                IF fieldPosition < 0 .OR. fieldPosition > table:Fields:Count
                     THROW Error{"Invalid database field position for " + tableName}
                 ENDIF
-                LOCAL fieldId := (INT)table:Fields[fieldPosition - 1]:ObjectID AS INT
+                LOCAL fieldId := IIF(fieldPosition == 0, table:ObjectID, table:Fields[fieldPosition - 1]:ObjectID) AS INT
+                IF dropObject > 0
+                    RetireCatalogRecords(catalog, dropObject, retired)
+                ENDIF
+                CoreDb.Select(database:Area, OUT NULL)
+                IF candidateTag != NULL .OR. relation != NULL
+                    VAR nextId := NextObjectId(catalog)
+                    IF candidateTag != NULL
+                        VAR indexProps := DatabasePropertyCollection{}
+                        indexProps:Add(DatabasePropertyType.IsUnique, TRUE)
+                        _writeRecord(<OBJECT>{nextId, table:ObjectID, DbcObject.NAME_INDEX, candidateTag}, TRUE)
+                        IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, indexProps:SaveToMemo())
+                            THROW Error{"Could not register candidate tag"}
+                        ENDIF
+                        nextId++
+                    ENDIF
+                    IF relation != NULL
+                        _writeRecord(<OBJECT>{nextId, table:ObjectID, DbcObject.NAME_RELATION, "Relation " + nextId:ToString()}, TRUE)
+                        IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, relation:SaveToMemo())
+                            THROW Error{"Could not register relation"}
+                        ENDIF
+                    ENDIF
+                ENDIF
                 LOCAL targetRec := 0u AS DWORD
                 FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
                     IF !catalog:GoTo(recno)
@@ -448,11 +489,18 @@ BEGIN NAMESPACE XSharp.RDD
                 ENDIF
                 LOCAL oldMemo := catalog:GetValue((INT)DbcObject.POS_PROPERTY) AS OBJECT
                 LOCAL oldBytes := IIF(oldMemo IS BYTE[] VAR b, b, BYTE[]{0}) AS BYTE[]
-                LOCAL memoBytes := IIF(fieldProperties != NULL, fieldProperties:SaveToMemo(), BYTE[]{0}) AS BYTE[]
-                CoreDb.Select(database:Area, OUT NULL)
+                VAR oldName := catalog:GetValue((INT)DbcObject.POS_OBJECTNAME)
+                VAR properties := DatabasePropertyCollection{}
+                IF updateProperties != NULL
+                    properties:FillFromMemo(oldBytes)
+                    updateProperties(properties)
+                ENDIF
                 TRY
-                    IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, memoBytes)
-                        THROW Error{"Could not write updated database field properties"}
+                    IF newName != NULL .AND. !catalog:PutValue((INT)DbcObject.POS_OBJECTNAME, (OBJECT)newName)
+                        THROW Error{"Could not rename catalog field"}
+                    ENDIF
+                    IF updateProperties != NULL .AND. !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, properties:SaveToMemo())
+                        THROW Error{"Could not update database properties"}
                     ENDIF
                     IF !catalog:Flush()
                         THROW Error{"Could not flush updated database field properties"}
@@ -467,7 +515,9 @@ BEGIN NAMESPACE XSharp.RDD
                     VAR errors := List<Exception>{}
                     RecoverCatalogStep({ =>
                         CatalogFault?:Invoke("catalog.property.restore", database:FileName)
-                        IF !catalog:GoTo(targetRec) .OR. !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, oldBytes) .OR. !catalog:Flush()
+                        IF !catalog:GoTo(targetRec) .OR. ;
+                           (newName != NULL .AND. !catalog:PutValue((INT)DbcObject.POS_OBJECTNAME, oldName)) .OR. ;
+                           (updateProperties != NULL .AND. !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, oldBytes)) .OR. !catalog:Flush()
                             THROW Error{"Could not restore field properties in " + database:FileName}
                         ENDIF
                     }, errors)

@@ -10,6 +10,10 @@ BEGIN NAMESPACE XSharp.Parsers
         MEMBER AlterColumn
         MEMBER DropColumn
         MEMBER AlterTable
+        MEMBER ModifyColumn
+        MEMBER RenameColumn
+        MEMBER AddKey
+        MEMBER DropKey
     END ENUM
 
 [DebuggerDisplay("{Mode,nq} {Name,nq}")];
@@ -17,6 +21,13 @@ CLASS FoxAlterTableContext
     PROPERTY Name       as STRING AUTO
     PROPERTY Mode       AS FoxAlterMode AUTO
     PROPERTY ColumnInfo AS FoxColumnContext AUTO
+    PROPERTY NewName AS STRING AUTO
+    PROPERTY ChangeNull AS LOGIC AUTO
+    PROPERTY ChangeDefault AS LOGIC AUTO
+    PROPERTY ChangeCheck AS LOGIC AUTO
+    PROPERTY NoValidate AS LOGIC AUTO
+    PROPERTY SaveTag AS LOGIC AUTO
+    PROPERTY Key AS FoxKeyContext AUTO
     PROPERTY TableRules as STRING AUTO
 END CLASS
 
@@ -28,6 +39,7 @@ CLASS FoxCreateTableContext
     PROPERTY Columns    as List<FoxColumnContext> AUTO
     PROPERTY Keys AS List<FoxKeyContext> AUTO := List<FoxKeyContext>{}
     PROPERTY CodePage   as LONG AUTO
+    PROPERTY HasCodePage AS LOGIC AUTO
     PROPERTY ArrayName  as STRING AUTO
     PROPERTY RuleExpression as SqlExpressionContext AUTO
     PROPERTY RuleText       as string Auto
@@ -56,6 +68,7 @@ CLASS FoxKeyContext
     PROPERTY Primary AS LOGIC AUTO
     PROPERTY ParentTable AS STRING AUTO
     PROPERTY ParentTag AS STRING AUTO
+    PROPERTY FilterExpression AS STRING AUTO
     PROPERTY NoDup AS LOGIC AUTO
     PROPERTY Candidate AS LOGIC GET String.IsNullOrEmpty(SELF:ParentTable) .OR. SELF:Primary .OR. SELF:NoDup
 END CLASS
@@ -274,4 +287,3 @@ CLASS FoxCreateViewContext
         RETURN
 END CLASS
 END NAMESPACE
-

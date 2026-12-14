@@ -12,7 +12,7 @@ using XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
 PARTIAL CLASS SQLParser
-    METHOD ParseConstraints(token AS XToken, table AS FoxCreateTableContext) AS LOGIC
+    METHOD ParseConstraints(token AS XToken, table AS FoxCreateTableContext, altering := FALSE AS LOGIC) AS LOGIC
         // Consume table-level PRIMARY KEY / UNIQUE / FOREIGN KEY / REFERENCES
         // constraints cleanly so ParseCreateCursorTable always advances.
         LOCAL primary := SELF:Expect(XTokenType.PRIMARY) AS LOGIC
@@ -29,6 +29,9 @@ PARTIAL CLASS SQLParser
             VAR key := FoxKeyContext{}
             key:Expression := keyExpr:ToString():Trim()
             key:Primary := primary
+            IF altering .AND. !SELF:ParseAlterFilter(key)
+                RETURN FALSE
+            ENDIF
             IF SELF:TryPromote(OUT VAR _, XTokenType.TAG)
                 IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR tag)
                     SELF:SetError("Expected tag name after TAG", SELF:Lt1)
@@ -47,17 +50,22 @@ PARTIAL CLASS SQLParser
                 SELF:SetError("Expected KEY after FOREIGN", SELF:Lt1)
                 RETURN FALSE
             ENDIF
-            VAR fkExpr := SELF:ParseExpressionContext()
-            IF fkExpr == NULL
-                SELF:SetError("Expected key expression after FOREIGN KEY", SELF:Lt1)
-                RETURN FALSE
+            VAR key := FoxKeyContext{}
+            IF !altering .OR. SELF:IdentifierTokenType(1, XTokenType.TAG) != XTokenType.TAG
+                VAR fkExpr := SELF:ParseExpressionContext()
+                IF fkExpr == NULL
+                    SELF:SetError("Expected key expression after FOREIGN KEY", SELF:Lt1)
+                    RETURN FALSE
+                ENDIF
+                key:Expression := fkExpr:ToString():Trim()
+                IF altering .AND. !SELF:ParseAlterFilter(key)
+                    RETURN FALSE
+                ENDIF
             ENDIF
             IF !SELF:TryPromote(OUT VAR _, XTokenType.TAG) .OR. !SELF:ExpectAndGet(XTokenType.ID, OUT VAR childTag)
                 SELF:SetError("Expected child TAG in FOREIGN KEY", SELF:Lt1)
                 RETURN FALSE
             ENDIF
-            VAR key := FoxKeyContext{}
-            key:Expression := fkExpr:ToString():Trim()
             key:Tag := childTag:Text
             IF SELF:TryPromote(OUT VAR _, XTokenType.NODUP)
                 key:NoDup := TRUE
@@ -87,6 +95,13 @@ PARTIAL CLASS SQLParser
         ENDIF
         SELF:SetError("Unsupported table constraint in CREATE TABLE", token)
         RETURN FALSE
+
+    PRIVATE METHOD ParseAlterFilter(key AS FoxKeyContext) AS LOGIC
+        IF SELF:TryPromote(OUT VAR _, XTokenType.FOR)
+            key:FilterExpression := SELF:ParseExpressionContext()?:ToString()
+            RETURN !String.IsNullOrEmpty(key:FilterExpression)
+        ENDIF
+        RETURN TRUE
 
     PRIVATE METHOD ParseKeyCollation(collation OUT STRING) AS LOGIC
         collation := NULL
@@ -153,38 +168,129 @@ PARTIAL CLASS SQLParser
             RETURN null
         ENDIF
         table:Name := alterName
+        VAR column := FoxColumnContext{}
+        table:ColumnInfo := column
         IF SELF:TryPromote(OUT VAR _, XTokenType.ADD)
-            IF !SELF:ParseAlterColumn(table, FoxAlterMode.AddColumn)
-                table := NULL
+            IF SELF:La1 == XTokenType.PRIMARY .OR. SELF:La1 == XTokenType.UNIQUE .OR. SELF:La1 == XTokenType.FOREIGN
+                VAR definition := FoxCreateTableContext{}
+                IF !SELF:ParseConstraints(SELF:Lt1, definition, TRUE)
+                    RETURN NULL
+                ENDIF
+                table:Mode := FoxAlterMode.AddKey
+                table:Key := definition:Keys[0]
+            ELSEIF !SELF:ParseAlterColumn(table, FoxAlterMode.AddColumn)
+                RETURN NULL
             ENDIF
         ELSEIF SELF:Expect(XTokenType.ALTER)
             IF !SELF:ParseAlterColumn(table, FoxAlterMode.AlterColumn)
-                table := NULL
+                RETURN NULL
+            ENDIF
+        ELSEIF SELF:TryPromote(OUT VAR _, XTokenType.RENAME)
+            IF !SELF:TryPromote(OUT VAR _, XTokenType.COLUMN) .OR. !SELF:ExpectAndGet(XTokenType.ID, OUT VAR oldId) .OR. ;
+               !SELF:Expect(XTokenType.TO) .OR. !SELF:ExpectAndGet(XTokenType.ID, OUT VAR newId)
+                RETURN NULL
+            ENDIF
+            table:Mode := FoxAlterMode.RenameColumn
+            column:Name := oldId:Text
+            table:NewName := newId:Text
+        ELSEIF SELF:La1 == XTokenType.SET .OR. (SELF:La1 == XTokenType.DROP .AND. SELF:La2 == XTokenType.CHECK)
+            table:Mode := FoxAlterMode.AlterTable
+            IF !SELF:ParseRuleChange(table)
+                RETURN NULL
             ENDIF
         ELSEIF SELF:Expect(XTokenType.DROP)
-            table:Mode := FoxAlterMode.DropColumn
-            SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
-            table:ColumnInfo := FoxColumnContext{}
-            IF SELF:ExpectAndGet(XTokenType.ID, OUT VAR dropId)
-                table:ColumnInfo:Name := dropId:Text
+            IF SELF:La1 == XTokenType.PRIMARY .OR. SELF:La1 == XTokenType.UNIQUE .OR. SELF:La1 == XTokenType.FOREIGN
+                table:Mode := FoxAlterMode.DropKey
+                VAR key := FoxKeyContext{}
+                table:Key := key
+                key:Primary := SELF:Expect(XTokenType.PRIMARY)
+                VAR foreignKey := SELF:Expect(XTokenType.FOREIGN)
+                IF key:Primary .OR. foreignKey
+                    IF !SELF:Expect(XTokenType.KEY)
+                        RETURN NULL
+                    ENDIF
+                ELSE
+                    SELF:Consume()
+                ENDIF
+                IF !key:Primary
+                    IF !SELF:TryPromote(OUT VAR _, XTokenType.TAG) .OR. !SELF:ExpectAndGet(XTokenType.ID, OUT VAR tag)
+                        RETURN NULL
+                    ENDIF
+                    key:Tag := tag:Text
+                    IF foreignKey
+                        key:ParentTable := String.Empty
+                        table:SaveTag := SELF:TryPromote(OUT VAR _, XTokenType.SAVE)
+                    ENDIF
+                ENDIF
             ELSE
-                table := NULL
+                table:Mode := FoxAlterMode.DropColumn
+                SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
+                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR dropId)
+                    RETURN NULL
+                ENDIF
+                column:Name := dropId:Text
             ENDIF
         ELSE
-            // This may be a modification of the table properties
-            table:Mode := FoxAlterMode.AlterTable
-            VAR tokens := List<XToken>{}
-            DO WHILE ! SELF:Eos()
-                tokens:Add(SELF:ConsumeAndGet())
-            ENDDO
-            table:TableRules := SELF:TokensAsString(tokens, TRUE)
+            RETURN NULL
         ENDIF
-
+        table:NoValidate := SELF:TryPromote(OUT VAR _, XTokenType.NOVALIDATE)
+        IF !SELF:Eos()
+            SELF:SetError("Unexpected token after ALTER TABLE", SELF:Lt1)
+            RETURN NULL
+        ENDIF
         RETURN table
+
+    PRIVATE METHOD ParseRuleChange(table AS FoxAlterTableContext) AS LOGIC
+        VAR setting := SELF:Expect(XTokenType.SET)
+        IF !setting .AND. !SELF:Expect(XTokenType.DROP)
+            RETURN FALSE
+        ENDIF
+        VAR field := table:ColumnInfo
+        IF table:Mode == FoxAlterMode.ModifyColumn .AND. !table:ChangeDefault .AND. SELF:Expect(XTokenType.DEFAULT)
+            table:ChangeDefault := TRUE
+            IF setting
+                field:DefaultValue := SELF:ParseExpressionContext()?:ToString()
+                RETURN !String.IsNullOrEmpty(field:DefaultValue)
+            ENDIF
+        ELSEIF !table:ChangeCheck .AND. SELF:Expect(XTokenType.CHECK)
+            table:ChangeCheck := TRUE
+            IF setting
+                field:RuleExpression := SELF:ParseExpressionContext()?:ToString()
+                IF String.IsNullOrEmpty(field:RuleExpression)
+                    RETURN FALSE
+                ENDIF
+                IF SELF:Expect(XTokenType.ERROR)
+                    field:RuleText := SELF:ParseExpressionContext()?:ToString()
+                    RETURN !String.IsNullOrEmpty(field:RuleText)
+                ENDIF
+            ENDIF
+        ELSE
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
 
     PRIVATE METHOD ParseAlterColumn(table AS FoxAlterTableContext, mode AS FoxAlterMode) AS LOGIC
         table:Mode := mode
         SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
+        IF mode == FoxAlterMode.AlterColumn .AND. SELF:La1 == XTokenType.ID .AND. ;
+           (SELF:La2 == XTokenType.SET .OR. SELF:La2 == XTokenType.DROP .OR. SELF:La2 == XTokenType.NULL .OR. SELF:La2 == XTokenType.NOT)
+            table:Mode := FoxAlterMode.ModifyColumn
+            table:ColumnInfo:Name := SELF:ConsumeAndGet():Text
+            VAR negative := SELF:Expect(XTokenType.NOT)
+            table:ChangeNull := SELF:Expect(XTokenType.NULL)
+            IF negative .AND. !table:ChangeNull
+                RETURN FALSE
+            ENDIF
+            IF table:ChangeNull .AND. !negative
+                table:ColumnInfo:Flags |= DBFFieldFlags.Nullable
+            ENDIF
+            DO WHILE SELF:La1 == XTokenType.SET .OR. SELF:La1 == XTokenType.DROP
+                IF !SELF:ParseRuleChange(table)
+                    RETURN FALSE
+                ENDIF
+            ENDDO
+            RETURN TRUE
+        ENDIF
         VAR cols := List<FoxColumnContext>{}
         IF SELF:ParseColumn(cols, TRUE)
             table:ColumnInfo := cols:First()
@@ -251,7 +357,8 @@ PARTIAL CLASS SQLParser
             table:Free := TRUE
         ENDIF
         IF SELF:Expect(XTokenType.CODEPAGE)
-            IF SELF:ExpectAndGet(XTokenType.NUMERIC_CONST, OUT VAR nCP) .AND. Int32.TryParse(nCP:Text, OUT VAR cp)
+            IF SELF:Expect(XTokenType.EQ) .AND. SELF:ExpectAndGet(XTokenType.NUMERIC_CONST, OUT VAR nCP) .AND. Int32.TryParse(nCP:Text, OUT VAR cp)
+                table:HasCodePage := TRUE
                 table:CodePage := cp
             ELSE
                 SELF:SetError("Expected code page")
@@ -319,13 +426,24 @@ PARTIAL CLASS SQLParser
                     endif
                 endif
             ENDDO
-            SELF:Expect(XTokenType.RPAREN)
-        ENDIF
-        IF SELF:Expect(XTokenType.FROM)
-            IF SELF:TryPromote(OUT VAR _, XTokenType.ARRAY)
-                table:ArrayName := SELF:ConsumeAndGet():Text
+            IF !SELF:Expect(XTokenType.RPAREN) .OR. table:Columns:Count == 0
+                SELF:SetError("Expected complete column list")
+                RETURN FALSE
             ENDIF
+        ELSEIF SELF:Expect(XTokenType.FROM) .AND. SELF:TryPromote(OUT VAR _, XTokenType.ARRAY) .AND. ;
+               SELF:ExpectAndGet(XTokenType.ID, OUT VAR sourceArray)
+            table:ArrayName := sourceArray:Text
+        ELSE
+            SELF:SetError("Expected field list or FROM ARRAY")
+            RETURN FALSE
         ENDIF
+        IF !SELF:Eos()
+            SELF:SetError("Unexpected token after CREATE", SELF:Lt1)
+            RETURN FALSE
+        ENDIF
+        RETURN SELF:PrepareCreateColumns(table)
+
+    METHOD PrepareCreateColumns(table AS FoxCreateTableContext) AS LOGIC
         // Deduplicate physical DBF field names that collide after 10-char truncation.
         // VFP strategy: keep the first occurrence as-is, rename subsequent collisions
         // by shortening the base and appending a numeric suffix (e.g. CustomerA0, CustomerA1).
@@ -418,6 +536,9 @@ PARTIAL CLASS SQLParser
         LOCAL done := FALSE AS LOGIC
         lOk := TRUE
         DO WHILE !done .and. ! SELF:Eoi() .and. SELF:La1 != XTokenType.RPAREN .and. SELF:La1 != XTokenType.COMMA
+            IF SELF:IdentifierTokenType(1, XTokenType.NOVALIDATE) == XTokenType.NOVALIDATE
+                EXIT
+            ENDIF
             SWITCH SELF:La1
             CASE XTokenType.PRIMARY WHEN SELF:La2 == XTokenType.KEY
                 // This is only supported when part of a DBC

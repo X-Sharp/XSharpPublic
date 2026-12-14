@@ -19,6 +19,83 @@ USING System.Text
 BEGIN NAMESPACE XSharp.VFP
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
+    PRIVATE STATIC METHOD SchemaNumber(value AS USUAL) AS INT
+        IF !value:IsNumeric .OR. (REAL8)value != (REAL8)(INT)value
+            THROW CreateKeyError(47u, "Invalid numeric field definition")
+        ENDIF
+        RETURN (INT)value
+
+    PRIVATE STATIC METHOD ReadCreateArray(table AS FoxCreateTableContext, parser AS SQLParser) AS VOID
+        IF !XSharp.MemVar.TryGet(table:ArrayName, OUT VAR source)
+            THROW CreateKeyError(12u, "Variable not found: " + table:ArrayName)
+        ENDIF
+        IF !(source IS __FoxArray VAR fields) .OR. !fields:MultiDimensional .OR. ;
+           fields:Rows < 1 .OR. fields:Rows > 255 .OR. fields:Columns < 4
+            THROW CreateKeyError(47u, "Expected a field definition array")
+        ENDIF
+        VAR names := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        FOR LOCAL row := 1 AS INT TO fields:Rows
+            IF !fields[row, 1]:IsString .OR. !fields[row, 2]:IsString
+                THROW CreateKeyError(47u, "Expected field name and type")
+            ENDIF
+            VAR col := FoxColumnContext{}
+            col:Alias := fields[row, 1]:ToString():Trim()
+            VAR kind := fields[row, 2]:ToString():Trim():ToUpperInvariant()
+            IF String.IsNullOrEmpty(col:Alias) .OR. col:Alias:Length > 128 .OR. !names:Add(col:Alias) .OR. ;
+               kind:Length != 1 .OR. !"CVQNFIBYDTLMGW":Contains(kind)
+                THROW CreateKeyError(47u, "Invalid field name or type: " + col:Alias)
+            ENDIF
+            col:Name := col:Alias:Substring(0, Math.Min(10, col:Alias:Length))
+            col:Caption := col:Alias
+            col:FieldType := RddFieldInfo.FindType(kind)
+            col:Length := SchemaNumber(fields[row, 3])
+            col:Decimals := SchemaNumber(fields[row, 4])
+            IF col:Length < 0 .OR. col:Decimals < 0 .OR. col:Decimals > 18 .OR. ;
+               ("CVQ":Contains(kind) .AND. (col:Length < 1 .OR. col:Length > 254 .OR. col:Decimals != 0)) .OR. ;
+               ("NF":Contains(kind) .AND. (col:Length < 1 .OR. col:Length > 20 .OR. ;
+                (col:Decimals > 0 .AND. col:Decimals + 2 > col:Length)))
+                THROW CreateKeyError(47u, "Invalid field width or decimals: " + col:Alias)
+            ENDIF
+            IF (fields:Columns >= 5 .AND. !IsLogic(fields[row, 5])) .OR. ;
+               (fields:Columns >= 6 .AND. !IsLogic(fields[row, 6]))
+                THROW CreateKeyError(9u, "Invalid field flags")
+            ENDIF
+            IF fields:Columns >= 5 .AND. (LOGIC)fields[row, 5]
+                col:Flags |= DBFFieldFlags.Nullable
+            ENDIF
+            IF fields:Columns >= 6 .AND. (LOGIC)fields[row, 6]
+                col:Flags |= DBFFieldFlags.Binary
+            ENDIF
+            IF fields:Columns >= 7 .AND. fields[row, 7]:IsString
+                col:RuleExpression := fields[row, 7]:ToString()
+            ENDIF
+            IF fields:Columns >= 8 .AND. fields[row, 8]:IsString
+                col:RuleText := fields[row, 8]:ToString()
+            ENDIF
+            IF fields:Columns >= 9 .AND. fields[row, 9]:IsString
+                col:DefaultValue := fields[row, 9]:ToString()
+            ENDIF
+            IF fields:Columns >= 18
+                IF !fields[row, 17]:IsNumeric .OR. !fields[row, 18]:IsNumeric
+                    THROW CreateKeyError(9u, "Invalid AUTOINC definition")
+                ENDIF
+                col:StepValue := SchemaNumber(fields[row, 18])
+                IF col:StepValue < 0 .OR. col:StepValue > 255
+                    THROW CreateKeyError(47u, "Invalid AUTOINC step")
+                ENDIF
+                IF col:StepValue > 0
+                    col:NextValue := SchemaNumber(fields[row, 17])
+                    col:Flags |= DBFFieldFlags.AutoIncrement
+                ENDIF
+            ENDIF
+            col:Validate()
+            table:Columns:Add(col)
+        NEXT
+        IF !parser:PrepareCreateColumns(table)
+            THROW Error{parser:Error}
+        ENDIF
+        RETURN
+
     STATIC METHOD CreateTableCursor(oTable AS FoxCreateTableContext) AS LOGIC
         IF oTable != NULL
             SqlDatabaseAdapter.EnsureRuleEvaluatorRegistered()
@@ -56,8 +133,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     SuspendMutationArea(previous, OUT restorePrevious, OUT oldTemporaryPath, OUT VAR _)
                 ENDIF
                 ownsAlias := TRUE
-                IF !SqlDatabaseAdapter.CreateTableFile(cTable, fields, TRUE, cAlias, TRUE)
-                    THROW Error{"Could not create " + cTable}
+                IF !SqlDatabaseAdapter.CreateTableFile(cTable, fields, TRUE, cAlias, TRUE, IIF(oTable:HasCodePage, oTable:CodePage, -1))
+                    SqlWorkarea.ThrowRddError("CREATE CURSOR", cAlias)
                 ENDIF
                 InitializeAutoIncrementColumns(oTable, cAlias)
                 DbCloseArea(cAlias)
@@ -183,6 +260,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             info:Order := key:Tag
             info:Expression := key:Expression
             info:Candidate := key:Candidate
+            IF !String.IsNullOrWhiteSpace(key:FilterExpression)
+                info:OrdCondInfo := DbOrderCondInfo{}
+                info:OrdCondInfo:ForExpression := key:FilterExpression
+                info:OrdCondInfo:Compile(rdd)
+            ENDIF
             info:Collation := key:Collation
             RuntimeState.LastRddError := NULL
             SqlTableFileSwap.Check("create.tag", path)
@@ -239,8 +321,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL oldTemporaryPath := "" AS STRING
         LOCAL opening := FALSE AS LOGIC
         TRY
-            IF !SqlDatabaseAdapter.CreateTableFile(swap:NewFile, fields, TRUE, stageAlias, TRUE)
-                THROW Error{"Could not stage " + table:Name}
+            IF !SqlDatabaseAdapter.CreateTableFile(swap:NewFile, fields, TRUE, stageAlias, TRUE, IIF(table:HasCodePage, table:CodePage, -1))
+                SqlWorkarea.ThrowRddError("CREATE TABLE", table:Name)
             ENDIF
             SqlTableFileSwap.Check("create.stage", path)
             InitializeAutoIncrementColumns(table, stageAlias)
@@ -375,14 +457,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     STATIC METHOD ParseSqlCreate(sCommand AS STRING, lCursor AS LOGIC) AS FoxCreateTableContext
         VAR parser := SQLParser.FromCommand(sCommand)
-        IF lCursor
-            IF !parser:ParseCreateCursor(OUT VAR cursorTable)
-                THROW Error{"Syntax error in command: " + parser:Error + CRLF + sCommand}
-            ENDIF
-            RETURN cursorTable
-        ENDIF
-        IF !parser:ParseCreateTable(OUT VAR table)
+        LOCAL table AS FoxCreateTableContext
+        IF !IIF(lCursor, parser:ParseCreateCursor(OUT table), parser:ParseCreateTable(OUT table))
             THROW Error{"Syntax error in command: " + parser:Error + CRLF + sCommand}
+        ENDIF
+        IF !String.IsNullOrEmpty(table:ArrayName)
+            ReadCreateArray(table, parser)
         ENDIF
         RETURN table
 

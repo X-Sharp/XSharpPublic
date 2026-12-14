@@ -12,6 +12,14 @@ Integer casts and direct integer AVG projections truncate toward zero. VFP 9 pro
 
 VFP can return an overflow marker in a cursor cell. X# raises `OverflowException` for `CAST(2147483648 AS I)` and `DivideByZeroException` for `1/0`. The replay checks these exceptions explicitly.
 
+## Creating and changing schemas
+
+`CREATE TABLE` and `CREATE CURSOR` accept `CODEPAGE = n` before the field list or `FROM ARRAY`. The setting applies to the new DBFVFP file. Zero creates an unmarked file. Omit the option to use the current runtime defaults. The array must be two-dimensional with one row per field. Supply name, type, width and decimals, or use the 18-column result of `AFIELDS()` to include nullable and binary flags, field rules, defaults and AUTOINC settings. Indexes and relationships are separate schema objects.
+
+For a registered table, use `ALTER COLUMN field SET DEFAULT expression`, `SET CHECK expression [ERROR message]`, `DROP DEFAULT` or `DROP CHECK`. Use `ALTER COLUMN field NULL` or `NOT NULL` to change nullability. VFP 9.0.7423 rejects `SET NULL`, `SET NOT NULL` and `DROP NULL` with syntax error 10. A new field or table CHECK validates existing rows unless the statement ends in `NOVALIDATE`. Subsequent writes still enforce the rule.
+
+Use separate ALTER statements for renames, table rules and individual key changes. Remove dependent index expressions or rules before renaming a column. Use `DROP FOREIGN KEY TAG childtag SAVE` to retain the child index and `ADD FOREIGN KEY TAG childtag REFERENCES parent TAG parenttag` to reuse it. A referenced parent tag cannot be dropped while the relationship exists.
+
 ## DEFAULT and CHECK in exchanged databases
 
 Visual FoxPro 9.0.7423 stores inclusive comparisons in CHECK expressions as

@@ -497,6 +497,69 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD BatchCurrencyText(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR amount := (CURRENCY)12.3456m
+                VAR debit := (CURRENCY)-0.0001m
+                VAR peak := (CURRENCY)922337203685477.5807m
+                CREATE CURSOR feed (amt Y, debitval Y, peakval Y, missing Y NULL)
+                DbAppend()
+                FieldPut(1, amount)
+                FieldPut(2, debit)
+                FieldPut(3, peak)
+                FieldPut(4, .NULL.)
+                CREATE CURSOR labels (txt C(12), narrow V(5), neg C(8), wide V(25), opt V(12) NULL)
+                VAR oldPoint := SetDecimalSep((DWORD)c',')
+                TRY
+                    INSERT INTO labels SELECT amt, amt, debitval, peakval, missing FROM feed
+                    LOCAL oneRow := {amount, amount, debit, peak, .NULL.} AS ARRAY
+                    INSERT INTO labels FROM ARRAY oneRow
+                    DbSelectArea("labels")
+                    XunitAssert.Equal(2, (INT)RecCount())
+                    FOR VAR row := 1 TO 2
+                        DbGoTo(row)
+                        XunitAssert.Equal("12.3456     ", (STRING)FieldGet(1))
+                        XunitAssert.Equal("12.34", (STRING)FieldGet(2))
+                        XunitAssert.Equal("-0.0001 ", (STRING)FieldGet(3))
+                        XunitAssert.Equal("922337203685477.5807", (STRING)FieldGet(4))
+                        XunitAssert.True(IsNull(FieldGet(5)))
+                    NEXT
+                FINALLY
+                    SetDecimalSep(oldPoint)
+                END TRY
+            }, disabled)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD InsertArrayNumericText() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR labels (txt C(6), narrow C(3), fraction V(5), wide V(12), opt C(6) NULL)
+                LOCAL rows := {{42, 12345, 12.349, -12.5, .NULL.}, ;
+                               {0, -1234, -1.239, 0.125, 7}} AS ARRAY
+                VAR oldPoint := SetDecimalSep((DWORD)c',')
+                TRY
+                    INSERT INTO labels FROM ARRAY rows
+                    XunitAssert.Equal(2, (INT)_TALLY)
+                    XunitAssert.Equal(2, (INT)RuntimeState.Tally)
+                    DbGoTop()
+                    XunitAssert.Equal("42    ", (STRING)FieldGet(1))
+                    XunitAssert.Equal("123", (STRING)FieldGet(2))
+                    XunitAssert.Equal("12.34", (STRING)FieldGet(3))
+                    XunitAssert.Equal("-12.5", (STRING)FieldGet(4))
+                    XunitAssert.True(IsNull(FieldGet(5)))
+                    DbSkip()
+                    XunitAssert.Equal("0     ", (STRING)FieldGet(1))
+                    XunitAssert.Equal("-12", (STRING)FieldGet(2))
+                    XunitAssert.Equal("-1.23", (STRING)FieldGet(3))
+                    XunitAssert.Equal("0.125", (STRING)FieldGet(4))
+                    XunitAssert.Equal("7     ", (STRING)FieldGet(5))
+                FINALLY
+                    SetDecimalSep(oldPoint)
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD BatchDateText(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => CheckDateText() }, disabled)
             RETURN

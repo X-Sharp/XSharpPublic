@@ -101,7 +101,26 @@ and `SET POINT`, reducing precision as needed to fit the field. For example,
 with a decimal point, 12.3456 becomes `12.35` in C(5). If the whole number
 cannot fit, the result uses scientific notation when space permits or fills
 the field with asterisks. In C(3), 12345 becomes `***` and the row still
-counts toward `_TALLY`. Currency and `FROM ARRAY` use separate conversions.
+counts toward `_TALLY`.
+
+X# keeps its existing text conversion for Currency in both forms and for
+all numeric values in `FROM ARRAY`. The text starts at the left edge and
+uses a decimal point regardless of `SET POINT`. Character fields add spaces
+on the right. Varchar fields keep the shorter text. **A narrow field can
+discard digits on the right without reporting an error.** Check the width
+or supply explicitly formatted text when every digit matters.
+
+VFP 9 first right-aligns Currency in 21 characters with four decimal places.
+For other numbers in `FROM ARRAY`, it reserves at least ten characters
+before the decimal point. It then copies the leftmost characters that fit,
+which can leave a narrow field entirely blank.
+
+| Input | Target | X# | VFP 9 |
+|---|---|---|---|
+| Currency 12.3456 in either form | C(12) | `12.3456` and five spaces | Twelve spaces |
+| Currency 12.3456 in either form | V(16) | `12.3456` | Fourteen spaces and `12` |
+| `FROM ARRAY` with 42 | C(6) | `42` and four spaces | Six spaces |
+| `FROM ARRAY` with 12345 | C(3) | `123` | Three spaces |
 
 Logical fields preserve Logical values. Character and Varchar values are
 true only when the first character is uppercase `T` or `Y`. Leading spaces,

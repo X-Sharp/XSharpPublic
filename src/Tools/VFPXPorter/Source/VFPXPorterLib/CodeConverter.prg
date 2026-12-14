@@ -9,6 +9,7 @@ USING System
 USING System.Collections.Generic
 USING System.Text
 USING System.IO
+USING Newtonsoft.Json
 
 BEGIN NAMESPACE VFPXPorterLib
 
@@ -25,6 +26,7 @@ BEGIN NAMESPACE VFPXPorterLib
 		PRIVATE _expandWithEndWith AS LOGIC
 		PRIVATE _expandElif AS LOGIC
 		PRIVATE _disableFunctionIf AS LOGIC
+		PRIVATE _expandAbbreviations AS LOGIC
 		PRIVATE _lineContent AS SortedDictionary<INT,STRING>
 
 
@@ -42,7 +44,7 @@ BEGIN NAMESPACE VFPXPorterLib
 		PROPERTY AliasTypeCollisions AS List<STRING> AUTO
 
 
-		CONSTRUCTOR( ko AS LOGIC, cvtThisObject AS LOGIC, cvtStatement AS LOGIC, cvtOnlyIfLast AS LOGIC, expandWith := TRUE AS LOGIC, expandElif := TRUE AS LOGIC, disableFunctionIf := TRUE AS LOGIC )
+		CONSTRUCTOR( ko AS LOGIC, cvtThisObject AS LOGIC, cvtStatement AS LOGIC, cvtOnlyIfLast AS LOGIC, expandWith := TRUE AS LOGIC, expandElif := TRUE AS LOGIC, disableFunctionIf := TRUE AS LOGIC, expandAbbreviations := TRUE AS LOGIC )
 			SELF:_keepOriginal := ko
 			SELF:_convertThisObject := cvtThisObject
 			SELF:_convertStatement := cvtStatement
@@ -50,6 +52,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:_expandWithEndWith := expandWith
 			SELF:_expandElif := expandElif
 			SELF:_disableFunctionIf := disableFunctionIf
+			SELF:_expandAbbreviations := expandAbbreviations
 			// We will store the line Number where we need to add comments
 			// These are sorted in Reverse Order ( Greatest -> Lowest )
 			SELF:_lineContent := SortedDictionary<INT,STRING>{ ReverseInt{} }
@@ -85,6 +88,9 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			IF SELF:_disableFunctionIf
 				CodeConverter.DisableFunctionIf( SELF:Source )
+			ENDIF
+			IF SELF:_expandAbbreviations
+				CodeConverter.ExpandFunctionAbbreviations( SELF:Source, CodeConverter.VfpFunctions )
 			ENDIF
 			IF SELF:_expandWithEndWith
 				SELF:ExpandWithEndWith()
@@ -124,6 +130,9 @@ BEGIN NAMESPACE VFPXPorterLib
 			IF SELF:_disableFunctionIf
 				CodeConverter.DisableFunctionIf( SELF:Source )
 			ENDIF
+			IF SELF:_expandAbbreviations
+				CodeConverter.ExpandFunctionAbbreviations( SELF:Source, CodeConverter.VfpFunctions )
+			ENDIF
 			IF SELF:_expandWithEndWith
 				SELF:ExpandWithEndWith()
 			ENDIF
@@ -150,6 +159,9 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			IF SELF:_disableFunctionIf
 				CodeConverter.DisableFunctionIf( SELF:Source )
+			ENDIF
+			IF SELF:_expandAbbreviations
+				CodeConverter.ExpandFunctionAbbreviations( SELF:Source, CodeConverter.VfpFunctions )
 			ENDIF
 			IF SELF:_expandWithEndWith
 				SELF:ExpandWithEndWith()
@@ -579,6 +591,170 @@ BEGIN NAMESPACE VFPXPorterLib
 				ENDIF
 			NEXT
 			RETURN changed
+
+		PRIVATE STATIC _vfpFunctions AS List<STRING>
+		/// <summary>
+		/// The names of the VFP functions (Data\VFPFunctions.json), read once. Used to expand abbreviated function names.
+		/// </summary>
+		PUBLIC STATIC PROPERTY VfpFunctions AS List<STRING>
+			GET
+				IF _vfpFunctions == NULL
+					TRY
+						_vfpFunctions := JsonConvert.DeserializeObject<List<STRING>>( File.ReadAllText( XPorterSettings.VfpFunctionsFile ) )
+					CATCH e AS Exception
+						XPorterLogger.Instance:Error( "Cannot read " + XPorterSettings.VfpFunctionsFile + ": " + e:Message )
+						_vfpFunctions := List<STRING>{}
+					END TRY
+				ENDIF
+				RETURN _vfpFunctions
+			END GET
+			SET
+				_vfpFunctions := VALUE
+			END SET
+		END PROPERTY
+
+		/// <summary>
+		/// VFP accepts any abbreviation of 4 letters or more of its function names: TRANS() for TRANSFORM(),
+		/// EVAL() for EVALUATE(). X# needs the full name (and its own Eval() evaluates a codeblock, not a string).
+		/// A call whose name is the start of exactly one VFP function is changed to that function. Strings, comments,
+		/// TEXT..ENDTEXT blocks, \ lines, method calls (x.Name(), x:Name()), macros, and the functions, procedures and
+		/// DECLAREd DLL functions of the same code are left as they are. When several VFP functions start with the
+		/// name (CURSOR( in CREATE CURSOR), the call is left as it is.
+		/// </summary>
+		/// <param name="lines">The source code, changed in place.</param>
+		/// <param name="functions">The names of the VFP functions.</param>
+		/// <returns>The number of calls that were changed.</returns>
+		PUBLIC STATIC METHOD ExpandFunctionAbbreviations( lines AS IList<STRING>, functions AS IList<STRING> ) AS INT
+			IF lines == NULL .OR. functions == NULL .OR. functions:Count == 0
+				RETURN 0
+			ENDIF
+			VAR known := HashSet<STRING>{ functions, StringComparer.OrdinalIgnoreCase }
+			// The functions and procedures of this code win over the VFP functions
+			VAR defined := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
+			VAR defRegex := System.Text.RegularExpressions.Regex{ "^\s*(?:(?:PROTECTED|HIDDEN|PUBLIC|STATIC)\s+)*(?:FUNCTION|FUNC|PROCEDURE|PROC)\s+([A-Za-z_][A-Za-z0-9_]*)", System.Text.RegularExpressions.RegexOptions.IgnoreCase }
+			VAR declRegex := System.Text.RegularExpressions.Regex{ "^\s*DECLARE\s+(?:[A-Za-z]+\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+IN\s+\S+(?:\s+AS\s+([A-Za-z_][A-Za-z0-9_]*))?", System.Text.RegularExpressions.RegexOptions.IgnoreCase }
+			FOREACH VAR line IN lines
+				IF line != NULL
+					VAR m := defRegex:Match( line )
+					IF m:Success
+						defined:Add( m:Groups[1]:Value )
+					ENDIF
+					m := declRegex:Match( line )
+					IF m:Success
+						defined:Add( m:Groups[1]:Value )
+						IF m:Groups[2]:Success
+							defined:Add( m:Groups[2]:Value )
+						ENDIF
+					ENDIF
+				ENDIF
+			NEXT
+			LOCAL changed := 0 AS INT
+			LOCAL inText := FALSE AS LOGIC
+			FOR VAR i := 0 TO lines:Count - 1
+				VAR line := lines[i]
+				IF String.IsNullOrEmpty( line )
+					LOOP
+				ENDIF
+				VAR trimmed := line:TrimStart()
+				IF inText
+					IF StartsWithKeyword( trimmed, "ENDTEXT" )
+						inText := FALSE
+					ENDIF
+					LOOP
+				ENDIF
+				IF StartsWithKeyword( trimmed, "TEXT" )
+					inText := TRUE
+					LOOP
+				ENDIF
+				IF trimmed:StartsWith( "*" ) .OR. trimmed:StartsWith( "&&" ) .OR. trimmed:StartsWith( "\" ) .OR. trimmed:StartsWith( "//" ) .OR. StartsWithKeyword( trimmed, "NOTE" )
+					LOOP
+				ENDIF
+				lines[i] := ExpandAbbreviationsInLine( line, known, defined, REF changed )
+			NEXT
+			RETURN changed
+
+		PRIVATE STATIC METHOD ExpandAbbreviationsInLine( line AS STRING, known AS HashSet<STRING>, defined AS HashSet<STRING>, changed REF INT ) AS STRING
+			VAR sb := StringBuilder{ line:Length + 16 }
+			LOCAL quote := (CHAR) 0 AS CHAR
+			// The last character before the current position, blanks excluded
+			LOCAL prev := (CHAR) 0 AS CHAR
+			LOCAL i := 0 AS INT
+			DO WHILE i < line:Length
+				VAR c := line[i]
+				IF quote != (CHAR) 0
+					sb:Append( c )
+					IF c == quote
+						quote := (CHAR) 0
+						prev := c
+					ENDIF
+					i++
+					LOOP
+				ENDIF
+				// [ starts a string, except after a name, ) or ] where it is an array index
+				IF c == '"' .OR. (INT) c == 39 .OR. ( c == '[' .AND. ! ( Char.IsLetterOrDigit( prev ) .OR. prev == '_' .OR. prev == ')' .OR. prev == ']' ) )
+					quote := IIF( c == '[', ']', c )
+					sb:Append( c )
+					i++
+					LOOP
+				ENDIF
+				// The rest of the line is a && comment
+				IF c == '&' .AND. i + 1 < line:Length .AND. line[i + 1] == '&'
+					sb:Append( line:Substring( i ) )
+					EXIT
+				ENDIF
+				IF Char.IsLetter( c ) .OR. c == '_'
+					VAR start := i
+					DO WHILE i < line:Length .AND. ( Char.IsLetterOrDigit( line[i] ) .OR. line[i] == '_' )
+						i++
+					ENDDO
+					VAR name := line:Substring( start, i - start )
+					VAR j := i
+					DO WHILE j < line:Length .AND. ( line[j] == ' ' .OR. line[j] == '\t' )
+						j++
+					ENDDO
+					VAR replacement := name
+					// A function call: not a method (x.Name(, x:Name(, alias->Name() and not a macro (&Name()
+					IF j < line:Length .AND. line[j] == '(' .AND. prev != '.' .AND. prev != ':' .AND. prev != '>' .AND. prev != '&'
+						replacement := ExpandAbbreviation( name, known, defined )
+						IF replacement != name
+							changed++
+						ENDIF
+					ENDIF
+					sb:Append( replacement )
+					prev := line[i - 1]
+					LOOP
+				ENDIF
+				sb:Append( c )
+				IF c != ' ' .AND. c != '\t'
+					prev := c
+				ENDIF
+				i++
+			ENDDO
+			RETURN sb:ToString()
+
+		PRIVATE STATIC METHOD ExpandAbbreviation( name AS STRING, known AS HashSet<STRING>, defined AS HashSet<STRING> ) AS STRING
+			IF name:Length < 4 .OR. known:Contains( name ) .OR. defined:Contains( name )
+				RETURN name
+			ENDIF
+			LOCAL found := NULL AS STRING
+			FOREACH VAR f IN known
+				IF f:StartsWith( name, StringComparison.OrdinalIgnoreCase )
+					IF found != NULL
+						XPorterLogger.Instance:Information( "Abbreviation " + name + "() matches several VFP functions (" + found + ", " + f + "): left unchanged" )
+						RETURN name
+					ENDIF
+					found := f
+				ENDIF
+			NEXT
+			IF found == NULL
+				RETURN name
+			ENDIF
+			// Keep the style of the code: trans() becomes transform()
+			IF name == name:ToLowerInvariant()
+				found := found:ToLowerInvariant()
+			ENDIF
+			XPorterLogger.Instance:Information( "Abbreviated VFP function " + name + "() changed to " + found + "()" )
+			RETURN found
 
 		PRIVATE STATIC METHOD StartsWithKeyword(text AS STRING, keyword AS STRING) AS LOGIC
 			IF text:Length < keyword:Length

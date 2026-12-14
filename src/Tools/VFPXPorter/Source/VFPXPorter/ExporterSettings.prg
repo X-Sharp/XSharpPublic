@@ -60,6 +60,7 @@ BEGIN NAMESPACE VFPXPorter
 			SELF:ExpandWithEndWith := source:ExpandWithEndWith
 			SELF:ExpandElif := source:ExpandElif
 			SELF:DisableFunctionIf := source:DisableFunctionIf
+			SELF:ExpandAbbreviations := source:ExpandAbbreviations
 			SELF:ProjectFormat := source:ProjectFormat
 			SELF:TargetFramework := source:TargetFramework
 			SELF:FrameworkVersion := source:FrameworkVersion
@@ -154,6 +155,9 @@ BEGIN NAMESPACE VFPXPorter
 		PROPERTY DisableFunctionIf AS LOGIC GET SELF:iniSettings:ReadValue( "Items", "DisableFunctionIf", TRUE ) ;
 			SET SELF:iniSettings:WriteValue( "Items", "DisableFunctionIf", VALUE )
 
+		PROPERTY ExpandAbbreviations AS LOGIC GET SELF:iniSettings:ReadValue( "Items", "ExpandAbbreviations", TRUE ) ;
+			SET SELF:iniSettings:WriteValue( "Items", "ExpandAbbreviations", VALUE )
+
 		// ── Project file format (stored as names, so the settings file stays readable) ──
 		PROPERTY ProjectFormat AS ProjectFormat ;
 			GET ParseEnum<ProjectFormat>( SELF:iniSettings:ReadValue( "Project", "ProjectFormat", "Classic" ), ProjectFormat.Classic ) ;
@@ -216,6 +220,7 @@ BEGIN NAMESPACE VFPXPorter
             settings:ExpandWithEndWith := SELF:ExpandWithEndWith
             settings:ExpandElif := SELF:ExpandElif
             settings:DisableFunctionIf := SELF:DisableFunctionIf
+            settings:ExpandAbbreviations := SELF:ExpandAbbreviations
 
             settings:ProjectFormat := SELF:ProjectFormat
             settings:TargetFramework := SELF:TargetFramework

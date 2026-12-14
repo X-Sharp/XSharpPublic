@@ -229,5 +229,67 @@ RELEASE This
 			Assert.AreEqual( String.Join( "|", expected ), String.Join( "|", lines ) )
 			RETURN
 
+		// VFP accepts abbreviated function names (4 letters or more); X# needs the full name
+		[TestMethod];
+		[TestCategory("CodeConverter tests")];
+		METHOD CheckExpandFunctionAbbreviations() AS VOID  STRICT
+			VAR functions := List<STRING>{ <STRING>{ "TRANSFORM", "ALLTRIM", "EVALUATE", "REPLICATE", "STRTRAN", "STRTOFILE", "CURSORGETPROP", "CURSORSETPROP", "UPPER" } }
+			VAR lines := List<STRING>{ <STRING>{ ;
+				"x = trans(nValue, '999')", ;
+				"y = ALLTR(cText) + Transf(1)", ;
+				"z = EVAL(cExpr)", ;
+				"w = REPL('-', 10) + UPPER(c)", ;
+				e"s = \"trans(1)\" + 'alltr(x)' + [eval(y)]", ;
+				"o.Trans(1)", ;
+				"o:Alltr(1)", ;
+				"CREATE CURSOR (lcAlias) (F1 C(10))", ;
+				"a = STRT(c, 'a', 'b')", ;
+				"b = arr[1] + Trans(arr[2])", ;
+				"c = &cMacro(1)", ;
+				"d = TRAN(1)  && alltr(x) in a comment", ;
+				"* evalu(x) in a comment", ;
+				"TEXT TO cXml NOSHOW", ;
+				"trans(1)", ;
+				"ENDTEXT", ;
+				"e = MyFunc(1) + Tra(1) + TRANSFORMX(1)", ;
+				"FUNCTION MyFunc", ;
+				"f = Uppe(c)" } }
+			Assert.AreEqual( 8, CodeConverter.ExpandFunctionAbbreviations( lines, functions ) )
+			VAR expected := <STRING>{ ;
+				"x = transform(nValue, '999')", ;
+				"y = ALLTRIM(cText) + TRANSFORM(1)", ;
+				"z = EVALUATE(cExpr)", ;
+				"w = REPLICATE('-', 10) + UPPER(c)", ;
+				e"s = \"trans(1)\" + 'alltr(x)' + [eval(y)]", ;
+				"o.Trans(1)", ;
+				"o:Alltr(1)", ;
+				"CREATE CURSOR (lcAlias) (F1 C(10))", ;
+				"a = STRT(c, 'a', 'b')", ;
+				"b = arr[1] + TRANSFORM(arr[2])", ;
+				"c = &cMacro(1)", ;
+				"d = TRANSFORM(1)  && alltr(x) in a comment", ;
+				"* evalu(x) in a comment", ;
+				"TEXT TO cXml NOSHOW", ;
+				"trans(1)", ;
+				"ENDTEXT", ;
+				"e = MyFunc(1) + Tra(1) + TRANSFORMX(1)", ;
+				"FUNCTION MyFunc", ;
+				"f = UPPER(c)" }
+			Assert.AreEqual( String.Join( "|", expected ), String.Join( "|", lines ) )
+			RETURN
+
+		// A function or DLL function of the code wins over a VFP function it abbreviates
+		[TestMethod];
+		[TestCategory("CodeConverter tests")];
+		METHOD CheckExpandFunctionAbbreviationsDefined() AS VOID  STRICT
+			VAR functions := List<STRING>{ <STRING>{ "TRANSFORM", "EVALUATE" } }
+			VAR lines := List<STRING>{ <STRING>{ ;
+				"x = Trans(1) + Eval(2)", ;
+				"PROCEDURE Trans", ;
+				"DECLARE INTEGER GetX IN user32 AS Eval" } }
+			Assert.AreEqual( 0, CodeConverter.ExpandFunctionAbbreviations( lines, functions ) )
+			Assert.AreEqual( "x = Trans(1) + Eval(2)", lines[0] )
+			RETURN
+
 	END CLASS
 END NAMESPACE

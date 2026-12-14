@@ -132,6 +132,11 @@ CLASS XPorterSettings
 	/// </summary>
 	PUBLIC STATIC PROPERTY AliasTypeCollisionsFile AS STRING GET XPorterSettings.DataFolder + "\\AliasTypeCollisions.json"
 
+	/// <summary>
+	/// The names of the VFP functions, used to expand the abbreviated function names of VFP code (TRANS() for TRANSFORM()).
+	/// </summary>
+	PUBLIC STATIC PROPERTY VfpFunctionsFile AS STRING GET XPorterSettings.DataFolder + "\\VFPFunctions.json"
+
     /// <summary>
     /// The name of the file used as the main entry point of the generated project, containing the Main method that initializes and runs the application.
     /// VFPStart.prg per default.
@@ -253,6 +258,7 @@ CLASS XPorterSettings
         SELF:ExpandWithEndWith := FALSE
         SELF:ExpandElif := TRUE // X# has no #ELIF
         SELF:DisableFunctionIf := TRUE // X# #IF cannot call functions
+        SELF:ExpandAbbreviations := TRUE // VFP accepts TRANS() for TRANSFORM(), X# does not
         SELF:SolutionName := ""
         SELF:ProjectFormat := ProjectFormat.Classic
         SELF:TargetFramework := XPorterSettings.DefaultTargetFramework
@@ -515,6 +521,11 @@ CLASS XPorterSettings
 	/// A #IF whose condition calls a function (VFP evaluates it when compiling, e.g. #IF "4" $ OS()) becomes #IF .F.
 	/// </summary>
 	PROPERTY DisableFunctionIf AS LOGIC AUTO
+	/// <summary>
+	/// A call to an abbreviated VFP function name (4 letters or more, e.g. TRANS() or EVAL()) is changed to the full
+	/// name (TRANSFORM(), EVALUATE()) when only one VFP function starts with it.
+	/// </summary>
+	PROPERTY ExpandAbbreviations AS LOGIC AUTO
 
 	PRIVATE STATIC _ClassNamePrefix := String.Empty AS STRING
 	/// <summary>

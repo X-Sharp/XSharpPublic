@@ -156,6 +156,11 @@ BEGIN NAMESPACE FabVFPXPorterCmd
 				settings:DisableFunctionIf := TRUE
 			ELSEIF String.Compare(arg, "-noDisableFunctionIf", TRUE) == 0
 				settings:DisableFunctionIf := FALSE
+			// ── ExpandAbbreviations ─────────────────────────────────────
+			ELSEIF String.Compare(arg, "-expandAbbreviations", TRUE) == 0
+				settings:ExpandAbbreviations := TRUE
+			ELSEIF String.Compare(arg, "-noExpandAbbreviations", TRUE) == 0
+				settings:ExpandAbbreviations := FALSE
 			// ── Project file format ───────────────────────────────────────
 			ELSEIF arg:StartsWith("-projectFormat:", StringComparison.InvariantCultureIgnoreCase)
 				VAR value := StripQuotes(arg:Substring(15))

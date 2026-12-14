@@ -80,6 +80,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:iniSettings:ExpandWithEndWith := SELF:checkExpandWithEndWith:Checked
             SELF:iniSettings:ExpandElif := SELF:checkExpandElif:Checked
             SELF:iniSettings:DisableFunctionIf := SELF:checkDisableFunctionIf:Checked
+            SELF:iniSettings:ExpandAbbreviations := SELF:checkExpandAbbreviations:Checked
 
             SELF:iniSettings:SeparateLibraryProjects := SELF:checkLibraryAsProject:Checked
             SELF:iniSettings:PlaceSolutionInSameDirectory := SELF:checkSlnWithProject:Checked
@@ -141,6 +142,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:checkExpandWithEndWith:Checked := SELF:iniSettings:ExpandWithEndWith
             SELF:checkExpandElif:Checked := SELF:iniSettings:ExpandElif
             SELF:checkDisableFunctionIf:Checked := SELF:iniSettings:DisableFunctionIf
+            SELF:checkExpandAbbreviations:Checked := SELF:iniSettings:ExpandAbbreviations
 
             SELF:checkLibraryAsProject:Checked := SELF:iniSettings:SeparateLibraryProjects
             SELF:checkSlnWithProject:Checked := SELF:iniSettings:PlaceSolutionInSameDirectory

@@ -697,7 +697,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			//
 			LOCAL converter AS CodeConverter
-			converter := CodeConverter{settings:KeepOriginal, settings:ConvertThisObject, settings:ConvertStatement, settings:ConvertStatementOnlyIfLast, settings:ExpandWithEndWith, settings:ExpandElif, settings:DisableFunctionIf }
+			converter := CodeConverter{settings:KeepOriginal, settings:ConvertThisObject, settings:ConvertStatement, settings:ConvertStatementOnlyIfLast, settings:ExpandWithEndWith, settings:ExpandElif, settings:DisableFunctionIf, settings:ExpandAbbreviations }
 			converter:Statements := sttmnts
 			converter:VFPElements := vfpElt
 			converter:ColorProperties := colorProps

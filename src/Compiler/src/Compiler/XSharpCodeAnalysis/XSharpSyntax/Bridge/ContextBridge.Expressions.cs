@@ -171,17 +171,17 @@ namespace XSharp.Syntax.Bridge
                     }
                 case CastExpressionSyntax c:
                     {
-                        var ctx = Enter<XP.TypeCastContext>(parent);
+                        var ctx = Origin(Enter<XP.TypeCastContext>(parent), c, _pos);
                         Match(ctx, c.OpenParenToken);
-                        ctx.Type = Datatype(ctx, c.Type);
+                        ctx.Type = ChildDatatype(ctx, c.Type);
                         Match(ctx, c.CloseParenToken);
-                        ctx.Expr = Expr(ctx, c.Expression);
+                        ctx.Expr = ChildExpr(ctx, c.Expression);
                         return Exit(ctx);
                     }
                 case IsPatternExpressionSyntax ip:
                     {
-                        var ctx = Enter<XP.TypeCheckExpressionContext>(parent);
-                        ctx.Expr = Expr(ctx, ip.Expression);
+                        var ctx = Origin(Enter<XP.TypeCheckExpressionContext>(parent), ip, _pos);
+                        ctx.Expr = ChildExpr(ctx, ip.Expression);
                         ctx.Op = Match(ctx, ip.IsKeyword);
                         ctx.Not = MatchOpt(ctx, ip.NotKeyword);
                         if (Present(ip.NullKeyword))
@@ -190,28 +190,29 @@ namespace XSharp.Syntax.Bridge
                         }
                         else
                         {
-                            ctx.Type = Datatype(ctx, ip.Type!);
+                            ctx.Type = ChildDatatype(ctx, ip.Type!);
                             if (Present(ip.VarKeyword))
                             {
                                 Match(ctx, ip.VarKeyword);
-                                ctx.Id = Varidentifier(ctx, default, default, ip.Designation);
+                                int idAt = _pos;
+                                ctx.Id = Child(Varidentifier(ctx, default, default, ip.Designation), ip.Designation!, idAt);
                             }
                         }
                         return Exit(ctx);
                     }
                 case AsTypeExpressionSyntax at:
                     {
-                        var ctx = Enter<XP.TypeCheckExpressionContext>(parent);
-                        ctx.Expr = Expr(ctx, at.Expression);
+                        var ctx = Origin(Enter<XP.TypeCheckExpressionContext>(parent), at, _pos);
+                        ctx.Expr = ChildExpr(ctx, at.Expression);
                         ctx.Op = Match(ctx, at.AsTypeKeyword);
-                        ctx.Type = Datatype(ctx, at.Type);
+                        ctx.Type = ChildDatatype(ctx, at.Type);
                         return Exit(ctx);
                     }
                 case StackAllocExpressionSyntax sa:
                     {
-                        var ctx = Enter<XP.StackAllocExpressionContext>(parent);
+                        var ctx = Origin(Enter<XP.StackAllocExpressionContext>(parent), sa, _pos);
                         ctx.Op = Match(ctx, sa.StackAllocKeyword);
-                        ctx.Expr = Expr(ctx, sa.Expression);
+                        ctx.Expr = ChildExpr(ctx, sa.Expression);
                         return Exit(ctx);
                     }
                 default:
@@ -529,7 +530,9 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>Key=(DEFAULT|NULL) LPAREN Type=datatype? RPAREN #defaultExpression</c>.</summary>
         private XP.ExpressionContext DefaultExpression(ParserRuleContext parent, InvocationExpressionSyntax inv, XsGreenToken key)
         {
+            int at = _pos;
             var (outer, inner) = Primary<XP.DefaultExpressionContext>(parent);
+            Origin(inner, inv, at);
             inner.Key = Match(inner, key);
             Match(inner, inv.OpenParenToken);
             var args = inv.Arguments;
@@ -539,7 +542,7 @@ namespace XSharp.Syntax.Bridge
             }
             if (args.Count == 1 && args[0]!.Expression != null)
             {
-                inner.Type = TypeFromExpr(inner, args[0]!.Expression!);
+                inner.Type = ChildTypeFromExpr(inner, args[0]!.Expression!);
             }
             Match(inner, inv.CloseParenToken);
             return Done(outer, inner);
@@ -566,23 +569,24 @@ namespace XSharp.Syntax.Bridge
                             }
                             XP.PrimaryExpressionContext outer;
                             ParserRuleContext inner;
+                            int at = _pos;
                             if (type == XSharpLexer.TYPEOF)
                             {
                                 var p = Primary<XP.TypeOfExpressionContext>(parent);
                                 outer = p.Outer;
-                                inner = p.Inner;
+                                inner = Origin(p.Inner, inv, at);
                                 Match(inner, callee.Identifier);
                                 Match(inner, inv.OpenParenToken);
-                                p.Inner.Type = TypeFromExpr(inner, args[0]!.Expression!);
+                                p.Inner.Type = ChildTypeFromExpr(inner, args[0]!.Expression!);
                             }
                             else
                             {
                                 var p = Primary<XP.SizeOfExpressionContext>(parent);
                                 outer = p.Outer;
-                                inner = p.Inner;
+                                inner = Origin(p.Inner, inv, at);
                                 Match(inner, callee.Identifier);
                                 Match(inner, inv.OpenParenToken);
-                                p.Inner.Type = TypeFromExpr(inner, args[0]!.Expression!);
+                                p.Inner.Type = ChildTypeFromExpr(inner, args[0]!.Expression!);
                             }
                             Match(inner, inv.CloseParenToken);
                             return Done(outer, inner);
@@ -597,10 +601,12 @@ namespace XSharp.Syntax.Bridge
                         if (args.Count == 1 && args[0]!.Expression != null && !Present(args[0]!.RefKindKeyword))
                         {
                             // ch=(CHECKED|UNCHECKED) LPAREN Expr=expression RPAREN #checkedExpression
+                            int at = _pos;
                             var (outer, inner) = Primary<XP.CheckedExpressionContext>(parent);
+                            Origin(inner, inv, at);
                             inner.ch = Match(inner, callee.Identifier);
                             Match(inner, inv.OpenParenToken);
-                            inner.Expr = Expr(inner, args[0]!.Expression!);
+                            inner.Expr = ChildExpr(inner, args[0]!.Expression!);
                             Match(inner, inv.CloseParenToken);
                             return Done(outer, inner);
                         }
@@ -610,19 +616,22 @@ namespace XSharp.Syntax.Bridge
                             (s_nativeType.Contains(TypeOf(ct.Identifier)) || s_xbaseType.Contains(TypeOf(ct.Identifier))) && args[1]!.Expression != null)
                         {
                             // CASTCLASS LPAREN Type=nativeType COMMA Expr=expression RPAREN #voCastExpression (XType likewise)
+                            int at = _pos;
                             var (outer, inner) = Primary<XP.VoCastExpressionContext>(parent);
+                            Origin(inner, inv, at);
                             Match(inner, callee.Identifier);
                             Match(inner, inv.OpenParenToken);
+                            int typeAt = _pos;
                             if (s_nativeType.Contains(TypeOf(ct.Identifier)))
                             {
-                                inner.Type = NativeType(inner, ct.Identifier);
+                                inner.Type = Child(NativeType(inner, ct.Identifier), ct.Identifier, typeAt);
                             }
                             else
                             {
-                                inner.XType = XbaseType(inner, ct.Identifier);
+                                inner.XType = Child(XbaseType(inner, ct.Identifier), ct.Identifier, typeAt);
                             }
                             Match(inner, args.GetSeparator(0));
-                            inner.Expr = Expr(inner, args[1]!.Expression!);
+                            inner.Expr = ChildExpr(inner, args[1]!.Expression!);
                             Match(inner, inv.CloseParenToken);
                             return Done(outer, inner);
                         }
@@ -632,12 +641,14 @@ namespace XSharp.Syntax.Bridge
                             !(args[0]!.Expression is NameExpressionSyntax c0 && TypeOf(c0.Identifier) == XSharpLexer.CAST))
                         {
                             // PTR LPAREN Type=datatype COMMA Expr=expression RPAREN #voCastPtrExpression
+                            int at = _pos;
                             var (outer, inner) = Primary<XP.VoCastPtrExpressionContext>(parent);
+                            Origin(inner, inv, at);
                             Match(inner, callee.Identifier);
                             Match(inner, inv.OpenParenToken);
-                            inner.Type = TypeFromExpr(inner, args[0]!.Expression!);
+                            inner.Type = ChildTypeFromExpr(inner, args[0]!.Expression!);
                             Match(inner, args.GetSeparator(0));
-                            inner.Expr = Expr(inner, args[1]!.Expression!);
+                            inner.Expr = ChildExpr(inner, args[1]!.Expression!);
                             Match(inner, inv.CloseParenToken);
                             return Done(outer, inner);
                         }
@@ -787,37 +798,39 @@ namespace XSharp.Syntax.Bridge
             var args = inv.Arguments;
             XP.PrimaryExpressionContext outer;
             ParserRuleContext inner;
+            // the type keyword is the first token of the invocation
+            int at = _pos;
             if (cast)
             {
                 var p = Primary<XP.VoCastExpressionContext>(parent);
-                (outer, inner) = (p.Outer, p.Inner);
+                (outer, inner) = (p.Outer, Origin(p.Inner, inv, at));
                 if (s_nativeType.Contains(type))
                 {
-                    p.Inner.Type = NativeType(inner, typeToken);
+                    p.Inner.Type = Child(NativeType(inner, typeToken), typeToken!, at);
                 }
                 else
                 {
-                    p.Inner.XType = XbaseType(inner, typeToken);
+                    p.Inner.XType = Child(XbaseType(inner, typeToken), typeToken!, at);
                 }
                 Match(inner, inv.OpenParenToken);
                 Match(inner, ((NameExpressionSyntax)args[0]!.Expression!).Identifier);
                 Match(inner, args.GetSeparator(0));
-                p.Inner.Expr = Expr(inner, args[1]!.Expression!);
+                p.Inner.Expr = ChildExpr(inner, args[1]!.Expression!);
             }
             else
             {
                 var p = Primary<XP.VoConversionExpressionContext>(parent);
-                (outer, inner) = (p.Outer, p.Inner);
+                (outer, inner) = (p.Outer, Origin(p.Inner, inv, at));
                 if (s_nativeType.Contains(type))
                 {
-                    p.Inner.Type = NativeType(inner, typeToken);
+                    p.Inner.Type = Child(NativeType(inner, typeToken), typeToken!, at);
                 }
                 else
                 {
-                    p.Inner.XType = XbaseType(inner, typeToken);
+                    p.Inner.XType = Child(XbaseType(inner, typeToken), typeToken!, at);
                 }
                 Match(inner, inv.OpenParenToken);
-                p.Inner.Expr = Expr(inner, args[0]!.Expression!);
+                p.Inner.Expr = ChildExpr(inner, args[0]!.Expression!);
             }
             Match(inner, inv.CloseParenToken);
             return Done(outer, inner);
@@ -1031,6 +1044,13 @@ namespace XSharp.Syntax.Bridge
         {
             int at = _pos;
             return Child(Bound(parent, expr), expr, at);
+        }
+
+        /// <summary>A datatype child of a lowered family that the new tree writes as an expression (the type argument of TYPEOF).</summary>
+        private XP.DatatypeContext ChildTypeFromExpr(ParserRuleContext parent, ExpressionSyntax expr)
+        {
+            int at = _pos;
+            return Child(TypeFromExpr(parent, expr), expr, at);
         }
 
         // ---------------------------------------------------------------- alias and macro

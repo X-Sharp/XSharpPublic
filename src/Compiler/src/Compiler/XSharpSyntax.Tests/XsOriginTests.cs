@@ -1328,6 +1328,101 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void Casts_Parts()
+        {
+            var tree = Bridge("FUNCTION F(o AS OBJECT, n AS INT) AS VOID\r\n? (BYTE) n, o IS STRING, o IS NOT NULL, o ASTYPE STRING, STACKALLOC <INT>{1}\r\nIF o IS NOT STRING VAR s\r\nENDIF\r\n");
+            var cast = All<XP.TypeCastContext>(tree).Single();
+            var c = cast.XsOrigin!.Red<CastExpressionSyntax>();
+            Assert.Same(cast.Type, cast.XsOrigin.Context<XP.DatatypeContext>(c.Type));
+            Assert.Same(cast.Expr, cast.XsOrigin.Context<XP.ExpressionContext>(c.Expression));
+            var checks = All<XP.TypeCheckExpressionContext>(tree).ToList();
+            Assert.Equal(4, checks.Count);
+            foreach (var t in checks)
+            {
+                var o = t.XsOrigin!;
+                if (o.Red<ExpressionSyntax>() is AsTypeExpressionSyntax at)
+                {
+                    Assert.Same(t.Op, o.Token(at.AsTypeKeyword));
+                    Assert.Same(t.Type, o.Context<XP.DatatypeContext>(at.Type));
+                    Assert.Same(t.Expr, o.Context<XP.ExpressionContext>(at.Expression));
+                    continue;
+                }
+                var ip = o.Red<IsPatternExpressionSyntax>();
+                Assert.Same(t.Op, o.Token(ip.IsKeyword));
+                Assert.Same(t.Not, o.Token(ip.NotKeyword));
+                Assert.Same(t.Null, o.Token(ip.NullKeyword));
+                Assert.Same(t.Type, t.Null != null ? null : o.Context<XP.DatatypeContext>(ip.Type!));
+                Assert.Same(t.Id, o.Token(ip.VarKeyword) != null ? o.Context<XP.VaridentifierContext>(ip.Designation) : null);
+                Assert.Same(t.Expr, o.Context<XP.ExpressionContext>(ip.Expression));
+            }
+            Assert.NotNull(checks[3].Id);
+            Assert.NotNull(checks[3].Not);
+            var sa = All<XP.StackAllocExpressionContext>(tree).Single();
+            Assert.Same(sa.Expr, sa.XsOrigin!.Context<XP.ExpressionContext>(sa.XsOrigin.Red<StackAllocExpressionSyntax>().Expression));
+        }
+
+        [Fact]
+        public void DefaultAndNull_Parts()
+        {
+            // the keyword of NULL(type) is a literal in the new tree, that of DEFAULT(type) a name
+            var tree = Bridge("FUNCTION F() AS VOID\r\n? NULL(INT), NULL(), DEFAULT(INT?), DEFAULT()\r\nRETURN\r\n");
+            var defs = All<XP.DefaultExpressionContext>(tree).ToList();
+            Assert.Equal(4, defs.Count);
+            foreach (var d in defs)
+            {
+                var (keyword, type) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationCore.TypeArgumentParts(d.XsOrigin!);
+                Assert.Same(d.Key, keyword);
+                Assert.Same(d.Type, type);
+            }
+            Assert.NotNull(defs[0].Type);
+            Assert.Null(defs[1].Type);
+        }
+
+        [Fact]
+        public void Conversions_Parts()
+        {
+            // conversion and cast calls, CHECKED, TYPEOF, SIZEOF and DEFAULT are built from the invocation node; the type of a
+            // conversion is keyed by its keyword token, that of __CastClass by the first argument's token
+            var tree = Bridge("FUNCTION F(u AS USUAL, n AS INT) AS VOID\r\n? CHECKED(n + 1), TYPEOF(INT), SIZEOF(INT), DEFAULT(INT), DEFAULT(), INT(u), PSZ(u), DWORD(_CAST, n), __CastClass(USUAL, u), PTR(INT, n)\r\n");
+            static LanguageService.CodeAnalysis.SeparatedSyntaxList<ArgumentSyntax> Args(XSharpParserRuleContext c) => c.XsOrigin!.Red<InvocationExpressionSyntax>().Arguments;
+            static LanguageService.CodeAnalysis.SyntaxToken Keyword(XSharpParserRuleContext c) => ((NameExpressionSyntax)c.XsOrigin!.Red<InvocationExpressionSyntax>().Expression).Identifier;
+            var ch = All<XP.CheckedExpressionContext>(tree).Single();
+            Assert.Same(ch.ch, ch.XsOrigin!.Token(Keyword(ch)));
+            Assert.Same(ch.Expr, ch.XsOrigin.Context<XP.ExpressionContext>(Args(ch)[0].Expression!));
+            var tof = All<XP.TypeOfExpressionContext>(tree).Single();
+            Assert.Same(tof.Type, tof.XsOrigin!.Context<XP.DatatypeContext>(Args(tof)[0].Expression!));
+            var sof = All<XP.SizeOfExpressionContext>(tree).Single();
+            Assert.Same(sof.Type, sof.XsOrigin!.Context<XP.DatatypeContext>(Args(sof)[0].Expression!));
+            var defs = All<XP.DefaultExpressionContext>(tree).ToList();
+            Assert.Equal(2, defs.Count);
+            Assert.Same(defs[0].Key, defs[0].XsOrigin!.Token(Keyword(defs[0])));
+            Assert.Same(defs[0].Type, defs[0].XsOrigin!.Context<XP.DatatypeContext>(Args(defs[0])[0].Expression!));
+            Assert.Null(defs[1].Type);
+            Assert.Equal(0, Args(defs[1]).Count);
+            var convs = All<XP.VoConversionExpressionContext>(tree).ToList();
+            Assert.Equal(2, convs.Count);
+            foreach (var v in convs)
+            {
+                var type = v.XsOrigin!.Context<XSharpParserRuleContext>(Keyword(v));
+                Assert.Same(v.Type ?? (XSharpParserRuleContext)v.XType, type);
+                Assert.Same(v.Expr, v.XsOrigin.Context<XP.ExpressionContext>(Args(v)[0].Expression!));
+            }
+            Assert.NotNull(convs[0].Type);
+            Assert.NotNull(convs[1].XType);
+            var casts = All<XP.VoCastExpressionContext>(tree).ToList();
+            Assert.Equal(2, casts.Count);
+            Assert.Same(casts[0].Type, casts[0].XsOrigin!.Context<XSharpParserRuleContext>(Keyword(casts[0])));
+            Assert.Same(casts[1].XType, casts[1].XsOrigin!.Context<XSharpParserRuleContext>(((NameExpressionSyntax)Args(casts[1])[0].Expression!).Identifier));
+            foreach (var v in casts)
+            {
+                Assert.Same(v.Expr, v.XsOrigin!.Context<XP.ExpressionContext>(Args(v)[1].Expression!));
+            }
+            var ptr = All<XP.VoCastPtrExpressionContext>(tree).Single();
+            Assert.Same(ptr.Type, ptr.XsOrigin!.Context<XP.DatatypeContext>(Args(ptr)[0].Expression!));
+            Assert.Same(ptr.Expr, ptr.XsOrigin.Context<XP.ExpressionContext>(Args(ptr)[1].Expression!));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

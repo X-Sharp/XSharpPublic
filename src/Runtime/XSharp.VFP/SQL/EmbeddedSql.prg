@@ -25,6 +25,8 @@ FUNCTION __SqlResolveName(nameSource AS STRING) AS STRING
     RETURN name
 
 FUNCTION __SqlResolveDbcInsertTarget(databaseName AS STRING, tableName AS STRING) AS STRING
+    USING VAR areaScope := SqlWorkAreaScope.Capture()
+    USING VAR previousTally := SqlDmlTally.Capture()
     VAR database := DbcManager.FindDatabaseByName(databaseName)
     IF database == NULL_OBJECT
         VAR databasePath := SqlTableFiles.ResolveDatabasePath(databaseName)

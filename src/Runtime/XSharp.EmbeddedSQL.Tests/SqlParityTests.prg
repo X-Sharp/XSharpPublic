@@ -13,6 +13,102 @@ USING XunitAssert := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS SqlParityTests
+        // VFP 9.0.7423 preserves the caller and only counts ARRAY and SELECT inserts.
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InsertState(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (id I, qty I)
+                VAR dest := RuntimeState.DataSession:CurrentWorkarea
+                CREATE CURSOR srcrows (id I, qty I)
+                INSERT INTO srcrows VALUES (7,27)
+                INSERT INTO srcrows VALUES (8,28)
+                DbGoTo(1)
+                VAR src := RuntimeState.DataSession:CurrentWorkarea
+                CREATE CURSOR callerrows (marker I)
+                INSERT INTO callerrows VALUES (42)
+                VAR caller := RuntimeState.DataSession:CurrentWorkarea
+                PRIVATE id := 5
+                PRIVATE qty := 25
+                VAR item := CreateObject("Empty")
+                AddProperty(item, "id", 6)
+                AddProperty(item, "qty", 26)
+                LOCAL batch := {{7,27},{8,28}} AS ARRAY
+                FOR VAR area := 1 TO 3
+                    DO CASE
+                    CASE area == 1
+                        SELECT destrows
+                    CASE area == 2
+                        SELECT callerrows
+                    OTHERWISE
+                        DbSelectArea(0)
+                    ENDCASE
+                    VAR original := RuntimeState.CurrentWorkarea
+                    FOR VAR mode := 1 TO 5
+                        VAR before := (INT)dest:RecCount
+                        _TALLY := 5
+                        RuntimeState.Tally := 9
+                        DO CASE
+                        CASE mode == 1
+                            INSERT INTO destrows VALUES (1,2)
+                        CASE mode == 2
+                            INSERT INTO destrows FROM MEMVAR
+                        CASE mode == 3
+                            INSERT INTO destrows FROM NAME item
+                        CASE mode == 4
+                            INSERT INTO destrows FROM ARRAY batch
+                        OTHERWISE
+                            INSERT INTO destrows SELECT * FROM srcrows
+                        ENDCASE
+                        XunitAssert.Equal(original, RuntimeState.CurrentWorkarea)
+                        XunitAssert.Equal(IIF(mode <= 3, 5, 2), (INT)_TALLY)
+                        XunitAssert.Equal(IIF(mode <= 3, 9, 2), (INT)RuntimeState.Tally)
+                        XunitAssert.Equal(before + IIF(mode <= 3, 1, 2), (INT)dest:RecCount)
+                        XunitAssert.Equal((INT)dest:RecCount, (INT)dest:RecNo)
+                        XunitAssert.Equal(1, (INT)src:RecNo)
+                        XunitAssert.Equal(1, (INT)caller:RecNo)
+                    NEXT
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD InsertOpensTargetByPath() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE diskrows FREE (id I)
+                VAR fileName := Path.Combine(SetDefault(), "diskrows.dbf")
+                DbCloseArea()
+                XunitAssert.True(File.Exists(fileName))
+                CREATE CURSOR callerrows (marker I)
+                INSERT INTO callerrows VALUES (42)
+                VAR original := RuntimeState.CurrentWorkarea
+                _TALLY := 5
+                RuntimeState.Tally := 9
+                INSERT INTO (fileName) VALUES (FieldGet(1))
+                XunitAssert.Equal(original, RuntimeState.CurrentWorkarea)
+                XunitAssert.True(Used("diskrows"))
+                TRY
+                    INSERT INTO (fileName) (bogus) VALUES (99)
+                    XunitAssert.True(FALSE, "Expected invalid INSERT column")
+                CATCH AS Error
+                    XunitAssert.Equal(original, RuntimeState.CurrentWorkarea)
+                END TRY
+                XunitAssert.Equal(5, (INT)_TALLY)
+                XunitAssert.Equal(9, (INT)RuntimeState.Tally)
+                DbCloseArea("diskrows")
+                SELECT callerrows
+                INSERT INTO (fileName) SELECT marker FROM callerrows
+                XunitAssert.Equal(original, RuntimeState.CurrentWorkarea)
+                XunitAssert.Equal(1, (INT)_TALLY)
+                XunitAssert.Equal(1, (INT)RuntimeState.Tally)
+                SELECT diskrows
+                XunitAssert.Equal(2, (INT)RecCount())
+                XunitAssert.Equal(2, (INT)RecNo())
+                XunitAssert.Equal(42, (INT)FieldGet(1))
+                DbGoTo(1)
+                XunitAssert.Equal(42, (INT)FieldGet(1))
+            }, FALSE)
+            RETURN
+
         [Theory, InlineData(FALSE, TRUE), InlineData(TRUE, TRUE), InlineData(FALSE, FALSE)];
         PUBLIC METHOD DmlReplay(disabled AS LOGIC, optimize AS LOGIC) AS VOID
             VAR lines := File.ReadAllLines(Path.Combine(AppDomain.CurrentDomain:BaseDirectory, "Vfp9Dml.tsv"))

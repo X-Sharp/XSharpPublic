@@ -14,7 +14,7 @@ USING XSharp.RDD.Enums
 BEGIN NAMESPACE XSharp.VFP
 
 // _TALLY can be assigned independently of the session's last command count.
-INTERNAL STRUCTURE SqlDmlTally
+INTERNAL STRUCTURE SqlDmlTally IMPLEMENTS System.IDisposable
     PRIVATE sessionCount AS LONG
     PRIVATE foxCount AS LONG
 
@@ -27,6 +27,10 @@ INTERNAL STRUCTURE SqlDmlTally
     INTERNAL METHOD Restore() AS VOID
         RuntimeState.Tally := SELF:sessionCount
         _TALLY := SELF:foxCount
+        RETURN
+
+    PUBLIC METHOD Dispose() AS VOID
+        SELF:Restore()
         RETURN
 END STRUCTURE
 

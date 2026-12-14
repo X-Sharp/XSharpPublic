@@ -111,7 +111,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 LOCAL item := CreateObject("Empty") AS OBJECT
                 AddProperty(item, "id", 1)
                 AddProperty(item, "qty", 20)
+                CREATE CURSOR callerrows (marker I)
+                INSERT INTO callerrows VALUES (42)
                 FOR VAR mode := 1 TO 3
+                    SELECT callerrows
+                    RuntimeState.Tally := 11
                     _TALLY := 7
                     TRY
                         DO CASE
@@ -127,6 +131,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                         XunitAssert.Equal(1884u, ex:SubCode)
                         XunitAssert.Equal(7, (INT)_TALLY)
                     END TRY
+                    XunitAssert.Equal("CALLERROWS", Alias())
+                    XunitAssert.Equal(11, (INT)RuntimeState.Tally)
                     SELECT dest
                     XunitAssert.Equal(1, (INT)RecCount())
                     XunitAssert.True(Eof())
@@ -241,6 +247,8 @@ FUNCTION CheckInsertFailure(duplicate AS INT, mode AS INT, fromArray AS LOGIC) A
         XunitAssert.Equal(1884u, ex:SubCode)
         XunitAssert.Equal(IIF(fromArray, duplicate, duplicate - 1), (INT)_TALLY)
     END TRY
+    XunitAssert.Equal("SRCROWS", Alias())
+    XunitAssert.Equal(IIF(fromArray, duplicate, duplicate - 1), (INT)RuntimeState.Tally)
     XunitAssert.Equal(IIF(mode > 0, 1, 0), TxnLevel())
     SELECT dstrows
     XunitAssert.Equal(duplicate, (INT)RecCount())
@@ -382,6 +390,7 @@ FUNCTION CheckCascadeFailure(mode AS INT, transactional AS LOGIC) AS VOID
     IF transactional
         BEGIN TRANSACTION
     ENDIF
+    _TALLY := 7
     TRY
         DO CASE
         CASE mode == 0
@@ -394,7 +403,7 @@ FUNCTION CheckCascadeFailure(mode AS INT, transactional AS LOGIC) AS VOID
         XunitAssert.True(FALSE, "Expected downstream restriction")
     CATCH ex AS Error
         XunitAssert.Contains("restrict", ex:Message)
-        XunitAssert.Equal(1, (INT)_TALLY)
+        XunitAssert.Equal(7, (INT)_TALLY)
     END TRY
     SELECT masters
     XunitAssert.Equal(2, (INT)RecNo())

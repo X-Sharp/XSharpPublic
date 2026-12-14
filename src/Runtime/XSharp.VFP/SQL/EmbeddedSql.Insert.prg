@@ -191,16 +191,16 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         IF rowCount > 0
             VAR values := OBJECT[]{resultColumnCount}
             // Memo and binary columns can also arrive as strings. Keep the projected type for batch conversions.
-            VAR sourceTypes := DbFieldType[]{resultColumnCount}
+            VAR sourceFields := RddFieldInfo[]{resultColumnCount}
             FOR LOCAL col := 1 AS INT TO resultColumnCount
-                sourceTypes[col] := resultRdd:GetField(col):FieldType
+                sourceFields[col] := resultRdd:GetField(col)
             NEXT
             SqlWorkarea.GoTopChecked(resultRdd)
             FOR LOCAL rowIndex := 1 AS LONG TO rowCount
                 FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
                     // INSERT SELECT rejects NULL before the append reserves AUTOINC values.
                     VAR fieldInfo := columns[columnIndex]:Value
-                    VAR value := FoxEmbeddedSQL.BatchInsertValue(fieldInfo, USUAL{resultRdd:GetValue(columnIndex)}, sourceTypes[columnIndex])
+                    VAR value := FoxEmbeddedSQL.BatchInsertValue(fieldInfo, USUAL{resultRdd:GetValue(columnIndex)}, sourceFields[columnIndex])
                     values[columnIndex] := FoxEmbeddedSQL.CheckInsertNull(fieldInfo, value)
                 NEXT
 
@@ -419,12 +419,23 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN value
 
     INTERNAL STATIC METHOD BatchInsertValue(fieldInfo AS RddFieldInfo, value AS USUAL, ;
-            sourceType := DbFieldType.Unknown AS DbFieldType) AS OBJECT
+            source := NULL AS RddFieldInfo) AS OBJECT
         IF value:IsNull .OR. IsNil(value)
             RETURN NULL
         ENDIF
+        VAR sourceType := IIF(source == NULL, DbFieldType.Unknown, source:FieldType)
         VAR target := fieldInfo:FieldType
         SWITCH target
+        CASE DbFieldType.Character
+        CASE DbFieldType.VarChar
+            SWITCH sourceType
+            CASE DbFieldType.Integer
+            CASE DbFieldType.Number
+            CASE DbFieldType.Float
+            CASE DbFieldType.Double
+                VAR width := IIF(fieldInfo:IsUnicode, fieldInfo:Length / 2, fieldInfo:Length)
+                RETURN VfpNumericText.Format((REAL8)value, (INT)width, source:Decimals)
+            END SWITCH
         CASE DbFieldType.Logic
             IF value:IsLogic
                 RETURN (LOGIC)value

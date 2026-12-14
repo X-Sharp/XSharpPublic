@@ -431,6 +431,72 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InsertNumericText(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR oldPoint := SetDecimalSep((DWORD)c'.')
+                TRY
+                    CREATE CURSOR feed (k I, qty N(12,4), price F(10,3), dbl B(4), missing I NULL)
+                    INSERT INTO feed VALUES (12345678, 12.3456, -1.265, 0.125, .NULL.)
+                    INSERT INTO feed VALUES (-12345678, 9.9999, 0, -0.125, 7)
+                    CREATE CURSOR labels (smallval C(3), sci C(6), wide V(7), rounded C(5), carry C(4), ;
+                        fraction V(3), tiny C(2), signedval C(5), fullval V(9), opt C(2) NULL, projected C(8))
+                    FOR VAR mode := 1 TO 2
+                        VAR point := IIF(mode == 1, ".", ",")
+                        Set(Set.Point, point)
+                        INSERT INTO labels SELECT k,k,k,qty,qty,dbl,dbl,price,qty,missing,CAST(qty AS N(10,2)) FROM feed ORDER BY k DESC
+                        XunitAssert.Equal(2, (INT)_TALLY)
+                        XunitAssert.Equal(2, (INT)RuntimeState.Tally)
+                        DbSelectArea("labels")
+                        DbGoTo(mode * 2 - 1)
+                        XunitAssert.Equal("***", (STRING)FieldGet(1))
+                        XunitAssert.Equal(" 1" + point + "E+7", (STRING)FieldGet(2))
+                        XunitAssert.Equal(" 1" + point + "2E+7", (STRING)FieldGet(3))
+                        XunitAssert.Equal("12" + point + "35", (STRING)FieldGet(4))
+                        XunitAssert.Equal("12" + point + "3", (STRING)FieldGet(5))
+                        XunitAssert.Equal(point + "13", (STRING)FieldGet(6))
+                        XunitAssert.Equal(point + "1", (STRING)FieldGet(7))
+                        XunitAssert.Equal("-1" + point + "27", (STRING)FieldGet(8))
+                        XunitAssert.Equal("  12" + point + "3456", (STRING)FieldGet(9))
+                        XunitAssert.True(IsNull(FieldGet(10)))
+                        XunitAssert.Equal("   12" + point + "35", (STRING)FieldGet(11))
+                        DbSkip()
+                        XunitAssert.Equal("-1" + point + "2E+7", (STRING)FieldGet(3))
+                        XunitAssert.Equal("10" + point + "00", (STRING)FieldGet(4))
+                        XunitAssert.Equal("10" + point + "0", (STRING)FieldGet(5))
+                        XunitAssert.Equal("-" + point + "1", (STRING)FieldGet(6))
+                        XunitAssert.Equal(" 0", (STRING)FieldGet(7))
+                        XunitAssert.Equal("0" + point + "000", (STRING)FieldGet(8))
+                        XunitAssert.Equal(" 7", (STRING)FieldGet(10))
+                    NEXT
+                FINALLY
+                    SetDecimalSep(oldPoint)
+                END TRY
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData("DBFVFP"), InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+        PUBLIC METHOD InsertNumericTextDrivers(driver AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR feed (k I, qty I NULL)
+                INSERT INTO feed VALUES (1, 42)
+                INSERT INTO feed VALUES (2, 12345)
+                INSERT INTO feed VALUES (3, .NULL.)
+                XunitAssert.True(DbCreate("labels.dbf", {{"txt","C",3,0}}, driver, TRUE, "labels"))
+                VAR failure := XunitAssert.ThrowsAny<Error>({ =>
+                    INSERT INTO labels SELECT qty FROM feed ORDER BY k
+                })
+                XunitAssert.Equal(1581u, failure:SubCode)
+                XunitAssert.Equal(2, (INT)_TALLY)
+                XunitAssert.Equal(2, (INT)RuntimeState.Tally)
+                XunitAssert.Equal(2, (INT)RecCount())
+                DbGoTop()
+                XunitAssert.Equal(" 42", (STRING)FieldGet(1))
+                DbSkip()
+                XunitAssert.Equal("***", (STRING)FieldGet(1))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD BatchDateText(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => CheckDateText() }, disabled)
             RETURN

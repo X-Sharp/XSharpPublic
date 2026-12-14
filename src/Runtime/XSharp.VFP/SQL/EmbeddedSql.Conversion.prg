@@ -18,6 +18,40 @@ USING System.Linq
 USING System.Text.RegularExpressions
 BEGIN NAMESPACE XSharp.VFP
 
+INTERNAL STATIC CLASS VfpNumericText
+    INTERNAL STATIC METHOD Format(number AS REAL8, width AS INT, scale AS INT) AS STRING
+        VAR point := (CHAR)RuntimeState.DecimalSep
+        VAR magnitude := Math.Abs(number)
+        IF magnitude < 1.0E19
+            // Round the original value at each precision, since a carry can consume another digit.
+            FOR LOCAL places := Math.Min(scale, width - 1) AS INT DOWNTO 0
+                VAR pattern := IIF(places == 0, "0", "0." + STRING{c'0', places})
+                VAR digits := magnitude:ToString(pattern, CultureInfo.InvariantCulture)
+                VAR negative := number < 0 .AND. digits:Trim(c'0', c'.'):Length != 0
+                VAR space := width - IIF(negative, 1, 0)
+                IF digits:Length == space + 1 .AND. digits:StartsWith("0.", StringComparison.Ordinal)
+                    digits := digits:Substring(1)
+                ENDIF
+                IF digits:Length <= space
+                    RETURN (IIF(negative, "-", "") + digits:Replace(c'.', point)):PadLeft(width)
+                ENDIF
+            NEXT
+        ENDIF
+
+        // Scientific output reserves a sign and a point, truncating the mantissa to fit.
+        VAR scientific := magnitude:ToString("E14", CultureInfo.InvariantCulture)
+        VAR marker := scientific:IndexOf(c'E')
+        IF marker > 0
+            VAR suffix := "E+" + scientific:Substring(marker + 2):TrimStart(c'0')
+            VAR placesLeft := width - suffix:Length - 3
+            IF placesLeft >= 0
+                RETURN IIF(number < 0, "-", " ") + scientific:Substring(0, 1) + point:ToString() + ;
+                    scientific:Substring(2, Math.Min(placesLeft, 14)):PadRight(placesLeft, c'0') + suffix
+            ENDIF
+        ENDIF
+        RETURN STRING{c'*', width}
+END CLASS
+
 PARTIAL STATIC CLASS FoxEmbeddedSQL
     // Batch INSERT uses SET DATE. CToT and the general conversion helper also try other date orders.
     PRIVATE STATIC INITONLY insertDatePattern := Regex{ ;

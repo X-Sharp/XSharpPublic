@@ -95,6 +95,14 @@ available. FROM ARRAY clears FOUND() and consumes that value.
 If the target is empty, X# keeps both BOF() and EOF() true after this
 error. VFP 9 clears BOF().
 
+For Character and Varchar targets, `INSERT SELECT` right-aligns Integer,
+Numeric, Float and Double values. It uses the projected decimal places
+and `SET POINT`, reducing precision as needed to fit the field. For example,
+with a decimal point, 12.3456 becomes `12.35` in C(5). If the whole number
+cannot fit, the result uses scientific notation when space permits or fills
+the field with asterisks. In C(3), 12345 becomes `***` and the row still
+counts toward `_TALLY`. Currency and `FROM ARRAY` use separate conversions.
+
 Logical fields preserve Logical values. Character and Varchar values are
 true only when the first character is uppercase `T` or `Y`. Leading spaces,
 lowercase `yes` and the text `.T.` all produce false. Other non-NULL inputs,

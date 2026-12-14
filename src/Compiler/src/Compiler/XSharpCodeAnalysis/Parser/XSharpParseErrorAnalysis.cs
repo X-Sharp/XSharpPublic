@@ -1369,17 +1369,44 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         // we may want to produce an error here in the future
         public override void ExitPropertyParameterList([NotNull] XSharpParser.PropertyParameterListContext context)
         {
-            if (context.L.Type == XSharpLexer.LPAREN && context._Params.Count > 0)
+            if (context.XsOrigin is { } o)
             {
-                _parseErrors.Add(new ParseErrorData(context.L, ErrorCode.WRN_PropertyParametersBrackets));
+                var list = o.Red<XS.BaseParameterListSyntax>();
+                var open = list is XS.BracketedParameterListSyntax bracketed ? bracketed.OpenBracketToken : ((XS.ParameterListSyntax)list).OpenParenToken;
+                CheckPropertyParameterList(o.Token(open), list.Parameters.Count);
+                return;
+            }
+            CheckPropertyParameterList(context.L, context._Params.Count);
+        }
+
+        private void CheckPropertyParameterList(IToken open, int count)
+        {
+            if (open.Type == XSharpLexer.LPAREN && count > 0)
+            {
+                _parseErrors.Add(new ParseErrorData(open, ErrorCode.WRN_PropertyParametersBrackets));
             }
         }
 
         public override void ExitProperty([NotNull] XSharpParser.PropertyContext context)
         {
-            var isInInterface = context.isInInterface();
-            var isExtern = context.Modifiers?.EXTERN().Length > 0;
-            var isAbstract = context.Modifiers?.ABSTRACT().Length > 0;
+            if (context.XsOrigin is { } o)
+            {
+                var p = o.Red<XS.PropertyDeclarationSyntax>();
+                var auto = o.Token(p.AutoKeyword);
+                var lineAccessors = new List<(XSharpParser.PropertyLineAccessorContext, bool)>();
+                if (auto == null)
+                {
+                    foreach (var a in p.LineAccessors)
+                    {
+                        lineAccessors.Add((o.Context<XSharpParser.PropertyLineAccessorContext>(a), a.Expressions.Count == 0));
+                    }
+                }
+                // a single line accessor has an expression or an expression list, never both: only AUTO and multi line properties have a body
+                CheckProperty(context, p.Modifiers.Count > 0 ? ModifierTokens(o, p.Modifiers) : null,
+                    p.Modifiers.Count > 0 ? o.Own<XSharpParser.MemberModifiersContext>(XsRole.Modifiers) : null,
+                    auto != null || p.LineAccessors.Count == 0, p.ParameterList?.Parameters.Count ?? 0, lineAccessors, auto);
+                return;
+            }
             bool HasBody = (context.Auto != null || context.Multi != null);
             if (!HasBody)
             {
@@ -1391,6 +1418,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                 }
             }
+            var accessors = new List<(XSharpParser.PropertyLineAccessorContext, bool)>();
+            foreach (var acc in context._LineAccessors)
+            {
+                accessors.Add((acc, acc.Expr == null && acc.ExprList == null));
+            }
+            CheckProperty(context, context.Modifiers?._Tokens, context.Modifiers, HasBody, context.ParamList?._Params.Count ?? 0, accessors, context.Auto);
+        }
+
+        /// <param name="lineAccessors">The single line accessors, each with whether it is empty (no expression).</param>
+        private void CheckProperty(XSharpParser.PropertyContext context, IList<IToken> modifierTokens, XSharpParser.MemberModifiersContext modifiers,
+            bool HasBody, int paramCount, IList<(XSharpParser.PropertyLineAccessorContext Accessor, bool Empty)> lineAccessors, IToken auto)
+        {
+            var isInInterface = context.isInInterface();
+            var isExtern = HasToken(modifierTokens, XSharpLexer.EXTERN);
+            var isAbstract = HasToken(modifierTokens, XSharpLexer.ABSTRACT);
             if (HasBody)
             {
                 //if (isInInterface)
@@ -1409,33 +1451,45 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
             if (isAbstract && isExtern)
             {
-                _parseErrors.Add(new ParseErrorData(context.Modifiers, ErrorCode.ERR_AbstractAndExtern));
+                _parseErrors.Add(new ParseErrorData(modifiers, ErrorCode.ERR_AbstractAndExtern));
             }
-            if (!isAbstract && !isExtern && !isInInterface && context.ParamList?._Params.Count > 0)
+            if (!isAbstract && !isExtern && !isInInterface && paramCount > 0)
             {
-                if (context?._LineAccessors.Count != 0)
+                if (lineAccessors.Count != 0)
                 {
-                    foreach (var acc in context._LineAccessors)
+                    foreach (var (acc, empty) in lineAccessors)
                     {
-                        if (acc.Expr == null && acc.ExprList == null)
+                        if (empty)
                         {
                             _parseErrors.Add(new ParseErrorData(acc, ErrorCode.ERR_AutoPropertyParameters));
                         }
                     }
                 }
-                else if (context.Auto != null)
+                else if (auto != null)
                 {
-                    _parseErrors.Add(new ParseErrorData(context.Auto, ErrorCode.ERR_AutoPropertyParameters));
+                    _parseErrors.Add(new ParseErrorData(auto, ErrorCode.ERR_AutoPropertyParameters));
                 }
             }
         }
 
         public override void ExitPropertyAccessor([NotNull] XSharpParser.PropertyAccessorContext context)
         {
-            CheckExpressionBodyStatements(context.ExpressionBody, context.StmtBlk);
-            if (context.Key2 != null && context.Key2.Type != context.Key.Type)
+            if (context.XsOrigin is { } o)
             {
-                _parseErrors.Add(new ParseErrorData(context.Key2, ErrorCode.ERR_UnExpectedExpected, context.Key2.Text, context.Key.Text));
+                var a = o.Red<XS.AccessorDeclarationSyntax>();
+                CheckPropertyAccessor(a.ExpressionBody != null ? o.Context<XSharpParser.ExpressionContext>(a.ExpressionBody.Expression) : null,
+                    a.Body != null ? Block(o, a.Body) : null, o.Token(a.Keyword), a.End != null ? o.Token(a.End.TrailingToken) : null);
+                return;
+            }
+            CheckPropertyAccessor(context.ExpressionBody, context.StmtBlk, context.Key, context.Key2);
+        }
+
+        private void CheckPropertyAccessor(XSharpParser.ExpressionContext expressionBody, XSharpParser.StatementBlockContext stmtBlk, IToken key, IToken key2)
+        {
+            CheckExpressionBodyStatements(expressionBody, stmtBlk);
+            if (key2 != null && key2.Type != key.Type)
+            {
+                _parseErrors.Add(new ParseErrorData(key2, ErrorCode.ERR_UnExpectedExpected, key2.Text, key.Text));
 
             }
         }

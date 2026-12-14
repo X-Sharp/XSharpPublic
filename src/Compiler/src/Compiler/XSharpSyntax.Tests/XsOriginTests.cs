@@ -837,6 +837,70 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void Property_Parts()
+        {
+            var root = Bridge(
+                "CLASS C\r\n" +
+                "[System.Obsolete];\r\nPROTECTED PROPERTY A AS INT AUTO PRIVATE SET := 1\r\n" +
+                "PROPERTY L AS INT GET _v SET _v := value, _w := value\r\n" +
+                "PROPERTY SELF[i AS INT, j AS INT] AS INT\r\nGET => i\r\nPRIVATE SET\r\n_v := value\r\nEND SET\r\nEND PROPERTY\r\n" +
+                "END CLASS\r\n");
+            var props = All<XP.PropertyContext>(root).ToList();
+
+            var auto = props[0];
+            var oa = auto.XsOrigin!;
+            var pa = oa.Red<PropertyDeclarationSyntax>();
+            Assert.Same(auto, ((XP.ClspropertyContext)auto.Parent).XsOrigin!.Own<XP.PropertyContext>(XsRole.Node));
+            Assert.Same(auto.P, oa.Token(pa.PropertyKeyword));
+            Assert.Same(auto.Attributes, oa.Attributes<XP.AttributesContext>(pa.AttributeLists));
+            Assert.Same(auto.Modifiers, oa.Own<XP.MemberModifiersContext>(XsRole.Modifiers));
+            Assert.Same(auto.Id, oa.Context<XP.IdentifierContext>(pa.Identifier));
+            Assert.Same(auto.Type, oa.Context<XP.DatatypeContext>(pa.Type!));
+            Assert.Same(auto.Auto, oa.Token(pa.AutoKeyword));
+            Assert.Same(auto.Initializer, oa.Context<XP.ExpressionContext>(pa.Initializer!));
+            Assert.Same(auto.end, oa.Token(pa.Eos));
+            var aa = auto._AutoAccessors[0];
+            Assert.Same(aa, oa.Context<XP.PropertyAutoAccessorContext>(pa.LineAccessors[0]));
+            Assert.Same(aa.Modifiers, aa.XsOrigin!.Own<XP.AccessorModifiersContext>(XsRole.Modifiers));
+
+            var line = props[1];
+            var ol = line.XsOrigin!;
+            var pl = ol.Red<PropertyDeclarationSyntax>();
+            Assert.Equal(2, line._LineAccessors.Count);
+            var get = line._LineAccessors[0];
+            Assert.Same(get, ol.Context<XP.PropertyLineAccessorContext>(pl.LineAccessors[0]));
+            var og = get.XsOrigin!;
+            // a GET line accessor has one expression, the other keys an expression list
+            Assert.Same(get.Expr, og.Context<XP.ExpressionContext>(og.Red<AccessorDeclarationSyntax>().Expressions[0]!));
+            var set = line._LineAccessors[1];
+            Assert.Same(set.ExprList, set.XsOrigin!.Own<XP.ExpressionListContext>(XsRole.ExpressionList));
+            Assert.Equal(2, set.ExprList._Exprs.Count);
+
+            var indexer = props[2];
+            var oi = indexer.XsOrigin!;
+            var pi = oi.Red<PropertyDeclarationSyntax>();
+            Assert.NotNull(indexer.Self);
+            Assert.Same(indexer.Self, oi.Token(pi.Identifier));
+            Assert.Same(indexer.ParamList, oi.Context<XP.PropertyParameterListContext>(pi.ParameterList!));
+            var opl = indexer.ParamList.XsOrigin!;
+            Assert.Same(indexer.ParamList._Params[1], opl.Context<XP.ParameterContext>(opl.Red<BaseParameterListSyntax>().Parameters[1]));
+            Assert.Same(indexer.Multi, oi.Context<XP.EosContext>(pi.Eos));
+            Assert.Equal(2, indexer._Accessors.Count);
+            var getter = indexer._Accessors[0];
+            var ogt = getter.XsOrigin!;
+            Assert.Same(getter, oi.Context<XP.PropertyAccessorContext>(pi.Accessors[0]));
+            Assert.Same(getter.ExpressionBody, ogt.Context<XP.ExpressionContext>(ogt.Red<AccessorDeclarationSyntax>().ExpressionBody!.Expression));
+            Assert.Same(getter.end, ogt.Context<XP.EosContext>(ogt.Red<AccessorDeclarationSyntax>().Eos));
+            var setter = indexer._Accessors[1];
+            var ost = setter.XsOrigin!;
+            var ast = ost.Red<AccessorDeclarationSyntax>();
+            Assert.Same(setter.Modifiers, ost.Own<XP.AccessorModifiersContext>(XsRole.Modifiers));
+            Assert.Same(setter.StmtBlk, ost.Context<XP.StatementBlockContext>(ast.Body!));
+            // the last end of statement: after END SET
+            Assert.Same(setter.end, ost.Context<XP.EosContext>(ast.End!.Eos));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

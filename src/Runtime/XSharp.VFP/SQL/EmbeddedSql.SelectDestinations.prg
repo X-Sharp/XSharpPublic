@@ -142,7 +142,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     alternatePath := registeredPath
                 ENDIF
             ENDIF
-            SqlDatabaseAdapter.CheckRegistration(tablePath, existingDbcTable)
+            DbTableFileSwap.CheckRegistration(tablePath, existingDbcTable)
 
             VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
             SqlWorkarea.SelectAreaFast(cursorRdd:Area)

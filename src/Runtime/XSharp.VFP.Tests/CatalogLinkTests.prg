@@ -9,6 +9,65 @@ USING XunitAssert := Xunit.Assert
 BEGIN NAMESPACE XSharp.VFP.Tests
     [Trait("Suite", "EmbeddedSQL")];
     PUBLIC CLASS CatalogLinkTests
+        [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE)];
+        [InlineData(FALSE, TRUE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD RemoveTableFiles(memo AS LOGIC, indexed AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRiCatalog()
+                IF memo
+                    CREATE TABLE ownedrows (id I, body M)
+                    INSERT INTO ownedrows VALUES (7, "memo")
+                ELSE
+                    CREATE TABLE ownedrows (id I)
+                    INSERT INTO ownedrows VALUES (7)
+                ENDIF
+                IF indexed
+                    INDEX ON id TAG id
+                ENDIF
+                VAR fileName := (STRING)DbInfo(DBI_FULLPATH)
+                VAR memoPath := System.IO.Path.ChangeExtension(fileName, ".fpt")
+                VAR indexPath := System.IO.Path.ChangeExtension(fileName, ".cdx")
+                XunitAssert.Equal(memo, System.IO.File.Exists(memoPath))
+                XunitAssert.Equal(indexed, System.IO.File.Exists(indexPath))
+                USE IN ownedrows
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", fileName, "openone", TRUE, FALSE))
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", fileName, "opentwo", TRUE, TRUE))
+                CREATE CURSOR keeper (id I)
+                IF indexed
+                    REMOVE TABLE ownedrows RECYCLE
+                ELSE
+                    REMOVE TABLE ownedrows DELETE
+                ENDIF
+                XunitAssert.True(Used("keeper"))
+                XunitAssert.False(Used("openone"))
+                XunitAssert.False(Used("opentwo"))
+                XunitAssert.Null(DbcManager.ActiveDatabase:FindTable("ownedrows"))
+                XunitAssert.False(System.IO.File.Exists(fileName))
+                XunitAssert.False(System.IO.File.Exists(memoPath))
+                XunitAssert.False(System.IO.File.Exists(indexPath))
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD MissingRemovalTarget() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRiCatalog()
+                CREATE TABLE lostrows (id I)
+                VAR fileName := (STRING)DbInfo(DBI_FULLPATH)
+                USE IN lostrows
+                System.IO.File.Move(fileName, fileName + ".held")
+                VAR stray := System.IO.Path.ChangeExtension(fileName, ".fpt")
+                System.IO.File.WriteAllText(stray, "unrelated")
+                XunitAssert.False(__VFPRemoveTable("lostrows", TRUE, FALSE))
+                XunitAssert.Equal("unrelated", System.IO.File.ReadAllText(stray))
+                XunitAssert.NotNull(DbcManager.ActiveDatabase:FindTable("lostrows"))
+                RuntimeState.LastRddError := NULL
+                System.IO.File.Move(stray, stray + ".held")
+                XunitAssert.True(__VFPRemoveTable("lostrows", TRUE, FALSE))
+                XunitAssert.Null(DbcManager.ActiveDatabase:FindTable("lostrows"))
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD AddAndDetach() AS VOID
             RunInEmbeddedSqlScope({ =>

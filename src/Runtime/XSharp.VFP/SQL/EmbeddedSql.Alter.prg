@@ -43,7 +43,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF table == NULL
                 THROW Error{"Invalid ALTER TABLE command"}
             ENDIF
-            IF !SqlDatabaseAdapter.OpenTable(table:Name, FALSE, OUT targetAlias, OUT opened)
+            IF !SqlDatabaseAdapter.OpenTable(table:Name, FALSE, OUT targetAlias, OUT opened, TRUE)
                 THROW Error{"Table " + table:Name + " not found"}
             ENDIF
 
@@ -70,11 +70,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                (change:Key:Primary .OR. change:Key:ParentTable != NULL)
                 THROW CreateKeyError(1580u, "Feature requires a database table")
             ENDIF
-            VAR registration := IIF(String.IsNullOrEmpty(linkedDbc), NULL, SqlDatabaseAdapter.FindRegistrationByPath(DbcManager.ActiveDatabase, (STRING)oRdd:Info(DBI_FULLPATH, NULL)))
+            VAR registration := IIF(String.IsNullOrEmpty(linkedDbc), NULL, DbTableFileSwap.FindRegistrationByPath(DbcManager.ActiveDatabase, (STRING)oRdd:Info(DBI_FULLPATH, NULL)))
             IF !String.IsNullOrEmpty(linkedDbc) .AND. registration == NULL
                 THROW Error{"Missing database registration for " + table:Name}
             ENDIF
-            SqlDatabaseAdapter.CheckRegistration((STRING)oRdd:Info(DBI_FULLPATH, NULL), registration)
+            DbTableFileSwap.CheckRegistration((STRING)oRdd:Info(DBI_FULLPATH, NULL), registration)
             IF registration != NULL
                 registration:GetData()
                 IF table:Mode == FoxAlterMode.AlterColumn
@@ -279,6 +279,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             FINALLY
                 CloseMutationArea(tempAlias, fileSwap:NewFile)
             END TRY
+            fileSwap:SyncStagedIndex()
         ENDIF
         RETURN
 
@@ -299,7 +300,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             END TRY
 
             VAR database := DbcManager.ActiveDatabase
-            VAR registered := SqlDatabaseAdapter.FindRegistrationByPath(database, oldFile)
+            VAR registered := DbTableFileSwap.FindRegistrationByPath(database, oldFile)
             IF registered == NULL
                 THROW Error{"Could not find registration for altered table " + table:Name}
             ENDIF

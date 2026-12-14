@@ -40,7 +40,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 freePath := SqlTableFiles.ResolveTablePath(trimmed)
             ENDIF
             IF explicitPath .OR. dbcTable == NULL
-                dbcTable := SqlDatabaseAdapter.FindRegistrationByPath(activeDbc, freePath)
+                dbcTable := DbTableFileSwap.FindRegistrationByPath(activeDbc, freePath)
             ENDIF
             IF dbcTable != NULL_OBJECT
                 DbTransactionManager.ThrowIfInTransaction("DROP TABLE")
@@ -49,7 +49,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     THROW CreateKeyError(1577u, "Table " + dbcTable:ObjectName + " is referenced in a relation.")
                 ENDIF
                 LOCAL dbcPath := DbcManager.ResolveTablePath(activeDbc, dbcTable, trimmed) AS STRING
-                DropTableFiles(dbcPath, dbcTable, areaScope)
+                DropTableFiles(dbcPath, dbcTable)
                 RETURN TRUE
             ENDIF
 
@@ -58,55 +58,22 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 THROW CreateKeyError(1u, "Could not drop table: " + sTable)
             ENDIF
             SqlDatabaseAdapter.ThrowIfTargetInTransaction("DROP TABLE", NULL_OBJECT, freePath, tableAlias)
-            DropTableFiles(freePath, NULL, areaScope)
+            DropTableFiles(freePath, NULL)
             RETURN TRUE
         FINALLY
             areaScope:Restore()
         END TRY
 
-    // Keep the entire file set reserved through catalog removal and the backup moves.
-    PRIVATE STATIC METHOD DropTableFiles(dbfPath AS STRING, linked AS DbcTable, areaScope AS SqlWorkAreaScope) AS VOID
+    PRIVATE STATIC METHOD DropTableFiles(dbfPath AS STRING, linked AS DbcTable) AS VOID
         dbfPath := Path.GetFullPath(dbfPath)
         DbSchemaChange.CheckPending(dbfPath)
-        VAR swap := SqlTableFileSwap{dbfPath, ".fpt", SqlTemporaryNames.NewToken(), "_SQLDROP"}
-        VAR closed := List<Action>{}
         TRY
-            SqlDatabaseAdapter.CheckRegistration(dbfPath, linked)
-            FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
-                VAR rdd := RuntimeState.Workareas:GetRDD(area)
-                IF rdd != NULL .AND. String.Equals((STRING)rdd:Info(DBI_FULLPATH, NULL), dbfPath, StringComparison.OrdinalIgnoreCase)
-                    IF rdd:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR temporary .AND. temporary
-                        THROW Error{"Cannot DROP TABLE on a temporary cursor: " + rdd:Alias}
-                    ENDIF
-                    SuspendTrackedArea(rdd, closed)
-                ENDIF
-            NEXT
-            swap:Prepare(IIF(linked == NULL, NULL, DbcManager.ActiveDatabase))
-            BEGIN USING VAR dbf := ReserveDropFile(dbfPath)
-                USING VAR memo := ReserveDropFile(swap:OldMemo)
-                USING VAR index := ReserveDropFile(swap:OldCdx)
-                IF linked == NULL
-                    swap:BackupOriginals()
-                ELSE
-                    DbcManager.RemoveTableRegistration(DbcManager.ActiveDatabase, linked, { => swap:BackupOriginals() })
-                ENDIF
-            END USING
-            swap:CommitBackups()
-        CATCH failure AS Exception
-            RecoverTableMutation("DROP TABLE", failure, swap, "", "", FALSE, NULL, areaScope, closed)
-            IF failure IS IOException VAR io .AND. _AND(io:HResult, 65535) == 32
-                THROW CreateKeyError(1705u, "File access is denied: " + dbfPath)
-            ENDIF
-            THROW
+            VAR swap := SqlTableFileSwap{dbfPath, ".fpt", SqlTemporaryNames.NewToken(), "_SQLDROP"}
+            swap:Drop(IIF(linked == NULL, NULL, DbcManager.ActiveDatabase), linked)
+        CATCH failure AS IOException WHEN _AND(failure:HResult, 65535) == 32
+            THROW CreateKeyError(1705u, "File access is denied: " + dbfPath)
         END TRY
         RETURN
-
-    PRIVATE STATIC METHOD ReserveDropFile(fileName AS STRING) AS FileStream
-        IF DbSchemaChange.Enabled .OR. !File.Exists(fileName)
-            RETURN NULL
-        ENDIF
-        RETURN FileStream{fileName, FileMode.Open, FileAccess.Read, FileShare.Delete}
-
 END CLASS
 
 END NAMESPACE

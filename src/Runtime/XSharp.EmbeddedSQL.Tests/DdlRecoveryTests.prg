@@ -72,6 +72,27 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             XunitAssert.Equal(73, worker:Finish())
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD AlterPreservesStructuralIndexFlag(durable AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(FALSE)
+                DbTransactionManager.TransactionDurability := durable
+                TRY
+                    ALTER TABLE ddlrows ADD COLUMN extra I
+                    CLOSE TABLES
+                    VAR target := Path.Combine(SetDefault(), "ddlrows.dbf")
+                    VAR indexFile := Path.ChangeExtension(target, ".cdx")
+                    XunitAssert.True(File.Exists(indexFile))
+                    DbTableFileSwap.CheckCompanions(target)
+                    DROP TABLE ddlrows
+                    XunitAssert.False(File.Exists(indexFile))
+                    XunitAssert.False(File.Exists(target))
+                FINALLY
+                    DbTransactionManager.TransactionDurability := FALSE
+                END TRY
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD RetryBlockedSchemaRestoration() AS VOID
             RunInEmbeddedSqlScope({ =>
@@ -679,6 +700,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 USE IN ddlrows
                 VAR original := File.ReadAllBytes(fileName)
                 XunitAssert.False(DbcManager.RemoveTable("ddlrows", FALSE, FALSE))
+                RuntimeState.LastRddError := NULL
+                XunitAssert.False(DbcManager.RemoveTable("ddlrows", TRUE, FALSE))
                 XunitAssert.Same(owner, DbcManager.ActiveDatabase)
                 XunitAssert.NotNull(owner:FindTable("ddlrows"))
                 XunitAssert.Equal(original, File.ReadAllBytes(fileName))
@@ -800,6 +823,148 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 XunitAssert.Equal(4, (INT)FCount())
                 XunitAssert.Equal(IIF(transient, 0, 1), Directory.GetFiles(SetDefault(), "_SQLBAK*"):Length)
                 XunitAssert.True(Seek(1, "ddlrows", "id"))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD RemovalConflictingFile(late AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateRiCatalog()
+                CREATE TABLE ddlrows (id I)
+                INSERT INTO ddlrows VALUES (7)
+                VAR fileName := (STRING)DbInfo(DBI_FULLPATH)
+                VAR stray := Path.ChangeExtension(fileName, ".fpt")
+                TRY
+                    IF late
+                        USE IN ddlrows
+                        Install({ op, target =>
+                            IF op == "backup.done" .AND. target:EndsWith(".dbf", StringComparison.OrdinalIgnoreCase)
+                                File.WriteAllText(stray, "unrelated")
+                            ENDIF
+                        })
+                    ELSE
+                        File.WriteAllText(stray, "unrelated")
+                    ENDIF
+                    XunitAssert.False(DbcManager.RemoveTable("ddlrows", TRUE, FALSE))
+                FINALLY
+                    Install(NULL)
+                    RuntimeState.LastRddError := NULL
+                END TRY
+                XunitAssert.Equal(!late, Used("ddlrows"))
+                XunitAssert.Equal("unrelated", File.ReadAllText(stray))
+                XunitAssert.True(File.Exists(fileName))
+                XunitAssert.NotNull(DbcManager.ActiveDatabase:FindTable("ddlrows"))
+                XunitAssert.Empty(Directory.GetFiles(SetDefault(), "_SQLBAK*"))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("drop"), InlineData("remove"), InlineData("create"), InlineData("alter"), InlineData("select")];
+        PUBLIC METHOD UnclaimedCompanions(command AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                IF command == "remove"
+                    CreateRiCatalog()
+                    CREATE TABLE ddlrows (id I)
+                ELSE
+                    CREATE TABLE ddlrows FREE (id I)
+                ENDIF
+                INSERT INTO ddlrows VALUES (7)
+                VAR fileName := (STRING)DbInfo(DBI_FULLPATH)
+                USE IN ddlrows
+                VAR original := Convert.ToBase64String(File.ReadAllBytes(fileName))
+                CREATE CURSOR srcrows (id I)
+                INSERT INTO srcrows VALUES (9)
+                FOREACH VAR ext IN <STRING>{".fpt", ".cdx"}
+                    VAR stray := Path.ChangeExtension(fileName, ext)
+                    File.WriteAllText(stray, "unrelated")
+                    TRY
+                        FOREACH VAR durable IN <LOGIC>{FALSE, TRUE}
+                            DbTransactionManager.TransactionDurability := durable
+                            IF command == "remove"
+                                XunitAssert.False(DbcManager.RemoveTable("ddlrows", !durable, durable))
+                                XunitAssert.Contains("Unclaimed", RuntimeState.LastRddError:Message)
+                                RuntimeState.LastRddError := NULL
+                                XunitAssert.NotNull(DbcManager.ActiveDatabase:FindTable("ddlrows"))
+                            ELSE
+                                VAR failure := XunitAssert.ThrowsAny<Exception>({ => ExecuteChange(command) })
+                                XunitAssert.Contains("Unclaimed", failure:ToString())
+                            ENDIF
+                            XunitAssert.Equal("unrelated", File.ReadAllText(stray))
+                            XunitAssert.Equal(original, Convert.ToBase64String(File.ReadAllBytes(fileName)))
+                            XunitAssert.Empty(Directory.GetFiles(SetDefault(), "_SQLBAK*"))
+                        NEXT
+                    FINALLY
+                        DbTransactionManager.TransactionDurability := FALSE
+                        File.Delete(stray)
+                    END TRY
+                NEXT
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(".dbf"), InlineData(".fpt"), InlineData(".cdx")];
+        PUBLIC METHOD LockedRemovalFile(extension AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(TRUE)
+                VAR fileName := (STRING)DbInfo(DBI_FULLPATH)
+                USE IN ddlrows
+                BEGIN USING VAR held := FileStream{Path.ChangeExtension(fileName, extension), FileMode.Open, FileAccess.Read, FileShare.None}
+                    XunitAssert.False(DbcManager.RemoveTable("ddlrows", TRUE, FALSE))
+                    XunitAssert.NotNull(DbcManager.ActiveDatabase:FindTable("ddlrows"))
+                END USING
+                RuntimeState.LastRddError := NULL
+                XunitAssert.True(DbUseArea(TRUE, "DBFVFP", fileName, "checkrows", FALSE, FALSE))
+                XunitAssert.True(Seek(1, "checkrows", "id"))
+                XunitAssert.Equal("original", (STRING)FieldGet(2))
+                XunitAssert.True(DbcManager.RemoveTable("ddlrows", TRUE, FALSE))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData("backup.done", ".dbf"), InlineData("backup.done", ".fpt"), InlineData("backup.done", ".cdx")];
+        [InlineData("catalog.retire", ""), InlineData("catalog.changed", "")];
+        PUBLIC METHOD RecoverRemoval(stepName AS STRING, suffix AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                PrepareRows(TRUE)
+                VAR fileName := (STRING)DbInfo(DBI_FULLPATH)
+                USE IN ddlrows
+                VAR memo := Path.ChangeExtension(fileName, ".fpt")
+                VAR indexFile := Path.ChangeExtension(fileName, ".cdx")
+                VAR beforeDbf := File.ReadAllBytes(fileName)
+                VAR beforeMemo := File.ReadAllBytes(memo)
+                VAR beforeIndex := File.ReadAllBytes(indexFile)
+                FOREACH VAR durable IN <LOGIC>{FALSE, TRUE}
+                    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", fileName, "firstalias", TRUE, FALSE))
+                    DbGoTo(2)
+                    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", fileName, "secondalias", TRUE, TRUE))
+                    DbGoTo(1)
+                    TRY
+                        DbTransactionManager.TransactionDurability := durable
+                        Install({ op, target =>
+                            IF op == stepName .AND. target:EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                                THROW IOException{"Failed removal"}
+                            ENDIF
+                        })
+                        XunitAssert.False(DbcManager.RemoveTable("ddlrows", !durable, durable))
+                        XunitAssert.Contains("Failed removal", RuntimeState.LastRddError:ToString())
+                    FINALLY
+                        Install(NULL)
+                        DbTransactionManager.TransactionDurability := FALSE
+                        RuntimeState.LastRddError := NULL
+                    END TRY
+                    XunitAssert.NotNull(DbcManager.ActiveDatabase:FindTable("ddlrows"))
+                    XunitAssert.Equal("SECONDALIAS", Alias():ToUpperInvariant())
+                    XunitAssert.True((LOGIC)DbInfo(DBI_READONLY))
+                    XunitAssert.Equal(1, (INT)RecNo())
+                    XunitAssert.Equal("original", (STRING)FieldGet(2))
+                    DbSelectArea("firstalias")
+                    XunitAssert.Equal(2, (INT)RecNo())
+                    XunitAssert.True(Deleted())
+                    XunitAssert.True(Seek(1, "firstalias", "id"))
+                    USE IN firstalias
+                    USE IN secondalias
+                    XunitAssert.Equal(beforeDbf, File.ReadAllBytes(fileName))
+                    XunitAssert.Equal(beforeMemo, File.ReadAllBytes(memo))
+                    XunitAssert.Equal(beforeIndex, File.ReadAllBytes(indexFile))
+                    XunitAssert.Empty(Directory.GetFiles(SetDefault(), "_SQLBAK*"))
+                NEXT
             }, FALSE)
             RETURN
 

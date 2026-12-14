@@ -248,69 +248,11 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         ENDIF
         RETURN NULL
 
-    PRIVATE STATIC METHOD FindOpenTable(path AS STRING) AS IRdd
-        FOREACH VAR aliasName IN RuntimeState.Workareas:OpenAliases:Keys
-            VAR rdd := MatchingArea(aliasName, path)
-            IF rdd != NULL
-                RETURN rdd
-            ENDIF
-        NEXT
-        RETURN NULL
-
     INTERNAL STATIC METHOD DestinationAlias(aliasName AS STRING, path AS STRING) AS STRING
         IF Used(aliasName) .AND. MatchingArea(aliasName, path) == NULL
             RETURN SqlTemporaryNames.NewAlias("SQLTBL")
         ENDIF
         RETURN aliasName
-
-    INTERNAL STATIC METHOD CheckRegistration(path AS STRING, allowed AS DbcTable) AS VOID
-        LOCAL owner := NULL AS DbcDatabase
-        FOREACH VAR database IN DbcManager.Databases
-            VAR registered := FindRegistrationByPath(database, path)
-            IF registered != NULL .AND. !Object.ReferenceEquals(registered, allowed)
-                THROW Error{"Table belongs to another database registration: " + path}
-            ENDIF
-            IF registered != NULL
-                owner := database
-            ENDIF
-        NEXT
-        IF !File.Exists(path)
-            RETURN
-        ENDIF
-
-        // A closed catalog is absent from Databases. Inspect the backlink before replacing its DBF.
-        VAR openTable := FindOpenTable(path)
-        IF openTable != NULL
-            ValidateLink(openTable, owner)
-            RETURN
-        ENDIF
-        USING VAR scope := SqlWorkAreaScope.Capture()
-        VAR previous := DbcManager.ActiveDatabase
-        LOCAL probe := NULL AS IRdd
-        TRY
-            VAR aliasName := SqlTemporaryNames.NewAlias("SQLCHECK")
-            IF !DbUseArea(TRUE, VfpDriver, path, aliasName, TRUE, TRUE)
-                VAR failure := Error{"Cannot verify table before schema change: " + path}
-                failure:SubCode := 1705u
-                THROW failure
-            ENDIF
-            probe := SqlWorkarea.GetRddRequired(aliasName, "schema check")
-            ValidateLink(probe, owner)
-        CATCH failure AS RddError WHEN failure:GetBaseException() IS IOException
-            THROW failure:GetBaseException()
-        FINALLY
-            DbcManager.Activate(previous)
-            SqlTableFiles.CloseOwned(probe)
-        END TRY
-        RETURN
-
-    PRIVATE STATIC METHOD ValidateLink(rdd AS IRdd, owner AS DbcDatabase) AS VOID
-        VAR link := GetLinkedCatalogPath(rdd)
-        IF IIF(owner == NULL, !String.IsNullOrEmpty(link), String.IsNullOrEmpty(link) .OR. ;
-                !String.Equals(Path.GetFullPath(link), Path.GetFullPath(owner:FileName), StringComparison.OrdinalIgnoreCase))
-            THROW Error{"Unexpected database backlink for " + rdd:Alias}
-        ENDIF
-        RETURN
 
     INTERNAL STATIC METHOD ResolveDatabaseOrOpen(databaseSpec AS STRING, openedDatabase OUT LOGIC) AS DbcDatabase
         openedDatabase := FALSE
@@ -386,7 +328,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
     INTERNAL STATIC METHOD OpenTable(tableSpec AS STRING, forReadOnly AS LOGIC, resolvedAlias OUT STRING) AS LOGIC
         RETURN OpenTable(tableSpec, forReadOnly, OUT resolvedAlias, OUT VAR _)
 
-    INTERNAL STATIC METHOD OpenTable(tableSpec AS STRING, forReadOnly AS LOGIC, resolvedAlias OUT STRING, opened OUT LOGIC) AS LOGIC
+    INTERNAL STATIC METHOD OpenTable(tableSpec AS STRING, forReadOnly AS LOGIC, resolvedAlias OUT STRING, opened OUT LOGIC, changingSchema := FALSE AS LOGIC) AS LOGIC
         opened := FALSE
         EnsureRuleEvaluatorRegistered()
         resolvedAlias := AllTrim(tableSpec)
@@ -411,7 +353,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
                     RETURN FALSE
                 ENDIF
                 // Repeated writes must reuse the alias chosen on the first collision.
-                existing := FindOpenTable(path)
+                existing := DbTableFileSwap.FindOpenTable(Path.GetFullPath(path))
             ENDIF
             IF existing != NULL
                 resolvedAlias := existing:Alias
@@ -422,6 +364,11 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         ENDIF
 
         resolvedAlias := targetAlias
+        IF changingSchema
+            VAR fullPath := SqlTableFiles.ResolveTablePath(openPath)
+            DbSchemaChange.CheckPending(fullPath)
+            DbTableFileSwap.CheckCompanions(fullPath)
+        ENDIF
         opened := DbUseArea(TRUE, VfpDriver, openPath, targetAlias, TRUE, forReadOnly)
         RETURN opened .AND. Used(targetAlias)
 
@@ -601,19 +548,6 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             END TRY
         END TRY
         RETURN
-
-    INTERNAL STATIC METHOD FindRegistrationByPath(database AS DbcDatabase, tablePath AS STRING) AS DbcTable
-        IF database == NULL_OBJECT .OR. String.IsNullOrWhiteSpace(tablePath)
-            RETURN NULL_OBJECT
-        ENDIF
-        LOCAL fullTarget := Path.GetFullPath(tablePath) AS STRING
-        FOREACH VAR registered IN database:Tables
-            VAR registeredPath := DbcManager.ResolveTablePath(database, registered, registered:ObjectName)
-            IF String.Equals(Path.GetFullPath(registeredPath), fullTarget, StringComparison.OrdinalIgnoreCase)
-                RETURN registered
-            ENDIF
-        NEXT
-        RETURN NULL_OBJECT
 
 END CLASS
 

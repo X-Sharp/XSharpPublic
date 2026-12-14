@@ -952,7 +952,6 @@ BEGIN NAMESPACE XSharp.RDD
                 Fail(Error{"REMOVE TABLE: table '" + cName + "' not found in active database"})
                 RETURN FALSE
             ENDIF
-            LOCAL nTableId := (INT) oTable:ObjectID AS INT
 
             VAR child := oActiveDbc:FindReferencingTable(oTable)
             IF child != NULL
@@ -963,33 +962,18 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
 
             LOCAL cDbfPath := ResolveTablePath(oActiveDbc, oTable, cName) AS STRING
-            VAR deleteFiles := (lDelete .OR. lRecycle) .AND. System.IO.File.Exists(cDbfPath)
             IF !lDelete .AND. !lRecycle
                 RETURN ChangeTableLink(oActiveDbc, cDbfPath, oTable, FALSE, NULL)
             ENDIF
             TRY
-                RunCatalogChange(oActiveDbc, { catalog, retired =>
-                    RetireCatalogRecords(catalog, nTableId, retired)
-                    oActiveDbc:Reload()
-                    // A sharing failure must roll back catalog retirement.
-                    IF deleteFiles
-                        System.IO.File.Delete(cDbfPath)
-                    ENDIF
-                })
-                IF deleteFiles
-                    System.IO.File.Delete(System.IO.Path.ChangeExtension(cDbfPath, ".FPT"))
-                    System.IO.File.Delete(System.IO.Path.ChangeExtension(cDbfPath, ".CDX"))
-                    RETURN TRUE
-                ENDIF
-            CATCH failure AS Error
-                Fail(failure)
-                RETURN FALSE
-            CATCH failure AS System.IO.IOException
+                DbSchemaChange.CheckPending(cDbfPath)
+                VAR swap := DbTableFileSwap{cDbfPath, ".fpt", Guid.NewGuid():ToString("N"), "_SQLDROP", TRUE, CatalogFault}
+                swap:Drop(oActiveDbc, oTable)
+                RETURN TRUE
+            CATCH failure AS Exception
                 Fail(failure)
                 RETURN FALSE
             END TRY
-
-            RETURN TRUE
 
         /// <summary>
         /// Implements VFP <c>RENAME TABLE OldName TO NewName</c>.

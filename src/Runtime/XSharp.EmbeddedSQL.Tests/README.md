@@ -553,15 +553,23 @@ Unenrolled DML writes, SMB, storage devices that ignore flushes and media corrup
 
 Row and table buffering (`TABLEUPDATE`/`TABLEREVERT`) remain unimplemented (`Buffering = 1`), and `MAKETRANSACTABLE()` rejects cursors with buffering above 1 (error 1579). X# allows concurrent index writers. When the committed CDX root version changes, indexed access and commit rebuild the staged view from the current bag and the staged key changes. A candidate-key collision reports error 1884. The session can roll back after an indexed-access conflict. A conflict at outermost commit cancels that transaction.
 
+### Table removal and companion files
+
+`REMOVE TABLE` without options detaches the table and keeps its files. `REMOVE TABLE ... DELETE` and `DROP TABLE` remove the table and its associated memo and structural index files. **`RECYCLE` also deletes files permanently** on both commands. VFP 9 sends them to the Windows Recycle Bin.
+
+VFP 9 can delete same-named FPT and CDX files even when the DBF has no memo or structural index. X# refuses to remove or replace a persistent table if it cannot establish that those files belong to the existing DBF. This applies to destructive `REMOVE TABLE`, `DROP TABLE`, `CREATE TABLE`, `ALTER TABLE` and `SELECT INTO TABLE`. The check uses DBF header flags and field definitions. Verify any conflicting files and move unrelated files to a safe location before retrying.
+
+If the registered DBF is already missing, destructive removal can clear the registration only when no FPT or CDX remains.
+
 ### Schema change recovery
 
-Embedded SQL stages CREATE TABLE and ALTER TABLE replacements beside the original table. DROP TABLE moves the original files to temporary backups before removing the registration. On an in-process failure before commit, the runtime attempts to restore the catalog, original files and suspended work areas. It retries unfinished recovery steps once. A successful rollback reports the original error.
+Embedded SQL stages CREATE TABLE and ALTER TABLE replacements beside the original table. DROP TABLE and destructive REMOVE TABLE move the original files to temporary backups before removing the registration. On an in-process failure before commit, the runtime attempts to restore the catalog, original files and suspended work areas. It retries unfinished recovery steps once. A successful rollback reports the original error.
 
 If recovery remains incomplete, an aggregate error includes the original failure, recovery errors and any outstanding backup paths. Stop access to the affected tables. Preserve the DBF, FPT, CDX, database catalog and all related `_SQLBAK*` files before manual repair. Resolve the storage or sharing problem and match each backup to its reported original path. Restore the original sidecars before the DBF and verify the DBC registration, indexes and memo contents before resuming access. Use a known consistent backup if catalog recovery failed. With durability OFF, process termination and power loss require external recovery.
 
 After a successful commit, backup deletion failures are retried once. A persistent failure leaves the command successful and emits a trace warning identifying the backup. These files can contain old data. Secure them and remove them after confirming the change succeeded.
 
-On Windows, SQL DROP TABLE reserves the DBF and its existing memo and index files before deleting any of them or retiring DBC metadata. A sharing violation during DROP or ALTER reports VFP error 1705. Release competing handles before retrying.
+On Windows, DROP TABLE and destructive REMOVE TABLE reserve the DBF and its existing memo and index files before deleting any of them or retiring DBC metadata. A sharing violation during DROP or ALTER reports VFP error 1705. Release competing handles before retrying.
 
 ### Transaction verification
 

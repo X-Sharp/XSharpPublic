@@ -302,14 +302,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
         ENDIF
         IF database != NULL .AND. ((!table:Free .AND. database:FindTable(tableName) != NULL) .OR. ;
-            SqlDatabaseAdapter.FindRegistrationByPath(database, path) != NULL)
+            DbTableFileSwap.FindRegistrationByPath(database, path) != NULL)
             THROW Error{"A database table already uses the name or path " + tableName}
         ENDIF
         IF primary != NULL
             recordProperties := DbcManager.BuildTableCatalogProperties(primary:Tag, recordProperties)
         ENDIF
         SqlDatabaseAdapter.ThrowIfTargetInTransaction("CREATE TABLE", IIF(table:Free, NULL, database), path, aliasName)
-        SqlDatabaseAdapter.CheckRegistration(path, NULL)
+        DbTableFileSwap.CheckRegistration(path, NULL)
         aliasName := SqlDatabaseAdapter.DestinationAlias(aliasName, path)
         VAR relations := ResolveCreateRelations(database, keys, tableName)
         VAR areaScope := SqlWorkAreaScope.Capture()

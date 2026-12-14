@@ -1260,6 +1260,74 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void CondAccess_Parts()
+        {
+            var tree = Bridge("FUNCTION F(o AS OBJECT) AS VOID\r\n? o?:Name, o?:M(1, 2):N, o?:A[1]?:B, o?:C?:D()\r\n");
+            var conds = All<XP.CondAccessExprContext>(tree).ToList();
+            Assert.Equal(4, conds.Count);
+            foreach (var c in conds)
+            {
+                var o = c.XsOrigin!;
+                var ca = o.Red<ConditionalAccessExpressionSyntax>();
+                Assert.Same(c.Left, o.Context<XP.ExpressionContext>(ca.Expression));
+                Assert.Same(c.Right, o.Context<XP.BoundExpressionContext>(ca.WhenNotNull));
+            }
+            foreach (var c in All<XP.BoundCondAccessExprContext>(tree))
+            {
+                var o = c.XsOrigin!;
+                var ca = o.Red<ConditionalAccessExpressionSyntax>();
+                Assert.Same(c.Left, o.Context<XP.BoundExpressionContext>(ca.Expression));
+                Assert.Same(c.Right, o.Context<XP.BoundExpressionContext>(ca.WhenNotNull));
+            }
+            foreach (var b in All<XP.BindMemberAccessContext>(tree))
+            {
+                var o = b.XsOrigin!;
+                Assert.Same(b.Name, o.Context<XP.SimpleNameContext>(o.Red<MemberBindingExpressionSyntax>().Name));
+            }
+            var members = All<XP.BoundAccessMemberContext>(tree).ToList();
+            Assert.NotEmpty(members);
+            foreach (var m in members)
+            {
+                var o = m.XsOrigin!;
+                var ma = o.Red<MemberAccessExpressionSyntax>();
+                Assert.Same(m.Expr, o.Context<XP.BoundExpressionContext>(ma.Expression));
+                Assert.Same(m.Name, o.Context<XP.SimpleNameContext>(ma.Name));
+            }
+            var call = All<XP.BoundMethodCallContext>(tree).First();
+            var oc = call.XsOrigin!;
+            Assert.Same(call.Expr, oc.Context<XP.BoundExpressionContext>(oc.Red<InvocationExpressionSyntax>().Expression));
+            Assert.Same(call.ArgList, oc.Own<XP.ArgumentListContext>(XsRole.CallArguments));
+            Assert.Null(All<XP.BoundMethodCallContext>(tree).Last().ArgList.XsOrigin);
+            var access = All<XP.BoundArrayAccessContext>(tree).Single();
+            var oa = access.XsOrigin!;
+            var ea = oa.Red<ElementAccessExpressionSyntax>();
+            Assert.Same(access.Expr, oa.Context<XP.BoundExpressionContext>(ea.Expression));
+            Assert.Same(access.ArgList, oa.Context<XP.BracketedArgumentListContext>(ea.Arguments[0], XsRole.Arguments));
+            Assert.Equal(2, All<XP.BoundCondAccessExprContext>(tree).Count());
+        }
+
+        [Fact]
+        public void Iif_Parts()
+        {
+            // the iifExpression and its iif are both built from the invocation node; omitted expressions have no context
+            var tree = Bridge("FUNCTION F(n AS INT) AS VOID\r\n? IIF(n > 1, 2, 3), IF(n > 1, , 3), IIF(n > 1, 2, )\r\n");
+            var iifs = All<XP.IifExpressionContext>(tree).ToList();
+            Assert.Equal(3, iifs.Count);
+            foreach (var e in iifs)
+            {
+                var o = e.XsOrigin!;
+                var args = o.Red<InvocationExpressionSyntax>().Arguments;
+                Assert.Same(e.Expr, o.Own<XP.IifContext>(XsRole.Value));
+                Assert.Same(o, e.Expr.XsOrigin);
+                Assert.Same(e.Expr.Cond, o.Context<XP.ExpressionContext>(args[0].Expression!));
+                Assert.Same(e.Expr.TrueExpr, o.ContextOpt<XP.ExpressionContext>(args[1].Expression));
+                Assert.Same(e.Expr.FalseExpr, o.ContextOpt<XP.ExpressionContext>(args[2].Expression));
+            }
+            Assert.Null(iifs[1].Expr.TrueExpr);
+            Assert.Null(iifs[2].Expr.FalseExpr);
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

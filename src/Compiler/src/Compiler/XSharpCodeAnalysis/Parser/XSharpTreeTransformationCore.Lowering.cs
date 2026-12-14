@@ -2479,5 +2479,55 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Conditional access, bound expressions and IIF
+
+        /// <summary>
+        /// The expression before the <c>?</c> and the bound expression after it of a conditional access node; <typeparamref name="T"/>
+        /// is the context of the expression before the <c>?</c> (an expression, or a bound expression inside a bound expression).
+        /// </summary>
+        private static (T Left, XP.BoundExpressionContext Right) CondAccessParts<T>(XsOrigin o) where T : XSharpParserRuleContext
+        {
+            var ca = o.Red<XS.ConditionalAccessExpressionSyntax>();
+            return (o.Context<T>(ca.Expression), o.Context<XP.BoundExpressionContext>(ca.WhenNotNull));
+        }
+
+        /// <summary>The bound expression and the name of a member access node inside a bound expression.</summary>
+        private static (XP.BoundExpressionContext Expr, XP.SimpleNameContext Name) BoundAccessMemberParts(XsOrigin o)
+        {
+            var m = o.Red<XS.MemberAccessExpressionSyntax>();
+            return (o.Context<XP.BoundExpressionContext>(m.Expression), o.Context<XP.SimpleNameContext>(m.Name));
+        }
+
+        /// <summary>The bound expression and the argument list (null without arguments) of an element access node inside a bound expression.</summary>
+        private static (XP.BoundExpressionContext Expr, XP.BracketedArgumentListContext ArgList) BoundArrayAccessParts(XsOrigin o)
+        {
+            var ea = o.Red<XS.ElementAccessExpressionSyntax>();
+            var argList = ea.Arguments.Count == 0 ? null : o.Context<XP.BracketedArgumentListContext>(ea.Arguments[0], XsRole.Arguments);
+            return (o.Context<XP.BoundExpressionContext>(ea.Expression), argList);
+        }
+
+        /// <summary>The bound expression and the argument list of a method call node inside a bound expression.</summary>
+        private static (XP.BoundExpressionContext Expr, XP.ArgumentListContext ArgList) BoundMethodCallParts(XsOrigin o)
+        {
+            var inv = o.Red<XS.InvocationExpressionSyntax>();
+            return (o.Context<XP.BoundExpressionContext>(inv.Expression), o.Own<XP.ArgumentListContext>(XsRole.CallArguments));
+        }
+
+        /// <summary>The name of a member binding node (<c>:Name</c> right after the <c>?</c>).</summary>
+        private static XP.SimpleNameContext BindMemberName(XsOrigin o) => o.Context<XP.SimpleNameContext>(o.Red<XS.MemberBindingExpressionSyntax>().Name);
+
+        /// <summary>The <c>iif</c> context of an <c>iifExpression</c>: both are built from the IIF node.</summary>
+        private static XP.IifContext IifOf(XsOrigin o) => o.Own<XP.IifContext>(XsRole.Value);
+
+        /// <summary>The condition and the true and false expressions (null when omitted) of an IIF node.</summary>
+        private static (XP.ExpressionContext Cond, XP.ExpressionContext TrueExpr, XP.ExpressionContext FalseExpr) IifParts(XsOrigin o)
+        {
+            var args = o.Red<XS.InvocationExpressionSyntax>().Arguments;
+            return (o.Context<XP.ExpressionContext>(args[0].Expression), o.ContextOpt<XP.ExpressionContext>(args[1].Expression),
+                o.ContextOpt<XP.ExpressionContext>(args[2].Expression));
+        }
+
+        #endregion
     }
 }

@@ -101,6 +101,79 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disable)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InsertSelectRejection(disabled AS LOGIC) AS VOID
+            FOREACH VAR code IN <DWORD>{1884u, 1582u, 1583u}
+                FOR VAR rejected := 1 TO 2
+                    RunInEmbeddedSqlScope({ => CheckInsertRejection(code, rejected) }, disabled)
+                NEXT
+            NEXT
+            RETURN
+
+        PRIVATE STATIC METHOD CheckInsertRejection(code AS DWORD, rejected AS INT) AS VOID
+            CREATE CURSOR destrows (id I UNIQUE, qty I CHECK qty <> 27, CHECK qty <> 28)
+            INSERT INTO destrows VALUES (6,111)
+            INSERT INTO destrows VALUES (9,112)
+            INSERT INTO destrows VALUES (4,113)
+            XunitAssert.True(MakeTransactable())
+            DbGoTo(1)
+            VAR dest := RuntimeState.DataSession:CurrentWorkarea
+            CREATE CURSOR feed (seq I, id I, qty I)
+            VAR badId := IIF(code == 1884u, 9, 8)
+            VAR badQty := IIF(code == 1582u, 27, IIF(code == 1583u, 28, 29))
+            INSERT INTO feed VALUES (rejected, badId, badQty)
+            INSERT INTO feed VALUES (3-rejected, 7, 26)
+            VAR areas := RuntimeState.DataSession:OpenAliases:Count
+            BEGIN TRANSACTION
+            TRY
+                INSERT INTO destrows SELECT id, qty FROM feed ORDER BY seq
+                XunitAssert.True(FALSE, "Expected INSERT SELECT rejection")
+            CATCH ex AS Error
+                XunitAssert.Equal(code, ex:SubCode)
+            END TRY
+            XunitAssert.Equal(rejected - 1, (INT)_TALLY)
+            XunitAssert.Equal(rejected - 1, (INT)RuntimeState.Tally)
+            XunitAssert.Equal("FEED", Alias())
+            XunitAssert.Equal(areas, RuntimeState.DataSession:OpenAliases:Count)
+            XunitAssert.Equal(1, TxnLevel())
+            XunitAssert.Equal(2 + rejected, (INT)dest:RecCount)
+            XunitAssert.Equal(2 + rejected, (INT)dest:RecNo)
+            SELECT destrows
+            XunitAssert.Equal(IIF(rejected == 1, 4, 7), (INT)FieldGet(1))
+            ROLLBACK
+            XunitAssert.Equal(3, (INT)RecCount())
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD InvalidInsertSelectColumns() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR destrows (id I, qty I)
+                INSERT INTO destrows VALUES (6,111)
+                INSERT INTO destrows VALUES (9,112)
+                DbGoTo(1)
+                VAR dest := RuntimeState.DataSession:CurrentWorkarea
+                CREATE CURSOR feed (id I)
+                VAR areas := RuntimeState.DataSession:OpenAliases:Count
+                FOREACH VAR mismatch IN <LOGIC>{TRUE, FALSE}
+                    _TALLY := 5
+                    RuntimeState.Tally := 9
+                    XunitAssert.ThrowsAny<Error>({ =>
+                        IF mismatch
+                            INSERT INTO destrows SELECT id FROM feed
+                        ELSE
+                            INSERT INTO destrows (bogus) SELECT id FROM feed
+                        ENDIF
+                    })
+                    XunitAssert.Equal(1, (INT)dest:RecNo)
+                    XunitAssert.Equal(2, (INT)dest:RecCount)
+                    XunitAssert.Equal(5, (INT)_TALLY)
+                    XunitAssert.Equal(9, (INT)RuntimeState.Tally)
+                    XunitAssert.Equal("FEED", Alias())
+                    XunitAssert.Equal(areas, RuntimeState.DataSession:OpenAliases:Count)
+                NEXT
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD SingleInsertFailure() AS VOID
             RunInEmbeddedSqlScope({ =>

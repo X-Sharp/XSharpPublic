@@ -71,6 +71,97 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD InsertSelectPosition(disabled AS LOGIC) AS VOID
+            FOREACH VAR scenario IN <STRING>{"plain", "noSource", "empty", "deleted", "allDeleted", "filtered", "derived", "union", ;
+                    "ascending", "descending", "bof", "eof", "seek", "miss", "self"}
+                RunInEmbeddedSqlScope({ => CheckInsertSelectPosition(scenario) }, disabled)
+            NEXT
+            RETURN
+
+        PRIVATE STATIC METHOD CheckInsertSelectPosition(scenario AS STRING) AS VOID
+            SetDeleted(TRUE)
+            CREATE CURSOR feed (id I, qty I)
+            VAR source := RuntimeState.DataSession:CurrentWorkarea
+            IF scenario != "noSource"
+                INSERT INTO feed VALUES (7,27)
+                INSERT INTO feed VALUES (8,28)
+                INDEX ON id TAG feedid
+                XunitAssert.True(Seek(7))
+            ENDIF
+            CREATE CURSOR destrows (id I, qty I)
+            VAR dest := RuntimeState.DataSession:CurrentWorkarea
+            IF scenario != "empty"
+                INSERT INTO destrows VALUES (6,111)
+                INSERT INTO destrows VALUES (9,112)
+                INSERT INTO destrows VALUES (4,113)
+                IF scenario == "deleted"
+                    DbDelete()
+                ELSEIF scenario == "allDeleted"
+                    DELETE FROM destrows
+                ENDIF
+                DbGoTo(1)
+                DO CASE
+                CASE scenario == "filtered"
+                    DbSetFilter("id = 6")
+                CASE scenario == "bof"
+                    DbSkip(-1)
+                    XunitAssert.True(Bof())
+                CASE scenario == "eof"
+                    DbGoTo(0)
+                CASE scenario == "ascending" .OR. scenario == "descending"
+                    INDEX ON id TAG byid
+                    OrdDescend("byid",, scenario == "descending")
+                    DbGoTo(1)
+                CASE scenario == "seek" .OR. scenario == "self" .OR. scenario == "miss"
+                    INDEX ON id TAG byid
+                    XunitAssert.Equal(scenario != "miss", Seek(IIF(scenario == "miss", 123, 6)))
+                ENDCASE
+            ENDIF
+            VAR oldOrder := (STRING)OrdName()
+            VAR oldFilter := DbFilter()
+            VAR wasFound := dest:Found
+            SELECT feed
+            VAR areas := RuntimeState.DataSession:OpenAliases:Count
+            _TALLY := 5
+            RuntimeState.Tally := 9
+            IF scenario == "self"
+                INSERT INTO destrows SELECT * FROM destrows WHERE id < 0
+            ELSEIF scenario == "derived"
+                INSERT INTO destrows SELECT d.id, d.qty FROM (SELECT * FROM feed WHERE id = 123) d
+            ELSEIF scenario == "union"
+                INSERT INTO destrows SELECT * FROM destrows WHERE id < 0 UNION ALL SELECT * FROM feed WHERE id = 123
+            ELSEIF scenario == "noSource"
+                INSERT INTO destrows SELECT * FROM feed
+            ELSE
+                INSERT INTO destrows (qty) SELECT qty FROM feed WHERE id = 123
+            ENDIF
+            XunitAssert.Equal(0, (INT)_TALLY)
+            XunitAssert.Equal(0, (INT)RuntimeState.Tally)
+            XunitAssert.Equal(areas, RuntimeState.DataSession:OpenAliases:Count)
+            XunitAssert.Same(source, RuntimeState.DataSession:CurrentWorkarea)
+            XunitAssert.Equal(1, (INT)source:RecNo)
+            XunitAssert.Equal(scenario != "noSource", source:Found)
+            XunitAssert.Equal(IIF(scenario == "empty", "1BE", "3"), AreaState(dest))
+            XunitAssert.Equal(wasFound, dest:Found)
+            XunitAssert.Equal(IIF(scenario == "empty", 0, 3), (INT)dest:RecCount)
+            SELECT destrows
+            XunitAssert.Equal(oldOrder, (STRING)OrdName())
+            XunitAssert.Equal(oldFilter, DbFilter())
+            IF scenario != "empty"
+                XunitAssert.Equal(4, (INT)FieldGet(1))
+                XunitAssert.Equal(113, (INT)FieldGet(2))
+                XunitAssert.Equal(scenario == "deleted" .OR. scenario == "allDeleted", Deleted())
+            ENDIF
+            IF scenario == "self"
+                INSERT INTO destrows (id, qty) SELECT id+100 AS newid, qty FROM destrows WHERE id = 9
+                XunitAssert.Equal(1, (INT)_TALLY)
+                XunitAssert.Equal("4", AreaState(dest))
+                XunitAssert.True(dest:Found)
+                XunitAssert.Equal(109, (INT)FieldGet(1))
+            ENDIF
+            RETURN
+
         [Fact];
         PUBLIC METHOD InsertOpensTargetByPath() AS VOID
             RunInEmbeddedSqlScope({ =>

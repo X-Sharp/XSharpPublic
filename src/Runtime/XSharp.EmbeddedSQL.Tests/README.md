@@ -76,6 +76,20 @@ In X#, either `SET OPTIMIZE OFF` or the AppContext switch
 seeks. On a nonempty table the target then ends on the last physical
 record, even when no rows change.
 
+## Record position after INSERT SELECT
+
+After validating the target columns, INSERT SELECT positions a nonempty
+target on its last physical record, regardless of the active index, filter
+or SET DELETED setting. It stays there if the query returns no rows or the
+first row violates a constraint. Each successful append moves the pointer
+to the new record. An invalid target column or column count leaves the
+original position unchanged.
+
+With no rows selected, VFP 9 can leave BOF() true even after moving from
+the first record to the last. X# uses normal physical navigation, which
+clears BOF() on a nonempty target. An empty target stays at record 1 with
+both BOF() and EOF() true.
+
 ## Failed SQL writes on DBFVFP
 
 A multi-row statement stops at the first write failure. Earlier successful
@@ -92,7 +106,7 @@ VFP process produced error 130 for both UPDATE and DELETE.
 | Failure | `_TALLY` | Target position |
 |---|---|---|
 | UPDATE or DELETE during a write | Previous value | Failing row |
-| INSERT SELECT | Rows inserted | Last successful insert, if any |
+| INSERT SELECT | Rows inserted | Last successful insert or the last existing record if the first row is rejected by a constraint |
 | INSERT FROM ARRAY | Rows attempted, including the rejected row | EOF |
 | INSERT VALUES, FROM MEMVAR or FROM NAME with a duplicate key | Previous value | EOF |
 

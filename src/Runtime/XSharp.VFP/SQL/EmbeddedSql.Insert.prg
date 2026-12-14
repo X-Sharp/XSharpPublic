@@ -167,7 +167,8 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
             THROW Error{"Invalid SELECT clause in INSERT command: " + sSelect}
         ENDIF
         selectContext:TargetCursor := resultAlias
-        FoxEmbeddedSQL.ExecuteSelect(selectContext)
+        FoxEmbeddedSQL.ExecuteInsertSource(selectContext)
+        USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
         VAR resultRdd := SqlWorkarea.TryGetRdd(resultAlias)
         IF resultRdd == NULL
             THROW Error{"INSERT SELECT did not produce a result cursor"}
@@ -189,8 +190,15 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
         VAR suppliedMask := FoxEmbeddedSQL.BuildSuppliedFieldMask(targetRdd:FieldCount, columns)
         LOCAL suppliedPredicate := { position => position >= 1 .AND. position <= suppliedMask:Length .AND. suppliedMask[position] } AS System.Predicate<INT>
 
-        inserting := TRUE
         LOCAL rowCount := (LONG)resultRdd:RecCount AS LONG
+        // VFP starts at the physical end even if no row is selected or the first append fails.
+        VAR lastRecord := targetRdd:RecCount
+        IF lastRecord > 0 .AND. (targetRdd:RecNo != lastRecord .OR. targetRdd:BoF .OR. targetRdd:EoF)
+            VAR wasFound := targetRdd:Found
+            SqlWorkarea.GoToChecked(targetRdd, lastRecord)
+            targetRdd:Found := wasFound
+        ENDIF
+        inserting := TRUE
         IF rowCount > 0
             LOCAL values := USUAL[]{resultColumnCount} AS USUAL[]
             SqlWorkarea.GoTopChecked(resultRdd)
@@ -228,6 +236,41 @@ FUNCTION __SqlInsertFromSQL(cUdc AS STRING, sTable AS STRING, aFields AS ARRAY, 
 BEGIN NAMESPACE XSharp.VFP
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
+
+    // SELECT restores source positions, but navigation can clear FOUND(). The target
+    // can itself be a source, so restore the flags before starting the append phase.
+    INTERNAL STATIC METHOD ExecuteInsertSource(query AS FoxSelectContext) AS VOID
+        VAR saved := Dictionary<IRdd, LOGIC>{}
+        CaptureInsertSourceFlags(query, saved)
+        TRY
+            ExecuteSelect(query)
+        FINALLY
+            FOREACH VAR entry IN saved
+                VAR rdd := entry:Key
+                IF Object.ReferenceEquals(SqlWorkarea.TryGetRdd(rdd:Alias), rdd)
+                    rdd:Found := entry:Value
+                ENDIF
+            NEXT
+        END TRY
+        RETURN
+
+    PRIVATE STATIC METHOD CaptureInsertSourceFlags(query AS FoxSelectContext, saved AS Dictionary<IRdd, LOGIC>) AS VOID
+        FOREACH VAR name IN query:TableList
+            IF query:DerivedTables != NULL .AND. query:DerivedTables:TryGetValue(name, OUT VAR derived)
+                CaptureInsertSourceFlags(derived, saved)
+            ELSE
+                VAR rdd := SqlWorkarea.TryGetRdd(name)
+                IF rdd != NULL
+                    saved[rdd] := rdd:Found
+                ENDIF
+            ENDIF
+        NEXT
+        IF query:UnionBranches != NULL
+            FOREACH VAR branch IN query:UnionBranches
+                CaptureInsertSourceFlags(branch, saved)
+            NEXT
+        ENDIF
+        RETURN
 
     // Keep an automatically opened table available under its resolved alias.
     INTERNAL STATIC METHOD OpenInsertTarget(tableSpec AS STRING) AS IRdd

@@ -1,4 +1,4 @@
-﻿// F001. VFP SET(cSetting, nMode) only reads: TEXTMERGE modes 1-3, PRINTER modes 1-3, NOTIFY.
+﻿// F002. VFP SET(cSetting, nMode) only reads: TEXTMERGE modes 1-3, PRINTER modes 1-3, NOTIFY.
 // SET TEXTMERGE ON | OFF &cShow, where the macro gives SHOW, NOSHOW or nothing. Expected values from VFP 9.
 
 FUNCTION Start() AS VOID
@@ -19,8 +19,8 @@ FUNCTION Start() AS VOID
     xAssert( SET("TEXTMERGE", 1) == "{{}}" )
     SET TEXTMERGE DELIMITERS TO
     xAssert( SET("TEXTMERGE", 1) == "<<>>" )
-    SET TEXTMERGE TO F001.txt
-    cFile := System.IO.Path.GetFullPath("F001.txt"):ToLowerInvariant()
+    SET TEXTMERGE TO F002.txt
+    cFile := System.IO.Path.GetFullPath("F002.txt"):ToLowerInvariant()
     xAssert( SET("TEXTMERGE", 2) == cFile )
     SET TEXTMERGE TO
     xAssert( SET("TEXTMERGE", 2) == "" )

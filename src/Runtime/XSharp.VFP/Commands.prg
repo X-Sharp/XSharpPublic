@@ -467,6 +467,73 @@ FUNCTION __VfpAppendBlank() AS LOGIC
     RETURN appended
 
 /// <exclude/>
+// INSERT [BEFORE] BLANK: inserts a blank record after (or before) the current record, as VFP does: the records
+// that follow move down one place, with their memos and deleted flag, and the new record becomes current.
+// At EOF, or in an empty table, the record is appended. As in VFP 9 the table must be opened exclusively and
+// no index may be open.
+FUNCTION __VfpInsertBlank(lBefore AS LOGIC) AS LOGIC
+    LOCAL oRdd := CoreDb.CWA(__FUNCTION__) AS IRdd
+    IF oRdd == NULL
+        RETURN FALSE
+    ENDIF
+    IF oRdd:Shared
+        VAR err := Error{Gencode.EG_SHARED, "INSERT", "File must be opened exclusively."}
+        err:SubCode := 110
+        THROW err
+    ENDIF
+    IF DbOrderInfo(DBOI_ORDERCOUNT) > 0
+        VAR err := Error{Gencode.EG_UNSUPPORTED, "INSERT", ;
+            "INSERT cannot be issued when row or table buffering is enabled or when integrity constraints are in effect."}
+        THROW err
+    ENDIF
+    LOCAL nLast := (LONG) LastRec() AS LONG
+    LOCAL nTarget AS LONG
+    IF Eof() .OR. nLast == 0
+        nTarget := nLast + 1
+    ELSEIF lBefore
+        nTarget := (LONG) RecNo()
+    ELSE
+        nTarget := (LONG) RecNo() + 1
+    ENDIF
+    IF ! __VfpAppendBlank()
+        RETURN FALSE
+    ENDIF
+    IF nTarget <= nLast
+        LOCAL nFields := FCount() AS DWORD
+        LOCAL aBlank := ArrayNew(nFields) AS ARRAY
+        LOCAL aValues := ArrayNew(nFields) AS ARRAY
+        LOCAL nField AS DWORD
+        // the appended record holds the blank values
+        FOR nField := 1 UPTO nFields
+            aBlank[nField] := FieldGet(nField)
+        NEXT
+        // move the records nTarget .. nLast one place down, starting from the end
+        LOCAL nRec AS LONG
+        FOR nRec := nLast DOWNTO nTarget
+            DbGoto(nRec)
+            LOCAL lDeleted := Deleted() AS LOGIC
+            FOR nField := 1 UPTO nFields
+                aValues[nField] := FieldGet(nField)
+            NEXT
+            DbGoto(nRec + 1)
+            FOR nField := 1 UPTO nFields
+                FieldPut(nField, aValues[nField])
+            NEXT
+            IF lDeleted
+                DbDelete()
+            ELSE
+                DbRecall()
+            ENDIF
+        NEXT
+        DbGoto(nTarget)
+        FOR nField := 1 UPTO nFields
+            FieldPut(nField, aBlank[nField])
+        NEXT
+        DbRecall()
+    ENDIF
+    RETURN TRUE
+
+/// <exclude/>
 FUNCTION __VfpEditRow(assignments AS System.Action) AS VOID
     VAR rdd := RuntimeState.Workareas:CurrentWorkarea
     IF rdd IS XSharp.RDD.IDbWriteRules VAR rules .AND. rules:HasWriteRules

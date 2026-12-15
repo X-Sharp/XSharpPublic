@@ -660,7 +660,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitTupleExpr([NotNull] XSharpParser.TupleExprContext context)
         {
-            if (context.T != null && context._Args.Count < 2)
+            var o = context.XsOrigin;
+            var (keyword, count) = o != null
+                ? (o.Token(o.Red<XS.TupleExpressionSyntax>().TupleKeyword), o.Red<XS.TupleExpressionSyntax>().Arguments.Count)
+                : (context.T, context._Args.Count);
+            if (keyword != null && count < 2)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_TupleTooFewElements));
             }

@@ -1428,5 +1428,67 @@ namespace XSharp.Syntax.Tests
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));
             Assert.Null(All<XP.WhileStmtContext>(fe.AntlrTree!).Single().XsOrigin);
         }
+
+        [Fact]
+        public void ArraysAnonymousTypesTuples_Parts()
+        {
+            // the primary and the rule inside it are both built from the node; an omitted array element has no expression
+            var tree = Bridge("FUNCTION F(s AS STRING) AS VOID\r\n? <INT>{1, 2}, {1, , 3}, CLASS{N := 1, s:Length}, TUPLE{X := 1, s}\r\n");
+            var arrays = All<XP.LiteralArrayExpressionContext>(tree).ToList();
+            Assert.Equal(2, arrays.Count);
+            foreach (var e in arrays)
+            {
+                var o = e.XsOrigin!;
+                var la = o.Red<LiteralArrayExpressionSyntax>();
+                Assert.Same(e.LiteralArray, o.Own<XP.LiteralArrayContext>(XsRole.Value));
+                Assert.Same(o, e.LiteralArray.XsOrigin);
+                Assert.Same(e.LiteralArray.Type, o.ContextOpt<XP.DatatypeContext>(la.ElementType));
+                Assert.Equal(la.Elements.Count, e.LiteralArray._Elements.Count);
+                for (int i = 0; i < la.Elements.Count; i++)
+                {
+                    var el = e.LiteralArray._Elements[i];
+                    Assert.Same(el, o.Context<XP.ArrayElementContext>(la.Elements[i]));
+                    var expr = el.XsOrigin!.Red<ArgumentSyntax>().Expression;
+                    Assert.Same(el.Expr, el.XsOrigin.ContextOpt<XP.ExpressionContext>(expr is OmittedExpressionSyntax ? null : expr));
+                }
+            }
+            Assert.NotNull(arrays[0].LiteralArray.Type);
+            Assert.Null(arrays[1].LiteralArray.Type);
+            Assert.Null(arrays[1].LiteralArray._Elements[1].Expr);
+
+            var anon = All<XP.AnonTypeExpressionContext>(tree).Single();
+            var ao = anon.XsOrigin!;
+            Assert.Same(anon.AnonType, ao.Own<XP.AnonTypeContext>(XsRole.Value));
+            Assert.Same(ao, anon.AnonType.XsOrigin);
+            var members = ao.Red<AnonymousObjectCreationExpressionSyntax>().Members;
+            Assert.Equal(2, anon.AnonType._Members.Count);
+            for (int i = 0; i < members.Count; i++)
+            {
+                var m = anon.AnonType._Members[i];
+                Assert.Same(m, ao.Context<XP.AnonMemberContext>(members[i]));
+                var node = m.XsOrigin!.Red<AnonymousMemberSyntax>();
+                Assert.Same(m.Name, m.XsOrigin.ContextOpt<XP.IdentifierNameContext>(node.Name));
+                Assert.Same(m.Expr, m.XsOrigin.Context<XP.ExpressionContext>(node.Expression));
+            }
+            Assert.NotNull(anon.AnonType._Members[0].Name);
+            Assert.Null(anon.AnonType._Members[1].Name);
+
+            var tuple = All<XP.TupleExpressionContext>(tree).Single();
+            var te = tuple.XsOrigin!;
+            Assert.Same(tuple.TupleExpr, te.Own<XP.TupleExprContext>(XsRole.Value));
+            Assert.Same(te, tuple.TupleExpr.XsOrigin);
+            var args = te.Red<TupleExpressionSyntax>().Arguments;
+            Assert.Equal(2, tuple.TupleExpr._Args.Count);
+            for (int i = 0; i < args.Count; i++)
+            {
+                var a = tuple.TupleExpr._Args[i];
+                Assert.Same(a, te.Context<XP.TupleExprArgumentContext>(args[i]));
+                var node = a.XsOrigin!.Red<AnonymousMemberSyntax>();
+                Assert.Same(a.Name, a.XsOrigin.ContextOpt<XP.IdentifierNameContext>(node.Name));
+                Assert.Same(a.Expr, a.XsOrigin.Context<XP.ExpressionContext>(node.Expression));
+            }
+            Assert.NotNull(tuple.TupleExpr._Args[0].Name);
+            Assert.Null(tuple.TupleExpr._Args[1].Name);
+        }
     }
 }

@@ -676,21 +676,19 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private void Vostruct(ParserRuleContext parent, VoStructDeclarationSyntax v)
         {
+            int at = _pos;
             ParserRuleContext ctx;
             if (v.Kind == XsSyntaxKind.VoUnionDeclaration)
             {
-                var u = Enter<XP.VounionContext>(parent);
+                var u = Child(Origin(Enter<XP.VounionContext>(parent), v, at), v, at);
                 if (v.Modifiers.Count > 0)
                 {
-                    u.Modifiers = TokenSet<XP.VotypeModifiersContext>(u, v.Modifiers);
+                    u.Modifiers = Child(Origin(TokenSet<XP.VotypeModifiersContext>(u, v.Modifiers), v, at), v, at, XsRole.Modifiers);
                 }
                 u.U = Match(u, v.Keyword);
-                if (v.NamespacePrefix != null)
-                {
-                    u.Namespace = NameDot(u, v.NamespacePrefix, v.NamespaceDot);
-                }
-                u.Id = Identifier(u, v.Identifier);
-                u.e = Eos(u, v.Eos);
+                u.Namespace = TypeNamePrefix(u, v.NamespacePrefix, v.NamespaceDot);
+                u.Id = ChildIdentifier(u, v.Identifier);
+                u.e = ChildEos(u, v.Eos);
                 foreach (var m in v.Members)
                 {
                     var mc = VostructMember(u, m);
@@ -707,23 +705,20 @@ namespace XSharp.Syntax.Bridge
             }
             else
             {
-                var s = Enter<XP.VostructContext>(parent);
+                var s = Child(Origin(Enter<XP.VostructContext>(parent), v, at), v, at);
                 if (v.Modifiers.Count > 0)
                 {
-                    s.Modifiers = TokenSet<XP.VotypeModifiersContext>(s, v.Modifiers);
+                    s.Modifiers = Child(Origin(TokenSet<XP.VotypeModifiersContext>(s, v.Modifiers), v, at), v, at, XsRole.Modifiers);
                 }
                 s.V = Match(s, v.Keyword);
-                if (v.NamespacePrefix != null)
-                {
-                    s.Namespace = NameDot(s, v.NamespacePrefix, v.NamespaceDot);
-                }
-                s.Id = Identifier(s, v.Identifier);
+                s.Namespace = TypeNamePrefix(s, v.NamespacePrefix, v.NamespaceDot);
+                s.Id = ChildIdentifier(s, v.Identifier);
                 if (Present(v.AlignKeyword))
                 {
                     Match(s, v.AlignKeyword);
                     s.Alignment = Match(s, v.Alignment);
                 }
-                s.e = Eos(s, v.Eos);
+                s.e = ChildEos(s, v.Eos);
                 foreach (var m in v.Members)
                 {
                     var mc = VostructMember(s, m);
@@ -747,20 +742,23 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.VostructmemberContext VostructMember(ParserRuleContext parent, VoStructMemberDeclarationSyntax m)
         {
-            var ctx = Enter<XP.VostructmemberContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.VostructmemberContext>(parent), m, at), m, at);
             Match(ctx, m.MemberKeyword);
             ctx.Dim = MatchOpt(ctx, m.DimKeyword);
-            ctx.Id = Identifier(ctx, m.Identifier);
+            ctx.Id = ChildIdentifier(ctx, m.Identifier);
             if (Present(m.OpenBracketToken))
             {
+                // the dimensions have no node of their own: registered by the bracket before them
+                int subAt = _pos;
                 Match(ctx, m.OpenBracketToken);
-                ctx.ArraySub = Arraysub(ctx, m.Dimensions);
+                ctx.ArraySub = Child(Arraysub(ctx, m.Dimensions), m.OpenBracketToken!, subAt);
                 Match(ctx, m.CloseBracketToken);
             }
             if (Present(m.AsKeyword))
             {
                 ctx.As = Match(ctx, m.AsKeyword);
-                ctx.DataType = Datatype(ctx, m.Type!);
+                ctx.DataType = ChildDatatype(ctx, m.Type!);
             }
             Eos(ctx, m.Eos);
             return Exit(ctx);

@@ -6216,7 +6216,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitVotypeModifiers([NotNull] XP.VotypeModifiersContext context)
         {
             // STATIC VOSTRUCT/UNION is INTERNAL; the source tokens stay
-            IList<IToken> tokens = context._Tokens;
+            IList<IToken> tokens = context.XsOrigin != null ? ModifierTokens(context.XsOrigin) : context._Tokens;
             if (tokens != null)
             {
                 tokens = tokens.Select(t => t.Type == XSharpLexer.STATIC ? s_internalToken : t).ToList();

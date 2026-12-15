@@ -1528,6 +1528,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 XS.DefineDeclarationSyntax de => de.Modifiers,
                 XS.GlobalDeclarationSyntax g => g.Modifiers,
                 XS.DllDeclarationSyntax dll => dll.Modifiers,
+                XS.VoStructDeclarationSyntax vs => vs.Modifiers,
                 _ => throw new InvalidOperationException("no modifiers in " + node.GetType().Name),
             };
             var tokens = new List<IToken>(modifiers.Count);

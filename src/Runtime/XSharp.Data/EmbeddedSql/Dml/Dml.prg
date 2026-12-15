@@ -331,17 +331,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR target := SqlWorkarea.GetRddRequired(actual, commandName)
         IF SqlDatabaseAdapter.OpenSourcesOnly
-            SWITCH target:Driver:ToUpperInvariant()
-            CASE "DBF"
-            CASE "DBFNTX"
-            CASE "DBFCDX"
-            CASE "DBFVFP"
-                IF (LOGIC)target:Info(DBI_ISREADONLY, NULL)
-                    THROW Error{"Read-only SQL target: " + name}
-                ENDIF
-            OTHERWISE
-                THROW Error{"Unsupported SQL target driver: " + target:Driver}
-            END SWITCH
+            SqlTableDriver.Resolve(target:Driver)
+            IF (LOGIC)target:Info(DBI_ISREADONLY, NULL)
+                THROW Error{"Read-only SQL target: " + name}
+            ENDIF
         ENDIF
         RETURN target
 

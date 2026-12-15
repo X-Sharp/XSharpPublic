@@ -50,6 +50,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD SelectDestination(command AS STRING, area AS SqlWorkAreaScope, ;
         copyArray AS Action<STRING, STRING>) AS VOID
+        VAR defaultDriver := IIF(SqlDatabaseAdapter.OpenSourcesOnly, RuntimeState.DefaultRDD, SqlDatabaseAdapter.VfpDriver)
         VAR context := ParseSqlSelect(command)
         IF !String.IsNullOrEmpty(context:TargetArray)
             ExecuteSelectIntoTemporaryCursor(context, "SQLARRAY", ;
@@ -60,10 +61,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 !String.IsNullOrEmpty(context:TargetTableLongName))
                 THROW Error{"SELECT INTO TABLE requires a free table"}
             ENDIF
+            VAR driver := SqlTableDriver.Resolve(defaultDriver)
             LOCAL longNames := IIF(!String.IsNullOrEmpty(context:TargetDatabase), List<STRING>{}, NULL) AS List<STRING>
             ExecuteSelectIntoTemporaryCursor(context, "SQLTABLE", ;
                 "SELECT INTO TABLE did not produce a result cursor", FALSE, area, ;
-                { cursorAlias => CopySelectCursorToTable(cursorAlias, context, longNames) }, longNames)
+                { cursorAlias => CopySelectCursorToTable(cursorAlias, context, longNames, driver) }, longNames)
         ELSE
             SelectCursor(context)
         ENDIF
@@ -142,6 +144,11 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     STATIC METHOD CopySelectCursorToTable(cursorName AS STRING, selectCtx AS FoxSelectContext, ;
         resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
+        CopySelectCursorToTable(cursorName, selectCtx, resolvedLongFieldNames, SqlTableDriver.Vfp)
+        RETURN
+
+    PRIVATE STATIC METHOD CopySelectCursorToTable(cursorName AS STRING, selectCtx AS FoxSelectContext, ;
+        resolvedLongFieldNames AS List<STRING>, driver AS SqlTableDriver) AS VOID
         LOCAL tablePath := Path.GetFullPath(SqlTableFiles.ResolveTablePath(selectCtx:TargetTable)) AS STRING
         LOCAL hasTargetDatabase := !String.IsNullOrEmpty(selectCtx:TargetDatabase) AS LOGIC
         LOCAL targetDbc := NULL_OBJECT AS XSharp.RDD.DbcDatabase
@@ -210,9 +217,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
 
             VAR token := SqlTemporaryNames.NewToken()
-            swap := SqlTableFileSwap{tablePath, ".FPT", token, "_SQLSEL"}
+            VAR columns := driver:PrepareFields(fieldList, TRUE)
+            swap := SqlTableFileSwap{tablePath, driver:SwapMemoExtension, token, "_SQLSEL"}
             stageAlias := SqlTemporaryNames.NewAliasWithToken("SQLSEL", token)
-            IF !SqlDatabaseAdapter.CreateTableFile(swap:NewFile, fieldList, TRUE, stageAlias, TRUE)
+            IF !SqlDatabaseAdapter.CreateTableFile(swap:NewFile, columns, driver, TRUE, stageAlias)
                 THROW Error{"Could not stage SELECT INTO TABLE target: " + tablePath}
             ENDIF
 
@@ -259,9 +267,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 XSharp.RDD.DbcManager.Activate(targetDbc)
                 switchedDbc := TRUE
                 XSharp.RDD.DbcManager.ReplaceTableRegistration(targetDbc, existingDbcTable, tablePath, longTableName, longFieldNames, ;
-                    { => OpenSelectTableDestination(tablePath, openAlias, alternatePath) })
+                    { => OpenSelectTableDestination(tablePath, openAlias, alternatePath, driver) })
             ELSE
-                OpenSelectTableDestination(tablePath, openAlias, "")
+                OpenSelectTableDestination(tablePath, openAlias, "", driver)
             ENDIF
             swap:CommitBackups(SqlWorkarea.TryGetRdd(openAlias))
             SetSqlTally(rowCount)
@@ -285,8 +293,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD OpenSelectTableDestination(tablePath AS STRING, openAlias AS STRING, alternatePath AS STRING) AS VOID
-        IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, tablePath, openAlias, TRUE, FALSE)
+    PRIVATE STATIC METHOD OpenSelectTableDestination(tablePath AS STRING, openAlias AS STRING, alternatePath AS STRING, ;
+        driver AS SqlTableDriver) AS VOID
+        IF !DbUseArea(TRUE, driver:Name, tablePath, openAlias, TRUE, FALSE)
             THROW Error{"Could not reopen SELECT INTO TABLE target: " + openAlias}
         ENDIF
         VAR result := SqlWorkarea.GetRddRequired(openAlias, "SELECT INTO TABLE destination")

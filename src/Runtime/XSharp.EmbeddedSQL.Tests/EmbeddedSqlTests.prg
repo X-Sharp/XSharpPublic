@@ -99,6 +99,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD FoxTableOutputsIgnoreDefaultDriver() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                RddSetDefault("DBFNTX")
+                CREATE TABLE foxsource FREE (id I, qty N(8) NULL)
+                Xunit.Assert.Equal("DBFVFP", XSharp.RuntimeState.Workareas:CurrentWorkarea:Driver)
+                INSERT INTO foxsource VALUES (7, .NULL.)
+                SELECT * FROM foxsource INTO TABLE foxcopy
+                Xunit.Assert.Equal("DBFVFP", XSharp.RuntimeState.Workareas:CurrentWorkarea:Driver)
+                Xunit.Assert.Equal(7, (INT)FieldGet(1))
+                Xunit.Assert.True(IsNull(FieldGet(2)))
+                Xunit.Assert.Equal("DBFNTX", RddSetDefault())
+            }, FALSE)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD CreateFromArrayAndCodePage() AS VOID
             RunInEmbeddedSqlScope({ => TestCreateFromArrayAndCodePage() }, FALSE)
             RETURN

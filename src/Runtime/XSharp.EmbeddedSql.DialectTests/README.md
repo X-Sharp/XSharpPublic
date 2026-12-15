@@ -69,10 +69,29 @@ The parser also recognizes the following scalar calls. Their availability and be
 ## Cursors and free tables
 
 - CREATE CURSOR creates a writable temporary DBFVFP cursor. An existing alias can be replaced only if it is a writable temporary DBFVFP cursor.
-- CREATE TABLE with or without FREE and SELECT INTO TABLE or DBF create a free DBFVFP table and leave it selected. The default RDD stays unchanged. These commands always treat SAFETY as on, even after `SetSafety(FALSE)`. They reject existing files, orphaned FPT or CDX files and conflicting aliases.
+- All SQL cursors use DBFVFP, including QUERYRESULT, read-only and writable SELECT cursors, and intermediate results. They retain SQL NULL support and automatic cleanup even if the default RDD cannot create persistent SQL tables.
 - CREATE CURSOR and CREATE TABLE accept FROM ARRAY with nested rows of field name, type, width and decimals. A fifth element supplies a field alias and a sixth supplies numeric field flags, as in DbStruct(). FoxPro AFIELDS() metadata requires the FoxPro dialect.
 - ALTER TABLE accepts writable temporary DBFVFP cursors and free VFP-format tables. DROP TABLE accepts only free VFP-format tables. Both require open aliases. Changing a schema or replacing a cursor requires a single open handle with no file, record or explicit header locks. Opening a legacy DBF with DBFVFP does not convert it.
 - Temporary cursors support DEFAULT and CHECK. The first CHECK declaration installs the SQL predicate compiler in `DbRuleEvaluation.CompilePredicate` if the hook is empty. Later DBFVFP checks in the process use that compiler too. An application-supplied compiler stays in place.
+
+### Persistent table output
+
+CREATE TABLE with or without FREE, CREATE TABLE FROM ARRAY and SELECT INTO TABLE or DBF create a free table using the default RDD at the start of the statement. The new table stays selected. SQL leaves the default unchanged. Existing tables keep their original driver. FoxPro continues to use DBFVFP for SQL output.
+
+| Output | DBF | DBFNTX | DBFCDX | DBFVFP |
+|---|---|---|---|---|
+| Character, Numeric, Date, Logical | Yes | Yes | Yes | Yes |
+| CREATE TABLE with text Memo | No | DBT | FPT | FPT |
+| SELECT INTO TABLE with text Memo | No | No | FPT | FPT |
+| Nullable or extended VFP fields | No | No | No | Yes |
+| UNIQUE, AUTOINC or explicit CODEPAGE | No | No | No | Yes |
+| Durable schema journal | No | No | No | Yes |
+
+`CAVODBF` is an alias for DBF. Other default drivers are rejected for persistent output. For the previous behavior, select `RddSetDefault("DBFVFP")` before creating the table and restore the previous driver in FINALLY. Existing files need no conversion.
+
+- These commands always treat SAFETY as on, even after `SetSafety(FALSE)`. They reject existing tables, conflicting aliases and orphaned DBT, FPT, NTX or CDX files.
+- Classic tables use the driver's native encoding and standard memo extension. Use unique physical field names of up to ten encoded bytes. A separate field alias cannot be persisted. Text memo pointers occupy ten bytes on DBFNTX and DBFCDX. DBFNTX memo writes cannot reliably report all failures, so SELECT INTO TABLE rejects DBT memo output.
+- SQL checks the result schema even for empty results. COUNT(*) produces a nonnullable Numeric field. SUM, AVG and outer joins can produce nullable fields. Use an explicit conversion such as `CAST(SUM(qty) AS N(16,2) NOT NULL) AS total` when the result must be numeric and a NULL should raise an error.
 
 Automatic table opening, DBC name resolution, database-backed schemas, views, relationships and transaction commands remain FoxPro features.
 

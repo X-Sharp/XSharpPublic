@@ -47,7 +47,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW Error{"Table or alias already exists: " + path}
         ENDIF
         DbTableFileSwap.CheckCompanions(path)
+        // The shared swap checks FPT and CDX. Never adopt existing classic companions.
+        CheckAbsentCompanion(Path.ChangeExtension(path, ".dbt"))
+        CheckAbsentCompanion(Path.ChangeExtension(path, ".ntx"))
         RETURN
+
+    PRIVATE STATIC METHOD CheckAbsentCompanion(path AS STRING) AS VOID
+        TRY
+            File.GetAttributes(path)
+        CATCH AS FileNotFoundException
+            RETURN
+        END TRY
+        THROW Error{"Table companion already exists: " + path}
 
     // Closing a work area loses its locks. Validate ownership before suspending it.
     PRIVATE STATIC METHOD CheckSchemaTarget(rdd AS IRdd, allowCursor AS LOGIC, allowTable AS LOGIC) AS STRING

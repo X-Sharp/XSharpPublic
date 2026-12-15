@@ -51,6 +51,31 @@ PUBLIC CLASS SelectTests
         SELF:RunWithDriver(driver, { path => CheckArrayAndNamedRows(path, driver) })
         RETURN
 
+    [Theory, InlineData("DBF"), InlineData("CAVODBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD PersistentOutputs(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckPersistentOutputs(IIF(driver == "CAVODBF", "DBF", driver)) })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX")];
+    PUBLIC METHOD ClassicRestrictions(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckClassicRestrictions(driver) })
+        RETURN
+
+    [Theory, InlineData("DBFNTX"), InlineData("DBFCDX")];
+    PUBLIC METHOD ClassicMemos(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckClassicMemos(driver) })
+        RETURN
+
+    [Theory, InlineData("DBFNTX"), InlineData("DBFCDX")];
+    PUBLIC METHOD ClassicRecovery(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckClassicRecovery(driver) })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP"), InlineData("DBFFPT")];
+    PUBLIC METHOD CursorDriver(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckCursorDriver(driver) })
+        RETURN
+
     [Fact];
     PUBLIC METHOD CursorDefinitions() AS VOID
         SELF:RunWithDriver("DBF", { path => CheckCursorDefinitions() })
@@ -58,12 +83,12 @@ PUBLIC CLASS SelectTests
 
     [Fact];
     PUBLIC METHOD ArrayDefinitions() AS VOID
-        SELF:RunWithDriver("DBF", { path => CheckArrayDefinitions() })
+        SELF:RunWithDriver("DBFVFP", { path => CheckArrayDefinitions() })
         RETURN
 
     [Fact];
     PUBLIC METHOD TableDestinations() AS VOID
-        SELF:RunWithDriver("DBF", { path => CheckTableDestinations() })
+        SELF:RunWithDriver("DBFVFP", { path => CheckTableDestinations() })
         RETURN
 
     [Fact];
@@ -103,6 +128,7 @@ PUBLIC CLASS SelectTests
         VAR compileRule := XSharp.RDD.DbRuleEvaluation.CompilePredicate
         System.IO.Directory.CreateDirectory(folder)
         TRY
+            RddSetDefault(driver)
             VAR parts := SELF:GetType():Assembly:GetName():Name:Split(c'.')
             RuntimeState.Dialect := (XSharpDialect)Enum.Parse(TYPEOF(XSharpDialect), parts[parts:Length], TRUE)
             VAR host := RuntimeState.Dialect
@@ -117,12 +143,13 @@ PUBLIC CLASS SelectTests
                 Assert.Equal(host, RuntimeState.Dialect)
                 Assert.Same(autoLock, RuntimeState.AutoLock)
                 Assert.Same(autoUnlock, RuntimeState.AutoUnLock)
-                Assert.Equal(original, RddSetDefault())
+                Assert.Equal(driver, RddSetDefault())
                 DbCloseAll()
             NEXT
         FINALLY
             AppContext.SetSwitch(switchName, disabled)
             DbCloseAll()
+            RddSetDefault(original)
             RuntimeState.Dialect := previous
             SetDeleted(deletedSetting)
             SetDefault(previousFolder)

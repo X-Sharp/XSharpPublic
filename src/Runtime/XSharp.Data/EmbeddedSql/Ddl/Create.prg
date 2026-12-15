@@ -78,14 +78,14 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN (INT)value
 
-    PRIVATE STATIC METHOD ReadArrayFieldType(col AS FoxColumnContext, descriptor AS STRING) AS STRING
+    PRIVATE STATIC METHOD ReadArrayFieldType(col AS FoxColumnContext, descriptor AS STRING) AS VOID
         IF String.IsNullOrEmpty(descriptor) .OR. !"CVQNFIBYDTLMGW":Contains(descriptor:Substring(0, 1))
             THROW CreateKeyError(47u, "Invalid field type: " + col:Alias)
         ENDIF
         VAR kind := descriptor:Substring(0, 1)
         col:FieldType := RddFieldInfo.FindType(kind)
         IF descriptor:Length == 1
-            RETURN kind
+            RETURN
         ENDIF
 
         // RddFieldInfo deliberately ignores unknown flags. Reject malformed schema
@@ -96,7 +96,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         VAR decoded := RddFieldInfo{col:Alias, descriptor, 0, 0}
         col:Flags := decoded:Flags
-        RETURN kind
+        RETURN
 
     INTERNAL STATIC METHOD ReadArrayColumn(names AS HashSet<STRING>, fieldName AS USUAL, fieldType AS USUAL, ;
         width AS USUAL, decimals AS USUAL) AS FoxColumnContext
@@ -110,13 +110,10 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         col:Name := col:Alias:Substring(0, Math.Min(10, col:Alias:Length))
         col:Caption := col:Alias
-        VAR kind := ReadArrayFieldType(col, fieldType:ToString():Trim():ToUpperInvariant())
+        ReadArrayFieldType(col, fieldType:ToString():Trim():ToUpperInvariant())
         col:Length := SchemaNumber(width)
         col:Decimals := SchemaNumber(decimals)
-        IF col:Length < 0 .OR. col:Decimals < 0 .OR. col:Decimals > 18 .OR. ;
-           ("CVQ":Contains(kind) .AND. (col:Length < 1 .OR. col:Length > 254 .OR. col:Decimals != 0)) .OR. ;
-           ("NF":Contains(kind) .AND. (col:Length < 1 .OR. col:Length > 20 .OR. ;
-            (col:Decimals > 0 .AND. col:Decimals + 2 > col:Length)))
+        IF !SqlFieldDefinition.ValidSize(col)
             THROW CreateKeyError(47u, "Invalid field width or decimals: " + col:Alias)
         ENDIF
         RETURN col
@@ -174,6 +171,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     STATIC METHOD CreateTableCursor(oTable AS FoxCreateTableContext) AS LOGIC
+        RETURN CreateTableCursor(oTable, SqlTableDriver.Vfp)
+
+    STATIC METHOD CreateTableCursor(oTable AS FoxCreateTableContext, driver AS SqlTableDriver) AS LOGIC
         IF oTable != NULL
             SqlDatabaseAdapter.EnsureRuleEvaluatorRegistered()
             VAR fields := List<SqlFieldDefinition>{oTable:Columns:Count}
@@ -191,7 +191,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             VAR fieldProperties := oTable:Columns:Select({col => DbcManager.BuildWriteRuleProperties(col:DefaultValue, col:RuleExpression, col:RuleText)}):ToArray()
             VAR recordProperties := DbcManager.BuildWriteRuleProperties(NULL, oTable:RuleExpression?:ToString(), oTable:RuleText)
             IF !oTable:IsCursor
-                CreatePersistentTable(oTable, fields, aLongNames, fieldProperties, recordProperties, keys)
+                CreatePersistentTable(oTable, fields, aLongNames, fieldProperties, recordProperties, keys, driver)
                 RETURN TRUE
             ENDIF
             VAR cTable := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
@@ -278,7 +278,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CreatePersistentTable(table AS FoxCreateTableContext, ;
         fields AS List<SqlFieldDefinition>, longNames AS List<STRING>, fieldProperties AS DatabasePropertyCollection[], ;
-        recordProperties AS DatabasePropertyCollection, keys AS List<FoxKeyContext>) AS VOID
+        recordProperties AS DatabasePropertyCollection, keys AS List<FoxKeyContext>, driver AS SqlTableDriver) AS VOID
         VAR path := SqlTableFiles.ResolveTablePath(table:Name)
         DbSchemaChange.CheckPending(path)
         VAR aliasName := Path.GetFileNameWithoutExtension(table:Name)
@@ -324,18 +324,23 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR relations := ResolveCreateRelations(database, keys, tableName)
         VAR areaScope := SqlWorkAreaScope.Capture()
         VAR token := SqlTemporaryNames.NewToken()
-        VAR swap := SqlTableFileSwap{path, ".fpt", token, "_SQLCREATE"}
+        IF driver != SqlTableDriver.Vfp .AND. (table:HasCodePage .OR. keys:Count != 0)
+            THROW Error{"Explicit CODEPAGE and SQL keys require DBFVFP"}
+        ENDIF
+        VAR columns := driver:PrepareFields(fields, FALSE)
+        VAR swap := SqlTableFileSwap{path, driver:SwapMemoExtension, token, "_SQLCREATE"}
         VAR stageAlias := SqlTemporaryNames.NewAliasWithToken("SQLCREATE", token)
         LOCAL restorePrevious := NULL AS System.Action
         LOCAL oldTemporaryPath := "" AS STRING
         LOCAL opening := FALSE AS LOGIC
         TRY
-            IF !SqlDatabaseAdapter.CreateTableFile(swap:NewFile, fields, TRUE, stageAlias, TRUE, IIF(table:HasCodePage, table:CodePage, -1))
+            IF !SqlDatabaseAdapter.CreateTableFile(swap:NewFile, columns, driver, TRUE, stageAlias, TRUE, IIF(table:HasCodePage, table:CodePage, -1))
                 SqlWorkarea.ThrowRddError("CREATE TABLE", table:Name)
             ENDIF
+            VAR staged := SqlWorkarea.GetRddRequired(stageAlias, "staged table")
+            driver:CheckStagedMemo(staged, swap:NewFile)
             SqlTableFileSwap.Check("create.stage", path)
             InitializeAutoIncrementColumns(table, stageAlias)
-            VAR staged := SqlWorkarea.GetRddRequired(stageAlias, "staged table")
             SqlEngine.ApplyCursorFieldNames(staged, fields)
             CompileCreateRules(staged, table)
             IF swap:Durable .AND. keys:Count != 0
@@ -354,7 +359,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             swap:InstallStagedFiles()
             opening := TRUE
             LOCAL openResult := { =>
-                OpenCreatedTable(table, path, aliasName)
+                OpenCreatedTable(table, path, aliasName, driver)
                 SqlTableFileSwap.Check("create.open", path)
                 IF !swap:Durable .AND. keys:Count != 0
                     // The opened work area resolves DBC or physical field names in key expressions.
@@ -379,8 +384,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD OpenCreatedTable(table AS FoxCreateTableContext, path AS STRING, aliasName AS STRING) AS VOID
-        IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, path, aliasName, FALSE, FALSE)
+    PRIVATE STATIC METHOD OpenCreatedTable(table AS FoxCreateTableContext, path AS STRING, aliasName AS STRING, driver AS SqlTableDriver) AS VOID
+        IF !DbUseArea(TRUE, driver:Name, path, aliasName, FALSE, FALSE)
             THROW Error{"Could not reopen " + table:Name}
         ENDIF
         FOR VAR index := 1 TO table:Columns:Count

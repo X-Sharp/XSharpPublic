@@ -34,6 +34,23 @@ INTERNAL SEALED CLASS SqlFieldDefinition
         SELF:Flags := (DBFFieldFlags)flags
         RETURN
 
+    INTERNAL STATIC METHOD ValidSize(column AS RddFieldInfo) AS LOGIC
+        VAR width := column:Length
+        VAR decimals := column:Decimals
+        IF width < 0 .OR. decimals < 0 .OR. decimals > 18
+            RETURN FALSE
+        ENDIF
+        SWITCH column:FieldType
+        CASE DbFieldType.Character
+        CASE DbFieldType.VarChar
+        CASE DbFieldType.VarBinary
+            RETURN width >= 1 .AND. width <= 254 .AND. decimals == 0
+        CASE DbFieldType.Number
+        CASE DbFieldType.Float
+            RETURN width >= 1 .AND. width <= 20 .AND. (decimals == 0 .OR. decimals + 2 <= width)
+        END SWITCH
+        RETURN TRUE
+
     INTERNAL STATIC METHOD FromLegacy(field AS ARRAY) AS SqlFieldDefinition
         IF field == NULL
             RETURN NULL

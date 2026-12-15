@@ -77,7 +77,8 @@ FUNCTION __SqlCreateCursorCommon(command AS STRING) AS LOGIC
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlCreateTableCommon(command AS STRING) AS LOGIC
     USING VAR mode := SqlOpenAliasScope.Enter()
-    RETURN SqlEngine.CreateTableCursor(SqlEngine.ParseSqlCreate(command, FALSE, NULL))
+    VAR driver := SqlTableDriver.Resolve(RuntimeState.DefaultRDD)
+    RETURN SqlEngine.CreateTableCursor(SqlEngine.ParseSqlCreate(command, FALSE, NULL), driver)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlAlterTableCommon(command AS STRING) AS LOGIC

@@ -30,6 +30,9 @@
 [P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.
 [P3][TXN] Replay archived journals from every supported release on both .NET targets when released builds exist.
 [P3][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.
-[P1][RDD] Propagate failed memo writes and memo pointer updates in shared DBF code.
+[P1][RDD] Propagate failed memo writes and memo pointer updates in shared DBF code, then enable DBFNTX memo output for SELECT INTO TABLE.
+[P1][SQL][RDD] Support ALTER and DROP on classic free tables once the RDD can verify ownership, locks, file formats and safe recovery.
+[P2][RDD] Support durable schema changes for classic DBF drivers, including DBT companions and schema streams.
+[P2][SQL][RDD] Preserve and rebuild structural and external indexes during classic table schema changes.
 [P2][DBC] Support simultaneous databases with the same filename in different directories.
 [P2][DBC] Make database containers, persistent local views and associated database functionality available to other dialects.

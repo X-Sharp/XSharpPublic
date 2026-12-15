@@ -60,9 +60,12 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
 
     INTERNAL STATIC METHOD CreateTableFile(filePath AS STRING, fields AS IEnumerable<SqlFieldDefinition>, ;
         openInNewArea AS LOGIC, aliasName AS STRING, keepOpen := TRUE AS LOGIC, codePage := -1 AS INT) AS LOGIC
+        RETURN CreateTableFile(filePath, ToRddFields(fields), SqlTableDriver.Vfp, openInNewArea, aliasName, keepOpen, codePage)
+
+    INTERNAL STATIC METHOD CreateTableFile(filePath AS STRING, fields AS RddFieldInfo[], driver AS SqlTableDriver, ;
+        openInNewArea AS LOGIC, aliasName AS STRING, keepOpen := TRUE AS LOGIC, codePage := -1 AS INT) AS LOGIC
         EnsureRuleEvaluatorRegistered()
-        VAR rddFields := ToRddFields(fields)
-        RETURN CoreDb.Create(filePath, rddFields, VfpDriver, openInNewArea, aliasName, "", keepOpen, FALSE, codePage)
+        RETURN CoreDb.Create(filePath, fields, driver:Name, openInNewArea, aliasName, "", keepOpen, FALSE, codePage)
 
     INTERNAL STATIC METHOD CreateTemporaryCursor(fields AS IEnumerable<SqlFieldDefinition>, ;
         openInNewArea AS LOGIC, aliasName AS STRING, tempPath OUT STRING) AS IRdd

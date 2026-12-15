@@ -425,15 +425,27 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
 
         void parseFoxProDate()
         {
-            // parse {^2019-01-04}
-            //       ....5....0...
+            // parse {^2019-01-04}, {^2019/01/04}, {^2019.01.04} and the datetimes
+            // {^2019-01-04 10:11:12}, {^2019/01/04,10:11}, {^2019-01-04T10:11:12}, {^2019-01-04 10:11 pm}
+            // VFP: {^yyyy-mm-dd[,][hh[:mm[:ss]][a|p]]}
             parseType(DATE_CONST);
             parseOne();     // {
             parseOne();     // ^
+            int dateSeparators = 0;
             bool done = false;
             while (!done)
             {
-                if (ExpectRange('0', '9') || Expect('-'))
+                var c = La(1);
+                if (ExpectRange('0', '9'))
+                {
+                    parseOne();
+                }
+                else if (_tokenType == DATE_CONST && dateSeparators < 2 && (c == '-' || c == '/' || c == '.'))
+                {
+                    dateSeparators += 1;
+                    parseOne();
+                }
+                else if (Expect('-'))
                 {
                     parseOne();
                 }
@@ -441,9 +453,25 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 {
                     parseType(DATETIME_CONST, 1);
                 }
+                else if (_tokenType == DATE_CONST && dateSeparators == 2 && (c == ' ' || c == '\t' || c == ',' || c == 'T' || c == 't')
+                    && foxDateNextIsDigit())
+                {
+                    // the time part follows the date
+                    parseType(DATETIME_CONST, 1);
+                    while (La(1) == ' ' || La(1) == '\t')
+                        parseOne();
+                }
                 else if (ExpectLower("am", true) || ExpectLower("pm", true))
                 {
+                    while (La(1) == ' ' || La(1) == '\t')
+                        parseOne();
                     parseType(DATETIME_CONST, 2);
+                }
+                else if ((c == ' ' || c == '\t') && foxDateNextIs('}'))
+                {
+                    // spaces before the closing brace
+                    while (La(1) == ' ' || La(1) == '\t')
+                        parseOne();
                 }
                 else if (Expect('}'))
                 {
@@ -454,10 +482,29 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 {
                     done = true;
                 }
-                if (this._textSb.Length > 13 && _tokenType == DATE_CONST)
+                if (this._textSb.Length > 13 && _tokenType == DATE_CONST && dateSeparators < 2)
                     done = true;
             }
             return;
+        }
+        // the first character after the current one and the blanks that follow it
+        int foxDateNextNonBlank()
+        {
+            var j = 2;
+            while (La(j) == ' ' || La(j) == '\t')
+                j++;
+            return La(j);
+        }
+        bool foxDateNextIsDigit()
+        {
+            var c = foxDateNextNonBlank();
+            return c >= '0' && c <= '9';
+        }
+        bool foxDateNextIs(char ch)
+        {
+            if (La(1) == ch)
+                return true;
+            return foxDateNextNonBlank() == ch;
         }
 
         bool parseToEol()

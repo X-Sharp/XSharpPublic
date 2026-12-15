@@ -2,6 +2,7 @@
 USING System
 USING System.Collections.Generic
 USING System.IO
+USING System.Transactions
 USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING Xunit
@@ -55,21 +56,44 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData("decision", FALSE), InlineData("Committed.1", TRUE), InlineData("Committed.flushed", TRUE)];
-        PUBLIC METHOD DurableResolve(point AS STRING, published AS LOGIC) AS VOID
+        [Theory, InlineData("decision", FALSE, "manual"), InlineData("Committed.1", TRUE, "manual"), InlineData("Committed.flushed", TRUE, "manual"), ;
+            InlineData("decision", FALSE, "scope"), InlineData("Committed.flushed", TRUE, "scope"), ;
+            InlineData("decision", FALSE, "ambient"), InlineData("Committed.flushed", TRUE, "ambient")];
+        PUBLIC METHOD DurableResolve(point AS STRING, published AS LOGIC, mode AS STRING) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CreateRows()
                 DbTransactionManager.TransactionDurability := TRUE
+                LOCAL ambient := NULL AS TransactionScope
+                LOCAL localScope := NULL AS DbTransactionScope
                 TRY
                     XunitAssert.Throws<InvalidOperationException>({ => DbTransactionManager.ResolvePendingCommit() })
-                    BEGIN TRANSACTION
-                        UPDATE fault_rows SET id = 2, note = "replacement" WHERE id = 1
+                    IF mode == "ambient"
+                        VAR options := TransactionOptions{} { IsolationLevel := IsolationLevel.ReadCommitted }
+                        ambient := TransactionScope{TransactionScopeOption.Required, options}
+                        DbTransactionManager.EnlistTransaction(Transaction.Current)
+                    ELSEIF mode == "scope"
+                        localScope := DbTransactionManager.BeginScope()
+                    ELSE
+                        BEGIN TRANSACTION
+                    ENDIF
+                    UPDATE fault_rows SET id = 2, note = "replacement" WHERE id = 1
                     TransactionFault.Probe({step =>
                         IF step == point .OR. step == "resolve"
                             THROW IOException{"Injected failure at " + step}
                         ENDIF
                     })
-                    XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.EndTransaction() })
+                    IF ambient != NULL
+                        ambient:Complete()
+                        XunitAssert.Throws<TransactionInDoubtException>({ => ambient:Dispose() })
+                        XunitAssert.False(DbTransactionManager.IsEnlisted)
+                        XunitAssert.NotNull(DbTransactionManager.LastEnlistmentError)
+                    ELSEIF localScope != NULL
+                        XunitAssert.ThrowsAny<Exception>({ => localScope:Commit() })
+                        XunitAssert.False(localScope:IsActive)
+                        localScope:Dispose()
+                    ELSE
+                        XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.EndTransaction() })
+                    ENDIF
                     XunitAssert.True(DbTransactionManager.DecisionPending)
                     XunitAssert.Equal(DbTransactionOutcome.RecoveryPending, DbTransactionManager.LastOutcome)
                     XunitAssert.ThrowsAny<Exception>({ => DbTransactionManager.Rollback() })
@@ -88,6 +112,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                     XunitAssert.Throws<InvalidOperationException>({ => DbTransactionManager.ResolvePendingCommit() })
                 FINALLY
                     TransactionFault.Probe(NULL)
+                    ambient?:Dispose()
+                    localScope?:Dispose()
                     IF DbTransactionManager.DecisionPending
                         DbTransactionManager.ResolvePendingCommit()
                     ENDIF

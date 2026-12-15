@@ -536,6 +536,47 @@ Each `DataSession` has one transaction spanning all participating `DBFVFP` table
 
 DBFVFP retains physical write protection through the outer transaction, including after an explicit unlock. An alias borrowing a lock loses that borrowed lock on commit or rollback. Explicit locks held before the transaction can survive both outcomes. A lock acquired for an edit within the transaction survives commit if still held and is released on rollback. Closing and reopening a staged table preserves its original sharing mode. An exclusive request can fail if another alias remains open. To change the sharing mode, close and reopen the table after the transaction ends.
 
+### Local .NET transaction scopes
+
+All runtime dialects can use `XSharp.RDD.DbTransactionManager.BeginScope()`. It starts a transaction immediately in the current data session. The table participation rules above apply to both local scopes and System.Transactions. Outside FoxPro, use `DbTransactionManager.MakeRddTransactable(rdd)` to opt in a free DBFVFP table or temporary cursor. Check its return value before writing. **Writes to unenrolled tables survive rollback.**
+
+```xsharp
+BEGIN USING VAR txn := DbTransactionManager.BeginScope()
+    UPDATE accounts SET balance = balance - 100 WHERE id = 1
+    UPDATE accounts SET balance = balance + 100 WHERE id = 2
+    txn:Commit()
+END USING
+```
+
+`Commit()` immediately publishes an outer transaction or merges a nested level into its parent. `Rollback()` immediately discards the current level. Leaving the block with an unfinished scope rolls it back, including when an exception escapes. A repeated `Dispose()` is harmless. `Level` reports the scope's original nesting level and `IsActive` indicates whether it still owns that level.
+
+Use the original thread and data session and finish innermost scopes first. Scopes may nest inside another scope or a manual VFP transaction, sharing the five-level limit. Manual transaction commands are blocked while a scope owns the current level. `DbTransactionManager.CurrentLevel` and `LastOutcome` report session state. If recovery is required, the runtime releases scope ownership and leaves the outstanding levels for explicit recovery as described below.
+
+### Explicit System.Transactions enlistment
+
+Reference `System.Transactions` on .NET Framework. Set `ReadCommitted` explicitly. The default `TransactionScope` isolation level is `Serializable`, which DBFVFP cannot guarantee. See the shared read guarantees below.
+
+```xsharp
+USING System.Transactions
+USING XSharp.RDD
+
+VAR options := TransactionOptions{} { IsolationLevel := IsolationLevel.ReadCommitted }
+BEGIN USING VAR scope := TransactionScope{TransactionScopeOption.Required, options}
+    DbTransactionManager.EnlistTransaction(Transaction.Current)
+    UPDATE accounts SET balance = balance - 100 WHERE id = 1
+    UPDATE accounts SET balance = balance + 100 WHERE id = 2
+    scope:Complete()
+END USING
+```
+
+Call `EnlistTransaction(Transaction.Current)` before the first database operation that needs to participate. An ambient transaction alone leaves the session independent. Enlistment requires an idle session. Repeating the call for the same transaction is safe. `IsEnlisted` reports whether .NET controls the session. Use one synchronous thread and one data session per transaction. All participating DBFVFP tables in that session share one transaction level, including tables in different databases.
+
+Nested `Required` scopes join that level. Every scope must call `Complete()` for the transaction to commit. Omitting it in a child aborts the whole transaction. Publication occurs when .NET requests the final commit. A timeout blocks further use in the aborted transaction and delays physical rollback until active operations have released their leases.
+
+While enlisted, the session rejects manual transaction commands, local scopes and database access under `RequiresNew` or `Suppress`. Use another data session for independent work. Detached transactions, async flow, parallel work, distributed promotion and additional durable resources are unsupported. Handle a refused enlistment before issuing writes. The session's existing durability setting still applies.
+
+Check `DbTransactionManager.LastEnlistmentError` for a callback failure, including cleanup failures after a successful commit. The next successful enlistment clears it. An unresolved publication decision raises `TransactionInDoubtException`. Check `DbTransactionManager.RecoveryPending` and `DecisionPending` and resolve the decision before retrying any work.
+
 ### Handling failures
 
 The outer commit prepares all tables and indexes before publishing changes. If publication fails, X# restores DBF records, file lengths, CDX pages and original memo references. Inspect `XSharp.RDD.DbTransactionManager.LastOutcome` in the same session after an error.

@@ -19,6 +19,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     INTERNAL STATIC METHOD InsertValues(sTable AS STRING, fields AS STRING[], valuesList AS IList<USUAL>) AS LOGIC
         VAR previous := RuntimeState.Tally
+        USING VAR operation := DbTransactionManager.CurrentSession?:BeginRddOperation()
         USING VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
             VAR targetRdd := OpenWriteTarget(sTable, "INSERT")
@@ -44,6 +45,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         END TRY
 
     INTERNAL STATIC METHOD InsertSelect(sTable AS STRING, fields AS STRING[], sSelect AS STRING, tally REF LONG) AS LOGIC
+        USING VAR operation := DbTransactionManager.CurrentSession?:BeginRddOperation()
         USING VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL resultAlias := "" AS STRING
         VAR sourceCursor := SqlOwnedCursor{}

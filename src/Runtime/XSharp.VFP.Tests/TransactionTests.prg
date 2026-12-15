@@ -82,6 +82,54 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD LocalScopesRespectManualParentsAndProtectTheirLevels() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                OpenTestDbc("scope_db")
+                CREATE TABLE scope_tbl (id I, note M)
+                INSERT INTO scope_tbl VALUES (1, "original")
+                BEGIN TRANSACTION
+                BEGIN USING VAR scope := DbTransactionManager.BeginScope()
+                    XunitAssert.Equal(2, TxnLevel())
+                    UPDATE scope_tbl SET note = "inner"
+                    ExpectErrorCode(1593u, { =>
+                        BEGIN TRANSACTION
+                    })
+                    ExpectErrorCode(1593u, { =>
+                        END TRANSACTION
+                    })
+                    ExpectErrorCode(1593u, { =>
+                        ROLLBACK
+                    })
+                    scope:Commit()
+                END USING
+                XunitAssert.Equal(1, TxnLevel())
+                SELECT note FROM scope_tbl INTO CURSOR merged
+                VerifyTable(1, "Scope merged", TRUE, {{"inner"}})
+                ROLLBACK
+                SELECT note FROM scope_tbl INTO CURSOR restored
+                VerifyTable(1, "Parent rollback", TRUE, {{"original"}})
+
+                BEGIN USING VAR outer := DbTransactionManager.BeginScope()
+                    INSERT INTO scope_tbl VALUES (2, "kept")
+                    TRY
+                        BEGIN USING VAR inner := DbTransactionManager.BeginScope()
+                            DELETE FROM scope_tbl WHERE id = 1
+                            UPDATE scope_tbl SET note = "discarded" WHERE id = 2
+                            THROW InvalidOperationException{"abort child"}
+                        END USING
+                    CATCH failure AS InvalidOperationException
+                        XunitAssert.Equal("abort child", failure:Message)
+                    END TRY
+                    XunitAssert.Equal(1, TxnLevel())
+                    outer:Commit()
+                END USING
+                XunitAssert.Equal(0, TxnLevel())
+                SELECT id, note, Deleted() AS gone FROM scope_tbl ORDER BY id INTO CURSOR checked_rows
+                VerifyTable(2, "Local commit", TRUE, {{1, "original", FALSE}, {2, "kept", FALSE}})
+            }, FALSE)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD NestedCommitAndRollbackSemantics() AS VOID
             RunInEmbeddedSqlScope({ =>
                 OpenTestDbc("nest_db")

@@ -96,6 +96,7 @@ BEGIN NAMESPACE VFPXPorterLib
 				SELF:ExpandWithEndWith()
 			ENDIF
 			SELF:NormalizeLegacyOperators()
+			CodeConverter.ConvertMacroDateLiterals( SELF:Source )
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
 			SELF:ConvertDeclarationTypes()
@@ -137,6 +138,7 @@ BEGIN NAMESPACE VFPXPorterLib
 				SELF:ExpandWithEndWith()
 			ENDIF
 			SELF:NormalizeLegacyOperators()
+			CodeConverter.ConvertMacroDateLiterals( SELF:Source )
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
 			SELF:ConvertDeclarationTypes()
@@ -167,6 +169,7 @@ BEGIN NAMESPACE VFPXPorterLib
 				SELF:ExpandWithEndWith()
 			ENDIF
 			SELF:NormalizeLegacyOperators()
+			CodeConverter.ConvertMacroDateLiterals( SELF:Source )
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
 			SELF:ConvertDeclarationTypes()
@@ -591,6 +594,119 @@ BEGIN NAMESPACE VFPXPorterLib
 				ENDIF
 			NEXT
 			RETURN changed
+
+		/// <summary>
+		/// VFP expands the macros of a line before compiling it, so a date or datetime literal can be built from
+		/// macros: {^&amp;lcYear./&amp;lcMonth./&amp;lcDay.}. X# cannot compile a macro inside a literal: the literal becomes
+		/// EVALUATE("{^" + lcYear + "/" + lcMonth + "/" + lcDay + "}"), the same text evaluated when the line runs.
+		/// Only &amp;name and &amp;name. macros are handled; strings and comments are left as they are.
+		/// </summary>
+		/// <returns>The number of literals that were changed.</returns>
+		PUBLIC STATIC METHOD ConvertMacroDateLiterals( lines AS IList<STRING> ) AS INT
+			LOCAL changed := 0 AS INT
+			FOR VAR i := 0 TO lines:Count - 1
+				VAR line := lines[i]
+				IF String.IsNullOrEmpty( line ) .OR. line:IndexOf( "{^" ) < 0 .OR. line:IndexOf( '&' ) < 0
+					LOOP
+				ENDIF
+				VAR trimmed := line:TrimStart()
+				IF trimmed:StartsWith( "*" ) .OR. trimmed:StartsWith( "&&" ) .OR. trimmed:StartsWith( "//" )
+					LOOP
+				ENDIF
+				VAR sb := StringBuilder{ line:Length + 32 }
+				LOCAL quote := (CHAR) 0 AS CHAR
+				LOCAL prev := (CHAR) 0 AS CHAR
+				LOCAL pos := 0 AS INT
+				DO WHILE pos < line:Length
+					VAR c := line[pos]
+					IF quote != (CHAR) 0
+						sb:Append( c )
+						IF c == quote
+							quote := (CHAR) 0
+							prev := c
+						ENDIF
+						pos++
+						LOOP
+					ENDIF
+					IF c == '"' .OR. (INT) c == 39 .OR. ( c == '[' .AND. ! ( Char.IsLetterOrDigit( prev ) .OR. prev == '_' .OR. prev == ')' .OR. prev == ']' ) )
+						quote := IIF( c == '[', ']', c )
+						sb:Append( c )
+						pos++
+						LOOP
+					ENDIF
+					IF c == '&' .AND. pos + 1 < line:Length .AND. line[pos + 1] == '&'
+						sb:Append( line:Substring( pos ) )
+						EXIT
+					ENDIF
+					IF c == '{' .AND. pos + 1 < line:Length .AND. line[pos + 1] == '^'
+						VAR close := line:IndexOf( '}', pos )
+						IF close > pos
+							VAR literal := line:Substring( pos, close - pos + 1 )
+							VAR expression := MacroDateLiteralToEvaluate( literal )
+							IF expression != NULL
+								sb:Append( expression )
+								XPorterLogger.Instance:Information( "Date literal with macros " + literal + " changed to " + expression )
+								changed++
+								pos := close + 1
+								prev := ')'
+								LOOP
+							ENDIF
+						ENDIF
+					ENDIF
+					sb:Append( c )
+					IF c != ' ' .AND. c != '\t'
+						prev := c
+					ENDIF
+					pos++
+				ENDDO
+				lines[i] := sb:ToString()
+			NEXT
+			RETURN changed
+
+		/// <summary>
+		/// {^&amp;a./&amp;b.} -> EVALUATE("{^" + a + "/" + b + "}"); NULL when the literal has no macro, or a macro
+		/// that is not a plain name.
+		/// </summary>
+		PRIVATE STATIC METHOD MacroDateLiteralToEvaluate( literal AS STRING ) AS STRING
+			IF literal:IndexOf( '&' ) < 0
+				RETURN NULL
+			ENDIF
+			VAR parts := List<STRING>{}
+			VAR text := StringBuilder{}
+			LOCAL i := 0 AS INT
+			DO WHILE i < literal:Length
+				VAR c := literal[i]
+				IF c == '&'
+					VAR start := i + 1
+					VAR j := start
+					DO WHILE j < literal:Length .AND. ( Char.IsLetterOrDigit( literal[j] ) .OR. literal[j] == '_' )
+						j++
+					ENDDO
+					IF j == start .OR. ! ( Char.IsLetter( literal[start] ) .OR. literal[start] == '_' )
+						RETURN NULL     // &(expr) or a lone &: not handled
+					ENDIF
+					IF text:Length > 0
+						parts:Add( e"\"" + text:ToString() + e"\"" )
+						text:Clear()
+					ENDIF
+					parts:Add( literal:Substring( start, j - start ) )
+					// the dot that ends the macro name
+					IF j < literal:Length .AND. literal[j] == '.'
+						j++
+					ENDIF
+					i := j
+					LOOP
+				ENDIF
+				IF c == '"'
+					RETURN NULL
+				ENDIF
+				text:Append( c )
+				i++
+			ENDDO
+			IF text:Length > 0
+				parts:Add( e"\"" + text:ToString() + e"\"" )
+			ENDIF
+			RETURN "EVALUATE(" + String.Join( " + ", parts ) + ")"
 
 		PRIVATE STATIC _vfpFunctions AS List<STRING>
 		/// <summary>

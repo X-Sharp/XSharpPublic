@@ -291,5 +291,25 @@ RELEASE This
 			Assert.AreEqual( "x = Trans(1) + Eval(2)", lines[0] )
 			RETURN
 
+		// VFP expands macros before compiling the line: a date literal built from macros becomes EVALUATE()
+		[TestMethod];
+		[TestCategory("CodeConverter tests")];
+		METHOD CheckConvertMacroDateLiterals() AS VOID  STRICT
+			VAR lines := List<STRING>{ <STRING>{ ;
+				"RETURN TTOC({^&lcYear./&lcMonth./&lcDay. &lcHour.:&lcMinute.:&lcSecond.})", ;
+				"d = {^&y-&m-&d}", ;
+				"e = {^2026/12/15} + {^&(cExpr)}", ;
+				e"s = \"{^&lcYear.}\"  && {^&x.}", ;
+				"* t = {^&lcYear.}" } }
+			Assert.AreEqual( 2, CodeConverter.ConvertMacroDateLiterals( lines ) )
+			VAR expected := <STRING>{ ;
+				e"RETURN TTOC(EVALUATE(\"{^\" + lcYear + \"/\" + lcMonth + \"/\" + lcDay + \" \" + lcHour + \":\" + lcMinute + \":\" + lcSecond + \"}\"))", ;
+				e"d = EVALUATE(\"{^\" + y + \"-\" + m + \"-\" + d + \"}\")", ;
+				"e = {^2026/12/15} + {^&(cExpr)}", ;
+				e"s = \"{^&lcYear.}\"  && {^&x.}", ;
+				"* t = {^&lcYear.}" }
+			Assert.AreEqual( String.Join( "|", expected ), String.Join( "|", lines ) )
+			RETURN
+
 	END CLASS
 END NAMESPACE

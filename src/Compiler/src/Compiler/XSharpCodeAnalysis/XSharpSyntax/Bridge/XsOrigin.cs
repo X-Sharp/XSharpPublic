@@ -161,7 +161,8 @@ namespace XSharp.Syntax.Bridge
 
         /// <summary>
         /// The <c>entity</c> or <c>classmember</c> context that wraps a declaration: built from the declaration node, whose own
-        /// context (<see cref="Node"/>) is its child.
+        /// context (<see cref="Node"/>) is its child. Also the <c>fromBodyClause</c> that wraps the <c>fromClause</c> of a FROM
+        /// clause in a query body.
         /// </summary>
         Member,
 
@@ -178,7 +179,7 @@ namespace XSharp.Syntax.Bridge
         /// (<c>iif</c>, <c>literalArray</c>, <c>anonType</c>, <c>tupleExpr</c>), and the <c>codeblock</c> or
         /// <c>anonymousMethodExpression</c> inside its primary: built from the same node as the primary around it.
         /// Also the <c>objectinitializer</c> or <c>collectioninitializer</c> inside an <c>objectOrCollectioninitializer</c>, which
-        /// is built from the same initializer node.
+        /// is built from the same initializer node, and the <c>linqQuery</c> inside the primary of a query.
         /// </summary>
         Value,
 

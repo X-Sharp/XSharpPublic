@@ -805,7 +805,7 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>linqQuery: From=fromClause Body=queryBody</c>.</summary>
         private XP.LinqQueryContext LinqQuery(ParserRuleContext parent, QueryExpressionSyntax q)
         {
-            var ctx = Enter<XP.LinqQueryContext>(parent);
+            var ctx = Origin(Enter<XP.LinqQueryContext>(parent), q, _pos);
             ctx.From = FromClause(ctx, q.FromClause);
             ctx.Body = QueryBody(ctx, q.Body);
             return Exit(ctx);
@@ -814,74 +814,87 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>fromClause: FROM Id=identifier (AS Type=typeName)? IN Expr=expression</c>.</summary>
         private XP.FromClauseContext FromClause(ParserRuleContext parent, FromClauseSyntax f)
         {
-            var ctx = Enter<XP.FromClauseContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.FromClauseContext>(parent), f, at), f, at);
             Match(ctx, f.FromKeyword);
-            ctx.Id = Identifier(ctx, f.Identifier);
+            ctx.Id = ChildIdentifier(ctx, f.Identifier);
             if (Present(f.AsKeyword))
             {
                 Match(ctx, f.AsKeyword);
-                ctx.Type = TypeName(ctx, f.Type!);
+                ctx.Type = ChildTypeName(ctx, f.Type!);
             }
             Match(ctx, f.InKeyword);
-            ctx.Expr = Expr(ctx, f.Expression);
+            ctx.Expr = ChildExpr(ctx, f.Expression);
             return Exit(ctx);
+        }
+
+        /// <summary>A type name child (<c>AS type</c>) of a FROM or JOIN clause.</summary>
+        private XP.TypeNameContext ChildTypeName(ParserRuleContext parent, TypeSyntax type)
+        {
+            int at = _pos;
+            return Child(TypeName(parent, type), type, at);
         }
 
         /// <summary>XSharp.g4 <c>queryBody: (Bodyclauses+=queryBodyClause)* SorG=selectOrGroupclause (Continuation=queryContinuation)?</c>.</summary>
         private XP.QueryBodyContext QueryBody(ParserRuleContext parent, QueryBodySyntax b)
         {
-            var ctx = Enter<XP.QueryBodyContext>(parent);
+            int bodyAt = _pos;
+            var ctx = Child(Origin(Enter<XP.QueryBodyContext>(parent), b, bodyAt), b, bodyAt);
             foreach (var clause in b.Clauses)
             {
+                int at = _pos;
                 XP.QueryBodyClauseContext c;
                 switch (clause)
                 {
                     case FromClauseSyntax f:
                         {
-                            var x = Enter<XP.FromBodyClauseContext>(ctx);
+                            // the same node as the fromClause inside
+                            var x = Child(Origin(Enter<XP.FromBodyClauseContext>(ctx), f, at), f, at, XsRole.Member);
                             x.From = FromClause(x, f);
                             c = Exit(x);
                             break;
                         }
                     case LetClauseSyntax l:
                         {
-                            var x = Enter<XP.LetClauseContext>(ctx);
+                            var x = Child(Origin(Enter<XP.LetClauseContext>(ctx), l, at), l, at);
                             x.L = Match(x, l.LetKeyword);
-                            x.Id = Identifier(x, l.Identifier);
+                            x.Id = ChildIdentifier(x, l.Identifier);
                             x.Op = AssignOperator(x, l.AssignToken);
-                            x.Expr = Expr(x, l.Expression);
+                            x.Expr = ChildExpr(x, l.Expression);
                             c = Exit(x);
                             break;
                         }
                     case WhereClauseSyntax w:
                         {
-                            var x = Enter<XP.WhereClauseContext>(ctx);
+                            var x = Child(Origin(Enter<XP.WhereClauseContext>(ctx), w, at), w, at);
                             x.W = Match(x, w.WhereKeyword);
-                            x.Expr = Expr(x, w.Condition);
+                            x.Expr = ChildExpr(x, w.Condition);
                             c = Exit(x);
                             break;
                         }
                     case JoinClauseSyntax j:
                         {
-                            var x = Enter<XP.JoinClauseContext>(ctx);
+                            var x = Child(Origin(Enter<XP.JoinClauseContext>(ctx), j, at), j, at);
                             x.J = Match(x, j.JoinKeyword);
-                            x.Id = Identifier(x, j.Identifier);
+                            x.Id = ChildIdentifier(x, j.Identifier);
                             if (Present(j.AsKeyword))
                             {
                                 Match(x, j.AsKeyword);
-                                x.Type = TypeName(x, j.Type!);
+                                x.Type = ChildTypeName(x, j.Type!);
                             }
                             x.I = Match(x, j.InKeyword);
-                            x.Expr = Expr(x, j.InExpression);
+                            x.Expr = ChildExpr(x, j.InExpression);
                             x.O = Match(x, j.OnKeyword);
-                            x.OnExpr = Expr(x, j.LeftExpression);
+                            x.OnExpr = ChildExpr(x, j.LeftExpression);
                             x.E = Match(x, j.EqualsKeyword);
-                            x.EqExpr = Expr(x, j.RightExpression);
+                            x.EqExpr = ChildExpr(x, j.RightExpression);
                             if (Present(j.IntoKeyword))
                             {
-                                var into = Enter<XP.JoinIntoClauseContext>(x);
+                                // no node of its own: keyed by INTO, lowered from the join
+                                int intoAt = _pos;
+                                var into = Child(Origin(Enter<XP.JoinIntoClauseContext>(x), j, at), j.IntoKeyword!, intoAt);
                                 into.I = Match(into, j.IntoKeyword);
-                                into.Id = Identifier(into, j.IntoIdentifier);
+                                into.Id = ChildIdentifier(into, j.IntoIdentifier);
                                 x.Into = Exit(into);
                             }
                             c = Exit(x);
@@ -889,7 +902,7 @@ namespace XSharp.Syntax.Bridge
                         }
                     case OrderByClauseSyntax o:
                         {
-                            var x = Enter<XP.OrderbyClauseContext>(ctx);
+                            var x = Child(Origin(Enter<XP.OrderbyClauseContext>(ctx), o, at), o, at);
                             x.O = Match(x, o.OrderByKeyword);
                             var os = o.Orderings;
                             for (int i = 0; i < os.Count; i++)
@@ -898,8 +911,9 @@ namespace XSharp.Syntax.Bridge
                                 {
                                     Match(x, os.GetSeparator(i - 1));
                                 }
-                                var ord = Enter<XP.OrderingContext>(x);
-                                ord.Expr = Expr(ord, os[i]!.Expression);
+                                int ordAt = _pos;
+                                var ord = Child(Origin(Enter<XP.OrderingContext>(x), os[i]!, ordAt), os[i]!, ordAt);
+                                ord.Expr = ChildExpr(ord, os[i]!.Expression);
                                 ord.Direction = MatchOpt(ord, os[i]!.AscendingOrDescendingKeyword);
                                 Exit(ord);
                                 x._ordering = ord;
@@ -914,23 +928,24 @@ namespace XSharp.Syntax.Bridge
                 ctx._queryBodyClause = c;
                 ctx._Bodyclauses.Add(c);
             }
+            int finalAt = _pos;
             switch (b.SelectOrGroup)
             {
                 case SelectClauseSyntax s:
                     {
-                        var x = Enter<XP.SelectClauseContext>(ctx);
+                        var x = Child(Origin(Enter<XP.SelectClauseContext>(ctx), s, finalAt), s, finalAt);
                         x.S = Match(x, s.SelectKeyword);
-                        x.Expr = Expr(x, s.Expression);
+                        x.Expr = ChildExpr(x, s.Expression);
                         ctx.SorG = Exit(x);
                         break;
                     }
                 case GroupClauseSyntax g:
                     {
-                        var x = Enter<XP.GroupClauseContext>(ctx);
+                        var x = Child(Origin(Enter<XP.GroupClauseContext>(ctx), g, finalAt), g, finalAt);
                         x.G = Match(x, g.GroupKeyword);
-                        x.Expr = Expr(x, g.GroupExpression);
+                        x.Expr = ChildExpr(x, g.GroupExpression);
                         x.B = Match(x, g.ByKeyword);
-                        x.ByExpr = Expr(x, g.ByExpression);
+                        x.ByExpr = ChildExpr(x, g.ByExpression);
                         ctx.SorG = Exit(x);
                         break;
                     }
@@ -939,9 +954,10 @@ namespace XSharp.Syntax.Bridge
             }
             if (b.Continuation != null)
             {
-                var cont = Enter<XP.QueryContinuationContext>(ctx);
+                int contAt = _pos;
+                var cont = Child(Origin(Enter<XP.QueryContinuationContext>(ctx), b.Continuation, contAt), b.Continuation, contAt);
                 cont.I = Match(cont, b.Continuation.IntoKeyword);
-                cont.Id = Identifier(cont, b.Continuation.Identifier);
+                cont.Id = ChildIdentifier(cont, b.Continuation.Identifier);
                 cont.Body = QueryBody(cont, b.Continuation.Body);
                 ctx.Continuation = Exit(cont);
             }

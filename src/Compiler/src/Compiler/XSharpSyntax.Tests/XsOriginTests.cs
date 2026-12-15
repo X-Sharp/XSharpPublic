@@ -1510,6 +1510,107 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void Queries_Parts()
+        {
+            var tree = Bridge(("FUNCTION F() AS VOID\n" +
+                "VAR q := FROM a AS INT IN l FROM b IN l LET c := a WHERE c JOIN d AS INT IN l ON a EQUALS d INTO e JOIN h IN l ON a EQUALS h " +
+                "ORDERBY a DESCENDING, b GROUP a BY b INTO g SELECT g\n").Replace("\n", "\r\n"));
+            var primary = Assert.Single(All<XP.QueryExpressionContext>(tree));
+            var query = primary.Query;
+            Assert.Same(query, primary.XsOrigin!.Own<XP.LinqQueryContext>(XsRole.Value));
+            var qo = query.XsOrigin!;
+            var node = qo.Red<QueryExpressionSyntax>();
+            Assert.Same(query.From, qo.Context<XP.FromClauseContext>(node.FromClause));
+            Assert.Same(query.Body, qo.Context<XP.QueryBodyContext>(node.Body));
+
+            var fo = query.From.XsOrigin!;
+            var from = fo.Red<FromClauseSyntax>();
+            Assert.Same(query.From.Id, fo.Context<XP.IdentifierContext>(from.Identifier));
+            Assert.Same(query.From.Type, fo.Context<XP.TypeNameContext>(from.Type!));
+            Assert.Same(query.From.Expr, fo.Context<XP.ExpressionContext>(from.Expression));
+
+            var bo = query.Body.XsOrigin!;
+            var body = bo.Red<QueryBodySyntax>();
+            Assert.Equal(6, body.Clauses.Count);
+            Assert.Equal(6, query.Body._Bodyclauses.Count);
+
+            // a FROM clause of the body: the fromBodyClause and the fromClause inside are built from the same node
+            var bodyFrom = Assert.IsType<XP.FromBodyClauseContext>(query.Body._Bodyclauses[0]);
+            Assert.Same(bodyFrom, bo.Context<XP.QueryBodyClauseContext>(body.Clauses[0], XsRole.Member));
+            Assert.Same(bodyFrom.From, bo.Context<XP.FromClauseContext>(body.Clauses[0]));
+            Assert.Same(bodyFrom.From, bodyFrom.XsOrigin!.Own<XP.FromClauseContext>(XsRole.Node));
+            for (int i = 1; i < 6; i++)
+            {
+                Assert.Same(query.Body._Bodyclauses[i], bo.Context<XP.QueryBodyClauseContext>(body.Clauses[i]));
+            }
+
+            var let = (XP.LetClauseContext)query.Body._Bodyclauses[1];
+            var l = let.XsOrigin!.Red<LetClauseSyntax>();
+            Assert.Same(let.Id, let.XsOrigin.Context<XP.IdentifierContext>(l.Identifier));
+            Assert.Same(let.Expr, let.XsOrigin.Context<XP.ExpressionContext>(l.Expression));
+
+            var where = (XP.WhereClauseContext)query.Body._Bodyclauses[2];
+            var w = where.XsOrigin!.Red<WhereClauseSyntax>();
+            Assert.Same(where.W, where.XsOrigin.Token(w.WhereKeyword));
+            Assert.Same(where.Expr, where.XsOrigin.Context<XP.ExpressionContext>(w.Condition));
+
+            var join = (XP.JoinClauseContext)query.Body._Bodyclauses[3];
+            var jo = join.XsOrigin!;
+            var j = jo.Red<JoinClauseSyntax>();
+            Assert.Same(join.J, jo.Token(j.JoinKeyword));
+            Assert.Same(join.I, jo.Token(j.InKeyword));
+            Assert.Same(join.O, jo.Token(j.OnKeyword));
+            Assert.Same(join.E, jo.Token(j.EqualsKeyword));
+            Assert.Same(join.Id, jo.Context<XP.IdentifierContext>(j.Identifier));
+            Assert.Same(join.Type, jo.Context<XP.TypeNameContext>(j.Type!));
+            Assert.Same(join.Expr, jo.Context<XP.ExpressionContext>(j.InExpression));
+            Assert.Same(join.OnExpr, jo.Context<XP.ExpressionContext>(j.LeftExpression));
+            Assert.Same(join.EqExpr, jo.Context<XP.ExpressionContext>(j.RightExpression));
+
+            // the INTO part has no node of its own: registered by its keyword, lowered from the join
+            Assert.Same(join.Into, jo.Context<XP.JoinIntoClauseContext>(j.IntoKeyword));
+            Assert.Same(join.Into.I, join.Into.XsOrigin!.Token(j.IntoKeyword));
+            Assert.Same(join.Into.Id, join.Into.XsOrigin.Context<XP.IdentifierContext>(j.IntoIdentifier));
+            var plain = (XP.JoinClauseContext)query.Body._Bodyclauses[4];
+            Assert.Null(plain.Into);
+            Assert.Null(plain.XsOrigin!.Token(plain.XsOrigin.Red<JoinClauseSyntax>().IntoKeyword));
+
+            var orderBy = (XP.OrderbyClauseContext)query.Body._Bodyclauses[5];
+            var ob = orderBy.XsOrigin!.Red<OrderByClauseSyntax>();
+            Assert.Same(orderBy.O, orderBy.XsOrigin.Token(ob.OrderByKeyword));
+            Assert.Equal(2, orderBy._Orders.Count);
+            for (int i = 0; i < 2; i++)
+            {
+                var order = orderBy._Orders[i];
+                Assert.Same(order, orderBy.XsOrigin.Context<XP.OrderingContext>(ob.Orderings[i]));
+                var ordering = order.XsOrigin!.Red<OrderingSyntax>();
+                Assert.Same(order.Expr, order.XsOrigin.Context<XP.ExpressionContext>(ordering.Expression));
+                Assert.Same(order.Direction, order.XsOrigin.Token(ordering.AscendingOrDescendingKeyword));
+            }
+            Assert.NotNull(orderBy._Orders[0].Direction);
+            Assert.Null(orderBy._Orders[1].Direction);
+
+            var group = Assert.IsType<XP.GroupClauseContext>(query.Body.SorG);
+            Assert.Same(group, bo.Context<XP.SelectOrGroupclauseContext>(body.SelectOrGroup));
+            var g = group.XsOrigin!.Red<GroupClauseSyntax>();
+            Assert.Same(group.G, group.XsOrigin.Token(g.GroupKeyword));
+            Assert.Same(group.B, group.XsOrigin.Token(g.ByKeyword));
+            Assert.Same(group.Expr, group.XsOrigin.Context<XP.ExpressionContext>(g.GroupExpression));
+            Assert.Same(group.ByExpr, group.XsOrigin.Context<XP.ExpressionContext>(g.ByExpression));
+
+            var into = query.Body.Continuation;
+            Assert.Same(into, bo.Context<XP.QueryContinuationContext>(body.Continuation!));
+            var c = into.XsOrigin!.Red<QueryContinuationSyntax>();
+            Assert.Same(into.I, into.XsOrigin.Token(c.IntoKeyword));
+            Assert.Same(into.Id, into.XsOrigin.Context<XP.IdentifierContext>(c.Identifier));
+            Assert.Same(into.Body, into.XsOrigin.Context<XP.QueryBodyContext>(c.Body));
+            var select = Assert.IsType<XP.SelectClauseContext>(into.Body.SorG);
+            var s = select.XsOrigin!.Red<SelectClauseSyntax>();
+            Assert.Same(select.S, select.XsOrigin.Token(s.SelectKeyword));
+            Assert.Same(select.Expr, select.XsOrigin.Context<XP.ExpressionContext>(s.Expression));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

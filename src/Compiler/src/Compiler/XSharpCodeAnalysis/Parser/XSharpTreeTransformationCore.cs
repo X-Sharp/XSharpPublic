@@ -11602,95 +11602,109 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region LINQ
         public override void ExitQueryExpression([NotNull] XP.QueryExpressionContext context)
         {
-            context.Put(context.Query.Get<QueryExpressionSyntax>());
+            var query = context.XsOrigin != null ? LinqQuery(context.XsOrigin) : context.Query;
+            context.Put(query.Get<QueryExpressionSyntax>());
         }
 
         public override void ExitLinqQuery([NotNull] XP.LinqQueryContext context)
         {
+            var (from, body) = context.XsOrigin != null ? LinqQueryParts(context.XsOrigin) : (context.From, context.Body);
             context.Put(_syntaxFactory.QueryExpression(
-                context.From.Get<FromClauseSyntax>(),
-                context.Body.Get<QueryBodySyntax>()
+                from.Get<FromClauseSyntax>(),
+                body.Get<QueryBodySyntax>()
                 ));
         }
 
         public override void ExitFromClause([NotNull] XP.FromClauseContext context)
         {
+            var (id, type, expr) = context.XsOrigin != null ? FromClauseParts(context.XsOrigin) : (context.Id, context.Type, context.Expr);
             context.Put(_syntaxFactory.FromClause(SyntaxFactory.MakeToken(SyntaxKind.FromKeyword),
-                context.Type?.Get<TypeSyntax>(),
-                context.Id.Get<SyntaxToken>(),
+                type?.Get<TypeSyntax>(),
+                id.Get<SyntaxToken>(),
                 SyntaxFactory.MakeToken(SyntaxKind.InKeyword),
-                context.Expr.Get<ExpressionSyntax>()
+                expr.Get<ExpressionSyntax>()
                 ));
         }
 
         public override void ExitQueryBody([NotNull] XP.QueryBodyContext context)
         {
+            var (clauses, selectOrGroup, continuation) = context.XsOrigin != null ? QueryBodyParts(context.XsOrigin) : (context._Bodyclauses, context.SorG, context.Continuation);
             context.Put(_syntaxFactory.QueryBody(
-                MakeList<QueryClauseSyntax>(context._Bodyclauses),
-                context.SorG.Get<SelectOrGroupClauseSyntax>(),
-                context.Continuation?.Get<QueryContinuationSyntax>()
+                MakeList<QueryClauseSyntax>(clauses),
+                selectOrGroup.Get<SelectOrGroupClauseSyntax>(),
+                continuation?.Get<QueryContinuationSyntax>()
                 ));
         }
 
         public override void ExitFromBodyClause([NotNull] XP.FromBodyClauseContext context)
         {
-            context.Put(context.From.Get<FromClauseSyntax>());
+            var from = context.XsOrigin != null ? BodyFromClause(context.XsOrigin) : context.From;
+            context.Put(from.Get<FromClauseSyntax>());
         }
 
         public override void ExitLetClause([NotNull] XP.LetClauseContext context)
         {
+            var (id, expr) = context.XsOrigin != null ? LetClauseParts(context.XsOrigin) : (context.Id, context.Expr);
             context.Put(_syntaxFactory.LetClause(
                 SyntaxFactory.MakeToken(SyntaxKind.LetKeyword),
-                context.Id.Get<SyntaxToken>(),
+                id.Get<SyntaxToken>(),
                 SyntaxFactory.EqualsToken,
-                context.Expr.Get<ExpressionSyntax>()
+                expr.Get<ExpressionSyntax>()
                 ));
         }
 
         public override void ExitWhereClause([NotNull] XP.WhereClauseContext context)
         {
+            var (where, expr) = context.XsOrigin != null ? WhereClauseParts(context.XsOrigin) : (context.W, context.Expr);
             context.Put(_syntaxFactory.WhereClause(
-                context.W.SyntaxKeyword(),
-                context.Expr.Get<ExpressionSyntax>()
+                where.SyntaxKeyword(),
+                expr.Get<ExpressionSyntax>()
                 ));
         }
 
         public override void ExitJoinClause([NotNull] XP.JoinClauseContext context)
         {
+            var (join, inKeyword, on, equals) = context.XsOrigin != null ? JoinClauseKeywords(context.XsOrigin) : (context.J, context.I, context.O, context.E);
+            var (id, type, expr, onExpr, eqExpr, into) = context.XsOrigin != null
+                ? JoinClauseParts(context.XsOrigin)
+                : (context.Id, context.Type, context.Expr, context.OnExpr, context.EqExpr, context.Into);
             context.Put(_syntaxFactory.JoinClause(
-                context.J.SyntaxKeyword(),
-                context.Type?.Get<TypeSyntax>(),
-                context.Id.Get<SyntaxToken>(),
-                context.I.SyntaxKeyword(),
-                context.Expr.Get<ExpressionSyntax>(),
-                context.O.SyntaxKeyword(),
-                context.OnExpr.Get<ExpressionSyntax>(),
-                context.E.SyntaxKeyword(),
-                context.EqExpr.Get<ExpressionSyntax>(),
-                context.Into?.Get<JoinIntoClauseSyntax>()
+                join.SyntaxKeyword(),
+                type?.Get<TypeSyntax>(),
+                id.Get<SyntaxToken>(),
+                inKeyword.SyntaxKeyword(),
+                expr.Get<ExpressionSyntax>(),
+                on.SyntaxKeyword(),
+                onExpr.Get<ExpressionSyntax>(),
+                equals.SyntaxKeyword(),
+                eqExpr.Get<ExpressionSyntax>(),
+                into?.Get<JoinIntoClauseSyntax>()
                 ));
         }
 
         public override void ExitJoinIntoClause([NotNull] XP.JoinIntoClauseContext context)
         {
+            var (into, id) = context.XsOrigin != null ? JoinIntoParts(context.XsOrigin) : (context.I, context.Id);
             context.Put(_syntaxFactory.JoinIntoClause(
-                context.I.SyntaxKeyword(),
-                context.Id.Get<SyntaxToken>()));
+                into.SyntaxKeyword(),
+                id.Get<SyntaxToken>()));
         }
 
         public override void ExitOrderbyClause([NotNull] XP.OrderbyClauseContext context)
         {
+            var (orderBy, orders) = context.XsOrigin != null ? OrderByParts(context.XsOrigin) : (context.O, context._Orders);
             context.Put(_syntaxFactory.OrderByClause(
-                context.O.SyntaxKeyword(),
-                MakeSeparatedList<OrderingSyntax>(context._Orders)
+                orderBy.SyntaxKeyword(),
+                MakeSeparatedList<OrderingSyntax>(orders)
                 ));
         }
 
         public override void ExitOrdering([NotNull] XP.OrderingContext context)
         {
-            SyntaxToken direction = context.Direction != null ? context.Direction.SyntaxKeyword() : SyntaxFactory.MakeToken(SyntaxKind.AscendingKeyword);
+            var (expr, directionToken) = context.XsOrigin != null ? OrderingParts(context.XsOrigin) : (context.Expr, context.Direction);
+            SyntaxToken direction = directionToken != null ? directionToken.SyntaxKeyword() : SyntaxFactory.MakeToken(SyntaxKind.AscendingKeyword);
             SyntaxKind kind;
-            if (context.Direction != null && context.Direction.Type == XP.DESCENDING)
+            if (directionToken != null && directionToken.Type == XP.DESCENDING)
             {
                 kind = SyntaxKind.DescendingOrdering;
             }
@@ -11698,34 +11712,37 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 kind = SyntaxKind.AscendingOrdering;
             }
-            context.Put(_syntaxFactory.Ordering(kind, context.Expr.Get<ExpressionSyntax>(), direction));
+            context.Put(_syntaxFactory.Ordering(kind, expr.Get<ExpressionSyntax>(), direction));
 
         }
 
         public override void ExitSelectClause([NotNull] XP.SelectClauseContext context)
         {
+            var (select, expr) = context.XsOrigin != null ? SelectClauseParts(context.XsOrigin) : (context.S, context.Expr);
             context.Put(_syntaxFactory.SelectClause(
-                context.S.SyntaxKeyword(),
-                context.Expr.Get<ExpressionSyntax>()
+                select.SyntaxKeyword(),
+                expr.Get<ExpressionSyntax>()
                 ));
         }
 
         public override void ExitGroupClause([NotNull] XP.GroupClauseContext context)
         {
+            var (group, expr, by, byExpr) = context.XsOrigin != null ? GroupClauseParts(context.XsOrigin) : (context.G, context.Expr, context.B, context.ByExpr);
             context.Put(_syntaxFactory.GroupClause(
-                context.G.SyntaxKeyword(),
-                context.Expr.Get<ExpressionSyntax>(),
-                context.B.SyntaxKeyword(),
-                context.ByExpr.Get<ExpressionSyntax>()
+                group.SyntaxKeyword(),
+                expr.Get<ExpressionSyntax>(),
+                by.SyntaxKeyword(),
+                byExpr.Get<ExpressionSyntax>()
                 ));
         }
 
         public override void ExitQueryContinuation([NotNull] XP.QueryContinuationContext context)
         {
+            var (into, id, body) = context.XsOrigin != null ? QueryContinuationParts(context.XsOrigin) : (context.I, context.Id, context.Body);
             context.Put(_syntaxFactory.QueryContinuation(
-                context.I.SyntaxKeyword(),
-                context.Id.Get<SyntaxToken>(),
-                context.Body.Get<QueryBodySyntax>()
+                into.SyntaxKeyword(),
+                id.Get<SyntaxToken>(),
+                body.Get<QueryBodySyntax>()
                 ));
         }
 

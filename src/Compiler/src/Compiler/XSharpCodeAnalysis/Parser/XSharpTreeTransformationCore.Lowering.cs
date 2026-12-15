@@ -2893,5 +2893,125 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region LINQ
+
+        /// <summary>The <c>linqQuery</c> inside the primary of a query: built from the same node.</summary>
+        private static XP.LinqQueryContext LinqQuery(XsOrigin o) => o.Own<XP.LinqQueryContext>(XsRole.Value);
+
+        /// <summary>The first FROM clause and the body of a query.</summary>
+        private static (XP.FromClauseContext From, XP.QueryBodyContext Body) LinqQueryParts(XsOrigin o)
+        {
+            var q = o.Red<XS.QueryExpressionSyntax>();
+            return (o.Context<XP.FromClauseContext>(q.FromClause), o.Context<XP.QueryBodyContext>(q.Body));
+        }
+
+        /// <summary>The <c>fromClause</c> inside a <c>fromBodyClause</c>: built from the same node.</summary>
+        private static XP.FromClauseContext BodyFromClause(XsOrigin o) => o.Own<XP.FromClauseContext>(XsRole.Node);
+
+        /// <summary>The parts of a FROM clause: the range variable, its type (null without one) and the source.</summary>
+        private static (XP.IdentifierContext Id, XP.TypeNameContext Type, XP.ExpressionContext Expr) FromClauseParts(XsOrigin o)
+        {
+            var f = o.Red<XS.FromClauseSyntax>();
+            return (o.Context<XP.IdentifierContext>(f.Identifier), o.ContextOpt<XP.TypeNameContext>(f.Type), o.Context<XP.ExpressionContext>(f.Expression));
+        }
+
+        /// <summary>
+        /// The parts of a query body: the clauses (of a FROM clause the <c>fromBodyClause</c> around the <c>fromClause</c>), the
+        /// final SELECT or GROUP clause and the continuation (null without one).
+        /// </summary>
+        private static (IList<XP.QueryBodyClauseContext> Clauses, XP.SelectOrGroupclauseContext SelectOrGroup, XP.QueryContinuationContext Continuation) QueryBodyParts(XsOrigin o)
+        {
+            var b = o.Red<XS.QueryBodySyntax>();
+            var clauses = new List<XP.QueryBodyClauseContext>();
+            foreach (var c in b.Clauses)
+            {
+                clauses.Add(o.Context<XP.QueryBodyClauseContext>(c, c is XS.FromClauseSyntax ? XsRole.Member : XsRole.Node));
+            }
+            return (clauses, o.Context<XP.SelectOrGroupclauseContext>(b.SelectOrGroup), o.ContextOpt<XP.QueryContinuationContext>(b.Continuation));
+        }
+
+        /// <summary>The range variable and the value of a LET clause.</summary>
+        private static (XP.IdentifierContext Id, XP.ExpressionContext Expr) LetClauseParts(XsOrigin o)
+        {
+            var l = o.Red<XS.LetClauseSyntax>();
+            return (o.Context<XP.IdentifierContext>(l.Identifier), o.Context<XP.ExpressionContext>(l.Expression));
+        }
+
+        /// <summary>The keyword and the condition of a WHERE clause.</summary>
+        private static (IToken Where, XP.ExpressionContext Expr) WhereClauseParts(XsOrigin o)
+        {
+            var w = o.Red<XS.WhereClauseSyntax>();
+            return (o.Token(w.WhereKeyword), o.Context<XP.ExpressionContext>(w.Condition));
+        }
+
+        /// <summary>The keywords of a JOIN clause.</summary>
+        private static (IToken Join, IToken In, IToken On, IToken EqualsKeyword) JoinClauseKeywords(XsOrigin o)
+        {
+            var j = o.Red<XS.JoinClauseSyntax>();
+            return (o.Token(j.JoinKeyword), o.Token(j.InKeyword), o.Token(j.OnKeyword), o.Token(j.EqualsKeyword));
+        }
+
+        /// <summary>
+        /// The parts of a JOIN clause: the range variable, its type (null without one), the source, the two keys and the INTO part
+        /// (null without one), which has no node of its own and is registered by its keyword.
+        /// </summary>
+        private static (XP.IdentifierContext Id, XP.TypeNameContext Type, XP.ExpressionContext Expr, XP.ExpressionContext OnExpr, XP.ExpressionContext EqExpr, XP.JoinIntoClauseContext Into) JoinClauseParts(XsOrigin o)
+        {
+            var j = o.Red<XS.JoinClauseSyntax>();
+            return (o.Context<XP.IdentifierContext>(j.Identifier), o.ContextOpt<XP.TypeNameContext>(j.Type),
+                o.Context<XP.ExpressionContext>(j.InExpression), o.Context<XP.ExpressionContext>(j.LeftExpression),
+                o.Context<XP.ExpressionContext>(j.RightExpression),
+                o.Token(j.IntoKeyword) != null ? o.Context<XP.JoinIntoClauseContext>(j.IntoKeyword) : null);
+        }
+
+        /// <summary>The keyword and the range variable of the INTO part of a JOIN clause.</summary>
+        private static (IToken Into, XP.IdentifierContext Id) JoinIntoParts(XsOrigin o)
+        {
+            var j = o.Red<XS.JoinClauseSyntax>();
+            return (o.Token(j.IntoKeyword), o.Context<XP.IdentifierContext>(j.IntoIdentifier));
+        }
+
+        /// <summary>The keyword and the orderings of an ORDERBY clause.</summary>
+        private static (IToken OrderBy, IList<XP.OrderingContext> Orders) OrderByParts(XsOrigin o)
+        {
+            var node = o.Red<XS.OrderByClauseSyntax>();
+            var orders = new List<XP.OrderingContext>();
+            foreach (var ordering in node.Orderings)
+            {
+                orders.Add(o.Context<XP.OrderingContext>(ordering));
+            }
+            return (o.Token(node.OrderByKeyword), orders);
+        }
+
+        /// <summary>The expression and the direction (null without one) of an ordering.</summary>
+        private static (XP.ExpressionContext Expr, IToken Direction) OrderingParts(XsOrigin o)
+        {
+            var ordering = o.Red<XS.OrderingSyntax>();
+            return (o.Context<XP.ExpressionContext>(ordering.Expression), o.Token(ordering.AscendingOrDescendingKeyword));
+        }
+
+        /// <summary>The keyword and the expression of a SELECT clause.</summary>
+        private static (IToken Select, XP.ExpressionContext Expr) SelectClauseParts(XsOrigin o)
+        {
+            var s = o.Red<XS.SelectClauseSyntax>();
+            return (o.Token(s.SelectKeyword), o.Context<XP.ExpressionContext>(s.Expression));
+        }
+
+        /// <summary>The keywords and the two expressions of a GROUP ... BY clause.</summary>
+        private static (IToken Group, XP.ExpressionContext Expr, IToken By, XP.ExpressionContext ByExpr) GroupClauseParts(XsOrigin o)
+        {
+            var g = o.Red<XS.GroupClauseSyntax>();
+            return (o.Token(g.GroupKeyword), o.Context<XP.ExpressionContext>(g.GroupExpression), o.Token(g.ByKeyword), o.Context<XP.ExpressionContext>(g.ByExpression));
+        }
+
+        /// <summary>The keyword, the range variable and the body of a query continuation (INTO).</summary>
+        private static (IToken Into, XP.IdentifierContext Id, XP.QueryBodyContext Body) QueryContinuationParts(XsOrigin o)
+        {
+            var c = o.Red<XS.QueryContinuationSyntax>();
+            return (o.Token(c.IntoKeyword), o.Context<XP.IdentifierContext>(c.Identifier), o.Context<XP.QueryBodyContext>(c.Body));
+        }
+
+        #endregion
     }
 }

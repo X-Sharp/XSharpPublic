@@ -461,8 +461,10 @@ namespace XSharp.Syntax.Bridge
                     }
                 case QueryExpressionSyntax q:
                     {
+                        int at = _pos;
                         var (outer, inner) = Primary<XP.QueryExpressionContext>(parent);
-                        inner.Query = LinqQuery(inner, q);
+                        Origin(inner, q, at);
+                        inner.Query = Child(LinqQuery(inner, q), q, at, XsRole.Value);
                         return Done(outer, inner);
                     }
                 case CodeblockExpressionSyntax or LambdaExpressionSyntax:

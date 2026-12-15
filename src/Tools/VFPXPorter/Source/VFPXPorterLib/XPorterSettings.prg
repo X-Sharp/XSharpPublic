@@ -137,6 +137,11 @@ CLASS XPorterSettings
 	/// </summary>
 	PUBLIC STATIC PROPERTY VfpFunctionsFile AS STRING GET XPorterSettings.DataFolder + "\\VFPFunctions.json"
 
+	/// <summary>
+	/// The names of the types X# can see in exported code (Type, Double, Label...), used by PrefixTypeNameFields.
+	/// </summary>
+	PUBLIC STATIC PROPERTY FieldTypeNamesFile AS STRING GET XPorterSettings.DataFolder + "\\FieldTypeNames.json"
+
     /// <summary>
     /// The name of the file used as the main entry point of the generated project, containing the Main method that initializes and runs the application.
     /// VFPStart.prg per default.
@@ -260,6 +265,7 @@ CLASS XPorterSettings
         SELF:DisableFunctionIf := TRUE // X# #IF cannot call functions
         SELF:ExpandAbbreviations := TRUE // VFP accepts TRANS() for TRANSFORM(), X# does not
         SELF:HoistLocals := TRUE // VFP LOCALs are procedure-wide, X# LOCALs belong to their block
+        SELF:PrefixTypeNameFields := TRUE // LOCATE FOR Type = 1: X# would bind System.Type
         SELF:SolutionName := ""
         SELF:ProjectFormat := ProjectFormat.Classic
         SELF:TargetFramework := XPorterSettings.DefaultTargetFramework
@@ -532,6 +538,11 @@ CLASS XPorterSettings
 	/// start of the procedure, and a name a LOCAL repeats is removed from it.
 	/// </summary>
 	PROPERTY HoistLocals AS LOGIC AUTO
+	/// <summary>
+	/// A field whose name is also the name of a type (Type, Double, Label...) used in the FOR or WHILE clause of a
+	/// command gets _FIELD-> (X# would bind the type). Data\FieldTypeNames.json lists the names.
+	/// </summary>
+	PROPERTY PrefixTypeNameFields AS LOGIC AUTO
 
 	PRIVATE STATIC _ClassNamePrefix := String.Empty AS STRING
 	/// <summary>

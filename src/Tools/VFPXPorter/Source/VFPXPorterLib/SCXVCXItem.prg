@@ -538,7 +538,10 @@ BEGIN NAMESPACE VFPXPorterLib
 							ENDIF
 							sb:Append("}")
 						ELSE
-							sb:Append(prop:Value)
+							// =DTOT({}): {} is an empty date in VFP, an empty array in X#
+							VAR valueLines := List<STRING>{ <STRING>{ prop:Value } }
+							CodeConverter.ConvertEmptyDateLiterals( valueLines )
+							sb:Append(valueLines[0])
 						ENDIF
 					ENDIF
 					sb:Append(Environment.NewLine)
@@ -697,7 +700,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			//
 			LOCAL converter AS CodeConverter
-			converter := CodeConverter{settings:KeepOriginal, settings:ConvertThisObject, settings:ConvertStatement, settings:ConvertStatementOnlyIfLast, settings:ExpandWithEndWith, settings:ExpandElif, settings:DisableFunctionIf, settings:ExpandAbbreviations, settings:HoistLocals }
+			converter := CodeConverter{settings:KeepOriginal, settings:ConvertThisObject, settings:ConvertStatement, settings:ConvertStatementOnlyIfLast, settings:ExpandWithEndWith, settings:ExpandElif, settings:DisableFunctionIf, settings:ExpandAbbreviations, settings:HoistLocals, settings:PrefixTypeNameFields }
 			converter:Statements := sttmnts
 			converter:VFPElements := vfpElt
 			converter:ColorProperties := colorProps

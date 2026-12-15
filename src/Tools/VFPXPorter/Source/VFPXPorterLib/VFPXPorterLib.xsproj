@@ -186,6 +186,9 @@
     <None Include="Data\AliasTypeCollisions.json">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
+    <None Include="Data\FieldTypeNames.json">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Include="Data\VFPFunctions.json">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>

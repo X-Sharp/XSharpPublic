@@ -166,6 +166,11 @@ BEGIN NAMESPACE FabVFPXPorterCmd
 				settings:HoistLocals := TRUE
 			ELSEIF String.Compare(arg, "-noHoistLocals", TRUE) == 0
 				settings:HoistLocals := FALSE
+			// ── PrefixTypeNameFields ─────────────────────────────────────
+			ELSEIF String.Compare(arg, "-prefixTypeNameFields", TRUE) == 0
+				settings:PrefixTypeNameFields := TRUE
+			ELSEIF String.Compare(arg, "-noPrefixTypeNameFields", TRUE) == 0
+				settings:PrefixTypeNameFields := FALSE
 			// ── Project file format ───────────────────────────────────────
 			ELSEIF arg:StartsWith("-projectFormat:", StringComparison.InvariantCultureIgnoreCase)
 				VAR value := StripQuotes(arg:Substring(15))

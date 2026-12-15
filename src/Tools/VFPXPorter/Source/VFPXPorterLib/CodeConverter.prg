@@ -28,6 +28,7 @@ BEGIN NAMESPACE VFPXPorterLib
 		PRIVATE _disableFunctionIf AS LOGIC
 		PRIVATE _expandAbbreviations AS LOGIC
 		PRIVATE _hoistLocals AS LOGIC
+		PRIVATE _prefixTypeNameFields AS LOGIC
 		PRIVATE _lineContent AS SortedDictionary<INT,STRING>
 
 
@@ -45,7 +46,7 @@ BEGIN NAMESPACE VFPXPorterLib
 		PROPERTY AliasTypeCollisions AS List<STRING> AUTO
 
 
-		CONSTRUCTOR( ko AS LOGIC, cvtThisObject AS LOGIC, cvtStatement AS LOGIC, cvtOnlyIfLast AS LOGIC, expandWith := TRUE AS LOGIC, expandElif := TRUE AS LOGIC, disableFunctionIf := TRUE AS LOGIC, expandAbbreviations := TRUE AS LOGIC, hoistLocals := TRUE AS LOGIC )
+		CONSTRUCTOR( ko AS LOGIC, cvtThisObject AS LOGIC, cvtStatement AS LOGIC, cvtOnlyIfLast AS LOGIC, expandWith := TRUE AS LOGIC, expandElif := TRUE AS LOGIC, disableFunctionIf := TRUE AS LOGIC, expandAbbreviations := TRUE AS LOGIC, hoistLocals := TRUE AS LOGIC, prefixTypeNameFields := TRUE AS LOGIC )
 			SELF:_keepOriginal := ko
 			SELF:_convertThisObject := cvtThisObject
 			SELF:_convertStatement := cvtStatement
@@ -55,6 +56,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:_disableFunctionIf := disableFunctionIf
 			SELF:_expandAbbreviations := expandAbbreviations
 			SELF:_hoistLocals := hoistLocals
+			SELF:_prefixTypeNameFields := prefixTypeNameFields
 			// We will store the line Number where we need to add comments
 			// These are sorted in Reverse Order ( Greatest -> Lowest )
 			SELF:_lineContent := SortedDictionary<INT,STRING>{ ReverseInt{} }
@@ -99,6 +101,10 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			SELF:NormalizeLegacyOperators()
 			CodeConverter.ConvertMacroDateLiterals( SELF:Source )
+			CodeConverter.ConvertEmptyDateLiterals( SELF:Source )
+			IF SELF:_prefixTypeNameFields
+				CodeConverter.PrefixTypeNameFields( SELF:Source, CodeConverter.FieldTypeNames )
+			ENDIF
 			IF SELF:_hoistLocals
 				CodeConverter.HoistLocals( SELF:Source )
 			ENDIF
@@ -144,6 +150,10 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			SELF:NormalizeLegacyOperators()
 			CodeConverter.ConvertMacroDateLiterals( SELF:Source )
+			CodeConverter.ConvertEmptyDateLiterals( SELF:Source )
+			IF SELF:_prefixTypeNameFields
+				CodeConverter.PrefixTypeNameFields( SELF:Source, CodeConverter.FieldTypeNames )
+			ENDIF
 			IF SELF:_hoistLocals
 				CodeConverter.HoistLocals( SELF:Source )
 			ENDIF
@@ -178,6 +188,10 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			SELF:NormalizeLegacyOperators()
 			CodeConverter.ConvertMacroDateLiterals( SELF:Source )
+			CodeConverter.ConvertEmptyDateLiterals( SELF:Source )
+			IF SELF:_prefixTypeNameFields
+				CodeConverter.PrefixTypeNameFields( SELF:Source, CodeConverter.FieldTypeNames )
+			ENDIF
 			IF SELF:_hoistLocals
 				CodeConverter.HoistLocals( SELF:Source )
 			ENDIF
@@ -882,6 +896,276 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			XPorterLogger.Instance:Information( "Abbreviated VFP function " + name + "() changed to " + found + "()" )
 			RETURN found
+
+		/// <summary>
+		/// In VFP {} is an empty date; in X# it is an empty array. {} (blanks allowed inside) becomes { / / }.
+		/// Strings and comments are left as they are, and so is Name{} (an X# object creation).
+		/// </summary>
+		/// <returns>The number of literals that were changed.</returns>
+		PUBLIC STATIC METHOD ConvertEmptyDateLiterals( lines AS IList<STRING> ) AS INT
+			LOCAL changed := 0 AS INT
+			FOR VAR i := 0 TO lines:Count - 1
+				VAR line := lines[i]
+				IF String.IsNullOrEmpty( line ) .OR. line:IndexOf( '{' ) < 0
+					LOOP
+				ENDIF
+				VAR trimmed := line:TrimStart()
+				IF trimmed:StartsWith( "*" ) .OR. trimmed:StartsWith( "&&" ) .OR. trimmed:StartsWith( "//" ) .OR. trimmed:StartsWith( "#" )
+					LOOP
+				ENDIF
+				VAR sb := StringBuilder{ line:Length + 8 }
+				LOCAL quote := (CHAR) 0 AS CHAR
+				LOCAL prev := (CHAR) 0 AS CHAR
+				LOCAL pos := 0 AS INT
+				DO WHILE pos < line:Length
+					VAR c := line[pos]
+					IF quote != (CHAR) 0
+						sb:Append( c )
+						IF c == quote
+							quote := (CHAR) 0
+							prev := c
+						ENDIF
+						pos++
+						LOOP
+					ENDIF
+					IF c == '"' .OR. (INT) c == 39 .OR. ( c == '[' .AND. ! ( Char.IsLetterOrDigit( prev ) .OR. prev == '_' .OR. prev == ')' .OR. prev == ']' ) )
+						quote := IIF( c == '[', ']', c )
+						sb:Append( c )
+						pos++
+						LOOP
+					ENDIF
+					IF c == '&' .AND. pos + 1 < line:Length .AND. line[pos + 1] == '&'
+						sb:Append( line:Substring( pos ) )
+						EXIT
+					ENDIF
+					IF c == '{' .AND. ! ( Char.IsLetterOrDigit( prev ) .OR. prev == '_' .OR. prev == '}' )
+						VAR j := pos + 1
+						DO WHILE j < line:Length .AND. ( line[j] == ' ' .OR. line[j] == '\t' )
+							j++
+						ENDDO
+						IF j < line:Length .AND. line[j] == '}'
+							sb:Append( "{ / / }" )
+							changed++
+							prev := '}'
+							pos := j + 1
+							LOOP
+						ENDIF
+					ENDIF
+					sb:Append( c )
+					IF c != ' ' .AND. c != '\t'
+						prev := c
+					ENDIF
+					pos++
+				ENDDO
+				lines[i] := sb:ToString()
+			NEXT
+			RETURN changed
+
+		/// <summary>
+		/// In VFP a bare name in an expression is a field (or a variable), never a type. X# binds a name that is also
+		/// the name of a type it can see (Type, Double, Label, File...) to the type: LOCATE FOR Type = 1 does not
+		/// compile (XS0119). In the FOR and WHILE clauses of commands (LOCATE, SCAN, COUNT, REPLACE...), such a name
+		/// used as a value becomes _FIELD->name. Loops (FOR i = ..., FOR EACH, DO WHILE) are not changed, nor are
+		/// names declared as LOCAL or LPARAMETERS in the code, x.Name, alias->Name, Name( and Name{.
+		/// </summary>
+		/// <param name="lines">The source code, changed in place.</param>
+		/// <param name="typeNames">The names to change (Data\FieldTypeNames.json).</param>
+		/// <returns>The number of names that were changed.</returns>
+		PUBLIC STATIC METHOD PrefixTypeNameFields( lines AS IList<STRING>, typeNames AS IList<STRING> ) AS INT
+			IF lines == NULL .OR. typeNames == NULL .OR. typeNames:Count == 0
+				RETURN 0
+			ENDIF
+			VAR names := HashSet<STRING>{ typeNames, StringComparer.OrdinalIgnoreCase }
+			// A LOCAL or LPARAMETER of that name is bound by X# without error: leave it
+			VAR declRegex := System.Text.RegularExpressions.Regex{ "^\s*(?:LOCAL|LPARA\w*)\s+(.*)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase }
+			FOREACH VAR line IN lines
+				IF line != NULL
+					VAR m := declRegex:Match( LocalsCode( line ) )
+					IF m:Success .AND. ! System.Text.RegularExpressions.Regex.IsMatch( line, "^\s*LOCAL\s+ARRAY\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase )
+						FOREACH VAR item IN SplitLocalsItems( m:Groups[1]:Value:TrimEnd( ';', ' ', '\t' ) )
+							names:Remove( LocalsName( item ) )
+						NEXT
+					ENDIF
+				ENDIF
+			NEXT
+			LOCAL changed := 0 AS INT
+			LOCAL inText := FALSE AS LOGIC
+			LOCAL i := 0 AS INT
+			DO WHILE i < lines:Count
+				VAR line := lines[i]
+				IF String.IsNullOrEmpty( line )
+					i++
+					LOOP
+				ENDIF
+				VAR trimmed := line:TrimStart()
+				IF inText
+					IF StartsWithKeyword( trimmed, "ENDTEXT" )
+						inText := FALSE
+					ENDIF
+					i++
+					LOOP
+				ENDIF
+				IF StartsWithKeyword( trimmed, "TEXT" )
+					inText := TRUE
+					i++
+					LOOP
+				ENDIF
+				IF trimmed:StartsWith( "*" ) .OR. trimmed:StartsWith( "&&" ) .OR. trimmed:StartsWith( "//" ) .OR. trimmed:StartsWith( "#" ) .OR. StartsWithKeyword( trimmed, "NOTE" )
+					i++
+					LOOP
+				ENDIF
+				// One statement: this line and its continuation lines
+				VAR state := TypeNameScan{}
+				DO WHILE TRUE
+					lines[i] := PrefixTypeNamesInLine( lines[i], names, state, REF changed )
+					IF ! IsContinuedLine( lines[i] ) .OR. i + 1 >= lines:Count
+						EXIT
+					ENDIF
+					i++
+				ENDDO
+				i++
+			ENDDO
+			RETURN changed
+
+		PRIVATE CLASS TypeNameScan
+			// Number of words seen in the statement, the first one, the previous token, and whether we are in a FOR/WHILE clause
+			PUBLIC Words := 0 AS INT
+			PUBLIC FirstWord := "" AS STRING
+			PUBLIC Prev := "" AS STRING
+			PUBLIC InClause := FALSE AS LOGIC
+		END CLASS
+
+		PRIVATE STATIC METHOD PrefixTypeNamesInLine( line AS STRING, names AS HashSet<STRING>, state AS TypeNameScan, changed REF INT ) AS STRING
+			VAR sb := StringBuilder{ line:Length + 16 }
+			LOCAL quote := (CHAR) 0 AS CHAR
+			LOCAL i := 0 AS INT
+			DO WHILE i < line:Length
+				VAR c := line[i]
+				IF quote != (CHAR) 0
+					sb:Append( c )
+					IF c == quote
+						quote := (CHAR) 0
+						state:Prev := "STRING"
+					ENDIF
+					i++
+					LOOP
+				ENDIF
+				IF c == '"' .OR. (INT) c == 39 .OR. ( c == '[' .AND. ! ( state:Prev == "NAME" .OR. state:Prev == ")" .OR. state:Prev == "]" ) )
+					quote := IIF( c == '[', ']', c )
+					sb:Append( c )
+					i++
+					LOOP
+				ENDIF
+				IF c == '&' .AND. i + 1 < line:Length .AND. line[i + 1] == '&'
+					sb:Append( line:Substring( i ) )
+					EXIT
+				ENDIF
+				// .AND. .OR. .NOT. are operators
+				IF c == '.'
+					VAR m := System.Text.RegularExpressions.Regex.Match( line:Substring( i ), "^\.(AND|OR|NOT)\.", System.Text.RegularExpressions.RegexOptions.IgnoreCase )
+					IF m:Success
+						sb:Append( m:Value )
+						state:Prev := m:Groups[1]:Value:ToUpperInvariant()
+						i += m:Length
+						LOOP
+					ENDIF
+				ENDIF
+				IF Char.IsLetter( c ) .OR. c == '_'
+					VAR start := i
+					DO WHILE i < line:Length .AND. ( Char.IsLetterOrDigit( line[i] ) .OR. line[i] == '_' )
+						i++
+					ENDDO
+					VAR name := line:Substring( start, i - start )
+					VAR upper := name:ToUpperInvariant()
+					// m.name / alias.name / obj.name / alias->name / obj:name are not bare names
+					VAR qualified := state:Prev == "." .OR. state:Prev == "->" .OR. state:Prev == ":" .OR. state:Prev == "&"
+					IF ! qualified
+						state:Words++
+						IF state:Words == 1
+							state:FirstWord := upper
+						ELSEIF ( upper == "FOR" .OR. upper == "WHILE" ) .AND. state:FirstWord != "FOR" .AND. ! ( upper == "WHILE" .AND. state:Words == 2 .AND. state:FirstWord == "DO" )
+							state:InClause := TRUE
+						ENDIF
+					ENDIF
+					VAR replacement := name
+					IF state:InClause .AND. ! qualified .AND. names:Contains( name ) .AND. IsOperandStart( state:Prev )
+						VAR j := i
+						DO WHILE j < line:Length .AND. ( line[j] == ' ' .OR. line[j] == '\t' )
+							j++
+						ENDDO
+						VAR nextChar := IIF( j < line:Length, line[j], (CHAR) 0 )
+						VAR isArrow := nextChar == '-' .AND. j + 1 < line:Length .AND. line[j + 1] == '>'
+						IF nextChar != '(' .AND. nextChar != '.' .AND. nextChar != ':' .AND. nextChar != '{' .AND. nextChar != '[' .AND. ! isArrow
+							replacement := "_FIELD->" + name
+							changed++
+							XPorterLogger.Instance:Information( "Field " + name + " in a FOR/WHILE clause has the name of a type: changed to _FIELD->" + name )
+						ENDIF
+					ENDIF
+					sb:Append( replacement )
+					state:Prev := IIF( upper == "AND" .OR. upper == "OR" .OR. upper == "NOT" .OR. upper == "FOR" .OR. upper == "WHILE", upper, "NAME" )
+					LOOP
+				ENDIF
+				sb:Append( c )
+				IF c == '-' .AND. i + 1 < line:Length .AND. line[i + 1] == '>'
+					sb:Append( '>' )
+					state:Prev := "->"
+					i += 2
+					LOOP
+				ENDIF
+				// the ; of a continued line is not a token
+				IF c != ' ' .AND. c != '\t' .AND. c != ';'
+					state:Prev := c:ToString()
+				ENDIF
+				i++
+			ENDDO
+			RETURN sb:ToString()
+
+		// The token before a value: an operator, (, comma, or AND/OR/NOT/FOR/WHILE
+		PRIVATE STATIC METHOD IsOperandStart( prev AS STRING ) AS LOGIC
+			SWITCH prev
+			CASE "AND"
+			CASE "OR"
+			CASE "NOT"
+			CASE "FOR"
+			CASE "WHILE"
+			CASE "="
+			CASE "<"
+			CASE ">"
+			CASE "#"
+			CASE "!"
+			CASE "+"
+			CASE "-"
+			CASE "*"
+			CASE "/"
+			CASE "%"
+			CASE "^"
+			CASE "$"
+			CASE ","
+			CASE "("
+				RETURN TRUE
+			END SWITCH
+			RETURN FALSE
+
+		PRIVATE STATIC _fieldTypeNames AS List<STRING>
+		/// <summary>
+		/// The names of the types X# can see in exported code (Data\FieldTypeNames.json), read once. Used by PrefixTypeNameFields.
+		/// </summary>
+		PUBLIC STATIC PROPERTY FieldTypeNames AS List<STRING>
+			GET
+				IF _fieldTypeNames == NULL
+					TRY
+						_fieldTypeNames := JsonConvert.DeserializeObject<List<STRING>>( File.ReadAllText( XPorterSettings.FieldTypeNamesFile ) )
+					CATCH e AS Exception
+						XPorterLogger.Instance:Error( "Cannot read " + XPorterSettings.FieldTypeNamesFile + ": " + e:Message )
+						_fieldTypeNames := List<STRING>{}
+					END TRY
+				ENDIF
+				RETURN _fieldTypeNames
+			END GET
+			SET
+				_fieldTypeNames := VALUE
+			END SET
+		END PROPERTY
 
 		/// <summary>
 		/// In VFP a LOCAL belongs to the whole procedure: a LOCAL written in a block (IF, FOR, DO WHILE, DO CASE, SCAN,

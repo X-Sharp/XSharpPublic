@@ -85,6 +85,7 @@ Format of the generated `.xsproj` and solution files. An invalid value prints a 
 | `-disableFunctionIf` | **on** | A `#IF` whose condition calls a function (VFP evaluates it when compiling, for example `#IF "4" $ OS()`; X# cannot) becomes `#IF .F.`, with the original condition in a comment. |
 | `-expandAbbreviations` | **on** | A call to an abbreviated VFP function name (4 letters or more: `TRANS()`, `ALLTR()`, `EVAL()`) becomes the full name (`TRANSFORM()`, `ALLTRIM()`, `EVALUATE()`) when only one VFP function starts with it. |
 | `-hoistLocals` | **on** | VFP `LOCAL`s belong to the whole procedure, X# `LOCAL`s to their block: a `LOCAL` written in a block (`IF`, `FOR`, `DO WHILE`...) is declared at the start of the procedure, and a name a `LOCAL` repeats is removed from it. Arrays stay where they are. |
+| `-prefixTypeNameFields` | **on** | A field whose name is also the name of a type X# can see (`Type`, `Double`, `Label`, `File`...) is read as the type by X#: `LOCATE FOR Type = 1` does not compile (XS0119). In the `FOR` / `WHILE` clauses of commands, such a name used as a value becomes `_FIELD->Type`. The names are listed in `Data\FieldTypeNames.json`. |
 | `-nameUDF` | off | Use the XPorter-built name for user-defined methods. |
 | `-modifier:<mod>` | `PUBLIC` | Access modifier for generated fields: `PUBLIC`, `PROTECTED`, or `PRIVATE`. |
 | `-classNamePrefix:<prefix>` | *(empty)* | Prefix added to every exported class name, to avoid collisions between VFP class names and cursor aliases (e.g. `Vfp_Customers`). |

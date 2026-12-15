@@ -338,6 +338,50 @@ RELEASE This
 			RETURN
 
 		[TestMethod];
+		METHOD CheckPrefixTypeNameFields() AS VOID  STRICT
+			// names of types used as fields in FOR/WHILE clauses get _FIELD->; loops, qualified names, calls and strings don't
+			VAR names := List<STRING>{ <STRING>{ "Type", "Double", "Label", "File" } }
+			VAR lines := List<STRING>{ <STRING>{ ;
+				"LOCATE FOR FRXRecno = RECNO(""FRX"") AND ;", ;
+				"   EMPTY(Name) AND Type = 5", ;
+				"COUNT ALL FOR INLIST(ObjType, 5, 8) AND ;", ;
+				"   Double AND Resoid # 1 TO m.liTally", ;
+				"FOR Type = 1 TO 3", ;
+				"DO WHILE Type < 3", ;
+				"SCAN FOR m.Type = 1 .AND. FRX.Type = 2 .AND. FRX->Type = 3 .AND. Type(""x"") = ""C""", ;
+				"REPORT FORM x FOR Label = 1 TO FILE y", ;
+				"? Type", ;
+				"LOCATE FOR Type = 'File' && Type", ;
+				"SCAN WHILE .NOT. Double" } }
+			Assert.AreEqual( 5, CodeConverter.PrefixTypeNameFields( lines, names ) )
+			VAR expected := <STRING>{ ;
+				"LOCATE FOR FRXRecno = RECNO(""FRX"") AND ;", ;
+				"   EMPTY(Name) AND _FIELD->Type = 5", ;
+				"COUNT ALL FOR INLIST(ObjType, 5, 8) AND ;", ;
+				"   _FIELD->Double AND Resoid # 1 TO m.liTally", ;
+				"FOR Type = 1 TO 3", ;
+				"DO WHILE Type < 3", ;
+				"SCAN FOR m.Type = 1 .AND. FRX.Type = 2 .AND. FRX->Type = 3 .AND. Type(""x"") = ""C""", ;
+				"REPORT FORM x FOR _FIELD->Label = 1 TO FILE y", ;
+				"? Type", ;
+				"LOCATE FOR _FIELD->Type = 'File' && Type", ;
+				"SCAN WHILE .NOT. _FIELD->Double" }
+			Assert.AreEqual( String.Join( "|", expected ), String.Join( "|", lines ) )
+			// a LOCAL of that name is left alone
+			lines := List<STRING>{ <STRING>{ "LOCAL m.Label, x", "LOCATE FOR Label = 1 AND Type = 2" } }
+			Assert.AreEqual( 1, CodeConverter.PrefixTypeNameFields( lines, names ) )
+			Assert.AreEqual( "LOCATE FOR Label = 1 AND _FIELD->Type = 2", lines[1] )
+			RETURN
+
+		[TestMethod];
+		METHOD CheckEmptyDateLiterals() AS VOID  STRICT
+			VAR lines := List<STRING>{ <STRING>{ "d = {}", "x = DTOT( { } )", "c = ""{}"" && {}", "o = Foo{}", "a = {^2020-01-01}" } }
+			Assert.AreEqual( 2, CodeConverter.ConvertEmptyDateLiterals( lines ) )
+			VAR expected := <STRING>{ "d = { / / }", "x = DTOT( { / / } )", "c = ""{}"" && {}", "o = Foo{}", "a = {^2020-01-01}" }
+			Assert.AreEqual( String.Join( "|", expected ), String.Join( "|", lines ) )
+			RETURN
+
+		[TestMethod];
 		METHOD CheckHoistLocalsProcedures() AS VOID  STRICT
 			// each procedure has its own LOCALs; arrays, TEXT blocks and abbreviated keywords; partly kept statements
 			VAR lines := List<STRING>{ <STRING>{ ;

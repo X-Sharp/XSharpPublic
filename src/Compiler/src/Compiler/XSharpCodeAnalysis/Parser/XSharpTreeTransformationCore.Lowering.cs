@@ -2646,5 +2646,77 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Constructor calls and initializers
+
+        /// <summary>The type, the argument list and the initializer (null without one) of an object creation node.</summary>
+        private static (XP.DatatypeContext Type, XP.ArgumentListContext ArgList, XP.ObjectOrCollectioninitializerContext Init) CtorCallParts(XsOrigin o)
+        {
+            var oc = o.Red<XS.ObjectCreationExpressionSyntax>();
+            return (o.Context<XP.DatatypeContext>(oc.Type), o.Own<XP.ArgumentListContext>(XsRole.CallArguments),
+                o.ContextOpt<XP.ObjectOrCollectioninitializerContext>(oc.Initializer));
+        }
+
+        /// <summary>
+        /// The name, the <c>REF</c> or <c>OUT</c> and the expression of an argument node used as an array size. The name is
+        /// always null: the new tree has no named arguments (<c>name := expr</c>), the bridge leaves them to ANTLR.
+        /// </summary>
+        private static (XP.IdentifierNameContext Name, IToken RefOut, XP.ExpressionContext Expr) ArraySizeParts(XsOrigin o)
+        {
+            var (refOut, _, _, _, expr) = NamedArgumentParts(o);
+            return (null, refOut, expr);
+        }
+
+        /// <summary>The delegate type, the object and the method name of a delegate creation node (<c>type{obj, @name()}</c>).</summary>
+        private static (XP.DatatypeContext Type, XP.ExpressionContext Obj, XP.NameContext Func) DelegateCtorCallParts(XsOrigin o)
+        {
+            var oc = o.Red<XS.ObjectCreationExpressionSyntax>();
+            var func = (XS.InvocationExpressionSyntax)((XS.UnaryExpressionSyntax)oc.Arguments[1].Expression).Operand;
+            return (o.Context<XP.DatatypeContext>(oc.Type), o.Context<XP.ExpressionContext>(oc.Arguments[0].Expression),
+                o.Context<XP.NameContext>(func.Expression));
+        }
+
+        /// <summary>
+        /// The <c>objectinitializer</c> or <c>collectioninitializer</c> of an initializer node: built from the same node as the
+        /// <c>objectOrCollectioninitializer</c> around it.
+        /// </summary>
+        private static XSharpParserRuleContext InitializerInner(XsOrigin o) => o.Own<XSharpParserRuleContext>(XsRole.Value);
+
+        /// <summary>The member initializer contexts of an object initializer node.</summary>
+        private static List<XP.MemberinitializerContext> ObjectInitializerMembers(XsOrigin o)
+        {
+            var list = new List<XP.MemberinitializerContext>();
+            foreach (var m in o.Red<XS.ObjectInitializerExpressionSyntax>().Members)
+            {
+                list.Add(o.Context<XP.MemberinitializerContext>(m));
+            }
+            return list;
+        }
+
+        /// <summary>The <c>initializerMember</c> contexts of a collection initializer node (also of a <c>complexInitExpr</c>).</summary>
+        private static List<XP.InitializerMemberContext> CollectionInitializerMembers(XsOrigin o)
+        {
+            var list = new List<XP.InitializerMemberContext>();
+            foreach (var e in o.Red<XS.CollectionInitializerExpressionSyntax>().Elements)
+            {
+                list.Add(o.Context<XP.InitializerMemberContext>(e, XsRole.Initializer));
+            }
+            return list;
+        }
+
+        /// <summary>The name and the <c>initializervalue</c> of a member initializer node.</summary>
+        private static (XP.IdentifierNameContext Name, XP.InitializervalueContext Expr) MemberinitializerParts(XsOrigin o)
+        {
+            var m = o.Red<XS.MemberInitializerSyntax>();
+            return (o.Context<XP.IdentifierNameContext>(m.Name), o.Context<XP.InitializervalueContext>(m.Value, XsRole.Initializer));
+        }
+
+        /// <summary>
+        /// The context inside an <c>initializervalue</c> or an <c>initializerMember</c> (the expression, the nested initializer or
+        /// the <c>complexInitExpr</c>): built from the same node.
+        /// </summary>
+        private static XSharpParserRuleContext InitializerContent(XsOrigin o) => o.Own<XSharpParserRuleContext>(XsRole.Node);
+
+        #endregion
     }
 }

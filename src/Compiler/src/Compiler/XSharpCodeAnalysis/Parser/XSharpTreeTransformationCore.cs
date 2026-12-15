@@ -9526,15 +9526,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitCtorCall([NotNull] XP.CtorCallContext context)
         {
-            if (!(context.Type is XP.ArrayDatatypeContext))
+            var (typeContext, argListContext, initContext) = context.XsOrigin != null ? CtorCallParts(context.XsOrigin) : (context.Type, context.ArgList, context.Init);
+            if (!(typeContext is XP.ArrayDatatypeContext))
             {
-                var type = context.Type.Get<TypeSyntax>();
-                ArgumentListSyntax argList = GetArguments(context.ArgList);
+                var type = typeContext.Get<TypeSyntax>();
+                ArgumentListSyntax argList = GetArguments(argListContext);
                 InitializerExpressionSyntax init = null;
                 context.HasRefArguments = HasRefArguments(argList, context);
-                if (context.Init != null)
+                if (initContext != null)
                 {
-                    init = context.Init.Get<InitializerExpressionSyntax>();
+                    init = initContext.Get<InitializerExpressionSyntax>();
                 }
                 if (type.ToString() == "_")
                 {
@@ -9547,8 +9548,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             else
             {
-                var type = (context.Type as XP.ArrayDatatypeContext).TypeName.Get<TypeSyntax>();
-                var arrayType = context.Type.Get<ArrayTypeSyntax>();
+                var type = (typeContext as XP.ArrayDatatypeContext).TypeName.Get<TypeSyntax>();
+                var arrayType = typeContext.Get<ArrayTypeSyntax>();
                 var rankSpecifiers = new ArrayRankSpecifierSyntax[arrayType.RankSpecifiers.Count];
                 for (int i = 0; i < rankSpecifiers.Length; i++)
                 {
@@ -9557,25 +9558,28 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 int ranks = rankSpecifiers[0].Sizes.Count;
                 if (ranks == 1 && rankSpecifiers[0].Sizes[0] is OmittedArraySizeExpressionSyntax)
                 {
-                    if (context.ArgList.IsMissing)
+                    if (argListContext.IsMissing)
                     {
-                        ParseErrors.Add(new ParseErrorData(context.Type, ErrorCode.ERR_MissingArraySize));
+                        ParseErrors.Add(new ParseErrorData(typeContext, ErrorCode.ERR_MissingArraySize));
                     }
                 }
-                if (ranks != context.ArgList?._Args?.Count)
-                    ParseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_BadCtorArgCount, context.Type.GetText(), context.ArgList?._Args?.Count ?? 0));
+                // an argument list from the new tree has an origin when it has arguments; an empty one keeps its empty argument
+                var sizeContexts = argListContext?.XsOrigin != null ? ArgumentContexts<XP.NamedArgumentContext>(argListContext.XsOrigin) : argListContext?._Args;
+                if (ranks != sizeContexts?.Count)
+                    ParseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_BadCtorArgCount, typeContext.GetText(), sizeContexts?.Count ?? 0));
                 var sizes = _pool.AllocateSeparated<ExpressionSyntax>();
-                if (context.ArgList?._Args != null)
+                if (sizeContexts != null)
                 {
-                    foreach (var size in context.ArgList?._Args)
+                    foreach (var size in sizeContexts)
                     {
-                        if (size.Name != null)
-                            ParseErrors.Add(new ParseErrorData(size, ErrorCode.ERR_UnexpectedNamedArgument, size.Name.GetText()));
-                        if (size.RefOut != null)
-                            ParseErrors.Add(new ParseErrorData(size, ErrorCode.ERR_BadMemberFlag, size.RefOut.Text));
+                        var (name, refOut, expr) = size.XsOrigin != null ? ArraySizeParts(size.XsOrigin) : (size.Name, size.RefOut, size.Expr);
+                        if (name != null)
+                            ParseErrors.Add(new ParseErrorData(size, ErrorCode.ERR_UnexpectedNamedArgument, name.GetText()));
+                        if (refOut != null)
+                            ParseErrors.Add(new ParseErrorData(size, ErrorCode.ERR_BadMemberFlag, refOut.Text));
                         if (sizes.Count > 0)
                             sizes.AddSeparator(SyntaxFactory.CommaToken);
-                        sizes.Add(size.Expr.Get<ExpressionSyntax>());
+                        sizes.Add(expr.Get<ExpressionSyntax>());
                     }
                 }
                 rankSpecifiers[0] = _syntaxFactory.ArrayRankSpecifier(
@@ -9591,21 +9595,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitDelegateCtorCall([NotNull] XP.DelegateCtorCallContext context)
         {
-            if (((context.Obj as XP.PrimaryExpressionContext)?.Expr as XP.LiteralExpressionContext)?.Literal.Token.Type == XP.NULL)
+            var (typeContext, objContext, funcContext) = context.XsOrigin != null ? DelegateCtorCallParts(context.XsOrigin) : (context.Type, context.Obj, context.Func);
+            if (((objContext as XP.PrimaryExpressionContext)?.Expr as XP.LiteralExpressionContext)?.Literal.Token.Type == XP.NULL)
             {
-                context.Put(MakeCastTo(context.Type.Get<TypeSyntax>(), context.Func.Get<NameSyntax>()));
+                context.Put(MakeCastTo(typeContext.Get<TypeSyntax>(), funcContext.Get<NameSyntax>()));
             }
             else
             {
-                var fobj = context.Obj.Get<ExpressionSyntax>();
+                var fobj = objContext.Get<ExpressionSyntax>();
                 SimpleNameSyntax fname;
-                if (context.Func.CsNode is SimpleNameSyntax)
+                if (funcContext.CsNode is SimpleNameSyntax)
                 {
-                    fname = context.Func.Get<SimpleNameSyntax>();
+                    fname = funcContext.Get<SimpleNameSyntax>();
                 }
                 else
                 {
-                    var fCtx = context.Func as XP.QualifiedNameContext;
+                    var fCtx = funcContext as XP.QualifiedNameContext;
                     if (fCtx != null)
                     {
                         fobj = MakeCastTo(fCtx.Left.Get<NameSyntax>(), fobj);
@@ -9618,7 +9623,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                 }
                 context.Put(MakeCastTo(
-                    context.Type.Get<TypeSyntax>(),
+                    typeContext.Get<TypeSyntax>(),
                     MakeSimpleMemberAccess(fobj, fname)
                     ));
             }
@@ -11910,17 +11915,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitObjectinitializer([NotNull] XP.ObjectinitializerContext context)
         {
+            var members = context.XsOrigin != null ? ObjectInitializerMembers(context.XsOrigin) : context._Members;
             var objinit = _syntaxFactory.InitializerExpression(
                 SyntaxKind.ObjectInitializerExpression,
                 SyntaxFactory.OpenBraceToken,
-                MakeSeparatedList<ExpressionSyntax>(context._Members),
+                MakeSeparatedList<ExpressionSyntax>(members),
                 SyntaxFactory.CloseBraceToken);
             context.Put(objinit);
         }
         public override void ExitCollectioninitializer([NotNull] XP.CollectioninitializerContext context)
         {
             ExpressionSyntax expr;
-            var elements = MakeSeparatedList<ExpressionSyntax>(context._Members);
+            var elements = MakeSeparatedList<ExpressionSyntax>(context.XsOrigin != null ? CollectionInitializerMembers(context.XsOrigin) : context._Members);
             if (inArrayCtorCall(context))
             {
                 expr = CreateArrayInitializer(elements);
@@ -11937,30 +11943,35 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitMemberinitializer([NotNull] XP.MemberinitializerContext context)
         {
+            var (name, value) = context.XsOrigin != null ? MemberinitializerParts(context.XsOrigin) : (context.Name, context.Expr);
             var memberinit = _syntaxFactory.AssignmentExpression(
                 SyntaxKind.SimpleAssignmentExpression,
-                context.Name.Get<ExpressionSyntax>(),
+                name.Get<ExpressionSyntax>(),
                 SyntaxFactory.EqualsToken,
-                context.Expr.Get<ExpressionSyntax>());
+                value.Get<ExpressionSyntax>());
             context.Put(memberinit);
         }
         public override void ExitObjectOrCollectioninitializer([NotNull] XP.ObjectOrCollectioninitializerContext context)
         {
-            if (context.ObjInit != null)
+            if (context.XsOrigin != null)
+                context.Put(InitializerInner(context.XsOrigin).Get<ExpressionSyntax>());
+            else if (context.ObjInit != null)
                 context.Put(context.ObjInit.Get<ExpressionSyntax>());
             else
                 context.Put(context.CollInit.Get<ExpressionSyntax>());
         }
         public override void ExitInitializervalue([NotNull] XP.InitializervalueContext context)
         {
-            if (context.Expr != null)
+            if (context.XsOrigin != null)
+                context.Put(InitializerContent(context.XsOrigin).Get<ExpressionSyntax>());
+            else if (context.Expr != null)
                 context.Put(context.Expr.Get<ExpressionSyntax>());
             else
                 context.Put(context.Init.Get<ExpressionSyntax>());
         }
         public override void ExitComplexInitExpr([NotNull] XP.ComplexInitExprContext context)
         {
-            var members = MakeSeparatedList<ExpressionSyntax>(context._Members);
+            var members = MakeSeparatedList<ExpressionSyntax>(context.XsOrigin != null ? CollectionInitializerMembers(context.XsOrigin) : context._Members);
             ExpressionSyntax expr;
             if (inArrayCtorCall(context))
             {
@@ -11978,7 +11989,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitInitializerMember([NotNull] XP.InitializerMemberContext context)
         {
-            if (context.Expr != null)
+            if (context.XsOrigin != null)
+                context.Put(InitializerContent(context.XsOrigin).Get<ExpressionSyntax>());
+            else if (context.Expr != null)
                 context.Put(context.Expr.Get<ExpressionSyntax>());
             else
                 context.Put(context.Init.Get<ExpressionSyntax>());

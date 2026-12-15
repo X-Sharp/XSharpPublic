@@ -175,6 +175,8 @@ namespace XSharp.Syntax.Bridge
         /// The value inside a literal or a usual type name used as an expression (<c>literalValue</c>, <c>parserLiteralValue</c>,
         /// <c>usualTypeName</c>), and the rule inside the primary of an IIF, a literal array, an anonymous type or a tuple
         /// (<c>iif</c>, <c>literalArray</c>, <c>anonType</c>, <c>tupleExpr</c>): built from the same node as the primary around it.
+        /// Also the <c>objectinitializer</c> or <c>collectioninitializer</c> inside an <c>objectOrCollectioninitializer</c>, which
+        /// is built from the same initializer node.
         /// </summary>
         Value,
 
@@ -186,10 +188,17 @@ namespace XSharp.Syntax.Bridge
         Arguments,
 
         /// <summary>
-        /// The <c>argumentList</c> of a call (<c>methodCall</c>, <c>xFunctionExpression</c>): keyed by the invocation, because an
-        /// empty argument list has no node of its own in the new tree.
+        /// The <c>argumentList</c> of a call (<c>methodCall</c>, <c>xFunctionExpression</c>, <c>ctorCall</c>): keyed by the invocation
+        /// or object creation, because an empty argument list has no node of its own in the new tree.
         /// </summary>
         CallArguments,
+
+        /// <summary>
+        /// The <c>initializervalue</c> of a member initializer and the <c>initializerMember</c> of a collection initializer: keyed
+        /// by the value or element node, whose own context (the expression, the nested initializer or the <c>complexInitExpr</c>)
+        /// is its child.
+        /// </summary>
+        Initializer,
     }
 
     /// <summary>

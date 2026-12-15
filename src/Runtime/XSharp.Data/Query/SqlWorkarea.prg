@@ -17,13 +17,13 @@ BEGIN NAMESPACE XSharp.Data.Query
 /// Saves and restores RuntimeState.CurrentWorkarea across a TRY/FINALLY scope
 /// using direct DWORD assignment without CLIPPER dispatch or workarea locks.
 /// </summary>
-INTERNAL STRUCTURE SqlWorkAreaScope
+INTERNAL STRUCTURE SqlWorkAreaScope IMPLEMENTS IDisposable
+    PRIVATE _session AS DataSession
     PRIVATE _savedArea AS DWORD
-
-    INTERNAL PROPERTY SavedArea AS DWORD GET SELF:_savedArea
 
     INTERNAL STATIC METHOD Capture() AS SqlWorkAreaScope
         LOCAL scope := SqlWorkAreaScope{} AS SqlWorkAreaScope
+        scope:_session := RuntimeState.DataSession
         scope:_savedArea := RuntimeState.CurrentWorkarea
         RETURN scope
 
@@ -46,9 +46,16 @@ INTERNAL STRUCTURE SqlWorkAreaScope
         RETURN TRUE
 
     INTERNAL METHOD Restore() AS VOID
+        IF SELF:_session != NULL .AND. !Object.ReferenceEquals(RuntimeState.DataSession, SELF:_session)
+            RuntimeState.SetDataSession(SELF:_session)
+        ENDIF
         IF SELF:_savedArea > 0 .AND. RuntimeState.CurrentWorkarea != SELF:_savedArea
             RuntimeState.CurrentWorkarea := SELF:_savedArea
         ENDIF
+        RETURN
+
+    PUBLIC METHOD Dispose() AS VOID
+        SELF:Restore()
         RETURN
 END STRUCTURE
 
@@ -125,7 +132,7 @@ INTERNAL STATIC CLASS SqlWorkarea
             RETURN FALSE
         ENDIF
         IF rdd IS Workarea VAR wa
-            RETURN wa:FilterInfo == NULL .OR. !wa:FilterInfo:Active
+            RETURN !wa:HasActiveFilter
         ENDIF
         LOCAL filterObj := rdd:Info(DBI_DBFILTER, NULL) AS OBJECT
         RETURN filterObj == NULL .OR. String.IsNullOrWhiteSpace(filterObj:ToString())
@@ -135,7 +142,38 @@ INTERNAL STATIC CLASS SqlWorkarea
         info:Value := value
         info:SoftSeek := softSeek
         info:Last := last
-        RETURN rdd:Seek(info)
+        RETURN rdd:Seek(info) .OR. NavigationFailure(rdd, "Seek")
+
+    // Index collectors also run outside embedded SQL, where FALSE requests a scan.
+    INTERNAL STATIC METHOD NavigationFailure(rdd AS IRdd, operation AS STRING) AS LOGIC
+        IF DbStatementReads.RequiresReadErrors(RuntimeState.DataSession)
+            THROW RddError{operation + " failed on work area: " + rdd:Alias}
+        ENDIF
+        RETURN FALSE
+
+    INTERNAL STATIC METHOD GoTopChecked(rdd AS IRdd) AS VOID
+        IF !rdd:GoTop()
+            THROW RddError{"GoTop failed on work area: " + rdd:Alias}
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD GoBottomChecked(rdd AS IRdd) AS VOID
+        IF !rdd:GoBottom()
+            THROW RddError{"GoBottom failed on work area: " + rdd:Alias}
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD SkipChecked(rdd AS IRdd, count AS INT) AS VOID
+        IF !rdd:Skip(count)
+            THROW RddError{"Skip failed on work area: " + rdd:Alias}
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD GoToChecked(rdd AS IRdd, number AS DWORD) AS VOID
+        IF !rdd:GoTo(number)
+            THROW RddError{"GoTo failed on work area: " + rdd:Alias}
+        ENDIF
+        RETURN
 
     INTERNAL STATIC METHOD AppendChecked(rdd AS IRdd, releaseLocks := TRUE AS LOGIC, ;
         supplied := NULL AS System.Predicate<INT>) AS VOID
@@ -158,7 +196,7 @@ INTERNAL STATIC CLASS SqlWorkarea
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD ThrowRddError(operation AS STRING, aliasName AS STRING) AS VOID
+    INTERNAL STATIC METHOD ThrowRddError(operation AS STRING, aliasName AS STRING) AS VOID
         IF RuntimeState.LastRddError IS Exception VAR ex
             THROW ex
         ENDIF

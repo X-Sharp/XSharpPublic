@@ -17,8 +17,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.VFP
 
 INTERNAL CLASS SqlJoinPredicateBundle
-    INTERNAL Plans AS List<SqlExpressionPlan>
-    INTERNAL NeedsRefresh AS LOGIC[]
+    INTERNAL Plans AS List<SqlJoinPredicate>
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL ChildScope AS SqlCorrelationScope
 END CLASS
@@ -87,7 +86,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR recNo := row[sourceIndex + 1]
             IF recNo > 0
                 outerJoinState?:SetNullExtended(tableName, FALSE)
-                tableRdds[sourceIndex + 1]:GoTo((DWORD)recNo)
+                SqlWorkarea.GoToChecked(tableRdds[sourceIndex + 1], (DWORD)recNo)
             ELSE
                 outerJoinState?:SetNullExtended(tableName, TRUE)
             ENDIF
@@ -102,7 +101,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR recNo := row[leafIndex + 1]
             IF recNo > 0
                 outerJoinState?:SetNullExtended(tableName, FALSE)
-                tableRdds[leafIndex + 1]:GoTo((DWORD)recNo)
+                SqlWorkarea.GoToChecked(tableRdds[leafIndex + 1], (DWORD)recNo)
             ELSE
                 outerJoinState?:SetNullExtended(tableName, TRUE)
             ENDIF
@@ -202,20 +201,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
                 FOREACH VAR rightRecord IN candidateRecords
                     runtimeState?:SetNullExtended(rightTableName, FALSE)
-                    rightRdd:GoTo((DWORD)rightRecord)
+                    SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecord)
 
                     LOCAL matches := isCrossJoin AS LOGIC
                     IF !matches
-                        TRY
-                            ApplyOutOfScopeJoinSnapshotTargets(outOfScopeTargets, runtimeState)
-                            IF joinBundle:NeedsRefresh[joinIndex + 1]
-                                PrepareSubqueryExpression(joinContext:OnClause, joinBundle:ChildScope, ;
-                                    SqlSubqueryPreparationMode.RefreshCorrelated, joinBundle:SubqueryResults)
-                            ENDIF
-                            matches := predicatePlan:Evaluate() == SqlTriState.True
-                        CATCH AS Exception
-                            matches := FALSE
-                        END TRY
+                        matches := MatchesOuterJoin(predicatePlan, joinBundle, outOfScopeTargets, runtimeState)
                     ENDIF
 
                     IF matches
@@ -430,18 +420,28 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         VAR tableRdd := SqlWorkarea.GetRddRequired(tableName, "JOIN source")
         VAR tableRecords := List<LONG>{}
-        tableRdd:GoTop()
+        SqlWorkarea.GoTopChecked(tableRdd)
         DO WHILE !tableRdd:EoF
             tableRecords:Add((LONG)tableRdd:RecNo)
-            tableRdd:Skip(1)
+            SqlWorkarea.SkipChecked(tableRdd, 1)
         ENDDO
         RETURN tableRecords
+
+    PRIVATE STATIC METHOD MatchesOuterJoin(predicate AS SqlJoinPredicate, bundle AS SqlJoinPredicateBundle, ;
+        targets := NULL AS List<KeyValuePair<STRING,LONG>>, runtimeState := NULL AS SqlOuterJoinRuntimeState) AS LOGIC
+        IF targets != NULL
+            ApplyOutOfScopeJoinSnapshotTargets(targets, runtimeState)
+        ENDIF
+        IF predicate:RefreshExpression != NULL
+            PrepareSubqueryExpression(predicate:RefreshExpression, bundle:ChildScope, ;
+                SqlSubqueryPreparationMode.RefreshCorrelated, bundle:SubqueryResults)
+        ENDIF
+        RETURN predicate:Plan:Evaluate() == SqlTriState.True
 
     PRIVATE STATIC METHOD CompileJoinPredicatePlans(selectCtx AS FoxSelectContext, ;
         nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>, ;
         outerScope := NULL AS SqlCorrelationScope) AS SqlJoinPredicateBundle
-        VAR plans := List<SqlExpressionPlan>{selectCtx:Joins:Count}
-        VAR needsRefresh := LOGIC[]{selectCtx:Joins:Count}
+        VAR plans := List<SqlJoinPredicate>{selectCtx:Joins:Count}
         VAR subqueryResults := SqlSubqueryResultStore{}
         VAR aliasScope := SqlAliasScope{selectCtx:TableAliases, outerScope?:AliasScope}
         VAR childScope := SqlCorrelationScope.Create(selectCtx:TableAliases, nullExtendedTables, outerScope)
@@ -451,14 +451,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF onClause == NULL
                 plans:Add(NULL)
             ELSE
-                needsRefresh[joinIndex + 1] := PrepareSubqueryExpression(onClause, childScope, ;
-                    SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
-                plans:Add(SqlExpressionExecutor.CompileValue(onClause, evaluationContext))
+                plans:Add(CompileJoinPredicate(onClause, childScope, evaluationContext))
             ENDIF
         NEXT
         VAR bundle := SqlJoinPredicateBundle{}
         bundle:Plans := plans
-        bundle:NeedsRefresh := needsRefresh
         bundle:SubqueryResults := subqueryResults
         bundle:ChildScope := childScope
         RETURN bundle
@@ -537,7 +534,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             TRY
                 lp := SqlExpressionExecutor.CompileValue(pair:OuterField, evalContext)
                 rp := SqlExpressionExecutor.CompileValue(pair:InnerField, evalContext)
-            CATCH AS Exception
+            CATCH failure AS Exception
+                IF SqlIndexHelper.IsFatalOrStorageException(failure)
+                    THROW
+                ENDIF
                 RETURN FALSE
             END TRY
             IF lp == NULL .OR. rp == NULL
@@ -633,17 +633,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         LOCAL foundMatch := FALSE AS LOGIC
                         FOREACH VAR rightRecNo IN indexLookup:FindMatches()
                             runtimeState?:SetNullExtended(rightTableName, FALSE)
-                            rightRdd:GoTo((DWORD)rightRecNo)
+                            SqlWorkarea.GoToChecked(rightRdd, (DWORD)rightRecNo)
                             LOCAL matches := FALSE AS LOGIC
-                            TRY
-                                IF joinBundle:NeedsRefresh[node:JoinIndex + 1]
-                                    PrepareSubqueryExpression(node:OnClause, joinBundle:ChildScope, ;
-                                        SqlSubqueryPreparationMode.RefreshCorrelated, joinBundle:SubqueryResults)
-                                ENDIF
-                                matches := predicatePlan:Evaluate() == SqlTriState.True
-                            CATCH AS Exception
-                                matches := FALSE
-                            END TRY
+                            matches := MatchesOuterJoin(predicatePlan, joinBundle)
                             IF matches
                                 VAR joinedRow := CloneJoinRow(leftRow)
                                 joinedRow[rightLeafIndex + 1] := rightRecNo
@@ -711,15 +703,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     FOREACH VAR rightIndex IN candidates
                         PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[rightIndex], runtimeState)
                         LOCAL matches := FALSE AS LOGIC
-                        TRY
-                            IF joinBundle:NeedsRefresh[node:JoinIndex + 1]
-                                PrepareSubqueryExpression(node:OnClause, joinBundle:ChildScope, ;
-                                    SqlSubqueryPreparationMode.RefreshCorrelated, joinBundle:SubqueryResults)
-                            ENDIF
-                            matches := predicate:Evaluate() == SqlTriState.True
-                        CATCH AS Exception
-                            matches := FALSE
-                        END TRY
+                        matches := MatchesOuterJoin(predicate, joinBundle)
                         IF matches
                             foundMatch := TRUE
                             matchedRightRows[rightIndex + 1] := TRUE
@@ -734,16 +718,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     PositionJoinLeafSources(selectCtx, tableRdds, rightLeaves, rightRows[rightIndex], runtimeState)
                     LOCAL matches := node:JoinKind == FoxSelectJoinKind.Cross AS LOGIC
                     IF !matches
-                        TRY
-                            ApplyOutOfScopeJoinSnapshotTargets(outOfScopeTargets, runtimeState)
-                            IF joinBundle:NeedsRefresh[node:JoinIndex + 1]
-                                PrepareSubqueryExpression(node:OnClause, joinBundle:ChildScope, ;
-                                    SqlSubqueryPreparationMode.RefreshCorrelated, joinBundle:SubqueryResults)
-                            ENDIF
-                            matches := predicate:Evaluate() == SqlTriState.True
-                        CATCH AS Exception
-                            matches := FALSE
-                        END TRY
+                        matches := MatchesOuterJoin(predicate, joinBundle, outOfScopeTargets, runtimeState)
                     ENDIF
                     IF matches
                         foundMatch := TRUE
@@ -900,7 +875,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             runtimeState?:SetNullExtended(target:Key, FALSE)
             VAR rdd := SqlWorkarea.TryGetRdd(target:Key)
             IF rdd != NULL
-                rdd:GoTo((DWORD)target:Value)
+                SqlWorkarea.GoToChecked(rdd, (DWORD)target:Value)
             ENDIF
         NEXT
         RETURN

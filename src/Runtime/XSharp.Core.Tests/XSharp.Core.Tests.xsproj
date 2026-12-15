@@ -1,10 +1,10 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="..\Runtime.Sdk.props" />
+  <Import Project="..\TestSupport\RuntimeTests.props" />
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <RootNamespace>XSharp.Core.Tests</RootNamespace>
-    <TargetFrameworks>net47</TargetFrameworks>
     <Name>XSharp.Core.Tests</Name>
     <Dialect>Core</Dialect>
     <AZ>false</AZ>
@@ -23,16 +23,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\XSharp.Core\XSharp.Core.xsproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="xunit">
-      <Version>2.4.2</Version>
-    </PackageReference>
-    <PackageReference Include="xunit.runner.visualstudio">
-      <Version>2.4.3</Version>
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-      <PrivateAssets>all</PrivateAssets>
-    </PackageReference>
   </ItemGroup>
   <ItemGroup>
     <Folder Include="Properties\" />

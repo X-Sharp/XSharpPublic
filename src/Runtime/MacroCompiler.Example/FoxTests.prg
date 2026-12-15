@@ -11,7 +11,7 @@ USING System.Text
 USING System.Linq
 USING XSharp.MacroCompiler
 
-BEGIN NAMESPACE MacroCompilerTest
+BEGIN NAMESPACE MacroCompilerExample
 
 CLASS FoxTestClass
         PRIVATE _p as INT

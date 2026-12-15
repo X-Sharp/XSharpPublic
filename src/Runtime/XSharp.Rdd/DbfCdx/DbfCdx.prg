@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -28,7 +28,7 @@ BEGIN NAMESPACE XSharp.RDD
     // Only adds Order Handling
     /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFCDX/*" />
     [DebuggerDisplay("DBFCDX ({Alias,nq})")];
-    CLASS DBFCDX INHERIT DBFFPT
+    PARTIAL CLASS DBFCDX INHERIT DBFFPT IMPLEMENTS IDbIndexCapabilities
         INTERNAL _indexList  AS CdxOrderBagList
         INTERNAL _dirtyRead AS LOGIC
         INTERNAL PROPERTY CurrentOrder AS CdxTag GET _indexList:CurrentOrder
@@ -37,6 +37,45 @@ BEGIN NAMESPACE XSharp.RDD
         // this is used to monitor which fields are using during index creation
         // so we can deduce if there is a nullable field in the index
         INTERNAL _fieldList AS List<INT>
+
+        PROTECTED VIRTUAL METHOD IsPrimaryOrderTag(tagName AS STRING) AS LOGIC
+            RETURN FALSE
+
+        INTERNAL VIRTUAL METHOD TreatsCustomTagFlagAsCandidate(tagName AS STRING, structural AS LOGIC) AS LOGIC
+            RETURN FALSE
+
+        INTERNAL VIRTUAL METHOD SupportsOrderCollation() AS LOGIC
+            RETURN FALSE
+
+        INTERNAL VIRTUAL METHOD PadsZeroLengthIndexKeys() AS LOGIC
+            RETURN FALSE
+
+        INTERNAL VIRTUAL METHOD IsPublishedOrderRecord(record AS DWORD, parentKey AS LOGIC) AS LOGIC
+            RETURN SELF:IsLiveRecord(record)
+
+        PUBLIC VIRTUAL PROPERTY SupportsBinaryKeyOptimization AS LOGIC GET TRUE
+
+        PUBLIC METHOD HasCompleteOrderCoverage(orderNumber AS INT, allowNotDeletedFilter AS LOGIC, isNotDeletedFiltered OUT LOGIC) AS LOGIC
+            isNotDeletedFiltered := FALSE
+            IF orderNumber <= 0 .OR. SELF:_indexList == NULL
+                RETURN FALSE
+            ENDIF
+            VAR orderInfo := DbOrderInfo{}
+            orderInfo:Order := orderNumber
+            IF !SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .OR. tag == NULL .OR. !tag:IsOpen
+                RETURN FALSE
+            ENDIF
+            IF tag:Unique .OR. tag:Custom .OR. tag:HasScope
+                RETURN FALSE
+            ENDIF
+            IF !tag:Conditional
+                RETURN TRUE
+            ENDIF
+            IF allowNotDeletedFilter .AND. tag:IsCanonicalNotDeletedCondition()
+                isNotDeletedFiltered := TRUE
+                RETURN TRUE
+            ENDIF
+            RETURN FALSE
 
         CONSTRUCTOR()
             SUPER()
@@ -167,6 +206,18 @@ BEGIN NAMESPACE XSharp.RDD
                     ENDIF
 
                     SELF:GoCold()
+                    VAR previousRecord := SELF:RecNo
+                    TRY
+                        FOREACH VAR bag IN SELF:_indexList:Bags
+                            FOREACH VAR tag IN bag:Tags
+                                IF tag:Candidate
+                                    tag:ValidateCandidateRecords()
+                                ENDIF
+                            NEXT
+                        NEXT
+                    FINALLY
+                        SELF:GoTo(previousRecord)
+                    END TRY
                     // because of caching mechanisms we have to close the indexes and reopen them after rebuilding
                     // therefor we save the names of the orderbags that are open, so we can reopen them later
                     // we also save the active order
@@ -418,6 +469,11 @@ BEGIN NAMESPACE XSharp.RDD
                     ELSE
                         info:Result := FALSE
                     ENDIF
+                CASE DbOrder_Info.DBOI_CANDIDATE
+                    info:Result := workOrder != NULL .AND. workOrder:Candidate
+                CASE DbOrder_Info.DBOI_PRIMARY
+                    info:Result := workOrder != NULL .AND. workOrder:Candidate .AND. ;
+                        SELF:IsPrimaryOrderTag(workOrder:OrderName)
                 CASE DBOI_CUSTOM
                     IF workOrder != NULL
                         LOCAL lOld AS LOGIC
@@ -741,6 +797,3 @@ BEGIN NAMESPACE XSharp.RDD
     END CLASS
 
 END NAMESPACE
-
-
-

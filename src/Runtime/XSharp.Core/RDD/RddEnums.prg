@@ -536,6 +536,8 @@ ENUM DbOrder_Info
     MEMBER DBOI_DUMP                := 300
     /// <include file="XSharp.CoreDefines.xml" path="members/DbOrder_Info.DBOI_VALIDATE/*" />
     MEMBER DBOI_VALIDATE            := 301
+    MEMBER DBOI_CANDIDATE           := 302
+    MEMBER DBOI_PRIMARY             := 303
 
     /// <include file="XSharp.CoreDefines.xml" path="members/DbOrder_Info.DBOI_USER/*" />
     MEMBER DBOI_USER 		:= 1000

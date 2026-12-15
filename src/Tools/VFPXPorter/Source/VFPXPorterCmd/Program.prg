@@ -146,6 +146,26 @@ BEGIN NAMESPACE FabVFPXPorterCmd
 				settings:ExpandWithEndWith := TRUE
 			ELSEIF String.Compare(arg, "-noExpandWithEndWith", TRUE) == 0
 				settings:ExpandWithEndWith := FALSE
+			// ── ExpandElif ────────────────────────────────────────────────
+			ELSEIF String.Compare(arg, "-expandElif", TRUE) == 0
+				settings:ExpandElif := TRUE
+			ELSEIF String.Compare(arg, "-noExpandElif", TRUE) == 0
+				settings:ExpandElif := FALSE
+			// ── DisableFunctionIf ─────────────────────────────────────────
+			ELSEIF String.Compare(arg, "-disableFunctionIf", TRUE) == 0
+				settings:DisableFunctionIf := TRUE
+			ELSEIF String.Compare(arg, "-noDisableFunctionIf", TRUE) == 0
+				settings:DisableFunctionIf := FALSE
+			// ── ExpandAbbreviations ─────────────────────────────────────
+			ELSEIF String.Compare(arg, "-expandAbbreviations", TRUE) == 0
+				settings:ExpandAbbreviations := TRUE
+			ELSEIF String.Compare(arg, "-noExpandAbbreviations", TRUE) == 0
+				settings:ExpandAbbreviations := FALSE
+			// ── HoistLocals ─────────────────────────────────────────────
+			ELSEIF String.Compare(arg, "-hoistLocals", TRUE) == 0
+				settings:HoistLocals := TRUE
+			ELSEIF String.Compare(arg, "-noHoistLocals", TRUE) == 0
+				settings:HoistLocals := FALSE
 			// ── Project file format ───────────────────────────────────────
 			ELSEIF arg:StartsWith("-projectFormat:", StringComparison.InvariantCultureIgnoreCase)
 				VAR value := StripQuotes(arg:Substring(15))

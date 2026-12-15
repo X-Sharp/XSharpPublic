@@ -47,6 +47,13 @@ INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRo
             ENDIF
             RETURN IIF(leftNull, -1, 1)
         ENDIF
+        IF leftVal:IsString .AND. rightVal:IsString
+            IF SqlEqualityValueComparer.General
+                RETURN StringComparer.InvariantCultureIgnoreCase:Compare((STRING)leftVal, (STRING)rightVal)
+            ELSEIF FoxEmbeddedSQL.IsMachineSqlCollation()
+                RETURN String.CompareOrdinal((STRING)leftVal, (STRING)rightVal)
+            ENDIF
+        ENDIF
         RETURN leftVal:CompareTo(rightVal)
 
     INTERNAL STATIC METHOD AreSortKeysEqual(left AS SqlSelectResultRow, right AS SqlSelectResultRow) AS LOGIC
@@ -74,6 +81,7 @@ END CLASS
 /// Prepared WHERE execution state for a single SELECT.
 INTERNAL CLASS SqlSelectWherePlan
     INTERNAL HasWhereClause AS LOGIC
+    INTERNAL Facts AS SqlExpressionFacts
     INTERNAL HasCorrelatedWhere AS LOGIC
     INTERNAL NeedsPerRowSubqueryRefresh AS LOGIC
     INTERNAL HasDecorrelatedSubquery AS LOGIC
@@ -81,6 +89,77 @@ INTERNAL CLASS SqlSelectWherePlan
     INTERNAL WhereClause AS STRING
     INTERNAL WhereCodeBlock AS CODEBLOCK
     INTERNAL ThreeValueWhere AS SqlExpressionPlan
+END CLASS
+
+// The root is the worst retained row. Keep ties outside the heap because
+// sequence stabilizes the ordering but must not break a VFP cutoff tie.
+INTERNAL SEALED CLASS SqlTopRows
+    PRIVATE INITONLY _rows AS List<SqlSelectResultRow>
+    PRIVATE INITONLY _ties := List<SqlSelectResultRow>{} AS List<SqlSelectResultRow>
+    PRIVATE INITONLY _limit AS INT
+    PRIVATE INITONLY _order AS SqlSelectResultRowComparer
+    PRIVATE _seen AS INT
+    PRIVATE _peak AS INT
+    [ThreadStatic];
+    INTERNAL STATIC LastPeak AS INT
+    [ThreadStatic];
+    INTERNAL STATIC LastDiscarded AS INT
+    [ThreadStatic];
+    INTERNAL STATIC LastCandidates AS INT
+
+    INTERNAL CONSTRUCTOR(plan AS SqlSelectOutputPlan, orderBy AS IList<FoxOrderByItem>)
+        SELF:_rows := plan:OrderedRows
+        SELF:_limit := plan:MaxRecords
+        SELF:_order := SqlSelectResultRowComparer{orderBy}
+        RETURN
+
+    INTERNAL METHOD Add(row AS SqlSelectResultRow) AS VOID
+        SELF:_seen++
+        VAR rows := SELF:_rows
+        IF rows:Count < SELF:_limit
+            VAR pos := rows:Count
+            rows:Add(row)
+            DO WHILE pos > 0
+                VAR parent := (pos - 1) >> 1
+                IF SELF:_order:Compare(row, rows[parent]) <= 0
+                    EXIT
+                ENDIF
+                rows[pos] := rows[parent]
+                pos := parent
+            ENDDO
+            rows[pos] := row
+        ELSEIF SELF:_order:Compare(row, rows[0]) < 0
+            VAR old := rows[0]
+            LOCAL pos := 0 AS INT
+            DO WHILE pos < (rows:Count >> 1)
+                VAR child := pos * 2 + 1
+                IF child + 1 < rows:Count .AND. SELF:_order:Compare(rows[child + 1], rows[child]) > 0
+                    child++
+                ENDIF
+                IF SELF:_order:Compare(row, rows[child]) >= 0
+                    EXIT
+                ENDIF
+                rows[pos] := rows[child]
+                pos := child
+            ENDDO
+            rows[pos] := row
+            IF SqlSelectResultRowComparer.AreSortKeysEqual(old, rows[0])
+                SELF:_ties:Add(old)
+            ELSE
+                SELF:_ties:Clear()
+            ENDIF
+        ELSEIF SqlSelectResultRowComparer.AreSortKeysEqual(row, rows[0])
+            SELF:_ties:Add(row)
+        ENDIF
+        SELF:_peak := Math.Max(SELF:_peak, rows:Count + SELF:_ties:Count)
+        RETURN
+
+    INTERNAL METHOD Finish() AS VOID
+        SELF:_rows:AddRange(SELF:_ties)
+        LastCandidates := SELF:_seen
+        LastPeak := SELF:_peak
+        LastDiscarded := SELF:_seen - SELF:_rows:Count
+        RETURN
 END CLASS
 
 /// Output configuration and accumulation buffers for SELECT finalization.
@@ -91,6 +170,7 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL ColumnFieldTypes AS STRING[]
     INTERNAL TempPath AS STRING
     INTERNAL SelfReplacing AS LOGIC
+    INTERNAL OriginalTarget AS IRdd
     INTERNAL ExistingResultArea AS DWORD
     INTERNAL FieldList AS SqlFieldDefinition[]
     INTERNAL Projections AS List<SqlSelectProjection>
@@ -108,7 +188,16 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL OrderNeedsSubqueryRefresh AS LOGIC[]
     INTERNAL OrderProjectionIndices AS INT[]
     INTERNAL OrderedRows AS List<SqlSelectResultRow>
+    INTERNAL TopRows AS SqlTopRows
     INTERNAL WrittenRowCount AS LONG
+
+    INTERNAL METHOD Collect(row AS SqlSelectResultRow) AS VOID
+        IF SELF:TopRows != NULL
+            SELF:TopRows:Add(row)
+        ELSE
+            SELF:OrderedRows:Add(row)
+        ENDIF
+        RETURN
 END CLASS
 
 /// State shared by SELECT row materialization and result finalization.
@@ -195,6 +284,8 @@ INTERNAL STATIC CLASS SqlOptimizationDiagnostics
 END CLASS
 
 INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
+    PRIVATE INITONLY _elementComparer := SqlEqualityValueComparer.Instance AS SqlEqualityValueComparer
+
     PUBLIC METHOD Equals(left AS USUAL[], right AS USUAL[]) AS LOGIC
         IF left == right
             RETURN TRUE
@@ -202,9 +293,8 @@ INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
         IF left == NULL .OR. right == NULL .OR. left:Length != right:Length
             RETURN FALSE
         ENDIF
-        VAR elementComparer := SqlEqualityValueComparer.Instance
         FOR LOCAL i := 1 AS INT TO left:Length
-            IF !elementComparer:Equals(left[i], right[i])
+            IF !SELF:_elementComparer:Equals(left[i], right[i])
                 RETURN FALSE
             ENDIF
         NEXT
@@ -214,10 +304,9 @@ INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
         IF values == NULL
             RETURN 0
         ENDIF
-        VAR elementComparer := SqlEqualityValueComparer.Instance
         LOCAL hash := 17 AS LONG
         FOR LOCAL i := 1 AS INT TO values:Length
-            LOCAL componentHash := elementComparer:GetHashCode(values[i]) AS INT
+            LOCAL componentHash := SELF:_elementComparer:GetHashCode(values[i]) AS INT
             hash := (hash * 31 + componentHash) % 2147483647
         NEXT
         RETURN (INT)hash
@@ -342,10 +431,13 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         outerScope := NULL AS SqlCorrelationScope, ;
         resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
-        LOCAL target := IIF(String.IsNullOrEmpty(selectCtx:TargetCursor), "QUERYRESULT", AllTrim(selectCtx:TargetCursor)) AS STRING
-        LOCAL targetAlreadyOpen := Used(target) AS LOGIC
         VAR derivedScope := SqlDerivedTableScope{selectCtx}
-        VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{selectCtx}
+        // Unordered TOP is an X# extension that stops on the last returned row.
+        VAR stopOnMatch := (selectCtx:TopExpression != NULL .OR. !String.IsNullOrEmpty(selectCtx:TopCount)) .AND. ;
+            selectCtx:OrderByClause:Count == 0
+        VAR sourceWorkAreaScope := SqlSourceWorkAreaScope{selectCtx, !stopOnMatch}
+        VAR reads := XSharp.RDD.DbStatementReads.BeginSelect()
+        LOCAL statementFailure := NULL AS Exception
         TRY
             IF outerScope == NULL
                 ValidateSelectSubqueries(selectCtx)
@@ -355,18 +447,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 sourceWorkAreaScope:OpenDuplicateSources(outerScope?:CollectAllTableNames())
             ENDIF
             ExecuteSelectCore(selectCtx, outerJoinState, existsOnly, sourceWorkAreaScope, outerScope, resolvedLongFieldNames)
-        CATCH
-            IF !targetAlreadyOpen
-                VAR targetRdd := SqlWorkarea.TryGetRdd(target)
-                IF targetRdd != NULL
-                    RuntimeState.Workareas:CloseArea(targetRdd:Area)
-                ENDIF
-            ENDIF
+        CATCH failure AS Exception
+            statementFailure := failure
             areaScope:Restore()
             THROW
         FINALLY
-            sourceWorkAreaScope:Dispose()
-            derivedScope:Dispose()
+            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, FALSE, NULL, NULL, reads)
         END TRY
         RETURN
 
@@ -415,9 +501,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             resultTable := AllTrim(selectCtx:TargetCursor)
         ENDIF
 
+        VAR originalTarget := SqlWorkarea.TryGetRdd(resultTable)
         LOCAL selfReplacing := IsSourceTableName(tableNames, resultTable) AS LOGIC
         LOCAL writeAlias := IIF(selfReplacing, SqlTemporaryNames.NewAlias("SELF"), resultTable) AS STRING
         LOCAL outputPlan := NULL AS SqlSelectOutputPlan
+        LOCAL executionFailure := NULL AS Exception
 
         TRY
             IF existsOnly
@@ -477,6 +565,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             outputPlan := PrepareSelectOutputPlan(selectCtx, resultTable, writeAlias, ;
                 selfReplacing, fieldList, projections, ;
                 aggregateMode, expressionEvaluationContext, orderNeedsRefresh)
+            outputPlan:OriginalTarget := originalTarget
             IF !outputPlan:HasDynamicProjections
                 CreateSelectOutputCursor(outputPlan)
             ENDIF
@@ -508,21 +597,28 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             MaterializeSelectRows(executionState)
             FinalizeSelectExecution(executionState)
-        CATCH AS Exception
+        CATCH failure AS Exception
+            executionFailure := failure
             IF outputPlan != NULL .AND. outputPlan:CursorCreated
-                // VFP closes an INTO CURSOR target when execution fails after
-                // replacement has started. Also remove the partial result files.
-                SqlTableFiles.CloseAndDeleteCursor(writeAlias, outputPlan:TempPath)
+                // VFP closes the target once replacement has started.
+                LOCAL errors := NULL AS List<Exception>
+                TRY
+                    SqlTableFiles.CloseAndDeleteCursor(outputPlan:WriteAlias, outputPlan:TempPath)
+                CATCH cleanup AS Exception
+                    RecordCleanupFailure(REF errors, cleanup)
+                END TRY
                 IF selfReplacing
-                    VAR targetRdd := SqlWorkarea.TryGetRdd(resultTable)
-                    IF targetRdd != NULL
-                        RuntimeState.Workareas:CloseArea(targetRdd:Area)
-                    ENDIF
+                    TRY
+                        SqlTableFiles.CloseOwned(outputPlan:OriginalTarget)
+                    CATCH cleanup AS Exception
+                        RecordCleanupFailure(REF errors, cleanup)
+                    END TRY
                 ENDIF
+                ThrowCleanupFailures(errors, failure)
             ENDIF
             THROW
         FINALLY
-            sourceSet:CloseNewlyOpenedSources()
+            sourceSet:CloseNewlyOpenedSources(executionFailure)
         END TRY
         RETURN
 
@@ -617,139 +713,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD CreateSelectOutputCursor(outputPlan AS SqlSelectOutputPlan) AS VOID
-        IF outputPlan:CursorCreated
-            RETURN
-        ENDIF
-        // VFP replaces an INTO CURSOR target in its existing work area. Keep
-        // that area number so the new result has the same observable identity.
-        // When the target cursor is also a FROM source (SELECT ... FROM c INTO CURSOR c),
-        // stage into a temporary alias and swap only after reading completes.
-        VAR existingRdd := SqlWorkarea.TryGetRdd(outputPlan:ResultTable)
-        IF existingRdd != NULL
-            outputPlan:ExistingResultArea := existingRdd:Area
-            IF !outputPlan:SelfReplacing
-                RuntimeState.Workareas:CloseArea(outputPlan:ExistingResultArea)
-                SqlWorkarea.SelectAreaFast(outputPlan:ExistingResultArea)
-            ENDIF
-        ENDIF
-
-        outputPlan:TempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
-        LOCAL openInNewArea := outputPlan:SelfReplacing .OR. outputPlan:ExistingResultArea == 0 AS LOGIC
-        IF !DbCreate(outputPlan:TempPath, ToLegacySchema(outputPlan:FieldList), "DBFVFP", openInNewArea, outputPlan:WriteAlias)
-            THROW Error{"Could not create result table: " + outputPlan:ResultTable}
-        ENDIF
-        outputPlan:CursorCreated := TRUE
-        outputPlan:WriteRdd := SqlWorkarea.GetRddRequired(outputPlan:WriteAlias, "SELECT output cursor")
-        outputPlan:ColumnFieldTypes := BuildColumnFieldTypes(outputPlan:FieldList)
-        RETURN
-
-    PRIVATE STATIC METHOD TryResolveDynamicProjectionValues(outputPlan AS SqlSelectOutputPlan, ;
-        rowValues AS USUAL[]) AS LOGIC
-        IF outputPlan:UnresolvedDynamicCount <= 0
-            RETURN TRUE
-        ENDIF
-        VAR projections := outputPlan:Projections
-        FOR LOCAL i := 0 AS INT TO projections:Count - 1
-            VAR projection := projections[i]
-            IF !projection:NeedsDynamicType
-                LOOP
-            ENDIF
-            VAR inferred := InferFieldDefinitionFromRuntimeValue(rowValues[i + 1])
-            IF inferred == NULL
-                LOOP
-            ENDIF
-            projection:FieldDefinition := inferred
-            projection:NeedsDynamicType := FALSE
-            outputPlan:FieldList[i + 1] := BuildProjectionOutputField(projection, inferred, projection:IsNullable)
-            outputPlan:UnresolvedDynamicCount--
-        NEXT
-        RETURN outputPlan:UnresolvedDynamicCount <= 0
-
-    PRIVATE STATIC METHOD FlushPendingDynamicRows(outputPlan AS SqlSelectOutputPlan) AS VOID
-        IF !outputPlan:CursorCreated
-            CreateSelectOutputCursor(outputPlan)
-        ENDIF
-        IF outputPlan:PendingDynamicRows != NULL .AND. outputPlan:PendingDynamicRows:Count > 0
-            FOREACH VAR pendingRow IN outputPlan:PendingDynamicRows
-                AppendSelectResult(outputPlan:WriteRdd, outputPlan:ColumnFieldTypes, pendingRow)
-                outputPlan:WrittenRowCount++
-            NEXT
-            outputPlan:PendingDynamicRows:Clear()
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD EmitStreamingSelectRow(outputPlan AS SqlSelectOutputPlan, ;
-        rowValues AS USUAL[], restoreArea AS DWORD, ;
-        writeRdd REF IRdd, columnFieldTypes REF STRING[]) AS VOID
-        IF writeRdd != NULL
-            AppendSelectResult(writeRdd, columnFieldTypes, rowValues)
-            outputPlan:WrittenRowCount++
-            RETURN
-        ENDIF
-        IF TryResolveDynamicProjectionValues(outputPlan, rowValues)
-            FlushPendingDynamicRows(outputPlan)
-            writeRdd := outputPlan:WriteRdd
-            columnFieldTypes := outputPlan:ColumnFieldTypes
-            AppendSelectResult(writeRdd, columnFieldTypes, rowValues)
-            outputPlan:WrittenRowCount++
-            IF restoreArea > 0
-                SqlWorkarea.SelectAreaFast(restoreArea)
-            ENDIF
-        ELSE
-            outputPlan:PendingDynamicRows:Add(rowValues)
-        ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD PrepareSelectOutputPlan(selectCtx AS FoxSelectContext, resultTable AS STRING, ;
-        writeAlias AS STRING, selfReplacing AS LOGIC, ;
-        fieldList AS SqlFieldDefinition[], projections AS List<SqlSelectProjection>, aggregateMode AS LOGIC, ;
-        expressionContext AS SqlExpressionEvaluationContext, ;
-        orderNeedsRefresh := NULL AS LOGIC[]) AS SqlSelectOutputPlan
-        VAR plan := SqlSelectOutputPlan{}
-        plan:ResultTable := resultTable
-        plan:WriteAlias := writeAlias
-        plan:SelfReplacing := selfReplacing
-        plan:FieldList := fieldList
-        plan:Projections := projections
-        LOCAL dynamicCount := 0 AS INT
-        FOREACH VAR projection IN projections
-            IF projection:NeedsDynamicType
-                dynamicCount++
-            ENDIF
-        NEXT
-        plan:UnresolvedDynamicCount := dynamicCount
-        plan:HasDynamicProjections := dynamicCount > 0
-        IF plan:HasDynamicProjections
-            plan:PendingDynamicRows := List<USUAL[]>{}
-        ENDIF
-        plan:IsDistinct := selectCtx:IsDistinct
-        IF plan:IsDistinct
-            plan:DistinctValues := HashSet<USUAL[]>{SqlEqualityKeyComparer{}}
-        ENDIF
-
-        EvaluateTopSpecification(selectCtx, expressionContext, OUT plan:MaxRecords, OUT plan:TopPercent, OUT plan:TopPercentValue)
-
-        plan:HasOrderBy := selectCtx:OrderByClause:Count > 0
-        plan:OrderCodeBlocks := List<SqlExpressionPlan>{}
-        plan:OrderNeedsSubqueryRefresh := orderNeedsRefresh
-        plan:OrderProjectionIndices := INT[]{selectCtx:OrderByClause:Count}
-        plan:OrderedRows := List<SqlSelectResultRow>{}
-        IF plan:HasOrderBy .AND. !aggregateMode
-            FOR LOCAL orderIndex := 0 AS INT TO selectCtx:OrderByClause:Count - 1
-                VAR orderItem := selectCtx:OrderByClause[orderIndex]
-                VAR projIdx := ResolveOrderByProjectionIndex(orderItem:Expression, projections)
-                plan:OrderProjectionIndices[orderIndex + 1] := projIdx
-                IF projIdx > 0
-                    plan:OrderCodeBlocks:Add(NULL)
-                ELSE
-                    plan:OrderCodeBlocks:Add(SqlExpressionExecutor.CompileValue( ;
-                        orderItem:Expression, expressionContext))
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN plan
-
     PRIVATE STATIC METHOD PrepareSelectWherePlan(selectCtx AS FoxSelectContext, ;
         expressionContext AS SqlExpressionEvaluationContext, ;
         childCorrelationScope AS SqlCorrelationScope) AS SqlSelectWherePlan
@@ -770,6 +733,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             childCorrelationScope, expressionContext:SubqueryResults)
 
         VAR whereFacts := SqlExpressionAnalysis.Analyze(selectCtx:WhereClause)
+        plan:Facts := whereFacts
         IF whereFacts:ContainsNullSensitiveOperation .OR. ;
            whereFacts:ContainsSubquery .OR. ;
            whereFacts:ContainsNegatedMembership .OR. ;
@@ -781,6 +745,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             plan:WhereCodeBlock := MCompile(plan:WhereClause)
         ENDIF
         RETURN plan
+
+    // VFP 9 propagates evaluation failures consistently across WHERE, HAVING, and JOIN ON.
+    PRIVATE STATIC METHOD MatchesPredicate(predicate AS SqlExpressionPlan) AS LOGIC
+        RETURN predicate:Evaluate() == SqlTriState.True
 
     PRIVATE STATIC METHOD MaterializeSelectRows(state AS SqlSelectExecutionState) AS VOID
         // Hoist hot-path references to locals once outside the candidate scan loop.
@@ -795,17 +763,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL columnFieldTypes := outputPlan:ColumnFieldTypes AS STRING[]
         LOCAL projections := outputPlan:Projections AS List<SqlSelectProjection>
         LOCAL whereCodeBlock := wherePlan:WhereCodeBlock AS CODEBLOCK
-        LOCAL hasWhereClause := wherePlan:HasWhereClause .AND. !state:AccessPlan:PredicateBitmapIsExact .AND. ;
-            state:AccessPlan:CandidateStrategy != SqlSelectCandidateStrategy.IndexedOr AS LOGIC
+        LOCAL hasWhereClause := state:AccessPlan:RequiresWhereEvaluation AS LOGIC
         LOCAL needsWhereSubqueryRefresh := wherePlan:NeedsPerRowSubqueryRefresh AS LOGIC
         LOCAL threeValueWhere := wherePlan:ThreeValueWhere AS SqlExpressionPlan
-        LOCAL onPredicates := state:JoinPlan:OnPredicates AS List<SqlExpressionPlan>
-        LOCAL onNeedsRefresh := state:JoinPlan:OnNeedsSubqueryRefresh AS List<LOGIC>
-        LOCAL onExpressions := state:JoinPlan:OnExpressions AS List<SqlExpressionContext>
+        LOCAL onPredicates := state:JoinPlan:OnPredicates AS List<SqlJoinPredicate>
         LOCAL hasOuterJoinRows := state:OuterJoinState != NULL .AND. state:OuterJoinState:OuterJoinRows != NULL AS LOGIC
         LOCAL checkJoinOn := !hasOuterJoinRows .AND. onPredicates:Count > 0 AS LOGIC
-        LOCAL predicateBitmap := state:AccessPlan:PredicateBitmap AS RecordBitmap
-        LOCAL useSingleTableBitmap := predicateBitmap != NULL .AND. tableNames:Count == 1 AS LOGIC
         LOCAL isDistinct := outputPlan:IsDistinct AS LOGIC
         LOCAL distinctValues := outputPlan:DistinctValues AS HashSet<USUAL[]>
         LOCAL maxRecords := outputPlan:MaxRecords AS LONG
@@ -814,7 +777,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL orderCodeBlocks := outputPlan:OrderCodeBlocks AS List<SqlExpressionPlan>
         LOCAL orderNeedsRefresh := outputPlan:OrderNeedsSubqueryRefresh AS LOGIC[]
         LOCAL orderProjectionIndices := outputPlan:OrderProjectionIndices AS INT[]
-        LOCAL orderedRows := outputPlan:OrderedRows AS List<SqlSelectResultRow>
         LOCAL aggregationContext := state:AggregationContext AS SqlSelectAggregationContext
         LOCAL aggregateMode := state:AggregateMode AS LOGIC
         LOCAL hasRowHaving := state:HasRowHaving AS LOGIC
@@ -834,15 +796,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             // Join predicates run before WHERE, matching row-combination semantics.
             IF checkJoinOn
                 FOR LOCAL joinIndex := 0 AS INT TO onPredicates:Count - 1
-                    IF onNeedsRefresh != NULL .AND. onNeedsRefresh[joinIndex]
-                        PrepareSubqueryExpression(onExpressions[joinIndex], childCorrelationScope, ;
+                    VAR predicate := onPredicates[joinIndex]
+                    IF predicate:RefreshExpression != NULL
+                        PrepareSubqueryExpression(predicate:RefreshExpression, childCorrelationScope, ;
                             SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                     ENDIF
-                    TRY
-                        includeRecord := onPredicates[joinIndex]:Evaluate() == SqlTriState.True
-                    CATCH AS Exception
-                        includeRecord := FALSE
-                    END TRY
+                    includeRecord := MatchesPredicate(predicate:Plan)
                     IF !includeRecord
                         EXIT
                     ENDIF
@@ -855,22 +814,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
                 IF threeValueWhere != NULL
-                    IF useSingleTableBitmap
-                        LOCAL currentRecNo := (LONG)primaryRdd:RecNo AS LONG
-                        includeRecord := predicateBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match .AND. ;
-                            threeValueWhere:Evaluate() == SqlTriState.True
-                    ELSE
-                        includeRecord := threeValueWhere:Evaluate() == SqlTriState.True
-                    ENDIF
-                ELSEIF useSingleTableBitmap
-                    LOCAL currentRecNo := (LONG)primaryRdd:RecNo AS LONG
-                    includeRecord := predicateBitmap:GetMatchState(currentRecNo) == RecordBitmap.RecordMatchState.Match
+                    includeRecord := threeValueWhere:Evaluate() == SqlTriState.True
                 ELSE
-                    TRY
-                        includeRecord := whereCodeBlock:Eval()
-                    CATCH AS Exception
-                        includeRecord := FALSE
-                    END TRY
+                    includeRecord := whereCodeBlock:Eval()
                 ENDIF
             ENDIF
 
@@ -879,11 +825,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     PrepareSubqueryExpression(selectCtx:HavingClause, childCorrelationScope, ;
                         SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
-                TRY
-                    includeRecord := havingCodeBlock:Evaluate() == SqlTriState.True
-                CATCH AS Exception
-                    includeRecord := FALSE
-                END TRY
+                includeRecord := MatchesPredicate(havingCodeBlock)
             ENDIF
 
             IF !includeRecord
@@ -938,10 +880,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                         ENDIF
                     NEXT
                 ENDIF
-                orderedRows:Add(SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount})
-            ELSEIF writeRdd != NULL
-                AppendSelectResult(writeRdd, columnFieldTypes, sourceValues)
-                outputPlan:WrittenRowCount++
+                outputPlan:Collect(SqlSelectResultRow{sourceValues, sortValues, (LONG)recordCount})
             ELSE
                 EmitStreamingSelectRow(outputPlan, sourceValues, primarySourceArea, REF writeRdd, REF columnFieldTypes)
             ENDIF
@@ -953,89 +892,19 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDDO
 
         IF aggregateMode
-            VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, subqueryResults, outerJoinState, childCorrelationScope)
+            VAR aggregateRows := ProjectSelectAggregationRows(aggregationContext, selectCtx, subqueryResults, outerJoinState, childCorrelationScope, outputPlan:TopRows)
             FOREACH VAR aggregateRow IN aggregateRows
                 IF isDistinct .AND. !distinctValues:Add(aggregateRow:Values)
                     LOOP
                 ENDIF
                 IF bufferRows
-                    orderedRows:Add(aggregateRow)
+                    outputPlan:Collect(aggregateRow)
                 ELSEIF maxRecords <= 0 .OR. recordCount < maxRecords
-                    IF writeRdd != NULL
-                        AppendSelectResult(writeRdd, columnFieldTypes, aggregateRow:Values)
-                        outputPlan:WrittenRowCount++
-                    ELSE
-                        EmitStreamingSelectRow(outputPlan, aggregateRow:Values, 0, REF writeRdd, REF columnFieldTypes)
-                    ENDIF
+                    EmitStreamingSelectRow(outputPlan, aggregateRow:Values, 0, REF writeRdd, REF columnFieldTypes)
                 ENDIF
                 recordCount++
             NEXT
         ENDIF
-        RETURN
-
-    PRIVATE STATIC METHOD FinalizeSelectExecution(state AS SqlSelectExecutionState) AS VOID
-        VAR outputPlan := state:OutputPlan
-        IF outputPlan:HasOrderBy .OR. outputPlan:TopPercent
-            IF !outputPlan:CursorCreated
-                FOREACH VAR row IN outputPlan:OrderedRows
-                    IF TryResolveDynamicProjectionValues(outputPlan, row:Values)
-                        EXIT
-                    ENDIF
-                NEXT
-                CreateSelectOutputCursor(outputPlan)
-            ENDIF
-            IF outputPlan:HasOrderBy
-                outputPlan:OrderedRows:Sort(SqlSelectResultRowComparer{state:SelectContext:OrderByClause})
-            ENDIF
-            LOCAL totalRows := outputPlan:OrderedRows:Count AS LONG
-            LOCAL rowsToWrite := totalRows AS LONG
-            IF outputPlan:TopPercent
-                rowsToWrite := (LONG)Math.Ceiling(totalRows * outputPlan:TopPercentValue / 100.0)
-                rowsToWrite := Math.Min(totalRows, Math.Max(0, rowsToWrite))
-            ELSEIF outputPlan:MaxRecords > 0
-                rowsToWrite := Math.Min(totalRows, outputPlan:MaxRecords)
-            ENDIF
-            // VFP 9 TOP with ORDER BY includes all rows tying with the Nth sort key.
-            IF outputPlan:HasOrderBy .AND. (outputPlan:MaxRecords > 0 .OR. outputPlan:TopPercent) .AND. ;
-               rowsToWrite > 0 .AND. rowsToWrite < totalRows
-                VAR boundaryRow := outputPlan:OrderedRows[(INT)rowsToWrite - 1]
-                DO WHILE rowsToWrite < totalRows .AND. ;
-                         SqlSelectResultRowComparer.AreSortKeysEqual(boundaryRow, outputPlan:OrderedRows[(INT)rowsToWrite])
-                    rowsToWrite++
-                ENDDO
-            ENDIF
-            FOR LOCAL rowIndex := 0 AS LONG UPTO rowsToWrite - 1
-                AppendSelectResult(outputPlan:WriteRdd, outputPlan:ColumnFieldTypes, outputPlan:OrderedRows[(INT)rowIndex]:Values)
-                outputPlan:WrittenRowCount++
-            NEXT
-        ELSEIF !outputPlan:CursorCreated
-            FlushPendingDynamicRows(outputPlan)
-        ENDIF
-
-        state:SourceSet:CloseNewlyOpenedSources()
-        state:SourceWorkAreaScope?:Dispose()
-
-        IF outputPlan:SelfReplacing
-            RuntimeState.Workareas:CloseArea(outputPlan:WriteRdd:Area)
-            VAR existingTargetRdd := SqlWorkarea.TryGetRdd(outputPlan:ResultTable)
-            IF existingTargetRdd != NULL
-                RuntimeState.Workareas:CloseArea(existingTargetRdd:Area)
-            ENDIF
-            IF outputPlan:ExistingResultArea > 0
-                SqlWorkarea.SelectAreaFast(outputPlan:ExistingResultArea)
-            ENDIF
-            IF !DbUseArea(outputPlan:ExistingResultArea == 0, "DBFVFP", outputPlan:TempPath, ;
-                          outputPlan:ResultTable, TRUE, FALSE)
-                THROW Error{"Could not reopen self-replaced SELECT cursor: " + outputPlan:ResultTable}
-            ENDIF
-        ENDIF
-
-        // Set the result table as the current work area, positioned at record 1.
-        VAR resultRdd := SqlWorkarea.GetRddRequired(outputPlan:ResultTable, "SELECT result cursor")
-        ApplyCursorFieldNames(resultRdd, outputPlan:FieldList)
-        SqlWorkarea.SelectAreaFast(resultRdd:Area)
-        resultRdd:GoTop()
-        SetSqlTally(outputPlan:WrittenRowCount)
         RETURN
 
     PRIVATE STATIC METHOD CopySelectBranch(source AS FoxSelectContext, targetCursor AS STRING, ;
@@ -1068,354 +937,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             branch:OrderByClause := source:OrderByClause
         ENDIF
         RETURN branch
-
-    INTERNAL STATIC METHOD BuildColumnFieldTypes(fieldList AS SqlFieldDefinition[]) AS STRING[]
-        LOCAL count := fieldList:Length AS INT
-        VAR types := STRING[]{count}
-        FOR LOCAL i := 1 AS INT TO count
-            types[i] := fieldList[i]:TypeCode
-        NEXT
-        RETURN types
-
-    INTERNAL STATIC METHOD AppendSelectResult(resultRdd AS IRdd, columnFieldTypes AS STRING[], sourceValues AS USUAL[]) AS VOID
-        SqlWorkarea.AppendChecked(resultRdd, TRUE)
-        FOR LOCAL i := 1 AS INT TO sourceValues:Length
-            // Explicitly set the null bit; append defaults vary by field type and RDD.
-            VAR val := sourceValues[i]
-            IF IsNil(val) .OR. val:IsNull
-                SqlWorkarea.PutValueChecked(resultRdd, i, NULL)
-            ELSEIF columnFieldTypes[i] == "C" .OR. columnFieldTypes[i] == "V" .OR. columnFieldTypes[i] == "M"
-                SqlWorkarea.PutValueChecked(resultRdd, i, val:ToString())
-            ELSEIF columnFieldTypes[i] == "Y" .AND. UsualType(val) != __UsualType.Currency .AND. val:IsNumeric
-                SqlWorkarea.PutValueChecked(resultRdd, i, (CURRENCY)System.Convert.ToDecimal(val:Value, ;
-                    System.Globalization.CultureInfo.InvariantCulture))
-            ELSEIF columnFieldTypes[i] == "T" .AND. UsualType(val) == __UsualType.Date
-                VAR d := (DATE)val
-                SqlWorkarea.PutValueChecked(resultRdd, i, IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d))
-            ELSEIF columnFieldTypes[i] == "N" .AND. UsualType(val) == __UsualType.String .AND. ;
-                   Double.TryParse(val:ToString():Trim(), System.Globalization.NumberStyles.Float, ;
-                       System.Globalization.CultureInfo.InvariantCulture, OUT VAR numericValue)
-                SqlWorkarea.PutValueChecked(resultRdd, i, numericValue)
-            ELSE
-                SqlWorkarea.PutValueChecked(resultRdd, i, (OBJECT)val)
-            ENDIF
-        NEXT
-        RETURN
-
-    STATIC METHOD AppendSelectResult(resultTable AS STRING, fieldList AS ARRAY, sourceValues AS USUAL[]) AS VOID
-        VAR resultRdd := SqlWorkarea.GetRddRequired(resultTable, "SELECT result cursor")
-        AppendSelectResult(resultRdd, BuildColumnFieldTypes(ReadLegacySchema(fieldList)), sourceValues)
-        RETURN
-
-    STATIC METHOD CopySelectCursorToArray(cursorName AS STRING, arrayName AS STRING) AS VOID
-        VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO ARRAY cursor")
-
-        LOCAL rowCount := (LONG)cursorRdd:RecCount AS LONG
-        LOCAL columnCount := (LONG)cursorRdd:FieldCount AS LONG
-        LOCAL targetExists := XSharp.MemVar.TryGet(arrayName, OUT VAR currentValue) AS LOGIC
-
-        IF targetExists .AND. !IsArray(currentValue)
-            THROW Error{__VfpStr(VFPErrors.VFP_VARIABLE_NOT_ARRAY, arrayName)}
-        ENDIF
-
-        SetSqlTally(rowCount)
-
-        // VFP leaves both undefined targets and existing arrays untouched when
-        // the SELECT produces no rows.
-        IF rowCount <= 0
-            RETURN
-        ENDIF
-
-        LOCAL targetArray AS __FoxArray
-        IF targetExists
-            targetArray := __FoxRedim(currentValue, (DWORD)rowCount, (DWORD)columnCount)
-        ELSE
-            targetArray := __FoxArray{(DWORD)rowCount, (DWORD)columnCount}
-        ENDIF
-
-        cursorRdd:GoTop()
-        FOR LOCAL rowIndex := 1 AS LONG TO rowCount
-            FOR LOCAL columnIndex := 1 AS LONG TO columnCount
-                targetArray[rowIndex, columnIndex] := USUAL{cursorRdd:GetValue(columnIndex)}
-            NEXT
-            IF rowIndex < rowCount
-                cursorRdd:Skip(1)
-            ENDIF
-        NEXT
-
-        XSharp.MemVar.Put(arrayName, targetArray)
-        RETURN
-
-    PRIVATE STATIC METHOD ValidateSelectTableBuffering(query AS FoxSelectContext) AS VOID
-        IF query == NULL .OR. query:SourceBufferingExpressions == NULL .OR. query:SourceBufferingExpressions:Count == 0
-            RETURN
-        ENDIF
-        VAR emptyContext := SqlExpressionEvaluationContext{NULL}
-        FOREACH VAR bufferingExpr IN query:SourceBufferingExpressions
-            IF bufferingExpr == NULL
-                LOOP
-            ENDIF
-            IF SqlExpressionAnalysis.Analyze(bufferingExpr):ContainsSubquery
-                THROW Error{"WITH (BUFFERING = ...) expression cannot contain subqueries"}
-            ENDIF
-            VAR aggregates := List<SqlAggregateExpressionContext>{}
-            CollectAggregates(bufferingExpr, aggregates)
-            IF aggregates:Count > 0
-                THROW Error{"WITH (BUFFERING = ...) expression cannot contain aggregate functions"}
-            ENDIF
-            VAR plan := SqlExpressionExecutor.CompileValue(bufferingExpr, emptyContext)
-            VAR value := plan:Value()
-            IF IsNil(value) .OR. value:IsNull .OR. UsualType(value) != __UsualType.Logic
-                THROW Error{"WITH (BUFFERING = ...) requires a logical expression"}
-            ENDIF
-            IF (LOGIC)value
-                THROW Error{"WITH (BUFFERING = .T.) is not supported because table and row buffering are not implemented"}
-            ENDIF
-        NEXT
-        RETURN
-
-    PRIVATE STATIC METHOD ResolveSelectTargetDatabase(databaseSpec AS STRING, openedDatabase OUT LOGIC) AS XSharp.RDD.DbcDatabase
-        openedDatabase := FALSE
-        LOCAL trimmed := AllTrim(databaseSpec) AS STRING
-        IF String.IsNullOrEmpty(trimmed)
-            THROW Error{"INTO TABLE DATABASE requires a database name"}
-        ENDIF
-        LOCAL dbAlias := Path.GetFileNameWithoutExtension(trimmed) AS STRING
-        LOCAL dbPath := SqlTableFiles.ResolveDatabasePath(trimmed) AS STRING
-        LOCAL targetDbc := XSharp.RDD.DbcManager.FindDatabaseByName(dbAlias) AS XSharp.RDD.DbcDatabase
-        IF targetDbc == NULL_OBJECT
-            targetDbc := XSharp.RDD.DbcManager.FindDatabase(dbPath)
-        ENDIF
-        IF targetDbc == NULL_OBJECT
-            IF !File.Exists(dbPath)
-                THROW Error{"Database not found: " + databaseSpec}
-            ENDIF
-            IF !XSharp.RDD.DbcManager.Open(dbPath, TRUE, FALSE, FALSE)
-                THROW Error{"Could not open database: " + databaseSpec}
-            ENDIF
-            openedDatabase := TRUE
-            targetDbc := XSharp.RDD.DbcManager.FindDatabase(dbPath)
-            IF targetDbc == NULL_OBJECT
-                targetDbc := XSharp.RDD.DbcManager.FindDatabaseByName(dbAlias)
-            ENDIF
-            IF targetDbc == NULL_OBJECT
-                THROW Error{"Could not locate opened database: " + databaseSpec}
-            ENDIF
-        ENDIF
-        RETURN targetDbc
-
-    STATIC METHOD CopySelectCursorToTable(cursorName AS STRING, targetTable AS STRING) AS VOID
-        VAR ctx := FoxSelectContext{}
-        ctx:TargetTable := targetTable
-        CopySelectCursorToTable(cursorName, ctx, NULL)
-        RETURN
-
-    STATIC METHOD CopySelectCursorToTable(cursorName AS STRING, selectCtx AS FoxSelectContext, ;
-        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
-        LOCAL tablePath := Path.GetFullPath(SqlTableFiles.ResolveTablePath(selectCtx:TargetTable)) AS STRING
-        LOCAL hasTargetDatabase := !String.IsNullOrEmpty(selectCtx:TargetDatabase) AS LOGIC
-        LOCAL targetDbc := NULL_OBJECT AS XSharp.RDD.DbcDatabase
-        LOCAL openedTargetDbc := FALSE AS LOGIC
-        LOCAL previousDbc := XSharp.RDD.DbcManager.ActiveDatabase AS XSharp.RDD.DbcDatabase
-        LOCAL switchedDbc := FALSE AS LOGIC
-        VAR areaScope := SqlWorkAreaScope.Capture()
-        LOCAL swap := NULL AS SqlTableFileSwap
-        LOCAL stageAlias := "" AS STRING
-        LOCAL targetOpening := FALSE AS LOGIC
-        LOCAL alternatePath := "" AS STRING
-        VAR closedAreas := List<Tuple<DWORD,STRING,STRING,DWORD,LOGIC,LOGIC,STRING>>{}
-        LOCAL succeeded := FALSE AS LOGIC
-        LOCAL longTableName := Path.GetFileNameWithoutExtension(tablePath) AS STRING
-        LOCAL openAlias := longTableName AS STRING
-
-        TRY
-            IF hasTargetDatabase
-                targetDbc := ResolveSelectTargetDatabase(selectCtx:TargetDatabase, OUT openedTargetDbc)
-                IF !String.IsNullOrEmpty(selectCtx:TargetTableLongName)
-                    longTableName := AllTrim(selectCtx:TargetTableLongName)
-                    openAlias := longTableName
-                ENDIF
-            ENDIF
-
-            LOCAL existingDbcTable := IIF(targetDbc != NULL_OBJECT, targetDbc:FindTable(longTableName), NULL_OBJECT) AS XSharp.RDD.DbcTable
-            IF SetSafety()
-                IF File.Exists(tablePath)
-                    THROW Error{"File exists: " + tablePath}
-                ENDIF
-                IF existingDbcTable != NULL_OBJECT
-                    THROW Error{"Table '" + longTableName + "' already exists in database " + targetDbc:Name}
-                ENDIF
-            ENDIF
-
-            IF existingDbcTable != NULL_OBJECT
-                VAR registeredPath := Path.GetFullPath(SqlTableFiles.ResolveDbcTablePath(targetDbc, existingDbcTable, longTableName))
-                IF !String.Equals(registeredPath, Path.GetFullPath(tablePath), StringComparison.OrdinalIgnoreCase)
-                    alternatePath := registeredPath
-                ENDIF
-            ENDIF
-            IF targetDbc != NULL_OBJECT
-                FOREACH VAR registered IN targetDbc:Tables
-                    IF registered != existingDbcTable
-                        VAR registeredPath := SqlTableFiles.ResolveDbcTablePath(targetDbc, registered, registered:ObjectName)
-                        IF String.Equals(Path.GetFullPath(registeredPath), Path.GetFullPath(tablePath), StringComparison.OrdinalIgnoreCase)
-                            THROW Error{"SELECT destination belongs to another database table: " + registered:ObjectName}
-                        ENDIF
-                    ENDIF
-                NEXT
-            ENDIF
-
-            VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
-            SqlWorkarea.SelectAreaFast(cursorRdd:Area)
-            VAR fieldList := ReadSqlSchema(cursorRdd)
-            LOCAL rowCount := (LONG)cursorRdd:RecCount AS LONG
-            LOCAL colCount := fieldList:Length AS INT
-
-            LOCAL longFieldNames := NULL AS List<STRING>
-            IF targetDbc != NULL_OBJECT
-                IF resolvedLongFieldNames != NULL .AND. resolvedLongFieldNames:Count == colCount
-                    longFieldNames := resolvedLongFieldNames
-                ELSE
-                    longFieldNames := List<STRING>{colCount}
-                    FOR LOCAL columnIndex := 1 AS INT TO colCount
-                        VAR fieldInfo := cursorRdd:GetField(columnIndex)
-                        LOCAL longFieldName := IIF(fieldInfo != NULL .AND. !String.IsNullOrEmpty(fieldInfo:Alias), ;
-                            fieldInfo:Alias, cursorRdd:FieldName(columnIndex)) AS STRING
-                        longFieldNames:Add(longFieldName)
-                    NEXT
-                ENDIF
-            ENDIF
-
-            VAR token := SqlTemporaryNames.NewToken()
-            swap := SqlTableFileSwap{tablePath, ".FPT", token, "_SQLSEL"}
-            stageAlias := SqlTemporaryNames.NewAliasWithToken("SQLSEL", token)
-            IF !DbCreate(swap:NewFile, ToLegacySchema(fieldList), "DBFVFP", TRUE, stageAlias)
-                THROW Error{"Could not stage SELECT INTO TABLE target: " + tablePath}
-            ENDIF
-
-            VAR targetRdd := SqlWorkarea.GetRddRequired(stageAlias, "SELECT INTO TABLE stage")
-            VAR columnTypes := BuildColumnFieldTypes(fieldList)
-            LOCAL rowValues := USUAL[]{colCount} AS USUAL[]
-            cursorRdd:GoTop()
-            FOR LOCAL rowIndex := 1 AS LONG TO rowCount
-                FOR LOCAL columnIndex := 1 AS INT TO colCount
-                    rowValues[columnIndex] := USUAL{cursorRdd:GetValue(columnIndex)}
-                NEXT
-                AppendSelectResult(targetRdd, columnTypes, rowValues)
-                IF rowIndex < rowCount
-                    cursorRdd:Skip(1)
-                ENDIF
-            NEXT
-
-            IF !targetRdd:Flush()
-                THROW Error{"Could not flush SELECT INTO TABLE stage: " + tablePath}
-            ENDIF
-            IF !RuntimeState.Workareas:CloseArea(targetRdd:Area)
-                THROW Error{"Could not close the staged SELECT destination"}
-            ENDIF
-            FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
-                VAR rdd := RuntimeState.Workareas:GetRDD(area)
-                IF rdd == NULL
-                    LOOP
-                ENDIF
-                VAR path := (STRING)rdd:Info(DBI_FULLPATH, NULL)
-                IF !String.Equals(rdd:Alias, openAlias, StringComparison.OrdinalIgnoreCase) .AND. ;
-                    !String.Equals(path, tablePath, StringComparison.OrdinalIgnoreCase) .AND. ;
-                    (String.IsNullOrEmpty(alternatePath) .OR. !String.Equals(path, alternatePath, StringComparison.OrdinalIgnoreCase))
-                    LOOP
-                ENDIF
-                closedAreas:Add(Tuple.Create(area, rdd:Alias, path, rdd:RecNo, rdd:Shared, (LOGIC)rdd:Info(DBI_READONLY, NULL), rdd:Driver))
-                IF !RuntimeState.Workareas:CloseArea(area)
-                    THROW Error{"Could not close a SELECT destination work area: " + rdd:Alias}
-                ENDIF
-            NEXT
-            swap:InstallStagedFiles()
-            targetOpening := TRUE
-            IF targetDbc != NULL_OBJECT
-                XSharp.RDD.DbcManager.Activate(targetDbc)
-                switchedDbc := TRUE
-                XSharp.RDD.DbcManager.ReplaceTableRegistration(targetDbc, existingDbcTable, tablePath, longTableName, longFieldNames, ;
-                    { => OpenSelectTableDestination(tablePath, openAlias, alternatePath) })
-            ELSE
-                OpenSelectTableDestination(tablePath, openAlias, "")
-            ENDIF
-            swap:CommitBackups()
-            SetSqlTally(rowCount)
-            succeeded := TRUE
-        CATCH failure AS Exception
-            TRY
-                IF targetOpening
-                    VAR failedRdd := SqlWorkarea.TryGetRdd(openAlias)
-                    IF failedRdd != NULL
-                        RuntimeState.Workareas:CloseArea(failedRdd:Area)
-                    ENDIF
-                ENDIF
-                swap?:Rollback()
-                FOREACH VAR closed IN closedAreas
-                    SqlWorkarea.SelectAreaFast(closed:Item1)
-                    IF !DbUseArea(FALSE, closed:Item7, closed:Item3, closed:Item2, closed:Item5, closed:Item6)
-                        THROW Error{"Could not restore SELECT destination work area: " + closed:Item2}
-                    ENDIF
-                    SqlWorkarea.GetRddRequired(closed:Item2, "restored SELECT destination"):GoTo(closed:Item4)
-                NEXT
-            CATCH recovery AS Exception
-                THROW AggregateException{"SELECT INTO TABLE recovery failed", failure, recovery}
-            FINALLY
-                areaScope:Restore()
-                IF openedTargetDbc .AND. targetDbc != NULL_OBJECT
-                    XSharp.RDD.DbcManager.Close(targetDbc:Name)
-                ENDIF
-            END TRY
-            THROW
-        FINALLY
-            IF swap != NULL
-                SqlTableFiles.CloseAndDeleteCursor(stageAlias, swap:NewFile)
-            ENDIF
-            IF switchedDbc
-                IF !succeeded .OR. previousDbc != NULL_OBJECT .OR. !openedTargetDbc
-                    XSharp.RDD.DbcManager.Activate(previousDbc)
-                ENDIF
-            ELSEIF succeeded .AND. openedTargetDbc .AND. previousDbc == NULL_OBJECT
-                XSharp.RDD.DbcManager.Activate(targetDbc)
-            ENDIF
-        END TRY
-        RETURN
-
-    PRIVATE STATIC METHOD OpenSelectTableDestination(tablePath AS STRING, openAlias AS STRING, alternatePath AS STRING) AS VOID
-        IF !DbUseArea(TRUE, "DBFVFP", tablePath, openAlias, TRUE, FALSE)
-            THROW Error{"Could not reopen SELECT INTO TABLE target: " + openAlias}
-        ENDIF
-        VAR result := SqlWorkarea.GetRddRequired(openAlias, "SELECT INTO TABLE destination")
-        IF !result:GoTop()
-            THROW Error{"Could not position SELECT INTO TABLE target: " + openAlias}
-        ENDIF
-        IF !String.IsNullOrEmpty(alternatePath) .AND. File.Exists(alternatePath)
-            VAR alternateAlias := SqlTemporaryNames.NewAlias("SQLOLD")
-            VAR scope := SqlWorkAreaScope.Capture()
-            TRY
-                IF !DbUseArea(TRUE, "DBFVFP", alternatePath, alternateAlias, FALSE, FALSE)
-                    THROW Error{"Could not detach the previous SELECT destination: " + alternatePath}
-                ENDIF
-                VAR alternate := SqlWorkarea.GetRddRequired(alternateAlias, "previous SELECT destination")
-                IF !(alternate IS IVfpLinked VAR linked)
-                    THROW Error{"Could not detach the previous SELECT destination: " + alternatePath}
-                ENDIF
-                VAR previousLink := linked:DbcName
-                TRY
-                    linked:WriteBacklink("")
-                    IF !alternate:Flush()
-                        THROW Error{"Could not flush the previous SELECT destination: " + alternatePath}
-                    ENDIF
-                CATCH
-                    linked:WriteBacklink(previousLink)
-                    alternate:Flush()
-                    THROW
-                END TRY
-            FINALLY
-                DbCloseArea(alternateAlias)
-                scope:Restore()
-            END TRY
-        ENDIF
-        RETURN
 
 END CLASS
 

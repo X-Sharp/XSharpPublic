@@ -6,6 +6,7 @@
 
 USING System.IO
 USING XSharp.RDD.Enums
+USING System.Collections.Concurrent
 USING System.Collections.Generic
 USING System.Linq
 USING XSharp.RDD
@@ -16,9 +17,10 @@ BEGIN NAMESPACE XSharp
 /// <exclude />
 STATIC CLASS SQLHelpers
 
-    STATIC PRIVATE INITONLY aFieldNames AS System.Collections.Generic.Dictionary<STRING, STRING>
+    PRIVATE CONST MAX_FIELD_NAME_CACHE := 4096 AS INT
+    STATIC PRIVATE INITONLY aFieldNames AS ConcurrentDictionary<STRING, STRING>
     STATIC CONSTRUCTOR
-        aFieldNames   := System.Collections.Generic.Dictionary<STRING, STRING>{}
+        aFieldNames   := ConcurrentDictionary<STRING, STRING>{}
 
     STATIC METHOD GetColumnInfo (aFieldNames as IList<STRING>, columnName as STRING, oType as System.Type, nSize as LONG, ;
             nScale as LONG, nPrec as LONG, IsAutoInc as LOGIC, lAllowNull as LOGIC, lReadOnly as LOGIC,;
@@ -256,7 +258,9 @@ STATIC CLASS SQLHelpers
         ELSE
             cResult := sb:ToString()
         ENDIF
-        aFieldNames:Add(cColumnName, cResult)
+        IF aFieldNames:Count < MAX_FIELD_NAME_CACHE
+            aFieldNames:TryAdd(cColumnName, cResult)
+        ENDIF
         RETURN cResult
 
     STATIC METHOD MakeFieldNameUnique(cName AS STRING, aFldNames AS IList<STRING>,lLongNamesAllowed AS LOGIC ) AS STRING

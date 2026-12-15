@@ -23,8 +23,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         branchContexts:Add(selectCtx)
         branchContexts:AddRange(selectCtx:UnionBranches)
 
-        LOCAL branchAliases := List<STRING>{branchContexts:Count} AS List<STRING>
-        LOCAL branchPaths := List<STRING>{branchContexts:Count} AS List<STRING>
+        VAR cursors := List<SqlOwnedCursor>{branchContexts:Count}
         LOCAL unionRows := NULL AS List<USUAL[]>
         LOCAL mergedStruct := NULL AS SqlFieldDefinition[]
         LOCAL resultAlias := "QUERYRESULT" AS STRING
@@ -32,11 +31,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             resultAlias := AllTrim(selectCtx:TargetCursor)
         ENDIF
 
+        VAR existingRdd := SqlWorkarea.TryGetRdd(resultAlias)
         TRY
             FOR LOCAL branchIndex := 0 AS INT TO branchContexts:Count - 1
                 VAR branchAlias := SqlTemporaryNames.NewAlias("UNION")
-                branchAliases:Add(branchAlias)
-                branchPaths:Add("")
 
                 // Branch 0's derived tables were already materialized by the
                 // outer ExecuteSelect scope; branches 1..N materialize here.
@@ -46,7 +44,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 ExecuteSelect(branch, NULL, FALSE, outerScope, IIF(branchIndex == 0, resolvedLongFieldNames, NULL))
                 VAR branchRdd := SqlWorkarea.GetRddRequired(branchAlias, "UNION branch cursor")
-                branchPaths[branchIndex] := (STRING)branchRdd:Info(DBI_FULLPATH, NULL)
+                cursors:Add(SqlOwnedCursor{branchRdd})
                 SqlWorkarea.SelectAreaFast(branchRdd:Area)
                 VAR branchStruct := ReadSqlSchema(branchRdd)
 
@@ -70,20 +68,17 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             // Preserve existing work-area identity when replacing an open cursor.
             LOCAL existingResultArea := 0 AS DWORD
-            VAR existingRdd := SqlWorkarea.TryGetRdd(resultAlias)
+            CheckResultTarget(resultAlias, existingRdd)
             IF existingRdd != NULL
                 existingResultArea := existingRdd:Area
-                RuntimeState.Workareas:CloseArea(existingResultArea)
-                SqlWorkarea.SelectAreaFast(existingResultArea)
+                SqlTableFiles.CloseOwned(existingRdd)
+                SelectVacatedArea(existingResultArea)
             ENDIF
 
-            LOCAL tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf") AS STRING
+            LOCAL tempPath := "" AS STRING
             TRY
-                IF !DbCreate(tempPath, ToLegacySchema(mergedStruct), "DBFVFP", existingResultArea == 0, resultAlias)
-                    THROW Error{"Could not create UNION result table: " + resultAlias}
-                ENDIF
-
-                VAR resultRdd := SqlWorkarea.GetRddRequired(resultAlias, "UNION result cursor")
+                VAR resultRdd := SqlDatabaseAdapter.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, ;
+                    resultAlias, OUT tempPath)
                 ApplyCursorFieldNames(resultRdd, mergedStruct)
                 VAR columnTypes := BuildColumnFieldTypes(mergedStruct)
                 IF selectCtx:OrderByClause:Count > 0
@@ -95,15 +90,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
 
                 SqlWorkarea.SelectAreaFast(resultRdd:Area)
-                resultRdd:GoTop()
+                SqlWorkarea.GoTopChecked(resultRdd)
                 SetSqlTally(unionRows:Count)
             CATCH
                 SqlTableFiles.CloseAndDeleteCursor(resultAlias, tempPath)
                 THROW
             END TRY
         FINALLY
-            FOR LOCAL i := branchAliases:Count - 1 AS INT DOWNTO 0
-                SqlTableFiles.CloseAndDeleteCursor(branchAliases[i], branchPaths[i])
+            FOR LOCAL i := cursors:Count - 1 AS INT DOWNTO 0
+                cursors[i]:Close()
             NEXT
         END TRY
         RETURN
@@ -151,7 +146,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD ReadUnionRows(branchRdd AS IRdd, schema AS SqlFieldDefinition[]) AS List<USUAL[]>
         LOCAL rows := List<USUAL[]>{} AS List<USUAL[]>
         LOCAL fieldCount := schema:Length AS INT
-        branchRdd:GoTop()
+        SqlWorkarea.GoTopChecked(branchRdd)
         DO WHILE !branchRdd:EoF
             LOCAL values := USUAL[]{fieldCount} AS USUAL[]
             FOR LOCAL fieldIndex := 1 AS INT TO fieldCount
@@ -163,7 +158,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             NEXT
             rows:Add(values)
-            branchRdd:Skip(1)
+            SqlWorkarea.SkipChecked(branchRdd, 1)
         ENDDO
         RETURN rows
 

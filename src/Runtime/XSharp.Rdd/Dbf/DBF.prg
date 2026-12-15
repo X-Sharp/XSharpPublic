@@ -23,10 +23,10 @@ BEGIN NAMESPACE XSharp.RDD
 [DebuggerDisplay("DBF ({Alias,nq})")];
 PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 #region STATIC properties and fields
-    STATIC PROTECT _Extension := ".DBF" AS STRING
     STATIC PRIVATE  culture := System.Globalization.CultureInfo.InvariantCulture AS CultureInfo
 
 #endregion
+    PROTECT _Extension      := ".DBF" AS STRING
     PROTECT _oStream        AS FileStream
     PROTECT _RelInfoPending AS DbRelInfo
 
@@ -354,68 +354,89 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                     ENDIF
                     IF isOK
                         VAR nCount := SELF:_calculateRecCount()+1
-                        LOCAL stagedBuffer AS BYTE[]
-                        LOCAL exhaustedField AS DbfAutoIncrementColumn
-                        LOCAL prepared := FALSE AS LOGIC
+                        LOCAL indexWrite := NULL AS IDisposable
                         TRY
-                            stagedBuffer := SELF:_PrepareAutoIncrementRecord(OUT exhaustedField)
-                            IF exhaustedField == NULL
-                                stagedBuffer := SELF:_ApplyAppendDefaults(stagedBuffer, supplied)
-                                prepared := TRUE
-                            ENDIF
-                        FINALLY
-                            IF !prepared
-                                TRY
-                                    IF ownsRecordLock
-                                        SELF:_unlockRecord(nCount)
-                                    ENDIF
-                                FINALLY
-                                    IF SELF:_HeaderLocked
-                                        SELF:AppendLock(DbLockMode.UnLock)
-                                    ENDIF
-                                END TRY
-                            ENDIF
-                        END TRY
-                        IF exhaustedField != NULL
-                            SELF:GoTo(0)
-                            SELF:_dbfError(Subcodes.ERDD_DATAWIDTH, EG_NUMOVERFLOW, "Append", ;
-                                i"Auto-increment counter for '{exhaustedField:Name}' is exhausted")
-                            RETURN FALSE
-                        ENDIF
-                        isOK := SELF:_UpdateRecCount(nCount) // writes the reccount to the header as well
-                        IF isOK
-                            SELF:_RecNo         := nCount
-                            Array.Copy(stagedBuffer, SELF:_RecordBuffer, SELF:_RecordLength)
-                            FOREACH oFld AS RddFieldInfo IN _Fields
-                                IF oFld IS DbfColumn VAR column .AND. !(column IS DbfAutoIncrementColumn)
-                                    column:NewRecord(SELF:_RecordBuffer)
+                            LOCAL stagedBuffer := NULL AS BYTE[]
+                            LOCAL exhaustedField := NULL AS DbfAutoIncrementColumn
+                            LOCAL prepared := FALSE AS LOGIC
+                            TRY
+                                indexWrite := SELF:_BeginAppendIndexWrite()
+                                stagedBuffer := SELF:_PrepareAutoIncrementRecord(OUT exhaustedField)
+                                IF exhaustedField == NULL
+                                    stagedBuffer := SELF:_ApplyAppendDefaults(stagedBuffer, supplied)
+                                    prepared := TRUE
                                 ENDIF
-                            NEXT
-                            isOK := SELF:_writeRecord()
-                        ENDIF
-                        IF isOK .AND. SELF:_Shared
-                            isOK := SELF:_putEndOfFileMarker()
-                        ENDIF
-                        IF isOK
-                            // Now, update state
-                            SELF:_SetEOF(FALSE)
-                            SELF:BoF            := FALSE
-                            SELF:_Deleted       := FALSE
-                            SELF:_BufferValid   := TRUE
-                            SELF:_isValid       := TRUE
-                            SELF:_NewRecord     := TRUE
-                            SELF:_wasChanged    := TRUE
-                            // Mark RecordBuffer as Hot
-                            SELF:_Hot           := TRUE
-                        ENDIF
-                        // Release the header lock even if a write failed.
-                        IF SELF:_HeaderLocked
+                            CATCH ex AS Exception
+                                IF ex IS Error VAR error .AND. error:SubCode != 0
+                                    SELF:_dbfError(ex, error:SubCode, Gencode.EG_DATATYPE, "DBF.Append", FALSE)
+                                ELSE
+                                    SELF:_dbfError(ex, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, "DBF.Append", FALSE)
+                                ENDIF
+                            FINALLY
+                                IF !prepared
+                                    TRY
+                                        IF ownsRecordLock
+                                            SELF:_unlockRecord(nCount)
+                                        ENDIF
+                                    FINALLY
+                                        IF SELF:_HeaderLocked
+                                            SELF:AppendLock(DbLockMode.UnLock)
+                                        ENDIF
+                                    END TRY
+                                ENDIF
+                            END TRY
+                            IF !prepared .AND. exhaustedField == NULL
+                                RETURN FALSE
+                            ENDIF
+                            IF exhaustedField != NULL
+                                SELF:GoTo(0)
+                                SELF:_dbfError(Subcodes.ERDD_DATAWIDTH, EG_NUMOVERFLOW, "Append", ;
+                                    i"Auto-increment counter for '{exhaustedField:Name}' is exhausted")
+                                RETURN FALSE
+                            ENDIF
+                            isOK := SELF:_UpdateRecCount(nCount) // writes the reccount to the header as well
                             IF isOK
+                                SELF:_RecNo         := nCount
+                                Array.Copy(stagedBuffer, SELF:_RecordBuffer, SELF:_RecordLength)
+                                FOREACH oFld AS RddFieldInfo IN _Fields
+                                    IF oFld IS DbfColumn VAR column .AND. !(column IS DbfAutoIncrementColumn)
+                                        column:NewRecord(SELF:_RecordBuffer)
+                                    ENDIF
+                                NEXT
+                                isOK := SELF:_writeRecord()
+                            ENDIF
+                            IF isOK .AND. SELF:_Shared
+                                isOK := SELF:_putEndOfFileMarker()
+                            ENDIF
+                            IF isOK
+                                // Now, update state
+                                SELF:_SetEOF(FALSE)
+                                SELF:BoF            := FALSE
+                                SELF:_Deleted       := FALSE
+                                SELF:_BufferValid   := TRUE
+                                SELF:_isValid       := TRUE
+                                SELF:_NewRecord     := TRUE
+                                SELF:_wasChanged    := TRUE
+                                // Mark RecordBuffer as Hot
+                                SELF:_Hot           := TRUE
+                            ENDIF
+                            // Release the header lock even if a write failed.
+                            IF isOK .AND. (SELF:_HeaderLocked .OR. indexWrite != NULL)
                                 isOK := SELF:GoCold()
                             ENDIF
-                            VAR unlockOk := SELF:AppendLock( DbLockMode.UnLock )
-                            isOK := isOK .AND. unlockOk
-                        ENDIF
+                            IF isOK
+                                SELF:_OnAppendLocked(nCount, ownsRecordLock)
+                            ENDIF
+                        FINALLY
+                            TRY
+                                indexWrite?:Dispose()
+                            FINALLY
+                                IF SELF:_HeaderLocked
+                                    VAR unlockOk := SELF:AppendLock(DbLockMode.UnLock)
+                                    isOK := isOK .AND. unlockOk
+                                ENDIF
+                            END TRY
+                        END TRY
                     ENDIF
                 ENDIF
             END LOCK
@@ -423,8 +444,20 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         //
         RETURN isOK
 
+    PROTECTED VIRTUAL METHOD _BeginAppendIndexWrite() AS IDisposable
+        RETURN NULL
+
     PROTECTED VIRTUAL METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
         RETURN buffer
+
+    PROTECTED VIRTUAL METHOD _OnAppendLocked(newRecno AS DWORD, ownsRecordLock AS LOGIC) AS VOID
+        RETURN
+
+    PROTECTED VIRTUAL METHOD _HasRetainedRecordLock(recordNbr AS DWORD, borrow AS LOGIC) AS LOGIC
+        RETURN FALSE
+
+    PROTECTED VIRTUAL METHOD _HasRetainedHeaderLock() AS LOGIC
+        RETURN FALSE
 
     PRIVATE METHOD _PrepareAutoIncrementRecord(exhaustedField OUT DbfAutoIncrementColumn) AS BYTE[]
         exhaustedField := NULL
@@ -444,7 +477,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         NEXT
         RETURN buffer
 
-    PRIVATE METHOD _UpdateRecCount(nCount AS DWORD) AS LOGIC
+    PROTECTED VIRTUAL METHOD _UpdateRecCount(nCount AS DWORD) AS LOGIC
         IF !SELF:_CheckReadOnlyWrite()
             RETURN FALSE
         ENDIF
@@ -517,32 +550,34 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         END LOCK
         RETURN isOK
 
+    PROTECTED VIRTUAL METHOD _AcquireHeaderLock() AS LOGIC
+        VAR timer := LockTimer{}
+        timer:Start()
+        DO WHILE !SELF:_tryLock(SELF:_lockScheme:Offset, 1, FALSE)
+            IF timer:TimeOut(SELF:FullPath, SELF:_lockScheme:Offset, 1)
+                RETURN FALSE
+            ENDIF
+            System.Threading.Thread.Sleep(1)
+        ENDDO
+        RETURN TRUE
+
         // Place a lock on the Header. The "real" offset locked depends on the Lock Scheme, defined by the DBF Type
     /// <inheritdoc />
     OVERRIDE METHOD HeaderLock( lockMode AS DbLockMode ) AS LOGIC
         //
         IF lockMode == DbLockMode.Lock .and. ! _HeaderLocked
-            //? CurrentThreadId, "Start Header Lock", ProcName(1)
-            LOCAL nTries := 0 AS LONG
-            VAR timer := LockTimer{}
-            timer:Start()
-            DO WHILE TRUE
-                ++nTries
-                SELF:_HeaderLocked := SELF:_tryLock( SELF:_lockScheme:Offset, 1,FALSE)
-                IF ! SELF:_HeaderLocked
-                    IF timer:TimeOut(SELF:FullPath, SELF:_lockScheme:Offset, 1)
-                        RETURN FALSE
-                    ENDIF
-                    System.Threading.Thread.Sleep(1)
-
-                ELSE
-                    EXIT
-                ENDIF
-            ENDDO
-            //? CurrentThreadId, "Header Lock", SELF:_HeaderLocked , "tries", nTries
+            IF SELF:_HasRetainedHeaderLock()
+                SELF:_HeaderLocked := TRUE
+                RETURN TRUE
+            ENDIF
+            SELF:_HeaderLocked := SELF:_AcquireHeaderLock()
             RETURN SELF:_HeaderLocked
         ELSE
 
+            IF SELF:_HasRetainedHeaderLock()
+                SELF:_HeaderLocked := FALSE
+                RETURN TRUE
+            ENDIF
             TRY
                 //? CurrentThreadId, "Start Header UnLock",ProcName(1)
                 _oStream:SafeUnlock(SELF:_lockScheme:Offset, 1)
@@ -606,14 +641,16 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN isOK
 
         // Unlock file. The Offset depends on the LockScheme
-    PROTECT METHOD _unlockFile( ) AS LOGIC
+    PROTECTED VIRTUAL PROPERTY _FileLockStart AS INT64 GET SELF:_lockScheme:FileLockOffSet
+
+    PROTECTED VIRTUAL METHOD _unlockFile( ) AS LOGIC
         LOCAL unlocked AS LOGIC
         //
         IF ! SELF:IsOpen
             RETURN FALSE
         ENDIF
 
-        unlocked := _oStream:SafeUnlock(SELF:_lockScheme:FileLockOffSet, SELF:_lockScheme:FileSize)
+        unlocked := _oStream:SafeUnlock(SELF:_FileLockStart, SELF:_lockScheme:FileSize)
         IF ! unlocked
             SELF:_dbfError(FException(), Subcodes.ERDD_WRITE_UNLOCK,Gencode.EG_LOCK_ERROR,  "DBF._unlockFile", FALSE)
         ENDIF
@@ -627,6 +664,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF ! SELF:IsOpen
             RETURN FALSE
         ENDIF
+        IF SELF:_HasRetainedRecordLock(recordNbr, FALSE)
+            SELF:_Locks:Remove(recordNbr)
+            RETURN TRUE
+        ENDIF
         VAR iOffset := SELF:_lockScheme:RecnoOffSet(recordNbr, SELF:_RecordLength , SELF:_HeaderLength )
         unlocked :=  _oStream:SafeUnlock(iOffset, SELF:_lockScheme:RecordSize)
         IF ! unlocked
@@ -638,13 +679,13 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN unlocked
 
         // Lock the file. The Offset depends on the LockScheme
-    PROTECT METHOD _lockFile( ) AS LOGIC
+    PROTECTED VIRTUAL METHOD _lockFile( ) AS LOGIC
         LOCAL locked AS LOGIC
         IF ! SELF:IsOpen
             RETURN FALSE
         ENDIF
 
-        locked := _oStream:SafeLock(SELF:_lockScheme:FileLockOffSet, SELF:_lockScheme:FileSize )
+        locked := _oStream:SafeLock(SELF:_FileLockStart, SELF:_lockScheme:FileSize )
         IF ! locked
             SELF:_dbfError(FException(), Subcodes.ERDD_WRITE_LOCK,Gencode.EG_LOCK_ERROR,  "DBF._lockFile", FALSE)
         ELSE
@@ -721,6 +762,13 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         //
         IF ! SELF:IsOpen
             RETURN FALSE
+        ENDIF
+        IF SELF:_HasRetainedRecordLock(recordNbr, TRUE)
+            IF !SELF:_Locks:Contains(recordNbr)
+                SELF:_Locks:Add(recordNbr)
+            ENDIF
+            SELF:_BufferValid := FALSE
+            RETURN TRUE
         ENDIF
 
         VAR iOffset := SELF:_lockScheme:RecnoOffSet(recordNbr, SELF:_RecordLength , SELF:_HeaderLength )
@@ -1011,7 +1059,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN isOK
 
         // Move to the End of file, and place a End-Of-File Marker (0x1A)
-    PROTECTED METHOD _putEndOfFileMarker() AS LOGIC
+    PROTECTED VIRTUAL METHOD _putEndOfFileMarker() AS LOGIC
         // According to DBASE.com Knowledge base :
         // The end of the file is marked by a single byte, with the end-of-file marker, an OEM code page character value of 26 (0x1A).
         VAR lOffset   := SELF:_getRecordPos(SELF:_RecCount +1)
@@ -1180,6 +1228,18 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         //
         isOK := FALSE
         SELF:SetOpenInfo(info, _Extension, FALSE)
+        // Schema recovery may need to remove even an existing DBF before opening it.
+        IF SELF IS DBFVFP
+            TRY
+                DbSchemaChange.CheckPending(SELF:_FileName)
+            CATCH busy AS System.IO.IOException WHEN (busy:HResult & 65535) == 32 .OR. (busy:HResult & 65535) == 33
+                SELF:_dbfError(busy, Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR)
+                RETURN FALSE
+            CATCH failure AS Exception
+                SELF:_dbfError(failure, Subcodes.ERDD_READ, Gencode.EG_READ)
+                RETURN FALSE
+            END TRY
+        ENDIF
         SELF:_Hot := FALSE
 #ifdef INPUTBUFFER
         SELF:_hFile    := FOpen(SELF:_FileName, SELF:OpenInfo:FileMode | FO_UNBUFFERED)
@@ -1189,6 +1249,20 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
         IF SELF:IsOpen
             SELF:_oStream    := (FileStream) FGetStream(SELF:_hFile)
+            IF SELF IS DBFVFP VAR fox
+                TRY
+                    isOK := fox:BeginOpenAccess()
+                FINALLY
+                    IF !isOK
+                        FClose(SELF:_hFile)
+                        SELF:_hFile := F_ERROR
+                        SELF:_oStream := NULL
+                    ENDIF
+                END TRY
+                IF !isOK
+                    RETURN FALSE
+                ENDIF
+            ENDIF
             isOK := SELF:_readHeader()
             IF isOK
                 IF SELF:_HasMemo
@@ -1254,6 +1328,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         LOCAL isOK AS LOGIC
         LOCAL fieldCount   := SELF:_Header:FieldCount AS INT
         LOCAL fieldDefSize := fieldCount * DbfField.SIZE AS INT
+        LOCAL oldFields := SELF:_Fields AS RddFieldInfo[]
         IF ! SELF:IsOpen
             RETURN FALSE
         ENDIF
@@ -1292,6 +1367,19 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             // Allocate the Buffer to read Records
             SELF:_RecordLength := SELF:_Header:RecordLen
             SELF:_AllocateBuffers()
+            if oldFields != NULL
+                var len := Math.Min(oldFields:Length, SELF:_Fields:Length)
+                FOR VAR i := 0 to len-1
+                    var oldField := oldFields[i]
+                    var newField := SELF:_Fields[i]
+                    if ! String.IsNullOrEmpty(oldField:Alias)
+                        newField:Alias := oldField:Alias
+                        IF !String.Equals(newField:Alias, newField:Name, StringComparison.OrdinalIgnoreCase)
+                            _fieldNames:Add(newField:Alias, i)
+                        ENDIF
+                    ENDIF
+                NEXT
+            endif
         ENDIF
         RETURN isOK
 
@@ -1477,8 +1565,26 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
 
         // Read & Write
+    INTERNAL METHOD _InvalidateInputBuffer() AS VOID
+#ifdef INPUTBUFFER
+        IF SELF:_inBuffer != NULL_OBJECT
+            SELF:_inBuffer:Invalidate()
+        ENDIF
+#endif
+        RETURN
+
     INTERNAL METHOD _getRecordPos (recNo as INT64) as INT64
         return SELF:_HeaderLength + ( recNo -1) * SELF:_RecordLength
+
+    INTERNAL VIRTUAL METHOD IsLiveRecord(record AS DWORD) AS LOGIC
+        IF SELF:_Hot .AND. SELF:_RecNo == record
+            RETURN !SELF:_Deleted
+        ENDIF
+        VAR marker := BYTE[]{1}
+        IF !SELF:_oStream:SafeReadAt(SELF:_getRecordPos(record), marker, marker:Length)
+            THROW Error{"Could not read referential integrity parent record"}
+        ENDIF
+        RETURN marker[0] != (BYTE)c'*'
 
         // Move to the current record, then read the raw Data into the internal RecordBuffer; Set the DELETED Flag
     VIRTUAL PROTECTED METHOD _readRecord() AS LOGIC
@@ -1493,7 +1599,14 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF  isOK
             var offSet := SELF:_getRecordPos(SELF:_RecNo)
 #ifdef INPUTBUFFER
-            isOK := _inBuffer:Read(offSet  , SELF:_RecordBuffer, SELF:_RecordLength)
+            // An independent shared read cannot reuse read-ahead across publication boundaries.
+            IF SELF:Shared .AND. SELF IS DBFVFP .AND. DbStatementReads.Current(RuntimeState.DataSession) == NULL .AND. ;
+                    Environment.OSVersion:Platform == PlatformID.Win32NT
+                DbReadMetrics.Count(7)
+                isOK := _oStream:SafeReadAt(offSet, SELF:_RecordBuffer, SELF:_RecordLength)
+            ELSE
+                isOK := _inBuffer:Read(offSet, SELF:_RecordBuffer, SELF:_RecordLength)
+            ENDIF
 #else
             isOK := _oStream:SafeReadAt(offSet , SELF:_RecordBuffer, SELF:_RecordLength)
 #endif
@@ -1756,7 +1869,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ret := TRUE
         IF !SELF:_Hot
             BEGIN LOCK SELF
-                IF SELF:_Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains( SELF:RecNo )
+                IF SELF:_Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains( SELF:RecNo ) .AND. !SELF:_HasRetainedRecordLock(SELF:RecNo, FALSE)
                     SELF:_dbfError( ERDD.UNLOCKED, XSharp.Gencode.EG_UNLOCKED )
                     ret := FALSE
                 ENDIF
@@ -2080,10 +2193,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             IF SELF:_FileName != NULL
                 oResult := System.IO.Path.GetExtension(SELF:_FileName)
             ELSE
-                oResult := _Extension
+                oResult := SELF:_Extension
             ENDIF
             IF oNewValue IS STRING
-                _Extension := (STRING) oNewValue
+                SELF:_Extension := (STRING) oNewValue
             ENDIF
 
         CASE DbInfo.DBI_SHARED
@@ -2513,7 +2626,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         END GET
     END PROPERTY
 
-    PRIVATE METHOD _calculateRecCount()	AS DWORD
+    PROTECTED VIRTUAL METHOD _calculateRecCount()	AS DWORD
         LOCAL reccount := 0 AS DWORD
         //
         IF SELF:IsOpen

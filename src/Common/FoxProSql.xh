@@ -41,6 +41,11 @@
 
 #command INSERT [INTO] [<*any*>] => #error <(udc)> : Missing FROM or VALUES clause
 
+// Database-qualified DBC table targets. Keep this before the general name rules.
+#command INSERT INTO <(database)>!<(table)> ( <(f1)> [, <(fn)> ] ) VALUES ( <(v1)> [, <(vn)> ] ) => ;
+    __SqlInsertValues(__SqlResolveDbcInsertTarget(<"database">, <"table">), ;
+        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, { <v1> [, <vn> ] })
+
 #command INSERT INTO <(table)> FROM MEMVAR => ;
     __SqlInsertMemVar(__SqlResolveName(<"table">) )
 
@@ -59,25 +64,26 @@
 #command INSERT INTO <(table)> <s:SELECT> <*moreclauses*> => ;
     __SqlInsertFromSQL(<"udc">, __SqlResolveName(<"table">) , {}, <"s">+" "+<"moreclauses"> )
 
-#command INSERT INTO <(table)> ( <(f1)> [, <(fn)> ] ) <s:SELECT> <*moreclauses*> => ;
-    __SqlInsertFromSQL(<"udc">, __SqlResolveName(<"table">) , { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, <"s">+" "+<"moreclauses"> )
+// A list marker keeps parentheses in SELECT expressions out of the target name.
+#command INSERT INTO <(table)> ( <fields,...> ) <s:SELECT> <*moreclauses*> => ;
+    __SqlInsertFromSQL(<"udc">, __SqlResolveName(<"table">) , { <"fields"> }, <"s">+" "+<"moreclauses"> )
 
 // A parenthesized target followed by a column list needs distinct match markers.
 #command INSERT INTO ( <nameExpr> ) ( <(f1)> [, <(fn)> ] ) VALUES ( <(v1)> [, <(vn)> ] ) => ;
     __SqlInsertValues(__SqlResolveName("(" + <"nameExpr"> + ")"), ;
         { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, { <v1> [, <vn> ] })
 
-#command INSERT INTO ( <nameExpr> ) ( <(f1)> [, <(fn)> ] ) <s:SELECT> <*moreclauses*> => ;
+#command INSERT INTO ( <nameExpr> ) ( <fields,...> ) <s:SELECT> <*moreclauses*> => ;
     __SqlInsertFromSQL(<"udc">, __SqlResolveName("(" + <"nameExpr"> + ")"), ;
-        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, <"s">+" "+<"moreclauses">)
+        { <"fields"> }, <"s">+" "+<"moreclauses">)
 
 #command INSERT INTO & <nameVar> [.] ( <(f1)> [, <(fn)> ] ) VALUES ( <(v1)> [, <(vn)> ] ) => ;
     __SqlInsertValues(__SqlResolveName("&" + <"nameVar">), ;
         { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, { <v1> [, <vn> ] })
 
-#command INSERT INTO & <nameVar> [.] ( <(f1)> [, <(fn)> ] ) <s:SELECT> <*moreclauses*> => ;
+#command INSERT INTO & <nameVar> [.] ( <fields,...> ) <s:SELECT> <*moreclauses*> => ;
     __SqlInsertFromSQL(<"udc">, __SqlResolveName("&" + <"nameVar">), ;
-        { __SqlResolveName(<"f1">) [, __SqlResolveName(<"fn">) ] }, <"s">+" "+<"moreclauses">)
+        { <"fields"> }, <"s">+" "+<"moreclauses">)
 
 // Preserve the X# procedural DELETE WHERE spelling.
 #command DELETE WHERE <*predicate*> => DELETE FOR <predicate>
@@ -94,6 +100,13 @@
 
 // SQL Select command
 #command SELECT <*selectbeforefrom*> FROM <*selectafterfrom*> => __SqlSelect(<"udc">)
+
+// Transaction Commands
+#command SET TRANSACTION DURABILITY ON => XSharp.RDD.DbTransactionManager.TransactionDurability := TRUE
+#command SET TRANSACTION DURABILITY OFF => XSharp.RDD.DbTransactionManager.TransactionDurability := FALSE
+#command BEGIN TRANSACTION => __VfpBeginTransaction()
+#command END TRANSACTION   => __VfpEndTransaction()
+#command ROLLBACK          => __VfpRollback()
 
    #endif
 // EOF

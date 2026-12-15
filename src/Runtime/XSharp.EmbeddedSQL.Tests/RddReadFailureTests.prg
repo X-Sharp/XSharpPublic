@@ -1,0 +1,429 @@
+﻿USING System
+USING System.IO
+USING XSharp.RDD
+USING XSharp.TestSupport
+USING Xunit
+USING Check := Xunit.Assert
+
+#include "FoxProSql.xh"
+
+BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
+    PUBLIC CLASS ReadFaultRdd INHERIT DBFVFP
+        INTERNAL Fault AS STRING
+        INTERNAL NextFault := "" AS STRING
+        INTERNAL Hits AS INT
+        INTERNAL OnSkip AS Action
+
+        PUBLIC CONSTRUCTOR()
+            SUPER()
+
+        PRIVATE METHOD FailOnce(operation AS STRING) AS LOGIC
+            IF SELF:Fault != operation
+                RETURN FALSE
+            ENDIF
+            SELF:Fault := SELF:NextFault
+            SELF:NextFault := ""
+            SELF:Hits++
+            RETURN TRUE
+
+        PUBLIC OVERRIDE METHOD GoTo(number AS DWORD) AS LOGIC
+            IF number == 3 .AND. SELF:FailOnce("last")
+                RETURN FALSE
+            ENDIF
+            IF number == 2 .AND. SELF:FailOnce("goto")
+                RETURN FALSE
+            ENDIF
+            RETURN SUPER:GoTo(number)
+
+        PUBLIC OVERRIDE METHOD Seek(info AS XSharp.RDD.Support.DbSeekInfo) AS LOGIC
+            IF SELF:FailOnce("seek")
+                RETURN FALSE
+            ENDIF
+            RETURN SUPER:Seek(info)
+
+        PUBLIC OVERRIDE METHOD GoBottom() AS LOGIC
+            IF SELF:FailOnce("bottom")
+                RETURN FALSE
+            ENDIF
+            RETURN SUPER:GoBottom()
+
+        PUBLIC OVERRIDE METHOD Skip(count AS INT) AS LOGIC
+            VAR callback := SELF:OnSkip
+            SELF:OnSkip := NULL
+            callback?:Invoke()
+            IF SELF:FailOnce("skip")
+                RETURN FALSE
+            ENDIF
+            RETURN SUPER:Skip(count)
+
+        PUBLIC OVERRIDE METHOD GoTop() AS LOGIC
+            IF SELF:FailOnce("top")
+                RETURN FALSE
+            ENDIF
+            RETURN SUPER:GoTop()
+
+        PUBLIC OVERRIDE METHOD GetValue(position AS LONG) AS OBJECT
+            IF SELF:RecNo == 2 .AND. SELF:FailOnce("field")
+                THROW IOException{"Field read failed"}
+            ENDIF
+            RETURN SUPER:GetValue(position)
+    END CLASS
+
+    PUBLIC CLASS RddReadFailureTests
+        PRIVATE STATIC METHOD Prepare(driver AS Type) AS IRdd
+            CREATE TABLE faultrows FREE (id I, qty I NULL)
+            INSERT INTO faultrows VALUES (1, 10)
+            INSERT INTO faultrows VALUES (2, 20)
+            INSERT INTO faultrows VALUES (3, .NULL.)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            DbCloseArea()
+            Check.True(CoreDb.UseArea(TRUE, driver, path, "faultrows", TRUE, FALSE))
+            RETURN RuntimeState.DataSession:CurrentWorkarea
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD InsertSelectTargetPosition(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                DbGoTo(1)
+                CREATE CURSOR feed (id I, qty I)
+                INSERT INTO feed VALUES (7,27)
+                VAR areas := RuntimeState.DataSession:OpenAliases:Count
+                FOR VAR attempt := 1 TO 2
+                    driver:Fault := "last"
+                    _TALLY := 5
+                    RuntimeState.Tally := 9
+                    Check.ThrowsAny<RddError>({ =>
+                        IF attempt == 1
+                            INSERT INTO faultrows SELECT * FROM feed WHERE id < 0
+                        ELSE
+                            INSERT INTO faultrows SELECT * FROM feed
+                        ENDIF
+                    })
+                    Check.Equal(attempt, driver:Hits)
+                    Check.Equal(1, (INT)driver:RecNo)
+                    Check.Equal(3, (INT)driver:RecCount)
+                    Check.Equal(5, (INT)_TALLY)
+                    Check.Equal(9, (INT)RuntimeState.Tally)
+                    Check.Equal("FEED", Alias())
+                    Check.Equal(areas, RuntimeState.DataSession:OpenAliases:Count)
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD TargetRead(disabled AS LOGIC) AS VOID
+            FOREACH VAR deleting IN <LOGIC>{TRUE, FALSE}
+                RunInEmbeddedSqlScope({ =>
+                    VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                    driver:Fault := "goto"
+                    _TALLY := 77
+                    Check.ThrowsAny<Error>({ =>
+                        IF deleting
+                            DELETE FROM faultrows
+                        ELSE
+                            UPDATE faultrows SET qty = qty + 1
+                        ENDIF
+                    })
+                    Check.Equal(1, driver:Hits)
+                    Check.Equal(77, (INT)_TALLY)
+                    DbCloseArea()
+                    Check.True(DbUseArea(TRUE, "DBFVFP", "faultrows", "faultrows", TRUE, FALSE))
+                    SetDeleted(FALSE)
+                    FOR VAR n := 1 TO 3
+                        DbGoTo(n)
+                        Check.Equal(deleting .AND. n == 1, Deleted())
+                        IF n == 3
+                            Check.True(IsNull(FieldGet(2)))
+                        ELSE
+                            Check.Equal(10*n + IIF(!deleting .AND. n == 1, 1, 0), (INT)FieldGet(2))
+                        ENDIF
+                    NEXT
+                }, disabled)
+            NEXT
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD ScanRead(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                FOREACH VAR operation IN <STRING>{"skip", "top", "field"}
+                    driver:Fault := operation
+                    VAR hits := driver:Hits
+                    VAR failure := Check.ThrowsAny<Exception>({ =>
+                        SELECT id, qty FROM faultrows INTO CURSOR failedresult
+                    })
+                    Check.Equal(hits+1, driver:Hits)
+                    IF operation == "field"
+                        Check.IsType<IOException>(failure)
+                    ELSE
+                        Check.IsAssignableFrom<Error>(failure)
+                    ENDIF
+                    Check.False(Used("failedresult"))
+                    Check.Equal("FAULTROWS", Alias():ToUpperInvariant())
+                NEXT
+                SELECT id FROM faultrows WHERE qty IS NULL INTO CURSOR goodresult
+                Check.Equal(3, (INT)FieldGet(1))
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SourceRead(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                CREATE CURSOR otherrows (id I, qty I)
+                INSERT INTO otherrows VALUES (2, 100)
+                VAR areas := RuntimeState.DataSession:OpenAliases:Count
+                FOREACH VAR command IN <STRING>{ ;
+                    "SELECT f.id FROM otherrows o JOIN faultrows f ON f.id=o.id INTO CURSOR failedresult", ;
+                    "SELECT f.id FROM otherrows o LEFT JOIN faultrows f ON f.id=o.id INTO CURSOR failedresult", ;
+                    "SELECT id FROM otherrows WHERE id IN (SELECT id FROM faultrows) INTO CURSOR failedresult", ;
+                    "SELECT id FROM otherrows o WHERE EXISTS (SELECT id FROM faultrows f WHERE f.id=o.id) INTO CURSOR failedresult", ;
+                    "SELECT id FROM otherrows UNION ALL SELECT id FROM faultrows INTO CURSOR failedresult"}
+                    driver:Fault := "field"
+                    Check.ThrowsAny<IOException>({ => __SqlSelect(command) })
+                    Check.Equal("", driver:Fault)
+                    Check.False(Used("failedresult"))
+                    Check.Equal(areas, RuntimeState.DataSession:OpenAliases:Count)
+                NEXT
+                driver:Fault := "field"
+                _TALLY := 77
+                Check.ThrowsAny<IOException>({ =>
+                    INSERT INTO otherrows SELECT id, qty FROM faultrows
+                })
+                Check.Equal(77, (INT)_TALLY)
+                FOREACH VAR deleting IN <LOGIC>{TRUE, FALSE}
+                    driver:Fault := "goto"
+                    Check.ThrowsAny<RddError>({ =>
+                        IF deleting
+                            DELETE otherrows FROM faultrows WHERE otherrows.id = faultrows.id
+                        ELSE
+                            UPDATE otherrows SET qty = faultrows.qty FROM faultrows WHERE otherrows.id = faultrows.id
+                        ENDIF
+                    })
+                    Check.Equal("", driver:Fault)
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.Equal(1, (INT)RecCount())
+                    Check.False(Deleted())
+                    Check.Equal(100, (INT)FieldGet(2))
+                NEXT
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD JoinedDmlRestoreFailure(disabled AS LOGIC) AS VOID
+            FOREACH VAR deleting IN <LOGIC>{TRUE, FALSE}
+                RunInEmbeddedSqlScope({ =>
+                    VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                    DbGoTo(0)
+                    CREATE CURSOR destrows (id I, qty I)
+                    INSERT INTO destrows VALUES (2, 100)
+                    LOCAL execute AS Action
+                    execute := { =>
+                        IF deleting
+                            DELETE destrows FROM faultrows WHERE destrows.id = faultrows.id
+                        ELSE
+                            UPDATE destrows SET qty = faultrows.qty FROM faultrows WHERE destrows.id = faultrows.id
+                        ENDIF
+                    }
+                    driver:Fault := "field"
+                    driver:NextFault := "bottom"
+                    _TALLY := 77
+                    VAR failure := Check.ThrowsAny<AggregateException>(execute)
+                    Check.IsType<IOException>(failure:InnerExceptions[0])
+                    Check.IsType<RddError>(failure:InnerExceptions[1])
+                    Check.Equal(2, driver:Hits)
+                    Check.Equal(77, (INT)_TALLY)
+                    Check.Equal("DESTROWS", Alias():ToUpperInvariant())
+                    Check.False(Deleted())
+                    Check.Equal(100, (INT)FieldGet(2))
+
+                    DbSelectArea("faultrows")
+                    DbGoTo(0)
+                    DbSelectArea("destrows")
+                    driver:Fault := "bottom"
+                    VAR cleanup := Check.ThrowsAny<AggregateException>(execute)
+                    Check.Single(cleanup:InnerExceptions)
+                    Check.IsType<RddError>(cleanup:InnerExceptions[0])
+                    Check.Equal(3, driver:Hits)
+                    Check.Equal("DESTROWS", Alias():ToUpperInvariant())
+                    Check.Equal(deleting, Deleted())
+                    Check.Equal(IIF(deleting, 100, 20), (INT)FieldGet(2))
+                }, disabled)
+            NEXT
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD AlterSourceFailure() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                Prepare(TYPEOF(DBFVFP))
+                VAR injected := IOException{"ALTER source unavailable"}
+                LOCAL deny := { sender, args =>
+                    IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileOpen .AND. ;
+                       sender:Alias:StartsWith("SQLSRC", StringComparison.OrdinalIgnoreCase)
+                        THROW injected
+                    ENDIF
+                } AS XSharp.DbNotifyEventHandler
+                CoreDb.Notify += deny
+                TRY
+                    VAR failure := Check.ThrowsAny<Error>({ =>
+                        ALTER TABLE faultrows ADD COLUMN extra I
+                    })
+                    Check.Equal(injected:Message, failure:Message)
+                FINALLY
+                    CoreDb.Notify -= deny
+                END TRY
+                Check.Equal(0, (INT)FieldPos("extra"))
+                Check.Equal(3, (INT)RecCount())
+                ALTER TABLE faultrows ADD COLUMN extra I
+                Check.Equal(3, (INT)FieldPos("extra"))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD ResultCopyFailure(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                PRIVATE savedRows := __FoxArray{1,2}
+                savedRows[1,1] := 40
+                savedRows[1,2] := 50
+                driver:Fault := "field"
+                Check.ThrowsAny<IOException>({ =>
+                    XSharp.VFP.FoxEmbeddedSQL.CopySelectCursorToArray("faultrows", "savedRows")
+                })
+                Check.Equal(1, (INT)ALen(savedRows, 1))
+                Check.Equal(40, (INT)savedRows[1,1])
+                Check.Equal(50, (INT)savedRows[1,2])
+                driver:Fault := "skip"
+                Check.ThrowsAny<Exception>({ =>
+                    XSharp.VFP.FoxEmbeddedSQL.CopySelectCursorToTable("faultrows", "failedcopy")
+                })
+                Check.False(File.Exists(Path.Combine(SetDefault(), "failedcopy.dbf")))
+                Check.True(Used("faultrows"))
+            }, disabled)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD DestinationFailure(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                INDEX ON id TAG byid
+                DbSetFilter("id > 0")
+                driver:Fault := "skip"
+                Check.ThrowsAny<RddError>({ =>
+                    SELECT id FROM faultrows INTO TABLE failedtable
+                })
+                Check.False(File.Exists(Path.Combine(SetDefault(), "failedtable.dbf")))
+                Check.Equal("BYID", ((STRING)OrdName()):ToUpperInvariant())
+                Check.False(String.IsNullOrEmpty(driver:FilterText))
+                driver:Fault := "field"
+                PRIVATE savedResult := 42
+                VAR failure := Check.ThrowsAny<RddError>({ =>
+                    SELECT id FROM faultrows INTO ARRAY savedResult
+                })
+                Check.Equal("Field read failed", failure:Message)
+                Check.Equal(42, (INT)savedResult)
+                Check.Equal(1, RuntimeState.DataSession:OpenAliases:Count)
+            }, disabled)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD IndexRead() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                INDEX ON id TAG byid
+                OrdSetFocus(0)
+                SET OPTIMIZE ON
+                driver:Fault := "seek"
+                Check.ThrowsAny<RddError>({ =>
+                    SELECT id FROM faultrows WHERE id = 2 INTO CURSOR failedresult
+                })
+                Check.Equal(1, driver:Hits)
+                Check.False(Used("failedresult"))
+                SELECT id FROM faultrows WHERE id = 9 INTO CURSOR emptyresult
+                Check.Equal(0, (INT)RecCount())
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD ConcurrentReadErrors() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                VAR unrelated := RddError{"Other session"}
+                LOCAL interfere AS Action
+                interfere := { =>
+                    VAR worker := System.Threading.Tasks.Task.Run({ =>
+                        RuntimeState.LastRddError := unrelated
+                        RETURN TRUE
+                    })
+                    Check.True(worker:Result)
+                }
+                driver:OnSkip := interfere
+                SELECT id FROM faultrows INTO CURSOR goodresult
+                Check.Equal(3, (INT)RecCount())
+                driver:OnSkip := interfere
+                driver:Fault := "skip"
+                VAR failure := Check.ThrowsAny<RddError>({ =>
+                    SELECT id FROM faultrows INTO CURSOR failedresult
+                })
+                Check.NotSame(unrelated, failure)
+                Check.Contains("Skip", failure:Message)
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD CombinedFailure() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                DbGoTo(0)
+                driver:Fault := "bottom"
+                driver:OnSkip := { =>
+                    THROW IOException{"Scan failed"}
+                }
+                VAR failure := Check.ThrowsAny<AggregateException>({ =>
+                    SELECT id FROM faultrows INTO CURSOR failedresult
+                })
+                Check.IsType<IOException>(failure:InnerExceptions[0])
+                Check.IsType<RddError>(failure:InnerExceptions[1])
+                Check.False(Used("failedresult"))
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD RestoreFailure() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                DbGoTo(0)
+                driver:Fault := "bottom"
+                Check.ThrowsAny<Error>({ =>
+                    SELECT id FROM faultrows INTO CURSOR failedresult
+                })
+                Check.Equal(1, driver:Hits)
+                Check.False(Used("failedresult"))
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD DeniedCount(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := Prepare(TYPEOF(DBFVFP))
+                USING VAR probe := FileStream{(STRING)DbInfo(DBI_FULLPATH), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite}
+                LOCAL offset := 281474976710656L AS INT64
+                probe:Lock(offset, 1)
+                TRY
+                    Check.Equal(0u, driver:RecCount)
+                    Check.IsType<RddError>(RuntimeState.LastRddError)
+                    _TALLY := 77
+                    VAR failure := Check.ThrowsAny<Error>({ =>
+                        UPDATE faultrows SET qty = 99
+                    })
+                    Check.Equal((DWORD)Gencode.EG_LOCK_ERROR, failure:GenCode)
+                    Check.Equal(77, (INT)_TALLY)
+                FINALLY
+                    probe:Unlock(offset, 1)
+                END TRY
+                UPDATE faultrows SET qty = 99
+                Check.Equal(3, (INT)_TALLY)
+            }, disabled)
+            RETURN
+    END CLASS
+END NAMESPACE

@@ -327,10 +327,26 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
         ENDDO
         RETURN names
 
-    PUBLIC PROPERTY Count AS INT GET SELF:TableAliases:Count
+    PRIVATE METHOD BuildMergedAliases() AS IDictionary<STRING,STRING>
+        IF SELF:Parent == NULL
+            RETURN SELF:TableAliases
+        ENDIF
+        VAR merged := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
+        LOCAL current := SELF AS SqlAliasScope
+        DO WHILE current != NULL
+            FOREACH VAR entry IN current:TableAliases
+                IF !merged:ContainsKey(entry:Key)
+                    merged[entry:Key] := entry:Value
+                ENDIF
+            NEXT
+            current := current:Parent
+        ENDDO
+        RETURN merged
+
+    PUBLIC PROPERTY Count AS INT GET SELF:BuildMergedAliases():Count
     PUBLIC PROPERTY IsReadOnly AS LOGIC GET TRUE
-    PUBLIC PROPERTY Keys AS ICollection<STRING> GET SELF:TableAliases:Keys
-    PUBLIC PROPERTY Values AS ICollection<STRING> GET SELF:TableAliases:Values
+    PUBLIC PROPERTY Keys AS ICollection<STRING> GET SELF:BuildMergedAliases():Keys
+    PUBLIC PROPERTY Values AS ICollection<STRING> GET SELF:BuildMergedAliases():Values
 
     PUBLIC PROPERTY SELF[key AS STRING] AS STRING
         GET
@@ -364,7 +380,7 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
                String.Equals(resolved, item:Value, StringComparison.OrdinalIgnoreCase)
 
     PUBLIC METHOD CopyTo(targetArray AS KeyValuePair<STRING,STRING>[], arrayIndex AS INT) AS VOID
-        SELF:TableAliases:CopyTo(targetArray, arrayIndex)
+        SELF:BuildMergedAliases():CopyTo(targetArray, arrayIndex)
         RETURN
 
     PUBLIC METHOD Remove(key AS STRING) AS LOGIC
@@ -374,10 +390,10 @@ PUBLIC CLASS SqlAliasScope IMPLEMENTS IDictionary<STRING,STRING>
         THROW NotSupportedException{"SqlAliasScope is read-only"}
 
     PUBLIC METHOD GetEnumerator() AS IEnumerator<KeyValuePair<STRING,STRING>>
-        RETURN SELF:TableAliases:GetEnumerator()
+        RETURN SELF:BuildMergedAliases():GetEnumerator()
 
     METHOD IEnumerable.GetEnumerator() AS IEnumerator
-        RETURN SELF:TableAliases:GetEnumerator()
+        RETURN SELF:BuildMergedAliases():GetEnumerator()
 END CLASS
 
 CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
@@ -399,18 +415,45 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
                String.Equals(SELF:Table, "m", StringComparison.OrdinalIgnoreCase) .AND. ;
                (tableAliases == NULL .OR. !tableAliases:ContainsKey(SELF:Table))
 
+    METHOD TryResolveQualifier(tableAliases AS IDictionary<STRING,STRING>, tableName OUT STRING) AS LOGIC
+        tableName := NULL
+        IF String.IsNullOrEmpty(SELF:Table)
+            RETURN FALSE
+        ENDIF
+        IF tableAliases IS SqlAliasScope VAR aliasScope .AND. ;
+           aliasScope:TryResolveQualifiedTable(SELF:Table, OUT tableName, OUT VAR _)
+            RETURN TRUE
+        ENDIF
+        IF tableAliases != NULL
+            IF tableAliases:TryGetValue(SELF:Table, OUT tableName)
+                RETURN TRUE
+            ENDIF
+            FOREACH VAR candidate IN tableAliases:Values
+                IF String.Equals(candidate, SELF:Table, StringComparison.OrdinalIgnoreCase)
+                    tableName := candidate
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ENDIF
+        IF SqlWorkarea.TryGetRdd(SELF:Table) != NULL
+            tableName := SELF:Table
+            RETURN TRUE
+        ENDIF
+        RETURN FALSE
+
     OVERRIDE METHOD RenderStringWithFieldResolution(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
+        IF !String.IsNullOrEmpty(Table) .AND. !SELF:IsMemoryVariable(tableAliases) .AND. ;
+           !SELF:TryResolveQualifier(tableAliases, OUT VAR _)
+            SELF:RenderString(sb)
+            RETURN
+        ENDIF
         IF Tokens != NULL .AND. Tokens:Count > 0
             sb:Append(Tokens[0]:Leadingws)
         ENDIF
         IF !String.IsNullOrEmpty(Table)
             // If we have a table qualifier, convert TABLE.FIELD to TABLE->FIELD
             LOCAL tableName AS STRING
-            IF tableAliases IS SqlAliasScope VAR aliasScope
-                IF !aliasScope:TryResolveQualifiedTable(Table, OUT tableName, OUT VAR _)
-                    tableName := Table
-                ENDIF
-            ELSEIF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT tableName)
+            IF !SELF:TryResolveQualifier(tableAliases, OUT tableName)
                 tableName := Table
             ENDIF
             sb:Append(tableName)
@@ -453,15 +496,9 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         VAR result := List<STRING>{}
         // If we have a table qualifier, add that table to dependencies
         IF !String.IsNullOrEmpty(Table)
-            LOCAL tableName AS STRING
-            IF tableAliases IS SqlAliasScope VAR aliasScope
-                IF !aliasScope:TryResolveQualifiedTable(Table, OUT tableName, OUT VAR _)
-                    tableName := Table
-                ENDIF
-            ELSEIF tableAliases == NULL .OR. !tableAliases:TryGetValue(Table, OUT tableName)
-                tableName := Table
+            IF SELF:TryResolveQualifier(tableAliases, OUT VAR tableName)
+                result:Add(tableName)
             ENDIF
-            result:Add(tableName)
         ELSEIF tableAliases IS SqlAliasScope VAR aliasScope
             VAR ambiguousTables := List<STRING>{}
             IF aliasScope:TryResolveUnqualifiedTable(Name, OUT VAR scopedTable, OUT VAR _, FALSE, ambiguousTables)
@@ -573,6 +610,8 @@ END CLASS
 
 /// Scalar function call whose inherited expression list contains its arguments.
 CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
+    INTERNAL AllowArray AS LOGIC
+    INTERNAL QualifiedArray AS LOGIC
     PROPERTY FunctionToken AS XToken AUTO
     CONSTRUCTOR()
         SELF:Exprs := List<SqlExpressionContext>{}
@@ -586,15 +625,21 @@ CLASS SqlFunctionCallExpressionContext INHERIT SqlCompositeExpressionContext
 
     PRIVATE METHOD RenderFunctionCall(sb AS StringBuilder, ;
         tableAliases AS IDictionary<STRING,STRING>) AS VOID
-        RenderToken(sb, FunctionToken)
-        sb:Append("(")
+        VAR indexed := SELF:QualifiedArray .OR. (SELF:AllowArray .AND. ;
+            XSharp.MemVar.TryGet(FunctionToken:Text, OUT VAR variable) .AND. IsArray(variable))
+        IF indexed
+            sb:Append("m->"):Append(FunctionToken:Text)
+        ELSE
+            RenderToken(sb, FunctionToken)
+        ENDIF
+        sb:Append(IIF(indexed, "[", "("))
         FOR LOCAL argumentIndex := 0 AS INT TO Exprs:Count - 1
             IF argumentIndex > 0
                 sb:Append(", ")
             ENDIF
             SELF:AppendArgument(sb, argumentIndex, tableAliases)
         NEXT
-        sb:Append(")")
+        sb:Append(IIF(indexed, "]", ")"))
 
     PRIVATE METHOD AppendArgument(sb AS StringBuilder, argumentIndex AS INT, ;
         tableAliases AS IDictionary<STRING,STRING>) AS VOID
@@ -1031,6 +1076,7 @@ END CLASS
 
 CLASS SqlCastExpressionContext INHERIT SqlExpressionContext
     PROPERTY Expr AS SqlExpressionContext AUTO
+    PROPERTY TargetTypeToken AS XTokenType AUTO
     PROPERTY TargetType AS STRING AUTO
     PROPERTY Width AS INT AUTO
     PROPERTY Precision AS INT AUTO

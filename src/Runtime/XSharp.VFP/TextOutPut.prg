@@ -39,19 +39,95 @@ function SetTextFile(cFile as string) as logic
         FClose(hFile)
         _TEXT := -1
     endif
+    FoxTextOut.TextFileName := ""
     if !String.IsNullOrEmpty(cFile)
         hFile := FCreate(cFile)
         if FError() == 0
             _TEXT := hFile:ToInt64()
+            FoxTextOut.TextFileName := FoxTextOut.FullName(cFile)
         endif
     endif
     return _TEXT != -1
 
+[NeedsAccessToLocals(TRUE)];
 function __TextOut(cText as string, lNewLine as logic) as void
-    FoxTextOut.NoShow := false
+    FoxTextOut.NoShow := FoxTextOut.SetNoShow
     cText := FoxTextOut.MergeLine(cText)
     FoxTextOut.Write(cText, lNewLine)
+    FoxTextOut.UpdateTargetVar()
     return
+
+/// <summary>Runtime support for SET TEXTMERGE [ON | OFF] [SHOW | NOSHOW].</summary>
+/// <param name="nOnOff">0 = unchanged, 1 = ON, 2 = OFF</param>
+/// <param name="nShow">0 = unchanged, 1 = SHOW, 2 = NOSHOW</param>
+/// <exclude />
+function __SetTextMergeOptions(nOnOff as long, nShow as long) as void
+    if nOnOff != 0
+        SetTextMerge(nOnOff == 1)
+    endif
+    if nShow != 0
+        FoxTextOut.SetNoShow := (nShow == 2)
+    endif
+    return
+
+/// <summary>Runtime support for SET TEXTMERGE TO [FileName [ADDITIVE]].</summary>
+/// <param name="cFile">The file that receives the textmerge output. An empty string closes the current file
+/// and stops the output to a MEMVAR variable.</param>
+/// <param name="lAdditive">Append to an existing file.</param>
+/// <exclude />
+function __SetTextMergeTo(cFile as string, lAdditive as logic) as logic
+    FoxTextOut.TargetVar := null
+    if lAdditive .and. ! String.IsNullOrEmpty(cFile) .and. File(cFile)
+        if _TEXT != -1
+            FClose(IntPtr{_TEXT})
+            _TEXT := -1
+        endif
+        var hFile := XSharp.Core.Functions.FOpen(cFile, FO_READWRITE)
+        if FError() == 0
+            FSeek3(hFile, 0, FS_END)
+            _TEXT := hFile:ToInt64()
+            FoxTextOut.TextFileName := FoxTextOut.FullName(cFile)
+        endif
+        return _TEXT != -1
+    endif
+    return SetTextFile(cFile)
+
+/// <summary>Runtime support for SET TEXTMERGE ON | OFF &amp;cShow, where the macro gives SHOW, NOSHOW or nothing.</summary>
+/// <param name="nOnOff">1 = ON, 2 = OFF</param>
+/// <param name="cShow">"SHOW", "NOSHOW" or an empty string (SHOW/NOSHOW unchanged).</param>
+/// <exclude />
+function __SetTextMergeShow(nOnOff as long, cShow as string) as void
+    local nShow := 0 as long
+    switch AllTrim(cShow):ToUpperInvariant()
+    case "SHOW"
+        nShow := 1
+    case "NOSHOW"
+        nShow := 2
+    end switch
+    __SetTextMergeOptions(nOnOff, nShow)
+    return
+
+/// <summary>Runtime support for SET TEXTMERGE TO MEMVAR VarName [ADDITIVE].</summary>
+/// <param name="cVarName">The name of the variable (a LOCAL, PRIVATE or PUBLIC) that receives the textmerge output.</param>
+/// <param name="lAdditive">Keep the current contents of the variable.</param>
+/// <remarks>The output to the variable replaces the output to a file.</remarks>
+/// <exclude />
+[NeedsAccessToLocals(TRUE)];
+function __SetTextMergeToMemVar(cVarName as string, lAdditive as logic) as logic
+    SetTextFile("")
+    if cVarName:StartsWith("m.", StringComparison.OrdinalIgnoreCase)
+        cVarName := cVarName:Substring(2)
+    endif
+    FoxTextOut.TargetVar := cVarName
+    FoxTextOut.TargetText:Clear()
+    if lAdditive
+        local uValue := XSharp.MemVar.Get(cVarName) as usual
+        if IsString(uValue)
+            FoxTextOut.TargetText:Append((string) uValue)
+        endif
+    endif
+    FoxTextOut.UpdateTargetVar()
+    return true
 
 
 internal static class FoxTextOut
@@ -64,6 +140,28 @@ internal static class FoxTextOut
     static DeleteTabs   := false as logic
     static DeleteCR     := false as logic
     static DeleteLF     := false as logic
+    // SET TEXTMERGE NOSHOW
+    static SetNoShow    := false as logic
+    // SET TEXTMERGE TO <file>: the full name of the file, as SET("TEXTMERGE", 2) returns it (lower case, like VFP 9)
+    static TextFileName := "" as string
+    // SET TEXTMERGE TO MEMVAR: the name of the variable and its contents
+    static TargetVar    := null as string
+    static TargetText   := System.Text.StringBuilder{} as System.Text.StringBuilder
+    // The lines of a TEXT .. ENDTEXT block without TO
+    static TextLines    := System.Text.StringBuilder{} as System.Text.StringBuilder
+
+    static method FullName(cFile as string) as string
+        try
+            return System.IO.Path.GetFullPath(cFile):ToLowerInvariant()
+        catch
+            return cFile:ToLowerInvariant()
+        end try
+
+    static method UpdateTargetVar() as void
+        if TargetVar != null
+            XSharp.MemVar.Put(TargetVar, TargetText:ToString())
+        endif
+        return
 
 
     static method Init(lMerge as logic, lNoShow as logic, nFlags as long, uPreText as usual) as void
@@ -151,6 +249,9 @@ internal static class FoxTextOut
             result:AppendLine()
             cText := result:ToString()
         endif
+        if TargetVar != null .and. _and(Flags ,1) != 1
+            TargetText:Append(cText)
+        endif
         return cText
 
     static method MergeLine(cText as string) as string
@@ -233,12 +334,36 @@ function __TextInit(lMerge as logic, lNoShow as logic, nFlags as long, uPreText 
 function __TextLine(cText as string) as string
     return cText+CRLF
 
-[NeedsAccessToLocals(FALSE)];
+/// <summary>Collects a line of a TEXT .. ENDTEXT block without TO.</summary>
+/// <exclude />
+function __TextOutLine(cText as string) as logic
+    FoxTextOut.TextLines:Append(cText):Append(CRLF)
+    return true
+
+/// <summary>Writes a TEXT .. ENDTEXT block without TO to the textmerge output:
+/// the screen (unless NOSHOW), the file in _TEXT and the SET TEXTMERGE TO MEMVAR variable.</summary>
+/// <exclude />
+[NeedsAccessToLocals(TRUE)];
+function __TextOutEnd() as logic
+    var cText := FoxTextOut.TextLines:ToString()
+    FoxTextOut.TextLines:Clear()
+    if cText:EndsWith(CRLF)
+        cText := cText:Substring(0, cText:Length - 2)
+    endif
+    if FoxTextOut.SetNoShow
+        FoxTextOut.NoShow := true
+    endif
+    FoxTextOut.TextMerge(cText)
+    FoxTextOut.UpdateTargetVar()
+    return true
+
+[NeedsAccessToLocals(TRUE)];
 function __TextEnd(cString as string) as string
     cString := FoxTextOut.TextMerge(cString)
     if cString:EndsWith(e"\r\n\r\n")
         cString := cString:Substring(0, cString:Length-2)
     endif
+    FoxTextOut.UpdateTargetVar()
     return cString
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/textmerge/*" />

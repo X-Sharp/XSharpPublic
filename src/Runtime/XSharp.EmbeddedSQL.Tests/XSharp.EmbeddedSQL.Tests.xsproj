@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\Runtime.Sdk.props" />
+  <Import Project="..\TestSupport\RuntimeTests.props" />
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>XSharp.EmbeddedSQL.Tests</RootNamespace>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+    <Name>XSharp.EmbeddedSQL.Tests</Name>
+    <IncludePaths>$(MSBuildThisFileDirectory)..\..\Common;$(IncludePaths)</IncludePaths>
+    <StandardDefs>$(MSBuildThisFileDirectory)..\..\Common\XSharpDefs.xh</StandardDefs>
+    <XscEnvironment>INCLUDE=$(MSBuildThisFileDirectory)..\..\Common</XscEnvironment>
+    <UseSharedCompilation>false</UseSharedCompilation>
+    <NS>false</NS>
+    <CS>false</CS>
+    <INS>false</INS>
+    <Nostandarddefs>false</Nostandarddefs>
+    <Dialect>FoxPro</Dialect>
+    <Allowdot>True</Allowdot>
+    <NamedArgs>False</NamedArgs>
+    <MemVar>True</MemVar>
+    <Vo15>True</Vo15>
+    <AllowOldStyleAssignments>True</AllowOldStyleAssignments>
+    <Vo9>True</Vo9>
+    <Fox1>true</Fox1>
+    <InitLocals>true</InitLocals>
+    <AssemblyName>XSharp.EmbeddedSQL.Tests</AssemblyName>
+    <Undeclared>True</Undeclared>
+    <LB>True</LB>
+  </PropertyGroup>
+  <Import Project="..\TestSupport\FoxTests.props" />
+  <ItemGroup>
+    <None Update="Vfp9.tsv;Vfp9Dml.tsv" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'">
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <TreatWarningsAsErrors>False</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|AnyCPU'">
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <TreatWarningsAsErrors>False</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

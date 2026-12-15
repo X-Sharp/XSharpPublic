@@ -118,6 +118,7 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE METHOD ReadAt(position AS INT64, buffer AS BYTE[], offset AS LONG, length AS LONG) AS LONG
             LOCAL result AS LONG
             TRY
+                DbReadMetrics.Count(7) // physical read
                 _stream:Position := position
                 result := _stream:Read(buffer, offset, length)
             CATCH

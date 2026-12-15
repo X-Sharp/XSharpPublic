@@ -57,7 +57,9 @@ FUNCTION FErase(cFileName AS STRING, lError AS LOGIC) AS LOGIC
             XSharp.IO.File.ClearErrorState()
         ENDIF
         IF System.IO.File.Exists(cFileName)
-		    System.IO.File.Delete(cFileName)
+            IF !XSharp.RDD.JournalPreparation.DeleteStage(cFileName)
+                System.IO.File.Delete(cFileName)
+            ENDIF
 		    isDeleted := TRUE
         ELSEIF lError
             THROW FileNotFoundException { cFileName }

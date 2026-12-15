@@ -413,13 +413,6 @@ INTERNAL CLASS XSharp.VFP.SQLStatement IMPLEMENTS IDbConnectionClient
                 SELF:_lastException := e
                 SELF:_CloseReader()
                 SELF:_aSyncState := AsyncState.Exception
-                IF SELF:_oThread:ThreadState == System.Threading.ThreadState.Running
-				#ifdef NET5_0_OR_GREATER
-					SELF:_oThread:Interrupt()
-				#else
-                    SELF:_oThread:Abort()
-				#endif
-                ENDIF
                 SELF:_oThread := NULL
             END LOCK
         END TRY
@@ -482,7 +475,9 @@ INTERNAL CLASS XSharp.VFP.SQLStatement IMPLEMENTS IDbConnectionClient
             oDataTable:RowChanged += OnRowChanged
             oDataTable:Load(oDataReader)
             oDataTable:RowChanged -= OnRowChanged
-            IF ! SQLReflection.SetPropertyValue(oRDD,"DataTable",oDataTable)
+            IF oRDD IS IDataTableCursor VAR dtCursor
+                dtCursor:DataTable := oDataTable
+            ELSE
                 RuntimeState.LastRddError := Error{"Internal error: Could not locate the DataTable property of the SQL RDD"}
                 oRDD := NULL
             ENDIF
@@ -619,6 +614,7 @@ INTERNAL CLASS XSharp.VFP.SQLStatement IMPLEMENTS IDbConnectionClient
         VoDbUseArea(TRUE, "DBFVFP",cTemp,cCursorName,FALSE,FALSE)
         LOCAL oRDD AS IRdd
         oRDD := (IRdd) (Object) DbInfo(DbInfo.DBI_RDD_OBJECT)
+        oRDD:Info(DbInfo.DBI_ISTEMPORARY, TRUE)
         FOREACH VAR oT IN oTables
             FOREACH oRow AS DataRow IN oT:Rows
                 VAR oValues := SELF:Connection:Factory:GetMetaDataTableValues(oRow)
@@ -639,28 +635,29 @@ INTERNAL CLASS XSharp.VFP.SQLStatement IMPLEMENTS IDbConnectionClient
     METHOD GetColumnsFox(cTableName AS STRING, cCursorName AS STRING) AS LOGIC
         SELF:_oNetCommand:CommandText := "Select * from "+cTableName+" where 1 = 0"
         SELF:_CloseReader()
-        VAR oDataReader := SELF:_oNetCommand:ExecuteReader()
-        VAR oSchema := oDataReader:GetSchemaTable()
-        VAR aFieldNames := List<STRING>{}
-        VAR aStruct := ArrayNew(4)
-        aStruct[1] :={"FIELD_NAME", "C", 14,0}
-        aStruct[2] :={"FIELD_TYPE", "C", 1,0}
-        aStruct[3] :={"FIELD_LEN", "N", 3,0}
-        aStruct[4] :={"FIELD_DEC", "N", 3,0}
-        VAR cTemp := System.IO.Path.GetTempFileName()
-        DbCreate(cTemp, aStruct, "DBFVFP")
-        VoDbUseArea(TRUE, "DBFVFPSQL",cTemp,cCursorName,FALSE,FALSE)
-        LOCAL oRDD AS IRdd
-        oRDD := (IRdd) (Object) DbInfo(DbInfo.DBI_RDD_OBJECT)
-        FOREACH schemaRow AS DataRow IN oSchema:Rows
-            VAR fieldInfo    := SQLHelpers.GetColumnInfoFromSchemaRow(schemaRow, aFieldNames)
-            oRDD:Append(TRUE)
-            oRDD:PutValue(1, fieldInfo:Name)
-            oRDD:PutValue(2, Left(fieldInfo:FieldTypeStr,1))
-            oRDD:PutValue(3, fieldInfo:Length)
-            oRDD:PutValue(4, fieldInfo:Decimals)
-            oRDD:GoCold()
-        NEXT
+        BEGIN USING VAR oDataReader := SELF:_oNetCommand:ExecuteReader()
+            VAR oSchema := oDataReader:GetSchemaTable()
+            VAR aFieldNames := List<STRING>{}
+            VAR aStruct := ArrayNew(4)
+            aStruct[1] :={"FIELD_NAME", "C", 14,0}
+            aStruct[2] :={"FIELD_TYPE", "C", 1,0}
+            aStruct[3] :={"FIELD_LEN", "N", 3,0}
+            aStruct[4] :={"FIELD_DEC", "N", 3,0}
+            VAR cTemp := System.IO.Path.GetTempFileName()
+            DbCreate(cTemp, aStruct, "DBFVFP")
+            VoDbUseArea(TRUE, "DBFVFPSQL",cTemp,cCursorName,FALSE,FALSE)
+            LOCAL oRDD AS IRdd
+            oRDD := (IRdd) (Object) DbInfo(DbInfo.DBI_RDD_OBJECT)
+            FOREACH schemaRow AS DataRow IN oSchema:Rows
+                VAR fieldInfo    := SQLHelpers.GetColumnInfoFromSchemaRow(schemaRow, aFieldNames)
+                oRDD:Append(TRUE)
+                oRDD:PutValue(1, fieldInfo:Name)
+                oRDD:PutValue(2, Left(fieldInfo:FieldTypeStr,1))
+                oRDD:PutValue(3, fieldInfo:Length)
+                oRDD:PutValue(4, fieldInfo:Decimals)
+                oRDD:GoCold()
+            NEXT
+        END USING
         RETURN TRUE
 
     METHOD GetColumnsNative(cTableName AS STRING, cCursorName AS STRING) AS LOGIC
@@ -698,6 +695,7 @@ INTERNAL CLASS XSharp.VFP.SQLStatement IMPLEMENTS IDbConnectionClient
         VoDbUseArea(TRUE, "DBFVFP",cTemp,cCursorName,FALSE,FALSE)
         LOCAL oRDD AS IRdd
         oRDD := (IRdd) (Object) DbInfo(DbInfo.DBI_RDD_OBJECT)
+        oRDD:Info(DbInfo.DBI_ISTEMPORARY, TRUE)
         FOREACH oRow AS DataRow IN oTable:Rows
             oRDD:Append(TRUE)
             VAR oValues := SELF:Connection:Factory:GetMetaDataColumnValues(oRow)

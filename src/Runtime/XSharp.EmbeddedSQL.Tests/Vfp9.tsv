@@ -1,0 +1,104 @@
+v2 Visual FoxPro 09.00.0000.7423 for Windows CP1252 ENGINE90 EXACT OFF
+OFF	select sum(cashval+cashval) as val from samples into cursor actual readwrite	1|Y:8:4|0.000600000000
+OFF	select avg(cashval+cashval) as val from samples into cursor actual readwrite	1|Y:8:4|0.000200000000
+OFF	select sum(cashval*id) as val from samples into cursor actual readwrite	1|Y:8:4|-1.233100000000
+OFF	select sum(id+id) as val from samples into cursor actual readwrite	1|N:16:0|30.000000000000
+OFF	select avg(id+id) as val from samples into cursor actual readwrite	1|N:16:2|6.000000000000
+OFF	select sum(amount*id) as val from samples into cursor actual readwrite	1|N:20:2|9.000000000000
+OFF	select sum(amount+amount) as val from samples into cursor actual readwrite	1|N:16:2|5.120000000000
+OFF	select sum(1) as val from samples into cursor actual readwrite	1|N:16:0|5.000000000000
+OFF	select avg(1) as val from samples into cursor actual readwrite	1|N:16:2|1.000000000000
+OFF	select sum(amt) as val from precisionrows into cursor actual readwrite	1|N:20:4|0.000000000000
+OFF	select avg(amt) as val from precisionrows into cursor actual readwrite	1|N:20:4|0.000000000000
+OFF	select avg(price) as val from precisionrows where id<3 into cursor actual readwrite	1|Y:8:4|1.000100000000
+OFF	select avg(price) as val from precisionrows where id>3 into cursor actual readwrite	1|Y:8:4|-1.000100000000
+OFF	select avg(id)+0.0 as val from precisionrows where id<3 into cursor actual readwrite	1|N:12:1|1.500000000000
+OFF	select avg(id) as val from precisionrows where id<3 into cursor actual readwrite	1|I:4:0|1.000000000000
+OFF	select sum(price) as val from precisionrows into cursor actual readwrite	1|Y:8:4|0.000000000000
+OFF	select avg(distinct price) as val from precisionrows into cursor actual readwrite	1|Y:8:4|0.000000000000
+OFF	select round(amount,0) as val from samples order by id into cursor actual readwrite	5|N:11:0|1.000000000000|-1.000000000000|NULL|3.000000000000|0.000000000000
+OFF	select round(amount,2) as val from samples order by id into cursor actual readwrite	5|N:11:2|1.250000000000|-1.250000000000|NULL|2.550000000000|0.010000000000
+OFF	select sum(amount+id) as val from samples into cursor actual readwrite	1|N:16:2|14.560000000000
+OFF	select avg(amount+id) as val from samples into cursor actual readwrite	1|N:16:2|3.640000000000
+OFF	select id from samples where txt = "AB" order by id into cursor actual readwrite	3|I:4:0|1.000000000000|2.000000000000|4.000000000000
+OFF	select id from samples where txt == "AB" order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
+OFF	select id from samples where txt = "ab" order by id into cursor actual readwrite	1|I:4:0|3.000000000000
+OFF	select id from samples where txt = chr(233) order by id into cursor actual readwrite	1|I:4:0|5.000000000000
+OFF	select id from samples where txt > "AB" order by id into cursor actual readwrite	2|I:4:0|3.000000000000|5.000000000000
+OFF	select distinct txt from samples order by txt into cursor actual readwrite	4|C:4:0|41422020|41424320|61622020|E9202020
+OFF	select count(*) as val from samples group by txt order by val into cursor actual readwrite	4|N:10:0|1.000000000000|1.000000000000|1.000000000000|2.000000000000
+OFF	select a.id as val from samples a join samples b on a.txt=b.txt order by val into cursor actual readwrite	7|I:4:0|1.000000000000|1.000000000000|2.000000000000|3.000000000000|4.000000000000|4.000000000000|5.000000000000
+OFF	select round(amount,1) as val from samples order by id into cursor actual readwrite	5|N:11:1|1.300000000000|-1.300000000000|NULL|2.600000000000|0.000000000000
+OFF	select amount+id as val from samples order by id into cursor actual readwrite	5|N:14:2|2.250000000000|0.750000000000|NULL|6.550000000000|5.010000000000
+OFF	select cashval+cashval as val from samples order by id into cursor actual readwrite	5|Y:8:4|2.469000000000|-2.469000000000|NULL|0.000200000000|0.000400000000
+OFF	select cast(amount as i) as val from samples order by id into cursor actual readwrite	5|I:4:0|1.000000000000|-1.000000000000|NULL|2.000000000000|0.000000000000
+OFF	select cast(amount as i not null) as val from samples order by id into cursor actual readwrite	ERR2159
+OFF	select id from samples where amount is null into cursor actual readwrite	1|I:4:0|3.000000000000
+OFF	select avg(id) as val from samples where id<3 into cursor actual readwrite	1|I:4:0|1.000000000000
+OFF	select sum(distinct amount) as val from samples into cursor actual readwrite	1|N:16:2|2.560000000000
+OFF	select 1/0 as val from samples where id=1 into cursor actual readwrite	1|N:6:4|******************************
+OFF	select cast(2147483648 as i) as val from samples where id=1 into cursor actual readwrite	1|I:4:0|******************************
+OFF	select cast(amount as b(4)) as val from samples order by id into cursor actual readwrite	5|B:8:4|1.250000000000|-1.250000000000|NULL|2.550000000000|0.010000000000
+OFF	select cast(amount as f(10,2)) as val from samples order by id into cursor actual readwrite	5|F:10:2|1.250000000000|-1.250000000000|NULL|2.550000000000|0.010000000000
+OFF	select sum(amount) as val from samples group by txt having count(*)>1 into cursor actual readwrite	1|N:16:2|3.800000000000
+OFF	select avg(amount) as val from samples where id>3 into cursor actual readwrite	1|N:16:2|1.280000000000
+OFF	select sum(whole) as val from samples into cursor actual readwrite	1|N:16:0|15.000000000000
+OFF	select avg(whole) as val from samples where id<3 into cursor actual readwrite	1|N:16:2|1.500000000000
+OFF	select sum(realval) as val from samples into cursor actual readwrite	1|F:16:2|16.250000000000
+OFF	select avg(realval) as val from samples into cursor actual readwrite	1|F:16:2|3.250000000000
+OFF	select avg(dblval) as val from samples into cursor actual readwrite	1|B:8:4|3.125000000000
+OFF	select sum(dblval) as val from samples into cursor actual readwrite	1|B:8:4|15.625000000000
+OFF	select id from samples where txt <> "ABC" order by id into cursor actual readwrite	4|I:4:0|1.000000000000|3.000000000000|4.000000000000|5.000000000000
+OFF	select id from samples where txt <= "AB" order by id into cursor actual readwrite	3|I:4:0|1.000000000000|2.000000000000|4.000000000000
+OFF	select sum(amount) as val from samples into cursor actual readwrite	1|N:16:2|2.560000000000
+OFF	select sum(amount) as val from samples where id<0 into cursor actual readwrite	1|N:16:2|NULL
+OFF	select sum(amount) as val from samples where amount is null into cursor actual readwrite	1|N:16:2|NULL
+OFF	select avg(amount) as val from samples into cursor actual readwrite	1|N:16:2|0.640000000000
+OFF	select avg(amount) as val from samples where id<0 into cursor actual readwrite	1|N:16:2|NULL
+OFF	select avg(amount) as val from samples where amount is null into cursor actual readwrite	1|N:16:2|NULL
+OFF	select sum(cashval) as val from samples into cursor actual readwrite	1|Y:8:4|0.000300000000
+OFF	select sum(cashval) as val from samples where id<0 into cursor actual readwrite	1|Y:8:4|NULL
+OFF	select sum(cashval) as val from samples where amount is null into cursor actual readwrite	1|Y:8:4|NULL
+OFF	select avg(cashval) as val from samples into cursor actual readwrite	1|Y:8:4|0.000100000000
+OFF	select avg(cashval) as val from samples where id<0 into cursor actual readwrite	1|Y:8:4|NULL
+OFF	select avg(cashval) as val from samples where amount is null into cursor actual readwrite	1|Y:8:4|NULL
+OFF	select min(amount) as val from samples into cursor actual readwrite	1|N:10:2|-1.250000000000
+OFF	select min(amount) as val from samples where id<0 into cursor actual readwrite	1|N:10:2|NULL
+OFF	select min(amount) as val from samples where amount is null into cursor actual readwrite	1|N:10:2|NULL
+OFF	select max(amount) as val from samples into cursor actual readwrite	1|N:10:2|2.550000000000
+OFF	select max(amount) as val from samples where id<0 into cursor actual readwrite	1|N:10:2|NULL
+OFF	select max(amount) as val from samples where amount is null into cursor actual readwrite	1|N:10:2|NULL
+OFF	select count(amount) as val from samples into cursor actual readwrite	1|N:10:0|4.000000000000
+OFF	select count(amount) as val from samples where id<0 into cursor actual readwrite	1|N:10:0|0.000000000000
+OFF	select count(amount) as val from samples where amount is null into cursor actual readwrite	1|N:10:0|0.000000000000
+OFF	select count(*) as val from samples into cursor actual readwrite	1|N:10:0|5.000000000000
+OFF	select count(*) as val from samples where id<0 into cursor actual readwrite	1|N:10:0|0.000000000000
+OFF	select count(*) as val from samples where amount is null into cursor actual readwrite	1|N:10:0|1.000000000000
+OFF	select sum(id) as val from samples into cursor actual readwrite	1|I:4:0|15.000000000000
+OFF	select sum(id) as val from samples where id<0 into cursor actual readwrite	1|I:4:0|NULL
+OFF	select sum(id) as val from samples where amount is null into cursor actual readwrite	1|I:4:0|3.000000000000
+OFF	select avg(id) as val from samples into cursor actual readwrite	1|I:4:0|3.000000000000
+OFF	select avg(id) as val from samples where id<0 into cursor actual readwrite	1|I:4:0|NULL
+OFF	select avg(id) as val from samples where amount is null into cursor actual readwrite	1|I:4:0|3.000000000000
+ON	select id from samples where txt = "AB" order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
+ON	select id from samples where txt == "AB" order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
+ON	select id from samples where txt = "ab" order by id into cursor actual readwrite	1|I:4:0|3.000000000000
+ON	select id from samples where txt = chr(233) order by id into cursor actual readwrite	1|I:4:0|5.000000000000
+ON	select id from samples where txt > "AB" order by id into cursor actual readwrite	3|I:4:0|2.000000000000|3.000000000000|5.000000000000
+ON	select distinct txt from samples order by txt into cursor actual readwrite	4|C:4:0|41422020|41424320|61622020|E9202020
+ON	select count(*) as val from samples group by txt order by val into cursor actual readwrite	4|N:10:0|1.000000000000|1.000000000000|1.000000000000|2.000000000000
+ON	select a.id as val from samples a join samples b on a.txt=b.txt order by val into cursor actual readwrite	7|I:4:0|1.000000000000|1.000000000000|2.000000000000|3.000000000000|4.000000000000|4.000000000000|5.000000000000
+ON	select sum(amount) as val from samples group by txt having count(*)>1 into cursor actual readwrite	1|N:16:2|3.800000000000
+ON	select id from samples where txt <> "ABC" order by id into cursor actual readwrite	4|I:4:0|1.000000000000|3.000000000000|4.000000000000|5.000000000000
+ON	select id from samples where txt <= "AB" order by id into cursor actual readwrite	2|I:4:0|1.000000000000|4.000000000000
+GENERAL	select id from samples where txt = "AB" order by id into cursor actual readwrite	4|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000
+GENERAL	select id from samples where txt == "AB" order by id into cursor actual readwrite	3|I:4:0|1.000000000000|3.000000000000|4.000000000000
+GENERAL	select id from samples where txt = "ab" order by id into cursor actual readwrite	4|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000
+GENERAL	select id from samples where txt = chr(233) order by id into cursor actual readwrite	1|I:4:0|5.000000000000
+GENERAL	select id from samples where txt > "AB" order by id into cursor actual readwrite	1|I:4:0|5.000000000000
+GENERAL	select distinct txt from samples order by txt into cursor actual readwrite	3|C:4:0|41422020|41424320|E9202020
+GENERAL	select count(*) as val from samples group by txt order by val into cursor actual readwrite	3|N:10:0|1.000000000000|1.000000000000|3.000000000000
+GENERAL	select a.id as val from samples a join samples b on a.txt=b.txt order by val into cursor actual readwrite	11|I:4:0|1.000000000000|1.000000000000|1.000000000000|2.000000000000|3.000000000000|3.000000000000|3.000000000000|4.000000000000|4.000000000000|4.000000000000|5.000000000000
+GENERAL	select sum(amount) as val from samples group by txt having count(*)>1 into cursor actual readwrite	1|N:16:2|3.800000000000
+GENERAL	select id from samples where txt <> "ABC" order by id into cursor actual readwrite	4|I:4:0|1.000000000000|3.000000000000|4.000000000000|5.000000000000
+GENERAL	select id from samples where txt <= "AB" order by id into cursor actual readwrite	4|I:4:0|1.000000000000|2.000000000000|3.000000000000|4.000000000000

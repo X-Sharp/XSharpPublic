@@ -278,12 +278,6 @@ FUNCTION ADir(ArrayName AS USUAL, cFileSkeleton := "" AS STRING, cAttribute := "
                 ((ARRAY)ArrayName)[i] := aFile
             NEXT
         ENDIF
-    ELSE
-        IF ArrayName IS __FoxArray VAR foxArray
-            foxArray:ReDim(0, 0)
-        ELSEIF ArrayName IS ARRAY VAR arr
-            XSharp.RT.Functions.ASize(arr, 0)
-        ENDIF
     ENDIF
 
     RETURN (INT) nFiles
@@ -389,6 +383,51 @@ FUNCTION AnsiToOem(cAnsiString AS STRING) AS STRING
 [FoxProFunction("SET", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Set(cSETCommand, newValue) AS USUAL CLIPPER
     IF PCount() > 1
+        // In VFP the 2nd parameter is a number that selects what to read: SET() never changes a setting
+        LOCAL uResult AS USUAL
+        IF IsString(cSETCommand) .AND. IsNumeric(newValue) .AND. __VfpSetMode((STRING) cSETCommand, (LONG) newValue, OUT uResult)
+            RETURN uResult
+        ENDIF
         RETURN XSharp.RT.Functions.Set(cSETCommand, newValue)
     ENDIF
     RETURN XSharp.RT.Functions.Set(cSETCommand)
+
+/// <summary>VFP SET(cSETCommand, nMode) for the settings whose modes are supported (values as in VFP 9):
+/// TEXTMERGE: 1 = the delimiters, 2 = the file of SET TEXTMERGE TO, 3 = "SHOW" or "NOSHOW";
+/// PRINTER: 1 = the file of SET PRINTER TO, 2 = the Windows default printer, 3 = the VFP default printer;
+/// NOTIFY: "ON" (SET NOTIFY is not supported, VFP's default is returned).</summary>
+/// <returns>FALSE when the setting has no supported modes: SET() then works as before.</returns>
+/// <exclude />
+FUNCTION __VfpSetMode(cSETCommand AS STRING, nMode AS LONG, uResult OUT USUAL) AS LOGIC
+    uResult := NIL
+    SWITCH cSETCommand:Trim():ToUpperInvariant()
+    CASE "TEXTMERGE"
+        SWITCH nMode
+        CASE 1
+            VAR aDelim := SetTextMergeDelimiters()
+            uResult := aDelim[1] + aDelim[2]
+        CASE 2
+            uResult := FoxTextOut.TextFileName
+        CASE 3
+            uResult := IIF(FoxTextOut.SetNoShow, "NOSHOW", "SHOW")
+        OTHERWISE
+            THROW Error.ArgumentError(__FUNCTION__, nameof(nMode), "Invalid mode for SET(" + cSETCommand + ")", 2, {nMode})
+        END SWITCH
+    CASE "PRINTER"
+        SWITCH nMode
+        CASE 1
+            LOCAL cFile := XSharp.RT.Functions.Set(Set.PrintFile) AS USUAL
+            uResult := IIF(IsString(cFile), Upper((STRING) cFile), "")
+        CASE 2
+        CASE 3
+            // SET PRINTER TO NAME is not supported, so the VFP default printer is the Windows default printer
+            uResult := Upper(Win32.GetDefaultPrinterName())
+        OTHERWISE
+            THROW Error.ArgumentError(__FUNCTION__, nameof(nMode), "Invalid mode for SET(" + cSETCommand + ")", 2, {nMode})
+        END SWITCH
+    CASE "NOTIFY"
+        uResult := "ON"
+    OTHERWISE
+        RETURN FALSE
+    END SWITCH
+    RETURN TRUE

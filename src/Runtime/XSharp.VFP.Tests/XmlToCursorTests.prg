@@ -194,7 +194,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             SELF:Close("dst")
             Assert.Equal(2, (INT) XmlToCursor(cXml, "dst", 0))
             Assert.Equal("CCHAR C(10,0) NNUM N(8,2) LLOG L(1,0) DDATE D(8,0) TTIME T(8,0) " + ;
-                "YCUR N(20,4) IINT I(4,0) MMEMO M(4,0) BDBL B(8,0)", SELF:Stru("dst"))
+                "YCUR N(20,4) IINT I(4,0) MMEMO M(4,0) BDBL B(8,8)", SELF:Stru("dst"))
             SELF:Close("dst")
         END METHOD
 
@@ -205,6 +205,9 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             XmlToCursor(cXml, "dst", 2048)
             DbSelectArea("dst")
             Assert.Equal("Y", DbFieldInfo(DBS_TYPE, FieldPos("ycur")))
+            Assert.Equal(4, (INT)DbFieldInfo(DBS_DEC, FieldPos("ycur")))
+            Assert.Equal(8, (INT)DbFieldInfo(DBS_DEC, FieldPos("bdbl")))
+            Assert.Equal(3.142, (REAL8) dst->bdbl, 3)
             SELF:Close("dst")
         END METHOD
 

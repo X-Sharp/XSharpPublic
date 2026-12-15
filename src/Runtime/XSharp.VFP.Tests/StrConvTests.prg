@@ -69,5 +69,34 @@ begin namespace XSharp.VFP.Tests
 
 
         end method
+
+        [Fact, Trait("Category", "StrConv")];
+        method UnicodeByteStringTests() as void
+            // Expected values from VFP 9: STRCONV(x,5) returns the UTF-16 bytes, one character per byte
+            var cUni := StrConv("{AB}", 5)
+            Assert.Equal(8, (int) Len(cUni))
+            Assert.Equal(e"{\0A\0B\0}\0", (string) cUni)
+            Assert.Equal("{AB}", StrConv(cUni, 6))
+            // Round trip, also for characters outside the Windows code page
+            Assert.Equal("Pará Ω €", StrConv(StrConv("Pará Ω €", 5), 6))
+            // A binary argument of mode 6 holds UTF-16 bytes too
+            Assert.Equal("AB", StrConv((binary) <byte>{0x41, 0, 0x42, 0}, 6))
+            // X#: a binary argument of mode 5 holds text in the code page, and becomes text
+            Assert.Equal("AB", StrConv((binary) <byte>{0x41, 0x42}, 5))
+            // As in VFP, LEN() of a binary is its number of bytes
+            local uBin := (binary) <byte>{1, 2, 3} as usual
+            Assert.Equal(3, (int) Len(uBin))
+        end method
+
+        [Fact, Trait("Category", "StrConv")];
+        method ByteStringsSurviveTheWindowsCodePage() as void
+            // Byte strings use one character per byte, decoded with the Windows code page: all byte values must survive
+            var aBytes := byte[]{256}
+            for var i := 1 to 256
+                aBytes[i] := (byte) (i - 1)
+            next
+            var enc := Encoding.GetEncoding(XSharp.RuntimeState.WinCodePage)
+            Assert.Equal(aBytes, enc:GetBytes(enc:GetString(aBytes)))
+        end method
     end class
 end namespace

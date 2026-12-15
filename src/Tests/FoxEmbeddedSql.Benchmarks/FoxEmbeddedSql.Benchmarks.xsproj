@@ -3,10 +3,12 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <RootNamespace>FoxEmbeddedSql.Benchmarks</RootNamespace>
-    <TargetFramework>net47</TargetFramework>
+    <TargetFrameworks>net47;net8.0</TargetFrameworks>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
     <Name>FoxEmbeddedSql.Benchmarks</Name>
     <IncludePaths>$(MSBuildThisFileDirectory)..\..\Common;$(IncludePaths)</IncludePaths>
+    <StandardDefs>$(MSBuildThisFileDirectory)..\..\Common\XSharpDefs.xh</StandardDefs>
+    <XscEnvironment>INCLUDE=$(MSBuildThisFileDirectory)..\..\Common</XscEnvironment>
     <Dialect>FoxPro</Dialect>
     <Allowdot>True</Allowdot>
     <NamedArgs>False</NamedArgs>
@@ -21,6 +23,7 @@
     <LB>True</LB>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\FoxEmbeddedSql.TransactionWorker\FoxEmbeddedSql.TransactionWorker.xsproj" />
     <ProjectReference Include="..\..\Runtime\MacroCompiler\XSharp.MacroCompiler.csproj" />
     <ProjectReference Include="..\..\Runtime\XSharp.Core\XSharp.Core.xsproj" />
     <ProjectReference Include="..\..\Runtime\XSharp.Data\XSharp.Data.xsproj" />
@@ -29,8 +32,9 @@
     <ProjectReference Include="..\..\Runtime\XSharp.VFP\XSharp.VFP.xsproj" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="..\FoxEmbeddedSql.Tests\SqlDiagnostics.prg" Link="SqlDiagnostics.prg" />
-    <Compile Include="..\FoxEmbeddedSql.Tests\EmbeddedSqlScope.prg" Link="EmbeddedSqlScope.prg" />
+    <Compile Include="..\..\Runtime\TestSupport\TransactionWorker.prg" Link="TransactionWorker.prg" />
+    <Compile Include="..\..\Runtime\XSharp.EmbeddedSQL.Tests\SqlDiagnostics.prg" Link="SqlDiagnostics.prg" />
+    <Compile Include="..\..\Runtime\TestSupport\EmbeddedSqlScope.prg" Link="EmbeddedSqlScope.prg" />
   </ItemGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'">
     <PlatformTarget>AnyCPU</PlatformTarget>

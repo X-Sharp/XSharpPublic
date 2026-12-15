@@ -74,6 +74,12 @@ You can change that via an exporter setting:
 The generated code contains a Start() Function, which is the Startup Object of the generated application.
 If you are also using a Start() Function in your VFP Code, you will have to rename it after export.  
 
+#### _SCREEN, _VFP and _MSYSMENU
+These VFP system variables are `GLOBAL`s of the X# runtime (`XSharp.VFP.UI`), assigned by the generated `Start()`
+function, so the main program and the exported class libraries share them. A project exported with an older version
+of VFPXPorter declares its own `GLOBAL _Screen`, `_vfp` and `_MSYSMENU` in `VFPStart.prg`: remove those lines (or
+export again), otherwise the libraries see `NULL`.
+
 #### Init() Method
 With VFP, the Init() method is called when an object is created.  
 With X#, calling the Constructor() of a class (with the MyClass\{} syntax), won't automatically called the Init() Method.  
@@ -148,6 +154,83 @@ That's why *ShowInTaskBar* appears in the rules as *ShowInTaskbar*. (Note the lo
 >~~~~
 >During export, the **This** will be turned to **ThisObject**, the parent 
 >
+
+#### User-defined properties and `_access` / `_assign` methods
+
+Each user-defined property of a class is exported as an X# `PROPERTY` with a storage field named `__<property>`:
+
+```xsharp
+PROTECTED __appname AS USUAL
+PUBLIC PROPERTY appname AS USUAL GET SELF:__appname SET SELF:appname_vfpassign( value )
+```
+
+- The property and its storage are always `USUAL`, whatever the default value: a VFP property can hold any type
+  (a property defaulting to `.F.` often holds an object later, a number can exceed the `LONG` range).
+- A VFP `<property>_access` / `<property>_assign` method is exported as `<property>_vfpaccess` / `<property>_vfpassign`,
+  and the property calls it. (The X# FoxPro dialect only strips these suffixes, which creates a method with the
+  same name as the property.)
+- Inside these two methods, `This.<property>` is the storage field, as in VFP.
+- Class defaults are written to the storage field: as in VFP, they do not call the `_assign` method.
+- VFP stores a default as text: a value that is not a number, a logical, `.NULL.`, a `{date}`, an `(expression)`
+  or an already delimited string is a character value and is exported quoted (`GDI+ FFC Library` -> `"GDI+ FFC Library"`).
+  An empty value becomes `""`.
+- Exported projects use `/vo3`, so properties are virtual: a subclass with an `_access`/`_assign` method for an
+  inherited property overrides it.
+- Native properties of `ReportListener` (`QuietMode`, `OutputType`, `ListenerType`, …) are handled the same way: the
+  first exported class with an `_access`/`_assign` for one declares its storage, its subclasses override the property.
+- Not handled: `_access`/`_assign` methods of the native properties of other classes (`Caption`, …): they are exported
+  but not called, and the log has a Warning. Arrays (`DIMENSION`) stay fields.
+
+#### VFP commands handled by VFPCmd.xh
+
+- `ERROR nError [, cText]` and `ERROR cText` throw a `XSharp.VFP.UI.VFPErrorException` (`VFPError.prg`, copied into the
+  project): `ErrorNo` is the VFP error number (1098 for a text), `Message` and `Details` are filled in. A variable named
+  `error` is not affected.
+- `CAST( x AS O )`: the X# `CAST` rule does not list the Object type; a temporary rule turns it into `(OBJECT) x`.
+  The other `CAST` types are handled by X# itself.
+
+#### Typed declarations
+
+In `LPARAMETERS`, `PARAMETERS`, `LOCAL` and `PUBLIC`, types (`AS Integer`, `AS Number`, `AS String`, `AS Logical`,
+`AS Object [OF lib]`, `AS Array`…, and class or COM names: `AS Form`, `AS Brush`, `AS MSXML2.DOMDocument`) are only
+IntelliSense hints in VFP: nothing is checked and an omitted parameter is `.F.`. X# would enforce them (an omitted `INT`
+parameter is `0`, an object parameter must have that class) or not know them (VFP type names, VFP class names, COM
+interfaces), so the exporter writes `AS USUAL` instead.
+
+#### DLL functions (DECLARE ... IN)
+
+VFP declares DLL functions with a `DECLARE ... IN` statement that runs inside the code. X# only accepts `DECLARE` at
+file level, cannot pass an untyped variable by reference (`f(@n)`) to a typed parameter, and marshals strings as text
+where VFP passes their bytes. So the exporter:
+
+- comments the statements out in the code (`//DLL DECLARE ...`);
+- writes one `<Project>.DllDeclarations.prg` per project with, for each function used by that project, a
+  `DECLARE ... AS __dll_<Name>` and an `INTERNAL FUNCTION <Name>(...) AS USUAL CLIPPER` wrapper with the VFP name (or its
+  `AS` alias). The wrapper converts the arguments like VFP, passes strings as bytes (Windows code page, binary buffers
+  survive) and copies the values passed with `@` back (`VFPDll.prg`, copied into the project);
+- finds the real DLL and entry point when exporting, as VFP does when the statement runs: `WIN32API` means kernel32,
+  gdi32, user32, mpr and advapi32, and the `A` (ANSI) entry point is used when the name has none (`CreateIC` ->
+  `CreateICA`). A function not found on the export machine is kept as written, with a warning in the log;
+- merges a function declared several times: a parameter is by reference if any declaration passes it with `@`; other
+  differences keep the first declaration, with a warning.
+
+A `string @` parameter gets the whole buffer back, with the length of the string that was passed, as in VFP.
+A string argument ends with two zero bytes, and a binary (`Q`) argument is passed as its bytes, so the Unicode
+(`...W`) Windows functions work as in VFP: `STRCONV(x, 5)` returns the UTF-16 bytes of the text, one character per
+byte, and `STRCONV(x, 6)` turns such bytes back into text.
+
+#### Non-visual classes (Custom, ReportListener)
+
+Classes based on `Custom` or `ReportListener` inherit `XSharp.VFP.Custom` (directly, or through
+`XSharp.VFP.UI.ReportListener`), as in VFP:
+
+- `Init`, `Destroy`, `Error` and, for a ReportListener, its events (`LoadReport`, `BeforeReport`, `BeforeBand`, `Render`,
+  `EvaluateContents`, …) keep their VFP name and override the runtime's virtual methods; `DODEFAULT()` calls the parent's.
+- The constructor of the runtime class calls `Init()` with the creation parameters, after the property defaults
+  (assigned in `_InitProperties()`).
+- `Destroy()` is not called when the last reference is released, as in VFP: .NET calls it later, from the garbage
+  collector's finalizer thread. It is not called when the program ends, and an error in it is ignored. Code that must
+  run at a given moment (closing a file, freeing a handle) should be called explicitly.
 
 #### Array access
 In X#, array elements are accessed using brackets [].  

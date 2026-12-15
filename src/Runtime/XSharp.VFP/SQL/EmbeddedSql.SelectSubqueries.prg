@@ -26,6 +26,7 @@ END ENUM
 INTERNAL CLASS SqlSubqueryCursorExecution
     INTERNAL Query AS FoxSelectContext
     INTERNAL Alias AS STRING
+    PRIVATE _cursor AS SqlOwnedCursor
     PRIVATE _previousTarget AS STRING
     PRIVATE _areaScope AS SqlWorkAreaScope
     PRIVATE _outerScope AS SqlCorrelationScope
@@ -41,12 +42,19 @@ INTERNAL CLASS SqlSubqueryCursorExecution
 
     INTERNAL METHOD Execute(existsOnly := FALSE AS LOGIC) AS VOID
         FoxEmbeddedSQL.ExecuteSelect(SELF:Query, NULL, existsOnly, SELF:_outerScope)
+        VAR result := SqlWorkarea.TryGetRdd(SELF:Alias)
+        IF result != NULL
+            SELF:_cursor := SqlOwnedCursor{result}
+        ENDIF
         RETURN
 
     INTERNAL METHOD Dispose() AS VOID
         SELF:Query:TargetCursor := SELF:_previousTarget
-        SqlTableFiles.CloseAndDeleteCursor(SELF:Alias)
-        SELF:_areaScope:Restore()
+        TRY
+            SELF:_cursor:Close()
+        FINALLY
+            SELF:_areaScope:Restore()
+        END TRY
         RETURN
 END CLASS
 
@@ -239,11 +247,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             SqlWorkarea.SelectAreaFast(scalarRdd:Area)
             result:ResultFieldDefinition := ReadSqlField(scalarRdd, 1)
-            scalarRdd:GoTop()
+            SqlWorkarea.GoTopChecked(scalarRdd)
             result:Value := NULL
             IF !scalarRdd:EoF
                 result:Value := USUAL{scalarRdd:GetValue(1)}
-                scalarRdd:Skip(1)
+                SqlWorkarea.SkipChecked(scalarRdd, 1)
                 IF !scalarRdd:EoF
                     THROW Error{"Scalar subquery returned more than one record"}
                 ENDIF
@@ -312,7 +320,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF existsRdd == NULL
                 THROW Error{"EXISTS subquery did not produce a result cursor"}
             ENDIF
-            existsRdd:GoTop()
+            SqlWorkarea.GoTopChecked(existsRdd)
             result:HasRows := !existsRdd:EoF
             result:IsPrepared := TRUE
         FINALLY
@@ -366,10 +374,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 THROW Error{shortKind + " subquery must return exactly one column"}
             ENDIF
             VAR values := List<USUAL>{}
-            cursorRdd:GoTop()
+            SqlWorkarea.GoTopChecked(cursorRdd)
             DO WHILE !cursorRdd:EoF
                 values:Add(USUAL{cursorRdd:GetValue(1)})
-                cursorRdd:Skip(1)
+                SqlWorkarea.SkipChecked(cursorRdd, 1)
             ENDDO
             result:Values := values
             result:IsPrepared := TRUE
@@ -388,7 +396,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN NULL
         ENDIF
         VAR areaScope := SqlWorkAreaScope.Capture()
-        LOCAL openedTables := List<STRING>{} AS List<STRING>
+        LOCAL openedTables := List<IRdd>{} AS List<IRdd>
         TRY
             IF !OpenScalarInferenceTables(query, openedTables)
                 RETURN NULL
@@ -412,17 +420,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             NEXT
             RETURN merged
         FINALLY
-            FOREACH VAR tableName IN openedTables
-                VAR rdd := SqlWorkarea.TryGetRdd(tableName)
-                IF rdd != NULL
-                    RuntimeState.Workareas:CloseArea(rdd:Area)
-                ENDIF
-            NEXT
-            areaScope:Restore()
+            TRY
+                SqlTableFiles.CloseSources(openedTables)
+            FINALLY
+                areaScope:Restore()
+            END TRY
         END TRY
 
     PRIVATE STATIC METHOD OpenScalarInferenceTables(query AS FoxSelectContext, ;
-        openedTables AS IList<STRING>) AS LOGIC
+        openedTables AS IList<IRdd>) AS LOGIC
         IF query == NULL
             RETURN TRUE
         ENDIF
@@ -432,10 +438,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     RETURN FALSE
                 ENDIF
             ELSEIF !Used(tableName)
-                IF !FoxEmbeddedSQL.OpenArea(tableName)
+                IF !SqlDatabaseAdapter.OpenTable(tableName, TRUE, OUT VAR actual, OUT VAR owned)
                     RETURN FALSE
                 ENDIF
-                openedTables:Add(tableName)
+                IF owned
+                    openedTables:Add(SqlWorkarea.GetRddRequired(actual, "scalar inference"))
+                ENDIF
             ENDIF
         NEXT
         RETURN TRUE

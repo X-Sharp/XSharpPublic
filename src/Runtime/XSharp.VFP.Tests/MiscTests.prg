@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -152,13 +152,14 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                     File.Delete(cPathFile)
                 ENDIF
                 IF Directory.Exists(cSubDir)
-                    Directory.Delete(cSubDir)
+                    System.IO.Directory.Delete(cSubDir)
                 ENDIF
             END TRY
         END METHOD
 
         [Fact, Trait("Category", "DBF")];
 		METHOD TestDBFFunction() AS VOID
+            SELECT 0    // a free work area; earlier tests may leave cursors open
             VAR cDbf := DBF()
             Assert.Equal("", cDbf)
         END METHOD
@@ -175,6 +176,38 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             CREATE CURSOR TestCursor (CUSTOMER C(15))
             VAR nSize := FSize("CUSTOMER", "TestCursor")
             Assert.Equal(15, nSize)
+        END METHOD
+
+        [Fact, Trait("Category", "DBF"), Trait("Suite", "EmbeddedSQL")];
+        METHOD AFieldsReadsRequestedArea() AS VOID
+            CREATE CURSOR field_source (id I AUTOINC NEXTVALUE 10 STEP 3, label C(12) NULL, data M NOCPTRANS)
+            CREATE CURSOR field_other (other I)
+            LOCAL ARRAY definitions[1]
+            Assert.Equal(3, (INT)AFields(definitions, "field_source"))
+            Assert.Equal("FIELD_OTHER", Alias():ToUpperInvariant())
+            Assert.Equal("I", (STRING)definitions[1, 2])
+            Assert.False((LOGIC)definitions[1, 6])
+            Assert.Equal(10, (INT)definitions[1, 17])
+            Assert.Equal(3, (INT)definitions[1, 18])
+            Assert.Equal("C", (STRING)definitions[2, 2])
+            Assert.True((LOGIC)definitions[2, 5])
+            Assert.True((LOGIC)definitions[3, 6])
+            USE IN field_other
+            USE IN field_source
+        END METHOD
+
+        [Fact, Trait("Category", "DBF")];
+        METHOD AFieldsNoCpTransMetadata() AS VOID
+            CREATE CURSOR field_flags (rawtxt C(10) NOCPTRANS, mm M NOCPTRANS, vb Q(8), bb W, vv V(12), num N(8,2))
+            LOCAL ARRAY definitions[1]
+            Assert.Equal(6, (INT)AFields(definitions))
+            Assert.Equal(18, (INT)ALen(definitions, 2))
+            FOR LOCAL row := 1 AS INT TO 6
+                Assert.Equal("CMQWVN":Substring(row - 1, 1), (STRING)definitions[row, 2])
+                Assert.Equal(row <= 2, (LOGIC)definitions[row, 6])
+                Assert.Equal(0, (INT)definitions[row, 18])
+            NEXT
+            USE IN field_flags
         END METHOD
 
         [Fact, Trait("Category", "DBF")];
@@ -213,57 +246,65 @@ BEGIN NAMESPACE XSharp.VFP.Tests
         METHOD TestVarTypeMissingVariable() AS VOID
             LOCAL cResult AS STRING
 
+            #pragma warnings (9073, off) // Deliberately unresolved variable
             cResult := __VfpVarType({ || SomeNonExistentVariable123 })
             Assert.Equal("U", cResult)
 
             cResult := __VfpVarType({ || SomeNonExistentVariable123 }, .T.)
+            #pragma warnings (9073, default)
             Assert.Equal("U", cResult)
         END METHOD
         #pragma options ("undeclared", default)
 
         [Fact];
         METHOD TestSetDefaultTo() AS VOID
-            VAR cOldDir := SET("DIRECTORY")
+            VAR cOldDir := Directory.GetCurrentDirectory()
+            TRY
 
-            LOCAL cTest AS STRING
+                LOCAL cTest AS STRING
 
-            SET DEFAULT TO "C"
-            cTest := SET("DEFAULT")
-            Assert.True(cTest:StartsWith("C:", StringComparison.OrdinalIgnoreCase))
+                SET DEFAULT TO "C"
+                cTest := SET("DEFAULT")
+                Assert.True(cTest:StartsWith("C:", StringComparison.OrdinalIgnoreCase))
 
-            SET DEFAULT TO "C:"
-            cTest := SET("DEFAULT")
-            Assert.True(cTest:StartsWith("C:", StringComparison.OrdinalIgnoreCase))
+                SET DEFAULT TO "C:"
+                cTest := SET("DEFAULT")
+                Assert.True(cTest:StartsWith("C:", StringComparison.OrdinalIgnoreCase))
 
-            VAR cNewDir := Path.GetTempPath()
-            SET DEFAULT TO (cNewDir)
-            cTest := SET("DIRECTORY")
-            Assert.Equal(cNewDir:TrimEnd(c'\\'):ToUpper(), cTest:TrimEnd(c'\\'))
+                VAR cNewDir := Path.GetTempPath()
+                SET DEFAULT TO (cNewDir)
+                cTest := SET("DIRECTORY")
+                Assert.Equal(cNewDir:TrimEnd(c'\\'):ToUpper(), cTest:TrimEnd(c'\\'))
 
-            SET DEFAULT TO ".."
-            Assert.True(SET("DIRECTORY") != cNewDir:TrimEnd(c'\\'))
+                SET DEFAULT TO ".."
+                Assert.True(SET("DIRECTORY") != cNewDir:TrimEnd(c'\\'))
 
-            SET DEFAULT TO (cOldDir)
+            FINALLY
+                SET DEFAULT TO (cOldDir)
+            END TRY
 
         END METHOD
 
         [Fact];
         METHOD VfpSetDefaultRefinementTest() AS VOID
 
-            VAR cOldDir := SET("DIRECTORY")
+            VAR cOldDir := Directory.GetCurrentDirectory()
+            TRY
 
-            SET DEFAULT TO "c:\"
-            SET DEFAULT TO "C:\"
+                SET DEFAULT TO "c:\"
+                SET DEFAULT TO "C:\"
 
-            Assert.Equal("C:\", SET("DIRECTORY"))
+                Assert.Equal("C:\", SET("DIRECTORY"))
 
-            VAR drive := SET("DEFAULT")
-            Assert.Equal("C:", (STRING)drive)
+                VAR drive := SET("DEFAULT")
+                Assert.Equal("C:", (STRING)drive)
 
-            VAR dir := SET("DIRECTORY")
-            Assert.Equal("C:\", (STRING)dir)
+                VAR dir := SET("DIRECTORY")
+                Assert.Equal("C:\", (STRING)dir)
 
-            SET DEFAULT TO (cOldDir)
+            FINALLY
+                SET DEFAULT TO (cOldDir)
+            END TRY
 
         END METHOD
 

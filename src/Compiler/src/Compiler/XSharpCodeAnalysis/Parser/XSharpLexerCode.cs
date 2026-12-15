@@ -211,9 +211,11 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
 
         bool _inDottedIdentifier = false;
         bool _currentLineIsPreprocessorDefinition = false;
+        int _currentPPDirective = 0;
         bool _beginOfStatement = true;
         bool _onTextLine = false;
         XSharpToken _lastToken = new(NL);
+        XSharpToken _previousToken = new(NL);
         readonly IList<ParseErrorData> _lexErrors = new List<ParseErrorData>();
         readonly IList<XSharpToken> _trivia = new List<XSharpToken>();
 
@@ -1005,7 +1007,10 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
         private void setLastToken(XSharpToken t)
         {
             if (t.Channel == TokenConstants.DefaultChannel)
+            {
+                _previousToken = _lastToken;
                 _lastToken = t;
+            }
         }
 
         public override IToken NextToken()
@@ -1076,6 +1081,15 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                         }
                         switch (LastToken)
                         {
+                            case ID when _currentLineIsPreprocessorDefinition && _previousToken.Type == PP_DEFINE && !ModernSyntax:
+                                // #define CHARS [?*<>|] : the value of the define is a string, not an index
+                                parseString();
+                                break;
+                            case ID when !ModernSyntax && StartOfLine(_previousToken.Type) && _lastToken.StopIndex < _startCharIndex - 1
+                                && string.Equals(_lastToken.Text, "STORE", StringComparison.OrdinalIgnoreCase):
+                                // STORE ["] TO x : the value is a string, not an index (STORE[1] without a space stays an index)
+                                parseString();
+                                break;
                             case ID:
                             case RPAREN:
                             case RCURLY:
@@ -1093,7 +1107,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                                 {
                                     parseString();
                                 }
-                                else if (StartOfLine(LastToken) || IsKeyword(LastToken) || _currentLineIsPreprocessorDefinition)
+                                else if (StartOfLine(LastToken) || IsKeyword(LastToken) || (_currentLineIsPreprocessorDefinition && _currentPPDirective != PP_DEFINE))
                                 {
                                     parseOne(LBRKT);
                                 }
@@ -1515,6 +1529,7 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 {
                     t.Type = symtype;
                     _currentLineIsPreprocessorDefinition = true;
+                    _currentPPDirective = symtype;
                     HasPreprocessorTokens = true;
                     switch (symtype)
                     {

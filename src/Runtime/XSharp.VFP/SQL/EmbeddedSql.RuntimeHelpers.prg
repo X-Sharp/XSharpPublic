@@ -76,50 +76,122 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         RETURN fields
 
     INTERNAL STATIC METHOD CopyCursorFieldNames(source AS IRdd, target AS IRdd) AS VOID
-        IF target IS Workarea VAR area
-            LOCAL names := NULL AS STRING[]
-            FOR LOCAL index := 1 AS INT TO source:FieldCount
-                VAR physicalName := source:GetField(index)?:Name
-                IF !String.IsNullOrEmpty(physicalName) .AND. source:FieldIndex(physicalName) != index
-                    names := STRING[]{source:FieldCount}
-                    EXIT
-                ENDIF
-            NEXT
-            IF names != NULL
-                FOR LOCAL index := 1 AS INT TO source:FieldCount
-                    names[index] := source:FieldName(index)
-                NEXT
-                FOR LOCAL index := 1 AS INT TO names:Length
-                    area:FieldInfo(index, DbFieldInfo.DBS_ALIAS, names[index])
-                NEXT
-            ENDIF
+        IF source:FieldCount != target:FieldCount
+            THROW ArgumentException{"Cursor field counts do not match.", NAMEOF(target)}
+        ENDIF
+        VAR names := List<STRING>{source:FieldCount}
+        LOCAL needsMapping := FALSE AS LOGIC
+        FOR LOCAL index := 1 AS INT TO source:FieldCount
+            VAR name := source:FieldName(index)
+            VAR targetField := target:GetField(index)
+            names:Add(name)
+            needsMapping := needsMapping .OR. !String.Equals(name, targetField:Name, StringComparison.OrdinalIgnoreCase)
+            needsMapping := needsMapping .OR. (!String.IsNullOrEmpty(targetField:Alias) .AND. !String.Equals(name, targetField:Alias, StringComparison.OrdinalIgnoreCase))
+        NEXT
+        IF needsMapping
+            ApplyCursorFieldAliases(target, names)
         ENDIF
         RETURN
 
     INTERNAL STATIC METHOD ApplyCursorFieldNames(rdd AS IRdd, fields AS IEnumerable<SqlFieldDefinition>) AS VOID
-        IF rdd IS Workarea VAR area
-            VAR names := List<STRING>{rdd:FieldCount}
-            LOCAL needsMapping := FALSE AS LOGIC
-            FOREACH VAR field IN fields
-                VAR name := IIF(String.IsNullOrEmpty(field:Alias), field:Name, field:Alias)
-                needsMapping := needsMapping .OR. !String.Equals(name, field:Name, StringComparison.OrdinalIgnoreCase)
-                names:Add(name)
-            NEXT
-            IF needsMapping
-                FOR LOCAL index := 1 AS INT TO names:Count
-                    area:FieldInfo(index, DbFieldInfo.DBS_ALIAS, names[index - 1])
-                NEXT
-            ENDIF
+        VAR names := List<STRING>{rdd:FieldCount}
+        LOCAL needsMapping := FALSE AS LOGIC
+        FOREACH VAR field IN fields
+            VAR name := IIF(String.IsNullOrEmpty(field:Alias), field:Name, field:Alias)
+            needsMapping := needsMapping .OR. !String.Equals(name, field:Name, StringComparison.OrdinalIgnoreCase)
+            names:Add(name)
+        NEXT
+        IF names:Count != rdd:FieldCount
+            THROW ArgumentException{"Field alias count does not match the schema.", NAMEOF(fields)}
+        ENDIF
+        FOR LOCAL index := 1 AS INT TO names:Count
+            VAR rddField := rdd:GetField(index)
+            needsMapping := needsMapping .OR. !String.Equals(names[index - 1], rddField:Name, StringComparison.OrdinalIgnoreCase)
+            needsMapping := needsMapping .OR. (!String.IsNullOrEmpty(rddField:Alias) .AND. !String.Equals(names[index - 1], rddField:Alias, StringComparison.OrdinalIgnoreCase))
+        NEXT
+        IF needsMapping
+            ApplyCursorFieldAliases(rdd, names)
         ENDIF
         RETURN
 
-    INTERNAL STATIC METHOD ToLegacySchema(fields AS IEnumerable<SqlFieldDefinition>) AS ARRAY
-        LOCAL schema := {} AS ARRAY
-        FOREACH VAR field IN fields
-            AAdd(schema, field:ToLegacy())
+    PRIVATE STATIC METHOD ApplyCursorFieldAliases(rdd AS IRdd, names AS IList<STRING>) AS VOID
+        IF names == NULL
+            THROW ArgumentNullException{NAMEOF(names)}
+        ENDIF
+        IF names:Count != rdd:FieldCount
+            THROW ArgumentException{"Field alias count does not match the schema.", NAMEOF(names)}
+        ENDIF
+        VAR fieldNames := Dictionary<STRING, INT>{rdd:FieldCount * 2, StringComparer.OrdinalIgnoreCase}
+        FOR LOCAL index := 1 AS INT TO rdd:FieldCount
+            VAR field := rdd:GetField(index)
+            VAR physicalName := field:Name:Trim()
+            VAR aliasName := names[index - 1]?.Trim()
+            IF String.IsNullOrEmpty(aliasName)
+                aliasName := physicalName
+            ENDIF
+            AddCursorFieldName(fieldNames, physicalName, index)
+            AddCursorFieldName(fieldNames, aliasName, index)
         NEXT
-        RETURN schema
+
+        // Clear old aliases first so replacing aliases across fields cannot collide with stale names.
+        FOR LOCAL index := 1 AS INT TO rdd:FieldCount
+            VAR field := rdd:GetField(index)
+            IF !String.IsNullOrEmpty(field:Alias) .AND. !String.Equals(field:Alias:Trim(), field:Name:Trim(), StringComparison.OrdinalIgnoreCase)
+                rdd:FieldInfo(index, DbFieldInfo.DBS_ALIAS, String.Empty)
+            ENDIF
+        NEXT
+        FOR LOCAL index := 1 AS INT TO rdd:FieldCount
+            VAR field := rdd:GetField(index)
+            VAR aliasName := names[index - 1]?.Trim()
+            IF !String.IsNullOrEmpty(aliasName) .AND. !String.Equals(aliasName, field:Name:Trim(), StringComparison.OrdinalIgnoreCase)
+                rdd:FieldInfo(index, DbFieldInfo.DBS_ALIAS, aliasName)
+            ENDIF
+        NEXT
+        RETURN
+
+    PRIVATE STATIC METHOD AddCursorFieldName(names AS Dictionary<STRING, INT>, name AS STRING, position AS INT) AS VOID
+        IF String.IsNullOrEmpty(name)
+            RETURN
+        ENDIF
+        IF names:TryGetValue(name, OUT VAR existingPosition)
+            IF existingPosition != position
+                THROW ArgumentException{"Duplicate cursor field name: " + name, NAMEOF(name)}
+            ENDIF
+        ELSE
+            names:Add(name, position)
+        ENDIF
+        RETURN
 END CLASS
+
+// Ownership follows the RDD instance. A callback can reuse the same alias or area.
+INTERNAL STRUCTURE SqlOwnedCursor
+    PRIVATE _session AS DataSession
+    PRIVATE _rdd AS IRdd
+    PRIVATE _path AS STRING
+
+    INTERNAL CONSTRUCTOR(rdd AS IRdd)
+        SELF:_session := RuntimeState.DataSession
+        SELF:_rdd := rdd
+        SELF:_path := (STRING)rdd:Info(DBI_FULLPATH, NULL)
+
+    INTERNAL METHOD Close() AS VOID
+        IF SELF:_rdd == NULL
+            RETURN
+        ENDIF
+        VAR previous := RuntimeState.DataSession
+        TRY
+            IF !Object.ReferenceEquals(previous, SELF:_session)
+                RuntimeState.SetDataSession(SELF:_session)
+            ENDIF
+            SqlTableFiles.CloseOwned(SELF:_rdd)
+            SqlTableFiles.DeleteTableFiles(SELF:_path)
+        FINALLY
+            IF !Object.ReferenceEquals(previous, RuntimeState.DataSession)
+                RuntimeState.SetDataSession(previous)
+            ENDIF
+        END TRY
+        RETURN
+END STRUCTURE
 
 /// <summary>
 /// Centralized file resolution and temporary DBF/FPT/CDX cleanup helpers
@@ -140,35 +212,35 @@ INTERNAL STATIC CLASS SqlTableFiles
         NEXT
         RETURN
 
-    INTERNAL STATIC METHOD CloseAndDeleteCursor(aliasName AS STRING, dbfPath := "" AS STRING) AS VOID
-        LOCAL resolvedPath := dbfPath AS STRING
-        VAR rdd := SqlWorkarea.TryGetRdd(aliasName)
-        IF rdd != NULL
-            IF String.IsNullOrEmpty(resolvedPath)
-                TRY
-                    resolvedPath := (STRING)rdd:Info(DBI_FULLPATH, NULL)
-                CATCH AS Exception
-                    resolvedPath := ""
-                END TRY
+    INTERNAL STATIC METHOD CloseOwned(rdd AS IRdd) AS VOID
+        IF rdd != NULL .AND. rdd:Area > 0 .AND. Object.ReferenceEquals(RuntimeState.Workareas:GetRDD(rdd:Area), rdd)
+            IF !RuntimeState.Workareas:CloseArea(rdd:Area)
+                THROW Error{"Could not close SQL work area: " + rdd:Alias}
             ENDIF
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD CloseSources(opened AS List<IRdd>, statementFailure := NULL AS Exception) AS VOID
+        LOCAL failures := NULL AS List<Exception>
+        FOR LOCAL i := opened:Count - 1 AS INT DOWNTO 0
             TRY
-                RuntimeState.Workareas:CloseArea(rdd:Area)
-            CATCH AS Exception
-                NOP
+                CloseOwned(opened[i])
+            CATCH failure AS Exception
+                FoxEmbeddedSQL.RecordCleanupFailure(REF failures, failure)
             END TRY
+        NEXT
+        opened:Clear()
+        FoxEmbeddedSQL.ThrowCleanupFailures(failures, statementFailure)
+        RETURN
+
+    INTERNAL STATIC METHOD CloseAndDeleteCursor(aliasName AS STRING, dbfPath AS STRING) AS VOID
+        IF String.IsNullOrEmpty(dbfPath)
+            RETURN
         ENDIF
-        IF !String.IsNullOrEmpty(resolvedPath)
-            FOREACH VAR extension IN SidecarExtensions
-                TRY
-                    VAR filePath := Path.ChangeExtension(resolvedPath, extension)
-                    IF File.Exists(filePath)
-                        File.Delete(filePath)
-                    ENDIF
-                CATCH AS Exception
-                    NOP
-                END TRY
-            NEXT
+        IF !String.IsNullOrEmpty(aliasName)
+            CloseOwned(SqlDatabaseAdapter.MatchingArea(aliasName, dbfPath))
         ENDIF
+        DeleteTableFiles(dbfPath)
         RETURN
 
     INTERNAL STATIC METHOD ResolveFilePath(fileName AS STRING, defaultExtension AS STRING) AS STRING
@@ -191,67 +263,15 @@ INTERNAL STATIC CLASS SqlTableFiles
     INTERNAL STATIC METHOD ResolveDatabasePath(databaseName AS STRING) AS STRING
         RETURN ResolveFilePath(databaseName, ".DBC")
 
-    INTERNAL STATIC METHOD ResolveDbcTablePath(dbc AS XSharp.RDD.DbcDatabase, ;
-        dbcTable AS XSharp.RDD.DbcTable, fallbackName AS STRING) AS STRING
-        IF dbc == NULL_OBJECT
-            RETURN ResolveTablePath(fallbackName)
-        ENDIF
-        LOCAL dbcDir := Path.GetDirectoryName(dbc:FileName) AS STRING
-        LOCAL tablePath := dbcTable?:Path AS STRING
-        IF String.IsNullOrEmpty(tablePath)
-            RETURN Path.Combine(dbcDir, fallbackName + ".DBF")
-        ENDIF
-        IF !Path.IsPathRooted(tablePath)
-            RETURN Path.Combine(dbcDir, tablePath)
-        ENDIF
-        RETURN tablePath
-
-    INTERNAL STATIC METHOD CloseWorkAreasForPath(dbfPath AS STRING) AS VOID
-        IF String.IsNullOrWhiteSpace(dbfPath)
-            RETURN
-        ENDIF
-        LOCAL fullTarget AS STRING
-        TRY
-            fullTarget := Path.GetFullPath(dbfPath)
-        CATCH AS Exception
-            RETURN
-        END TRY
-        FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
-            VAR rdd := RuntimeState.Workareas:GetRDD(area)
-            IF rdd == NULL
-                LOOP
-            ENDIF
-            LOCAL rddPath := NULL AS STRING
-            TRY
-                rddPath := (STRING)rdd:Info(DBI_FULLPATH, NULL)
-            CATCH AS Exception
-                rddPath := NULL
-            END TRY
-            IF !String.IsNullOrWhiteSpace(rddPath)
-                TRY
-                    IF String.Equals(Path.GetFullPath(rddPath), fullTarget, StringComparison.OrdinalIgnoreCase)
-                        RuntimeState.Workareas:CloseArea(area)
-                    ENDIF
-                CATCH AS Exception
-                    NOP
-                END TRY
-            ENDIF
-        NEXT
-        RETURN
-
 END CLASS
 
 INTERNAL CLASS SqlSuspendedFilterEntry
     INTERNAL WorkArea AS Workarea
-    INTERNAL FilterBlock AS ICodeblock
-    INTERNAL FilterText AS STRING
-    INTERNAL Optimized AS LOGIC
+    INTERNAL SavedFilter AS DbFilterInfo
 
-    INTERNAL CONSTRUCTOR(wa AS Workarea, info AS DbFilterInfo)
+    INTERNAL CONSTRUCTOR(wa AS Workarea, savedFilter AS DbFilterInfo)
         SELF:WorkArea := wa
-        SELF:FilterBlock := info:FilterBlock
-        SELF:FilterText := info:FilterText
-        SELF:Optimized := info:Optimized
+        SELF:SavedFilter := savedFilter
         RETURN
 END CLASS
 
@@ -270,12 +290,11 @@ INTERNAL CLASS SqlFilterSuspensionScope
         LOCAL suspended := NULL AS List<SqlSuspendedFilterEntry>
         FOR LOCAL area := 1u AS DWORD TO Workareas.MaxWorkareas
             VAR rdd := RuntimeState.Workareas:GetRDD(area)
-            IF rdd IS Workarea VAR wa .AND. wa:FilterInfo != NULL .AND. wa:FilterInfo:Active
+            IF rdd IS Workarea VAR wa .AND. wa:SuspendFilter(OUT VAR savedFilter)
                 IF suspended == NULL
                     suspended := List<SqlSuspendedFilterEntry>{}
                 ENDIF
-                suspended:Add(SqlSuspendedFilterEntry{wa, wa:FilterInfo})
-                wa:FilterInfo:Active := FALSE
+                suspended:Add(SqlSuspendedFilterEntry{wa, savedFilter})
             ENDIF
         NEXT
         RETURN SqlFilterSuspensionScope{suspended}
@@ -285,13 +304,7 @@ INTERNAL CLASS SqlFilterSuspensionScope
             RETURN
         ENDIF
         FOREACH VAR entry IN SELF:_suspendedFilters
-            VAR info := entry:WorkArea:FilterInfo
-            IF info != NULL
-                info:FilterBlock := entry:FilterBlock
-                info:FilterText := entry:FilterText
-                info:Optimized := entry:Optimized
-                info:Active := TRUE
-            ENDIF
+            entry:WorkArea:RestoreFilter(entry:SavedFilter)
         NEXT
         SELF:_suspendedFilters:Clear()
         RETURN
@@ -302,7 +315,7 @@ INTERNAL CLASS SqlDerivedTableMaterialization
     INTERNAL SourceIndex AS INT
     INTERNAL Alias AS STRING
     INTERNAL CursorName AS STRING
-    INTERNAL CursorPath AS STRING
+    INTERNAL Cursor AS SqlOwnedCursor
     INTERNAL OriginalTableName AS STRING
     INTERNAL OriginalAliasTarget AS STRING
     INTERNAL OriginalJoinTableName AS STRING
@@ -367,7 +380,7 @@ INTERNAL CLASS SqlDerivedTableScope
             IF derivedRdd == NULL
                 THROW Error{missingCursorError}
             ENDIF
-            entry:CursorPath := (STRING)derivedRdd:Info(DBI_FULLPATH, NULL)
+            entry:Cursor := SqlOwnedCursor{derivedRdd}
             SELF:_owner:TableList[sourceIndex] := entry:CursorName
             SELF:_owner:TableAliases[sourceAlias] := entry:CursorName
             IF sourceIndex > 0 .AND. !SELF:_owner:HasNestedJoinGroups
@@ -381,6 +394,7 @@ INTERNAL CLASS SqlDerivedTableScope
         RETURN
 
     INTERNAL METHOD Dispose() AS VOID
+        LOCAL failures := NULL AS List<Exception>
         FOR LOCAL entryIndex := SELF:_entries:Count - 1 AS INT DOWNTO 0
             VAR entry := SELF:_entries[entryIndex]
             IF SELF:_owner != NULL
@@ -390,9 +404,14 @@ INTERNAL CLASS SqlDerivedTableScope
                     SELF:_owner:Joins[entry:SourceIndex - 1]:TableName := entry:OriginalJoinTableName
                 ENDIF
             ENDIF
-            SqlTableFiles.CloseAndDeleteCursor(entry:CursorName, entry:CursorPath)
+            TRY
+                entry:Cursor:Close()
+            CATCH failure AS Exception
+                FoxEmbeddedSQL.RecordCleanupFailure(REF failures, failure)
+            END TRY
         NEXT
         SELF:_entries:Clear()
+        FoxEmbeddedSQL.ThrowCleanupFailures(failures)
         RETURN
 END CLASS
 
@@ -402,7 +421,7 @@ INTERNAL CLASS SqlSourceWorkAreaEntry
     INTERNAL OriginalTableName AS STRING
     INTERNAL OriginalAliasTarget AS STRING
     INTERNAL OriginalJoinTableName AS STRING
-    INTERNAL CloneAlias AS STRING
+    INTERNAL Clone AS IRdd
     INTERNAL IsSnapshot AS LOGIC
     INTERNAL TempPath AS STRING
 END CLASS
@@ -417,10 +436,21 @@ END CLASS
 INTERNAL CLASS SqlSourceWorkAreaScope
     PRIVATE _owner AS FoxSelectContext
     PRIVATE _entries AS List<SqlSourceWorkAreaEntry>
+    PRIVATE _dmlSources AS SqlSelectSourceSet
 
-    INTERNAL CONSTRUCTOR(owner AS FoxSelectContext)
+    INTERNAL METHOD OpenDmlSource(tableName AS STRING) AS VOID
+        SELF:_dmlSources ??= SqlSelectSourceSet{}
+        SELF:_dmlSources:OpenSource(tableName)
+        RETURN
+
+    PRIVATE _positions AS List<Tuple<IRdd, LONG, LOGIC, LOGIC>>
+
+    INTERNAL CONSTRUCTOR(owner AS FoxSelectContext, preservePositions := FALSE AS LOGIC)
         SELF:_owner := owner
         SELF:_entries := List<SqlSourceWorkAreaEntry>{}
+        IF preservePositions .AND. owner != NULL
+            SELF:_positions := List<Tuple<IRdd, LONG, LOGIC, LOGIC>>{}
+        ENDIF
         RETURN
 
     INTERNAL METHOD OpenDuplicateSources(reservedWorkAreas := NULL AS IEnumerable<STRING>, ;
@@ -453,13 +483,14 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
 
         IF preferredOriginalIndex >= 0 .AND. preferredOriginalIndex < tableCount
-            SELF:ProcessSourceIndex(preferredOriginalIndex, claimedNames, claimedAreas)
+            // The DML target keeps its statement position, even when it also appears in FROM.
+            SELF:ProcessSourceIndex(preferredOriginalIndex, claimedNames, claimedAreas, FALSE)
         ENDIF
         FOR LOCAL sourceIndex := 0 AS INT TO tableCount - 1
             IF sourceIndex == preferredOriginalIndex
                 LOOP
             ENDIF
-            SELF:ProcessSourceIndex(sourceIndex, claimedNames, claimedAreas)
+            SELF:ProcessSourceIndex(sourceIndex, claimedNames, claimedAreas, TRUE)
         NEXT
         RETURN
 
@@ -471,20 +502,25 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         RETURN (STRING)SELF:_owner:TableList[sourceIndex]
 
     PRIVATE METHOD ProcessSourceIndex(sourceIndex AS INT, claimedNames AS HashSet<STRING>, ;
-        claimedAreas AS HashSet<DWORD>) AS VOID
+        claimedAreas AS HashSet<DWORD>, preservePosition AS LOGIC) AS VOID
         VAR tableName := (STRING)SELF:_owner:TableList[sourceIndex]
         IF SELF:_owner:DerivedTables != NULL .AND. SELF:_owner:DerivedTables:ContainsKey(tableName)
             RETURN
         ENDIF
         VAR sourceAlias := SELF:GetSourceAlias(sourceIndex)
         VAR existingRdd := SqlWorkarea.TryGetRdd(tableName)
-        LOCAL collides := claimedNames:Contains(tableName) .OR. ;
+        LOCAL requiresAliasRewrite := existingRdd == NULL .AND. ;
+            (SqlDatabaseAdapter.IsFilePathSpec(tableName) .OR. tableName:IndexOf(c'!') > 0) AS LOGIC
+        LOCAL collides := requiresAliasRewrite .OR. claimedNames:Contains(tableName) .OR. ;
             (existingRdd != NULL .AND. existingRdd:Area > 0 .AND. claimedAreas:Contains(existingRdd:Area)) AS LOGIC
 
         IF !collides
             claimedNames:Add(tableName)
             IF existingRdd != NULL .AND. existingRdd:Area > 0
                 claimedAreas:Add(existingRdd:Area)
+                IF preservePosition
+                    SELF:_positions?:Add(Tuple.Create(existingRdd, (LONG)existingRdd:RecNo, existingRdd:BoF, existingRdd:EoF))
+                ENDIF
             ENDIF
             RETURN
         ENDIF
@@ -501,7 +537,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         IF sourceIndex > 0 .AND. !SELF:_owner:HasNestedJoinGroups .AND. sourceIndex - 1 < SELF:_owner:Joins:Count
             entry:OriginalJoinTableName := SELF:_owner:Joins[sourceIndex - 1]:TableName
         ENDIF
-        entry:CloneAlias := cloneAlias
+        entry:Clone := SqlWorkarea.TryGetRdd(cloneAlias)
         entry:IsSnapshot := isSnapshot
         entry:TempPath := tempPath
         SELF:_entries:Add(entry)
@@ -527,14 +563,16 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         TRY
             VAR baseRdd := SqlWorkarea.TryGetRdd(tableName)
             IF baseRdd != NULL
-                baseRdd:Flush()
+                IF !baseRdd:Flush()
+                    SqlWorkarea.ThrowRddError("Flush SQL source", tableName)
+                ENDIF
                 LOCAL canShare := baseRdd IS Workarea VAR wa .AND. wa:Shared AS LOGIC
                 LOCAL fullPath := (STRING)baseRdd:Info(DBI_FULLPATH, NULL) AS STRING
-                LOCAL driver := IIF(String.IsNullOrEmpty(baseRdd:Driver), "DBFVFP", baseRdd:Driver) AS STRING
+                LOCAL driver := IIF(String.IsNullOrEmpty(baseRdd:Driver), SqlDatabaseAdapter.VfpDriver, baseRdd:Driver) AS STRING
                 LOCAL filterText := "" AS STRING
                 LOCAL copyFilter := TRUE AS LOGIC
                 IF baseRdd IS Workarea VAR filterWa
-                    copyFilter := filterWa:FilterInfo != NULL .AND. filterWa:FilterInfo:Active
+                    copyFilter := filterWa:HasActiveFilter
                 ENDIF
                 IF copyFilter
                     VAR filterObj := baseRdd:Info(DBI_DBFILTER, NULL)
@@ -552,12 +590,17 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                         opened := FALSE
                     END TRY
                     IF opened
-                        FoxEmbeddedSQL.CopyCursorFieldNames(baseRdd, SqlWorkarea.GetRddRequired(cloneAlias, "SQL source clone"))
-                        IF !String.IsNullOrWhiteSpace(filterText)
-                            VAR cloneRdd := SqlWorkarea.TryGetRdd(cloneAlias)
-                            SqlWorkarea.SelectAreaFast(cloneRdd:Area)
-                            DbSetFilter(filterText)
-                        ENDIF
+                        VAR cloneRdd := SqlWorkarea.GetRddRequired(cloneAlias, "SQL source clone")
+                        TRY
+                            FoxEmbeddedSQL.CopyCursorFieldNames(baseRdd, cloneRdd)
+                            IF !String.IsNullOrWhiteSpace(filterText)
+                                SqlWorkarea.SelectAreaFast(cloneRdd:Area)
+                                DbSetFilter(filterText)
+                            ENDIF
+                        CATCH
+                            SqlTableFiles.CloseOwned(cloneRdd)
+                            THROW
+                        END TRY
                         RETURN
                     ENDIF
                 ENDIF
@@ -567,7 +610,8 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 RETURN
             ENDIF
 
-            IF !DbUseArea(TRUE, "DBFVFP", tableName, cloneAlias, TRUE, TRUE) .OR. ;
+            SqlDatabaseAdapter.ResolveSourceSpec(tableName, OUT VAR openPath, OUT VAR _)
+            IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, openPath, cloneAlias, TRUE, TRUE) .OR. ;
                SqlWorkarea.TryGetRdd(cloneAlias) == NULL
                 THROW Error{"Could not open table: " + tableName}
             ENDIF
@@ -586,40 +630,29 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         TRY
             SqlWorkarea.SelectAreaFast(baseRdd:Area)
             VAR sourceStruct := FoxEmbeddedSQL.ReadSqlSchema(baseRdd)
-            IF !DbCreate(tempPath, FoxEmbeddedSQL.ToLegacySchema(sourceStruct), "DBFVFP", TRUE, cloneAlias)
-                THROW Error{"Could not create temporary snapshot for source: " + baseRdd:Alias}
-            ENDIF
-            VAR cloneRdd := SqlWorkarea.GetRddRequired(cloneAlias, "source snapshot")
+            VAR cloneRdd := SqlDatabaseAdapter.CreateTemporaryCursor(sourceStruct, TRUE, cloneAlias, OUT tempPath)
             FoxEmbeddedSQL.CopyCursorFieldNames(baseRdd, cloneRdd)
             LOCAL fieldCount := baseRdd:FieldCount AS INT
-            baseRdd:GoTop()
+            SqlWorkarea.GoTopChecked(baseRdd)
             DO WHILE !baseRdd:EoF
                 SqlWorkarea.AppendChecked(cloneRdd, TRUE)
                 FOR LOCAL col := 1 AS INT TO fieldCount
                     VAR val := baseRdd:GetValue(col)
                     SqlWorkarea.PutValueChecked(cloneRdd, col, IIF(val == NULL .OR. val == DBNull.Value, NULL, val))
                 NEXT
-                baseRdd:Skip(1)
+                SqlWorkarea.SkipChecked(baseRdd, 1)
             ENDDO
-            cloneRdd:GoTop()
+            SqlWorkarea.GoTopChecked(cloneRdd)
         CATCH
             SqlTableFiles.CloseAndDeleteCursor(cloneAlias, tempPath)
             THROW
         FINALLY
-            IF wasBof .AND. !wasEof
-                baseRdd:GoTop()
-                baseRdd:Skip(-1)
-            ELSEIF wasEof
-                baseRdd:GoBottom()
-                baseRdd:Skip(1)
-            ELSEIF savedRecNo > 0
-                baseRdd:GoTo((DWORD)savedRecNo)
-            ENDIF
-            areaScope:Restore()
+            FoxEmbeddedSQL.RestoreSourcePosition(baseRdd, savedRecNo, wasBof, wasEof, areaScope)
         END TRY
         RETURN
 
     INTERNAL METHOD Dispose() AS VOID
+        LOCAL failures := NULL AS List<Exception>
         FOR LOCAL entryIndex := SELF:_entries:Count - 1 AS INT DOWNTO 0
             VAR entry := SELF:_entries[entryIndex]
             IF SELF:_owner != NULL
@@ -630,20 +663,32 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                     SELF:_owner:Joins[entry:SourceIndex - 1]:TableName := entry:OriginalJoinTableName
                 ENDIF
             ENDIF
-            IF entry:IsSnapshot
-                SqlTableFiles.CloseAndDeleteCursor(entry:CloneAlias, entry:TempPath)
-            ELSE
-                VAR cloneRdd := SqlWorkarea.TryGetRdd(entry:CloneAlias)
-                IF cloneRdd != NULL
-                    TRY
-                        RuntimeState.Workareas:CloseArea(cloneRdd:Area)
-                    CATCH AS Exception
-                        NOP
-                    END TRY
+            TRY
+                SqlTableFiles.CloseOwned(entry:Clone)
+                IF entry:IsSnapshot
+                    SqlTableFiles.DeleteTableFiles(entry:TempPath)
                 ENDIF
-            ENDIF
+            CATCH failure AS Exception
+                FoxEmbeddedSQL.RecordCleanupFailure(REF failures, failure)
+            END TRY
         NEXT
+        TRY
+            SELF:_dmlSources?:CloseNewlyOpenedSources()
+        CATCH failure AS Exception
+            FoxEmbeddedSQL.RecordCleanupFailure(REF failures, failure)
+        END TRY
+        IF SELF:_positions != NULL
+            FOREACH VAR saved IN SELF:_positions
+                VAR rdd := saved:Item1
+                IF Object.ReferenceEquals(SqlWorkarea.TryGetRdd(rdd:Alias), rdd) .AND. ;
+                    (rdd:RecNo != saved:Item2 .OR. rdd:BoF != saved:Item3 .OR. rdd:EoF != saved:Item4)
+                    FoxEmbeddedSQL.RestoreRecordPosition(rdd, saved:Item2, saved:Item3, saved:Item4)
+                ENDIF
+            NEXT
+            SELF:_positions:Clear()
+        ENDIF
         SELF:_entries:Clear()
+        FoxEmbeddedSQL.ThrowCleanupFailures(failures)
         RETURN
 END CLASS
 
@@ -758,7 +803,25 @@ END CLASS
 /// cross-type numeric equality/hashing).
 /// </summary>
 INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
-    INTERNAL STATIC INITONLY Instance := SqlEqualityValueComparer{} AS SqlEqualityValueComparer
+    PRIVATE STATIC INITONLY ordinalComparer := SqlEqualityValueComparer{FALSE} AS SqlEqualityValueComparer
+    PRIVATE STATIC INITONLY generalComparer := SqlEqualityValueComparer{TRUE} AS SqlEqualityValueComparer
+    PRIVATE INITONLY _ignoreCase AS LOGIC
+
+    PRIVATE CONSTRUCTOR(ignoreCase AS LOGIC)
+        SELF:_ignoreCase := ignoreCase
+        RETURN
+
+    // Hash collections must retain the same collation for their whole lifetime.
+    INTERNAL STATIC PROPERTY Instance AS SqlEqualityValueComparer GET IIF(General, generalComparer, ordinalComparer)
+
+    INTERNAL STATIC PROPERTY General AS LOGIC GET String.Equals(RuntimeState.GetValue<STRING>(Set.CollateFox), ;
+        "GENERAL", StringComparison.OrdinalIgnoreCase)
+
+    INTERNAL METHOD EqualText(left AS STRING, right AS STRING) AS LOGIC
+        IF SELF:_ignoreCase
+            RETURN String.Equals(left:TrimEnd(c' '), right:TrimEnd(c' '), StringComparison.OrdinalIgnoreCase)
+        ENDIF
+        RETURN ExactStringHelpers.EqualsIgnoringTrailingBlanks(left, right)
 
     PUBLIC METHOD Equals(left AS USUAL, right AS USUAL) AS LOGIC
         LOCAL leftNull := IsNil(left) .OR. left:IsNull AS LOGIC
@@ -770,7 +833,7 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
         VAR rightType := UsualType(right)
         IF (leftType == __UsualType.String .OR. leftType == __UsualType.Memo) .AND. ;
            (rightType == __UsualType.String .OR. rightType == __UsualType.Memo)
-            RETURN ExactStringHelpers.EqualsIgnoringTrailingBlanks(left:ToString(), right:ToString())
+            RETURN SELF:EqualText(left:ToString(), right:ToString())
         ENDIF
         IF left:IsNumeric .AND. right:IsNumeric
             VAR leftIsDecimal := TryGetDecimalKey(left, OUT VAR leftDecimal)
@@ -792,7 +855,7 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
         ENDIF
         VAR valueType := UsualType(value)
         IF valueType == __UsualType.String .OR. valueType == __UsualType.Memo
-            RETURN HashTextKey(value:ToString())
+            RETURN SELF:HashTextKey(value:ToString())
         ENDIF
         IF value:IsNumeric
             IF TryGetDecimalKey(value, OUT VAR decimalKey)
@@ -826,7 +889,10 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
         LOCAL day := (DATE)value AS DATE
         RETURN IIF(day:IsEmpty, DateTime.MinValue, (DateTime)day)
 
-    PRIVATE STATIC METHOD HashTextKey(text AS STRING) AS INT
+    PRIVATE METHOD HashTextKey(text AS STRING) AS INT
+        IF SELF:_ignoreCase
+            RETURN StringComparer.OrdinalIgnoreCase:GetHashCode(text:TrimEnd(c' '))
+        ENDIF
         VAR length := ExactStringHelpers.LengthWithoutTrailingBlanks(text)
         LOCAL hash := 5381 AS INT
         // Mix each significant UTF-16 code unit without creating a substring.
@@ -836,6 +902,67 @@ INTERNAL CLASS SqlEqualityValueComparer IMPLEMENTS IEqualityComparer<USUAL>
             NEXT
             RETURN hash
         END UNCHECKED
+END CLASS
+
+PARTIAL STATIC CLASS FoxEmbeddedSQL
+    // Keep cleanup failures visible without losing the statement error.
+    // Allocate the error list only on the exceptional path.
+    PRIVATE STATIC METHOD ReleaseSqlSources(statementFailure AS Exception, sources AS SqlSourceWorkAreaScope, ;
+        derived AS SqlDerivedTableScope, area AS SqlWorkAreaScope, restoreArea := TRUE AS LOGIC, ;
+        filters := NULL AS SqlFilterSuspensionScope, opened := NULL AS List<IRdd>, reads := NULL AS IDisposable) AS VOID
+        LOCAL failures := NULL AS List<Exception>
+        IF opened != NULL
+            TRY
+                SqlTableFiles.CloseSources(opened)
+            CATCH failure AS Exception
+                RecordCleanupFailure(REF failures, failure)
+            END TRY
+        ENDIF
+        TRY
+            sources:Dispose()
+        CATCH failure AS Exception
+            RecordCleanupFailure(REF failures, failure)
+        END TRY
+        TRY
+            derived:Dispose()
+        CATCH failure AS Exception
+            RecordCleanupFailure(REF failures, failure)
+        END TRY
+        TRY
+            filters?:Restore()
+        CATCH failure AS Exception
+            RecordCleanupFailure(REF failures, failure)
+        END TRY
+        IF restoreArea
+            TRY
+                area:Restore()
+            CATCH failure AS Exception
+                RecordCleanupFailure(REF failures, failure)
+            END TRY
+        ENDIF
+        TRY
+            reads?:Dispose()
+        CATCH failure AS Exception
+            RecordCleanupFailure(REF failures, failure)
+        END TRY
+        ThrowCleanupFailures(failures, statementFailure)
+        RETURN
+
+    INTERNAL STATIC METHOD ThrowCleanupFailures(failures AS List<Exception>, statementFailure := NULL AS Exception) AS VOID
+        IF failures != NULL
+            IF statementFailure != NULL
+                failures:Insert(0, statementFailure)
+            ENDIF
+            THROW AggregateException{"SQL source cleanup failed", failures}
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD RecordCleanupFailure(failures REF List<Exception>, failure AS Exception) AS VOID
+        IF failures == NULL
+            failures := List<Exception>{}
+        ENDIF
+        failures:Add(failure)
+        RETURN
 END CLASS
 
 END NAMESPACE

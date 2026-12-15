@@ -403,13 +403,16 @@ CLASS XSharp.CoreDb
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.Create/*" />
     STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], cRddName AS STRING, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC ) AS LOGIC
+        RETURN CoreDb.Create(cName, aStruct, cRddName, lNew, cAlias, cDelim, lKeep, lJustOpen, -1)
+
+    STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], cRddName AS STRING, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC, createCodePage AS INT ) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL rddType AS Type
         IF ( rddType := CoreDb.RddNameToType( cRddName ) ) == NULL
             RddError.PostArgumentError( __FUNCTION__, EDB_RDDNOTFOUND, nameof(cRddName), 3, <OBJECT>{ cRddName } )
             RETURN FALSE
         ELSE
-            RETURN CoreDb.Create( cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen )
+            RETURN CoreDb.Create( cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen, createCodePage )
         ENDIF
         })
 
@@ -428,6 +431,9 @@ CLASS XSharp.CoreDb
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.Create/*" />
     STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], rddType AS System.Type, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC ) AS LOGIC
+        RETURN CoreDb.Create(cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen, -1)
+
+    STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], rddType AS System.Type, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC, createCodePage AS INT ) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL uiOldArea := 0 AS DWORD
         LOCAL uiNewArea := 0 AS DWORD
@@ -484,6 +490,7 @@ CLASS XSharp.CoreDb
             ENDIF
             IF ret
                 LOCAL dboi := DbOpenInfo{} AS DbOpenInfo
+                dboi:CreateCodePage := createCodePage
                 dboi:FullName  := cName
                 var path := System.IO.Path.GetDirectoryName(cName)
                 path           := CoreDb.AdjustPath(path)
@@ -1599,20 +1606,26 @@ CLASS XSharp.CoreDb
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.UseArea_2/*" />
     STATIC METHOD UseArea(lNew AS LOGIC,rddName AS STRING,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC) AS LOGIC
+        RETURN CoreDb.UseArea(lNew, rddName, cName, cAlias, lShare, lReadOnly, NULL, NULL)
+
+    STATIC METHOD UseArea(lNew AS LOGIC,rddName AS STRING,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC, ;
+        restoreCursorSchema AS System.Action<IRdd>, cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL rddType AS Type
         IF ( rddType := CoreDb.RddNameToType( rddName ) ) == NULL
             RddError.PostArgumentError( __FUNCTION__, EDB_RDDNOTFOUND, nameof(cName), 3, <OBJECT>{ rddName } )
         ELSE
-            RETURN CoreDb.UseArea( lNew, rddType, cName, cAlias, lShare, lReadOnly )
+            RETURN CoreDb.UseArea(lNew, rddType, cName, cAlias, lShare, lReadOnly, restoreCursorSchema, cursorCandidateTags)
         ENDIF
         RETURN FALSE
         })
 
-
-
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.UseArea_3/*" />
     STATIC METHOD UseArea(lNew AS LOGIC,rddType AS System.Type,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC) AS LOGIC
+        RETURN CoreDb.UseArea(lNew, rddType, cName, cAlias, lShare, lReadOnly, NULL, NULL)
+
+    STATIC METHOD UseArea(lNew AS LOGIC,rddType AS System.Type,cName AS STRING,cAlias AS STRING,lShare AS LOGIC,lReadOnly AS LOGIC, ;
+        restoreCursorSchema AS System.Action<IRdd>, cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL ret   := FALSE AS LOGIC
         LOCAL area  := 0    AS DWORD
@@ -1645,7 +1658,9 @@ CLASS XSharp.CoreDb
                 area := oSession:CurrentWorkareaNO
             ENDIF
             IF ret
-                oSession:CloseArea(area)
+                IF !oSession:CloseArea(area) .AND. oSession:GetRDD(area) != NULL
+                    RETURN FALSE
+                ENDIF
                 LOCAL oRdd := CoreDb.CreateRDDInstance( rddType, cAlias ) AS IRdd
 
                 IF oRdd == NULL
@@ -1664,13 +1679,17 @@ CLASS XSharp.CoreDb
                     dboi:ReadOnly    := lReadOnly
                     dboi:Alias       := cAlias
                     dboi:Workarea    := uiArea
+                    dboi:RestoreCursorSchema := restoreCursorSchema
+                    dboi:CursorCandidateTags := cursorCandidateTags
                     oRdd:Alias        := cAlias
                     ret := oSession:SetArea(uiArea, oRdd)
                     IF (ret)
                         TRY
                             RuntimeState.LastRddError := NULL
                             ret := oRdd:Open( dboi )
-                            RAISE FileOpen oRdd:Info(DbInfo.DBI_FULLPATH,NULL)
+                            IF ret
+                                RAISE FileOpen oSession:GetRDD(uiArea):Info(DbInfo.DBI_FULLPATH,NULL)
+                            ENDIF
 
                         CATCH e AS Exception
                             Fail(e)

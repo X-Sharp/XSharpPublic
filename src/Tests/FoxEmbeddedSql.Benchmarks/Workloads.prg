@@ -1,4 +1,6 @@
 ﻿USING System
+USING System.Collections.Generic
+USING System.Diagnostics
 USING XSharp.VFP
 
 #include "FoxProSql.xh"
@@ -867,4 +869,137 @@ FUNCTION InMemoryCorrelatedInBenchmark(warmups AS INT, iterations AS INT) AS VOI
         { => VerifyResultCount(21) }, TRUE, { disabled => CheckOptimizerCounter("InMemoryValueListExecutions") })
     DbCloseArea("imci_inner")
     DbCloseArea("imci_outer")
+    RETURN
+
+FUNCTION ResidualScanBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR residual_rows (Id I, Grp I, Flag I)
+    FOR VAR n := 1 TO 10000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, n % 5)
+        FieldPut(3, n % 4)
+    NEXT
+    INDEX ON Grp TAG group_tag
+    OrdSetFocus(0)
+    ReportBenchmark("SELECT COUNT(*) AS Matches FROM residual_rows WHERE Grp = 2 AND Flag = 1 INTO CURSOR ResidualResult", ;
+        "ResidualResult", warmups, iterations, { => VerifyResultCount(500) }, TRUE)
+    RETURN
+
+FUNCTION RepeatedSelectBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    // Empty sources isolate planning and cursor setup from result volume.
+    CREATE CURSOR planning_rows (Id I, Grp I)
+    ReportBenchmark("SELECT COUNT(*) AS Matches FROM planning_rows a JOIN planning_rows b ON a.Grp = b.Grp " + ;
+        "WHERE a.Id BETWEEN 10 AND 50 AND b.Id > 2 INTO CURSOR PlanningResult", ;
+        "PlanningResult", warmups, iterations, { => VerifyResultCount(0) }, TRUE)
+    RETURN
+
+FUNCTION PointEqualitySeekBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR pt_seek (Id I, Val I)
+    FOR LOCAL rowNumber := 1 AS INT TO 20000
+        DbAppend()
+        FieldPut(1, rowNumber)
+        FieldPut(2, rowNumber * 3)
+    NEXT
+    DbSelectArea("pt_seek")
+    IF !DbCreateOrder("IdTag",, "Id")
+        THROW Exception{"Failed to create PointEqualitySeek index"}
+    ENDIF
+    OrdSetFocus(0)
+
+    LOCAL query := "SELECT COUNT(*) AS Matches FROM pt_seek WHERE Id = 17500 INTO CURSOR PtSeekResult" AS STRING
+    ReportBenchmark(query, "PtSeekResult", warmups, iterations, ;
+        { => VerifyResultCount(1) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 1) })
+    DbCloseArea("pt_seek")
+    RETURN
+
+FUNCTION NotDeletedFilteredSeekBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    LOCAL savedDeleted := SetDeleted() AS LOGIC
+    TRY
+        CREATE CURSOR nd_seek (Id I, Val I)
+        FOR LOCAL rowNumber := 1 AS INT TO 20000
+            DbAppend()
+            FieldPut(1, rowNumber)
+            FieldPut(2, rowNumber * 3)
+            IF rowNumber % 10 == 0
+                DbDelete()
+            ENDIF
+        NEXT
+        DbSelectArea("nd_seek")
+        OrdCondSet("!DELETED()", {|| !Deleted()})
+        IF !DbCreateOrder("IdNoDel",, "Id")
+            THROW Exception{"Failed to create FOR !DELETED() index"}
+        ENDIF
+        OrdCondSet()
+        OrdSetFocus(0)
+        SetDeleted(TRUE)
+
+        LOCAL query := "SELECT COUNT(*) AS Matches FROM nd_seek WHERE Id = 17505 INTO CURSOR NdSeekResult" AS STRING
+        ReportBenchmark(query, "NdSeekResult", warmups, iterations, ;
+            { => VerifyResultCount(1) }, TRUE, { disabled => CheckRushmoreSeeks(disabled, 1) })
+        DbCloseArea("nd_seek")
+    FINALLY
+        SetDeleted(savedDeleted)
+    END TRY
+    RETURN
+
+FUNCTION WideTableInsertBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR samples := List<REAL8>{iterations}
+    VAR timer := Stopwatch{}
+    FOR LOCAL sample := -warmups TO iterations - 1
+        CREATE CURSOR wide_ins (C1 I, C2 I, C3 I, C4 I, C5 I, C6 I, C7 I, C8 I, C9 I, C10 I, ;
+            C11 I, C12 I, C13 I, C14 I, C15 I, C16 I, C17 I, C18 I, C19 I, C20 I)
+        TRY
+            timer:Restart()
+            FOR LOCAL rowNum := 1 AS INT TO 1000
+                INSERT INTO wide_ins (C1, C3, C5, C7, C9, C11, C13, C15, C17, C19) ;
+                    VALUES (rowNum, rowNum + 1, rowNum + 2, rowNum + 3, rowNum + 4, ;
+                            rowNum + 5, rowNum + 6, rowNum + 7, rowNum + 8, rowNum + 9)
+            NEXT
+            timer:Stop()
+            IF RecCount() != 1000
+                THROW Exception{"Unexpected WideTableInsert row count"}
+            ENDIF
+            IF sample >= 0
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        FINALLY
+            DbCloseArea("wide_ins")
+        END TRY
+    NEXT
+    Console.WriteLine(i"  Median {SampleMedian(samples):F3} ms (1000 rows x 20 cols)")
+    RETURN
+
+STATIC FUNCTION VerifyTopRows(expected AS INT) AS VOID
+    IF RecCount() != expected
+        THROW Exception{i"Expected {expected} result rows, got {RecCount()}"}
+    ENDIF
+    RETURN
+
+FUNCTION OrderedTopBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR top_input (id I, grp I, descr C(100), amount N(12,2), price Y)
+    TRY
+        FOR VAR n := 1 TO 20000
+            DbAppend()
+            FieldPut(1, n)
+            FieldPut(2, n % 20)
+            FieldPut(3, "wide row " + n:ToString())
+            FieldPut(4, n / 100.0)
+            FieldPut(5, n / 100.0)
+        NEXT
+        FOREACH VAR limit IN <INT>{10, 100, 1000}
+            FOREACH VAR ordering IN <STRING>{"id", "id DESC", "grp"}
+                VAR expected := IIF(ordering == "grp", 1000, limit)
+                Console.WriteLine(i"  TOP {limit} ORDER BY {ordering}")
+                ReportBenchmark(i"SELECT TOP {limit} id,grp,descr FROM top_input ORDER BY {ordering} INTO CURSOR top_result", ;
+                    "top_result", warmups, iterations, { => VerifyTopRows(expected) }, TRUE)
+            NEXT
+        NEXT
+        Console.WriteLine("  Numeric and Currency aggregates")
+        ReportBenchmark("SELECT grp,SUM(amount),AVG(price) FROM top_input GROUP BY grp INTO CURSOR top_result", ;
+            "top_result", warmups, iterations, { => VerifyTopRows(20) }, TRUE)
+    FINALLY
+        IF Used("top_input")
+            USE IN top_input
+        ENDIF
+    END TRY
     RETURN

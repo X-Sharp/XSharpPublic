@@ -391,7 +391,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD ProjectSelectAggregationRows(context AS SqlSelectAggregationContext, ;
         selectCtx AS FoxSelectContext, subqueryResults := NULL AS SqlSubqueryResultStore, ;
         outerJoinState := NULL AS SqlOuterJoinRuntimeState, ;
-        childCorrelationScope := NULL AS SqlCorrelationScope) ;
+        childCorrelationScope := NULL AS SqlCorrelationScope, topRows := NULL AS SqlTopRows) ;
         AS List<SqlSelectResultRow>
         LOCAL selectCount := selectCtx:SelectList:Count AS INT
         LOCAL orderCount := selectCtx:OrderByClause:Count AS INT
@@ -416,9 +416,15 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         LOCAL correlatedFlags := LOGIC[]{selectCount} AS LOGIC[]
+        VAR integerAverages := LOGIC[]{selectCount}
         LOCAL selectPlans := SqlExpressionPlan[]{selectCount} AS SqlExpressionPlan[]
         FOR LOCAL selectIndex := 0 AS INT TO selectCount - 1
             VAR selExpr := selectCtx:SelectList[selectIndex]
+            IF UnwrapParens(selExpr) IS SqlAggregateExpressionContext VAR agg .AND. ;
+                    agg:FunctionToken:Type == XTokenType.AVG .AND. UnwrapParens(agg:Argument) IS SqlNameExpressionContext
+                VAR arg := InferScalarProjectionFieldDefinition(agg:Argument, effectiveAliases, selectCtx:DerivedTables, subqueryResults)
+                integerAverages[selectIndex + 1] := arg != NULL .AND. arg:FieldType == DbFieldType.Integer
+            ENDIF
             correlatedFlags[selectIndex + 1] := HasCorrelatedProjectionSubquery(selExpr, effectiveChildScope)
             selectPlans[selectIndex + 1] := SqlExpressionExecutor.CompileValue(selExpr, evalContext)
         NEXT
@@ -447,7 +453,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF implicitOrder
             encoding := RuntimeState.WinEncoding
         ENDIF
-        VAR resultRows := List<SqlSelectResultRow>{context:Groups:Count}
+        VAR resultRows := List<SqlSelectResultRow>{IIF(topRows == NULL, context:Groups:Count, 0)}
         FOREACH VAR group IN context:Groups
             groupScope:CurrentGroup := group
 
@@ -469,7 +475,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     PrepareSubqueryExpression(selectCtx:SelectList[selectIndex], ;
                         effectiveChildScope, SqlSubqueryPreparationMode.RefreshCorrelated, subqueryResults)
                 ENDIF
-                resultValues[selectIndex + 1] := selectPlans[selectIndex + 1]:Value()
+                VAR projected := selectPlans[selectIndex + 1]:Value()
+                IF integerAverages[selectIndex + 1] .AND. projected:IsNumeric
+                    projected := Math.Truncate((REAL8)projected)
+                ENDIF
+                resultValues[selectIndex + 1] := projected
             NEXT
 
             LOCAL sortValues := NULL AS USUAL[]
@@ -491,7 +501,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF implicitOrder
                 sortValues := BuildMachineGroupSortKeys(group:KeyValues, encoding)
             ENDIF
-            resultRows:Add(SqlSelectResultRow{resultValues, sortValues, group:Sequence})
+            VAR projectedRow := SqlSelectResultRow{resultValues, sortValues, group:Sequence}
+            IF topRows != NULL
+                topRows:Add(projectedRow)
+            ELSE
+                resultRows:Add(projectedRow)
+            ENDIF
         NEXT
         IF implicitOrder
             resultRows:Sort(SqlSelectResultRowComparer{NULL})

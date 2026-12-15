@@ -15,6 +15,9 @@ BEGIN NAMESPACE XSharp.Parsers
 PARTIAL CLASS SQLParser
     STATIC specialFunctions AS Dictionary<STRING, XTokenType>
     STATIC aggregateFunctions AS Dictionary<STRING, XTokenType>
+    STATIC scalarFunctions AS Dictionary<STRING, XTokenType>
+    STATIC promotedWords AS Dictionary<STRING, XTokenType>
+    STATIC castTypeTokens AS Dictionary<STRING, XTokenType>
     STATIC CONSTRUCTOR
         specialFunctions := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
         FOR VAR i := XTokenType.FIRST_FUNCTION+1 TO XTokenType.LAST_FUNCTION-1
@@ -27,6 +30,49 @@ PARTIAL CLASS SQLParser
             VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
             aggregateFunctions:Add(name, i)
         NEXT
+        scalarFunctions := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
+        FOR VAR i := XTokenType.FIRST_PURE_FUNCTION+1 TO XTokenType.LAST_PURE_FUNCTION-1
+            VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
+            scalarFunctions:Add(name:Substring(3), i)
+        NEXT
+        FOR VAR i := XTokenType.FIRST_VOLATILE_FUNCTION+1 TO XTokenType.LAST_VOLATILE_FUNCTION-1
+            VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
+            scalarFunctions:Add(name:Substring(3), i)
+        NEXT
+        promotedWords := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
+        promotedWords:Add("ANY", XTokenType.ANY)
+        promotedWords:Add("ALL", XTokenType.ALL)
+        promotedWords:Add("SOME", XTokenType.SOME)
+        FOR VAR i := XTokenType.FIRST_PROMOTED_WORD+1 TO XTokenType.LAST_PROMOTED_WORD-1
+            VAR name := System.Enum.GetName(TYPEOF(XTokenType), i)
+            promotedWords:Add(name, i)
+        NEXT
+        castTypeTokens := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase}
+        castTypeTokens:Add("C", XTokenType.TYPE_CHAR)
+        castTypeTokens:Add("CHAR", XTokenType.TYPE_CHAR)
+        castTypeTokens:Add("CHARACTER", XTokenType.TYPE_CHAR)
+        castTypeTokens:Add("V", XTokenType.TYPE_VARCHAR)
+        castTypeTokens:Add("VARCHAR", XTokenType.TYPE_VARCHAR)
+        castTypeTokens:Add("N", XTokenType.TYPE_NUMERIC)
+        castTypeTokens:Add("NUM", XTokenType.TYPE_NUMERIC)
+        castTypeTokens:Add("NUMERIC", XTokenType.TYPE_NUMERIC)
+        castTypeTokens:Add("I", XTokenType.TYPE_INTEGER)
+        castTypeTokens:Add("INT", XTokenType.TYPE_INTEGER)
+        castTypeTokens:Add("INTEGER", XTokenType.TYPE_INTEGER)
+        castTypeTokens:Add("F", XTokenType.TYPE_FLOAT)
+        castTypeTokens:Add("FLOAT", XTokenType.TYPE_FLOAT)
+        castTypeTokens:Add("B", XTokenType.TYPE_DOUBLE)
+        castTypeTokens:Add("DOUBLE", XTokenType.TYPE_DOUBLE)
+        castTypeTokens:Add("Y", XTokenType.TYPE_CURRENCY)
+        castTypeTokens:Add("CURRENCY", XTokenType.TYPE_CURRENCY)
+        castTypeTokens:Add("D", XTokenType.TYPE_DATE)
+        castTypeTokens:Add("DATE", XTokenType.TYPE_DATE)
+        castTypeTokens:Add("T", XTokenType.TYPE_DATETIME)
+        castTypeTokens:Add("DATETIME", XTokenType.TYPE_DATETIME)
+        castTypeTokens:Add("L", XTokenType.TYPE_LOGICAL)
+        castTypeTokens:Add("LOGICAL", XTokenType.TYPE_LOGICAL)
+        castTypeTokens:Add("M", XTokenType.TYPE_MEMO)
+        castTypeTokens:Add("MEMO", XTokenType.TYPE_MEMO)
         RETURN
 
     STATIC METHOD LookupSpecialFunction(strValue AS STRING) AS XTokenType
@@ -40,6 +86,40 @@ PARTIAL CLASS SQLParser
             RETURN number
         ENDIF
         RETURN XTokenType.UNRECOGNIZED
+
+    STATIC METHOD LookupFunction(strValue AS STRING) AS XTokenType
+        IF String.IsNullOrEmpty(strValue)
+            RETURN XTokenType.UNRECOGNIZED
+        ENDIF
+        IF scalarFunctions:TryGetValue(strValue, OUT VAR fnType)
+            RETURN fnType
+        ENDIF
+        IF specialFunctions:TryGetValue(strValue, OUT fnType)
+            RETURN fnType
+        ENDIF
+        IF aggregateFunctions:TryGetValue(strValue, OUT fnType)
+            RETURN fnType
+        ENDIF
+        RETURN XTokenType.UNRECOGNIZED
+
+    STATIC METHOD PromoteFunctionTokens(tokens AS IList<XToken>) AS VOID
+        IF tokens == NULL
+            RETURN
+        ENDIF
+        FOR LOCAL i := 0 AS INT TO tokens:Count - 2
+            IF tokens[i + 1]:Type != XTokenType.LPAREN
+                LOOP
+            ENDIF
+            VAR tok := tokens[i]
+            IF tok:Type != XTokenType.ID .AND. tok:Type != XTokenType.LIKE .AND. tok:Type != XTokenType.SELECT
+                LOOP
+            ENDIF
+            VAR fnType := LookupFunction(tok:Text)
+            IF fnType != XTokenType.UNRECOGNIZED
+                tok:Type := fnType
+            ENDIF
+        NEXT
+        RETURN
 
     PRIVATE METHOD Eoe() AS LOGIC
         SWITCH SELF:La1
@@ -101,20 +181,38 @@ PARTIAL CLASS SQLParser
             RETURN FALSE
         END SWITCH
 
+    PRIVATE METHOD IdentifierTokenType(nToken AS LONG, expectedType AS XTokenType) AS XTokenType
+        VAR token := SELF:Lt(nToken)
+        IF token == NULL .OR. token:Type != XTokenType.ID
+            RETURN XTokenType.UNRECOGNIZED
+        ENDIF
+        IF promotedWords:TryGetValue(token:Text, OUT VAR matched) .AND. matched == expectedType
+            RETURN matched
+        ENDIF
+        RETURN XTokenType.UNRECOGNIZED
+
     PRIVATE METHOD IdentifierTokenType(nToken AS LONG, types PARAMS XTokenType[]) AS XTokenType
         VAR token := SELF:Lt(nToken)
-        IF token == NULL
+        IF token == NULL .OR. token:Type != XTokenType.ID
             RETURN XTokenType.UNRECOGNIZED
         ENDIF
-        IF token:Type != XTokenType.ID
-            RETURN XTokenType.UNRECOGNIZED
+        IF promotedWords:TryGetValue(token:Text, OUT VAR matched)
+            FOREACH VAR candidate IN types
+                IF matched == candidate
+                    RETURN matched
+                ENDIF
+            NEXT
         ENDIF
-        FOREACH VAR candidate IN types
-            IF token:Text:Equals(candidate:ToString(), StringComparison.OrdinalIgnoreCase)
-                RETURN candidate
-            ENDIF
-        NEXT
         RETURN XTokenType.UNRECOGNIZED
+
+    PRIVATE METHOD TryPromote(ot OUT XToken, expectedType AS XTokenType) AS LOGIC
+        IF SELF:IdentifierTokenType(1, expectedType) != XTokenType.UNRECOGNIZED
+            SELF:Promote(expectedType)
+            ot := SELF:ConsumeAndGet()
+            RETURN TRUE
+        ENDIF
+        ot := NULL
+        RETURN FALSE
 
     PRIVATE METHOD TryPromote(ot OUT XToken, types PARAMS XTokenType[]) AS LOGIC
         VAR tokenType := SELF:IdentifierTokenType(1, types)
@@ -155,13 +253,26 @@ PARTIAL CLASS SQLParser
         SELF:PromoteSelectJoinModifierAhead()
         RETURN expression
 
+    // A flat operator chain builds a left-deep tree visited recursively after parsing.
+    PRIVATE STATIC METHOD CheckOperatorDepth(operators REF INT) AS VOID
+        operators++
+        IF operators > 512
+            THROW ArgumentException{"SQL expression is too deep", "SQLParser"}
+        ENDIF
+        RETURN
+
     PRIVATE METHOD ParseCombineExpression() AS SqlExpressionContext
         VAR e := SELF:ParseAndExpression()
+        LOCAL operators := 0 AS INT
         WHILE SELF:Matches(XTokenType.OR)
+            CheckOperatorDepth(REF operators)
             VAR o := SELF:ConsumeAndGet()
             VAR r := SELF:ParseAndExpression()
             e := SqlLogicExpressionContext{} { Left := e, Op := o, Right := r }
         ENDDO
+        IF SELF:_parsingAutoIncrement .AND. SELF:La1 == XTokenType.NOT .AND. SELF:La2 == XTokenType.NULL
+            RETURN e
+        ENDIF
         IF ! SELF:Eos() .AND. ( SELF:CompareOp() .OR. SELF:PrefixOp() )
             THROW ArgumentException{i"Unexpected operator: {SELF:La1}","SQLParser"}
         ENDIF
@@ -169,7 +280,9 @@ PARTIAL CLASS SQLParser
 
     PRIVATE METHOD ParseAndExpression() AS SqlExpressionContext
         VAR e := SELF:ParsePrefixExpression()
+        LOCAL operators := 0 AS INT
         WHILE SELF:Matches(XTokenType.AND)
+            CheckOperatorDepth(REF operators)
             VAR o := SELF:ConsumeAndGet()
             VAR r := SELF:ParsePrefixExpression()
             e := SqlLogicExpressionContext{} { Left := e, Op := o, Right := r }
@@ -192,6 +305,9 @@ PARTIAL CLASS SQLParser
 
     // The opening parenthesis has already been consumed by the caller.
     PRIVATE METHOD ParseSubquery(predicateName AS STRING) AS FoxSelectContext
+        IF SELF:_parsingAutoIncrement
+            THROW ArgumentException{"AUTOINC does not allow subqueries", "SQLParser"}
+        ENDIF
         IF !SELF:Matches(XTokenType.SELECT)
             THROW ArgumentException{"Expected SELECT in " + predicateName + " subquery", "SQLParser"}
         ENDIF
@@ -375,6 +491,9 @@ PARTIAL CLASS SQLParser
         IF !SELF:Expect(XTokenType.RPAREN)
             THROW ArgumentException{"Expected closing parenthesis for aggregate " + functionToken:Text,"SQLParser"}
         ENDIF
+        IF SELF:_parsingAutoIncrement
+            THROW ArgumentException{"AUTOINC does not allow aggregate functions", "SQLParser"}
+        ENDIF
         result := aggregate
         RETURN TRUE
 
@@ -387,6 +506,9 @@ PARTIAL CLASS SQLParser
         RETURN TRUE
 
     PRIVATE METHOD ParseGenericFunctionCall() AS SqlFunctionCallExpressionContext
+        IF scalarFunctions:TryGetValue(SELF:Lt1:Text, OUT VAR fnType)
+            SELF:Promote(fnType)
+        ENDIF
         VAR functionToken := SELF:ConsumeAndGet()
         RETURN SELF:ParseFunctionArguments(functionToken)
 
@@ -394,6 +516,7 @@ PARTIAL CLASS SQLParser
         SELF:Consume() // opening parenthesis
         VAR functionCall := SqlFunctionCallExpressionContext{} { ;
             FunctionToken := functionToken }
+        functionCall:AllowArray := SELF:_parsingAutoIncrement .AND. functionToken:Type == XTokenType.ID
         IF !SELF:Matches(XTokenType.RPAREN)
             SELF:ParseRemainingFunctionArguments(functionCall)
         ELSEIF !SELF:Expect(XTokenType.RPAREN)
@@ -434,7 +557,9 @@ PARTIAL CLASS SQLParser
 
     PRIVATE METHOD ParseArithmeticExpression() AS SqlExpressionContext
         VAR expression := SELF:ParseMultiplicativeExpression()
+        LOCAL operators := 0 AS INT
         WHILE SELF:Matches(XTokenType.PLUS) .OR. SELF:Matches(XTokenType.MINUS)
+            CheckOperatorDepth(REF operators)
             VAR op := SELF:ConsumeAndGet()
             VAR right := SELF:ParseMultiplicativeExpression()
             expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }
@@ -443,8 +568,10 @@ PARTIAL CLASS SQLParser
 
     PRIVATE METHOD ParseMultiplicativeExpression() AS SqlExpressionContext
         VAR expression := SELF:ParsePowerExpression()
+        LOCAL operators := 0 AS INT
         WHILE SELF:Matches(XTokenType.MULT) .OR. SELF:Matches(XTokenType.DIV) .OR. ;
               SELF:Matches(XTokenType.MOD)
+            CheckOperatorDepth(REF operators)
             VAR op := SELF:ConsumeAndGet()
             VAR right := SELF:ParsePowerExpression()
             expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }
@@ -455,10 +582,20 @@ PARTIAL CLASS SQLParser
     // exponent operators from left to right.
     PRIVATE METHOD ParsePowerExpression() AS SqlExpressionContext
         VAR expression := SELF:ParseUnaryArithmeticExpression()
+        LOCAL operators := 0 AS INT
         WHILE SELF:Matches(XTokenType.EXP)
+            CheckOperatorDepth(REF operators)
             VAR op := SELF:ConsumeAndGet()
             VAR right := SELF:ParseUnaryArithmeticExpression()
-            expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }
+            IF SELF:_parsingAutoIncrement
+                // The macro compiler cannot exponentiate two integer operands.
+                VAR power := SqlFunctionCallExpressionContext{} { FunctionToken := XSqlLexer{"Pow"}:NextToken() }
+                power:Exprs:Add(expression)
+                power:Exprs:Add(right)
+                expression := power
+            ELSE
+                expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }
+            ENDIF
         ENDDO
         RETURN expression
 
@@ -470,8 +607,12 @@ PARTIAL CLASS SQLParser
         RETURN SELF:ParsePrimaryExpression()
 
     PRIVATE METHOD ParsePrimaryExpression() AS SqlExpressionContext
+        IF SELF:_parsingAutoIncrement .AND. SELF:La1 == XTokenType.DOLLAR .AND. ;
+           SELF:La2 == XTokenType.NUMERIC_CONST .AND. !SELF:Lt2:HasTrivia
+            RETURN SqlSimpleExpressionContext{} { Tokens := List<XToken>{} { SELF:ConsumeAndGet(), SELF:ConsumeAndGet() } }
+        ENDIF
         IF SELF:Eos() .OR. SELF:La1 == XTokenType.RPAREN .OR. SELF:La1 == XTokenType.COMMA .OR. ;
-           SELF:CompareOp() .OR. SELF:CombineOp()
+           SELF:La1 == XTokenType.ALIAS .OR. SELF:CompareOp() .OR. SELF:CombineOp()
             THROW ArgumentException{"Expected expression", "SQLParser"}
         ENDIF
 
@@ -523,17 +664,37 @@ PARTIAL CLASS SQLParser
                 THROW ArgumentException{"Expected expression before SELECT join modifier", "SQLParser"}
             ENDIF
             VAR idTokens := List<XToken>{}
-            DO WHILE SELF:La2 == XTokenType.DOT .AND. SELF:La3 == XTokenType.ID
+            DO WHILE (SELF:La2 == XTokenType.DOT .OR. SELF:La2 == XTokenType.ALIAS) .AND. SELF:La3 == XTokenType.ID
                 idTokens:Add(SELF:ConsumeAndGet())
                 idTokens:Add(SELF:ConsumeAndGet())
             ENDDO
             idTokens:Add(SELF:ConsumeAndGet())
+            IF SELF:_parsingAutoIncrement
+                // The SQL lexer returns a bracketed subscript as one quoted identifier.
+                IF SELF:La1 == XTokenType.ID .AND. SELF:Lt1:Text:StartsWith("[")
+                    idTokens:Add(SELF:ConsumeAndGet())
+                    RETURN SqlSimpleExpressionContext{} { Tokens := idTokens }
+                ENDIF
+                IF idTokens:Count == 3 .AND. SELF:La1 == XTokenType.LPAREN
+                    VAR qualified := SqlNameExpressionContext{} { Table := idTokens[0]:Text, Name := idTokens[2]:Text }
+                    IF qualified:IsMemoryVariable(NULL)
+                        VAR indexed := SELF:ParseFunctionArguments(idTokens[2])
+                        indexed:QualifiedArray := TRUE
+                        RETURN indexed
+                    ENDIF
+                ENDIF
+            ENDIF
             IF idTokens:Count == 1
                 RETURN SqlNameExpressionContext{} { Tokens := idTokens, Table := NULL, Name := idTokens[0]:Text }
             ELSEIF idTokens:Count == 3
                 RETURN SqlNameExpressionContext{} { Tokens := idTokens, Table := idTokens[0]:Text, Name := idTokens[2]:Text }
             ENDIF
             RETURN SqlSimpleExpressionContext{} { Tokens := idTokens }
+        ENDIF
+
+        IF (SELF:Matches(XTokenType.LIKE) .OR. SELF:Matches(XTokenType.SELECT)) .AND. ;
+           SELF:La2 == XTokenType.LPAREN
+            RETURN SELF:ParseGenericFunctionCall()
         ENDIF
 
         IF SELF:IsLiteralToken(SELF:La1)
@@ -556,15 +717,17 @@ PARTIAL CLASS SQLParser
         IF !SELF:Matches(XTokenType.ID)
             THROW ArgumentException{"Expected target type after AS in CAST expression", "SQLParser"}
         ENDIF
-        VAR rawTypeName := SELF:ConsumeAndGetText():Trim():ToUpperInvariant()
-        VAR normalizedType := NormalizeCastTypeName(rawTypeName)
-        IF String.IsNullOrEmpty(normalizedType)
-            THROW ArgumentException{"Unsupported CAST target type: " + rawTypeName, "SQLParser"}
+        VAR rawTypeToken := SELF:Lt1
+        IF !castTypeTokens:TryGetValue(rawTypeToken:Text, OUT VAR targetTypeToken)
+            THROW ArgumentException{"Unsupported CAST target type: " + rawTypeToken:Text:ToUpperInvariant(), "SQLParser"}
         ENDIF
+        SELF:Promote(targetTypeToken)
+        SELF:Consume()
 
         VAR castExpr := SqlCastExpressionContext{}
         castExpr:Expr := innerExpr
-        castExpr:TargetType := normalizedType
+        castExpr:TargetTypeToken := targetTypeToken
+        castExpr:TargetType := CastTypeCode(targetTypeToken)
 
         IF SELF:Expect(XTokenType.LPAREN)
             IF !SELF:Matches(XTokenType.NUMERIC_CONST) .OR. !Int32.TryParse(SELF:ConsumeAndGetText(), OUT VAR width)
@@ -598,43 +761,29 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN castExpr
 
-    PRIVATE STATIC METHOD NormalizeCastTypeName(typeName AS STRING) AS STRING
-        SWITCH typeName
-        CASE "C"
-        CASE "CHAR"
-        CASE "CHARACTER"
+    PRIVATE STATIC METHOD CastTypeCode(targetTypeToken AS XTokenType) AS STRING
+        SWITCH targetTypeToken
+        CASE XTokenType.TYPE_CHAR
             RETURN "C"
-        CASE "V"
-        CASE "VARCHAR"
+        CASE XTokenType.TYPE_VARCHAR
             RETURN "V"
-        CASE "N"
-        CASE "NUM"
-        CASE "NUMERIC"
+        CASE XTokenType.TYPE_NUMERIC
             RETURN "N"
-        CASE "I"
-        CASE "INT"
-        CASE "INTEGER"
+        CASE XTokenType.TYPE_INTEGER
             RETURN "I"
-        CASE "F"
-        CASE "FLOAT"
+        CASE XTokenType.TYPE_FLOAT
             RETURN "F"
-        CASE "B"
-        CASE "DOUBLE"
+        CASE XTokenType.TYPE_DOUBLE
             RETURN "B"
-        CASE "Y"
-        CASE "CURRENCY"
+        CASE XTokenType.TYPE_CURRENCY
             RETURN "Y"
-        CASE "D"
-        CASE "DATE"
+        CASE XTokenType.TYPE_DATE
             RETURN "D"
-        CASE "T"
-        CASE "DATETIME"
+        CASE XTokenType.TYPE_DATETIME
             RETURN "T"
-        CASE "L"
-        CASE "LOGICAL"
+        CASE XTokenType.TYPE_LOGICAL
             RETURN "L"
-        CASE "M"
-        CASE "MEMO"
+        CASE XTokenType.TYPE_MEMO
             RETURN "M"
         OTHERWISE
             RETURN NULL

@@ -6,9 +6,11 @@
 
 // Debug Output and Stack trace info etc.
 USING System.Reflection
+USING System.Runtime.CompilerServices
 USING System.Diagnostics
 USING System.Runtime.InteropServices
 
+// Activation numbers count the wrappers themselves, even in optimized builds.
 DEFINE EMPTY_ERRORSTACK := "*EmptyCallStack*"
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/debout32/*" />
@@ -23,14 +25,17 @@ FUNCTION _DebOut32( pszText AS STRING ) AS VOID
 
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/procfile/*" />
+[MethodImpl(MethodImplOptions.NoInlining)];
 FUNCTION ProcFile(wActivation AS DWORD) AS STRING
 	RETURN ProcFile((INT) wActivation + 1)
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/procfile/*" />
+[MethodImpl(MethodImplOptions.NoInlining)];
 FUNCTION ProcFile() AS STRING
 	RETURN ProcFile( (INT) 1)
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/procfile/*" />
+[MethodImpl(MethodImplOptions.NoInlining)];
 FUNCTION ProcFile(wActivation AS INT) AS STRING
    LOCAL st := StackTrace{ TRUE } AS StackTrace
    LOCAL file := "" AS STRING
@@ -43,15 +48,18 @@ FUNCTION ProcFile(wActivation AS INT) AS STRING
    RETURN file
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/procline/*" />
+[MethodImpl(MethodImplOptions.NoInlining)];
 FUNCTION ProcLine(dwActivation AS DWORD) AS DWORD
 	RETURN ProcLine((INT) dwActivation + 1)
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/procline/*" />
+[MethodImpl(MethodImplOptions.NoInlining)];
 FUNCTION ProcLine() AS DWORD
 	RETURN ProcLine( (INT) 1)
 
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/procline/*" />
+[MethodImpl(MethodImplOptions.NoInlining)];
 FUNCTION ProcLine(dwActivation AS INT) AS DWORD
    LOCAL st := StackTrace{ TRUE } AS StackTrace
    LOCAL line := 0 AS DWORD
@@ -65,12 +73,15 @@ FUNCTION ProcLine(dwActivation AS INT) AS DWORD
 
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/procname/*" />
+[MethodImpl(MethodImplOptions.NoInlining)];
 FUNCTION ProcName() AS STRING
 	RETURN ProcName( 1, FALSE)
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/procname/*" />
+[MethodImpl(MethodImplOptions.NoInlining)];
 FUNCTION ProcName(wActivation AS INT) AS STRING
     RETURN ProcName(wActivation + 1, FALSE)
+[MethodImpl(MethodImplOptions.NoInlining)];
 FUNCTION ProcName(wActivation AS INT, lShowSignature AS LOGIC) AS STRING
    LOCAL st := StackTrace{ TRUE } AS StackTrace
    LOCAL name := "" AS STRING
@@ -143,6 +154,7 @@ FUNCTION ProcName(wActivation AS INT, lShowSignature AS LOGIC) AS STRING
    RETURN name
 
 /// <include file="XSharp.Core.Docs.xml" path="doc/ErrorStack/*" />
+[MethodImpl(MethodImplOptions.NoInlining)];
 FUNCTION ErrorStack(wActivation := 1 AS DWORD) AS STRING
 	LOCAL oStackTrace AS System.Diagnostics.StackTrace
 	oStackTrace := System.Diagnostics.StackTrace{TRUE}

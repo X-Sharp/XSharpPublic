@@ -1,4 +1,4 @@
-USING System.Collections.Generic
+﻿USING System.Collections.Generic
 USING System.Text
 using System.Diagnostics
 using XSharp.RDD.Support
@@ -10,6 +10,10 @@ BEGIN NAMESPACE XSharp.Parsers
         MEMBER AlterColumn
         MEMBER DropColumn
         MEMBER AlterTable
+        MEMBER ModifyColumn
+        MEMBER RenameColumn
+        MEMBER AddKey
+        MEMBER DropKey
     END ENUM
 
 [DebuggerDisplay("{Mode,nq} {Name,nq}")];
@@ -17,6 +21,13 @@ CLASS FoxAlterTableContext
     PROPERTY Name       as STRING AUTO
     PROPERTY Mode       AS FoxAlterMode AUTO
     PROPERTY ColumnInfo AS FoxColumnContext AUTO
+    PROPERTY NewName AS STRING AUTO
+    PROPERTY ChangeNull AS LOGIC AUTO
+    PROPERTY ChangeDefault AS LOGIC AUTO
+    PROPERTY ChangeCheck AS LOGIC AUTO
+    PROPERTY NoValidate AS LOGIC AUTO
+    PROPERTY SaveTag AS LOGIC AUTO
+    PROPERTY Key AS FoxKeyContext AUTO
     PROPERTY TableRules as STRING AUTO
 END CLASS
 
@@ -26,7 +37,9 @@ CLASS FoxCreateTableContext
     PROPERTY IsCursor   AS LOGIC AUTO
     PROPERTY Type       as STRING => IIF(IsCursor, "CURSOR","TABLE")
     PROPERTY Columns    as List<FoxColumnContext> AUTO
+    PROPERTY Keys AS List<FoxKeyContext> AUTO := List<FoxKeyContext>{}
     PROPERTY CodePage   as LONG AUTO
+    PROPERTY HasCodePage AS LOGIC AUTO
     PROPERTY ArrayName  as STRING AUTO
     PROPERTY RuleExpression as SqlExpressionContext AUTO
     PROPERTY RuleText       as string Auto
@@ -48,14 +61,37 @@ CLASS FoxCreateTableContext
         return sb:ToString()
         END CLASS
 
+CLASS FoxKeyContext
+    PROPERTY Expression AS STRING AUTO
+    PROPERTY Tag AS STRING AUTO
+    PROPERTY Collation AS STRING AUTO
+    PROPERTY Primary AS LOGIC AUTO
+    PROPERTY ParentTable AS STRING AUTO
+    PROPERTY ParentTag AS STRING AUTO
+    PROPERTY FilterExpression AS STRING AUTO
+    PROPERTY NoDup AS LOGIC AUTO
+    PROPERTY Candidate AS LOGIC GET String.IsNullOrEmpty(SELF:ParentTable) .OR. SELF:Primary .OR. SELF:NoDup
+END CLASS
+
 [DebuggerDisplay("{Name,nq} {FieldType}")];
 CLASS FoxColumnContext INHERIT RddFieldInfo
+    INTERNAL NextValueExpression AS SqlExpressionContext
+    INTERNAL StepExpression AS SqlExpressionContext
+    PROPERTY KeyCollation AS STRING AUTO
     PROPERTY Foreign    as STRING AUTO
     PROPERTY ForeignTag AS STRING AUTO
     PROPERTY Table      AS FoxCreateTableContext AUTO
     CONSTRUCTOR ()
         SUPER("",DbFieldType.Unknown,0,0)
         RETURN
+
+    OVERRIDE METHOD Validate() AS LOGIC
+        // VFP stores memo block numbers in four-byte fields. Existing schema
+        // copies retain their persisted width through SqlFieldDefinition.
+        IF SELF:FieldType == DbFieldType.Memo
+            SELF:Length := 4
+        ENDIF
+        RETURN SUPER:Validate()
 
     OVERRIDE METHOD ToString() AS STRING
         var sb := StringBuilder{}
@@ -253,4 +289,3 @@ CLASS FoxCreateViewContext
         RETURN
 END CLASS
 END NAMESPACE
-

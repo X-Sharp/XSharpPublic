@@ -15,9 +15,8 @@ Function DbDataTable() As DbDataTable
 LOCAL oResult := NULL AS OBJECT
 IF CoreDb.Info(DBI_RDD_OBJECT,REF oResult)
     VAR oRDD := (IRdd) oResult
-    var oProp := oRDD:GetType():GetProperty("DataTable", BindingFlags.Instance+BindingFlags.IgnoreCase+BindingFlags.Public)
-    IF oProp != NULL
-        Return (DbDataTable) oProp:GetValue(oRDD)
+    IF oRDD IS IDataTableCursor VAR dtCursor .AND. dtCursor:DataTable IS DbDataTable VAR dbTable
+        RETURN dbTable
     ENDIF
     RETURN DbDataTable{oRDD}
 ENDIF

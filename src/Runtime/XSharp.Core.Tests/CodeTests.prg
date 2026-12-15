@@ -5,25 +5,24 @@ USING System.Text
 USING XUnit
 
 BEGIN NAMESPACE XSharp.Core.Tests
+[Collection("Runtime settings")];
 CLASS CodeTests
     [Fact, Trait("Category", "String")];
     METHOD ChrAscTests() as void
         LOCAL i AS DWORD
         LOCAL cTemp AS STRING
         LOCAL nTemp AS DWORD
-        setANSI(FALSE)
-        FOR i := 1 UPTO 255
-            cTemp := chr(i)
-            nTemp := asc(cTemp)
-            Assert.Equal(i, nTemp)
-        NEXT
-
-        setANSI(TRUE)
-        FOR i := 1 UPTO 255
-            cTemp := Chr(i)
-            nTemp := Asc(cTemp)
-            Assert.Equal(i, nTemp)
-        NEXT
+        VAR oldAnsi := SetAnsi()
+        TRY
+            FOREACH VAR ansi IN <LOGIC>{FALSE, TRUE}
+                SetAnsi(ansi)
+                FOR i := 1 UPTO 255
+                    Assert.Equal(i, Asc(Chr(i)))
+                NEXT
+            NEXT
+        FINALLY
+            SetAnsi(oldAnsi)
+        END TRY
 
         FOR i := 1 UPTO 0xFFFF
             cTemp := ChrW(i)

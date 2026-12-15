@@ -15,9 +15,9 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD FindMembershipCandidate(expression AS SqlExpressionContext, ;
         outerScope AS SqlCorrelationScope, tableName AS STRING, ;
         subqueryResults := NULL AS SqlSubqueryResultStore) AS SqlSubqueryExpressionContext

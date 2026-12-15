@@ -4,7 +4,7 @@
 // See License.txt in the project root for license information.
 //
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlTemporaryNames
 

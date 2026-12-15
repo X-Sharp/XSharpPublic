@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 
+USING XSharp.Data.Sql
 USING XSharp.Data
 USING XSharp.Parsers
 USING XSharp.Internal
@@ -43,7 +44,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL restoreNames := NULL AS Action<IRdd>
         LOCAL recordRules := NULL AS DatabasePropertyCollection
         IF temporary
-            VAR originalSchema := ReadSqlSchema(rdd)
+            VAR originalSchema := SqlEngine.ReadSqlSchema(rdd)
             candidateTags := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
             LOCAL hasCustomTags := FALSE AS LOGIC
             VAR count := Convert.ToInt32(rdd:OrderInfo(DBOI_ORDERCOUNT, DbOrderInfo{}))
@@ -61,10 +62,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 recordRules := originalRules:RecordRuleProperties
             ENDIF
             IF candidateTags:Count != 0 .OR. hasCustomTags
-                restoreNames := { cursor => ApplyCursorFieldNames(cursor, originalSchema) }
+                restoreNames := { cursor => SqlEngine.ApplyCursorFieldNames(cursor, originalSchema) }
             ENDIF
             restoreCursor := { restored =>
-                ApplyCursorFieldNames(restored, originalSchema)
+                SqlEngine.ApplyCursorFieldNames(restored, originalSchema)
                 FOR LOCAL position := 1 AS INT TO properties:Length
                     restored:GetField(position):Properties := properties[position]
                 NEXT

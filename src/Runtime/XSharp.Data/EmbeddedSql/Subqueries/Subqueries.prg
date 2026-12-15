@@ -14,7 +14,7 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL ENUM SqlSubqueryPreparationMode
     MEMBER ExecuteImmediately := 0
@@ -41,7 +41,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         RETURN
 
     INTERNAL METHOD Execute(existsOnly := FALSE AS LOGIC) AS VOID
-        FoxEmbeddedSQL.ExecuteSelect(SELF:Query, NULL, existsOnly, SELF:_outerScope)
+        SqlEngine.ExecuteSelect(SELF:Query, NULL, existsOnly, SELF:_outerScope)
         VAR result := SqlWorkarea.TryGetRdd(SELF:Alias)
         IF result != NULL
             SELF:_cursor := SqlOwnedCursor{result}
@@ -58,7 +58,7 @@ INTERNAL CLASS SqlSubqueryCursorExecution
         RETURN
 END CLASS
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD IsSimpleEmptyNullProjection(expression AS SqlExpressionContext) AS LOGIC
         VAR unwrapped := UnwrapParens(expression)
@@ -250,7 +250,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SqlWorkarea.GoTopChecked(scalarRdd)
             result:Value := NULL
             IF !scalarRdd:EoF
-                result:Value := USUAL{scalarRdd:GetValue(1)}
+                result:Value := SqlValue.FromField(scalarRdd:GetValue(1))
                 SqlWorkarea.SkipChecked(scalarRdd, 1)
                 IF !scalarRdd:EoF
                     THROW Error{"Scalar subquery returned more than one record"}
@@ -376,7 +376,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR values := List<USUAL>{}
             SqlWorkarea.GoTopChecked(cursorRdd)
             DO WHILE !cursorRdd:EoF
-                values:Add(USUAL{cursorRdd:GetValue(1)})
+                values:Add(SqlValue.FromField(cursorRdd:GetValue(1)))
                 SqlWorkarea.SkipChecked(cursorRdd, 1)
             ENDDO
             result:Values := values

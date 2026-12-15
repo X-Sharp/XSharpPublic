@@ -12,9 +12,9 @@ USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Enums
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ExecuteUnionSelect(selectCtx AS FoxSelectContext, ;
         outerScope := NULL AS SqlCorrelationScope, ;
@@ -150,8 +150,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         DO WHILE !branchRdd:EoF
             LOCAL values := USUAL[]{fieldCount} AS USUAL[]
             FOR LOCAL fieldIndex := 1 AS INT TO fieldCount
-                VAR fieldValue := USUAL{branchRdd:GetValue(fieldIndex)}
-                IF IsNull(fieldValue)
+                VAR fieldValue := SqlValue.FromField(branchRdd:GetValue(fieldIndex))
+                IF IsNil(fieldValue) .OR. fieldValue:IsNull
                     values[fieldIndex] := NULL
                 ELSE
                     values[fieldIndex] := fieldValue

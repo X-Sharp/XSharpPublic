@@ -13,7 +13,7 @@ USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Enums
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 // A successful MoveNext leaves every source positioned on one row combination.
 INTERNAL INTERFACE ISqlSelectRowSource
@@ -85,7 +85,7 @@ INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
                 RETURN FALSE
             ENDIF
             SELF:_nextBitmapRecNo := recNo + 1
-            IF FoxEmbeddedSQL.PositionVisibleSqlRecord(tableRdd, recNo, SELF:_respectDeleted)
+            IF SqlEngine.PositionVisibleSqlRecord(tableRdd, recNo, SELF:_respectDeleted)
                 RETURN TRUE
             ENDIF
         ENDDO
@@ -296,7 +296,7 @@ INTERNAL CLASS SqlMultiTableWhereCandidates
         IF !SELF:CandidateBitmaps:TryGetValue(tableName, OUT VAR bitmap)
             RETURN NULL
         ENDIF
-        VAR rows := FoxEmbeddedSQL.MaterializeCandidateRecordList(tableName, bitmap, 0)
+        VAR rows := SqlEngine.MaterializeCandidateRecordList(tableName, bitmap, 0)
         SELF:_materializedRows[tableName] := rows
         RETURN rows
 
@@ -507,7 +507,7 @@ INTERNAL CLASS SqlSelectOuterRows IMPLEMENTS ISqlSelectRowSource
         IF SELF:_index >= SELF:_rows:Count
             RETURN FALSE
         ENDIF
-        FoxEmbeddedSQL.PositionJoinSources(SELF:_tables, SELF:_tableRdds, SELF:_rows[SELF:_index], SELF:_outerJoinState)
+        SqlEngine.PositionJoinSources(SELF:_tables, SELF:_tableRdds, SELF:_rows[SELF:_index], SELF:_outerJoinState)
         SELF:_index++
         RETURN TRUE
 END CLASS

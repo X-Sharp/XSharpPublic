@@ -15,7 +15,7 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlAggregateState
     PUBLIC PROPERTY FunctionType AS XTokenType AUTO
@@ -91,7 +91,7 @@ INTERNAL CLASS SqlSelectAggregationContext
         RETURN
 END CLASS
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CollectAggregates(expression AS SqlExpressionContext, ;
         aggregates AS List<SqlAggregateExpressionContext>, insideAggregate := FALSE AS LOGIC) AS VOID
@@ -165,7 +165,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN state:Count
         CASE XTokenType.SUM
             IF !hasInputRows .OR. state:Count == 0
-                RETURN USUAL{DBNull.Value}
+                RETURN SqlValue.NullValue
             ENDIF
             IF state:IsCurrency
                 RETURN (CURRENCY)state:CurrencyTotal
@@ -173,7 +173,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN state:NumericTotal
         CASE XTokenType.AVG
             IF !hasInputRows .OR. state:Count == 0
-                RETURN USUAL{DBNull.Value}
+                RETURN SqlValue.NullValue
             ENDIF
             IF state:IsCurrency
                 RETURN (CURRENCY)Math.Round(state:CurrencyTotal / state:Count, 4, MidpointRounding.AwayFromZero)
@@ -182,7 +182,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         CASE XTokenType.MIN
         CASE XTokenType.MAX
             IF !hasInputRows .OR. !state:HasValue
-                RETURN USUAL{DBNull.Value}
+                RETURN SqlValue.NullValue
             ENDIF
             RETURN state:Value
         OTHERWISE

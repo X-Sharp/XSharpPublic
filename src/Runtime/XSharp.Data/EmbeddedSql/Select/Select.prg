@@ -17,7 +17,7 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlSelectResultRow
     PUBLIC PROPERTY Values AS USUAL[] AUTO
@@ -50,7 +50,7 @@ INTERNAL CLASS SqlSelectResultRowComparer IMPLEMENTS IComparer<SqlSelectResultRo
         IF leftVal:IsString .AND. rightVal:IsString
             IF SqlEqualityValueComparer.General
                 RETURN StringComparer.InvariantCultureIgnoreCase:Compare((STRING)leftVal, (STRING)rightVal)
-            ELSEIF FoxEmbeddedSQL.IsMachineSqlCollation()
+            ELSEIF SqlEngine.IsMachineSqlCollation()
                 RETURN String.CompareOrdinal((STRING)leftVal, (STRING)rightVal)
             ENDIF
         ENDIF
@@ -313,7 +313,7 @@ INTERNAL CLASS SqlEqualityKeyComparer IMPLEMENTS IEqualityComparer<USUAL[]>
 END CLASS
 
 /// Runtime switches used by the embedded SQL implementation.
-PUBLIC STATIC CLASS EmbeddedSqlRuntimeOptions
+INTERNAL STATIC CLASS EmbeddedSqlRuntimeOptions
     PUBLIC CONST DisableOptimizationsSwitch := "XSharp.VFP.EmbeddedSql.DisableOptimizations" AS STRING
     PUBLIC CONST DisableOutOfScopeJoinWorkAreaCompatibilitySwitch := ;
         "XSharp.VFP.EmbeddedSql.DisableOutOfScopeJoinWorkAreaCompatibility" AS STRING
@@ -327,9 +327,9 @@ PUBLIC STATIC CLASS EmbeddedSqlRuntimeOptions
         RETURN !disabled
 END CLASS
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
-    PRIVATE STATIC METHOD SqlOptimizationsEnabled() AS LOGIC
+    INTERNAL STATIC METHOD SqlOptimizationsEnabled() AS LOGIC
         RETURN EmbeddedSqlRuntimeOptions.OptimizationsEnabled()
 
     STATIC METHOD ParseSqlSelect(sCommand AS STRING) AS FoxSelectContext
@@ -622,7 +622,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD HasOuterJoin(selectCtx AS FoxSelectContext) AS LOGIC
+    INTERNAL STATIC METHOD HasOuterJoin(selectCtx AS FoxSelectContext) AS LOGIC
         FOREACH VAR joinContext IN selectCtx:Joins
             IF joinContext:Kind == FoxSelectJoinKind.Left .OR. ;
                joinContext:Kind == FoxSelectJoinKind.Right .OR. ;

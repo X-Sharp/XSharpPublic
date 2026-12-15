@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
 
+USING XSharp.Data.Sql
 USING System
 USING System.Collections.Generic
 USING XSharp.Data
@@ -65,7 +66,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             statementFailure := failure
             THROW
         FINALLY
-            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope)
+            SqlEngine.ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope)
         END TRY
 
     PRIVATE STATIC METHOD ValidateUpdateTargetOuterJoinRules(sourceContext AS FoxSelectContext, ;
@@ -117,9 +118,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             assignment:Field := RuntimeState.Workareas:CurrentWorkarea:GetField((INT)pos)
             IF assignment:HasSubquery
-                ValidateNestedSubqueries(expression, outerScope)
+                SqlEngine.ValidateNestedSubqueries(expression, outerScope)
                 setSubqueryCount += analysis:SubqueryCount
-                assignment:NeedsSubqueryRefresh := PrepareSubqueryExpression(expression, outerScope, ;
+                assignment:NeedsSubqueryRefresh := SqlEngine.PrepareSubqueryExpression(expression, outerScope, ;
                     SqlSubqueryPreparationMode.DeferCorrelated, subqueryResults)
             ENDIF
             IF assignment:HasSubquery .OR. analysis:RequiresSqlValuePlan .OR. nullExtendedTables != NULL
@@ -198,7 +199,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             FOREACH VAR assignment IN plan:Assignments
                 LOCAL value AS USUAL
                 IF assignment:NeedsSubqueryRefresh
-                    PrepareSubqueryExpression(assignment:Expression, plan:OuterScope, ;
+                    SqlEngine.PrepareSubqueryExpression(assignment:Expression, plan:OuterScope, ;
                         SqlSubqueryPreparationMode.RefreshCorrelated, plan:SubqueryResults)
                 ENDIF
                 IF assignment:ValuePlan != NULL

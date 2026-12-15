@@ -14,7 +14,7 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlJoinPredicateBundle
     INTERNAL Plans AS List<SqlJoinPredicate>
@@ -22,7 +22,7 @@ INTERNAL CLASS SqlJoinPredicateBundle
     INTERNAL ChildScope AS SqlCorrelationScope
 END CLASS
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD ExecuteOuterJoinSelect(source AS FoxSelectContext, ;
         workAreaSnapshot AS Dictionary<STRING,LONG>, ;
@@ -44,7 +44,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD CreateOuterJoinRuntimeState(source AS FoxSelectContext, ;
+    INTERNAL STATIC METHOD CreateOuterJoinRuntimeState(source AS FoxSelectContext, ;
         preservedSourceIndex AS INT, workAreaSnapshot AS Dictionary<STRING,LONG>, ;
         inheritedNullTables := NULL AS Dictionary<STRING,LOGIC>) AS SqlOuterJoinRuntimeState
         IF source:Joins:Count != source:TableList:Count - 1
@@ -108,7 +108,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN
 
-    PRIVATE STATIC METHOD BuildLeftJoinRows(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
+    INTERNAL STATIC METHOD BuildLeftJoinRows(selectCtx AS FoxSelectContext, physicalRecordOrder AS LOGIC, ;
         runtimeState := NULL AS SqlOuterJoinRuntimeState, ;
         outerScope := NULL AS SqlCorrelationScope) AS List<LONG[]>
         LOCAL rows := List<LONG[]>{} AS List<LONG[]>

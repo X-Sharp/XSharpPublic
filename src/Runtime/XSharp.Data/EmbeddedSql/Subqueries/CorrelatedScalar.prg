@@ -15,9 +15,9 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD ResolveScalarKeyFieldType(tableName AS STRING, fieldName AS STRING, ;
         derivedTables AS Dictionary<STRING,FoxSelectContext>) AS STRING
         IF Used(tableName)
@@ -153,7 +153,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         VAR values := tempResult:Values
         IF values == NULL .OR. values:Count == 0
-            evaluator := SqlCorrelatedScalarEvaluator{FALSE, USUAL{DBNull.Value}, FALSE}
+            evaluator := SqlCorrelatedScalarEvaluator{FALSE, SqlValue.NullValue, FALSE}
             RETURN TRUE
         ENDIF
         LOCAL effectiveDedupe := deduplicateValues .OR. branch:IsDistinct AS LOGIC
@@ -326,7 +326,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL keyCount := correlationKeys:Count AS INT
         VAR values := Dictionary<USUAL[], USUAL>{SqlEqualityKeyComparer{}}
         LOCAL multiRowKeys := NULL AS HashSet<USUAL[]>
-        LOCAL defaultValue := USUAL{DBNull.Value} AS USUAL
+        LOCAL defaultValue := SqlValue.NullValue AS USUAL
 
         IF isAggregate
             IF aggFunction == XTokenType.COUNT .OR. aggFunction == XTokenType.CNT

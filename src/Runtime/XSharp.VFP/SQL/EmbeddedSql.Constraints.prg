@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 
+USING XSharp.Data.Sql
 USING XSharp.Data
 USING XSharp.Parsers
 USING XSharp.Internal
@@ -86,7 +87,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             THROW Error{"Invalid CHECK expression: " + source}
         ENDIF
         CheckRuleFields(expression, RuntimeState.Workareas:CurrentWorkarea)
-        RETURN CompileCheckPredicate(expression)
+        RETURN SqlEngine.CompileCheckPredicate(expression)
 
     PRIVATE STATIC METHOD CompileCreateRules(rdd AS IRdd, table AS FoxCreateTableContext) AS VOID
         FOREACH VAR column IN table:Columns

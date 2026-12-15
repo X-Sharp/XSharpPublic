@@ -17,7 +17,7 @@ USING System.Reflection
 /// <exclude />
 PROCEDURE RegisterFoxMemVarSupport AS VOID INIT3
     oVFPErrorMessage := __VfpStr
-    DbRuleEvaluation.CompilePredicate := FoxEmbeddedSQL.CompileCheckPredicate
+    DbRuleEvaluation.CompilePredicate := XSharp.Data.Sql.SqlEngine.CompileCheckPredicate
     XSharp.RuntimeState.DialectChanged += DialectChanged
     InitFoxState()
 RETURN
@@ -257,4 +257,3 @@ FUNCTION __VarGetOrCreateFoxArray(cName as STRING) as USUAL
         ENDIF
     endif
     RETURN uResult
-

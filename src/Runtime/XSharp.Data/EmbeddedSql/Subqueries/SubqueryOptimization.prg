@@ -15,9 +15,9 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD CanOptimizeSubqueries() AS LOGIC
         RETURN RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
@@ -47,7 +47,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD IsSafeForOuterBitmapPruning(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD IsSafeForOuterBitmapPruning(expression AS SqlExpressionContext, ;
         outerScope AS SqlCorrelationScope, subqueryResults AS SqlSubqueryResultStore) AS LOGIC
         IF expression == NULL
             RETURN TRUE
@@ -243,7 +243,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     IF PositionVisibleSqlRecord(innerRdd, nextRec, respectDeleted) .AND. ;
                        (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
                         FOR LOCAL i := 1 AS INT TO fieldPositions:Length
-                            values[i] := USUAL{innerRdd:GetValue(fieldPositions[i])}
+                            values[i] := SqlValue.FromField(innerRdd:GetValue(fieldPositions[i]))
                         NEXT
                         onRow(values)
                     ENDIF
@@ -256,7 +256,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     IF (bitmap == NULL .OR. bitmap:GetMatchState(currentRec) == RecordBitmap.RecordMatchState.Match) .AND. ;
                        (predicate == NULL .OR. predicate:Evaluate() == SqlTriState.True)
                         FOR LOCAL i := 1 AS INT TO fieldPositions:Length
-                            values[i] := USUAL{innerRdd:GetValue(fieldPositions[i])}
+                            values[i] := SqlValue.FromField(innerRdd:GetValue(fieldPositions[i]))
                         NEXT
                         onRow(values)
                     ENDIF

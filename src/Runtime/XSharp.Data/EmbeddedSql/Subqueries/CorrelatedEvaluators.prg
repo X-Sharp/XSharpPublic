@@ -15,7 +15,7 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlCorrelatedKeyProbe
     PRIVATE _plans AS IList<SqlExpressionPlan>
@@ -276,7 +276,7 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
     INTERNAL METHOD Evaluate() AS USUAL
         IF SELF:_branches != NULL
             LOCAL hasMatch := FALSE AS LOGIC
-            LOCAL matchedValue := USUAL{DBNull.Value} AS USUAL
+            LOCAL matchedValue := SqlValue.NullValue AS USUAL
             FOR LOCAL i := 1 AS INT TO SELF:_branches:Length
                 SELF:_branches[i]:TryEvaluateBranch(OUT VAR branchHasRow, OUT VAR branchValue, OUT VAR branchMultiRow)
                 IF branchMultiRow
@@ -292,7 +292,7 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
                 ENDIF
             NEXT
             IF !hasMatch
-                RETURN USUAL{DBNull.Value}
+                RETURN SqlValue.NullValue
             ENDIF
             IF SELF:_padCharWidth > 0 .AND. !IsNil(matchedValue) .AND. !matchedValue:IsNull
                 VAR valType := UsualType(matchedValue)
@@ -310,7 +310,7 @@ INTERNAL CLASS SqlCorrelatedScalarEvaluator
             IF SELF:_staticMultiRow
                 THROW Error{"Scalar subquery returned more than one record"}
             ENDIF
-            RETURN IIF(SELF:_staticHasRow, SELF:_staticValue, USUAL{DBNull.Value})
+            RETURN IIF(SELF:_staticHasRow, SELF:_staticValue, SqlValue.NullValue)
         ENDIF
 
         VAR key := SELF:_probe:EvaluateProbeKey(OUT VAR hasNull)

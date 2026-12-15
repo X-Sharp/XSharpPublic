@@ -17,9 +17,9 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD SelectVacatedArea(area AS DWORD) AS VOID
         IF RuntimeState.Workareas:GetRDD(area) != NULL
             THROW Error{"SELECT destination work area was reused"}

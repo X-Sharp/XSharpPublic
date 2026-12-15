@@ -17,6 +17,7 @@
     <File Path="Common/dbcmd.xh" />
     <File Path="Common/FoxProCmd.xh" />
     <File Path="Common/FoxProSet.xh" />
+    <File Path="Common/EmbeddedSql.xh" />
     <File Path="Common/FoxProSql.xh" />
     <File Path="Common/GuidStrings.cs" />
     <File Path="Common/HarbourCmd.xh" />
@@ -59,6 +60,7 @@
     <Project Path="Tests/FoxEmbeddedSql.Benchmarks/FoxEmbeddedSql.Benchmarks.xsproj" Id="5d1a329a-77c8-4efb-abe3-9c2a3514d8d0" />
   </Folder>
   <Folder Name="/UnitTests/">
+    <Project Path="Runtime/XSharp.EmbeddedSql.DialectTests/XSharp.EmbeddedSql.DialectTests.xsproj" Id="642062eb-6ba3-4f71-9be7-c63fd289bea9" />
     <Project Path="Runtime/XSharp.EmbeddedSQL.Tests/XSharp.EmbeddedSQL.Tests.xsproj" Id="7940544f-cc35-4fba-887e-7cc0f262646c" />
     <Project Path="Runtime/XSharp.Core.Tests/XSharp.Core.Tests.xsproj" Id="a2376bbc-9ff4-47eb-bf57-913cbd850dad" />
     <Project Path="Runtime/XSharp.Harbour.Tests/XSharp.Harbour.Tests.xsproj" Id="10cbaf73-e66b-47ec-a02c-dd6a078c671e" />

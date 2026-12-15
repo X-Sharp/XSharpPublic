@@ -1,0 +1,7 @@
+﻿// Licensed under the Apache License, Version 2.0.
+#ifndef XSHARP_EMBEDDEDSQL_XH
+#define XSHARP_EMBEDDEDSQL_XH
+#ifndef __DIALECT_FOXPRO__
+#command SELECT <*selectbeforefrom*> FROM <*selectafterfrom*> => __SqlSelectCursor(<"udc">)
+#endif
+#endif

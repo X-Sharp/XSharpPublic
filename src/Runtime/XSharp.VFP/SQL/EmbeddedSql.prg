@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 
+USING XSharp.Data.Sql
 USING XSharp.Data
 USING XSharp.Parsers
 USING XSharp.Internal
@@ -46,8 +47,8 @@ FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
         THROW Error{"CREATE VIEW currently supports local views without REMOTE, CONNECTION, or SHARE options"}
     ENDIF
     VAR context := viewContext:SelectContext
-    FoxEmbeddedSQL.ExpandDatabaseViews(context, HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
-    VAR fields := FoxEmbeddedSQL.ResolveCreateViewFieldNames(context)
+    SqlEngine.ExpandDatabaseViews(context, HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
+    VAR fields := SqlEngine.ResolveCreateViewFieldNames(context)
     IF !XSharp.RDD.DbcManager.AddView(viewContext:Name, viewContext:SelectSql, fields)
         THROW Error{"Could not create view: " + viewContext:Name}
     ENDIF
@@ -131,20 +132,8 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
                     { cursorAlias => FoxEmbeddedSQL.CopySelectCursorToTable(cursorAlias, oContext, longFieldNames) }, ;
                     longFieldNames)
             ELSE
-                FoxEmbeddedSQL.ExecuteSelect(oContext)
-                LOCAL finalAlias := IIF(String.IsNullOrEmpty(oContext:TargetCursor), ;
-                    "QUERYRESULT", AllTrim(oContext:TargetCursor)) AS STRING
-                IF !String.IsNullOrEmpty(oContext:TargetCursor) .AND. !oContext:TargetCursorReadWrite
-                    VAR cursorRdd := SqlWorkarea.GetRddRequired(finalAlias, "SELECT read-only cursor")
-                    VAR cursorSchema := FoxEmbeddedSQL.ReadSqlSchema(cursorRdd)
-                    SqlDatabaseAdapter.ReopenCursorReadOnly(finalAlias, cursorSchema)
-                ENDIF
-                VAR finalRdd := SqlWorkarea.TryGetRdd(finalAlias)
-                IF finalRdd != NULL
-                    SqlWorkarea.SelectAreaFast(finalRdd:Area)
-                    finalRdd:Info(DBI_ISTEMPORARY, TRUE)
-                    SqlWorkarea.GoTopChecked(finalRdd)
-                ENDIF
+                SqlEngine.SelectCursor(oContext)
+                _TALLY := RuntimeState.Tally
             ENDIF
         ENDIF
     CATCH
@@ -158,30 +147,6 @@ BEGIN NAMESPACE XSharp.VFP
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
 
-    INTERNAL STATIC METHOD CompileCheckPredicate(source AS STRING) AS Func<OBJECT>
-        VAR expression := SQLParser.ParseStoredRule(source)
-        IF expression == NULL
-            THROW Error{"Invalid CHECK expression: " + source}
-        ENDIF
-        RETURN CompileCheckPredicate(expression)
-
-    PRIVATE STATIC METHOD CompileCheckPredicate(expression AS SqlExpressionContext) AS Func<OBJECT>
-        VAR rdd := RuntimeState.Workareas:CurrentWorkarea
-        VAR aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
-        aliases:Add(rdd:Alias, rdd:Alias)
-        VAR context := SqlExpressionEvaluationContext{aliases}
-        context:CheckTarget := rdd
-        context:UseSqlComparison := FALSE
-        VAR predicate := SqlExpressionExecutor.CompilePredicate(expression, context)
-        RETURN { => CheckPredicateValue(predicate) }
-
-    PRIVATE STATIC METHOD CheckPredicateValue(predicate AS SqlExpressionPlan) AS OBJECT
-        VAR result := predicate:Value()
-        IF result:IsNull
-            RETURN DBNull.Value
-        ENDIF
-        RETURN (OBJECT)result
-
     INTERNAL STATIC METHOD ExecuteSelectIntoTemporaryCursor(selectCtx AS FoxSelectContext, ;
         aliasPrefix AS STRING, missingCursorError AS STRING, restoreWorkArea AS LOGIC, ;
         areaScope AS SqlWorkAreaScope, consumer AS Action<STRING>, ;
@@ -191,7 +156,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR sourceCursor := SqlOwnedCursor{}
         TRY
             selectCtx:TargetCursor := tempCursor
-            FoxEmbeddedSQL.ExecuteSelect(selectCtx, NULL, FALSE, NULL, resolvedLongFieldNames)
+            SqlEngine.ExecuteSelect(selectCtx, NULL, FALSE, NULL, resolvedLongFieldNames)
             VAR cursorRdd := SqlWorkarea.TryGetRdd(tempCursor)
             IF cursorRdd == NULL
                 THROW Error{missingCursorError}
@@ -210,22 +175,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             END TRY
         END TRY
         RETURN
-
-    INTERNAL STATIC METHOD PositionVisibleSqlRecord(oRdd AS IRdd, recordNumber AS LONG, respectDeleted AS LOGIC) AS LOGIC
-        SqlWorkarea.GoToChecked(oRdd, (DWORD)recordNumber)
-        RETURN !oRdd:EoF .AND. (!respectDeleted .OR. !oRdd:Deleted)
-
-    PRIVATE STATIC METHOD CollectPhysicalSqlRecords(tableName AS STRING, excludedRecord := 0 AS LONG) AS List<LONG>
-        VAR records := List<LONG>{}
-        VAR oRdd := SqlWorkarea.GetRddRequired(tableName, "physical record scan")
-        LOCAL respectDeleted := SetDeleted() AS LOGIC
-        LOCAL recordCount := (LONG)oRdd:RecCount AS LONG
-        FOR LOCAL recordNumber := 1 AS LONG TO recordCount
-            IF recordNumber != excludedRecord .AND. PositionVisibleSqlRecord(oRdd, recordNumber, respectDeleted)
-                records:Add(recordNumber)
-            ENDIF
-        NEXT
-        RETURN records
 
     STATIC METHOD OpenArea(sTable AS STRING) AS LOGIC
         RETURN SqlDatabaseAdapter.OpenTable(sTable, FALSE)

@@ -16,7 +16,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         INTERNAL STATIC Calls AS List<INT>
 
         PRIVATE STATIC METHOD Metric(name AS STRING) AS INT
-            VAR collector := TYPEOF(XSharp.VFP.EmbeddedSqlRuntimeOptions):Assembly:GetType("XSharp.VFP.SqlTopRows", TRUE)
+            VAR collector := TYPEOF(XSharp.Parsers.SQLParser):Assembly:GetType("XSharp.Data.Sql.SqlTopRows", TRUE)
             RETURN (INT)collector:GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static):GetValue(NULL)
 
         [Fact];

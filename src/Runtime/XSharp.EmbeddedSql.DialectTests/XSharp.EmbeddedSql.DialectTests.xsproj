@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\Runtime.Sdk.props" />
+  <Import Project="..\TestSupport\RuntimeTests.props" />
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>XSharp.EmbeddedSql.DialectTests</RootNamespace>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+    <Name>XSharp.EmbeddedSql.DialectTests</Name>
+    <IncludePaths>$(MSBuildThisFileDirectory)..\..\Common;$(IncludePaths)</IncludePaths>
+    <StandardDefs>$(MSBuildThisFileDirectory)..\..\Common\XSharpDefs.xh</StandardDefs>
+    <XscEnvironment>INCLUDE=$(MSBuildThisFileDirectory)..\..\Common</XscEnvironment>
+    <UseSharedCompilation>false</UseSharedCompilation>
+    <NS>false</NS>
+    <CS>false</CS>
+    <INS>false</INS>
+    <Nostandarddefs>false</Nostandarddefs>
+    <SqlDialect Condition="'$(SqlDialect)' == ''">VO</SqlDialect>
+    <Dialect>$(SqlDialect)</Dialect>
+    <AssemblyName>XSharp.EmbeddedSql.DialectTests.$(SqlDialect)</AssemblyName>
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)$(Configuration)\$(SqlDialect)\</IntermediateOutputPath>
+    <OutputPath>bin\$(Configuration)\$(SqlDialect)\</OutputPath>
+    <MemVar>true</MemVar>
+    <!-- Xsc's MSBuild task omits the MemVar switch for Vulcan. -->
+    <CommandLineOption Condition="'$(SqlDialect)' == 'Vulcan'">/memvar+</CommandLineOption>
+    <AllowDot>true</AllowDot>
+    <InitLocals>true</InitLocals>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\MacroCompiler\XSharp.MacroCompiler.csproj" />
+    <ProjectReference Include="..\XSharp.Core\XSharp.Core.xsproj" />
+    <ProjectReference Include="..\XSharp.Data\XSharp.Data.xsproj" />
+    <ProjectReference Include="..\XSharp.RT\XSharp.RT.xsproj" />
+    <ProjectReference Include="..\XSharp.Rdd\XSharp.RDD.xsproj" />
+  </ItemGroup>
+</Project>

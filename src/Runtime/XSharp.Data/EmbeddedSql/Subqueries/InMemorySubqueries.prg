@@ -15,11 +15,11 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD NormalizeInMemorySubqueryValue(value AS USUAL) AS USUAL
-        RETURN IIF(IsNil(value) .OR. value:IsNull, USUAL{DBNull.Value}, value)
+        RETURN IIF(IsNil(value) .OR. value:IsNull, SqlValue.NullValue, value)
 
     PRIVATE STATIC METHOD HasUngroupedInnerColumnOutsideAggregate(expression AS SqlExpressionContext, ;
         innerAliases AS IDictionary<STRING,STRING>, innerTable AS STRING, innerRdd AS IRdd, ;
@@ -260,7 +260,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
         LOCAL foundExists := FALSE AS LOGIC
         LOCAL hasScalarValue := FALSE AS LOGIC
-        LOCAL scalarValue := USUAL{DBNull.Value} AS USUAL
+        LOCAL scalarValue := SqlValue.NullValue AS USUAL
         LOCAL values := NULL AS List<USUAL>
         LOCAL distinctValues := NULL AS HashSet<USUAL>
         IF kind == SqlInMemorySubqueryKind.ValueList
@@ -312,7 +312,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 plan:GroupScope:CurrentGroup := aggGroup
                 result:Value := NormalizeInMemorySubqueryValue(plan:ValuePlan:Value())
             ELSE
-                result:Value := IIF(hasScalarValue, scalarValue, USUAL{DBNull.Value})
+                result:Value := IIF(hasScalarValue, scalarValue, SqlValue.NullValue)
             ENDIF
             IF result:ResultFieldDefinition == NULL
                 result:ResultFieldDefinition := plan:InferredFieldDefinition

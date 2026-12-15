@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 
+USING XSharp.Data.Sql
 USING XSharp.Data
 USING XSharp.Parsers
 USING XSharp.Internal
@@ -61,7 +62,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR lookup := IIF(String.IsNullOrEmpty(column:Alias), column:Name, column:Alias)
             VAR index := IIF(tableLevel, 0, oRdd:FieldIndex(lookup))
             VAR oldFields := SqlDatabaseAdapter.CaptureFieldSnapshot(oRdd)
-            VAR newStruct := BuildAlteredTableStructure(table, ReadSqlSchema(oRdd), index)
+            VAR newStruct := BuildAlteredTableStructure(table, SqlEngine.ReadSqlSchema(oRdd), index)
             VAR change := SqlSchemaChange{table, newStruct}
             IF table:Mode == FoxAlterMode.AddColumn .OR. table:Mode == FoxAlterMode.AlterColumn
                 change:Key := PrepareKeys(<FoxColumnContext>{column}, Enumerable.Empty<FoxKeyContext>(), FALSE):FirstOrDefault()
@@ -234,7 +235,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD OpenSchemaArea(path AS STRING, aliasName AS STRING, fields AS List<SqlFieldDefinition>) AS LOGIC
         // Structural expressions can use long field names before the backlink exists.
         RETURN CoreDb.UseArea(TRUE, SqlDatabaseAdapter.VfpDriver, path, aliasName, FALSE, FALSE, ;
-            { rdd => ApplyCursorFieldNames(rdd, fields) }, NULL)
+            { rdd => SqlEngine.ApplyCursorFieldNames(rdd, fields) }, NULL)
 
     PRIVATE STATIC METHOD StageAlteredTable(fileSwap AS SqlTableFileSwap, ;
         change AS SqlSchemaChange, tempAlias AS STRING, codePage AS INT, index AS INT) AS VOID
@@ -244,7 +245,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         IF !SqlDatabaseAdapter.CreateTableFile(fileSwap:NewFile, newStruct, TRUE, tempAlias, FALSE, codePage)
             THROW Error{"Could not create staged table for ALTER TABLE: " + fileSwap:NewFile}
         ENDIF
-        SqlDatabaseAdapter.CopyTableRowsPreservingDeleted(fileSwap:OldFile, fileSwap:NewFile, tempAlias, change, index)
+        CopyTableRowsPreservingDeleted(fileSwap:OldFile, fileSwap:NewFile, tempAlias, change, index)
 
         // Record numbers are preserved identically, so an unaffected structural CDX
         // remains valid when copied beside the staged DBF and rebuilt.
@@ -353,7 +354,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF oRdd IS IDbWriteRules VAR restoredRules
                 restoredRules:RecordRuleProperties := recordRules
             ENDIF
-            ApplyCursorFieldNames(oRdd, change:Fields)
+            SqlEngine.ApplyCursorFieldNames(oRdd, change:Fields)
             oRdd:Info(DBI_ISTEMPORARY, TRUE)
         ENDIF
         RETURN

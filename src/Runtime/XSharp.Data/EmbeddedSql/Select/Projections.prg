@@ -17,7 +17,7 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlSelectProjection
     INTERNAL Expression AS SqlExpressionContext
@@ -38,7 +38,7 @@ INTERNAL CLASS SqlSelectProjection
         RETURN
 END CLASS
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD GetCachedTableStruct(tableName AS STRING, ;
         schemaCache AS Dictionary<STRING, SqlFieldDefinition[]>) AS SqlFieldDefinition[]

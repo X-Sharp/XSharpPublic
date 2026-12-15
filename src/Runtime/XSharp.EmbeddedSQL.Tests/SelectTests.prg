@@ -3922,8 +3922,8 @@ FUNCTION TestTemporarySqlNames() AS VOID
     TRY
         CREATE CURSOR SQLTMPAABBCCDD (Id I)
 
-        VAR assembly := System.Reflection.Assembly.Load("XSharp.VFP")
-        VAR temporaryNamesType := assembly:GetType("XSharp.VFP.SqlTemporaryNames", TRUE)
+        VAR assembly := System.Reflection.Assembly.Load("XSharp.Data")
+        VAR temporaryNamesType := assembly:GetType("XSharp.Data.Sql.SqlTemporaryNames", TRUE)
         VAR bindingFlags := System.Reflection.BindingFlags.Static | ;
             System.Reflection.BindingFlags.NonPublic
         VAR aliasFactory := temporaryNamesType:GetMethod("NewAliasWithToken", bindingFlags)
@@ -3957,8 +3957,8 @@ FUNCTION TestTemporarySqlNames() AS VOID
 FUNCTION TestIntermediateCursorCleanup() AS VOID
     LOCAL temporaryDirectory := System.IO.Path.Combine(System.IO.Path.GetTempPath(), ;
         "FoxEmbeddedSqlIntermediate-" + System.Guid.NewGuid():ToString("N")) AS STRING
-    VAR assembly := System.Reflection.Assembly.Load("XSharp.VFP")
-    VAR temporaryNamesType := assembly:GetType("XSharp.VFP.SqlTemporaryNames", TRUE)
+    VAR assembly := System.Reflection.Assembly.Load("XSharp.Data")
+    VAR temporaryNamesType := assembly:GetType("XSharp.Data.Sql.SqlTemporaryNames", TRUE)
     VAR bindingFlags := System.Reflection.BindingFlags.Static | ;
         System.Reflection.BindingFlags.NonPublic
     VAR setTemporaryDirectory := temporaryNamesType:GetMethod("SetTemporaryDirectoryForTesting", bindingFlags)

@@ -9,11 +9,11 @@ USING System.Collections.Generic
 USING XSharp.Data.Query
 USING XSharp.Parsers
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
-    PRIVATE STATIC METHOD HasCorrelatedInSubquery(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD HasCorrelatedInSubquery(expression AS SqlExpressionContext, ;
         outerScope AS SqlCorrelationScope) AS LOGIC
         IF expression == NULL
             RETURN FALSE
@@ -154,7 +154,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         expression:ForEachChild({ child => ValidateSubqueryExpressionQualifiers(child, innerAliases, outerScope) })
         RETURN
 
-    PRIVATE STATIC METHOD ValidateNestedSubqueries(expression AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD ValidateNestedSubqueries(expression AS SqlExpressionContext, ;
         parentScope AS SqlCorrelationScope) AS VOID
         IF expression == NULL
             RETURN

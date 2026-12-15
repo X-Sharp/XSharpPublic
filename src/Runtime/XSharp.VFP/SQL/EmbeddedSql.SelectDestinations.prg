@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 
+USING XSharp.Data.Sql
 USING System
 USING System.Collections.Generic
 USING System.IO
@@ -63,34 +64,6 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         SetSqlTally(rowCount)
         RETURN
 
-    PRIVATE STATIC METHOD ValidateSelectTableBuffering(query AS FoxSelectContext) AS VOID
-        IF query == NULL .OR. query:SourceBufferingExpressions == NULL .OR. query:SourceBufferingExpressions:Count == 0
-            RETURN
-        ENDIF
-        VAR emptyContext := SqlExpressionEvaluationContext{NULL}
-        FOREACH VAR bufferingExpr IN query:SourceBufferingExpressions
-            IF bufferingExpr == NULL
-                LOOP
-            ENDIF
-            IF SqlExpressionAnalysis.Analyze(bufferingExpr):ContainsSubquery
-                THROW Error{"WITH (BUFFERING = ...) expression cannot contain subqueries"}
-            ENDIF
-            VAR aggregates := List<SqlAggregateExpressionContext>{}
-            CollectAggregates(bufferingExpr, aggregates)
-            IF aggregates:Count > 0
-                THROW Error{"WITH (BUFFERING = ...) expression cannot contain aggregate functions"}
-            ENDIF
-            VAR plan := SqlExpressionExecutor.CompileValue(bufferingExpr, emptyContext)
-            VAR value := plan:Value()
-            IF IsNil(value) .OR. value:IsNull .OR. UsualType(value) != __UsualType.Logic
-                THROW Error{"WITH (BUFFERING = ...) requires a logical expression"}
-            ENDIF
-            IF (LOGIC)value
-                THROW Error{"WITH (BUFFERING = .T.) is not supported because table and row buffering are not implemented"}
-            ENDIF
-        NEXT
-        RETURN
-
     STATIC METHOD CopySelectCursorToTable(cursorName AS STRING, targetTable AS STRING) AS VOID
         VAR ctx := FoxSelectContext{}
         ctx:TargetTable := targetTable
@@ -146,7 +119,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
             VAR cursorRdd := SqlWorkarea.GetRddRequired(cursorName, "SELECT INTO TABLE cursor")
             SqlWorkarea.SelectAreaFast(cursorRdd:Area)
-            VAR fieldList := ReadSqlSchema(cursorRdd)
+            VAR fieldList := SqlEngine.ReadSqlSchema(cursorRdd)
             LOCAL rowCount := (LONG)cursorRdd:RecCount AS LONG
             LOCAL colCount := fieldList:Length AS INT
 
@@ -173,14 +146,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
 
             VAR targetRdd := SqlWorkarea.GetRddRequired(stageAlias, "SELECT INTO TABLE stage")
-            VAR columnTypes := BuildColumnFieldTypes(fieldList)
+            VAR columnTypes := SqlEngine.BuildColumnFieldTypes(fieldList)
             LOCAL rowValues := USUAL[]{colCount} AS USUAL[]
             SqlWorkarea.GoTopChecked(cursorRdd)
             FOR LOCAL rowIndex := 1 AS LONG TO rowCount
                 FOR LOCAL columnIndex := 1 AS INT TO colCount
                     rowValues[columnIndex] := USUAL{cursorRdd:GetValue(columnIndex)}
                 NEXT
-                AppendSelectResult(targetRdd, columnTypes, rowValues)
+                SqlEngine.AppendSelectResult(targetRdd, columnTypes, rowValues)
                 IF rowIndex < rowCount
                     SqlWorkarea.SkipChecked(cursorRdd, 1)
                 ENDIF

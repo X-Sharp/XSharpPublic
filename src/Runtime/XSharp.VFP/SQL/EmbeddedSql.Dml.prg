@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
 
+USING XSharp.Data.Sql
 USING System.Collections.Generic
 USING XSharp.Data
 USING XSharp.Data.Query
@@ -147,7 +148,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             sourceContext:TableAliases[targetInfo:TargetAlias] := actualTarget
         ENDIF
         derivedScope:Materialize(derivedPrefix, FALSE, ;
-            { query => ExpandDatabaseViews(query, HashSet<STRING>{StringComparer.OrdinalIgnoreCase}) }, ;
+            { query => SqlEngine.ExpandDatabaseViews(query, HashSet<STRING>{StringComparer.OrdinalIgnoreCase}) }, ;
             commandName + " derived table did not produce a result cursor")
 
         LOCAL reservedWorkAreas := IIF(targetInfo:TargetSourceIndex < 0, <STRING>{targetInfo:TargetArea}, NULL) AS IEnumerable<STRING>
@@ -174,8 +175,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
 
         executionContext := sourceContext
-        IF HasOuterJoin(sourceContext)
-            outerRuntimeState := CreateOuterJoinRuntimeState(sourceContext, targetInfo:TargetSourceIndex, NULL)
+        IF SqlEngine.HasOuterJoin(sourceContext)
+            outerRuntimeState := SqlEngine.CreateOuterJoinRuntimeState(sourceContext, targetInfo:TargetSourceIndex, NULL)
         ENDIF
 
         LOCAL previousWhere := executionContext:WhereClause AS SqlExpressionContext
@@ -184,7 +185,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                (targetInfo:TargetSourceIndex >= 0 .OR. !SqlExpressionAnalysis.Analyze(whereClause):ContainsSubquery)
                 executionContext:WhereClause := whereClause
             ENDIF
-            sourceRows := BuildLeftJoinRows(executionContext, TRUE, outerRuntimeState)
+            sourceRows := SqlEngine.BuildLeftJoinRows(executionContext, TRUE, outerRuntimeState)
         FINALLY
             executionContext:WhereClause := previousWhere
         END TRY
@@ -234,7 +235,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                IsUnmatchedRightJoinTarget(sources:Context, sources:TargetIndex, row)
                 LOOP
             ENDIF
-            PositionJoinSources(sources:Context:TableList, sources:Rdds, row, sources:OuterState)
+            SqlEngine.PositionJoinSources(sources:Context:TableList, sources:Rdds, row, sources:OuterState)
             IF EvaluateDmlWhere(targetRdd, targetRecord, whereClause, plan)
                 RETURN TRUE
             ENDIF
@@ -258,7 +259,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         targetInfo AS SqlDmlTargetInfo, executionContext AS FoxSelectContext, sourceRows AS List<LONG[]>, ;
         aliases AS Dictionary<STRING,STRING>, canUseBitmap AS LOGIC) AS SqlJoinHashLookup
         IF whereClause == NULL .OR. targetInfo:TargetSourceIndex >= 0 .OR. executionContext:TableList:Count != 1 .OR. ;
-           sourceRows:Count == 0 .OR. !canUseBitmap .OR. !RuntimeState.Optimize .OR. !SqlOptimizationsEnabled()
+           sourceRows:Count == 0 .OR. !canUseBitmap .OR. !RuntimeState.Optimize .OR. !SqlEngine.SqlOptimizationsEnabled()
             RETURN NULL
         ENDIF
         VAR sourceArea := (STRING)executionContext:TableList[0]
@@ -272,7 +273,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         VAR outerTables := List<STRING>{1}
         outerTables:Add(targetInfo:TargetArea)
-        VAR lookup := TryCreateJoinHashLookup(NULL, whereClause, TRUE, aliases, outerTables, sourceArea, records)
+        VAR lookup := SqlEngine.TryCreateJoinHashLookup(NULL, whereClause, TRUE, aliases, outerTables, sourceArea, records)
         IF lookup != NULL
             System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.HashJoins)
         ENDIF
@@ -287,21 +288,21 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF hasSetSubquery
                 THROW Error{"VFP UPDATE cannot combine a SET subquery with a WHERE subquery"}
             ENDIF
-            ValidateNestedSubqueries(whereClause, plan:OuterScope)
-            plan:HasCorrelatedSubquery := HasCorrelatedInSubquery(whereClause, plan:OuterScope)
+            SqlEngine.ValidateNestedSubqueries(whereClause, plan:OuterScope)
+            plan:HasCorrelatedSubquery := SqlEngine.HasCorrelatedInSubquery(whereClause, plan:OuterScope)
             VAR mode := IIF(plan:HasCorrelatedSubquery .OR. plan IS SqlUpdatePlan, ;
                 SqlSubqueryPreparationMode.DeferCorrelated, SqlSubqueryPreparationMode.ExecuteImmediately)
-            plan:WhereNeedsSubqueryRefresh := PrepareSubqueryExpression(whereClause, plan:OuterScope, ;
+            plan:WhereNeedsSubqueryRefresh := SqlEngine.PrepareSubqueryExpression(whereClause, plan:OuterScope, ;
                 mode, plan:SubqueryResults)
         ENDIF
         plan:CanUseBitmap := plan:CanUseBitmap .AND. !plan:WhereNeedsSubqueryRefresh .AND. ;
-            IsSafeForOuterBitmapPruning(whereClause, plan:OuterScope, plan:SubqueryResults)
+            SqlEngine.IsSafeForOuterBitmapPruning(whereClause, plan:OuterScope, plan:SubqueryResults)
         plan:WherePlan := SqlExpressionExecutor.CompilePredicate(whereClause, evaluationContext)
         RETURN
 
     PRIVATE STATIC METHOD DmlCandidates(targetRdd AS IRdd, whereClause AS SqlExpressionContext, ;
         recordCount AS LONG, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan) AS RecordBitmap
-        IF whereClause != NULL .AND. plan:CanUseBitmap .AND. RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
+        IF whereClause != NULL .AND. plan:CanUseBitmap .AND. RuntimeState.Optimize .AND. SqlEngine.SqlOptimizationsEnabled()
             VAR wasBof := targetRdd:BoF
             VAR wasEof := targetRdd:EoF
             VAR savedRecord := (LONG)targetRdd:RecNo
@@ -316,7 +317,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             END TRY
             // The optimizer restores RECNO(), but a GoTo can clear BOF.
             IF (wasBof != targetRdd:BoF .OR. wasEof != targetRdd:EoF) .AND. bitmap:NextMatch(1) == 0
-                RestoreRecordPosition(targetRdd, savedRecord, wasBof, wasEof)
+                SqlEngine.RestoreRecordPosition(targetRdd, savedRecord, wasBof, wasEof)
             ENDIF
             IF !bitmap:IsAllMatch()
                 RETURN bitmap
@@ -336,7 +337,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
             ENDIF
             recordNumber := nextRecord
-            IF PositionVisibleSqlRecord(targetRdd, recordNumber, respectDeleted)
+            IF SqlEngine.PositionVisibleSqlRecord(targetRdd, recordNumber, respectDeleted)
                 RETURN TRUE
             ENDIF
         ENDDO
@@ -422,7 +423,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         PositionDmlTarget(targetRdd, targetRecord)
         IF plan:WhereNeedsSubqueryRefresh
-            PrepareSubqueryExpression(whereClause, plan:OuterScope, SqlSubqueryPreparationMode.RefreshCorrelated, ;
+            SqlEngine.PrepareSubqueryExpression(whereClause, plan:OuterScope, SqlSubqueryPreparationMode.RefreshCorrelated, ;
                 plan:SubqueryResults)
         ENDIF
         VAR matches := plan:WherePlan:Evaluate() == SqlTriState.True

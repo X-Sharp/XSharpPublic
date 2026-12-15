@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 
+USING XSharp.Data.Sql
 USING System
 USING System.Collections.Generic
 USING XSharp.Data
@@ -53,7 +54,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             statementFailure := failure
             THROW
         FINALLY
-            ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, TRUE, filterScope)
+            SqlEngine.ReleaseSqlSources(statementFailure, sourceWorkAreaScope, derivedScope, areaScope, TRUE, filterScope)
         END TRY
 
     PRIVATE STATIC METHOD PrepareDeletePlan(whereClause AS SqlExpressionContext, ;
@@ -117,7 +118,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         VAR sources := BuildDmlSources(executionContext, sourceRows, targetInfo, whereClause, aliases, plan)
         LOCAL targetCandidates := NULL AS RecordBitmap
         IF targetInfo:TargetSourceIndex < 0 .AND. whereClause != NULL .AND. ;
-           plan:CanUseBitmap .AND. RuntimeState.Optimize .AND. SqlOptimizationsEnabled()
+           plan:CanUseBitmap .AND. RuntimeState.Optimize .AND. SqlEngine.SqlOptimizationsEnabled()
             VAR targetCounts := Dictionary<STRING, LONG>{StringComparer.OrdinalIgnoreCase}
             targetCounts[targetInfo:TargetArea] := targetRowCount
             VAR optPlan := QueryOptimizer.OptimizeMultiTableQuery(whereClause, aliases, targetCounts, TRUE)

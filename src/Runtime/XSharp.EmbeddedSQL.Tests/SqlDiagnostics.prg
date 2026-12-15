@@ -2,7 +2,7 @@
 USING XSharp.VFP
 
 FUNCTION SqlOptimizationCount(name AS STRING) AS INT
-    VAR diagnosticType := System.Reflection.Assembly.Load("XSharp.VFP"):GetType("XSharp.VFP.SqlOptimizationDiagnostics", TRUE)
+    VAR diagnosticType := System.Reflection.Assembly.Load("XSharp.Data"):GetType("XSharp.Data.Sql.SqlOptimizationDiagnostics", TRUE)
     VAR field := diagnosticType:GetField(name, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
     RETURN (INT)field:GetValue(NULL)
 

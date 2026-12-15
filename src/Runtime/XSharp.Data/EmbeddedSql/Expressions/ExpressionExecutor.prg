@@ -10,7 +10,7 @@ USING XSharp.Data.Query
 USING XSharp.Parsers
 USING XSharp.RDD
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 /// Three-valued SQL logic outcome.
 INTERNAL ENUM SqlTriState
@@ -40,6 +40,7 @@ INTERNAL ENUM SqlExpressionPlanKind
     MEMBER GroupKey := 17
     MEMBER AggregateRef := 18
     MEMBER FieldRef := 19
+    MEMBER NullLiteral := 20
 END ENUM
 
 /// Holds the active aggregate group during single-compile grouped expression evaluation.
@@ -286,7 +287,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             RETURN aliasScope:TryResolveField(nameExpr, OUT tableName, OUT VAR _, FALSE)
         ENDIF
         IF !String.IsNullOrEmpty(nameExpr:Table)
-            tableName := FoxEmbeddedSQL.ResolveSourceTable(nameExpr:Table, tableAliases)
+            tableName := SqlEngine.ResolveSourceTable(nameExpr:Table, tableAliases)
             RETURN !String.IsNullOrEmpty(tableName)
         ENDIF
         IF tableAliases != NULL
@@ -323,7 +324,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ENDIF
 
         IF !SqlExpressionAnalysis.Analyze(expression):ContainsSubquery
-            IF FoxEmbeddedSQL.TryMatchGroupExpressionIndex(expression, context:TableAliases, aggCtx, OUT VAR matchedGroupIndex)
+            IF SqlEngine.TryMatchGroupExpressionIndex(expression, context:TableAliases, aggCtx, OUT VAR matchedGroupIndex)
                 plan := SqlExpressionPlan{}
                 plan:Kind := SqlExpressionPlanKind.GroupKey
                 plan:GroupScope := groupScope
@@ -433,7 +434,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
             RETURN FALSE
         ENDIF
         IF !String.IsNullOrEmpty(nameExpr:Table)
-            VAR resolved := FoxEmbeddedSQL.ResolveSourceTable(nameExpr:Table, context:TableAliases)
+            VAR resolved := SqlEngine.ResolveSourceTable(nameExpr:Table, context:TableAliases)
             IF !String.IsNullOrEmpty(resolved) .AND. context:NullExtendedTables:ContainsKey(resolved)
                 VAR rdd := SqlWorkarea.TryGetRdd(resolved)
                 IF rdd != NULL
@@ -488,6 +489,9 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
 
     PRIVATE STATIC METHOD CompileOperand(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
+        IF expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL
+            RETURN SqlExpressionPlan{} { Kind := SqlExpressionPlanKind.NullLiteral }
+        ENDIF
         IF expression IS SqlSubqueryExpressionContext VAR scalar .AND. scalar:IsScalar()
             VAR scalarOperand := SqlExpressionPlan{}
             scalarOperand:Kind := SqlExpressionPlanKind.Value
@@ -708,7 +712,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
         ELSEIF expression IS SqlNameExpressionContext .OR. expression IS SqlLiteralExpressionContext .OR. ;
                expression IS SqlSimpleExpressionContext
             node := CompileOperand(expression, context)
-            IF node:Kind != SqlExpressionPlanKind.FieldRef
+            IF node:Kind != SqlExpressionPlanKind.FieldRef .AND. node:Kind != SqlExpressionPlanKind.NullLiteral
                 node:Kind := SqlExpressionPlanKind.Bool
             ENDIF
         ELSE
@@ -751,25 +755,32 @@ INTERNAL CLASS SqlExpressionPlan
         IF SELF:Kind == SqlExpressionPlanKind.FieldRef
             IF SELF:NullExtendedTables != NULL .AND. ;
                SELF:NullExtendedTables:TryGetValue(SELF:FieldTable, OUT VAR isNullExtended) .AND. isNullExtended
-                RETURN USUAL{DBNull.Value}
+                RETURN SqlValue.NullValue
             ENDIF
-            RETURN USUAL{SELF:FieldRdd:GetValue((INT)SELF:FieldPosition)}
+            RETURN SqlValue.FromField(SELF:FieldRdd:GetValue((INT)SELF:FieldPosition))
         ELSEIF SELF:Kind == SqlExpressionPlanKind.GroupKey
             RETURN SELF:GroupScope:CurrentGroup:KeyValues[SELF:SlotIndex]
         ELSEIF SELF:Kind == SqlExpressionPlanKind.AggregateRef
-            RETURN FoxEmbeddedSQL.GetAggregateValueBySlot(SELF:SlotIndex, SELF:GroupScope:CurrentGroup)
+            RETURN SqlEngine.GetAggregateValueBySlot(SELF:SlotIndex, SELF:GroupScope:CurrentGroup)
         ENDIF
         IF SELF:Subquery != NULL .AND. SELF:Subquery:IsScalar()
             VAR scalarValue := SELF:GetScalarValue()
             IF IsNil(scalarValue)
-                RETURN USUAL{DBNull.Value}
+                RETURN SqlValue.NullValue
             ENDIF
             RETURN scalarValue
         ENDIF
         IF SELF:ValueBlock != NULL
-            RETURN SELF:ValueBlock:Eval()
+            VAR result := SELF:ValueBlock:Eval()
+            // Outside FoxPro the macro compiler returns NIL for database NULLs.
+            IF IsNil(result) .AND. RuntimeState.Dialect != XSharpDialect.FoxPro
+                RETURN SqlValue.NullValue
+            ENDIF
+            RETURN result
         ENDIF
         SWITCH SELF:Kind
+        CASE SqlExpressionPlanKind.NullLiteral
+            RETURN SqlValue.NullValue
         CASE SqlExpressionPlanKind.Compare
         CASE SqlExpressionPlanKind.InOp
         CASE SqlExpressionPlanKind.NotOp
@@ -825,7 +836,7 @@ INTERNAL CLASS SqlExpressionPlan
 
     INTERNAL STATIC METHOD StateValue(state AS SqlTriState) AS USUAL
         IF state == SqlTriState.Unknown
-            RETURN USUAL{DBNull.Value}
+            RETURN SqlValue.NullValue
         ENDIF
         RETURN state == SqlTriState.True
 
@@ -1012,7 +1023,7 @@ INTERNAL CLASS SqlExpressionPlan
                 failure:SubCode := 2159u
                 THROW failure
             ENDIF
-            RETURN USUAL{DBNull.Value}
+            RETURN SqlValue.NullValue
         ENDIF
         SWITCH spec:TargetTypeToken
         CASE XTokenType.TYPE_CHAR
@@ -1065,7 +1076,7 @@ INTERNAL CLASS SqlExpressionPlan
                 VAR d := (DATE)rawValue
                 RETURN IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d)
             ENDIF
-            RETURN CToT(rawValue:ToString())
+            RETURN SqlDateTime.Parse(rawValue:ToString())
         OTHERWISE
             RETURN rawValue
         END SWITCH
@@ -1077,9 +1088,9 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN StateValue(SqlTriState.Unknown)
             ENDIF
             IF SELF:TemporalConversion == "T"
-                RETURN XSharp.VFP.Functions.DToT((DATE)argument)
+                RETURN (System.DateTime)((DATE)argument)
             ENDIF
-            RETURN XSharp.VFP.Functions.TToD((System.DateTime)argument)
+            RETURN (DATE)((System.DateTime)argument)
         ENDIF
         IF SELF:FunctionToken == NULL
             THROW Error{"SQL function expression has no function token"}
@@ -1261,6 +1272,7 @@ INTERNAL CLASS SqlExpressionPlan
                 RETURN SqlTriState.Unknown
             ENDIF
             RETURN IIF(isAll, SqlTriState.True, SqlTriState.False)
+        CASE SqlExpressionPlanKind.NullLiteral
         CASE SqlExpressionPlanKind.Bool
         CASE SqlExpressionPlanKind.Value
         CASE SqlExpressionPlanKind.FunctionCall

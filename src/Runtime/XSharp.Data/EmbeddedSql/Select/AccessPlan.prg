@@ -13,7 +13,7 @@ USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Enums
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL ENUM SqlSelectCandidateStrategy
     MEMBER Unfiltered := 0
@@ -68,14 +68,14 @@ INTERNAL CLASS SqlFieldEquality
         SELF:NullableField := nullableField
 
     INTERNAL METHOD Matches(area AS Workarea) AS LOGIC
-        VAR fieldValue := (USUAL)area:GetValue(SELF:FieldPosition)
+        VAR fieldValue := SqlValue.FromField(area:GetValue(SELF:FieldPosition))
         IF SELF:FieldOnRight
             RETURN SqlExpressionPlan.CompareValues(SELF:Value, fieldValue, XTokenType.EQ) == SqlTriState.True
         ENDIF
         RETURN SqlExpressionPlan.CompareValues(fieldValue, SELF:Value, XTokenType.EQ) == SqlTriState.True
 END CLASS
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD PrepareSelectAccessPlan(selectCtx AS FoxSelectContext, tableNames AS IList<STRING>, ;
         wherePlan AS SqlSelectWherePlan, joinPlan AS SqlSelectJoinPlan, ;

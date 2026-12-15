@@ -14,7 +14,7 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlEqualityKeyFieldPair
     INTERNAL OuterField AS SqlNameExpressionContext
@@ -217,7 +217,7 @@ INTERNAL CLASS SqlJoinIndexLookup
         RETURN matches
 END CLASS
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD TryGetSqlFieldMetadata(tableName AS STRING, fieldName AS STRING, ;
         fieldType OUT STRING, fieldLength OUT INT) AS LOGIC
@@ -392,7 +392,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     // Build a lookup for an incoming source against one or more sources on
     // the left side of the current join step. Any failure leaves execution on
     // the ordinary nested-loop path.
-    PRIVATE STATIC METHOD TryCreateJoinHashLookup(onClause AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD TryCreateJoinHashLookup(onClause AS SqlExpressionContext, ;
         whereClause AS SqlExpressionContext, allowWhereEquiKeys AS LOGIC, ;
         tableAliases AS IDictionary<STRING,STRING>, outerTables AS IList<STRING>, ;
         innerTable AS STRING, innerRecords AS IList<LONG>, ;
@@ -526,7 +526,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDIF
         VAR key := IIF(probeKey != NULL, probeKey, USUAL[]{innerFieldPositions:Length})
         FOR LOCAL i := 1 AS INT TO innerFieldPositions:Length
-            key[i] := USUAL{innerRdd:GetValue(innerFieldPositions[i])}
+            key[i] := SqlValue.FromField(innerRdd:GetValue(innerFieldPositions[i]))
             IF key[i]:IsNull
                 RETURN
             ENDIF

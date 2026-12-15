@@ -323,6 +323,14 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 	/// CToT() - Basic Tests
 	// ---------------------------------------------------------------- //
 	[Fact, Trait("Category", "Date and Time")];
+    METHOD CToTSharedConversion() AS VOID
+        Assert.Equal(DateTime{2024, 2, 29, 15, 4, 5}, CToT(e"  20240229150405\t"))
+        Assert.Equal(DateTime.MinValue, CToT("20230229150405"))
+        Assert.Equal(DateTime.MinValue, CToT(""))
+        RETURN
+    END METHOD
+
+    [Fact, Trait("Category", "Date and Time")];
 	method CToTBasicTests as void
 	    local result as DateTime
 

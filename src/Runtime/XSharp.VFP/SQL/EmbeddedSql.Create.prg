@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 
+USING XSharp.Data.Sql
 USING XSharp.Data
 USING XSharp.Parsers
 USING XSharp.Internal
@@ -230,7 +231,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                             rdd:GetField(index):Properties := fieldProperties[index]
                         ENDIF
                     NEXT
-                    ApplyCursorFieldNames(rdd, fields)
+                    SqlEngine.ApplyCursorFieldNames(rdd, fields)
                     CompileCreateRules(rdd, oTable)
                     DbInfo(DBI_ISTEMPORARY, TRUE)
                     CreateSqlTags(rdd, cFullPath, keys)
@@ -326,7 +327,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SqlTableFileSwap.Check("create.stage", path)
             InitializeAutoIncrementColumns(table, stageAlias)
             VAR staged := SqlWorkarea.GetRddRequired(stageAlias, "staged table")
-            ApplyCursorFieldNames(staged, fields)
+            SqlEngine.ApplyCursorFieldNames(staged, fields)
             CompileCreateRules(staged, table)
             IF swap:Durable .AND. keys:Count != 0
                 CreateSqlTags(staged, swap:NewFile, keys)

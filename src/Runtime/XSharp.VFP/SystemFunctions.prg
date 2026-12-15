@@ -113,17 +113,25 @@ INTERNAL FUNCTION __Sys2600(nAddress AS USUAL, nLength AS USUAL, cNewString AS U
     ELSE
         pMemory := IntPtr{ nAddr }
     ENDIF
-    LOCAL enc := System.Text.Encoding.GetEncoding(IIF(XSharp.RuntimeState.WinCodePage == 0, 1252, XSharp.RuntimeState.WinCodePage)) AS System.Text.Encoding
+    // One character per byte, as CHR(), FILETOSTR() and CTOBIN() see them (VfpByteChars)
     IF IsString(cNewString)
-        // Write: the first nLength bytes of the string; the result is the string written
-        LOCAL abNew := enc:GetBytes((STRING) cNewString) AS BYTE[]
-        LOCAL nWrite := Math.Min(nLen, abNew:Length) AS INT
+        // Write: the first nLength characters of the string; the result is the string written
+        LOCAL cNew := (STRING) cNewString AS STRING
+        LOCAL nWrite := Math.Min(nLen, cNew:Length) AS INT
+        LOCAL abNew := BYTE[]{ nWrite } AS BYTE[]
+        FOR VAR i := 1 TO nWrite
+            abNew[i] := VfpByteChars.ToByte(cNew[i - 1])
+        NEXT
         System.Runtime.InteropServices.Marshal.Copy(abNew, 0, pMemory, nWrite)
-        RETURN enc:GetString(abNew, 0, nWrite)
+        RETURN cNew:Substring(0, nWrite)
     ENDIF
     LOCAL abData := BYTE[]{ nLen } AS BYTE[]
     System.Runtime.InteropServices.Marshal.Copy(pMemory, abData, 0, nLen)
-    RETURN enc:GetString(abData)
+    LOCAL aChars := CHAR[]{ nLen } AS CHAR[]
+    FOR VAR i := 1 TO nLen
+        aChars[i] := VfpByteChars.ToChar(abData[i])
+    NEXT
+    RETURN STRING{ aChars }
 
 INTERNAL FUNCTION __GetEnv(cVariableName AS STRING) AS STRING
     LOCAL cRetVal AS STRING

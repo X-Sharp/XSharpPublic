@@ -844,7 +844,8 @@ namespace XSharp.Syntax.InternalSyntax
         /// group, SELECT (c) into, BY (INT) into followed by the end of the statement, ')', ']', '}' or ','; ASCENDING and DESCENDING
         /// end an ordering without anything behind them and stay no operand). Which tokens can follow the soft-keyword operand
         /// depends on the clause around it (<see cref="CanFollowOperandHere"/>: WHERE (LOGIC) record SELECT c, FOR VAR i := (INT)
-        /// record TO 10). AWAIT is the operand when it is the operator (<see cref="IsAwaitOperatorAt"/>: (INT) AWAIT t). A plain ID is
+        /// record TO 10). AWAIT is the operand when it is the operator (<see cref="IsAwaitOperatorAt"/>: (INT) AWAIT t), ASYNC when it
+        /// starts an anonymous method (<see cref="IsAnonymousMethodAt"/>: (Func&lt;Task&gt;) ASYNC DELEGATE() {...}). A plain ID is
         /// always the operand, also VALUE inside SET, INIT, ADD and REMOVE accessors (<see cref="_valueIsName"/>).
         /// </summary>
         private bool IsCastOperandAt(int offset)
@@ -868,6 +869,10 @@ namespace XSharp.Syntax.InternalSyntax
                 return kind is not (XsSyntaxKind.ASCENDING or XsSyntaxKind.DESCENDING) && IsExpressionEndKind(PeekKind(offset + 1));
             }
             if (kind == XsSyntaxKind.AWAIT && IsAwaitOperatorAt(offset))
+            {
+                return true;
+            }
+            if (kind == XsSyntaxKind.ASYNC && IsAnonymousMethodAt(offset))
             {
                 return true;
             }

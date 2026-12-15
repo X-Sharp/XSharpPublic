@@ -322,5 +322,59 @@ namespace XSharp.Syntax.Tests
             Assert.Equal("? r\r\n", function.Body.Statements[3].ToFullString());
             Assert.DoesNotContain(tree.Root.DescendantNodes(), n => n is LambdaExpressionSyntax);
         }
+
+        /// <summary>
+        /// XSharp.g4 1168 anonymousMethodExpression with ASYNC as the operand of a cast or of AWAIT: ASYNC is a soft keyword, but in
+        /// front of an anonymous method it is no name. ANTLR accepts all of them (the oracle).
+        /// </summary>
+        [Theory]
+        [InlineData("(Func<Task>) ASYNC DELEGATE() {\r\nAWAIT Task.Delay(1)\r\n}", true)]
+        [InlineData("(Func<Task>) ASYNC DELEGATE() { Foo() }", true)]
+        [InlineData("(Func<Task>) ASYNC DELEGATE { Foo() }", true)]
+        [InlineData("(Func<INT, Task>) ASYNC DELEGATE(x AS INT) { Foo(x) }", true)]
+        [InlineData("(OBJECT) ASYNC DELEGATE() { Foo() }", true)]
+        [InlineData("Foo((Func<Task>) ASYNC DELEGATE() { Foo() }, 1)", true)]
+        [InlineData("FROM x IN l SELECT (Func<Task>) ASYNC DELEGATE() { Foo() }", true)]
+        [InlineData("AWAIT ASYNC DELEGATE() { Foo() }", false)]
+        public void AsyncAnonymousMethod_AsOperand(string expression, bool isCast)
+        {
+            var src = "FUNCTION F() AS VOID\r\nVAR f := " + expression + "\r\nRETURN\r\n";
+            foreach (var mode in new[] { XsParseMode.Ide, XsParseMode.Compiler })
+            {
+                var tree = Parse(src, mode: mode);
+                Assert.Equal("", Diagnostics(tree));
+                Assert.Equal(src, tree.Root.ToFullString());
+                var anonymous = Assert.Single(tree.Root.DescendantNodes().OfType<AnonymousMethodExpressionSyntax>());
+                Assert.Equal(XsSyntaxKind.ASYNC, anonymous.AsyncKeyword.Kind());
+                Assert.Equal(isCast ? typeof(CastExpressionSyntax) : typeof(AwaitExpressionSyntax), anonymous.Parent!.GetType());
+            }
+            var oracle = Ide.XsOracle.Check(src, "", "Core");
+            Assert.Equal(Ide.OracleVerdict.Ok, oracle.Antlr);
+            Assert.Equal(Ide.OracleVerdict.Ok, oracle.New);
+        }
+
+        /// <summary>Not in front of an anonymous method ASYNC stays a name behind a cast; with a name behind it both parsers report an error.</summary>
+        [Theory]
+        [InlineData("(Foo) async", true)]
+        [InlineData("(Foo) async + 1", true)]
+        [InlineData("(Foo) async()", true)]
+        [InlineData("(OBJECT) async:Bar()", true)]
+        [InlineData("(Foo) async delegate", false)]
+        [InlineData("(Foo) async delegate(x)", false)]
+        public void AsyncAsName_BehindCast(string expression, bool valid)
+        {
+            var src = "FUNCTION F() AS VOID\r\nVAR f := " + expression + "\r\nRETURN\r\n";
+            var tree = Parse(src);
+            Assert.Equal(valid, !tree.GetParseDiagnostics().Any());
+            Assert.DoesNotContain(tree.Root.DescendantNodes(), n => n is AnonymousMethodExpressionSyntax);
+            if (valid)
+            {
+                Assert.Contains(tree.Root.DescendantNodes(), n => n is CastExpressionSyntax);
+            }
+            var expected = valid ? Ide.OracleVerdict.Ok : Ide.OracleVerdict.Error;
+            var oracle = Ide.XsOracle.Check(src, "", "Core");
+            Assert.Equal(expected, oracle.Antlr);
+            Assert.Equal(expected, oracle.New);
+        }
     }
 }

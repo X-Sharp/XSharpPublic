@@ -17,6 +17,24 @@ PUBLIC CLASS SelectTests
         RETURN
 
     [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD ImplicitResultOverTable(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path =>
+            Assert.True(DbCreate(path, {{"id", "N", 8, 0}}, driver, TRUE, "Query"))
+            DbAppend()
+            FieldPut(1, 7)
+            VAR area := RuntimeState.CurrentWorkarea
+            SELECT id + 1 AS nextid FROM Query
+            Assert.Equal("QUERY", Alias():ToUpperInvariant())
+            Assert.Equal(area, RuntimeState.CurrentWorkarea)
+            Assert.True((LOGIC)DbInfo(DBI_ISREADONLY))
+            Assert.Equal(8, (INT)FieldGet(1))
+            DbCloseArea()
+            Assert.True(DbUseArea(TRUE, driver, path, "original", FALSE, FALSE))
+            Assert.Equal(7, (INT)FieldGet(1))
+        })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
     PUBLIC METHOD WriteResults(driver AS STRING) AS VOID
         SELF:RunWithDriver(driver, { path => CheckWrites(path, driver, 2) })
         RETURN
@@ -97,6 +115,20 @@ PUBLIC CLASS SelectTests
         RETURN
 
     [Fact];
+    PUBLIC METHOD FoxExpressionNamesRemainAvailable() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path =>
+            Assert.Equal(12, VarType(Cast(5)))
+            Assert.Throws<XSharp.MacroCompiler.CompilationError>({ => MCompile("CAST(5 AS I)") })
+        })
+        RETURN
+
+    PRIVATE STATIC METHOD Cast(value AS INT) AS INT
+        RETURN value + 1
+
+    PRIVATE STATIC METHOD VarType(value AS INT) AS INT
+        RETURN value * 2
+
+    [Fact];
     PUBLIC METHOD ScalarProjections() AS VOID
         SELF:RunWithDriver("DBFVFP", { path => CheckScalarProjections() })
         RETURN
@@ -162,8 +194,8 @@ END CLASS
 
 FUNCTION CheckResults(minimum AS INT) AS VOID
     LOCAL target := "hits" AS STRING
-    #xtranslate id > minimum => id > 77
-    SELECT id FROM items WHERE id > minimum ORDER BY id DESC INTO CURSOR (target)
+    #xtranslate id > localMinimum => id > minimum
+    SELECT id FROM items WHERE id > localMinimum ORDER BY id DESC INTO CURSOR (target)
     Assert.True(Used(target))
     Assert.Equal(2, RuntimeState.Tally)
     Assert.Equal(3, (INT)FieldGet(1))
@@ -180,6 +212,9 @@ FUNCTION CheckResults(minimum AS INT) AS VOID
     Assert.Equal(1, RuntimeState.Tally)
     Assert.Equal(1, (INT)FieldGet(1))
     SELECT COUNT(matched) AS n FROM joined
+    Assert.Equal("QUERY", Alias():ToUpperInvariant())
+    Assert.True((LOGIC)DbInfo(DBI_ISREADONLY))
+    Assert.False(Used("QUERYRESULT"))
     Assert.Equal(2, (INT)FieldGet(1))
     SELECT id, COUNT(*) AS n FROM items GROUP BY id ORDER BY id INTO CURSOR grouped
     Assert.Equal(3, RuntimeState.Tally)
@@ -191,6 +226,13 @@ FUNCTION CheckResults(minimum AS INT) AS VOID
     Assert.Equal(0, RuntimeState.Tally)
     Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT * FROM missing_source") })
     Assert.Equal("EMPTYSET", Alias():ToUpperInvariant())
+    Assert.Equal(0, RuntimeState.Tally)
+    SELECT Query
+    Assert.Equal(2, (INT)FieldGet(1))
+    SELECT id FROM items WHERE id > 50
+    Assert.Equal("QUERY", Alias():ToUpperInvariant())
+    Assert.True((LOGIC)DbInfo(DBI_ISREADONLY))
+    Assert.True(Eof())
     Assert.Equal(0, RuntimeState.Tally)
     RETURN
 END NAMESPACE

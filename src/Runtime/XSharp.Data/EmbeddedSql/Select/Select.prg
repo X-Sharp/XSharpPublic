@@ -426,7 +426,13 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN
 
     STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext) AS VOID
-        ExecuteSelect(selectCtx, NULL)
+        // A parsed SELECT without a destination exposes the same cursor as the command.
+        IF String.IsNullOrEmpty(selectCtx:TargetCursor) .AND. String.IsNullOrEmpty(selectCtx:TargetArray) .AND. ;
+            String.IsNullOrEmpty(selectCtx:TargetTable)
+            SelectCursor(selectCtx)
+        ELSE
+            ExecuteSelect(selectCtx, NULL)
+        ENDIF
         RETURN
 
     INTERNAL STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext, ;
@@ -499,11 +505,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         LOCAL sourceSet := PrepareSelectSources(selectCtx:TableList) AS SqlSelectSourceSet
         LOCAL tableNames := sourceSet:TableNames AS IList<STRING>
 
-        LOCAL resultTable := "QUERYRESULT" AS STRING
-        IF !String.IsNullOrEmpty(AllTrim(selectCtx:TargetCursor))
-            resultTable := AllTrim(selectCtx:TargetCursor)
-        ENDIF
-
+        VAR resultTable := SelectResultAlias(selectCtx)
         VAR originalTarget := SqlWorkarea.TryGetRdd(resultTable)
         LOCAL selfReplacing := IsSourceTableName(tableNames, resultTable) AS LOGIC
         LOCAL writeAlias := IIF(selfReplacing, SqlTemporaryNames.NewAlias("SELF"), resultTable) AS STRING

@@ -341,6 +341,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ImplicitSelectCursor(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestImplicitSelectCursor() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ImplicitSelectReplacement(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestImplicitSelectReplacement() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD SelectCursorOptions(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestSelectCursorOptions() }, disableOptimizations)
             RETURN

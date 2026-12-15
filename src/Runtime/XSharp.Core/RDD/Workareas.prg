@@ -132,8 +132,25 @@ ABSTRACT CLASS XSharp.RDD.Workareas
     PROTECTED VIRTUAL METHOD CanClose(area AS DWORD) AS LOGIC
         RETURN TRUE
 
+    // A conflicting ambient scope must fail before CloseArea removes the alias.
+    PRIVATE METHOD TryBeginClose(operation OUT IDisposable) AS LOGIC
+        operation := NULL
+        IF SELF IS DataSession VAR owner .AND. owner:TransactionSession != NULL
+            TRY
+                operation := owner:TransactionSession:BeginRddOperation()
+            CATCH failure AS Exception
+                RuntimeState.LastRddError := failure
+                RETURN FALSE
+            END TRY
+        ENDIF
+        RETURN TRUE
+
     /// <include file="XSharp.Core.Docs.xml" path="doc/Workareas.CloseAll/*" />
     PUBLIC METHOD CloseAll() AS LOGIC
+        IF !SELF:TryBeginClose(OUT VAR guard)
+            RETURN FALSE
+        ENDIF
+        USING VAR operation := guard
         IF !SELF:CanClose(0)
             RETURN FALSE
         ENDIF
@@ -183,6 +200,10 @@ ABSTRACT CLASS XSharp.RDD.Workareas
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/Workareas.CloseArea/*" />
     PUBLIC METHOD CloseArea( nArea AS DWORD) AS LOGIC
+        IF !SELF:TryBeginClose(OUT VAR guard)
+            RETURN FALSE
+        ENDIF
+        USING VAR operation := guard
         IF !SELF:CanClose(nArea)
             RETURN FALSE
         ENDIF

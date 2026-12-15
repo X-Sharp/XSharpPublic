@@ -26,10 +26,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR cursors := List<SqlOwnedCursor>{branchContexts:Count}
         LOCAL unionRows := NULL AS List<USUAL[]>
         LOCAL mergedStruct := NULL AS SqlFieldDefinition[]
-        LOCAL resultAlias := "QUERYRESULT" AS STRING
-        IF !String.IsNullOrEmpty(AllTrim(selectCtx:TargetCursor))
-            resultAlias := AllTrim(selectCtx:TargetCursor)
-        ENDIF
+        VAR resultAlias := SelectResultAlias(selectCtx)
 
         VAR existingRdd := SqlWorkarea.TryGetRdd(resultAlias)
         TRY

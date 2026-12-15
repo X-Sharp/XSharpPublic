@@ -19,6 +19,7 @@
 [P2][OPTIMIZER] Add opt-in execution diagnostics for chosen indexes, candidate and scanned rows, residual checks, joins, subqueries, materialization and runtime costs.
 [P2][BENCHMARKS] Measure large, wide and skewed workloads under concurrency, tracking tail latency, allocations, peak memory, temporary I/O and lock contention.
 [P3][CI] Track benchmark trends on stable runners and flag reproducible time or memory regressions.
+[P2][SELECT] Support VFP-style filtered, read-only result cursors over the original table for eligible single-table queries, preserving NOFILTER and READWRITE materialization.
 [P2][SELECT] Reduce intermediate materialization for outer and grouped joins, multi-source DML and subqueries, including early exit for eligible TOP and EXISTS queries.
 [P2][SELECT] Evaluate disk spilling for large sorts, DISTINCT, UNION, grouping and hash joins.
 [P2][OPTIMIZER] Use measured selectivity, row width, probe counts and memory costs to improve scan, seek, join order and materialization choices.
@@ -26,6 +27,17 @@
 [P2][TXN] Milestone 2: Implement VFP optimistic and pessimistic row and table buffering (CURSORSETPROP("Buffering", 2..5)).
 [P2][TXN] Milestone 2: Implement TABLEUPDATE(), TABLEREVERT(), OLDVAL(), CURVAL(), GETNEXTMODIFIED() and GETFLDSTATE().
 [P2][TXN] Milestone 2: Integrate buffering with transactions, conflict detection, nested rollback and SQL WITH (BUFFERING ...).
+[P2][TXN][X#] Phase 3 - Support opt-in automatic enlistment of DBFVFP data sessions in Transaction.Current.
+[P2][TXN][X#] Phase 4 - Support distributed transactions through MSDTC with durable two-phase commit and recovery.
+[P2][TXN][X#] Support sequential async/await transaction flow with safe data session transfer.
+[P2][TXN][X#] Support explicit enlistment in detached CommittableTransaction instances.
+[P2][TXN][X#] Support RepeatableRead isolation across DBFVFP transaction statements.
+[P2][TXN][X#] Support Serializable isolation with phantom protection and default TransactionScope compatibility.
+[P2][TXN][X#] Support Snapshot isolation for DBFVFP transactions.
+[P2][TXN][X#] Support independent RequiresNew transactions and suppressed execution within an enlisted data session.
+[P2][TXN][X#] Support multiple DBFVFP data sessions participating in the same .NET transaction.
+[P3][TXN][X#] Investigate safe local transaction nesting within System.Transactions enlistments.
+[P3][TXN][X#] Investigate parallel transactional work across independently owned data sessions.
 [P3][TXN][X#] Extend explicit MAKETRANSACTABLE() support to DBF, DBFFPT and DBFCDX while preserving existing behavior by default.
 [P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.
 [P3][TXN] Replay archived journals from every supported release on both .NET targets when released builds exist.

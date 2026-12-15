@@ -9505,46 +9505,31 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             dateliteral = dateliteral.Trim();
             if (dateliteral.StartsWith("{^") && dateliteral.EndsWith("}"))
             {
-                // Foxpro date time format
-                dateliteral = dateliteral.Substring(2, dateliteral.Length - 3);
-                args = dateliteral.Split("- :".ToCharArray(), StringSplitOptions.RemoveEmptyEntries);
-                if (args.Length >= 4)
+                // Foxpro date time format: {^yyyy-mm-dd[,][hh[:mm[:ss]][a|p]]}
+                // the date may also use / or ., the time may follow a space, a comma, a T or a colon
+                dateliteral = dateliteral.Substring(2, dateliteral.Length - 3).Trim();
+                bool am = false, pm = false;
+                var lower = dateliteral.ToLowerInvariant();
+                if (lower.EndsWith("am") || lower.EndsWith("pm"))
                 {
-                    if (int.TryParse(args[0], out var year) &&
-                        int.TryParse(args[1], out var month) &&
-                        int.TryParse(args[2], out var day) &&
-                        int.TryParse(args[3], out var hour))
+                    pm = lower.EndsWith("pm");
+                    am = !pm;
+                    dateliteral = dateliteral.Substring(0, dateliteral.Length - 2);
+                }
+                args = dateliteral.Split("-/.,: \tTt".ToCharArray(), StringSplitOptions.RemoveEmptyEntries);
+                if (args.Length >= 4 && args.Length <= 6)
+                {
+                    var numbers = new int[6];
+                    for (int i = 0; i < args.Length; i++)
                     {
-                        int mins = 0;
-                        int secs = 0;
-                        bool ok = true;
-                        if (args.Length > 4)
-                        {
-                            ok = int.TryParse(args[4], out mins);
-                        }
-                        if (ok && args.Length > 5)
-                        {
-                            ok = int.TryParse(args[5], out secs);
-                        }
-                        if (ok)
-                        {
-                            if (args.Length == 7)
-                            {
-                                var suffix = args[6].Trim().ToLowerInvariant();
-                                if (suffix == "am" || suffix == "pm")
-                                {
-                                    bool pm = suffix == "pm";
-                                    if (pm && hour < 12)
-                                        hour += 12;
-                                }
-                                else
-                                {
-                                    return null;
-                                }
-                            }
-                            return new int[] { year, month, day, hour, mins, secs };
-                        }
+                        if (!int.TryParse(args[i], out numbers[i]))
+                            return null;
                     }
+                    if (pm && numbers[3] < 12)
+                        numbers[3] += 12;
+                    else if (am && numbers[3] == 12)
+                        numbers[3] = 0;
+                    return numbers;
                 }
             }
             return null;
@@ -9556,9 +9541,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             dateliteral = dateliteral.Trim();
             if (dateliteral.StartsWith("{^") && dateliteral.EndsWith("}"))
             {
-                // Foxpro date format
+                // Foxpro date format: {^yyyy-mm-dd}, {^yyyy/mm/dd} or {^yyyy.mm.dd}
                 dateliteral = dateliteral.Substring(2, dateliteral.Length - 3);
-                args = dateliteral.Split('-');
+                args = dateliteral.Trim().Split(new char[] { '-', '/', '.' });
                 if (args.Length == 3)
                 {
                     if (int.TryParse(args[0], out var year) &&

@@ -3,6 +3,7 @@
 [P2][SQL] Consider shared SQL evaluation of CEILING() and SIGN().
 [P2][SQL] Consider shared SQL evaluation of CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC().
 [P2][SQL] Consider shared SQL evaluation of CHRTRAN(), BINTOC() and one-argument TRANSFORM().
+[P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
 [P3][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.
 [P2][OPTIMIZER] Explore independent indexed OR arms beyond two-source comma joins with a top-level two-arm disjunction.
@@ -31,3 +32,4 @@
 [P3][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.
 [P1][RDD] Propagate failed memo writes and memo pointer updates in shared DBF code.
 [P2][DBC] Support simultaneous databases with the same filename in different directories.
+[P2][DBC] Make database containers, persistent local views and associated database functionality available to other dialects.

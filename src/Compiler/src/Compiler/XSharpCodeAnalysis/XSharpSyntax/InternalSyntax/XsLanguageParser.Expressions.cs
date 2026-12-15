@@ -845,7 +845,9 @@ namespace XSharp.Syntax.InternalSyntax
         /// end an ordering without anything behind them and stay no operand). Which tokens can follow the soft-keyword operand
         /// depends on the clause around it (<see cref="CanFollowOperandHere"/>: WHERE (LOGIC) record SELECT c, FOR VAR i := (INT)
         /// record TO 10). AWAIT is the operand when it is the operator (<see cref="IsAwaitOperatorAt"/>: (INT) AWAIT t), ASYNC when it
-        /// starts an anonymous method (<see cref="IsAnonymousMethodAt"/>: (Func&lt;Task&gt;) ASYNC DELEGATE() {...}). A plain ID is
+        /// starts an anonymous method (<see cref="IsAnonymousMethodAt"/>: (Func&lt;Task&gt;) ASYNC DELEGATE() {...}), FROM when it
+        /// starts a query (<see cref="IsQueryStartAt"/>, outside a query only: inside one it is the next clause), STACKALLOC in front
+        /// of its operand (<see cref="IsStackAllocOperandAt"/>) and GLOBAL in front of '::'. A plain ID is
         /// always the operand, also VALUE inside SET, INIT, ADD and REMOVE accessors (<see cref="_valueIsName"/>).
         /// </summary>
         private bool IsCastOperandAt(int offset)
@@ -868,15 +870,18 @@ namespace XSharp.Syntax.InternalSyntax
                 // a clause keyword starts the next clause, unless the expression ends right behind it (no clause has nothing behind its keyword)
                 return kind is not (XsSyntaxKind.ASCENDING or XsSyntaxKind.DESCENDING) && IsExpressionEndKind(PeekKind(offset + 1));
             }
-            if (kind == XsSyntaxKind.AWAIT && IsAwaitOperatorAt(offset))
+            // the soft keyword starts an expression of several tokens, it is no name. Only GLOBAL in front of '::' is an alias here:
+            // behind any other keyword ::Name can be the member of SELF (TO (n) STEP ::nStep, CASE (c) WHEN ::lOk)
+            bool startsExpression = kind switch
             {
-                return true;
-            }
-            if (kind == XsSyntaxKind.ASYNC && IsAnonymousMethodAt(offset))
-            {
-                return true;
-            }
-            return CanFollowOperandHere(PeekKind(offset + 1));
+                XsSyntaxKind.AWAIT => IsAwaitOperatorAt(offset),
+                XsSyntaxKind.ASYNC => IsAnonymousMethodAt(offset),
+                XsSyntaxKind.FROM => IsQueryStartAt(offset),
+                XsSyntaxKind.STACKALLOC => IsStackAllocOperandAt(offset + 1),
+                XsSyntaxKind.GLOBAL => PeekKind(offset + 1) == XsSyntaxKind.COLONCOLON,
+                _ => false,
+            };
+            return startsExpression || CanFollowOperandHere(PeekKind(offset + 1));
         }
 
         /// <summary>A token that ends an expression in any context: EOS, the end of the file, ')', ']', '}' or ','.</summary>

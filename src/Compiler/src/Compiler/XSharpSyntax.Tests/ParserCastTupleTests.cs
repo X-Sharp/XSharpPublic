@@ -7,6 +7,9 @@ using System.Collections.Generic;
 using System.Linq;
 using LanguageService.CodeAnalysis;
 using LanguageService.CodeAnalysis.XSharp;
+using LanguageService.CodeAnalysis.XSharp.SyntaxParser;
+using XSharp.Syntax.Bridge;
+using XSharp.Syntax.Shared;
 using Xunit;
 using static XSharp.Syntax.Tests.ParserDeclarationTests;
 
@@ -148,6 +151,76 @@ namespace XSharp.Syntax.Tests
             Assert.Equal(XsSyntaxKind.LPAREN, cast.OpenParenToken.Kind());
             Assert.Equal(XsSyntaxKind.RPAREN, cast.CloseParenToken.Kind());
             Assert.Equal(XsSyntaxKind.CastExpression, cast.Kind());
+        }
+
+        /// <summary>
+        /// A soft keyword that starts an expression of several tokens is the operand of a cast or of AWAIT, no name: GLOBAL::Name, a
+        /// query (FROM x IN ...) and STACKALLOC with its operand. The compiler's tree equals ANTLR's.
+        /// </summary>
+        [Theory]
+        [InlineData("(T) GLOBAL::Foo", typeof(CastExpressionSyntax), typeof(AliasQualifiedNameSyntax))]
+        [InlineData("(OBJECT) GLOBAL::Foo{}", typeof(CastExpressionSyntax), typeof(AliasQualifiedNameSyntax))]
+        [InlineData("(T) GLOBAL::Foo.Bar() + 1", typeof(CastExpressionSyntax), typeof(AliasQualifiedNameSyntax))]
+        [InlineData("AWAIT GLOBAL::Foo.Bar()", typeof(AwaitExpressionSyntax), typeof(AliasQualifiedNameSyntax))]
+        [InlineData("FROM x IN l WHERE (LOGIC) GLOBAL::Foo.Ok SELECT x", typeof(CastExpressionSyntax), typeof(AliasQualifiedNameSyntax))]
+        [InlineData("(T) STACKALLOC INT[]{2}", typeof(CastExpressionSyntax), typeof(StackAllocExpressionSyntax))]
+        [InlineData("(Span<INT>) STACKALLOC INT[]{2} + 1", typeof(CastExpressionSyntax), typeof(StackAllocExpressionSyntax))]
+        [InlineData("(OBJECT) STACKALLOC Foo[]{2}", typeof(CastExpressionSyntax), typeof(StackAllocExpressionSyntax))]
+        [InlineData("(T) FROM x IN y SELECT x", typeof(CastExpressionSyntax), typeof(QueryExpressionSyntax))]
+        [InlineData("(OBJECT) FROM x AS INT IN y WHERE x > 1 ORDERBY x SELECT x", typeof(CastExpressionSyntax), typeof(QueryExpressionSyntax))]
+        [InlineData("(T) FROM x IN (z) FROM q IN y SELECT x", typeof(CastExpressionSyntax), typeof(QueryExpressionSyntax))]
+        [InlineData("Foo((T) FROM x IN y SELECT x, 1)", typeof(CastExpressionSyntax), typeof(QueryExpressionSyntax))]
+        public void Cast_KeywordExpressionOperands(string expression, System.Type outer, System.Type operand)
+        {
+            var src = "FUNCTION F() AS USUAL\r\nVAR f := " + expression + "\r\nRETURN f\r\n";
+            foreach (var tree in ParseAll(src))
+            {
+                var node = Assert.Single(tree.Root.DescendantNodes(), n => n.GetType() == outer);
+                Assert.Single(node.DescendantNodes(), n => n.GetType() == operand);
+            }
+            AssertBridgedTreeEqualsAntlr(src);
+        }
+
+        /// <summary>
+        /// The same keywords stay a name behind a cast, and keep their place in the statement around a parenthesized value: the FROM
+        /// of the next query clause, the STEP and WHEN in front of ::Name (the member of SELF). ANTLR accepts the last two as well, but
+        /// takes STEP::s and WHEN::z as an alias-qualified name behind a cast: the STEP value and the WHEN condition are lost there.
+        /// </summary>
+        [Theory]
+        [InlineData("VAR f := (T) global", 1, true)]
+        [InlineData("VAR f := (T) global:x", 1, true)]
+        [InlineData("VAR f := (T) from", 1, true)]
+        [InlineData("VAR f := (T) from + 1", 1, true)]
+        [InlineData("VAR f := (T) from()", 1, true)]
+        [InlineData("VAR f := (T) stackalloc", 1, true)]
+        [InlineData("VAR f := (T) stackalloc(1)", 1, true)]
+        [InlineData("VAR f := FROM x IN (y) FROM q IN z SELECT x", 0, true)]
+        [InlineData("VAR f := FROM x IN l WHERE (c) FROM q IN z SELECT q", 0, true)]
+        [InlineData("FOR i := 1 TO (n) STEP ::s\r\nNEXT", 0, false)]
+        [InlineData("SWITCH x\r\nCASE (y) WHEN ::z\r\nFoo()\r\nEND SWITCH", 0, false)]
+        public void Cast_KeywordsThatAreNoExpressionStart(string statement, int casts, bool sameAsAntlr)
+        {
+            var src = "FUNCTION F() AS USUAL\r\n" + statement + "\r\nRETURN 1\r\n";
+            foreach (var tree in ParseAll(src))
+            {
+                Assert.Equal(casts, tree.Root.DescendantNodes().OfType<CastExpressionSyntax>().Count());
+            }
+            if (sameAsAntlr)
+            {
+                AssertBridgedTreeEqualsAntlr(src);
+            }
+        }
+
+        private static void AssertBridgedTreeEqualsAntlr(string src)
+        {
+            foreach (var dialect in new[] { "Core", "VO" })
+            {
+                var fe = FrontEnd.Run(src, "cast.prg", LexParity.OptionsFor(dialect, null, noStdDef: false));
+                Assert.False(fe.AntlrError);
+                var bridged = CompilerBridge.TryParse(fe.Tokens, fe.Options, new List<PragmaOption>(), out var reason, out _);
+                Assert.True(bridged != null, reason);
+                Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
+            }
         }
 
         /// <summary>A cast of a cast, after a type keyword and after a name (the chained-cast V files).</summary>

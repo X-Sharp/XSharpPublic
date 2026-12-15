@@ -1032,6 +1032,85 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void Operators_Parts()
+        {
+            // the operands of an operator are its node's children; equal operands (one green node) are two occurrences
+            var root = Bridge("FUNCTION F(n AS INT) AS VOID\r\nn := n + n >> -n++\r\n? (n, (n))\r\n");
+            var asg = All<XP.AssignmentExpressionContext>(root).Single();
+            var oa = asg.XsOrigin!;
+            var a = oa.Red<AssignmentExpressionSyntax>();
+            Assert.Same(asg.Left, oa.Context<XP.ExpressionContext>(a.Left));
+            Assert.Same(asg.Op, oa.Token(a.OperatorToken));
+            Assert.Same(asg.Right, oa.Context<XP.ExpressionContext>(a.Right));
+
+            var bins = All<XP.BinaryExpressionContext>(root).ToList();
+            Assert.Equal(2, bins.Count);
+            var shift = bins.Single(b => b.Gt != null);
+            var os = shift.XsOrigin!;
+            var s = os.Red<BinaryExpressionSyntax>();
+            Assert.Same(shift.Left, os.Context<XP.ExpressionContext>(s.Left));
+            Assert.Same(shift.Op, os.Token(s.OperatorToken));
+            Assert.Same(shift.Gt, os.SecondToken(s.OperatorToken));
+            Assert.Same(shift.Right, os.Context<XP.ExpressionContext>(s.Right));
+            var add = bins.Single(b => b.Gt == null);
+            var ob = add.XsOrigin!;
+            var b2 = ob.Red<BinaryExpressionSyntax>();
+            Assert.Same(add.Left, ob.Context<XP.ExpressionContext>(b2.Left));
+            Assert.Same(add.Right, ob.Context<XP.ExpressionContext>(b2.Right));
+            Assert.NotSame(add.Left, add.Right);
+
+            var pre = All<XP.PrefixExpressionContext>(root).Single();
+            var op = pre.XsOrigin!;
+            Assert.Same(pre.Op, op.Token(op.Red<UnaryExpressionSyntax>().OperatorToken));
+            Assert.Same(pre.Expr, op.Context<XP.ExpressionContext>(op.Red<UnaryExpressionSyntax>().Operand));
+            var post = All<XP.PostfixExpressionContext>(root).Single();
+            var oq = post.XsOrigin!;
+            Assert.Same(post.Op, oq.Token(oq.Red<PostfixUnaryExpressionSyntax>().OperatorToken));
+            Assert.Same(post.Expr, oq.Context<XP.ExpressionContext>(oq.Red<PostfixUnaryExpressionSyntax>().Operand));
+
+            var parens = All<XP.ParenExpressionContext>(root).ToList();
+            Assert.Equal(2, parens.Count);
+            foreach (var paren in parens)
+            {
+                var exprs = paren.XsOrigin!.Red<ParenthesizedExpressionSyntax>().Expressions;
+                Assert.Equal(paren._Exprs.Count, exprs.Count);
+                for (int i = 0; i < exprs.Count; i++)
+                {
+                    Assert.Same(paren._Exprs[i], paren.XsOrigin.Context<XP.ExpressionContext>(exprs[i]));
+                }
+            }
+        }
+
+        [Fact]
+        public void Chain_CountedChild()
+        {
+            // the inner operator of a + b >> c is counted first; the outer one skips it, and a token inside it is still found
+            var bins = All<XP.BinaryExpressionContext>(Bridge("FUNCTION F(n AS INT) AS VOID\r\n? n + n >> n\r\n")).ToList();
+            var outer = bins.Single(b => b.Left is XP.BinaryExpressionContext);
+            var inner = (XP.BinaryExpressionContext)outer.Left;
+            var oi = inner.XsOrigin!;
+            Assert.Same(inner.Op, oi.Token(oi.Red<BinaryExpressionSyntax>().OperatorToken));
+            var oo = outer.XsOrigin!;
+            var red = oo.Red<BinaryExpressionSyntax>();
+            Assert.Same(inner, oo.Context<XP.ExpressionContext>(red.Left));
+            Assert.Same(outer.Op, oo.Token(red.OperatorToken));
+            Assert.Same(outer.Gt, oo.SecondToken(red.OperatorToken));
+            Assert.Same(outer.Right, oo.Context<XP.ExpressionContext>(red.Right));
+            var innerRed = (BinaryExpressionSyntax)red.Left;
+            Assert.Same(inner.Op, oo.Token(innerRed.OperatorToken));
+            Assert.Same(inner.Right, oo.Context<XP.ExpressionContext>(innerRed.Right));
+        }
+
+        [Fact]
+        public void Await_Operand()
+        {
+            var aw = All<XP.AwaitExpressionContext>(Bridge(
+                "ASYNC FUNCTION F() AS System.Threading.Tasks.Task\r\nAWAIT System.Threading.Tasks.Task.Delay(1)\r\n", "Core")).Single();
+            var o = aw.XsOrigin!;
+            Assert.Same(aw.Expr, o.Context<XP.ExpressionContext>(o.Red<AwaitExpressionSyntax>().Expression));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

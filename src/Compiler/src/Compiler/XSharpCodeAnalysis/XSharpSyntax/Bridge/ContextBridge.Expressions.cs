@@ -56,8 +56,8 @@ namespace XSharp.Syntax.Bridge
                     return Aliased(parent, b);
                 case BinaryExpressionSyntax b:
                     {
-                        var ctx = Enter<XP.BinaryExpressionContext>(parent);
-                        ctx.Left = Expr(ctx, b.Left);
+                        var ctx = Origin(Enter<XP.BinaryExpressionContext>(parent), b, _pos);
+                        ctx.Left = ChildExpr(ctx, b.Left);
                         if ((XsSyntaxKind)b.OperatorToken.RawKind == XsSyntaxKind.RSHIFT)
                         {
                             // '>' '>' (one RSHIFT token in the new tree): Op=GT Gt=GT
@@ -68,38 +68,38 @@ namespace XSharp.Syntax.Bridge
                         {
                             ctx.Op = Match(ctx, b.OperatorToken);
                         }
-                        ctx.Right = Expr(ctx, b.Right);
+                        ctx.Right = ChildExpr(ctx, b.Right);
                         return Exit(ctx);
                     }
                 case AssignmentExpressionSyntax a:
                     {
-                        var ctx = Enter<XP.AssignmentExpressionContext>(parent);
-                        ctx.Left = Expr(ctx, a.Left);
+                        var ctx = Origin(Enter<XP.AssignmentExpressionContext>(parent), a, _pos);
+                        ctx.Left = ChildExpr(ctx, a.Left);
                         ctx.Op = Match(ctx, a.OperatorToken);
-                        ctx.Right = Expr(ctx, a.Right);
+                        ctx.Right = ChildExpr(ctx, a.Right);
                         return Exit(ctx);
                     }
                 case UnaryExpressionSyntax u when TypeOf(u.OperatorToken) == XSharpLexer.AMP:
                     return Macro(parent, u);
                 case UnaryExpressionSyntax u:
                     {
-                        var ctx = Enter<XP.PrefixExpressionContext>(parent);
+                        var ctx = Origin(Enter<XP.PrefixExpressionContext>(parent), u, _pos);
                         ctx.Op = Match(ctx, u.OperatorToken);
-                        ctx.Expr = Expr(ctx, u.Operand);
+                        ctx.Expr = ChildExpr(ctx, u.Operand);
                         return Exit(ctx);
                     }
                 case PostfixUnaryExpressionSyntax p:
                     {
-                        var ctx = Enter<XP.PostfixExpressionContext>(parent);
-                        ctx.Expr = Expr(ctx, p.Operand);
+                        var ctx = Origin(Enter<XP.PostfixExpressionContext>(parent), p, _pos);
+                        ctx.Expr = ChildExpr(ctx, p.Operand);
                         ctx.Op = Match(ctx, p.OperatorToken);
                         return Exit(ctx);
                     }
                 case AwaitExpressionSyntax aw:
                     {
-                        var ctx = Enter<XP.AwaitExpressionContext>(parent);
+                        var ctx = Origin(Enter<XP.AwaitExpressionContext>(parent), aw, _pos);
                         ctx.Op = Match(ctx, aw.AwaitKeyword);
-                        ctx.Expr = Expr(ctx, aw.Expression);
+                        ctx.Expr = ChildExpr(ctx, aw.Expression);
                         return Exit(ctx);
                     }
                 case InvocationExpressionSyntax inv:
@@ -393,7 +393,9 @@ namespace XSharp.Syntax.Bridge
                     }
                 case ParenthesizedExpressionSyntax pe:
                     {
+                        int at = _pos;
                         var (outer, inner) = Primary<XP.ParenExpressionContext>(parent);
+                        Origin(inner, pe, at);
                         Match(inner, pe.OpenParenToken);
                         var exprs = pe.Expressions;
                         for (int i = 0; i < exprs.Count; i++)
@@ -402,7 +404,7 @@ namespace XSharp.Syntax.Bridge
                             {
                                 Match(inner, exprs.GetSeparator(i - 1));
                             }
-                            var e = Expr(inner, exprs[i]!);
+                            var e = ChildExpr(inner, exprs[i]!);
                             inner._expression = e;
                             inner._Exprs.Add(e);
                         }

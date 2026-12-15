@@ -2330,5 +2330,55 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         private static IToken UsualTypeNameToken(XsOrigin o) => o.Token(o.Red<Microsoft.CodeAnalysis.SyntaxNode>().GetFirstToken());
 
         #endregion
+
+        #region Operators and parentheses
+
+        /// <summary>
+        /// The operands and the operator of a binary expression node. A right shift is one RSHIFT token in the new tree and two GT
+        /// stream tokens: <c>Op</c> is the first, <c>Gt</c> the second; <c>Gt</c> is null for every other operator.
+        /// </summary>
+        internal static (XP.ExpressionContext Left, IToken Op, IToken Gt, XP.ExpressionContext Right) BinaryParts(XsOrigin o)
+        {
+            var b = o.Red<XS.BinaryExpressionSyntax>();
+            var gt = (XsSyntaxKind)b.OperatorToken.RawKind == XsSyntaxKind.RSHIFT ? o.SecondToken(b.OperatorToken) : null;
+            return (o.Context<XP.ExpressionContext>(b.Left), o.Token(b.OperatorToken), gt, o.Context<XP.ExpressionContext>(b.Right));
+        }
+
+        /// <summary>The target, the operator and the value of an assignment expression node.</summary>
+        private static (XP.ExpressionContext Left, IToken Op, XP.ExpressionContext Right) AssignmentParts(XsOrigin o)
+        {
+            var a = o.Red<XS.AssignmentExpressionSyntax>();
+            return (o.Context<XP.ExpressionContext>(a.Left), o.Token(a.OperatorToken), o.Context<XP.ExpressionContext>(a.Right));
+        }
+
+        /// <summary>The operator and the operand of a prefix operator node.</summary>
+        private static (IToken Op, XP.ExpressionContext Expr) PrefixParts(XsOrigin o)
+        {
+            var u = o.Red<XS.UnaryExpressionSyntax>();
+            return (o.Token(u.OperatorToken), o.Context<XP.ExpressionContext>(u.Operand));
+        }
+
+        /// <summary>The operand and the operator of a postfix operator node.</summary>
+        private static (XP.ExpressionContext Expr, IToken Op) PostfixParts(XsOrigin o)
+        {
+            var p = o.Red<XS.PostfixUnaryExpressionSyntax>();
+            return (o.Context<XP.ExpressionContext>(p.Operand), o.Token(p.OperatorToken));
+        }
+
+        /// <summary>The operand of an AWAIT expression node.</summary>
+        private static XP.ExpressionContext AwaitOperand(XsOrigin o) => o.Context<XP.ExpressionContext>(o.Red<XS.AwaitExpressionSyntax>().Expression);
+
+        /// <summary>The expressions inside the parentheses of a parenthesized expression node.</summary>
+        private static List<XP.ExpressionContext> ParenExpressions(XsOrigin o)
+        {
+            var list = new List<XP.ExpressionContext>();
+            foreach (var e in o.Red<XS.ParenthesizedExpressionSyntax>().Expressions)
+            {
+                list.Add(o.Context<XP.ExpressionContext>(e));
+            }
+            return list;
+        }
+
+        #endregion
     }
 }

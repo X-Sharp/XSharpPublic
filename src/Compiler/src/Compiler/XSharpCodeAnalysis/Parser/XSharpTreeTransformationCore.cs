@@ -9041,35 +9041,79 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitPostfixExpression([NotNull] XP.PostfixExpressionContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                var (expr, op) = PostfixParts(context.XsOrigin);
+                PutPostfixExpression(context, expr, op);
+            }
+            else
+            {
+                PutPostfixExpression(context, context.Expr, context.Op);
+            }
+        }
+
+        protected virtual void PutPostfixExpression(XP.PostfixExpressionContext context, XP.ExpressionContext expr, IToken op)
+        {
             context.Put(_syntaxFactory.PostfixUnaryExpression(
-                context.Op.ExpressionKindPostfixOp(),
-                context.Expr.Get<ExpressionSyntax>(),
-                context.Op.SyntaxOp()));
+                op.ExpressionKindPostfixOp(),
+                expr.Get<ExpressionSyntax>(),
+                op.SyntaxOp()));
         }
 
         public override void ExitPrefixExpression([NotNull] XP.PrefixExpressionContext context)
+        {
+            if (context.XsOrigin != null)
+            {
+                var (op, expr) = PrefixParts(context.XsOrigin);
+                PutPrefixExpression(context, op, expr);
+            }
+            else
+            {
+                PutPrefixExpression(context, context.Op, context.Expr);
+            }
+        }
+
+        protected virtual void PutPrefixExpression(XP.PrefixExpressionContext context, IToken op, XP.ExpressionContext expr)
         {
             // Note
             // in VO ~is XOR for binary expressions and bitwise negation (ones complement) for unary expressions
             // in C# ^is XOR and ~is Bitwise negation (ones complement)
             // SyntaxPrefixOp() takes care of the Unary operators
-            if (CurrentMember != null && context.Op.Type == XP.ADDROF)
+            if (CurrentMember != null && op.Type == XP.ADDROF)
             {
                 CurrentMember.Data.HasAddressOf = true;
             }
 
             context.Put(_syntaxFactory.PrefixUnaryExpression(
-                context.Op.ExpressionKindPrefixOp(),
-                context.Op.SyntaxPrefixOp(),
-                context.Expr.Get<ExpressionSyntax>()));
+                op.ExpressionKindPrefixOp(),
+                op.SyntaxPrefixOp(),
+                expr.Get<ExpressionSyntax>()));
         }
 
         public override void ExitBinaryExpression([NotNull] XP.BinaryExpressionContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                var (left, op, gt, right) = BinaryParts(context.XsOrigin);
+                PutBinaryExpression(context, left, op, gt, right);
+            }
+            else
+            {
+                PutBinaryExpression(context, context.Left, context.Op, context.Gt, context.Right);
+            }
+        }
+
+        /// <summary>
+        /// A binary expression from its operands and operator; <paramref name="gt"/> is the second '>' of a right shift written as
+        /// two tokens, else null.
+        /// </summary>
+        protected virtual void PutBinaryExpression(XP.BinaryExpressionContext context, XP.ExpressionContext leftContext, IToken op, IToken gt,
+            XP.ExpressionContext rightContext)
+        {
             // when /vo12 is used then for the types .DIV add conversion for the LHS and RHS to Double
-            var left = context.Left.Get<ExpressionSyntax>();
-            var right = context.Right.Get<ExpressionSyntax>();
-            switch (context.Op.Type)
+            var left = leftContext.Get<ExpressionSyntax>();
+            var right = rightContext.Get<ExpressionSyntax>();
+            switch (op.Type)
             {
                 case XP.EXP:
                     var expr = GenerateMethodCall(SystemQualifiedNames.Pow,
@@ -9102,10 +9146,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     context.Put(exp);
                     break;
                 case XP.GT:
-                    if (context.Gt == null)     // Normal Greater than
+                    if (gt == null)     // Normal Greater than
                         goto default;
 
-                    SyntaxToken token = GetRShiftToken(context.Op, context.Gt);
+                    SyntaxToken token = GetRShiftToken(op, gt);
                     right = MakeCastTo(IntType, right, true);
                     context.Put(_syntaxFactory.BinaryExpression(
                         SyntaxKind.RightShiftExpression,
@@ -9120,9 +9164,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     goto default;
                 case XP.DOTDOT:
                     context.Put(_syntaxFactory.RangeExpression(
-                        context.Left?.Get<ExpressionSyntax>(),
-                        context.Op.SyntaxOp(),
-                        context.Right?.Get<ExpressionSyntax>()));
+                        leftContext?.Get<ExpressionSyntax>(),
+                        op.SyntaxOp(),
+                        rightContext?.Get<ExpressionSyntax>()));
                     break;
                 default:
                     // Note
@@ -9130,9 +9174,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     // in C# ^is XOR and ~is Bitwise negation
                     // SyntaxOp() takes care of the Binary Operators
                     context.Put(_syntaxFactory.BinaryExpression(
-                        context.Op.ExpressionKindBinaryOp(),
+                        op.ExpressionKindBinaryOp(),
                         left,
-                        context.Op.SyntaxOp(),
+                        op.SyntaxOp(),
                         right));
                     break;
             }
@@ -9140,9 +9184,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitAssignmentExpression([NotNull] XP.AssignmentExpressionContext context)
         {
-            var lhs = context.Left.Get<ExpressionSyntax>();
-            var rhs = context.Right.Get<ExpressionSyntax>();
-            switch (context.Op.Type)
+            if (context.XsOrigin != null)
+            {
+                var (left, op, right) = AssignmentParts(context.XsOrigin);
+                PutAssignmentExpression(context, left, op, right);
+            }
+            else
+            {
+                PutAssignmentExpression(context, context.Left, context.Op, context.Right);
+            }
+        }
+
+        protected virtual void PutAssignmentExpression(XP.AssignmentExpressionContext context, XP.ExpressionContext left, IToken op,
+            XP.ExpressionContext right)
+        {
+            var lhs = left.Get<ExpressionSyntax>();
+            var rhs = right.Get<ExpressionSyntax>();
+            switch (op.Type)
             {
                 case XSharpParser.ASSIGN_EXP:
                     var args = MakeArgumentList(MakeArgument(lhs), MakeArgument(rhs));
@@ -9155,9 +9213,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     goto default;
                 default:
                     context.Put(_syntaxFactory.AssignmentExpression(
-                        context.Op.ExpressionKindBinaryOp(),
+                        op.ExpressionKindBinaryOp(),
                         lhs,
-                        context.Op.SyntaxOp(),
+                        op.SyntaxOp(),
                         rhs));
                     break;
             }
@@ -9549,7 +9607,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             context.Put(context.Expr.Get<ExpressionSyntax>());
         }
 
-        private bool HandleTupleAssignmentExpression([NotNull] XP.ParenExpressionContext context)
+        private bool HandleTupleAssignmentExpression([NotNull] XP.ParenExpressionContext context, IList<XP.ExpressionContext> exprs)
         {
             if (context.Parent.Parent is XP.AssignmentExpressionContext aec && aec.Left is XP.PrimaryExpressionContext pec && pec.Expr == context)
             {
@@ -9561,7 +9619,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
                 var args = _pool.AllocateSeparated<ArgumentSyntax>();
                 bool IsDesignation = true;
-                foreach (var expr in context._Exprs)
+                foreach (var expr in exprs)
                 {
                     if (args.Count > 0)
                         args.AddSeparator(SyntaxFactory.CommaToken);
@@ -9588,21 +9646,28 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitParenExpression([NotNull] XP.ParenExpressionContext context)
         {
-            if (context._Exprs.Count == 1)
+            PutParenExpression(context, context.XsOrigin != null ? ParenExpressions(context.XsOrigin) : context._Exprs);
+        }
+
+        /// <summary>A parenthesized expression from the expressions inside the parentheses.</summary>
+        private void PutParenExpression(XP.ParenExpressionContext context, IList<XP.ExpressionContext> exprs)
+        {
+            var last = exprs.Count == 0 ? null : exprs[exprs.Count - 1];
+            if (exprs.Count == 1)
             {
                 context.Put(_syntaxFactory.ParenthesizedExpression(
                     SyntaxFactory.OpenParenToken,
-                    context.LastExpression.Get<ExpressionSyntax>(),
+                    last.Get<ExpressionSyntax>(),
                     SyntaxFactory.CloseParenToken));
             }
             else
             {
-                if (HandleTupleAssignmentExpression(context))
+                if (HandleTupleAssignmentExpression(context, exprs))
                     return;
                 if (_options.ModernSyntax)
                 {
                     // we do not allow parenthesized expression list with the modern syntax
-                    var node = context.LastExpression.Get<ExpressionSyntax>();
+                    var node = last.Get<ExpressionSyntax>();
                     node = node.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_ParenthesizedExpressionList));
                     context.Put(node);
                     return;
@@ -9610,7 +9675,6 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // move the expressions into a local function
                 // and call this local function here
                 var statements = new List<StatementSyntax>();
-                var last = context.LastExpression;
                 bool usesDiscard = false;
                 ExpressionSyntax expr;
                 // create statements too so we can set breakpoint info
@@ -9618,7 +9682,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 statements.Add(decl);
                 var name = GenerateSimpleName("_");
                 statements.Add(GenerateExpressionStatement(MakeSimpleAssignment(name, GenerateLiteralNull()), context));
-                foreach (var e in context._Exprs)
+                foreach (var e in exprs)
                 {
                     StatementSyntax stmt = null;
                     expr = e.Get<ExpressionSyntax>();
@@ -10046,7 +10110,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitAwaitExpression([NotNull] XP.AwaitExpressionContext context)
         {
-            context.Put(_syntaxFactory.AwaitExpression(SyntaxFactory.MakeToken(SyntaxKind.AwaitKeyword), context.Expr.Get<ExpressionSyntax>()));
+            var expr = context.XsOrigin != null ? AwaitOperand(context.XsOrigin) : context.Expr;
+            context.Put(_syntaxFactory.AwaitExpression(SyntaxFactory.MakeToken(SyntaxKind.AwaitKeyword), expr.Get<ExpressionSyntax>()));
         }
 
         public override void ExitSelfExpression([NotNull] XP.SelfExpressionContext context)

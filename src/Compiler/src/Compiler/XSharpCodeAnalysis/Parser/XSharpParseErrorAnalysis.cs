@@ -599,13 +599,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitBinaryExpression([NotNull] XSharpParser.BinaryExpressionContext context)
         {
-            if (context.Left != null && context.Right == null && context.Op.Type != XSharpLexer.DOTDOT)
+            var (left, op, _, right) = context.XsOrigin != null ? XSharpTreeTransformationCore.BinaryParts(context.XsOrigin)
+                : (context.Left, context.Op, context.Gt, context.Right);
+            if (left != null && right == null && op.Type != XSharpLexer.DOTDOT)
             {
                 var err = ErrorCode.ERR_SyntaxError;
                 IToken anchor = context.Stop;
                 if (anchor == null)
                     anchor = context.Start;
-                var errdata = new ParseErrorData(anchor, err, "Expression after '" + context.Op.Text + "' operator");
+                var errdata = new ParseErrorData(anchor, err, "Expression after '" + op.Text + "' operator");
                 _parseErrors.Add(errdata);
             }
         }

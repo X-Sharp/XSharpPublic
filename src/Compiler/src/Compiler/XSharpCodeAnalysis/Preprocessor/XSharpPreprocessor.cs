@@ -235,6 +235,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         readonly PPRuleDictionary _cmdRules = new();
         readonly PPRuleDictionary _transRules = new();
         bool _hasCommandrules = false;
+        bool _hasSqlTextRules;
         bool _hasTransrules = false;
         int _rulesApplied = 0;
 #if FULLCOMPILER
@@ -1097,6 +1098,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     // COMMAND and XCOMMAND can only match from beginning of line
                     _cmdRules.Add(rule);
                     _hasCommandrules = true;
+                    _hasSqlTextRules |= rule.CapturesEmbeddedSqlText;
                 }
                 else
                 {
@@ -2492,8 +2494,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         }
                     }
                     // SQL-text commands capture expressions for the runtime SQL parser.
-                    // Ordinary FoxPro translations must run after that text is stringized.
-                    if (_hasCommandrules && line.Count > 0 && _options.Dialect == XSharpDialect.FoxPro &&
+                    // Ordinary translations must run after that text is stringized.
+                    if (_hasSqlTextRules && line.Count > 0 &&
                         doProcessCommands(line, out var sqlResult, sqlTextOnly: true))
                     {
                         changed = true;

@@ -203,13 +203,11 @@ namespace Microsoft.CodeAnalysis.CSharp
                             }
                         }
 
-
-                        // check if MethodSymbol has the NeedAccessToLocals attribute combined with /memvars and the FoxPro Dialect
-                        if (Compilation.Options.Dialect == XSharpDialect.FoxPro &&
-                            Compilation.Options.HasOption(CompilerOption.MemVars, node))
+                        if (Compilation.Options.HasOption(CompilerOption.MemVars, node))
                         {
                             var accessLocals = bc.Method.NeedAccessToLocals(out var writeAccess);
-                            var arrayParam = bc.Method.HasFoxArrayParameter(out var _);
+                            var arrayParam = Compilation.Options.Dialect == XSharpDialect.FoxPro &&
+                                             bc.Method.HasFoxArrayParameter(out _);
                             if (accessLocals || arrayParam)
                             {
                                 var localsymbols = new List<Symbol>();
@@ -231,7 +229,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                                 var root = node.SyntaxTree.GetRoot() as CompilationUnitSyntax;
                                 if (localsymbols.Count > 0 || arrayParam)
                                 {
-                                    root.RegisterSpecialFoxProFunction(node.CsNode, writeAccess, localsymbols);
+                                    root.RegisterLocalsForFunction(node.CsNode, writeAccess, localsymbols);
                                 }
                             }
                         }
@@ -673,4 +671,3 @@ namespace Microsoft.CodeAnalysis.CSharp
 
     }
 }
-

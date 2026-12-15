@@ -4,7 +4,6 @@
 // See License.txt in the project root for license information.
 //
 
-USING XSharp.Data.Sql
 USING XSharp.Data
 USING XSharp.Parsers
 USING XSharp.Internal
@@ -17,15 +16,21 @@ USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD DropTable(sTable AS STRING, lRecycle AS LOGIC) AS LOGIC
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL trimmed := AllTrim(sTable) AS STRING
         TRY
             IF String.IsNullOrEmpty(trimmed)
                 THROW Error{"DROP TABLE requires a table name"}
+            ENDIF
+            IF SqlDatabaseAdapter.OpenSourcesOnly
+                VAR path := CheckSchemaTarget(SqlWorkarea.TryGetRdd(trimmed), FALSE, TRUE)
+                SqlDatabaseAdapter.ThrowIfTargetInTransaction("DROP TABLE", NULL, path, trimmed)
+                DropTableFiles(path, NULL)
+                RETURN TRUE
             ENDIF
             LOCAL tableAlias := SqlDatabaseAdapter.DeriveAliasFromSpec(trimmed) AS STRING
             VAR activeDbc := DbcManager.ActiveDatabase

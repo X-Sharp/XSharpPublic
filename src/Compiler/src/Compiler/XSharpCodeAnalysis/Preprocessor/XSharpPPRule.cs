@@ -52,6 +52,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         continue;
 
                     return result.Token.Text.ToUpperInvariant() is
+                        "__SQLCREATECURSORCOMMON" or "__SQLCREATETABLECOMMON" or "__SQLALTERTABLECOMMON" or
                         "__SQLSELECTCOMMON" or "__SQLUPDATECOMMON" or "__SQLDELETECOMMON" or "__SQLINSERTSELECTCOMMON" or
                         "__SQLSELECT" or "__SQLUPDATE" or "__SQLDELETE" or "__SQLINSERTFROMSQL" or
                         "__SQLCREATETABLE" or "__SQLCREATECURSOR" or "__SQLCREATEVIEW" or "__SQLALTERTABLE";

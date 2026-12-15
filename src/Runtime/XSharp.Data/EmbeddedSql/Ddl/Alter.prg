@@ -4,7 +4,6 @@
 // See License.txt in the project root for license information.
 //
 
-USING XSharp.Data.Sql
 USING XSharp.Data
 USING XSharp.Parsers
 USING XSharp.Internal
@@ -17,9 +16,9 @@ USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
     STATIC METHOD ParseSqlAlter(sCommand AS STRING) AS FoxAlterTableContext
         VAR parser := SQLParser.FromCommand(sCommand)
         VAR table := parser:ParseAlterTable()
@@ -54,6 +53,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             IF DbTransactionManager.IsRddTransactable(oRdd)
                 DbTransactionManager.ThrowIfInTransaction("ALTER TABLE")
+            ENDIF
+            IF SqlDatabaseAdapter.OpenSourcesOnly
+                CheckSchemaTarget(oRdd, TRUE, TRUE)
             ENDIF
             LOCAL column := table:ColumnInfo AS FoxColumnContext
             VAR linkedDbc := ValidateAlterTableLinkedDbc(oRdd)
@@ -94,14 +96,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             LOCAL uniquePart := SqlTemporaryNames.NewToken() AS STRING
             tempAlias := SqlTemporaryNames.NewAliasWithToken("SQLALT", uniquePart)
 
-            SuspendMutationArea(oRdd, OUT restorePrevious, OUT VAR temporaryPath, OUT VAR recordRules)
-            VAR wasTemporary := !String.IsNullOrEmpty(temporaryPath)
-            fileSwap := SqlTableFileSwap{oldFile, memoExt, uniquePart, "_SQLALT", !wasTemporary}
+            VAR wasTemporary := oRdd:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR flag .AND. flag
             IF String.IsNullOrEmpty(linkedDbc) .AND. !wasTemporary .AND. ;
                (change:WriteProperties != NULL .OR. table:ChangeDefault .OR. table:ChangeCheck)
                 THROW CreateKeyError(1580u, "CHECK and DEFAULT require a database table or cursor")
             ENDIF
 
+            SuspendMutationArea(oRdd, OUT restorePrevious, OUT VAR _, OUT VAR recordRules)
+            fileSwap := SqlTableFileSwap{oldFile, memoExt, uniquePart, "_SQLALT", !wasTemporary}
             USING VAR reservation := DbSchemaChange.ReserveTarget(oldFile)
             StageAlteredTable(fileSwap, change, tempAlias, codePage, index)
             fileSwap:Prepare(IIF(String.IsNullOrEmpty(linkedDbc), NULL, DbcManager.ActiveDatabase))
@@ -202,7 +204,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF index == 0
                 THROW Error{"Column " + column:Name + " does not exist"}
             ENDIF
-            IF FoxEmbeddedSQL.IndexReferencesField(oldStruct[index]:Name, oldStruct[index]:Alias)
+            IF SqlEngine.IndexReferencesField(oldStruct[index]:Name, oldStruct[index]:Alias)
                 THROW Error{"The table changes cannot be performed because an index or filter expression uses column " + column:Name}
             ENDIF
             newStruct:RemoveAt((INT)index - 1)
@@ -364,8 +366,8 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FOR LOCAL orderIndex := 1 AS LONG TO count
             LOCAL keyExpression := OrdKey(orderIndex):ToString() AS STRING
             LOCAL filterExpression := OrdFor(orderIndex):ToString() AS STRING
-            IF FoxEmbeddedSQL.ExpressionReferencesField(keyExpression, cFieldName, cFieldAlias) .OR. ;
-               FoxEmbeddedSQL.ExpressionReferencesField(filterExpression, cFieldName, cFieldAlias)
+            IF SqlEngine.ExpressionReferencesField(keyExpression, cFieldName, cFieldAlias) .OR. ;
+               SqlEngine.ExpressionReferencesField(filterExpression, cFieldName, cFieldAlias)
                 RETURN TRUE
             ENDIF
         NEXT

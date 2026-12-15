@@ -4,7 +4,6 @@
 // See License.txt in the project root for license information.
 //
 
-USING XSharp.Data.Sql
 USING XSharp.Data
 USING XSharp.Parsers
 USING XSharp.Internal
@@ -17,7 +16,7 @@ USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlTableFileSwap INHERIT DbTableFileSwap
     [ThreadStatic];
@@ -32,7 +31,66 @@ INTERNAL CLASS SqlTableFileSwap INHERIT DbTableFileSwap
         RETURN
 END CLASS
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
+
+    // Shared SQL has no SAFETY switch. Never replace a persistent destination,
+    // including an unrelated memo or structural index with the same base name.
+    PRIVATE STATIC METHOD CheckNewTable(path AS STRING, aliasName AS STRING) AS VOID
+        IF !SqlDatabaseAdapter.OpenSourcesOnly
+            RETURN
+        ENDIF
+        IF !String.Equals(Path.GetExtension(path), ".dbf", StringComparison.OrdinalIgnoreCase) .OR. ;
+            path:Contains("!") .OR. String.IsNullOrEmpty(aliasName)
+            THROW Error{"Expected a free DBF table: " + path}
+        ENDIF
+        IF File.Exists(path) .OR. Used(aliasName) .OR. DbTableFileSwap.FindOpenTable(path) != NULL
+            THROW Error{"Table or alias already exists: " + path}
+        ENDIF
+        DbTableFileSwap.CheckCompanions(path)
+        RETURN
+
+    // Closing a work area loses its locks. Validate ownership before suspending it.
+    PRIVATE STATIC METHOD CheckSchemaTarget(rdd AS IRdd, allowCursor AS LOGIC, allowTable AS LOGIC) AS STRING
+        IF rdd == NULL .OR. !String.Equals(rdd:Driver, SqlDatabaseAdapter.VfpDriver, StringComparison.OrdinalIgnoreCase) .OR. ;
+            (LOGIC)rdd:Info(DBI_ISREADONLY, NULL) .OR. !String.IsNullOrEmpty(SqlDatabaseAdapter.GetLinkedCatalogPath(rdd))
+            THROW Error{"Expected a writable, open, free DBFVFP work area"}
+        ENDIF
+        VAR temporary := (LOGIC)rdd:Info(DBI_ISTEMPORARY, NULL)
+        IF !IIF(temporary, allowCursor, allowTable)
+            THROW Error{"Invalid table or cursor target: " + rdd:Alias}
+        ENDIF
+        IF (LOGIC)rdd:Info(DBI_ISFLOCK, NULL) .OR. System.Convert.ToInt32(rdd:Info(DBI_LOCKCOUNT, NULL)) != 0 .OR. ;
+            (rdd IS IVfpHeaderLock VAR header .AND. header:HasExplicitHeaderLock)
+            THROW Error{"Cannot close a locked work area: " + rdd:Alias}
+        ENDIF
+        VAR path := (STRING)rdd:Info(DBI_FULLPATH, NULL)
+        FOREACH VAR area IN RuntimeState.Workareas:OpenAliases:Values
+            VAR other := RuntimeState.Workareas:GetRDD(area)
+            IF other != NULL .AND. !Object.ReferenceEquals(other, rdd) .AND. ;
+                String.Equals((STRING)other:Info(DBI_FULLPATH, NULL), path, StringComparison.OrdinalIgnoreCase)
+                THROW Error{"Table is open more than once: " + path}
+            ENDIF
+        NEXT
+
+        // DBFVFP can also open older DBF formats. Check the version and database
+        // container flag on the actual handle without disturbing its position.
+        IF !String.Equals(Path.GetExtension(path), ".dbf", StringComparison.OrdinalIgnoreCase) .OR. ;
+           !(rdd:Info(DBI_FILESTREAM, NULL) IS FileStream VAR stream)
+            THROW Error{"Cannot verify DBF format: " + path}
+        ENDIF
+        VAR position := stream:Position
+        TRY
+            stream:Position := 0
+            VAR version := stream:ReadByte()
+            stream:Position := 28
+            IF version < 0x30 .OR. version > 0x32 .OR. _AND(stream:ReadByte(), 4) != 0
+                THROW Error{"Expected a free VFP-format table: " + path}
+            ENDIF
+        FINALLY
+            stream:Position := position
+        END TRY
+        DbSchemaChange.CheckPending(path)
+        RETURN path
 
     // Capture cursor-only metadata before closing the original work area.
     // Publish the recovery action before changing the delete-on-close flag.

@@ -34,6 +34,9 @@ FUNCTION CheckCommands(path AS STRING) AS VOID
     Assert.True(OrdCreate(bag, "from", "id", {|| FieldGet(1)}, FALSE))
     DELETE TAG from IN (bag)
     Assert.Equal(0, (INT)OrdCount())
+    VAR structurePath := System.IO.Path.Combine(SetDefault(), "layout.dbf")
+    CREATE (structurePath) ALIAS layout VIA "DBFCDX" NEW
+    Assert.True(System.IO.File.Exists(structurePath))
     #xcommand SELECT id FROM custom => DbSelectArea("feed")
     SELECT id FROM custom
     Assert.Equal("FEED", Alias():ToUpperInvariant())

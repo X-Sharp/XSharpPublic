@@ -18,17 +18,13 @@ USING System.Linq
 USING System.Text
 USING XSharp.Data.Sql
 
-[NeedsAccessToLocals(FALSE)];
+[NeedsAccessToLocals(TRUE)];
 FUNCTION __SqlSelectCommon(command AS STRING) AS VOID
     VAR area := SqlWorkAreaScope.Capture()
     VAR tally := RuntimeState.Tally
     USING VAR mode := SqlOpenAliasScope.Enter()
     TRY
-        VAR context := SqlEngine.ParseSqlSelect(command)
-        IF !String.IsNullOrEmpty(context:TargetArray) .OR. !String.IsNullOrEmpty(context:TargetTable)
-            THROW Error{"Shared SELECT only supports cursor results"}
-        ENDIF
-        SqlEngine.SelectCursor(context)
+        SqlEngine.SelectDestination(command, area, SqlEngine.CopySelectCursorToArray)
     CATCH
         RuntimeState.Tally := tally
         area:Restore()
@@ -56,6 +52,42 @@ FUNCTION __SqlInsertSelectCommon(target AS STRING, fields AS STRING[], query AS 
     USING VAR mode := SqlOpenAliasScope.Enter()
     LOCAL tally := -1 AS LONG
     RETURN SqlEngine.InsertSelect(SqlEngine.ResolveName(target), fields, query, REF tally)
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlInsertMemVarCommon(target AS STRING) AS LOGIC
+    USING VAR mode := SqlOpenAliasScope.Enter()
+    RETURN SqlEngine.InsertNamedRow(SqlEngine.ResolveName(target), NULL, TRUE)
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlInsertFromObjectCommon(target AS STRING, source AS OBJECT) AS LOGIC
+    USING VAR mode := SqlOpenAliasScope.Enter()
+    RETURN SqlEngine.InsertNamedRow(SqlEngine.ResolveName(target), source, FALSE)
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlInsertFromArrayCommon(target AS STRING, source AS ARRAY) AS LOGIC
+    USING VAR mode := SqlOpenAliasScope.Enter()
+    LOCAL tally := -1 AS LONG
+    RETURN SqlEngine.InsertArray(SqlEngine.ResolveName(target), source, REF tally)
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlCreateCursorCommon(command AS STRING) AS LOGIC
+    USING VAR mode := SqlOpenAliasScope.Enter()
+    RETURN SqlEngine.CreateTableCursor(SqlEngine.ParseSqlCreate(command, TRUE, NULL))
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlCreateTableCommon(command AS STRING) AS LOGIC
+    USING VAR mode := SqlOpenAliasScope.Enter()
+    RETURN SqlEngine.CreateTableCursor(SqlEngine.ParseSqlCreate(command, FALSE, NULL))
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlAlterTableCommon(command AS STRING) AS LOGIC
+    USING VAR mode := SqlOpenAliasScope.Enter()
+    RETURN SqlEngine.SqlAlterTable(SqlEngine.ParseSqlAlter(command))
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlDropTableCommon(target AS STRING) AS LOGIC
+    USING VAR mode := SqlOpenAliasScope.Enter()
+    RETURN SqlEngine.DropTable(SqlEngine.ResolveName(target), FALSE)
 
 BEGIN NAMESPACE XSharp.Data.Sql
 

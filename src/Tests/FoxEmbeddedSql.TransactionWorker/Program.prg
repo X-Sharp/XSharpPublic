@@ -383,7 +383,7 @@ STATIC FUNCTION RunSchema(spec AS STRING, folder AS STRING, ready AS EventWaitHa
     }
     VAR storage := (Action<STRING, STRING>){step, path => onStep:Invoke(step)}
     TYPEOF(DbTransactionManager):Assembly:GetType("XSharp.RDD.DurableUndo", TRUE):GetMethod("SetProbe", flags):Invoke(NULL, <OBJECT>{onStep})
-    Type.GetType("XSharp.VFP.SqlTableFileSwap, XSharp.VFP", TRUE):GetField("Fault", flags):SetValue(NULL, storage)
+    Type.GetType("XSharp.Data.Sql.SqlTableFileSwap, XSharp.Data", TRUE):GetField("Fault", flags):SetValue(NULL, storage)
     TYPEOF(DbcManager):GetField("CatalogFault", flags):SetValue(NULL, storage)
     IF spec:StartsWith("restore-")
         DbTransactionManager.RecoverTable(Path.Combine(folder, "ddlrows.dbf"))

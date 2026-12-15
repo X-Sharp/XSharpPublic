@@ -30,7 +30,7 @@ FUNCTION __SqlResolveDbcInsertTarget(databaseName AS STRING, tableName AS STRING
     RETURN resolved
 
 FUNCTION __SqlDropTable(sTable AS STRING, lRecycle := FALSE AS LOGIC) AS LOGIC
-    RETURN FoxEmbeddedSQL.DropTable(sTable, lRecycle)
+    RETURN SqlEngine.DropTable(sTable, lRecycle)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
@@ -123,23 +123,8 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
     VAR areaScope := SqlWorkAreaScope.Capture()
     VAR previousTally := SqlDmlTally.Capture()
     TRY
-        VAR oContext := FoxEmbeddedSQL.ParseSqlSelect(sCommand)
-        IF oContext != NULL
-            IF !String.IsNullOrEmpty(oContext:TargetArray)
-                FoxEmbeddedSQL.ExecuteSelectIntoTemporaryCursor(oContext, "SQLARRAY", ;
-                    "SELECT INTO ARRAY did not produce a result cursor", TRUE, areaScope, ;
-                    { cursorAlias => FoxEmbeddedSQL.CopySelectCursorToArray(cursorAlias, oContext:TargetArray) })
-            ELSEIF !String.IsNullOrEmpty(oContext:TargetTable)
-                LOCAL longFieldNames := IIF(!String.IsNullOrEmpty(oContext:TargetDatabase), List<STRING>{}, NULL) AS List<STRING>
-                FoxEmbeddedSQL.ExecuteSelectIntoTemporaryCursor(oContext, "SQLTABLE", ;
-                    "SELECT INTO TABLE did not produce a result cursor", FALSE, areaScope, ;
-                    { cursorAlias => FoxEmbeddedSQL.CopySelectCursorToTable(cursorAlias, oContext, longFieldNames) }, ;
-                    longFieldNames)
-            ELSE
-                SqlEngine.SelectCursor(oContext)
-                _TALLY := RuntimeState.Tally
-            ENDIF
-        ENDIF
+        SqlEngine.SelectDestination(sCommand, areaScope, FoxEmbeddedSQL.CopySelectCursorToArray)
+        _TALLY := RuntimeState.Tally
     CATCH
         previousTally:Restore()
         areaScope:Restore()
@@ -150,35 +135,6 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
 BEGIN NAMESPACE XSharp.VFP
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
-
-    INTERNAL STATIC METHOD ExecuteSelectIntoTemporaryCursor(selectCtx AS FoxSelectContext, ;
-        aliasPrefix AS STRING, missingCursorError AS STRING, restoreWorkArea AS LOGIC, ;
-        areaScope AS SqlWorkAreaScope, consumer AS Action<STRING>, ;
-        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
-        LOCAL originalTargetCursor := selectCtx:TargetCursor AS STRING
-        LOCAL tempCursor := SqlTemporaryNames.NewAlias(aliasPrefix) AS STRING
-        VAR sourceCursor := SqlOwnedCursor{}
-        TRY
-            selectCtx:TargetCursor := tempCursor
-            SqlEngine.ExecuteSelect(selectCtx, NULL, FALSE, NULL, resolvedLongFieldNames)
-            VAR cursorRdd := SqlWorkarea.TryGetRdd(tempCursor)
-            IF cursorRdd == NULL
-                THROW Error{missingCursorError}
-            ENDIF
-            sourceCursor := SqlOwnedCursor{cursorRdd}
-            USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
-            consumer(tempCursor)
-        FINALLY
-            selectCtx:TargetCursor := originalTargetCursor
-            TRY
-                sourceCursor:Close()
-            FINALLY
-                IF restoreWorkArea
-                    areaScope:Restore()
-                ENDIF
-            END TRY
-        END TRY
-        RETURN
 
     STATIC METHOD OpenArea(sTable AS STRING) AS LOGIC
         RETURN SqlDatabaseAdapter.OpenTable(sTable, FALSE)

@@ -46,6 +46,31 @@ PUBLIC CLASS SelectTests
         SELF:RunWithDriver("DBFCDX", { path => CheckCommands(path) })
         RETURN
 
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD ArrayAndNamedRows(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckArrayAndNamedRows(path, driver) })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD CursorDefinitions() AS VOID
+        SELF:RunWithDriver("DBF", { path => CheckCursorDefinitions() })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD ArrayDefinitions() AS VOID
+        SELF:RunWithDriver("DBF", { path => CheckArrayDefinitions() })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD TableDestinations() AS VOID
+        SELF:RunWithDriver("DBF", { path => CheckTableDestinations() })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD ProtectedTables() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckProtectedTables(path) })
+        RETURN
+
     PRIVATE METHOD RunWithDriver(driver AS STRING, runTest AS Action<STRING>) AS VOID
         VAR switchName := "XSharp.VFP.EmbeddedSql.DisableOptimizations"
         AppContext.TryGetSwitch(switchName, OUT VAR disabled)
@@ -53,6 +78,9 @@ PUBLIC CLASS SelectTests
         VAR original := RddSetDefault()
         VAR deletedSetting := SetDeleted(FALSE)
         VAR folder := System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid():ToString("N"))
+        VAR previousFolder := SetDefault()
+        VAR safety := SetSafety()
+        VAR compileRule := XSharp.RDD.DbRuleEvaluation.CompilePredicate
         System.IO.Directory.CreateDirectory(folder)
         TRY
             VAR parts := SELF:GetType():Assembly:GetName():Name:Split(c'.')
@@ -62,7 +90,10 @@ PUBLIC CLASS SelectTests
             VAR autoUnlock := RuntimeState.AutoUnLock
             FOR VAR pass := 1 TO 2
                 AppContext.SetSwitch(switchName, pass == 2)
-                runTest(System.IO.Path.Combine(folder, driver + pass:ToString() + ".dbf"))
+                VAR work := System.IO.Path.Combine(folder, pass:ToString())
+                System.IO.Directory.CreateDirectory(work)
+                SetDefault(work)
+                runTest(System.IO.Path.Combine(work, driver + ".dbf"))
                 Assert.Equal(host, RuntimeState.Dialect)
                 Assert.Same(autoLock, RuntimeState.AutoLock)
                 Assert.Same(autoUnlock, RuntimeState.AutoUnLock)
@@ -74,6 +105,9 @@ PUBLIC CLASS SelectTests
             DbCloseAll()
             RuntimeState.Dialect := previous
             SetDeleted(deletedSetting)
+            SetDefault(previousFolder)
+            SetSafety(safety)
+            XSharp.RDD.DbRuleEvaluation.CompilePredicate := compileRule
             System.IO.Directory.Delete(folder, TRUE)
         END TRY
         RETURN
@@ -108,9 +142,7 @@ FUNCTION CheckResults(minimum AS INT) AS VOID
     Assert.Equal(3, RuntimeState.Tally)
     SELECT id FROM items WHERE id > 50 INTO CURSOR emptyset
     Assert.Equal(0, RuntimeState.Tally)
-    Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT id FROM items INTO ARRAY values") })
     Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT * FROM missing_source") })
-    Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT id FROM items INTO TABLE persistent") })
     Assert.Equal("EMPTYSET", Alias():ToUpperInvariant())
     Assert.Equal(0, RuntimeState.Tally)
     RETURN

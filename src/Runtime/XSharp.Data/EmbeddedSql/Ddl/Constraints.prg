@@ -4,7 +4,6 @@
 // See License.txt in the project root for license information.
 //
 
-USING XSharp.Data.Sql
 USING XSharp.Data
 USING XSharp.Parsers
 USING XSharp.Internal
@@ -17,7 +16,7 @@ USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL SEALED CLASS SqlSchemaChange
     INTERNAL Command AS FoxAlterTableContext
@@ -66,7 +65,7 @@ INTERNAL SEALED CLASS SqlSchemaChange
         RETURN result
 END CLASS
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
     PRIVATE STATIC METHOD CheckRuleFields(expression AS SqlExpressionContext, rdd AS IRdd) AS VOID
         IF expression IS SqlNameExpressionContext VAR field .AND. String.IsNullOrEmpty(field:Table) .AND. ;
            rdd:FieldIndex(field:Name) == 0
@@ -87,7 +86,9 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             THROW Error{"Invalid CHECK expression: " + source}
         ENDIF
         CheckRuleFields(expression, RuntimeState.Workareas:CurrentWorkarea)
-        RETURN SqlEngine.CompileCheckPredicate(expression)
+        VAR predicate := SqlEngine.CompileCheckPredicate(expression)
+        SqlDatabaseAdapter.EnsureRuleEvaluatorRegistered(TRUE)
+        RETURN predicate
 
     PRIVATE STATIC METHOD CompileCreateRules(rdd AS IRdd, table AS FoxCreateTableContext) AS VOID
         FOREACH VAR column IN table:Columns
@@ -155,7 +156,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN keys
 
-    PRIVATE STATIC METHOD CreateKeyError(code AS DWORD, message AS STRING) AS Error
+    INTERNAL STATIC METHOD CreateKeyError(code AS DWORD, message AS STRING) AS Error
         VAR failure := Error{message}
         failure:SubCode := code
         RETURN failure

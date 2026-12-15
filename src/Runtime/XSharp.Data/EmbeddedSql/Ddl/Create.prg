@@ -4,7 +4,6 @@
 // See License.txt in the project root for license information.
 //
 
-USING XSharp.Data.Sql
 USING XSharp.Data
 USING XSharp.Parsers
 USING XSharp.Internal
@@ -17,9 +16,9 @@ USING System.Globalization
 USING System.IO
 USING System.Linq
 USING System.Text
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Resolve options before opening or staging the target. Expressions see the
     // caller's current record, and a failed option must stop later evaluations.
     PRIVATE STATIC METHOD ResolveAutoIncrement(column AS FoxColumnContext) AS VOID
@@ -73,7 +72,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             RETURN (LONG)(INT64)number
         END UNCHECKED
 
-    PRIVATE STATIC METHOD SchemaNumber(value AS USUAL) AS INT
+    INTERNAL STATIC METHOD SchemaNumber(value AS USUAL) AS INT
         IF !value:IsNumeric .OR. (REAL8)value != (REAL8)(INT)value
             THROW CreateKeyError(47u, "Invalid numeric field definition")
         ENDIF
@@ -99,80 +98,79 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         col:Flags := decoded:Flags
         RETURN kind
 
-    PRIVATE STATIC METHOD ReadCreateArray(table AS FoxCreateTableContext, parser AS SQLParser) AS VOID
-        IF !XSharp.MemVar.TryGet(table:ArrayName, OUT VAR source)
-            THROW CreateKeyError(12u, "Variable not found: " + table:ArrayName)
+    INTERNAL STATIC METHOD ReadArrayColumn(names AS HashSet<STRING>, fieldName AS USUAL, fieldType AS USUAL, ;
+        width AS USUAL, decimals AS USUAL) AS FoxColumnContext
+        IF !fieldName:IsString .OR. !fieldType:IsString
+            THROW CreateKeyError(47u, "Expected field name and type")
         ENDIF
-        IF !(source IS __FoxArray VAR fields) .OR. !fields:MultiDimensional .OR. ;
-           fields:Rows < 1 .OR. fields:Rows > 255 .OR. fields:Columns < 4
+        VAR col := FoxColumnContext{}
+        col:Alias := fieldName:ToString():Trim()
+        IF String.IsNullOrEmpty(col:Alias) .OR. col:Alias:Length > 128 .OR. !names:Add(col:Alias)
+            THROW CreateKeyError(47u, "Invalid field name: " + col:Alias)
+        ENDIF
+        col:Name := col:Alias:Substring(0, Math.Min(10, col:Alias:Length))
+        col:Caption := col:Alias
+        VAR kind := ReadArrayFieldType(col, fieldType:ToString():Trim():ToUpperInvariant())
+        col:Length := SchemaNumber(width)
+        col:Decimals := SchemaNumber(decimals)
+        IF col:Length < 0 .OR. col:Decimals < 0 .OR. col:Decimals > 18 .OR. ;
+           ("CVQ":Contains(kind) .AND. (col:Length < 1 .OR. col:Length > 254 .OR. col:Decimals != 0)) .OR. ;
+           ("NF":Contains(kind) .AND. (col:Length < 1 .OR. col:Length > 20 .OR. ;
+            (col:Decimals > 0 .AND. col:Decimals + 2 > col:Length)))
+            THROW CreateKeyError(47u, "Invalid field width or decimals: " + col:Alias)
+        ENDIF
+        RETURN col
+
+    INTERNAL STATIC METHOD AddArrayColumn(table AS FoxCreateTableContext, col AS FoxColumnContext) AS VOID
+        IF col:IsUnicode .AND. (col:FieldType != DbFieldType.Character .OR. col:IsBinary .OR. col:Length % 2 != 0)
+            THROW CreateKeyError(47u, "Unicode requires a nonbinary character field with an even byte width")
+        ENDIF
+        IF col:IsAutoIncrement .AND. col:StepValue == 0
+            col:NextValue := 1
+            col:StepValue := 1
+        ENDIF
+        col:Validate()
+        table:Columns:Add(col)
+        RETURN
+
+    PRIVATE STATIC METHOD ReadCreateArray(table AS FoxCreateTableContext, source AS USUAL) AS VOID
+        IF !IsArray(source)
             THROW CreateKeyError(47u, "Expected a field definition array")
         ENDIF
-        VAR names := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
-        FOR LOCAL row := 1 AS INT TO fields:Rows
-            IF !fields[row, 1]:IsString .OR. !fields[row, 2]:IsString
-                THROW CreateKeyError(47u, "Expected field name and type")
-            ENDIF
-            VAR col := FoxColumnContext{}
-            col:Alias := fields[row, 1]:ToString():Trim()
-            IF String.IsNullOrEmpty(col:Alias) .OR. col:Alias:Length > 128 .OR. !names:Add(col:Alias)
-                THROW CreateKeyError(47u, "Invalid field name: " + col:Alias)
-            ENDIF
-            col:Name := col:Alias:Substring(0, Math.Min(10, col:Alias:Length))
-            col:Caption := col:Alias
-            VAR kind := ReadArrayFieldType(col, fields[row, 2]:ToString():Trim():ToUpperInvariant())
-            col:Length := SchemaNumber(fields[row, 3])
-            col:Decimals := SchemaNumber(fields[row, 4])
-            IF col:Length < 0 .OR. col:Decimals < 0 .OR. col:Decimals > 18 .OR. ;
-               ("CVQ":Contains(kind) .AND. (col:Length < 1 .OR. col:Length > 254 .OR. col:Decimals != 0)) .OR. ;
-               ("NF":Contains(kind) .AND. (col:Length < 1 .OR. col:Length > 20 .OR. ;
-                (col:Decimals > 0 .AND. col:Decimals + 2 > col:Length)))
-                THROW CreateKeyError(47u, "Invalid field width or decimals: " + col:Alias)
-            ENDIF
-            IF (fields:Columns >= 5 .AND. !IsLogic(fields[row, 5])) .OR. ;
-               (fields:Columns >= 6 .AND. !IsLogic(fields[row, 6]))
-                THROW CreateKeyError(9u, "Invalid field flags")
-            ENDIF
-            IF fields:Columns >= 5 .AND. (LOGIC)fields[row, 5]
-                col:Flags |= DBFFieldFlags.Nullable
-            ENDIF
-            IF fields:Columns >= 6 .AND. (LOGIC)fields[row, 6]
-                col:Flags |= DBFFieldFlags.Binary
-            ENDIF
-            IF col:IsUnicode .AND. (col:FieldType != DbFieldType.Character .OR. col:IsBinary .OR. col:Length % 2 != 0)
-                THROW CreateKeyError(47u, "Unicode requires a nonbinary character field with an even byte width")
-            ENDIF
-            IF fields:Columns >= 7 .AND. fields[row, 7]:IsString
-                col:RuleExpression := fields[row, 7]:ToString()
-            ENDIF
-            IF fields:Columns >= 8 .AND. fields[row, 8]:IsString
-                col:RuleText := fields[row, 8]:ToString()
-            ENDIF
-            IF fields:Columns >= 9 .AND. fields[row, 9]:IsString
-                col:DefaultValue := fields[row, 9]:ToString()
-            ENDIF
-            IF fields:Columns >= 18
-                IF !fields[row, 17]:IsNumeric .OR. !fields[row, 18]:IsNumeric
-                    THROW CreateKeyError(9u, "Invalid AUTOINC definition")
-                ENDIF
-                col:StepValue := SchemaNumber(fields[row, 18])
-                IF col:StepValue < 0 .OR. col:StepValue > 255
-                    THROW CreateKeyError(47u, "Invalid AUTOINC step")
-                ENDIF
-                IF col:StepValue > 0
-                    col:NextValue := SchemaNumber(fields[row, 17])
-                    col:Flags |= DBFFieldFlags.AutoIncrement
-                ENDIF
-            ENDIF
-            IF col:IsAutoIncrement .AND. col:StepValue == 0
-                col:NextValue := 1
-                col:StepValue := 1
-            ENDIF
-            col:Validate()
-            table:Columns:Add(col)
-        NEXT
-        IF !parser:PrepareCreateColumns(table)
-            THROW Error{parser:Error}
+        VAR fields := (ARRAY)source
+        IF ALen(fields) < 1 .OR. ALen(fields) > 255
+            THROW CreateKeyError(47u, "Expected 1 to 255 field definitions")
         ENDIF
+        VAR names := HashSet<STRING>{StringComparer.OrdinalIgnoreCase}
+        FOREACH VAR item IN fields:_internalList
+            IF !IsArray(item)
+                THROW CreateKeyError(47u, "Expected a DbStruct row")
+            ENDIF
+            VAR row := (ARRAY)item
+            VAR count := ALen(row)
+            IF count < 4 .OR. count > 6 .OR. (count >= 5 .AND. !row[5]:IsString)
+                THROW CreateKeyError(47u, "Invalid DbStruct row")
+            ENDIF
+            VAR col := ReadArrayColumn(names, row[1], row[2], row[3], row[4])
+            IF count >= 5 .AND. !String.IsNullOrWhiteSpace((STRING)row[5])
+                VAR fieldAlias := row[5]:ToString():Trim()
+                IF fieldAlias:Length > 128 .OR. (!String.Equals(fieldAlias, col:Alias, StringComparison.OrdinalIgnoreCase) .AND. ;
+                    !names:Add(fieldAlias))
+                    THROW CreateKeyError(47u, "Invalid field alias: " + fieldAlias)
+                ENDIF
+                col:Alias := fieldAlias
+                col:Caption := fieldAlias
+            ENDIF
+            IF count == 6
+                // Accept the user field flags, excluding the internal system-column bit.
+                VAR flags := SchemaNumber(row[6])
+                IF _AND(flags, 0x7E) != flags
+                    THROW CreateKeyError(47u, "Invalid DbStruct flags")
+                ENDIF
+                col:Flags |= (DBFFieldFlags)flags
+            ENDIF
+            AddArrayColumn(table, col)
+        NEXT
         RETURN
 
     STATIC METHOD CreateTableCursor(oTable AS FoxCreateTableContext) AS LOGIC
@@ -209,6 +207,10 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             TRY
                 VAR previous := SqlWorkarea.TryGetRdd(cAlias)
                 IF previous != NULL
+                    IF SqlDatabaseAdapter.OpenSourcesOnly
+                        VAR previousPath := CheckSchemaTarget(previous, TRUE, FALSE)
+                        DbTableFileSwap.CheckRegistration(previousPath, NULL)
+                    ENDIF
                     SuspendMutationArea(previous, OUT restorePrevious, OUT oldTemporaryPath, OUT VAR _)
                 ENDIF
                 ownsAlias := TRUE
@@ -281,7 +283,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         DbSchemaChange.CheckPending(path)
         VAR aliasName := Path.GetFileNameWithoutExtension(table:Name)
         VAR tableName := IIF(String.IsNullOrEmpty(table:LongName), aliasName, table:LongName)
-        VAR database := DbcManager.ActiveDatabase
+        IF SqlDatabaseAdapter.OpenSourcesOnly
+            IF !String.IsNullOrEmpty(table:LongName)
+                THROW Error{"NAME requires a database table"}
+            ENDIF
+            table:Free := TRUE
+            CheckNewTable(path, aliasName)
+        ENDIF
+        VAR database := IIF(SqlDatabaseAdapter.OpenSourcesOnly, NULL, DbcManager.ActiveDatabase)
         IF database != NULL .AND. !table:Free
             DbTransactionManager.ThrowIfInTransaction("CREATE TABLE")
         ENDIF
@@ -334,11 +343,14 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             ENDIF
             CloseMutationArea(stageAlias, swap:NewFile)
 
-            VAR previous := SqlWorkarea.TryGetRdd(aliasName)
-            IF previous != NULL
-                SuspendMutationArea(previous, OUT restorePrevious, OUT oldTemporaryPath, OUT VAR _)
+            IF !SqlDatabaseAdapter.OpenSourcesOnly
+                VAR previous := SqlWorkarea.TryGetRdd(aliasName)
+                IF previous != NULL
+                    SuspendMutationArea(previous, OUT restorePrevious, OUT oldTemporaryPath, OUT VAR _)
+                ENDIF
             ENDIF
             swap:Prepare(IIF(table:Free, NULL, database))
+            CheckNewTable(path, aliasName)
             swap:InstallStagedFiles()
             opening := TRUE
             LOCAL openResult := { =>
@@ -396,14 +408,25 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         NEXT
         RETURN
 
-    STATIC METHOD ParseSqlCreate(sCommand AS STRING, lCursor AS LOGIC) AS FoxCreateTableContext
+    STATIC METHOD ParseSqlCreate(sCommand AS STRING, lCursor AS LOGIC, ;
+        readFields AS Action<FoxCreateTableContext, USUAL>) AS FoxCreateTableContext
         VAR parser := SQLParser.FromCommand(sCommand)
         LOCAL table AS FoxCreateTableContext
         IF !IIF(lCursor, parser:ParseCreateCursor(OUT table), parser:ParseCreateTable(OUT table))
             THROW CreateKeyError(10u, "Syntax error in command: " + parser:Error + CRLF + sCommand)
         ENDIF
         IF !String.IsNullOrEmpty(table:ArrayName)
-            ReadCreateArray(table, parser)
+            IF !XSharp.MemVar.TryGet(table:ArrayName, OUT VAR source)
+                THROW CreateKeyError(12u, "Variable not found: " + table:ArrayName)
+            ENDIF
+            IF readFields == NULL
+                ReadCreateArray(table, source)
+            ELSE
+                readFields(table, source)
+            ENDIF
+            IF !parser:PrepareCreateColumns(table)
+                THROW Error{parser:Error}
+            ENDIF
         ELSE
             FOREACH VAR column IN table:Columns
                 ResolveAutoIncrement(column)

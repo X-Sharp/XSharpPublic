@@ -99,6 +99,26 @@ PUBLIC CLASS SqlSafetyTests
         RETURN
 
     [Fact];
+    PUBLIC METHOD CommonCommandsRespectCatalogOwnership() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CreateRiCatalog()
+            VAR database := DbcManager.ActiveDatabase
+            CREATE TABLE attached (id I)
+            VAR original := RuntimeState.Workareas:CurrentWorkarea
+            Check.ThrowsAny<Exception>({ => __SqlDropTableCommon("attached") })
+            Check.ThrowsAny<Exception>({ => __SqlAlterTableCommon("ALTER TABLE attached ADD COLUMN bad I") })
+            Check.Same(original, RuntimeState.Workareas:CurrentWorkarea)
+            Check.NotNull(database:FindTable("attached"))
+            Check.True(__SqlCreateTableCommon("CREATE TABLE separate (id I)"))
+            Check.Null(database:FindTable("separate"))
+            Check.True(__SqlDropTableCommon("separate"))
+            Check.Same(database, DbcManager.ActiveDatabase)
+            CREATE TABLE next_table (id I)
+            Check.NotNull(database:FindTable("next_table"))
+        }, FALSE)
+        RETURN
+
+    [Fact];
     PUBLIC METHOD CatalogIdentity() AS VOID
         RunInEmbeddedSqlScope({ =>
             CreateRiCatalog()

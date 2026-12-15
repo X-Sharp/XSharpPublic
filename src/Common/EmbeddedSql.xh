@@ -2,6 +2,15 @@
 #ifndef XSHARP_EMBEDDEDSQL_XH
 #define XSHARP_EMBEDDEDSQL_XH
 #ifndef __DIALECT_FOXPRO__
+#command CREATE CURSOR <*clauses*> => __SqlCreateCursorCommon(<"udc">)
+#command CREATE TABLE <*clauses*> => __SqlCreateTableCommon(<"udc">)
+#command ALTER TABLE <*clauses*> => __SqlAlterTableCommon(<"udc">)
+#command DROP TABLE <(table)> => __SqlDropTableCommon(<"table">)
+
+#command INSERT INTO <(table)> FROM ARRAY <ArrayName> => __SqlInsertFromArrayCommon(<"table">, <ArrayName>)
+#command INSERT INTO <(table)> FROM NAME <ObjectName> => __SqlInsertFromObjectCommon(<"table">, <ObjectName>)
+#command INSERT INTO <(table)> FROM MEMVAR => __SqlInsertMemVarCommon(<"table">)
+
 #command SELECT <*selectbeforefrom*> FROM <*selectafterfrom*> => __SqlSelectCommon(<"udc">)
 
 #command UPDATE <*tableName*> SET <*setclauses*> => __SqlUpdateCommon(<"udc">)

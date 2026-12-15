@@ -29,8 +29,8 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
     [System.ThreadStatic];
     INTERNAL STATIC OpenSourcesOnly AS LOGIC
 
-    INTERNAL STATIC METHOD EnsureRuleEvaluatorRegistered() AS VOID
-        IF !OpenSourcesOnly .AND. DbRuleEvaluation.CompilePredicate == NULL
+    INTERNAL STATIC METHOD EnsureRuleEvaluatorRegistered(declaringCheck := FALSE AS LOGIC) AS VOID
+        IF (!OpenSourcesOnly .OR. declaringCheck) .AND. DbRuleEvaluation.CompilePredicate == NULL
             DbRuleEvaluation.CompilePredicate := SqlEngine.CompileCheckPredicate
         ENDIF
         RETURN

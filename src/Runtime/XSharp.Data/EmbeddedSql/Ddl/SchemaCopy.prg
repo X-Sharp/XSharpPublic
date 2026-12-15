@@ -4,7 +4,6 @@
 // See License.txt in the project root for license information.
 //
 
-USING XSharp.Data.Sql
 USING System
 USING System.Collections.Generic
 USING System.IO
@@ -18,8 +17,8 @@ USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+BEGIN NAMESPACE XSharp.Data.Sql
+INTERNAL PARTIAL STATIC CLASS SqlEngine
     /// <summary>
     /// Copies rows between two DBFVFP tables during schema mutation while preserving
     /// soft-deleted record flags, existing AUTOINC values/counters, and type conversions.
@@ -51,7 +50,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             VAR targetRdd := SqlWorkarea.GetRddRequired(targetAlias, "ALTER TABLE stage")
 
             SqlEngine.ApplyCursorFieldNames(targetRdd, targetFields)
-            VAR predicate := FoxEmbeddedSQL.CompileDeclaredCheck(column:RuleExpression)
+            VAR predicate := SqlEngine.CompileDeclaredCheck(column:RuleExpression)
             VAR message := SqlDatabaseAdapter.CompileRuleValue(targetRdd, column:RuleText)
             VAR initial := SqlDatabaseAdapter.CompileRuleValue(targetRdd, column:DefaultValue)
             LOCAL targetCount := targetRdd:FieldCount AS INT
@@ -107,7 +106,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                             SqlWorkarea.PutValueChecked(targetRdd, tPos, NULL)
                         ENDIF
                     ELSE
-                        VAR converted := FoxEmbeddedSQL.ConvertForField(targetFieldInfos[tPos], USUAL{rawObj})
+                        VAR converted := SqlEngine.ConvertForField(targetFieldInfos[tPos], SqlValue.FromField(rawObj))
                         SqlWorkarea.PutValueChecked(targetRdd, tPos, IIF(converted:IsNull, NULL, (OBJECT)converted))
                     ENDIF
                 NEXT
@@ -134,7 +133,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                     IF raw == NULL .OR. raw == DBNull.Value
                         SqlWorkarea.PutValueChecked(targetRdd, targetCount, NULL)
                     ELSE
-                        VAR converted := FoxEmbeddedSQL.ConvertForField(targetFieldInfos[targetCount], USUAL{raw})
+                        VAR converted := SqlEngine.ConvertForField(targetFieldInfos[targetCount], SqlValue.FromField(raw))
                         SqlWorkarea.PutValueChecked(targetRdd, targetCount, IIF(converted:IsNull, NULL, (OBJECT)converted))
                     ENDIF
                 ENDIF
@@ -172,12 +171,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         FINALLY
             TRY
                 IF targetOpened
-                    FoxEmbeddedSQL.CloseMutationArea(targetAlias, targetPath)
+                    SqlEngine.CloseMutationArea(targetAlias, targetPath)
                 ENDIF
             FINALLY
                 TRY
                     IF sourceOpened
-                        FoxEmbeddedSQL.CloseMutationArea(sourceAlias, sourcePath)
+                        SqlEngine.CloseMutationArea(sourceAlias, sourcePath)
                     ENDIF
                 FINALLY
                     RuntimeState.AutoOrder := savedAutoOrder

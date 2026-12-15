@@ -15,7 +15,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS DdlRecoveryTests
         PRIVATE STATIC METHOD Install(callback AS Action<STRING, STRING>) AS VOID
             VAR flags := BindingFlags.NonPublic | BindingFlags.Static
-            VAR swap := Type.GetType("XSharp.VFP.SqlTableFileSwap, XSharp.VFP", TRUE)
+            VAR swap := Type.GetType("XSharp.Data.Sql.SqlTableFileSwap, XSharp.Data", TRUE)
             swap:GetField("Fault", flags):SetValue(NULL, callback)
             TYPEOF(DbcManager):GetField("CatalogFault", flags):SetValue(NULL, callback)
             RETURN

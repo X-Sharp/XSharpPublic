@@ -1000,6 +1000,38 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void Literals_Value()
+        {
+            // two equal literals (one green node) are two occurrences; a literal's value context is built from the literal node
+            var root = Bridge(
+                "#xtranslate MKDT(<y>,<m>,<d>) => {^<y>-<m>-<d>}\r\n" +
+                "FUNCTION F() AS VOID\r\n? 1, 1, MKDT(2021,3,4), LONGINT\r\n");
+            var lits = All<XP.LiteralExpressionContext>(root).ToList();
+            Assert.Equal(2, lits.Count);
+            foreach (var lit in lits)
+            {
+                var o = lit.XsOrigin!;
+                Assert.Same(lit.Literal, o.Own<XP.LiteralValueContext>(XsRole.Value));
+                Assert.Same(o, lit.Literal.XsOrigin);
+                Assert.Same(lit.Literal.Token, o.Token(o.Red<LiteralExpressionSyntax>().Token));
+            }
+            Assert.NotSame(lits[0].Literal.Token, lits[1].Literal.Token);
+
+            var pl = All<XP.ParserLiteralExpressionContext>(root).Single();
+            var op = pl.XsOrigin!;
+            Assert.Same(pl.Literal, op.Own<XP.ParserLiteralValueContext>(XsRole.Value));
+            var tokens = op.Red<ParserLiteralExpressionSyntax>().Tokens;
+            Assert.Same(pl.Literal.Year, op.Token(tokens[2]));
+            Assert.Same(pl.Literal.Day, op.Token(tokens[6]));
+            Assert.Same(pl.Literal.Stop, op.Token(tokens[tokens.Count - 1]));
+
+            var utn = All<XP.UsualTypeNameExpressionContext>(root).Single();
+            var ou = utn.XsOrigin!;
+            Assert.Same(utn.Name, ou.Own<XP.UsualTypeNameContext>(XsRole.Value));
+            Assert.Same(utn.Name.NativeType.Token, ou.Token(ou.Red<LanguageService.CodeAnalysis.SyntaxNode>().GetFirstToken()));
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

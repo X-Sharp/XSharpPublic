@@ -2296,5 +2296,39 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Literals
+
+        /// <summary>
+        /// The value inside a literal or usual type name expression (<c>literalValue</c>, <c>parserLiteralValue</c>,
+        /// <c>usualTypeName</c>): built from the node of the expression, which has no node of its own for it.
+        /// </summary>
+        private static T ValueContext<T>(XsOrigin o) where T : XSharpParserRuleContext => o.Own<T>(XsRole.Value);
+
+        /// <summary>The token of a <c>literalValue</c>.</summary>
+        internal static IToken LiteralToken(XsOrigin o) => o.Token(o.Red<XS.LiteralExpressionSyntax>().Token);
+
+        /// <summary>The tokens of a <c>parserLiteralValue</c>, braces included.</summary>
+        private static List<IToken> ParserLiteralTokens(XsOrigin o)
+        {
+            var tokens = new List<IToken>();
+            foreach (var token in o.Red<XS.ParserLiteralExpressionSyntax>().Tokens)
+            {
+                tokens.Add(o.Token(token));
+            }
+            return tokens;
+        }
+
+        /// <summary>
+        /// Whether a <c>parserLiteralValue</c> has hours: <c>'{' '^' Year '-' Month '-' Day Hours ...</c>, the integer after the day
+        /// of the braced form (the form <c>Year . Month . Day</c> starts with the year).
+        /// </summary>
+        private static bool ParserLiteralHasHours(List<IToken> tokens)
+            => tokens[0].Type != XP.INT_CONST && tokens.Count > 8 && tokens[7].Type == XP.INT_CONST;
+
+        /// <summary>The type keyword of a <c>usualTypeName</c>: the only token of its node.</summary>
+        private static IToken UsualTypeNameToken(XsOrigin o) => o.Token(o.Red<Microsoft.CodeAnalysis.SyntaxNode>().GetFirstToken());
+
+        #endregion
     }
 }

@@ -10438,11 +10438,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Literal Expressions
         public override void ExitLiteralExpression([NotNull] XP.LiteralExpressionContext context)
         {
-            context.Put(context.Literal.Get<ExpressionSyntax>());
+            var literal = context.XsOrigin != null ? ValueContext<XP.LiteralValueContext>(context.XsOrigin) : context.Literal;
+            context.Put(literal.Get<ExpressionSyntax>());
         }
         public override void ExitParserLiteralExpression([NotNull] XP.ParserLiteralExpressionContext context)
         {
-            context.Put(context.Literal.Get<ExpressionSyntax>());
+            var literal = context.XsOrigin != null ? ValueContext<XP.ParserLiteralValueContext>(context.XsOrigin) : context.Literal;
+            context.Put(literal.Get<ExpressionSyntax>());
         }
 
         public override void ExitLiteralArrayExpression([NotNull] XP.LiteralArrayExpressionContext context)
@@ -10806,11 +10808,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitLiteralValue([NotNull] XP.LiteralValueContext context)
         {
+            PutLiteralValue(context, context.XsOrigin != null ? LiteralToken(context.XsOrigin) : context.Token);
+        }
+
+        /// <summary>The C# expression of a <c>literalValue</c> with the literal token <paramref name="token"/>.</summary>
+        protected virtual void PutLiteralValue(XP.LiteralValueContext context, IToken token)
+        {
             int[] elements;
-            switch (context.Token.Type)
+            switch (token.Type)
             {
                 case XP.BINARY_CONST:
-                    var source = context.Token.Text.Substring(2);
+                    var source = token.Text.Substring(2);
                     var error = false;
                     if (source.Length % 2 != 0)
                     {
@@ -10831,16 +10839,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     if (error)
                     {
                         var msg = "length of literal must be an even number of characters";
-                        bin = bin.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidLiteral, "Binary", context.Token.Text, msg));
+                        bin = bin.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidLiteral, "Binary", token.Text, msg));
                     }
                     context.Put(bin);
                     return;
 
                 case XP.INTERPOLATED_STRING_CONST:
-                    context.Put(CreateInterPolatedStringExpression(context.Token, context));
+                    context.Put(CreateInterPolatedStringExpression(token, context));
                     return;
                 case XP.DATE_CONST:
-                    elements = DecodeDateConst(context.Token.Text);
+                    elements = DecodeDateConst(token.Text);
                     if (elements != null && elements.Length == 3)
                     {
                         try
@@ -10850,7 +10858,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         catch (Exception e)
                         {
                             var result = GenerateLiteral(0);
-                            result = result.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidLiteral, "DATE", context.Token.Text, e.Message));
+                            result = result.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidLiteral, "DATE", token.Text, e.Message));
                             context.Put(result);
                             return;
                         }
@@ -10864,7 +10872,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                     break;
                 case XP.DATETIME_CONST:
-                    elements = DecodeDateTimeConst(context.Token.Text);
+                    elements = DecodeDateTimeConst(token.Text);
                     if (elements != null && elements.Length >= 6)
                     {
                         try
@@ -10874,7 +10882,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         catch (Exception e)
                         {
                             var result = GenerateLiteral(0);
-                            result = result.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidLiteral, "DateTime", context.Token.Text, e.Message));
+                            result = result.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidLiteral, "DateTime", token.Text, e.Message));
                             context.Put(result);
                             return;
                         }
@@ -10894,9 +10902,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     break;
             }
             string replacement = null;
-            if (context.Token.Type == XP.STRING_CONST && context.Token.Text.StartsWith("\"__"))
+            if (token.Type == XP.STRING_CONST && token.Text.StartsWith("\"__"))
             {
-                switch (context.Token.Text.ToLowerInvariant())
+                switch (token.Text.ToLowerInvariant())
                 {
                     case "\"__entity__\"":
                         replacement = GetEntityName(false);
@@ -10916,13 +10924,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             if (!string.IsNullOrEmpty(replacement))
             {
-                context.Put(_syntaxFactory.LiteralExpression(context.Token.ExpressionKindLiteral(),
+                context.Put(_syntaxFactory.LiteralExpression(token.ExpressionKindLiteral(),
                     SyntaxToken.WithValue(SyntaxKind.StringLiteralToken, replacement, replacement)));
             }
             else
             {
-                context.Put(GenerateLiteral(context.Token, context));
-                if (context.Token.Type == XP.INCOMPLETE_STRING_CONST)
+                context.Put(GenerateLiteral(token, context));
+                if (token.Type == XP.INCOMPLETE_STRING_CONST)
                 {
                     var litExpr = context.Get<LiteralExpressionSyntax>();
                     var diag = new SyntaxDiagnosticInfo(ErrorCode.ERR_UnterminatedStringLit);
@@ -10931,8 +10939,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             // __VO1__ ... __VO17__, __XPP1__, __FOX1__, __FOX2__, __FOX3__  are translated by the preprocessor to TRUE const
             // determine real value now
-            var text = context.Token.Text;
-            if (context.Token.Type == XP.TRUE_CONST && text.Length > 4 && text.StartsWith("__") && text.EndsWith("__"))
+            var text = token.Text;
+            if (token.Type == XP.TRUE_CONST && text.Length > 4 && text.StartsWith("__") && text.EndsWith("__"))
             {
                 var option = text.ToLowerInvariant().Substring(2);
                 option = option.Substring(0, option.Length - 2);
@@ -10945,7 +10953,24 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitParserLiteralValue([NotNull] XP.ParserLiteralValueContext context)
         {
-            var elements = DecodeDateTimeConst(context.SourceText);
+            if (context.XsOrigin != null)
+            {
+                var tokens = ParserLiteralTokens(context.XsOrigin);
+                PutParserLiteralValue(context, XSharpParserRuleContext.TokensText(tokens), ParserLiteralHasHours(tokens));
+            }
+            else
+            {
+                PutParserLiteralValue(context, context.SourceText, context.Hours != null);
+            }
+        }
+
+        /// <summary>
+        /// The C# expression of a <c>parserLiteralValue</c> with the source text <paramref name="sourceText"/>; <paramref name="hasHours"/>
+        /// tells whether the literal has a time.
+        /// </summary>
+        protected virtual void PutParserLiteralValue(XP.ParserLiteralValueContext context, string sourceText, bool hasHours)
+        {
+            var elements = DecodeDateTimeConst(sourceText);
             bool ok = false;
             if (elements != null)
             {
@@ -10958,7 +10983,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     catch (Exception e)
                     {
                         var result = GenerateLiteral(0);
-                        result = result.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidLiteral, "DateTime", context.SourceText, e.Message));
+                        result = result.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidLiteral, "DateTime", sourceText, e.Message));
                         context.Put(result);
                         return;
                     }
@@ -10982,7 +11007,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     catch (Exception e)
                     {
                         var result = GenerateLiteral(0);
-                        result = result.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidLiteral, "DateTime", context.SourceText, e.Message));
+                        result = result.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidLiteral, "DateTime", sourceText, e.Message));
                         context.Put(result);
                         return;
                     }
@@ -10998,7 +11023,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (!ok)
             {
                 var result = GenerateLiteral(0);
-                result = result.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidLiteral, "DATETIME", context.SourceText, ""));
+                result = result.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_InvalidLiteral, "DATETIME", sourceText, ""));
                 context.Put(result);
 
             }
@@ -11568,7 +11593,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitUsualTypeNameExpression([NotNull] XP.UsualTypeNameExpressionContext context)
         {
-            context.Put(context.Name.Get<LiteralExpressionSyntax>());
+            var name = context.XsOrigin != null ? ValueContext<XP.UsualTypeNameContext>(context.XsOrigin) : context.Name;
+            context.Put(name.Get<LiteralExpressionSyntax>());
         }
 
         public override void ExitTypeExpression([NotNull] XP.TypeExpressionContext context)
@@ -11606,10 +11632,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
              *   #define BT_POLY         19      // polymorphic
              * */
             int type;
-            if (context.XType != null)
-                type = context.XType.Token.Type;
+            string text;
+            if (context.XsOrigin != null)
+            {
+                var token = UsualTypeNameToken(context.XsOrigin);
+                type = token.Type;
+                text = token.Text;
+            }
             else
-                type = context.NativeType.Token.Type;
+            {
+                if (context.XType != null)
+                    type = context.XType.Token.Type;
+                else
+                    type = context.NativeType.Token.Type;
+                text = context.GetText();
+            }
             switch (type)
             {
                 case XSharpLexer.ARRAY:
@@ -11696,7 +11733,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     break;
                 default:
                     context.Put(GenerateLiteral(0).WithAdditionalDiagnostics(
-                        new SyntaxDiagnosticInfo(ErrorCode.ERR_UnknownLiteralTypeName, context.GetText())));
+                        new SyntaxDiagnosticInfo(ErrorCode.ERR_UnknownLiteralTypeName, text)));
                     break;
             }
         }

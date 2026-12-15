@@ -612,7 +612,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitLiteralValue([NotNull] XSharpParser.LiteralValueContext context)
         {
-            if (context.Token.Type == XSharpLexer.INCOMPLETE_STRING_CONST)
+            var token = context.XsOrigin != null ? XSharpTreeTransformationCore.LiteralToken(context.XsOrigin) : context.Token;
+            if (token.Type == XSharpLexer.INCOMPLETE_STRING_CONST)
             {
                 var err = ErrorCode.ERR_UnterminatedStringLit;
                 IToken anchor = context.Stop;
@@ -621,7 +622,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var errdata = new ParseErrorData(anchor, err);
                 _parseErrors.Add(errdata);
             }
-            else if (context.Token.Type == XSharpLexer.INVALID_NUMBER)
+            else if (token.Type == XSharpLexer.INVALID_NUMBER)
             {
                 var err = ErrorCode.ERR_InvalidNumber;
                 IToken anchor = context.Stop;
@@ -630,7 +631,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var errdata = new ParseErrorData(anchor, err);
                 _parseErrors.Add(errdata);
             }
-            else if (context.Token.Type == XSharpLexer.NIL && _options.Dialect == XSharpDialect.Core)
+            else if (token.Type == XSharpLexer.NIL && _options.Dialect == XSharpDialect.Core)
             {
                 NotInDialect(context, "NIL literal");
             }

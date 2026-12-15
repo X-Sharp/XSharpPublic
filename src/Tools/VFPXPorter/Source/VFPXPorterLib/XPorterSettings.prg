@@ -61,6 +61,21 @@ ENUM XSharpReferenceMode
 END ENUM
 
 /// <summary>
+/// Platform target of the generated projects (PlatformTarget). The names are written as-is.
+/// </summary>
+ENUM TargetPlatform
+    /// <summary>
+    /// AnyCPU: the program runs as a 64-bit process on 64-bit Windows.
+    /// </summary>
+    MEMBER AnyCPU := 0
+    /// <summary>
+    /// x86: the program runs as a 32-bit process, like VFP. Needed by VFP code that reads memory
+    /// with 4-byte addresses or fixed structure offsets (SYS(2600), DECLARE ... IN), or loads 32-bit DLLs.
+    /// </summary>
+    MEMBER x86 := 1
+END ENUM
+
+/// <summary>
 /// Format of the generated solution file. Sln or Slnx ?
 /// </summary>
 ENUM SolutionFormat
@@ -233,6 +248,11 @@ CLASS XPorterSettings
     /// </summary>
     PROPERTY SolutionFormat AS SolutionFormat AUTO
 
+    /// <summary>
+    /// Platform target of the generated projects. x86 by default: VFP programs are 32-bit.
+    /// </summary>
+    PROPERTY TargetPlatform AS TargetPlatform AUTO
+
 	CONSTRUCTOR()
 
 		SELF:OutputPath := ""
@@ -273,6 +293,7 @@ CLASS XPorterSettings
         SELF:XSharpReferences := XSharpReferenceMode.NuGet
         SELF:XSharpPackageVersion := ""
         SELF:SolutionFormat := SolutionFormat.Sln
+        SELF:TargetPlatform := TargetPlatform.x86 // VFP programs are 32-bit
 		RETURN
 
     /// <summary>Default <see cref="TargetFramework" /> of SDK-style projects.</summary>

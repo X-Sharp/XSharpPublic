@@ -832,6 +832,7 @@ BEGIN NAMESPACE VFPXPorterLib
                     XPorterSettings.DefaultFrameworkVersion, SELF:Settings:FrameworkVersion:Trim() )
             ENDIF
             prj:IsLibrary := isLibrary
+            prj:PlatformTarget := SELF:Settings:TargetPlatform:ToString()
             prj:AddStandardReferences()
             RETURN prj
         END METHOD

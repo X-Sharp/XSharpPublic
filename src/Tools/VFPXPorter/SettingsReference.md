@@ -83,6 +83,7 @@ Also done without a setting: `{}` (an empty date in VFP, an empty array in X#) i
 | X# references | `XSharpReferences` | `NuGet package` | SDK-style only. *NuGet package*: one `PackageReference` to `XSharp.VFP` (it contains `XSharp.VFP.UI` and brings `XSharp.RT` / `XSharp.Core` as dependencies). *Installed assemblies*: `Reference` + `HintPath` to `<X# folder>\Assemblies`; only possible for .NET Framework targets — for any other target the package is used and a Warning is logged. |
 | X# package version | `XSharpPackageVersion` | *(empty)* | SDK-style with the package only. Empty: the version of the installed X# (highest `XSharp.VFP.<version>.nupkg` in `<X# folder>\Nuget`, X# folder read from the registry), shown under the field; `*` if X# is not found (a Warning is logged: a floating version can pick an older package from nuget.org). Any other value is written as-is. |
 | Solution format | `SolutionFormat` | `.sln` | `.sln` or `.slnx` (XML solution, Visual Studio 2022 17.13 and later). Independent of the project format. *Append to existing Solution* looks for a solution file with the selected extension. |
+| Platform target | `TargetPlatform` | `x86 (32-bit, like VFP)` | `PlatformTarget` of every exported project (classic, SDK-style and XIDE): `x86` or `AnyCPU`. VFP programs are 32-bit, so VFP code may assume 4-byte addresses: it reads memory with `SYS(2600, nAddress, 4)`, walks structures returned by `DECLARE ... IN` functions with fixed offsets (`_gdiplus` reads GDI+'s `ImageCodecInfo` as 76-byte blocks; 104 bytes in a 64-bit process), or loads a 32-bit DLL. That code only works in a 32-bit process. An `AnyCPU` program runs as 64-bit on 64-bit Windows. |
 
 ---
 
@@ -124,6 +125,6 @@ opens.
   rewrites `Name.` to `Name->` (unambiguous alias-field syntax in X#). **Currently suspended**:
   the calls are commented out in `CodeConverter` ("side effects on generated code", 2026-07-27),
   so the file is loaded but has no effect on the output.
-- The six *Project file format* settings can also be set from the command line
+- The seven *Project file format* settings can also be set from the command line
   (`-projectFormat`, `-targetFramework`, `-frameworkVersion`, `-xsharpReferences`,
-  `-xsharpVersion`, `-solutionFormat`); see `Source\VFPXPorterCmd\README.md`.
+  `-xsharpVersion`, `-solutionFormat`, `-platform`); see `Source\VFPXPorterCmd\README.md`.

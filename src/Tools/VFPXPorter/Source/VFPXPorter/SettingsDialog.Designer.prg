@@ -77,6 +77,8 @@ BEGIN NAMESPACE VFPXPorter
         PRIVATE labelSolutionFormat AS System.Windows.Forms.Label
         PRIVATE comboSolutionFormat AS System.Windows.Forms.ComboBox
         PRIVATE labelXSharpVersionFound AS System.Windows.Forms.Label
+        PRIVATE labelTargetPlatform AS System.Windows.Forms.Label
+        PRIVATE comboTargetPlatform AS System.Windows.Forms.ComboBox
         PRIVATE label6 AS System.Windows.Forms.Label
         PRIVATE label5 AS System.Windows.Forms.Label
         PRIVATE classNamePrefixTextBox AS System.Windows.Forms.TextBox
@@ -167,6 +169,8 @@ BEGIN NAMESPACE VFPXPorter
             SELF:labelSolutionFormat := System.Windows.Forms.Label{}
             SELF:comboSolutionFormat := System.Windows.Forms.ComboBox{}
             SELF:labelXSharpVersionFound := System.Windows.Forms.Label{}
+            SELF:labelTargetPlatform := System.Windows.Forms.Label{}
+            SELF:comboTargetPlatform := System.Windows.Forms.ComboBox{}
             SELF:checkLibraryAsProject := System.Windows.Forms.CheckBox{}
             SELF:checkAddLibraryNamespace := System.Windows.Forms.CheckBox{}
             SELF:toolTipCtrl := System.Windows.Forms.ToolTip{SELF:components}
@@ -771,9 +775,11 @@ BEGIN NAMESPACE VFPXPorter
             SELF:groupProjectFile:Controls:Add(SELF:labelSolutionFormat)
             SELF:groupProjectFile:Controls:Add(SELF:comboSolutionFormat)
             SELF:groupProjectFile:Controls:Add(SELF:labelXSharpVersionFound)
+            SELF:groupProjectFile:Controls:Add(SELF:labelTargetPlatform)
+            SELF:groupProjectFile:Controls:Add(SELF:comboTargetPlatform)
             SELF:groupProjectFile:Location := System.Drawing.Point{15, 232}
             SELF:groupProjectFile:Name := "groupProjectFile"
-            SELF:groupProjectFile:Size := System.Drawing.Size{334, 230}
+            SELF:groupProjectFile:Size := System.Drawing.Size{334, 258}
             SELF:groupProjectFile:TabIndex := 23
             SELF:groupProjectFile:TabStop := false
             SELF:groupProjectFile:Text := "Project file format"
@@ -894,6 +900,26 @@ BEGIN NAMESPACE VFPXPorter
             SELF:labelXSharpVersionFound:Size := System.Drawing.Size{173, 16}
             SELF:labelXSharpVersionFound:TabIndex := 22
             SELF:labelXSharpVersionFound:Text := "Empty version = installed X#"
+            //
+            // labelTargetPlatform
+            //
+            SELF:labelTargetPlatform:AutoSize := true
+            SELF:labelTargetPlatform:Location := System.Drawing.Point{8, 225}
+            SELF:labelTargetPlatform:Name := "labelTargetPlatform"
+            SELF:labelTargetPlatform:Size := System.Drawing.Size{98, 16}
+            SELF:labelTargetPlatform:TabIndex := 24
+            SELF:labelTargetPlatform:Text := "Platform target:"
+            //
+            // comboTargetPlatform
+            //
+            SELF:comboTargetPlatform:DropDownStyle := System.Windows.Forms.ComboBoxStyle.DropDownList
+            SELF:comboTargetPlatform:FormattingEnabled := true
+            SELF:comboTargetPlatform:Items:AddRange(<System.Object>{ "AnyCPU", "x86 (32-bit, like VFP)" })
+            SELF:comboTargetPlatform:Location := System.Drawing.Point{155, 222}
+            SELF:comboTargetPlatform:Name := "comboTargetPlatform"
+            SELF:comboTargetPlatform:Size := System.Drawing.Size{173, 24}
+            SELF:comboTargetPlatform:TabIndex := 25
+            SELF:toolTipCtrl:SetToolTip(SELF:comboTargetPlatform, "VFP programs are 32-bit. VFP code that reads memory (SYS(2600), structures for DECLARE ... IN) or loads 32-bit DLLs only works in a 32-bit (x86) program. AnyCPU runs as 64-bit on 64-bit Windows.")
             //
             // checkLibraryAsProject
             //

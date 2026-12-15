@@ -85,6 +85,31 @@ BEGIN NAMESPACE VFPXPorterTest
             Assert.AreEqual( "$(DefineConstants);VFP2XS;VFPX_NS_listener;VFPX_NS__gdiplus", Value( doc, "/Project/PropertyGroup/DefineConstants" ) )
 
         [TestMethod];
+        METHOD PlatformTargetWritten() AS VOID
+            // SDK-style: one PlatformTarget; AnyCPU when not set
+            VAR prj := VSSDKProject{ "MyApp", "net472", XSharpReferenceMode.NuGet, "3.1.0" }
+            Assert.AreEqual( "AnyCPU", prj:PlatformTarget )
+            prj:PlatformTarget := TargetPlatform.x86:ToString()
+            VAR projectFile := Path.Combine( SELF:folder, "MyApp.xsproj" )
+            prj:Save( projectFile, "" )
+            VAR doc := XmlDocument{}
+            doc:Load( projectFile )
+            VAR nodes := doc:GetElementsByTagName( "PlatformTarget" )
+            Assert.AreEqual( 1, nodes:Count )
+            Assert.AreEqual( "x86", nodes[0]:InnerText )
+            // Classic: in the Debug and Release configurations
+            VAR classic := VSProject{ "MyApp2" }
+            classic:PlatformTarget := "x86"
+            VAR classicFile := Path.Combine( SELF:folder, "MyApp2.xsproj" )
+            classic:Save( classicFile, "" )
+            doc := XmlDocument{}
+            doc:Load( classicFile )
+            nodes := doc:GetElementsByTagName( "PlatformTarget" )
+            Assert.AreEqual( 2, nodes:Count )
+            Assert.AreEqual( "x86", nodes[0]:InnerText )
+            Assert.AreEqual( "x86", nodes[1]:InnerText )
+
+        [TestMethod];
         METHOD WritesItemsAndProjectReference() AS VOID
             VAR doc := SELF:SaveSample( "net472", XSharpReferenceMode.NuGet )
             Assert.AreEqual( "Form", Value( doc, "/Project/ItemGroup/Compile[@Include='form1.prg']/SubType" ) )

@@ -69,6 +69,7 @@ BEGIN NAMESPACE VFPXPorter
 			SELF:XSharpReferences := source:XSharpReferences
 			SELF:XSharpPackageVersion := source:XSharpPackageVersion
 			SELF:SolutionFormat := source:SolutionFormat
+			SELF:TargetPlatform := source:TargetPlatform
 			SELF:ClassNamePrefix := XPorterSettings.ClassNamePrefix
 			SELF:RessourcesFolder := XPorterSettings.DataFolder
 			RETURN
@@ -183,6 +184,10 @@ BEGIN NAMESPACE VFPXPorter
 		PROPERTY SolutionFormat AS SolutionFormat ;
 			GET ParseEnum<SolutionFormat>( SELF:iniSettings:ReadValue( "Project", "SolutionFormat", "Sln" ), SolutionFormat.Sln ) ;
 			SET SELF:iniSettings:WriteValue( "Project", "SolutionFormat", VALUE:ToString() )
+		/// <summary>x86 by default: VFP programs are 32-bit.</summary>
+		PROPERTY TargetPlatform AS TargetPlatform ;
+			GET ParseEnum<TargetPlatform>( SELF:iniSettings:ReadValue( "Project", "TargetPlatform", "x86" ), TargetPlatform.x86 ) ;
+			SET SELF:iniSettings:WriteValue( "Project", "TargetPlatform", VALUE:ToString() )
 
 		// Enum stored by name; an unknown or empty value gives the default
 		PRIVATE STATIC METHOD ParseEnum<T>( text AS STRING, defValue AS T ) AS T WHERE T IS STRUCT
@@ -238,6 +243,7 @@ BEGIN NAMESPACE VFPXPorter
             settings:XSharpReferences := SELF:XSharpReferences
             settings:XSharpPackageVersion := SELF:XSharpPackageVersion
             settings:SolutionFormat := SELF:SolutionFormat
+            settings:TargetPlatform := SELF:TargetPlatform
 
             XPorterSettings.ClassNamePrefix := SELF:ClassNamePrefix
 			//

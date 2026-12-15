@@ -40,6 +40,7 @@ FUNCTION Usage AS VOID
 	Console.WriteLine("  -xsharpVersion:""<x.y.z>""        SDK projects: X# package version.")
 	Console.WriteLine("                                  [version of the installed X#, else *]")
 	Console.WriteLine("  -solutionFormat:<format>        Sln | Slnx : solution file format.          [Sln]")
+	Console.WriteLine("  -platform:<platform>            x86 | AnyCPU : PlatformTarget (VFP is 32-bit). [x86]")
 	Console.WriteLine()
 	Console.WriteLine("Code conversion options:          [default]")
 	Console.WriteLine("  -keepOriginal        / -no...   Keep VFP code as comments.                [true]")

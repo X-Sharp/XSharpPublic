@@ -978,7 +978,10 @@ FUNCTION TestSqlParser () AS VOID
         THROW Exception{"COUNT(*) should retain its aggregate-call structure"}
     ENDIF
 
-    FOREACH VAR invalidFunctionSql IN <STRING>{"ISNULL()", "INLIST(value)"}
+    FOREACH VAR invalidFunctionSql IN <STRING>{ ;
+            "ISNULL()", "IsNull(a,b)", "INLIST()", "INLIST(value)", ;
+            "BETWEEN(a,b)", "BETWEEN(a,b,c,d)", "ROUND(a)", "rOuNd(a,b,c)", ;
+            "DTOT()", "DTOT(a,b)", "TTOD()", "ISNULL(TTOD(a,b))"}
         LOCAL rejectedFunctionArity := FALSE AS LOGIC
         TRY
             ParseSqlExpressionForTest(invalidFunctionSql)
@@ -1507,6 +1510,7 @@ FUNCTION TestTokenTypePromotion() AS VOID
     fnCases:Add(KeyValuePair<STRING, XTokenType>{"RIGHT(a, 2)", XTokenType.FN_RIGHT})
     fnCases:Add(KeyValuePair<STRING, XTokenType>{"ASC(a)", XTokenType.FN_ASC})
     fnCases:Add(KeyValuePair<STRING, XTokenType>{"MOD(a, 2)", XTokenType.FN_MOD})
+    fnCases:Add(KeyValuePair<STRING, XTokenType>{"rOuNd(a, 2)", XTokenType.FN_ROUND})
     fnCases:Add(KeyValuePair<STRING, XTokenType>{"EXP(a)", XTokenType.FN_EXP})
     fnCases:Add(KeyValuePair<STRING, XTokenType>{"DTOS(d)", XTokenType.FN_DTOS})
     fnCases:Add(KeyValuePair<STRING, XTokenType>{"DTOT(d)", XTokenType.FN_DTOT})

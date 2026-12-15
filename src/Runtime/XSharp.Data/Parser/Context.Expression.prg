@@ -1026,6 +1026,7 @@ CLASS SqlBetweenExpressionContext INHERIT SqlExpressionContext
     PROPERTY UpperExpression AS SqlExpressionContext AUTO
     PROPERTY IsNegated AS LOGIC AUTO
     PROPERTY IsFunctionCall AS LOGIC AUTO
+    INTERNAL PROPERTY FunctionLeadingWhitespace AS STRING AUTO
     CONSTRUCTOR()
         RETURN
     OVERRIDE METHOD ForEachChild(visitor AS Action<SqlExpressionContext>) AS VOID
@@ -1049,7 +1050,7 @@ CLASS SqlBetweenExpressionContext INHERIT SqlExpressionContext
 
     PRIVATE METHOD RenderRange(sb AS StringBuilder, tableAliases AS IDictionary<STRING,STRING>) AS VOID
         IF SELF:IsFunctionCall
-            sb:Append("BETWEEN(")
+            sb:Append(SELF:FunctionLeadingWhitespace):Append("BETWEEN(")
         ENDIF
         SELF:ValueExpression?:RenderStringWithFieldResolution(sb, tableAliases)
         sb:Append(IIF(SELF:IsFunctionCall, ", ", IIF(SELF:IsNegated, " NOT BETWEEN ", " BETWEEN ")))

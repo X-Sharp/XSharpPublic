@@ -9,6 +9,7 @@ USING System
 USING System.Linq
 USING System.Collections.Generic
 USING System.Text
+USING XSharp.Data.Query
 using XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
@@ -523,10 +524,14 @@ PARTIAL CLASS SQLParser
             THROW ArgumentException{"Expected closing parenthesis for function " + ;
                 functionToken:Text, "SQLParser"}
         ENDIF
-        IF functionToken:Type == XTokenType.ISNULL .AND. functionCall:Exprs:Count != 1
-            THROW ArgumentException{"ISNULL requires exactly one argument", "SQLParser"}
-        ELSEIF functionToken:Type == XTokenType.INLIST .AND. functionCall:Exprs:Count < 2
-            THROW ArgumentException{"INLIST requires a value and at least one list item", "SQLParser"}
+        VAR arity := SqlFunctionClassification.SqlScalarArity(functionToken:Type)
+        IF functionToken:Type == XTokenType.INLIST
+            IF functionCall:Exprs:Count < arity
+                THROW ArgumentException{"INLIST requires a value and at least one list item", "SQLParser"}
+            ENDIF
+        ELSEIF arity != 0 .AND. functionCall:Exprs:Count != arity
+            VAR expected := IIF(arity == 1, "one argument", IIF(arity == 2, "two arguments", "three arguments"))
+            THROW ArgumentException{functionToken:Text + " requires exactly " + expected, "SQLParser"}
         ENDIF
         RETURN functionCall
 
@@ -649,10 +654,8 @@ PARTIAL CLASS SQLParser
                 ENDIF
                 IF SELF:TryParseSpecialFunctionCall(OUT VAR specialFunction)
                     IF specialFunction:FunctionToken:Type == XTokenType.BETWEEN
-                        IF specialFunction:Exprs:Count != 3
-                            THROW ArgumentException{"BETWEEN requires exactly three arguments", "SQLParser"}
-                        ENDIF
                         RETURN SqlBetweenExpressionContext{} { IsFunctionCall := TRUE, ;
+                            FunctionLeadingWhitespace := specialFunction:FunctionToken:Leadingws, ;
                             ValueExpression := specialFunction:Exprs[0], LowerExpression := specialFunction:Exprs[1], ;
                             UpperExpression := specialFunction:Exprs[2] }
                     ENDIF

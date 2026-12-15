@@ -9,6 +9,7 @@ USING System.Collections.Generic
 USING System.Linq
 USING XSharp.Parsers
 USING XSharp.Data
+USING XSharp.Data.Sql
 USING XSharp
 USING XSharp.RDD
 USING XSharp.RDD.Enums
@@ -365,14 +366,18 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         tableAliases AS IDictionary<STRING, STRING>, value OUT OBJECT, isNullValue OUT LOGIC) AS LOGIC
         value := NULL
         isNullValue := FALSE
-        IF !IsInvariantExpression(expression, tableAliases)
+        LOCAL useSql := FALSE AS LOGIC
+        IF !IsInvariantExpression(expression, tableAliases, REF useSql)
             RETURN FALSE
         ENDIF
         IF TryEvaluateLiteralFast(expression, OUT value, OUT isNullValue)
             RETURN TRUE
         ENDIF
         TRY
-            VAR evaluated := Evaluate(expression:ToResolvedString(tableAliases))
+            // Compute seek bounds with the same function semantics as the row predicate.
+            VAR evaluated := IIF(useSql, ;
+                SqlExpressionExecutor.CompileValue(expression, SqlExpressionEvaluationContext{tableAliases}):Value(), ;
+                Evaluate(expression:ToResolvedString(tableAliases)))
             IF IsNil(evaluated) .OR. ((USUAL)evaluated):IsNull .OR. (OBJECT)evaluated == NULL
                 isNullValue := TRUE
                 RETURN TRUE
@@ -388,6 +393,11 @@ PUBLIC PARTIAL CLASS QueryOptimizer
 
     PRIVATE STATIC METHOD IsInvariantExpression(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>) AS LOGIC
+        LOCAL useSql := FALSE AS LOGIC
+        RETURN IsInvariantExpression(expression, tableAliases, REF useSql)
+
+    PRIVATE STATIC METHOD IsInvariantExpression(expression AS SqlExpressionContext, ;
+        tableAliases AS IDictionary<STRING, STRING>, useSql REF LOGIC) AS LOGIC
         IF expression == NULL
             RETURN FALSE
         ENDIF
@@ -402,25 +412,26 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             ENDIF
             RETURN FALSE
         ELSEIF expression IS SqlParenExpressionContext VAR parenExpr
-            RETURN IsInvariantExpression(parenExpr:Expr, tableAliases)
+            RETURN IsInvariantExpression(parenExpr:Expr, tableAliases, REF useSql)
         ELSEIF expression IS SqlBinaryExpressionContext VAR binaryExpr
             IF binaryExpr:Op == NULL .OR. !binaryExpr:Op:Type:IsArithmeticOperator()
                 RETURN FALSE
             ENDIF
-            RETURN IsInvariantExpression(binaryExpr:Left, tableAliases) .AND. ;
-                   IsInvariantExpression(binaryExpr:Right, tableAliases)
+            RETURN IsInvariantExpression(binaryExpr:Left, tableAliases, REF useSql) .AND. ;
+                   IsInvariantExpression(binaryExpr:Right, tableAliases, REF useSql)
         ELSEIF expression IS SqlPrefixExpressionContext VAR prefixExpr
             RETURN prefixExpr:Op != NULL .AND. ;
                    (prefixExpr:Op:Type == XTokenType.PLUS .OR. ;
                     prefixExpr:Op:Type == XTokenType.MINUS) .AND. ;
-                   IsInvariantExpression(prefixExpr:Expr, tableAliases)
+                   IsInvariantExpression(prefixExpr:Expr, tableAliases, REF useSql)
         ELSEIF expression IS SqlFunctionCallExpressionContext VAR fnCall
             IF !SqlFunctionClassification.IsPureFunction(fnCall)
                 RETURN FALSE
             ENDIF
+            useSql := useSql .OR. SqlFunctionClassification.IsSqlScalar(fnCall)
             IF fnCall:Exprs != NULL
                 FOREACH VAR arg IN fnCall:Exprs
-                    IF !IsInvariantExpression(arg, tableAliases)
+                    IF !IsInvariantExpression(arg, tableAliases, REF useSql)
                         RETURN FALSE
                     ENDIF
                 NEXT

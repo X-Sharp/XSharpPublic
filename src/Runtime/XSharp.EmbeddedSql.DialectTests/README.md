@@ -27,6 +27,45 @@ FUNCTION ProcessInvoices(minimum AS INT) AS VOID
 - SQL acquires missing record locks on shared tables and releases its own locks. Existing caller locks remain in place. If a later row fails, earlier writes can remain in the table.
 - SQL uses `Set.SqlAnsi` for comparisons. The host dialect retains its own SET ANSI command. Macro expressions use the functions available in the application.
 
+## SQL scalar functions
+
+The shared SQL evaluator handles the following calls without an XSharp.VFP reference. Its definitions take precedence over same-named host functions in SQL expressions, including UPDATE assignments and SQL CHECK rules. INSERT VALUES still uses caller expressions.
+
+| Call | Result |
+|---|---|
+| `ISNULL(value)` | A nonnullable logical indicating whether the value is SQL NULL. |
+| `INLIST(value, item, ...)` | A match returns true. With no match, a NULL argument makes the result NULL. Uses host `=` for strings. |
+| `BETWEEN(value, low, high)` | Inclusive range comparison with SQL NULL semantics. |
+| `ROUND(number, places)` | Rounded numeric value, or NULL if either argument is NULL. |
+| `DTOT(day)` | DateTime at midnight, preserving empty dates and NULL. |
+| `TTOD(stamp)` | Date without the time, preserving empty timestamps and NULL. |
+
+See the [VFP compatibility notes](../XSharp.EmbeddedSQL.Tests/README.md#shared-scalar-functions) for list size, string comparisons and untyped NULL projections.
+
+### Functions left to the host
+
+Other scalar calls depend on the functions available to the macro compiler. These calls failed in a VO application without XSharp.VFP and are candidates for shared SQL support.
+
+| Priority | Calls |
+|---|---|
+| P1 | `NVL`, `EVL` |
+| P2 | `ICASE`, `ISBLANK`, `VARTYPE` |
+| P2 | `CEILING`, `SIGN` |
+| P2 | `CTOT`, `GOMONTH`, `WEEK`, `HOUR`, `MINUTE`, `SEC` |
+| P2 | `CHRTRAN`, `BINTOC`, one-argument `TRANSFORM` |
+
+The parser also recognizes the following scalar calls. Their availability and behavior depend on the host. This list excludes SQL operators, casts and aggregate forms of MIN and MAX.
+
+| Group | Host functions |
+|---|---|
+| Text | UPPER, LOWER, PROPER, ALLTRIM, LTRIM, RTRIM, TRIM, LEFT, RIGHT, SUBSTR, LEN, PADR, PADL, PADC, SPACE, REPLICATE, STUFF, STRTRAN, AT, ATC, RAT, OCCURS |
+| Conversion | CHR, ASC, STR, VAL, TRANSFORM with a format |
+| Numeric | ABS, INT, FLOOR, MOD, SQRT, EXP, LOG, LOG10, MIN, MAX |
+| Date and time | DATE, DATETIME, YEAR, MONTH, DAY, DOW, CDOW, CMONTH, DTOC, DTOS, CTOD, STOD, TIME, SECONDS |
+| Tests and conditions | EMPTY, IIF, ISALPHA, ISDIGIT, ISLOWER, ISUPPER, LIKE |
+| Work areas | DELETED, RECNO, RECCOUNT, BOF, EOF, FOUND, ALIAS, SELECT, USED |
+| Runtime and evaluation | TYPE, SYS, RAND, EVAL, EVALUATE, EXECSCRIPT |
+
 ## Cursors and free tables
 
 - CREATE CURSOR creates a writable temporary DBFVFP cursor. An existing alias can be replaced only if it is a writable temporary DBFVFP cursor.

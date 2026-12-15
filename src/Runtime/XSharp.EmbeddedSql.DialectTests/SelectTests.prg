@@ -71,6 +71,26 @@ PUBLIC CLASS SelectTests
         SELF:RunWithDriver("DBFVFP", { path => CheckProtectedTables(path) })
         RETURN
 
+    [Fact];
+    PUBLIC METHOD ScalarProjections() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckScalarProjections() })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD ScalarPredicates() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckScalarPredicates() })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD ScalarWrites() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckScalarWrites() })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD ScalarFailures() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckScalarFailures() })
+        RETURN
+
     PRIVATE METHOD RunWithDriver(driver AS STRING, runTest AS Action<STRING>) AS VOID
         VAR switchName := "XSharp.VFP.EmbeddedSql.DisableOptimizations"
         AppContext.TryGetSwitch(switchName, OUT VAR disabled)

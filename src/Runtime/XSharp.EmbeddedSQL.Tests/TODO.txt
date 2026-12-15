@@ -1,3 +1,8 @@
+[P1][SQL] Support NVL() and EVL() in shared SQL expressions without XSharp.VFP.
+[P2][SQL] Consider shared SQL evaluation of ICASE(), ISBLANK() and VARTYPE().
+[P2][SQL] Consider shared SQL evaluation of CEILING() and SIGN().
+[P2][SQL] Consider shared SQL evaluation of CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC().
+[P2][SQL] Consider shared SQL evaluation of CHRTRAN(), BINTOC() and one-argument TRANSFORM().
 [P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
 [P3][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.
 [P2][OPTIMIZER] Explore independent indexed OR arms beyond two-source comma joins with a top-level two-arm disjunction.

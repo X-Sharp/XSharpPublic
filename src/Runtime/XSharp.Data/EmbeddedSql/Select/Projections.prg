@@ -1125,8 +1125,12 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             RETURN "D"
         ELSEIF tokenType == XTokenType.FN_DATETIME .AND. (argCount == 0 .OR. (argCount >= 3 .AND. argCount <= 6))
             RETURN "T"
+        ELSEIF tokenType == XTokenType.FN_DTOT
+            RETURN "T"
+        ELSEIF tokenType == XTokenType.FN_TTOD
+            RETURN "D"
         ENDIF
-        RETURN SqlExpressionExecutor.TemporalConversionType(callExpression:FunctionToken, argCount)
+        RETURN NULL
 
     PRIVATE STATIC METHOD InferCastFieldDefinition(castExpr AS SqlCastExpressionContext) AS SqlFieldDefinition
         LOCAL width := 0 AS INT

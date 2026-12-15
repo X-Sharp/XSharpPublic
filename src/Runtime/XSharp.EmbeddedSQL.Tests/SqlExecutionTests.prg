@@ -50,6 +50,13 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RunInEmbeddedSqlScope({ => CheckAlterCursorRules() }, disabled)
             RETURN
 
+        [Theory];
+        [InlineData(FALSE)];
+        [InlineData(TRUE)];
+        PUBLIC METHOD ScalarAssignments(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => CheckScalarAssignments() }, disabled)
+            RETURN
+
         [Fact];
         PUBLIC METHOD FailedSchemaMutation() AS VOID
             RunInEmbeddedSqlScope({ => CheckFailedSchemaMutation() }, FALSE)
@@ -194,6 +201,31 @@ STATIC FUNCTION CheckPredicateFailures() AS VOID
     // Short-circuited conjunctions must still avoid evaluating unreachable failing terms.
     SELECT Id FROM bad_pred WHERE Id = 999 AND CAST(Qty AS I NOT NULL) = 1 INTO CURSOR short_circuit_pred
     VerifyTable(0, "Short-circuited AND should not evaluate failing RHS", TRUE)
+    RETURN
+
+STATIC FUNCTION CheckScalarAssignments() AS VOID
+    CREATE CURSOR scalar_rows (Id I, Qty I NULL, DayVal D NULL, Missing L, Listed L NULL, ;
+        InRange L NULL, Rounded I NULL, Stamp T NULL, DayCopy D NULL)
+    INSERT INTO scalar_rows (Id, Qty, DayVal) VALUES (1, NULL, NULL)
+    INSERT INTO scalar_rows (Id, Qty, DayVal) VALUES (2, 25, {^2024-02-29})
+
+    SqlExpressionEvaluationCount := 0
+    UPDATE scalar_rows SET Missing = ISNULL(Qty), ;
+        Listed = INLIST(CountSqlExpression(Qty), CountSqlExpression(1), CountSqlExpression(25)), ;
+        InRange = BETWEEN(Qty, 1, 25), Rounded = ROUND(CountSqlExpression(Qty), CountSqlExpression(-1)), ;
+        Stamp = DTOT(DayVal), DayCopy = TTOD(DTOT(DayVal))
+    Xunit.Assert.Equal(2, (INT)_TALLY)
+    Xunit.Assert.Equal(10, SqlExpressionEvaluationCount)
+    SELECT Missing, Listed, InRange, Rounded, Stamp, DayCopy FROM scalar_rows ORDER BY Id INTO CURSOR scalar_result
+    VerifyTable(2, "Scalar assignments preserve SQL NULL and evaluate each argument once", TRUE, ;
+        {{.T., NULL, NULL, NULL, NULL, NULL}, {.F., .T., .T., 30, System.DateTime{2024, 2, 29}, {^2024-02-29}}})
+
+    SELECT DTOT(.NULL.) AS Stamp, TTOD(.NULL.) AS DayCopy, ROUND(.NULL., 0) AS Rounded ;
+        FROM scalar_rows WHERE Id < 0 INTO CURSOR scalar_empty
+    VerifyTable(0, "Empty scalar results retain their column types", FALSE)
+    VerifyFieldType("scalar_empty", "Stamp", "T:0", "DTOT returns DateTime")
+    VerifyFieldType("scalar_empty", "DayCopy", "D:0", "TTOD returns Date")
+    VerifyFieldType("scalar_empty", "Rounded", "N:0", "ROUND returns Numeric")
     RETURN
 
 STATIC FUNCTION CheckFailedSchemaMutation() AS VOID

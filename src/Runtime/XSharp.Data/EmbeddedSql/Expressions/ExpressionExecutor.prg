@@ -190,10 +190,9 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
             IF !SqlFunctionClassification.IsPureFunction(functionCall)
                 facts:ContainsPotentiallyVolatileOperation := TRUE
             ENDIF
-            IF functionCall:FunctionToken != NULL .AND. ;
-               (functionCall:FunctionToken:Type == XTokenType.INLIST .OR. functionCall:FunctionToken:Type == XTokenType.FN_ROUND .OR. ;
-                SqlExpressionExecutor.TemporalConversionType(functionCall:FunctionToken, functionCall:Exprs:Count) != NULL)
+            IF SqlFunctionClassification.IsSqlScalar(functionCall)
                 facts:ContainsNullSensitiveOperation := TRUE
+                facts:RequiresSqlValuePlan := TRUE
             ENDIF
             childNegated := FALSE
         ELSEIF expression IS SqlSimpleExpressionContext
@@ -236,17 +235,6 @@ END CLASS
 /// Compiles expression contexts into reusable value or predicate plans.
 /// Query preparation, work-area positioning, and optimization stay with the caller.
 INTERNAL STATIC CLASS SqlExpressionExecutor
-    INTERNAL STATIC METHOD TemporalConversionType(token AS XToken, argumentCount AS INT) AS STRING
-        IF argumentCount == 1 .AND. token != NULL
-            SWITCH token:Type
-            CASE XTokenType.FN_DTOT
-                RETURN "T"
-            CASE XTokenType.FN_TTOD
-                RETURN "D"
-            END SWITCH
-        ENDIF
-        RETURN NULL
-
     INTERNAL STATIC METHOD CompileValue(expression AS SqlExpressionContext, ;
         context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
         RETURN CompileOperand(expression, context)
@@ -694,8 +682,7 @@ INTERNAL STATIC CLASS SqlExpressionExecutor
                 FOREACH VAR argument IN functionCall:Exprs
                     node:Items:Add(CompileOperand(argument, context))
                 NEXT
-                node:TemporalConversion := TemporalConversionType(functionCall:FunctionToken, node:Items:Count)
-                IF node:TemporalConversion == NULL
+                IF !SqlFunctionClassification.IsSqlScalar(functionCall)
                     node:InitializeArgumentBuffer(node:Items:Count)
                     node:ValueEvaluator := CompileFunctionEvaluator(functionCall:FunctionToken, node:Items:Count)
                 ENDIF
@@ -737,7 +724,6 @@ INTERNAL CLASS SqlExpressionPlan
     INTERNAL SubqueryResults AS SqlSubqueryResultStore
     INTERNAL Items AS List<SqlExpressionPlan>
     INTERNAL FunctionToken AS XToken
-    INTERNAL TemporalConversion AS STRING
     INTERNAL Negated AS LOGIC
     INTERNAL UseExactMembership AS LOGIC
     INTERNAL CastSpec AS SqlCastExpressionContext
@@ -1086,27 +1072,28 @@ INTERNAL CLASS SqlExpressionPlan
         END SWITCH
 
     PRIVATE METHOD EvaluateFunction() AS USUAL
-        IF SELF:TemporalConversion != NULL
-            VAR argument := SELF:Items[0]:Value()
-            IF IsUnknown(argument)
-                RETURN StateValue(SqlTriState.Unknown)
-            ENDIF
-            IF SELF:TemporalConversion == "T"
-                RETURN (System.DateTime)((DATE)argument)
-            ENDIF
-            RETURN (DATE)((System.DateTime)argument)
-        ENDIF
         IF SELF:FunctionToken == NULL
             THROW Error{"SQL function expression has no function token"}
         ENDIF
-        IF SELF:FunctionToken:Type == XTokenType.FN_ROUND .AND. SELF:Items:Count == 2
+        SWITCH SELF:FunctionToken:Type
+        CASE XTokenType.FN_DTOT
+        CASE XTokenType.FN_TTOD
+            VAR argument := SELF:Items[0]:Value()
+            IF IsUnknown(argument)
+                RETURN SqlValue.NullValue
+            ENDIF
+            IF SELF:FunctionToken:Type == XTokenType.FN_DTOT
+                RETURN (System.DateTime)((DATE)argument)
+            ENDIF
+            RETURN (DATE)((System.DateTime)argument)
+        CASE XTokenType.FN_ROUND
             VAR number := SELF:Items[0]:Value()
             VAR places := SELF:Items[1]:Value()
             IF IsUnknown(number) .OR. IsUnknown(places)
-                RETURN StateValue(SqlTriState.Unknown)
+                RETURN SqlValue.NullValue
             ENDIF
             RETURN Round(number, (INT)places)
-        ENDIF
+        END SWITCH
         IF SELF:ValueEvaluator != NULL
             VAR arguments := USUAL[]{IIF(SELF:_argBufferSize > 0, SELF:_argBufferSize, SELF:Items:Count)}
             FOR LOCAL argumentIndex := 0 AS INT TO SELF:Items:Count - 1

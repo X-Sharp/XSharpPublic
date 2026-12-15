@@ -17,6 +17,25 @@ BEGIN NAMESPACE XSharp.Data.Query
 /// </summary>
 PUBLIC STATIC CLASS SqlFunctionClassification
 
+    // A pure function can still require the host macro compiler. Only the SQL
+    // evaluator's own functions have an arity here (a minimum for INLIST).
+    INTERNAL STATIC METHOD SqlScalarArity(tokenType AS XTokenType) AS INT
+        SWITCH tokenType
+        CASE XTokenType.ISNULL
+        CASE XTokenType.FN_DTOT
+        CASE XTokenType.FN_TTOD
+            RETURN 1
+        CASE XTokenType.INLIST
+        CASE XTokenType.FN_ROUND
+            RETURN 2
+        CASE XTokenType.BETWEEN
+            RETURN 3
+        END SWITCH
+        RETURN 0
+
+    INTERNAL STATIC METHOD IsSqlScalar(call AS SqlFunctionCallExpressionContext) AS LOGIC
+        RETURN call:FunctionToken != NULL .AND. SqlScalarArity(call:FunctionToken:Type) != 0
+
     /// <summary>
     /// Returns TRUE when the given promoted function token type and argument count
     /// identify a known deterministic, side-effect-free VFP scalar function.

@@ -11,6 +11,38 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
     PUBLIC CLASS DmlFailureTests
         [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD FoxWriteEntryPoints(disable AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE targetrows FREE (id I, qty I)
+                INSERT INTO targetrows VALUES (1, 10)
+                USE IN targetrows
+                CREATE CURSOR callerrows (id I)
+                _TALLY := 7
+                RuntimeState.Tally := 19
+                XunitAssert.True(__SqlInsertValues("targetrows", {"qty", "id"}, {22, 2}))
+                XunitAssert.Equal(7, (INT)_TALLY)
+                XunitAssert.Equal(19, (INT)RuntimeState.Tally)
+                XunitAssert.True(Used("targetrows"))
+                XunitAssert.True(__SqlUpdate("UPDATE targetrows SET qty = qty + 1 WHERE id = 2"))
+                XunitAssert.Equal(1, (INT)_TALLY)
+                XunitAssert.Equal(1, (INT)RuntimeState.Tally)
+                _TALLY := 8
+                RuntimeState.Tally := 21
+                XunitAssert.ThrowsAny<Error>({ => __SqlDelete("DELETE FROM missingrows") })
+                XunitAssert.Equal(8, (INT)_TALLY)
+                XunitAssert.Equal(21, (INT)RuntimeState.Tally)
+                XunitAssert.True(__SqlInsertFromSQL("", "callerrows", {"id"}, "SELECT qty FROM targetrows"))
+                XunitAssert.Equal(2, (INT)_TALLY)
+                XunitAssert.Equal(2, (INT)RuntimeState.Tally)
+                XunitAssert.True(__SqlDelete("DELETE FROM targetrows WHERE qty = 23"))
+                XunitAssert.Equal(1, (INT)_TALLY)
+                XunitAssert.Equal(1, (INT)RuntimeState.Tally)
+                XunitAssert.Equal("CALLERROWS", Alias())
+                XunitAssert.Equal(23, (INT)FieldGet(1))
+            }, disable)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD InsertFailure(disable AS LOGIC) AS VOID
             FOR VAR duplicate := 1 TO 3
                 FOR VAR mode := 0 TO 2

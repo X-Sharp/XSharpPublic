@@ -4,7 +4,6 @@
 // See License.txt in the project root for license information.
 //
 
-USING XSharp.Data.Sql
 USING System
 USING System.Collections.Generic
 USING XSharp.Data
@@ -13,11 +12,15 @@ USING XSharp.Internal
 USING XSharp.Parsers
 USING XSharp.RDD
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
-    INTERNAL STATIC METHOD ExecuteDelete(deleteContext AS FoxDeleteContext) AS LOGIC
+    INTERNAL STATIC METHOD ExecuteDelete(sCommand AS STRING) AS LOGIC
+        VAR parser := SQLParser.FromCommand(sCommand)
+        IF !parser:ParseDeleteStatement(OUT VAR deleteContext)
+            THROW Error{"Could not parse DELETE command: " + parser:Error}
+        ENDIF
         USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
         VAR areaScope := SqlWorkAreaScope.Capture()
         VAR filterScope := SqlFilterSuspensionScope.Capture()
@@ -25,7 +28,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
         LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext, TRUE} AS SqlSourceWorkAreaScope
 
-        VAR previousTally := SqlDmlTally.Capture()
+        VAR previousTally := RuntimeState.Tally
         LOCAL statementFailure := NULL AS Exception
         TRY
             IF deleteContext:JoinList:Count != 0
@@ -50,7 +53,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SetSqlTally(deletedCount)
             RETURN TRUE
         CATCH failure AS Exception
-            previousTally:Restore()
+            RuntimeState.Tally := previousTally
             statementFailure := failure
             THROW
         FINALLY

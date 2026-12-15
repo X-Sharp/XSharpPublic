@@ -339,7 +339,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         ENDIF
 
         IF OpenSourcesOnly
-            THROW Error{"SELECT source is not open: " + resolvedAlias}
+            THROW Error{"SQL work area is not open: " + resolvedAlias}
         ENDIF
 
         ResolveSourceSpec(resolvedAlias, OUT VAR openPath, OUT VAR targetAlias)

@@ -1,5 +1,7 @@
 # Embedded SQL compatibility notes
 
+For VO, Vulcan, XBaseNet, XBase++ and Harbour, see [shared SQL commands and work-area requirements](../XSharp.EmbeddedSql.DialectTests/README.md).
+
 ## Verifying SQL compatibility
 
 The tests replay checked-in reference data without requiring a Visual FoxPro installation.

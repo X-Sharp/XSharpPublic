@@ -4,19 +4,14 @@
 // See License.txt in the project root for license information.
 //
 
-USING XSharp.Data
-USING XSharp.Parsers
 USING XSharp.Internal
 USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
-USING XSharp.Data.Query
-USING System.Collections.Generic
 USING System.Globalization
-USING System.IO
-USING System.Linq
 USING System.Text.RegularExpressions
-BEGIN NAMESPACE XSharp.VFP
+
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS VfpNumericText
     INTERNAL STATIC METHOD Format(number AS REAL8, width AS INT, scale AS INT) AS STRING
@@ -52,7 +47,7 @@ INTERNAL STATIC CLASS VfpNumericText
         RETURN STRING{c'*', width}
 END CLASS
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
     // Batch INSERT uses SET DATE. CToT and the general conversion helper also try other date orders.
     PRIVATE STATIC INITONLY insertDatePattern := Regex{ ;
         "\A(?<caret>\^)?(?<first>[0-9]{1,4})[./ -](?<second>[0-9]{1,2})(?:[./ -](?<third>[0-9]{0,4}))?(?:[ T](?<time>.+))?\z"} AS Regex
@@ -134,7 +129,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
 
     STATIC METHOD Convert(currentVal AS USUAL, newVal AS USUAL) AS USUAL
         IF IsNil(newVal) .OR. newVal:IsNull
-            RETURN USUAL{DBNull.Value}
+            RETURN SqlValue.NullValue
         ENDIF
         IF IsNil(currentVal) .OR. currentVal:IsNull .OR. UsualType(currentVal) == UsualType(newVal)
             RETURN newVal
@@ -168,7 +163,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
     PRIVATE STATIC METHOD ConvertToFieldType(targetType AS DbFieldType, isNullable AS LOGIC, newVal AS USUAL) AS USUAL
         IF IsNil(newVal) .OR. newVal:IsNull
             IF isNullable
-                RETURN USUAL{DBNull.Value}
+                RETURN SqlValue.NullValue
             ENDIF
             SWITCH targetType
             CASE DbFieldType.Integer
@@ -270,7 +265,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 RETURN IIF(d:IsEmpty, System.DateTime.MinValue, (System.DateTime)d)
             ENDIF
             VAR dateTimeText := newVal:ToString():Trim()
-            VAR parsedDateTime := CToT(dateTimeText)
+            VAR parsedDateTime := SqlDateTime.Parse(dateTimeText)
             IF parsedDateTime != System.DateTime.MinValue
                 RETURN parsedDateTime
             ENDIF

@@ -2,7 +2,6 @@
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
 
-USING XSharp.Data.Sql
 USING System
 USING System.Collections.Generic
 USING XSharp.Data
@@ -12,7 +11,7 @@ USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Support
 
-BEGIN NAMESPACE XSharp.VFP
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlUpdateAssignment
     INTERNAL ColumnName AS STRING
@@ -32,16 +31,20 @@ INTERNAL CLASS SqlUpdatePlan INHERIT SqlDmlPlan
         RETURN
 END CLASS
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
-    INTERNAL STATIC METHOD ExecuteUpdate(updateContext AS FoxUpdateContext) AS LOGIC
+    INTERNAL STATIC METHOD ExecuteUpdate(sCommand AS STRING) AS LOGIC
+        VAR parser := SQLParser.FromCommand(sCommand)
+        IF !parser:ParseUpdateStatement(OUT VAR updateContext)
+            THROW Error{"Could not parse UPDATE command: " + parser:Error}
+        ENDIF
         USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL sourceContext := updateContext:FromContext AS FoxSelectContext
         LOCAL derivedScope := SqlDerivedTableScope{sourceContext} AS SqlDerivedTableScope
         LOCAL sourceWorkAreaScope := SqlSourceWorkAreaScope{sourceContext, TRUE} AS SqlSourceWorkAreaScope
 
-        VAR previousTally := SqlDmlTally.Capture()
+        VAR previousTally := RuntimeState.Tally
         LOCAL statementFailure := NULL AS Exception
         TRY
             VAR targetInfo := ResolveDmlTarget(updateContext:TableName, sourceContext, "UPDATE", TRUE)
@@ -62,7 +65,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             SetSqlTally(updatedCount)
             RETURN TRUE
         CATCH failure AS Exception
-            previousTally:Restore()
+            RuntimeState.Tally := previousTally
             statementFailure := failure
             THROW
         FINALLY
@@ -209,7 +212,7 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
                 ENDIF
                 CheckWriteTarget(targetRdd, record)
                 VAR converted := SingleAssignmentValue(assignment:Field, value)
-                __FieldSet(assignment:ColumnName, USUAL{converted})
+                __FieldSet(assignment:ColumnName, SqlValue.FromField(converted))
                 CheckWriteTarget(targetRdd, record)
             NEXT
         })

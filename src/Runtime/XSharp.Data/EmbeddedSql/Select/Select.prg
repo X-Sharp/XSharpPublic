@@ -345,6 +345,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN selectCtx
 
     INTERNAL STATIC METHOD ExpandDatabaseViews(selectCtx AS FoxSelectContext, viewStack AS HashSet<STRING>) AS VOID
+        IF SqlDatabaseAdapter.OpenSourcesOnly
+            RETURN
+        ENDIF
         LOCAL database := XSharp.RDD.DbcManager.ActiveDatabase AS XSharp.RDD.DbcDatabase
         IF database == NULL .OR. selectCtx == NULL
             RETURN

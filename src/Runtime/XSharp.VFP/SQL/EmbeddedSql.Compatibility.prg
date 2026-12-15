@@ -15,7 +15,34 @@ PUBLIC STATIC CLASS EmbeddedSqlRuntimeOptions
         RETURN XSharp.Data.Sql.EmbeddedSqlRuntimeOptions.OutOfScopeJoinWorkAreaCompatibilityEnabled()
 END CLASS
 
+// _TALLY can be assigned independently of the session's last command count.
+INTERNAL STRUCTURE SqlDmlTally IMPLEMENTS System.IDisposable
+    PRIVATE sessionCount AS LONG
+    PRIVATE foxCount AS LONG
+
+    INTERNAL STATIC METHOD Capture() AS SqlDmlTally
+        VAR saved := SqlDmlTally{}
+        saved:sessionCount := RuntimeState.Tally
+        saved:foxCount := _TALLY
+        RETURN saved
+
+    INTERNAL METHOD Restore() AS VOID
+        RuntimeState.Tally := SELF:sessionCount
+        _TALLY := SELF:foxCount
+        RETURN
+
+    PUBLIC METHOD Dispose() AS VOID
+        SELF:Restore()
+        RETURN
+END STRUCTURE
+
 PARTIAL STATIC CLASS FoxEmbeddedSQL
+    STATIC METHOD ConvertForField(fieldInfo AS XSharp.RDD.Support.RddFieldInfo, newVal AS USUAL) AS USUAL
+        RETURN SqlEngine.ConvertForField(fieldInfo, newVal)
+
+    STATIC METHOD Convert(currentVal AS USUAL, newVal AS USUAL) AS USUAL
+        RETURN SqlEngine.Convert(currentVal, newVal)
+
     STATIC METHOD ParseSqlSelect(sCommand AS STRING) AS FoxSelectContext
         RETURN SqlEngine.ParseSqlSelect(sCommand)
 

@@ -159,6 +159,10 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
                 ENDIF
             ENDIF
             childNegated := FALSE
+        ELSEIF expression IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.NULL
+            // The SQL parser accepts .NULL. even when the host macro compiler does not.
+            facts:ContainsNullSensitiveOperation := TRUE
+            facts:RequiresSqlValuePlan := TRUE
         ELSEIF expression IS SqlBetweenExpressionContext VAR rangeExpression
             facts:ContainsNullSensitiveOperation := TRUE
             facts:RequiresSqlValuePlan := facts:RequiresSqlValuePlan .OR. rangeExpression:IsFunctionCall

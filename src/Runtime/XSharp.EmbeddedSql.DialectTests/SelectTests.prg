@@ -2,41 +2,79 @@
 USING Xunit
 USING XSharp
 
-#include "EmbeddedSql.xh"
-
 BEGIN NAMESPACE XSharp.EmbeddedSql.DialectTests
 PUBLIC CLASS SelectTests
     [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
     PUBLIC METHOD CursorResults(driver AS STRING) AS VOID
-        VAR switchName := "XSharp.VFP.EmbeddedSql.DisableOptimizations"
-        AppContext.TryGetSwitch(switchName, OUT VAR disabled)
-        VAR previous := RuntimeState.Dialect
-        VAR original := RddSetDefault()
-        VAR fileName := System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid():ToString("N") + ".dbf")
-        TRY
-            VAR parts := SELF:GetType():Assembly:GetName():Name:Split(c'.')
-            RuntimeState.Dialect := (XSharpDialect)Enum.Parse(TYPEOF(XSharpDialect), parts[parts:Length], TRUE)
-            Assert.True(DbCreate(fileName, {{"id", "N", 8, 0}}, driver, TRUE, "items"))
+        SELF:RunWithDriver(driver, { path =>
+            Assert.True(DbCreate(path, {{"id", "N", 8, 0}}, driver, TRUE, "items"))
             FOR VAR n := 1 TO 3
                 DbAppend()
                 FieldPut(1, n)
             NEXT
+            CheckResults(1)
+        })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD WriteResults(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckWrites(path, driver, 2) })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD WriteFailures(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckWriteFailures(path, driver) })
+        RETURN
+
+    [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD LockConflict(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckLockedWrite(path, driver) })
+        RETURN
+
+    [Theory, InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+    PUBLIC METHOD IndexMaintenance(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => CheckIndexedWrite(path, driver) })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD NullAndAutoIncrement() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path => CheckNullWrites(path) })
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD CommandPrecedence() AS VOID
+        SELF:RunWithDriver("DBFCDX", { path => CheckCommands(path) })
+        RETURN
+
+    PRIVATE METHOD RunWithDriver(driver AS STRING, runTest AS Action<STRING>) AS VOID
+        VAR switchName := "XSharp.VFP.EmbeddedSql.DisableOptimizations"
+        AppContext.TryGetSwitch(switchName, OUT VAR disabled)
+        VAR previous := RuntimeState.Dialect
+        VAR original := RddSetDefault()
+        VAR deletedSetting := SetDeleted(FALSE)
+        VAR folder := System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid():ToString("N"))
+        System.IO.Directory.CreateDirectory(folder)
+        TRY
+            VAR parts := SELF:GetType():Assembly:GetName():Name:Split(c'.')
+            RuntimeState.Dialect := (XSharpDialect)Enum.Parse(TYPEOF(XSharpDialect), parts[parts:Length], TRUE)
             VAR host := RuntimeState.Dialect
             VAR autoLock := RuntimeState.AutoLock
             VAR autoUnlock := RuntimeState.AutoUnLock
             FOR VAR pass := 1 TO 2
                 AppContext.SetSwitch(switchName, pass == 2)
-                CheckResults(1)
+                runTest(System.IO.Path.Combine(folder, driver + pass:ToString() + ".dbf"))
                 Assert.Equal(host, RuntimeState.Dialect)
                 Assert.Same(autoLock, RuntimeState.AutoLock)
                 Assert.Same(autoUnlock, RuntimeState.AutoUnLock)
+                Assert.Equal(original, RddSetDefault())
+                DbCloseAll()
             NEXT
-            Assert.Equal(original, RddSetDefault())
         FINALLY
             AppContext.SetSwitch(switchName, disabled)
             DbCloseAll()
             RuntimeState.Dialect := previous
-            System.IO.File.Delete(fileName)
+            SetDeleted(deletedSetting)
+            System.IO.Directory.Delete(folder, TRUE)
         END TRY
         RETURN
 END CLASS
@@ -65,14 +103,14 @@ FUNCTION CheckResults(minimum AS INT) AS VOID
     SELECT id, COUNT(*) AS n FROM items GROUP BY id ORDER BY id INTO CURSOR grouped
     Assert.Equal(3, RuntimeState.Tally)
     Assert.Equal(1, (INT)FieldGet(2))
-    Assert.ThrowsAny<Exception>({ => __SqlSelectCursor("SELECT id FROM missing_source INTO CURSOR grouped") })
+    Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT id FROM missing_source INTO CURSOR grouped") })
     Assert.Equal("GROUPED", Alias():ToUpperInvariant())
     Assert.Equal(3, RuntimeState.Tally)
     SELECT id FROM items WHERE id > 50 INTO CURSOR emptyset
     Assert.Equal(0, RuntimeState.Tally)
-    Assert.ThrowsAny<Exception>({ => __SqlSelectCursor("SELECT id FROM items INTO ARRAY values") })
-    Assert.ThrowsAny<Exception>({ => __SqlSelectCursor("SELECT * FROM missing_source") })
-    Assert.ThrowsAny<Exception>({ => __SqlSelectCursor("SELECT id FROM items INTO TABLE persistent") })
+    Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT id FROM items INTO ARRAY values") })
+    Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT * FROM missing_source") })
+    Assert.ThrowsAny<Exception>({ => __SqlSelectCommon("SELECT id FROM items INTO TABLE persistent") })
     Assert.Equal("EMPTYSET", Alias():ToUpperInvariant())
     Assert.Equal(0, RuntimeState.Tally)
     RETURN

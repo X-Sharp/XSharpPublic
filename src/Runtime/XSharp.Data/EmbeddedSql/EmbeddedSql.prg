@@ -19,12 +19,11 @@ USING System.Text
 USING XSharp.Data.Sql
 
 [NeedsAccessToLocals(FALSE)];
-FUNCTION __SqlSelectCursor(command AS STRING) AS VOID
+FUNCTION __SqlSelectCommon(command AS STRING) AS VOID
     VAR area := SqlWorkAreaScope.Capture()
     VAR tally := RuntimeState.Tally
-    VAR previous := SqlDatabaseAdapter.OpenSourcesOnly
+    USING VAR mode := SqlOpenAliasScope.Enter()
     TRY
-        SqlDatabaseAdapter.OpenSourcesOnly := TRUE
         VAR context := SqlEngine.ParseSqlSelect(command)
         IF !String.IsNullOrEmpty(context:TargetArray) .OR. !String.IsNullOrEmpty(context:TargetTable)
             THROW Error{"Shared SELECT only supports cursor results"}
@@ -34,13 +33,54 @@ FUNCTION __SqlSelectCursor(command AS STRING) AS VOID
         RuntimeState.Tally := tally
         area:Restore()
         THROW
-    FINALLY
-        SqlDatabaseAdapter.OpenSourcesOnly := previous
     END TRY
     RETURN
 
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlUpdateCommon(command AS STRING) AS LOGIC
+    USING VAR mode := SqlOpenAliasScope.Enter()
+    RETURN SqlEngine.ExecuteUpdate(command)
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlDeleteCommon(command AS STRING) AS LOGIC
+    USING VAR mode := SqlOpenAliasScope.Enter()
+    RETURN SqlEngine.ExecuteDelete(command)
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlInsertValuesCommon(target AS STRING, fields AS STRING[], values AS USUAL[]) AS LOGIC
+    USING VAR mode := SqlOpenAliasScope.Enter()
+    RETURN SqlEngine.InsertValues(SqlEngine.ResolveName(target), fields, values)
+
+[NeedsAccessToLocals(FALSE)];
+FUNCTION __SqlInsertSelectCommon(target AS STRING, fields AS STRING[], query AS STRING) AS LOGIC
+    USING VAR mode := SqlOpenAliasScope.Enter()
+    LOCAL tally := -1 AS LONG
+    RETURN SqlEngine.InsertSelect(SqlEngine.ResolveName(target), fields, query, REF tally)
+
 BEGIN NAMESPACE XSharp.Data.Sql
+
+INTERNAL STRUCTURE SqlOpenAliasScope IMPLEMENTS IDisposable
+    PRIVATE previous AS LOGIC
+
+    INTERNAL STATIC METHOD Enter() AS SqlOpenAliasScope
+        VAR scope := SqlOpenAliasScope{}
+        scope:previous := SqlDatabaseAdapter.OpenSourcesOnly
+        SqlDatabaseAdapter.OpenSourcesOnly := TRUE
+        RETURN scope
+
+    PUBLIC METHOD Dispose() AS VOID
+        SqlDatabaseAdapter.OpenSourcesOnly := SELF:previous
+        RETURN
+END STRUCTURE
+
 INTERNAL PARTIAL STATIC CLASS SqlEngine
+    INTERNAL STATIC METHOD ResolveName(nameSource AS STRING) AS STRING
+        VAR parser := SQLParser.FromCommand(nameSource)
+        IF !parser:ParseCommandName(OUT VAR name)
+            THROW Error{"Invalid SQL name: " + nameSource + ". " + parser:Error}
+        ENDIF
+        RETURN name
+
     INTERNAL STATIC METHOD SelectCursor(oContext AS FoxSelectContext) AS VOID
         SqlEngine.ExecuteSelect(oContext)
         LOCAL finalAlias := IIF(String.IsNullOrEmpty(oContext:TargetCursor), ;

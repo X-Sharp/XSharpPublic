@@ -94,6 +94,9 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
         IF rdd != NULL
             SqlWorkarea.SelectAreaFast(rdd:Area)
         ELSE
+            IF XSharp.Data.Sql.SqlDatabaseAdapter.OpenSourcesOnly
+                RETURN FALSE
+            ENDIF
             LOCAL openPath := tableName AS STRING
             VAR activeDbc := DbcManager.ActiveDatabase
             IF activeDbc != NULL_OBJECT

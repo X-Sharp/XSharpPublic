@@ -19,11 +19,7 @@ USING System.Linq
 USING System.Text
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlResolveName(nameSource AS STRING) AS STRING
-    VAR parser := SQLParser.FromCommand(nameSource)
-    IF !parser:ParseCommandName(OUT VAR name)
-        THROW Error{"Invalid SQL name: " + nameSource + ". " + parser:Error}
-    ENDIF
-    RETURN name
+    RETURN SqlEngine.ResolveName(nameSource)
 
 FUNCTION __SqlResolveDbcInsertTarget(databaseName AS STRING, tableName AS STRING) AS STRING
     USING VAR areaScope := SqlWorkAreaScope.Capture()
@@ -75,19 +71,27 @@ FUNCTION __SqlDropView(sView AS STRING) AS LOGIC
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlUpdate(sCommand AS STRING) AS LOGIC
-    VAR parser := SQLParser.FromCommand(sCommand)
-    IF !parser:ParseUpdateStatement(OUT VAR updateContext)
-        THROW Error{"Could not parse UPDATE command: " + parser:Error}
-    ENDIF
-    RETURN FoxEmbeddedSQL.ExecuteUpdate(updateContext)
+    VAR previous := _TALLY
+    TRY
+        VAR result := SqlEngine.ExecuteUpdate(sCommand)
+        _TALLY := RuntimeState.Tally
+        RETURN result
+    CATCH
+        _TALLY := previous
+        THROW
+    END TRY
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlDelete(sCommand AS STRING) AS LOGIC
-    VAR parser := SQLParser.FromCommand(sCommand)
-    IF !parser:ParseDeleteStatement(OUT VAR deleteContext)
-        THROW Error{"Could not parse DELETE command: " + parser:Error}
-    ENDIF
-    RETURN FoxEmbeddedSQL.ExecuteDelete(deleteContext)
+    VAR previous := _TALLY
+    TRY
+        VAR result := SqlEngine.ExecuteDelete(sCommand)
+        _TALLY := RuntimeState.Tally
+        RETURN result
+    CATCH
+        _TALLY := previous
+        THROW
+    END TRY
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlAlterTable(sCommand as STRING) AS LOGIC

@@ -2,7 +2,6 @@
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
 
-USING XSharp.Data.Sql
 USING System.Collections.Generic
 USING XSharp.Data
 USING XSharp.Data.Query
@@ -12,28 +11,7 @@ USING XSharp.RDD
 USING XSharp.RDD.Support
 USING XSharp.RDD.Enums
 
-BEGIN NAMESPACE XSharp.VFP
-
-// _TALLY can be assigned independently of the session's last command count.
-INTERNAL STRUCTURE SqlDmlTally IMPLEMENTS System.IDisposable
-    PRIVATE sessionCount AS LONG
-    PRIVATE foxCount AS LONG
-
-    INTERNAL STATIC METHOD Capture() AS SqlDmlTally
-        VAR saved := SqlDmlTally{}
-        saved:sessionCount := RuntimeState.Tally
-        saved:foxCount := _TALLY
-        RETURN saved
-
-    INTERNAL METHOD Restore() AS VOID
-        RuntimeState.Tally := SELF:sessionCount
-        _TALLY := SELF:foxCount
-        RETURN
-
-    PUBLIC METHOD Dispose() AS VOID
-        SELF:Restore()
-        RETURN
-END STRUCTURE
+BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlDmlTargetInfo
     INTERNAL TargetAlias AS STRING
@@ -66,7 +44,7 @@ INTERNAL CLASS SqlDmlSources
     INTERNAL OuterState AS SqlOuterJoinRuntimeState
 END CLASS
 
-PARTIAL STATIC CLASS FoxEmbeddedSQL
+INTERNAL PARTIAL STATIC CLASS SqlEngine
 
     PRIVATE STATIC METHOD GetDmlSourceAlias(sourceContext AS FoxSelectContext, sourceIndex AS INT) AS STRING
         IF sourceContext:SourceAliases != NULL .AND. sourceIndex < sourceContext:SourceAliases:Count .AND. ;
@@ -132,11 +110,12 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
         sourceRows := List<LONG[]>{}
 
-        IF !SqlDatabaseAdapter.OpenTable(targetInfo:TargetArea, FALSE, OUT VAR actualTarget)
+        targetInfo:Target := OpenWriteTarget(targetInfo:TargetArea, commandName)
+        IF targetInfo:Target == NULL
             THROW Error{"Could not open " + commandName + " target table: " + targetInfo:TargetArea}
         ENDIF
+        VAR actualTarget := targetInfo:Target:Alias
         targetInfo:TargetArea := actualTarget
-        targetInfo:Target := SqlWorkarea.GetRddRequired(actualTarget, commandName)
         aliases[targetInfo:TargetAlias] := actualTarget
 
         IF sourceContext == NULL
@@ -343,15 +322,45 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
         ENDDO
         RETURN FALSE
 
+    INTERNAL STATIC METHOD OpenWriteTarget(name AS STRING, commandName AS STRING) AS IRdd
+        IF !SqlDatabaseAdapter.OpenTable(name, FALSE, OUT VAR actual)
+            IF SqlDatabaseAdapter.OpenSourcesOnly
+                THROW Error{"Missing " + commandName + " target"}
+            ENDIF
+            RETURN NULL
+        ENDIF
+        VAR target := SqlWorkarea.GetRddRequired(actual, commandName)
+        IF SqlDatabaseAdapter.OpenSourcesOnly
+            SWITCH target:Driver:ToUpperInvariant()
+            CASE "DBF"
+            CASE "DBFNTX"
+            CASE "DBFCDX"
+            CASE "DBFVFP"
+                IF (LOGIC)target:Info(DBI_ISREADONLY, NULL)
+                    THROW Error{"Read-only SQL target: " + name}
+                ENDIF
+            OTHERWISE
+                THROW Error{"Unsupported SQL target driver: " + target:Driver}
+            END SWITCH
+        ENDIF
+        RETURN target
+
     // SQL acquires only the current row. An exclusive record lock would
     // release other locks that belong to the caller.
     PRIVATE STATIC METHOD WriteDmlRecord(rdd AS IRdd, assignments AS System.Action) AS VOID
-        IF !(rdd IS IDbWriteRules VAR rules)
-            IF assignments != NULL
-                __VfpEditRow(assignments)
-            ELSEIF !__DbDelete()
-                SqlWorkarea.ThrowRddError("DELETE", rdd:Alias)
-            ENDIF
+        VAR rules := rdd ASTYPE IDbWriteRules
+        IF rules == NULL .AND. !SqlDatabaseAdapter.OpenSourcesOnly
+            // Preserve FoxPro's procedural callbacks for legacy drivers.
+            DbAutoLock()
+            TRY
+                IF assignments != NULL
+                    assignments()
+                ELSEIF !DbDelete()
+                    SqlWorkarea.ThrowRddError("DELETE", rdd:Alias)
+                ENDIF
+            FINALLY
+                DbAutoUnLock()
+            END TRY
             RETURN
         ENDIF
         VAR record := rdd:RecNo
@@ -374,6 +383,11 @@ PARTIAL STATIC CLASS FoxEmbeddedSQL
             IF assignments == NULL
                 IF !rdd:Delete() .OR. !rdd:GoCold()
                     SqlWorkarea.ThrowRddError("DELETE", rdd:Alias)
+                ENDIF
+            ELSEIF rules == NULL
+                assignments()
+                IF !rdd:GoCold()
+                    SqlWorkarea.ThrowRddError("UPDATE", rdd:Alias)
                 ENDIF
             ELSEIF !rules:EditRecord(assignments)
                 SqlWorkarea.ThrowRddError("UPDATE", rdd:Alias)

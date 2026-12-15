@@ -91,16 +91,27 @@ FUNCTION CheckCursorDriver(driver AS STRING) AS VOID
     VAR cursorPath := (STRING)DbInfo(DBI_FULLPATH)
     DbCloseArea()
     Assert.False(File.Exists(cursorPath))
-    SELECT * FROM secondcur INTO CURSOR editable READWRITE
+    SELECT * FROM secondcur INTO CURSOR QUERYRESULT READWRITE
     Assert.Equal("DBFVFP", RuntimeState.Workareas:CurrentWorkarea:Driver)
     Assert.False((LOGIC)DbInfo(DBI_ISREADONLY))
+    FieldPut(1, 42)
     SELECT id, qty FROM secondcur
-    Assert.Equal("QUERYRESULT", Alias():ToUpperInvariant())
+    Assert.Equal("QUERY", Alias():ToUpperInvariant())
     Assert.Equal("DBFVFP", RuntimeState.Workareas:CurrentWorkarea:Driver)
+    Assert.True((LOGIC)DbInfo(DBI_ISREADONLY))
+    Assert.Equal(1, (INT)FieldGet(1))
+    cursorPath := (STRING)DbInfo(DBI_FULLPATH)
     LOCAL result := {} AS ARRAY
     SELECT id FROM secondcur INTO ARRAY result
     Assert.Equal(1, (INT)result[1])
+    Assert.Equal("QUERY", Alias():ToUpperInvariant())
     INSERT INTO firstcur SELECT id FROM secondcur
+    SELECT Query
+    Assert.Equal(cursorPath, (STRING)DbInfo(DBI_FULLPATH))
+    DbCloseArea()
+    Assert.False(File.Exists(cursorPath))
+    SELECT QueryResult
+    Assert.Equal(42, (INT)FieldGet(1))
     IF driver == "DBFFPT"
         Assert.ThrowsAny<Exception>({ =>
             CREATE TABLE invalid (id N(8))

@@ -413,11 +413,60 @@ In a VFP 9 check, a successful SELECT into a cursor left the automatically opene
 
 ## Default SELECT cursor alias and TOP extensions
 
-When a `SELECT` omits an `INTO` clause, X# writes results to a read-write cursor named `QUERYRESULT` instead of opening VFP 9's interactive browse/read-only `Query` cursor. This behavior is retained for X# compatibility.
+In all six dialects, `SELECT` without an `INTO` clause leaves a read-only temporary cursor named `QUERY` selected, even for an empty result. This matches the alias and access mode observed in Visual FoxPro 9.0.7423. X# does not open an interactive Browse window.
+
+A subsequent implicit SELECT replaces the alias `QUERY` in its existing work area. If `QUERY` is a source, X# reads it before replacing it. Replacement discards a temporary cursor's contents or closes an open table and releases its locks. The persistent table file remains intact. Specify a different destination to keep the existing alias open.
+
+Applications that relied on the previous writable `QUERYRESULT` cursor can request it explicitly.
+
+```foxpro
+SELECT * FROM Customers INTO CURSOR QUERYRESULT READWRITE
+```
 
 X# also allows `TOP n` / `TOP n PERCENT` without an `ORDER BY` clause (taking rows in scan order) and allows per-branch `TOP` clauses inside `UNION` queries as intentional extensions beyond VFP 9's stricter syntax rules.
 
 X# also accepts expressions in `GROUP BY` and `ORDER BY`, including `ORDER BY` expressions that are not in the SELECT list. Visual FoxPro 9.0 rejects them (errors 1806 and 1808) and accepts only result columns, by name, alias or position.
+
+## Filtered SELECT cursors and result materialization
+
+For a single-table query, Visual FoxPro can open a second, read-only work area on the source DBF and apply a filter there. The result has its own alias and record pointer. Edits and appended rows in the source can become visible when the result is read again. An edit can also move a row into or out of the filtered result.
+
+X# currently materializes every SELECT result cursor. It copies the rows into a separate cursor, so later source changes leave the result unchanged. Copying large results takes time and temporary storage. Support for filtered cursors is pending.
+
+| Query | Visual FoxPro 9 | X# |
+|---|---|---|
+| `SELECT * FROM src` | Read-only `QUERY`, can share the source DBF | Read-only copy in `QUERY` |
+| `SELECT * FROM src INTO CURSOR res` | Read-only, can share the source DBF | Read-only copy |
+| `SELECT * FROM src INTO CURSOR res NOFILTER` | Read-only copy | Read-only copy |
+| `SELECT * FROM src INTO CURSOR res READWRITE` | Writable copy | Writable copy |
+| `SELECT * FROM src ORDER BY pk DESC INTO CURSOR res` | Read-only copy in the tested case | Read-only copy |
+
+Use `NOFILTER` when you need a read-only copy in both runtimes. In VFP, comparing `DBF()` for the two aliases shows whether they share the same file.
+
+```foxpro
+SET DELETED OFF
+CREATE CURSOR src (pk I, amt I)
+INSERT INTO src VALUES (1, 10)
+INSERT INTO src VALUES (2, 20)
+SELECT * FROM src INTO CURSOR res
+SELECT * FROM src INTO CURSOR snap NOFILTER
+
+GO TOP IN src
+REPLACE amt WITH 99 IN src
+INSERT INTO src VALUES (3, 30)
+GO TOP IN res
+GO TOP IN snap
+? DBF("src") == DBF("res"), res.amt, RECCOUNT("res")
+? DBF("src") == DBF("snap"), snap.amt, RECCOUNT("snap")
+```
+
+Each line shows whether the DBF is shared, the first value of `amt` and the row count. Expect `.T. 99 3` for `res` and `.F. 10 2` for `snap` in VFP 9.0.7423. In X#, both cursors retained the original two rows with `amt = 10` in the first row, with SQL optimizations on or off.
+
+The following VFP 9.0.7423 observations held with `SET OPTIMIZE` both ON and OFF. Other queries and indexes can lead to different choices.
+
+- With `SET DELETED OFF`, a simple `SELECT *` shared the unindexed source DBF.
+- With `SET DELETED ON`, the same query produced a copy. Adding an index on `DELETED()` allowed VFP to share the DBF again.
+- With `SET DELETED OFF` and an index on `amt`, `WHERE amt > 15` produced a filtered cursor containing only key 2. We changed the amounts to 99 for key 1 and 3 for key 2, then appended `(3, 30)`. A new scan returned keys 1 and 3. Without the index, VFP made a copy that still contained only key 2.
 
 ## Unsupported SELECT output, display, and buffering options
 

@@ -114,21 +114,20 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
         RETURN name
 
-    INTERNAL STATIC METHOD SelectCursor(oContext AS FoxSelectContext) AS VOID
-        SqlEngine.ExecuteSelect(oContext)
-        LOCAL finalAlias := IIF(String.IsNullOrEmpty(oContext:TargetCursor), ;
-            "QUERYRESULT", AllTrim(oContext:TargetCursor)) AS STRING
-        IF !String.IsNullOrEmpty(oContext:TargetCursor) .AND. !oContext:TargetCursorReadWrite
-            VAR cursorRdd := SqlWorkarea.GetRddRequired(finalAlias, "SELECT read-only cursor")
-            VAR cursorSchema := SqlEngine.ReadSqlSchema(cursorRdd)
-            SqlDatabaseAdapter.ReopenCursorReadOnly(finalAlias, cursorSchema)
+    PRIVATE STATIC METHOD SelectResultAlias(context AS FoxSelectContext) AS STRING
+        VAR target := AllTrim(context:TargetCursor)
+        RETURN IIF(String.IsNullOrEmpty(target), "QUERY", target)
+
+    INTERNAL STATIC METHOD SelectCursor(context AS FoxSelectContext) AS VOID
+        ExecuteSelect(context, NULL)
+        VAR resultAlias := SelectResultAlias(context)
+        VAR result := SqlWorkarea.GetRddRequired(resultAlias, "SELECT result cursor")
+        IF !context:TargetCursorReadWrite
+            result := SqlDatabaseAdapter.ReopenCursorReadOnly(resultAlias, ReadSqlSchema(result))
         ENDIF
-        VAR finalRdd := SqlWorkarea.TryGetRdd(finalAlias)
-        IF finalRdd != NULL
-            SqlWorkarea.SelectAreaFast(finalRdd:Area)
-            finalRdd:Info(DBI_ISTEMPORARY, TRUE)
-            SqlWorkarea.GoTopChecked(finalRdd)
-        ENDIF
+        SqlWorkarea.SelectAreaFast(result:Area)
+        result:Info(DBI_ISTEMPORARY, TRUE)
+        SqlWorkarea.GoTopChecked(result)
         RETURN
 
     INTERNAL STATIC METHOD CompileCheckPredicate(source AS STRING) AS Func<OBJECT>

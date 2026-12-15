@@ -18,7 +18,7 @@ FUNCTION ProcessInvoices(minimum AS INT) AS VOID
 
 ## Command behavior
 
-- SELECT creates temporary DBFVFP cursors. Use `INTO CURSOR name READWRITE` for a writable cursor or omit the destination to select QUERYRESULT.
+- SELECT without a destination leaves the read-only temporary cursor `QUERY` selected. Use `INTO CURSOR name READWRITE` for a writable result. To retain the previous name and write access, specify `INTO CURSOR QUERYRESULT READWRITE`.
 - SELECT INTO ARRAY returns an X# ARRAY. One column produces a flat list of values. Multiple columns produce an array of rows. A nonempty result updates an existing array in place or creates a memory variable if the name is unresolved. Empty results leave the target untouched.
 - INSERT FROM ARRAY treats a flat array as one record and nested arrays as rows. Wrap each value of a single-column SELECT result in its own row before reinserting it. INSERT FROM NAME matches object members to fields. INSERT FROM MEMVAR reads matching variables, preferring field aliases over physical names.
 - INSERT accepts an optional column list. VALUES expressions compile in the caller's dialect. Use `NIL` for a null value in a nullable field. INSERT SELECT reads the source before appending, including when source and target are the same table.
@@ -69,9 +69,10 @@ The parser also recognizes the following scalar calls. Their availability and be
 ## Cursors and free tables
 
 - CREATE CURSOR creates a writable temporary DBFVFP cursor. An existing alias can be replaced only if it is a writable temporary DBFVFP cursor.
-- All SQL cursors use DBFVFP, including QUERYRESULT, read-only and writable SELECT cursors, and intermediate results. They retain SQL NULL support and automatic cleanup even if the default RDD cannot create persistent SQL tables.
+- All SQL cursors use DBFVFP, including `QUERY`, named SELECT cursors and intermediate results. They retain SQL NULL support and automatic cleanup even if the default RDD cannot create persistent SQL tables.
+- An implicit SELECT replaces any existing `QUERY` alias after reading it if used as a source. This discards a temporary cursor or closes a persistent table and releases its locks. The table file remains intact. Use a different `INTO CURSOR` name to preserve the open alias.
 - CREATE CURSOR and CREATE TABLE accept FROM ARRAY with nested rows of field name, type, width and decimals. A fifth element supplies a field alias and a sixth supplies numeric field flags, as in DbStruct(). FoxPro AFIELDS() metadata requires the FoxPro dialect.
-- ALTER TABLE accepts writable temporary DBFVFP cursors and free VFP-format tables. DROP TABLE accepts only free VFP-format tables. Both require open aliases. Changing a schema or replacing a cursor requires a single open handle with no file, record or explicit header locks. Opening a legacy DBF with DBFVFP does not convert it.
+- ALTER TABLE accepts writable temporary DBFVFP cursors and free VFP-format tables. DROP TABLE accepts only free VFP-format tables. Both require open aliases. Schema changes and CREATE CURSOR replacements require a single open handle with no file, record or explicit header locks. Opening a legacy DBF with DBFVFP does not convert it.
 - Temporary cursors support DEFAULT and CHECK. The first CHECK declaration installs the SQL predicate compiler in `DbRuleEvaluation.CompilePredicate` if the hook is empty. Later DBFVFP checks in the process use that compiler too. An application-supplied compiler stays in place.
 
 ### Persistent table output

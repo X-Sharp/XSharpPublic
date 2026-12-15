@@ -123,7 +123,7 @@ FUNCTION TestSelectFunctionality() AS VOID
        groupedStruct[3][2]:ToString():Trim():ToUpperInvariant() != "N"
         THROW Exception{"Aggregate aliases and numeric DBF field types should be preserved"}
     ENDIF
-    USE IN QUERYRESULT
+    USE IN QUERY
 
     SELECT Age, SUM(Id) / COUNT(*) + Age AS Adjusted ;
         FROM test_select_table GROUP BY Age HAVING COUNT(*) > 1 ORDER BY Adjusted
@@ -138,7 +138,7 @@ FUNCTION TestSelectFunctionality() AS VOID
        aggregateStruct[2][2] != "C" .OR. aggregateStruct[3][2] != "C" .OR. aggregateStruct[4][2] != "N"
         THROW Exception{"Implicit aggregate columns should retain aggregate result types"}
     ENDIF
-    USE IN QUERYRESULT
+    USE IN QUERY
 
     LOCAL rejectedAggregateQuery := FALSE AS LOGIC
     TRY
@@ -850,6 +850,92 @@ FUNCTION TestSelectIntoTable() AS VOID
         ENDIF
         SetSafety(previousSafety)
     END TRY
+    RETURN
+
+FUNCTION CheckImplicitSelectResult(expected AS INT) AS VOID
+    Xunit.Assert.Equal("QUERY", Alias())
+    Xunit.Assert.True((LOGIC)DbInfo(DBI_READONLY))
+    Xunit.Assert.True((LOGIC)DbInfo(DBI_ISTEMPORARY))
+    Xunit.Assert.Equal(expected, (INT)RecCount())
+    Xunit.Assert.Equal(expected, (INT)_TALLY)
+    Xunit.Assert.Equal(expected, RuntimeState.Tally)
+    Xunit.Assert.Equal(1, (INT)RecNo())
+    Xunit.Assert.Equal(expected == 0, Eof())
+    RETURN
+
+FUNCTION TestImplicitSelectCursor() AS VOID
+    CREATE CURSOR implicit_src (Id I)
+    INSERT INTO implicit_src VALUES (1)
+    INSERT INTO implicit_src VALUES (2)
+    SELECT * FROM implicit_src
+    CheckImplicitSelectResult(2)
+    Xunit.Assert.False(Used("QUERYRESULT"))
+    VAR firstPath := (STRING)DbInfo(DBI_FULLPATH)
+    VAR denied := Xunit.Assert.ThrowsAny<XSharp.Error>({ =>
+        REPLACE Id WITH 9
+    })
+    Xunit.Assert.True(denied:Gencode == XSharp.Gencode.EG_READONLY)
+    Xunit.Assert.Equal(1, (INT)FieldGet(1))
+
+    SELECT Id FROM implicit_src WHERE Id < 0
+    CheckImplicitSelectResult(0)
+    Xunit.Assert.False(System.IO.File.Exists(firstPath))
+
+    SELECT a.Id FROM implicit_src a LEFT JOIN implicit_src b ON a.Id = b.Id WHERE a.Id = 2
+    CheckImplicitSelectResult(1)
+    Xunit.Assert.Equal(2, (INT)FieldGet(1))
+
+    SELECT Id FROM implicit_src UNION ALL SELECT Id FROM implicit_src
+    CheckImplicitSelectResult(4)
+    VAR parsed := FoxEmbeddedSQL.ParseSqlSelect("SELECT COUNT(*) AS hits FROM implicit_src WHERE Id IN (SELECT Id FROM implicit_src)")
+    FOR VAR pass := 1 TO 2
+        FoxEmbeddedSQL.ExecuteSelect(parsed)
+        CheckImplicitSelectResult(1)
+        Xunit.Assert.Equal(pass + 1, (INT)FieldGet(1))
+        Xunit.Assert.True(String.IsNullOrEmpty(parsed:TargetCursor))
+        IF pass == 1
+            INSERT INTO implicit_src VALUES (3)
+        ENDIF
+    NEXT
+    VAR lastPath := (STRING)DbInfo(DBI_FULLPATH)
+    USE IN QUERY
+    Xunit.Assert.False(System.IO.File.Exists(lastPath))
+    RETURN
+
+FUNCTION TestImplicitSelectReplacement() AS VOID
+    CREATE CURSOR implicit_src (Id I)
+    INSERT INTO implicit_src VALUES (7)
+    SELECT * FROM implicit_src INTO CURSOR QUERYRESULT READWRITE
+    REPLACE Id WITH 99
+    CREATE CURSOR Query (OldId I)
+    INSERT INTO Query VALUES (1)
+    VAR oldArea := VoDbGetSelect()
+    VAR oldPath := (STRING)DbInfo(DBI_FULLPATH)
+
+    SELECT * FROM implicit_src
+    CheckImplicitSelectResult(1)
+    Xunit.Assert.Equal(oldArea, VoDbGetSelect())
+    Xunit.Assert.False(System.IO.File.Exists(oldPath))
+    Xunit.Assert.Equal(7, (INT)FieldGet(1))
+    SELECT Id + 1 AS NextId FROM Query
+    CheckImplicitSelectResult(1)
+    Xunit.Assert.Equal(oldArea, VoDbGetSelect())
+    Xunit.Assert.Equal(8, (INT)FieldGet(1))
+
+    SELECT implicit_src
+    _TALLY := 17
+    Xunit.Assert.ThrowsAny<Exception>({ =>
+        SELECT implicit_src.MissingColumn FROM implicit_src
+    })
+    Xunit.Assert.Equal("IMPLICIT_SRC", Alias())
+    Xunit.Assert.Equal(17, (INT)_TALLY)
+    Xunit.Assert.Equal(1, RuntimeState.Tally)
+    SELECT Query
+    Xunit.Assert.Equal(oldArea, VoDbGetSelect())
+    Xunit.Assert.Equal(8, (INT)FieldGet(1))
+    SELECT QUERYRESULT
+    Xunit.Assert.False((LOGIC)DbInfo(DBI_READONLY))
+    Xunit.Assert.Equal(99, (INT)FieldGet(1))
     RETURN
 
 FUNCTION TestSelectCursorOptions() AS VOID
@@ -3266,7 +3352,7 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     IF scalarProjectionStruct[1][2]:ToString():Trim():ToUpperInvariant() != "C"
         THROW Exception{"Character scalar projection should preserve the subquery field type"}
     ENDIF
-    USE IN QUERYRESULT
+    USE IN QUERY
 
     SELECT (SELECT c.Id FROM nested_empty c) AS MissingValue FROM nested_parent p WHERE p.Id = 1
     VerifyTable(1, "Empty scalar projection should produce NULL", FALSE, {{NULL}})
@@ -3275,7 +3361,7 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
        ((LONG)emptyScalarProjectionStruct[1][6] & (LONG)DBFFieldFlags.Nullable) == 0
         THROW Exception{"Empty scalar projection should retain numeric type and allow NULL"}
     ENDIF
-    USE IN QUERYRESULT
+    USE IN QUERY
 
     SELECT p.Id + (SELECT c.Id FROM nested_child c WHERE c.Label = "four") AS Total ;
         FROM nested_parent p WHERE p.Id <= 2 ORDER BY p.Id
@@ -3393,7 +3479,7 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     CATCH ex AS Exception
         scalarRowsRejected := ex:Message:Contains("more than one record")
     END TRY
-    IF !scalarRowsRejected .OR. VoDbGetSelect() != scalarCallerArea .OR. Used("QUERYRESULT")
+    IF !scalarRowsRejected .OR. VoDbGetSelect() != scalarCallerArea .OR. Used("QUERY")
         THROW Exception{"Scalar subquery should reject duplicate rows and restore workarea and result state"}
     ENDIF
     LOCAL scalarColumnsRejected := FALSE AS LOGIC
@@ -3671,7 +3757,7 @@ FUNCTION TestNestedSubqueryFunctionality() AS VOID
     CATCH AS Exception
         failureRejected := TRUE
     END TRY
-    IF !failureRejected .OR. VoDbGetSelect() != callerArea .OR. Used("QUERYRESULT")
+    IF !failureRejected .OR. VoDbGetSelect() != callerArea .OR. Used("QUERY")
         THROW Exception{"Failed inner SELECT should restore the workarea and close its result"}
     ENDIF
 

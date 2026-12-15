@@ -2,6 +2,7 @@
 // Tests for CodeConverter: IsContinuedLine (";" followed by an && comment) and VFP declaration types
 
 USING System
+USING System.Collections.Generic
 USING Microsoft.VisualStudio.TestTools.UnitTesting
 USING VFPXPorterLib
 
@@ -57,6 +58,40 @@ BEGIN NAMESPACE VFPXPorterTest
             StringAssert.Contains( result, "lparameters tcAlias AS USUAL ;  && the alias" )
             StringAssert.Contains( result, ", tnCols AS USUAL" )
             StringAssert.Contains( result, "x = y as integer" )
+
+        [TestMethod];
+        METHOD CommentEndingWithSemicolon() AS VOID
+            // In VFP 9 the line after a comment ending with ';' is part of the comment
+            Assert.IsTrue( CodeConverter.CommentEndsWithSemicolon( "IF x = 1 && AND ;" ) )
+            Assert.IsTrue( CodeConverter.CommentEndsWithSemicolon( "y = 5 && comment;   " ) )
+            Assert.IsTrue( CodeConverter.CommentEndsWithSemicolon( "* star comment ;" ) )
+            Assert.IsTrue( CodeConverter.CommentEndsWithSemicolon( "  && b ;" ) )
+            Assert.IsFalse( CodeConverter.CommentEndsWithSemicolon( "y = 5 && a;b" ) )
+            Assert.IsFalse( CodeConverter.CommentEndsWithSemicolon( "x = a + ; && comment;" ), "the statement continues" )
+            Assert.IsFalse( CodeConverter.CommentEndsWithSemicolon( e"x = \"a && b ;\"" ), "&& in a string" )
+            Assert.IsFalse( CodeConverter.CommentEndsWithSemicolon( "  * b ;", TRUE ), "a multiplication on a continued line" )
+
+        [TestMethod];
+        METHOD LineAfterCommentEndingWithSemicolon() AS VOID
+            VAR lines := List<STRING>{ <STRING>{ ;
+                "IF VARTYPE(m.toListener) = " + e"\"O\"" + " && AND ;", ;
+                e"\t(NOT m.toListener.IsSuccessor)", ;
+                "y = 5 && a ;", ;
+                "&& b ;", ;
+                "y = 9", ;
+                "x = a + ;", ;
+                "  * b ;", ;
+                "  + c", ;
+                "TEXT TO lc", ;
+                "&& in text ;", ;
+                "not a comment", ;
+                "ENDTEXT" } }
+            Assert.AreEqual( 2, CodeConverter.CommentContinuedComments( lines ) )
+            Assert.AreEqual( e"\t&& (NOT m.toListener.IsSuccessor)", lines[1] )
+            Assert.AreEqual( "&& b ;", lines[3] )
+            Assert.AreEqual( "&& y = 9", lines[4] )
+            Assert.AreEqual( "  + c", lines[7] )
+            Assert.AreEqual( "not a comment", lines[10] )
 
     END CLASS
 

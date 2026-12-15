@@ -87,6 +87,8 @@ BEGIN NAMESPACE VFPXPorterLib
 			// ENDIF
 			SELF:_lineContent:Clear()
 			//
+			// VFP: the line after a comment ending with ";" is part of the comment
+			CodeConverter.CommentContinuedComments( SELF:Source )
 			IF SELF:_expandElif
 				CodeConverter.ExpandElif( SELF:Source )
 			ENDIF
@@ -136,6 +138,8 @@ BEGIN NAMESPACE VFPXPorterLib
 		PUBLIC METHOD ProcessProcedure( sourceCode AS STRING, procedureName AS STRING ) AS VOID
 			SELF:Source := ReadSource(sourceCode)
 			SELF:CheckForProcedureName(procedureName)
+			// VFP: the line after a comment ending with ";" is part of the comment
+			CodeConverter.CommentContinuedComments( SELF:Source )
 			IF SELF:_expandElif
 				CodeConverter.ExpandElif( SELF:Source )
 			ENDIF
@@ -174,6 +178,8 @@ BEGIN NAMESPACE VFPXPorterLib
 		// logic that ProcessEvent uses. Caller sets Source on return.
 		PUBLIC METHOD ProcessMenuCode( sourceCode AS STRING ) AS VOID
 			SELF:Source := ReadSource(sourceCode)
+			// VFP: the line after a comment ending with ";" is part of the comment
+			CodeConverter.CommentContinuedComments( SELF:Source )
 			IF SELF:_expandElif
 				CodeConverter.ExpandElif( SELF:Source )
 			ENDIF
@@ -896,6 +902,83 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			XPorterLogger.Instance:Information( "Abbreviated VFP function " + name + "() changed to " + found + "()" )
 			RETURN found
+
+		/// <summary>
+		/// In VFP a comment ("&&", "*" or NOTE) whose last non-blank character is ';' continues on the next line:
+		/// that line is part of the comment (VFP code uses it to comment out a clause: IF x && AND ;).
+		/// X# ends the comment at the end of the line, so the next line becomes "&& " + the line. Chains are
+		/// followed; lines of TEXT..ENDTEXT blocks are left as they are.
+		/// </summary>
+		/// <returns>The number of lines that were commented out.</returns>
+		PUBLIC STATIC METHOD CommentContinuedComments( lines AS IList<STRING> ) AS INT
+			LOCAL changed := 0 AS INT
+			LOCAL inText := FALSE AS LOGIC
+			FOR VAR i := 0 TO lines:Count - 2
+				VAR line := lines[i]
+				IF String.IsNullOrEmpty( line )
+					LOOP
+				ENDIF
+				VAR trimmed := line:TrimStart()
+				IF inText
+					IF StartsWithKeyword( trimmed, "ENDTEXT" )
+						inText := FALSE
+					ENDIF
+					LOOP
+				ENDIF
+				IF StartsWithKeyword( trimmed, "TEXT" )
+					inText := TRUE
+					LOOP
+				ENDIF
+				// After "x = a ;", a line "* b" is code (a multiplication), not a comment
+				VAR continuesStatement := i > 0 .AND. CodeConverter.IsContinuedLine( lines[i - 1] )
+				IF ! CodeConverter.CommentEndsWithSemicolon( line, continuesStatement )
+					LOOP
+				ENDIF
+				VAR nextLine := lines[i + 1]
+				VAR nextTrimmed := IIF( nextLine == NULL, "", nextLine:TrimStart() )
+				IF nextTrimmed:Length == 0 .OR. CodeConverter.IsCommentLine( nextTrimmed )
+					LOOP
+				ENDIF
+				lines[i + 1] := nextLine:Substring( 0, nextLine:Length - nextTrimmed:Length ) + "&& " + nextTrimmed
+				changed++
+				XPorterLogger.Instance:Information( "Line after a comment ending with ';' is part of the comment in VFP: " + nextTrimmed )
+			NEXT
+			RETURN changed
+
+		// TRUE for a full-line comment: "*", "&&", "//" or NOTE
+		PRIVATE STATIC METHOD IsCommentLine( trimmed AS STRING ) AS LOGIC
+			RETURN trimmed:StartsWith( "*" ) .OR. trimmed:StartsWith( "&&" ) .OR. trimmed:StartsWith( "//" ) .OR. StartsWithKeyword( trimmed, "NOTE" )
+
+		/// <summary>
+		/// TRUE when the line is or ends with a comment ("&&" outside strings, or a full-line "*" / NOTE comment)
+		/// whose last non-blank character is ';'. A statement continued with ';' before its "&&" comment is not one.
+		/// </summary>
+		/// <param name="continuesStatement">TRUE when the line continues the statement of the previous line:
+		/// then a leading "*" is an operator, not a comment.</param>
+		PUBLIC STATIC METHOD CommentEndsWithSemicolon( line AS STRING, continuesStatement := FALSE AS LOGIC ) AS LOGIC
+			IF String.IsNullOrEmpty( line ) .OR. ! line:TrimEnd():EndsWith( ";" )
+				RETURN FALSE
+			ENDIF
+			VAR trimmed := line:TrimStart()
+			IF trimmed:StartsWith( "&&" ) .OR. ( ! continuesStatement .AND. ( trimmed:StartsWith( "*" ) .OR. StartsWithKeyword( trimmed, "NOTE" ) ) )
+				RETURN TRUE
+			ENDIF
+			// An inline comment, unless "&&" is inside a string
+			LOCAL quote := '\0' AS CHAR
+			FOR VAR i := 0 TO line:Length - 2
+				VAR c := line[i]
+				IF quote != '\0'
+					IF c == quote
+						quote := '\0'
+					ENDIF
+				ELSEIF c == '"' .OR. c == '\'' .OR. c == '['
+					quote := IIF( c == '[', ']', c )
+				ELSEIF c == '&' .AND. line[i+1] == '&'
+					// "x = a + ; && comment;" continues the statement: left to IsContinuedLine
+					RETURN ! line:Substring( 0, i ):TrimEnd():EndsWith( ";" )
+				ENDIF
+			NEXT
+			RETURN FALSE
 
 		/// <summary>
 		/// In VFP {} is an empty date; in X# it is an empty array. {} (blanks allowed inside) becomes { / / }.

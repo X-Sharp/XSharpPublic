@@ -167,14 +167,16 @@ namespace XSharp.Syntax.Bridge
 
         /// <summary>
         /// The <c>expressionList</c> of a single line accessor (<c>SET a := x, b := y</c>, <c>ADD ...</c>): keyed by the accessor,
-        /// because the expressions are a separated list without a node of their own.
+        /// because the expressions are a separated list without a node of their own. Also the <c>codeblockExprList</c> of a
+        /// codeblock, lambda or anonymous method, keyed by that expression.
         /// </summary>
         ExpressionList,
 
         /// <summary>
         /// The value inside a literal or a usual type name used as an expression (<c>literalValue</c>, <c>parserLiteralValue</c>,
         /// <c>usualTypeName</c>), and the rule inside the primary of an IIF, a literal array, an anonymous type or a tuple
-        /// (<c>iif</c>, <c>literalArray</c>, <c>anonType</c>, <c>tupleExpr</c>): built from the same node as the primary around it.
+        /// (<c>iif</c>, <c>literalArray</c>, <c>anonType</c>, <c>tupleExpr</c>), and the <c>codeblock</c> or
+        /// <c>anonymousMethodExpression</c> inside its primary: built from the same node as the primary around it.
         /// Also the <c>objectinitializer</c> or <c>collectioninitializer</c> inside an <c>objectOrCollectioninitializer</c>, which
         /// is built from the same initializer node.
         /// </summary>
@@ -199,6 +201,24 @@ namespace XSharp.Syntax.Bridge
         /// is its child.
         /// </summary>
         Initializer,
+
+        /// <summary>
+        /// The <c>codeblockCode</c> of a codeblock, lambda or anonymous method: keyed by that expression, whose body is a slot
+        /// for the expressions and one for the statement block, without a node around them.
+        /// </summary>
+        Code,
+
+        /// <summary>
+        /// The <c>lambdaParameterList</c> of a codeblock or lambda with parameters: keyed by that expression, because the
+        /// parameters are a separated list without a node of their own.
+        /// </summary>
+        LambdaParameters,
+
+        /// <summary>
+        /// The <c>codeblockParamList</c> or <c>explicitAnonymousFunctionParamList</c>, inside the <c>lambdaParameterList</c> of a
+        /// codeblock or lambda or directly in an anonymous method: keyed by that expression.
+        /// </summary>
+        ParameterList,
     }
 
     /// <summary>

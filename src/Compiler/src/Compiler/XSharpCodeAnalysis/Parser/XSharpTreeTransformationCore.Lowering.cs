@@ -1377,6 +1377,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// </summary>
         private static List<IToken> ParameterModifierTokens(XsOrigin mo, XP.ParameterDeclModsContext mods)
         {
+            if (mo.Red<Microsoft.CodeAnalysis.SyntaxNode>() is XS.LambdaParameterSyntax lp)
+            {
+                // a typed parameter of a lambda: no SELF and no attributes
+                return new List<IToken> { mo.Token(lp.AsKeyword) ?? mo.Token(lp.Modifier) };
+            }
             var p = mo.Red<XS.ParameterSyntax>();
             var self = mo.Token(p.SelfKeyword) ?? ((XP.ParameterContext)mods.Parent).ExtensionSelf;
             return ParameterModifierTokens(new[] { mo.Token(p.AsKeyword) }, self, mods.IsParams);
@@ -2716,6 +2721,176 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// the <c>complexInitExpr</c>): built from the same node.
         /// </summary>
         private static XSharpParserRuleContext InitializerContent(XsOrigin o) => o.Own<XSharpParserRuleContext>(XsRole.Node);
+
+        #endregion
+
+        #region Codeblocks, lambdas and anonymous methods
+
+        /// <summary>
+        /// The parts of a codeblock or lambda node: the <c>||</c> (one token) or the two pipes, the <c>=&gt;</c>, the parameter
+        /// list (null without parameters) and the body.
+        /// </summary>
+        private static (IToken Or, IToken P1, IToken P2, IToken Lambda, XP.LambdaParameterListContext ParamList, XP.CodeblockCodeContext Code) CodeblockParts(XsOrigin o)
+        {
+            var paramList = LambdaParameters(o).Count > 0 ? o.Own<XP.LambdaParameterListContext>(XsRole.LambdaParameters) : null;
+            var code = o.Own<XP.CodeblockCodeContext>(XsRole.Code);
+            if (o.Red<XS.ExpressionSyntax>() is XS.CodeblockExpressionSyntax cb)
+            {
+                var open = o.Token(cb.OpenPipeToken);
+                bool isOr = open?.Type == XP.OR;
+                return (isOr ? open : null, isOr ? null : open, o.Token(cb.ClosePipeToken), o.Token(cb.ArrowToken), paramList, code);
+            }
+            return (null, null, null, o.Token(o.Red<XS.LambdaExpressionSyntax>().ArrowToken), paramList, code);
+        }
+
+        /// <summary>Is this a codeblock, not a lambda? A <c>=&gt;</c> makes a lambda, also behind the pipes of a codeblock.</summary>
+        internal static bool IsCodeblock(XP.CodeblockContext context)
+        {
+            if (context.XsOrigin == null)
+            {
+                return context.IsCodeBlock;
+            }
+            return context.XsOrigin.Red<XS.ExpressionSyntax>() is XS.CodeblockExpressionSyntax cb && cb.ArrowToken.Node == null;
+        }
+
+        /// <summary>The parameter nodes of a codeblock, lambda or anonymous method node.</summary>
+        private static Microsoft.CodeAnalysis.SeparatedSyntaxList<XS.LambdaParameterSyntax> LambdaParameters(XsOrigin o)
+        {
+            switch (o.Red<XS.ExpressionSyntax>())
+            {
+                case XS.CodeblockExpressionSyntax cb:
+                    return cb.Parameters;
+                case XS.LambdaExpressionSyntax l:
+                    return l.Parameters;
+                default:
+                    return o.Red<XS.AnonymousMethodExpressionSyntax>().Parameters;
+            }
+        }
+
+        /// <summary>The name and the type (null for an untyped parameter) of the parameters of a codeblock or lambda.</summary>
+        private static List<(XP.IdentifierContext Id, XP.DatatypeContext Type)> CodeblockParameters(XP.CodeblockContext context)
+        {
+            var list = new List<(XP.IdentifierContext, XP.DatatypeContext)>();
+            if (context.XsOrigin != null)
+            {
+                var o = context.XsOrigin;
+                foreach (var p in LambdaParameters(o))
+                {
+                    list.Add((o.Context<XP.IdentifierContext>(p.Identifier), o.ContextOpt<XP.DatatypeContext>(p.Type)));
+                }
+            }
+            else if (context.LambdaParamList?.ImplicitParams != null)
+            {
+                foreach (var id in context.LambdaParamList.ImplicitParams._Ids)
+                {
+                    list.Add((id, null));
+                }
+            }
+            else if (context.LambdaParamList?.ExplicitParams != null)
+            {
+                foreach (var p in context.LambdaParamList.ExplicitParams._Params)
+                {
+                    list.Add((p.Id, p.Type));
+                }
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// The <c>codeblockParamList</c> (names) or <c>explicitAnonymousFunctionParamList</c> (typed) in the parameter list of a
+        /// codeblock or lambda: built from the same node.
+        /// </summary>
+        private static XSharpParserRuleContext LambdaParameterListInner(XsOrigin o) => o.Own<XSharpParserRuleContext>(XsRole.ParameterList);
+
+        /// <summary>The names of an untyped parameter list.</summary>
+        internal static List<XP.IdentifierContext> CodeblockParamIds(XsOrigin o)
+        {
+            var list = new List<XP.IdentifierContext>();
+            foreach (var p in LambdaParameters(o))
+            {
+                list.Add(o.Context<XP.IdentifierContext>(p.Identifier));
+            }
+            return list;
+        }
+
+        /// <summary>The parameters of a typed parameter list.</summary>
+        internal static List<XP.ExplicitAnonymousFunctionParameterContext> ExplicitParams(XsOrigin o)
+        {
+            var list = new List<XP.ExplicitAnonymousFunctionParameterContext>();
+            foreach (var p in LambdaParameters(o))
+            {
+                list.Add(o.Context<XP.ExplicitAnonymousFunctionParameterContext>(p));
+            }
+            return list;
+        }
+
+        /// <summary>The name, the modifiers (registered by their token, <c>AS</c> or <c>REF</c>, ...) and the type of a typed parameter node.</summary>
+        internal static (XP.IdentifierContext Id, XP.ParameterDeclModsContext Mod, XP.DatatypeContext Type) ExplicitParamParts(XsOrigin o)
+        {
+            var p = o.Red<XS.LambdaParameterSyntax>();
+            var mod = o.Token(p.AsKeyword) != null ? p.AsKeyword : p.Modifier;
+            return (o.Context<XP.IdentifierContext>(p.Identifier), o.Context<XP.ParameterDeclModsContext>(mod), o.Context<XP.DatatypeContext>(p.Type));
+        }
+
+        /// <summary>The expressions and the statement block (null without one) of a codeblock, lambda or anonymous method node.</summary>
+        private static (Microsoft.CodeAnalysis.SeparatedSyntaxList<XS.ExpressionSyntax> Expressions, XS.StatementBlockSyntax Block) CodeblockBody(XsOrigin o)
+        {
+            switch (o.Red<XS.ExpressionSyntax>())
+            {
+                case XS.CodeblockExpressionSyntax cb:
+                    return (cb.Expressions, cb.Block);
+                case XS.LambdaExpressionSyntax l:
+                    return (l.Expressions, l.Block);
+                default:
+                    var am = o.Red<XS.AnonymousMethodExpressionSyntax>();
+                    return (am.Expressions, am.Block);
+            }
+        }
+
+        /// <summary>
+        /// The body of a codeblock, lambda or anonymous method node: one expression, a statement block or an expression list; all
+        /// null for an empty body.
+        /// </summary>
+        internal static (XP.ExpressionContext Expr, XP.StatementBlockContext StmtBlk, XP.CodeblockExprListContext ExprList) CodeblockCodeParts(XsOrigin o)
+        {
+            var (exprs, block) = CodeblockBody(o);
+            if (block != null)
+            {
+                return (null, o.Context<XP.StatementBlockContext>(block), null);
+            }
+            if (exprs.Count > 1)
+            {
+                return (null, null, o.Own<XP.CodeblockExprListContext>(XsRole.ExpressionList));
+            }
+            return (exprs.Count == 1 ? o.Context<XP.ExpressionContext>(exprs[0]) : null, null, null);
+        }
+
+        /// <summary>
+        /// The expressions of an expression list body: those in front of the last one, without omitted ones, and the last one,
+        /// which is the value.
+        /// </summary>
+        private static (List<XP.ExpressionContext> Exprs, XP.ExpressionContext ReturnExpr) CodeblockExprListParts(XsOrigin o)
+        {
+            var exprs = CodeblockBody(o).Expressions;
+            var list = new List<XP.ExpressionContext>();
+            for (int i = 0; i < exprs.Count - 1; i++)
+            {
+                if (exprs[i] is not XS.OmittedExpressionSyntax)
+                {
+                    list.Add(o.Context<XP.ExpressionContext>(exprs[i]));
+                }
+            }
+            return (list, o.Context<XP.ExpressionContext>(exprs[exprs.Count - 1]));
+        }
+
+        /// <summary><c>ASYNC</c>, <c>DELEGATE</c>, the parameter list (null without parameters) and the body of an anonymous method node.</summary>
+        private static (IToken Async, IToken Delegate, XP.ExplicitAnonymousFunctionParamListContext ParamList, XP.CodeblockCodeContext Code) AnonymousMethodParts(XsOrigin o)
+        {
+            var am = o.Red<XS.AnonymousMethodExpressionSyntax>();
+            return (o.Token(am.AsyncKeyword), o.Token(am.DelegateKeyword),
+                am.Parameters.Count > 0 ? o.Own<XP.ExplicitAnonymousFunctionParamListContext>(XsRole.ParameterList) : null,
+                o.Own<XP.CodeblockCodeContext>(XsRole.Code));
+        }
 
         #endregion
     }

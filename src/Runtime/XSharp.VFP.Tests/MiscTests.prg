@@ -247,10 +247,11 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             LOCAL cResult AS STRING
 
             #pragma warnings (9073, off) // Deliberately unresolved variable
-            cResult := __VfpVarType({ || SomeNonExistentVariable123 })
+            cResult := VarType(SomeNonExistentVariable123)
             Assert.Equal("U", cResult)
 
-            cResult := __VfpVarType({ || SomeNonExistentVariable123 }, .T.)
+            Assert.Throws<XSharp.Error>({ => @@VarType(SomeNonExistentVariable123) })
+            cResult := VarType(SomeNonExistentVariable123, .T.)
             #pragma warnings (9073, default)
             Assert.Equal("U", cResult)
         END METHOD

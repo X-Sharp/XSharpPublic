@@ -103,7 +103,7 @@ Enable `/memvar+` to reference locals and parameters inside SQL text, including 
 
 With `/memvar+`, any method marked with `NeedsAccessToLocals` can read caller locals and parameters by name. This includes `MemVarGet()` and `MemVarPut()`. Only `NeedsAccessToLocals(TRUE)` writes changes back to the caller. A local takes precedence over a memory variable of the same name. With `/memvar-`, SELECT INTO ARRAY cannot see a same-named local and can create a memory variable instead.
 
-Existing `#include "EmbeddedSql.xh"` directives remain valid. Procedural database commands take precedence over the shared SQL rules. Use `CustomDefs.xh` or later UDCs to override them. Projects using `/nostddefs` can include the SQL header explicitly.
+User `#translate` and `#xtranslate` rules run before SQL commands capture their text. Existing `#include "EmbeddedSql.xh"` directives remain valid. Procedural database commands take precedence over the shared SQL rules. Use `CustomDefs.xh` or later UDCs to override them. Projects using `/nostddefs` can include the SQL header explicitly.
 
 ## Running the tests
 

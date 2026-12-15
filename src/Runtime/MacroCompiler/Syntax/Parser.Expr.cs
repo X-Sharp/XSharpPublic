@@ -352,21 +352,35 @@ namespace XSharp.MacroCompiler
                 return new CtorCallExpr(t, args);
             }
 
-            if (t is IdExpr && La() == TokenType.LPAREN)
+            if (t is IdExpr id && La() == TokenType.LPAREN)
             {
-                switch ((t as IdExpr).Name.ToUpperInvariant())
+                switch (id.Name.ToUpperInvariant())
                 {
+                    case "CAST" when IsFoxFunction(id):
+                        return ParseFoxCast(id);
+                    case "VARTYPE" when IsFoxFunction(id):
+                        {
+                            var args = ParseParenArgList();
+                            if (args.Args.Count is 1 or 2)
+                            {
+                                // Only the first argument is deferred, including references to outer parameters.
+                                var body = new ExprResultStmt(args.Args[0].Expr);
+                                args.Args[0] = new Arg(new CodeblockExpr(id.Token, new Codeblock(null, body)));
+                                id.WithName(XSharpFunctionNames.VfpVarType);
+                            }
+                            return new MethodCallExpr(id, args);
+                        }
                     //case "ALTD":
-                    //    throw Error(Lt(), ErrorCode.NotSupported, (t as IdExpr).Name);
+                    //    throw Error(Lt(), ErrorCode.NotSupported, id.Name);
                     //case "_GETINST":
-                    //    throw Error(Lt(), ErrorCode.NotSupported, (t as IdExpr).Name);
+                    //    throw Error(Lt(), ErrorCode.NotSupported, id.Name);
                     case "CHR":
                     case "_CHR":
                         {
                             var args = ParseParenArgList();
                             Require(args.Args.Count == 1, ErrorCode.BadNumArgs, 1);
                             //return new TypeCast(new NativeTypeExpr(t.Token, TokenType.CHAR), args.Args.First().Expr); // nvk: this should call the runtime Chr()
-                            return new IntrinsicCallExpr(t as IdExpr, args, IntrinsicCallType.Chr);
+                            return new IntrinsicCallExpr(id, args, IntrinsicCallType.Chr);
                         }
                     case "PCALL":
                     case "CCALL":
@@ -383,30 +397,88 @@ namespace XSharp.MacroCompiler
                         {
                             var args = ParseParenArgList();
                             Require(args.Args.Count == 0, ErrorCode.BadNumArgs, 0);
-                            return (t as IdExpr).WithName(XSharpSpecialNames.ClipperArgCount);
+                            return id.WithName(XSharpSpecialNames.ClipperArgCount);
                         }
                     case "PCOUNT":
                         {
                             var args = ParseParenArgList();
                             Require(args.Args.Count == 0, ErrorCode.BadNumArgs, 0);
-                            return (t as IdExpr).WithName(XSharpSpecialNames.ClipperPCount);
+                            return id.WithName(XSharpSpecialNames.ClipperPCount);
                         }
                     case "_GETMPARAM":
                         {
                             var args = ParseParenArgList();
                             Require(args.Args.Count == 1, ErrorCode.BadNumArgs, 1);
-                            return new IntrinsicCallExpr(t as IdExpr, args, IntrinsicCallType.GetMParam);
+                            return new IntrinsicCallExpr(id, args, IntrinsicCallType.GetMParam);
                         }
                     case "_GETFPARAM":
                         {
                             var args = ParseParenArgList();
                             Require(args.Args.Count == 1, ErrorCode.BadNumArgs, 1);
-                            return new IntrinsicCallExpr(t as IdExpr, args, IntrinsicCallType.GetFParam);
+                            return new IntrinsicCallExpr(id, args, IntrinsicCallType.GetFParam);
                         }
                 }
             }
 
             return t;
+        }
+
+        bool IsFoxFunction(IdExpr id) => _options.Dialect == XSharpDialect.FoxPro &&
+            id.Token.Prev?.Type is not (TokenType.COLON or TokenType.DOT) &&
+            !id.Token.SourceText.StartsWith("@@", StringComparison.Ordinal);
+
+        static bool IsFoxCastType(string name) => name.ToUpperInvariant() is
+            "W" or "BLOB" or "C" or "CHAR" or "CHARACTER" or "Y" or "CURRENCY" or
+            "D" or "DATE" or "T" or "DATETIME" or "B" or "DOUBLE" or "F" or "FLOAT" or
+            "G" or "GENERAL" or "I" or "INT" or "INTEGER" or "L" or "LOGICAL" or
+            "M" or "MEMO" or "N" or "NUM" or "NUMERIC" or "Q" or "VARBINARY" or
+            "V" or "VARCHAR";
+
+        Expr ParseFoxCast(IdExpr id)
+        {
+            Require(TokenType.LPAREN);
+            var args = ParseArgList();
+            if (!Expect(TokenType.AS))
+            {
+                // An ordinary call to a function named Cast.
+                Require(Expect(TokenType.RPAREN) || AllowMissingSyntax, ErrorCode.Expected, ")");
+                return new MethodCallExpr(id, args);
+            }
+
+            Require(args.Args.Count == 1 && args.Args[0].Expr is not EmptyExpr &&
+                args.Args[0].RefKind == RefKind.None, ErrorCode.Expected, "expression");
+            Expr type, width = null, decimals = null;
+            if (Expect(TokenType.LPAREN))
+            {
+                type = Require(ParseExpression(), ErrorCode.Expected, "expression");
+                Require(TokenType.RPAREN);
+            }
+            else
+            {
+                var target = Lt();
+                Require(target != null && IsFoxCastType(target.SourceText), ErrorCode.Expected, "CAST type");
+                Consume();
+                type = new LiteralExpr(new Token(target, TokenType.STRING_CONST, "\"" + target.Text + "\""));
+                if (Expect(TokenType.LPAREN))
+                {
+                    width = Require(ParseExpression(), ErrorCode.Expected, "expression");
+                    if (Expect(TokenType.COMMA))
+                        decimals = Require(ParseExpression(), ErrorCode.Expected, "expression");
+                    Require(TokenType.RPAREN);
+                }
+            }
+
+            if (Expect(TokenType.LOGIC_NOT))
+                Require(TokenType.NULL);
+            else
+                Expect(TokenType.NULL);
+            Require(TokenType.RPAREN);
+
+            LiteralExpr Unspecified() => new LiteralExpr(new Token(id.Token, TokenType.INT_CONST, "-1"));
+            args.Args.Add(new Arg(type));
+            args.Args.Add(new Arg(width ?? Unspecified()));
+            args.Args.Add(new Arg(decimals ?? Unspecified()));
+            return new MethodCallExpr(id.WithName(XSharpFunctionNames.FoxCast), args);
         }
 
         internal Expr ParseIntrinsicFunction()

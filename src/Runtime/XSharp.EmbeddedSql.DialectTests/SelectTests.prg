@@ -97,6 +97,20 @@ PUBLIC CLASS SelectTests
         RETURN
 
     [Fact];
+    PUBLIC METHOD FoxExpressionNamesRemainAvailable() AS VOID
+        SELF:RunWithDriver("DBFVFP", { path =>
+            Assert.Equal(12, VarType(Cast(5)))
+            Assert.Throws<XSharp.MacroCompiler.CompilationError>({ => MCompile("CAST(5 AS I)") })
+        })
+        RETURN
+
+    PRIVATE STATIC METHOD Cast(value AS INT) AS INT
+        RETURN value + 1
+
+    PRIVATE STATIC METHOD VarType(value AS INT) AS INT
+        RETURN value * 2
+
+    [Fact];
     PUBLIC METHOD ScalarProjections() AS VOID
         SELF:RunWithDriver("DBFVFP", { path => CheckScalarProjections() })
         RETURN
@@ -162,8 +176,8 @@ END CLASS
 
 FUNCTION CheckResults(minimum AS INT) AS VOID
     LOCAL target := "hits" AS STRING
-    #xtranslate id > minimum => id > 77
-    SELECT id FROM items WHERE id > minimum ORDER BY id DESC INTO CURSOR (target)
+    #xtranslate id > localMinimum => id > minimum
+    SELECT id FROM items WHERE id > localMinimum ORDER BY id DESC INTO CURSOR (target)
     Assert.True(Used(target))
     Assert.Equal(2, RuntimeState.Tally)
     Assert.Equal(3, (INT)FieldGet(1))

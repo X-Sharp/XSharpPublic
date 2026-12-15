@@ -442,6 +442,10 @@ Rebuild direct Currency or DateTime tags created by older X# versions with REIND
 
 ## Dynamic SQL names and macro text
 
+User `#translate` and `#xtranslate` rules apply before SQL commands capture their text. Use matching compiler and header versions. Older FoxPro headers can rewrite `CAST` and `VARTYPE` inside SQL.
+
+The FoxPro compiler and runtime macro compiler recognize `CAST` and `VARTYPE` directly, including in `EVALUATE()`. In FoxPro expressions, `CAST` accepts and ignores `NULL` and `NOT NULL`. SQL enforces these clauses. FoxPro `VARTYPE` defers its first argument so an undefined variable returns `"U"`. Use `@@VarType` for an ordinary function call.
+
 The parser limits nesting and consecutive unary prefixes to 128 and flat operator chains to 512 operators per precedence level. These limits allow long comma-separated lists. SQL macro expansion is bounded to 64 passes and 1,048,576 characters.
 
 Embedded SQL expands `&variable` once the command reaches the SQL runtime. Character variables can supply names or SQL fragments, with an optional dot marking the end of the variable name. Name positions such as `FROM` and `INTO CURSOR` can also evaluate a parenthesized character expression as a single name.

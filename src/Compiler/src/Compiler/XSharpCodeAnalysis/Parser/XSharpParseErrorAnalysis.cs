@@ -402,6 +402,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
+        private static bool IsFoxCastType(string name) => name.ToUpperInvariant() is
+            "W" or "BLOB" or "C" or "CHAR" or "CHARACTER" or "Y" or "CURRENCY" or
+            "D" or "DATE" or "T" or "DATETIME" or "B" or "DOUBLE" or "F" or "FLOAT" or
+            "G" or "GENERAL" or "I" or "INT" or "INTEGER" or "L" or "LOGICAL" or
+            "M" or "MEMO" or "N" or "NUM" or "NUMERIC" or "Q" or "VARBINARY" or
+            "V" or "VARCHAR";
+
+        public override void ExitFoxCastExpression([NotNull] XSharpParser.FoxCastExpressionContext context)
+        {
+            if (context.Type is { TokenIndex: >= 0 } type && !IsFoxCastType(type.Text))
+            {
+                _parseErrors.Add(new ParseErrorData(type, ErrorCode.ERR_UnExpectedExpected, type.Text, "CAST type"));
+            }
+        }
+
         public override void ExitLiteralValue([NotNull] XSharpParser.LiteralValueContext context)
         {
             if (context.Token.Type == XSharpLexer.INCOMPLETE_STRING_CONST)

@@ -235,7 +235,6 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         readonly PPRuleDictionary _cmdRules = new();
         readonly PPRuleDictionary _transRules = new();
         bool _hasCommandrules = false;
-        bool _hasSqlTextRules;
         bool _hasTransrules = false;
         int _rulesApplied = 0;
 #if FULLCOMPILER
@@ -1098,7 +1097,6 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     // COMMAND and XCOMMAND can only match from beginning of line
                     _cmdRules.Add(rule);
                     _hasCommandrules = true;
-                    _hasSqlTextRules |= rule.CapturesEmbeddedSqlText;
                 }
                 else
                 {
@@ -2493,31 +2491,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             line = result;
                         }
                     }
-                    // SQL-text commands capture expressions for the runtime SQL parser.
-                    // Ordinary translations must run after that text is stringized.
-                    if (_hasSqlTextRules && line.Count > 0 &&
-                        doProcessCommands(line, out var sqlResult, sqlTextOnly: true))
+                    if (_hasTransrules && line.Count > 0)
                     {
-                        changed = true;
-                        line = result = sqlResult;
-                    }
-                    else
-                    {
-                        if (_hasTransrules && line.Count > 0)
+                        if (doProcessTranslates(line, out result))
                         {
-                            if (doProcessTranslates(line, out result))
-                            {
-                                changed = true;
-                                line = result;
-                            }
+                            changed = true;
+                            line = result;
                         }
-                        if (_hasCommandrules && line.Count > 0)
+                    }
+                    if (_hasCommandrules && line.Count > 0)
+                    {
+                        if (doProcessCommands(line, out result))
                         {
-                            if (doProcessCommands(line, out result))
-                            {
-                                changed = true;
-                                line = result;
-                            }
+                            changed = true;
+                            line = result;
                         }
                     }
                     if (changed && result != null && result.Count > 0)
@@ -2749,7 +2736,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             result.Add(current);
             return result;
         }
-        private bool doProcessCommands(IList<XSharpToken> line, out IList<XSharpToken> result, bool sqlTextOnly = false)
+        private bool doProcessCommands(IList<XSharpToken> line, out IList<XSharpToken> result)
         {
             Debug.Assert(line?.Count > 0);
             line = stripWs(line);
@@ -2761,7 +2748,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             while (true)
             {
                 var rule = _cmdRules.FindMatchingRule(result, out var matchInfo);
-                if (rule == null || (sqlTextOnly && !rule.CapturesEmbeddedSqlText))
+                if (rule == null)
                 {
                     // nothing to do, so exit. Leave changed the way it is. This does not have to be the first iteration
                     break;
@@ -2781,8 +2768,6 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     result.Clear();
                     return false;
                 }
-                if (sqlTextOnly)
-                    break;
 
                 // the UDC may have introduced a new semi colon and created more than one sub statement
                 // so check to see and then process every statement

@@ -9,8 +9,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSql.DialectTests
 FUNCTION CheckCursorDefinitions() AS VOID
     DbRuleEvaluation.CompilePredicate := NULL
     LOCAL target := "scratch" AS STRING
-    #xtranslate qty I => qty C(5)
-    CREATE CURSOR (target) CODEPAGE = 850 (qty I, note C(10) NULL)
+    #xtranslate qty stockQuantity => qty I
+    CREATE CURSOR (target) CODEPAGE = 850 (qty stockQuantity, note C(10) NULL)
     Assert.True(Used(target))
     Assert.Equal("DBFVFP", RuntimeState.Workareas:CurrentWorkarea:Driver)
     Assert.Equal(850, (INT)DbInfo(DBI_CODEPAGE))

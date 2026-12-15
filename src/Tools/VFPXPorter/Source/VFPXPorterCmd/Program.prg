@@ -161,6 +161,11 @@ BEGIN NAMESPACE FabVFPXPorterCmd
 				settings:ExpandAbbreviations := TRUE
 			ELSEIF String.Compare(arg, "-noExpandAbbreviations", TRUE) == 0
 				settings:ExpandAbbreviations := FALSE
+			// ── HoistLocals ─────────────────────────────────────────────
+			ELSEIF String.Compare(arg, "-hoistLocals", TRUE) == 0
+				settings:HoistLocals := TRUE
+			ELSEIF String.Compare(arg, "-noHoistLocals", TRUE) == 0
+				settings:HoistLocals := FALSE
 			// ── Project file format ───────────────────────────────────────
 			ELSEIF arg:StartsWith("-projectFormat:", StringComparison.InvariantCultureIgnoreCase)
 				VAR value := StripQuotes(arg:Substring(15))

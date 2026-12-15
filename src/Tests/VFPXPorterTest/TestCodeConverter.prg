@@ -311,5 +311,87 @@ RELEASE This
 			Assert.AreEqual( String.Join( "|", expected ), String.Join( "|", lines ) )
 			RETURN
 
+		[TestMethod];
+		METHOD CheckHoistLocals() AS VOID  STRICT
+			// the _frxcursor case: a repeated name is removed, a new one in a block is declared after LPARAMETERS
+			VAR lines := List<STRING>{ <STRING>{ ;
+				"lparameter tcXml", ;
+				"local curSel, cAddColumns", ;
+				"if used( m.tmpAlias )", ;
+				"	local cAddColumns, i", ;
+				"	for i = 1 to fcount()", ;
+				"	endfor", ;
+				"endif", ;
+				"local curSel" } }
+			Assert.AreEqual( 2, CodeConverter.HoistLocals( lines ) )
+			VAR expected := <STRING>{ ;
+				"lparameter tcXml", ;
+				"local i  // VFPXPorter: declared in a block in VFP, where LOCAL is procedure-wide", ;
+				"local curSel, cAddColumns", ;
+				"if used( m.tmpAlias )", ;
+				"	// local cAddColumns, i  // VFPXPorter: cAddColumns already declared; i declared at the start of the procedure", ;
+				"	for i = 1 to fcount()", ;
+				"	endfor", ;
+				"endif", ;
+				"// local curSel  // VFPXPorter: curSel already declared" }
+			Assert.AreEqual( String.Join( "|", expected ), String.Join( "|", lines ) )
+			RETURN
+
+		[TestMethod];
+		METHOD CheckHoistLocalsProcedures() AS VOID  STRICT
+			// each procedure has its own LOCALs; arrays, TEXT blocks and abbreviated keywords; partly kept statements
+			VAR lines := List<STRING>{ <STRING>{ ;
+				"* comment", ;
+				"PROCEDURE One", ;
+				"	DO WHILE .T.", ;
+				"		LOCAL x AS String, laA[n]", ;
+				"	ENDD", ;
+				"	TEXT TO c NOSHOW", ;
+				"	IF", ;
+				"	ENDTEXT", ;
+				"	LOCAL x, y", ;
+				"ENDPROC", ;
+				"FUNCTION Two(a)", ;
+				"	LOCAL x", ;
+				"	SCAN", ;
+				"		LOCAL ARRAY laB[3]", ;
+				"	ENDSCAN", ;
+				"	LOCAL laB, z", ;
+				"ENDFUNC", ;
+				"PROCEDURE Three", ;
+				"LOCAL m.lcA, m.lcB, ;", ;
+				"      m.lcC", ;
+				"IF .T.", ;
+				"   LOCAL m.lcB", ;
+				"ENDIF" } }
+			Assert.AreEqual( 4, CodeConverter.HoistLocals( lines ) )
+			VAR expected := <STRING>{ ;
+				"* comment", ;
+				"PROCEDURE One", ;
+				"	LOCAL x AS String  // VFPXPorter: declared in a block in VFP, where LOCAL is procedure-wide", ;
+				"	DO WHILE .T.", ;
+				"		LOCAL laA[n]  // VFPXPorter: x declared at the start of the procedure; was: LOCAL x AS String, laA[n]", ;
+				"	ENDD", ;
+				"	TEXT TO c NOSHOW", ;
+				"	IF", ;
+				"	ENDTEXT", ;
+				"	LOCAL y  // VFPXPorter: x already declared; was: LOCAL x, y", ;
+				"ENDPROC", ;
+				"FUNCTION Two(a)", ;
+				"	LOCAL x", ;
+				"	SCAN", ;
+				"		LOCAL ARRAY laB[3]", ;
+				"	ENDSCAN", ;
+				"	LOCAL z  // VFPXPorter: laB already declared; was: LOCAL laB, z", ;
+				"ENDFUNC", ;
+				"PROCEDURE Three", ;
+				"LOCAL m.lcA, m.lcB, ;", ;
+				"      m.lcC", ;
+				"IF .T.", ;
+				"   // LOCAL m.lcB  // VFPXPorter: lcB already declared", ;
+				"ENDIF" }
+			Assert.AreEqual( String.Join( "|", expected ), String.Join( "|", lines ) )
+			RETURN
+
 	END CLASS
 END NAMESPACE

@@ -27,6 +27,7 @@ BEGIN NAMESPACE VFPXPorterLib
 		PRIVATE _expandElif AS LOGIC
 		PRIVATE _disableFunctionIf AS LOGIC
 		PRIVATE _expandAbbreviations AS LOGIC
+		PRIVATE _hoistLocals AS LOGIC
 		PRIVATE _lineContent AS SortedDictionary<INT,STRING>
 
 
@@ -44,7 +45,7 @@ BEGIN NAMESPACE VFPXPorterLib
 		PROPERTY AliasTypeCollisions AS List<STRING> AUTO
 
 
-		CONSTRUCTOR( ko AS LOGIC, cvtThisObject AS LOGIC, cvtStatement AS LOGIC, cvtOnlyIfLast AS LOGIC, expandWith := TRUE AS LOGIC, expandElif := TRUE AS LOGIC, disableFunctionIf := TRUE AS LOGIC, expandAbbreviations := TRUE AS LOGIC )
+		CONSTRUCTOR( ko AS LOGIC, cvtThisObject AS LOGIC, cvtStatement AS LOGIC, cvtOnlyIfLast AS LOGIC, expandWith := TRUE AS LOGIC, expandElif := TRUE AS LOGIC, disableFunctionIf := TRUE AS LOGIC, expandAbbreviations := TRUE AS LOGIC, hoistLocals := TRUE AS LOGIC )
 			SELF:_keepOriginal := ko
 			SELF:_convertThisObject := cvtThisObject
 			SELF:_convertStatement := cvtStatement
@@ -53,6 +54,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:_expandElif := expandElif
 			SELF:_disableFunctionIf := disableFunctionIf
 			SELF:_expandAbbreviations := expandAbbreviations
+			SELF:_hoistLocals := hoistLocals
 			// We will store the line Number where we need to add comments
 			// These are sorted in Reverse Order ( Greatest -> Lowest )
 			SELF:_lineContent := SortedDictionary<INT,STRING>{ ReverseInt{} }
@@ -97,6 +99,9 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			SELF:NormalizeLegacyOperators()
 			CodeConverter.ConvertMacroDateLiterals( SELF:Source )
+			IF SELF:_hoistLocals
+				CodeConverter.HoistLocals( SELF:Source )
+			ENDIF
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
 			SELF:ConvertDeclarationTypes()
@@ -139,6 +144,9 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			SELF:NormalizeLegacyOperators()
 			CodeConverter.ConvertMacroDateLiterals( SELF:Source )
+			IF SELF:_hoistLocals
+				CodeConverter.HoistLocals( SELF:Source )
+			ENDIF
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
 			SELF:ConvertDeclarationTypes()
@@ -170,6 +178,9 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			SELF:NormalizeLegacyOperators()
 			CodeConverter.ConvertMacroDateLiterals( SELF:Source )
+			IF SELF:_hoistLocals
+				CodeConverter.HoistLocals( SELF:Source )
+			ENDIF
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
 			SELF:ConvertDeclarationTypes()
@@ -871,6 +882,252 @@ BEGIN NAMESPACE VFPXPorterLib
 			ENDIF
 			XPorterLogger.Instance:Information( "Abbreviated VFP function " + name + "() changed to " + found + "()" )
 			RETURN found
+
+		/// <summary>
+		/// In VFP a LOCAL belongs to the whole procedure: a LOCAL written in a block (IF, FOR, DO WHILE, DO CASE, SCAN,
+		/// TRY, WITH) is still visible after the block, and a second LOCAL of the same name does nothing. In X# a LOCAL
+		/// belongs to its block: the second LOCAL does not compile, and a LOCAL used after its block fails at run time.
+		/// The names a LOCAL repeats are removed from it, and the LOCALs written in a block are declared at the start of
+		/// the procedure (after LPARAMETERS); the original line is kept as a comment. Arrays (LOCAL ARRAY, LOCAL a[n])
+		/// stay where they are: their size may come from code that runs before them.
+		/// </summary>
+		/// <returns>The number of LOCAL statements that were changed.</returns>
+		PUBLIC STATIC METHOD HoistLocals( lines AS IList<STRING> ) AS INT
+			LOCAL changed := 0 AS INT
+			VAR inserts := List<KeyValuePair<INT,STRING>>{}
+			VAR declared := HashSet<STRING>{ StringComparer.OrdinalIgnoreCase }
+			VAR hoisted := List<STRING>{}
+			LOCAL hoistKeyword := "LOCAL" AS STRING
+			LOCAL depth := 0 AS INT
+			LOCAL insertAt := -1 AS INT
+			LOCAL insertIndent := "" AS STRING
+			LOCAL waitFirst := TRUE AS LOGIC
+			LOCAL inText := FALSE AS LOGIC
+			LOCAL i := 0 AS INT
+			DO WHILE i <= lines:Count
+				LOCAL first := i AS INT
+				LOCAL last := i AS INT
+				LOCAL words := NULL AS STRING[]
+				LOCAL scopeEnd := ( i == lines:Count ) AS LOGIC
+				IF ! scopeEnd
+					VAR text := IIF( lines[i] == NULL, "", lines[i]:Trim() )
+					IF inText
+						words := LocalsWords( text )
+						IF IsVfpKeyword( words[1], "ENDTEXT" )
+							inText := FALSE
+						ENDIF
+						i++
+						LOOP
+					ENDIF
+					DO WHILE last < lines:Count - 1 .AND. IsContinuedLine( lines[last] )
+						last++
+					ENDDO
+					i := last + 1
+					IF text:Length == 0 .OR. text:StartsWith( "*" ) .OR. text:StartsWith( "&&" ) .OR. text:StartsWith( "//" ) .OR. text:StartsWith( "#" )
+						LOOP
+					ENDIF
+					words := LocalsWords( text )
+					IF words[1] == "NOTE"
+						LOOP
+					ENDIF
+					VAR w0 := words[1]
+					VAR w1 := words[2]
+					IF IsVfpKeyword( w0, "FUNCTION" ) .OR. IsVfpKeyword( w0, "PROCEDURE" ) .OR. ;
+						( ( w0 == "PROTECTED" .OR. w0 == "HIDDEN" ) .AND. ( IsVfpKeyword( w1, "FUNCTION" ) .OR. IsVfpKeyword( w1, "PROCEDURE" ) ) ) .OR. ;
+						( w0:Length > 4 .AND. ( "ENDFUNC":StartsWith( w0 ) .OR. "ENDDEFINE":StartsWith( w0 ) ) ) .OR. IsVfpKeyword( w0, "ENDPROC" ) .OR. ;
+						( IsVfpKeyword( w0, "DEFINE" ) .AND. w1 == "CLASS" )
+						scopeEnd := TRUE
+					ENDIF
+				ENDIF
+				IF scopeEnd
+					IF hoisted:Count > 0
+						IF insertAt < 0
+							insertAt := 0
+						ENDIF
+						inserts:Add( KeyValuePair<INT,STRING>{ insertAt, insertIndent + hoistKeyword + " " + String.Join( ", ", hoisted ) + "  // VFPXPorter: declared in a block in VFP, where LOCAL is procedure-wide" } )
+						hoisted:Clear()
+					ENDIF
+					declared:Clear()
+					depth := 0
+					insertAt := -1
+					waitFirst := TRUE
+					IF first == lines:Count
+						EXIT
+					ENDIF
+					LOOP
+				ENDIF
+				VAR token := words[1]
+				IF waitFirst
+					waitFirst := FALSE
+					VAR line := lines[first]
+					insertIndent := line:Substring( 0, line:Length - line:TrimStart():Length )
+					IF IsVfpKeyword( token, "LPARAMETERS" ) .OR. IsVfpKeyword( token, "PARAMETERS" )
+						insertAt := last + 1
+					ELSE
+						insertAt := first
+					ENDIF
+				ENDIF
+				IF IsVfpKeyword( token, "LOCAL" )
+					IF HoistLocal( lines, first, last, depth > 0, declared, hoisted )
+						changed++
+						IF hoisted:Count > 0 .AND. hoistKeyword == "LOCAL"
+							hoistKeyword := LocalsKeyword( lines[first] )
+						ENDIF
+					ENDIF
+				ELSEIF token == "IF" .OR. token == "FOR" .OR. token == "TRY" .OR. IsVfpKeyword( token, "SCAN" ) .OR. IsVfpKeyword( token, "WITH" ) .OR. ;
+					( token == "DO" .AND. ( IsVfpKeyword( words[2], "WHILE" ) .OR. words[2] == "CASE" ) )
+					depth++
+				ELSEIF IsVfpKeyword( token, "TEXT" )
+					inText := TRUE
+				ELSEIF IsVfpKeyword( token, "ENDIF" ) .OR. IsVfpKeyword( token, "ENDDO" ) .OR. IsVfpKeyword( token, "ENDCASE" ) .OR. IsVfpKeyword( token, "ENDFOR" ) .OR. ;
+					token == "NEXT" .OR. IsVfpKeyword( token, "ENDSCAN" ) .OR. IsVfpKeyword( token, "ENDTRY" ) .OR. IsVfpKeyword( token, "ENDWITH" )
+					depth := Math.Max( 0, depth - 1 )
+				ENDIF
+			ENDDO
+			FOR VAR k := inserts:Count - 1 DOWNTO 0
+				lines:Insert( inserts[k]:Key, inserts[k]:Value )
+			NEXT
+			RETURN changed
+
+		/// <summary>One LOCAL statement (lines first to last): removes the names already declared; in a block, moves the names to hoisted.</summary>
+		PRIVATE STATIC METHOD HoistLocal( lines AS IList<STRING>, first AS INT, last AS INT, inBlock AS LOGIC, declared AS HashSet<STRING>, hoisted AS List<STRING> ) AS LOGIC
+			VAR code := StringBuilder{}
+			FOR VAR k := first TO last
+				VAR part := LocalsCode( lines[k] ):Trim()
+				IF k < last .AND. part:EndsWith( ";" )
+					part := part:Substring( 0, part:Length - 1 )
+				ENDIF
+				code:Append( part ):Append( ' ' )
+			NEXT
+			VAR statement := code:ToString():Trim()
+			VAR keywordMatch := System.Text.RegularExpressions.Regex.Match( statement, "^[A-Za-z_]\w*" )
+			VAR rest := statement:Substring( keywordMatch:Length ):Trim()
+			VAR restWords := LocalsWords( rest )
+			IF IsVfpKeyword( restWords[1], "ARRAY" )
+				rest := rest:Substring( System.Text.RegularExpressions.Regex.Match( rest, "^[A-Za-z_]\w*" ):Length )
+				FOREACH VAR item IN SplitLocalsItems( rest )
+					declared:Add( LocalsName( item ) )
+				NEXT
+				RETURN FALSE
+			ENDIF
+			VAR keep := List<STRING>{}
+			VAR removed := List<STRING>{}
+			VAR moved := List<STRING>{}
+			FOREACH VAR item IN SplitLocalsItems( rest )
+				VAR name := LocalsName( item )
+				IF name:Length == 0
+					keep:Add( item )
+					LOOP
+				ENDIF
+				VAR after := item:Substring( item:IndexOf( name ) + name:Length ):TrimStart()
+				IF after:StartsWith( "[" ) .OR. after:StartsWith( "(" )
+					keep:Add( item )
+					declared:Add( name )
+				ELSEIF declared:Contains( name )
+					removed:Add( name )
+				ELSEIF inBlock
+					moved:Add( item )
+					declared:Add( name )
+				ELSE
+					keep:Add( item )
+					declared:Add( name )
+				ENDIF
+			NEXT
+			IF removed:Count == 0 .AND. moved:Count == 0
+				RETURN FALSE
+			ENDIF
+			VAR note := ""
+			IF removed:Count > 0
+				note := String.Join( ", ", removed ) + " already declared"
+			ENDIF
+			IF moved:Count > 0
+				VAR movedNames := List<STRING>{}
+				FOREACH VAR item IN moved
+					movedNames:Add( LocalsName( item ) )
+					hoisted:Add( item )
+				NEXT
+				note += IIF( note:Length > 0, "; ", "" ) + String.Join( ", ", movedNames ) + " declared at the start of the procedure"
+			ENDIF
+			VAR firstLine := lines[first]
+			VAR indent := firstLine:Substring( 0, firstLine:Length - firstLine:TrimStart():Length )
+			IF keep:Count > 0
+				lines[first] := indent + statement:Substring( 0, keywordMatch:Length ) + " " + String.Join( ", ", keep ) + "  // VFPXPorter: " + note + "; was: " + firstLine:Trim()
+			ELSE
+				lines[first] := indent + "// " + firstLine:TrimStart() + "  // VFPXPorter: " + note
+			ENDIF
+			FOR VAR k := first + 1 TO last
+				lines[k] := indent + "// " + lines[k]:TrimStart()
+			NEXT
+			XPorterLogger.Instance:Information( "LOCAL (VFP: procedure-wide): " + note + ": " + firstLine:Trim() )
+			RETURN TRUE
+
+		/// <summary>The first two words of a statement, in upper case ("" when missing).</summary>
+		PRIVATE STATIC METHOD LocalsWords( text AS STRING ) AS STRING[]
+			VAR m := System.Text.RegularExpressions.Regex.Match( text, "^([A-Za-z_]\w*)\s*([A-Za-z_]\w*)?" )
+			IF ! m:Success
+				RETURN <STRING>{ "", "" }
+			ENDIF
+			RETURN <STRING>{ m:Groups[1]:Value:ToUpperInvariant(), m:Groups[2]:Value:ToUpperInvariant() }
+
+		/// <summary>VFP accepts a keyword abbreviated to 4 letters or more.</summary>
+		PRIVATE STATIC METHOD IsVfpKeyword( token AS STRING, keyword AS STRING ) AS LOGIC
+			IF token == keyword
+				RETURN TRUE
+			ENDIF
+			RETURN token:Length >= 4 .AND. token:Length < keyword:Length .AND. keyword:StartsWith( token )
+
+		/// <summary>The LOCAL keyword as written (local, LOCAL, Local).</summary>
+		PRIVATE STATIC METHOD LocalsKeyword( line AS STRING ) AS STRING
+			VAR m := System.Text.RegularExpressions.Regex.Match( line:TrimStart():TrimStart( '/', ' ' ), "^[A-Za-z_]\w*" )
+			RETURN IIF( m:Success .AND. m:Value:ToUpperInvariant() == "LOCAL", m:Value, "LOCAL" )
+
+		/// <summary>The code of a line, without its &amp;&amp; comment.</summary>
+		PRIVATE STATIC METHOD LocalsCode( line AS STRING ) AS STRING
+			IF line == NULL
+				RETURN ""
+			ENDIF
+			LOCAL quote := '\0' AS CHAR
+			FOR VAR k := 0 TO line:Length - 2
+				VAR c := line[k]
+				IF quote != '\0'
+					IF c == quote
+						quote := '\0'
+					ENDIF
+				ELSEIF c == '"' .OR. c == '\''
+					quote := c
+				ELSEIF c == '&' .AND. line[k+1] == '&'
+					RETURN line:Substring( 0, k )
+				ENDIF
+			NEXT
+			RETURN line
+
+		/// <summary>The items of a LOCAL statement, split on the commas that are not inside () or [].</summary>
+		PRIVATE STATIC METHOD SplitLocalsItems( text AS STRING ) AS List<STRING>
+			VAR items := List<STRING>{}
+			VAR current := StringBuilder{}
+			LOCAL level := 0 AS INT
+			FOREACH c AS CHAR IN text
+				IF c == '(' .OR. c == '['
+					level++
+				ELSEIF c == ')' .OR. c == ']'
+					level--
+				ENDIF
+				IF c == ',' .AND. level == 0
+					items:Add( current:ToString():Trim() )
+					current:Clear()
+				ELSE
+					current:Append( c )
+				ENDIF
+			NEXT
+			IF current:ToString():Trim():Length > 0
+				items:Add( current:ToString():Trim() )
+			ENDIF
+			RETURN items
+
+		/// <summary>The variable name at the start of a LOCAL item (VFP accepts LOCAL m.name).</summary>
+		PRIVATE STATIC METHOD LocalsName( item AS STRING ) AS STRING
+			VAR m := System.Text.RegularExpressions.Regex.Match( item:Trim(), "^(?:[Mm]\s*\.\s*)?([A-Za-z_]\w*)" )
+			RETURN IIF( m:Success, m:Groups[1]:Value, "" )
 
 		PRIVATE STATIC METHOD StartsWithKeyword(text AS STRING, keyword AS STRING) AS LOGIC
 			IF text:Length < keyword:Length

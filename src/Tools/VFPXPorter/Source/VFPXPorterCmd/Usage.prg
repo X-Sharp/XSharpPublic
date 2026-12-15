@@ -55,6 +55,7 @@ FUNCTION Usage AS VOID
 	Console.WriteLine("  -expandElif          / -no...   Rewrite #ELIF as #ELSE + #IF (X# has none). [true]")
 	Console.WriteLine("  -disableFunctionIf   / -no...   #IF calling a function becomes #IF .F.     [true]")
 	Console.WriteLine("  -expandAbbreviations / -no...   TRANS() becomes TRANSFORM(), EVAL() ...    [true]")
+	Console.WriteLine("  -hoistLocals         / -no...   LOCALs in a block move to procedure start. [true]")
 	Console.WriteLine("  -nameUDF             / -no...   Use XPorter-built name for UDF methods.   [false]")
 	Console.WriteLine("  -modifier:""<mod>""               Field modifier: PUBLIC (default) | PROTECTED | PRIVATE.")
 	Console.WriteLine("  -classNamePrefix:""<prefix>""     Prefix added to every exported class name (default: empty).")

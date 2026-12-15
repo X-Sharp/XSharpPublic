@@ -56,6 +56,7 @@ BEGIN NAMESPACE VFPXPorter
         PRIVATE checkExpandElif AS System.Windows.Forms.CheckBox
         PRIVATE checkDisableFunctionIf AS System.Windows.Forms.CheckBox
         PRIVATE checkExpandAbbreviations AS System.Windows.Forms.CheckBox
+        PRIVATE checkHoistLocals AS System.Windows.Forms.CheckBox
         PRIVATE checkAddLibraryNamespace AS System.Windows.Forms.CheckBox
         PRIVATE checkLibraryAsProject AS System.Windows.Forms.CheckBox
         PRIVATE checkSlnWithProject AS System.Windows.Forms.CheckBox
@@ -107,6 +108,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:checkExpandElif := System.Windows.Forms.CheckBox{}
             SELF:checkDisableFunctionIf := System.Windows.Forms.CheckBox{}
             SELF:checkExpandAbbreviations := System.Windows.Forms.CheckBox{}
+            SELF:checkHoistLocals := System.Windows.Forms.CheckBox{}
             SELF:checkGenerateOnlyHandledEvent := System.Windows.Forms.CheckBox{}
             SELF:checkKeepFoxProEventName := System.Windows.Forms.CheckBox{}
             SELF:editButton := System.Windows.Forms.Button{}
@@ -183,6 +185,7 @@ BEGIN NAMESPACE VFPXPorter
             groupBox1:Controls:Add(SELF:checkExpandElif)
             groupBox1:Controls:Add(SELF:checkDisableFunctionIf)
             groupBox1:Controls:Add(SELF:checkExpandAbbreviations)
+            groupBox1:Controls:Add(SELF:checkHoistLocals)
             groupBox1:Controls:Add(SELF:checkGenerateOnlyHandledEvent)
             groupBox1:Controls:Add(SELF:checkKeepFoxProEventName)
             groupBox1:Controls:Add(SELF:editButton)
@@ -195,7 +198,7 @@ BEGIN NAMESPACE VFPXPorter
             groupBox1:Controls:Add(SELF:checkKeepOriginal)
             groupBox1:Location := System.Drawing.Point{15, 45}
             groupBox1:Name := "groupBox1"
-            groupBox1:Size := System.Drawing.Size{491, 440}
+            groupBox1:Size := System.Drawing.Size{491, 466}
             groupBox1:TabIndex := 1
             groupBox1:TabStop := false
             groupBox1:Text := "Code Conversion"
@@ -281,6 +284,17 @@ BEGIN NAMESPACE VFPXPorter
             SELF:checkExpandAbbreviations:Text := "Expand abbreviated VFP function names (TRANS() -> TRANSFORM())"
             SELF:toolTipCtrl:SetToolTip(SELF:checkExpandAbbreviations, "VFP accepts the first 4 letters or more of a function name; X# needs the full name. Only names that match a single VFP function are changed")
             SELF:checkExpandAbbreviations:UseVisualStyleBackColor := true
+            //
+            // checkHoistLocals
+            //
+            SELF:checkHoistLocals:AutoSize := true
+            SELF:checkHoistLocals:Location := System.Drawing.Point{12, 425}
+            SELF:checkHoistLocals:Name := "checkHoistLocals"
+            SELF:checkHoistLocals:Size := System.Drawing.Size{371, 20}
+            SELF:checkHoistLocals:TabIndex := 34
+            SELF:checkHoistLocals:Text := "Declare LOCALs written in a block at the start of the procedure"
+            SELF:toolTipCtrl:SetToolTip(SELF:checkHoistLocals, "In VFP a LOCAL belongs to the whole procedure; in X# it belongs to its block (IF, FOR, DO WHILE...). LOCALs written in a block are declared at the start of the procedure, and a name declared twice is removed.")
+            SELF:checkHoistLocals:UseVisualStyleBackColor := true
             //
             // checkGenerateOnlyHandledEvent
             //
@@ -419,7 +433,7 @@ BEGIN NAMESPACE VFPXPorter
             //
             // okButton
             //
-            SELF:okButton:Location := System.Drawing.Point{439, 575}
+            SELF:okButton:Location := System.Drawing.Point{439, 601}
             SELF:okButton:Margin := System.Windows.Forms.Padding{4}
             SELF:okButton:Name := "okButton"
             SELF:okButton:Size := System.Drawing.Size{100, 28}
@@ -430,7 +444,7 @@ BEGIN NAMESPACE VFPXPorter
             //
             // cancelButton1
             //
-            SELF:cancelButton1:Location := System.Drawing.Point{328, 575}
+            SELF:cancelButton1:Location := System.Drawing.Point{328, 601}
             SELF:cancelButton1:Margin := System.Windows.Forms.Padding{4}
             SELF:cancelButton1:Name := "cancelButton1"
             SELF:cancelButton1:Size := System.Drawing.Size{100, 28}
@@ -585,7 +599,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:tabSettingsCtrl:Location := System.Drawing.Point{12, 12}
             SELF:tabSettingsCtrl:Name := "tabSettingsCtrl"
             SELF:tabSettingsCtrl:SelectedIndex := 0
-            SELF:tabSettingsCtrl:Size := System.Drawing.Size{586, 556}
+            SELF:tabSettingsCtrl:Size := System.Drawing.Size{586, 582}
             SELF:tabSettingsCtrl:TabIndex := 0
             //
             // tabFolders
@@ -602,7 +616,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:tabFolders:Location := System.Drawing.Point{4, 25}
             SELF:tabFolders:Name := "tabFolders"
             SELF:tabFolders:Padding := System.Windows.Forms.Padding{3}
-            SELF:tabFolders:Size := System.Drawing.Size{523, 527}
+            SELF:tabFolders:Size := System.Drawing.Size{523, 553}
             SELF:tabFolders:TabIndex := 0
             SELF:tabFolders:Text := "Folders"
             SELF:tabFolders:UseVisualStyleBackColor := true
@@ -644,7 +658,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:tabExport:Location := System.Drawing.Point{4, 25}
             SELF:tabExport:Name := "tabExport"
             SELF:tabExport:Padding := System.Windows.Forms.Padding{3}
-            SELF:tabExport:Size := System.Drawing.Size{523, 527}
+            SELF:tabExport:Size := System.Drawing.Size{523, 553}
             SELF:tabExport:TabIndex := 1
             SELF:tabExport:Text := "Export"
             SELF:tabExport:UseVisualStyleBackColor := true
@@ -652,7 +666,7 @@ BEGIN NAMESPACE VFPXPorter
             // label2
             //
             SELF:label2:AutoSize := true
-            SELF:label2:Location := System.Drawing.Point{18, 494}
+            SELF:label2:Location := System.Drawing.Point{18, 520}
             SELF:label2:Name := "label2"
             SELF:label2:Size := System.Drawing.Size{147, 16}
             SELF:label2:TabIndex := 25
@@ -663,7 +677,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:comboModifiers:DropDownStyle := System.Windows.Forms.ComboBoxStyle.DropDownList
             SELF:comboModifiers:FormattingEnabled := true
             SELF:comboModifiers:Items:AddRange(<System.Object>{ "PRIVATE", "PROTECTED", "INTERNAL", "PUBLIC" })
-            SELF:comboModifiers:Location := System.Drawing.Point{174, 491}
+            SELF:comboModifiers:Location := System.Drawing.Point{174, 517}
             SELF:comboModifiers:Name := "comboModifiers"
             SELF:comboModifiers:Size := System.Drawing.Size{121, 24}
             SELF:comboModifiers:TabIndex := 1
@@ -684,7 +698,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:tabProject:Location := System.Drawing.Point{4, 25}
             SELF:tabProject:Name := "tabProject"
             SELF:tabProject:Padding := System.Windows.Forms.Padding{3}
-            SELF:tabProject:Size := System.Drawing.Size{578, 527}
+            SELF:tabProject:Size := System.Drawing.Size{578, 553}
             SELF:tabProject:TabIndex := 2
             SELF:tabProject:Text := "Project"
             SELF:tabProject:UseVisualStyleBackColor := true
@@ -866,7 +880,7 @@ BEGIN NAMESPACE VFPXPorter
             //
             // buttonReset
             //
-            SELF:buttonReset:Location := System.Drawing.Point{13, 575}
+            SELF:buttonReset:Location := System.Drawing.Point{13, 601}
             SELF:buttonReset:Margin := System.Windows.Forms.Padding{4}
             SELF:buttonReset:Name := "buttonReset"
             SELF:buttonReset:Size := System.Drawing.Size{145, 28}
@@ -877,7 +891,7 @@ BEGIN NAMESPACE VFPXPorter
             //
             // buttonFolder
             //
-            SELF:buttonFolder:Location := System.Drawing.Point{166, 575}
+            SELF:buttonFolder:Location := System.Drawing.Point{166, 601}
             SELF:buttonFolder:Margin := System.Windows.Forms.Padding{4}
             SELF:buttonFolder:Name := "buttonFolder"
             SELF:buttonFolder:Size := System.Drawing.Size{145, 28}
@@ -890,7 +904,7 @@ BEGIN NAMESPACE VFPXPorter
             //
             SELF:AcceptButton := SELF:okButton
             SELF:AutoScaleMode := System.Windows.Forms.AutoScaleMode.None
-            SELF:ClientSize := System.Drawing.Size{610, 616}
+            SELF:ClientSize := System.Drawing.Size{610, 642}
             SELF:Controls:Add(SELF:buttonFolder)
             SELF:Controls:Add(SELF:buttonReset)
             SELF:Controls:Add(SELF:tabSettingsCtrl)

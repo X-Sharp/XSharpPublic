@@ -259,6 +259,7 @@ CLASS XPorterSettings
         SELF:ExpandElif := TRUE // X# has no #ELIF
         SELF:DisableFunctionIf := TRUE // X# #IF cannot call functions
         SELF:ExpandAbbreviations := TRUE // VFP accepts TRANS() for TRANSFORM(), X# does not
+        SELF:HoistLocals := TRUE // VFP LOCALs are procedure-wide, X# LOCALs belong to their block
         SELF:SolutionName := ""
         SELF:ProjectFormat := ProjectFormat.Classic
         SELF:TargetFramework := XPorterSettings.DefaultTargetFramework
@@ -526,6 +527,11 @@ CLASS XPorterSettings
 	/// name (TRANSFORM(), EVALUATE()) when only one VFP function starts with it.
 	/// </summary>
 	PROPERTY ExpandAbbreviations AS LOGIC AUTO
+	/// <summary>
+	/// VFP LOCALs belong to the whole procedure: a LOCAL written in a block (IF, FOR, DO WHILE...) is declared at the
+	/// start of the procedure, and a name a LOCAL repeats is removed from it.
+	/// </summary>
+	PROPERTY HoistLocals AS LOGIC AUTO
 
 	PRIVATE STATIC _ClassNamePrefix := String.Empty AS STRING
 	/// <summary>

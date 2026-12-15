@@ -481,7 +481,7 @@ BEGIN NAMESPACE VFPXPorterLib
                                     // LOCAL aliasTypeCollisions AS List<STRING>
                                     // aliasTypeCollisions := JsonConvert.DeserializeObject<List<STRING>>( File.ReadAllText(XPorterSettings.AliasTypeCollisionsFile) )
                                     // Now, copy
-                                    VAR converter := CodeConverter{ SELF:Settings:KeepOriginal, FALSE, SELF:Settings:ConvertStatement, SELF:Settings:ConvertStatementOnlyIfLast, SELF:Settings:ExpandWithEndWith, SELF:Settings:ExpandElif, SELF:Settings:DisableFunctionIf, SELF:Settings:ExpandAbbreviations }
+                                    VAR converter := CodeConverter{ SELF:Settings:KeepOriginal, FALSE, SELF:Settings:ConvertStatement, SELF:Settings:ConvertStatementOnlyIfLast, SELF:Settings:ExpandWithEndWith, SELF:Settings:ExpandElif, SELF:Settings:DisableFunctionIf, SELF:Settings:ExpandAbbreviations, SELF:Settings:HoistLocals }
                                     converter:Statements := sttmnts
                                     converter:ColorProperties := colorProps
                                     // converter:AliasTypeCollisions := aliasTypeCollisions

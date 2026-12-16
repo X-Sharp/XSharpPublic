@@ -519,8 +519,31 @@ namespace XSharp.Syntax.Bridge
 
         // ---------------------------------------------------------------- calls
 
+        /// <summary>XSharp.g4 <c>Key=(DEFAULT|NULL) LPAREN Type=datatype? RPAREN #defaultExpression</c>.</summary>
+        private XP.ExpressionContext DefaultExpression(ParserRuleContext parent, InvocationExpressionSyntax inv, XsGreenToken key)
+        {
+            var (outer, inner) = Primary<XP.DefaultExpressionContext>(parent);
+            inner.Key = Match(inner, key);
+            Match(inner, inv.OpenParenToken);
+            var args = inv.Arguments;
+            if (args.Count > 1)
+            {
+                throw Gap("default", "argument count");
+            }
+            if (args.Count == 1 && args[0]!.Expression != null)
+            {
+                inner.Type = TypeFromExpr(inner, args[0]!.Expression!);
+            }
+            Match(inner, inv.CloseParenToken);
+            return Done(outer, inner);
+        }
+
         private XP.ExpressionContext Invocation(ParserRuleContext parent, InvocationExpressionSyntax inv)
         {
+            if (inv.Expression is LiteralExpressionSyntax literal && TypeOf(literal.Token) == XSharpLexer.NULL)
+            {
+                return DefaultExpression(parent, inv, literal.Token);
+            }
             if (inv.Expression is NameExpressionSyntax callee)
             {
                 int type = TypeOf(callee.Identifier);
@@ -558,21 +581,7 @@ namespace XSharp.Syntax.Bridge
                             return Done(outer, inner);
                         }
                     case XSharpLexer.DEFAULT:
-                        {
-                            var (outer, inner) = Primary<XP.DefaultExpressionContext>(parent);
-                            inner.Key = Match(inner, callee.Identifier);
-                            Match(inner, inv.OpenParenToken);
-                            if (args.Count > 1)
-                            {
-                                throw Gap("default", "argument count");
-                            }
-                            if (args.Count == 1 && args[0]!.Expression != null)
-                            {
-                                inner.Type = TypeFromExpr(inner, args[0]!.Expression!);
-                            }
-                            Match(inner, inv.CloseParenToken);
-                            return Done(outer, inner);
-                        }
+                        return DefaultExpression(parent, inv, callee.Identifier);
                     case XSharpLexer.IIF:
                     case XSharpLexer.IF:
                         return Iif(parent, inv, callee);

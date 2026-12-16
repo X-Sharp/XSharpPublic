@@ -1300,6 +1300,43 @@ namespace XSharp.Syntax.InternalSyntax
         private int _typeOperandDepth;
 
         /// <summary>
+        /// The operand of typeof / sizeof / default / NULL at the current token is a datatype that cannot be read as an expression:
+        /// T?, T PTR, ARRAY OF T, (T1, T2), and the ranks behind generic arguments (List&lt;INT&gt;[]: '&lt;' is a comparison in an
+        /// expression, <see cref="IsGenericNameFollower"/>) or in one bracketed string (<see cref="IsBracketedStringRank"/>). Names
+        /// and T[] stay expressions.
+        /// </summary>
+        private bool IsTypeWithoutExpressionForm()
+        {
+            int end = 0;
+            if (!ScanType(ref end) || PeekKind(end) != XsSyntaxKind.RPAREN)
+            {
+                return false;
+            }
+            if (CurrentKind == XsSyntaxKind.LPAREN || (CurrentKind == XsSyntaxKind.ARRAY && PeekKind(1) == XsSyntaxKind.OF))
+            {
+                return true;
+            }
+            int last = end - 1;
+            switch (PeekKind(last))
+            {
+                case XsSyntaxKind.QMARK:
+                    return true;
+                case XsSyntaxKind.PTR:                                                      // not the type PTR itself or a name that ends with it
+                    return last > 0 && PeekKind(last - 1) is not (XsSyntaxKind.DOT or XsSyntaxKind.COLONCOLON);
+                case XsSyntaxKind.BRACKETED_STRING_CONST:
+                    return true;
+                case XsSyntaxKind.RBRKT:
+                    while (PeekKind(last) is XsSyntaxKind.LBRKT or XsSyntaxKind.COMMA or XsSyntaxKind.RBRKT)
+                    {
+                        last--;
+                    }
+                    return PeekKind(last) is XsSyntaxKind.GT or XsSyntaxKind.BRACKETED_STRING_CONST;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
         /// Arguments up to (not including) <paramref name="closeKind"/>. XSharp.g4 1037..1041 (namedArgument): an argument is
         /// [REF|OUT] [expression], OUT VAR name, OUT name AS type or OUT NULL (an expression: the NULL literal); an omitted argument
         /// (Foo(1,,3)) is kept as an empty <see cref="ArgumentSyntax"/>. OUT VAR is the declaration only when a name follows
@@ -1345,6 +1382,10 @@ namespace XSharp.Syntax.InternalSyntax
                     if (identifier == null && _typeOperandDepth == 1 && CurrentKind == XsSyntaxKind.TUPLE && PeekKind(1) is XsSyntaxKind.LPAREN or XsSyntaxKind.LCURLY)
                     {
                         expression = ParseType();                                           // default(tuple(A AS INT, B AS STRING)): a datatype
+                    }
+                    else if (identifier == null && refKind == null && !bracketed && _typeOperandDepth == 1 && IsTypeWithoutExpressionForm())
+                    {
+                        expression = ParseType();                                           // typeof(INT?), typeof(List<INT>[]): a datatype
                     }
                     else if (identifier == null && CurrentKind != XsSyntaxKind.COMMA && CurrentKind != closeKind && !IsEndOfStatement)
                     {

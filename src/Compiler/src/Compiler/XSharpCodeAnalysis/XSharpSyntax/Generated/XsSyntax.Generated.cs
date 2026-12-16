@@ -17900,6 +17900,61 @@ namespace XSharp.Syntax.InternalSyntax
             => new TypeArgumentListSyntax(this.Kind, this.lessThanToken, this.arguments, this.greaterThanToken, GetDiagnostics(), annotations);
     }
 
+    /// <summary>
+    /// A type argument left out of an unbound generic type (XSharp.g4 genericArgumentList with only commas): TYPEOF(Dictionary&lt;,&gt;).
+    /// Zero width, as OmittedExpressionSyntax: its one token is an OmittedExpressionToken, which is not missing and reports nothing.
+    /// </summary>
+    internal sealed partial class OmittedTypeArgumentSyntax : TypeSyntax
+    {
+        internal readonly XsGreenToken omittedTypeArgumentToken;
+
+        internal OmittedTypeArgumentSyntax(XsSyntaxKind kind, XsGreenToken omittedTypeArgumentToken, DiagnosticInfo[]? diagnostics, SyntaxAnnotation[]? annotations)
+          : base(kind, diagnostics, annotations)
+        {
+            this.SlotCount = 1;
+            this.AdjustFlagsAndWidth(omittedTypeArgumentToken);
+            this.omittedTypeArgumentToken = omittedTypeArgumentToken;
+        }
+
+        internal OmittedTypeArgumentSyntax(XsSyntaxKind kind, XsGreenToken omittedTypeArgumentToken)
+          : base(kind)
+        {
+            this.SlotCount = 1;
+            this.AdjustFlagsAndWidth(omittedTypeArgumentToken);
+            this.omittedTypeArgumentToken = omittedTypeArgumentToken;
+        }
+
+        public XsGreenToken OmittedTypeArgumentToken => this.omittedTypeArgumentToken;
+
+        internal override GreenNode? GetSlot(int index)
+            => index == 0 ? this.omittedTypeArgumentToken : null;
+
+        internal override SyntaxNode CreateRed(SyntaxNode? parent, int position) => new global::XSharp.Syntax.OmittedTypeArgumentSyntax(this, parent, position);
+
+        public OmittedTypeArgumentSyntax Update(XsGreenToken omittedTypeArgumentToken)
+        {
+            if (omittedTypeArgumentToken != this.OmittedTypeArgumentToken)
+            {
+                var newNode = XsSyntaxFactory.OmittedTypeArgument(omittedTypeArgumentToken);
+                var diags = GetDiagnostics();
+                if (diags?.Length > 0)
+                    newNode = newNode.WithDiagnosticsGreen(diags);
+                var annotations = GetAnnotations();
+                if (annotations?.Length > 0)
+                    newNode = newNode.WithAnnotationsGreen(annotations);
+                return newNode;
+            }
+
+            return this;
+        }
+
+        internal override GreenNode SetDiagnostics(DiagnosticInfo[]? diagnostics)
+            => new OmittedTypeArgumentSyntax(this.Kind, this.omittedTypeArgumentToken, diagnostics, GetAnnotations());
+
+        internal override GreenNode SetAnnotations(SyntaxAnnotation[]? annotations)
+            => new OmittedTypeArgumentSyntax(this.Kind, this.omittedTypeArgumentToken, GetDiagnostics(), annotations);
+    }
+
     /// <summary>Left.Right (XSharp.g4 name: Left=name DOT Right=simpleName).</summary>
     internal sealed partial class QualifiedNameSyntax : NameSyntax
     {
@@ -21014,6 +21069,25 @@ namespace XSharp.Syntax.InternalSyntax
             if (cached != null) return (TypeArgumentListSyntax)cached;
 
             var result = new TypeArgumentListSyntax(XsSyntaxKind.TypeArgumentList, lessThanToken, arguments.Node, greaterThanToken);
+            if (hash >= 0)
+            {
+                SyntaxNodeCache.AddNode(result, hash);
+            }
+
+            return result;
+        }
+
+        public static OmittedTypeArgumentSyntax OmittedTypeArgument(XsGreenToken omittedTypeArgumentToken)
+        {
+#if DEBUG
+            if (omittedTypeArgumentToken == null) throw new ArgumentNullException(nameof(omittedTypeArgumentToken));
+#endif
+
+            int hash;
+            var cached = SyntaxNodeCache.TryGetNode((int)XsSyntaxKind.OmittedTypeArgument, omittedTypeArgumentToken, out hash);
+            if (cached != null) return (OmittedTypeArgumentSyntax)cached;
+
+            var result = new OmittedTypeArgumentSyntax(XsSyntaxKind.OmittedTypeArgument, omittedTypeArgumentToken);
             if (hash >= 0)
             {
                 SyntaxNodeCache.AddNode(result, hash);
@@ -30710,6 +30784,30 @@ namespace XSharp.Syntax
         internal override SyntaxNode? GetNodeSlot(int index) => index == 1 ? GetRed(ref this.arguments, 1)! : null;
 
         internal override SyntaxNode? GetCachedSlot(int index) => index == 1 ? this.arguments : null;
+    }
+
+    /// <summary>
+    /// A type argument left out of an unbound generic type (XSharp.g4 genericArgumentList with only commas): TYPEOF(Dictionary&lt;,&gt;).
+    /// Zero width, as OmittedExpressionSyntax: its one token is an OmittedExpressionToken, which is not missing and reports nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>This node is associated with the following syntax kinds:</para>
+    /// <list type="bullet">
+    /// <item><description><see cref="XsSyntaxKind.OmittedTypeArgument"/></description></item>
+    /// </list>
+    /// </remarks>
+    internal sealed partial class OmittedTypeArgumentSyntax : TypeSyntax
+    {
+        internal OmittedTypeArgumentSyntax(InternalSyntax.XsGreenNode green, SyntaxNode? parent, int position)
+          : base(green, parent, position)
+        {
+        }
+
+        public SyntaxToken OmittedTypeArgumentToken => new SyntaxToken(this, ((InternalSyntax.OmittedTypeArgumentSyntax)this.Green).omittedTypeArgumentToken, Position, 0);
+
+        internal override SyntaxNode? GetNodeSlot(int index) => null;
+
+        internal override SyntaxNode? GetCachedSlot(int index) => null;
     }
 
     /// <summary>Left.Right (XSharp.g4 name: Left=name DOT Right=simpleName).</summary>

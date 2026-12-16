@@ -179,7 +179,16 @@ namespace XSharp.Syntax.Bridge
             {
                 if (i > 0)
                 {
-                    Match(ctx, args.GetSeparator(i - 1));
+                    var comma = Match(ctx, args.GetSeparator(i - 1));
+                    if (args[i] is OmittedTypeArgumentSyntax)
+                    {
+                        ctx._COMMA = comma;
+                        ctx._Commas.Add(comma);
+                    }
+                }
+                if (args[i] is OmittedTypeArgumentSyntax)
+                {
+                    continue;       // an unbound generic type: only the commas
                 }
                 var dt = Datatype(ctx, args[i]!);
                 ctx._datatype = dt;

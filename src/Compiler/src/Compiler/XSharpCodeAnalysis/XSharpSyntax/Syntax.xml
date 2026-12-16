@@ -2556,6 +2556,17 @@
     <Field Name="GreaterThanToken" Type="SyntaxToken"/>
   </Node>
 
+  <Node Name="OmittedTypeArgumentSyntax" Base="TypeSyntax">
+    <TypeComment>
+      <summary>
+        A type argument left out of an unbound generic type (XSharp.g4 genericArgumentList with only commas): TYPEOF(Dictionary&lt;,&gt;).
+        Zero width, as OmittedExpressionSyntax: its one token is an OmittedExpressionToken, which is not missing and reports nothing.
+      </summary>
+    </TypeComment>
+    <Kind Name="OmittedTypeArgument"/>
+    <Field Name="OmittedTypeArgumentToken" Type="SyntaxToken"/>
+  </Node>
+
   <Node Name="QualifiedNameSyntax" Base="NameSyntax">
     <TypeComment>
       <summary>Left.Right (XSharp.g4 name: Left=name DOT Right=simpleName).</summary>

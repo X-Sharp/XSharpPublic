@@ -403,7 +403,7 @@ namespace XSharp.Syntax
 
         // ---- Special tokens (not produced by the XSharpLexer) ----
         EndOfFileToken = 990,
-        /// <summary>The zero-width, non-missing token of an OmittedExpressionSyntax (Roslyn's OmittedArraySizeExpressionToken).</summary>
+        /// <summary>The zero-width, non-missing token of an OmittedExpressionSyntax or OmittedTypeArgumentSyntax (Roslyn's OmittedArraySizeExpressionToken).</summary>
         OmittedExpressionToken = 991,
 
         // ---- Nodes (after FirstNodeKind = 1000; one or more kinds per node class in Syntax.xml) ----
@@ -610,5 +610,6 @@ namespace XSharp.Syntax
         PointerType = 1310,
         TupleType = 1311,
         TupleTypeElement = 1312,
+        OmittedTypeArgument = 1313,
     }
 }

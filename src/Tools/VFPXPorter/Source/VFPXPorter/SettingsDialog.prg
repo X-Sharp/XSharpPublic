@@ -83,6 +83,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:iniSettings:ExpandAbbreviations := SELF:checkExpandAbbreviations:Checked
             SELF:iniSettings:HoistLocals := SELF:checkHoistLocals:Checked
             SELF:iniSettings:PrefixTypeNameFields := SELF:checkPrefixTypeNameFields:Checked
+            SELF:iniSettings:FoxArraySupport := SELF:checkFoxArraySupport:Checked
 
             SELF:iniSettings:SeparateLibraryProjects := SELF:checkLibraryAsProject:Checked
             SELF:iniSettings:PlaceSolutionInSameDirectory := SELF:checkSlnWithProject:Checked
@@ -148,6 +149,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:checkExpandAbbreviations:Checked := SELF:iniSettings:ExpandAbbreviations
             SELF:checkHoistLocals:Checked := SELF:iniSettings:HoistLocals
             SELF:checkPrefixTypeNameFields:Checked := SELF:iniSettings:PrefixTypeNameFields
+            SELF:checkFoxArraySupport:Checked := SELF:iniSettings:FoxArraySupport
 
             SELF:checkLibraryAsProject:Checked := SELF:iniSettings:SeparateLibraryProjects
             SELF:checkSlnWithProject:Checked := SELF:iniSettings:PlaceSolutionInSameDirectory

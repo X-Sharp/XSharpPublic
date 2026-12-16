@@ -85,6 +85,60 @@ BEGIN NAMESPACE VFPXPorterTest
             Assert.AreEqual( "$(DefineConstants);VFP2XS;VFPX_NS_listener;VFPX_NS__gdiplus", Value( doc, "/Project/PropertyGroup/DefineConstants" ) )
 
         [TestMethod];
+        METHOD Fox2WrittenWhenFoxArraySupport() AS VOID
+            // SDK-style: one Fox2 property, only when FoxArraySupport is set
+            VAR prj := VSSDKProject{ "MyApp", "net472", XSharpReferenceMode.NuGet, "3.1.0" }
+            Assert.IsFalse( prj:FoxArraySupport )
+            VAR projectFile := Path.Combine( SELF:folder, "MyApp.xsproj" )
+            prj:Save( projectFile, "" )
+            VAR doc := XmlDocument{}
+            doc:Load( projectFile )
+            Assert.AreEqual( 0, doc:GetElementsByTagName( "Fox2" ):Count )
+            // /fox3 is always written
+            Assert.AreEqual( 1, doc:GetElementsByTagName( "Fox3" ):Count )
+            Assert.AreEqual( "true", doc:GetElementsByTagName( "Fox3" )[0]:InnerText )
+            prj:FoxArraySupport := TRUE
+            prj:Save( projectFile, "" )
+            doc := XmlDocument{}
+            doc:Load( projectFile )
+            VAR nodes := doc:GetElementsByTagName( "Fox2" )
+            Assert.AreEqual( 1, nodes:Count )
+            Assert.AreEqual( "true", nodes[0]:InnerText )
+            // Classic: written with the other compiler switches
+            VAR classic := VSProject{ "MyApp2" }
+            classic:FoxArraySupport := TRUE
+            VAR classicFile := Path.Combine( SELF:folder, "MyApp2.xsproj" )
+            classic:Save( classicFile, "" )
+            doc := XmlDocument{}
+            doc:Load( classicFile )
+            Assert.IsTrue( doc:GetElementsByTagName( "Fox2" ):Count > 0 )
+
+        [TestMethod];
+        METHOD XideProjectOptions() AS VOID
+            // The XIDE project (.xiproj) gets the platform and FOX2 of each application
+            VAR prj := VSProject{ "MyApp" }
+            prj:ProjectFileNameFullPath := Path.Combine( SELF:folder, "MyApp.xsproj" )
+            prj:PlatformTarget := "x86"
+            prj:FoxArraySupport := TRUE
+            VAR sln := VSSolution{}
+            sln:Projects:Add( prj )
+            VAR slnFile := Path.Combine( SELF:folder, "MyApp.sln" )
+            Assert.IsTrue( XideProject.Save( sln, slnFile ) )
+            VAR text := File.ReadAllText( Path.ChangeExtension( slnFile, "xiproj" ) )
+            StringAssert.Contains( text, "Platform = x86" )
+            StringAssert.Contains( text, "FOX2 = 1" )
+            // /fox3 (no XIDE key): on the Switches line
+            StringAssert.Contains( text, " /fox3" )
+            // the same switches as the .xsproj (Vo3, Vo9, Vo15, LB, Undeclared, MemVar, Allowdot, Ins...)
+            FOREACH VAR option IN <STRING>{ "VO3 = 1", "VO9 = 1", "VO15 = 1", "LateBound = 1", "Undeclared = 1", "MemVar = 1", ;
+                    "AllowOldStyleAssignments = 1", "AllowDotOption = 1", "ImplicitNamespace = 1", "VO2 = 0", "FOX1 = 0" }
+                StringAssert.Contains( text, option )
+            NEXT
+            prj:FoxArraySupport := FALSE
+            Assert.IsTrue( XideProject.Save( sln, slnFile ) )
+            StringAssert.Contains( File.ReadAllText( Path.ChangeExtension( slnFile, "xiproj" ) ), "FOX2 = 0" )
+
+        [TestMethod];
         METHOD PlatformTargetWritten() AS VOID
             // SDK-style: one PlatformTarget; AnyCPU when not set
             VAR prj := VSSDKProject{ "MyApp", "net472", XSharpReferenceMode.NuGet, "3.1.0" }

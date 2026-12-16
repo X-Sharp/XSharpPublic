@@ -286,6 +286,7 @@ CLASS XPorterSettings
         SELF:ExpandAbbreviations := TRUE // VFP accepts TRANS() for TRANSFORM(), X# does not
         SELF:HoistLocals := TRUE // VFP LOCALs are procedure-wide, X# LOCALs belong to their block
         SELF:PrefixTypeNameFields := TRUE // LOCATE FOR Type = 1: X# would bind System.Type
+        SELF:FoxArraySupport := TRUE // /fox2: arr = value fills the array, as in VFP
         SELF:SolutionName := ""
         SELF:ProjectFormat := ProjectFormat.Classic
         SELF:TargetFramework := XPorterSettings.DefaultTargetFramework
@@ -564,6 +565,11 @@ CLASS XPorterSettings
 	/// command gets _FIELD-> (X# would bind the type). Data\FieldTypeNames.json lists the names.
 	/// </summary>
 	PROPERTY PrefixTypeNameFields AS LOGIC AUTO
+	/// <summary>
+	/// Exported projects are compiled with /fox2 (FoxPro compatible arrays): arr = value fills the array, and
+	/// Name(1,2) can be an array access, as in VFP. Costs some extra code at run time.
+	/// </summary>
+	PROPERTY FoxArraySupport AS LOGIC AUTO
 
 	PRIVATE STATIC _ClassNamePrefix := String.Empty AS STRING
 	/// <summary>

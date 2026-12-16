@@ -171,6 +171,11 @@ BEGIN NAMESPACE FabVFPXPorterCmd
 				settings:PrefixTypeNameFields := TRUE
 			ELSEIF String.Compare(arg, "-noPrefixTypeNameFields", TRUE) == 0
 				settings:PrefixTypeNameFields := FALSE
+			// ── FoxArraySupport (/fox2) ──────────────────────────────────
+			ELSEIF String.Compare(arg, "-foxArraySupport", TRUE) == 0
+				settings:FoxArraySupport := TRUE
+			ELSEIF String.Compare(arg, "-noFoxArraySupport", TRUE) == 0
+				settings:FoxArraySupport := FALSE
 			// ── Project file format ───────────────────────────────────────
 			ELSEIF arg:StartsWith("-projectFormat:", StringComparison.InvariantCultureIgnoreCase)
 				VAR value := StripQuotes(arg:Substring(15))

@@ -1281,9 +1281,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             base.ExitMethodCall(context);
         }
-        public override void ExitAccessMember([NotNull] XP.AccessMemberContext context)
+        protected override void PutAccessMember(XP.AccessMemberContext context, XP.ExpressionContext exprContext, IToken op, XP.SimpleNameContext name)
         {
-            if (context.Op.Type == XP.COLONCOLON)
+            if (op.Type == XP.COLONCOLON)
             {
                 if (CurrentEntity is XP.IXPPMemberContext mem)
                 {
@@ -1293,16 +1293,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         var info = mem.Info;
                         var parent = info.Parent;
                         var parentName = GenerateSimpleName(parent.Name);
-                        var name = context.Name.Get<SimpleNameSyntax>();
-                        if (!string.Equals(context.Name.GetText(), "new", StringComparison.OrdinalIgnoreCase))
+                        var simpleName = name.Get<SimpleNameSyntax>();
+                        if (!string.Equals(name.GetText(), "new", StringComparison.OrdinalIgnoreCase))
                         {
-                            context.Put(MakeSimpleMemberAccess(parentName, name));
+                            context.Put(MakeSimpleMemberAccess(parentName, simpleName));
                         }
                         return;
                     }
                 }
             }
-            base.ExitAccessMember(context);
+            base.PutAccessMember(context, exprContext, op, name);
         }
     }
 }

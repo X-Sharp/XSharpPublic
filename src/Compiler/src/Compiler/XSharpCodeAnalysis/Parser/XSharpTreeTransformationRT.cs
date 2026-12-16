@@ -4731,6 +4731,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitAccessMemberLate([NotNull] XP.AccessMemberLateContext context)
         {
+            if (context.XsOrigin != null)
+            {
+                var (leftContext, op, name, rightContext) = AccessMemberLateParts(context.XsOrigin);
+                PutAccessMemberLate(context, leftContext, op, name, rightContext);
+            }
+            else
+            {
+                PutAccessMemberLate(context, context.Left, context.Op, context.Name, context.Right);
+            }
+        }
+
+        private void PutAccessMemberLate(XP.AccessMemberLateContext context, XP.ExpressionContext leftContext, IToken op, XP.IdentifierNameContext name,
+            XP.ExpressionContext rightContext)
+        {
             // expression:&(expression)
             // or expression:&name
             // needs to translate to either IVarGet() or IVarPut() when the parent is a assignment expression
@@ -4739,13 +4753,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 CurrentMember.Data.HasMemVars = true;
             }
             ExpressionSyntax left;
-            if (context.Op.Type == XP.COLONCOLON)
+            if (op.Type == XP.COLONCOLON)
             {
                 left = GenerateSelf();
             }
-            else if (context.Left != null)
+            else if (leftContext != null)
             {
-                left = context.Left.Get<ExpressionSyntax>();
+                left = leftContext.Get<ExpressionSyntax>();
             }
             else
             {
@@ -4775,13 +4789,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             ExpressionSyntax right;
             // we either have a simple name or an expression between parens
-            if (context.Name != null)
+            if (name != null)
             {
-                right = getMacroNameExpression(context.Name);
+                right = getMacroNameExpression(name);
             }
             else
             {
-                right = context.Right.Get<ExpressionSyntax>();
+                right = rightContext.Get<ExpressionSyntax>();
             }
             var args = MakeArgumentList(MakeArgument(left), MakeArgument(right));
             string methodName = XSharpQualifiedFunctionNames.IVarGet;

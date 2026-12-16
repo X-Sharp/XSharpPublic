@@ -146,26 +146,26 @@ FUNCTION StrToFile (cExpression AS STRING, cFileName AS STRING, nFlags AS INT) A
         IF VFPBehavior
 
             // get an handle for a new file
-            FHandle := FCreate(cFileName)
+            FHandle := XSharp.Core.Functions.FCreate(cFileName)
             IF FHandle != F_ERROR
                 // start with the BOM of the file
                 IF !String.IsNullOrEmpty(BOM)
-                    Result := FWrite(FHandle, BOM, (DWORD) BOM:Length)
+                    Result := XSharp.Core.Functions.FWrite(FHandle, BOM, (DWORD) BOM:Length)
                 ENDIF
                 // try to write the contents from the buffer
                 IF FError() == 0
-                    Result += FWrite(FHandle, cExpression, (DWORD) cExpression:Length)
+                    Result += XSharp.Core.Functions.FWrite(FHandle, cExpression, (DWORD) cExpression:Length)
                 ENDIF
                 // and close the file
                 IF FError() == 0
-                    FClose(FHandle)
+                    XSharp.Core.Functions.FClose(FHandle)
                     IF FError() != 0
                         THROW FException()
                     ENDIF
                     // if an error occurred...
                 ELSE
                     IOError := FException()
-                    FClose(FHandle)     // ... try to not leave the handle open, in any case
+                    XSharp.Core.Functions.FClose(FHandle)     // ... try to not leave the handle open, in any case
                     THROW IOError
                 ENDIF
             ELSE
@@ -237,14 +237,14 @@ FUNCTION FileToStr (cFileName AS STRING, Flags AS INT) AS STRING
         IF File(cFileName)
             cFileName := FPathName()
         ENDIF
-        FHandle := FOpen(cFileName, FO_READ + FO_SHARED)
+        FHandle := XSharp.Core.Functions.FOpen(cFileName, FO_READ + FO_SHARED)
         IF FHandle != F_ERROR
             // success opening the file, get its size...
-            StrLen := (DWORD) FSize(FHandle)
+            StrLen := (DWORD) XSharp.Core.Functions.FSize(FHandle)
             IF StrLen > 0
                 // ...and allocate a buffer for it
                 Result := Space(StrLen)
-                IF FRead(FHandle, REF Result, StrLen) != StrLen
+                IF XSharp.Core.Functions.FRead(FHandle, REF Result, StrLen) != StrLen
                     Result := ""
                 ENDIF
             ELSE
@@ -253,10 +253,10 @@ FUNCTION FileToStr (cFileName AS STRING, Flags AS INT) AS STRING
             // any IO error will throw an exception
             IF FError() != 0
                 IOError := FException()
-                FClose(FHandle)
+                XSharp.Core.Functions.FClose(FHandle)
                 THROW IOError
             ELSE
-                FClose(FHandle)
+                XSharp.Core.Functions.FClose(FHandle)
             ENDIF
         ELSE
             THROW FException()

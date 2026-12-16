@@ -833,6 +833,7 @@ BEGIN NAMESPACE VFPXPorterLib
             ENDIF
             prj:IsLibrary := isLibrary
             prj:PlatformTarget := SELF:Settings:TargetPlatform:ToString()
+            prj:FoxArraySupport := SELF:Settings:FoxArraySupport
             prj:AddStandardReferences()
             RETURN prj
         END METHOD

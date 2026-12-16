@@ -58,6 +58,7 @@ FUNCTION Usage AS VOID
 	Console.WriteLine("  -expandAbbreviations / -no...   TRANS() becomes TRANSFORM(), EVAL() ...    [true]")
 	Console.WriteLine("  -hoistLocals         / -no...   LOCALs in a block move to procedure start. [true]")
 	Console.WriteLine("  -prefixTypeNameFields / -no...  FOR Type = 1 becomes FOR _FIELD->Type = 1. [true]")
+	Console.WriteLine("  -foxArraySupport / -no...       Compile with /fox2: arr = x fills the array. [true]")
 	Console.WriteLine("  -nameUDF             / -no...   Use XPorter-built name for UDF methods.   [false]")
 	Console.WriteLine("  -modifier:""<mod>""               Field modifier: PUBLIC (default) | PROTECTED | PRIVATE.")
 	Console.WriteLine("  -classNamePrefix:""<prefix>""     Prefix added to every exported class name (default: empty).")

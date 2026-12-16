@@ -60,6 +60,7 @@ BEGIN NAMESPACE VFPXPorter
         PRIVATE checkExpandAbbreviations AS System.Windows.Forms.CheckBox
         PRIVATE checkHoistLocals AS System.Windows.Forms.CheckBox
         PRIVATE checkPrefixTypeNameFields AS System.Windows.Forms.CheckBox
+        PRIVATE checkFoxArraySupport AS System.Windows.Forms.CheckBox
         PRIVATE checkAddLibraryNamespace AS System.Windows.Forms.CheckBox
         PRIVATE checkLibraryAsProject AS System.Windows.Forms.CheckBox
         PRIVATE checkSlnWithProject AS System.Windows.Forms.CheckBox
@@ -115,6 +116,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:checkExpandAbbreviations := System.Windows.Forms.CheckBox{}
             SELF:checkHoistLocals := System.Windows.Forms.CheckBox{}
             SELF:checkPrefixTypeNameFields := System.Windows.Forms.CheckBox{}
+            SELF:checkFoxArraySupport := System.Windows.Forms.CheckBox{}
             SELF:checkGenerateOnlyHandledEvent := System.Windows.Forms.CheckBox{}
             SELF:checkKeepFoxProEventName := System.Windows.Forms.CheckBox{}
             SELF:editButton := System.Windows.Forms.Button{}
@@ -314,6 +316,17 @@ BEGIN NAMESPACE VFPXPorter
             SELF:checkPrefixTypeNameFields:Text := "Add _FIELD-> to fields named like a type in FOR/WHILE clauses"
             SELF:toolTipCtrl:SetToolTip(SELF:checkPrefixTypeNameFields, "X# binds a name like Type, Double or Label to the .NET type: LOCATE FOR Type = 1 does not compile. In the FOR/WHILE clauses of commands these names become _FIELD->Type. The names are listed in Data\FieldTypeNames.json.")
             SELF:checkPrefixTypeNameFields:UseVisualStyleBackColor := true
+            //
+            // checkFoxArraySupport
+            //
+            SELF:checkFoxArraySupport:AutoSize := true
+            SELF:checkFoxArraySupport:Location := System.Drawing.Point{12, 152}
+            SELF:checkFoxArraySupport:Name := "checkFoxArraySupport"
+            SELF:checkFoxArraySupport:Size := System.Drawing.Size{371, 20}
+            SELF:checkFoxArraySupport:TabIndex := 5
+            SELF:checkFoxArraySupport:Text := "Compile with FoxPro compatible arrays (/fox2)"
+            SELF:toolTipCtrl:SetToolTip(SELF:checkFoxArraySupport, "In VFP, assigning a value to an array fills every element (laTotals = 0), and Name(1,2) can be an array element. The exported projects are compiled with /fox2 to do the same. It adds some code at run time.")
+            SELF:checkFoxArraySupport:UseVisualStyleBackColor := true
             //
             // checkGenerateOnlyHandledEvent
             //
@@ -687,9 +700,10 @@ BEGIN NAMESPACE VFPXPorter
             SELF:groupCompatibility:Controls:Add(SELF:checkExpandAbbreviations)
             SELF:groupCompatibility:Controls:Add(SELF:checkHoistLocals)
             SELF:groupCompatibility:Controls:Add(SELF:checkPrefixTypeNameFields)
+            SELF:groupCompatibility:Controls:Add(SELF:checkFoxArraySupport)
             SELF:groupCompatibility:Location := System.Drawing.Point{15, 15}
             SELF:groupCompatibility:Name := "groupCompatibility"
-            SELF:groupCompatibility:Size := System.Drawing.Size{491, 160}
+            SELF:groupCompatibility:Size := System.Drawing.Size{491, 186}
             SELF:groupCompatibility:TabIndex := 0
             SELF:groupCompatibility:TabStop := false
             SELF:groupCompatibility:Text := "VFP code that X# reads differently"

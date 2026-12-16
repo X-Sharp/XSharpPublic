@@ -1061,36 +1061,43 @@ namespace XSharp.Syntax.InternalSyntax
                     case XsSyntaxKind.DEC when !stopAtIncrement:
                         expression = XsSyntaxFactory.PostfixUnaryExpression(expression, EatToken());
                         break;
-                    case XsSyntaxKind.ALIAS:
+                    case XsSyntaxKind.ALIAS when IsAliasLeft(expression):
                         {
                             // 978..995 aliasExpression, a BinaryExpression with '->' (as ANTLR reads it):
                             // - #aliasedField (CUSTOMER->NAME, (nArea)->NAME, FIELD->NAME, FIELD->a->NAME): an identifier, '(identifier)'
                             //   or FIELD on the left and a name not followed by '(' on the right; the right side is the name alone, so
                             //   what follows (.Length, :Redim(), ++) applies to the whole alias expression;
-                            // - '&' on the right (the late-bound forms): unchanged, at the prefix level;
+                            // - #aliasedFieldLate, '&' on the right behind the same left sides (CUSTOMER->&cField, FIELD->a->&cField): the
+                            //   '&' takes an operand with its calls, indices and members (&aFields[1], as the macro compiler does), but
+                            //   no operator. ANTLR takes the whole rest, so that CUSTOMER->&cField := 1 assigns to cField;
                             // - #aliasedExpr otherwise: '( expr )' when the right side starts with '(' (CUSTOMER->(Eof())), else the
                             //   whole rest of the expression, assignment included (alias->RecNo() == 1 is alias->(RecNo() == 1),
-                            //   (e)->row := 1 is (e)->(row := 1), (c)-> ++n + 1 is (c)->(++n + 1)).
+                            //   (e)->row := 1 is (e)->(row := 1), (c)-> ++n + 1 is (c)->(++n + 1)). A further '->' behind the name or
+                            //   the ')' belongs to the right side: a->b->c is a->(b->c), a->(b)->c is a->((b)->c).
                             var op = EatToken();
                             ExpressionSyntax right;
                             EnterLevel();   // a->b->c: the right side recurses through ParseTerm; one nesting level (MaxNestingDepth)
                             try
                             {
-                                if (IsAliasFieldLeft(expression) && IsIdentifierLike(CurrentKind) && PeekKind(1) != XsSyntaxKind.LPAREN)
+                                if (IsAliasFieldLeft(expression) && IsIdentifierLike(CurrentKind) && PeekKind(1) is not (XsSyntaxKind.LPAREN or XsSyntaxKind.ALIAS))
                                 {
                                     right = XsSyntaxFactory.NameExpression(EatToken());
-                                    if (IsFieldName(expression) && CurrentKind == XsSyntaxKind.ALIAS && IsIdentifierLike(PeekKind(1)) && PeekKind(2) != XsSyntaxKind.LPAREN)
-                                    {
-                                        // FIELD ALIAS Alias=identifier ALIAS Field=identifier: one aliasedField
-                                        var op2 = EatToken();
-                                        right = XsSyntaxFactory.BinaryExpression(right, op2, XsSyntaxFactory.NameExpression(EatToken()));
-                                    }
                                 }
-                                else if (CurrentKind == XsSyntaxKind.AMP)
+                                else if (IsFieldName(expression) && IsIdentifierLike(CurrentKind) && PeekKind(1) == XsSyntaxKind.ALIAS &&
+                                    (PeekKind(2) == XsSyntaxKind.AMP ||
+                                     (IsIdentifierLike(PeekKind(2)) && PeekKind(3) is not (XsSyntaxKind.LPAREN or XsSyntaxKind.ALIAS))))
                                 {
-                                    right = ParseSubExpression(Precedence.Unary);
+                                    // FIELD ALIAS Alias=identifier ALIAS Field=identifier: one aliasedField (or aliasedFieldLate)
+                                    var alias = XsSyntaxFactory.NameExpression(EatToken());
+                                    var op2 = EatToken();
+                                    right = XsSyntaxFactory.BinaryExpression(alias, op2,
+                                        CurrentKind == XsSyntaxKind.AMP ? ParseLateField() : XsSyntaxFactory.NameExpression(EatToken()));
                                 }
-                                else if (CurrentKind == XsSyntaxKind.LPAREN)
+                                else if (CurrentKind == XsSyntaxKind.AMP && IsAliasFieldLeft(expression))
+                                {
+                                    right = ParseLateField();
+                                }
+                                else if (CurrentKind == XsSyntaxKind.LPAREN && !IsAliasBehindParentheses())
                                 {
                                     right = ParseParenthesizedExpression();
                                 }
@@ -1166,6 +1173,44 @@ namespace XSharp.Syntax.InternalSyntax
             ParenthesizedExpressionSyntax paren => paren.Expressions.Count == 1 && paren.Expressions[0] is NameExpressionSyntax inner && IsIdentifierLike(inner.Identifier.Kind),
             _ => false,
         };
+
+        /// <summary>The left side XSharp.g4 aliasExpression accepts at all: an identifier or '( expr )'. Behind anything else a '->' is unexpected.</summary>
+        private static bool IsAliasLeft(ExpressionSyntax expression)
+            => IsAliasFieldLeft(expression) || expression is ParenthesizedExpressionSyntax { Expressions.Count: 1 };
+
+        /// <summary>
+        /// The field of XSharp.g4 #aliasedFieldLate, at the '&amp;': a name or '( expr )' with the calls, indices and members behind it. A
+        /// '++' or '--' applies to the field.
+        /// </summary>
+        private UnaryExpressionSyntax ParseLateField()
+        {
+            var macro = ParseMacro();
+            return XsSyntaxFactory.UnaryExpression(macro.OperatorToken, ParsePostfixExpression(macro.Operand, stopAtIncrement: true));
+        }
+
+        /// <summary>At a '(': a '->' follows the matching ')'.</summary>
+        private bool IsAliasBehindParentheses()
+        {
+            int depth = 0;
+            for (int i = 0; ; i++)
+            {
+                switch (PeekKind(i))
+                {
+                    case XsSyntaxKind.LPAREN:
+                        depth++;
+                        break;
+                    case XsSyntaxKind.RPAREN:
+                        if (--depth == 0)
+                        {
+                            return PeekKind(i + 1) == XsSyntaxKind.ALIAS;
+                        }
+                        break;
+                    case XsSyntaxKind.EOS:
+                    case XsSyntaxKind.EndOfFileToken:
+                        return false;
+                }
+            }
+        }
 
         /// <summary>The left side is FIELD (XSharp.g4 #aliasedField: FIELD ALIAS (Alias=identifier ALIAS)? Field=identifier).</summary>
         private static bool IsFieldName(ExpressionSyntax expression) => expression is NameExpressionSyntax name && name.Identifier.Kind == XsSyntaxKind.FIELD;

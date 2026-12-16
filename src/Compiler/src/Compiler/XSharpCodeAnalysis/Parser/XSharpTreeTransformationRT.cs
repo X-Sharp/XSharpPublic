@@ -945,12 +945,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             ArgumentListSyntax args;
             var argField = MakeArgument(field);
             argField.XNode = field.XNode;
-            var argWA = MakeArgument(area);
-            argWA.XNode = area.XNode;
             var argValue = MakeArgument(value);
             argValue.XNode = value.XNode;
-            var method = XSharpQualifiedFunctionNames.FieldSetWa;
-            args = MakeArgumentList(argWA, argField, argValue);
+            string method;
+            if (area == null)
+            {
+                // the current workarea
+                method = XSharpQualifiedFunctionNames.FieldSet;
+                args = MakeArgumentList(argField, argValue);
+            }
+            else
+            {
+                var argWA = MakeArgument(area);
+                argWA.XNode = area.XNode;
+                method = XSharpQualifiedFunctionNames.FieldSetWa;
+                args = MakeArgumentList(argWA, argField, argValue);
+            }
             var expr = GenerateMethodCall(method, args, true);
             context.Put(expr);
             return expr;
@@ -2017,27 +2027,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 else
                 {
-                    if (fieldNodeLate.Area != null)
-                    {
-                        area = fieldNodeLate.Area.Get<ExpressionSyntax>();
-                    }
-                    else
-                    {
-                        area = GenerateLiteral(fieldNodeLate.Alias.GetText());
-                    }
-                    field = GenerateIdentifier(fieldNodeLate.Field);
+                    area = LateFieldArea(fieldNodeLate);
+                    field = fieldNodeLate.Field.Get<ExpressionSyntax>();
                 }
-                expr = GenerateFieldGetWa(context, area, field);
+                expr = GenerateAliasedFieldGet(context, fieldNodeLate, area, field);
                 switch (Op.Type)
                 {
                     case XSharpLexer.INC:
                         expr = GenerateAddOne(expr);
-                        expr = GenerateFieldSetWa(context, area, field, expr);
+                        expr = GenerateAliasedFieldSet(context, fieldNodeLate, area, field, expr);
                         context.Put(expr);
                         return;
                     case XSharpLexer.DEC:
                         expr = GenerateSubtractOne(expr);
-                        expr = GenerateFieldSetWa(context, area, field, expr);
+                        expr = GenerateAliasedFieldSet(context, fieldNodeLate, area, field, expr);
                         context.Put(expr);
                         return;
                     case XSharpLexer.TILDE:
@@ -2082,29 +2085,52 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 else
                 {
-                    if (fieldNodeLate.Area != null)
-                    {
-                        area = fieldNodeLate.Area.Get<ExpressionSyntax>();
-                    }
-                    else
-                    {
-                        area = GenerateLiteral(fieldNodeLate.Alias.GetText());
-                    }
-
-                    field = GenerateIdentifier(fieldNodeLate.Field);
+                    area = LateFieldArea(fieldNodeLate);
+                    field = fieldNodeLate.Field.Get<ExpressionSyntax>();
                 }
-                expr = GenerateFieldGetWa(context, area, field);
+                expr = GenerateAliasedFieldGet(context, fieldNodeLate, area, field);
                 if (Op.Type == XSharpLexer.INC)
                     expr = GenerateAddOne(expr);
                 else
                     expr = GenerateSubtractOne(expr);
-                expr = GenerateFieldSetWa(context, area, field, expr);
+                expr = GenerateAliasedFieldSet(context, fieldNodeLate, area, field, expr);
                 context.Put(expr);
                 return;
 
             }
             base.PutPostfixExpression(context, operand, op);
         }
+
+        /// <summary>The alias of ALIAS->&amp;FIELD, null for _FIELD->&amp;FIELD (the current workarea) and (AREA)->&amp;FIELD.</summary>
+        private static string LateFieldAlias(XP.AliasedFieldLateContext context)
+        {
+            // compared by text: behind a comma _FIELD is no keyword (see MemVarFieldInfo)
+            var alias = context.Alias?.GetText();
+            return alias?.ToUpperInvariant() is "FIELD" or "_FIELD" ? null : alias;
+        }
+
+        /// <summary>The workarea of ALIAS->&amp;FIELD or (AREA)->&amp;FIELD, null for _FIELD->&amp;FIELD.</summary>
+        private ExpressionSyntax LateFieldArea(XP.AliasedFieldLateContext context)
+        {
+            if (context.Area != null)
+                return context.Area.Get<ExpressionSyntax>();
+            var alias = LateFieldAlias(context);
+            return alias != null ? GenerateLiteral(alias) : null;
+        }
+
+        /// <summary>Reads a field with its workarea; <paramref name="late"/> is the ->&amp; form, null for the form with a field name.</summary>
+        private ExpressionSyntax GenerateAliasedFieldGet(XSharpParserRuleContext context, XP.AliasedFieldLateContext late, ExpressionSyntax area, ExpressionSyntax field)
+            => late == null || late.Area != null ? GenerateFieldGetWa(context, area, field) : GenerateFieldGet(context, LateFieldAlias(late), field);
+
+        /// <summary>The assignment for <see cref="GenerateAliasedFieldGet"/>.</summary>
+        private ExpressionSyntax GenerateAliasedFieldSet(XSharpParserRuleContext context, XP.AliasedFieldLateContext late, ExpressionSyntax area, ExpressionSyntax field, ExpressionSyntax value)
+        {
+            // M->&name is a memvar, as in GenerateFieldGet
+            if (late != null && late.Area == null && LateFieldAlias(late)?.ToUpperInvariant() == "M")
+                return GenerateMemVarPut(context, field, value);
+            return GenerateFieldSetWa(context, area, field, value);
+        }
+
         private T getAliasedSubNode<T>(XSharpParserRuleContext xnode) where T : XSharpParserRuleContext
         {
             if (xnode is XP.PrimaryExpressionContext)
@@ -2227,21 +2253,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                     else // fieldNodeLate
                     {
-                        field = GenerateLiteral(fieldNodeLate.Field.GetText());
-                        if (fieldNodeLate.Area != null)
-                            area = fieldNodeLate.Area.Get<ExpressionSyntax>();
-                        else
-                            area = GenerateLiteral(fieldNodeLate.Alias.GetText());
+                        // the name of the field is the value of the expression
+                        field = fieldNodeLate.Field.Get<ExpressionSyntax>();
+                        area = LateFieldArea(fieldNodeLate);
                     }
-                    if (assignOp.Type == XP.ASSIGN_OP)
-                    {
-                        expr = GenerateFieldSetWa(context, area, field, right);
-                    }
-                    else
-                    {
-                        expr = _syntaxFactory.BinaryExpression(op, left, token, right);
-                        expr = GenerateFieldSetWa(context, area, field, expr);
-                    }
+                    expr = assignOp.Type == XP.ASSIGN_OP ? right : _syntaxFactory.BinaryExpression(op, left, token, right);
+                    expr = GenerateAliasedFieldSet(context, fieldNodeLate, area, field, expr);
                     context.Put(expr);
                     return;
                 }
@@ -4635,12 +4652,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             else
             {
-                string alias = null;
-                if (context.Alias != null)
-                {
-                    alias = context.Alias.GetText();
-                }
-                context.Put(GenerateFieldGet(context, alias, fieldName));
+                context.Put(GenerateFieldGet(context, LateFieldAlias(context), fieldName));
             }
         }
 

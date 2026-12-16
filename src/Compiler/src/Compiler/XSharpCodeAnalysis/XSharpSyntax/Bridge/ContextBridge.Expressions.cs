@@ -1071,33 +1071,49 @@ namespace XSharp.Syntax.Bridge
 
         // ---------------------------------------------------------------- alias and macro
 
-        /// <summary>XSharp.g4 <c>aliasExpression</c> for a binary ALIAS node of the new tree.</summary>
+        /// <summary>
+        /// XSharp.g4 <c>aliasExpression</c> for a binary ALIAS node of the new tree. <c>MEMVAR->name</c> is an <c>aliasedField</c> with the
+        /// alias MEMVAR here, not an <c>aliasedMemvar</c>: that one registers the name in the member, so that a second use of it is an
+        /// error (XS9075) and a local with the same name is read as the memvar.
+        /// </summary>
         private XP.ExpressionContext Aliased(ParserRuleContext parent, BinaryExpressionSyntax b)
         {
             var (outer, inner) = Primary<XP.AliasedExpressionContext>(parent);
             if (b.Left is NameExpressionSyntax fl && TypeOf(fl.Identifier) == XSharpLexer.FIELD)
             {
                 // FIELD ALIAS (Alias=identifier ALIAS)? Field=identifier #aliasedField
-                var ctx = Enter<XP.AliasedFieldContext>(inner);
-                Match(ctx, fl.Identifier);
-                Match(ctx, b.OperatorToken);
-                if (b.Right is NameExpressionSyntax fr && IsIdentifierToken(TypeOf(fr.Identifier)))
+                // FIELD ALIAS Alias=identifier ALIAS AMP Field=expression #aliasedFieldLate (without the Alias below: ANTLR takes the
+                // alternative Alias=identifier ALIAS AMP Field=expression, with FIELD as the Alias)
+                var fb = b.Right as BinaryExpressionSyntax;
+                var fa = fb != null && TypeOf(fb.OperatorToken) == XSharpLexer.ALIAS ? fb.Left as NameExpressionSyntax : null;
+                var right = fa != null ? fb!.Right : b.Right;
+                if (right is NameExpressionSyntax fr && IsIdentifierToken(TypeOf(fr.Identifier)))
                 {
+                    var ctx = Enter<XP.AliasedFieldContext>(inner);
+                    Match(ctx, fl.Identifier);
+                    Match(ctx, b.OperatorToken);
+                    if (fa != null)
+                    {
+                        ctx.Alias = Identifier(ctx, fa.Identifier);
+                        Match(ctx, fb!.OperatorToken);
+                    }
                     ctx.Field = Identifier(ctx, fr.Identifier);
+                    inner.Expr = Exit(ctx);
+                    return Done(outer, inner);
                 }
-                else if (b.Right is BinaryExpressionSyntax fb && TypeOf(fb.OperatorToken) == XSharpLexer.ALIAS &&
-                    fb.Left is NameExpressionSyntax fa && fb.Right is NameExpressionSyntax ff)
+                if (fa != null && right is UnaryExpressionSyntax fm && TypeOf(fm.OperatorToken) == XSharpLexer.AMP)
                 {
+                    var ctx = Enter<XP.AliasedFieldLateContext>(inner);
+                    Match(ctx, fl.Identifier);
+                    Match(ctx, b.OperatorToken);
                     ctx.Alias = Identifier(ctx, fa.Identifier);
-                    Match(ctx, fb.OperatorToken);
-                    ctx.Field = Identifier(ctx, ff.Identifier);
+                    Match(ctx, fb!.OperatorToken);
+                    Match(ctx, fm.OperatorToken);
+                    ctx.Field = Expr(ctx, fm.Operand);
+                    inner.Expr = Exit(ctx);
+                    return Done(outer, inner);
                 }
-                else
-                {
-                    throw Gap("alias", "FIELD-> form");
-                }
-                inner.Expr = Exit(ctx);
-                return Done(outer, inner);
+                // FIELD->name(...), FIELD->a->(...): FIELD is the alias of an aliasedExpr
             }
             if (b.Left is ParenthesizedExpressionSyntax pa && pa.Expressions.Count == 1 && pa.Expressions[0] is NameExpressionSyntax area &&
                 IsIdentifierToken(TypeOf(area.Identifier)) && b.Right is NameExpressionSyntax af && IsIdentifierToken(TypeOf(af.Identifier)))
@@ -1116,18 +1132,10 @@ namespace XSharp.Syntax.Bridge
                 (b.Left is NameExpressionSyntax || b.Left is ParenthesizedExpressionSyntax { Expressions.Count: 1 } pl2 && pl2.Expressions[0] is NameExpressionSyntax))
             {
                 // Alias=identifier ALIAS AMP Field=expression | LPAREN Area=identifier RPAREN ALIAS AMP Field=expression #aliasedFieldLate
-                // (FIELD ALIAS AMP Field=expression likewise, FIELD as an unlabeled terminal)
                 var ctx = Enter<XP.AliasedFieldLateContext>(inner);
                 if (b.Left is NameExpressionSyntax ln)
                 {
-                    if (TypeOf(ln.Identifier) == XSharpLexer.FIELD)
-                    {
-                        Match(ctx, ln.Identifier);
-                    }
-                    else
-                    {
-                        ctx.Alias = Identifier(ctx, ln.Identifier);
-                    }
+                    ctx.Alias = Identifier(ctx, ln.Identifier);
                 }
                 else
                 {

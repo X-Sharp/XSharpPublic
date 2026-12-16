@@ -96,15 +96,15 @@ FUNCTION Seconds() AS REAL8
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/fchsize/*" />
 [FoxProFunction("FCHSIZE", FoxFunctionCategory.FileAndIO, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.Medium)];
 FUNCTION FChSize(nFileHandle AS INT64, nNewSize AS INT64) AS INT64
-    IF ! XSharp.Core.Functions.FChSize((IntPtr) nFileHandle, nNewSize)
+    IF ! XSharp.Core.Functions.FChSize(IntPtr{nFileHandle}, nNewSize)
         RETURN -1
     ENDIF
-    RETURN XSharp.Core.Functions.FSize((IntPtr) nFileHandle)
+    RETURN XSharp.Core.Functions.FSize(IntPtr{nFileHandle})
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/fclose/*" />
 [FoxProFunction("FCLOSE", FoxFunctionCategory.FileAndIO, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION FClose(nFileHandle AS INT64) AS LOGIC
-    RETURN XSharp.Core.Functions.FClose(nFileHandle)
+    RETURN XSharp.Core.Functions.FClose(IntPtr{nFileHandle})
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/fcreate/*" />
 [FoxProFunction("FCREATE", FoxFunctionCategory.FileAndIO, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -118,7 +118,7 @@ FUNCTION FCreate(cFileName AS STRING, nFileAttribute := 0 AS INT) AS INT64
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/feof/*" />
 [FoxProFunction("FEOF", FoxFunctionCategory.FileAndIO, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION FEof(nFileHandle AS INT64) AS LOGIC
-    RETURN XSharp.Core.Functions.FEof(nFileHandle)
+    RETURN XSharp.Core.Functions.FEof(IntPtr{nFileHandle})
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/ferror/*" />
 [FoxProFunction("FERROR", FoxFunctionCategory.FileAndIO, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -128,12 +128,12 @@ FUNCTION FError() AS INT
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/fflush/*" />
 [FoxProFunction("FFLUSH", FoxFunctionCategory.FileAndIO, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.Medium)];
 FUNCTION FFlush(nFileHandle AS INT64) AS LOGIC
-    RETURN XSharp.Core.Functions.FFlush(nFileHandle)
+    RETURN XSharp.Core.Functions.FFlush(IntPtr{nFileHandle})
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/fgets/*" />
 [FoxProFunction("FGETS", FoxFunctionCategory.FileAndIO, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION FGetS(nFileHandle AS INT64, nBytes := 254 AS INT) AS STRING
-    RETURN XSharp.Core.Functions.FGetS(nFileHandle, (DWORD) nBytes)
+    RETURN XSharp.Core.Functions.FGetS(IntPtr{nFileHandle}, (DWORD) nBytes)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/fopen/*" />
 [FoxProFunction("FOPEN", FoxFunctionCategory.FileAndIO, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -166,17 +166,17 @@ FUNCTION FPutS(nFileHandle AS INT64, cExpression AS STRING, nBytesWritten := 0 A
     IF nBytesWritten <= 0
         nBytesWritten := (INT) SLen(cExpression)
     ENDIF
-    RETURN (INT) XSharp.Core.Functions.FPutS(nFileHandle, cExpression, (DWORD) nBytesWritten)
+    RETURN (INT) XSharp.Core.Functions.FPutS(IntPtr{nFileHandle}, cExpression, (DWORD) nBytesWritten)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/fread/*" />
 [FoxProFunction("FREAD", FoxFunctionCategory.FileAndIO, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION FRead(nFileHandle AS INT64, nBytes AS INT) AS STRING
-    RETURN XSharp.Core.Functions.FReadStr(nFileHandle, (DWORD) nBytes)
+    RETURN XSharp.Core.Functions.FReadStr(IntPtr{nFileHandle}, (DWORD) nBytes)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/fseek/*" />
 [FoxProFunction("FSEEK", FoxFunctionCategory.FileAndIO, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION FSeek(nFileHandle AS INT64, nBytesMoved AS INT, nRelativePosition := 0 AS INT) AS INT
-    RETURN XSharp.Core.Functions.FSeek3(nFileHandle, nBytesMoved, (DWORD) nRelativePosition)
+    RETURN XSharp.Core.Functions.FSeek3(IntPtr{nFileHandle}, nBytesMoved, (DWORD) nRelativePosition)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/fsize/*" />
 [FoxProFunction("FSIZE", FoxFunctionCategory.FileAndIO, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -231,7 +231,7 @@ FUNCTION FWrite(nFileHandle AS INT64, cExpression AS STRING, nCharactersWritten 
     IF nCharactersWritten <= 0
         nCharactersWritten := (INT) SLen(cExpression)
     ENDIF
-    RETURN (INT) XSharp.Core.Functions.FWrite(nFileHandle, cExpression, (DWORD) nCharactersWritten)
+    RETURN (INT) XSharp.Core.Functions.FWrite(IntPtr{nFileHandle}, cExpression, (DWORD) nCharactersWritten)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/adir/*" />
 [FoxArrayInputParameter(1)];

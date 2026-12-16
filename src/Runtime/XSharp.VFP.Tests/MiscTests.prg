@@ -68,6 +68,40 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.False(IsBlank(DBNull.Value))
         END METHOD
 
+        // Every low-level function that takes a file handle (an INT64 in VFP): the handle must reach
+        // XSharp.Core as an IntPtr built with IntPtr{n}, otherwise a 32-bit program crashes. Values from VFP 9.
+        [Fact, Trait("Category", "File")];
+        METHOD FileHandleFunctionsTest() AS VOID
+            LOCAL cFile AS STRING
+            LOCAL nHandle AS INT64
+            cFile := Path.Combine(Path.GetTempPath(), "vfp_test_" + Guid.NewGuid():ToString("N") + ".txt")
+            TRY
+                nHandle := FCreate(cFile)
+                Assert.True(nHandle > 0)
+                Assert.Equal(7, FPutS(nHandle, "hello"))
+                Assert.Equal(5, FWrite(nHandle, "world"))
+                Assert.True(FFlush(nHandle))
+                Assert.Equal(12, FSeek(nHandle, 0, 2))
+                Assert.Equal(0, FSeek(nHandle, 0, 0))
+                Assert.False(FEof(nHandle))
+                Assert.Equal("hello", FGetS(nHandle))
+                Assert.Equal("wor", FRead(nHandle, 3))
+                Assert.False(FEof(nHandle))
+                Assert.Equal(3L, FChSize(nHandle, 3))
+                Assert.Equal(3, FSeek(nHandle, 0, 2))
+                Assert.True(FClose(nHandle))
+                nHandle := 0
+                Assert.Equal("hel", File.ReadAllText(cFile))
+            FINALLY
+                IF nHandle > 0
+                    FClose(nHandle)
+                ENDIF
+                IF File.Exists(cFile)
+                    File.Delete(cFile)
+                ENDIF
+            END TRY
+        END METHOD
+
         [Fact, Trait("Category", "File")];
         METHOD FCreateAndFOpenTest() AS VOID
             LOCAL cFile AS STRING

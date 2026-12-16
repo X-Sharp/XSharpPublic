@@ -36,12 +36,12 @@ function SetTextFile(cFile as string) as logic
     local hFile as IntPtr
     if _TEXT != -1
         hFile := IntPtr{_TEXT}
-        FClose(hFile)
+        XSharp.Core.Functions.FClose(hFile)
         _TEXT := -1
     endif
     FoxTextOut.TextFileName := ""
     if !String.IsNullOrEmpty(cFile)
-        hFile := FCreate(cFile)
+        hFile := XSharp.Core.Functions.FCreate(cFile)
         if FError() == 0
             _TEXT := hFile:ToInt64()
             FoxTextOut.TextFileName := FoxTextOut.FullName(cFile)
@@ -79,7 +79,7 @@ function __SetTextMergeTo(cFile as string, lAdditive as logic) as logic
     FoxTextOut.TargetVar := null
     if lAdditive .and. ! String.IsNullOrEmpty(cFile) .and. File(cFile)
         if _TEXT != -1
-            FClose(IntPtr{_TEXT})
+            XSharp.Core.Functions.FClose(IntPtr{_TEXT})
             _TEXT := -1
         endif
         var hFile := XSharp.Core.Functions.FOpen(cFile, FO_READWRITE)
@@ -240,9 +240,9 @@ internal static class FoxTextOut
                 local hFile as IntPtr
                 hFile := IntPtr{ _TEXT}
                 if NoShow .and. _and(Flags,2) == 2
-                    FWrite(hFile, System.Environment.NewLine)
+                    XSharp.Core.Functions.FWrite(hFile, System.Environment.NewLine)
                 endif
-                FWrite(hFile, cText)
+                XSharp.Core.Functions.FWrite(hFile, cText)
             endif
         endif
         if lNewLine

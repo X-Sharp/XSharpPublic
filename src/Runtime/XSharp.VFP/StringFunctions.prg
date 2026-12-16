@@ -870,14 +870,14 @@ FUNCTION BinToC(nExpression AS USUAL, eFlags := "" AS USUAL) AS STRING
             LOCAL nVal1 AS SByte
             nVal1 := (SByte) (INT) nExpression
             IF !lNoSignToggle
-                nVal1 := (SByte) (nVal1 ^ 0x80)
+                nVal1 := (SByte) _XOR((BYTE) nVal1, 0x80)
             ENDIF
             aBytes := <BYTE>{ (BYTE) nVal1 }
         ELSEIF nSize == 2
             LOCAL nVal2 AS SHORT
             nVal2 := (SHORT) (INT) nExpression
             IF !lNoSignToggle
-                nVal2 := (SHORT) ( (WORD)nVal2 ^ 0x8000)
+                nVal2 := (SHORT) _XOR((WORD) nVal2, 0x8000)
             ENDIF
             aBytes := BitConverter.GetBytes(nVal2)
             IF BitConverter.IsLittleEndian
@@ -887,7 +887,7 @@ FUNCTION BinToC(nExpression AS USUAL, eFlags := "" AS USUAL) AS STRING
             LOCAL nVal4 AS INT
             nVal4 := (INT) nExpression
             IF !lNoSignToggle
-                nVal4 := (INT) ( (DWORD)nVal4 ^ 0x80000000)
+                nVal4 := (INT) _XOR((DWORD) nVal4, 0x80000000)
             ENDIF
             aBytes := BitConverter.GetBytes(nVal4)
             IF BitConverter.IsLittleEndian
@@ -955,11 +955,70 @@ FUNCTION BinToC(nExpression AS USUAL, eFlags := "" AS USUAL) AS STRING
     LOCAL nLen := aBytes:Length AS INT
     LOCAL aChars := CHAR[]{nLen} AS CHAR[]
     FOR VAR i := 1 TO nLen
-        aChars[i] := (CHAR) aBytes[i]
+        aChars[i] := VfpByteChars.ToChar(aBytes[i])
     NEXT
 
     RETURN STRING{aChars}
 END FUNCTION
+
+/// <summary>
+/// The characters of a VFP byte string (one character per byte), as CHR(), ASC(), FILETOSTR(), STRCONV(x,5), SYS(2600)
+/// and the DLL calls use them: a byte is the character it is in the Windows code page (0x80 is the euro sign in 1252).
+/// BINTOC(), CTOBIN() and SYS(2600) use it, so that CTOBIN(SYS(2600, nAddress, 4)) and CTOBIN(CHR(128) + ...) give
+/// the bytes back. With a code page that is not single-byte, a byte is the character of the same number.
+/// </summary>
+INTERNAL STATIC CLASS VfpByteChars
+    PRIVATE STATIC _codePage := -1 AS INT
+    PRIVATE STATIC _toChar AS CHAR[]
+    PRIVATE STATIC _toByte AS Dictionary<CHAR, BYTE>
+
+    PRIVATE STATIC METHOD Init() AS VOID
+        LOCAL cp := (INT) XSharp.RuntimeState.WinCodePage AS INT
+        IF cp == 0
+            cp := 1252
+        ENDIF
+        IF cp == _codePage
+            RETURN
+        ENDIF
+        LOCAL enc := NULL AS Encoding
+        TRY
+            enc := Encoding.GetEncoding(cp)
+        CATCH
+            enc := NULL
+        END TRY
+        LOCAL toChar := CHAR[]{256} AS CHAR[]
+        LOCAL toByte := Dictionary<CHAR, BYTE>{} AS Dictionary<CHAR, BYTE>
+        FOR VAR i := 0 TO 255
+            LOCAL c := (CHAR) i AS CHAR
+            IF enc != NULL .AND. enc:IsSingleByte
+                VAR s := enc:GetString(<BYTE>{ (BYTE) i })
+                IF s:Length == 1
+                    c := s[0]
+                ENDIF
+            ENDIF
+            toChar[i + 1] := c
+            IF ! toByte:ContainsKey(c)
+                toByte:Add(c, (BYTE) i)
+            ENDIF
+        NEXT
+        _toChar := toChar
+        _toByte := toByte
+        _codePage := cp
+
+    /// <summary>The character of a byte.</summary>
+    STATIC METHOD ToChar(b AS BYTE) AS CHAR
+        Init()
+        RETURN _toChar[(INT) b + 1]
+
+    /// <summary>The byte of a character; a character that is not in the code page keeps its low byte.</summary>
+    STATIC METHOD ToByte(c AS CHAR) AS BYTE
+        Init()
+        LOCAL b AS BYTE
+        IF _toByte:TryGetValue(c, OUT b)
+            RETURN b
+        ENDIF
+        RETURN (BYTE) _AND((DWORD) c, 0xFF)
+END CLASS
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/ctobin/*" />
 [FoxProFunction("CTOBIN", FoxFunctionCategory.General, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Medium)];
@@ -1004,7 +1063,7 @@ FUNCTION CToBin (cExpression AS STRING, cFlags := "" AS USUAL) AS USUAL
     LOCAL aBytes := BYTE[]{nSize} AS BYTE[]
 
     FOR VAR i := 1 TO nMax
-        aBytes[i] := (BYTE) cExpression[i-1]
+        aBytes[i] := VfpByteChars.ToByte(cExpression[i-1])
     NEXT
 
     IF lReverse
@@ -1017,7 +1076,7 @@ FUNCTION CToBin (cExpression AS STRING, cFlags := "" AS USUAL) AS USUAL
             LOCAL nVal1 AS SByte
             nVal1 := (SByte) aBytes[1]
             IF !lNoSignToggle
-                nVal1 := (SByte) (nVal1 ^ 0x80)
+                nVal1 := (SByte) _XOR((BYTE) nVal1, 0x80)
             ENDIF
             RETURN (INT) nVal1
         ELSEIF nSize == 2
@@ -1027,7 +1086,7 @@ FUNCTION CToBin (cExpression AS STRING, cFlags := "" AS USUAL) AS USUAL
             LOCAL nVal2 AS SHORT
             nVal2 := BitConverter.ToInt16(aBytes, 0)
             IF !lNoSignToggle
-                nVal2 := (SHORT) ( (WORD)nVal2 ^ 0x8000)
+                nVal2 := (SHORT) _XOR((WORD) nVal2, 0x8000)
             ENDIF
             RETURN (INT) nVal2
         ELSEIF nSize == 4
@@ -1037,7 +1096,7 @@ FUNCTION CToBin (cExpression AS STRING, cFlags := "" AS USUAL) AS USUAL
             LOCAL nVal4 AS INT
             nVal4 := BitConverter.ToInt32(aBytes, 0)
             IF !lNoSignToggle
-                nVal4 := (INT) ( (DWORD)nVal4 ^ 0x80000000)
+                nVal4 := (INT) _XOR((DWORD) nVal4, 0x80000000)
             ENDIF
             RETURN nVal4
         ELSE // 8 bytes

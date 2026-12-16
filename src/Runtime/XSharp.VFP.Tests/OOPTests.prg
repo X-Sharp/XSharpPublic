@@ -27,6 +27,26 @@ begin namespace XSharp.VFP.Tests
             oCircle:Ratio := 5
             Assert.Equal(10, (int)(oCircle:Ratio * 2))
         end method
+
+        [Fact, Trait("Category", "OOP")];
+        method NoDefaultSetsFlagUntilChecked as void
+            local oTester := NoDefaultTester{} as NoDefaultTester
+            Assert.False(oTester:CheckNoDefault())
+            oTester:Render()
+            Assert.True(oTester:CheckNoDefault())
+            // The check resets the flag
+            Assert.False(oTester:CheckNoDefault())
+        end method
+    end class
+
+    class NoDefaultTester inherit Custom
+        // As exported from VFP: NODEFAULT without SELF
+        method Render() as void
+            NODEFAULT()
+            return
+
+        method CheckNoDefault() as logic
+            return self:__CheckNoDefault()
     end class
 
     define class Circle as Custom

@@ -18,6 +18,7 @@ PARTIAL CLASS SQLParser
     PRIVATE _list as XTokenList
     PRIVATE _Error as STRING
     PRIVATE _parsingOrderBy AS LOGIC
+    PRIVATE _parsingProjection AS LOGIC
     PROPERTY Error as STRING GET _Error
 
     METHOD SetError(message as STRING) AS VOID
@@ -184,16 +185,62 @@ PARTIAL CLASS SQLParser
         THROW Error{"Recursive SQL macro expansion"}
 
     INTERNAL METHOD ParseCommandName(name OUT STRING) AS LOGIC
+        // INSERT passes individual field names through the same resolver as tables.
+        SELF:TryPromoteIdentifier()
         RETURN SELF:ParseTableName(OUT name) .AND. SELF:Eos()
 
-    PRIVATE METHOD ParseIdentifierName(name OUT STRING) AS LOGIC
-        IF SELF:Matches(XTokenType.ID)
+    PRIVATE STATIC METHOD IsKeywordName(token AS XToken) AS LOGIC
+        // Dotted operators and .NULL. share token types with their bare spellings.
+        RETURN token != NULL .AND. token:Type:IsSqlKeyword() .AND. ;
+            !String.IsNullOrEmpty(token:StrValue) .AND. token:StrValue[0] != c'.'
+
+    PRIVATE METHOD TryPromoteIdentifier(offset := 1 AS INT) AS LOGIC
+        VAR token := SELF:Lt(offset)
+        IF token != NULL .AND. token:Type == XTokenType.ID
+            RETURN TRUE
+        ENDIF
+        IF !IsKeywordName(token)
+            RETURN FALSE
+        ENDIF
+        SELF:Promote(offset, XTokenType.ID)
+        RETURN TRUE
+
+    PRIVATE METHOD ExpectColumnName(name OUT XToken) AS LOGIC
+        SELF:TryPromoteIdentifier()
+        RETURN SELF:ExpectAndGet(XTokenType.ID, OUT name)
+
+    // VFP reserves these words for clauses in both SET targets and implicit aliases.
+    PRIVATE METHOD TryBareColumnName() AS LOGIC
+        SWITCH SELF:La1
+        CASE XTokenType.ID
+            RETURN TRUE
+        CASE XTokenType.AS
+        CASE XTokenType.DISTINCT
+        CASE XTokenType.FROM
+        CASE XTokenType.GROUP
+        CASE XTokenType.HAVING
+        CASE XTokenType.INTO
+        CASE XTokenType.JOIN
+        CASE XTokenType.ON
+        CASE XTokenType.ORDER
+        CASE XTokenType.SET
+        CASE XTokenType.TO
+        CASE XTokenType.UNION
+        CASE XTokenType.VALUES
+        CASE XTokenType.WHERE
+            RETURN FALSE
+        END SWITCH
+        RETURN SELF:TryPromoteIdentifier()
+
+    PRIVATE METHOD ParseIdentifierName(name OUT STRING, column := FALSE AS LOGIC) AS LOGIC
+        IF SELF:Matches(XTokenType.ID) .OR. (column .AND. SELF:TryPromoteIdentifier())
             name := SELF:ConsumeAndGetText()
             RETURN TRUE
         ENDIF
         IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:ParseTableName(OUT name)
             VAR tokens := XSqlLexer{name}:AllTokens()
-            IF tokens:Count == 1 .AND. tokens[0]:Type == XTokenType.ID .AND. tokens[0]:Text == name
+            IF tokens:Count == 1 .AND. tokens[0]:Text == name .AND. ;
+               (tokens[0]:Type == XTokenType.ID .OR. (column .AND. IsKeywordName(tokens[0])))
                 RETURN TRUE
             ENDIF
         ELSE

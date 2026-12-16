@@ -43,6 +43,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD SqlKeywordColumns() AS VOID
+            RunInEmbeddedSqlScope({ => TestSqlKeywordColumns() }, FALSE)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD Vfp9SqlSyntaxParsing() AS VOID
             RunInEmbeddedSqlScope({ => TestVfp9SqlSyntaxParsing() }, FALSE)
             RETURN

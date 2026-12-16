@@ -36,7 +36,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
     INTERNAL STATIC METHOD ExecuteUpdate(sCommand AS STRING) AS LOGIC
         VAR parser := SQLParser.FromCommand(sCommand)
         IF !parser:ParseUpdateStatement(OUT VAR updateContext)
-            THROW Error{"Could not parse UPDATE command: " + parser:Error}
+            THROW Error{"Could not parse UPDATE command: " + parser:Error} { SubCode := 10u }
         ENDIF
         USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
         VAR areaScope := SqlWorkAreaScope.Capture()

@@ -1095,6 +1095,56 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                                 statement);
 
         }
+        /// <summary>
+        /// An old style assignment statement 'x = <expr>' is parsed as a comparison. Because '=' has the
+        /// precedence of the relational operators, 'x = a AND b' is parsed as '(x = a) AND b',
+        /// 'x = a > b' as '(x = a) > b', 'x = a $ b' as '(x = a) $ b' and 'x = y = z' as '(x = y) = z'.
+        /// Find the '=' at the bottom of the left spine of the expression and rebuild the rest of the spine
+        /// around its right operand: returns the value to assign (a AND b, a > b, y = z) and the
+        /// target in lhs (x), or null when the expression is not an old style assignment.
+        /// </summary>
+        protected ExpressionSyntax RebuildOldStyleAssignment(ExpressionSyntax expr, out ExpressionSyntax lhs)
+        {
+            lhs = null;
+            if (expr is BinaryExpressionSyntax bin)
+            {
+                if (bin.Left is BinaryExpressionSyntax || bin.Left is InvocationExpressionSyntax)
+                {
+                    var newLeft = RebuildOldStyleAssignment(bin.Left, out lhs);
+                    if (newLeft != null)
+                    {
+                        var result = _syntaxFactory.BinaryExpression(bin.Kind, newLeft, bin.OperatorToken, bin.Right);
+                        // keep the XNode: the binder needs the original operator (for example '=' versus '==')
+                        result.XNode = bin.XNode;
+                        return result;
+                    }
+                }
+                if (bin.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken &&
+                    bin.XNode is XP.BinaryExpressionContext xNode && xNode.Op.Type == XP.EQ)
+                {
+                    lhs = bin.Left;
+                    return bin.Right;
+                }
+            }
+            else if (expr is InvocationExpressionSyntax invoke &&
+                invoke.XNode is XP.BinaryExpressionContext xInvoke && xInvoke.Op.Type == XP.SUBSTR &&
+                invoke.ArgumentList.Arguments.Count == 2)
+            {
+                // 'a $ b' is generated as __InStr(a, b) in the dialects with a runtime
+                var args = invoke.ArgumentList.Arguments;
+                var newLeft = RebuildOldStyleAssignment(args[0].Expression, out lhs);
+                if (newLeft != null)
+                {
+                    var result = _syntaxFactory.InvocationExpression(invoke.Expression,
+                        MakeArgumentList(MakeArgument(newLeft), args[1]));
+                    result.XNode = invoke.XNode;
+                    return result;
+                }
+            }
+            lhs = null;
+            return null;
+        }
+
         protected AssignmentExpressionSyntax MakeSimpleAssignment(ExpressionSyntax lhs, ExpressionSyntax rhs)
         {
             return _syntaxFactory.AssignmentExpression(SyntaxKind.SimpleAssignmentExpression,
@@ -7362,37 +7412,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     // so we need to 'rebuild' the expression
                     exprCtx.SetSequencePoint(exprCtx.Start, exprCtx.Stop);
                     var expr = exprCtx.Get<ExpressionSyntax>();
-                    if (expr is BinaryExpressionSyntax bin)
+                    if (expr is BinaryExpressionSyntax || expr is InvocationExpressionSyntax)
                     {
-                        bool nestedAssign = false;
-                        var xNode1 = bin.XNode as XP.BinaryExpressionContext;
-                        var oldStyleAssign = bin.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken && xNode1 != null && xNode1.Op.Type == XP.EQ;
-                        if (bin.Left is BinaryExpressionSyntax binLeft)
+                        // x = y = z, x = y > z and x = a AND b are parsed as (x = y) = z, (x = y) > z and (x = a) AND b
+                        var isBinary = expr is BinaryExpressionSyntax;
+                        var RHS = RebuildOldStyleAssignment(expr, out var LHS);
+                        var oldStyleAssign = RHS != null;
+                        if (oldStyleAssign)
                         {
-                            if (binLeft.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken)
-                            {
-                                nestedAssign = binLeft.XNode is XP.BinaryExpressionContext xNode2 && xNode2.Op.Type == XP.EQ;
-                            }
-                        }
-                        if (oldStyleAssign || nestedAssign)
-                        {
-                            ExpressionSyntax RHS = bin.Right;
-                            ExpressionSyntax LHS = bin.Left;
-                            if (nestedAssign)
-                            {
-                                // check for x = y = z, but also x = y > z
-                                var Left = (BinaryExpressionSyntax)LHS;
-                                LHS = Left.Left;
-                                RHS = _syntaxFactory.BinaryExpression(
-                                                    bin.Kind,
-                                                    Left.Right,
-                                                    bin.OperatorToken,
-                                                    bin.Right);
-                            }
                             // other LHS to do a fieldput or memvar put are handled in XSharpTreeTransformationRT
-                            expr = MakeSimpleAssignment(bin.Left, RHS);
+                            expr = MakeSimpleAssignment(LHS, RHS);
                         }
-                        if (!_options.HasOption(CompilerOption.AllowOldStyleAssignments, exprCtx, PragmaOptions))
+                        if ((isBinary || oldStyleAssign) && !_options.HasOption(CompilerOption.AllowOldStyleAssignments, exprCtx, PragmaOptions))
                         {
                             expr = expr.WithAdditionalDiagnostics(new SyntaxDiagnosticInfo(ErrorCode.ERR_AssignmentOperatorExpected));
                         }

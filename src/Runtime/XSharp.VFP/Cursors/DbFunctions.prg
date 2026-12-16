@@ -29,6 +29,12 @@ INTERNAL FUNCTION _DoInArea<T>(uArea as Usual, action as @@Func<T>, defaultValue
 // The number should match the position of the uArea parameter in the parameter list of the original parameters list
 //
 
+/// <include file="VFPDocs.xml" path="Runtimefunctions/candidate/*" />
+[FoxProFunction("CANDIDATE", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.Medium)];
+FUNCTION Candidate( nIndexNumber , uArea) AS LOGIC CLIPPER
+    VAR uTag := FoxTagInfo.TagNumber(nIndexNumber, __FUNCTION__)
+    RETURN _DoInArea(uArea, { => FoxTagInfo.TypeName(uTag) == "CANDIDATE" } , FALSE,__FUNCTION__,2)
+
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/cdx/*" />
 [FoxProFunction("CDX", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION  Cdx (nIndexNumber , uArea)  AS USUAL CLIPPER
@@ -156,6 +162,12 @@ FUNCTION Order( uArea, nPath) AS STRING CLIPPER
         RETURN _DoInArea(uArea, { => (String) DbOrderInfo(DBOI_FULLPATH, 0) } , "",__FUNCTION__,1)
     ENDIF
     RETURN _DoInArea(uArea, { => (STRING) DbOrderInfo(DBOI_NAME, 0) } , "",__FUNCTION__,1)
+
+/// <include file="VFPDocs.xml" path="Runtimefunctions/primary/*" />
+[FoxProFunction("PRIMARY", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.Medium)];
+FUNCTION Primary( nIndexNumber , uArea) AS LOGIC CLIPPER
+    VAR uTag := FoxTagInfo.TagNumber(nIndexNumber, __FUNCTION__)
+    RETURN _DoInArea(uArea, { => FoxTagInfo.TypeName(uTag) == "PRIMARY" } , FALSE,__FUNCTION__,2)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/relation/*" />
 [FoxProFunction("RELATION", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -709,18 +721,35 @@ INTERNAL STATIC CLASS FoxTagInfo
         NEXT
         RETURN aTags:Count
 
-    INTERNAL STATIC METHOD TypeName(cTag AS STRING) AS STRING
-        IF (LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_PRIMARY, NIL, cTag)
+    // uTag is a tag name, a tag number, or NIL for the controlling tag
+    INTERNAL STATIC METHOD TypeName(uTag AS USUAL) AS STRING
+        IF (LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_PRIMARY, NIL, uTag)
             RETURN "PRIMARY"
         ENDIF
-        IF (LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CANDIDATE, NIL, cTag)
+        IF (LOGIC)DbOrderInfo(XSharp.RDD.Enums.DbOrder_Info.DBOI_CANDIDATE, NIL, uTag)
             RETURN "CANDIDATE"
         ENDIF
-        IF (LOGIC) DbOrderInfo(DBOI_UNIQUE, NIL, cTag)
+        IF (LOGIC) DbOrderInfo(DBOI_UNIQUE, NIL, uTag)
             RETURN "UNIQUE"
         ENDIF
 
         RETURN "REGULAR"
+
+    // VFP gives an error for a number below 1, but not for one above the last tag
+    INTERNAL STATIC METHOD TagNumber(nIndexNumber AS USUAL, cFunction AS STRING) AS USUAL
+        IF IsNil(nIndexNumber)
+            RETURN NIL
+        ENDIF
+        IF !IsNumeric(nIndexNumber)
+            THROW Error.ArgumentError(cFunction, nameof(nIndexNumber), ;
+                __VfpStr(VFPErrors.VFP_INVALID_PARAMETER, nameof(nIndexNumber), "'NUMERIC'"), 1, <OBJECT>{nIndexNumber})
+        ENDIF
+        VAR nTag := (LONG) Integer(nIndexNumber)
+        IF nTag < 1
+            THROW Error.ArgumentError(cFunction, nameof(nIndexNumber), ;
+                __VfpStr(VFPErrors.VFP_ATTRIBUTE_OUT_OF_RANGE, nameof(nIndexNumber)), 1, <OBJECT>{nIndexNumber})
+        ENDIF
+        RETURN nTag
 
     INTERNAL STATIC METHOD Collation(cTag AS STRING) AS STRING
         VAR cName := Text(DbOrderInfo(DBOI_COLLATION, NIL, cTag))

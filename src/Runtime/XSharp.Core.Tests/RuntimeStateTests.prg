@@ -16,15 +16,21 @@ BEGIN NAMESPACE XSharp.Core.Tests
         // ─────────────────────────────────────────────
 
         [Fact, Trait("Suite", "EmbeddedSQL")];
-        PUBLIC METHOD CreateCodePageIsScopedToOpenInfo() AS VOID
+        PUBLIC METHOD CreationOptionsAreScopedToOpenInfo() AS VOID
             VAR original := XSharp.RDD.Support.DbOpenInfo{}
             Assert.Equal(-1, original:CreateCodePage)
+            Assert.False(original:CreateTemporary)
             original:CreateCodePage := 850
+            original:CreateTemporary := TRUE
             VAR copy := original:Clone()
             Assert.Equal(850, copy:CreateCodePage)
+            Assert.True(copy:CreateTemporary)
             copy:CreateCodePage := 0
+            copy:CreateTemporary := FALSE
             Assert.Equal(850, original:CreateCodePage)
+            Assert.True(original:CreateTemporary)
             Assert.Equal(-1, XSharp.RDD.Support.DbOpenInfo{}:CreateCodePage)
+            Assert.False(XSharp.RDD.Support.DbOpenInfo{}:CreateTemporary)
         END METHOD
 
         [Fact];

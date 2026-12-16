@@ -5658,7 +5658,7 @@ FUNCTION TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC)
         Xunit.Assert.True(DbCreateOrder("DeptTag",, "Dept"))
         OrdSetFocus(0)
 
-        // 1. INNER self-join (also verifies join optimization on shared AGAIN workarea).
+        // 1. INNER self-join with join optimization.
         LOCAL joinsBefore := SqlOptimizationCount("HashJoins") + SqlOptimizationCount("IndexJoins") AS INT
         SELECT e.Id, e.Name, m.Name AS MgrName ;
             FROM sj_emp e ;
@@ -5748,7 +5748,7 @@ FUNCTION TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC)
         END TRY
         Xunit.Assert.True(dupUnaliasedRejected)
 
-        // 7. Closed on-disk DBF, exclusive table, READWRITE cursor, and self-replacing cursor self-joins.
+        // 7. Self-joins on a closed DBF, an exclusive table and SELECT cursors.
         DbCreate(diskPath, { {"Id", "I", 4, 0}, {"MgrId", "I", 4, 0}, {"Name", "C", 12, 0} }, "DBFVFP", TRUE, diskAlias)
         INSERT INTO (diskAlias) VALUES (1, 0, "CEO")
         INSERT INTO (diskAlias) VALUES (2, 1, "VP")
@@ -5768,6 +5768,18 @@ FUNCTION TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC)
         SELECT e.Id, m.Name AS MgrName FROM (diskAlias) e LEFT JOIN (diskAlias) m ON e.MgrId = m.Id ORDER BY e.Id INTO CURSOR sj_res
         VerifyTable(3, "Self-join on exclusively-opened table should use snapshot fallback", FALSE, ;
             { {1, NULL}, {2, "CEO"}, {3, "VP"} })
+
+        SELECT Id, MgrId FROM sj_emp ORDER BY Id INTO CURSOR sj_ro
+        DbGoto(3)
+        VAR source := RuntimeState.Workareas:CurrentWorkarea
+        VAR areaCount := RuntimeState.Workareas:OpenAliases:Count
+        SELECT e.Id, m.Id AS Manager FROM sj_ro e JOIN sj_ro m ON e.MgrId = m.Id ORDER BY e.Id INTO CURSOR sj_res
+        VerifyTable(4, "Self-join on a read-only result", FALSE, { {2, 1}, {3, 2}, {4, 2}, {5, 4} })
+        Xunit.Assert.Equal(3u, source:RecNo)
+        SELECT e.Id FROM sj_ro e WHERE EXISTS (SELECT 1 FROM sj_ro m WHERE m.MgrId = e.Id) ORDER BY e.Id INTO CURSOR sj_res
+        VerifyTable(3, "Correlated EXISTS on a read-only result", FALSE, { {1}, {2}, {4} })
+        Xunit.Assert.Equal(3u, source:RecNo)
+        Xunit.Assert.Equal(areaCount, RuntimeState.Workareas:OpenAliases:Count)
 
         // SELECT INTO CURSOR READWRITE (opened exclusive by DbCreate) + self-replacing self-join.
         SELECT Id, MgrId, Name FROM sj_emp WHERE Id <= 3 ORDER BY Id INTO CURSOR sj_rw READWRITE
@@ -5921,7 +5933,7 @@ FUNCTION TestSelfJoinsAndSelfCorrelatedSubqueries(disableOptimizations AS LOGIC)
         DbGoto(5) ; Xunit.Assert.False(Deleted())
     FINALLY
         SET DELETED OFF
-        FOREACH VAR a IN <STRING>{"sj_emp", "sj_res", "sj_rw", "sj_dup", "sj_upd", "sj_del", diskAlias}
+        FOREACH VAR a IN <STRING>{"sj_emp", "sj_res", "sj_ro", "sj_rw", "sj_dup", "sj_upd", "sj_del", diskAlias}
             IF Used(a)
                 (a)->DbCloseArea()
             ENDIF

@@ -21,7 +21,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             THROW IOException{"Cannot flush schema files " + SELF:FullPath}
         ENDIF
         VAR streams := List<FileStream>{}
-        streams:Add(SELF:Stream)
+        streams:Add(SELF:Stream:FileStream)
         IF SELF:Memo IS FPTMemo VAR memo .AND. memo:IsOpen
             streams:Add(memo:_oStream)
         ENDIF
@@ -38,9 +38,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
 
     INTERNAL PROPERTY PublicationHandle AS SafeFileHandle
         GET
-            IF !Object.ReferenceEquals(SELF:_publicationStream, SELF:Stream)
-                SELF:_publicationHandle := SELF:Stream:SafeFileHandle
-                SELF:_publicationStream := SELF:Stream
+            VAR dbfFile := SELF:Stream:FileStream
+            IF !Object.ReferenceEquals(SELF:_publicationStream, dbfFile)
+                SELF:_publicationHandle := dbfFile:SafeFileHandle
+                SELF:_publicationStream := dbfFile
             ENDIF
             RETURN SELF:_publicationHandle
         END GET
@@ -412,21 +413,23 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             ENDIF
         ENDIF
 
-        IF SELF:_Memo IS AbstractMemo VAR memo
+        IF SELF:DeleteOnClose .AND. SELF:_Memo IS AbstractMemo VAR memo .AND. memo:IsOpen
             cMemoName := memo:FileName
         ENDIF
         lOk := SUPER:Close()
         IF lOk .and. SELF:DeleteOnClose
+            SELF:DeleteOnClose := SELF IS DBFVFPSQL
             IF File(cFileName)
                 FErase(FPathName())
             ENDIF
             IF ! String.IsNullOrEmpty(cMemoName) .AND. File(cMemoName)
                 FErase(FPathName())
             ENDIF
-            // delete production index
-            cFileName := System.IO.Path.ChangeExtension(cFileName, "cdx")
-            IF File(cFileName)
-                FErase(FPathName())
+            IF SELF:_Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)
+                cFileName := System.IO.Path.ChangeExtension(cFileName, "cdx")
+                IF File(cFileName)
+                    FErase(FPathName())
+                ENDIF
             ENDIF
         ELSEIF lOk
             DbTransactionManager.CurrentSession?:OnWorkareaClosed(cFileName, SELF)

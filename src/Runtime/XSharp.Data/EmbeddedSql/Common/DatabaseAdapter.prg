@@ -59,24 +59,22 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         RETURN list:ToArray()
 
     INTERNAL STATIC METHOD CreateTableFile(filePath AS STRING, fields AS IEnumerable<SqlFieldDefinition>, ;
-        openInNewArea AS LOGIC, aliasName AS STRING, keepOpen := TRUE AS LOGIC, codePage := -1 AS INT) AS LOGIC
-        RETURN CreateTableFile(filePath, ToRddFields(fields), SqlTableDriver.Vfp, openInNewArea, aliasName, keepOpen, codePage)
+        openInNewArea AS LOGIC, aliasName AS STRING, keepOpen := TRUE AS LOGIC, codePage := -1 AS INT, isTemporary := FALSE AS LOGIC) AS LOGIC
+        RETURN CreateTableFile(filePath, ToRddFields(fields), SqlTableDriver.Vfp, openInNewArea, aliasName, keepOpen, codePage, isTemporary)
 
     INTERNAL STATIC METHOD CreateTableFile(filePath AS STRING, fields AS RddFieldInfo[], driver AS SqlTableDriver, ;
-        openInNewArea AS LOGIC, aliasName AS STRING, keepOpen := TRUE AS LOGIC, codePage := -1 AS INT) AS LOGIC
+        openInNewArea AS LOGIC, aliasName AS STRING, keepOpen := TRUE AS LOGIC, codePage := -1 AS INT, isTemporary := FALSE AS LOGIC) AS LOGIC
         EnsureRuleEvaluatorRegistered()
-        RETURN CoreDb.Create(filePath, fields, driver:Name, openInNewArea, aliasName, "", keepOpen, FALSE, codePage)
+        RETURN CoreDb.Create(filePath, fields, driver:Name, openInNewArea, aliasName, "", keepOpen, FALSE, codePage, isTemporary)
 
     INTERNAL STATIC METHOD CreateTemporaryCursor(fields AS IEnumerable<SqlFieldDefinition>, ;
         openInNewArea AS LOGIC, aliasName AS STRING, tempPath OUT STRING) AS IRdd
         tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
-        IF !CreateTableFile(tempPath, fields, openInNewArea, aliasName, TRUE)
+        IF !CreateTableFile(tempPath, fields, openInNewArea, aliasName, TRUE, -1, TRUE)
             SqlTableFiles.DeleteTableFiles(tempPath)
             THROW Error{"Could not create result cursor: " + aliasName}
         ENDIF
-        VAR rdd := SqlWorkarea.GetRddRequired(aliasName, "temporary SQL cursor")
-        rdd:Info(DBI_ISTEMPORARY, TRUE)
-        RETURN rdd
+        RETURN SqlWorkarea.GetRddRequired(aliasName, "temporary SQL cursor")
 
     INTERNAL STATIC METHOD ReopenCursorReadOnly(aliasName AS STRING, schema AS SqlFieldDefinition[]) AS IRdd
         VAR cursorRdd := SqlWorkarea.GetRddRequired(aliasName, "SELECT read-only cursor")
@@ -89,7 +87,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             IF cursorArea > 0
                 SqlEngine.SelectVacatedArea(cursorArea)
             ENDIF
-            IF !DbUseArea(cursorArea == 0, VfpDriver, cursorPath, aliasName, TRUE, TRUE)
+            IF !DbUseArea(cursorArea == 0, VfpDriver, cursorPath, aliasName, FALSE, TRUE)
                 THROW Error{"Could not reopen SELECT cursor as read-only: " + aliasName}
             ENDIF
             VAR reopened := SqlWorkarea.GetRddRequired(aliasName, "reopened SELECT cursor")

@@ -85,7 +85,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 INSERT INTO other_rows VALUES (2)
                 DbCloseArea()
                 XunitAssert.True(DbUseArea(TRUE, "DBFVFP", Path.Combine(SetDefault(), "other_rows.dbf"), "other_rows", TRUE, TRUE))
-                // READWRITE avoids the separate shared reopen of a read-only result cursor.
+                // READWRITE avoids reopening the result cursor as read-only.
                 VAR stats := Measure(1, 1, { =>
                     SELECT a.id, b.note FROM access_rows a JOIN access_rows b ON a.id = b.id INTO CURSOR same_rows READWRITE
                 })

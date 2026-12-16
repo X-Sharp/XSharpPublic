@@ -406,13 +406,16 @@ CLASS XSharp.CoreDb
         RETURN CoreDb.Create(cName, aStruct, cRddName, lNew, cAlias, cDelim, lKeep, lJustOpen, -1)
 
     STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], cRddName AS STRING, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC, createCodePage AS INT ) AS LOGIC
+        RETURN CoreDb.Create(cName, aStruct, cRddName, lNew, cAlias, cDelim, lKeep, lJustOpen, createCodePage, FALSE)
+
+    STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], cRddName AS STRING, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC, createCodePage AS INT, isTemporary AS LOGIC ) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL rddType AS Type
         IF ( rddType := CoreDb.RddNameToType( cRddName ) ) == NULL
             RddError.PostArgumentError( __FUNCTION__, EDB_RDDNOTFOUND, nameof(cRddName), 3, <OBJECT>{ cRddName } )
             RETURN FALSE
         ELSE
-            RETURN CoreDb.Create( cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen, createCodePage )
+            RETURN CoreDb.Create( cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen, createCodePage, isTemporary )
         ENDIF
         })
 
@@ -434,6 +437,9 @@ CLASS XSharp.CoreDb
         RETURN CoreDb.Create(cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen, -1)
 
     STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], rddType AS System.Type, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC, createCodePage AS INT ) AS LOGIC
+        RETURN CoreDb.Create(cName, aStruct, rddType, lNew, cAlias, cDelim, lKeep, lJustOpen, createCodePage, FALSE)
+
+    STATIC METHOD Create( cName AS STRING, aStruct AS RddFieldInfo[], rddType AS System.Type, lNew AS LOGIC, cAlias AS STRING, cDelim AS STRING, lKeep AS LOGIC, lJustOpen AS LOGIC, createCodePage AS INT, isTemporary AS LOGIC ) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL uiOldArea := 0 AS DWORD
         LOCAL uiNewArea := 0 AS DWORD
@@ -504,6 +510,7 @@ CLASS XSharp.CoreDb
                 IF lJustOpen
                     ret := oRdd:Open( dboi )
                 ELSE
+                    dboi:CreateTemporary := isTemporary
                     ret := oRdd:Create( dboi )
                 ENDIF
                 RAISE FileCreate  oRdd:Info(DbInfo.DBI_FULLPATH,NULL)

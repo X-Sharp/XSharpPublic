@@ -50,6 +50,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN
     OVERRIDE PROPERTY NullColumn as DbfNullColumn => SELF:_NullColumn
     OVERRIDE PROPERTY Driver         AS STRING GET nameof(DBFVFP)
+    OVERRIDE PROPERTY Exclusive      AS LOGIC GET SELF:IsOpen .AND. !SELF:Shared
     PUBLIC PROPERTY DbcName          AS STRING AUTO
     PUBLIC PROPERTY DbcPosition      AS INT GET DbfHeader.SIZE + SELF:_Fields:Length  * DbfField.SIZE +1
     PUBLIC PROPERTY CatalogName      AS STRING GET SELF:DbcName SET SELF:DbcName := VALUE
@@ -66,6 +67,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
            (INT)CodePageExtensions.ToCodePage(CodePageExtensions.ToHeaderCodePage((OsCodepage)openInfo:CreateCodePage)) != openInfo:CreateCodePage
             SELF:_dbfError(Error{"Code page number is invalid"}, 1914u, Gencode.EG_ARG, "DBFVFP.Create", FALSE)
             RETURN FALSE
+        ENDIF
+        IF openInfo:CreateTemporary .AND. openInfo:Shared
+            openInfo := openInfo:Clone()
+            openInfo:Shared := FALSE
         ENDIF
         var aFieldCopy := SELF:_Fields // Save the fields, because the parent Create() will remove the flags
         isOk := SUPER:Create(openInfo)
@@ -87,6 +92,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             RETURN FALSE
         ENDIF
         SELF:_ReadDbcInfo()
+        IF openInfo:CreateTemporary
+            SELF:DeleteOnClose := TRUE
+        ENDIF
         RETURN TRUE
 
     PROTECTED OVERRIDE METHOD _checkField( dbffld REF DbfField) AS LOGIC
@@ -338,7 +346,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         RETURN
 
-    PRIVATE METHOD StoreBacklink(source AS FileStream, buffer AS BYTE[], fullName AS STRING) AS VOID
+    PRIVATE METHOD StoreBacklink(source AS XSharp.IO.DbStream, buffer AS BYTE[], fullName AS STRING) AS VOID
         TRY
             IF source != SELF:_oStream .OR. SELF:_ReadOnly .OR. !source:SafeWriteAt(SELF:DbcPosition, buffer, buffer:Length)
                 SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBFVFP.WriteBacklink")

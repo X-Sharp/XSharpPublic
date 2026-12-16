@@ -216,26 +216,27 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         state:SourceSet:CloseNewlyOpenedSources()
         state:SourceWorkAreaScope?:Dispose()
 
-        CheckResultTarget(outputPlan:WriteAlias, outputPlan:WriteRdd)
+        VAR resultRdd := outputPlan:WriteRdd
+        CheckResultTarget(outputPlan:WriteAlias, resultRdd)
         IF outputPlan:SelfReplacing
             // Clear delete-on-close before closing the staging alias so TempPath survives reopen.
-            outputPlan:WriteRdd:Info(DBI_ISTEMPORARY, FALSE)
-            SqlTableFiles.CloseOwned(outputPlan:WriteRdd)
+            resultRdd:Info(DBI_ISTEMPORARY, FALSE)
+            SqlTableFiles.CloseOwned(resultRdd)
             SqlTableFiles.CloseOwned(outputPlan:OriginalTarget)
             IF outputPlan:ExistingResultArea > 0
                 SelectVacatedArea(outputPlan:ExistingResultArea)
             ENDIF
             IF !DbUseArea(outputPlan:ExistingResultArea == 0, SqlDatabaseAdapter.VfpDriver, outputPlan:TempPath, ;
-                          outputPlan:ResultTable, TRUE, FALSE)
+                          outputPlan:ResultTable, FALSE, FALSE)
                 SqlTableFiles.DeleteTableFiles(outputPlan:TempPath)
                 THROW Error{"Could not reopen self-replaced SELECT cursor: " + outputPlan:ResultTable}
             ENDIF
+            outputPlan:WriteAlias := outputPlan:ResultTable
+            resultRdd := SqlWorkarea.GetRddRequired(outputPlan:ResultTable, "SELECT result cursor")
+            resultRdd:Info(DBI_ISTEMPORARY, TRUE)
         ENDIF
 
-        outputPlan:WriteAlias := outputPlan:ResultTable
         // Set the result table as the current work area, positioned at record 1.
-        VAR resultRdd := SqlWorkarea.GetRddRequired(outputPlan:ResultTable, "SELECT result cursor")
-        resultRdd:Info(DBI_ISTEMPORARY, TRUE)
         ApplyCursorFieldNames(resultRdd, outputPlan:FieldList)
         SqlWorkarea.SelectAreaFast(resultRdd:Area)
         SqlWorkarea.GoTopChecked(resultRdd)

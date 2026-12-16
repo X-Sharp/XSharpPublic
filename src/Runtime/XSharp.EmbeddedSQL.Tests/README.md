@@ -411,6 +411,12 @@ X# closes DBF work areas opened by SELECT when execution finishes or fails, incl
 
 In a VFP 9 check, a successful SELECT into a cursor left the automatically opened DBF alias open. A SELECT with an unknown field in its WHERE clause raised error 1806, left the DBF alias open, and kept the caller's work area selected. X# releases the DBF in both cases. When a source is missing, X# intentionally throws a runtime error and cleans up previously opened sources rather than displaying an interactive file picker dialog.
 
+## Temporary cursor access
+
+`CREATE CURSOR` and `SELECT` open temporary cursors exclusively, regardless of `SET EXCLUSIVE`. This includes read-only results. Changing `DBI_ISTEMPORARY` on an open table controls deletion on close and preserves its sharing mode.
+
+Visual FoxPro 9.0.7423 allows `USE (DBF("myCursor")) AGAIN IN 0 ALIAS otherCursor` on an exclusive cursor. In X#, opening the same file a second time fails while the cursor is open. SQL self-joins and correlated subqueries can still reference the cursor more than once. They use a temporary copy for each additional work area.
+
 ## Default SELECT cursor alias and TOP extensions
 
 In all six dialects, `SELECT` without an `INTO` clause leaves a read-only temporary cursor named `QUERY` selected, even for an empty result. This matches the alias and access mode observed in Visual FoxPro 9.0.7423. X# does not open an interactive Browse window.

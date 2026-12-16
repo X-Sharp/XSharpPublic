@@ -126,7 +126,6 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             result := SqlDatabaseAdapter.ReopenCursorReadOnly(resultAlias, ReadSqlSchema(result))
         ENDIF
         SqlWorkarea.SelectAreaFast(result:Area)
-        result:Info(DBI_ISTEMPORARY, TRUE)
         SqlWorkarea.GoTopChecked(result)
         RETURN
 

@@ -773,6 +773,28 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 SUPER(stream, headerLength, recordLength, shared)
         END CLASS
 
+        [Fact, Trait("Dbf", "InBuffer")];
+        METHOD SharedDbStreamUsesTheFileBuffer() AS VOID
+            VAR name := SELF:TempFileName() + ".dbf"
+            System.IO.File.WriteAllBytes(name, BYTE[]{8})
+            USING VAR stream := XSharp.IO.DbStream{FOpen(name, FO_READWRITE | FO_SHARED | FO_UNBUFFERED)}
+            USING VAR other := XSharp.IO.DbStream{FOpen(name, FO_READ | FO_SHARED | FO_UNBUFFERED)}
+            VAR writer := TestInputBuffer{stream, 0, 4, TRUE}
+            VAR reader := TestInputBuffer{other, 0, 4, TRUE}
+            TRY
+                Assert.Same(writer:InBuffer, reader:InBuffer)
+                VAR bytes := BYTE[]{4}
+                Assert.True(reader:Read(0, bytes, 4))
+                VAR replacement := <BYTE>{1, 2, 3, 4}
+                Assert.True(writer:Write(0, replacement, 4))
+                Assert.True(reader:Read(0, bytes, 4))
+                Assert.Equal<BYTE>(replacement, bytes)
+            FINALLY
+                writer:Close()
+                reader:Close()
+            END TRY
+            RETURN
+
 		[Fact, Trait("Dbf", "InBuffer")];
 		METHOD CheckDbfInBuffer() AS VOID
             VAR stream := System.IO.MemoryStream{200101}

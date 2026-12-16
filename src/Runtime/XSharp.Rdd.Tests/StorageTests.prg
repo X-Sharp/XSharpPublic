@@ -21,6 +21,259 @@ FUNCTION WithRddDirectory(work AS Action<STRING>) AS VOID
 BEGIN NAMESPACE XSharp.RDD.Tests
     [Trait("Suite", "EmbeddedSQL")];
     PUBLIC CLASS StorageTests
+        PRIVATE STATIC METHOD NewTable(driver AS STRING) AS DBF
+            SWITCH driver
+            CASE "DBF"
+                RETURN DBF{}
+            CASE "DBFDBT"
+                RETURN DBFDBT{}
+            CASE "DBFNTX"
+                RETURN DBFNTX{}
+            CASE "DBFCDX"
+                RETURN DBFCDX{}
+            CASE "DBFVFP"
+                RETURN DBFVFP{}
+            END SWITCH
+            THROW ArgumentException{driver}
+
+        [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
+        PUBLIC METHOD DbfStreamLifetime(driver AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR fileName := Path.Combine(dir, "records.dbf")
+                FOREACH VAR mode IN <STRING>{"create", "update", "read"}
+                    VAR table := NewTable(driver)
+                    VAR info := DbOpenInfo{fileName, "records", 1, mode == "update", mode == "read"}
+                    LOCAL handle AS IntPtr
+                    LOCAL backing AS FileStream
+                    TRY
+                        IF mode == "create"
+                            table:SetFieldExtent(1)
+                            table:CreateFields(<RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}})
+                            Assert.True(table:Create(info))
+                        ELSE
+                            Assert.True(table:Open(info))
+                        ENDIF
+                        IF driver == "DBFVFP"
+                            Assert.Same(info, table:OpenInfo)
+                            Assert.Equal(mode == "update", table:Shared)
+                            Assert.Equal(mode != "update", table:Exclusive)
+                            Assert.Equal(mode == "read", table:ReadOnly)
+                        ENDIF
+                        Assert.False((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                        handle := (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL)
+                        backing := (FileStream)table:Info(DbInfo.DBI_FILESTREAM, NULL)
+                        Assert.NotNull(backing)
+                        Assert.Same(FGetStream(handle), backing)
+                        Assert.Equal(fileName, backing:Name)
+                        Assert.Equal(mode != "read", backing:CanWrite)
+                        IF mode == "create"
+                            Assert.True(table:Append(TRUE))
+                            Assert.True(table:PutValue(1, "Paris"))
+                        ELSE
+                            Assert.Equal(1u, table:RecCount)
+                            Assert.True(table:GoTop())
+                            Assert.Equal(IIF(mode == "read", "Rome", "Paris"), ((STRING)table:GetValue(1)):Trim())
+                            IF mode == "update"
+                                VAR recordLock := DbLockInfo{}
+                                recordLock:@@Method := DbLockInfo.LockMethod.Exclusive
+                                Assert.True(table:Lock(REF recordLock))
+                                Assert.True(table:PutValue(1, "Rome"))
+                                Assert.True(table:UnLock(1))
+                            ENDIF
+                        ENDIF
+                        Assert.True(table:Flush())
+                        Assert.Same(backing, FGetStream(handle))
+                        IF table IS ISchemaStorage VAR storage
+                            Assert.Same(backing, Assert.Single(storage:SchemaStreams()))
+                        ENDIF
+                    FINALLY
+                        table:Close()
+                    END TRY
+                    Assert.True(table:Closed)
+                    Assert.False(table:Exclusive)
+                    Assert.False(backing:CanRead)
+                    Assert.Null(FGetStream(handle))
+                    Assert.Null(table:Info(DbInfo.DBI_FILESTREAM, NULL))
+                    Assert.Equal(F_ERROR, (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL))
+                NEXT
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD TemporaryFlagOnlyAppliesToCreation() AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"temporary creation"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                TRY
+                    VAR fields := <RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}}
+                    VAR name := Path.Combine(dir, "cities.dbf")
+                    Assert.True(CoreDb.Create(name, fields, TYPEOF(DBFVFP), TRUE, "cities", "", FALSE, FALSE, 1252))
+                    Assert.True(File.Exists(name))
+
+                    // Just opening an existing file must ignore the temporary creation request.
+                    Assert.True(CoreDb.Create(name, fields, TYPEOF(DBFVFP), TRUE, "cities", "", TRUE, TRUE, -1, TRUE))
+                    VAR table := (DBFVFP)session:CurrentWorkarea
+                    Assert.False(table:OpenInfo:CreateTemporary)
+                    Assert.False((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                    Assert.True(CoreDb.CloseArea())
+                    Assert.True(File.Exists(name))
+
+                    VAR temp := Path.Combine(dir, "temp.dbf")
+                    VAR indexName := Path.ChangeExtension(temp, ".cdx")
+                    File.WriteAllText(indexName, "unrelated")
+                    Assert.True(CoreDb.Create(temp, fields, TYPEOF(DBFVFP), TRUE, "temp", "", FALSE, FALSE, 1252, TRUE))
+                    Assert.False(File.Exists(temp))
+                    Assert.Equal("unrelated", File.ReadAllText(indexName))
+
+                    // DBFVFPSQL owns its temporary file even through the original overload.
+                    Assert.True(CoreDb.Create(temp, fields, TYPEOF(DBFVFPSQL), TRUE, "temp", "", TRUE, FALSE))
+                    table := (DBFVFPSQL)session:CurrentWorkarea
+                    Assert.True(CoreDb.CloseArea())
+                    Assert.False(File.Exists(temp))
+                    Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                FINALLY
+                    DataSession.Close(session)
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+            })
+            RETURN
+
+        [Theory, InlineData("delete"), InlineData("retain"), InlineData("restore")];
+        PUBLIC METHOD TemporaryCursorLifetime(mode AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR fileName := Path.Combine(dir, "cursor.dbf")
+                VAR memoName := Path.ChangeExtension(fileName, ".fpt")
+                VAR info := DbOpenInfo{fileName, "cursor", 1, TRUE, FALSE}
+                info:CreateTemporary := TRUE
+                VAR table := DBFVFP{}
+                LOCAL handle, memoHandle AS IntPtr
+                Assert.False(table:Exclusive)
+                TRY
+                    table:SetFieldExtent(1)
+                    table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Notes", "M", 4, 0}})
+                    Assert.True(table:Create(info))
+                    Assert.True(info:Shared)
+                    Assert.True(info:CreateTemporary)
+                    Assert.NotSame(info, table:OpenInfo)
+                    Assert.Same(table:OpenInfo, table:Info(DbInfo.DBI_OPENINFO, NULL))
+                    Assert.True(table:OpenInfo:CreateTemporary)
+                    Assert.False(table:OpenInfo:Shared)
+                    Assert.False((LOGIC)table:Info(DbInfo.DBI_SHARED, NULL))
+                    Assert.True(table:Exclusive)
+                    Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                    handle := (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL)
+                    memoHandle := (IntPtr)table:Info(DbInfo.DBI_MEMOHANDLE, NULL)
+                    Assert.NotNull(FGetStream(handle))
+                    Assert.NotNull(FGetStream(memoHandle))
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, "saved memo"))
+                    IF mode != "delete"
+                        Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, FALSE))
+                        IF mode == "restore"
+                            Assert.False((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, TRUE))
+                        ENDIF
+                    ENDIF
+                    Assert.Equal(mode != "retain", (LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                    Assert.True(table:Exclusive)
+                    Assert.False(table:Shared)
+                FINALLY
+                    table:Close()
+                END TRY
+                Assert.Null(FGetStream(handle))
+                Assert.Null(FGetStream(memoHandle))
+                Assert.Equal(mode == "retain", File.Exists(fileName))
+                Assert.Equal(mode == "retain", File.Exists(memoName))
+                IF mode == "retain"
+                    // Reuse the driver for another temporary cursor, then open the retained file.
+                    VAR nextInfo := DbOpenInfo{Path.Combine(dir, "other.dbf"), "other", 1, FALSE, FALSE}
+                    nextInfo:CreateTemporary := TRUE
+                    TRY
+                        table:SetFieldExtent(1)
+                        table:CreateFields(<RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}})
+                        Assert.True(table:Create(nextInfo))
+                        Assert.Same(nextInfo, table:OpenInfo)
+                        Assert.True(table:Exclusive)
+                    FINALLY
+                        table:Close()
+                    END TRY
+                    Assert.False(File.Exists(nextInfo:FullName))
+                    TRY
+                        Assert.True(table:Open(info))
+                        Assert.Same(info, table:OpenInfo)
+                        Assert.True(table:Shared)
+                        Assert.False(table:Exclusive)
+                        Assert.False((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, TRUE))
+                        Assert.True((LOGIC)table:Info(DbInfo.DBI_SHARED, NULL))
+                        Assert.False(table:Exclusive)
+                        Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, FALSE))
+                        USING VAR dbfProbe := FileStream{fileName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite}
+                        USING VAR memoProbe := FileStream{memoName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite}
+                        Assert.Equal("saved memo", (STRING)table:GetValue(1))
+                    FINALLY
+                        table:Close()
+                    END TRY
+                    Assert.True(File.Exists(fileName))
+                    Assert.True(File.Exists(memoName))
+                ENDIF
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD FailedTemporaryCreateDoesNotClaimExistingFiles() AS VOID
+            WithRddDirectory({dir =>
+                VAR fileName := Path.Combine(dir, "occupied.dbf")
+                VAR indexName := Path.ChangeExtension(fileName, ".cdx")
+                File.WriteAllText(fileName, "original")
+                File.WriteAllText(indexName, "unrelated")
+                VAR info := DbOpenInfo{fileName, "occupied", 1, FALSE, FALSE}
+                info:CreateTemporary := TRUE
+                VAR table := DBFVFP{}
+                TRY
+                    table:SetFieldExtent(1)
+                    table:CreateFields(<RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}})
+                    BEGIN USING VAR guard := FileStream{fileName, FileMode.Open, FileAccess.Read, FileShare.None}
+                        Assert.Throws<RddError>({ => table:Create(info) })
+                    END USING
+                    Assert.False((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                    Assert.False(table:Exclusive)
+                    Assert.Equal(F_ERROR, (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL))
+                FINALLY
+                    table:Close()
+                END TRY
+                Assert.Equal("original", File.ReadAllText(fileName))
+                Assert.Equal("unrelated", File.ReadAllText(indexName))
+            })
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD FailedInitializationReleasesFile(creating AS LOGIC) AS VOID
+            WithRddDirectory({dir =>
+                VAR fileName := Path.Combine(dir, "broken.dbf")
+                VAR info := DbOpenInfo{fileName, "broken", 1, FALSE, FALSE}
+                VAR table := DBFCDX{}
+                TRY
+                    IF creating
+                        // Force memo creation to fail after the DBF handle was acquired.
+                        Directory.CreateDirectory(Path.ChangeExtension(fileName, ".fpt"))
+                        table:SetFieldExtent(1)
+                        table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Notes", "M", 10, 0}})
+                        Assert.Throws<RddError>({ => table:Create(info) })
+                    ELSE
+                        File.WriteAllBytes(fileName, <BYTE>{3, 1})
+                        Assert.Throws<RddError>({ => table:Open(info) })
+                    ENDIF
+                    Assert.Null(table:Info(DbInfo.DBI_FILESTREAM, NULL))
+                    Assert.Equal(F_ERROR, (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL))
+                    USING VAR probe := FileStream{fileName, FileMode.Open, FileAccess.ReadWrite, FileShare.None}
+                    IF !creating
+                        Assert.Equal(2L, probe:Length)
+                    ENDIF
+                FINALLY
+                    table:Close()
+                END TRY
+            })
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD RejectLegacyBacklink(shortVfp AS LOGIC) AS VOID
             WithRddDirectory({dir =>
@@ -191,15 +444,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             WithRddDirectory({dir =>
                 VAR fileName := Path.Combine(dir, "legacy.dbf")
                 FOREACH VAR createNew IN <LOGIC>{TRUE, FALSE}
-                    LOCAL table AS DBF
-                    DO CASE
-                    CASE driver == "DBFDBT"
-                        table := DBFDBT{}
-                    CASE driver == "DBFNTX"
-                        table := DBFNTX{}
-                    OTHERWISE
-                        table := DBFCDX{}
-                    ENDCASE
+                    VAR table := NewTable(driver)
                     VAR info := DbOpenInfo{fileName, "legacy", 1, FALSE, FALSE}
                     TRY
                         IF createNew

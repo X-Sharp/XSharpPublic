@@ -57,7 +57,11 @@ BEGIN NAMESPACE XSharp.RDD
 
         CONSTRUCTOR(stream AS Stream, headerLength AS INT, recordLength AS INT, shared AS LOGIC) AS VOID
             _stream := stream
-            _name := (stream ASTYPE FileStream)?:Name
+            IF stream IS XSharp.IO.DbStream VAR storage .AND. storage:IsPersistent
+                _name := storage:FileName
+            ELSE
+                _name := (stream ASTYPE FileStream)?:Name
+            ENDIF
             _recordLength := recordLength
             _headerLength := headerLength
             _shared := shared

@@ -27,7 +27,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
 #endregion
     PROTECT _Extension      := ".DBF" AS STRING
-    PROTECT _oStream        AS FileStream
+    PROTECT _oStream        AS XSharp.IO.DbStream
     PROTECT _RelInfoPending AS DbRelInfo
 
     PROTECT _Header			AS DbfHeader
@@ -79,7 +79,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     PROTECT PROPERTY IsOpen AS LOGIC GET SELF:_hFile != F_ERROR
     PROTECT PROPERTY HasMemo AS LOGIC GET SELF:_HasMemo
     NEW PROTECT PROPERTY Memo AS BaseMemo GET (BaseMemo) SELF:_Memo
-    INTERNAL PROPERTY Stream AS FileStream GET SELF:_oStream
+    INTERNAL PROPERTY Stream AS XSharp.IO.DbStream GET SELF:_oStream
 
 #ifdef INPUTBUFFER
     INTERNAL _inBuffer AS InputBuffer
@@ -1018,7 +1018,52 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ENDIF
         RETURN isOK
 
-        // Open and Close
+    PRIVATE METHOD _OpenStream(creating AS LOGIC) AS LOGIC
+        VAR mode := IIF(creating, (DWORD)FO_EXCLUSIVE, SELF:OpenInfo:FileMode)
+#ifdef INPUTBUFFER
+        mode |= FO_UNBUFFERED
+#endif
+        SELF:_hFile := IIF(creating, FCreate2(SELF:_FileName, mode), FOpen(SELF:_FileName, mode))
+        LOCAL failure AS Exception
+        IF SELF:IsOpen
+            TRY
+                SELF:_oStream := XSharp.IO.DbStream{SELF:_hFile}
+                RETURN TRUE
+            CATCH ex AS Exception
+                // Ownership transfers only after successful construction.
+                FClose(SELF:_hFile)
+                SELF:_hFile := F_ERROR
+                failure := ex
+            END TRY
+        ELSE
+            failure := FException()
+        ENDIF
+        SELF:_dbfError(failure, IIF(creating, ERDD.CREATE_FILE, ERDD.OPEN_FILE), ;
+            IIF(creating, Gencode.EG_CREATE, Gencode.EG_OPEN))
+        RETURN FALSE
+
+    PRIVATE METHOD _CloseStorage(initialized := FALSE AS LOGIC) AS VOID
+        TRY
+            TRY
+                SELF:_oStream:Dispose()
+            FINALLY
+                // During initialization the field list may be only partially populated.
+                IF initialized .AND. SELF:_HasMemo
+                    SELF:CloseMemFile()
+                ELSEIF SELF:_Memo IS AbstractMemo VAR memo .AND. memo:IsOpen
+                    memo:CloseMemFile()
+                ENDIF
+            END TRY
+        FINALLY
+            SELF:_hFile := F_ERROR
+            SELF:_oStream := NULL
+#ifdef INPUTBUFFER
+            SELF:_inBuffer?:Close()
+            SELF:_inBuffer := NULL
+#endif
+        END TRY
+        RETURN
+
     /// <inheritdoc />
     OVERRIDE METHOD Close() 			AS LOGIC
         LOCAL isOK := FALSE AS LOGIC
@@ -1036,25 +1081,12 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 ENDIF
             ENDIF
             TRY
-
                 isOK := SUPER:Close() .AND. isOK
-                FClose( SELF:_hFile )
-                IF SELF:_HasMemo
-                    SELF:CloseMemFile()
-                ENDIF
+                SELF:_CloseStorage(TRUE)
             CATCH ex AS Exception
                 isOK := FALSE
                 SELF:_dbfError(ex, Subcodes.ERDD_CLOSE_FILE,Gencode.EG_CLOSE,  "DBF.Close")
-
             END TRY
-#ifdef INPUTBUFFER
-            IF (_inBuffer != NULL)
-                _inBuffer:Close()
-                _inBuffer := NULL_OBJECT
-            ENDIF
-#endif
-            SELF:_hFile := F_ERROR
-            SELF:_oStream := NULL
         ENDIF
         RETURN isOK
 
@@ -1070,25 +1102,18 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         // Create a DBF File, based on the DbOpenInfo Structure
         // Write the File Header, and the Fields Header; Create the Memo File if needed
     OVERRIDE METHOD Create(info AS DbOpenInfo) AS LOGIC
-        LOCAL isOK AS LOGIC
-        //
-        isOK := FALSE
+        LOCAL isOK := FALSE AS LOGIC
         IF SELF:_Fields:Length == 0
             RETURN FALSE
         ENDIF
         SELF:SetOpenInfo(info, _Extension, TRUE)
         //
         SELF:_Hot := FALSE
-        //
-#ifdef INPUTBUFFER
-        SELF:_hFile    := FCreate2( SELF:_FileName, FO_EXCLUSIVE | FO_UNBUFFERED)
-#else
-        SELF:_hFile    := FCreate2( SELF:_FileName, FO_EXCLUSIVE)
-#endif
-        // Adjust path to be sure we handle DOS 8 name chars correctly
-        IF SELF:IsOpen
-            SELF:_oStream    := (FileStream) FGetStream(SELF:_hFile)
-            SELF:_FileName   := _oStream:Name
+        IF !SELF:_OpenStream(TRUE)
+            RETURN FALSE
+        ENDIF
+        TRY
+            SELF:_FileName := SELF:_oStream:FileName
             LOCAL fieldCount :=  SELF:_Fields:Length AS INT
             LOCAL fieldDefSize := fieldCount * DbfField.SIZE AS INT
             LOCAL codePage AS LONG  // Codepage Needed for the DBF header
@@ -1124,35 +1149,31 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             // This had been initialized by AddFields()
             SELF:_Header:RecordLen := (WORD) SELF:_RecordLength
             // This will fill the Date and RecCount
-            isOK := SELF:_writeHeader()
+            IF !SELF:_writeHeader()
+                RETURN FALSE
+            ENDIF
             SELF:_wasChanged := TRUE
-            IF isOK
-                SELF:_HeaderLength := SELF:_Header:HeaderLen
-                isOK := SELF:_writeFieldsHeader()
-                IF isOK
-                    SELF:_RecordLength := SELF:_Header:RecordLen
-                    IF SELF:_HasMemo
-                        isOK := SELF:CreateMemFile( info )
-                    ENDIF
-                    SELF:_AllocateBuffers()
-                    // Read fields again so the right column objects are allocated
-                    SELF:_readFieldsHeader()
-                ENDIF
+            SELF:_HeaderLength := SELF:_Header:HeaderLen
+            IF !SELF:_writeFieldsHeader()
+                RETURN FALSE
             ENDIF
+            SELF:_RecordLength := SELF:_Header:RecordLen
+            IF SELF:_HasMemo .AND. !SELF:CreateMemFile(info)
+                RETURN FALSE
+            ENDIF
+            SELF:_AllocateBuffers()
+            // Read fields again so the right column objects are allocated
+            IF !SELF:_readFieldsHeader()
+                SELF:_dbfError(FException(), ERDD.READ, Gencode.EG_READ)
+                RETURN FALSE
+            ENDIF
+            SELF:GoTop()
+            isOK := TRUE
+        FINALLY
             IF !isOK
-                IF SELF:_HasMemo
-                    SELF:CloseMemFile( )
-                ENDIF
-                FClose( SELF:_hFile )
-                SELF:_hFile	:= F_ERROR
-                SELF:_oStream    := NULL
-            ELSE
-                SELF:GoTop()
+                SELF:_CloseStorage()
             ENDIF
-        ELSE
-            VAR ex := FException()
-            SELF:_dbfError( ex, ERDD.CREATE_FILE, XSharp.Gencode.EG_CREATE )
-        ENDIF
+        END TRY
         RETURN isOK
 
 
@@ -1224,9 +1245,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
     /// <inheritdoc />
     OVERRIDE METHOD Open(info AS XSharp.RDD.Support.DbOpenInfo) AS LOGIC
-        LOCAL isOK AS LOGIC
-        //
-        isOK := FALSE
+        LOCAL isOK := FALSE AS LOGIC
         SELF:SetOpenInfo(info, _Extension, FALSE)
         // Schema recovery may need to remove even an existing DBF before opening it.
         IF SELF IS DBFVFP
@@ -1241,53 +1260,29 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             END TRY
         ENDIF
         SELF:_Hot := FALSE
-#ifdef INPUTBUFFER
-        SELF:_hFile    := FOpen(SELF:_FileName, SELF:OpenInfo:FileMode | FO_UNBUFFERED)
-#else
-        SELF:_hFile    := FOpen(SELF:_FileName, SELF:OpenInfo:FileMode)
-#endif
-
-        IF SELF:IsOpen
-            SELF:_oStream    := (FileStream) FGetStream(SELF:_hFile)
-            IF SELF IS DBFVFP VAR fox
-                TRY
-                    isOK := fox:BeginOpenAccess()
-                FINALLY
-                    IF !isOK
-                        FClose(SELF:_hFile)
-                        SELF:_hFile := F_ERROR
-                        SELF:_oStream := NULL
-                    ENDIF
-                END TRY
-                IF !isOK
-                    RETURN FALSE
-                ENDIF
+        IF !SELF:_OpenStream(FALSE)
+            RETURN FALSE
+        ENDIF
+        TRY
+            IF SELF IS DBFVFP VAR fox .AND. !fox:BeginOpenAccess()
+                RETURN FALSE
             ENDIF
-            isOK := SELF:_readHeader()
-            IF isOK
-                IF SELF:_HasMemo
-                    isOK := SELF:OpenMemFile( info )
-                ENDIF
-                SELF:GoTop()
-                //
-                SELF:_determineCodePage()
-                //
-            ELSE
+            IF !SELF:_readHeader()
                 SELF:_dbfError( ERDD.CORRUPT_HEADER, XSharp.Gencode.EG_CORRUPTION )
+                RETURN FALSE
             ENDIF
-        ELSE
-            // Error or just FALSE ?
-            isOK := FALSE
-            LOCAL ex := FException() AS Exception
-            SELF:_dbfError( ex, ERDD.OPEN_FILE, XSharp.Gencode.EG_OPEN )
-        ENDIF
-        IF SELF:_Ansi
-            SELF:_lockScheme:Initialize( DbfLockingModel.VoAnsi )
-        ELSE
-            SELF:_lockScheme:Initialize( DbfLockingModel.Clipper52 )
-        ENDIF
-
-        //
+            IF SELF:_HasMemo .AND. !SELF:OpenMemFile(info)
+                RETURN FALSE
+            ENDIF
+            SELF:GoTop()
+            SELF:_determineCodePage()
+            SELF:_lockScheme:Initialize(IIF(SELF:_Ansi, DbfLockingModel.VoAnsi, DbfLockingModel.Clipper52))
+            isOK := TRUE
+        FINALLY
+            IF !isOK
+                SELF:_CloseStorage()
+            ENDIF
+        END TRY
         RETURN isOK
 
         // Read the DBF Header, retrieve RecCount, then read the Fields Header
@@ -1637,7 +1632,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 #ifdef INPUTBUFFER
                 isOK := _inBuffer:Write(offSet , SELF:_RecordBuffer, SELF:_RecordLength)
 #else
-                isOK :=  _oStream:SafeWriteAt(offSet , SELF:_RecordBuffer)
+                isOK := _oStream:SafeWriteAt(offSet, SELF:_RecordBuffer, SELF:_RecordLength)
 #endif
                 IF isOK
                     // Write Record
@@ -2186,7 +2181,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         CASE DbInfo.DBI_FILEHANDLE
             oResult := SELF:_hFile
         CASE DbInfo.DBI_FILESTREAM
-            oResult := SELF:_oStream
+            oResult := SELF:Stream?:FileStream
         CASE DbInfo.DBI_FULLPATH
             oResult := SELF:_FileName
         CASE DbInfo.DBI_TABLEEXT

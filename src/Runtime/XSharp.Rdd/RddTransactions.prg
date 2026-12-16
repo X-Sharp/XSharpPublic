@@ -327,7 +327,7 @@ BEGIN NAMESPACE XSharp.RDD
                 TRY
                     DO WHILE SELF:_owner != NULL .OR. SELF:_readers:Count != 0 .OR. !SELF:TryLock(table, TRUE)
                         IF intent == NULL .AND. SELF:_owner == NULL .AND. SELF:_readers:Count == 0
-                            VAR handle := table:Stream:SafeFileHandle
+                            VAR handle := table:Stream:FileStream:SafeFileHandle
                             IF TryByte(handle, 1, TRUE)
                                 intent := handle
                                 LOOP

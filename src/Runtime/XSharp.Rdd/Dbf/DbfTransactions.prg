@@ -557,9 +557,9 @@ END CLASS
             context:Reserve(SELF:_canonicalPath, { => rdd:PublicationGate:ReserveForCommit(context, SELF:_session, SELF:_canonicalPath, rdd) })
             SELF:_journal := DbCommitJournal{} {Context := context}
             IF DbTransactionManager.TransactionDurability
-                context:RegisterDurableFile(rdd:Stream)
+                context:RegisterDurableFile(rdd:Stream:FileStream)
                 IF rdd:Memo IS FPTMemo VAR fpt .AND. fpt:IsOpen
-                    context:RegisterDurableFile(fpt:_oStream, rdd:Stream:Name)
+                    context:RegisterDurableFile(fpt:_oStream, rdd:Stream:FileName)
                 ENDIF
             ENDIF
             SELF:_isCommitting := TRUE
@@ -625,18 +625,19 @@ END CLASS
             TRY
                 VAR sortedRecs := SELF:_stagedRecords:Keys:ToArray()
                 System.Array.Sort(sortedRecs)
+                VAR dbfFile := rdd:Stream:FileStream
                 VAR durable := DbTransactionManager.TransactionDurability
                 IF durable
                     // Persist one batch of original record images before the first write.
                     FOREACH VAR recNo IN sortedRecs
-                        SELF:_journal:Capture(rdd:Stream, rdd:_getRecordPos(recNo), SELF:_stagedRecords[recNo]:Length, FALSE, TRUE)
+                        SELF:_journal:Capture(dbfFile, rdd:_getRecordPos(recNo), SELF:_stagedRecords[recNo]:Length, FALSE, TRUE)
                     NEXT
                     SELF:_journal:Context:SealDurable()
                 ENDIF
                 FOREACH VAR recNo IN sortedRecs
                     VAR bytes := SELF:_stagedRecords[recNo]
                     IF !durable
-                        SELF:_journal:Capture(rdd:Stream, rdd:_getRecordPos(recNo), bytes:Length)
+                        SELF:_journal:Capture(dbfFile, rdd:_getRecordPos(recNo), bytes:Length)
                     ENDIF
                     DbCommitJournal.Probe("record", SELF:_canonicalPath)
                     IF !rdd:_WriteCommittedRecordDirect(recNo, bytes)
@@ -644,9 +645,9 @@ END CLASS
                     ENDIF
                 NEXT
                 IF SELF:_hasStagedRecCount
-                    SELF:_journal:Capture(rdd:Stream, 0, DbfHeader.SIZE)
+                    SELF:_journal:Capture(dbfFile, 0, DbfHeader.SIZE)
                     VAR eofOffset := rdd:_getRecordPos((INT64)SELF:_stagedRecCount + 1)
-                    SELF:_journal:Capture(rdd:Stream, eofOffset, Math.Max((INT64)1, rdd:Stream:Length - eofOffset))
+                    SELF:_journal:Capture(dbfFile, eofOffset, Math.Max((INT64)1, rdd:Stream:Length - eofOffset))
                     DbCommitJournal.Probe("header", SELF:_canonicalPath)
                     IF !rdd:_CommitRecCountAndEofDirect(SELF:_stagedRecCount)
                         THROW IOException{"Failed to commit DBF record count for " + SELF:_canonicalPath}

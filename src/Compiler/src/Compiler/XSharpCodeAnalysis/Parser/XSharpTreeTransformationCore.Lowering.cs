@@ -2381,7 +2381,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         #endregion
 
-        #region Member access, element access and arguments
+        #region Member access, element access, arguments and calls
 
         /// <summary>The expression (null for an implicit access: <c>:Name</c>, <c>::Name</c>), the operator and the name of a member access node.</summary>
         private static (XP.ExpressionContext Expr, IToken Op, XP.SimpleNameContext Name) AccessMemberParts(XsOrigin o)
@@ -2462,6 +2462,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 return (refOut, o.Token(nl.Token), null, null, null);
             }
             return (refOut, null, null, null, o.ContextOpt<XP.ExpressionContext>(arg.Expression));
+        }
+
+        /// <summary>The expression and the argument list of a method call node.</summary>
+        private static (XP.ExpressionContext Expr, XP.ArgumentListContext ArgList) MethodCallParts(XsOrigin o)
+        {
+            var inv = o.Red<XS.InvocationExpressionSyntax>();
+            return (o.Context<XP.ExpressionContext>(inv.Expression), o.Own<XP.ArgumentListContext>(XsRole.CallArguments));
+        }
+
+        /// <summary>The function name token (<c>ARRAY</c>, <c>DATE</c>, <c>DATETIME</c>) and the argument list of an xBase function call node.</summary>
+        internal static (IToken Token, XP.ArgumentListContext ArgList) XFunctionParts(XsOrigin o)
+        {
+            var inv = o.Red<XS.InvocationExpressionSyntax>();
+            return (o.Token(((XS.NameExpressionSyntax)inv.Expression).Identifier), o.Own<XP.ArgumentListContext>(XsRole.CallArguments));
         }
 
         #endregion

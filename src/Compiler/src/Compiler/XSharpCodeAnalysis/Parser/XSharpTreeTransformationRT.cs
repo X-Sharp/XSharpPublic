@@ -793,33 +793,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     // so we need to 'rebuild' the expression
                     exprCtx.SetSequencePoint(exprCtx.Start, exprCtx.Stop);
                     var expr = exprCtx.Get<ExpressionSyntax>();
-                    if (expr is BinaryExpressionSyntax bin)
+                    if (expr is BinaryExpressionSyntax || expr is InvocationExpressionSyntax)
                     {
-                        bool nestedAssign = false;
-                        var xNode1 = bin.XNode as XP.BinaryExpressionContext;
-                        var oldStyleAssign = bin.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken && xNode1 != null && xNode1.Op.Type == XP.EQ;
-                        if (bin.Left is BinaryExpressionSyntax binLeft)
+                        // x = y = z, x = y > z and x = a AND b are parsed as (x = y) = z, (x = y) > z and (x = a) AND b
+                        var RHS = RebuildOldStyleAssignment(expr, out var LHS);
+                        var oldStyleAssign = RHS != null;
+                        if (oldStyleAssign)
                         {
-                            if (binLeft.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken)
-                            {
-                                nestedAssign = binLeft.XNode is XP.BinaryExpressionContext xNode2 && xNode2.Op.Type == XP.EQ;
-                            }
-                        }
-                        if (oldStyleAssign || nestedAssign)
-                        {
-                            ExpressionSyntax RHS = bin.Right;
-                            ExpressionSyntax LHS = bin.Left;
-                            if (nestedAssign)
-                            {
-                                // check for x = y = z, but also x = y > z
-                                var Left = (BinaryExpressionSyntax)LHS;
-                                LHS = Left.Left;
-                                RHS = _syntaxFactory.BinaryExpression(
-                                                    bin.Kind,
-                                                    Left.Right,
-                                                    bin.OperatorToken,
-                                                    bin.Right);
-                            }
                             // check to see if the LHS is Late bound access
                             // because we need to generate a IVarPut() then
                             var left = LHS.XNode;
@@ -839,8 +819,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             }
                             else
                             {
-                                expr = MakeSimpleAssignment(bin.Left, bin.Right);
-                                RegisterParamAssign(bin.Left.XNode.GetText());
+                                expr = MakeSimpleAssignment(LHS, RHS);
+                                RegisterParamAssign(LHS.XNode.GetText());
                             }
                         }
                         if (oldStyleAssign && !_options.HasOption(CompilerOption.AllowOldStyleAssignments, exprCtx, PragmaOptions))

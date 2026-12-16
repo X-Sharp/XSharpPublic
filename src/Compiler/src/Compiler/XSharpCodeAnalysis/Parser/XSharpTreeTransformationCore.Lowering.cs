@@ -3013,5 +3013,150 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Names and data types
+
+        /// <summary>The dimensions of a variable: the origin is the list of the arguments.</summary>
+        internal static List<XP.ExpressionContext> ArraySubParts(XsOrigin o)
+        {
+            var indices = new List<XP.ExpressionContext>();
+            foreach (var arg in o.Items<XS.ArgumentSyntax>())
+            {
+                indices.Add(o.Context<XP.ExpressionContext>(arg.Expression));
+            }
+            return indices;
+        }
+
+        /// <summary>The generic arguments, or for an unbound generic type (<c>Dictionary&lt;,&gt;</c>) no types and the number of its commas.</summary>
+        internal static (IList<XP.DatatypeContext> Types, int Commas) GenericArguments(XsOrigin o)
+        {
+            var types = new List<XP.DatatypeContext>();
+            var arguments = o.Red<XS.TypeArgumentListSyntax>().Arguments;
+            foreach (var type in arguments)
+            {
+                if (type is not XS.OmittedTypeArgumentSyntax)
+                {
+                    types.Add(o.Context<XP.DatatypeContext>(type));
+                }
+            }
+            return (types, types.Count == 0 ? arguments.SeparatorCount : 0);
+        }
+
+        /// <summary>The parts of <c>a.b</c>: a qualified name, or a member access where the new parser read an expression.</summary>
+        internal static (XP.NameContext Left, XP.SimpleNameContext Right) QualifiedNameParts(XsOrigin o)
+        {
+            if (o.Red<Microsoft.CodeAnalysis.SyntaxNode>() is XS.MemberAccessExpressionSyntax m)
+            {
+                return (o.Context<XP.NameContext>(m.Expression, XsRole.Name), o.Context<XP.SimpleNameContext>(m.Name, XsRole.SimpleName));
+            }
+            var q = o.Red<XS.QualifiedNameSyntax>();
+            return (o.Context<XP.NameContext>(q.Left, XsRole.Name), o.Context<XP.SimpleNameContext>(q.Right, XsRole.SimpleName));
+        }
+
+        internal static (XP.NameDotContext Left, XP.SimpleNameContext Right) QualifiedNameDotParts(XsOrigin o)
+        {
+            var q = o.Red<XS.QualifiedNameSyntax>();
+            return (o.Context<XP.NameDotContext>(q.Left, XsRole.Name), o.Context<XP.SimpleNameContext>(q.Right, XsRole.SimpleName));
+        }
+
+        internal static (XP.IdentifierNameContext Alias, XP.SimpleNameContext Right) AliasQualifiedNameParts(XsOrigin o)
+        {
+            var a = o.Red<XS.AliasQualifiedNameSyntax>();
+            return (o.Context<XP.IdentifierNameContext>(a.Alias, XsRole.Name), o.Context<XP.SimpleNameContext>(a.Name, XsRole.SimpleName));
+        }
+
+        internal static (IToken Global, XP.SimpleNameContext Right) GlobalQualifiedNameParts(XsOrigin o)
+        {
+            var a = o.Red<XS.AliasQualifiedNameSyntax>();
+            return (o.Token(a.Alias), o.Context<XP.SimpleNameContext>(a.Name, XsRole.SimpleName));
+        }
+
+        internal static XP.AliasedNameContext AliasedNamePart(XsOrigin o) => o.Own<XP.AliasedNameContext>(XsRole.AliasedName);
+
+        /// <summary>The simple name of a name node: a name expression, or a name without an alias.</summary>
+        internal static XP.SimpleNameContext SimpleNamePart(XsOrigin o) => o.Own<XP.SimpleNameContext>(XsRole.SimpleName);
+
+        internal static XP.IdentifierNameContext IdentifierNamePart(XsOrigin o) => o.Own<XP.IdentifierNameContext>(XsRole.Name);
+
+        internal static XP.IdentifierContext IdentifierPart(XsOrigin o) => o.Own<XP.IdentifierContext>(XsRole.Identifier);
+
+        internal static (XP.IdentifierContext Id, XP.GenericArgumentListContext GenericArgList) SimpleNameParts(XsOrigin o)
+        {
+            // every form of a simple name starts with its identifier
+            var node = o.Red<Microsoft.CodeAnalysis.SyntaxNode>();
+            return (o.Context<XP.IdentifierContext>(node.GetFirstToken(), XsRole.Identifier),
+                o.ContextOpt<XP.GenericArgumentListContext>((node as XS.GenericNameSyntax)?.TypeArgumentList));
+        }
+
+        /// <summary>The name of a type name, or its native or xBase type (a keyword).</summary>
+        internal static XSharpParserRuleContext TypeNamePart(XsOrigin o)
+            => (XSharpParserRuleContext)o.OwnOpt<XP.NameContext>(XsRole.Name)
+                ?? o.Context<XSharpParserRuleContext>(o.Red<Microsoft.CodeAnalysis.SyntaxNode>().GetFirstToken());
+
+        /// <summary>The type name of a data type that is nothing but a type name, and of a type used as an expression.</summary>
+        internal static XP.TypeNameContext OwnTypeName(XsOrigin o) => o.Own<XP.TypeNameContext>(XsRole.TypeName);
+
+        /// <summary>The type name inside a pointer, nullable or ARRAY OF type.</summary>
+        internal static XP.TypeNameContext ElementTypeName(XsOrigin o)
+            => o.Context<XP.TypeNameContext>(o.Red<XS.TypeSyntax>() switch
+            {
+                XS.PointerTypeSyntax p => p.ElementType,
+                XS.NullableTypeSyntax n => n.ElementType,
+                var type => ((XS.ArrayOfTypeSyntax)type).ElementType,
+            }, XsRole.TypeName);
+
+        /// <summary>The parts of <c>T[]</c>: an array type, or an element access without indices where the new parser read an expression.</summary>
+        internal static (XP.TypeNameContext TypeName, IList<XP.ArrayRankContext> Ranks) ArrayDatatypeParts(XsOrigin o)
+        {
+            var ranks = new List<XP.ArrayRankContext>();
+            var node = o.Red<Microsoft.CodeAnalysis.SyntaxNode>();
+            if (node is XS.ArrayTypeSyntax a)
+            {
+                foreach (var rank in a.RankSpecifiers)
+                {
+                    ranks.Add(o.Context<XP.ArrayRankContext>(rank));
+                }
+                return (o.Context<XP.TypeNameContext>(a.ElementType, XsRole.TypeName), ranks);
+            }
+            while (node is XS.ElementAccessExpressionSyntax ea)
+            {
+                ranks.Insert(0, o.Context<XP.ArrayRankContext>(ea.OpenBracketToken));
+                node = ea.Expression;
+            }
+            return (o.Context<XP.TypeNameContext>(node, XsRole.TypeName), ranks);
+        }
+
+        /// <summary>The rank of an array type: the <c>[]</c> that VO reads as one string token, or the number of commas.</summary>
+        internal static (IToken String, int Commas) ArrayRankParts(XsOrigin o)
+        {
+            if (o.Red<Microsoft.CodeAnalysis.SyntaxNode>() is XS.ElementAccessExpressionSyntax ea)
+            {
+                return (null, ea.Arguments.SeparatorCount);
+            }
+            var rank = o.Red<XS.ArrayRankSpecifierSyntax>();
+            var open = o.Token(rank.OpenBracketToken);
+            return (open.Type == XP.BRACKETED_STRING_CONST ? open : null, rank.Commas.Count);
+        }
+
+        internal static XP.TupleTypeContext TupleTypePart(XsOrigin o) => o.Own<XP.TupleTypeContext>(XsRole.Value);
+
+        internal static List<XP.TupleTypeElementContext> TupleTypeElements(XsOrigin o)
+        {
+            var elements = new List<XP.TupleTypeElementContext>();
+            foreach (var element in o.Red<XS.TupleTypeSyntax>().Elements)
+            {
+                elements.Add(o.Context<XP.TupleTypeElementContext>(element));
+            }
+            return elements;
+        }
+
+        internal static (XP.DatatypeContext Type, XP.IdentifierNameContext Name) TupleTypeElementParts(XsOrigin o)
+        {
+            var e = o.Red<XS.TupleTypeElementSyntax>();
+            return (o.Context<XP.DatatypeContext>(e.Type),
+                o.Token(e.Identifier) != null ? o.Context<XP.IdentifierNameContext>(e.Identifier, XsRole.Name) : null);
+        }
+
+        #endregion
     }
 }

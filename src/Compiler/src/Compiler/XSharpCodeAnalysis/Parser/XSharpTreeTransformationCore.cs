@@ -3812,7 +3812,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             context.Put(_syntaxFactory.ArrayRankSpecifier(
                 SyntaxFactory.OpenBracketToken,
-                MakeSeparatedList<ExpressionSyntax>(context._ArrayIndex),
+                MakeSeparatedList<ExpressionSyntax>(context.XsOrigin != null ? ArraySubParts(context.XsOrigin) : context._ArrayIndex),
                 SyntaxFactory.CloseBracketToken));
         }
 
@@ -5151,12 +5151,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Generics
         public override void ExitGenericArgumentList([NotNull] XP.GenericArgumentListContext context)
         {
+            var (arguments, commas) = context.XsOrigin != null ? GenericArguments(context.XsOrigin) : (context._GenericArgs, context._Commas.Count);
             var types = _pool.AllocateSeparated<TypeSyntax>();
-            if (context._GenericArgs.Count == 0)
+            if (arguments.Count == 0)
             {
                 var type = _syntaxFactory.OmittedTypeArgument(SyntaxFactory.Token(SyntaxKind.OmittedTypeArgumentToken));
                 types.Add(type);
-                foreach (var comma in context._Commas)
+                for (int i = 0; i < commas; i++)
                 {
                     types.AddSeparator(SyntaxFactory.CommaToken);
                     types.Add(type);
@@ -5164,7 +5165,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             else
             {
-                foreach (var type in context._GenericArgs)
+                foreach (var type in arguments)
                 {
                     if (types.Count > 0)
                     {
@@ -9659,7 +9660,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitNameExpression([NotNull] XP.NameExpressionContext context)
         {
-            ExpressionSyntax expr = context.Name.Get<NameSyntax>();
+            var name = context.XsOrigin != null ? SimpleNamePart(context.XsOrigin) : context.Name;
+            ExpressionSyntax expr = name.Get<NameSyntax>();
             context.Put(expr);
         }
 
@@ -10372,54 +10374,63 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitQualifiedNameDot([NotNull] XP.QualifiedNameDotContext context)
         {
-            context.Put(_syntaxFactory.QualifiedName(context.Left.Get<NameSyntax>(),
+            var (left, right) = context.XsOrigin != null ? QualifiedNameDotParts(context.XsOrigin) : (context.Left, context.Right);
+            context.Put(_syntaxFactory.QualifiedName(left.Get<NameSyntax>(),
                 SyntaxFactory.DotToken,
-                context.Right.Get<SimpleNameSyntax>()));
+                right.Get<SimpleNameSyntax>()));
         }
 
         public override void ExitSimpleOrAliasedNameDot([NotNull] XP.SimpleOrAliasedNameDotContext context)
         {
-            context.Put(context.Name.Get<NameSyntax>());
+            var name = context.XsOrigin != null ? AliasedNamePart(context.XsOrigin) : context.Name;
+            context.Put(name.Get<NameSyntax>());
         }
 
         public override void ExitQualifiedName([NotNull] XP.QualifiedNameContext context)
         {
-            context.Put(_syntaxFactory.QualifiedName(context.Left.Get<NameSyntax>(),
+            var (left, right) = context.XsOrigin != null ? QualifiedNameParts(context.XsOrigin) : (context.Left, context.Right);
+            context.Put(_syntaxFactory.QualifiedName(left.Get<NameSyntax>(),
                 SyntaxFactory.DotToken,
-                context.Right.Get<SimpleNameSyntax>()));
+                right.Get<SimpleNameSyntax>()));
         }
 
         public override void ExitAliasQualifiedName([NotNull] XP.AliasQualifiedNameContext context)
         {
-            context.Put(_syntaxFactory.AliasQualifiedName(context.Alias.Get<IdentifierNameSyntax>(),
+            var (alias, right) = context.XsOrigin != null ? AliasQualifiedNameParts(context.XsOrigin) : (context.Alias, context.Right);
+            context.Put(_syntaxFactory.AliasQualifiedName(alias.Get<IdentifierNameSyntax>(),
                 SyntaxFactory.MakeToken(SyntaxKind.ColonColonToken),
-                context.Right.Get<SimpleNameSyntax>()));
+                right.Get<SimpleNameSyntax>()));
         }
 
         public override void ExitSimpleOrAliasedName([NotNull] XP.SimpleOrAliasedNameContext context)
         {
-            context.Put(context.Name.Get<NameSyntax>());
+            var name = context.XsOrigin != null ? AliasedNamePart(context.XsOrigin) : context.Name;
+            context.Put(name.Get<NameSyntax>());
         }
 
         public override void ExitGlobalQualifiedName([NotNull] XP.GlobalQualifiedNameContext context)
         {
-            context.Put(_syntaxFactory.AliasQualifiedName(_syntaxFactory.IdentifierName(context.Global.SyntaxKeyword()),
+            var (global, right) = context.XsOrigin != null ? GlobalQualifiedNameParts(context.XsOrigin) : (context.Global, context.Right);
+            context.Put(_syntaxFactory.AliasQualifiedName(_syntaxFactory.IdentifierName(global.SyntaxKeyword()),
                 SyntaxFactory.MakeToken(SyntaxKind.ColonColonToken),
-                context.Right.Get<SimpleNameSyntax>()));
+                right.Get<SimpleNameSyntax>()));
         }
 
         public override void ExitIdentifierOrGenericName([NotNull] XP.IdentifierOrGenericNameContext context)
         {
-            context.Put(context.Name.Get<SimpleNameSyntax>());
+            var name = context.XsOrigin != null ? SimpleNamePart(context.XsOrigin) : context.Name;
+            context.Put(name.Get<SimpleNameSyntax>());
         }
         public override void ExitIdentifierName([NotNull] XP.IdentifierNameContext context)
         {
-            context.Put(_syntaxFactory.IdentifierName(context.Id.Get<SyntaxToken>()));
+            var id = context.XsOrigin != null ? IdentifierPart(context.XsOrigin) : context.Id;
+            context.Put(_syntaxFactory.IdentifierName(id.Get<SyntaxToken>()));
         }
 
         public override void ExitVaridentifierName([NotNull] XP.VaridentifierNameContext context)
         {
-            context.Put(context.Id.Get<IdentifierNameSyntax>());
+            var id = context.XsOrigin != null ? IdentifierNamePart(context.XsOrigin) : context.Id;
+            context.Put(id.Get<IdentifierNameSyntax>());
         }
         public override void ExitIdentifierString([NotNull] XP.IdentifierStringContext context)
         {
@@ -10428,7 +10439,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitVaridentifier([NotNull] XP.VaridentifierContext context)
         {
-            context.Put(context.Id.Get<SyntaxToken>());
+            var id = context.XsOrigin != null ? IdentifierPart(context.XsOrigin) : context.Id;
+            context.Put(id.Get<SyntaxToken>());
         }
 
         public override void ExitIdentifier([NotNull] XP.IdentifierContext context)
@@ -10471,41 +10483,45 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitSimpleName([NotNull] XP.SimpleNameContext context)
         {
-            if (context.GenericArgList == null)
-                context.Put(_syntaxFactory.IdentifierName(context.Id.Get<SyntaxToken>()));
+            var (id, genericArgs) = context.XsOrigin != null ? SimpleNameParts(context.XsOrigin) : (context.Id, context.GenericArgList);
+            if (genericArgs == null)
+                context.Put(_syntaxFactory.IdentifierName(id.Get<SyntaxToken>()));
             else
-                context.Put(_syntaxFactory.GenericName(context.Id.Get<SyntaxToken>(), context.GenericArgList.Get<TypeArgumentListSyntax>()));
+                context.Put(_syntaxFactory.GenericName(id.Get<SyntaxToken>(), genericArgs.Get<TypeArgumentListSyntax>()));
         }
         #endregion
 
         #region Data Types
         public override void ExitPtrDatatype([NotNull] XP.PtrDatatypeContext context)
         {
+            var typeName = context.XsOrigin != null ? ElementTypeName(context.XsOrigin) : context.TypeName;
             context.Put(
-                _syntaxFactory.PointerType(context.TypeName.Get<TypeSyntax>(),
+                _syntaxFactory.PointerType(typeName.Get<TypeSyntax>(),
                 SyntaxFactory.MakeToken(SyntaxKind.AsteriskToken)));
         }
 
         public override void ExitArrayDatatype([NotNull] XP.ArrayDatatypeContext context)
         {
+            var (typeName, rankContexts) = context.XsOrigin != null ? ArrayDatatypeParts(context.XsOrigin) : (context.TypeName, context._Ranks);
             var ranks = _pool.Allocate<ArrayRankSpecifierSyntax>();
-            foreach (var rankCtx in context._Ranks)
+            foreach (var rankCtx in rankContexts)
             {
                 ranks.Add(rankCtx.Get<ArrayRankSpecifierSyntax>());
             }
-            context.Put(_syntaxFactory.ArrayType(context.TypeName.Get<TypeSyntax>(), ranks));
+            context.Put(_syntaxFactory.ArrayType(typeName.Get<TypeSyntax>(), ranks));
             _pool.Free(ranks);
         }
 
         public override void ExitArrayRank([NotNull] XP.ArrayRankContext context)
         {
+            var (rankString, commas) = context.XsOrigin != null ? ArrayRankParts(context.XsOrigin) : (context.String, context._Commas.Count);
             var sizes = _pool.AllocateSeparated<ExpressionSyntax>();
             bool hasError = false;
             char errorchar = '\0';
             var omittedArraySizeExpressionInstance = _syntaxFactory.OmittedArraySizeExpression(SyntaxFactory.MakeToken(SyntaxKind.OmittedArraySizeExpressionToken));
-            if (context.String != null)
+            if (rankString != null)
             {
-                string text = context.String.Text;
+                string text = rankString.Text;
                 for (int i = 1; i < text.Length - 1; i++)
                 {
                     char c = text[i];
@@ -10524,7 +10540,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             else
             {
-                foreach (var comma in context._Commas)
+                for (int i = 0; i < commas; i++)
                 {
                     sizes.Add(omittedArraySizeExpressionInstance);
                     sizes.AddSeparator(SyntaxFactory.CommaToken);
@@ -10545,22 +10561,27 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitSimpleDatatype([NotNull] XP.SimpleDatatypeContext context)
         {
-            context.Put(context.TypeName.Get<TypeSyntax>());
+            var typeName = context.XsOrigin != null ? OwnTypeName(context.XsOrigin) : context.TypeName;
+            context.Put(typeName.Get<TypeSyntax>());
         }
 
         public override void ExitNullableDatatype([NotNull] XP.NullableDatatypeContext context)
         {
-            context.Put(_syntaxFactory.NullableType(context.TypeName.Get<TypeSyntax>(), SyntaxFactory.MakeToken(SyntaxKind.QuestionToken)));
+            var typeName = context.XsOrigin != null ? ElementTypeName(context.XsOrigin) : context.TypeName;
+            context.Put(_syntaxFactory.NullableType(typeName.Get<TypeSyntax>(), SyntaxFactory.MakeToken(SyntaxKind.QuestionToken)));
         }
 
         public override void ExitTupleDatatype([NotNull] XP.TupleDatatypeContext context)
         {
-            context.Put(context.TupleType.Get<TupleTypeSyntax>());
+            var tupleType = context.XsOrigin != null ? TupleTypePart(context.XsOrigin) : context.TupleType;
+            context.Put(tupleType.Get<TupleTypeSyntax>());
         }
 
         public override void ExitTypeName([NotNull] XP.TypeNameContext context)
         {
-            if (context.NativeType != null)
+            if (context.XsOrigin != null)
+                context.Put(TypeNamePart(context.XsOrigin).Get<TypeSyntax>());
+            else if (context.NativeType != null)
                 context.Put(context.NativeType.Get<TypeSyntax>());
             else if (context.XType != null)
                 context.Put(context.XType.Get<TypeSyntax>());
@@ -11309,14 +11330,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             var openParen = SyntaxFactory.OpenParenToken;
             var closeParen = SyntaxFactory.CloseParenToken;
-            var elements = MakeSeparatedList<TupleElementSyntax>(context._Elements);
+            var elements = MakeSeparatedList<TupleElementSyntax>(context.XsOrigin != null ? TupleTypeElements(context.XsOrigin) : context._Elements);
             context.Put(_syntaxFactory.TupleType(openParen, elements, closeParen));
         }
 
         public override void ExitTupleTypeElement([NotNull] XP.TupleTypeElementContext context)
         {
-            var type = context.datatype().Get<TypeSyntax>();
-            var ident = context.identifierName()?.Get<IdentifierNameSyntax>().Identifier;
+            var (datatype, name) = context.XsOrigin != null ? TupleTypeElementParts(context.XsOrigin) : (context.datatype(), context.identifierName());
+            var type = datatype.Get<TypeSyntax>();
+            var ident = name?.Get<IdentifierNameSyntax>().Identifier;
             context.Put(_syntaxFactory.TupleElement(type, ident));
         }
 
@@ -11750,25 +11772,26 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Type Names
         public override void ExitNativeType([NotNull] XP.NativeTypeContext context)
         {
-            switch (context.Token.Type)
+            var token = context.XsOrigin != null ? context.XsOrigin.FirstToken : context.Token;
+            switch (token.Type)
             {
                 case XP.PTR:
                     context.Put(_syntaxFactory.PointerType(VoidType, SyntaxFactory.MakeToken(SyntaxKind.AsteriskToken)));
                     break;
                 case XP.DYNAMIC:
-                    context.Put(_syntaxFactory.IdentifierName(context.Token.SyntaxIdentifier()));
+                    context.Put(_syntaxFactory.IdentifierName(token.SyntaxIdentifier()));
                     break;
                 case XP.DATETIME:
-                    context.Put(_syntaxFactory.IdentifierName(context.Token.SyntaxIdentifier()));
+                    context.Put(_syntaxFactory.IdentifierName(token.SyntaxIdentifier()));
                     break;
                 case XP.NINT:
-                    context.Put(_syntaxFactory.IdentifierName(context.Token.SyntaxIdentifier()));
+                    context.Put(_syntaxFactory.IdentifierName(token.SyntaxIdentifier()));
                     break;
                 case XP.NUINT:
-                    context.Put(_syntaxFactory.IdentifierName(context.Token.SyntaxIdentifier()));
+                    context.Put(_syntaxFactory.IdentifierName(token.SyntaxIdentifier()));
                     break;
                 default:
-                    context.Put(_syntaxFactory.PredefinedType(context.Token.SyntaxNativeType()));
+                    context.Put(_syntaxFactory.PredefinedType(token.SyntaxNativeType()));
                     break;
             }
         }
@@ -11781,7 +11804,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitTypeExpression([NotNull] XP.TypeExpressionContext context)
         {
-            context.Put(context.Type.Get<TypeSyntax>());
+            var type = context.XsOrigin != null ? OwnTypeName(context.XsOrigin) : context.Type;
+            context.Put(type.Get<TypeSyntax>());
         }
 
         public override void ExitUsualTypeName([NotNull] XP.UsualTypeNameContext context)

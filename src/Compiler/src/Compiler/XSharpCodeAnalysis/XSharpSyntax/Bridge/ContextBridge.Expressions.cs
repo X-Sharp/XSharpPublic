@@ -116,8 +116,10 @@ namespace XSharp.Syntax.Bridge
                 case MemberAccessExpressionSyntax m when TypeOf(m.OperatorToken) == XSharpLexer.DOT && HasAliasQualifiedBase(m):
                     {
                         // GLOBAL::A.B.C: ANTLR's nameExpression cannot start with GLOBAL::, so the whole dotted name is a #typeExpression
+                        int at = _pos;
                         var (outer, inner) = Primary<XP.TypeExpressionContext>(parent);
-                        var tn = Enter<XP.TypeNameContext>(inner);
+                        Origin(inner, m, at);
+                        var tn = Child(Origin(Enter<XP.TypeNameContext>(inner), m, at), m, at, XsRole.TypeName);
                         tn.Name = NameFromExpr(tn, m);
                         inner.Type = Exit(tn);
                         return Done(outer, inner);
@@ -278,6 +280,7 @@ namespace XSharp.Syntax.Bridge
                 case GenericNameSyntax g:
                     {
                         var (outer, inner) = Primary<XP.NameExpressionContext>(parent);
+                        Origin(inner, g, _pos);
                         inner.Name = SimpleName(inner, g);
                         return Done(outer, inner);
                     }
@@ -296,8 +299,10 @@ namespace XSharp.Syntax.Bridge
                     return NamePrimary(parent, idn.Identifier, idn);
                 case AliasQualifiedNameSyntax aq:
                     {
+                        int at = _pos;
                         var (outer, inner) = Primary<XP.TypeExpressionContext>(parent);
-                        var tn = Enter<XP.TypeNameContext>(inner);
+                        Origin(inner, aq, at);
+                        var tn = Child(Origin(Enter<XP.TypeNameContext>(inner), aq, at), aq, at, XsRole.TypeName);
                         tn.Name = Name(tn, aq);
                         inner.Type = Exit(tn);
                         return Done(outer, inner);
@@ -507,8 +512,10 @@ namespace XSharp.Syntax.Bridge
             }
             if (IsIdentifierToken(type))
             {
+                int at = _pos;
                 var (outer, inner) = Primary<XP.NameExpressionContext>(parent);
-                var sn = Enter<XP.SimpleNameContext>(inner);
+                Origin(inner, node, at);
+                var sn = Child(Origin(Enter<XP.SimpleNameContext>(inner), node, at), node, at, XsRole.SimpleName);
                 sn.Id = Identifier(sn, token);
                 inner.Name = Exit(sn);
                 return Done(outer, inner);
@@ -1404,17 +1411,18 @@ namespace XSharp.Syntax.Bridge
             {
                 return Datatype(parent, type);
             }
+            int at = _pos;
             if (expr is NameExpressionSyntax n && (s_nativeType.Contains(TypeOf(n.Identifier)) || s_xbaseType.Contains(TypeOf(n.Identifier))))
             {
-                var ctx = Enter<XP.SimpleDatatypeContext>(parent);
-                var tn = Enter<XP.TypeNameContext>(ctx);
+                var ctx = Origin(Enter<XP.SimpleDatatypeContext>(parent), expr, at);
+                var tn = Child(Origin(Enter<XP.TypeNameContext>(ctx), expr, at), expr, at, XsRole.TypeName);
                 if (s_nativeType.Contains(TypeOf(n.Identifier)))
                 {
-                    tn.NativeType = NativeType(tn, n.Identifier);
+                    tn.NativeType = Child(NativeType(tn, n.Identifier), n.Identifier, at);
                 }
                 else
                 {
-                    tn.XType = XbaseType(tn, n.Identifier);
+                    tn.XType = Child(XbaseType(tn, n.Identifier), n.Identifier, at);
                 }
                 ctx.TypeName = Exit(tn);
                 return Exit(ctx);
@@ -1429,7 +1437,7 @@ namespace XSharp.Syntax.Bridge
                     ranks.Insert(0, r);
                     e = r.Expression;
                 }
-                var ctx = Enter<XP.ArrayDatatypeContext>(parent);
+                var ctx = Origin(Enter<XP.ArrayDatatypeContext>(parent), expr, at);
                 var inner = TypeFromExpr(ctx, e);
                 if (inner is not XP.SimpleDatatypeContext simple)
                 {
@@ -1443,7 +1451,8 @@ namespace XSharp.Syntax.Bridge
                 ctx.TypeName = tn;
                 foreach (var r in ranks)
                 {
-                    var rank = Enter<XP.ArrayRankContext>(ctx);
+                    // the rank has no node of its own: keyed by its bracket, lowered from the element access
+                    var rank = Child(Origin(Enter<XP.ArrayRankContext>(ctx), r, at), r.OpenBracketToken, _pos);
                     Match(rank, r.OpenBracketToken);
                     for (int i = 0; i < r.Arguments.SeparatorCount; i++)
                     {
@@ -1460,8 +1469,8 @@ namespace XSharp.Syntax.Bridge
             }
             if (expr is NameExpressionSyntax or MemberAccessExpressionSyntax)
             {
-                var ctx = Enter<XP.SimpleDatatypeContext>(parent);
-                var tn = Enter<XP.TypeNameContext>(ctx);
+                var ctx = Origin(Enter<XP.SimpleDatatypeContext>(parent), expr, at);
+                var tn = Child(Origin(Enter<XP.TypeNameContext>(ctx), expr, at), expr, at, XsRole.TypeName);
                 tn.Name = NameFromExpr(tn, expr);
                 ctx.TypeName = Exit(tn);
                 return Exit(ctx);
@@ -1472,9 +1481,10 @@ namespace XSharp.Syntax.Bridge
         /// <summary>A dotted name written as a member access chain, as the <c>name</c> rule.</summary>
         private XP.NameContext NameFromExpr(ParserRuleContext parent, ExpressionSyntax expr)
         {
+            int at = _pos;
             if (expr is MemberAccessExpressionSyntax m && TypeOf(m.OperatorToken) == XSharpLexer.DOT)
             {
-                var ctx = Enter<XP.QualifiedNameContext>(parent);
+                var ctx = Child(Origin(Enter<XP.QualifiedNameContext>(parent), m, at), m, at, XsRole.Name);
                 ctx.Left = NameFromExpr(ctx, m.Expression);
                 ctx.Op = Match(ctx, m.OperatorToken);
                 ctx.Right = SimpleName(ctx, m.Name);
@@ -1482,8 +1492,8 @@ namespace XSharp.Syntax.Bridge
             }
             if (expr is NameExpressionSyntax or GenericNameSyntax)
             {
-                var simple = Enter<XP.SimpleOrAliasedNameContext>(parent);
-                var ign = Enter<XP.IdentifierOrGenericNameContext>(simple);
+                var simple = Child(Origin(Enter<XP.SimpleOrAliasedNameContext>(parent), expr, at), expr, at, XsRole.Name);
+                var ign = Child(Origin(Enter<XP.IdentifierOrGenericNameContext>(simple), expr, at), expr, at, XsRole.AliasedName);
                 ign.Name = SimpleName(ign, expr);
                 simple.Name = Exit(ign);
                 return Exit(simple);

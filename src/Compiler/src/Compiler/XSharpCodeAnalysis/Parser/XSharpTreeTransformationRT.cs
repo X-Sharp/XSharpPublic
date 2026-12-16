@@ -966,17 +966,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void EnterNameExpression([NotNull] NameExpressionContext context)
         {
-            var name = context.Name.GetText();
+            var name = (context.XsOrigin != null ? SimpleNamePart(context.XsOrigin) : context.Name).GetText();
             RegisterParamAccess(name);
             base.EnterNameExpression(context);
         }
 
         public override void ExitNameExpression([NotNull] XP.NameExpressionContext context)
         {
+            var nameContext = context.XsOrigin != null ? SimpleNamePart(context.XsOrigin) : context.Name;
             // Check to see if the name is a field or Memvar, registered with the FIELD or MemVar statement
-            string Name = context.Name.GetText();
+            string Name = nameContext.GetText();
 
-            ExpressionSyntax expr = context.Name.Get<NameSyntax>();
+            ExpressionSyntax expr = nameContext.Get<NameSyntax>();
             // SomeVar(1,2) Can also be a FoxPro array access
 
             if (context.Parent.Parent is not XP.MethodCallContext ||
@@ -1101,7 +1102,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitArrayOfType([NotNull] XP.ArrayOfTypeContext context)
         {
-            var type = MakeGenericName(OurTypeNames.ArrayBaseType, context.TypeName.Get<TypeSyntax>());
+            var typeName = context.XsOrigin != null ? ElementTypeName(context.XsOrigin) : context.TypeName;
+            var type = MakeGenericName(OurTypeNames.ArrayBaseType, typeName.Get<TypeSyntax>());
             var qtype = _syntaxFactory.QualifiedName(GenerateSimpleName("XSharp"),
                 SyntaxFactory.DotToken,
                 type);
@@ -1442,8 +1444,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitXbaseType([NotNull] XP.XbaseTypeContext context)
         {
+            var token = context.XsOrigin != null ? context.XsOrigin.FirstToken : context.Token;
             TypeSyntax type;
-            type = context.Token.Type switch
+            type = token.Type switch
             {
                 XP.ARRAY => ArrayType,
                 XP.BINARY => BinaryType,
@@ -1458,7 +1461,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             };
             if (type == null)
             {
-                type = NotInDialect(ObjectType, context.Token.Text);
+                type = NotInDialect(ObjectType, token.Text);
             }
             context.Put(type);
         }

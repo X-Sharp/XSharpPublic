@@ -76,6 +76,7 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>identifier: ID | keywordsoft | {!AllowTypeAsNumber}? xbaseType | {!AllowTypeAsNumber}? nativeType</c>.</summary>
         private XP.IdentifierContext Identifier(ParserRuleContext parent, XsGreenToken? token)
         {
+            int at = _pos;
             var ctx = Enter<XP.IdentifierContext>(parent);
             int type = TypeOf(token);
             if (type == XSharpLexer.ID)
@@ -100,26 +101,27 @@ namespace XSharp.Syntax.Bridge
             {
                 throw Gap("identifier", "token type " + type + " '" + token?.Text + "' as identifier");
             }
-            return Exit(ctx);
+            return Child(Exit(ctx), token!, at, XsRole.Identifier);
         }
 
         private XP.NativeTypeContext NativeType(ParserRuleContext parent, XsGreenToken? token)
         {
-            var ctx = Enter<XP.NativeTypeContext>(parent);
+            var ctx = Origin(Enter<XP.NativeTypeContext>(parent), token!, _pos);
             ctx.Token = Match(ctx, token);
             return Exit(ctx);
         }
 
         private XP.XbaseTypeContext XbaseType(ParserRuleContext parent, XsGreenToken? token)
         {
-            var ctx = Enter<XP.XbaseTypeContext>(parent);
+            var ctx = Origin(Enter<XP.XbaseTypeContext>(parent), token!, _pos);
             ctx.Token = Match(ctx, token);
             return Exit(ctx);
         }
 
         private XP.IdentifierNameContext IdentifierName(ParserRuleContext parent, XsGreenToken? token)
         {
-            var ctx = Enter<XP.IdentifierNameContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.IdentifierNameContext>(parent), token!, at), token!, at, XsRole.Name);
             ctx.Id = Identifier(ctx, token);
             return Exit(ctx);
         }
@@ -132,6 +134,7 @@ namespace XSharp.Syntax.Bridge
             var ctx = Enter<XP.VaridentifierContext>(parent);
             MatchOpt(ctx, mKeyword);
             MatchOpt(ctx, mDot);
+            Origin(ctx, id!, _pos);
             ctx.Id = Identifier(ctx, id);
             return Exit(ctx);
         }
@@ -141,6 +144,7 @@ namespace XSharp.Syntax.Bridge
             var ctx = Enter<XP.VaridentifierNameContext>(parent);
             MatchOpt(ctx, mKeyword);
             MatchOpt(ctx, mDot);
+            Origin(ctx, id!, _pos);
             ctx.Id = IdentifierName(ctx, id);
             return Exit(ctx);
         }
@@ -150,7 +154,8 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>simpleName: Id=identifier GenericArgList=genericArgumentList?</c> from an expression or type name.</summary>
         private XP.SimpleNameContext SimpleName(ParserRuleContext parent, GreenNode node)
         {
-            var ctx = Enter<XP.SimpleNameContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.SimpleNameContext>(parent), node, at), node, at, XsRole.SimpleName);
             switch (node)
             {
                 case IdentifierNameSyntax id:
@@ -172,7 +177,8 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>genericArgumentList: LT (GenericArgs+=datatype (COMMA GenericArgs+=datatype)* | (Commas+=COMMA)*) GT</c>.</summary>
         private XP.GenericArgumentListContext GenericArgumentList(ParserRuleContext parent, TypeArgumentListSyntax list)
         {
-            var ctx = Enter<XP.GenericArgumentListContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.GenericArgumentListContext>(parent), list, at), list, at);
             Match(ctx, list.LessThanToken);
             var args = list.Arguments;
             for (int i = 0; i < args.Count; i++)
@@ -190,7 +196,7 @@ namespace XSharp.Syntax.Bridge
                 {
                     continue;       // an unbound generic type: only the commas
                 }
-                var dt = Datatype(ctx, args[i]!);
+                var dt = ChildDatatype(ctx, args[i]!);
                 ctx._datatype = dt;
                 ctx._GenericArgs.Add(dt);
             }
@@ -206,11 +212,12 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>name: Left=name Op=DOT Right=simpleName #qualifiedName | Name=aliasedName #simpleOrAliasedName</c>.</summary>
         private XP.NameContext Name(ParserRuleContext parent, NameSyntax name)
         {
+            int at = _pos;
             if (name is QualifiedNameSyntax q)
             {
                 // left-recursive: build the left part, then wrap it
                 var left = Name(parent, q.Left);
-                var ctx = Wrap<XP.QualifiedNameContext>(left);
+                var ctx = Child(Origin(Wrap<XP.QualifiedNameContext>(left), q, at), q, at, XsRole.Name);
                 ctx.Left = left;
                 ctx.Op = Match(ctx, q.DotToken);
                 if (q.Right is not (IdentifierNameSyntax or GenericNameSyntax))
@@ -220,7 +227,7 @@ namespace XSharp.Syntax.Bridge
                 ctx.Right = SimpleName(ctx, q.Right);
                 return Exit(ctx);
             }
-            var simple = Enter<XP.SimpleOrAliasedNameContext>(parent);
+            var simple = Child(Origin(Enter<XP.SimpleOrAliasedNameContext>(parent), name, at), name, at, XsRole.Name);
             simple.Name = AliasedName(simple, name);
             return Exit(simple);
         }
@@ -228,17 +235,18 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>aliasedName</c>: GLOBAL::x, alias::x, or a simple name.</summary>
         private XP.AliasedNameContext AliasedName(ParserRuleContext parent, NameSyntax name)
         {
+            int at = _pos;
             switch (name)
             {
                 case IdentifierNameSyntax or GenericNameSyntax:
                     {
-                        var ctx = Enter<XP.IdentifierOrGenericNameContext>(parent);
+                        var ctx = Child(Origin(Enter<XP.IdentifierOrGenericNameContext>(parent), name, at), name, at, XsRole.AliasedName);
                         ctx.Name = SimpleName(ctx, name);
                         return Exit(ctx);
                     }
                 case AliasQualifiedNameSyntax a when TypeOf(a.Alias) == XSharpLexer.GLOBAL:
                     {
-                        var ctx = Enter<XP.GlobalQualifiedNameContext>(parent);
+                        var ctx = Child(Origin(Enter<XP.GlobalQualifiedNameContext>(parent), name, at), name, at, XsRole.AliasedName);
                         ctx.Global = Match(ctx, a.Alias);
                         ctx.Op = Match(ctx, a.ColonColonToken);
                         ctx.Right = SimpleName(ctx, a.Name);
@@ -246,7 +254,7 @@ namespace XSharp.Syntax.Bridge
                     }
                 case AliasQualifiedNameSyntax a:
                     {
-                        var ctx = Enter<XP.AliasQualifiedNameContext>(parent);
+                        var ctx = Child(Origin(Enter<XP.AliasQualifiedNameContext>(parent), name, at), name, at, XsRole.AliasedName);
                         ctx.Alias = IdentifierName(ctx, a.Alias);
                         ctx.Op = Match(ctx, a.ColonColonToken);
                         ctx.Right = SimpleName(ctx, a.Name);
@@ -262,14 +270,15 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>typeName: NativeType=nativeType | XType=xbaseType | Name=name</c>.</summary>
         private XP.TypeNameContext TypeName(ParserRuleContext parent, TypeSyntax type)
         {
-            var ctx = Enter<XP.TypeNameContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.TypeNameContext>(parent), type, at), type, at, XsRole.TypeName);
             switch (type)
             {
                 case PredefinedTypeSyntax p when s_nativeType.Contains(TypeOf(p.Keyword)):
-                    ctx.NativeType = NativeType(ctx, p.Keyword);
+                    ctx.NativeType = Child(NativeType(ctx, p.Keyword), p.Keyword, at);
                     break;
                 case PredefinedTypeSyntax p when s_xbaseType.Contains(TypeOf(p.Keyword)):
-                    ctx.XType = XbaseType(ctx, p.Keyword);
+                    ctx.XType = Child(XbaseType(ctx, p.Keyword), p.Keyword, at);
                     break;
                 case NameSyntax n:
                     ctx.Name = Name(ctx, n);
@@ -283,11 +292,12 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>datatype</c>: arrayOfType, ptrDatatype, arrayDatatype, simpleDatatype, nullableDatatype, tupleDatatype.</summary>
         private XP.DatatypeContext Datatype(ParserRuleContext parent, TypeSyntax type)
         {
+            int at = _pos;
             switch (type)
             {
                 case ArrayOfTypeSyntax a:
                     {
-                        var ctx = Enter<XP.ArrayOfTypeContext>(parent);
+                        var ctx = Origin(Enter<XP.ArrayOfTypeContext>(parent), type, at);
                         Match(ctx, a.ArrayKeyword);
                         Match(ctx, a.OfKeyword);
                         ctx.TypeName = TypeName(ctx, a.ElementType);
@@ -295,18 +305,19 @@ namespace XSharp.Syntax.Bridge
                     }
                 case PointerTypeSyntax p:
                     {
-                        var ctx = Enter<XP.PtrDatatypeContext>(parent);
+                        var ctx = Origin(Enter<XP.PtrDatatypeContext>(parent), type, at);
                         ctx.TypeName = TypeName(ctx, p.ElementType);
                         Match(ctx, p.PtrKeyword);
                         return Exit(ctx);
                     }
                 case ArrayTypeSyntax a:
                     {
-                        var ctx = Enter<XP.ArrayDatatypeContext>(parent);
+                        var ctx = Origin(Enter<XP.ArrayDatatypeContext>(parent), type, at);
                         ctx.TypeName = TypeName(ctx, a.ElementType);
                         foreach (var rank in a.RankSpecifiers)
                         {
-                            var r = Enter<XP.ArrayRankContext>(ctx);
+                            int rankAt = _pos;
+                            var r = Child(Origin(Enter<XP.ArrayRankContext>(ctx), rank, rankAt), rank, rankAt);
                             if (TypeOf(rank.OpenBracketToken) == XSharpLexer.BRACKETED_STRING_CONST)
                             {
                                 // arrayRank: String=BRACKETED_STRING_CONST (VO: '[]' behind a type is one token)
@@ -336,7 +347,7 @@ namespace XSharp.Syntax.Bridge
                     }
                 case NullableTypeSyntax n:
                     {
-                        var ctx = Enter<XP.NullableDatatypeContext>(parent);
+                        var ctx = Origin(Enter<XP.NullableDatatypeContext>(parent), type, at);
                         ctx.TypeName = TypeName(ctx, n.ElementType);
                         Match(ctx, n.QuestionToken);
                         return Exit(ctx);
@@ -345,8 +356,8 @@ namespace XSharp.Syntax.Bridge
                     {
                         // #tupleDatatype; tupleType: T=TUPLE (LPAREN|LCURLY) Elements+=tupleTypeElement (COMMA ...)* (RPAREN|RCURLY)
                         //   | LPAREN Elements+=tupleTypeElement COMMA Elements+=tupleTypeElement (COMMA ...)* RPAREN; tupleTypeElement: (identifierName AS)? datatype
-                        var ctx = Enter<XP.TupleDatatypeContext>(parent);
-                        var tc = Enter<XP.TupleTypeContext>(ctx);
+                        var ctx = Origin(Enter<XP.TupleDatatypeContext>(parent), type, at);
+                        var tc = Child(Origin(Enter<XP.TupleTypeContext>(ctx), tt, at), tt, at, XsRole.Value);
                         tc.T = MatchOpt(tc, tt.TupleKeyword);
                         Match(tc, tt.OpenParenToken);
                         var els = tt.Elements;
@@ -356,13 +367,14 @@ namespace XSharp.Syntax.Bridge
                             {
                                 Match(tc, els.GetSeparator(i - 1));
                             }
-                            var el = Enter<XP.TupleTypeElementContext>(tc);
+                            int elAt = _pos;
+                            var el = Child(Origin(Enter<XP.TupleTypeElementContext>(tc), els[i]!, elAt), els[i]!, elAt);
                             if (Present(els[i]!.Identifier))
                             {
                                 IdentifierName(el, els[i]!.Identifier);
                                 Match(el, els[i]!.AsKeyword);
                             }
-                            Datatype(el, els[i]!.Type);
+                            ChildDatatype(el, els[i]!.Type);
                             Exit(el);
                             tc._tupleTypeElement = el;
                             tc._Elements.Add(el);
@@ -373,7 +385,7 @@ namespace XSharp.Syntax.Bridge
                     }
                 case PredefinedTypeSyntax or NameSyntax:
                     {
-                        var ctx = Enter<XP.SimpleDatatypeContext>(parent);
+                        var ctx = Origin(Enter<XP.SimpleDatatypeContext>(parent), type, at);
                         ctx.TypeName = TypeName(ctx, type);
                         return Exit(ctx);
                     }

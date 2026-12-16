@@ -153,7 +153,7 @@ namespace XSharp.Syntax.Tests
                 case AnonymousMethodExpressionSyntax a:
                     return $"AnonymousMethod[Params({a.Parameters.Count}), "
                         + (a.Block != null ? BlockShape(a.Block, a.CloseBraceToken) : a.Expressions.Count == 0 ? "null" : string.Join(", ", a.Expressions.Select(Shape))) + "]";
-                case OmittedExpressionSyntax:
+                case OmittedExpressionSyntax or OmittedTypeArgumentSyntax:
                     return "Omitted";
                 case AwaitExpressionSyntax a:
                     return $"Await[{Shape(a.Expression)}]";

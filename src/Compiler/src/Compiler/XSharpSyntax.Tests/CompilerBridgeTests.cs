@@ -135,6 +135,58 @@ namespace XSharp.Syntax.Tests
             Assert.Same(antlr.Stop, bridged.Stop);
         }
 
+        /// <summary>
+        /// An unbound generic type (XSharp.g4 genericArgumentList with only commas), and a cast to a tuple type without the keyword:
+        /// the same tree as ANTLR in Core and VO.
+        /// </summary>
+        [Theory]
+        [InlineData("x := TYPEOF(Dictionary<,>)")]
+        [InlineData("x := TYPEOF(Func<,,>):Name")]
+        [InlineData("x := TYPEOF(List< >)")]
+        [InlineData("x := TYPEOF(System.Collections.Generic.Dictionary<,>)")]
+        [InlineData("x := TYPEOF(global::System.Collections.Generic.Dictionary< , >)")]
+        [InlineData("x := TYPEOF(Dictionary<,>.Enumerator)")]
+        [InlineData("x := G(TYPEOF(Dictionary<,>), a < b, c)")]
+        [InlineData("LOCAL y AS Dictionary<,>")]
+        [InlineData("x := ((INT, STRING)) y")]
+        [InlineData("x := ((INT, STRING)) y:Item")]
+        [InlineData("x := ((INT, STRING)) y + 1")]
+        [InlineData("x := ((INT, STRING)) (y)")]
+        [InlineData("x := ((A AS INT, B AS STRING[])) G(1)")]
+        [InlineData("x := ((INT, (List<INT>, STRING))) y")]
+        [InlineData("x := (((INT, INT), STRING)) y")]
+        [InlineData("G(((INT, STRING)) y, 1)")]
+        [InlineData("x := ((INT, STRING)) (OBJECT) y")]
+        [InlineData("x := ((INT, STRING)) NULL")]
+        [InlineData("x := ((a, b))")]
+        [InlineData("x := ((a, b)) + 1")]
+        [InlineData("x := ((a, b)):ToString()")]
+        [InlineData("x := ((a + b) * c)")]
+        [InlineData("x := (((a)))")]
+        public void UnboundGenericAndTupleCast_BridgedTreeEqualsAntlr(string statement)
+        {
+            foreach (var dialect in new[] { "Core", "VO" })
+            {
+                var source = "FUNCTION F() AS VOID\r\n" + statement + "\r\nRETURN\r\n";
+                var fe = FrontEnd.Run(source, "bridge.prg", LexParity.OptionsFor(dialect, null, noStdDef: false));
+                Assert.False(fe.AntlrError, dialect + " " + statement);
+                var bridged = TryParse(fe, out var reason);
+                Assert.True(bridged != null, dialect + " " + statement + ": " + reason);
+                Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
+            }
+        }
+
+        [Theory]
+        [InlineData("x := TYPEOF(Dictionary<INT,>)")]
+        [InlineData("x := TYPEOF(Dictionary<,INT>)")]
+        [InlineData("x := ((INT)) ,")]
+        public void UnboundGenericAndTupleCast_SyntaxErrors(string statement)
+        {
+            var fe = Run("FUNCTION F() AS VOID\r\n" + statement + "\r\nRETURN\r\n");
+            Assert.True(fe.AntlrError);
+            Assert.True(fe.NewError);
+        }
+
         [Theory]
         [InlineData("xs", "Xs")]
         [InlineData("XS-Verify", "XsVerify")]

@@ -772,14 +772,14 @@ namespace XSharp.Syntax.InternalSyntax
         /// token) is always a cast, also of :y, .y and a soft keyword ((DWORD) nInt * n, (INT) SELECT(), (INT):y). Any other type
         /// ((T) element, (_winSIZE PTR) @r, (INT PTR) x) is a cast only when the token behind ')' is not one that CanFollowCast
         /// rejects: an operator ((a) - b, (a) + b, (a) &amp; b, (a) * b), ':' / '.' / '[' ((n):ToString(), (a)[1]), DEFAULT, '++' / '--'
-        /// and '&lt;'. Every other expression start makes the cast: (a)(b), (a) @b, (a) !b, (a) {1}, (a) ^ 2, (a)::b, IIF, typeof. A
+        /// and '&lt;'. A tuple type without the keyword follows the same rule (((INT, STRING)) x). Every other expression start makes the cast: (a)(b), (a) @b, (a) !b, (a) {1}, (a) ^ 2, (a)::b, IIF, typeof. A
         /// soft keyword as the operand (<see cref="IsCastOperandAt"/>) approximates ANTLR's full-context prediction. The operand is
         /// <see cref="ParseCastOperand"/>. Returns null and consumes nothing when this is not a cast.
         /// </summary>
         private CastExpressionSyntax? TryParseCast()
         {
             var first = PeekKind(1);
-            if (!IsTypeKeyword(first) && !IsIdentifierLike(first))
+            if (!IsTypeKeyword(first) && !IsIdentifierLike(first) && first != XsSyntaxKind.LPAREN)      // '(' : ((INT, STRING)) x
             {
                 return null;
             }
@@ -1538,7 +1538,7 @@ namespace XSharp.Syntax.InternalSyntax
         }
 
         /// <summary>
-        /// The token of an <see cref="OmittedExpressionSyntax"/>: zero width and not missing (Roslyn's OmittedArraySizeExpressionToken),
+        /// The token of an <see cref="OmittedExpressionSyntax"/> and an <see cref="OmittedTypeArgumentSyntax"/>: zero width and not missing (Roslyn's OmittedArraySizeExpressionToken),
         /// so the omitted element is no missing node and reports nothing. Green tokens are immutable: one instance serves all.
         /// </summary>
         private static readonly XsGreenToken s_omittedExpressionToken = new XsGreenToken(XsSyntaxKind.OmittedExpressionToken, string.Empty, null, null);
@@ -2270,7 +2270,7 @@ namespace XSharp.Syntax.InternalSyntax
 
         /// <summary>
         /// XSharp.g4 1064 genericArgumentList: '&lt;' datatype {',' datatype} '&gt;' (or only commas for an unbound generic
-        /// type; the omitted arguments are missing names then). The list closes on one GT: the lexer gives two GT tokens
+        /// type, <see cref="OmittedTypeArgumentSyntax"/>; an argument left out next to a given one is a missing name). The list closes on one GT: the lexer gives two GT tokens
         /// for '&gt;&gt;', and they are never merged here.
         /// </summary>
         private TypeArgumentListSyntax ParseTypeArgumentList()
@@ -2290,7 +2290,16 @@ namespace XSharp.Syntax.InternalSyntax
         {
             var lessThan = EatToken();
             var arguments = _pool.AllocateSeparated<TypeSyntax>();
-            if (CurrentKind != XsSyntaxKind.GT)
+            if (ScanOmittedTypeArguments(0, out _))
+            {
+                arguments.Add(XsSyntaxFactory.OmittedTypeArgument(s_omittedExpressionToken));
+                while (CurrentKind == XsSyntaxKind.COMMA)
+                {
+                    arguments.AddSeparator(EatToken());
+                    arguments.Add(XsSyntaxFactory.OmittedTypeArgument(s_omittedExpressionToken));
+                }
+            }
+            else if (CurrentKind != XsSyntaxKind.GT)
             {
                 while (true)
                 {
@@ -2312,6 +2321,20 @@ namespace XSharp.Syntax.InternalSyntax
         }
 
         /// <summary>
+        /// The commas of an unbound generic type (Dictionary&lt;,&gt;) start at <paramref name="offset"/>: one or more, up to the '&gt;',
+        /// whose offset is <paramref name="end"/>. Nothing is consumed.
+        /// </summary>
+        private bool ScanOmittedTypeArguments(int offset, out int end)
+        {
+            end = offset;
+            while (PeekKind(end) == XsSyntaxKind.COMMA)
+            {
+                end++;
+            }
+            return end > offset && PeekKind(end) == XsSyntaxKind.GT;
+        }
+
+        /// <summary>
         /// Speculative scan (nothing is consumed) of a generic argument list that starts with the '&lt;' at
         /// <paramref name="offset"/> (relative to the current token). True when the scan reaches the matching '&gt;';
         /// <paramref name="end"/> is then the offset of the token after it.
@@ -2326,7 +2349,11 @@ namespace XSharp.Syntax.InternalSyntax
                 return false;
             }
             int i = offset + 1;
-            if (PeekKind(i) != XsSyntaxKind.GT)
+            if (ScanOmittedTypeArguments(i, out int close))
+            {
+                i = close;
+            }
+            else if (PeekKind(i) != XsSyntaxKind.GT)
             {
                 EnterLevel();       // as ParseTypeArgumentList: one nesting level (MaxNestingDepth)
                 try

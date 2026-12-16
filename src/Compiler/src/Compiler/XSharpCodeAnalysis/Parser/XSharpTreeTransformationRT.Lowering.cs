@@ -380,5 +380,92 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Memory variables and fields
+
+        /// <summary>The parts of a memory variable; T is the keyword of the declaration it belongs to.</summary>
+        internal static (IToken T, IToken Amp, XP.IdentifierNameContext Id, XP.ArraysubContext ArraySub, XP.ExpressionContext Expression) MemvarParts(XP.MemvarContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.T, context.Amp, context.Id.Id, context.ArraySub, context.Expression);
+            }
+            var d = o.Red<XS.MemvarDeclaratorSyntax>();
+            return (((XSharpParserRuleContext)context.Parent).XsOrigin.FirstToken,
+                o.Token(d.AmpToken),
+                o.Context<XP.IdentifierNameContext>(d.Identifier, XsRole.Name),
+                o.Token(d.OpenBracketToken) != null ? o.Context<XP.ArraysubContext>(d.OpenBracketToken) : null,
+                o.ContextOpt<XP.ExpressionContext>(d.Initializer));
+        }
+
+        /// <summary>The keyword, the variables and the end of a MEMVAR, PARAMETERS, PRIVATE or PUBLIC statement.</summary>
+        internal static (IToken T, IList<XP.MemvarContext> Vars, XP.EosContext End) MemvardeclParts(XP.MemvardeclContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.T, context._Vars, context.end);
+            }
+            var s = o.Red<XS.MemvarDeclarationStatementSyntax>();
+            return (o.Token(s.Keyword), Memvars(o, s.Variables), o.Context<XP.EosContext>(s.Eos));
+        }
+
+        /// <summary>
+        /// The parts of a file wide declaration: the keyword, the names of MEMVAR or FIELD, the variables of PUBLIC and the alias
+        /// of FIELD (null without one). The FoxPro form of PUBLIC is not part of it.
+        /// </summary>
+        internal static (IToken Token, IList<XP.IdentifierNameContext> Names, IList<XP.MemvarContext> XVars, XP.IdentifierNameContext Alias) FilewidevarParts(XP.FilewidevarContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context.Token, context.Token.Type == XP.FIELD ? context._Fields : context._Vars, context._XVars, context.Alias);
+            }
+            var f = o.Red<XS.FileWideVariableDeclarationSyntax>();
+            var token = o.Token(f.Keyword);
+            var names = new List<XP.IdentifierNameContext>();
+            if (token.Type == XP.PUBLIC)
+            {
+                return (token, names, Memvars(o, f.Variables), null);
+            }
+            foreach (var v in f.Variables)
+            {
+                names.Add(o.Context<XP.IdentifierNameContext>(v.Identifier, XsRole.Name));
+            }
+            return (token, names, new List<XP.MemvarContext>(), o.Token(f.InKeyword) != null ? o.Context<XP.IdentifierNameContext>(f.Alias, XsRole.Name) : null);
+        }
+
+        /// <summary>The fields and the alias (null without one) of a FIELD statement.</summary>
+        internal static (IList<XP.IdentifierNameContext> Fields, XP.IdentifierNameContext Alias) FielddeclParts(XP.FielddeclContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return (context._Fields, context.Alias);
+            }
+            var s = o.Red<XS.FieldStatementSyntax>();
+            var fields = new List<XP.IdentifierNameContext>();
+            foreach (var field in s.Fields)
+            {
+                fields.Add(o.Context<XP.IdentifierNameContext>(field.Identifier, XsRole.Name));
+            }
+            return (fields, s.Alias != null ? o.Context<XP.IdentifierNameContext>(s.Alias.Identifier, XsRole.Name) : null);
+        }
+
+        private static XP.MemvardeclContext MemvardeclPart(XP.MemvardeclStmtContext context)
+            => context.XsOrigin != null ? context.XsOrigin.Own<XP.MemvardeclContext>(XsRole.Declaration) : context.Decl;
+
+        private static List<XP.MemvarContext> Memvars(XsOrigin o, Microsoft.CodeAnalysis.SeparatedSyntaxList<XS.MemvarDeclaratorSyntax> variables)
+        {
+            var vars = new List<XP.MemvarContext>();
+            foreach (var v in variables)
+            {
+                vars.Add(o.Context<XP.MemvarContext>(v));
+            }
+            return vars;
+        }
+
+        #endregion
     }
 }

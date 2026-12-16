@@ -2470,7 +2470,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         /// <summary>The expression and the argument list of a method call node.</summary>
-        private static (XP.ExpressionContext Expr, XP.ArgumentListContext ArgList) MethodCallParts(XsOrigin o)
+        protected static (XP.ExpressionContext Expr, XP.ArgumentListContext ArgList) MethodCallParts(XsOrigin o)
         {
             var inv = o.Red<XS.InvocationExpressionSyntax>();
             return (o.Context<XP.ExpressionContext>(inv.Expression), o.Own<XP.ArgumentListContext>(XsRole.CallArguments));

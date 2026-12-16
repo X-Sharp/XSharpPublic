@@ -135,8 +135,8 @@ namespace XSharp.Syntax.Bridge
         DoArguments,
 
         /// <summary>
-        /// The <c>localdecl</c> or <c>fielddecl</c> of a declaration statement (<c>declarationStmt</c>, <c>fieldStmt</c>): both
-        /// contexts are built from the statement node.
+        /// The <c>localdecl</c>, <c>fielddecl</c> or <c>memvardecl</c> of a declaration statement (<c>declarationStmt</c>,
+        /// <c>fieldStmt</c>, <c>memvardeclStmt</c>): both contexts are built from the statement node.
         /// </summary>
         Declaration,
 

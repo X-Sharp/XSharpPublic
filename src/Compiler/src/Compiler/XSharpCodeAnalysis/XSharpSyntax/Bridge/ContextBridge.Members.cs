@@ -765,7 +765,7 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.FilewidevarContext FileWideVar(ParserRuleContext parent, FileWideVariableDeclarationSyntax f)
         {
-            var ctx = Enter<XP.FilewidevarContext>(parent);
+            var ctx = Origin(Enter<XP.FilewidevarContext>(parent), f, _pos);
             ctx.Token = Match(ctx, f.Keyword);
             bool field = TypeOf(f.Keyword) == XSharpLexer.FIELD;
             var vars = f.Variables;

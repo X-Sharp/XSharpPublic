@@ -22,9 +22,9 @@ namespace XSharp.Syntax.Tests
     /// </summary>
     public class XsOriginTests
     {
-        private static XSharpParserRuleContext Bridge(string source, string dialect = "VO")
+        private static XSharpParserRuleContext Bridge(string source, string dialect = "VO", params string[] options)
         {
-            var fe = FrontEnd.Run(source, "origin.prg", LexParity.OptionsFor(dialect, null, noStdDef: false));
+            var fe = FrontEnd.Run(source, "origin.prg", LexParity.OptionsFor(dialect, options, noStdDef: false));
             Assert.False(fe.NewError);
             var bridged = CompilerBridge.TryParse(fe.Tokens, fe.Options, new List<PragmaOption>(), out var reason, out _);
             Assert.True(bridged != null, reason);
@@ -391,7 +391,73 @@ namespace XSharp.Syntax.Tests
         {
             var ctx = All<XP.FieldStmtContext>(Bridge("FUNCTION F() AS VOID\r\nFIELD a, b IN c\r\n")).Single();
             Assert.Same(ctx.Decl, ctx.XsOrigin!.Own<XP.FielddeclContext>(XsRole.Declaration));
+            var (fields, alias) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FielddeclParts(ctx.Decl);
+            Assert.Equal(ctx.Decl._Fields, fields);
+            Assert.Same(ctx.Decl.Alias, alias);
         }
+
+        [Fact]
+        public void MemvarStatements_Parts()
+        {
+            // the parts read from the node are those of the context
+            var tree = BridgeMemvars("FUNCTION F()\r\nMEMVAR a, b\r\nPARAMETERS c, d\r\nPRIVATE e, f := 1, g[2, 3], h[4][5], &i, &j := 6\r\nPUBLIC k\r\nRETURN NIL\r\n");
+            var stmts = All<XP.MemvardeclStmtContext>(tree).ToList();
+            Assert.Equal(4, stmts.Count);
+            foreach (var stmt in stmts)
+            {
+                Assert.Same(stmt.Decl, stmt.XsOrigin!.Own<XP.MemvardeclContext>(XsRole.Declaration));
+                var (t, vars, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.MemvardeclParts(stmt.Decl);
+                Assert.Same(stmt.Decl.T, t);
+                Assert.Equal(stmt.Decl._Vars, vars);
+                Assert.Same(stmt.Decl.end, end);
+                foreach (var v in vars)
+                {
+                    AssertMemvar(v);
+                }
+            }
+            var locals = stmts[2].Decl._Vars;
+            Assert.Equal(6, locals.Count);
+            Assert.NotNull(locals[1].Expression);
+            Assert.Equal(2, locals[2].ArraySub._ArrayIndex.Count);
+            Assert.Equal(2, locals[3].ArraySub._ArrayIndex.Count);
+            Assert.NotNull(locals[5].Amp);
+        }
+
+        [Fact]
+        public void FileWideVariables_Parts()
+        {
+            var tree = BridgeMemvars("MEMVAR a, b\r\nFIELD c, d IN e\r\nFIELD f\r\nPUBLIC g, h := 1, i[2]\r\nFUNCTION F() AS VOID\r\nRETURN\r\n");
+            var decls = All<XP.FilewidevarContext>(tree).ToList();
+            Assert.Equal(4, decls.Count);
+            foreach (var decl in decls)
+            {
+                Assert.NotNull(decl.XsOrigin);
+                var (token, names, xvars, alias) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FilewidevarParts(decl);
+                Assert.Same(decl.Token, token);
+                Assert.Equal(decl._Vars.Concat(decl._Fields), names);
+                Assert.Equal(decl._XVars, xvars);
+                Assert.Same(decl.Alias, alias);
+                foreach (var v in xvars)
+                {
+                    AssertMemvar(v);
+                }
+            }
+            Assert.NotNull(decls[1].Alias);
+            Assert.Equal(3, decls[3]._XVars.Count);
+        }
+
+        private static void AssertMemvar(XP.MemvarContext v)
+        {
+            Assert.NotNull(v.XsOrigin);
+            var (t, amp, id, arraySub, expression) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.MemvarParts(v);
+            Assert.Same(v.T, t);
+            Assert.Same(v.Amp, amp);
+            Assert.Same(v.Id.Id, id);
+            Assert.Same(v.ArraySub, arraySub);
+            Assert.Same(v.Expression, expression);
+        }
+
+        private static XSharpParserRuleContext BridgeMemvars(string source) => Bridge(source, "VO", "memvar+");
 
         [Fact]
         public void Parameter_AttributesBlocksAndArguments()

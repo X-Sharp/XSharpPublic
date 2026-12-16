@@ -1246,21 +1246,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_DynamicVariablesNotAllowed));
             }
-            if (context.Expression != null && context.ArraySub != null)
+            var (token, amp, _, arraySub, expression) = XSharpTreeTransformationRT.MemvarParts(context);
+            if (expression != null && arraySub != null)
             {
                 // can't have both an array specification and a initialization value
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_MemvarInit));
             }
-            if (context.T.Type == XSharpParser.PARAMETERS || context.T.Type == XSharpParser.MEMVAR)
+            if (token.Type == XSharpParser.PARAMETERS || token.Type == XSharpParser.MEMVAR)
             {
-                if (context.Amp != null)
+                if (amp != null)
                 {
-                    _parseErrors.Add(new ParseErrorData(context.Amp, ErrorCode.ERR_IdentifierExpected));
+                    _parseErrors.Add(new ParseErrorData(amp, ErrorCode.ERR_IdentifierExpected));
                 }
-                if (context.Expression != null)
+                if (expression != null)
                 {
-                    var type = context.T.Type == XSharpParser.PARAMETERS ? "Parameters" : "Memory Variables";
-                    _parseErrors.Add(new ParseErrorData(context.Expression, ErrorCode.ERR_ParameterInit, type));
+                    var type = token.Type == XSharpParser.PARAMETERS ? "Parameters" : "Memory Variables";
+                    _parseErrors.Add(new ParseErrorData(expression, ErrorCode.ERR_ParameterInit, type));
                 }
             }
         }
@@ -1274,15 +1275,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             else
             {
-                if (!_options.HasOption(CompilerOption.MemVars, context, _pragmas) && context._Vars.Count > 0)
+                var parts = XSharpTreeTransformationRT.FilewidevarParts(context);
+                if (!_options.HasOption(CompilerOption.MemVars, context, _pragmas) && parts.Token.Type == XSharpParser.MEMVAR)
                 {
                     _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_DynamicVariablesNotAllowed));
                 }
-                foreach (var memvar in context._XVars)
+                foreach (var memvar in parts.XVars)
                 {
-                    if (memvar.Amp != null)
+                    var amp = XSharpTreeTransformationRT.MemvarParts(memvar).Amp;
+                    if (amp != null)
                     {
-                        _parseErrors.Add(new ParseErrorData(memvar, ErrorCode.ERR_UnexpectedCharacter, memvar.Amp.Text));
+                        _parseErrors.Add(new ParseErrorData(memvar, ErrorCode.ERR_UnexpectedCharacter, amp.Text));
                     }
                 }
                 foreach (var memvar in context._FoxVars)

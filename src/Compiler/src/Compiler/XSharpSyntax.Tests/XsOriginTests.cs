@@ -1722,6 +1722,93 @@ namespace XSharp.Syntax.Tests
         }
 
         [Fact]
+        public void AliasAndMacro_Parts()
+        {
+            var tree = Bridge("FUNCTION F(n, c, x) AS USUAL\r\nx := _FIELD->A1\r\nx := _FIELD->B1->B2\r\nx := C1->C2\r\nx := (n)->D1\r\n" +
+                "x := E1->&c\r\nx := (n)->&c\r\nx := _FIELD->F1->&(c)\r\nx := _FIELD->&c\r\n" +
+                "x := G1->(RecNo())\r\nx := (n + 1)->H1\r\nx := G1->(x)->I1\r\nx := &c + &(c + \"1\")\r\nRETURN x\r\n");
+            foreach (var aliased in All<XP.AliasedExpressionContext>(tree))
+            {
+                // the aliasedExpression and the form inside it are built from one node
+                Assert.Same(aliased.Expr, aliased.XsOrigin!.Own<XP.AliasExpressionContext>(XsRole.Value));
+            }
+
+            static NameExpressionSyntax Name(ExpressionSyntax node) => Assert.IsType<NameExpressionSyntax>(node);
+            static void SameId(XP.IdentifierContext context, XsOrigin o, ExpressionSyntax node)
+                => Assert.Same(context, o.Context<XP.IdentifierContext>(Name(node).Identifier, XsRole.Identifier));
+            static void SameExpr(XP.ExpressionContext context, XsOrigin o, ExpressionSyntax node)
+                => Assert.Same(context, o.Context<XP.ExpressionContext>(node));
+
+            var fields = All<XP.AliasedFieldContext>(tree).ToArray();
+            Assert.Equal(new[] { "A1", "B2", "C2", "D1", "I1" }, fields.Select(f => f.Field.GetText()));
+            for (int i = 0; i < fields.Length; i++)
+            {
+                var o = fields[i].XsOrigin!;
+                var b = o.Red<BinaryExpressionSyntax>();
+                if (i == 1)
+                {
+                    // FIELD->B1->B2: the right side is B1->B2
+                    var right = Assert.IsType<BinaryExpressionSyntax>(b.Right);
+                    SameId(fields[i].Alias, o, right.Left);
+                    SameId(fields[i].Field, o, right.Right);
+                    continue;
+                }
+                SameId(fields[i].Field, o, b.Right);
+                if (b.Left is ParenthesizedExpressionSyntax area)
+                {
+                    SameId(fields[i].Area, o, area.Expressions[0]!);
+                }
+                else if (i == 0)
+                {
+                    Assert.Null(fields[i].Alias);
+                    Assert.Equal(XP.FIELD, o.Token(Name(b.Left).Identifier)!.Type);
+                }
+                else
+                {
+                    SameId(fields[i].Alias, o, b.Left);
+                }
+            }
+
+            var late = All<XP.AliasedFieldLateContext>(tree).ToArray();
+            Assert.Equal(4, late.Length);
+            for (int i = 0; i < late.Length; i++)
+            {
+                var o = late[i].XsOrigin!;
+                var b = o.Red<BinaryExpressionSyntax>();
+                if (i == 2)
+                {
+                    b = Assert.IsType<BinaryExpressionSyntax>(b.Right);
+                }
+                SameExpr(late[i].Field, o, Assert.IsType<UnaryExpressionSyntax>(b.Right).Operand);
+                if (i == 1)
+                {
+                    SameId(late[i].Area, o, Assert.IsType<ParenthesizedExpressionSyntax>(b.Left).Expressions[0]!);
+                }
+                else
+                {
+                    SameId(late[i].Alias, o, b.Left);
+                }
+            }
+
+            var exprs = All<XP.AliasedExprContext>(tree).ToArray();
+            Assert.Equal(3, exprs.Length);
+            var call = exprs[0].XsOrigin!.Red<BinaryExpressionSyntax>();
+            SameId(exprs[0].Id, exprs[0].XsOrigin!, call.Left);
+            SameExpr(exprs[0].Expr, exprs[0].XsOrigin!, Assert.IsType<ParenthesizedExpressionSyntax>(call.Right).Expressions[0]!);
+            var field = exprs[1].XsOrigin!.Red<BinaryExpressionSyntax>();
+            SameExpr(exprs[1].Alias, exprs[1].XsOrigin!, Assert.IsType<ParenthesizedExpressionSyntax>(field.Left).Expressions[0]!);
+            SameExpr(exprs[1].Expr, exprs[1].XsOrigin!, field.Right);
+            // G1->(x)->I1: the parentheses belong to the right side
+            SameExpr(exprs[2].Expr, exprs[2].XsOrigin!, exprs[2].XsOrigin!.Red<BinaryExpressionSyntax>().Right);
+
+            var name = All<XP.MacroNameContext>(tree).Single();
+            var operand = Name(name.XsOrigin!.Red<UnaryExpressionSyntax>().Operand);
+            Assert.Same(name.Name, name.XsOrigin.Context<XP.IdentifierNameContext>(operand.Identifier, XsRole.Name));
+            var macro = All<XP.MacroContext>(tree).Single();
+            SameExpr(macro.Expr, macro.XsOrigin!, Assert.IsType<ParenthesizedExpressionSyntax>(macro.XsOrigin!.Red<UnaryExpressionSyntax>().Operand).Expressions[0]!);
+        }
+
+        [Fact]
         public void Antlr_NoOrigin()
         {
             var fe = FrontEnd.Run("FUNCTION F() AS VOID\r\nDO WHILE TRUE\r\nENDDO\r\n", "origin.prg", LexParity.OptionsFor("VO", null, noStdDef: false));

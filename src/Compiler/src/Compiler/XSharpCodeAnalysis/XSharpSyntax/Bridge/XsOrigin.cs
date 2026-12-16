@@ -179,8 +179,8 @@ namespace XSharp.Syntax.Bridge
         /// (<c>iif</c>, <c>literalArray</c>, <c>anonType</c>, <c>tupleExpr</c>), and the <c>codeblock</c> or
         /// <c>anonymousMethodExpression</c> inside its primary: built from the same node as the primary around it.
         /// Also the <c>objectinitializer</c> or <c>collectioninitializer</c> inside an <c>objectOrCollectioninitializer</c>, which
-        /// is built from the same initializer node, the <c>linqQuery</c> inside the primary of a query, and the <c>tupleType</c>
-        /// inside a <c>tupleDatatype</c>.
+        /// is built from the same initializer node, the <c>linqQuery</c> inside the primary of a query, the <c>tupleType</c>
+        /// inside a <c>tupleDatatype</c>, and the <c>aliasExpression</c> inside an <c>aliasedExpression</c>.
         /// </summary>
         Value,
 

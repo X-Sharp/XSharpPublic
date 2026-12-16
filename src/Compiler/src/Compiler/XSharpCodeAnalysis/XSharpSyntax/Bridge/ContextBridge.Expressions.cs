@@ -1078,6 +1078,7 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.ExpressionContext Aliased(ParserRuleContext parent, BinaryExpressionSyntax b)
         {
+            int at = _pos;
             var (outer, inner) = Primary<XP.AliasedExpressionContext>(parent);
             if (b.Left is NameExpressionSyntax fl && TypeOf(fl.Identifier) == XSharpLexer.FIELD)
             {
@@ -1089,7 +1090,7 @@ namespace XSharp.Syntax.Bridge
                 var right = fa != null ? fb!.Right : b.Right;
                 if (right is NameExpressionSyntax fr && IsIdentifierToken(TypeOf(fr.Identifier)))
                 {
-                    var ctx = Enter<XP.AliasedFieldContext>(inner);
+                    var ctx = AliasForm<XP.AliasedFieldContext>(inner, b, at);
                     Match(ctx, fl.Identifier);
                     Match(ctx, b.OperatorToken);
                     if (fa != null)
@@ -1103,13 +1104,13 @@ namespace XSharp.Syntax.Bridge
                 }
                 if (fa != null && right is UnaryExpressionSyntax fm && TypeOf(fm.OperatorToken) == XSharpLexer.AMP)
                 {
-                    var ctx = Enter<XP.AliasedFieldLateContext>(inner);
+                    var ctx = AliasForm<XP.AliasedFieldLateContext>(inner, b, at);
                     Match(ctx, fl.Identifier);
                     Match(ctx, b.OperatorToken);
                     ctx.Alias = Identifier(ctx, fa.Identifier);
                     Match(ctx, fb!.OperatorToken);
                     Match(ctx, fm.OperatorToken);
-                    ctx.Field = Expr(ctx, fm.Operand);
+                    ctx.Field = ChildExpr(ctx, fm.Operand);
                     inner.Expr = Exit(ctx);
                     return Done(outer, inner);
                 }
@@ -1119,7 +1120,7 @@ namespace XSharp.Syntax.Bridge
                 IsIdentifierToken(TypeOf(area.Identifier)) && b.Right is NameExpressionSyntax af && IsIdentifierToken(TypeOf(af.Identifier)))
             {
                 // {La(6) != LPAREN}? LPAREN Area=identifier RPAREN ALIAS Field=identifier #aliasedField
-                var ctx = Enter<XP.AliasedFieldContext>(inner);
+                var ctx = AliasForm<XP.AliasedFieldContext>(inner, b, at);
                 Match(ctx, pa.OpenParenToken);
                 ctx.Area = Identifier(ctx, area.Identifier);
                 Match(ctx, pa.CloseParenToken);
@@ -1132,7 +1133,7 @@ namespace XSharp.Syntax.Bridge
                 (b.Left is NameExpressionSyntax || b.Left is ParenthesizedExpressionSyntax { Expressions.Count: 1 } pl2 && pl2.Expressions[0] is NameExpressionSyntax))
             {
                 // Alias=identifier ALIAS AMP Field=expression | LPAREN Area=identifier RPAREN ALIAS AMP Field=expression #aliasedFieldLate
-                var ctx = Enter<XP.AliasedFieldLateContext>(inner);
+                var ctx = AliasForm<XP.AliasedFieldLateContext>(inner, b, at);
                 if (b.Left is NameExpressionSyntax ln)
                 {
                     ctx.Alias = Identifier(ctx, ln.Identifier);
@@ -1146,14 +1147,14 @@ namespace XSharp.Syntax.Bridge
                 }
                 Match(ctx, b.OperatorToken);
                 Match(ctx, late.OperatorToken);
-                ctx.Field = Expr(ctx, late.Operand);
+                ctx.Field = ChildExpr(ctx, late.Operand);
                 inner.Expr = Exit(ctx);
                 return Done(outer, inner);
             }
             // id->id (not id->id( ... )): aliasedField
             if (b.Left is NameExpressionSyntax l && IsIdentifierToken(TypeOf(l.Identifier)) && b.Right is NameExpressionSyntax r && IsIdentifierToken(TypeOf(r.Identifier)))
             {
-                var ctx = Enter<XP.AliasedFieldContext>(inner);
+                var ctx = AliasForm<XP.AliasedFieldContext>(inner, b, at);
                 ctx.Alias = Identifier(ctx, l.Identifier);
                 Match(ctx, b.OperatorToken);
                 ctx.Field = Identifier(ctx, r.Identifier);
@@ -1162,9 +1163,9 @@ namespace XSharp.Syntax.Bridge
             }
             if (b.Left is ParenthesizedExpressionSyntax pl && pl.Expressions.Count == 1)
             {
-                var ctx = Enter<XP.AliasedExprContext>(inner);
+                var ctx = AliasForm<XP.AliasedExprContext>(inner, b, at);
                 Match(ctx, pl.OpenParenToken);
-                ctx.Alias = Expr(ctx, pl.Expressions[0]!);
+                ctx.Alias = ChildExpr(ctx, pl.Expressions[0]!);
                 Match(ctx, pl.CloseParenToken);
                 Match(ctx, b.OperatorToken);
                 AliasRight(ctx, b.Right);
@@ -1173,7 +1174,7 @@ namespace XSharp.Syntax.Bridge
             }
             if (b.Left is NameExpressionSyntax li && IsIdentifierToken(TypeOf(li.Identifier)))
             {
-                var ctx = Enter<XP.AliasedExprContext>(inner);
+                var ctx = AliasForm<XP.AliasedExprContext>(inner, b, at);
                 ctx.Id = Identifier(ctx, li.Identifier);
                 Match(ctx, b.OperatorToken);
                 AliasRight(ctx, b.Right);
@@ -1183,17 +1184,25 @@ namespace XSharp.Syntax.Bridge
             throw Gap("alias", "alias form");
         }
 
+        /// <summary>The <c>aliasExpression</c> inside an <c>aliasedExpression</c>: both are built from the binary node.</summary>
+        private T AliasForm<T>(XP.AliasedExpressionContext inner, BinaryExpressionSyntax b, int at) where T : XP.AliasExpressionContext
+        {
+            var ctx = Child(Origin(Enter<T>(inner), b, at), b, at, XsRole.Value);
+            Origin(inner, ctx.XsOrigin!);
+            return ctx;
+        }
+
         /// <summary><c>ALIAS ( (LPAREN Expr=expression RPAREN) | Expr=expression )</c>: the parenthesized form takes the parentheses itself.</summary>
         private void AliasRight(XP.AliasedExprContext ctx, ExpressionSyntax right)
         {
             if (right is ParenthesizedExpressionSyntax pr && pr.Expressions.Count == 1)
             {
                 Match(ctx, pr.OpenParenToken);
-                ctx.Expr = Expr(ctx, pr.Expressions[0]!);
+                ctx.Expr = ChildExpr(ctx, pr.Expressions[0]!);
                 Match(ctx, pr.CloseParenToken);
                 return;
             }
-            ctx.Expr = Expr(ctx, right);
+            ctx.Expr = ChildExpr(ctx, right);
         }
 
         /// <summary>XSharp.g4 <c>AMP LPAREN Expr=expression RPAREN #macro | AMP Name=identifierName #macroName</c>.</summary>
@@ -1201,16 +1210,20 @@ namespace XSharp.Syntax.Bridge
         {
             if (u.Operand is ParenthesizedExpressionSyntax pe && pe.Expressions.Count == 1)
             {
+                int at = _pos;
                 var (outer, inner) = Primary<XP.MacroContext>(parent);
+                Origin(inner, u, at);
                 Match(inner, u.OperatorToken);
                 Match(inner, pe.OpenParenToken);
-                inner.Expr = Expr(inner, pe.Expressions[0]!);
+                inner.Expr = ChildExpr(inner, pe.Expressions[0]!);
                 Match(inner, pe.CloseParenToken);
                 return Done(outer, inner);
             }
             if (u.Operand is NameExpressionSyntax n && IsIdentifierToken(TypeOf(n.Identifier)))
             {
+                int at = _pos;
                 var (outer, inner) = Primary<XP.MacroNameContext>(parent);
+                Origin(inner, u, at);
                 Match(inner, u.OperatorToken);
                 inner.Name = IdentifierName(inner, n.Identifier);
                 return Done(outer, inner);

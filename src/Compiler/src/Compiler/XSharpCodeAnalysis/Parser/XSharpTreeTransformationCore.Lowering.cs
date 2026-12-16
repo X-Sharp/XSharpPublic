@@ -2350,7 +2350,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         /// <summary>The target, the operator and the value of an assignment expression node.</summary>
-        private static (XP.ExpressionContext Left, IToken Op, XP.ExpressionContext Right) AssignmentParts(XsOrigin o)
+        protected static (XP.ExpressionContext Left, IToken Op, XP.ExpressionContext Right) AssignmentParts(XsOrigin o)
         {
             var a = o.Red<XS.AssignmentExpressionSyntax>();
             return (o.Context<XP.ExpressionContext>(a.Left), o.Token(a.OperatorToken), o.Context<XP.ExpressionContext>(a.Right));

@@ -835,7 +835,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             }
                             else if (left is XP.PrimaryExpressionContext pec && pec.Expr is XP.MacroNameContext macro)
                             {
-                                expr = GenerateMemVarPut(exprCtx, getMacroNameExpression(macro.Name), RHS);
+                                expr = GenerateMemVarPut(exprCtx, getMacroNameExpression(MacroNamePart(macro)), RHS);
                             }
                             else
                             {
@@ -1199,11 +1199,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // For expressions such as (SELF:Area)->FieldName := 1 we want to register
             // FieldName as Field to make sure that this is resolved correctly later
             base.EnterAliasedExpr(context);
-            if (context.Expr is AssignmentExpressionContext aec)
+            if (AliasedExprParts(context).Expr is AssignmentExpressionContext aec)
             {
-                if (aec.Left.IsIdentifier())
+                var left = aec.XsOrigin != null ? AssignmentParts(aec.XsOrigin).Left : aec.Left;
+                if (left.IsIdentifier())
                 {
-                    addFieldOrMemvar(aec.Left.GetText(), XSharpSpecialNames.FieldPrefix, aec.Left, null);
+                    addFieldOrMemvar(left.GetText(), XSharpSpecialNames.FieldPrefix, left, null);
                 }
             }
         }
@@ -2022,13 +2023,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 if (fieldNode != null)
                 {
                     // we only get here for the Area variant.
-                    area = fieldNode.Area.Get<ExpressionSyntax>();
-                    field = GenerateLiteral(fieldNode.Field.GetText());
+                    var parts = AliasedFieldParts(fieldNode);
+                    area = parts.Area.Get<ExpressionSyntax>();
+                    field = GenerateLiteral(parts.Field.GetText());
                 }
                 else
                 {
                     area = LateFieldArea(fieldNodeLate);
-                    field = fieldNodeLate.Field.Get<ExpressionSyntax>();
+                    field = AliasedFieldLateParts(fieldNodeLate).Field.Get<ExpressionSyntax>();
                 }
                 expr = GenerateAliasedFieldGet(context, fieldNodeLate, area, field);
                 switch (Op.Type)
@@ -2080,13 +2082,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 if (fieldNode != null)
                 {
                     // we only get here when the Alias is null and Area is set
-                    area = fieldNode.Area.Get<ExpressionSyntax>();
-                    field = GenerateLiteral(fieldNode.Field.GetText());
+                    var parts = AliasedFieldParts(fieldNode);
+                    area = parts.Area.Get<ExpressionSyntax>();
+                    field = GenerateLiteral(parts.Field.GetText());
                 }
                 else
                 {
                     area = LateFieldArea(fieldNodeLate);
-                    field = fieldNodeLate.Field.Get<ExpressionSyntax>();
+                    field = AliasedFieldLateParts(fieldNodeLate).Field.Get<ExpressionSyntax>();
                 }
                 expr = GenerateAliasedFieldGet(context, fieldNodeLate, area, field);
                 if (Op.Type == XSharpLexer.INC)
@@ -2105,28 +2108,29 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         private static string LateFieldAlias(XP.AliasedFieldLateContext context)
         {
             // compared by text: behind a comma _FIELD is no keyword (see MemVarFieldInfo)
-            var alias = context.Alias?.GetText();
+            var alias = AliasedFieldLateParts(context).Alias?.GetText();
             return alias?.ToUpperInvariant() is "FIELD" or "_FIELD" ? null : alias;
         }
 
         /// <summary>The workarea of ALIAS->&amp;FIELD or (AREA)->&amp;FIELD, null for _FIELD->&amp;FIELD.</summary>
         private ExpressionSyntax LateFieldArea(XP.AliasedFieldLateContext context)
         {
-            if (context.Area != null)
-                return context.Area.Get<ExpressionSyntax>();
+            var area = AliasedFieldLateParts(context).Area;
+            if (area != null)
+                return area.Get<ExpressionSyntax>();
             var alias = LateFieldAlias(context);
             return alias != null ? GenerateLiteral(alias) : null;
         }
 
         /// <summary>Reads a field with its workarea; <paramref name="late"/> is the ->&amp; form, null for the form with a field name.</summary>
         private ExpressionSyntax GenerateAliasedFieldGet(XSharpParserRuleContext context, XP.AliasedFieldLateContext late, ExpressionSyntax area, ExpressionSyntax field)
-            => late == null || late.Area != null ? GenerateFieldGetWa(context, area, field) : GenerateFieldGet(context, LateFieldAlias(late), field);
+            => late == null || AliasedFieldLateParts(late).Area != null ? GenerateFieldGetWa(context, area, field) : GenerateFieldGet(context, LateFieldAlias(late), field);
 
         /// <summary>The assignment for <see cref="GenerateAliasedFieldGet"/>.</summary>
         private ExpressionSyntax GenerateAliasedFieldSet(XSharpParserRuleContext context, XP.AliasedFieldLateContext late, ExpressionSyntax area, ExpressionSyntax field, ExpressionSyntax value)
         {
             // M->&name is a memvar, as in GenerateFieldGet
-            if (late != null && late.Area == null && LateFieldAlias(late)?.ToUpperInvariant() == "M")
+            if (late != null && AliasedFieldLateParts(late).Area == null && LateFieldAlias(late)?.ToUpperInvariant() == "M")
                 return GenerateMemVarPut(context, field, value);
             return GenerateFieldSetWa(context, area, field, value);
         }
@@ -2215,10 +2219,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             if (macro != null && _options.HasOption(CompilerOption.MemVars, context, PragmaOptions))
             {
                 ExpressionSyntax expr;
-                var id = macro.Name.Get<IdentifierNameSyntax>();
+                var id = MacroNamePart(macro).Get<IdentifierNameSyntax>();
                 if (assignOp.Type == XP.ASSIGN_OP)
                 {
-                    expr = GenerateMemVarPut(context, getMacroNameExpression(macro.Name), right);
+                    expr = GenerateMemVarPut(context, getMacroNameExpression(MacroNamePart(macro)), right);
                 }
                 else
                 {
@@ -2245,16 +2249,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     ExpressionSyntax area;
                     if (fieldNode != null)
                     {
-                        field = GenerateLiteral(fieldNode.Field.GetText());
-                        if (fieldNode.Area != null)
-                            area = fieldNode.Area.Get<ExpressionSyntax>();
+                        var parts = AliasedFieldParts(fieldNode);
+                        field = GenerateLiteral(parts.Field.GetText());
+                        if (parts.Area != null)
+                            area = parts.Area.Get<ExpressionSyntax>();
                         else
-                            area = GenerateLiteral(fieldNode.Alias.GetText());
+                            area = GenerateLiteral(parts.Alias.GetText());
                     }
                     else // fieldNodeLate
                     {
                         // the name of the field is the value of the expression
-                        field = fieldNodeLate.Field.Get<ExpressionSyntax>();
+                        field = AliasedFieldLateParts(fieldNodeLate).Field.Get<ExpressionSyntax>();
                         area = LateFieldArea(fieldNodeLate);
                     }
                     expr = assignOp.Type == XP.ASSIGN_OP ? right : _syntaxFactory.BinaryExpression(op, left, token, right);
@@ -4598,7 +4603,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitAliasedExpression([NotNull] XP.AliasedExpressionContext context)
         {
-            context.Put(context.Expr.Get<CSharpSyntaxNode>());
+            context.Put(AliasExpressionPart(context).Get<CSharpSyntaxNode>());
             context.XSharpRuntime = _options.XSharpRuntime;
         }
 
@@ -4609,25 +4614,26 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             | Alias=identifier ALIAS Field=identifier                   #aliasedField		      // CUSTOMER->NAME,
             | LPAREN Area=identifier RPAREN ALIAS Field=identifier      #aliasedField		      // (nCust)->NAME
             */
-            var fldName = context.Field.GetText();
-            if (context.Area != null)
+            var (aliasId, area, field) = AliasedFieldParts(context);
+            var fldName = field.GetText();
+            if (area != null)
             {
                 // 3rd syntax, Area is an identifier, (area)->Name
-                var id = GenerateIdentifier(context.Area);
-                context.Area.Put(id);
+                var id = GenerateIdentifier(area);
+                area.Put(id);
                 context.Put(GenerateFieldGetWa(context, id, GenerateLiteral(fldName)));
             }
             else
             {
                 //_FIELD->NAME, CUSTOMER-NAME, _FIELD->CUSTOMER->NAME
-                if (context.Alias == null)
+                if (aliasId == null)
                 {
                     var info = new MemVarFieldInfo(fldName, "", context, filewidepublic: false);
                     context.Put(MakeMemVarField(info));
                 }
                 else
                 {
-                    var alias = context.Alias.GetText();
+                    var alias = aliasId.GetText();
                     var info = new MemVarFieldInfo(fldName, alias, context, filewidepublic: false);
                     context.Put(MakeMemVarField(info));
                 }
@@ -4642,12 +4648,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     | LPAREN Area=identifier RPAREN ALIAS AMP Field=expression  #aliasedFieldLate	    // (nCust)->&fldName
 
             */
-            var fieldName = context.Field.Get<ExpressionSyntax>();
-            if (context.Area != null)
+            var (_, area, field) = AliasedFieldLateParts(context);
+            var fieldName = field.Get<ExpressionSyntax>();
+            if (area != null)
             {
                 // 3rd syntax, Area is an identifier, (area)->Name
-                var id = GenerateIdentifier(context.Area);
-                context.Area.Put(id);
+                var id = GenerateIdentifier(area);
+                area.Put(id);
                 context.Put(GenerateFieldGetWa(context, id, fieldName));
             }
             else
@@ -4667,27 +4674,28 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 CurrentMember.Data.HasMemVars = true;
             }
             ExpressionSyntax alias;
+            var (id, aliasExpr, expression) = AliasedExprParts(context);
             // check if Expr is simple name
 
-            if (context.Expr.IsIdentifier())
+            if (expression.IsIdentifier())
             {
-                string varName = context.Expr.GetText();
+                string varName = expression.GetText();
                 // assume it is a field
                 var info = new MemVarFieldInfo(varName, "", context, filewidepublic: false);
-                if (context.Id != null || context.Alias.IsIdentifier())
+                if (id != null || aliasExpr.IsIdentifier())
                 {
                     string area;
-                    if (context.Id != null)
-                        area = context.Id.GetText();
+                    if (id != null)
+                        area = id.GetText();
                     else
-                        area = context.Alias.GetText();
+                        area = aliasExpr.GetText();
                     info = new MemVarFieldInfo(varName, area, context, filewidepublic: false);
                     context.Put(MakeMemVarField(info));
                 }
                 else
                 {
                     var fldGet = MakeMemVarField(info);
-                    alias = context.Alias.Get<ExpressionSyntax>();
+                    alias = aliasExpr.Get<ExpressionSyntax>();
                     var aexpr = GenerateAliasedExpression(
                                 context,
                                 alias,     // workarea
@@ -4701,22 +4709,22 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
             else
             {
-                if (context.Id != null)
+                if (id != null)
                 {
-                    alias = GenerateLiteral(context.Id.GetText());
+                    alias = GenerateLiteral(id.GetText());
                 }
-                else if (context.Alias.IsIdentifier())
+                else if (aliasExpr.IsIdentifier())
                 {
-                    alias = GenerateSimpleName(context.Alias.GetText());
+                    alias = GenerateSimpleName(aliasExpr.GetText());
                 }
                 else
                 {
-                    alias = context.Alias.Get<ExpressionSyntax>();
+                    alias = aliasExpr.Get<ExpressionSyntax>();
                 }
                 var expr = GenerateAliasedExpression(
                             context,
                             alias,     // workarea
-                            context.Expr.Get<ExpressionSyntax>() // expression
+                            expression.Get<ExpressionSyntax>() // expression
                         );
                 context.Put(expr);
             }
@@ -4729,7 +4737,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 CurrentMember.Data.HasMemVars = true;
             }
             ExpressionSyntax expr;
-            expr = context.Expr.Get<ExpressionSyntax>();
+            expr = MacroPart(context).Get<ExpressionSyntax>();
             var args = MakeArgumentList(MakeArgument(expr));
             context.SetSequencePoint();
             string methodName = XSharpQualifiedFunctionNames.Evaluate;
@@ -4740,20 +4748,21 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitMacroName([NotNull] XP.MacroNameContext context)
         {
             // &identifierName
+            var nameContext = MacroNamePart(context);
             if (_options.HasOption(CompilerOption.MemVars, context, PragmaOptions) && CurrentMember != null)
             {
                 CurrentMember.Data.HasMemVars = true;
             }
             context.SetSequencePoint();
-            if (_options.HasOption(CompilerOption.MemVars, context, PragmaOptions) && context.Name.GetText().IndexOf('.') > 0)
+            if (_options.HasOption(CompilerOption.MemVars, context, PragmaOptions) && nameContext.GetText().IndexOf('.') > 0)
             {
-                var id = getMacroNameExpression(context.Name);
+                var id = getMacroNameExpression(nameContext);
                 var expr = GenerateMemVarGet(context, id);
                 context.Put(expr);
             }
             else
             {
-                var name = context.Name.Get<IdentifierNameSyntax>();
+                var name = nameContext.Get<IdentifierNameSyntax>();
                 var args = MakeArgumentList(MakeArgument(name));
                 string methodName = XSharpQualifiedFunctionNames.Evaluate;
                 var expr = GenerateMethodCall(methodName, args, true);

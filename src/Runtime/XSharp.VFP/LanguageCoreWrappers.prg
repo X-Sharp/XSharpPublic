@@ -422,6 +422,67 @@ FUNCTION ACopy(aSource AS USUAL, aTarget AS USUAL, nStart := 1 AS USUAL, nCount 
 FUNCTION AScan(aTarget AS ARRAY, uSearch IN USUAL) AS DWORD
     RETURN XSharp.RT.Functions.AScan(aTarget, uSearch)
 
+/// <summary>
+/// VFP ASCAN( ArrayName, eExpression [, nStartElement [, nElementsSearched [, nSearchColumn [, nFlags ]]]] ).
+/// </summary>
+/// <remarks>
+/// nSearchColumn &gt; 0: only that column of a two-dimensional array is searched, and nStartElement / nElementsSearched
+/// count rows. nElementsSearched -1 (or 0, NIL) searches to the end.
+/// nFlags: 1 = case-insensitive; 2 = the EXACT setting comes from bit 4 (4 = EXACT ON) instead of SET EXACT;
+/// 8 = return the row number instead of the element number. Values that are not of the same type are skipped.
+/// </remarks>
+FUNCTION AScan(aTarget AS ARRAY, uSearch AS USUAL, nStart AS USUAL, nCount AS USUAL, nSearchColumn AS USUAL, nFlags := 0 AS USUAL) AS DWORD
+    LOCAL nFlag   := iif( IsNumeric( nFlags ), (INT) nFlags, 0 ) AS INT
+    LOCAL lIgnoreCase := _AND( nFlag, 1 ) != 0 AS LOGIC
+    LOCAL lExact  := iif( _AND( nFlag, 2 ) != 0, _AND( nFlag, 4 ) != 0, SetExact() ) AS LOGIC
+    LOCAL lReturnRow := _AND( nFlag, 8 ) != 0 AS LOGIC
+    LOCAL nCols   := 0 AS INT
+    IF aTarget IS __FoxArray VAR aFox .AND. aFox:MultiDimensional
+        nCols := aFox:Columns
+    ENDIF
+    LOCAL nColumn := iif( IsNumeric( nSearchColumn ), (INT) nSearchColumn, 0 ) AS INT
+    IF nColumn < 0 .OR. ( nColumn > 0 .AND. nCols > 0 .AND. nColumn > nCols )
+        THROW ArgumentOutOfRangeException{ nameof( nSearchColumn ), nColumn, __VfpStr( VFPErrors.VFP_ATTRIBUTE_OUT_OF_RANGE, nameof( nSearchColumn ) ) }
+    ENDIF
+    IF nCols == 0
+        nColumn := 0 // single-dimensional: the column is ignored
+    ENDIF
+    LOCAL nLen    := (INT) ALen( aTarget ) AS INT
+    // with a search column, start and count are rows
+    LOCAL nItems  := iif( nColumn > 0, nLen / nCols, nLen ) AS INT
+    LOCAL nFirst  := iif( IsNumeric( nStart ) .AND. (INT) nStart > 0, (INT) nStart, 1 ) AS INT
+    LOCAL nLast   := nItems AS INT
+    IF IsNumeric( nCount ) .AND. (INT) nCount > 0
+        nLast := Math.Min( nItems, nFirst + (INT) nCount - 1 )
+    ENDIF
+    FOR VAR nItem := nFirst TO nLast
+        LOCAL nElement := iif( nColumn > 0, ( nItem - 1 ) * nCols + nColumn, nItem ) AS INT
+        IF __VfpScanMatch( aTarget[ nElement ], uSearch, lIgnoreCase, lExact )
+            IF lReturnRow .AND. nCols > 0
+                RETURN (DWORD) ( ( nElement - 1 ) / nCols + 1 )
+            ENDIF
+            RETURN (DWORD) nElement
+        ENDIF
+    NEXT
+    RETURN 0
+
+/// <summary>Compares an array element with the ASCAN search value, the VFP way.</summary>
+INTERNAL FUNCTION __VfpScanMatch( uValue AS USUAL, uSearch AS USUAL, lIgnoreCase AS LOGIC, lExact AS LOGIC ) AS LOGIC
+    IF IsString( uValue ) .AND. IsString( uSearch )
+        LOCAL cValue  := (STRING) uValue AS STRING
+        LOCAL cSearch := (STRING) uSearch AS STRING
+        LOCAL comparison := iif( lIgnoreCase, StringComparison.OrdinalIgnoreCase, StringComparison.Ordinal ) AS StringComparison
+        IF lExact
+            RETURN String.Equals( cValue:TrimEnd(), cSearch:TrimEnd(), comparison )
+        ENDIF
+        // EXACT OFF: the element begins with the search value
+        RETURN cValue:StartsWith( cSearch, comparison )
+    ENDIF
+    IF UsualType( uValue ) != UsualType( uSearch ) .AND. ! ( IsNumeric( uValue ) .AND. IsNumeric( uSearch ) )
+        RETURN FALSE
+    ENDIF
+    RETURN uValue == uSearch
+
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/asort/*" />
 [FoxProFunction("ASORT", FoxFunctionCategory.Array, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Medium)];
 FUNCTION ASort(aTarget AS ARRAY, nStart := NIL AS USUAL, nCount := NIL AS USUAL, cbOrder := NIL AS USUAL) AS ARRAY

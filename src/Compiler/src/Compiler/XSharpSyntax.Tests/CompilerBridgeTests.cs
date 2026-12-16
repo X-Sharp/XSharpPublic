@@ -54,6 +54,71 @@ namespace XSharp.Syntax.Tests
             Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
         }
 
+        /// <summary>
+        /// The operand of TYPEOF, SIZEOF, DEFAULT and NULL is a datatype (XSharp.g4 947, 948, 949, 933), also in the forms that no
+        /// expression has: T?, T PTR, ARRAY OF T, (T1, T2) and the ranks behind generic arguments (one bracketed string in VO).
+        /// </summary>
+        [Theory]
+        [InlineData("INT")]
+        [InlineData("PTR")]
+        [InlineData("INT[]")]
+        [InlineData("STRING[][,]")]
+        [InlineData("System.String[]")]
+        [InlineData("global::System.String")]
+        [InlineData("List<INT>")]
+        [InlineData("List<INT>[]")]
+        [InlineData("List<INT>[,]")]
+        [InlineData("List<INT>[ ]")]
+        [InlineData("List<INT>[][,]")]
+        [InlineData("List<List<INT>[]>[]")]
+        [InlineData("Dictionary<STRING, INT[]>[]")]
+        [InlineData("System.Collections.Generic.List<INT>[]")]
+        [InlineData("global::System.Collections.Generic.List<INT>[]")]
+        [InlineData("List<INT>.Enumerator")]
+        [InlineData("List<INT>.Enumerator[]")]
+        [InlineData("List<INT>.Enumerator?")]
+        [InlineData("INT?")]
+        [InlineData("System.Int32?")]
+        [InlineData("KeyValuePair<INT, INT>?")]
+        [InlineData("INT PTR")]
+        [InlineData("System.Int32 PTR")]
+        [InlineData("ARRAY OF INT")]
+        [InlineData("(INT, STRING)")]
+        [InlineData("(A AS INT, B AS STRING[])")]
+        [InlineData("TUPLE(INT, STRING)")]
+        public void TypeOperand_BridgedTreeEqualsAntlr(string type)
+        {
+            foreach (var dialect in new[] { "Core", "VO" })
+            {
+                foreach (var op in new[] { "TYPEOF", "SIZEOF", "DEFAULT", "NULL" })
+                {
+                    // alone, with a member behind it, and as an argument in front of another one
+                    var source = $"FUNCTION F() AS VOID\r\nx := {op}({type})\r\nG({op}({type}):Name, a[1])\r\nRETURN\r\n";
+                    var fe = FrontEnd.Run(source, "bridge.prg", LexParity.OptionsFor(dialect, null, noStdDef: false));
+                    Assert.False(fe.AntlrError, dialect + " " + source);
+                    var bridged = TryParse(fe, out var reason);
+                    Assert.True(bridged != null, dialect + " " + source + reason);
+                    Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData("x := NULL()")]
+        [InlineData("x := DEFAULT()")]
+        [InlineData("x := NULL")]
+        [InlineData("x := TYPEOF(Foo)")]
+        [InlineData("x := Foo(a < b, c)")]
+        [InlineData("x := Foo(a[1], b[2, 3])")]
+        public void NoTypeOperand_BridgedTreeEqualsAntlr(string statement)
+        {
+            var fe = Run("FUNCTION F() AS VOID\r\n" + statement + "\r\nRETURN\r\n");
+            Assert.False(fe.AntlrError);
+            var bridged = TryParse(fe, out var reason);
+            Assert.True(bridged != null, reason);
+            Assert.Null(CompilerBridge.Verify(fe.AntlrTree!, bridged!));
+        }
+
         [Fact]
         public void NoFinalLineBreak_Bridged()
         {

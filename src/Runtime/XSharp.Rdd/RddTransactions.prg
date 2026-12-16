@@ -370,6 +370,7 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE _previousGate AS DbPublicationGate
         PRIVATE _previousSession AS DataSession
         PRIVATE _local AS LOGIC
+        INTERNAL Operation AS IDisposable
 
         INTERNAL STATIC METHOD IsActive(gate AS DbPublicationGate, session AS DataSession) AS LOGIC
             RETURN Object.ReferenceEquals(_activeGate, gate) .AND. Object.ReferenceEquals(_activeSession, session)
@@ -392,7 +393,11 @@ BEGIN NAMESPACE XSharp.RDD
                 _activeGate := SELF:_previousGate
                 _activeSession := SELF:_previousSession
             ENDIF
-            SELF:_gate?:Leave(SELF:_session)
+            TRY
+                SELF:_gate?:Leave(SELF:_session)
+            FINALLY
+                SELF:Operation?:Dispose()
+            END TRY
             RETURN
     END STRUCTURE
 

@@ -210,6 +210,13 @@ BEGIN NAMESPACE FabVFPXPorterCmd
 				ELSE
 					WarnBadValue("-solutionFormat", value, "Sln | Slnx", settings:SolutionFormat:ToString())
 				ENDIF
+			ELSEIF arg:StartsWith("-platform:", StringComparison.InvariantCultureIgnoreCase)
+				VAR value := StripQuotes(arg:Substring(10))
+				IF Enum.TryParse<TargetPlatform>(value, TRUE, OUT VAR tp) .AND. Enum.IsDefined(TYPEOF(TargetPlatform), tp)
+					settings:TargetPlatform := tp
+				ELSE
+					WarnBadValue("-platform", value, "x86 | AnyCPU", settings:TargetPlatform:ToString())
+				ENDIF
 			ELSE
 				Console.ForegroundColor := ConsoleColor.Yellow
 				Console.WriteLine("Warning: unknown argument '" + arg + "'")

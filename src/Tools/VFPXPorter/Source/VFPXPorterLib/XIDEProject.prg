@@ -47,7 +47,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			Write( "Application = {0}", oApp:Name )
 			
 			Write( "Target = {0}", iif( oApp:ProjectType == ProjectType.ClassLibrary, "2", iif( oApp:ProjectType == ProjectType.Console , "0", "1" ) ) )
-			Write( "Platform = AnyCPU" )
+			Write( "Platform = {0}", oApp:PlatformTarget )
 			Write( "Language = XSharp" )
 			Write( "Runtime = CLR4" )                 
 			Write( "Dialect = VFP" )

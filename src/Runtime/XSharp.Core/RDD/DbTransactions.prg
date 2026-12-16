@@ -18,6 +18,7 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE INITONLY _errorsOnly AS LOGIC
         PRIVATE INITONLY _previous AS DbStatementReads
         PRIVATE INITONLY _session AS DataSession
+        PRIVATE INITONLY _operation AS IDisposable
         PRIVATE _first AS OBJECT
         PRIVATE _firstLease AS IDisposable
         PRIVATE _last AS OBJECT
@@ -25,6 +26,7 @@ BEGIN NAMESPACE XSharp.RDD
 
         PRIVATE CONSTRUCTOR(session AS DataSession, errorsOnly := FALSE AS LOGIC)
             SELF:_session := session
+            SELF:_operation := session:TransactionSession?:BeginRddOperation()
             SELF:_errorsOnly := errorsOnly
             SELF:_previous := _current
             _current := SELF
@@ -88,6 +90,9 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             IF SELF:_firstLease != NULL
                 ReleaseLease(SELF:_firstLease, REF errors)
+            ENDIF
+            IF SELF:_operation != NULL
+                ReleaseLease(SELF:_operation, REF errors)
             ENDIF
             IF errors != NULL
                 THROW AggregateException{errors}
@@ -247,7 +252,7 @@ BEGIN NAMESPACE XSharp.RDD
     END INTERFACE
 
     /// <summary>Coordinates VFP-compatible transaction nesting and participants for a DataSession.</summary>
-    CLASS DbTransactionSession
+    PARTIAL CLASS DbTransactionSession
         INTERNAL PendingSchema AS DbSchemaChange
         INTERNAL METHOD SchemaOutcome(value AS DbTransactionOutcome) AS VOID
             SELF:_outcome := value
@@ -281,7 +286,7 @@ BEGIN NAMESPACE XSharp.RDD
         PUBLIC PROPERTY RecoveryPending AS LOGIC GET SELF:PendingSchema != NULL .OR. SELF:_pendingRecovery != NULL .OR. SELF:_pendingUndo != NULL
         PUBLIC PROPERTY LastOutcome AS DbTransactionOutcome GET IIF(SELF:RecoveryPending, DbTransactionOutcome.RecoveryPending, SELF:_outcome)
         PUBLIC PROPERTY CleanupPending AS LOGIC GET SELF:_retry != NULL
-        INTERNAL PROPERTY NeedsShutdown AS LOGIC GET SELF:PendingSchema != NULL .OR. SELF:_level > 0 .OR. SELF:CleanupPending
+        INTERNAL PROPERTY NeedsShutdown AS LOGIC GET SELF:PendingSchema != NULL .OR. SELF:_level > 0 .OR. SELF:CleanupPending .OR. SELF:IsEnlisted
 
         INTERNAL METHOD RunCleanup(operation AS Action, errors AS List<Exception>) AS VOID
             TRY
@@ -380,6 +385,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PRIVATE METHOD FinishTransition() AS VOID
+            SELF:ReleaseCompletedScopes()
             IF SELF:RecoveryPending
                 SELF:_phase := DbTransactionPhase.RecoveryPending
             ELSE
@@ -388,6 +394,11 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC METHOD BeginTransaction() AS VOID
+            SELF:CheckManualTransaction()
+            SELF:BeginTransactionCore()
+            RETURN
+
+        PRIVATE METHOD BeginTransactionCore() AS VOID
             SELF:RetryCleanup()
             IF SELF:_level >= MaxNestingLevel
                 THROW DbTransactionManager.CreateError(1590u, "BEGIN TRANSACTION command failed.  Nesting level is too deep.")
@@ -426,6 +437,11 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC METHOD EndTransaction() AS VOID
+            SELF:CheckManualTransaction()
+            SELF:EndTransactionCore()
+            RETURN
+
+        PRIVATE METHOD EndTransactionCore() AS VOID
             SELF:RetryCleanup()
             IF SELF:_level <= 0
                 THROW DbTransactionManager.CreateError(1591u, "END TRANSACTION command cannot be issued without a corresponding BEGIN TRANSACTION command.")
@@ -596,6 +612,11 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC METHOD Rollback() AS VOID
+            SELF:CheckManualTransaction()
+            SELF:RollbackCore()
+            RETURN
+
+        PRIVATE METHOD RollbackCore() AS VOID
             IF SELF:DecisionPending
                 THROW InvalidOperationException{SELF:RecoveryMessage}
             ENDIF
@@ -671,11 +692,43 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC METHOD RollbackAll() AS VOID
+            SELF:CheckManualTransaction()
+            SELF:RollbackAllCore()
+            RETURN
+
+        INTERNAL METHOD Shutdown() AS VOID
+            TRY
+                VAR binding := SELF:_enlistment
+                IF binding != NULL
+                    binding:Abort()
+                    IF SELF:IsEnlisted
+                        RETURN
+                    ENDIF
+                ENDIF
+                IF SELF:CleanupPending .AND. !SELF:RecoveryPending
+                    SELF:RetryCleanup()
+                ENDIF
+                SELF:RollbackAllCore()
+            FINALLY
+                IF !SELF:NeedsShutdown
+                    // Shutdown can run inside the aborting ambient scope.
+                    VAR aborted := SELF:_abortedId
+                    SELF:_abortedId := NULL
+                    TRY
+                        SELF:_owner:CloseAll()
+                    FINALLY
+                        SELF:_abortedId := aborted
+                    END TRY
+                ENDIF
+            END TRY
+            RETURN
+
+        PRIVATE METHOD RollbackAllCore() AS VOID
             VAR errors := List<Exception>{}
             DO WHILE SELF:_level > 0
                 VAR before := SELF:_level
                 TRY
-                    SELF:Rollback()
+                    SELF:RollbackCore()
                 CATCH ex AS Exception
                     errors:Add(ex)
                     IF SELF:_level == before
@@ -789,7 +842,7 @@ BEGIN NAMESPACE XSharp.RDD
     END CLASS
 
     /// <summary>Static entry points for DataSession-scoped database transactions.</summary>
-    STATIC CLASS DbTransactionManager
+    STATIC PARTIAL CLASS DbTransactionManager
         PUBLIC STATIC PROPERTY TransactionDurability AS LOGIC
             GET
                 RETURN CurrentSession != NULL .AND. CurrentSession:TransactionDurability

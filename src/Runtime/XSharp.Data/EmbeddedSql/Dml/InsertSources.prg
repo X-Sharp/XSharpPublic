@@ -19,6 +19,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             THROW Error{"INSERT FROM NAME requires a non-null object"}
         ENDIF
         VAR previous := RuntimeState.Tally
+        USING VAR operation := DbTransactionManager.CurrentSession?:BeginRddOperation()
         USING VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
             VAR target := OpenWriteTarget(sTable, "INSERT")
@@ -54,6 +55,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         IF aValues == NULL_ARRAY
             THROW Error{"INSERT FROM ARRAY requires a non-null array"}
         ENDIF
+        USING VAR operation := DbTransactionManager.CurrentSession?:BeginRddOperation()
         USING VAR areaScope := SqlWorkAreaScope.Capture()
         VAR targetRdd := OpenWriteTarget(sTable, "INSERT")
         IF targetRdd == NULL

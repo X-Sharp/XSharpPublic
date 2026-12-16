@@ -1,4 +1,4 @@
-namespace XSharp.MacroCompiler
+﻿namespace XSharp.MacroCompiler
 {
     internal static class XSharpQualifiedTypeNames
     {
@@ -95,6 +95,9 @@ namespace XSharp.MacroCompiler
         internal const string SetElement = "__SetElement";
         internal const string QOut = "QOut";
         internal const string QQOut = "QQOut";
+        // FoxPro runtime helpers
+        internal const string FoxCast = "__FoxCast";
+        internal const string VfpVarType = "__VfpVarType";
         // These are in the generated code
         internal const string RunInitProcs = "RunInitProcs";
     }

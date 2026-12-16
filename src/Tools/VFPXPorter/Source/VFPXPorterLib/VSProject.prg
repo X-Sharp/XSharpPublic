@@ -71,6 +71,10 @@ CLASS VSProject
     PROPERTY ProjectFileNameFullPath AS STRING AUTO
 
     PROPERTY FrameworkVersion AS STRING AUTO
+    /// <summary>
+    /// PlatformTarget written in the project ("AnyCPU", "x86"). Set by XPorterProject.CreateVSProject().
+    /// </summary>
+    PROPERTY PlatformTarget AS STRING AUTO
     PROPERTY XmlDoc as XmlDocument AUTO
 
     /// <summary>
@@ -85,6 +89,7 @@ CLASS VSProject
         SELF:Defines := List<STRING>{}
         SELF:IsLibrary := FALSE
         SELF:ProjectType := ProjectType.WindowsExe
+        SELF:PlatformTarget := "AnyCPU"
         // Default value; XPorterProject.CreateVSProject() sets it from XPorterSettings.FrameworkVersion
         SELF:FrameworkVersion := XPorterSettings.DefaultFrameworkVersion
         RETURN
@@ -250,7 +255,7 @@ CLASS VSProject
 
 
     PROTECTED METHOD AddConfigCommon(parent AS XmlElement) AS VOID
-        SELF:CreateElement( parent, "PlatformTarget","AnyCPU")
+        SELF:CreateElement( parent, "PlatformTarget", SELF:PlatformTarget )
         SELF:CreateElement( parent, "ErrorReport", "prompt")
         SELF:CreateElement( parent, "WarningLevel", "4")
         SELF:CreateElement( parent, "DisabledWarnings",  "XS9025;XS9043")

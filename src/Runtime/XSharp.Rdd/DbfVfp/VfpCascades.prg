@@ -17,6 +17,10 @@ PARTIAL CLASS DBFVFP
     PRIVATE _cascade AS VfpCascade
 
     PRIVATE METHOD RunCascade(change AS Func<LOGIC>) AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
         VAR session := RuntimeState.DataSession
         VAR previous := session:CurrentWorkareaNO
         VAR implicitTransaction := DbTransactionManager.CurrentLevel == 0

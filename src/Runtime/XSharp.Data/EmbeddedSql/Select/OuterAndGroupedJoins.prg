@@ -31,8 +31,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         outerScope := NULL AS SqlCorrelationScope, ;
         resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
         LOCAL sourceSet := PrepareSelectSources(source:TableList) AS SqlSelectSourceSet
-        LOCAL resultAlias := IIF(String.IsNullOrEmpty(source:TargetCursor), ;
-            "QUERYRESULT", AllTrim(source:TargetCursor)) AS STRING
+        VAR resultAlias := SelectResultAlias(source)
         TRY
             VAR runtimeState := CreateOuterJoinRuntimeState(source, -1, workAreaSnapshot, inheritedNullTables)
             runtimeState:OuterJoinRows := BuildLeftJoinRows(source, FALSE, runtimeState, outerScope)

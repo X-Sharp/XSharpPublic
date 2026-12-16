@@ -86,6 +86,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string InitClassMethod = "INITCLASS";
         internal const string AxitMethod = "AXIT";
         internal const string DoDefault = "DODEFAULT";
+        internal const string VarType = "VARTYPE";
     }
     internal static class XSharpSpecialNames
     {
@@ -241,6 +242,8 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string LocalsUpdated = "__LocalsUpdated";
         internal const string LocalsClear = "__LocalsClear";
         internal const string HasLocals = "__HasLocals";
+        internal const string FoxCast = "__FoxCast";
+        internal const string VfpVarType = "__VfpVarType";
         internal const string FoxRedim = "__FoxRedim";
         internal const string FoxAssign = "__FoxAssign";
         internal const string FoxFillArray = "__FoxFillArray";

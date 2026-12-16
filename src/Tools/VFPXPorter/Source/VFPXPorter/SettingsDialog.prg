@@ -96,6 +96,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:iniSettings:XSharpReferences := (XSharpReferenceMode) Math.Max( 0, SELF:comboXSharpReferences:SelectedIndex )
             SELF:iniSettings:XSharpPackageVersion := SELF:textXSharpPackageVersion:Text:Trim()
             SELF:iniSettings:SolutionFormat := (SolutionFormat) Math.Max( 0, SELF:comboSolutionFormat:SelectedIndex )
+            SELF:iniSettings:TargetPlatform := (TargetPlatform) Math.Max( 0, SELF:comboTargetPlatform:SelectedIndex )
 			//
 			VAR defFolders := ""
 			FOREACH lvi AS ListViewItem IN SELF:listFolders:Items
@@ -158,6 +159,7 @@ BEGIN NAMESPACE VFPXPorter
             SELF:comboXSharpReferences:SelectedIndex := (INT) SELF:iniSettings:XSharpReferences
             SELF:textXSharpPackageVersion:Text := SELF:iniSettings:XSharpPackageVersion
             SELF:comboSolutionFormat:SelectedIndex := (INT) SELF:iniSettings:SolutionFormat
+            SELF:comboTargetPlatform:SelectedIndex := (INT) SELF:iniSettings:TargetPlatform
             VAR installFolder := XPorterSettings.XSharpInstallFolder
             VAR installed := IIF( String.IsNullOrEmpty( installFolder ), "", ;
                 XPorterSettings.FindXSharpPackageVersion( System.IO.Path.Combine( installFolder, "Nuget" ) ) )

@@ -705,15 +705,38 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             return stmts;
         }
 
+        public override void ExitFoxCastExpression([NotNull] XP.FoxCastExpressionContext context)
+        {
+            // NULL and NOT NULL are accepted for compatibility and only affect SQL casts.
+            var type = context.Target?.Get<ExpressionSyntax>() ?? GenerateLiteral(context.Type.Text);
+            var args = MakeArgumentList(
+                MakeArgument(context.Value.Get<ExpressionSyntax>()),
+                MakeArgument(type),
+                MakeArgument(context.Width?.Get<ExpressionSyntax>() ?? GenerateLiteral(-1)),
+                MakeArgument(context.Decimals?.Get<ExpressionSyntax>() ?? GenerateLiteral(-1)));
+            context.Put(GenerateMethodCall(ReservedNames.FoxCast, args));
+        }
+
         public override void ExitMethodCall([NotNull] XP.MethodCallContext context)
         {
             var expr = context.Expr.Get<ExpressionSyntax>();
-            string name;
-            if (expr is IdentifierNameSyntax)
+            if (expr is IdentifierNameSyntax ins)
             {
-                // Intrinsic functions that depend on Vulcan types
-                IdentifierNameSyntax ins = expr as IdentifierNameSyntax;
-                name = ins.Identifier.Text.ToUpperInvariant();
+                var name = ins.Identifier.Text.ToUpperInvariant();
+                if (name == XSharpIntrinsicNames.VarType && !context.Start.Text.StartsWith("@@", StringComparison.Ordinal))
+                {
+                    var args = context.ArgList.Get<ArgumentListSyntax>().Arguments;
+                    if (args.Count is 1 or 2)
+                    {
+                        // Defer only the value so the runtime can handle missing variables and aliases.
+                        var lambda = _syntaxFactory.ParenthesizedLambdaExpression(default, default, null, EmptyParameterList(),
+                            SyntaxFactory.MakeToken(SyntaxKind.EqualsGreaterThanToken), null, args[0].Expression);
+                        var block = MakeArgument(MakeCastTo(CodeblockType, lambda));
+                        var arguments = args.Count == 1 ? MakeArgumentList(block) : MakeArgumentList(block, args[1]);
+                        context.Put(GenerateMethodCall(ReservedNames.VfpVarType, arguments));
+                        return;
+                    }
+                }
                 if (name == XSharpIntrinsicNames.DoDefault)
                 {
                     var entity = CurrentMember;
@@ -1476,4 +1499,3 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
     }
 }
-

@@ -2426,7 +2426,8 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                     //{"NOT", FOX_NOT}, // moved to core X# keywords
                     {"THEN", THEN},
                     {"XOR", FOX_XOR},
-                    {"M", FOX_M }                   // FoxPro allows LOCAL M.Name and PRIVATE M.Name
+                    {"M", FOX_M },                   // FoxPro allows LOCAL M.Name and PRIVATE M.Name
+                    {"CAST", FOX_CAST },
                 };
                 var vfpKeyWordAbbrev = new XSharpKeywords
                 {

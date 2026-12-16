@@ -9,6 +9,28 @@ USING Xunit
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
     PUBLIC CLASS SqlExecutionTests
+        [Fact];
+        PUBLIC METHOD TranslatedCastExpressions() AS VOID
+            #xtranslate AsWholeNumber(<value>) => CAST(<value> AS I NOT NULL)
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR amounts (amount N(8,2) NULL, kind C(1))
+                LOCAL targetType := "C" AS STRING
+                INSERT INTO amounts VALUES (AsWholeNumber(12.75), VARTYPE(CAST(1 AS (targetType))))
+                INSERT INTO amounts VALUES (.NULL., "X")
+                SELECT AsWholeNumber(amount) AS whole, VARTYPE(kind) AS fieldtype, kind ;
+                    FROM amounts WHERE kind <> 'X' INTO CURSOR translated
+                Xunit.Assert.Equal(1, (INT) RecCount())
+                Xunit.Assert.Equal(12, (INT) FieldGet(1))
+                Xunit.Assert.Equal("C", (STRING) FieldGet(2))
+                Xunit.Assert.Equal("C", (STRING) FieldGet(3))
+                VAR failure := Xunit.Assert.ThrowsAny<XSharp.Error>({ =>
+                    SELECT AsWholeNumber(amount) AS whole FROM amounts INTO CURSOR invalidcast
+                })
+                Xunit.Assert.Equal(2159u, failure:SubCode)
+                Xunit.Assert.False(Used("invalidcast"))
+            }, FALSE)
+            RETURN
+
         [Theory];
         [InlineData(42, FALSE)];
         [InlineData(42, TRUE)];

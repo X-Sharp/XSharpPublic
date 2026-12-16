@@ -26,11 +26,11 @@ FUNCTION CheckWrites(path AS STRING, driver AS STRING, minimum AS INT) AS VOID
     Assert.Equal(3, (INT)RecCount())
     SELECT id, qty, label FROM stock WHERE id >= 2 INTO CURSOR feed
     Assert.Equal(2, RuntimeState.Tally)
-    #xtranslate id >= minimum => id >= 77
-    UPDATE (dest) SET qty = qty + increment WHERE id >= minimum
+    #xtranslate id >= localMinimum => id >= minimum
+    UPDATE (dest) SET qty = qty + increment WHERE id >= localMinimum
     Assert.Equal(2, RuntimeState.Tally)
     Assert.Equal("FEED", Alias():ToUpperInvariant())
-    INSERT INTO (dest) (id, qty, label) SELECT id + 2, qty, Upper(label) FROM feed WHERE id >= minimum
+    INSERT INTO (dest) (id, qty, label) SELECT id + 2, qty, Upper(label) FROM feed WHERE id >= localMinimum
     Assert.Equal(2, RuntimeState.Tally)
     Assert.Equal("FEED", Alias():ToUpperInvariant())
     SELECT stock
@@ -46,7 +46,7 @@ FUNCTION CheckWrites(path AS STRING, driver AS STRING, minimum AS INT) AS VOID
     Assert.Equal(1, RuntimeState.Tally)
     DELETE s FROM stock s, feed f WHERE s.id = f.id AND f.qty = 30
     Assert.Equal(1, RuntimeState.Tally)
-    DELETE FROM (dest) WHERE id >= minimum AND id = 5
+    DELETE FROM (dest) WHERE id >= localMinimum AND id = 5
     Assert.Equal(1, RuntimeState.Tally)
     UPDATE stock SET qty = 88 WHERE id = 9
     Assert.Equal(0, RuntimeState.Tally)

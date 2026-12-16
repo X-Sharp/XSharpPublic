@@ -413,11 +413,60 @@ In a VFP 9 check, a successful SELECT into a cursor left the automatically opene
 
 ## Default SELECT cursor alias and TOP extensions
 
-When a `SELECT` omits an `INTO` clause, X# writes results to a read-write cursor named `QUERYRESULT` instead of opening VFP 9's interactive browse/read-only `Query` cursor. This behavior is retained for X# compatibility.
+In all six dialects, `SELECT` without an `INTO` clause leaves a read-only temporary cursor named `QUERY` selected, even for an empty result. This matches the alias and access mode observed in Visual FoxPro 9.0.7423. X# does not open an interactive Browse window.
+
+A subsequent implicit SELECT replaces the alias `QUERY` in its existing work area. If `QUERY` is a source, X# reads it before replacing it. Replacement discards a temporary cursor's contents or closes an open table and releases its locks. The persistent table file remains intact. Specify a different destination to keep the existing alias open.
+
+Applications that relied on the previous writable `QUERYRESULT` cursor can request it explicitly.
+
+```foxpro
+SELECT * FROM Customers INTO CURSOR QUERYRESULT READWRITE
+```
 
 X# also allows `TOP n` / `TOP n PERCENT` without an `ORDER BY` clause (taking rows in scan order) and allows per-branch `TOP` clauses inside `UNION` queries as intentional extensions beyond VFP 9's stricter syntax rules.
 
 X# also accepts expressions in `GROUP BY` and `ORDER BY`, including `ORDER BY` expressions that are not in the SELECT list. Visual FoxPro 9.0 rejects them (errors 1806 and 1808) and accepts only result columns, by name, alias or position.
+
+## Filtered SELECT cursors and result materialization
+
+For a single-table query, Visual FoxPro can open a second, read-only work area on the source DBF and apply a filter there. The result has its own alias and record pointer. Edits and appended rows in the source can become visible when the result is read again. An edit can also move a row into or out of the filtered result.
+
+X# currently materializes every SELECT result cursor. It copies the rows into a separate cursor, so later source changes leave the result unchanged. Copying large results takes time and temporary storage. Support for filtered cursors is pending.
+
+| Query | Visual FoxPro 9 | X# |
+|---|---|---|
+| `SELECT * FROM src` | Read-only `QUERY`, can share the source DBF | Read-only copy in `QUERY` |
+| `SELECT * FROM src INTO CURSOR res` | Read-only, can share the source DBF | Read-only copy |
+| `SELECT * FROM src INTO CURSOR res NOFILTER` | Read-only copy | Read-only copy |
+| `SELECT * FROM src INTO CURSOR res READWRITE` | Writable copy | Writable copy |
+| `SELECT * FROM src ORDER BY pk DESC INTO CURSOR res` | Read-only copy in the tested case | Read-only copy |
+
+Use `NOFILTER` when you need a read-only copy in both runtimes. In VFP, comparing `DBF()` for the two aliases shows whether they share the same file.
+
+```foxpro
+SET DELETED OFF
+CREATE CURSOR src (pk I, amt I)
+INSERT INTO src VALUES (1, 10)
+INSERT INTO src VALUES (2, 20)
+SELECT * FROM src INTO CURSOR res
+SELECT * FROM src INTO CURSOR snap NOFILTER
+
+GO TOP IN src
+REPLACE amt WITH 99 IN src
+INSERT INTO src VALUES (3, 30)
+GO TOP IN res
+GO TOP IN snap
+? DBF("src") == DBF("res"), res.amt, RECCOUNT("res")
+? DBF("src") == DBF("snap"), snap.amt, RECCOUNT("snap")
+```
+
+Each line shows whether the DBF is shared, the first value of `amt` and the row count. Expect `.T. 99 3` for `res` and `.F. 10 2` for `snap` in VFP 9.0.7423. In X#, both cursors retained the original two rows with `amt = 10` in the first row, with SQL optimizations on or off.
+
+The following VFP 9.0.7423 observations held with `SET OPTIMIZE` both ON and OFF. Other queries and indexes can lead to different choices.
+
+- With `SET DELETED OFF`, a simple `SELECT *` shared the unindexed source DBF.
+- With `SET DELETED ON`, the same query produced a copy. Adding an index on `DELETED()` allowed VFP to share the DBF again.
+- With `SET DELETED OFF` and an index on `amt`, `WHERE amt > 15` produced a filtered cursor containing only key 2. We changed the amounts to 99 for key 1 and 3 for key 2, then appended `(3, 30)`. A new scan returned keys 1 and 3. Without the index, VFP made a copy that still contained only key 2.
 
 ## Unsupported SELECT output, display, and buffering options
 
@@ -441,6 +490,10 @@ Direct DBFVFP tags use signed scaled Currency keys and DateTime keys that includ
 Rebuild direct Currency or DateTime tags created by older X# versions with REINDEX before relying on their ordering or seeks. Embedded SQL continues to evaluate these predicates without direct Currency or DateTime seek pruning.
 
 ## Dynamic SQL names and macro text
+
+User `#translate` and `#xtranslate` rules apply before SQL commands capture their text. Use matching compiler and header versions. Older FoxPro headers can rewrite `CAST` and `VARTYPE` inside SQL.
+
+The FoxPro compiler and runtime macro compiler recognize `CAST` and `VARTYPE` directly, including in `EVALUATE()`. In FoxPro expressions, `CAST` accepts and ignores `NULL` and `NOT NULL`. SQL enforces these clauses. FoxPro `VARTYPE` defers its first argument so an undefined variable returns `"U"`. Use `@@VarType` for an ordinary function call.
 
 The parser limits nesting and consecutive unary prefixes to 128 and flat operator chains to 512 operators per precedence level. These limits allow long comma-separated lists. SQL macro expansion is bounded to 64 passes and 1,048,576 characters.
 
@@ -482,6 +535,47 @@ Each `DataSession` has one transaction spanning all participating `DBFVFP` table
 `TXNLEVEL()` supports five levels. A nested `END TRANSACTION` merges changes into its parent. A nested `ROLLBACK` discards the current level. Errors 1590, 1591 and 1592 signal overflow or unmatched commands. DBF records, record counts, CDX pages and memo references are staged until outer commit. `AUTOINC` counters advance even on rollback. Restricted DDL and maintenance operations raise error 1593. X# permits `CREATE CURSOR`, `CREATE TABLE ... FREE`, `REINDEX` and operations on unenrolled free tables.
 
 DBFVFP retains physical write protection through the outer transaction, including after an explicit unlock. An alias borrowing a lock loses that borrowed lock on commit or rollback. Explicit locks held before the transaction can survive both outcomes. A lock acquired for an edit within the transaction survives commit if still held and is released on rollback. Closing and reopening a staged table preserves its original sharing mode. An exclusive request can fail if another alias remains open. To change the sharing mode, close and reopen the table after the transaction ends.
+
+### Local .NET transaction scopes
+
+All runtime dialects can use `XSharp.RDD.DbTransactionManager.BeginScope()`. It starts a transaction immediately in the current data session. The table participation rules above apply to both local scopes and System.Transactions. Outside FoxPro, use `DbTransactionManager.MakeRddTransactable(rdd)` to opt in a free DBFVFP table or temporary cursor. Check its return value before writing. **Writes to unenrolled tables survive rollback.**
+
+```xsharp
+BEGIN USING VAR txn := DbTransactionManager.BeginScope()
+    UPDATE accounts SET balance = balance - 100 WHERE id = 1
+    UPDATE accounts SET balance = balance + 100 WHERE id = 2
+    txn:Commit()
+END USING
+```
+
+`Commit()` immediately publishes an outer transaction or merges a nested level into its parent. `Rollback()` immediately discards the current level. Leaving the block with an unfinished scope rolls it back, including when an exception escapes. A repeated `Dispose()` is harmless. `Level` reports the scope's original nesting level and `IsActive` indicates whether it still owns that level.
+
+Use the original thread and data session and finish innermost scopes first. Scopes may nest inside another scope or a manual VFP transaction, sharing the five-level limit. Manual transaction commands are blocked while a scope owns the current level. `DbTransactionManager.CurrentLevel` and `LastOutcome` report session state. If recovery is required, the runtime releases scope ownership and leaves the outstanding levels for explicit recovery as described below.
+
+### Explicit System.Transactions enlistment
+
+Reference `System.Transactions` on .NET Framework. Set `ReadCommitted` explicitly. The default `TransactionScope` isolation level is `Serializable`, which DBFVFP cannot guarantee. See the shared read guarantees below.
+
+```xsharp
+USING System.Transactions
+USING XSharp.RDD
+
+VAR options := TransactionOptions{} { IsolationLevel := IsolationLevel.ReadCommitted }
+BEGIN USING VAR scope := TransactionScope{TransactionScopeOption.Required, options}
+    DbTransactionManager.EnlistTransaction(Transaction.Current)
+    UPDATE accounts SET balance = balance - 100 WHERE id = 1
+    UPDATE accounts SET balance = balance + 100 WHERE id = 2
+    scope:Complete()
+END USING
+```
+
+Call `EnlistTransaction(Transaction.Current)` before the first database operation that needs to participate. An ambient transaction alone leaves the session independent. Enlistment requires an idle session. Repeating the call for the same transaction is safe. `IsEnlisted` reports whether .NET controls the session. Use one synchronous thread and one data session per transaction. All participating DBFVFP tables in that session share one transaction level, including tables in different databases.
+
+Nested `Required` scopes join that level. Every scope must call `Complete()` for the transaction to commit. Omitting it in a child aborts the whole transaction. Publication occurs when .NET requests the final commit. A timeout blocks further use in the aborted transaction and delays physical rollback until active operations have released their leases.
+
+While enlisted, the session rejects manual transaction commands, local scopes and database access under `RequiresNew` or `Suppress`. Use another data session for independent work. Detached transactions, async flow, parallel work, distributed promotion and additional durable resources are unsupported. Handle a refused enlistment before issuing writes. The session's existing durability setting still applies.
+
+Check `DbTransactionManager.LastEnlistmentError` for a callback failure, including cleanup failures after a successful commit. The next successful enlistment clears it. An unresolved publication decision raises `TransactionInDoubtException`. Check `DbTransactionManager.RecoveryPending` and `DecisionPending` and resolve the decision before retrying any work.
 
 ### Handling failures
 

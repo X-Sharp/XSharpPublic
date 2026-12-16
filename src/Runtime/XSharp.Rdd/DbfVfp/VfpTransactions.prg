@@ -51,11 +51,43 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
     PUBLIC PROPERTY IsTransactable   AS LOGIC GET SELF:IsDbcTable .OR. DbTransactionManager.IsPathTransactable(SELF:FullPath)
     INTERNAL OVERRIDE PROPERTY IsParticipatingInTransaction AS LOGIC GET DbTransactionManager.CurrentLevel > 0 .AND. SELF:IsTransactable
 
+    PRIVATE METHOD TryEnterOperation(guard OUT IDisposable, transaction := NULL AS DbTransactionSession) AS LOGIC
+        transaction ??= DbTransactionManager.CurrentSession
+        TRY
+            guard := transaction?:BeginRddOperation()
+            RETURN TRUE
+        CATCH failure AS Exception
+            guard := NULL
+            SELF:_dbfError(failure, 1593u, Gencode.EG_UNSUPPORTED, DbStatementReads.RequiresReadErrors(RuntimeState.DataSession))
+            RETURN FALSE
+        END TRY
+
     PRIVATE METHOD TryOpenPublicationAccess(lease OUT DbPublicationAccess, synchronous := TRUE AS LOGIC) AS LOGIC
+        VAR transaction := DbTransactionManager.CurrentSession
+        IF transaction == NULL
+            RETURN SELF:TryAcquirePublication(OUT lease, synchronous)
+        ENDIF
         lease := DbPublicationAccess{}
-        IF SELF:CheckRecoveryPending()
+        IF SELF:CheckRecoveryPending(transaction) .OR. !SELF:TryEnterOperation(OUT VAR guard, transaction)
             RETURN FALSE
         ENDIF
+        IF guard == NULL
+            RETURN SELF:TryAcquirePublication(OUT lease, synchronous)
+        ENDIF
+        TRY
+            IF !SELF:TryAcquirePublication(OUT lease, synchronous)
+                RETURN FALSE
+            ENDIF
+            // The session may roll back as soon as the last publication lease is released.
+            lease:Operation := guard
+            guard := NULL
+            RETURN TRUE
+        FINALLY
+            guard?:Dispose()
+        END TRY
+
+    PRIVATE METHOD TryAcquirePublication(lease OUT DbPublicationAccess, synchronous AS LOGIC) AS LOGIC
+        lease := DbPublicationAccess{}
         IF !SELF:IsOpen .OR. String.IsNullOrEmpty(SELF:FullPath)
             RETURN TRUE
         ENDIF
@@ -116,6 +148,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
     PUBLIC PROPERTY HasExplicitHeaderLock AS LOGIC GET SELF:_explicitHeader
 
     PUBLIC METHOD SetExplicitHeaderLock(acquire AS LOGIC) AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
         IF !SELF:Shared .OR. SELF:_fLocked .OR. SELF:_explicitHeader == acquire
             RETURN TRUE
         ENDIF
@@ -139,6 +175,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN TRUE
 
     OVERRIDE METHOD UnLock(record AS OBJECT) AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
         IF SELF:Shared .AND. (SELF:_explicitHeader .OR. SELF:_Locks:Count != 0)
             LOCAL number AS DWORD
             TRY
@@ -167,6 +207,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:UnLock(record)
 
     OVERRIDE METHOD Lock(info REF DbLockInfo) AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
         IF SELF:_fLocked
             info:Result := TRUE
             RETURN TRUE
@@ -330,6 +374,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN TRUE
 
     OVERRIDE METHOD Close() AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
         IF SELF:IsRiLookup
             RETURN SUPER:Close()
         ENDIF
@@ -471,6 +519,20 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         ENDIF
         RETURN SUPER:IsLiveRecord(record)
 
+    OVERRIDE METHOD Recall() AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
+        RETURN SUPER:Recall()
+
+    OVERRIDE METHOD PutRec(buffer AS BYTE[]) AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
+        RETURN SUPER:PutRec(buffer)
+
     OVERRIDE METHOD Flush() AS LOGIC
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
@@ -481,8 +543,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         ENDIF
         RETURN SUPER:Flush()
 
-    PRIVATE METHOD CheckRecoveryPending() AS LOGIC
-        VAR transaction := DbTransactionManager.CurrentSession
+    PRIVATE METHOD CheckRecoveryPending(transaction := NULL AS DbTransactionSession) AS LOGIC
+        transaction ??= DbTransactionManager.CurrentSession
         IF transaction != NULL .AND. transaction:RecoveryPending
             SELF:_dbfError(NULL, 1593u, Gencode.EG_UNSUPPORTED, IIF(DbTransactionManager.DecisionPending, "Call DbTransactionManager.ResolvePendingCommit() before continuing.", "Transaction recovery requires ROLLBACK."), DbStatementReads.RequiresReadErrors(RuntimeState.DataSession))
             RETURN TRUE
@@ -490,6 +552,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN FALSE
 
     OVERRIDE METHOD GoHot() AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
         IF SELF:CheckRecoveryPending()
             RETURN FALSE
         ENDIF

@@ -57,6 +57,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
     PUBLIC NEW PROPERTY FullPath     AS STRING GET SUPER:FullPath
     PUBLIC PROPERTY IsDbcTable       AS LOGIC GET !String.IsNullOrEmpty(SELF:DbcName) .AND. !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.IsDBC)
     OVERRIDE METHOD Create( openInfo AS DbOpenInfo ) AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
         LOCAL isOk AS LOGIC
         IF openInfo:CreateCodePage > 0 .AND. ;
            (INT)CodePageExtensions.ToCodePage(CodePageExtensions.ToHeaderCodePage((OsCodepage)openInfo:CreateCodePage)) != openInfo:CreateCodePage
@@ -219,6 +223,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN opened
 
     OVERRIDE METHOD Open(info AS DbOpenInfo) AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
         TRY
             RETURN SELF:OpenVfp(info)
         FINALLY
@@ -638,6 +646,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN
 
     PUBLIC METHOD AppendValues(assignments AS System.Action) AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
         SELF:CheckAppendRecursion()
         SELF:_appendValues := Dictionary<INT,OBJECT>{}
         TRY

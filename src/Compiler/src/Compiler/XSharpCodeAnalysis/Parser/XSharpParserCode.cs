@@ -214,6 +214,13 @@ namespace LanguageService.CodeAnalysis.XSharp.SyntaxParser
                 case COLON:                           // SyntaxKind.ColonToken:
                 case OR:                              // SyntaxKind.BarBarToken:
                 case AND:                             // SyntaxKind.AmpersandAmpersandToken:
+                // xBase logical operators: (o.Prop) AND (x) is a logical AND, not a cast of a function AND(x)
+                case LOGIC_AND:                       // .AND.
+                case LOGIC_OR:                        // .OR.
+                case LOGIC_XOR:                       // .XOR.
+                case FOX_AND:                         // AND (FoxPro)
+                case FOX_OR:                          // OR (FoxPro)
+                case FOX_XOR:                         // XOR (FoxPro)
                 case PIPE:                            // SyntaxKind.BarToken
                 case TILDE:                           // SyntaxKind.CaretToken:
                 case AMP:                             // SyntaxKind.AmpersandToken:

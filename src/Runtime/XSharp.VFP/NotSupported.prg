@@ -21,11 +21,6 @@ FUNCTION AERROR( ) AS USUAL CLIPPER
 RETURN NIL
 
 [Obsolete( "This function will not be supported" )];
-[FoxProFunction("AEVENTS", FoxFunctionCategory.ClassAndObject, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.Medium)];
-FUNCTION AEVENTS( )
-RETURN NIL
-
-[Obsolete( "This function will not be supported" )];
 [FoxProFunction("AFONT", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.UI, FoxFunctionStatus.NotSupported, FoxCriticality.Medium)];
 FUNCTION AFONT( )
 RETURN NIL
@@ -63,11 +58,6 @@ RETURN NIL
 [Obsolete( "This function will not be supported" )];
 [FoxProFunction("AVCXCLASSES", FoxFunctionCategory.ClassAndObject, FoxEngine.RuntimeCore, FoxFunctionStatus.NotSupported, FoxCriticality.Medium)];
 FUNCTION AVCXCLASSES( )
-RETURN NIL
-
-[Obsolete( "This function will not be supported" )];
-[FoxProFunction("BINDEVENT", FoxFunctionCategory.ClassAndObject, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.High)];
-FUNCTION BINDEVENT( )
 RETURN NIL
 
 [Obsolete( "This function will not be supported" )];
@@ -269,11 +259,6 @@ RETURN NIL
 [Obsolete( "This function will not be supported" )];
 [FoxProFunction("SROWS", FoxFunctionCategory.UIAndWindow, FoxEngine.UI, FoxFunctionStatus.NotSupported, FoxCriticality.Medium)];
 FUNCTION SROWS( )
-RETURN NIL
-
-[Obsolete( "This function will not be supported" )];
-[FoxProFunction("UNBINDEVENTS", FoxFunctionCategory.ClassAndObject, FoxEngine.LanguageCore, FoxFunctionStatus.NotSupported, FoxCriticality.High)];
-FUNCTION UNBINDEVENTS( )
 RETURN NIL
 
 [Obsolete( "This function will not be supported" )];

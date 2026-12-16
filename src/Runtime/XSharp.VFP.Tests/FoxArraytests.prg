@@ -460,5 +460,55 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
         END METHOD
 
+
+        [Fact, Trait("Category", "FoxArray")];
+        METHOD AScanSearchColumnAndFlagsTest() AS VOID
+            // Expected values from VFP 9
+            LOCAL a := __FoxArray{4, 3} AS __FoxArray
+            a[1,1] := "x" ; a[1,2] := "GpGraphics" ; a[1,3] := 1
+            a[2,1] := "y" ; a[2,2] := "gpgraphics" ; a[2,3] := 2
+            a[3,1] := "z" ; a[3,2] := "GpGraph"    ; a[3,3] := 3
+            a[4,1] := "w" ; a[4,2] := 5            ; a[4,3] := 4
+            LOCAL lExact := SetExact() AS LOGIC
+            SetExact( FALSE )
+            TRY
+                // flags 0: case-sensitive, SET EXACT (off): "GpG" matches "GpGraphics"
+                Assert.Equal( 5U, AScan( a, "gpgraphics", 1, -1, 2, 0 ) )
+                Assert.Equal( 2U, AScan( a, "GpGraph", 1, -1, 2, 0 ) )
+                Assert.Equal( 2U, AScan( a, "GpG", 1, -1, 2, 0 ) )
+                // 1: case-insensitive
+                Assert.Equal( 2U, AScan( a, "gpgraphics", 1, -1, 2, 1 ) )
+                // 4 alone is ignored; 2+4: EXACT ON
+                Assert.Equal( 2U, AScan( a, "GpGraph", 1, -1, 2, 4 ) )
+                Assert.Equal( 8U, AScan( a, "GpGraph", 1, -1, 2, 6 ) )
+                Assert.Equal( 0U, AScan( a, "GpG", 1, -1, 2, 6 ) )
+                Assert.Equal( 8U, AScan( a, "GpGraph", 1, -1, 0, 7 ) )
+                // 8: row number
+                Assert.Equal( 2U, AScan( a, "gpgraphics", 1, -1, 2, 8 ) )
+                Assert.Equal( 1U, AScan( a, "gpgraphics", 1, -1, 2, 9 ) )
+                Assert.Equal( 3U, AScan( a, "GpGraph", 1, -1, 2, 14 ) )
+                Assert.Equal( 1U, AScan( a, "GpGraph", 1, -1, 0, 8 ) )
+                // numbers; with a column, start and count are rows
+                Assert.Equal( 4U, AScan( a, 5, 1, -1, 2, 8 ) )
+                Assert.Equal( 2U, AScan( a, 2, 1, -1, 3, 8 ) )
+                Assert.Equal( 0U, AScan( a, "GpGraph", 4, -1, 2, 8 ) )
+                Assert.Equal( 1U, AScan( a, "GpGraph", 1, 2, 2, 8 ) )
+            FINALLY
+                SetExact( lExact )
+            END TRY
+
+        [Fact, Trait("Category", "FoxArray")];
+        METHOD ALinesThirdParameterTest() AS VOID
+            // VFP 9: a string 3rd parameter is the first parse character (no trim)
+            LOCAL a := __FoxArray{1} AS __FoxArray
+            Assert.Equal( 3U, ALines( a, "a,b , c", "," ) )
+            Assert.Equal( "b ", a[2] )
+            Assert.Equal( " c", a[3] )
+            Assert.Equal( 3U, ALines( a, "a,b , c", 1, "," ) )
+            Assert.Equal( "b", a[2] )
+            // lTrim
+            Assert.Equal( 3U, ALines( a, "a,b , c", TRUE, "," ) )
+            Assert.Equal( "c", a[3] )
+
     END CLASS
 END NAMESPACE

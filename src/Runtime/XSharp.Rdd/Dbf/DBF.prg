@@ -354,6 +354,11 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                     ENDIF
                     IF isOK
                         VAR nCount := SELF:_calculateRecCount()+1
+                        // Prepare the record and EOF before reserving keys or advancing counters.
+                        IF !SELF:Shared .AND. !SELF:_oStream:SafeEnsureCapacity(SELF:_getRecordPos((INT64)nCount + 1) + 1)
+                            SELF:_dbfError(FException(), ERDD.CREATE_FILE, Gencode.EG_CREATE)
+                            RETURN FALSE
+                        ENDIF
                         LOCAL indexWrite := NULL AS IDisposable
                         TRY
                             LOCAL stagedBuffer := NULL AS BYTE[]
@@ -1018,7 +1023,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ENDIF
         RETURN isOK
 
-    PRIVATE METHOD _OpenStream(creating AS LOGIC) AS LOGIC
+    INTERNAL VIRTUAL METHOD _OpenStream(creating AS LOGIC) AS LOGIC
         VAR mode := IIF(creating, (DWORD)FO_EXCLUSIVE, SELF:OpenInfo:FileMode)
 #ifdef INPUTBUFFER
         mode |= FO_UNBUFFERED
@@ -1041,6 +1046,13 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         SELF:_dbfError(failure, IIF(creating, ERDD.CREATE_FILE, ERDD.OPEN_FILE), ;
             IIF(creating, Gencode.EG_CREATE, Gencode.EG_OPEN))
         RETURN FALSE
+
+    INTERNAL METHOD RequireFileStream() AS FileStream
+        VAR file := SELF:_oStream:GetFileStream()
+        IF file == NULL
+            SELF:_dbfError(FException(), ERDD.CREATE_FILE, Gencode.EG_CREATE)
+        ENDIF
+        RETURN file
 
     PRIVATE METHOD _CloseStorage(initialized := FALSE AS LOGIC) AS VOID
         TRY
@@ -2179,9 +2191,16 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             oResult := SELF:_lockScheme:Offset
 
         CASE DbInfo.DBI_FILEHANDLE
-            oResult := SELF:_hFile
+            IF SELF:IsOpen
+                SELF:RequireFileStream()
+                oResult := SELF:_oStream:FileHandle
+            ELSE
+                oResult := F_ERROR
+            ENDIF
         CASE DbInfo.DBI_FILESTREAM
-            oResult := SELF:Stream?:FileStream
+            IF SELF:IsOpen
+                oResult := SELF:RequireFileStream()
+            ENDIF
         CASE DbInfo.DBI_FULLPATH
             oResult := SELF:_FileName
         CASE DbInfo.DBI_TABLEEXT

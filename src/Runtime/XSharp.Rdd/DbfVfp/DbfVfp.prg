@@ -97,6 +97,29 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         RETURN TRUE
 
+    INTERNAL OVERRIDE METHOD _OpenStream(creating AS LOGIC) AS LOGIC
+        IF !creating .OR. !SELF:OpenInfo:CreateTemporary .OR. SELF:Shared .OR. SELF:GetType() != typeof(DBFVFP)
+            RETURN SUPER:_OpenStream(creating)
+        ENDIF
+        TRY
+            // A temporary DBF can already be in use without a directory entry.
+            SELF:_FileName := Path.GetFullPath(SELF:_FileName)
+            IF SELF:HasOtherOpenAreaForSamePath() .OR. File.Exists(SELF:_FileName) .OR. Directory.Exists(SELF:_FileName)
+                SELF:_dbfError(IOException{"Temporary file already exists: " + SELF:_FileName}, ERDD.CREATE_FILE, Gencode.EG_CREATE)
+                RETURN FALSE
+            ENDIF
+            // Memo columns include Blob, which is not covered by IsMemo().
+            IF SELF:_Fields:Any({ field => field IS DbfMemoColumn })
+                RETURN SUPER:_OpenStream(TRUE)
+            ENDIF
+            SELF:_oStream := XSharp.IO.DbStream{SELF:_FileName}
+            SELF:_hFile := IntPtr.Zero
+            RETURN TRUE
+        CATCH failure AS Exception WHEN !(failure IS RddError)
+            SELF:_dbfError(failure, ERDD.CREATE_FILE, Gencode.EG_CREATE)
+            RETURN FALSE
+        END TRY
+
     PROTECTED OVERRIDE METHOD _checkField( dbffld REF DbfField) AS LOGIC
         IF dbffld:Type:IsVfp()
             IF dbffld:Flags:HasFlag(DBFFieldFlags.AutoIncrement)
@@ -495,6 +518,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         CASE DbInfo.DBI_ISTEMPORARY
             oResult := SELF:DeleteOnClose
             IF oNewValue IS LOGIC VAR lValue
+                IF SELF:DeleteOnClose .AND. !lValue .AND. SELF:IsOpen
+                    SELF:RequireFileStream()
+                ENDIF
                 SELF:DeleteOnClose := lValue
             ENDIF
         OTHERWISE

@@ -184,12 +184,10 @@ END CLASS
 INTERNAL STRUCTURE SqlOwnedCursor
     PRIVATE _session AS DataSession
     PRIVATE _rdd AS IRdd
-    PRIVATE _path AS STRING
 
     INTERNAL CONSTRUCTOR(rdd AS IRdd)
         SELF:_session := RuntimeState.DataSession
         SELF:_rdd := rdd
-        SELF:_path := (STRING)rdd:Info(DBI_FULLPATH, NULL)
 
     INTERNAL METHOD Close() AS VOID
         IF SELF:_rdd == NULL
@@ -201,7 +199,6 @@ INTERNAL STRUCTURE SqlOwnedCursor
                 RuntimeState.SetDataSession(SELF:_session)
             ENDIF
             SqlTableFiles.CloseOwned(SELF:_rdd)
-            SqlTableFiles.DeleteTableFiles(SELF:_path)
         FINALLY
             IF !Object.ReferenceEquals(previous, RuntimeState.DataSession)
                 RuntimeState.SetDataSession(previous)
@@ -217,9 +214,12 @@ END STRUCTURE
 INTERNAL STATIC CLASS SqlTableFiles
     PRIVATE STATIC INITONLY SidecarExtensions := <STRING>{".DBF", ".FPT", ".CDX"} AS STRING[]
 
-    INTERNAL STATIC METHOD DeleteTableFiles(dbfPath AS STRING) AS VOID
+    INTERNAL STATIC METHOD CloseAndDeleteCursor(aliasName AS STRING, dbfPath AS STRING) AS VOID
         IF String.IsNullOrEmpty(dbfPath)
             RETURN
+        ENDIF
+        IF !String.IsNullOrEmpty(aliasName)
+            CloseOwned(SqlDatabaseAdapter.MatchingArea(aliasName, dbfPath))
         ENDIF
         FOREACH VAR extension IN SidecarExtensions
             VAR filePath := Path.ChangeExtension(dbfPath, extension)
@@ -248,16 +248,6 @@ INTERNAL STATIC CLASS SqlTableFiles
         NEXT
         opened:Clear()
         SqlEngine.ThrowCleanupFailures(failures, statementFailure)
-        RETURN
-
-    INTERNAL STATIC METHOD CloseAndDeleteCursor(aliasName AS STRING, dbfPath AS STRING) AS VOID
-        IF String.IsNullOrEmpty(dbfPath)
-            RETURN
-        ENDIF
-        IF !String.IsNullOrEmpty(aliasName)
-            CloseOwned(SqlDatabaseAdapter.MatchingArea(aliasName, dbfPath))
-        ENDIF
-        DeleteTableFiles(dbfPath)
         RETURN
 
     INTERNAL STATIC METHOD ResolveFilePath(fileName AS STRING, defaultExtension AS STRING) AS STRING
@@ -439,8 +429,6 @@ INTERNAL CLASS SqlSourceWorkAreaEntry
     INTERNAL OriginalAliasTarget AS STRING
     INTERNAL OriginalJoinTableName AS STRING
     INTERNAL Clone AS IRdd
-    INTERNAL IsSnapshot AS LOGIC
-    INTERNAL TempPath AS STRING
 END CLASS
 
 /// <summary>
@@ -543,7 +531,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
 
         VAR cloneAlias := SqlTemporaryNames.NewAlias("SA")
-        OpenAgainWorkArea(tableName, cloneAlias, OUT VAR isSnapshot, OUT VAR tempPath)
+        OpenAgainWorkArea(tableName, cloneAlias)
 
         VAR entry := SqlSourceWorkAreaEntry{}
         entry:SourceIndex := sourceIndex
@@ -555,8 +543,6 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             entry:OriginalJoinTableName := SELF:_owner:Joins[sourceIndex - 1]:TableName
         ENDIF
         entry:Clone := SqlWorkarea.TryGetRdd(cloneAlias)
-        entry:IsSnapshot := isSnapshot
-        entry:TempPath := tempPath
         SELF:_entries:Add(entry)
 
         SELF:_owner:TableList[sourceIndex] := cloneAlias
@@ -566,16 +552,12 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
 
         claimedNames:Add(cloneAlias)
-        VAR cloneRdd := SqlWorkarea.TryGetRdd(cloneAlias)
-        IF cloneRdd != NULL .AND. cloneRdd:Area > 0
-            claimedAreas:Add(cloneRdd:Area)
+        IF entry:Clone != NULL .AND. entry:Clone:Area > 0
+            claimedAreas:Add(entry:Clone:Area)
         ENDIF
         RETURN
 
-    PRIVATE STATIC METHOD OpenAgainWorkArea(tableName AS STRING, cloneAlias AS STRING, ;
-        isSnapshot OUT LOGIC, tempPath OUT STRING) AS VOID
-        isSnapshot := FALSE
-        tempPath := ""
+    PRIVATE STATIC METHOD OpenAgainWorkArea(tableName AS STRING, cloneAlias AS STRING) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
             VAR baseRdd := SqlWorkarea.TryGetRdd(tableName)
@@ -622,8 +604,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                     ENDIF
                 ENDIF
 
-                isSnapshot := TRUE
-                CreateSnapshotFromRdd(baseRdd, cloneAlias, OUT tempPath)
+                CreateSnapshotFromRdd(baseRdd, cloneAlias)
                 RETURN
             ENDIF
 
@@ -640,9 +621,8 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         END TRY
         RETURN
 
-    PRIVATE STATIC METHOD CreateSnapshotFromRdd(baseRdd AS IRdd, cloneAlias AS STRING, ;
-        tempPath OUT STRING) AS VOID
-        tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
+    PRIVATE STATIC METHOD CreateSnapshotFromRdd(baseRdd AS IRdd, cloneAlias AS STRING) AS VOID
+        LOCAL cloneRdd := NULL AS IRdd
         VAR areaScope := SqlWorkAreaScope.Capture()
         LOCAL savedRecNo := (LONG)baseRdd:RecNo AS LONG
         LOCAL wasBof := baseRdd:BoF AS LOGIC
@@ -650,7 +630,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         TRY
             SqlWorkarea.SelectAreaFast(baseRdd:Area)
             VAR sourceStruct := SqlEngine.ReadSqlSchema(baseRdd)
-            VAR cloneRdd := SqlDatabaseAdapter.CreateTemporaryCursor(sourceStruct, TRUE, cloneAlias, OUT tempPath)
+            cloneRdd := SqlDatabaseAdapter.CreateTemporaryCursor(sourceStruct, TRUE, cloneAlias)
             SqlEngine.CopyCursorFieldNames(baseRdd, cloneRdd)
             LOCAL fieldCount := baseRdd:FieldCount AS INT
             SqlWorkarea.GoTopChecked(baseRdd)
@@ -664,7 +644,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             ENDDO
             SqlWorkarea.GoTopChecked(cloneRdd)
         CATCH
-            SqlTableFiles.CloseAndDeleteCursor(cloneAlias, tempPath)
+            SqlTableFiles.CloseOwned(cloneRdd)
             THROW
         FINALLY
             SqlEngine.RestoreSourcePosition(baseRdd, savedRecNo, wasBof, wasEof, areaScope)
@@ -685,9 +665,6 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             ENDIF
             TRY
                 SqlTableFiles.CloseOwned(entry:Clone)
-                IF entry:IsSnapshot
-                    SqlTableFiles.DeleteTableFiles(entry:TempPath)
-                ENDIF
             CATCH failure AS Exception
                 SqlEngine.RecordCleanupFailure(REF failures, failure)
             END TRY

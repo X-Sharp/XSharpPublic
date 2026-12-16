@@ -122,11 +122,18 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ExecuteSelect(context, NULL)
         VAR resultAlias := SelectResultAlias(context)
         VAR result := SqlWorkarea.GetRddRequired(resultAlias, "SELECT result cursor")
-        IF !context:TargetCursorReadWrite
-            result := SqlDatabaseAdapter.ReopenCursorReadOnly(resultAlias, ReadSqlSchema(result))
-        ENDIF
-        SqlWorkarea.SelectAreaFast(result:Area)
-        SqlWorkarea.GoTopChecked(result)
+        TRY
+            IF !context:TargetCursorReadWrite
+                VAR schema := ReadSqlSchema(result)
+                result := SqlDatabaseAdapter.ReopenCursor(result, resultAlias, result:Area, TRUE)
+                ApplyCursorFieldNames(result, schema)
+            ENDIF
+            SqlWorkarea.SelectAreaFast(result:Area)
+            SqlWorkarea.GoTopChecked(result)
+        CATCH
+            SqlTableFiles.CloseOwned(result)
+            THROW
+        END TRY
         RETURN
 
     INTERNAL STATIC METHOD CompileCheckPredicate(source AS STRING) AS Func<OBJECT>

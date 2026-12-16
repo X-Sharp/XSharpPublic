@@ -52,9 +52,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         ENDIF
 
         LOCAL openInNewArea := outputPlan:SelfReplacing .OR. outputPlan:ExistingResultArea == 0 AS LOGIC
-        outputPlan:WriteRdd := SqlDatabaseAdapter.CreateTemporaryCursor(outputPlan:FieldList, openInNewArea, ;
-            outputPlan:WriteAlias, OUT VAR tempPath)
-        outputPlan:TempPath := tempPath
+        outputPlan:WriteRdd := SqlDatabaseAdapter.CreateTemporaryCursor(outputPlan:FieldList, openInNewArea, outputPlan:WriteAlias)
         outputPlan:CursorCreated := TRUE
         outputPlan:ColumnFieldTypes := BuildColumnFieldTypes(outputPlan:FieldList)
         RETURN
@@ -219,21 +217,9 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR resultRdd := outputPlan:WriteRdd
         CheckResultTarget(outputPlan:WriteAlias, resultRdd)
         IF outputPlan:SelfReplacing
-            // Clear delete-on-close before closing the staging alias so TempPath survives reopen.
-            resultRdd:Info(DBI_ISTEMPORARY, FALSE)
-            SqlTableFiles.CloseOwned(resultRdd)
-            SqlTableFiles.CloseOwned(outputPlan:OriginalTarget)
-            IF outputPlan:ExistingResultArea > 0
-                SelectVacatedArea(outputPlan:ExistingResultArea)
-            ENDIF
-            IF !DbUseArea(outputPlan:ExistingResultArea == 0, SqlDatabaseAdapter.VfpDriver, outputPlan:TempPath, ;
-                          outputPlan:ResultTable, FALSE, FALSE)
-                SqlTableFiles.DeleteTableFiles(outputPlan:TempPath)
-                THROW Error{"Could not reopen self-replaced SELECT cursor: " + outputPlan:ResultTable}
-            ENDIF
-            outputPlan:WriteAlias := outputPlan:ResultTable
-            resultRdd := SqlWorkarea.GetRddRequired(outputPlan:ResultTable, "SELECT result cursor")
-            resultRdd:Info(DBI_ISTEMPORARY, TRUE)
+            resultRdd := SqlDatabaseAdapter.ReopenCursor(resultRdd, outputPlan:ResultTable, ;
+                outputPlan:ExistingResultArea, FALSE, outputPlan:OriginalTarget)
+            outputPlan:WriteRdd := resultRdd
         ENDIF
 
         // Set the result table as the current work area, positioned at record 1.

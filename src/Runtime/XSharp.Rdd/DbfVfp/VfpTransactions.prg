@@ -21,7 +21,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             THROW IOException{"Cannot flush schema files " + SELF:FullPath}
         ENDIF
         VAR streams := List<FileStream>{}
-        streams:Add(SELF:Stream:FileStream)
+        streams:Add(SELF:RequireFileStream())
         IF SELF:Memo IS FPTMemo VAR memo .AND. memo:IsOpen
             streams:Add(memo:_oStream)
         ENDIF
@@ -132,6 +132,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF !createIfMissing
             RETURN NULL
         ENDIF
+        // Commit captures before-images from the physical DBF.
+        SELF:RequireFileStream()
         VAR created := DbfVfpTransactionTable{RuntimeState.DataSession, SELF:FullPath, SELF:DeleteOnClose}
         session:RegisterParticipant(created)
         RETURN created
@@ -291,7 +293,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         VAR targetPath := SELF:FullPath
         FOREACH VAR areaNo IN session:OpenAliases:Values
             VAR item := session:GetRDD(areaNo)
-            IF !Object.ReferenceEquals(item, SELF) .AND. item IS DBFVFP VAR other .AND. (!writable .OR. !other:ReadOnly) .AND. ;
+            IF !Object.ReferenceEquals(item, SELF) .AND. item IS DBFVFP VAR other .AND. other:IsOpen .AND. (!writable .OR. !other:ReadOnly) .AND. ;
                String.Equals(other:FullPath, targetPath, StringComparison.OrdinalIgnoreCase)
                 RETURN TRUE
             ENDIF
@@ -416,10 +418,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF SELF:DeleteOnClose .AND. SELF:_Memo IS AbstractMemo VAR memo .AND. memo:IsOpen
             cMemoName := memo:FileName
         ENDIF
+        VAR hasFile := SELF:Stream != NULL .AND. SELF:Stream:IsPersistent
         lOk := SUPER:Close()
         IF lOk .and. SELF:DeleteOnClose
             SELF:DeleteOnClose := SELF IS DBFVFPSQL
-            IF File(cFileName)
+            IF hasFile .AND. File(cFileName)
                 FErase(FPathName())
             ENDIF
             IF ! String.IsNullOrEmpty(cMemoName) .AND. File(cMemoName)
@@ -611,6 +614,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN TRUE
 
     OVERRIDE PROTECTED METHOD _HasRetainedHeaderLock() AS LOGIC
+        IF SELF:Exclusive .AND. SELF:OpenInfo:CreateTemporary
+            RETURN TRUE
+        ENDIF
         VAR txn := SELF:GetActiveTxnTable(FALSE)
         RETURN SELF:_fLocked .OR. SELF:_explicitHeader .OR. (txn != NULL .AND. (txn:HasHeaderLock .OR. txn:HasFileLock))
 

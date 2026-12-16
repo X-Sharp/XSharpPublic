@@ -87,6 +87,34 @@ PUBLIC SEALED CLASS DbStream INHERIT Stream
         memory:Dispose()
         RETURN TRUE
 
+    /// <summary>Obtain the owned file stream, creating it if needed. Returns NULL on creation failure.</summary>
+    PUBLIC METHOD GetFileStream() AS FileStream
+        RETURN IIF(SELF:Persist(), SELF:FileStream, NULL)
+
+    PRIVATE METHOD EnsureCapacity(memory AS MemoryStream, length AS INT64) AS LOGIC
+        IF length > MemoryLimit
+            RETURN SELF:Persist()
+        ENDIF
+        // Grow geometrically like MemoryStream, but never allocate beyond the limit.
+        VAR capacity := Math.Max(256, Math.Min(MemoryLimit, memory:Capacity * 2))
+        memory:Capacity := Math.Max((INT)length, capacity)
+        RETURN TRUE
+
+    /// <summary>Prepare for a write up to the specified length without changing length or position.</summary>
+    PUBLIC METHOD SafeEnsureCapacity(requiredLength AS INT64) AS LOGIC
+        IF requiredLength < 0 .OR. !SELF:CanWrite
+            RETURN FALSE
+        ENDIF
+        IF SELF:_stream IS MemoryStream VAR memory .AND. requiredLength > memory:Capacity
+            TRY
+                RETURN SELF:EnsureCapacity(memory, requiredLength)
+            CATCH failure AS Exception
+                File.SetErrorState(failure)
+                RETURN FALSE
+            END TRY
+        ENDIF
+        RETURN TRUE
+
     PRIVATE METHOD PrepareWrite(size AS INT64, resize := FALSE AS LOGIC) AS Stream
         VAR stream := SELF:Active
         IF !stream:CanWrite
@@ -94,13 +122,8 @@ PUBLIC SEALED CLASS DbStream INHERIT Stream
         ENDIF
         IF stream IS MemoryStream VAR memory
             VAR length := IIF(resize, size, memory:Position + size)
-            IF length > MemoryLimit
-                IF !SELF:Persist()
-                    THROW IOException{"Cannot persist " + SELF:FileName, FException()}
-                ENDIF
-            ELSEIF length > memory:Capacity .AND. memory:Capacity > MemoryLimit / 2
-                // MemoryStream would otherwise double its capacity beyond the limit.
-                memory:Capacity := MemoryLimit
+            IF length > memory:Capacity .AND. !SELF:EnsureCapacity(memory, length)
+                THROW IOException{"Cannot persist " + SELF:FileName, FException()}
             ENDIF
         ENDIF
         RETURN SELF:_stream

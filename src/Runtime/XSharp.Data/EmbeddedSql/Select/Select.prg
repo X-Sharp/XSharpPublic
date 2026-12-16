@@ -168,7 +168,6 @@ INTERNAL CLASS SqlSelectOutputPlan
     INTERNAL WriteAlias AS STRING
     INTERNAL WriteRdd AS IRdd
     INTERNAL ColumnFieldTypes AS STRING[]
-    INTERNAL TempPath AS STRING
     INTERNAL SelfReplacing AS LOGIC
     INTERNAL OriginalTarget AS IRdd
     INTERNAL ExistingResultArea AS DWORD
@@ -608,7 +607,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 // VFP closes the target once replacement has started.
                 LOCAL errors := NULL AS List<Exception>
                 TRY
-                    SqlTableFiles.CloseAndDeleteCursor(outputPlan:WriteAlias, outputPlan:TempPath)
+                    SqlTableFiles.CloseOwned(outputPlan:WriteRdd)
                 CATCH cleanup AS Exception
                     RecordCleanupFailure(REF errors, cleanup)
                 END TRY

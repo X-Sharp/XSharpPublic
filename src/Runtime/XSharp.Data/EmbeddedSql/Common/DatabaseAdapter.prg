@@ -68,34 +68,54 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         RETURN CoreDb.Create(filePath, fields, driver:Name, openInNewArea, aliasName, "", keepOpen, FALSE, codePage, isTemporary)
 
     INTERNAL STATIC METHOD CreateTemporaryCursor(fields AS IEnumerable<SqlFieldDefinition>, ;
-        openInNewArea AS LOGIC, aliasName AS STRING, tempPath OUT STRING) AS IRdd
-        tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
-        IF !CreateTableFile(tempPath, fields, openInNewArea, aliasName, TRUE, -1, TRUE)
-            SqlTableFiles.DeleteTableFiles(tempPath)
-            THROW Error{"Could not create result cursor: " + aliasName}
-        ENDIF
-        RETURN SqlWorkarea.GetRddRequired(aliasName, "temporary SQL cursor")
-
-    INTERNAL STATIC METHOD ReopenCursorReadOnly(aliasName AS STRING, schema AS SqlFieldDefinition[]) AS IRdd
-        VAR cursorRdd := SqlWorkarea.GetRddRequired(aliasName, "SELECT read-only cursor")
-        LOCAL cursorArea := cursorRdd:Area AS DWORD
-        LOCAL cursorPath := (STRING)cursorRdd:Info(DBI_FULLPATH, NULL) AS STRING
-        // Temporarily clear delete-on-close so the backing file survives close/reopen.
-        cursorRdd:Info(DBI_ISTEMPORARY, FALSE)
-        SqlTableFiles.CloseOwned(cursorRdd)
+        openInNewArea AS LOGIC, aliasName AS STRING) AS IRdd
+        VAR tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
         TRY
+            IF !CreateTableFile(tempPath, fields, openInNewArea, aliasName, TRUE, -1, TRUE)
+                THROW Error{"Could not create result cursor: " + aliasName}
+            ENDIF
+        CATCH
+            // A creation callback can fail after the temporary RDD has been installed.
+            SqlTableFiles.CloseOwned(MatchingArea(aliasName, tempPath))
+            THROW
+        END TRY
+        VAR created := MatchingArea(aliasName, tempPath)
+        IF created == NULL
+            THROW Error{"SELECT destination changed during creation: " + aliasName}
+        ENDIF
+        RETURN created
+
+    INTERNAL STATIC METHOD ReopenCursor(cursorRdd AS IRdd, aliasName AS STRING, cursorArea AS DWORD, ;
+        forReadOnly AS LOGIC, originalTarget := NULL AS IRdd) AS IRdd
+        VAR cursorPath := (STRING)cursorRdd:Info(DBI_FULLPATH, NULL)
+        VAR memoPath := (cursorRdd:Info(DBI_MEMOSTREAM, NULL) ASTYPE FileStream)?:Name
+        // Only a successful handoff gives us a file to clean up if the reopen fails.
+        cursorRdd:Info(DBI_ISTEMPORARY, FALSE)
+        TRY
+            SqlTableFiles.CloseOwned(cursorRdd)
+            SqlTableFiles.CloseOwned(originalTarget)
+            // Auto-open would attach an unrelated CDX and make it subject to delete-on-close.
+            IF File.Exists(Path.ChangeExtension(cursorPath, ".cdx"))
+                DbTableFileSwap.CheckCompanions(cursorPath)
+            ENDIF
             IF cursorArea > 0
                 SqlEngine.SelectVacatedArea(cursorArea)
             ENDIF
-            IF !DbUseArea(cursorArea == 0, VfpDriver, cursorPath, aliasName, FALSE, TRUE)
-                THROW Error{"Could not reopen SELECT cursor as read-only: " + aliasName}
+            IF !DbUseArea(cursorArea == 0, VfpDriver, cursorPath, aliasName, FALSE, forReadOnly)
+                THROW Error{"Could not reopen SELECT cursor: " + aliasName}
             ENDIF
-            VAR reopened := SqlWorkarea.GetRddRequired(aliasName, "reopened SELECT cursor")
+            VAR reopened := MatchingArea(aliasName, cursorPath)
+            IF reopened == NULL
+                THROW Error{"SELECT destination changed during reopen: " + aliasName}
+            ENDIF
             reopened:Info(DBI_ISTEMPORARY, TRUE)
-            SqlEngine.ApplyCursorFieldNames(reopened, schema)
             RETURN reopened
         CATCH
-            SqlTableFiles.CloseAndDeleteCursor(aliasName, cursorPath)
+            SqlTableFiles.CloseOwned(MatchingArea(aliasName, cursorPath))
+            File.Delete(cursorPath)
+            IF memoPath != NULL
+                File.Delete(memoPath)
+            ENDIF
             THROW
         END TRY
 

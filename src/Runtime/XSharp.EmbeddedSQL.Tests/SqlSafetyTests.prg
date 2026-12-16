@@ -79,7 +79,7 @@ PUBLIC CLASS SqlSafetyTests
     PRIVATE STATIC METHOD CheckExclusiveCursor(rdd AS IRdd, fileName AS STRING) AS VOID
         Check.True(rdd:Exclusive)
         Check.False((LOGIC)rdd:Info(DBI_SHARED, NULL))
-        IF Environment.OSVersion:Platform == PlatformID.Win32NT
+        IF File.Exists(fileName) .AND. Environment.OSVersion:Platform == PlatformID.Win32NT
             VAR denied := Check.Throws<IOException>({ =>
                 File.Open(fileName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite):Dispose()
             })
@@ -93,12 +93,13 @@ PUBLIC CLASS SqlSafetyTests
             VAR created := List<LOGIC>{}
             LOCAL observe := { sender, args =>
                 IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate
-                    Check.True(File.Exists((STRING)args:Data))
-                    Check.IsAssignableFrom<FileStream>(sender:Info(DBI_FILESTREAM, NULL))
                     VAR temporary := (LOGIC)sender:Info(DBI_ISTEMPORARY, NULL)
                     Check.Equal(temporary, ((Workarea)sender):OpenInfo:CreateTemporary)
+                    Check.Equal(!temporary, File.Exists((STRING)args:Data))
                     IF temporary
                         CheckExclusiveCursor(sender, (STRING)args:Data)
+                    ELSE
+                        Check.IsAssignableFrom<FileStream>(sender:Info(DBI_FILESTREAM, NULL))
                     ENDIF
                     created:Add(temporary)
                 ENDIF
@@ -108,6 +109,8 @@ PUBLIC CLASS SqlSafetyTests
                 CREATE TABLE flag_src FREE (id I)
                 INSERT INTO flag_src VALUES (7)
                 SELECT id FROM flag_src INTO CURSOR flag_rw READWRITE
+                Check.Equal(DBF(), (STRING)DbInfo(DBI_FULLPATH))
+                Check.False(File.Exists(DBF()))
                 SELECT id FROM flag_src INTO CURSOR flag_ro
                 Check.Equal<LOGIC>(<LOGIC>{FALSE, TRUE, TRUE}, created)
                 CloseCursorAndCheckStream(FALSE)
@@ -139,6 +142,8 @@ PUBLIC CLASS SqlSafetyTests
         RETURN
 
     PRIVATE STATIC METHOD CloseCursorAndCheckStream(writable AS LOGIC, keepFile := FALSE AS LOGIC) AS VOID
+        VAR fileName := (STRING)DbInfo(DBI_FULLPATH)
+        Check.True(File.Exists(fileName))
         VAR handle := (IntPtr)DbInfo(DBI_FILEHANDLE)
         VAR stream := FGetStream(handle)
         Check.NotNull(stream)
@@ -147,8 +152,6 @@ PUBLIC CLASS SqlSafetyTests
         Check.Equal(!writable, (LOGIC)DbInfo(DBI_READONLY))
         Check.True((LOGIC)DbInfo(DBI_ISTEMPORARY))
         Check.True(IsExclusive(Alias()))
-        VAR fileName := (STRING)DbInfo(DBI_FULLPATH)
-        Check.True(File.Exists(fileName))
         CheckExclusiveCursor(RuntimeState.Workareas:CurrentWorkarea, fileName)
         IF keepFile
             DbInfo(DBI_ISTEMPORARY, FALSE)
@@ -180,16 +183,159 @@ PUBLIC CLASS SqlSafetyTests
             CloseCursorAndCheckStream(FALSE)
             SELECT id FROM streamsrc INTO CURSOR streamout READWRITE
             Check.Equal(7, (INT)FieldGet(1))
+            VAR resultPath := DBF()
+            Check.False(File.Exists(resultPath))
             INDEX ON id TAG byid
-            VAR indexPath := Path.ChangeExtension((STRING)DbInfo(DBI_FULLPATH), ".cdx")
+            VAR indexPath := Path.ChangeExtension(resultPath, ".cdx")
             Check.True(File.Exists(indexPath))
-            CloseCursorAndCheckStream(TRUE)
+            INSERT INTO streamout VALUES (8)
+            Check.True(DbSeek(7))
+            REPLACE id WITH 9
+            DbCommit()
+            Check.False(DbSeek(7))
+            Check.True(DbSeek(9))
+            Check.False(File.Exists(resultPath))
+            DbCloseArea()
+            Check.False(File.Exists(resultPath))
             Check.False(File.Exists(indexPath))
             SELECT id FROM streamsrc INTO CURSOR streamsrc
             Check.False(File.Exists(sourcePath))
             Check.Equal(7, (INT)FieldGet(1))
             CloseCursorAndCheckStream(FALSE)
         })
+        RETURN
+
+    [Theory, InlineData(TRUE), InlineData(FALSE)];
+    PUBLIC METHOD CopyMemoryCursor(raw AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR file_src (id I)
+            INSERT INTO file_src VALUES (7)
+            SELECT id FROM file_src INTO CURSOR file_copy READWRITE
+            VAR source := DBF()
+            DbCommit()
+            Check.False(File.Exists(source))
+            VAR target := Path.Combine(SetDefault(), "copied.dbf")
+            IF raw
+                Check.True(DBFileCopy((IntPtr)DbInfo(DBI_FILEHANDLE), target, source))
+                Check.True(File.Exists(source))
+                Check.Equal(7, (INT)FieldGet(1))
+            ELSE
+                Check.True(DbCopy(target))
+            ENDIF
+            DbCloseArea()
+            Check.False(File.Exists(source))
+            Check.True(DbUseArea(TRUE, "DBFVFP", target, "copied", FALSE, TRUE))
+            Check.Equal(7, (INT)FieldGet(1))
+        }, FALSE)
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD AlterMemoryCursor() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR file_src (id I)
+            INSERT INTO file_src VALUES (7)
+            SELECT id FROM file_src INTO CURSOR file_alter READWRITE
+            VAR source := DBF()
+            Check.False(File.Exists(source))
+            Check.True(__SqlAlterTableCommon("ALTER TABLE file_alter ADD COLUMN extra I"))
+            Check.True(File.Exists(source))
+            Check.True((LOGIC)DbInfo(DBI_ISTEMPORARY))
+            Check.Equal(2, (INT)FCount())
+            Check.Equal(7, (INT)FieldGet(1))
+            DbCloseArea()
+            Check.False(File.Exists(source))
+        }, FALSE)
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD TemporaryCursorPathCollision() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR collision_src (id I)
+            INSERT INTO collision_src VALUES (7)
+            VAR paths := List<STRING>{}
+            LOCAL occupy := { sender, args =>
+                IF args:Type == XSharp.RDD.Enums.DbNotificationType.FileCreate .AND. (LOGIC)sender:Info(DBI_ISTEMPORARY, NULL)
+                    VAR fileName := (STRING)args:Data
+                    Check.False(File.Exists(fileName))
+                    File.WriteAllText(fileName, "unrelated")
+                    paths:Add(fileName)
+                ENDIF
+            } AS XSharp.DbNotifyEventHandler
+            CoreDb.Notify += occupy
+            TRY
+                LOCAL rows := __FoxArray{1, 1} AS __FoxArray
+                SELECT a.id FROM collision_src a JOIN collision_src b ON a.id=b.id INTO ARRAY rows
+                Check.Equal(7, (INT)rows[1, 1])
+                Check.True(paths:Count >= 2)
+                Check.ThrowsAny<Exception>({ =>
+                    SELECT id FROM collision_src INTO CURSOR collision_ro
+                })
+                Check.False(Used("collision_ro"))
+                Check.ThrowsAny<Exception>({ =>
+                    SELECT id FROM collision_src UNION ALL SELECT id FROM collision_src ORDER BY 2 INTO CURSOR collision_union READWRITE
+                })
+                Check.False(Used("collision_union"))
+                Check.Equal(1, RuntimeState.Workareas:OpenAliases:Count)
+                FOREACH VAR fileName IN paths
+                    Check.Equal("unrelated", File.ReadAllText(fileName))
+                NEXT
+            FINALLY
+                CoreDb.Notify -= occupy
+                FOREACH VAR fileName IN paths
+                    File.Delete(fileName)
+                NEXT
+            END TRY
+        }, FALSE)
+        RETURN
+
+    [Theory, InlineData(FALSE, FALSE, FALSE), InlineData(TRUE, FALSE, FALSE), InlineData(TRUE, TRUE, FALSE), InlineData(FALSE, FALSE, TRUE)];
+    PUBLIC METHOD FailedCursorHandoff(reopen AS LOGIC, withMemo AS LOGIC, foreignIndex AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR handoff_src (id I, notes M)
+            INSERT INTO handoff_src VALUES (1, "saved")
+            LOCAL captured := "" AS STRING
+            LOCAL persisted := FALSE AS LOGIC
+            VAR extension := IIF(foreignIndex, ".cdx", ".fpt")
+            VAR failAt := IIF(reopen, XSharp.RDD.Enums.DbNotificationType.FileOpen, XSharp.RDD.Enums.DbNotificationType.FileCreate)
+            LOCAL fail := { sender, args =>
+                IF args:Type == failAt
+                    captured := (STRING)args:Data
+                    persisted := File.Exists(captured)
+                    IF !withMemo
+                        File.WriteAllText(Path.ChangeExtension(captured, extension), "unrelated")
+                    ENDIF
+                    IF !foreignIndex
+                        THROW InvalidOperationException{"Injected SELECT cursor failure"}
+                    ENDIF
+                ENDIF
+            } AS XSharp.DbNotifyEventHandler
+            CoreDb.Notify += fail
+            TRY
+                Check.ThrowsAny<Exception>({ =>
+                    IF withMemo
+                        SELECT * FROM handoff_src INTO CURSOR handoff_result
+                    ELSE
+                        SELECT id FROM handoff_src INTO CURSOR handoff_result
+                    ENDIF
+                })
+                Check.NotEmpty(captured)
+                Check.Equal(reopen, persisted)
+                Check.False(File.Exists(captured))
+                Check.False(Used("handoff_result"))
+                Check.True(Used("handoff_src"))
+                VAR companion := Path.ChangeExtension(captured, extension)
+                IF withMemo
+                    Check.False(File.Exists(companion))
+                ELSE
+                    Check.Equal("unrelated", File.ReadAllText(companion))
+                ENDIF
+            FINALLY
+                CoreDb.Notify -= fail
+                IF !String.IsNullOrEmpty(captured)
+                    File.Delete(Path.ChangeExtension(captured, extension))
+                ENDIF
+            END TRY
+        }, FALSE)
         RETURN
 
     [Fact];

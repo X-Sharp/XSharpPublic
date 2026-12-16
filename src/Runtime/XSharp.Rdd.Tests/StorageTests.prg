@@ -50,6 +50,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                             table:SetFieldExtent(1)
                             table:CreateFields(<RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}})
                             Assert.True(table:Create(info))
+                            Assert.True(File.Exists(fileName))
                         ELSE
                             Assert.True(table:Open(info))
                         ENDIF
@@ -128,6 +129,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     // DBFVFPSQL owns its temporary file even through the original overload.
                     Assert.True(CoreDb.Create(temp, fields, TYPEOF(DBFVFPSQL), TRUE, "temp", "", TRUE, FALSE))
                     table := (DBFVFPSQL)session:CurrentWorkarea
+                    Assert.True(File.Exists(temp))
                     Assert.True(CoreDb.CloseArea())
                     Assert.False(File.Exists(temp))
                     Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
@@ -161,6 +163,8 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.False((LOGIC)table:Info(DbInfo.DBI_SHARED, NULL))
                     Assert.True(table:Exclusive)
                     Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                    Assert.True(File.Exists(fileName))
+                    Assert.True(File.Exists(memoName))
                     handle := (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL)
                     memoHandle := (IntPtr)table:Info(DbInfo.DBI_MEMOHANDLE, NULL)
                     Assert.NotNull(FGetStream(handle))
@@ -218,6 +222,207 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        PRIVATE STATIC METHOD WithMemoryCursor(work AS Action<DBFVFP, STRING>, width := 12 AS INT) AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"temporary DBFVFP"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                TRY
+                    VAR fields := <RddFieldInfo>{RddFieldInfo{"Id", "I:+", 4, 0}, RddFieldInfo{"City", "C", width, 0}}
+                    VAR name := Path.Combine(dir, "cities.dbf")
+                    Assert.True(CoreDb.Create(name, fields, TYPEOF(DBFVFP), TRUE, "cities", "", TRUE, FALSE, 1252, TRUE))
+                    VAR table := (DBFVFP)session:CurrentWorkarea
+                    Assert.True(table:Exclusive)
+                    Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                    Assert.Equal(name, (STRING)table:Info(DbInfo.DBI_FULLPATH, NULL))
+                    Assert.False(File.Exists(name))
+                    work(table, name)
+                FINALLY
+                    DataSession.Close(session)
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD MemoryCursorRejectsDuplicatePath() AS VOID
+            WithMemoryCursor({table, name =>
+                VAR info := DbOpenInfo{Path.Combine(Path.GetDirectoryName(name), ".", "cities.dbf"), "another", 2, FALSE, FALSE}
+                info:CreateTemporary := TRUE
+                USING VAR other := DBFVFP{}
+                other:SetFieldExtent(1)
+                other:CreateFields(<RddFieldInfo>{RddFieldInfo{"Id", "I", 4, 0}})
+                Assert.Throws<RddError>({ => other:Create(info) })
+                RuntimeState.LastRddError := NULL
+                Assert.False(File.Exists(name))
+                Assert.NotNull(table:Info(DbInfo.DBI_FILESTREAM, NULL))
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(File.Exists(name))
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD MemoryCursorEditsAndClose() AS VOID
+            WithMemoryCursor({table, name =>
+                table:FieldInfo(1, DbFieldInfo.DBS_COUNTER, 10)
+                table:FieldInfo(1, DbFieldInfo.DBS_STEP, 3)
+                Assert.True(table:Append(TRUE))
+                Assert.Equal(10, (INT)table:GetValue(1))
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(2, "Paris"))
+                Assert.True(table:GoTop())
+                Assert.True(table:Delete())
+                Assert.True(table:Pack())
+                Assert.Equal(1u, table:RecCount)
+                Assert.True(table:GoTop())
+                Assert.Equal(13, (INT)table:GetValue(1))
+                Assert.Equal("Paris", ((STRING)table:GetValue(2)):Trim())
+                Assert.True(table:Zap())
+                Assert.Equal(0u, table:RecCount)
+                Assert.True(table:Flush())
+                Assert.False(File.Exists(name))
+                File.WriteAllText(name, "unrelated")
+                Assert.True(CoreDb.CloseArea())
+                Assert.Equal("unrelated", File.ReadAllText(name))
+            })
+            RETURN
+
+        [Theory, InlineData(DbInfo.DBI_FILESTREAM), InlineData(DbInfo.DBI_FILEHANDLE), InlineData(DbInfo.DBI_ISTEMPORARY)];
+        PUBLIC METHOD MemoryCursorFileRequest(request AS DbInfo) AS VOID
+            WithMemoryCursor({table, name =>
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(2, "Rome"))
+                Assert.True(table:Flush())
+                Assert.False(File.Exists(name))
+                VAR retain := request == DbInfo.DBI_ISTEMPORARY
+                LOCAL setting := NULL AS OBJECT
+                IF retain
+                    setting := FALSE
+                ENDIF
+                File.WriteAllText(name, "occupied")
+                Assert.Throws<RddError>({ => table:Info((INT)request, setting) })
+                RuntimeState.LastRddError := NULL
+                Assert.Equal("occupied", File.ReadAllText(name))
+                Assert.True((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                Assert.Equal("Rome", ((STRING)table:GetValue(2)):Trim())
+                File.Delete(name)
+                VAR result := table:Info((INT)request, setting)
+                Assert.True(File.Exists(name))
+                Assert.True(table:Exclusive)
+                Assert.Equal(!retain, (LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
+                VAR handle := (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL)
+                VAR stream := (FileStream)table:Info(DbInfo.DBI_FILESTREAM, NULL)
+                Assert.NotNull(stream)
+                Assert.Same(stream, FGetStream(handle))
+                SWITCH request
+                CASE DbInfo.DBI_FILESTREAM
+                    Assert.Same(stream, result)
+                CASE DbInfo.DBI_FILEHANDLE
+                    Assert.Equal(handle, (IntPtr)result)
+                CASE DbInfo.DBI_ISTEMPORARY
+                    Assert.True((LOGIC)result)
+                END SWITCH
+                Assert.True(table:Append(TRUE))
+                Assert.True(CoreDb.CloseArea())
+                Assert.Null(FGetStream(handle))
+                Assert.False(stream:CanRead)
+                Assert.Equal(retain, File.Exists(name))
+                IF retain
+                    Assert.True(CoreDb.UseArea(TRUE, TYPEOF(DBFVFP), name, "cities", FALSE, TRUE))
+                    VAR reopened := RuntimeState.Workareas:CurrentWorkarea
+                    Assert.Equal(2u, reopened:RecCount)
+                    Assert.Equal("Rome", ((STRING)reopened:GetValue(2)):Trim())
+                ENDIF
+            })
+            RETURN
+
+        // The last in-memory row leaves room for exactly the EOF byte in the first
+        // case. In the second the next record fits, but its EOF byte does not.
+        [Theory, InlineData(196, 5215, TRUE), InlineData(99, 10078, FALSE)];
+        PUBLIC METHOD MemoryCursorSpill(width AS INT, rows AS INT, exact AS LOGIC) AS VOID
+            WithMemoryCursor({table, name =>
+                VAR header := Convert.ToInt32(table:Info(DbInfo.DBI_GETHEADERSIZE, NULL))
+                VAR size := Convert.ToInt32(table:Info(DbInfo.DBI_GETRECSIZE, NULL))
+                Assert.Equal(1024 * 1024, header + rows * size + IIF(exact, 1, size))
+                FOR LOCAL n := 1 AS INT TO rows
+                    Assert.True(table:Append(TRUE))
+                NEXT
+                Assert.True(table:Flush())
+                VAR previous := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+                TRY
+                    Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                FINALLY
+                    SetMacroCompiler(previous)
+                END TRY
+                VAR indexName := Path.ChangeExtension(name, ".cdx")
+                Assert.True(File.Exists(indexName))
+                Assert.False(File.Exists(name))
+                File.WriteAllText(name, "occupied")
+                Assert.Throws<RddError>({ => table:Append(TRUE) })
+                RuntimeState.LastRddError := NULL
+                Assert.Equal("occupied", File.ReadAllText(name))
+                Assert.Equal((DWORD)rows, table:RecCount)
+                Assert.Equal(rows + 1, (INT)table:FieldInfo(1, DbFieldInfo.DBS_COUNTER, NULL))
+                VAR seek := DbSeekInfo{}{Value := rows + 1}
+                Assert.True(table:Seek(seek))
+                Assert.False(table:Found)
+                File.Delete(name)
+                Assert.True(table:Append(TRUE))
+                Assert.True(File.Exists(name))
+                Assert.True(table:Flush())
+                Assert.True(table:Seek(seek))
+                Assert.True(table:Found)
+                Assert.Equal(rows + 1, (INT)table:GetValue(1))
+                Assert.True(table:GoTop())
+                Assert.Equal(1, (INT)table:GetValue(1))
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(File.Exists(name))
+                Assert.False(File.Exists(indexName))
+            }, width)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD MemoryCursorTransaction(commit AS LOGIC) AS VOID
+            WithMemoryCursor({table, name =>
+                Assert.True(DbTransactionManager.MakeRddTransactable(table))
+                BEGIN USING VAR scope := DbTransactionManager.BeginScope()
+                    Assert.False(File.Exists(name))
+                    File.WriteAllText(name, "occupied")
+                    Assert.Throws<RddError>({ => table:Append(TRUE) })
+                    RuntimeState.LastRddError := NULL
+                    Assert.Equal(0u, table:RecCount)
+                    Assert.Equal("occupied", File.ReadAllText(name))
+                    File.Delete(name)
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(2, "Paris"))
+                    Assert.True(File.Exists(name))
+                    IF commit
+                        scope:Commit()
+                    ENDIF
+                END USING
+                Assert.Equal((DWORD)IIF(commit, 1, 0), table:RecCount)
+                Assert.True(CoreDb.CloseArea())
+                Assert.False(File.Exists(name))
+            })
+            RETURN
+
+        [Theory, InlineData("G"), InlineData("P"), InlineData("W")];
+        PUBLIC METHOD TemporaryMemoTypesRequireFiles(fieldType AS STRING) AS VOID
+            WithRddDirectory({dir =>
+                VAR info := DbOpenInfo{Path.Combine(dir, "binary.dbf"), "binary", 1, FALSE, FALSE}
+                info:CreateTemporary := TRUE
+                VAR table := DBFVFP{}
+                TRY
+                    table:SetFieldExtent(1)
+                    table:CreateFields(<RddFieldInfo>{RddFieldInfo{"Content", fieldType, 4, 0}})
+                    Assert.True(table:Create(info))
+                    Assert.True(File.Exists(info:FullName))
+                FINALLY
+                    table:Close()
+                END TRY
+                Assert.Empty(Directory.GetFiles(dir))
+            })
+            RETURN
+
         [Fact];
         PUBLIC METHOD FailedTemporaryCreateDoesNotClaimExistingFiles() AS VOID
             WithRddDirectory({dir =>
@@ -234,6 +439,8 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     BEGIN USING VAR guard := FileStream{fileName, FileMode.Open, FileAccess.Read, FileShare.None}
                         Assert.Throws<RddError>({ => table:Create(info) })
                     END USING
+                    RuntimeState.LastRddError := NULL
+                    Assert.Throws<RddError>({ => table:Create(info) })
                     Assert.False((LOGIC)table:Info(DbInfo.DBI_ISTEMPORARY, NULL))
                     Assert.False(table:Exclusive)
                     Assert.Equal(F_ERROR, (IntPtr)table:Info(DbInfo.DBI_FILEHANDLE, NULL))

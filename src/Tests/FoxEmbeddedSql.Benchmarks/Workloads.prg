@@ -29,15 +29,34 @@ FUNCTION StreamingProjectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
     NEXT
 
     ReportBenchmark("SELECT Id, Label FROM stream_bench INTO CURSOR StreamResult", ;
-        "StreamResult", warmups, iterations, { => VerifyStreamingProjection() }, FALSE)
+        "StreamResult", warmups, iterations, { => VerifyStreamingProjection(20000) }, FALSE)
     RETURN
 
-STATIC FUNCTION VerifyStreamingProjection() AS VOID
-    IF _TALLY != 20000 .OR. RecCount() != 20000 .OR. (INT)FieldGet(1) != 1
+FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT, iterations AS INT) AS VOID
+    // At 256 bytes per record, 4094 rows plus the DBF header fit in 1 MiB and 4095 spill.
+    CREATE CURSOR temp_input (Id I, Label C(251))
+    FOR VAR n := 1 TO rows
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, "projection")
+    NEXT
+    DbGoTop()
+    VAR source := IIF(derived, "(SELECT Id, Label FROM temp_input) d", "temp_input")
+    VAR query := "SELECT Id, Label FROM " + source + " INTO CURSOR TempResult READWRITE"
+    VAR fileBacked := FALSE
+    ReportBenchmark(query, "TempResult", warmups, iterations, { =>
+        VerifyStreamingProjection(rows)
+        fileBacked := System.IO.File.Exists((STRING)DbInfo(DBI_FULLPATH))
+    }, FALSE)
+    Console.WriteLine(i"  {rows} rows, result DBF on disk = {fileBacked}")
+    RETURN
+
+STATIC FUNCTION VerifyStreamingProjection(expected AS INT) AS VOID
+    IF _TALLY != expected .OR. RecCount() != expected .OR. (INT)FieldGet(1) != 1
         THROW Exception{"Unexpected streaming projection result"}
     ENDIF
     DbGoBottom()
-    IF (INT)FieldGet(1) != 20000
+    IF (INT)FieldGet(1) != expected
         THROW Exception{"Unexpected final streaming projection row"}
     ENDIF
     RETURN

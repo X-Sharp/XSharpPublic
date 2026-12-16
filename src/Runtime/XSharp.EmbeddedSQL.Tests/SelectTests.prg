@@ -4081,8 +4081,10 @@ FUNCTION TestIntermediateCursorCleanup() AS VOID
 
         SELECT Id FROM cleanup_left UNION ALL SELECT Id FROM cleanup_right ;
             INTO CURSOR cleanup_union_result READWRITE
-        VerifyOpenTemporarySqlResult(temporaryDirectory, "cleanup_union_result", ;
+        VAR unionPath := VerifyOpenTemporarySqlResult(temporaryDirectory, "cleanup_union_result", ;
             "UNION should dispose its branch cursors")
+        Xunit.Assert.NotEqual(IntPtr.Zero, (IntPtr)DbInfo(DBI_FILEHANDLE))
+        VerifyTemporarySqlFiles(temporaryDirectory, unionPath, "Requesting a handle should create only the UNION result file")
         VerifyTable(5, "UNION cleanup test should preserve branch rows", TRUE, ;
             {{1}, {2}, {3}, {1}, {2}})
         VerifyTemporarySqlFiles(temporaryDirectory, "", "Closing the UNION result should remove its file")
@@ -4255,10 +4257,11 @@ FUNCTION VerifyOpenTemporarySqlResult(temporaryDirectory AS STRING, aliasName AS
         THROW Exception{message + " (result alias is not open)"}
     ENDIF
     LOCAL resultPath := (STRING)(aliasName)->DbInfo(DBI_FULLPATH) AS STRING
-    IF !System.IO.File.Exists(resultPath)
-        THROW Exception{message + " (result file is missing: " + resultPath + ")"}
+    IF !String.Equals(System.IO.Path.GetDirectoryName(resultPath), temporaryDirectory, StringComparison.OrdinalIgnoreCase) .OR. ;
+       System.IO.File.Exists(resultPath)
+        THROW Exception{message + " (expected an in-memory cursor at " + resultPath + ")"}
     ENDIF
-    VerifyTemporarySqlFiles(temporaryDirectory, resultPath, message)
+    VerifyTemporarySqlFiles(temporaryDirectory, "", message)
     RETURN resultPath
 
 FUNCTION VerifyTemporarySqlFiles(temporaryDirectory AS STRING, expectedFile AS STRING, ;

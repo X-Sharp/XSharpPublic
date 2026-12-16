@@ -320,6 +320,41 @@ BEGIN NAMESPACE XSharp.Core.Tests
             Assert.Equal(persistent, stream:IsPersistent)
             RETURN
 
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CapacityAndFileRequestsPreserveData(requestFile AS LOGIC) AS VOID
+            USING VAR stream := DbStream{SELF:FileName}
+            stream:Write(<BYTE>{42, 26}, 0, 2)
+            stream:Position := 1
+            Assert.True(stream:SafeEnsureCapacity(Limit))
+            Assert.True(stream:SafeEnsureCapacity(0))
+            Assert.Equal(2L, stream:Length)
+            Assert.Equal(1L, stream:Position)
+            CheckMemory(stream)
+            Assert.False(File.Exists(SELF:FileName))
+
+            File.WriteAllText(SELF:FileName, "unrelated")
+            IF requestFile
+                Assert.Null(stream:GetFileStream())
+            ELSE
+                Assert.False(stream:SafeEnsureCapacity(Limit + 1))
+            ENDIF
+            Assert.NotNull(FException())
+            CheckMemory(stream)
+            Assert.Equal("unrelated", File.ReadAllText(SELF:FileName))
+            File.Delete(SELF:FileName)
+            IF requestFile
+                Assert.NotNull(stream:GetFileStream())
+            ELSE
+                Assert.True(stream:SafeEnsureCapacity(Limit + 1))
+            ENDIF
+            CheckFile(stream)
+            Assert.True(stream:SafeEnsureCapacity(Int64.MaxValue))
+            Assert.Same(stream:FileStream, stream:GetFileStream())
+            Assert.Equal(2L, stream:Length)
+            Assert.Equal(1L, stream:Position)
+            Assert.Equal(26, stream:ReadByte())
+            RETURN
+
         [Fact];
         PUBLIC METHOD SafeGrowthFailureRetainsDataAndCanRetry() AS VOID
             File.WriteAllText(SELF:FileName, "unrelated")
@@ -351,6 +386,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
             VAR bytes := BYTE[]{1}
             Assert.False(stream:SafeSetPos(-1))
             Assert.False(stream:SafeSetLength(-1))
+            Assert.False(stream:SafeEnsureCapacity(-1))
             Assert.False(stream:SafeReadAt(-1, bytes, 1))
             Assert.False(stream:SafeWriteAt(-1, bytes, 1))
             Assert.False(stream:SafeRead(bytes, -1))
@@ -373,6 +409,8 @@ BEGIN NAMESPACE XSharp.Core.Tests
                 Assert.False(stream:SafeWrite(<BYTE>{7}, 1))
                 Assert.False(stream:SafeWriteAt(0, <BYTE>{7}, 1))
                 Assert.False(stream:SafeSetLength(0))
+                Assert.False(stream:SafeEnsureCapacity(1))
+                Assert.Same(stream:FileStream, stream:GetFileStream())
                 VAR bytes := BYTE[]{1}
                 Assert.True(stream:SafeReadAt(0, bytes, 1))
                 Assert.Equal(42, (INT)bytes[0])
@@ -413,6 +451,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
             Assert.False(stream:SafeWriteByte(0))
             Assert.False(stream:SafeSetPos(0))
             Assert.False(stream:SafeSetLength(0))
+            Assert.False(stream:SafeEnsureCapacity(1))
             Assert.False(stream:SafeLock(0, 1))
             Assert.False(stream:SafeUnlock(0, 1))
             RETURN

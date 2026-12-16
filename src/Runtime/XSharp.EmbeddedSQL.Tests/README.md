@@ -415,6 +415,10 @@ In a VFP 9 check, a successful SELECT into a cursor left the automatically opene
 
 `CREATE CURSOR` and `SELECT` open temporary cursors exclusively, regardless of `SET EXCLUSIVE`. This includes read-only results. Changing `DBI_ISTEMPORARY` on an open table controls deletion on close and preserves its sharing mode.
 
+SQL intermediates and ordinary `SELECT ... INTO CURSOR ... READWRITE` results start in memory when their DBFVFP structure has no memo, General, Picture or Blob fields. The DBF stays in memory up to 1 MiB, including the header and end-of-file marker. Indexes use disk-based CDX files. `CREATE CURSOR`, read-only results and results that replace their own source reopen a physical DBF.
+
+`DBF()` and `DBI_FULLPATH` return the cursor's logical path even when no file exists. Requesting `DBI_FILESTREAM` or `DBI_FILEHANDLE`, clearing `DBI_ISTEMPORARY`, or starting transactional writes creates the DBF if needed. Once created, it stays on disk until close. A temporary cursor removes its files on close unless retained by clearing `DBI_ISTEMPORARY`.
+
 Visual FoxPro 9.0.7423 allows `USE (DBF("myCursor")) AGAIN IN 0 ALIAS otherCursor` on an exclusive cursor. In X#, opening the same file a second time fails while the cursor is open. SQL self-joins and correlated subqueries can still reference the cursor more than once. They use a temporary copy for each additional work area.
 
 ## Default SELECT cursor alias and TOP extensions

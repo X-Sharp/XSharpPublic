@@ -72,10 +72,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 SelectVacatedArea(existingResultArea)
             ENDIF
 
-            LOCAL tempPath := "" AS STRING
+            VAR resultRdd := SqlDatabaseAdapter.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, resultAlias)
             TRY
-                VAR resultRdd := SqlDatabaseAdapter.CreateTemporaryCursor(mergedStruct, existingResultArea == 0, ;
-                    resultAlias, OUT tempPath)
                 ApplyCursorFieldNames(resultRdd, mergedStruct)
                 VAR columnTypes := BuildColumnFieldTypes(mergedStruct)
                 IF selectCtx:OrderByClause:Count > 0
@@ -90,7 +88,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
                 SqlWorkarea.GoTopChecked(resultRdd)
                 SetSqlTally(unionRows:Count)
             CATCH
-                SqlTableFiles.CloseAndDeleteCursor(resultAlias, tempPath)
+                SqlTableFiles.CloseOwned(resultRdd)
                 THROW
             END TRY
         FINALLY

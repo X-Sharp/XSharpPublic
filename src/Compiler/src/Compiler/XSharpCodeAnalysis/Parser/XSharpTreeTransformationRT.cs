@@ -4824,14 +4824,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // Special case for PSZ(..)
             // PSZ("String") becomes String2Psz("String")
             // USUAL(<expr>) gets simplified to <expr>
-            if (context.XType != null)
+            var (_, xtype, operand) = context.XsOrigin != null ? VoConversionParts(context.XsOrigin) : (context.Type, context.XType, context.Expr);
+            if (xtype != null)
             {
-                var xtype = context.XType as XP.XbaseTypeContext;
                 switch (xtype.Token.Type)
                 {
                     case XP.PSZ:
                         ExpressionSyntax expr;
-                        if (GenerateLiteralPsz(context.Expr, out expr))
+                        if (GenerateLiteralPsz(operand, out expr))
                         {
                             context.Put(expr);
                             return;
@@ -4839,7 +4839,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         break;
                     case XP.USUAL:
                         // no typecast needed
-                        context.Put(context.Expr.Get<ExpressionSyntax>());
+                        context.Put(operand.Get<ExpressionSyntax>());
                         return;
                 }
             }
@@ -4850,7 +4850,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             // Special case for (PSZ) Expression, is stored in the PSZ Table when expression is a literal
             // (USUAL) <expr> gets simplified to <expr>
-            var dt = context.Type as XP.DatatypeContext;
+            var (dt, operand) = context.XsOrigin != null ? TypeCastParts(context.XsOrigin) : (context.Type, context.Expr);
             if (dt is XP.SimpleDatatypeContext sdt)
             {
                 if (sdt.TypeName.XType != null)
@@ -4859,7 +4859,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     {
                         case XP.PSZ:
                             ExpressionSyntax expr;
-                            if (GenerateLiteralPsz(context.Expr, out expr))
+                            if (GenerateLiteralPsz(operand, out expr))
                             {
                                 context.Put(expr);
                                 return;
@@ -4882,14 +4882,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             // PSZ(_CAST, literal) is stored in the PSZ Table
             // USUAL(_CAST, <expr>) gets simplified to <expr>
-            if (context.XType != null)
+            var (type, xtype, operand) = context.XsOrigin != null ? VoConversionParts(context.XsOrigin) : (context.Type, context.XType, context.Expr);
+            if (xtype != null)
             {
-                var xtype = context.XType as XP.XbaseTypeContext;
                 switch (xtype.Token.Type)
                 {
                     case XP.PSZ:
                         ExpressionSyntax expr;
-                        if (GenerateLiteralPsz(context.Expr, out expr))
+                        if (GenerateLiteralPsz(operand, out expr))
                         {
                             context.Put(expr);
                             return;
@@ -4899,15 +4899,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         // no typecast needed for CASTCLASS because that is handled later
                         if (context.Start.Type == XP.CASTCLASS)
                         {
-                            context.Put(context.Expr.Get<ExpressionSyntax>());
+                            context.Put(operand.Get<ExpressionSyntax>());
                             return;
                         }
                         break;
                 }
             }
-            if (context.Type != null)
+            if (type != null)
             {
-                var type = context.Type as XP.NativeTypeContext;
                 switch (type.Token.Type)
                 {
                     case XP.PTR:

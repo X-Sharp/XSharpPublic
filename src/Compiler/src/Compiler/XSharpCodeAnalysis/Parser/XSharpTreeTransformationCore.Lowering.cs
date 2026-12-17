@@ -2529,5 +2529,76 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Casts, conversions and type operators
+
+        /// <summary>The type and the expression of a cast node (<c>(type) expr</c>).</summary>
+        internal static (XP.DatatypeContext Type, XP.ExpressionContext Expr) TypeCastParts(XsOrigin o)
+        {
+            var c = o.Red<XS.CastExpressionSyntax>();
+            return (o.Context<XP.DatatypeContext>(c.Type), o.Context<XP.ExpressionContext>(c.Expression));
+        }
+
+        /// <summary>
+        /// The parts of an <c>IS</c> or <c>ASTYPE</c> node: the operator, the <c>NOT</c> and <c>NULL</c> of <c>IS NOT? NULL</c>, the
+        /// type, the variable of <c>IS type VAR id</c> and the expression.
+        /// </summary>
+        private static (IToken Op, IToken Not, IToken Null, XP.DatatypeContext Type, XP.VaridentifierContext Id, XP.ExpressionContext Expr) TypeCheckParts(XsOrigin o)
+        {
+            if (o.Red<XS.ExpressionSyntax>() is XS.AsTypeExpressionSyntax at)
+            {
+                return (o.Token(at.AsTypeKeyword), null, null, o.Context<XP.DatatypeContext>(at.Type), null, o.Context<XP.ExpressionContext>(at.Expression));
+            }
+            var ip = o.Red<XS.IsPatternExpressionSyntax>();
+            var isNull = o.Token(ip.NullKeyword);
+            return (o.Token(ip.IsKeyword), o.Token(ip.NotKeyword), isNull,
+                isNull != null ? null : o.Context<XP.DatatypeContext>(ip.Type),
+                o.Token(ip.VarKeyword) != null ? o.Context<XP.VaridentifierContext>(ip.Designation) : null,
+                o.Context<XP.ExpressionContext>(ip.Expression));
+        }
+
+        /// <summary>The operand of a STACKALLOC node.</summary>
+        private static XP.ExpressionContext StackAllocOperand(XsOrigin o) => o.Context<XP.ExpressionContext>(o.Red<XS.StackAllocExpressionSyntax>().Expression);
+
+        /// <summary>The keyword (<c>CHECKED</c> or <c>UNCHECKED</c>) and the expression of a CHECKED call node.</summary>
+        private static (IToken Keyword, XP.ExpressionContext Expr) CheckedParts(XsOrigin o)
+        {
+            var inv = o.Red<XS.InvocationExpressionSyntax>();
+            return (o.Token(((XS.NameExpressionSyntax)inv.Expression).Identifier), o.Context<XP.ExpressionContext>(inv.Arguments[0].Expression));
+        }
+
+        /// <summary>The keyword and the type argument (null for <c>DEFAULT()</c>) of a TYPEOF, SIZEOF, DEFAULT or NULL call node.</summary>
+        internal static (IToken Keyword, XP.DatatypeContext Type) TypeArgumentParts(XsOrigin o)
+        {
+            var inv = o.Red<XS.InvocationExpressionSyntax>();
+            var args = inv.Arguments;
+            // the keyword is a name, or the literal NULL
+            return (o.Token(inv.Expression.GetFirstToken()),
+                o.ContextOpt<XP.DatatypeContext>(args.Count == 1 ? args[0].Expression : null));
+        }
+
+        /// <summary>
+        /// The native or xBase type (one of them is null) and the expression of a conversion or cast call node:
+        /// <c>type(expr)</c>, <c>type(_CAST, expr)</c> or <c>__CastClass(type, expr)</c>.
+        /// </summary>
+        internal static (XP.NativeTypeContext Type, XP.XbaseTypeContext XType, XP.ExpressionContext Expr) VoConversionParts(XsOrigin o)
+        {
+            var inv = o.Red<XS.InvocationExpressionSyntax>();
+            var args = inv.Arguments;
+            var keyword = ((XS.NameExpressionSyntax)inv.Expression).Identifier;
+            // __CastClass(type, expr) has the type as first argument, type(_CAST, expr) has _CAST there
+            var typeToken = o.Token(keyword).Type == XP.CASTCLASS ? ((XS.NameExpressionSyntax)args[0].Expression).Identifier : keyword;
+            var type = o.Context<XSharpParserRuleContext>(typeToken);
+            return (type as XP.NativeTypeContext, type as XP.XbaseTypeContext, o.Context<XP.ExpressionContext>(args[args.Count - 1].Expression));
+        }
+
+        /// <summary>The type and the expression of a PTR(type, expr) node.</summary>
+        private static (XP.DatatypeContext Type, XP.ExpressionContext Expr) VoCastPtrParts(XsOrigin o)
+        {
+            var args = o.Red<XS.InvocationExpressionSyntax>().Arguments;
+            return (o.Context<XP.DatatypeContext>(args[0].Expression), o.Context<XP.ExpressionContext>(args[1].Expression));
+        }
+
+        #endregion
     }
 }

@@ -9260,7 +9260,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitCheckedExpression([NotNull] XP.CheckedExpressionContext context)
         {
-            var expr = MakeChecked(context.Expr.Get<ExpressionSyntax>(), context.ch.Type == XP.CHECKED);
+            var (keyword, operand) = context.XsOrigin != null ? CheckedParts(context.XsOrigin) : (context.ch, context.Expr);
+            var expr = MakeChecked(operand.Get<ExpressionSyntax>(), keyword.Type == XP.CHECKED);
             context.Put(expr);
         }
 
@@ -9378,7 +9379,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitStackAllocExpression([NotNull] XP.StackAllocExpressionContext context)
         {
-            var expr = context.Expr;
+            var expr = context.XsOrigin != null ? StackAllocOperand(context.XsOrigin) : context.Expr;
             if (expr is XP.PrimaryExpressionContext prim)
             {
                 switch (prim.Expr)
@@ -9953,54 +9954,57 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitTypeCheckExpression([NotNull] XP.TypeCheckExpressionContext context)
         {
-            if (context.Op.Type == XP.IS)
+            var (op, not, isNull, type, id, operand) = context.XsOrigin != null ? TypeCheckParts(context.XsOrigin) :
+                (context.Op, context.Not, context.Null, context.Type, context.Id, context.Expr);
+            if (op.Type == XP.IS)
             {
-                if (context.Null != null)
+                if (isNull != null)
                 {
                     PatternSyntax pattern = _syntaxFactory.ConstantPattern(GenerateLiteralNull());
-                    if (context.Not != null)
-                        pattern = _syntaxFactory.UnaryPattern(context.Not.SyntaxKeyword(), pattern);
+                    if (not != null)
+                        pattern = _syntaxFactory.UnaryPattern(not.SyntaxKeyword(), pattern);
                     context.Put(_syntaxFactory.IsPatternExpression(
-                        context.Expr.Get<ExpressionSyntax>(),
+                        operand.Get<ExpressionSyntax>(),
                         SyntaxFactory.MakeToken(SyntaxKind.IsKeyword),
                         pattern));
                 }
-                else if (context.Id != null)
+                else if (id != null)
                 {
-                    var designation = GetDesignation(context.Id);
-                    PatternSyntax pattern = _syntaxFactory.DeclarationPattern(context.Type.Get<TypeSyntax>(), designation);
-                    if (context.Not != null)
-                        pattern = _syntaxFactory.UnaryPattern(context.Not.SyntaxKeyword(), pattern);
+                    var designation = GetDesignation(id);
+                    PatternSyntax pattern = _syntaxFactory.DeclarationPattern(type.Get<TypeSyntax>(), designation);
+                    if (not != null)
+                        pattern = _syntaxFactory.UnaryPattern(not.SyntaxKeyword(), pattern);
                     context.Put(_syntaxFactory.IsPatternExpression(
-                        context.Expr.Get<ExpressionSyntax>(),
+                        operand.Get<ExpressionSyntax>(),
                         SyntaxFactory.MakeToken(SyntaxKind.IsKeyword),
                         pattern));
                 }
                 else
                 {
-                    PatternSyntax pattern = _syntaxFactory.TypePattern(context.Type.Get<TypeSyntax>());
-                    if (context.Not != null)
-                        pattern = _syntaxFactory.UnaryPattern(context.Not.SyntaxKeyword(), pattern);
+                    PatternSyntax pattern = _syntaxFactory.TypePattern(type.Get<TypeSyntax>());
+                    if (not != null)
+                        pattern = _syntaxFactory.UnaryPattern(not.SyntaxKeyword(), pattern);
                     context.Put(_syntaxFactory.IsPatternExpression(
-                        context.Expr.Get<ExpressionSyntax>(),
+                        operand.Get<ExpressionSyntax>(),
                         SyntaxFactory.MakeToken(SyntaxKind.IsKeyword),
                         pattern));
                 }
             }
-            else if (context.Op.Type == XP.ASTYPE)
+            else if (op.Type == XP.ASTYPE)
             {
                 context.Put(_syntaxFactory.BinaryExpression(
                     SyntaxKind.AsExpression,
-                    context.Expr.Get<ExpressionSyntax>(),
+                    operand.Get<ExpressionSyntax>(),
                     SyntaxFactory.MakeToken(SyntaxKind.AsKeyword),
-                    context.Type.Get<ExpressionSyntax>()));
+                    type.Get<ExpressionSyntax>()));
             }
         }
 
         public override void ExitTypeCast([NotNull] XP.TypeCastContext context)
         {
-            var expr = context.Expr.Get<ExpressionSyntax>();
-            expr = MakeCastTo(context.Type.Get<TypeSyntax>(), expr);
+            var (type, operand) = context.XsOrigin != null ? TypeCastParts(context.XsOrigin) : (context.Type, context.Expr);
+            var expr = operand.Get<ExpressionSyntax>();
+            expr = MakeCastTo(type.Get<TypeSyntax>(), expr);
             // If the expression is part of a CHECKED or UNCHECKED
             // Syntax then there is no need to explicitly add the Checked
             // for example C578:
@@ -10014,26 +10018,28 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitVoConversionExpression([NotNull] XP.VoConversionExpressionContext context)
         {
-            var expr = MakeChecked(context.Expr.Get<ExpressionSyntax>(), false);
-            if (context.Type != null)
+            var (type, xtype, operand) = context.XsOrigin != null ? VoConversionParts(context.XsOrigin) : (context.Type, context.XType, context.Expr);
+            var expr = MakeChecked(operand.Get<ExpressionSyntax>(), false);
+            if (type != null)
             {
-                expr = MakeChecked(MakeCastTo(context.Type.Get<TypeSyntax>(), expr), false);
+                expr = MakeChecked(MakeCastTo(type.Get<TypeSyntax>(), expr), false);
             }
-            else if (context.XType != null)
+            else if (xtype != null)
             {
-                expr = MakeChecked(MakeCastTo(context.XType.Get<TypeSyntax>(), expr), false);
+                expr = MakeChecked(MakeCastTo(xtype.Get<TypeSyntax>(), expr), false);
             }
             context.Put(expr);
         }
 
         public override void ExitVoCastExpression([NotNull] XP.VoCastExpressionContext context)
         {
+            var (nativeType, xtype, operand) = context.XsOrigin != null ? VoConversionParts(context.XsOrigin) : (context.Type, context.XType, context.Expr);
             TypeSyntax type;
             int mask = 0;
-            if (context.Type != null)
+            if (nativeType != null)
             {
-                type = context.Type.Get<TypeSyntax>();
-                switch (context.Type.Token.Type)
+                type = nativeType.Get<TypeSyntax>();
+                switch (nativeType.Token.Type)
                 {
                     case XP.BYTE:
                         mask = 0xff;
@@ -10047,9 +10053,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
             else
             {
-                type = context.XType.Get<TypeSyntax>();
+                type = xtype.Get<TypeSyntax>();
             }
-            var expr = context.Expr.Get<ExpressionSyntax>();
+            var expr = operand.Get<ExpressionSyntax>();
             // check for cast from a logical literal to a numeric
             bool numeric = false;
             bool signed = false;
@@ -10117,7 +10123,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitVoCastPtrExpression([NotNull] XP.VoCastPtrExpressionContext context)
         {
-            if (context.Expr is XP.MethodCallContext)
+            var (type, operand) = context.XsOrigin != null ? VoCastPtrParts(context.XsOrigin) : (context.Type, context.Expr);
+            if (operand is XP.MethodCallContext)
             {
                 var expr = GenerateLiteral(0).WithAdditionalDiagnostics(
                     new SyntaxDiagnosticInfo(ErrorCode.ERR_PtrCastNotAllowed));
@@ -10126,19 +10133,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             else
             {
                 context.Put(MakeCastTo(
-                    _syntaxFactory.PointerType(context.Type.Get<TypeSyntax>(), SyntaxFactory.MakeToken(SyntaxKind.AsteriskToken)),
+                    _syntaxFactory.PointerType(type.Get<TypeSyntax>(), SyntaxFactory.MakeToken(SyntaxKind.AsteriskToken)),
                     _syntaxFactory.PrefixUnaryExpression(SyntaxKind.AddressOfExpression,
                         SyntaxFactory.AmpersandToken,
-                        context.Expr.Get<ExpressionSyntax>())));
+                        operand.Get<ExpressionSyntax>())));
             }
         }
 
         public override void ExitSizeOfExpression([NotNull] XP.SizeOfExpressionContext context)
         {
+            var type = context.XsOrigin != null ? TypeArgumentParts(context.XsOrigin).Type : context.Type;
             var expr = _syntaxFactory.SizeOfExpression(
                 SyntaxFactory.MakeToken(SyntaxKind.SizeOfKeyword),
                 SyntaxFactory.OpenParenToken,
-                context.Type.Get<TypeSyntax>(),
+                type.Get<TypeSyntax>(),
                 SyntaxFactory.CloseParenToken);
             expr.XGenerated = true;
             expr.XNoTypeWarning = true;
@@ -10147,15 +10155,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitTypeOfExpression([NotNull] XP.TypeOfExpressionContext context)
         {
-            context.Put(MakeTypeOf(context.Type.Get<TypeSyntax>()));
+            var type = context.XsOrigin != null ? TypeArgumentParts(context.XsOrigin).Type : context.Type;
+            context.Put(MakeTypeOf(type.Get<TypeSyntax>()));
         }
 
         public override void ExitDefaultExpression([NotNull] XP.DefaultExpressionContext context)
         {
-            var type = context.Type?.Get<TypeSyntax>();
+            var (key, typeContext) = context.XsOrigin != null ? TypeArgumentParts(context.XsOrigin) : (context.Key, context.Type);
+            var type = typeContext?.Get<TypeSyntax>();
             if (type == null)
             {
-                var defaultLiteralExpr = _syntaxFactory.LiteralExpression(SyntaxKind.DefaultLiteralExpression, context.Key.SyntaxKeyword());
+                var defaultLiteralExpr = _syntaxFactory.LiteralExpression(SyntaxKind.DefaultLiteralExpression, key.SyntaxKeyword());
                 context.Put(defaultLiteralExpr);
             }
             else if (type.IsUsualType())

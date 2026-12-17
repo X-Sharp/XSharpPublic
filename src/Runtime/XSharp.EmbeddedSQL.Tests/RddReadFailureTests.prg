@@ -210,6 +210,57 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD SelfReplacingReadFailure(disabled AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                VAR path := (STRING)DbInfo(DBI_FULLPATH)
+                CREATE CURSOR caller (id I)
+                VAR selected := RuntimeState.Workareas:CurrentWorkarea
+                _TALLY := 5
+                RuntimeState.Tally := 9
+                Check.ThrowsAny<Error>({ =>
+                    SELECT missingcolumn FROM faultrows INTO CURSOR faultrows
+                })
+                Check.Same(driver, RuntimeState.Workareas:GetRDD(driver:Area))
+                driver:Fault := "field"
+                Check.ThrowsAny<IOException>({ =>
+                    SELECT id FROM faultrows INTO CURSOR faultrows
+                })
+                Check.Equal(1, driver:Hits)
+                Check.False(Used("faultrows"))
+                Check.Same(selected, RuntimeState.Workareas:CurrentWorkarea)
+                Check.Equal(1, RuntimeState.Workareas:OpenAliases:Count)
+                Check.Equal(5, (INT)_TALLY)
+                Check.Equal(9, (INT)RuntimeState.Tally)
+                Check.True(DbUseArea(TRUE, "DBFVFP", path, "faultrows", FALSE, TRUE))
+                Check.Equal(3, (INT)RecCount())
+            }, disabled)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD SelfReplacingTargetReused() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd))
+                VAR areas := RuntimeState.Workareas
+                VAR target := driver:Area
+                CREATE CURSOR unrelated (id I)
+                INSERT INTO unrelated VALUES (42)
+                VAR bystander := areas:CurrentWorkarea
+                driver:OnSkip := { =>
+                    Check.True(areas:MoveArea(driver, areas:FindEmptyArea(TRUE), "moved"))
+                    Check.True(areas:MoveArea(bystander, target, "faultrows"))
+                }
+                Check.ThrowsAny<Error>({ =>
+                    SELECT id FROM faultrows INTO CURSOR faultrows READWRITE
+                })
+                Check.Same(bystander, areas:GetRDD(target))
+                Check.Equal(target, areas:FindAlias("faultrows"))
+                Check.Equal(42, (INT)bystander:GetValue(1))
+                Check.Equal(1, areas:OpenAliases:Count)
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD JoinedDmlRestoreFailure(disabled AS LOGIC) AS VOID
             FOREACH VAR deleting IN <LOGIC>{TRUE, FALSE}
                 RunInEmbeddedSqlScope({ =>

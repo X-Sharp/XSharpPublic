@@ -20,7 +20,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL PARTIAL STATIC CLASS SqlEngine
-    INTERNAL STATIC METHOD SelectVacatedArea(area AS DWORD) AS VOID
+    PRIVATE STATIC METHOD SelectVacatedArea(area AS DWORD) AS VOID
         IF RuntimeState.Workareas:GetRDD(area) != NULL
             THROW Error{"SELECT destination work area was reused"}
         ENDIF
@@ -217,9 +217,8 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         VAR resultRdd := outputPlan:WriteRdd
         CheckResultTarget(outputPlan:WriteAlias, resultRdd)
         IF outputPlan:SelfReplacing
-            resultRdd := SqlDatabaseAdapter.ReopenCursor(resultRdd, outputPlan:ResultTable, ;
+            SqlDatabaseAdapter.ReplaceCursor(resultRdd, outputPlan:ResultTable, ;
                 outputPlan:ExistingResultArea, outputPlan:OriginalTarget)
-            outputPlan:WriteRdd := resultRdd
         ENDIF
 
         // Set the result table as the current work area, positioned at record 1.

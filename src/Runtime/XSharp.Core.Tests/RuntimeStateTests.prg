@@ -5,6 +5,7 @@
 USING Xunit
 USING System.Threading
 USING XSharp
+USING XSharp.RDD
 
 BEGIN NAMESPACE XSharp.Core.Tests
 
@@ -31,6 +32,92 @@ BEGIN NAMESPACE XSharp.Core.Tests
             Assert.True(original:CreateTemporary)
             Assert.Equal(-1, XSharp.RDD.Support.DbOpenInfo{}:CreateCodePage)
             Assert.False(XSharp.RDD.Support.DbOpenInfo{}:CreateTemporary)
+        END METHOD
+
+        [Theory, InlineData(TRUE), InlineData(FALSE), Trait("Suite", "EmbeddedSQL")];
+        PUBLIC METHOD MoveAreaPreservesCursorState(selected AS LOGIC) AS VOID
+            VAR areas := DataSession{"move cursor"}
+            VAR staged := Workarea{}
+            staged:SetOpenInfo(XSharp.RDD.Support.DbOpenInfo{"stage.dbf", "STAGE", 2, FALSE, TRUE}, ".dbf", TRUE)
+            VAR other := Workarea{}{Alias := "OTHER"}
+            VAR cargo := OBJECT{}
+            TRY
+                Assert.True(areas:SetArea(2, staged))
+                Assert.True(areas:SetArea(3, other))
+                areas:CurrentWorkareaNO := IIF(selected, 2u, 3u)
+                areas:SetCargo(2, cargo)
+
+                Assert.False(RuntimeState.Workareas:MoveArea(staged, 1, "result"))
+                Assert.False(areas:MoveArea(NULL, 1, "result"))
+                Assert.False(areas:MoveArea(staged, 0, "result"))
+                Assert.False(areas:MoveArea(staged, Workareas.MaxWorkareas + 1u, "result"))
+                Assert.False(areas:MoveArea(staged, 3, "result"))
+                Assert.False(areas:MoveArea(staged, 1, ""))
+                Assert.False(areas:MoveArea(staged, 1, "other"))
+                Assert.False(areas:MoveArea(staged, 1, "stage"))
+                Assert.False(areas:MoveArea(Workarea{}{Area := 2, Alias := "STAGE"}, 1, "result"))
+                staged:Alias := "OTHER"
+                Assert.False(areas:MoveArea(staged, 1, "result"))
+                staged:Alias := "STAGE"
+                Assert.Same(staged, areas:GetRDD(2))
+                Assert.Same(other, areas:GetRDD(3))
+                Assert.Same(cargo, areas:GetCargo(2))
+                Assert.Equal(2u, areas:FindAlias("stage"))
+                Assert.Equal(2u, staged:OpenInfo:Workarea)
+                Assert.Equal("STAGE", staged:OpenInfo:Alias)
+                Assert.Same(IIF(selected, staged, other), areas:CurrentWorkarea)
+
+                Assert.True(areas:MoveArea(staged, 1, "result"))
+                Assert.Same(staged, areas:GetRDD(1))
+                Assert.Equal(1u, areas:FindAlias("result"))
+                Assert.Equal(1u, staged:Area)
+                Assert.Equal("RESULT", staged:Alias)
+                Assert.Equal(staged:Area, staged:OpenInfo:Workarea)
+                Assert.Equal(staged:Alias, staged:OpenInfo:Alias)
+                Assert.Same(IIF(selected, staged, other), areas:CurrentWorkarea)
+                Assert.Same(cargo, areas:GetCargo(1))
+                Assert.Null(areas:GetCargo(2))
+                Assert.Null(areas:GetRDD(2))
+                Assert.Equal(0u, areas:FindAlias("stage"))
+                Assert.False(staged:Closed)
+
+                VAR reused := Workarea{}{Alias := "STAGE"}
+                Assert.True(areas:SetArea(2, reused))
+                IF selected
+                    Assert.True(areas:CloseArea(staged))
+                ELSE
+                    Assert.True(areas:CloseArea(1))
+                ENDIF
+                Assert.True(staged:Closed)
+                Assert.Equal(0u, areas:FindAlias("result"))
+                Assert.Same(reused, areas:GetRDD(2))
+            FINALLY
+                areas:CloseArea(1)
+                areas:CloseArea(2)
+                areas:CloseArea(3)
+            END TRY
+        END METHOD
+
+        [Fact];
+        [Trait("Suite", "EmbeddedSQL")];
+        PUBLIC METHOD MoveWrappedArea() AS VOID
+            VAR areas := DataSession{"move wrapped cursor"}
+            VAR previous := RuntimeState.SetDataSession(areas)
+            TRY
+                VAR driver := Workarea{}
+                driver:SetOpenInfo(XSharp.RDD.Support.DbOpenInfo{"stage.dbf", "STAGE", 2, FALSE, FALSE}, ".dbf", TRUE)
+                Assert.True(areas:SetArea(2, driver))
+                VAR wrapper := WrapperRDD{driver}
+                Assert.True(areas:MoveArea(wrapper, 1, "result"))
+                Assert.Same(wrapper, areas:GetRDD(1))
+                Assert.Equal(1u, driver:OpenInfo:Workarea)
+                Assert.Equal("RESULT", driver:OpenInfo:Alias)
+                Assert.True(areas:CloseArea(wrapper))
+                Assert.True(driver:Closed)
+            FINALLY
+                DataSession.Close(areas)
+                RuntimeState.SetDataSession(previous)
+            END TRY
         END METHOD
 
         [Fact];

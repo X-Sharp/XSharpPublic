@@ -415,7 +415,9 @@ In a VFP 9 check, a successful SELECT into a cursor left the automatically opene
 
 `CREATE CURSOR` and `SELECT` open temporary cursors exclusively, regardless of `SET EXCLUSIVE`. This includes read-only results. Changing `DBI_ISTEMPORARY` on an open table controls deletion on close and preserves its sharing mode.
 
-SQL intermediates and `SELECT` results, including read-only cursors, start in memory when their DBFVFP structure has no memo, General, Picture or Blob fields. The DBF stays in memory up to 1 MiB, including the header and end-of-file marker. Indexes use disk-based CDX files. `CREATE CURSOR` and results that replace their own source reopen a physical DBF.
+SQL intermediates and `SELECT` results, including read-only cursors, start in memory when their DBFVFP structure has no memo, General, Picture or Blob fields. The DBF stays in memory up to 1 MiB, including the header and end-of-file marker. Indexes use disk-based CDX files. `CREATE CURSOR` reopens a physical DBF.
+
+When a `SELECT` replaces its own source, it builds the result under a temporary alias in a spare work area. Once the query finishes reading the source, the open result takes its alias and work-area number without reopening the DBF.
 
 SQL and the RDD enforce read-only access to `SELECT` results unless you specify `READWRITE`. The underlying DBF and memo files remain writable. Writing directly through `DBI_FILESTREAM`, `DBI_FILEHANDLE`, `DBI_MEMOSTREAM` or `DBI_MEMOHANDLE` bypasses this protection and can corrupt the cursor.
 

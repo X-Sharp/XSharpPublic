@@ -32,7 +32,8 @@ FUNCTION StreamingProjectionBenchmark(warmups AS INT, iterations AS INT) AS VOID
         "StreamResult", warmups, iterations, { => VerifyStreamingProjection(20000) }, FALSE)
     RETURN
 
-FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT, iterations AS INT, readOnlyResult := FALSE AS LOGIC) AS VOID
+FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT, iterations AS INT, ;
+        readOnlyResult := FALSE AS LOGIC, selfReplacing := FALSE AS LOGIC) AS VOID
     // At 256 bytes per record, 4094 rows plus the DBF header fit in 1 MiB and 4095 spill.
     CREATE CURSOR temp_input (Id I, Label C(251))
     FOR VAR n := 1 TO rows
@@ -42,6 +43,20 @@ FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT,
     NEXT
     DbGoTop()
     VAR source := IIF(derived, "(SELECT Id, Label FROM temp_input) d", "temp_input")
+    LOCAL prepare := NULL AS Func<LOGIC, Action>
+    IF selfReplacing
+        source := "TempResult"
+        // Each sample closes its result. Recreate the source outside the timed query.
+        prepare := { disabled =>
+            SELECT Id, Label FROM temp_input INTO CURSOR TempResult READWRITE
+            VAR area := VoDbGetSelect()
+            RETURN { =>
+                IF VoDbGetSelect() != area
+                    THROW Exception{"Result cursor changed work area"}
+                ENDIF
+            }
+        }
+    ENDIF
     VAR query := "SELECT Id, Label FROM " + source + " INTO CURSOR TempResult" + IIF(readOnlyResult, "", " READWRITE")
     VAR fileBacked := FALSE
     ReportBenchmark(query, "TempResult", warmups, iterations, { =>
@@ -50,7 +65,7 @@ FUNCTION TemporaryCursorBenchmark(rows AS INT, derived AS LOGIC, warmups AS INT,
             THROW Exception{"Unexpected result cursor access mode"}
         ENDIF
         fileBacked := System.IO.File.Exists((STRING)DbInfo(DBI_FULLPATH))
-    }, FALSE)
+    }, FALSE, prepare)
     Console.WriteLine(i"  {rows} rows, result DBF on disk = {fileBacked}")
     RETURN
 

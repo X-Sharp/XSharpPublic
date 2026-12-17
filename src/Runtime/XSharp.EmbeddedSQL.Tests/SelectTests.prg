@@ -920,6 +920,8 @@ FUNCTION TestImplicitSelectReplacement() AS VOID
     SELECT Id + 1 AS NextId FROM Query
     CheckImplicitSelectResult(1)
     Xunit.Assert.Equal(oldArea, VoDbGetSelect())
+    Xunit.Assert.False(System.IO.File.Exists(DBF()))
+    Xunit.Assert.Equal("NEXTID", FieldName(1))
     Xunit.Assert.Equal(8, (INT)FieldGet(1))
 
     SELECT implicit_src
@@ -5338,7 +5340,7 @@ FUNCTION TestVfp9SelectCoreAndClauses() AS VOID
         SELECT l.Id, l.Id * 10 AS Scaled FROM v9_left l ORDER BY Scaled ASC INTO CURSOR v9_ord_alias
         VerifyTable(3, "Non-aggregate ORDER BY alias should sort by projected column", TRUE, {{1, 10}, {2, 20}, {3, 30}})
 
-        // 2. Self-replacing cursor, work-area preservation on read-only reopen, and DBI_ISTEMPORARY cleanup.
+        // 2. Self-replacing cursor, work-area preservation and DBI_ISTEMPORARY cleanup.
         CREATE CURSOR v9_self (Id I, Name C(10))
         INSERT INTO v9_self VALUES (1, "One")
         INSERT INTO v9_self VALUES (2, "Two")

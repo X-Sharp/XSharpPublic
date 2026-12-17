@@ -1113,7 +1113,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 NotInDialect(context, "Xbase++ METHOD Syntax");
             }
-            CheckExpressionBodyStatements(context.Sig.ExpressionBody, context.Statements);
+            var (expressionBody, statements) = XSharpTreeTransformationRT.XppMethodBody(context);
+            CheckExpressionBodyStatements(expressionBody, statements);
         }
         public override void ExitXppinlineMethod([NotNull] XSharpParser.XppinlineMethodContext context)
         {
@@ -1121,7 +1122,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 NotInDialect(context, "Xbase++ METHOD Syntax");
             }
-            CheckExpressionBodyStatements(context.Sig.ExpressionBody, context.Statements);
+            var (expressionBody, statements) = XSharpTreeTransformationRT.XppMethodBody(context);
+            CheckExpressionBodyStatements(expressionBody, statements);
         }
 
         public override void ExitXppdeclareMethod([NotNull] XSharpParser.XppdeclareMethodContext context)

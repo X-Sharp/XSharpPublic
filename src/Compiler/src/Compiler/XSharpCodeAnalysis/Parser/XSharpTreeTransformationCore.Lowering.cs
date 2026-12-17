@@ -1544,6 +1544,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 XS.XppClassVarsSyntax xv => xv.Modifiers,
                 XS.XppMethodDeclarationSyntax xd => xd.Modifiers,
                 XS.XppPropertyDeclarationSyntax xp => xp.Modifiers,
+                XS.XppInlineMethodSyntax xi => xi.Modifiers,
+                XS.XppMethodSyntax xm => xm.Modifiers,
                 _ => throw new InvalidOperationException("no modifiers in " + node.GetType().Name),
             };
             var tokens = new List<IToken>(modifiers.Count);

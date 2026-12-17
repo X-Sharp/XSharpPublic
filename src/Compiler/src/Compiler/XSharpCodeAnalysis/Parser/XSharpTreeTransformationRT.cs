@@ -1529,13 +1529,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     typeId = clsc.ClassId.Get<SyntaxToken>();
                 }
             }
-            else if (context is XP.XppmethodContext)
+            else if (context is XP.XppmethodContext clsm)
             {
-                var clsm = context as XP.XppmethodContext;
-                if (clsm.ClassId != null)
+                var classId = XppmethodParts(clsm).ClassId;
+                if (classId != null)
                 {
                     // Method Init Class Foo
-                    typeId = clsm.ClassId.Get<SyntaxToken>();
+                    typeId = classId.Get<SyntaxToken>();
                 }
             }
 

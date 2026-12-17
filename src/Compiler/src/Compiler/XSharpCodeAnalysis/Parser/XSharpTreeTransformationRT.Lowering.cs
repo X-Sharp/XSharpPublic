@@ -763,14 +763,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         /// <summary>The ACCESS and ASSIGN tokens of an <c>xppaccessors</c> context: from the node or the context.</summary>
         internal static IList<IToken> XppAccessorTokens(XP.XppaccessorsContext context)
         {
-            var o = context.XsOrigin;
+            var o = context?.XsOrigin;
             if (o == null)
             {
-                return context._Tokens;
+                return context?._Tokens;
             }
             var accessors = o.Red<Microsoft.CodeAnalysis.SyntaxNode>() switch
             {
                 XS.XppPropertyDeclarationSyntax p => p.Accessors,
+                XS.XppInlineMethodSyntax im => im.Accessors,
+                XS.XppMethodSyntax m => m.Accessors,
                 var n => throw new System.InvalidOperationException("no accessors in " + n.GetType().Name),
             };
             var tokens = new List<IToken>(accessors.Count);
@@ -901,6 +903,67 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 o.Token(p.VarKeyword) != null ? o.Context<XP.IdentifierContext>(p.VarName) : null,
                 o.Token(p.AsKeyword) != null ? o.Context<XP.DatatypeContext>(p.Type) : null,
                 o.Context<XP.EosContext>(p.Eos));
+        }
+
+        /// <summary>The parts of an XBase++ METHOD implementation (<see cref="MemberParts"/>, with the class name before the colon), from the node or the context.</summary>
+        protected static MemberParts XppmethodParts(XP.XppmethodContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return MemberParts.Of(context);
+            }
+            var m = o.Red<XS.XppMethodSyntax>();
+            var parts = new MemberParts
+            {
+                Keyword = o.Token(m.Keyword),
+                Attributes = o.Attributes<XP.AttributesContext>(m.AttributeLists),
+                End = o.Context<XP.EosContext>(m.Eos),
+                StmtBlk = o.Context<XP.StatementBlockContext>(m.Body),
+                ClassId = o.Token(m.ClassName) != null ? o.Context<XP.IdentifierContext>(m.ClassName) : null,
+            };
+            if (m.Modifiers.Count > 0)
+            {
+                parts.Modifiers = o.Own<XP.XppmemberModifiersContext>(XsRole.Modifiers);
+                parts.ModifierTokens = ModifierTokens(o);
+            }
+            return WithSignature(parts, o);
+        }
+
+        /// <summary>The parts of an XBase++ INLINE METHOD (<see cref="MemberParts"/>, the keyword is INLINE), from the node or the context.</summary>
+        protected static MemberParts XppinlineMethodParts(XP.XppinlineMethodContext context)
+        {
+            var o = context.XsOrigin;
+            if (o == null)
+            {
+                return MemberParts.Of(context);
+            }
+            var m = o.Red<XS.XppInlineMethodSyntax>();
+            var parts = new MemberParts
+            {
+                Keyword = o.Token(m.InlineKeyword),
+                Attributes = o.Attributes<XP.AttributesContext>(m.AttributeLists),
+                End = o.Context<XP.EosContext>(m.Eos),
+                StmtBlk = o.Context<XP.StatementBlockContext>(m.Body),
+            };
+            if (m.Modifiers.Count > 0)
+            {
+                parts.Modifiers = o.Own<XP.XppmemberModifiersContext>(XsRole.Modifiers);
+                parts.ModifierTokens = ModifierTokens(o);
+            }
+            return WithSignature(parts, o);
+        }
+
+        /// <summary>The expression body (null without one) and the statement block of an XBase++ METHOD or INLINE METHOD.</summary>
+        internal static (XP.ExpressionContext ExpressionBody, XP.StatementBlockContext Statements) XppMethodBody(XSharpParserRuleContext context)
+        {
+            var parts = context switch
+            {
+                XP.XppmethodContext m => XppmethodParts(m),
+                XP.XppinlineMethodContext im => XppinlineMethodParts(im),
+                _ => throw new System.InvalidOperationException("no XBase++ method: " + context.GetType().Name),
+            };
+            return (parts.ExpressionBody, parts.StmtBlk);
         }
 
         #endregion

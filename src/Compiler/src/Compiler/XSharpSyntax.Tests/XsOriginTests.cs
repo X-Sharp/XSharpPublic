@@ -774,6 +774,55 @@ namespace XSharp.Syntax.Tests
             Assert.NotNull(props[0].VarName);
         }
 
+        [Fact]
+        public void XppMethods_Parts()
+        {
+            var tree = Bridge("CLASS Shape\r\nEXPORTED:\r\n" +
+                "INLINE METHOD Init(n)\r\nRETURN SELF\r\n" +
+                "INLINE ACCESS ASSIGN CLASS METHOD Size(n) AS INT\r\nRETURN 1\r\n" +
+                "METHOD Area\r\nMETHOD Arrow\r\n" +
+                "ENDCLASS\r\n" +
+                "METHOD Shape:Area()\r\nRETURN 1\r\n" +
+                "ACCESS CLASS METHOD Typed(n AS INT) AS INT STRICT\r\nRETURN n\r\n" +
+                "METHOD Shape:Arrow() => 42\r\n", "XPP");
+            var inlines = All<XP.XppinlineMethodContext>(tree).ToList();
+            Assert.Equal(2, inlines.Count);
+            foreach (var m in inlines)
+            {
+                Assert.Same(m, ((XP.XppclsinlinemethodContext)m.Parent).XsOrigin!.Own<XP.XppinlineMethodContext>(XsRole.Node));
+                Assert.Same(m.Sig, m.XsOrigin!.Own<XP.SignatureContext>(XsRole.Signature));
+                Assert.Same(m.Modifiers, m.Modifiers == null ? null : m.XsOrigin.Own<XP.XppmemberModifiersContext>(XsRole.Modifiers));
+                Assert.Equal(m.Accessors?._Tokens, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppAccessorTokens(m.Accessors));
+                if (m.Modifiers != null)
+                {
+                    Assert.Equal(m.Modifiers._Tokens, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppModifierTokens(m.Modifiers, null));
+                }
+                var (expressionBody, statements) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppMethodBody(m);
+                Assert.Same(m.Sig.ExpressionBody, expressionBody);
+                Assert.Same(m.StmtBlk, statements);
+            }
+            Assert.NotNull(inlines[1].Accessors);
+            var methods = All<XP.XppmethodContext>(tree).ToList();
+            Assert.Equal(3, methods.Count);
+            foreach (var m in methods)
+            {
+                Assert.Same(m.Sig, m.XsOrigin!.Own<XP.SignatureContext>(XsRole.Signature));
+                Assert.Equal(m.Accessors?._Tokens, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppAccessorTokens(m.Accessors));
+                if (m.Modifiers != null)
+                {
+                    Assert.Same(m.Modifiers, m.XsOrigin.Own<XP.XppmemberModifiersContext>(XsRole.Modifiers));
+                    Assert.Equal(m.Modifiers._Tokens, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppModifierTokens(m.Modifiers, null));
+                }
+                var (expressionBody, statements) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.XppMethodBody(m);
+                Assert.Same(m.Sig.ExpressionBody, expressionBody);
+                Assert.Same(m.StmtBlk, statements);
+            }
+            Assert.NotNull(methods[0].ClassId);
+            Assert.Null(methods[1].ClassId);
+            Assert.NotNull(methods[1].Sig.CallingConvention);
+            Assert.NotNull(methods[2].Sig.ExpressionBody);
+        }
+
         private static void AssertMemvar(XP.MemvarContext v)
         {
             Assert.NotNull(v.XsOrigin);

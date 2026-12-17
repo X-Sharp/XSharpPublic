@@ -773,23 +773,24 @@ namespace XSharp.Syntax.Bridge
                     {
                         // xppinlineMethod: Attributes=attributes? I=INLINE Accessors=xppaccessors? Modifiers=xppmemberModifiers? METHOD Sig=signature
                         //   end=eos StmtBlk=statementBlock (END METHOD eos)?
-                        var ctx = Enter<XP.XppclsinlinemethodContext>(parent);
-                        var m = Enter<XP.XppinlineMethodContext>(ctx);
+                        int at = _pos;
+                        var ctx = Origin(Enter<XP.XppclsinlinemethodContext>(parent), im, at);
+                        var m = Child(Origin(Enter<XP.XppinlineMethodContext>(ctx), im, at), im, at);
                         m.Attributes = Attributes(m, im.AttributeLists);
                         m.I = Match(m, im.InlineKeyword);
                         if (im.Accessors.Count > 0)
                         {
-                            m.Accessors = TokenSet<XP.XppaccessorsContext>(m, im.Accessors);
+                            m.Accessors = Origin(TokenSet<XP.XppaccessorsContext>(m, im.Accessors), im, at);
                         }
                         if (im.Modifiers.Count > 0)
                         {
-                            m.Modifiers = TokenSet<XP.XppmemberModifiersContext>(m, im.Modifiers);
+                            m.Modifiers = Child(Origin(TokenSet<XP.XppmemberModifiersContext>(m, im.Modifiers), im, at), im, at, XsRole.Modifiers);
                         }
                         Match(m, im.Keyword);
-                        m.Sig = Signature(m, im.Identifier, im.TypeParameterList, im.ParameterList, im.AsKeyword, im.ReturnType, im.ConstraintClauses, im.CallingConvention,
-                            im.ExpressionBody);
-                        m.end = Eos(m, im.Eos);
-                        m.StmtBlk = StatementBlock(m, im.Body);
+                        m.Sig = Child(Origin(Signature(m, im.Identifier, im.TypeParameterList, im.ParameterList, im.AsKeyword, im.ReturnType, im.ConstraintClauses,
+                            im.CallingConvention, im.ExpressionBody), im, at), im, at, XsRole.Signature);
+                        m.end = ChildEos(m, im.Eos);
+                        m.StmtBlk = ChildBlock(m, im.Body);
                         if (im.End != null)
                         {
                             Match(m, im.End.EndKeyword);
@@ -943,25 +944,31 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private void XppMethod(ParserRuleContext parent, XppMethodSyntax m)
         {
-            var ctx = Enter<XP.XppmethodContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.XppmethodContext>(parent), m, at), m, at);
             ctx.Attributes = Attributes(ctx, m.AttributeLists);
             if (m.Accessors.Count > 0)
             {
-                ctx.Accessors = TokenSet<XP.XppaccessorsContext>(ctx, m.Accessors);
+                ctx.Accessors = Origin(TokenSet<XP.XppaccessorsContext>(ctx, m.Accessors), m, at);
             }
             if (m.Modifiers.Count > 0)
             {
-                ctx.Modifiers = TokenSet<XP.XppmemberModifiersContext>(ctx, m.Modifiers);
+                ctx.Modifiers = Child(Origin(TokenSet<XP.XppmemberModifiersContext>(ctx, m.Modifiers), m, at), m, at, XsRole.Modifiers);
             }
             ctx.M = Match(ctx, m.Keyword);
             if (Present(m.ClassName))
             {
-                ctx.ClassId = Identifier(ctx, m.ClassName);
+                ctx.ClassId = ChildIdentifier(ctx, m.ClassName);
                 Match(ctx, m.ClassColon);
             }
-            ctx.Sig = Signature(ctx, m.Identifier, m.TypeParameterList, m.ParameterList, m.AsKeyword, m.ReturnType, m.ConstraintClauses, m.CallingConvention, m.ExpressionBody);
-            ctx.end = Eos(ctx, m.Eos);
-            ctx.StmtBlk = StatementBlock(ctx, m.Body);
+            ctx.Sig = Child(Origin(Signature(ctx, m.Identifier, m.TypeParameterList, m.ParameterList, m.AsKeyword, m.ReturnType, m.ConstraintClauses, m.CallingConvention, m.ExpressionBody),
+                m, at), m, at, XsRole.Signature);
+            if (ctx.Sig.CallingConvention != null)
+            {
+                Origin(ctx.Sig.CallingConvention, m, at);
+            }
+            ctx.end = ChildEos(ctx, m.Eos);
+            ctx.StmtBlk = ChildBlock(ctx, m.Body);
             if (m.End != null)
             {
                 Match(ctx, m.End.EndKeyword);

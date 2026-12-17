@@ -6338,6 +6338,35 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 return parts.WithSignature(context.Sig);
             }
 
+            internal static MemberParts Of(XP.XppmethodContext context)
+            {
+                var parts = new MemberParts
+                {
+                    Keyword = context.M,
+                    Attributes = context.Attributes,
+                    Modifiers = context.Modifiers,
+                    ModifierTokens = context.Modifiers?._Tokens,
+                    End = context.end,
+                    StmtBlk = context.StmtBlk,
+                    ClassId = context.ClassId,
+                };
+                return parts.WithSignature(context.Sig);
+            }
+
+            internal static MemberParts Of(XP.XppinlineMethodContext context)
+            {
+                var parts = new MemberParts
+                {
+                    Keyword = context.I,
+                    Attributes = context.Attributes,
+                    Modifiers = context.Modifiers,
+                    ModifierTokens = context.Modifiers?._Tokens,
+                    End = context.end,
+                    StmtBlk = context.StmtBlk,
+                };
+                return parts.WithSignature(context.Sig);
+            }
+
             internal static MemberParts Of(XP.ConstructorContext context) => new MemberParts
             {
                 Keyword = context.c1,

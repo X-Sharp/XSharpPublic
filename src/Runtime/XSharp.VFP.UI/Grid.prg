@@ -255,6 +255,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
             END WHILE
 
             PROTECTED _currentSource	AS VFPDbDataSource
+        INTERNAL _rowCondition     AS CODEBLOCK  // BROWSE FOR, set before RecordSource
         PRIVATE _inRefreshRows     AS LOGIC      // .T. while the visible records are read again
         PROTECTED _nameOfTable		AS STRING
         PROTECTED _bindingSource	AS System.Windows.Forms.BindingSource
@@ -292,6 +293,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
                     IF SELF:_currentSource != NULL
                         SELF:_currentSource:ShowDeleted := SELF:_showDeleted
                         SELF:_currentSource:ShowRecno := FALSE
+                        SELF:_currentSource:RowCondition := SELF:_rowCondition
                         DbSelectArea( current )
                         SELF:_bindingSource := System.Windows.Forms.BindingSource{}
                         SELF:_bindingSource:DataSource := SELF:_currentSource
@@ -392,7 +394,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
         // Returns a pixel width appropriate for the VFP field type + declared length.
         // DBS_LEN is a binary storage size for I/B/T/Y/D/L/M, not a display width.
-        PRIVATE STATIC METHOD _ColumnWidth( cType AS STRING, nLen AS INT ) AS INT
+        INTERNAL STATIC METHOD _ColumnWidth( cType AS STRING, nLen AS INT ) AS INT
             SWITCH cType:ToUpper()
             CASE "L"   ; RETURN 40            // Logical: .T./.F.
             CASE "D"   ; RETURN 90            // Date: MM/DD/YYYY
@@ -1089,7 +1091,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
             RETURN SUPER:ProcessDataGridViewKey( e )
         END METHOD
 
-        PRIVATE METHOD _StartNewRow() AS VOID
+        INTERNAL METHOD _StartNewRow() AS VOID
             IF SELF:_currentSource == NULL
                 RETURN
             ENDIF
@@ -1132,6 +1134,55 @@ BEGIN NAMESPACE XSharp.VFP.UI
             SELF:_pendingNewRow      := FALSE
             SELF:_pendingNewRowDirty := FALSE
         END METHOD
+
+        // ── Used by the BROWSE window ─────────────────────────────────────────
+        /// <summary>Record number of a (zero based) row, 0 when there is no such row.</summary>
+        INTERNAL METHOD _RecNoOf( nRow AS INT ) AS DWORD
+            IF SELF:_currentSource == NULL .OR. nRow < 0 .OR. nRow >= SELF:_currentSource:Count
+                RETURN 0
+            ENDIF
+            RETURN ((DbRecord) SELF:_currentSource[nRow]):RecNo
+
+        /// <summary>Row of a record, -1 when it is hidden. Also right when an index is active.</summary>
+        INTERNAL METHOD _RowOfRecord( nRecno AS DWORD ) AS INT
+            VAR nRow := IIF( SELF:_currentSource == NULL, -1, SELF:_currentSource:RowOf( nRecno ) )
+            IF nRow < 0 .OR. nRow >= SELF:Rows:Count .OR. SELF:_RecNoOf( nRow ) == nRecno
+                RETURN nRow
+            ENDIF
+            FOR nRow := 0 TO SELF:Rows:Count - 1
+                IF SELF:_RecNoOf( nRow ) == nRecno
+                    RETURN nRow
+                ENDIF
+            NEXT
+            RETURN -1
+
+        /// <summary>Evaluates a codeblock on the record of a (zero based) row. The position does not change.</summary>
+        INTERNAL METHOD _EvalOnRow( nRow AS INT, oBlock AS CODEBLOCK ) AS USUAL
+            IF SELF:_currentSource == NULL
+                RETURN NIL
+            ENDIF
+            LOCAL nSavedRecno := SELF:_currentSource:SavePosition() AS DWORD
+            LOCAL lSavedEof   := SELF:_currentSource:EoF           AS LOGIC
+            LOCAL lSavedBof   := SELF:_currentSource:BoF           AS LOGIC
+            VAR nOldArea := DbGetSelect()
+            TRY
+                DbSelectArea( SELF:_nameOfTable )
+                IF SELF:_RecNoOf( nRow ) == 0
+                    RETURN NIL
+                ENDIF
+                RETURN Eval( oBlock )
+            FINALLY
+                DbSelectArea( nOldArea )
+                SELF:_currentSource:RestorePosition( nSavedRecno, lSavedEof, lSavedBof )
+            END TRY
+
+        /// <summary>Deletes or recalls the record of a (zero based) row.</summary>
+        INTERNAL METHOD _ToggleDeleted( nRow AS INT ) AS VOID
+            IF SELF:_RecNoOf( nRow ) != 0
+                SELF:EndEdit()
+                SELF:_currentSource:RemoveAt( nRow )
+                SELF:Refresh()
+            ENDIF
 
     END CLASS
 

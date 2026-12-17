@@ -572,6 +572,19 @@ BEGIN NAMESPACE XSharp.VFP.UI
             END USING
         END METHOD
 
+        PUBLIC METHOD Browse(oSettings AS BrowseSettings) AS OBJECT
+            VAR oWindow := BrowseWindow{oSettings}
+            IF oSettings:NoWait
+                oWindow:Show()
+                oWindow:_SelectFirstRecord()
+                RETURN oWindow:Grid
+            ENDIF
+            BEGIN USING oWindow
+                oWindow:ShowDialog(System.Windows.Forms.Form.ActiveForm)
+            END USING
+            RETURN NULL
+        END METHOD
+
         PUBLIC METHOD GetCp(nCodePage AS LONG, cText AS STRING, cDialogTitle AS STRING) AS LONG
             BEGIN USING VAR oForm := CodePageForm{nCodePage, cText, cDialogTitle}
                 oForm:ShowDialog()

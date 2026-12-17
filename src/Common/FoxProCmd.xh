@@ -189,6 +189,32 @@
           [<.bin.>], [<"coll">], [<.cand.>], [<.cmp.>] ) ;; ;
        OrdCreate(<(file)>,<(ORDER)>,<(key)>,,IIF(<.u.>,.T., NIL))
 
+// BROWSE: a window with a grid on the current work area.
+// The clauses in the second group only change the look of the VFP window: they are accepted and ignored.
+// KEY, VALID, WHEN, COLOR and IN are not supported (compiler error).
+// The rule without NAME is the last one because it must be tried first: otherwise the field in
+// "BROWSE FIELDS id, name NOWAIT" is seen as the NAME clause. "FIELDS id, city NAME oGrid" is solved in
+// __FoxBrowse(). A field with the name of another clause (TITLE, LOCK..) needs its alias: FIELDS id, cust.title
+#command BROWSE [TITLE <title>] [FIELDS <flds,...>] [FOR <for>] [TIMEOUT <timeout>]                      ;
+     [<noedit:NOEDIT>] [<nomodify:NOMODIFY>] [<noappend:NOAPPEND>] [<nodelete:NODELETE>] [<nowait:NOWAIT>] ;
+     [<x01:LAST>] [<x02:NOMENU>] [<x03:NORMAL>] [<x04:NOLINK>] [<x05:NOLGRID>] [<x06:NORGRID>]             ;
+     [<x07:NOCLEAR>] [<x08:NOOPTIMIZE>] [<x09:SAVE>] [<x10:LEDIT>] [<x11:REDIT>] [<x12:LPARTITION>]        ;
+     [<x13:NOCAPTIONS>] [<x14:NOREFRESH>] [<x15:REST>]                                                     ;
+     [PREFERENCE <pref>] [PARTITION <part>] [LOCK <lock>] [FREEZE <freeze>] [WIDTH <width>]                ;
+     [WINDOW <win>] [FONT <font> [, <fsize>]] [STYLE <style>] [NAME <name>] ;
+     => [<name> := ] __FoxBrowse( <title>, {<"flds">}, <{for}>, <.noedit.> .OR. <.nomodify.>, <.noappend.>,  ;
+        <.nodelete.>, <.nowait.>, <timeout> )
+
+#command BROWSE [TITLE <title>] [FIELDS <flds,...>] [FOR <for>] [TIMEOUT <timeout>]                      ;
+     [<noedit:NOEDIT>] [<nomodify:NOMODIFY>] [<noappend:NOAPPEND>] [<nodelete:NODELETE>] [<nowait:NOWAIT>] ;
+     [<x01:LAST>] [<x02:NOMENU>] [<x03:NORMAL>] [<x04:NOLINK>] [<x05:NOLGRID>] [<x06:NORGRID>]             ;
+     [<x07:NOCLEAR>] [<x08:NOOPTIMIZE>] [<x09:SAVE>] [<x10:LEDIT>] [<x11:REDIT>] [<x12:LPARTITION>]        ;
+     [<x13:NOCAPTIONS>] [<x14:NOREFRESH>] [<x15:REST>]                                                     ;
+     [PREFERENCE <pref>] [PARTITION <part>] [LOCK <lock>] [FREEZE <freeze>] [WIDTH <width>]                ;
+     [WINDOW <win>] [FONT <font> [, <fsize>]] [STYLE <style>] ;
+     => __FoxBrowse( <title>, {<"flds">}, <{for}>, <.noedit.> .OR. <.nomodify.>, <.noappend.>,  ;
+        <.nodelete.>, <.nowait.>, <timeout> )
+
 #command DIR <*any*>       => __VfpDir( <"any"> )
 #command DIRECTORY <*any*> => __VfpDir( <"any"> )
 #command CLEAR => __VfpUnsupported(<"udc">)

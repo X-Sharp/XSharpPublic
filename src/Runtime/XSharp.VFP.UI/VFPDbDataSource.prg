@@ -51,6 +51,9 @@ PRIVATE _rowsRead          AS LOGIC
 PRIVATE _rowsSortProperty  AS System.ComponentModel.PropertyDescriptor
 PRIVATE _rowsSortDirection AS ListSortDirection
 
+/// <summary>Condition for the rows (BROWSE FOR), or NULL. The table itself has no filter.</summary>
+INTERNAL PROPERTY RowCondition AS CODEBLOCK AUTO
+
 CONSTRUCTOR(oRDD AS IRdd)
     SUPER(oRDD)
     RETURN
@@ -147,19 +150,23 @@ PRIVATE METHOD _ReadRows() AS List<DWORD>
     VAR nRecno := SELF:SavePosition()
     VAR lEof   := SELF:_oRDD:EoF
     VAR lBof   := SELF:_oRDD:BoF
+    XSharp.RuntimeState.PushCurrentWorkarea(SELF:_oRDD:Area)
     TRY
         SELF:_oRDD:GoTop()
         DO WHILE ! SELF:_oRDD:EoF
-            rows:Add(SELF:_oRDD:RecNo)
+            IF SELF:RowCondition == NULL .OR. (LOGIC) Eval(SELF:RowCondition)
+                rows:Add(SELF:_oRDD:RecNo)
+            ENDIF
             SELF:_oRDD:Skip(1)
         ENDDO
     FINALLY
+        XSharp.RuntimeState.PopCurrentWorkarea()
         SELF:RestorePosition(nRecno, lEof, lBof)
     END TRY
     RETURN rows
 
 PRIVATE METHOD _CanHideRecords() AS LOGIC
-    IF XSharp.RuntimeState.Deleted
+    IF XSharp.RuntimeState.Deleted .OR. SELF:RowCondition != NULL
         RETURN TRUE
     ENDIF
     IF SELF:_oRDD IS Workarea VAR oArea

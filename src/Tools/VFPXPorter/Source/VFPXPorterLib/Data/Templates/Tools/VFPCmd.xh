@@ -85,6 +85,10 @@
 <(param1)>  := <VarValue>    ;
 [; <(paramn)> := <VarValue> ]
 
+// STORE <value> TO (<cName>): a name expression, evaluated at run time like in VFP ("THIS."+cProp, a variable name).
+// Must come after the rule above, so that it is tried first (#xcommand: a #command with ( ) does not match).
+#xcommand STORE <VarValue> TO ( <name> ) => __FoxStoreTo( <name>, <VarValue> )
+
 #command ENDTRY => END TRY
 #command ENDPROC => END PROC
 #command ENDWITH => END WITH

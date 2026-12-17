@@ -285,6 +285,38 @@ function __FoxIndexMember(uValue as usual, cName as string, args as usual[]) as 
     oError:FuncSym := cName
     throw oError
 
+/// <summary>
+/// STORE uValue TO (cName): cName is a VFP name expression, evaluated at run time, like in VFP:
+/// a variable ("lnTotal", "m.lnTotal": LOCAL, PRIVATE or PUBLIC, created when it does not exist)
+/// or an object property ("THIS.nValue", "loObj.oChild.cName").
+/// The caller's LOCALs and THIS are visible because of the NeedsAccessToLocals attribute (/memvar).
+/// </summary>
+/// <exclude />
+[NeedsAccessToLocals(TRUE)];
+FUNCTION __FoxStoreTo(cName AS STRING, uValue AS USUAL) AS USUAL
+    LOCAL aParts AS STRING[]
+    LOCAL nFirst AS LONG
+    aParts := cName:Trim():Split(<CHAR>{c'.'})
+    nFirst := 1
+    IF aParts:Length > 1 .AND. String.Compare(aParts[1]:Trim(), "M", StringComparison.OrdinalIgnoreCase) == 0
+        nFirst := 2         // m.lnTotal
+    ENDIF
+    IF aParts:Length == nFirst
+        XSharp.MemVar.Put(aParts[nFirst]:Trim(), uValue)
+        RETURN uValue
+    ENDIF
+    // object path: resolve the owner, then assign its property
+    LOCAL uOwner AS USUAL
+    LOCAL cPart := aParts[nFirst]:Trim() AS STRING
+    IF ! XSharp.MemVar.TryGet(cPart, OUT uOwner)
+        THROW Error{EG_NOVAR, nameof(cName), ErrString(EG_NOVAR) + ": " + cPart}
+    ENDIF
+    FOR VAR nPart := nFirst + 1 TO aParts:Length - 1
+        uOwner := IVarGet(uOwner, aParts[nPart]:Trim())
+    NEXT
+    IVarPut(uOwner, aParts[aParts:Length]:Trim(), uValue)
+    RETURN uValue
+
 FUNCTION __VarGetOrCreateFoxArray(cName as STRING) as USUAL
     local uResult := XSharp.MemVar.GetSafe(cName) as usual
     if IsNil(uResult)

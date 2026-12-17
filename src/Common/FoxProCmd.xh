@@ -404,6 +404,12 @@
 
 // Multiple record operations with IN Clause. Commands without are defined in DBCMD.XH
 
+// REPLACE <field> WITH <value> ADDITIVE: ADDITIVE may follow the value of each field,
+// REPLACE f1 WITH x ADDITIVE, f2 WITH y. The preprocessor cannot have an optional
+// ADDITIVE inside the repeated clause of a rule, so the value is marked here, before the
+// REPLACE rules are tried, and __VfpFieldSet appends it to a memo field.
+#translate WITH <value> ADDITIVE => WITH __VfpAdditive(<value>)
+
 #command REPLACE <(f1)> WITH <x1> [, <(fn)> WITH <xn>]                  ;
          [FOR <lfor>]                                                   ;
          [WHILE <lwhile>]                                               ;
@@ -428,9 +434,7 @@
 #command COPY MEMO <field> TO <(file)> [<add:ADDITIVE>] AS <nCP>  ;
         => DbCopyMemo( <"field">, <(file)>, <.add.>, <nCP> )
 
-// Scoped REPLACE — without IN clause
-// Note: no nested optional ADDITIVE inside the repeated clause: the preprocessor
-// drops the whole output repetition when the nested marker has no matches
+// Scoped REPLACE — without IN clause (ADDITIVE: see the #translate above)
 #command REPLACE <(f1)> WITH <x1> [, <(fn)> WITH <xn>]                        ;
            [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
            [<REST:REST>] [<noopt:NOOPTIMIZE>] [all]                           ;
@@ -439,24 +443,9 @@
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              ); _TALLY := RuntimeState.Tally
 
-// Scoped REPLACE, single field with ADDITIVE — without IN clause
-#command REPLACE <(f1)> WITH <x1> ADDITIVE                                    ;
-           [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
-           [<REST:REST>] [<noopt:NOOPTIMIZE>] [ALL]                           ;
-        => DbEval(                                                             ;
-               {|| __VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <x1>) }) }, ;
-               <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
-             ); _TALLY := RuntimeState.Tally
-
 // Single record REPLACE — no scope clauses: current record only (VFP default)
-// Note: no nested optional ADDITIVE inside the repeated clause: the preprocessor
-// drops the whole output repetition when the nested marker has no matches
 #command REPLACE <(f1)> WITH <v1> [, <(fn)> WITH <vN>]                     ;
       => __VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]}); _TALLY := 1
-
-// Single record, single field with ADDITIVE — current record only
-#command REPLACE <(f1)> WITH <v1> ADDITIVE                                 ;
-      => __VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <v1>)}); _TALLY := 1
 
 // Scoped REPLACE IN workarea
 #command REPLACE <(f1)> WITH <x1> [, <(fn)> WITH <xn>]                        ;
@@ -464,15 +453,6 @@
            [<REST:REST>] IN <(a)> [<noopt:NOOPTIMIZE>] [ALL]                ;
         => (<(a)>)->(DbEval(                                              ;
                {|| __VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <x1>) [, __VfpFieldSet(<(fn)>, <xn>)] }) }, ;
-               <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
-             )); _TALLY := RuntimeState.Tally
-
-// Scoped REPLACE, single field with ADDITIVE, IN workarea
-#command REPLACE <(f1)> WITH <x1> ADDITIVE                                    ;
-           [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
-           [<REST:REST>] IN <(a)> [<noopt:NOOPTIMIZE>] [all]                ;
-        => (<(a)>)->(DbEval(                                              ;
-               {|| __VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <x1>) }) }, ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              )); _TALLY := RuntimeState.Tally
 
@@ -571,10 +551,6 @@
 // Single record REPLACE IN workarea — current record only (VFP default)
 #command REPLACE <(f1)> WITH <v1> [, <(fn)> WITH <vN>] IN <(a)>            ;
       => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]})); _TALLY := 1
-
-// Single record, single field with ADDITIVE, IN workarea — current record only
-#command REPLACE <(f1)> WITH <v1> ADDITIVE IN <(a)>                        ;
-      => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <v1>)})); _TALLY := 1
 
 #command DELETE IN <(a)> => (<(a)>)->(__VfpDeleteRecord())
 #command DELETE => __VfpDeleteRecord()

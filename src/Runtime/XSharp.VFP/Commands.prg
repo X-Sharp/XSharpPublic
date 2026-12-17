@@ -573,11 +573,31 @@ FUNCTION __VfpFieldSet(cField AS STRING, uValue AS USUAL) AS USUAL
 FUNCTION __VfpFieldSetAdd(cField AS STRING, uValue AS USUAL) AS USUAL
     RETURN ReplaceHelpers.FieldSet(cField, uValue, TRUE)
 
+/// <exclude/>
+/// <summary>
+/// Marks the value of a REPLACE clause with ADDITIVE: REPLACE f1 WITH x ADDITIVE, f2 WITH y.
+/// FoxProCmd.xh writes the clause as f1 WITH __VfpAdditive(x), and __VfpFieldSet appends the value to the field.
+/// </summary>
+FUNCTION __VfpAdditive(uValue AS USUAL) AS USUAL
+    RETURN VfpAdditiveValue{uValue}
+
+/// The value of a REPLACE clause with ADDITIVE, see __VfpAdditive()
+INTERNAL SEALED CLASS VfpAdditiveValue
+    INTERNAL PROPERTY Value AS USUAL AUTO GET
+    INTERNAL CONSTRUCTOR(uValue AS USUAL)
+        SELF:Value := uValue
+    END CONSTRUCTOR
+END CLASS
+
 // REPLACE accepts a field with an alias (alias.field or alias->field).
 // The scope is checked in the selected work area, and the value goes to the
 // current record of the work area of the alias, like in VFP
 INTERNAL STATIC CLASS ReplaceHelpers
     INTERNAL STATIC METHOD FieldSet(cField AS STRING, uValue AS USUAL, lAdditive AS LOGIC) AS USUAL
+        IF uValue:IsObject .AND. (OBJECT) uValue IS VfpAdditiveValue VAR oAdditive
+            uValue    := oAdditive:Value
+            lAdditive := TRUE
+        ENDIF
         LOCAL nPos := cField:IndexOf("->") AS INT
         LOCAL nLen := 2 AS INT
         IF nPos < 0

@@ -347,6 +347,34 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.Equal(100U, ALen(arr,0))
             Assert.Equal(100U, ALen(arr,1))
             Assert.Equal(0U,   ALen(arr,2))
+
+        // DIMENSION with sizes that are not DWORD: INT, a function returning LONG, FLOAT, USUAL.
+        // Decimals are truncated, like in VFP (DIMENSION a[2.7] gives 2 elements).
+        [Fact, Trait("Category", "FoxArray")];
+		METHOD DimensionSizeTypesTests() AS VOID
+            LOCAL ARRAY arr (1)
+            LOCAL nRows := 3 AS INT
+            LOCAL nCols := 2 AS INT
+            LOCAL fSize := 2.7 AS FLOAT
+            LOCAL uSize := 4 AS USUAL
+            DIMENSION arr(nRows)
+            Assert.Equal(3U, ALen(arr,0))
+            DIMENSION arr(nRows, nCols)
+            Assert.Equal(3U, ALen(arr,1))
+            Assert.Equal(2U, ALen(arr,2))
+            DIMENSION arr(GetLong())
+            Assert.Equal(5U, ALen(arr,0))
+            DIMENSION arr(fSize)
+            Assert.Equal(2U, ALen(arr,0))
+            DIMENSION arr(uSize, nCols)
+            Assert.Equal(4U, ALen(arr,1))
+            Assert.Equal(2U, ALen(arr,2))
+            arr[4,2] := "kept"
+            DIMENSION arr(uSize, 2)
+            Assert.Equal("kept", arr[4,2])
+
+        STATIC METHOD GetLong() AS LONG
+            RETURN 5
     END CLASS
 
     CLASS ALinesTests

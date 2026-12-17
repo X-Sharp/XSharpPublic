@@ -1,4 +1,4 @@
-USING XSharp.TestSupport
+﻿USING XSharp.TestSupport
 // VfpCompatTests.prg
 //
 // xUnit tests for the VfpCompat*Tests scenarios: SQL commands and syntax that
@@ -527,6 +527,16 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     END CLASS
 
     PUBLIC CLASS VfpCompatSyntaxTests
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD KeywordColumns(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestVfpCompatKeywordColumns() }, disableOptimizations)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD KeywordWrites(disableOptimizations AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ => TestVfpCompatKeywordWrites() }, disableOptimizations)
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD InsertWithoutColumnList(disableOptimizations AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ => TestVfpCompatInsertWithoutColumnList() }, disableOptimizations)

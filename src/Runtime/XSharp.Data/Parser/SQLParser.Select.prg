@@ -227,20 +227,31 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN TRUE
 
+    PRIVATE METHOD IsIntoTarget(offset AS INT) AS LOGIC
+        VAR target := SELF:Lt(offset)
+        RETURN target != NULL .AND. (target:Type == XTokenType.CURSOR .OR. target:Type == XTokenType.TABLE .OR. ;
+            SELF:IdentifierTokenType(offset, XTokenType.ARRAY, XTokenType.DBF) != XTokenType.UNRECOGNIZED)
+
+    PRIVATE METHOD TryPromotePredicateAlias() AS LOGIC
+        SWITCH SELF:La1
+        CASE XTokenType.IS
+        CASE XTokenType.IN
+        CASE XTokenType.LIKE
+            IF SELF:La2 == XTokenType.COMMA .OR. (SELF:La2 == XTokenType.INTO .AND. SELF:IsIntoTarget(3)) .OR. ;
+               (SELF:La2 == XTokenType.FROM .AND. (SELF:La3 == XTokenType.ID .OR. ;
+                SELF:La3 == XTokenType.LPAREN .OR. SELF:La3 == XTokenType.STRING_CONST))
+                RETURN SELF:TryPromoteIdentifier()
+            ENDIF
+        END SWITCH
+        RETURN FALSE
+
     PRIVATE METHOD ParseSelectList(stmt AS FoxSelectContext) AS LOGIC
-        IF SELF:Matches(XTokenType.INTO)
-            SELF:SetError("Expected SELECT projection before INTO", SELF:Lt1)
+        // After a comma even FROM and UNION can be field names.
+        IF SELF:La1 == XTokenType.FROM .OR. SELF:La1 == XTokenType.UNION
+            SELF:SetError("Expected SELECT projection")
             RETURN FALSE
         ENDIF
-        IF SELF:Matches(XTokenType.TO)
-            RETURN SELF:RejectUnsupportedSelectOutputOption()
-        ENDIF
-        DO WHILE !SELF:Eos() .AND. !SELF:Matches(XTokenType.FROM) .AND. ;
-                 !SELF:Matches(XTokenType.INTO) .AND. !SELF:Matches(XTokenType.TO) .AND. ;
-                 !SELF:Matches(XTokenType.UNION) .AND. ;
-                 !SELF:Matches(XTokenType.ORDER) .AND. !SELF:Matches(XTokenType.GROUP) .AND. ;
-                 !SELF:Matches(XTokenType.HAVING) .AND. !SELF:Matches(XTokenType.WHERE) .AND. ;
-                 !SELF:Matches(XTokenType.RPAREN)
+        REPEAT
             LOCAL expression AS SqlExpressionContext
             LOCAL aliasName := NULL AS STRING
             LOCAL isWildcard := FALSE AS LOGIC
@@ -256,32 +267,27 @@ PARTIAL CLASS SQLParser
                 expression := SqlWildcardExpressionContext{} { Table := wildcardTable }
                 isWildcard := TRUE
             ELSE
-                expression := SELF:ParseExpressionContext()
+                TRY
+                    SELF:_parsingProjection := TRUE
+                    expression := SELF:ParseExpressionContext()
+                FINALLY
+                    SELF:_parsingProjection := FALSE
+                END TRY
             ENDIF
 
             IF SELF:Expect(XTokenType.AS)
-                IF !SELF:ParseIdentifierName(OUT aliasName)
+                IF !SELF:ParseIdentifierName(OUT aliasName, TRUE)
                     SELF:SetError("Expected column alias after AS", SELF:Lt1)
                     RETURN FALSE
                 ENDIF
-            ELSEIF !isWildcard .AND. SELF:Matches(XTokenType.ID) .AND. !SELF:Matches(XTokenType.COMMA) .AND. ;
-                   !SELF:Matches(XTokenType.FROM) .AND. SELF:MatchUnsupportedSelectDisplayOption(1) == XTokenType.UNRECOGNIZED
+            ELSEIF !isWildcard .AND. SELF:TryBareColumnName() .AND. ;
+                   SELF:MatchUnsupportedSelectDisplayOption(1) == XTokenType.UNRECOGNIZED
                 aliasName := SELF:ConsumeAndGetText()
             ENDIF
 
             stmt:SelectList:Add(expression)
             stmt:FieldSelectionList:Add(SqlFieldSelectionContext{} { Expression := expression, Alias := aliasName })
-            IF !SELF:Expect(XTokenType.COMMA)
-                EXIT
-            ENDIF
-            IF SELF:Matches(XTokenType.INTO)
-                SELF:SetError("Expected SELECT projection after comma", SELF:Lt1)
-                RETURN FALSE
-            ENDIF
-            IF SELF:Matches(XTokenType.TO)
-                RETURN SELF:RejectUnsupportedSelectOutputOption()
-            ENDIF
-        ENDDO
+        UNTIL !SELF:Expect(XTokenType.COMMA)
         RETURN TRUE
 
     PRIVATE METHOD ParseSelectPostFromClauses(stmt AS FoxSelectContext, flexibleInto AS LOGIC) AS LOGIC

@@ -255,6 +255,114 @@ FUNCTION ParserHasTokenType(tokens AS IList<XToken>, text AS STRING, tokenType A
     NEXT
     RETURN FALSE
 
+FUNCTION TestSqlKeywordColumns() AS VOID
+    // VFP 9.0.7423 accepts every keyword after a qualifier or AS, but reserves
+    // different words at the start of a projection, assignment or declaration.
+    VAR requiresQualifier := HashSet<XTokenType>{} {XTokenType.ORDER, XTokenType.GROUP, XTokenType.FROM, XTokenType.WHERE, ;
+        XTokenType.TO, XTokenType.HAVING, XTokenType.VALUES, XTokenType.SET, XTokenType.JOIN, XTokenType.ON, ;
+        XTokenType.AS, XTokenType.DISTINCT, XTokenType.UNION, XTokenType.INTO}
+    FOR LOCAL i := (INT)XTokenType.FIRST_KEYWORD + 1 AS INT TO (INT)XTokenType.LAST_KEYWORD - 1
+        VAR kind := (XTokenType)i
+        VAR word := kind:ToString()
+        XunitAssert.Equal(word, __SqlResolveName(word))
+        VAR inlineColumn := kind != XTokenType.CHECK .AND. kind != XTokenType.PRIMARY .AND. ;
+            kind != XTokenType.FOREIGN .AND. kind != XTokenType.UNIQUE
+        VAR sql := "CREATE CURSOR src (id I, " + word + " I)"
+        VAR declared := SQLParser.FromCommand(sql):ParseCreateCursor(OUT VAR schema) .AND. ;
+            schema:Columns:Count == 2 .AND. schema:Columns[1]:Name == word
+        XunitAssert.True(declared == inlineColumn, sql)
+
+        sql := "INSERT INTO src (id, " + word + ") VALUES (1, 2)"
+        XunitAssert.True(SQLParser.FromCommand(sql):ParseInsertStatement(OUT VAR ins), sql)
+        XunitAssert.Equal(word, ins:ColumnList[1])
+        sql := "UPDATE src SET src." + word + " = 2"
+        XunitAssert.True(SQLParser.FromCommand(sql):ParseUpdateStatement(OUT VAR qualified), sql)
+        XunitAssert.Equal(word, qualified:ColumnList[0])
+        sql := "UPDATE src SET " + word + " = 2"
+        VAR bareTarget := !requiresQualifier:Contains(kind)
+        XunitAssert.True(SQLParser.FromCommand(sql):ParseUpdateStatement(OUT VAR assignment) == bareTarget, sql)
+        IF bareTarget
+            XunitAssert.Equal(word, assignment:ColumnList[0])
+        ENDIF
+
+        VAR stmt := ParseKeywordSelectForTest("SELECT s." + word + " AS " + word + " FROM src s", TRUE)
+        VAR column := XunitAssert.IsType<SqlNameExpressionContext>(stmt:SelectList[0])
+        XunitAssert.Equal("s", column:Table)
+        XunitAssert.Equal(word, column:Name)
+        XunitAssert.Equal(word, stmt:FieldSelectionList[0]:Alias)
+        VAR implicitAlias := bareTarget .AND. kind != XTokenType.AND .AND. kind != XTokenType.OR
+        stmt := ParseKeywordSelectForTest("SELECT id " + word + " FROM src", implicitAlias)
+        IF implicitAlias
+            XunitAssert.Equal(word, stmt:FieldSelectionList[0]:Alias)
+        ENDIF
+
+        FOR LOCAL pos := 0 AS INT TO 1
+            VAR allowed := kind != XTokenType.NOT .AND. (pos == 1 .OR. ;
+                (kind != XTokenType.FROM .AND. kind != XTokenType.TOP .AND. kind != XTokenType.DISTINCT .AND. kind != XTokenType.UNION))
+            stmt := ParseKeywordSelectForTest("SELECT " + IIF(pos == 0, "", "id, ") + word + " FROM src", allowed)
+            IF allowed
+                IF kind == XTokenType.NULL
+                    XunitAssert.IsType<SqlLiteralExpressionContext>(stmt:SelectList[pos])
+                ELSE
+                    XunitAssert.Equal(word, XunitAssert.IsType<SqlNameExpressionContext>(stmt:SelectList[pos]):Name)
+                ENDIF
+            ENDIF
+        NEXT
+    NEXT
+
+    VAR tokens := XSqlLexer{"SELECT oRdEr FROM src ORDER BY src->Order"}:AllTokens()
+    XunitAssert.Equal(XTokenType.ORDER, tokens[1]:Type)
+    XunitAssert.True(SQLParser{XTokenList{tokens}}:ParseSelectStatement(OUT VAR ordered))
+    XunitAssert.Equal("oRdEr", XunitAssert.IsType<SqlNameExpressionContext>(ordered:SelectList[0]):Name)
+    XunitAssert.Equal(XTokenType.ID, tokens[1]:Type)
+    XunitAssert.Equal(XTokenType.ORDER, tokens[4]:Type)
+    XunitAssert.Equal(XTokenType.BY, tokens[5]:Type)
+    XunitAssert.Equal(XTokenType.ID, tokens[8]:Type)
+
+    tokens := XSqlLexer{"CREATE TABLE src (Key I PRIMARY KEY, Error I CHECK Error >= 0 ERROR 'bad')"}:AllTokens()
+    XunitAssert.True(SQLParser{XTokenList{tokens}}:ParseCreateTable(OUT VAR tableCtx))
+    XunitAssert.True(tableCtx:Columns[0]:PrimaryKey)
+    XunitAssert.Equal(XTokenType.ID, tokens[4]:Type)
+    XunitAssert.Equal(XTokenType.KEY, tokens[7]:Type)
+    XunitAssert.Equal(XTokenType.ID, tokens[9]:Type)
+    XunitAssert.Equal(XTokenType.ID, tokens[12]:Type)
+    XunitAssert.Equal(XTokenType.ERROR, tokens[15]:Type)
+
+    FOREACH VAR aliasName IN <STRING>{"IS", "IN", "LIKE", "NOT"}
+        FOREACH VAR tail IN <STRING>{", Error FROM src", " FROM 'src.dbf'", ;
+            " FROM (SELECT id FROM src) s", " INTO CURSOR result FROM src"}
+            VAR aliased := ParseKeywordSelectForTest("SELECT id " + aliasName + tail, TRUE)
+            XunitAssert.Equal(aliasName, aliased:FieldSelectionList[0]:Alias)
+        NEXT
+    NEXT
+    VAR aliases := ParseKeywordSelectForTest("SELECT To printer, Into cursor, 2 = 3 NOT FROM src", TRUE)
+    XunitAssert.Equal("printer", aliases:FieldSelectionList[0]:Alias)
+    XunitAssert.Equal("cursor", aliases:FieldSelectionList[1]:Alias)
+    XunitAssert.Equal("NOT", aliases:FieldSelectionList[2]:Alias)
+    FOREACH VAR invalid IN <STRING>{"SELECT FROM src", "SELECT id, FROM src", "SELECT Order BY Order FROM src", ;
+        "SELECT src..NULL. FROM src", "SELECT id AS .AND. FROM src", "SELECT id, INTO CURSOR dst FROM src", ;
+        "SELECT id TO PRINTER FROM src", "SELECT id, TO SCREEN extra FROM src"}
+        ParseKeywordSelectForTest(invalid, FALSE)
+    NEXT
+    FOREACH VAR invalid IN <STRING>{"Order BY", "Key,Error", ".AND.", ".NULL."}
+        XunitAssert.ThrowsAny<Error>({ => __SqlResolveName(invalid) })
+    NEXT
+    XunitAssert.False(SQLParser.FromCommand("INSERT INTO src (Key,) VALUES (1)"):ParseInsertStatement(OUT VAR _))
+    RETURN
+
+FUNCTION ParseKeywordSelectForTest(sql AS STRING, expected AS LOGIC) AS FoxSelectContext
+    VAR parser := SQLParser.FromCommand(sql)
+    TRY
+        IF parser:ParseSelectStatement(OUT VAR stmt)
+            XunitAssert.True(expected, sql)
+            RETURN stmt
+        ENDIF
+    CATCH AS ArgumentException WHEN !expected
+        RETURN NULL
+    END TRY
+    XunitAssert.False(expected, sql + " " + parser:Error)
+    RETURN NULL
+
 FUNCTION TestSelectParsing() AS VOID
 
     LOCAL selectSql AS STRING

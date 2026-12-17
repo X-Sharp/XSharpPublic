@@ -87,7 +87,7 @@ namespace XSharp.Syntax.Bridge
             {
                 throw Gap("filewidevar", "FoxPro keyword other than PUBLIC");
             }
-            var ctx = Enter<XP.FilewidevarContext>(parent);
+            var ctx = Origin(Enter<XP.FilewidevarContext>(parent), f, _pos);
             ctx.Token = Match(ctx, f.Keyword);
             var vars = f.Variables;
             for (int i = 0; i < vars.Count; i++)
@@ -100,21 +100,23 @@ namespace XSharp.Syntax.Bridge
                 ctx._foxmemvar = v;
                 ctx._FoxVars.Add(v);
             }
-            ctx.end = Eos(ctx, f.Eos);
+            ctx.end = ChildEos(ctx, f.Eos);
             return Exit(ctx);
         }
 
         /// <summary>XSharp.g4 <c>foxmemvar[IToken T]: (Amp=AMP)? Id=varidentifierName (Op=assignoperator Expression=expression)? XT=foxtypedecl?</c>.</summary>
         private XP.FoxmemvarContext FoxMemvar(ParserRuleContext parent, FoxMemvarSyntax v, IToken t)
         {
-            var ctx = Enter<XP.FoxmemvarContext>(parent);
+            // the varidentifierName is registered under the node with the role Name
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.FoxmemvarContext>(parent), v, at), v, at);
             ctx.T = t;
             ctx.Amp = MatchOpt(ctx, v.AmpToken);
-            ctx.Id = VaridentifierName(ctx, v.MKeyword, v.MDotToken, v.Identifier);
+            ctx.Id = Child(VaridentifierName(ctx, v.MKeyword, v.MDotToken, v.Identifier), v, at, XsRole.Name);
             if (Present(v.AssignToken))
             {
                 ctx.Op = AssignOperator(ctx, v.AssignToken);
-                ctx.Expression = Expr(ctx, v.Initializer!);
+                ctx.Expression = ChildExpr(ctx, v.Initializer!);
             }
             if (v.TypeDecl != null)
             {
@@ -126,9 +128,10 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>foxtypedecl: As=AS Type=datatype foxclasslib?</c>; <c>foxclasslib: Of=OF ClassLib=identifierName</c>.</summary>
         private XP.FoxtypedeclContext FoxTypeDecl(ParserRuleContext parent, FoxTypeDeclSyntax d)
         {
-            var ctx = Enter<XP.FoxtypedeclContext>(parent);
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.FoxtypedeclContext>(parent), d, at), d, at);
             ctx.As = Match(ctx, d.AsKeyword);
-            ctx.Type = Datatype(ctx, d.Type);
+            ctx.Type = ChildDatatype(ctx, d.Type);
             if (Present(d.OfKeyword))
             {
                 FoxClassLib(ctx, d.OfKeyword, d.ClassLib);
@@ -149,8 +152,9 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>foxlparameters: T=LPARAMETERS LParameters+=foxlparameter[$T] (COMMA ...)* end=eos</c>; <c>foxlparameter[IToken T]: Name=varidentifierName XT=foxtypedecl?</c>.</summary>
         private XP.StatementContext FoxLParameters(ParserRuleContext parent, FoxLParametersStatementSyntax s)
         {
-            var stmt = Enter<XP.FoxlparametersStmtContext>(parent);
-            var ctx = Enter<XP.FoxlparametersContext>(stmt);
+            int at = _pos;
+            var stmt = Origin(Enter<XP.FoxlparametersStmtContext>(parent), s, at);
+            var ctx = Child(Origin(Enter<XP.FoxlparametersContext>(stmt), s, at), s, at, XsRole.Declaration);
             ctx.T = Match(ctx, s.Keyword);
             var ps = s.Parameters;
             for (int i = 0; i < ps.Count; i++)
@@ -164,9 +168,10 @@ namespace XSharp.Syntax.Bridge
                 {
                     throw Gap("foxlparameter", "form");
                 }
-                var lp = Enter<XP.FoxlparameterContext>(ctx);
+                int pAt = _pos;
+                var lp = Child(Origin(Enter<XP.FoxlparameterContext>(ctx), p, pAt), p, pAt);
                 lp.T = ctx.T;
-                lp.Name = VaridentifierName(lp, p.MKeyword, p.MDotToken, p.Identifier);
+                lp.Name = Child(VaridentifierName(lp, p.MKeyword, p.MDotToken, p.Identifier), p, pAt, XsRole.Name);
                 if (p.TypeDecl != null)
                 {
                     lp.XT = FoxTypeDecl(lp, p.TypeDecl);
@@ -175,7 +180,7 @@ namespace XSharp.Syntax.Bridge
                 ctx._foxlparameter = lp;
                 ctx._LParameters.Add(lp);
             }
-            ctx.end = Eos(ctx, s.Eos);
+            ctx.end = ChildEos(ctx, s.Eos);
             stmt.Decl = Exit(ctx);
             return Exit(stmt);
         }
@@ -183,8 +188,9 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>foxmemvardecl: T=(MEMVAR|PARAMETERS|PRIVATE|PUBLIC) FoxVars+=foxmemvar[$T] (COMMA ...)* end=eos</c>.</summary>
         private XP.StatementContext FoxMemvarDecl(ParserRuleContext parent, FoxMemvarDeclarationStatementSyntax s)
         {
-            var stmt = Enter<XP.FoxmemvardeclStmtContext>(parent);
-            var ctx = Enter<XP.FoxmemvardeclContext>(stmt);
+            int at = _pos;
+            var stmt = Origin(Enter<XP.FoxmemvardeclStmtContext>(parent), s, at);
+            var ctx = Child(Origin(Enter<XP.FoxmemvardeclContext>(stmt), s, at), s, at, XsRole.Declaration);
             ctx.T = Match(ctx, s.Keyword);
             var vs = s.Variables;
             for (int i = 0; i < vs.Count; i++)
@@ -197,7 +203,7 @@ namespace XSharp.Syntax.Bridge
                 ctx._foxmemvar = v;
                 ctx._FoxVars.Add(v);
             }
-            ctx.end = Eos(ctx, s.Eos);
+            ctx.end = ChildEos(ctx, s.Eos);
             stmt.Decl = Exit(ctx);
             return Exit(stmt);
         }
@@ -209,8 +215,9 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.StatementContext FoxDimension(ParserRuleContext parent, FoxDimensionStatementSyntax s)
         {
-            var stmt = Enter<XP.FoxdimvardeclStmtContext>(parent);
-            var ctx = Enter<XP.FoxdimvardeclContext>(stmt);
+            int at = _pos;
+            var stmt = Origin(Enter<XP.FoxdimvardeclStmtContext>(parent), s, at);
+            var ctx = Child(Origin(Enter<XP.FoxdimvardeclContext>(stmt), s, at), s, at, XsRole.Declaration);
             ctx.T = Match(ctx, s.Keyword);
             MatchOpt(ctx, s.ArrayKeyword);
             var vs = s.Variables;
@@ -221,16 +228,17 @@ namespace XSharp.Syntax.Bridge
                     Match(ctx, vs.GetSeparator(i - 1));
                 }
                 var v = vs[i];
-                var dv = Enter<XP.FoxdimvarContext>(ctx);
+                int vAt = _pos;
+                var dv = Child(Origin(Enter<XP.FoxdimvarContext>(ctx), v!, vAt), v!, vAt);
                 dv.T = ctx.T;
                 if (v!.Expression != null)
                 {
-                    dv.Expr = Expr(dv, v.Expression);
+                    dv.Expr = ChildExpr(dv, v.Expression);
                 }
                 else
                 {
                     dv.Amp = MatchOpt(dv, v.AmpToken);
-                    dv.Id = VaridentifierName(dv, v.MKeyword, v.MDotToken, v.Identifier);
+                    dv.Id = Child(VaridentifierName(dv, v.MKeyword, v.MDotToken, v.Identifier), v, vAt, XsRole.Name);
                 }
                 Match(dv, v.OpenToken);
                 var dims = v.Dimensions;
@@ -244,7 +252,7 @@ namespace XSharp.Syntax.Bridge
                     {
                         throw Gap("foxdimvar", "empty dimension");
                     }
-                    var e = Expr(dv, dims[j]!.Expression!);
+                    var e = ChildExpr(dv, dims[j]!.Expression!);
                     dv._expression = e;
                     dv._Dims.Add(e);
                 }
@@ -257,7 +265,7 @@ namespace XSharp.Syntax.Bridge
                 ctx._foxdimvar = dv;
                 ctx._DimVars.Add(dv);
             }
-            ctx.end = Eos(ctx, s.Eos);
+            ctx.end = ChildEos(ctx, s.Eos);
             stmt.Decl = Exit(ctx);
             return Exit(stmt);
         }
@@ -265,19 +273,19 @@ namespace XSharp.Syntax.Bridge
         /// <summary>XSharp.g4 <c>Eq=EQ Exprs+=expression end=eos #foxexpressionStmt</c>.</summary>
         private XP.StatementContext FoxExpressionStmt(ParserRuleContext parent, FoxExpressionStatementSyntax s)
         {
-            var ctx = Enter<XP.FoxexpressionStmtContext>(parent);
+            var ctx = Origin(Enter<XP.FoxexpressionStmtContext>(parent), s, _pos);
             ctx.Eq = Match(ctx, s.EqualsToken);
-            var e = Expr(ctx, s.Expression);
+            var e = ChildExpr(ctx, s.Expression);
             ctx._expression = e;
             ctx._Exprs.Add(e);
-            ctx.end = Eos(ctx, s.Eos);
+            ctx.end = ChildEos(ctx, s.Eos);
             return Exit(ctx);
         }
 
         /// <summary>XSharp.g4 <c>B=(BACKSLASH | BACKBACKSLASH) String=TEXT_STRING_CONST end=EOS #foxtextoutStmt</c>.</summary>
         private XP.StatementContext FoxTextOut(ParserRuleContext parent, FoxTextOutStatementSyntax s)
         {
-            var ctx = Enter<XP.FoxtextoutStmtContext>(parent);
+            var ctx = Origin(Enter<XP.FoxtextoutStmtContext>(parent), s, _pos);
             ctx.B = Match(ctx, s.BackslashToken);
             ctx.String = Match(ctx, s.Text);
             ctx.end = Match(ctx, s.Eos);

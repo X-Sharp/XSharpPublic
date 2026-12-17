@@ -113,16 +113,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void EnterFilewidevar([NotNull] XP.FilewidevarContext context)
         {
-            if (context._FoxVars.Count == 0)
+            var foxVars = FilewideFoxVars(context);
+            if (foxVars.Count == 0)
             {
                 base.EnterFilewidevar(context);
                 return;
             }
-            foreach (var memvar in context._FoxVars)
+            foreach (var memvar in foxVars)
             {
-                if (memvar.Amp == null)
+                var parts = FoxmemvarParts(memvar);
+                if (parts.Amp == null)
                 {
-                    var name = CleanVarName(memvar.Id.GetText());
+                    var name = CleanVarName(parts.Id.GetText());
                     var mv = new MemVarFieldInfo(name, "M", memvar, filewidepublic: true)
                     {
                         IsPublic = true
@@ -180,22 +182,24 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFoxexpressionStmt([NotNull] XP.FoxexpressionStmtContext context)
         {
-            context.SetSequencePoint(context._Exprs[0].Start, context._Exprs[0].Stop);
-            var stmt = HandleExpressionStmt(context._Exprs);
+            var exprs = FoxexpressionStmtExprs(context);
+            context.SetSequencePoint(exprs[0].Start, exprs[0].Stop);
+            var stmt = HandleExpressionStmt(exprs);
             context.Put(stmt);
         }
 
         public override void EnterFoxdimvar([NotNull] XP.FoxdimvarContext context)
         {
-            if (context.Id != null)
+            var parts = FoxdimvarParts(context);
+            if (parts.Id != null)
             {
-                var name = CleanVarName(context.Id.GetText());
-                var alias = context.T.Type == XP.LOCAL ? XSharpSpecialNames.LocalPrefix : XSharpSpecialNames.MemVarPrefix;
+                var name = CleanVarName(parts.Id.GetText());
+                var alias = parts.T.Type == XP.LOCAL ? XSharpSpecialNames.LocalPrefix : XSharpSpecialNames.MemVarPrefix;
                 CheckForFileWideVar(name, context, true);
                 var field = findVar(name);
                 if (field == null)
                 {
-                    AddAmpbasedMemvar(context, name, alias, amp: context.Amp, context.T);
+                    AddAmpbasedMemvar(context, name, alias, amp: parts.Amp, parts.T);
                 }
             }
         }
@@ -207,13 +211,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 return;
             }
             CurrentMember.Data.HasMemVars = true;
-            var name = CleanVarName(context.Id.GetText());
-            AddAmpbasedMemvar(context, name, "M", amp: context.Amp, context.T);
+            var parts = FoxmemvarParts(context);
+            var name = CleanVarName(parts.Id.GetText());
+            AddAmpbasedMemvar(context, name, "M", amp: parts.Amp, parts.T);
         }
         public override void EnterFoxmemvardecl([NotNull] XP.FoxmemvardeclContext context)
         {
             // use the Enter call to declare the memory variables
-            if (CurrentMember != null && context.T.Type == XP.PARAMETERS)
+            if (CurrentMember != null && FoxmemvardeclParts(context).T.Type == XP.PARAMETERS)
             {
                 // Function must be clipper calling convention.
                 var member = CurrentMember;
@@ -234,8 +239,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void EnterFoxlparameter([NotNull] XP.FoxlparameterContext context)
         {
             var prefix = XSharpSpecialNames.ClipperParamPrefix;
-            var name = CleanVarName(context.Name.Id.GetText());
-            addFieldOrMemvar(name, prefix, context, context.T);
+            var (t, paramName, _) = FoxlparameterParts(context);
+            var name = CleanVarName(paramName.Id.GetText());
+            addFieldOrMemvar(name, prefix, context, t);
         }
         public override void EnterFoxlparameters([NotNull] XP.FoxlparametersContext context)
         {
@@ -260,14 +266,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFoxdimvar([NotNull] XP.FoxdimvarContext context)
         {
-            if (context.Id != null && CurrentMember != null)
+            var parts = FoxdimvarParts(context);
+            if (parts.Id != null && CurrentMember != null)
             {
-                var name = context.Id.GetText();
+                var name = parts.Id.GetText();
                 CurrentMember.Data.HasMemVars = true;
                 var field = findVar(name);
                 if (field == null)
                 {
-                    AddAmpbasedMemvar(context, name, "M", amp: context.Amp, context.T);
+                    AddAmpbasedMemvar(context, name, "M", amp: parts.Amp, parts.T);
                 }
             }
         }
@@ -418,17 +425,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitFoxmemvardeclStmt([NotNull] XP.FoxmemvardeclStmtContext context)
         {
-            context.PutList(context.Decl.GetList<StatementSyntax>());
+            context.PutList(FoxDeclPart(context, context.Decl).GetList<StatementSyntax>());
         }
 
         public override void ExitFoxdimvardeclStmt([NotNull] XP.FoxdimvardeclStmtContext context)
         {
-            context.PutList(context.Decl.GetList<StatementSyntax>());
+            context.PutList(FoxDeclPart(context, context.Decl).GetList<StatementSyntax>());
         }
 
         public override void ExitFoxlparametersStmt([NotNull] XP.FoxlparametersStmtContext context)
         {
-            context.PutList(context.Decl.GetList<StatementSyntax>());
+            context.PutList(FoxDeclPart(context, context.Decl).GetList<StatementSyntax>());
         }
 
         /*
@@ -446,21 +453,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
          */
         public override void ExitFoxmemvardecl([NotNull] XP.FoxmemvardeclContext context)
         {
-            context.SetSequencePoint(context.end);
+            var (token, vars, end) = FoxmemvardeclParts(context);
+            context.SetSequencePoint(end);
             var stmts = _pool.Allocate<StatementSyntax>();
-            switch (context.T.Type)
+            switch (token.Type)
             {
                 case XP.MEMVAR:
                     // Handled in the Enter method
                     break;
                 case XP.PARAMETERS:
                     int i = 0;
-                    foreach (var memvar in context._FoxVars)
+                    foreach (var memvar in vars)
                     {
                         // declare the memvar and fill it with the contents from the clipper params array
                         var name = memvar.GetText();
                         ++i;
-                        var varname = GetAmpBasedName(memvar.Amp, memvar.Id.Id);
+                        var parts = FoxmemvarParts(memvar);
+                        var varname = GetAmpBasedName(parts.Amp, parts.Id.Id);
                         var exp = GenerateMemVarDecl(memvar, varname, true);
                         exp.XNode = memvar;
                         stmts.Add(GenerateExpressionStatement(exp, memvar, true));
@@ -475,22 +484,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     break;
                 case XP.PRIVATE:
                 case XP.PUBLIC:
-                    foreach (var memvar in context._FoxVars)
+                    foreach (var memvar in vars)
                     {
                         // declare the private.
-                        var varname = GetAmpBasedName(memvar.Amp, memvar.Id.Id);
-                        var exp = GenerateMemVarDecl(memvar, varname, context.T.Type == XP.PRIVATE);
+                        var parts = FoxmemvarParts(memvar);
+                        var varname = GetAmpBasedName(parts.Amp, parts.Id.Id);
+                        var exp = GenerateMemVarDecl(memvar, varname, token.Type == XP.PRIVATE);
                         exp.XNode = memvar;
                         stmts.Add(GenerateExpressionStatement(exp, memvar));
                         ExpressionSyntax initializer = null;
-                        if (memvar.Expression != null)
+                        if (parts.Expression != null)
                         {
                             // FoxPro does not have initializers. We support them
-                            initializer = memvar.Expression.Get<ExpressionSyntax>();
+                            initializer = parts.Expression.Get<ExpressionSyntax>();
                         }
-                        else if (memvar.T.Type == XP.PUBLIC)
+                        else if (parts.T.Type == XP.PUBLIC)
                         {
-                            initializer = MakePublicInitializer(memvar.Id.GetText());
+                            initializer = MakePublicInitializer(parts.Id.GetText());
                         }
                         if (initializer != null)
                         {
@@ -502,7 +512,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     break;
 
                 default:
-                    Debug.Assert(false, "Unknown type in Foxmemvardecl", "Type = " + context.T.Text);
+                    Debug.Assert(false, "Unknown type in Foxmemvardecl", "Type = " + token.Text);
                     break;
             }
             // do not make a block, otherwise locals will be scoped to that block!
@@ -520,12 +530,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFoxdimvardecl([NotNull] XP.FoxdimvardeclContext context)
         {
-            context.SetSequencePoint(context.end);
+            var (dimVars, end) = FoxdimvardeclParts(context);
+            context.SetSequencePoint(end);
             var stmts = _pool.Allocate<StatementSyntax>();
-            foreach (var dimvar in context._DimVars)
+            foreach (var dimvar in dimVars)
             {
                 IList<StatementSyntax> dimstmts;
-                switch (dimvar.T.Type)
+                var dimParts = FoxdimvarParts(dimvar);
+                switch (dimParts.T.Type)
                 {
                     case XP.DIMENSION:
                     case XP.DECLARE:
@@ -547,7 +559,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         break;
                     case XP.PUBLIC:
                         // declare the public and initialize it with a FoxPro array
-                        var varname = GetAmpBasedName(dimvar.Amp, dimvar.Id.Id);
+                        var varname = GetAmpBasedName(dimParts.Amp, dimParts.Id.Id);
                         var exp = GenerateMemVarDecl(dimvar, varname, false);
                         exp.XNode = dimvar;
                         stmts.Add(GenerateExpressionStatement(exp, dimvar));
@@ -567,7 +579,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFoxlparameters([NotNull] XP.FoxlparametersContext context)
         {
-            context.SetSequencePoint(context.end);
+            var (_, parameters, end) = FoxlparametersParts(context);
+            context.SetSequencePoint(end);
             var stmts = _pool.Allocate<StatementSyntax>();
 
             // list inside Vars
@@ -576,13 +589,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // Inside scripts we will create local variables for the LPARAMETERS like this
                 var prc = (XSharpParserRuleContext)context;
                 int p_i = 1;
-                foreach (var p in context._LParameters)
+                foreach (var p in parameters)
                 {
-                    var name = p.Name.Id.GetText();
+                    var (_, paramName, xt) = FoxlparameterParts(p);
+                    var name = paramName.Id.GetText();
                     var type = UsualType;
-                    if (p.XT != null && p.XT.Type != null)
+                    var xtType = xt != null ? FoxtypedeclParts(xt).Type : null;
+                    if (xtType != null)
                     {
-                        type = getDataType(p.XT.Type);
+                        type = getDataType(xtType);
                     }
 
                     var decl = GenerateLocalDecl(name, type, GenerateGetClipperParam(GenerateLiteral(p_i), prc));
@@ -601,11 +616,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         private IList<StatementSyntax> processDimensionVar(XSharpParserRuleContext context, XP.FoxdimvarContext dimVar, bool isDynamic)
         {
             var stmts = new List<StatementSyntax>();
-            if (dimVar.Id != null)
+            var (t, _, id, dimExpr, dims) = FoxdimvarParts(dimVar);
+            if (id != null)
             {
-                var name = CleanVarName(dimVar.Id.GetText());
+                var name = CleanVarName(id.GetText());
                 MemVarFieldInfo fieldInfo = findVar(name);
-                if (dimVar.T.Type == XSharpParser.LOCAL && fieldInfo == null)
+                if (t.Type == XSharpParser.LOCAL && fieldInfo == null)
                 {
                     AddLocalName(name, context);
                 }
@@ -646,10 +662,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     mcall = GenerateMethodCall(XSharpQualifiedFunctionNames.MemVarGetSafe, args, true);
                     arg1 = MakeArgument(mcall);
                 }
-                var arg2 = MakeArgument(dimVar._Dims[0].Get<ExpressionSyntax>());
-                if (dimVar._Dims.Count == 2)
+                var arg2 = MakeArgument(dims[0].Get<ExpressionSyntax>());
+                if (dims.Count == 2)
                 {
-                    var arg3 = MakeArgument(dimVar._Dims[1].Get<ExpressionSyntax>());
+                    var arg3 = MakeArgument(dims[1].Get<ExpressionSyntax>());
                     args = MakeArgumentList(arg1, arg2, arg3);
                 }
                 else
@@ -677,13 +693,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 // something like DIMENSION this.Field(10)
                 // needs to be translated to
                 // this.Field := __FoxRedim(this.Field,10)
-                var expr = dimVar.Expr.Get<ExpressionSyntax>();
+                var expr = dimExpr.Get<ExpressionSyntax>();
                 var arg1 = MakeArgument(expr);
-                var arg2 = MakeArgument(dimVar._Dims[0].Get<ExpressionSyntax>());
+                var arg2 = MakeArgument(dims[0].Get<ExpressionSyntax>());
                 ArgumentListSyntax args;
-                if (dimVar._Dims.Count == 2)
+                if (dims.Count == 2)
                 {
-                    var arg3 = MakeArgument(dimVar._Dims[1].Get<ExpressionSyntax>());
+                    var arg3 = MakeArgument(dims[1].Get<ExpressionSyntax>());
                     args = MakeArgumentList(arg1, arg2, arg3);
                 }
                 else
@@ -1450,8 +1466,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitFoxtextoutStmt([NotNull] XP.FoxtextoutStmtContext context)
         {
-            var sourceText = context.String.Text;
-            var arg2 = GenerateLiteral(context.B.Type != XP.BACKBACKSLASH);
+            var (b, text) = FoxtextoutParts(context);
+            var sourceText = text.Text;
+            var arg2 = GenerateLiteral(b.Type != XP.BACKBACKSLASH);
             var arg1 = GenerateLiteral(sourceText);
             var args = MakeArgumentList(MakeArgument(arg1), MakeArgument(arg2));
             var call = GenerateMethodCall(XSharpQualifiedFunctionNames.TextOut, args, true);

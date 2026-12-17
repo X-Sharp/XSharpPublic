@@ -311,9 +311,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                     else if (memvar.Context is XP.FoxmemvarContext foxcontext)
                     {
-                        if (foxcontext.Expression != null)
+                        var foxExpression = FoxmemvarParts(foxcontext).Expression;
+                        if (foxExpression != null)
                         {
-                            initializer = foxcontext.Expression.Get<ExpressionSyntax>();
+                            initializer = foxExpression.Get<ExpressionSyntax>();
                         }
                     }
                     if (initializer == null)
@@ -3782,7 +3783,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                                 parameternames.Add(field.Name);
                                 if (field.Context is XP.FoxlparameterContext flpc)
                                 {
-                                    parameterTypes.Add(getDataType(flpc.XT?.Type));
+                                    var xt = FoxlparameterParts(flpc).XT;
+                                    parameterTypes.Add(getDataType(xt != null ? FoxtypedeclParts(xt).Type : null));
                                 }
                                 else
                                 {

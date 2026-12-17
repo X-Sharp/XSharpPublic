@@ -380,7 +380,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitFoxdimvar([NotNull] XSharpParser.FoxdimvarContext context)
         {
             // only comes here in the Fox dialect
-            if (context._Dims.Count > 2)
+            if (XSharpTreeTransformationRT.FoxdimvarParts(context).Dims.Count > 2)
             {
                 _parseErrors.Add(new ParseErrorData(context, ErrorCode.ERR_FoxDimensionDeclaration));
             }
@@ -1199,9 +1199,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         public override void ExitFoxtypedecl([NotNull] XSharpParser.FoxtypedeclContext context)
         {
-            if (context.Type != null && !(context.Parent is XSharpParser.FoxlparameterContext))
+            var (asToken, type) = XSharpTreeTransformationRT.FoxtypedeclParts(context);
+            if (type != null && !(context.Parent is XSharpParser.FoxlparameterContext))
             {
-                _parseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_FoxUnsupportedClause, context.As.Text + context.Type.SourceText));
+                _parseErrors.Add(new ParseErrorData(context, ErrorCode.WRN_FoxUnsupportedClause, asToken.Text + type.SourceText));
             }
         }
 
@@ -1288,11 +1289,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         _parseErrors.Add(new ParseErrorData(memvar, ErrorCode.ERR_UnexpectedCharacter, amp.Text));
                     }
                 }
-                foreach (var memvar in context._FoxVars)
+                foreach (var memvar in XSharpTreeTransformationRT.FilewideFoxVars(context))
                 {
-                    if (memvar.Amp != null)
+                    var amp = XSharpTreeTransformationRT.FoxmemvarParts(memvar).Amp;
+                    if (amp != null)
                     {
-                        _parseErrors.Add(new ParseErrorData(memvar, ErrorCode.ERR_UnexpectedCharacter, memvar.Amp.Text));
+                        _parseErrors.Add(new ParseErrorData(memvar, ErrorCode.ERR_UnexpectedCharacter, amp.Text));
                     }
                 }
             }

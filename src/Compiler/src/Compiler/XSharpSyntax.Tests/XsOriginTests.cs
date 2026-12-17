@@ -480,6 +480,81 @@ namespace XSharp.Syntax.Tests
             Assert.Equal(new[] { true, false, false, false, false }, all.Select(c => c.HasThisReference));
         }
 
+        [Fact]
+        public void FoxStatements_Parts()
+        {
+            // the parts read from the nodes of the FoxPro statements are those of the contexts
+            var tree = Bridge("PUBLIC gA, &gB, gC := 1\r\nFUNCTION F\r\nLPARAMETERS n AS INT, M.s, t AS STRING OF Lib\r\n" +
+                "PRIVATE pA, M.pB := 2 AS INT\r\nPUBLIC ARRAY pa(2)\r\nDIMENSION da(2, 3), &db[4], o.Items(5)\r\nLOCAL ARRAY la(3)\r\n" +
+                "= F(1)\r\n\\Text\r\n\\\\More\r\nRETURN NIL\r\n", "FoxPro", "memvar+");
+            var wide = All<XP.FilewidevarContext>(tree).Single();
+            Assert.NotNull(wide.XsOrigin);
+            Assert.Equal(wide._FoxVars, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FilewideFoxVars(wide));
+            Assert.Same(wide.Token, LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FilewidevarParts(wide).Token);
+            foreach (var decl in All<XP.FoxmemvardeclContext>(tree))
+            {
+                Assert.Same(decl, ((XP.FoxmemvardeclStmtContext)decl.Parent).XsOrigin!.Own<XP.FoxmemvardeclContext>(XsRole.Declaration));
+                var (t, vars, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxmemvardeclParts(decl);
+                Assert.Same(decl.T, t);
+                Assert.Equal(decl._FoxVars, vars);
+                Assert.Same(decl.end, end);
+            }
+            var memvars = All<XP.FoxmemvarContext>(tree).ToList();
+            Assert.Equal(5, memvars.Count);
+            foreach (var v in memvars)
+            {
+                Assert.NotNull(v.XsOrigin);
+                var (t, amp, id, expression, xt) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxmemvarParts(v);
+                Assert.Same(v.T, t);
+                Assert.Same(v.Amp, amp);
+                Assert.Same(v.Id, id);
+                Assert.Same(v.Expression, expression);
+                Assert.Same(v.XT, xt);
+            }
+            var lps = All<XP.FoxlparametersContext>(tree).Single();
+            Assert.Same(lps, ((XP.FoxlparametersStmtContext)lps.Parent).XsOrigin!.Own<XP.FoxlparametersContext>(XsRole.Declaration));
+            var (lt, ps, lend) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxlparametersParts(lps);
+            Assert.Same(lps.T, lt);
+            Assert.Equal(lps._LParameters, ps);
+            Assert.Same(lps.end, lend);
+            foreach (var p in ps)
+            {
+                var (t, name, xt) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxlparameterParts(p);
+                Assert.Same(p.T, t);
+                Assert.Same(p.Name, name);
+                Assert.Same(p.XT, xt);
+            }
+            foreach (var decl in All<XP.FoxdimvardeclContext>(tree))
+            {
+                var (vars, end) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxdimvardeclParts(decl);
+                Assert.Equal(decl._DimVars, vars);
+                Assert.Same(decl.end, end);
+            }
+            var dims = All<XP.FoxdimvarContext>(tree).ToList();
+            Assert.Equal(5, dims.Count);
+            foreach (var d in dims)
+            {
+                var (t, amp, id, expr, ds) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxdimvarParts(d);
+                Assert.Same(d.T, t);
+                Assert.Same(d.Amp, amp);
+                Assert.Same(d.Id, id);
+                Assert.Same(d.Expr, expr);
+                Assert.Equal(d._Dims, ds);
+            }
+            Assert.NotNull(dims[2].Amp);
+            Assert.NotNull(dims[3].Expr);
+            var types = All<XP.FoxtypedeclContext>(tree).ToList();
+            Assert.Equal(3, types.Count);
+            foreach (var x in types)
+            {
+                var (asToken, type) = LanguageService.CodeAnalysis.XSharp.Syntax.InternalSyntax.XSharpTreeTransformationRT.FoxtypedeclParts(x);
+                Assert.Same(x.As, asToken);
+                Assert.Same(x.Type, type);
+            }
+            Assert.NotNull(All<XP.FoxexpressionStmtContext>(tree).Single().XsOrigin);
+            Assert.Equal(2, All<XP.FoxtextoutStmtContext>(tree).Count(s => s.XsOrigin != null));
+        }
+
         private static void AssertMemvar(XP.MemvarContext v)
         {
             Assert.NotNull(v.XsOrigin);

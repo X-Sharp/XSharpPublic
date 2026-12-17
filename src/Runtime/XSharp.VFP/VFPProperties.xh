@@ -43,6 +43,20 @@
     virtual method GetPropertyNames() as string[]
         self:__InitProperties()
         return _Properties:GetPropertyNames()
+
+    /// <summary>
+    /// Called by the late-bound Send() when the method does not exist. In VFP oObj.Name(n) on a property
+    /// (for example one added with ADDPROPERTY that holds a Collection or an array) returns its element.
+    /// </summary>
+    virtual method NoMethod() as usual clipper
+        var cName := XSharp.RuntimeState.NoMethod
+        self:__InitProperties()
+        if ! String.IsNullOrEmpty(cName) .and. _Properties:HasProperty(cName)
+            return XSharp.VFP.Functions.__FoxIndexMember(_Properties:NoIvarGet(cName), cName, _Args())
+        endif
+        var oError := Error.VOError( EG_NOMETHOD, "NoMethod", "cMethod", 2, <object>{self, cName} )
+        oError:Description  := oError:Message + " '"+cName+"'"
+        throw oError
     #endregion
 
 #ENDIF

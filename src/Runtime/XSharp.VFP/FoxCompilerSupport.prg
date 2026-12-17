@@ -218,25 +218,25 @@ FUNCTION __FoxGetWithExpression() AS OBJECT
 
 /// <include file="XSharp.VFP.Docs.xml" path="doc/__IVarGetOrSend/*" />
 function __IVarGetOrSend(oObj as usual, cName as string, nIndex as long) as usual
-    var members := __CheckParams(oObj, cName)
-    // this returns an array with at least one member (there may be more when the method is overloaded)
-    var mem := members[1]
-    if mem is MethodInfo
-        return __InternalSend(oObj, cName, nIndex)
-    endif
-    var aVar := IVarGet(oObj, cName)
-    return aVar[nIndex]
+    return __IVarGetOrSendArgs(oObj, cName, <usual>{nIndex})
 
 /// <include file="XSharp.VFP.Docs.xml" path="doc/__IVarGetOrSend_2/*" />
 function __IVarGetOrSend(oObj as usual, cName as string, nIndex1 as long, nIndex2 as long) as usual
+    return __IVarGetOrSendArgs(oObj, cName, <usual>{nIndex1, nIndex2})
+
+static function __IVarGetOrSendArgs(oObj as usual, cName as string, args as usual[]) as usual
     var members := __CheckParams(oObj, cName)
-    // this returns an array with at least one member (there may be more when the method is overloaded)
-    var mem := members[1]
-    if mem is MethodInfo
-        return __InternalSend(oObj, cName, nIndex1, nIndex2)
+    // this returns an array with the members (there may be more when the method is overloaded)
+    if members:Length > 0
+        if members[1] is MethodInfo
+            return __InternalSend(oObj, cName, args)
+        endif
+    elseif ! __HasDynamicProperty(oObj, cName)
+        // also not a property added at run time (ADDPROPERTY)
+        local oType := ((object) oObj):GetType() as System.Type
+        Throw Exception{i"Class '{oType:Name}' does not have a member with the name '{cName}'"}
     endif
-    var aVar := IVarGet(oObj, cName)
-    return aVar[nIndex1, nIndex2]
+    return __FoxIndexMember(IVarGet(oObj, cName), cName, args)
 
 /// <include file="XSharp.VFP.Docs.xml" path="doc/__CheckParams/*" />
 static function __CheckParams(oObj as object, cName as string) as MemberInfo[]
@@ -248,12 +248,42 @@ static function __CheckParams(oObj as object, cName as string) as MemberInfo[]
     endif
     local oType as System.Type
     oType := oObj:GetType()
-    var members := oType:GetMember(cName, BindingFlags.Instance+BindingFlags.IgnoreCase+BindingFlags.Public)
-    if members:Length == 0
-        Throw Exception{i"Class '{oType:Name}' does not have a member with the name '{cName}'"}
-    endif
-    return members
+    return oType:GetMember(cName, BindingFlags.Instance+BindingFlags.IgnoreCase+BindingFlags.Public)
 
+/// Does the object have a property with this name that was added at run time (ADDPROPERTY, AddProperty())?
+static function __HasDynamicProperty(oObj as object, cName as string) as logic
+    if oObj is IDynamicProperties var oDyn
+        foreach var cProp in oDyn:GetPropertyNames()
+            if String.Compare(cProp, cName, StringComparison.OrdinalIgnoreCase) == 0
+                return true
+            endif
+        next
+    endif
+    return false
+
+/// <summary>
+/// The value of oObj.Name(args) when Name is a property: like in VFP, an array property gives its element,
+/// an object (a Collection) gives Item(args), anything else is an error ('Name' is not an array).
+/// </summary>
+/// <exclude />
+function __FoxIndexMember(uValue as usual, cName as string, args as usual[]) as usual
+    if args:Length == 0
+        return uValue
+    endif
+    if IsArray(uValue)
+        local aValue := uValue as array
+        if args:Length == 1
+            return aValue[args[1]]
+        endif
+        return aValue[args[1], args[2]]
+    endif
+    if IsObject(uValue) .and. ((object) uValue) != null
+        return __InternalSend(uValue, "Item", args)
+    endif
+    var oError := Error{ArgumentException{i"'{cName:ToUpperInvariant()}' is not an array."}}
+    oError:Gencode := EG_ARG
+    oError:FuncSym := cName
+    throw oError
 
 FUNCTION __VarGetOrCreateFoxArray(cName as STRING) as USUAL
     local uResult := XSharp.MemVar.GetSafe(cName) as usual

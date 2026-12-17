@@ -60,6 +60,28 @@ BEGIN NAMESPACE VFPXPorterTest
             StringAssert.Contains( result, "x = y as integer" )
 
         [TestMethod];
+        METHOD ParameterMDotIsRemoved() AS VOID
+            // VFP accepts m. on declared parameters, X# does not
+            Assert.IsTrue( CodeConverter.IsParameterDeclaration( "PROC ReportOutputCleanup( ;" ) )
+            Assert.IsTrue( CodeConverter.IsParameterDeclaration( "  lparameters m.tnX" ) )
+            Assert.IsTrue( CodeConverter.IsParameterDeclaration( "PARAMETERS m.tnX" ) )
+            Assert.IsTrue( CodeConverter.IsParameterDeclaration( "PROTECTED FUNCTION Foo(m.a)" ) )
+            Assert.IsFalse( CodeConverter.IsParameterDeclaration( "LOCAL m.a" ) )
+            Assert.IsFalse( CodeConverter.IsParameterDeclaration( "m.a = 1" ) )
+            Assert.AreEqual( "PROC Foo( tiSelect, tlReset )", CodeConverter.StripParameterMDotInLine( "PROC Foo( m.tiSelect, M.tlReset )" ) )
+            Assert.AreEqual( "   tiSelect, tlReset, ;", CodeConverter.StripParameterMDotInLine( "   m.tiSelect, m.tlReset, ;" ) )
+            Assert.AreEqual( "LPARAMETERS tnX, toForm.m", CodeConverter.StripParameterMDotInLine( "LPARAMETERS m.tnX, toForm.m" ) )
+            // Text in strings and comments is left alone
+            Assert.AreEqual( "LPARAMETERS tnX && m.tnX is the size", CodeConverter.StripParameterMDotInLine( "LPARAMETERS m.tnX && m.tnX is the size" ) )
+            // Through the converter: the whole continued header, not the code
+            VAR cvt := CodeConverter{ FALSE, FALSE, FALSE, FALSE, FALSE }
+            cvt:ProcessProcedure( e"PROC Cleanup( ;\r\n   m.tiSelect, ;\r\n   m.toSH )\r\nm.toSH.Execute(m.tiSelect)", "test" )
+            VAR result := cvt:ToString()
+            StringAssert.Contains( result, "   tiSelect, ;" )
+            StringAssert.Contains( result, "   toSH )" )
+            StringAssert.Contains( result, "m.toSH.Execute(m.tiSelect)" )
+
+        [TestMethod];
         METHOD CommentEndingWithSemicolon() AS VOID
             // In VFP 9 the line after a comment ending with ';' is part of the comment
             Assert.IsTrue( CodeConverter.CommentEndsWithSemicolon( "IF x = 1 && AND ;" ) )

@@ -113,6 +113,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
 			SELF:ConvertDeclarationTypes()
+			SELF:StripParameterMDot()
 			SELF:QuoteIncludeDirectives()
 			SELF:FixCommandMacroArgs()
 			IF SELF:_convertStatement
@@ -164,6 +165,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
 			SELF:ConvertDeclarationTypes()
+			SELF:StripParameterMDot()
 			SELF:QuoteIncludeDirectives()
 			SELF:FixCommandMacroArgs()
 			IF SELF:_convertStatement
@@ -204,6 +206,7 @@ BEGIN NAMESPACE VFPXPorterLib
 			SELF:CommentExternalDeclarations()
 			SELF:CommentDeclareStatements()
 			SELF:ConvertDeclarationTypes()
+			SELF:StripParameterMDot()
 			SELF:QuoteIncludeDirectives()
 			SELF:FixCommandMacroArgs()
 			IF SELF:_convertStatement
@@ -1918,6 +1921,90 @@ BEGIN NAMESPACE VFPXPorterLib
 					i++
 				ENDIF
 			ENDDO
+
+		/// <summary>
+		/// VFP accepts the m. prefix on declared parameters: "PROCEDURE Foo( m.tnX, m.tcY )", "LPARAMETERS m.tnX",
+		/// "PARAMETERS m.tnX". X# does not: in a parameter list it is a syntax error, and "PARAMETERS m.tnX"
+		/// compiles but leaves tnX empty. The prefix is removed in these declarations (continued lines included);
+		/// m.name in the code itself is left alone.
+		/// </summary>
+		PRIVATE METHOD StripParameterMDot() AS VOID
+			LOCAL i := 0 AS INT
+			DO WHILE i < SELF:Source:Count
+				IF CodeConverter.IsParameterDeclaration( SELF:Source[i] )
+					VAR endIndex := SELF:FindLogicalStatementEnd( i )
+					FOR VAR j := i TO endIndex
+						SELF:Source[j] := CodeConverter.StripParameterMDotInLine( SELF:Source[j] )
+					NEXT
+					i := endIndex + 1
+				ELSE
+					i++
+				ENDIF
+			ENDDO
+
+		/// <summary>
+		/// TRUE for the first line of a parameter declaration: LPARAMETERS, PARAMETERS, or a FUNCTION / PROCEDURE
+		/// header (also PROC, FUNC, and with PROTECTED / HIDDEN before it).
+		/// </summary>
+		PUBLIC STATIC METHOD IsParameterDeclaration( line AS STRING ) AS LOGIC
+			IF String.IsNullOrEmpty( line )
+				RETURN FALSE
+			ENDIF
+			VAR words := System.Text.RegularExpressions.Regex.Matches( line:TrimStart():ToUpperInvariant(), "^[A-Z_]\w*(\s+[A-Z_]\w*)?" )
+			IF words:Count == 0
+				RETURN FALSE
+			ENDIF
+			VAR parts := words[0]:Value:Split( <CHAR>{ ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries )
+			VAR w0 := parts[1]
+			IF w0 == "PROTECTED" .OR. w0 == "HIDDEN"
+				IF parts:Length < 2
+					RETURN FALSE
+				ENDIF
+				w0 := parts[2]
+			ELSEIF IsVfpKeyword( w0, "LPARAMETERS" ) .OR. IsVfpKeyword( w0, "PARAMETERS" )
+				RETURN TRUE
+			ENDIF
+			RETURN IsVfpKeyword( w0, "FUNCTION" ) .OR. IsVfpKeyword( w0, "PROCEDURE" )
+
+		PRIVATE STATIC _paramMDot := System.Text.RegularExpressions.Regex{ "(?<![\w.])[mM]\.(?=[A-Za-z_])" } AS System.Text.RegularExpressions.Regex
+
+		/// <summary>
+		/// Removes the m. prefix of the names in one line of a parameter declaration (see <see cref="StripParameterMDot" />).
+		/// Text in strings or after an &amp;&amp; comment is not changed.
+		/// </summary>
+		PUBLIC STATIC METHOD StripParameterMDotInLine( line AS STRING ) AS STRING
+			IF String.IsNullOrEmpty( line )
+				RETURN line
+			ENDIF
+			VAR sb := System.Text.StringBuilder{}
+			VAR code := System.Text.StringBuilder{}
+			LOCAL quote := '\0' AS CHAR
+			LOCAL k := 0 AS INT
+			DO WHILE k < line:Length
+				VAR c := line[k]
+				IF quote != '\0'
+					sb:Append( c )
+					IF c == quote
+						quote := '\0'
+					ENDIF
+				ELSEIF c == '"' .OR. c == '\'' .OR. c == '['
+					sb:Append( _paramMDot:Replace( code:ToString(), "" ) )
+					code:Clear()
+					quote := IIF( c == '[', ']', c )
+					sb:Append( c )
+				ELSEIF c == '&' .AND. k + 1 < line:Length .AND. line[k+1] == '&'
+					EXIT
+				ELSE
+					code:Append( c )
+				ENDIF
+				k++
+			ENDDO
+			// a line that starts with m. (a continued parameter list) is matched by the look-behind too
+			sb:Append( _paramMDot:Replace( code:ToString(), "" ) )
+			IF k < line:Length
+				sb:Append( line:Substring( k ) )
+			ENDIF
+			RETURN sb:ToString()
 
 		PRIVATE STATIC _vfpTypeClause := System.Text.RegularExpressions.Regex{ ;
 			"\bAS\s+(?!USUAL\b)[A-Z_][A-Z0-9_]*(\.[A-Z_][A-Z0-9_]*)*\b(\s+OF\s+[^,;]+)?", ;

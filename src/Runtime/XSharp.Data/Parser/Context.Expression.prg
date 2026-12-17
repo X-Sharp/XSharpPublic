@@ -456,16 +456,10 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
             IF !SELF:TryResolveQualifier(tableAliases, OUT tableName)
                 tableName := Table
             ENDIF
-            sb:Append(tableName)
-            sb:Append("->")
-            sb:Append(Name)
+            sb:Append(tableName):Append("->")
         ELSEIF tableAliases IS SqlAliasScope VAR aliasScope
             IF aliasScope:TryResolveUnqualifiedTable(Name, OUT VAR scopedTable, OUT VAR _, TRUE)
-                sb:Append(scopedTable)
-                sb:Append("->")
-                sb:Append(Name)
-            ELSE
-                sb:Append(Name)
+                sb:Append(scopedTable):Append("->")
             ENDIF
         ELSE
             // For unqualified fields, we need to resolve them based on available tables
@@ -478,19 +472,19 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
                 NEXT
             ENDIF
 
-            IF matchingTables:Count == 0
-                // Field doesn't exist in any table - just output the name
-                sb:Append(Name)
-            ELSEIF matchingTables:Count == 1
-                // Field exists in exactly one table - use that table
-                sb:Append(matchingTables[0])
-                sb:Append("->")
-                sb:Append(Name)
-            ELSE
+            IF matchingTables:Count == 1
+                sb:Append(matchingTables[0]):Append("->")
+            ELSEIF matchingTables:Count > 1
                 // Field exists in multiple tables - raise an error
                 THROW Error{ei"Ambiguous field reference '{Name}' exists in multiple tables: {String.Join(\", \", matchingTables)}"}
             ENDIF
         ENDIF
+        // The macro compiler recognizes these operators and literals even after ->.
+        IF !String.IsNullOrEmpty(Name) .AND. XSqlLexer.aKeywords:TryGetValue(Name, OUT VAR kind) .AND. ;
+           (kind == XTokenType.AND .OR. kind == XTokenType.OR .OR. kind == XTokenType.NOT .OR. kind == XTokenType.NULL)
+            sb:Append("@@")
+        ENDIF
+        sb:Append(Name)
 
     OVERRIDE METHOD GetTableDependencies(tableAliases AS IDictionary<STRING,STRING>) AS IList<STRING>
         VAR result := List<STRING>{}

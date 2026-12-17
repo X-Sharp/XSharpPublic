@@ -141,12 +141,20 @@ PARTIAL CLASS SQLParser
             SELF:SetError("Expected SET")
             return FALSE
         ENDIF
-        IF ! SELF:Matches(XTokenType.ID)
-            SELF:SetError("Expected ID")
-            RETURN FALSE
-        ENDIF
-        do while SELF:Matches(XTokenType.ID)
-            var column := SELF:ConsumeAndGetText()
+        REPEAT
+            VAR qualified := SELF:La1 == XTokenType.ID .AND. (SELF:La2 == XTokenType.DOT .OR. SELF:La2 == XTokenType.ALIAS)
+            IF qualified
+                VAR qualifier := SELF:ConsumeAndGetText()
+                SELF:Consume()
+                IF !String.Equals(qualifier, tableName, StringComparison.OrdinalIgnoreCase)
+                    THROW Error{"Invalid SET expression in UPDATE, '" + qualifier + "' is not a target table"} { SubCode := 2149u }
+                ENDIF
+            ENDIF
+            IF !IIF(qualified, SELF:TryPromoteIdentifier(), SELF:TryBareColumnName())
+                SELF:SetError("Expected UPDATE column")
+                RETURN FALSE
+            ENDIF
+            VAR column := SELF:ConsumeAndGetText()
             IF ! SELF:Expect(XTokenType.EQ)
                 SELF:SetError("Expected '='")
                 RETURN FALSE
@@ -154,15 +162,7 @@ PARTIAL CLASS SQLParser
             var expr := SELF:ParseExpressionContext()
             stmt:ColumnList:Add(column)
             stmt:ValueList:Add(expr)
-            IF ! SELF:Expect(XTokenType.COMMA)
-                // End of list
-                EXIT
-            ENDIF
-            IF !SELF:Matches(XTokenType.ID)
-                SELF:SetError("Expected UPDATE assignment after comma")
-                RETURN FALSE
-            ENDIF
-        enddo
+        UNTIL !SELF:Expect(XTokenType.COMMA)
         IF SELF:Expect(XTokenType.FROM)
             IF SELF:TryPromote(OUT VAR _, XTokenType.FORCE)
                 stmt:IsForce := TRUE
@@ -214,14 +214,13 @@ PARTIAL CLASS SQLParser
 
         // Parse optional column list
         IF SELF:Expect(XTokenType.LPAREN)
-            DO WHILE SELF:Matches(XTokenType.ID)
-                var columnName := SELF:ConsumeAndGetText()
-                stmt:ColumnList:Add(columnName)
-
-                IF ! SELF:Expect(XTokenType.COMMA)
-                    EXIT  // End of column list
+            REPEAT
+                IF !SELF:TryPromoteIdentifier()
+                    SELF:SetError("Expected INSERT column")
+                    RETURN FALSE
                 ENDIF
-            ENDDO
+                stmt:ColumnList:Add(SELF:ConsumeAndGetText())
+            UNTIL !SELF:Expect(XTokenType.COMMA)
             IF ! SELF:Expect(XTokenType.RPAREN)
                 SELF:SetError("Expected closing parenthesis for column list")
                 RETURN FALSE

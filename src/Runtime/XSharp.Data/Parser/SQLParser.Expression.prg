@@ -271,7 +271,9 @@ PARTIAL CLASS SQLParser
             VAR r := SELF:ParseAndExpression()
             e := SqlLogicExpressionContext{} { Left := e, Op := o, Right := r }
         ENDDO
-        IF SELF:_parsingAutoIncrement .AND. SELF:La1 == XTokenType.NOT .AND. SELF:La2 == XTokenType.NULL
+        // A trailing NOT can name a projection or start an AUTOINC column's NOT NULL.
+        IF SELF:La1 == XTokenType.NOT .AND. (SELF:_parsingProjection .OR. ;
+           (SELF:_parsingAutoIncrement .AND. SELF:La2 == XTokenType.NULL))
             RETURN e
         ENDIF
         IF ! SELF:Eos() .AND. ( SELF:CompareOp() .OR. SELF:PrefixOp() )
@@ -292,7 +294,7 @@ PARTIAL CLASS SQLParser
 
     PRIVATE METHOD ParsePrefixExpression() AS SqlExpressionContext
         LOCAL e := NULL AS SqlExpressionContext
-        IF SELF:Eos() .OR. SELF:La1 == XTokenType.RPAREN .OR. SELF:CombineOp()
+        IF SELF:Eos() .OR. SELF:La1 == XTokenType.RPAREN
             THROW ArgumentException{"Expected expression","SQLParser"}
         ENDIF
         IF SELF:PrefixOp()
@@ -335,16 +337,19 @@ PARTIAL CLASS SQLParser
         RETURN subquery
 
     PRIVATE METHOD ParseCompareExpression() AS SqlExpressionContext
-        IF SELF:Matches(XTokenType.EXISTS)
+        IF SELF:Matches(XTokenType.EXISTS) .AND. SELF:La2 == XTokenType.LPAREN
             VAR existsToken := SELF:ConsumeAndGet()
-            IF !SELF:Expect(XTokenType.LPAREN)
-                THROW ArgumentException{"Expected opening parenthesis after EXISTS", "SQLParser"}
-            ENDIF
+            SELF:Consume()
             RETURN SqlSubqueryExpressionContext{} { ;
                 LeadingToken := existsToken, Subquery := SELF:ParseSubquery("EXISTS") }
         ENDIF
 
         VAR e := SELF:ParseArithmeticExpression()
+
+        // At the end of a projection a predicate word can be an implicit alias.
+        IF SELF:_parsingProjection .AND. SELF:TryPromotePredicateAlias()
+            RETURN e
+        ENDIF
 
         IF SELF:Expect(XTokenType.IS)
             LOCAL isNotNull := SELF:Expect(XTokenType.NOT) AS LOGIC
@@ -616,6 +621,11 @@ PARTIAL CLASS SQLParser
            SELF:La2 == XTokenType.NUMERIC_CONST .AND. !SELF:Lt2:HasTrivia
             RETURN SqlSimpleExpressionContext{} { Tokens := List<XToken>{} { SELF:ConsumeAndGet(), SELF:ConsumeAndGet() } }
         ENDIF
+        // Only a required operand can reinterpret a keyword as a field. Operators
+        // and clauses following a complete expression retain their token types.
+        IF SELF:La1:IsSqlKeyword() .AND. SELF:La1 != XTokenType.NULL .AND. SELF:La1 != XTokenType.NOT
+            SELF:TryPromoteIdentifier()
+        ENDIF
         IF SELF:Eos() .OR. SELF:La1 == XTokenType.RPAREN .OR. SELF:La1 == XTokenType.COMMA .OR. ;
            SELF:La1 == XTokenType.ALIAS .OR. SELF:CompareOp() .OR. SELF:CombineOp()
             THROW ArgumentException{"Expected expression", "SQLParser"}
@@ -667,7 +677,7 @@ PARTIAL CLASS SQLParser
                 THROW ArgumentException{"Expected expression before SELECT join modifier", "SQLParser"}
             ENDIF
             VAR idTokens := List<XToken>{}
-            DO WHILE (SELF:La2 == XTokenType.DOT .OR. SELF:La2 == XTokenType.ALIAS) .AND. SELF:La3 == XTokenType.ID
+            DO WHILE (SELF:La2 == XTokenType.DOT .OR. SELF:La2 == XTokenType.ALIAS) .AND. SELF:TryPromoteIdentifier(3)
                 idTokens:Add(SELF:ConsumeAndGet())
                 idTokens:Add(SELF:ConsumeAndGet())
             ENDDO
@@ -693,11 +703,6 @@ PARTIAL CLASS SQLParser
                 RETURN SqlNameExpressionContext{} { Tokens := idTokens, Table := idTokens[0]:Text, Name := idTokens[2]:Text }
             ENDIF
             RETURN SqlSimpleExpressionContext{} { Tokens := idTokens }
-        ENDIF
-
-        IF (SELF:Matches(XTokenType.LIKE) .OR. SELF:Matches(XTokenType.SELECT)) .AND. ;
-           SELF:La2 == XTokenType.LPAREN
-            RETURN SELF:ParseGenericFunctionCall()
         ENDIF
 
         IF SELF:IsLiteralToken(SELF:La1)

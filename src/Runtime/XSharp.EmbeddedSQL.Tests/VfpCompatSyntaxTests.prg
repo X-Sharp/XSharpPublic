@@ -20,6 +20,79 @@ CLASS VfpCompatNameHolder
     PUBLIC cResultAlias := "" AS STRING
 END CLASS
 
+FUNCTION TestVfpCompatKeywordColumns() AS VOID
+    CREATE CURSOR kwsource (Error I, Key I, Order I)
+    INSERT INTO kwsource (Order, Error, Key) VALUES (9, 3, 7)
+    INSERT INTO kwsource VALUES (6, 8, 2)
+    INSERT INTO kwsource VALUES (4, 9, 2)
+    CREATE CURSOR kwcopy (Key I, Order I, Error I)
+    INSERT INTO kwcopy (Error, Key, Order) SELECT Error, Key, Order FROM kwsource
+    Xunit.Assert.Equal(3, (INT)_TALLY)
+
+    SELECT Order, Error, Key FROM kwcopy ORDER BY Order, Key INTO CURSOR kwout
+    Xunit.Assert.Equal("ORDER", FieldName(1))
+    VerifyFieldType("kwout", "Error", "I", "Keyword projection preserves field metadata")
+    VerifyTable(3, "ORDER BY keyword fields", TRUE, {{2, 6, 8}, {2, 4, 9}, {9, 3, 7}})
+
+    SELECT Order, SUM(Error) AS Key FROM kwcopy GROUP BY Order ;
+        HAVING SUM(Error) > 3 ORDER BY Order INTO CURSOR kwout
+    Xunit.Assert.Equal("KEY", FieldName(2))
+    VerifyTable(1, "Keyword fields in GROUP BY and HAVING", TRUE, {{2, 10}})
+
+    SELECT a->Key Error, b.Error AS Order FROM kwsource a JOIN kwcopy b ON a.Key = b.Key ;
+        WHERE a.Key IN (SELECT Key FROM kwcopy WHERE Order = 9) INTO CURSOR kwout
+    Xunit.Assert.Equal("ERROR", FieldName(1))
+    Xunit.Assert.Equal("ORDER", FieldName(2))
+    VerifyTable(1, "Qualified keyword fields in JOIN and subquery", TRUE, {{7, 3}})
+
+    CREATE CURSOR kwreserved (From I, Where I, Into I, To I, Null I, Not I, Top I, Distinct I, Union I, And I, Or I)
+    INSERT INTO kwreserved VALUES (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+    UPDATE kwreserved SET kwreserved.Null = kwreserved.Not + kwreserved.And WHERE kwreserved.Or = 11
+    SELECT Where, From, Into, To, r.Null, r.Not, Top, Distinct, Union, r.And, r.Or ;
+        FROM kwreserved r WHERE Where = 2 AND r.Null IS NOT NULL INTO CURSOR kwout
+    VerifyTable(1, "Clause names and qualified fields", TRUE, {{2, 1, 3, 4, 16, 6, 7, 8, 9, 10, 11}})
+    RETURN
+
+FUNCTION TestVfpCompatKeywordWrites() AS VOID
+    CREATE CURSOR kwdata (Error I CHECK Error >= 0 ERROR 'bad', Key I, Order I, Join I)
+    INSERT INTO kwdata VALUES (3, 1, 4, 7)
+    INSERT INTO kwdata VALUES (9, 2, 6, 8)
+    VAR violation := Xunit.Assert.ThrowsAny<Error>({ =>
+        INSERT INTO kwdata (Error) VALUES (-1)
+    })
+    Xunit.Assert.Equal(1582u, violation:SubCode)
+    Xunit.Assert.Contains("bad", violation:Message)
+
+    UPDATE kwdata SET kwdata->Order = Order + 1, Error = Error + 3 WHERE Key = 1
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    UPDATE k SET k.Order = k.Error + 1 FROM kwdata k WHERE k.Key = 2
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+
+    // VFP requires qualification for Order and the qualifier must name the UPDATE target.
+    VAR syntaxError := Xunit.Assert.ThrowsAny<Error>({ =>
+        UPDATE kwdata SET Order = 99
+    })
+    Xunit.Assert.Equal(10u, syntaxError:SubCode)
+    VAR mismatch := Xunit.Assert.ThrowsAny<Error>({ =>
+        UPDATE k SET Key = 99, kwdata.Order = 99 FROM kwdata k
+    })
+    Xunit.Assert.Equal(2149u, mismatch:SubCode)
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    VerifyTable(2, "Rejected writes leave keyword columns unchanged", FALSE, {{6, 1, 5, 7}, {9, 2, 10, 8}})
+
+    Xunit.Assert.ThrowsAny<Error>({ =>
+        DELETE FROM kwdata JOIN kwdata b ON kwdata.Key = b.Key
+    })
+    DELETE FROM kwdata WHERE Key IN (SELECT Join FROM kwdata)
+    Xunit.Assert.Equal(0, (INT)_TALLY)
+    DELETE FROM kwdata WHERE kwdata.Join = 7
+    Xunit.Assert.Equal(1, (INT)_TALLY)
+    DbGoTo(1)
+    Xunit.Assert.True(Deleted())
+    DbGoTo(2)
+    Xunit.Assert.False(Deleted())
+    RETURN
+
 // ----------------------------------------------------------------------------
 // INSERT
 // ----------------------------------------------------------------------------

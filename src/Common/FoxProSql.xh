@@ -88,12 +88,11 @@
 // Preserve the X# procedural DELETE WHERE spelling.
 #command DELETE WHERE <*predicate*> => DELETE FOR <predicate>
 
-// SQL DELETE may name its target separately from the source list.
+// In DELETE FROM the parser distinguishes JOIN in the source list from a field
+// or a subquery in WHERE. Keep the unsupported DELETE ... JOIN form last in priority.
+#command DELETE [<*clauses*>] JOIN <*moreclauses*> => __NOFOXPROSQL__ <(udc)>
 #command DELETE <*target*> FROM <*sources*> => __SqlDelete(<"udc">)
 #command DELETE FROM <*sources*> => __SqlDelete(<"udc">)
-
-// Explicit JOIN syntax is not accepted by VFP9 for DELETE.
-#command DELETE [<*clauses*>] JOIN <*moreclauses*> => __NOFOXPROSQL__ <(udc)>
 
 // Route SQL UPDATE through the embedded runtime.
 #command UPDATE <*tableName*> SET <*setclauses*> => __SqlUpdate(<"udc">)

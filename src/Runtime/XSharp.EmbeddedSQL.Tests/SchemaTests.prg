@@ -1234,6 +1234,21 @@ FUNCTION TestAlterSchemaChanges() AS VOID
     XunitAssert.Equal("", Trim((STRING)FieldGet(2)))
     USE IN alt_temp
 
+    CREATE TABLE alt_names FREE (id I, Error I, Key I, Order I)
+    INSERT INTO alt_names (Key, id, Error, Order) VALUES (7, 1, 2, 9)
+    ALTER TABLE alt_names RENAME COLUMN Key TO Group
+    ALTER TABLE alt_names ADD COLUMN Key I
+    ALTER TABLE alt_names ALTER COLUMN Order N(5)
+    ALTER TABLE alt_names ALTER COLUMN Key NULL
+    ALTER TABLE alt_names DROP COLUMN Error
+    GO TOP
+    XunitAssert.Equal(4, (INT)FCount())
+    XunitAssert.Equal(0, (INT)FieldPos("Error"))
+    XunitAssert.Equal(7, (INT)FieldGet(FieldPos("Group")))
+    XunitAssert.Equal(9, (INT)FieldGet(FieldPos("Order")))
+    XunitAssert.Equal(0, (INT)FieldGet(FieldPos("Key")))
+    USE IN alt_names
+
     VAR path := System.IO.Path.Combine(SetDefault(), "AltSchema.dbc")
     XunitAssert.True(XSharp.RDD.Dbc.Create(path))
     XunitAssert.True(XSharp.RDD.Dbc.Open(path, FALSE, FALSE, FALSE))

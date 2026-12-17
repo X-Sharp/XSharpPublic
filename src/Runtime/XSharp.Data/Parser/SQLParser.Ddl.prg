@@ -218,8 +218,8 @@ PARTIAL CLASS SQLParser
                 RETURN NULL
             ENDIF
         ELSEIF SELF:TryPromote(OUT VAR _, XTokenType.RENAME)
-            IF !SELF:TryPromote(OUT VAR _, XTokenType.COLUMN) .OR. !SELF:ExpectAndGet(XTokenType.ID, OUT VAR oldId) .OR. ;
-               !SELF:Expect(XTokenType.TO) .OR. !SELF:ExpectAndGet(XTokenType.ID, OUT VAR newId)
+            IF !SELF:TryPromote(OUT VAR _, XTokenType.COLUMN) .OR. !SELF:ExpectColumnName(OUT VAR oldId) .OR. ;
+               !SELF:Expect(XTokenType.TO) .OR. !SELF:ExpectColumnName(OUT VAR newId)
                 RETURN NULL
             ENDIF
             table:Mode := FoxAlterMode.RenameColumn
@@ -257,7 +257,7 @@ PARTIAL CLASS SQLParser
             ELSE
                 table:Mode := FoxAlterMode.DropColumn
                 SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
-                IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR dropId)
+                IF !SELF:ExpectColumnName(OUT VAR dropId)
                     RETURN NULL
                 ENDIF
                 column:Name := dropId:Text
@@ -304,7 +304,7 @@ PARTIAL CLASS SQLParser
     PRIVATE METHOD ParseAlterColumn(table AS FoxAlterTableContext, mode AS FoxAlterMode) AS LOGIC
         table:Mode := mode
         SELF:TryPromote(OUT VAR _, XTokenType.COLUMN)
-        IF mode == FoxAlterMode.AlterColumn .AND. SELF:La1 == XTokenType.ID .AND. ;
+        IF mode == FoxAlterMode.AlterColumn .AND. SELF:TryPromoteIdentifier() .AND. ;
            (SELF:La2 == XTokenType.SET .OR. SELF:La2 == XTokenType.DROP .OR. SELF:La2 == XTokenType.NULL .OR. SELF:La2 == XTokenType.NOT)
             table:Mode := FoxAlterMode.ModifyColumn
             table:ColumnInfo:Name := SELF:ConsumeAndGet():Text
@@ -490,7 +490,7 @@ PARTIAL CLASS SQLParser
         local lOk := FALSE as logic
         var sqlField := FoxColumnContext{}
         oColumns:Add(sqlField)
-        IF !SELF:ExpectAndGet(XTokenType.ID, OUT VAR name)
+        IF !SELF:ExpectColumnName(OUT VAR name)
             SELF:SetError("Expected Column Name", SELF:Lt1 )
             RETURN FALSE
         ENDIF
@@ -508,6 +508,10 @@ PARTIAL CLASS SQLParser
             RETURN FALSE
         ENDIF
         sqlField:FieldType := XSharp.RDD.Support.RddFieldInfo.FindType(oType:Text)
+        IF sqlField:FieldType == DbFieldType.Unknown
+            SELF:SetError("Expected column type", oType)
+            RETURN FALSE
+        ENDIF
         VAR isDouble := sqlField:FieldType == DbFieldType.Double
         IF SELF:Expect(XTokenType.LPAREN)
             IF SELF:ExpectAndGet(XTokenType.NUMERIC_CONST, OUT VAR len) .AND. Int32.TryParse(len:Text, OUT VAR nLen)

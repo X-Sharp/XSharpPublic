@@ -4276,9 +4276,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitLiteralArray([NotNull] XP.LiteralArrayContext context)
         {
             ExpressionSyntax expr;
+            var (typeContext, elements) = context.XsOrigin != null ? LiteralArrayParts(context.XsOrigin) : (context.Type, context._Elements);
             // detect typed arrays.
             // <LONG> {...} indicates an array of type LONG -> Handled by base class
-            if (context.Type != null)
+            if (typeContext != null)
             {
                 base.ExitLiteralArray(context);
                 return;
@@ -4286,17 +4287,18 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // when no type is specified and the dialect VO or Vulcan the type is USUAL
             TypeSyntax type = UsualType;
             SeparatedSyntaxList<ExpressionSyntax> exprs;
-            if ((context._Elements?.Count ?? 0) > 0)
+            if ((elements?.Count ?? 0) > 0)
             {
                 // Literal array with optional elements.
                 // ExitArrayElement has left the CsNode empty for missing Expressions
                 var l = _pool.AllocateSeparated<ExpressionSyntax>();
-                foreach (var item in context._Elements)
+                foreach (var item in elements)
                 {
                     if (l.Count > 0)
                         l.AddSeparator(SyntaxFactory.CommaToken);
-                    if (item.Expr != null)
-                        l.Add(item.Expr.Get<ExpressionSyntax>());
+                    var itemExpr = item.XsOrigin != null ? ArrayElementExpr(item.XsOrigin) : item.Expr;
+                    if (itemExpr != null)
+                        l.Add(itemExpr.Get<ExpressionSyntax>());
                     else
                         l.Add(GenerateNIL());
 

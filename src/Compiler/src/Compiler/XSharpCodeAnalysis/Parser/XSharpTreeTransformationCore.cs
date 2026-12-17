@@ -10602,7 +10602,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitLiteralArrayExpression([NotNull] XP.LiteralArrayExpressionContext context)
         {
-            context.Put(context.LiteralArray.Get<ExpressionSyntax>());
+            var literalArray = context.XsOrigin != null ? InnerContext<XP.LiteralArrayContext>(context.XsOrigin) : context.LiteralArray;
+            context.Put(literalArray.Get<ExpressionSyntax>());
         }
 
         protected ExpressionSyntax CreateInterPolatedStringExpression(IToken token, XSharpParserRuleContext context)
@@ -11186,24 +11187,26 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitLiteralArray([NotNull] XP.LiteralArrayContext context)
         {
             TypeSyntax type = null;
+            var (typeContext, elements) = context.XsOrigin != null ? LiteralArrayParts(context.XsOrigin) : (context.Type, context._Elements);
             // detect typed arrays.
             // <LONG> {...} indicates an array of type LONG
             // when no type is specified and the dialect VO or Vulcan the type is USUAL
-            if (context.Type != null)
+            if (typeContext != null)
             {
-                type = context.Type.Get<TypeSyntax>();
+                type = typeContext.Get<TypeSyntax>();
             }
             SeparatedSyntaxList<ExpressionSyntax> exprs;
-            if ((context._Elements?.Count ?? 0) > 0)
+            if ((elements?.Count ?? 0) > 0)
             {
                 //
                 var l = _pool.AllocateSeparated<ExpressionSyntax>();
-                foreach (var item in context._Elements)
+                foreach (var item in elements)
                 {
                     if (l.Count > 0)
                         l.AddSeparator(SyntaxFactory.CommaToken);
-                    if (item.Expr != null)
-                        l.Add(item.Expr.Get<ExpressionSyntax>());
+                    var itemExpr = item.XsOrigin != null ? ArrayElementExpr(item.XsOrigin) : item.Expr;
+                    if (itemExpr != null)
+                        l.Add(itemExpr.Get<ExpressionSyntax>());
                     else
                         l.Add(NotInDialect(GenerateLiteral(false), "omitting (typed) array elements"));
                 }
@@ -11244,8 +11247,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public override void ExitArrayElement([NotNull] XP.ArrayElementContext context)
         {
-            if (context.Expr != null)
-                context.Put(context.Expr.Get<ExpressionSyntax>());
+            var expr = context.XsOrigin != null ? ArrayElementExpr(context.XsOrigin) : context.Expr;
+            if (expr != null)
+                context.Put(expr.Get<ExpressionSyntax>());
             return;
         }
 
@@ -11253,7 +11257,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Anonymous Types
         public override void ExitAnonTypeExpression([NotNull] XP.AnonTypeExpressionContext context)
         {
-            context.Put(context.AnonType.Get<AnonymousObjectCreationExpressionSyntax>());
+            var anonType = context.XsOrigin != null ? InnerContext<XP.AnonTypeContext>(context.XsOrigin) : context.AnonType;
+            context.Put(anonType.Get<AnonymousObjectCreationExpressionSyntax>());
         }
 
         public override void ExitAnonType([NotNull] XP.AnonTypeContext context)
@@ -11261,7 +11266,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             context.Put(_syntaxFactory.AnonymousObjectCreationExpression(
                 SyntaxFactory.MakeToken(SyntaxKind.NewKeyword),
                 SyntaxFactory.OpenBraceToken,
-                MakeSeparatedList<AnonymousObjectMemberDeclaratorSyntax>(context._Members),
+                MakeSeparatedList<AnonymousObjectMemberDeclaratorSyntax>(context.XsOrigin != null ? AnonymousMembers<XP.AnonMemberContext>(context.XsOrigin) : context._Members),
                 SyntaxFactory.CloseBraceToken));
         }
 
@@ -11294,10 +11299,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         public override void ExitAnonMember([NotNull] XP.AnonMemberContext context)
         {
             NameEqualsSyntax nameEquals = null;
-            var expr = context.Expr.Get<ExpressionSyntax>();
-            if (context.Name != null)
+            var (name, exprContext) = context.XsOrigin != null ? AnonymousMemberParts(context.XsOrigin) : (context.Name, context.Expr);
+            var expr = exprContext.Get<ExpressionSyntax>();
+            if (name != null)
             {
-                nameEquals = _syntaxFactory.NameEquals(context.Name.Get<IdentifierNameSyntax>(), SyntaxFactory.EqualsToken);
+                nameEquals = _syntaxFactory.NameEquals(name.Get<IdentifierNameSyntax>(), SyntaxFactory.EqualsToken);
             }
             var amd = _syntaxFactory.AnonymousObjectMemberDeclarator(nameEquals, expr);
             {
@@ -11313,7 +11319,8 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         #region Tuples
         public override void ExitTupleExpression([NotNull] XP.TupleExpressionContext context)
         {
-            context.Put(context.TupleExpr.Get<TupleExpressionSyntax>());
+            var tupleExpr = context.XsOrigin != null ? InnerContext<XP.TupleExprContext>(context.XsOrigin) : context.TupleExpr;
+            context.Put(tupleExpr.Get<TupleExpressionSyntax>());
         }
 
         public override void ExitTupleType([NotNull] XP.TupleTypeContext context)
@@ -11335,16 +11342,17 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         {
             var openParen = SyntaxFactory.OpenParenToken;
             var closeParen = SyntaxFactory.CloseParenToken;
-            var args = MakeSeparatedList<ArgumentSyntax>(context._Args);
+            var args = MakeSeparatedList<ArgumentSyntax>(context.XsOrigin != null ? AnonymousMembers<XP.TupleExprArgumentContext>(context.XsOrigin) : context._Args);
             context.Put(_syntaxFactory.TupleExpression(openParen, args, closeParen));
         }
 
         public override void ExitTupleExprArgument([NotNull] XP.TupleExprArgumentContext context)
         {
             NameColonSyntax nameOpt = null;
-            if (context.Name != null)
-                nameOpt = _syntaxFactory.NameColon(context.Name.Get<IdentifierNameSyntax>(), SyntaxFactory.ColonToken);
-            var expr = context.Expr.Get<ExpressionSyntax>();
+            var (name, exprContext) = context.XsOrigin != null ? AnonymousMemberParts(context.XsOrigin) : (context.Name, context.Expr);
+            if (name != null)
+                nameOpt = _syntaxFactory.NameColon(name.Get<IdentifierNameSyntax>(), SyntaxFactory.ColonToken);
+            var expr = exprContext.Get<ExpressionSyntax>();
             context.Put(_syntaxFactory.Argument(nameOpt, null, expr));
         }
         #endregion

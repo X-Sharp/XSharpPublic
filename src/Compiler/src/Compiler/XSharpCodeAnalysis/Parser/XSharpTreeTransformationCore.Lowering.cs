@@ -2600,5 +2600,51 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
 
         #endregion
+
+        #region Literal arrays, anonymous types and tuples
+
+        /// <summary>
+        /// The context inside a primary that is built from the same node (<c>literalArray</c>, <c>anonType</c>, <c>tupleExpr</c>):
+        /// both are built from the expression node.
+        /// </summary>
+        private static T InnerContext<T>(XsOrigin o) where T : XSharpParserRuleContext => o.Own<T>(XsRole.Value);
+
+        /// <summary>The element type (null for an untyped array) and the elements of a literal array node.</summary>
+        internal static (XP.DatatypeContext Type, List<XP.ArrayElementContext> Elements) LiteralArrayParts(XsOrigin o)
+        {
+            var la = o.Red<XS.LiteralArrayExpressionSyntax>();
+            var elements = new List<XP.ArrayElementContext>();
+            foreach (var e in la.Elements)
+            {
+                elements.Add(o.Context<XP.ArrayElementContext>(e));
+            }
+            return (o.ContextOpt<XP.DatatypeContext>(la.ElementType), elements);
+        }
+
+        /// <summary>The expression of an element node of a literal array, null for an omitted element.</summary>
+        internal static XP.ExpressionContext ArrayElementExpr(XsOrigin o)
+            => o.ContextOpt<XP.ExpressionContext>(o.Red<XS.ArgumentSyntax>().Expression);
+
+        /// <summary>The member contexts of an anonymous type node or the argument contexts of a tuple node.</summary>
+        private static List<T> AnonymousMembers<T>(XsOrigin o) where T : XSharpParserRuleContext
+        {
+            var node = o.Red<XS.ExpressionSyntax>();
+            var members = node is XS.TupleExpressionSyntax te ? te.Arguments : ((XS.AnonymousObjectCreationExpressionSyntax)node).Members;
+            var list = new List<T>();
+            foreach (var m in members)
+            {
+                list.Add(o.Context<T>(m));
+            }
+            return list;
+        }
+
+        /// <summary>The name (null without <c>Name :=</c>) and the expression of a member node of an anonymous type or a tuple.</summary>
+        private static (XP.IdentifierNameContext Name, XP.ExpressionContext Expr) AnonymousMemberParts(XsOrigin o)
+        {
+            var m = o.Red<XS.AnonymousMemberSyntax>();
+            return (o.ContextOpt<XP.IdentifierNameContext>(m.Name), o.Context<XP.ExpressionContext>(m.Expression));
+        }
+
+        #endregion
     }
 }

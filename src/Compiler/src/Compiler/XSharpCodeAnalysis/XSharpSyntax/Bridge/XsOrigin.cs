@@ -173,7 +173,8 @@ namespace XSharp.Syntax.Bridge
 
         /// <summary>
         /// The value inside a literal or a usual type name used as an expression (<c>literalValue</c>, <c>parserLiteralValue</c>,
-        /// <c>usualTypeName</c>): built from the literal or type keyword node, like the primary around it.
+        /// <c>usualTypeName</c>), and the rule inside the primary of an IIF, a literal array, an anonymous type or a tuple
+        /// (<c>iif</c>, <c>literalArray</c>, <c>anonType</c>, <c>tupleExpr</c>): built from the same node as the primary around it.
         /// </summary>
         Value,
 

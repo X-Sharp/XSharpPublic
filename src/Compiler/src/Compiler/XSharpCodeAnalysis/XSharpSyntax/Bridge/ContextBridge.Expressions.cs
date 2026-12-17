@@ -305,8 +305,11 @@ namespace XSharp.Syntax.Bridge
                 case AnonymousObjectCreationExpressionSyntax ao:
                     {
                         // CLASS LCURLY (Members+=anonMember (COMMA Members+=anonMember)*)? RCURLY; anonMember: Name=identifierName Op=assignoperator Expr=expression | Expr=expression
+                        // the anonTypeExpression and its anonType are both built from the node
+                        int aoAt = _pos;
                         var (outer, inner) = Primary<XP.AnonTypeExpressionContext>(parent);
-                        var at = Enter<XP.AnonTypeContext>(inner);
+                        var at = Child(Origin(Enter<XP.AnonTypeContext>(inner), ao, aoAt), ao, aoAt, XsRole.Value);
+                        Origin(inner, at.XsOrigin!);
                         Match(at, ao.ClassKeyword);
                         Match(at, ao.OpenBraceToken);
                         var ms = ao.Members;
@@ -316,13 +319,15 @@ namespace XSharp.Syntax.Bridge
                             {
                                 Match(at, ms.GetSeparator(i - 1));
                             }
-                            var am = Enter<XP.AnonMemberContext>(at);
+                            int amAt = _pos;
+                            var am = Child(Origin(Enter<XP.AnonMemberContext>(at), ms[i]!, amAt), ms[i]!, amAt);
                             if (ms[i]!.Name != null)
                             {
-                                am.Name = IdentifierName(am, ms[i]!.Name!);
+                                int nameAt = _pos;
+                                am.Name = Child(IdentifierName(am, ms[i]!.Name!), ms[i]!.Name!, nameAt);
                                 am.Op = AssignOperator(am, ms[i]!.AssignToken);
                             }
-                            am.Expr = Expr(am, ms[i]!.Expression);
+                            am.Expr = ChildExpr(am, ms[i]!.Expression);
                             Exit(am);
                             at._anonMember = am;
                             at._Members.Add(am);
@@ -334,8 +339,11 @@ namespace XSharp.Syntax.Bridge
                 case TupleExpressionSyntax te:
                     {
                         // tupleExpr: T=TUPLE (LCURLY|LPAREN) Args+=tupleExprArgument (COMMA ...)* (RCURLY|RPAREN); tupleExprArgument: Name Op Expr | Expr
+                        // the tupleExpression and its tupleExpr are both built from the node
+                        int teAt = _pos;
                         var (outer, inner) = Primary<XP.TupleExpressionContext>(parent);
-                        var tx = Enter<XP.TupleExprContext>(inner);
+                        var tx = Child(Origin(Enter<XP.TupleExprContext>(inner), te, teAt), te, teAt, XsRole.Value);
+                        Origin(inner, tx.XsOrigin!);
                         tx.T = Match(tx, te.TupleKeyword);
                         Match(tx, te.OpenBraceToken);
                         var args = te.Arguments;
@@ -345,13 +353,15 @@ namespace XSharp.Syntax.Bridge
                             {
                                 Match(tx, args.GetSeparator(i - 1));
                             }
-                            var ta = Enter<XP.TupleExprArgumentContext>(tx);
+                            int taAt = _pos;
+                            var ta = Child(Origin(Enter<XP.TupleExprArgumentContext>(tx), args[i]!, taAt), args[i]!, taAt);
                             if (args[i]!.Name != null)
                             {
-                                ta.Name = IdentifierName(ta, args[i]!.Name!);
+                                int nameAt = _pos;
+                                ta.Name = Child(IdentifierName(ta, args[i]!.Name!), args[i]!.Name!, nameAt);
                                 ta.Op = AssignOperator(ta, args[i]!.AssignToken);
                             }
-                            ta.Expr = Expr(ta, args[i]!.Expression);
+                            ta.Expr = ChildExpr(ta, args[i]!.Expression);
                             Exit(ta);
                             tx._tupleExprArgument = ta;
                             tx._Args.Add(ta);
@@ -421,8 +431,11 @@ namespace XSharp.Syntax.Bridge
                     }
                 case LiteralArrayExpressionSyntax la:
                     {
+                        // the literalArrayExpression and its literalArray are both built from the node
+                        int at = _pos;
                         var (outer, inner) = Primary<XP.LiteralArrayExpressionContext>(parent);
-                        inner.LiteralArray = LiteralArray(inner, la);
+                        inner.LiteralArray = Child(LiteralArray(inner, la, at), la, at, XsRole.Value);
+                        Origin(inner, inner.LiteralArray.XsOrigin!);
                         return Done(outer, inner);
                     }
                 case ObjectCreationExpressionSyntax oc when IsDelegateCtor(oc, out var func):
@@ -1197,13 +1210,13 @@ namespace XSharp.Syntax.Bridge
         // ---------------------------------------------------------------- literal arrays, codeblocks
 
         /// <summary>XSharp.g4 <c>literalArray: (LT Type=datatype GT)? LCURLY (Elements+=arrayElement (COMMA Elements+=arrayElement)*)? RCURLY</c>.</summary>
-        private XP.LiteralArrayContext LiteralArray(ParserRuleContext parent, LiteralArrayExpressionSyntax la)
+        private XP.LiteralArrayContext LiteralArray(ParserRuleContext parent, LiteralArrayExpressionSyntax la, int at)
         {
-            var ctx = Enter<XP.LiteralArrayContext>(parent);
+            var ctx = Origin(Enter<XP.LiteralArrayContext>(parent), la, at);
             if (Present(la.LessThanToken))
             {
                 Match(ctx, la.LessThanToken);
-                ctx.Type = Datatype(ctx, la.ElementType!);
+                ctx.Type = ChildDatatype(ctx, la.ElementType!);
                 Match(ctx, la.GreaterThanToken);
             }
             Match(ctx, la.OpenBraceToken);
@@ -1214,11 +1227,12 @@ namespace XSharp.Syntax.Bridge
                 {
                     Match(ctx, elements.GetSeparator(i - 1));
                 }
-                var el = Enter<XP.ArrayElementContext>(ctx);
+                int elAt = _pos;
+                var el = Child(Origin(Enter<XP.ArrayElementContext>(ctx), elements[i]!, elAt), elements[i]!, elAt);
                 var e = elements[i]!.Expression;
                 if (e != null && e is not OmittedExpressionSyntax)
                 {
-                    el.Expr = Expr(el, e);
+                    el.Expr = ChildExpr(el, e);
                 }
                 Exit(el);
                 ctx._arrayElement = el;

@@ -1490,5 +1490,72 @@ namespace XSharp.Syntax.Tests
             Assert.NotNull(tuple.TupleExpr._Args[0].Name);
             Assert.Null(tuple.TupleExpr._Args[1].Name);
         }
+
+        [Fact]
+        public void CtorCallsAndInitializers_Parts()
+        {
+            // an initializervalue and an initializerMember are keyed with the Initializer role: the expression, the nested
+            // initializer or the complexInitExpr in them is built from the same node
+            var tree = Bridge("FUNCTION F(s AS STRING) AS VOID\r\n" +
+                "? P{}{X := 1, L := {2}}, List<INT>{1}{2, s:Length}, Dictionary<STRING, INT>{}{{\"a\", 1}}, D{NULL, @G()}, INT[]{2}\r\n");
+            var ctors = All<XP.CtorCallContext>(tree).ToList();
+            Assert.Equal(4, ctors.Count);
+            foreach (var c in ctors)
+            {
+                var o = c.XsOrigin!;
+                var oc = o.Red<ObjectCreationExpressionSyntax>();
+                Assert.Same(c.Type, o.Context<XP.DatatypeContext>(oc.Type));
+                Assert.Same(c.ArgList, o.Own<XP.ArgumentListContext>(XsRole.CallArguments));
+                Assert.Same(c.Init, o.ContextOpt<XP.ObjectOrCollectioninitializerContext>(oc.Initializer));
+                if (c.Init != null)
+                {
+                    var inner = (XSharpParserRuleContext?)c.Init.ObjInit ?? c.Init.CollInit;
+                    Assert.Same(inner, c.Init.XsOrigin!.Own<XSharpParserRuleContext>(XsRole.Value));
+                }
+            }
+            Assert.Null(ctors[3].Init);
+
+            var obj = ctors[0].Init.ObjInit;
+            var members = obj.XsOrigin!.Red<ObjectInitializerExpressionSyntax>().Members;
+            Assert.Equal(2, obj._Members.Count);
+            for (int i = 0; i < members.Count; i++)
+            {
+                var mi = obj._Members[i];
+                Assert.Same(mi, obj.XsOrigin.Context<XP.MemberinitializerContext>(members[i]));
+                var node = mi.XsOrigin!.Red<MemberInitializerSyntax>();
+                Assert.Same(mi.Name, mi.XsOrigin.Context<XP.IdentifierNameContext>(node.Name));
+                Assert.Same(mi.Expr, mi.XsOrigin.Context<XP.InitializervalueContext>(node.Value, XsRole.Initializer));
+                Assert.Same((XSharpParserRuleContext?)mi.Expr.Expr ?? mi.Expr.Init, mi.Expr.XsOrigin!.Own<XSharpParserRuleContext>(XsRole.Node));
+            }
+            Assert.NotNull(obj._Members[0].Expr.Expr);
+            Assert.NotNull(obj._Members[1].Expr.Init.CollInit);
+
+            foreach (var coll in new[] { ctors[1].Init.CollInit, ctors[2].Init.CollInit })
+            {
+                var elements = coll.XsOrigin!.Red<CollectionInitializerExpressionSyntax>().Elements;
+                Assert.Equal(elements.Count, coll._Members.Count);
+                for (int i = 0; i < elements.Count; i++)
+                {
+                    var im = coll._Members[i];
+                    Assert.Same(im, coll.XsOrigin.Context<XP.InitializerMemberContext>(elements[i], XsRole.Initializer));
+                    Assert.Same((XSharpParserRuleContext?)im.Expr ?? im.Init, im.XsOrigin!.Own<XSharpParserRuleContext>(XsRole.Node));
+                }
+            }
+            var complex = ctors[2].Init.CollInit._Members[0].Init;
+            var nested = complex.XsOrigin!.Red<CollectionInitializerExpressionSyntax>().Elements;
+            Assert.Equal(2, complex._Members.Count);
+            for (int i = 0; i < nested.Count; i++)
+            {
+                Assert.Same(complex._Members[i], complex.XsOrigin.Context<XP.InitializerMemberContext>(nested[i], XsRole.Initializer));
+            }
+
+            var dc = All<XP.DelegateCtorCallContext>(tree).Single();
+            var dco = dc.XsOrigin!;
+            var dnode = dco.Red<ObjectCreationExpressionSyntax>();
+            var func = (InvocationExpressionSyntax)((UnaryExpressionSyntax)dnode.Arguments[1].Expression!).Operand;
+            Assert.Same(dc.Type, dco.Context<XP.DatatypeContext>(dnode.Type));
+            Assert.Same(dc.Obj, dco.Context<XP.ExpressionContext>(dnode.Arguments[0].Expression!));
+            Assert.Same(dc.Func, dco.Context<XP.NameContext>(func.Expression));
+        }
     }
 }

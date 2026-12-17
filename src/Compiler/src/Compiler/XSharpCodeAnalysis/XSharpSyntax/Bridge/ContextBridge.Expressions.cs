@@ -441,14 +441,17 @@ namespace XSharp.Syntax.Bridge
                 case ObjectCreationExpressionSyntax oc when IsDelegateCtor(oc, out var func):
                     {
                         // Type=datatype LCURLY Obj=expression COMMA ADDROF Func=name LPAREN RPAREN RCURLY #delegateCtorCall
+                        int at = _pos;
                         var (outer, inner) = Primary<XP.DelegateCtorCallContext>(parent);
-                        inner.Type = TypeFromExpr(inner, oc.Type);
+                        Origin(inner, oc, at);
+                        inner.Type = ChildTypeFromExpr(inner, oc.Type);
                         Match(inner, oc.OpenBraceToken);
-                        inner.Obj = Expr(inner, oc.Arguments[0]!.Expression!);
+                        inner.Obj = ChildExpr(inner, oc.Arguments[0]!.Expression!);
                         Match(inner, oc.Arguments.GetSeparator(0));
                         var addr = (UnaryExpressionSyntax)oc.Arguments[1]!.Expression!;
                         Match(inner, addr.OperatorToken);
-                        inner.Func = NameFromExpr(inner, func.Expression);
+                        int funcAt = _pos;
+                        inner.Func = Child(NameFromExpr(inner, func.Expression), func.Expression, funcAt);
                         Match(inner, func.OpenParenToken);
                         Match(inner, func.CloseParenToken);
                         Match(inner, oc.CloseBraceToken);
@@ -456,14 +459,17 @@ namespace XSharp.Syntax.Bridge
                     }
                 case ObjectCreationExpressionSyntax oc:
                     {
+                        int at = _pos;
                         var (outer, inner) = Primary<XP.CtorCallContext>(parent);
-                        inner.Type = TypeFromExpr(inner, oc.Type);
+                        Origin(inner, oc, at);
+                        inner.Type = ChildTypeFromExpr(inner, oc.Type);
                         Match(inner, oc.OpenBraceToken);
-                        inner.ArgList = ArgumentList(inner, oc.Arguments);
+                        inner.ArgList = Child(ArgumentList(inner, oc.Arguments), oc, at, XsRole.CallArguments);
                         Match(inner, oc.CloseBraceToken);
                         if (oc.Initializer != null)
                         {
-                            inner.Init = ObjectOrCollectionInitializer(inner, oc.Initializer);
+                            int initAt = _pos;
+                            inner.Init = Child(ObjectOrCollectionInitializer(inner, oc.Initializer, initAt), oc.Initializer, initAt);
                         }
                         return Done(outer, inner);
                     }

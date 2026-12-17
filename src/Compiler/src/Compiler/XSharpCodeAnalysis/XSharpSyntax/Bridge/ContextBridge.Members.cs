@@ -444,14 +444,15 @@ namespace XSharp.Syntax.Bridge
         /// <c>objectinitializer: LCURLY (Members+=memberinitializer (COMMA Members+=memberinitializer)*)? RCURLY</c>;
         /// <c>collectioninitializer: LCURLY Members+=initializerMember (COMMA Members+=initializerMember)* RCURLY</c>.
         /// </summary>
-        private XP.ObjectOrCollectioninitializerContext ObjectOrCollectionInitializer(ParserRuleContext parent, InitializerExpressionSyntax init)
+        private XP.ObjectOrCollectioninitializerContext ObjectOrCollectionInitializer(ParserRuleContext parent, InitializerExpressionSyntax init, int at)
         {
-            var ctx = Enter<XP.ObjectOrCollectioninitializerContext>(parent);
+            // the objectOrCollectioninitializer and the objectinitializer or collectioninitializer in it are both built from the node
+            var ctx = Origin(Enter<XP.ObjectOrCollectioninitializerContext>(parent), init, at);
             switch (init)
             {
                 case ObjectInitializerExpressionSyntax oi:
                     {
-                        var o = Enter<XP.ObjectinitializerContext>(ctx);
+                        var o = Child(Origin(Enter<XP.ObjectinitializerContext>(ctx), init, at), init, at, XsRole.Value);
                         Match(o, oi.OpenBraceToken);
                         var ms = oi.Members;
                         for (int i = 0; i < ms.Count; i++)
@@ -460,17 +461,22 @@ namespace XSharp.Syntax.Bridge
                             {
                                 Match(o, ms.GetSeparator(i - 1));
                             }
-                            var mi = Enter<XP.MemberinitializerContext>(o);
-                            mi.Name = IdentifierName(mi, ms[i]!.Name);
+                            int miAt = _pos;
+                            var mi = Child(Origin(Enter<XP.MemberinitializerContext>(o), ms[i]!, miAt), ms[i]!, miAt);
+                            int nameAt = _pos;
+                            mi.Name = Child(IdentifierName(mi, ms[i]!.Name), ms[i]!.Name, nameAt);
                             mi.Op = AssignOperator(mi, ms[i]!.AssignToken);
-                            var iv = Enter<XP.InitializervalueContext>(mi);
-                            if (ms[i]!.Value is InitializerExpressionSyntax nested)
+                            // the initializervalue and the expression or initializer in it are both built from the value node
+                            var value = ms[i]!.Value;
+                            int ivAt = _pos;
+                            var iv = Child(Origin(Enter<XP.InitializervalueContext>(mi), value, ivAt), value, ivAt, XsRole.Initializer);
+                            if (value is InitializerExpressionSyntax nested)
                             {
-                                iv.Init = ObjectOrCollectionInitializer(iv, nested);
+                                iv.Init = Child(ObjectOrCollectionInitializer(iv, nested, ivAt), nested, ivAt);
                             }
                             else
                             {
-                                iv.Expr = Expr(iv, ms[i]!.Value);
+                                iv.Expr = ChildExpr(iv, value);
                             }
                             mi.Expr = Exit(iv);
                             Exit(mi);
@@ -483,7 +489,7 @@ namespace XSharp.Syntax.Bridge
                     }
                 case CollectionInitializerExpressionSyntax ci:
                     {
-                        var c = Enter<XP.CollectioninitializerContext>(ctx);
+                        var c = Child(Origin(Enter<XP.CollectioninitializerContext>(ctx), init, at), init, at, XsRole.Value);
                         Match(c, ci.OpenBraceToken);
                         var es = ci.Elements;
                         for (int i = 0; i < es.Count; i++)
@@ -512,7 +518,9 @@ namespace XSharp.Syntax.Bridge
         /// </summary>
         private XP.InitializerMemberContext InitializerMember(ParserRuleContext parent, ExpressionSyntax e)
         {
-            var ctx = Enter<XP.InitializerMemberContext>(parent);
+            // the initializerMember and the complexInitExpr or expression in it are both built from the element node
+            int at = _pos;
+            var ctx = Child(Origin(Enter<XP.InitializerMemberContext>(parent), e, at), e, at, XsRole.Initializer);
             XsGreenToken? open = default, close = default;
             CoreSyntax.SeparatedSyntaxList<ExpressionSyntax> nested = default;
             bool complex = false;
@@ -526,7 +534,7 @@ namespace XSharp.Syntax.Bridge
             }
             if (complex)
             {
-                var cx = Enter<XP.ComplexInitExprContext>(ctx);
+                var cx = Child(Origin(Enter<XP.ComplexInitExprContext>(ctx), e, at), e, at);
                 Match(cx, open);
                 for (int i = 0; i < nested.Count; i++)
                 {
@@ -543,7 +551,7 @@ namespace XSharp.Syntax.Bridge
             }
             else
             {
-                ctx.Expr = Expr(ctx, e);
+                ctx.Expr = ChildExpr(ctx, e);
             }
             return Exit(ctx);
         }

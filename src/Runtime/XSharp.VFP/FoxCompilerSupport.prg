@@ -125,6 +125,14 @@ FUNCTION __FoxFillArray(uArray AS USUAL, uValue AS USUAL) AS USUAL
     ENDIF
     RETURN uArray
 
+/// <summary>
+/// Resize a VFP array (DIMENSION). This overload takes sizes of any numeric type (INT, FLOAT, USUAL),
+/// so that for example DIMENSION aKeys[TAGCOUNT()] compiles; decimals are truncated, like in VFP.
+/// </summary>
+/// <exclude />
+FUNCTION __FoxRedim(uCurrent AS USUAL, nRows AS USUAL, nCols := 0 AS USUAL) AS __FoxArray
+    RETURN __FoxRedim(uCurrent, (DWORD) nRows, (DWORD) nCols)
+
 /// <include file="XSharp.VFP.Docs.xml" path="doc/__FoxRedim/*" />
 FUNCTION __FoxRedim(uCurrent AS USUAL, nRows AS DWORD, nCols := 0 AS DWORD) AS __FoxArray
     LOCAL result := NULL AS __FoxArray

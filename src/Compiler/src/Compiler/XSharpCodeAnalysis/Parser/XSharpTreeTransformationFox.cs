@@ -288,6 +288,37 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
             }
         }
+        public override void ExitCatchBlock([NotNull] XP.CatchBlockContext context)
+        {
+            base.ExitCatchBlock(context);
+            // VFP: CATCH TO x stores the exception in the variable x. When x already exists (a LOCAL, PRIVATE,
+            // PUBLIC or parameter of this procedure), catch (Exception x) would declare a second x and report
+            // ERR_LocalIllegallyOverrides. Then generate catch (Exception <temp>) { x := <temp>; ... } instead,
+            // so x keeps the exception after the CATCH block, like in VFP.
+            // Not done with a WHEN filter, which may refer to x before the assignment.
+            if (context.Id == null || context.Type != null || context.whenexpr != null)
+                return;
+            // the name without the M. prefix; locals are registered as written in their declaration (with or without M.)
+            var name = context.Id.Id.GetText();
+            if (findVar(name) == null && findVar("M." + name) == null)
+                return;
+            var clause = context.Get<CatchClauseSyntax>();
+            var tempName = XSharpSpecialNames.LocalPrefix + "Catch" + UniqueNameSuffix(context);
+            var decl = _syntaxFactory.CatchDeclaration(
+                SyntaxFactory.OpenParenToken,
+                GenerateQualifiedName("System.Exception"),
+                SyntaxFactory.Identifier(tempName),
+                SyntaxFactory.CloseParenToken);
+            var assign = GenerateExpressionStatement(MakeSimpleAssignment(GenerateSimpleName(name), GenerateSimpleName(tempName)), context);
+            var stmts = new List<StatementSyntax>();
+            stmts.Add(assign);
+            foreach (var stmt in clause.Block.Statements)
+            {
+                stmts.Add(stmt);
+            }
+            context.Put(_syntaxFactory.CatchClause(clause.CatchKeyword, decl, clause.Filter, MakeBlock(stmts)));
+        }
+
         public override void EnterLocalvar([NotNull] XP.LocalvarContext context)
         {
             base.EnterLocalvar(context);
